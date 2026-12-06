@@ -24,6 +24,9 @@ pub enum Item {
     /// To sow, or to bake.
     Grain,
     Flatbread,
+    Salt,
+    SaltedMeat,
+    SaltedMushroom,
     /// Any food that has gone bad.
     Rotten,
 }
@@ -47,6 +50,9 @@ impl Item {
             Item::SmokedMushroom => "smoked mushroom",
             Item::Grain => "barley grain",
             Item::Flatbread => "flatbread",
+            Item::Salt => "salt",
+            Item::SaltedMeat => "salted meat",
+            Item::SaltedMushroom => "salted mushroom",
             Item::Rotten => "rotten food",
         }
     }
@@ -69,6 +75,9 @@ impl Item {
             Item::SmokedMushroom,
             Item::Grain,
             Item::Flatbread,
+            Item::Salt,
+            Item::SaltedMeat,
+            Item::SaltedMushroom,
             Item::Rotten,
         ];
         // What saves used to call it.
@@ -92,8 +101,8 @@ impl Item {
     pub fn food(self) -> Option<f32> {
         match self {
             Item::Berries => Some(6.0),
-            Item::Mushroom | Item::SmokedMushroom => Some(9.0),
-            Item::RawMeat | Item::SmokedMeat => Some(8.0),
+            Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom => Some(9.0),
+            Item::RawMeat | Item::SmokedMeat | Item::SaltedMeat => Some(8.0),
             Item::RoastMeat => Some(25.0),
             Item::Flatbread => Some(15.0),
             _ => None,

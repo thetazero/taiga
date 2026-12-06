@@ -66,7 +66,7 @@ fn material(block: Block) -> Option<Material> {
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
         _ if block.is_leaves() => (1.1, 20.0),
-        Block::Stone => (0.8, 250.0),
+        Block::Stone | Block::RockSalt => (0.8, 250.0),
         _ => (0.4, 150.0),
     };
     Some(Material { conductivity, mass })

@@ -6,6 +6,7 @@ use common::fetch;
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
 use taiga_sim::food::{CRATE_HOLDS, HANDFUL};
+use taiga_sim::generate;
 use taiga_sim::{Block, DAY, Input, Item, Sim};
 
 const FOOD: [Item; 6] = [Item::Berries, Item::Mushroom, Item::RawMeat, Item::RoastMeat, Item::Flatbread, Item::Grain];
@@ -144,6 +145,61 @@ fn saving_keeps_how_old_food_is() {
     assert_eq!(loaded.inventory.rot(Item::Mushroom), sim.inventory.rot(Item::Mushroom));
     loaded.inventory.take(Item::Mushroom, 2);
     assert_eq!((loaded.inventory.rot(Item::Mushroom), loaded.inventory.count(Item::Mushroom)), (0.0, 3));
+}
+
+#[test]
+fn salt_sticks_out_of_the_ground_not_far_away() {
+    for seed in 0..8 {
+        let is_salt = |x: i32, z: i32| generate::top(seed, x, z).1 == Block::RockSalt;
+        let near = (-200..200).any(|x| (-200..200).any(|z| is_salt(x, z)));
+        assert!(near, "seed {seed}");
+    }
+}
+
+#[test]
+fn rock_salt_is_dug_for_salt() {
+    let (mut sim, feet) = room(DAY / 2.0);
+    sim.inventory.add(Item::Pick, 1);
+    sim.world.set(feet + CRATE, Block::RockSalt);
+    let to: Vec3 = ((feet + CRATE).as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    for _ in 0..120 {
+        if sim.world.at(feet + CRATE) == Some(Block::RockSalt) {
+            sim.tick(&Input { dig: true, ..Default::default() });
+        }
+    }
+    fetch(&mut sim);
+    assert_eq!(sim.inventory.count(Item::Salt), 2);
+}
+
+#[test]
+fn salting_uses_up_salt_and_food_then_keeps_much_longer() {
+    let (mut sim, feet) = room(DAY);
+    sim.world.set(feet + CRATE, Block::SpruceLog);
+    sim.inventory.add(Item::Salt, 3);
+    sim.inventory.add(Item::Berries, 1);
+    sim.inventory.add(Item::RawMeat, 4);
+    wait(&mut sim, 0.2, Some(feet + IVec3::new(0, 0, 2)));
+    let rot = sim.inventory.rot(Item::RawMeat);
+    press(&mut sim, feet, 0, 60);
+    let count = |sim: &Sim, item| sim.inventory.count(item);
+    assert_eq!([Item::Salt, Item::RawMeat, Item::SaltedMeat, Item::Berries].map(|i| count(&sim, i)), [0, 1, 3, 1]);
+    assert!(rot > 0.0 && sim.inventory.rot(Item::SaltedMeat) >= rot, "it's no fresher for it");
+
+    wait(&mut sim, 2.0, Some(feet + IVec3::new(0, 0, 2)));
+    assert_eq!((count(&sim, Item::RawMeat), count(&sim, Item::SaltedMeat)), (0, 3));
+    let saved = Sim::load(&sim.save(), 2).expect("it loads");
+    assert_eq!(count(&saved, Item::SaltedMeat), 3);
+}
+
+#[test]
+fn without_anything_to_salt_the_salt_stays() {
+    let (mut sim, feet) = room(DAY / 2.0);
+    sim.world.set(feet + CRATE, Block::SpruceLog);
+    sim.inventory.add(Item::Salt, 3);
+    sim.inventory.add(Item::Berries, 5);
+    press(&mut sim, feet, 0, 60);
+    assert_eq!((sim.inventory.count(Item::Salt), sim.inventory.count(Item::Berries)), (3, 5));
 }
 
 #[test]

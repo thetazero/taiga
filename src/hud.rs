@@ -2,8 +2,9 @@
 
 use crate::menu::{Menu, Page};
 use crate::mesh::FACES;
+use crate::models::Model;
 use crate::textures;
-use glam::{IVec3, Mat4, Vec2, Vec3};
+use glam::{IVec3, Mat3, Mat4, Vec2, Vec3};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::{Block, HOTBAR, Item, RECIPES, SLOTS, Sim};
 
@@ -12,10 +13,13 @@ use taiga_sim::{Block, HOTBAR, Item, RECIPES, SLOTS, Sim};
 pub struct Vertex {
     /// In clip space.
     pos: [f32; 2],
-    /// Texture u and v (0 or 1), texture layer, and whether there is a texture.
+    /// Texture u and v (0 to 16), texture layer, and whether there is a texture, or else `BEHIND_HAND`.
     tex: [u8; 4],
     color: [u8; 4],
 }
+
+/// The shader knows this too.
+const BEHIND_HAND: u8 = 2;
 
 /// What the player has open.
 pub enum Screen {
@@ -23,6 +27,13 @@ pub enum Screen {
     /// Time stands still.
     Menu(Menu),
     Inventory(Open),
+}
+
+impl Screen {
+    /// Whether the player is in the world, rather than its being only the view behind this.
+    pub fn is_in_world(&self) -> bool {
+        !matches!(self, Screen::Menu(menu) if menu.page() != Page::Paused)
+    }
 }
 
 /// The open inventory.
@@ -67,7 +78,7 @@ impl Painter {
 
     /// Corners in order around it.
     fn quad(&mut self, corners: [Vec2; 4], layer: Option<u8>, color: Color) {
-        let uvs = [[0, 1], [1, 1], [1, 0], [0, 0]];
+        let uvs = [[0, 16], [16, 16], [16, 0], [0, 0]];
         self.out.extend((0..4).map(|i| {
             let p = corners[i] / self.size * 2.0 - 1.0;
             let [u, v] = uvs[i];
@@ -80,13 +91,44 @@ impl Painter {
         self.quad([Vec2::new(a.x, b.y), b, Vec2::new(b.x, a.y), a], layer, color);
     }
 
+    /// An item, seen at an angle, in a square.
+    fn item(&mut self, at: Vec2, size: f32, item: Item, [r, g, b]: [u8; 3]) {
+        let model = Model::of(item);
+        let turn = |x: f32, y: f32| Mat3::from_rotation_x(x.to_radians()) * Mat3::from_rotation_y(y.to_radians());
+        // Blocks from a corner, and higher up.
+        let (turn, scale) = if model.is_flat { (turn(8.0, -24.0), 1.0) } else { (turn(30.0, 45.0), 0.7) };
+        let scale = size * scale / model.longest;
+        let mut faces: Vec<_> = model
+            .faces
+            .chunks_exact(4)
+            .map(|face| (face, std::array::from_fn(|i| turn * Vec3::from(face[i].pos))))
+            .filter(|(_, p): &(_, [Vec3; 4])| (p[1] - p[0]).cross(p[2] - p[0]).z > 0.0)
+            .collect();
+        // Farthest first, so that nearer ones go on top.
+        let depth = |p: &[Vec3; 4]| p.iter().map(|p| p.z).sum::<f32>();
+        faces.sort_by(|a, b| depth(&a.1).total_cmp(&depth(&b.1)));
+        for (face, corners) in faces {
+            self.out.extend(face.iter().zip(corners).map(|(vertex, p)| {
+                let on_screen = at + size / 2.0 + Vec2::new(p.x, -p.y) * scale;
+                let pos = on_screen / self.size * 2.0 - 1.0;
+                let [u, v, layer, light] = vertex.tex;
+                let [r, g, b] = [r, g, b].map(|c| (u32::from(c) * u32::from(light) / 255) as u8);
+                Vertex { pos: [pos.x, -pos.y], tex: [u, v, layer, 1], color: [r, g, b, 255] }
+            }));
+        }
+    }
+
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
         self.boxed(Vec2::new(x, y), Vec2::new(w, h), None, color);
     }
 
+    /// The hand hides it.
     fn line(&mut self, a: Vec2, b: Vec2, width: f32, color: Color) {
         let side = (b - a).perp().normalize_or_zero() * width / 2.0;
         self.quad([a - side, b - side, b + side, a + side], None, color);
+        for vertex in self.out.iter_mut().rev().take(4) {
+            vertex.tex[3] = BEHIND_HAND;
+        }
     }
 
     pub fn text(&mut self, x: f32, y: f32, text: &str, color: Color) {
@@ -129,7 +171,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
     let layout = Layout::new(size);
     let mut ui = Painter::new(size);
     if let Screen::Menu(menu) = screen
-        && menu.page() != Page::Paused
+        && !screen.is_in_world()
     {
         menu.paint(&mut ui);
         return ui.out;
@@ -325,8 +367,8 @@ const STALE: Vec3 = Vec3::new(150.0, 180.0, 110.0);
 fn stack(ui: &mut Painter, sim: &Sim, at: Vec2, (item, count): (Item, u32)) {
     // How much is left of a tool, 0 to 1.
     let condition = sim.inventory.condition(item);
-    let [r, g, b] = Vec3::splat(255.0).lerp(STALE, sim.inventory.rot(item)).to_array().map(|c| c as u8);
-    ui.boxed(at + Vec2::new(4.0, 2.0), Vec2::splat(16.0), Some(textures::icon(item)), [r, g, b, 255]);
+    let color = Vec3::splat(255.0).lerp(STALE, sim.inventory.rot(item)).to_array().map(|c| c as u8);
+    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, color);
     if let Some(left) = condition.filter(|&left| left < 1.0) {
         let color = match left {
             l if l > 0.5 => GREEN,
@@ -417,7 +459,7 @@ fn crafting(ui: &mut Painter, sim: &Sim, layout: &Layout, selected: usize) {
         if i == selected {
             ui.boxed(at, RECIPE, None, [70, 80, 60, 255]);
         }
-        ui.boxed(at + Vec2::new(7.0, 1.0), Vec2::splat(14.0), Some(textures::icon(recipe.makes.0)), [255; 4]);
+        ui.item(at + Vec2::new(7.0, 0.5), 14.0, recipe.makes.0, [255; 3]);
         ui.text(at.x + 30.0, at.y + 4.0, &amount(recipe.makes), color);
         let needs: Vec<_> = recipe.needs.iter().map(|&(item, n)| amount((sim.inventory.serving(item), n))).collect();
         ui.text(at.x + 150.0, at.y + 4.0, &format!("from {}", needs.join(", ")), color);
