@@ -50,6 +50,7 @@ enum Layer {
     PaleFur,
     DarkFur,
     FenceIcon,
+    GateIcon,
     TallGrass1,
     TallGrass2,
     TallGrass3,
@@ -78,7 +79,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 63] = [
+const LAYERS: [Layer; 64] = [
     Water,
     Stone,
     Gravel,
@@ -121,6 +122,7 @@ const LAYERS: [Layer; 63] = [
     PaleFur,
     DarkFur,
     FenceIcon,
+    GateIcon,
     TallGrass1,
     TallGrass2,
     TallGrass3,
@@ -166,7 +168,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::SpruceLeaves => SpruceLeaves,
         Block::BirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
-        Block::Planks | Block::Fence => Planks,
+        Block::Planks | Block::Fence | Block::Gate | Block::OpenGate => Planks,
         Block::Door | Block::OpenDoor => Door,
         Block::Campfire => Campfire,
         Block::LitCampfire => Fire,
@@ -233,6 +235,7 @@ pub const FUR: [u8; 5] = [HareFur as u8, DeerFur as u8, WolfFur as u8, PaleFur a
 pub fn icon(item: Item) -> u8 {
     let layer = match item {
         Item::Block(Block::Fence) => FenceIcon,
+        Item::Block(Block::Gate) => GateIcon,
         Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
@@ -267,6 +270,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        GateIcon => ["", "b      b", "bBBBBBBb", "b  bb  b", "b  bb  b", "bBBBBBBb", "b      b", "b      b"],
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],

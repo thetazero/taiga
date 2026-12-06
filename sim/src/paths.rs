@@ -23,7 +23,7 @@ pub(crate) fn chew_time(world: &World, p: IVec3) -> Option<f32> {
         b if b.is_leaves() || b.is_snow() => Some(1.5),
         b if b.is_log() => placed().then_some(30.0),
         Block::Stone => placed().then_some(45.0),
-        Block::Planks | Block::Door | Block::Fence => Some(12.0),
+        Block::Planks | Block::Door | Block::Fence | Block::Gate => Some(12.0),
         _ => Some(4.0),
     }
 }

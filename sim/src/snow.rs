@@ -297,10 +297,11 @@ impl World {
         let wall = |p: IVec3| {
             self.at(p).is_some_and(|b| {
                 let tree = b.is_leaves() || b.is_log();
-                b.is_solid() && !b.is_snow() && (!tree || self.is_placed(p))
+                // An open gate too: drifts don't depend on whether it's open when they're added to, or melt.
+                (b.is_solid() && !b.is_snow() && (!tree || self.is_placed(p))) || b == Block::OpenGate
             })
         };
-        let fenced = |p: IVec3| self.at(p + IVec3::Y) == Some(Block::Fence);
+        let fenced = |p: IVec3| self.at(p + IVec3::Y).is_some_and(Block::in_fence);
         if fenced(under) {
             // Between what's on either side, so that there's no ridge or trench along a fence.
             let beside = AROUND.map(|side| under + side).into_iter().filter(|&p| !fenced(p));
@@ -313,7 +314,7 @@ impl World {
             for (i, factor) in factors.into_iter().enumerate() {
                 let p = under + side * (i as i32 + 1);
                 if wall(p + IVec3::Y) {
-                    if wall(p + IVec3::Y * 2) || self.at(p + IVec3::Y) == Some(Block::Fence) {
+                    if wall(p + IVec3::Y * 2) || fenced(p) {
                         let height = (1..=WALL).take_while(|&y| wall(p + IVec3::Y * y)).count();
                         deepest = deepest.max((cover * factor).min(height as f32 * 8.0 + OVER_WALL));
                     }
@@ -439,7 +440,7 @@ impl World {
             }
             for next in AROUND.into_iter().chain([IVec3::Y, IVec3::NEG_Y]).map(|side| p + side) {
                 let near = next.as_vec3().distance(fire.as_vec3()) <= FIRE_MELTS + 1.0;
-                let open = |b: Block| !b.is_solid() || b.is_leaves() || b == Block::Fence;
+                let open = |b: Block| !b.is_solid() || b.is_leaves() || b.is_fence();
                 if near && self.at(next).is_some_and(open) && seen.insert(next) {
                     queue.push_back((next, distance + 1));
                 }
