@@ -97,7 +97,7 @@ impl World {
         self.block(p.x, p.y, p.z)
     }
 
-    /// Change a block, whether it's loaded or not.
+    /// Change a block, whether it's loaded or not. Water comes in if that lets it.
     pub fn set(&mut self, p: IVec3, block: Block) {
         if !(0..HEIGHT).contains(&p.y) {
             return;
@@ -112,6 +112,9 @@ impl World {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
             self.log.push(p);
         }
+        if block.is_floodable() {
+            self.flood([p]);
+        }
     }
 
     /// Like `set`, for falling snow: it only counts as a change where there are others, because
@@ -123,6 +126,10 @@ impl World {
         }
         if let Some(chunk) = self.chunks.get_mut(&pos) {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+        }
+        // It may have been melting snow that kept water out.
+        if block.is_floodable() {
+            self.flood([p]);
         }
     }
 
@@ -169,13 +176,16 @@ impl World {
     pub fn stream(&mut self, center: ChunkPos) {
         // A margin, so that going back and forth doesn't regenerate chunks.
         let keep = (self.load_radius + 2).pow(2);
+        let mut loaded = Vec::new();
         while let Ok((pos, chunk)) = self.generated.try_recv() {
             self.pending.remove(&pos);
             if pos.distance_squared(center) <= keep {
                 let chunk = changed(chunk, self.changes.get(&pos));
                 self.chunks.insert(pos, Arc::new(chunk));
+                loaded.push(pos);
             }
         }
+        self.flood_loaded(&loaded);
         if self.center != Some(center) {
             self.center = Some(center);
             self.chunks.retain(|pos, _| pos.distance_squared(center) <= keep);
@@ -199,10 +209,13 @@ impl World {
     /// Load the chunks around a column right now, and return where to stand in it.
     pub fn prepare(&mut self, x: i32, z: i32) -> Vec3 {
         let center = ChunkPos::of_block(x, z);
-        for pos in center.within(2) {
-            let (seed, changes) = (self.seed, self.changes.get(&pos));
-            self.chunks.entry(pos).or_insert_with(|| Arc::new(changed(generate::generate(seed, pos), changes)));
+        let mut loaded = center.within(2);
+        loaded.retain(|pos| !self.chunks.contains_key(pos));
+        for &pos in &loaded {
+            let chunk = changed(generate::generate(self.seed, pos), self.changes.get(&pos));
+            self.chunks.insert(pos, Arc::new(chunk));
         }
+        self.flood_loaded(&loaded);
         let top = self.chunks[&center].top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
         Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5)
     }

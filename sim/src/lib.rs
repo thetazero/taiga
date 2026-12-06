@@ -13,6 +13,7 @@ pub mod rocks;
 mod save;
 pub mod snow;
 pub mod vitals;
+mod water;
 pub mod world;
 
 pub use block::Block;
@@ -141,6 +142,10 @@ impl Sim {
     fn burn(&mut self) {
         let world = &mut self.world;
         self.fires.retain(|&p, fuel| {
+            // Put out by water.
+            if world.at(p).is_some_and(|b| b != Block::LitCampfire) {
+                return false;
+            }
             *fuel -= TICK;
             if *fuel <= 0.0 {
                 world.set(p, Block::Campfire);
