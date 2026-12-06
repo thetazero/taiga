@@ -3,6 +3,7 @@ mod app;
 mod audio;
 mod cold;
 mod crates;
+mod drops;
 mod far;
 mod flakes;
 mod hud;

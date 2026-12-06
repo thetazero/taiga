@@ -166,6 +166,10 @@ impl Inventory {
         }
     }
 
+    pub(crate) fn has_room_for(&self, item: Item) -> bool {
+        self.find(item).is_some() || self.slots.contains(&None)
+    }
+
     /// Put an item in an empty slot. Returns whether that was possible.
     pub(crate) fn put(&mut self, slot: usize, item: Item, count: u32) -> bool {
         let possible = count > 0 && self.find(item).is_none() && self.slots.get(slot) == Some(&None);

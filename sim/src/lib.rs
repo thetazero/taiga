@@ -7,6 +7,7 @@ mod body;
 pub mod chunk;
 pub mod climate;
 pub mod crops;
+mod drops;
 pub mod food;
 pub mod generate;
 pub mod grass;
@@ -31,6 +32,7 @@ pub use block::Block;
 pub use chunk::{Chunk, ChunkPos};
 pub use climate::{Season, Weather};
 pub use crops::Crop;
+pub use drops::Drop;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use item::{HOTBAR, Inventory, Item, RECIPES, SLOTS};
@@ -73,6 +75,8 @@ pub struct Sim {
     pub crops: HashMap<IVec3, Crop>,
     /// What's in the crates that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,
+    /// Items lying in the world.
+    pub drops: Vec<Drop>,
     /// How many winters the player got through.
     pub winters: u32,
     /// Whether they only just did. Time stands still until they `carry_on`.
@@ -116,6 +120,7 @@ impl Sim {
             fires: HashMap::new(),
             crops: HashMap::new(),
             crates: HashMap::new(),
+            drops: Vec::new(),
             winters: 0,
             won: false,
             death: None,
@@ -170,6 +175,7 @@ impl Sim {
             self.use_hands(input);
         }
         self.tick_animals(input);
+        self.tick_drops();
         self.burn();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
@@ -222,6 +228,7 @@ impl Sim {
     pub fn hold_still(&mut self) {
         self.player.previous_pos = self.player.pos;
         self.animals.hold_still();
+        self.drops.iter_mut().for_each(Drop::hold_still);
     }
 
     /// How hard it's snowing, 0 to 1.

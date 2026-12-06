@@ -1,6 +1,7 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
+use crate::drops::Drop;
 use crate::food::{Batch, Pile, Stored};
 use crate::item::Item;
 use crate::vitals::{CHOKED, FELL, FROZE, STARVED};
@@ -58,6 +59,10 @@ impl Sim {
             for b in s.pile.batches() {
                 line(format_args!("stored {} {} {} {room} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
             }
+        }
+        for d in &self.drops {
+            let (p, b, name) = (d.pos, d.batch, d.item.name());
+            line(format_args!("dropped {} {} {} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
         }
         for (s, temperatures) in self.heat.saved() {
             line(format_args!("heat {} {} {} {temperatures}", s.x, s.y, s.z));
@@ -188,6 +193,13 @@ impl Sim {
                     return None;
                 }
                 stored.pile.add(batch);
+            }
+            "dropped" => {
+                let [x, y, z, rot, count, name] = rest.splitn(6, ' ').collect::<Vec<_>>()[..] else { return None };
+                let number = |s: &str| s.parse().ok().filter(|n: &f32| n.is_finite());
+                let pos = Vec3::new(number(x)?, number(y)?, number(z)?);
+                let batch = Batch { rot: number(rot)?, count: count.parse().ok().filter(|&n| n > 0)? };
+                self.drops.push(Drop::at(Item::named(name)?, batch, pos));
             }
             "selected" => self.inventory.select(rest.parse().ok()?),
             "fire" => {

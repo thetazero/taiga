@@ -1,5 +1,8 @@
 //! From nothing to logs: sticks, fiber, and a hatchet that wears out.
 
+mod common;
+
+use common::fetch;
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, RECIPES, Sim};
@@ -103,6 +106,7 @@ fn from_nothing_to_logs() {
             run(&mut sim, 1, &IDLE);
         }
     }
+    fetch(&mut sim);
     assert!(sim.inventory.craft(recipe(Item::Hatchet)), "{:?}", sim.inventory);
 
     let trunk = find(&sim, Block::is_log);
@@ -119,6 +123,7 @@ fn from_nothing_to_logs() {
 
     sim.inventory.add(Item::Hatchet, 1);
     run(&mut sim, 60 * 6, &DIG);
+    fetch(&mut sim);
     assert_eq!(sim.inventory.count(kind), of_tree, "the whole tree");
     let left = find(&sim, Block::is_log).iter().filter(|p| (p.x, p.z) == (log.x, log.z)).count();
     assert_eq!(left, 0);
@@ -251,6 +256,7 @@ fn dead_grass_gives_a_little_fiber() {
         run(&mut sim, 20, &DIG);
         run(&mut sim, 1, &IDLE);
     }
+    fetch(&mut sim);
     let fiber = sim.inventory.count(Item::Fiber);
     assert!((3..20).contains(&fiber), "{fiber}");
 }

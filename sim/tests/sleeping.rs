@@ -1,3 +1,6 @@
+mod common;
+
+use common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, DAY, Input, Item, RECIPES, Sim};
@@ -76,6 +79,7 @@ fn a_bed_is_placed_and_taken_whole() {
     for _ in 0..70 {
         sim.tick(&Input { dig: beds(&sim) > 0, ..Default::default() });
     }
+    fetch(&mut sim);
     assert_eq!((beds(&sim), sim.inventory.count(BED)), (0, 1));
 }
 
