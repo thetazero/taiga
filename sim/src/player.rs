@@ -1,5 +1,5 @@
 use crate::{Block, TICK, World};
-use glam::{Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 
 pub const WIDTH: f32 = 0.6;
 pub const HEIGHT: f32 = 1.8;
@@ -25,6 +25,10 @@ pub struct Input {
     pub walk: Vec2,
     pub jump: bool,
     pub run: bool,
+    /// Dig what's looked at. Held down until it's done.
+    pub dig: bool,
+    /// Use or place what's in hand. Held down to keep placing.
+    pub use_held: bool,
 }
 
 pub struct Player {
@@ -64,7 +68,7 @@ impl Player {
         self.previous_pos.lerp(self.pos, t) + Vec3::Y * EYE_HEIGHT
     }
 
-    fn in_water(&self, world: &World) -> bool {
+    pub(crate) fn in_water(&self, world: &World) -> bool {
         let p = (self.pos + Vec3::Y * 0.4).floor().as_ivec3();
         world.block(p.x, p.y, p.z) == Some(Block::Water)
     }
@@ -147,6 +151,14 @@ impl Player {
             }
         }
         free
+    }
+
+    /// Whether any part of the player is inside a cell.
+    pub fn overlaps(&self, cell: IVec3) -> bool {
+        let min = self.pos - Vec3::new(WIDTH / 2.0, 0.0, WIDTH / 2.0);
+        let max = self.pos + Vec3::new(WIDTH / 2.0, HEIGHT, WIDTH / 2.0);
+        let cell = cell.as_vec3();
+        min.cmplt(cell + 1.0).all() && max.cmpgt(cell).all()
     }
 
     /// Whether any part of the player is inside a solid block.

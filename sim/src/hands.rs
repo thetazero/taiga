@@ -1,0 +1,208 @@
+//! What the player does with their hands: dig, pick, place, eat and tend fires.
+
+use crate::chunk::HEIGHT;
+use crate::item::Item;
+use crate::noise::hash;
+use crate::{Block, Input, Sim, TICK};
+use glam::{IVec3, Vec3};
+
+/// How far the player can reach, in blocks.
+const REACH: f32 = 5.0;
+/// Seconds between blocks placed while the button is held.
+const PLACE_INTERVAL: f32 = 0.14;
+/// The most a campfire holds, in seconds: more than a night.
+pub const MAX_FUEL: f32 = 960.0;
+
+#[derive(Default)]
+pub struct Hands {
+    digging: Option<IVec3>,
+    /// How far along that is, 0 to 1.
+    pub progress: f32,
+    use_held: bool,
+    until_next_use: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Target {
+    pub pos: IVec3,
+    /// The cell in front of the face that's looked at.
+    pub front: IVec3,
+}
+
+/// Seconds to dig a block, by hand, and the tool that helps and how long it takes with that.
+fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
+    match block {
+        // Meant to be hopeless by hand.
+        Block::Stone => (30.0, Some((Item::Pick, 5.0))),
+        Block::SpruceLog | Block::BirchLog => (2.5, Some((Item::Axe, 0.7))),
+        Block::Planks | Block::Door | Block::OpenDoor => (1.0, Some((Item::Axe, 0.35))),
+        _ if block.is_leaves() => (0.25, None),
+        Block::BareBush | Block::Campfire | Block::LitCampfire => (0.6, None),
+        _ if block.is_plant() => (0.05, None),
+        _ => (0.8, Some((Item::Shovel, 0.25))),
+    }
+}
+
+fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
+    match block {
+        Block::Air | Block::Water => vec![],
+        Block::Grass | Block::Needles | Block::Moss => vec![(Item::Block(Block::Dirt), 1)],
+        Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
+        Block::SpruceLeaves | Block::BirchLeaves => {
+            let stick = u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3));
+            vec![(Item::Block(block), 1), (Item::Stick, stick)]
+        }
+        Block::OpenDoor => vec![(Item::Block(Block::Door), 1)],
+        Block::LitCampfire => vec![(Item::Block(Block::Campfire), 1)],
+        Block::BerryBush => vec![(Item::Berries, 3)],
+        Block::BareBush => vec![(Item::Stick, 1)],
+        Block::Mushroom => vec![(Item::Mushroom, 1)],
+        Block::Pebbles => vec![(Item::Rock, 2)],
+        _ => vec![(Item::Block(block), 1)],
+    }
+}
+
+impl Sim {
+    /// The block the player is looking at, if they can reach it.
+    pub fn target(&self) -> Option<Target> {
+        let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
+        let mut pos = eye.floor().as_ivec3();
+        let step = dir.signum().as_ivec3();
+        let per_block = dir.abs().max(Vec3::splat(1e-6)).recip();
+        // How far along the ray the next cell begins, for each axis.
+        let mut next = Vec3::ZERO;
+        for a in 0..3 {
+            let into = eye[a] - pos[a] as f32;
+            next[a] = per_block[a] * if step[a] > 0 { 1.0 - into } else { into };
+        }
+        loop {
+            let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b]))?;
+            if next[axis] > REACH {
+                return None;
+            }
+            let front = pos;
+            pos[axis] += step[axis];
+            next[axis] += per_block[axis];
+            if !matches!(self.world.at(pos)?, Block::Air | Block::Water) {
+                return Some(Target { pos, front });
+            }
+        }
+    }
+
+    pub(crate) fn use_hands(&mut self, input: &Input) {
+        let target = self.target();
+        match target {
+            Some(Target { pos, .. }) if input.dig => self.dig(pos),
+            _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
+        }
+
+        let pressed = input.use_held && !self.hands.use_held;
+        self.hands.use_held = input.use_held;
+        self.hands.until_next_use -= TICK;
+        if pressed || (input.use_held && self.hands.until_next_use <= 0.0) {
+            self.hands.until_next_use = PLACE_INTERVAL;
+            // Digging may have changed what's there.
+            self.use_held(self.target(), pressed);
+        }
+    }
+
+    fn dig(&mut self, pos: IVec3) {
+        let Some(block) = self.world.at(pos) else { return };
+        if self.hands.digging != Some(pos) {
+            (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
+        }
+        let (by_hand, tool) = dig_time(block);
+        let time = tool.filter(|t| self.inventory.count(t.0) > 0).map_or(by_hand, |t| t.1);
+        self.hands.progress += TICK / time;
+        if self.hands.progress >= 1.0 {
+            (self.hands.digging, self.hands.progress) = (None, 0.0);
+            self.gather(pos, block);
+        }
+    }
+
+    /// Remove a block and take what it's made of.
+    fn gather(&mut self, pos: IVec3, block: Block) {
+        for (item, count) in drops(block, pos) {
+            self.inventory.add(item, count);
+        }
+        self.world.set(pos, if block == Block::BerryBush { Block::BareBush } else { Block::Air });
+        self.fires.remove(&pos);
+        let above = pos + IVec3::Y;
+        if block.is_solid() && self.world.at(above).is_some_and(Block::is_plant) {
+            self.world.set(above, Block::Air);
+        }
+    }
+
+    /// `pressed` is whether the button was only just pressed, rather than held.
+    fn use_held(&mut self, target: Option<Target>, pressed: bool) {
+        let held = self.inventory.held();
+        if let Some(Target { pos, .. }) = target
+            && let Some(block) = self.world.at(pos)
+        {
+            if block.is_door() {
+                if pressed {
+                    self.toggle_door(pos, block);
+                }
+                return;
+            }
+            if block.is_campfire()
+                && let Some(item) = held
+                && let Some(fuel) = item.fuel()
+            {
+                let left = self.fires.get(&pos).copied().unwrap_or(0.0);
+                if pressed && left + fuel <= MAX_FUEL && self.inventory.take(item, 1) {
+                    self.fires.insert(pos, left + fuel);
+                    self.world.set(pos, Block::LitCampfire);
+                }
+                return;
+            }
+            if pressed && block.is_plant() && block != Block::BareBush {
+                return self.gather(pos, block);
+            }
+        }
+        let Some(item) = held else { return };
+        if let Some(food) = item.food() {
+            if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
+                self.vitals.food = (self.vitals.food + food).min(100.0);
+            }
+        } else if let (Item::Block(block), Some(target)) = (item, target) {
+            self.place(block, target);
+        }
+    }
+
+    fn place(&mut self, block: Block, target: Target) {
+        let replaces = self.world.at(target.pos).is_some_and(Block::is_plant);
+        let pos = if replaces { target.pos } else { target.front };
+        let room = |b: Block| matches!(b, Block::Air | Block::Water) || b.is_plant();
+        if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
+            return;
+        }
+        if block.is_solid() && self.player.overlaps(pos) {
+            return;
+        }
+        if block.is_campfire() {
+            let below = self.world.at(pos - IVec3::Y);
+            if self.world.at(pos) == Some(Block::Water) || !below.is_some_and(Block::is_solid) {
+                return;
+            }
+        }
+        if self.inventory.take(Item::Block(block), 1) {
+            self.world.set(pos, block);
+        }
+    }
+
+    /// Open or close a door, and those right above and below it.
+    fn toggle_door(&mut self, pos: IVec3, block: Block) {
+        let to = if block == Block::Door { Block::OpenDoor } else { Block::Door };
+        let mut doors = vec![pos];
+        for step in [IVec3::Y, IVec3::NEG_Y] {
+            doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| self.world.at(p) == Some(block)));
+        }
+        if to == Block::Door && doors.iter().any(|&p| self.player.overlaps(p)) {
+            return;
+        }
+        for p in doors {
+            self.world.set(p, to);
+        }
+    }
+}

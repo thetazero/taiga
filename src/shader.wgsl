@@ -8,6 +8,13 @@ struct Globals {
     underwater: u32,
     // Where the far view ends.
     far_distance: f32,
+    // The texture that glows.
+    fire_layer: u32,
+    fire_count: u32,
+    // The color of daylight now.
+    daylight: vec4f,
+    // Where fires burn.
+    fires: array<vec4f, 16>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -18,11 +25,11 @@ const WATER_FOG = vec3f(0.02, 0.07, 0.11);
 
 fn sky(direction: vec3f) -> vec3f {
     if globals.underwater != 0u {
-        return WATER_FOG;
+        return WATER_FOG * globals.daylight.rgb;
     }
     let horizon = vec3f(0.62, 0.73, 0.82);
     let zenith = vec3f(0.17, 0.36, 0.66);
-    return mix(horizon, zenith, pow(clamp(direction.y, 0.0, 1.0), 0.6));
+    return mix(horizon, zenith, pow(clamp(direction.y, 0.0, 1.0), 0.6)) * globals.daylight.rgb;
 }
 
 struct BlockVertex {
@@ -65,9 +72,32 @@ fn add_fog(color: vec3f, from_eye: vec3f) -> vec3f {
 
 const SUNLIGHT = vec3f(1.12, 1.06, 0.96);
 
-fn shade(in: BlockVertex, color: vec3f) -> vec3f {
+// The light of fires on a surface. Walls don't block it, but their far sides face away from it.
+fn firelight(from_eye: vec3f, normal: vec3f) -> vec3f {
+    let pos = globals.eye + from_eye;
+    var sum = 0.0;
+    for (var i = 0u; i < globals.fire_count; i++) {
+        let to = globals.fires[i].xyz - pos;
+        let distance = length(to);
+        let facing = dot(normal, to) / max(distance, 0.01);
+        let near = max(1.0 - distance / 13.0, 0.0);
+        sum += near * near * smoothstep(0.0, 0.15, facing) * (0.45 + 0.55 * facing);
+    }
+    return vec3f(1.0, 0.6, 0.28) * sum * 1.3;
+}
+
+fn normal_of(from_eye: vec3f) -> vec3f {
+    let n = normalize(cross(dpdx(from_eye), dpdy(from_eye)));
+    return select(n, -n, dot(n, from_eye) > 0.0);
+}
+
+fn shade(in: BlockVertex, color: vec3f, normal: vec3f) -> vec3f {
+    if in.layer == globals.fire_layer {
+        return color * 1.1;
+    }
     // Squared because the light values were chosen by eye, not linear.
-    return add_fog(color * in.light * in.light * SUNLIGHT, in.from_eye);
+    let light = in.light * in.light * SUNLIGHT * globals.daylight.rgb + sqrt(in.light) * firelight(in.from_eye, normal);
+    return add_fog(color * light, in.from_eye);
 }
 
 // Seen at a glancing angle, water hides what's under it and mirrors the sky.
@@ -81,21 +111,23 @@ fn mirror_sky(color: vec3f, direction: vec3f) -> vec3f {
 
 @fragment
 fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
+    let normal = normal_of(in.from_eye);
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
     if color.a < 0.5 || !is_near(in.clip, in.from_eye) {
         discard;
     }
-    return vec4f(shade(in, color.rgb), 1.0);
+    return vec4f(shade(in, color.rgb, normal), 1.0);
 }
 
 @fragment
 fn water_fragment(in: BlockVertex) -> @location(0) vec4f {
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
+    let normal = normal_of(in.from_eye);
     if !is_near(in.clip, in.from_eye) {
         discard;
     }
     let direction = normalize(in.from_eye);
-    return vec4f(shade(in, mirror_sky(color.rgb, direction)), mix(color.a, 0.95, glancing(direction)));
+    return vec4f(mirror_sky(shade(in, color.rgb, normal), direction), mix(color.a, 0.95, glancing(direction)));
 }
 
 struct FarVertex {
@@ -118,11 +150,11 @@ fn far_fragment(in: FarVertex) -> @location(0) vec4f {
     if is_near(in.clip, in.from_eye) {
         discard;
     }
-    var color = in.color.rgb;
+    var color = in.color.rgb * SUNLIGHT * globals.daylight.rgb;
     if in.color.a < 0.5 {
         color = mirror_sky(color, normalize(in.from_eye));
     }
-    return vec4f(add_fog(color * SUNLIGHT, in.from_eye), 1.0);
+    return vec4f(add_fog(color, in.from_eye), 1.0);
 }
 
 struct SkyVertex {
@@ -143,4 +175,31 @@ fn sky_vertex(@builtin(vertex_index) i: u32) -> SkyVertex {
 @fragment
 fn sky_fragment(in: SkyVertex) -> @location(0) vec4f {
     return vec4f(sky(normalize(in.direction.xyz / in.direction.w)), 1.0);
+}
+
+struct HudVertex {
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) layer: u32,
+    @location(2) @interpolate(flat) textured: u32,
+    @location(3) color: vec4f,
+}
+
+@vertex
+fn hud_vertex(@location(0) pos: vec2f, @location(1) tex: vec4u, @location(2) color: vec4f) -> HudVertex {
+    var out: HudVertex;
+    out.clip = vec4f(pos, 0.0, 1.0);
+    out.uv = vec2f(tex.xy);
+    out.layer = tex.z;
+    out.textured = tex.w;
+    out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
+    return out;
+}
+
+@fragment
+fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
+    if in.textured != 0u {
+        return in.color * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0);
+    }
+    return in.color;
 }

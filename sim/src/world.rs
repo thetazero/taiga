@@ -1,7 +1,7 @@
 use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{self, WATER_LEVEL};
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -18,6 +18,18 @@ pub struct World {
     center: Option<ChunkPos>,
     /// Still to be asked for, farthest first.
     wanted: Vec<ChunkPos>,
+    /// What isn't as it was generated, loaded or not.
+    changes: HashMap<ChunkPos, HashMap<IVec3, Block>>,
+    /// Everywhere a block was changed, oldest first.
+    log: Vec<IVec3>,
+}
+
+/// A freshly generated chunk as the player left it.
+fn changed(mut chunk: Chunk, changes: Option<&HashMap<IVec3, Block>>) -> Chunk {
+    for (p, block) in changes.into_iter().flatten() {
+        chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), *block);
+    }
+    chunk
 }
 
 const GENERATOR_THREADS: usize = 3;
@@ -49,7 +61,13 @@ impl World {
             generated,
             center: None,
             wanted: Vec::new(),
+            changes: HashMap::new(),
+            log: Vec::new(),
         }
+    }
+
+    pub fn seed(&self) -> u32 {
+        self.seed
     }
 
     pub fn load_radius(&self) -> i32 {
@@ -69,6 +87,38 @@ impl World {
         Some(chunk.get(x.rem_euclid(SIZE), y, z.rem_euclid(SIZE)))
     }
 
+    pub fn at(&self, p: IVec3) -> Option<Block> {
+        self.block(p.x, p.y, p.z)
+    }
+
+    /// Change a block, whether it's loaded or not.
+    pub fn set(&mut self, p: IVec3, block: Block) {
+        if !(0..HEIGHT).contains(&p.y) {
+            return;
+        }
+        let pos = ChunkPos::of_block(p.x, p.z);
+        self.changes.entry(pos).or_default().insert(p, block);
+        if let Some(chunk) = self.chunks.get_mut(&pos) {
+            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+            self.log.push(p);
+        }
+    }
+
+    /// Everything that isn't as it was generated.
+    pub fn changes(&self) -> impl Iterator<Item = (IVec3, Block)> {
+        self.changes.values().flatten().map(|(p, block)| (*p, *block))
+    }
+
+    /// Everywhere that a loaded block was changed, oldest first. Only ever grows.
+    pub fn log(&self) -> &[IVec3] {
+        &self.log
+    }
+
+    /// Whether there's nothing above a cell.
+    pub fn sees_sky(&self, p: IVec3) -> bool {
+        (p.y + 1..HEIGHT).all(|y| !self.block(p.x, y, p.z).is_some_and(|b| b.is_solid() || b == Block::OpenDoor))
+    }
+
     /// Whether the player is stopped here. What isn't loaded, and what's below
     /// the world, stops them, so they can't fall out of it.
     pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
@@ -82,6 +132,7 @@ impl World {
         while let Ok((pos, chunk)) = self.generated.try_recv() {
             self.pending.remove(&pos);
             if pos.distance_squared(center) <= keep {
+                let chunk = changed(chunk, self.changes.get(&pos));
                 self.chunks.insert(pos, Arc::new(chunk));
             }
         }
@@ -108,8 +159,8 @@ impl World {
     pub fn prepare(&mut self, x: i32, z: i32) -> Vec3 {
         let center = ChunkPos::of_block(x, z);
         for pos in center.within(2) {
-            let seed = self.seed;
-            self.chunks.entry(pos).or_insert_with(|| Arc::new(generate::generate(seed, pos)));
+            let (seed, changes) = (self.seed, self.changes.get(&pos));
+            self.chunks.entry(pos).or_insert_with(|| Arc::new(changed(generate::generate(seed, pos), changes)));
         }
         let top = self.chunks[&center].top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
         Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5)

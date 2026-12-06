@@ -1,7 +1,7 @@
 //! The block textures, painted in code.
 
-use taiga_sim::Block;
 use taiga_sim::noise::hash01;
+use taiga_sim::{Block, Item};
 
 pub const SIZE: usize = 16;
 
@@ -27,6 +27,19 @@ enum Layer {
     BirchBark,
     BirchEnd,
     BirchLeaves,
+    Planks,
+    Door,
+    Campfire,
+    Fire,
+    BerryBush,
+    BareBush,
+    Mushroom,
+    Pebbles,
+    Stick,
+    Berries,
+    Axe,
+    Pick,
+    Shovel,
 }
 
 use Layer::*;
@@ -34,7 +47,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 19] = [
+const LAYERS: [Layer; 32] = [
     Water,
     Stone,
     Gravel,
@@ -54,6 +67,19 @@ const LAYERS: [Layer; 19] = [
     BirchBark,
     BirchEnd,
     BirchLeaves,
+    Planks,
+    Door,
+    Campfire,
+    Fire,
+    BerryBush,
+    BareBush,
+    Mushroom,
+    Pebbles,
+    Stick,
+    Berries,
+    Axe,
+    Pick,
+    Shovel,
 ];
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
@@ -78,8 +104,72 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::SpruceLeaves => SpruceLeaves,
         Block::BirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
+        Block::Planks => Planks,
+        Block::Door | Block::OpenDoor => Door,
+        Block::Campfire => Campfire,
+        Block::LitCampfire => Fire,
+        Block::BerryBush => BerryBush,
+        Block::BareBush => BareBush,
+        Block::Mushroom => Mushroom,
+        Block::Pebbles => Pebbles,
     };
     layer as u8
+}
+
+/// The texture that glows.
+pub const FIRE: u8 = Fire as u8;
+
+/// The picture of an item.
+pub fn icon(item: Item) -> u8 {
+    let layer = match item {
+        Item::Block(block) => return layer(block, 0),
+        Item::Stick => Stick,
+        Item::Rock => Pebbles,
+        Item::Berries => Berries,
+        Item::Mushroom => Mushroom,
+        Item::Axe => Axe,
+        Item::Pick => Pick,
+        Item::Shovel => Shovel,
+    };
+    layer as u8
+}
+
+/// The small pictures, in letters that stand for colors.
+fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
+    Some(match layer {
+        Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
+        Fire => ["    f   ", "   ff   ", "  fyf f ", " ffyff  ", " fyyyff ", " fywyyf ", " bywwybb", "sSbywbSs"],
+        BerryBush => ["", "  g G   ", " gGrgGg ", "gGgGgrG ", "grGgGgGg", " GgrGgG ", "  gbGr  ", "   bb   "],
+        BareBush => ["", "  b  B  ", " g b Bg ", "  B bb B", "b Bbb B ", " b bBg  ", "  bbB   ", "   bb   "],
+        Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
+        Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
+        Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
+        Berries => ["", "    G   ", "   Gg   ", "  rr rr ", " rrRrrrR", " rrr rr ", "  rRrr  ", "   rr   "],
+        Axe => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
+        Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
+        Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        _ => return None,
+    })
+}
+
+fn sprite_color(letter: u8) -> Option<[u8; 3]> {
+    Some(match letter {
+        b'b' => [92, 68, 46],
+        b'B' => [122, 92, 62],
+        b's' => [112, 114, 118],
+        b'S' => [146, 148, 150],
+        b'g' => [62, 92, 48],
+        b'G' => [86, 116, 60],
+        b'r' => [176, 34, 44],
+        b'R' => [226, 90, 90],
+        b'm' => [158, 92, 52],
+        b'M' => [196, 134, 84],
+        b'c' => [226, 214, 190],
+        b'f' => [242, 106, 24],
+        b'y' => [255, 190, 50],
+        b'w' => [255, 244, 190],
+        _ => return None,
+    })
 }
 
 /// The overall color of a block's top.
@@ -148,7 +238,30 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     };
     let leaves = |color, holes: f32| if fine < holes { None } else { Some(rough(color, 0.35)) };
 
+    if let Some(rows) = sprite(layer) {
+        let letter = rows[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
+        return sprite_color(letter).map_or([0; 4], |color| {
+            let [r, g, b] = rough(color, 0.08);
+            [r, g, b, 255]
+        });
+    }
+
     let color = match layer {
+        Planks => {
+            let seam = y % 4 == 3 || x == [3, 11, 6, 14][y as usize / 4];
+            let board = hash01(seed + 3, 0, y / 4);
+            shade(rough([168, 130, 86], 0.07), if seam { 0.68 } else { 0.92 + 0.14 * board })
+        }
+        Door => {
+            let handle = (12..14).contains(&x) && (7..10).contains(&y);
+            let brace = y == 2 || y == 3 || y == 12 || y == 13;
+            match () {
+                _ if handle => [50, 46, 44],
+                _ if x % 4 == 3 => rough([84, 60, 38], 0.06),
+                _ if brace => rough([104, 76, 48], 0.06),
+                _ => rough([134, 98, 62], 0.08),
+            }
+        }
         Water => return [48, 88, 120, 175],
         Stone => {
             let streak = hash01(seed + 3, x / 5, y / 2);
@@ -195,6 +308,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             Some(color) => color,
             None => return [0; 4],
         },
+        _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]
 }

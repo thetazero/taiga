@@ -1,9 +1,10 @@
 //! Draws one frame to a file, without a window.
 
+use crate::hud::{self, Screen};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
-use taiga_sim::{Input, Player, Sim};
+use taiga_sim::{DAY, Input, Player, Sim};
 
 const WIDTH: u32 = 1600;
 const HEIGHT: u32 = 900;
@@ -15,6 +16,10 @@ pub struct Options {
     at: Option<(f32, f32)>,
     /// Degrees.
     look: (f32, f32),
+    /// The game to load.
+    save: Option<String>,
+    hour: Option<f32>,
+    hud: Option<Screen>,
 }
 
 impl Options {
@@ -30,6 +35,15 @@ impl Options {
                 "--screenshot" => options.file = value.clone(),
                 "--at" => options.at = Some(pair(value)?),
                 "--look" => options.look = pair(value)?,
+                "--save" => options.save = Some(value.clone()),
+                "--hour" => options.hour = Some(value.parse().ok()?),
+                "--hud" => {
+                    options.hud = Some(match value.as_str() {
+                        "play" => Screen::Playing,
+                        "craft" => Screen::Crafting(0),
+                        _ => return None,
+                    });
+                }
                 _ => return None,
             }
         }
@@ -38,14 +52,23 @@ impl Options {
 }
 
 pub fn take(options: &Options) {
-    let mut sim = Sim::new(SEED, LOAD_RADIUS);
+    let mut sim = match &options.save {
+        Some(file) => {
+            let save = std::fs::read_to_string(file).expect("couldn't read the save");
+            Sim::load(&save, LOAD_RADIUS).expect("couldn't load the save")
+        }
+        None => Sim::new(SEED, LOAD_RADIUS),
+    };
+    if let Some(hour) = options.hour {
+        sim.time = f64::from(hour) / 24.0 * DAY;
+    }
     if let Some((x, z)) = options.at {
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));
     }
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
 
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
-    let mut renderer = Renderer::new(device.clone(), queue.clone(), SEED, FORMAT, WIDTH, HEIGHT);
+    let mut renderer = Renderer::new(device.clone(), queue.clone(), sim.world.seed(), FORMAT, WIDTH, HEIGHT);
     loop {
         sim.tick(&Input::default());
         renderer.update(&sim.world, &sim.player);
@@ -67,7 +90,9 @@ pub fn take(options: &Options) {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    renderer.draw(&texture.create_view(&Default::default()), &Camera::of_player(&sim, 1.0));
+    renderer.draw(&texture.create_view(&Default::default()), &Camera::of_player(&sim, 1.0), |size, view| {
+        options.hud.map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
+    });
 
     // 1600 pixels of 4 bytes is already a multiple of the 256 that rows are aligned to.
     let bytes_per_row = WIDTH * 4;

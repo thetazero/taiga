@@ -1,6 +1,7 @@
 //! Draws the simulation. Only ever reads it.
 
 use crate::far::{self, Far};
+use crate::hud;
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::textures;
 use glam::{IVec3, Mat4, Vec3, Vec4};
@@ -15,6 +16,8 @@ use wgpu::util::DeviceExt;
 const FIELD_OF_VIEW: f32 = 70.0;
 const SAMPLES: u32 = 4;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// How many fires give light. The shader knows this too.
+const MAX_FIRES: usize = 16;
 const MESH_THREADS: usize = 3;
 const MAX_MESHING: usize = 24;
 /// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
@@ -39,6 +42,10 @@ pub struct Camera {
     pub eye: Vec3,
     pub direction: Vec3,
     pub underwater: bool,
+    /// The color of daylight.
+    pub daylight: Vec3,
+    /// Where fires burn, nearest first.
+    pub fires: Vec<Vec3>,
 }
 
 impl Camera {
@@ -47,8 +54,46 @@ impl Camera {
         let eye = sim.player.eye(t);
         let p = eye.floor().as_ivec3();
         let in_water = sim.world.block(p.x, p.y, p.z) == Some(Block::Water);
-        Self { eye, direction: sim.player.look_direction(), underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875 }
+        let mut fires: Vec<_> = sim.fires.keys().map(|p| p.as_vec3() + Vec3::new(0.5, 0.6, 0.5)).collect();
+        fires.sort_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+        fires.truncate(MAX_FIRES);
+        Self {
+            eye,
+            direction: sim.player.look_direction(),
+            underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
+            daylight: daylight(sim.hour()),
+            fires,
+        }
     }
+
+    /// From the world to the screen.
+    fn view(&self, aspect: f32) -> View {
+        // Depth is 1 up close and 0 infinitely far, which keeps it precise in the distance.
+        let projection =
+            glam::camera::rh::proj::directx::perspective_infinite_reverse(FIELD_OF_VIEW.to_radians(), aspect, 0.05);
+        let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.direction, Vec3::Y);
+        View {
+            view_proj: projection * turn * Mat4::from_translation(-self.eye),
+            unproject: (projection * turn).inverse(),
+        }
+    }
+}
+
+struct View {
+    view_proj: Mat4,
+    unproject: Mat4,
+}
+
+/// The color of daylight at a time of day.
+fn daylight(hour: f32) -> Vec3 {
+    // How high the sun is: up from about 5:30 to 20:30.
+    let sun = ((hour - 13.0) / 24.0 * std::f32::consts::TAU).cos() + 0.38;
+    let ramp = |from: f32, to: f32| {
+        let t = ((sun - from) / (to - from)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let (night, dusk, day) = (Vec3::new(0.04, 0.055, 0.095), Vec3::new(0.5, 0.3, 0.24), Vec3::ONE);
+    night.lerp(dusk, ramp(-0.22, 0.06)).lerp(day, ramp(0.0, 0.4))
 }
 
 #[repr(C)]
@@ -60,7 +105,10 @@ struct Globals {
     near_distance: f32,
     underwater: u32,
     far_distance: f32,
-    padding: [u32; 2],
+    fire_layer: u32,
+    fire_count: u32,
+    daylight: Vec4,
+    fires: [Vec4; MAX_FIRES],
 }
 
 #[derive(Default)]
@@ -89,6 +137,7 @@ pub struct Renderer {
     water_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     far_pipeline: wgpu::RenderPipeline,
+    hud_pipeline: wgpu::RenderPipeline,
     /// The same for every chunk: two triangles per four vertices.
     indices: wgpu::Buffer,
     /// How many faces `indices` is enough for.
@@ -99,6 +148,10 @@ pub struct Renderer {
     near_distance: f32,
     near_settled: bool,
     meshing: HashSet<ChunkPos>,
+    /// Chunks whose mesh is out of date.
+    stale: HashSet<ChunkPos>,
+    /// How much of the world's log of changes has been seen.
+    log_seen: usize,
     mesh_requests: Sender<MeshRequest>,
     meshes: Receiver<(ChunkPos, Mesh)>,
 }
@@ -135,6 +188,7 @@ impl Renderer {
             water_pipeline: pipelines.make(Kind::Water),
             sky_pipeline: pipelines.make(Kind::Sky),
             far_pipeline: pipelines.make(Kind::Far),
+            hud_pipeline: pipelines.make(Kind::Hud),
             indices: face_indices(&device, index_faces),
             index_faces,
             chunks: HashMap::new(),
@@ -142,6 +196,8 @@ impl Renderer {
             near_distance: 0.0,
             near_settled: false,
             meshing: HashSet::new(),
+            stale: HashSet::new(),
+            log_seen: 0,
             mesh_requests,
             meshes,
             device,
@@ -186,6 +242,25 @@ impl Renderer {
         self.near_distance = reach.min(self.near_distance + NEAR_GROWTH);
         self.near_settled = self.near_distance == most;
 
+        // Blocks also decide how those next to them look, which can be in the next chunk.
+        for p in &world.log()[self.log_seen..] {
+            for (dx, dz) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
+                self.stale.insert(ChunkPos::of_block(p.x + dx, p.z + dz));
+            }
+        }
+        self.log_seen = world.log().len();
+        self.stale.retain(|pos| self.chunks.contains_key(pos) || self.meshing.contains(pos));
+        for pos in self.stale.clone() {
+            // One at a time, or an older mesh might arrive last.
+            if !self.meshing.contains(&pos)
+                && let Some(neighborhood) = Neighborhood::of(world, pos)
+            {
+                self.stale.remove(&pos);
+                self.meshing.insert(pos);
+                self.mesh_requests.send((pos, neighborhood)).expect("the mesh threads outlive the renderer");
+            }
+        }
+
         for pos in nearby {
             if self.meshing.len() >= MAX_MESHING {
                 break;
@@ -202,30 +277,37 @@ impl Renderer {
 
     /// Whether every chunk that can be drawn, will be.
     pub fn is_settled(&self) -> bool {
-        self.meshing.is_empty() && self.near_settled && self.far.is_settled()
+        self.meshing.is_empty() && self.stale.is_empty() && self.near_settled && self.far.is_settled()
     }
 
     fn upload(&mut self, vertices: &[Vertex]) -> Option<Faces> {
         upload(&self.device, &mut self.indices, &mut self.index_faces, vertices)
     }
 
-    pub fn draw(&self, target: &wgpu::TextureView, camera: &Camera) {
+    /// `hud` makes what goes on top.
+    pub fn draw(
+        &mut self,
+        target: &wgpu::TextureView,
+        camera: &Camera,
+        hud: impl FnOnce((u32, u32), &Mat4) -> Vec<hud::Vertex>,
+    ) {
         let aspect = self.size.0 as f32 / self.size.1 as f32;
-        // Depth is 1 up close and 0 infinitely far, which keeps it precise in the distance.
-        let projection =
-            glam::camera::rh::proj::directx::perspective_infinite_reverse(FIELD_OF_VIEW.to_radians(), aspect, 0.05);
-        let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, camera.direction, Vec3::Y);
-        let view_proj = projection * turn * Mat4::from_translation(-camera.eye);
+        let View { view_proj, unproject } = camera.view(aspect);
         let globals = Globals {
             view_proj,
-            unproject: (projection * turn).inverse(),
+            unproject,
             eye: camera.eye,
             near_distance: self.near_distance,
             underwater: camera.underwater.into(),
             far_distance: far::DISTANCE,
-            padding: [0; 2],
+            fire_layer: textures::FIRE.into(),
+            fire_count: camera.fires.len() as u32,
+            daylight: camera.daylight.extend(0.0),
+            fires: std::array::from_fn(|i| camera.fires.get(i).map_or(Vec4::ZERO, |f| f.extend(0.0))),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        let hud = hud(self.size, &view_proj);
+        let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
 
         let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(bounds(**pos), &view_proj)).collect();
         // Nearest first, so that the GPU can skip what they hide.
@@ -274,6 +356,22 @@ impl Renderer {
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
+        }
+        if let Some(hud) = hud {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.hud_pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_vertex_buffer(0, hud.vertices.slice(..));
+            pass.draw_indexed(0..hud.count * 6, 0, 0..1);
         }
         self.queue.submit([encoder.finish()]);
     }
@@ -464,6 +562,7 @@ enum Kind {
     Water,
     Sky,
     Far,
+    Hud,
 }
 
 struct Pipelines<'a> {
@@ -489,16 +588,19 @@ impl<'a> Pipelines<'a> {
             Kind::Water => ("block_vertex", "water_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
             Kind::Sky => ("sky_vertex", "sky_fragment"),
+            Kind::Hud => ("hud_vertex", "hud_fragment"),
         };
-        let (array_stride, attributes) = if kind == Kind::Far {
-            (size_of::<far::Vertex>(), wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4])
-        } else {
-            (size_of::<Vertex>(), wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4])
+        let (array_stride, attributes): (_, &[wgpu::VertexAttribute]) = match kind {
+            Kind::Far => (size_of::<far::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4]),
+            Kind::Hud => {
+                (size_of::<hud::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint8x4, 2 => Unorm8x4])
+            }
+            _ => (size_of::<Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4]),
         };
         let vertices = Some(wgpu::VertexBufferLayout {
             array_stride: array_stride as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &attributes,
+            attributes,
         });
         let opaque = matches!(kind, Kind::Solid | Kind::Far);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -515,21 +617,25 @@ impl<'a> Pipelines<'a> {
                 cull_mode: opaque.then_some(wgpu::Face::Back),
                 ..Default::default()
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
+            // The HUD goes straight onto the finished picture.
+            depth_stencil: (kind != Kind::Hud).then(|| wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(opaque),
                 depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+            multisample: wgpu::MultisampleState {
+                count: if kind == Kind::Hud { 1 } else { SAMPLES },
+                ..Default::default()
+            },
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
                 entry_point: Some(fragment),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.format,
-                    blend: (kind == Kind::Water).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: matches!(kind, Kind::Water | Kind::Hud).then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),

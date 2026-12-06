@@ -10,7 +10,7 @@ What it is and what v0 contains: [`docs/design.md`](docs/design.md).
 cargo run --release
 ```
 
-Needs [Rust](https://rustup.rs). Click the window to start.
+Needs [Rust](https://rustup.rs). Click the window to start. The game is saved in `saves/`, every minute and whenever it's paused or closed.
 
 | | |
 |---|---|
@@ -18,5 +18,9 @@ Needs [Rust](https://rustup.rs). Click the window to start.
 | W A S D | Walk |
 | Left Shift | Run |
 | Space | Jump, or swim up |
-| Esc | Let go of the mouse |
+| Left mouse button | Dig, held down |
+| Right mouse button | Place, eat, pick, open a door, or feed a fire |
+| Scroll, or 1 to 9 | Choose what's in hand |
+| E | Craft |
+| Esc | Pause |
 | F11 | Full screen |

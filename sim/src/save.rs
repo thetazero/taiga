@@ -1,0 +1,95 @@
+//! Saving: the player, and what they changed in the world, as lines of text.
+
+use crate::item::Item;
+use crate::{Block, Player, Sim, World};
+use glam::{IVec3, Vec3};
+use std::fmt::Write;
+
+const VERSION: &str = "taiga 1";
+
+impl Sim {
+    pub fn save(&self) -> String {
+        let mut out = format!("{VERSION}\nseed {}\ntime {}\n", self.world.seed(), self.time);
+        let (p, v) = (&self.player, &self.vitals);
+        let mut line = |args: std::fmt::Arguments| writeln!(out, "{args}").expect("strings don't fail");
+        line(format_args!("player {} {} {} {} {}", p.pos.x, p.pos.y, p.pos.z, p.yaw, p.pitch));
+        line(format_args!("vitals {} {} {}", v.health, v.warmth, v.food));
+        if let Some(death) = self.death {
+            line(format_args!("dead {death}"));
+        }
+        for (item, count) in self.inventory.stacks() {
+            line(format_args!("item {count} {}", item.name()));
+        }
+        line(format_args!("selected {}", self.inventory.selected()));
+        for (p, fuel) in &self.fires {
+            line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
+        }
+        for (p, block) in self.world.changes() {
+            line(format_args!("block {} {} {} {}", p.x, p.y, p.z, block.name()));
+        }
+        // So that a file that was cut short is noticed.
+        line(format_args!("end"));
+        out
+    }
+
+    pub fn load(save: &str, load_radius: i32) -> Result<Self, String> {
+        let mut lines = save.lines();
+        if lines.next() != Some(VERSION) {
+            return Err("not a save of this version".into());
+        }
+        let seed = lines.next().and_then(|l| l.strip_prefix("seed ")?.parse().ok()).ok_or("no seed")?;
+        let mut sim = Self::empty(World::new(seed, load_radius), Player::at(Vec3::ZERO));
+        let mut ended = false;
+        for line in lines {
+            sim.load_line(line, &mut ended).ok_or_else(|| format!("can't make sense of \"{line}\""))?;
+        }
+        if !ended {
+            return Err("it's incomplete".into());
+        }
+        let p = sim.player.pos;
+        sim.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
+        Ok(sim)
+    }
+
+    fn load_line(&mut self, line: &str, ended: &mut bool) -> Option<()> {
+        let (kind, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let numbers =
+            |s: &str| s.split(' ').map(|n| n.parse().ok().filter(|n: &f32| n.is_finite())).collect::<Option<Vec<_>>>();
+        let place = |s: &str| {
+            let mut parts = s.splitn(4, ' ');
+            let mut number = || parts.next()?.parse::<i32>().ok();
+            let p = IVec3::new(number()?, number()?, number()?);
+            Some((p, parts.next()?.to_string()))
+        };
+        match kind {
+            "time" => self.time = rest.parse().ok()?,
+            "player" => {
+                let [x, y, z, yaw, pitch] = numbers(rest)?[..] else { return None };
+                let pos = Vec3::new(x, y, z);
+                self.player = Player { pos, previous_pos: pos, yaw, pitch, ..Player::at(pos) };
+            }
+            "vitals" => {
+                let [health, warmth, food] = numbers(rest)?[..] else { return None };
+                (self.vitals.health, self.vitals.warmth, self.vitals.food) = (health, warmth, food);
+            }
+            // Vitals tell again what of.
+            "dead" => self.vitals.health = 0.0,
+            "item" => {
+                let (count, name) = rest.split_once(' ')?;
+                self.inventory.add(Item::named(name)?, count.parse().ok()?);
+            }
+            "selected" => self.inventory.select(rest.parse().ok()?),
+            "fire" => {
+                let (p, fuel) = place(rest)?;
+                self.fires.insert(p, fuel.parse().ok()?);
+            }
+            "block" => {
+                let (p, name) = place(rest)?;
+                self.world.set(p, Block::named(&name)?);
+            }
+            "end" => *ended = true,
+            _ => return None,
+        }
+        Some(())
+    }
+}
