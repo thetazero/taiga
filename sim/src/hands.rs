@@ -1,7 +1,7 @@
 //! What the player does with their hands: dig, pick, place, eat and tend fires.
 
 use crate::chunk::HEIGHT;
-use crate::food::HANDFUL;
+use crate::food::{Batch, HANDFUL};
 use crate::item::Item;
 use crate::litter::Litter;
 use crate::noise::hash;
@@ -260,7 +260,8 @@ impl Sim {
                 uses = self.fell(tree);
             } else if buried > 0 {
                 self.sound_broken(sounds_like, pos);
-                self.inventory.add(Item::Block(Block::Snow1), 1);
+                let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
+                self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
                 self.world.bury(pos, buried - 1);
                 // So that it's drawn anew, and saved.
                 if tree.is_some() {
@@ -275,7 +276,9 @@ impl Sim {
                 }
             } else {
                 self.sound_broken(block, pos);
-                self.gather(pos, block);
+                for (item, batch) in self.gather(pos, block) {
+                    self.drop_item(item, batch, pos.as_vec3() + 0.5);
+                }
             }
             if let Some((tool, _)) = with {
                 self.inventory.wear(tool, uses);
@@ -291,16 +294,17 @@ impl Sim {
         }
     }
 
-    /// Remove a block and take what it's made of.
-    fn gather(&mut self, mut pos: IVec3, mut block: Block) {
+    /// Remove a block. Returns what it gives.
+    fn gather(&mut self, mut pos: IVec3, mut block: Block) -> Vec<(Item, Batch)> {
         // All of grass, whichever part was cut.
         if let Some(bottom) = self.under_grass_top(pos) {
             pos.y -= 1;
             block = bottom;
         }
-        self.take_stored(pos, u32::MAX);
-        for (item, count) in drops(block, pos) {
-            self.inventory.add(item, count);
+        let mut given: Vec<_> =
+            drops(block, pos).into_iter().map(|(item, count)| (item, Batch { rot: 0.0, count })).collect();
+        if let Some(stored) = self.crates.remove(&pos) {
+            given.extend(stored.pile.batches().iter().map(|&batch| (stored.item, batch)));
         }
         let left = match (block.snow(), block.snowy_grass()) {
             (Some((layers, packed)), _) => Block::of_snow(layers - 1, packed),
@@ -319,6 +323,7 @@ impl Sim {
             }
             self.world.bury(above, 0);
         }
+        given
     }
 
     /// The bottom of the grass that a cell has the top of, unless snow buried it.
@@ -379,7 +384,11 @@ impl Sim {
                 || (block.is_crop() && block != Block::RipeBarley);
             if pressed && block.is_plant() && block != Block::BareBush && !only_dug {
                 self.block_noise(Sound::Break, block, pos);
-                return self.gather(pos, block);
+                // Picked by hand, so that's where it goes.
+                for (item, batch) in self.gather(pos, block) {
+                    self.inventory.add_food(item, batch);
+                }
+                return;
             }
         }
         let Some(item) = held else { return };

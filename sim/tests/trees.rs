@@ -1,5 +1,8 @@
 //! Trunks that don't fill their cell, and dead wood.
 
+mod common;
+
+use common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::generate::{self, Species, TREE_CELL, Tree};
 use taiga_sim::{Block, Input, Inventory, Item, RECIPES, Sim};
@@ -128,6 +131,7 @@ fn a_birch_in_snow_is_still_a_tree() {
     sim.inventory.add(Item::Hatchet, 1);
     look_at(&mut sim, (base + IVec3::Y).as_vec3() + 0.5);
     run(&mut sim, 60 * 6, &DIG);
+    fetch(&mut sim);
     assert!(sim.inventory.count(Item::Block(Block::ThinBirchLog)) > 5, "the whole tree");
     assert_eq!(sim.world.at(base), Some(Block::of_snow(buried, false)));
 }

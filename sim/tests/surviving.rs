@@ -1,3 +1,6 @@
+mod common;
+
+use common::fetch;
 use glam::IVec3;
 use taiga_sim::heat::Open;
 use taiga_sim::litter::Litter;
@@ -211,6 +214,7 @@ fn digs_crafts_and_places() {
     for _ in 0..60 {
         sim.tick(&dig);
     }
+    fetch(&mut sim);
     assert_eq!((sim.world.at(feet - IVec3::Y), sim.inventory.count(Item::Rock)), (Some(Block::Air), 1));
 
     (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
@@ -223,6 +227,7 @@ fn digs_crafts_and_places() {
     for _ in 0..60 {
         sim.tick(&dig);
     }
+    fetch(&mut sim);
     assert_eq!(sim.inventory.count(Item::Block(Block::SpruceLog)), 1, "only the log, as it's no tree");
     sim.inventory.add(Item::Block(Block::SpruceLog), 4);
     sim.inventory.add(Item::Fiber, 20);
@@ -450,6 +455,7 @@ fn logs_point_away_from_what_they_are_placed_against() {
             sim.tick(&Input { dig: true, ..Default::default() });
         }
         assert_eq!(sim.world.at(placed[0].0), Some(Air));
+        fetch(&mut sim);
         assert_eq!(sim.inventory.count(Item::Block(upright)), 4, "it's the same item again");
     }
 }

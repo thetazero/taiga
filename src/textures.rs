@@ -342,6 +342,12 @@ pub fn icon(item: Item) -> u8 {
     layer as u8
 }
 
+/// Whether an item looks like a whole block, rather than its picture.
+pub fn is_cube(item: Item) -> bool {
+    matches!(item, Item::Block(block) if (block.is_solid() || block.is_snow()) && icon(item) == layer(block, 0))
+        && sprite(LAYERS[usize::from(icon(item))]).is_none()
+}
+
 /// The small pictures, in letters that stand for colors.
 fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
     Some(match layer {

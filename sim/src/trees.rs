@@ -1,6 +1,7 @@
 //! What trees give: sticks that fall from them, and logs when they're felled.
 
 use crate::chunk::HEIGHT;
+use crate::food::Batch;
 use crate::generate::{self, TREE_CELL, Tree};
 use crate::item::Item;
 use crate::noise::{hash, hash01};
@@ -121,6 +122,7 @@ impl Sim {
     /// Take down a whole tree: its logs, and sticks from its branches. Returns how many logs that was.
     pub(crate) fn fell(&mut self, tree: &Tree) -> u32 {
         self.make_noise(Sound::TreeFalls, IVec3::new(tree.x, tree.y + 2, tree.z).as_vec3() + 0.5);
+        let one = Batch { rot: 0.0, count: 1 };
         let mut logs = 0;
         let mut removed = Vec::new();
         for y in 1..=tree.height {
@@ -130,7 +132,7 @@ impl Sim {
                 && !self.world.is_placed(p)
             {
                 logs += 1;
-                self.inventory.add(Item::Block(block), 1);
+                self.drop_item(Item::Block(block), one, p.as_vec3() + 0.5);
                 removed.push(p);
             }
         }
@@ -147,8 +149,9 @@ impl Sim {
         }
         leaves.retain(|&p| self.world.at(p).is_some_and(Block::is_leaves) && !self.world.is_placed(p));
         for &p in &leaves {
-            let stick = hash(p.y as u32, p.x, p.z).is_multiple_of(LEAVES_PER_STICK);
-            self.inventory.add(Item::Stick, u32::from(stick));
+            if hash(p.y as u32, p.x, p.z).is_multiple_of(LEAVES_PER_STICK) {
+                self.drop_item(Item::Stick, one, p.as_vec3() + 0.5);
+            }
         }
         removed.extend(leaves);
         for p in removed {

@@ -7,7 +7,7 @@ use crate::hud;
 use crate::light::{self, Lights};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::textures;
-use crate::{animals, crates};
+use crate::{animals, crates, drops};
 use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -65,8 +65,8 @@ pub struct Camera {
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
     pub animals: Vec<Vertex>,
-    /// What's in crates.
-    pub food: Vec<Vertex>,
+    /// What's in crates, and lying around.
+    pub items: Vec<Vertex>,
 }
 
 impl Camera {
@@ -91,7 +91,7 @@ impl Camera {
             cold: Cold::of_player(sim, t),
             flakes: flakes::paint(sim, lights, eye, t),
             animals: animals::paint(sim, lights, t),
-            food: crates::paint(sim, lights, eye),
+            items: [crates::paint(sim, lights, eye), drops::paint(sim, lights, eye, t)].concat(),
         }
     }
 
@@ -438,7 +438,7 @@ impl Renderer {
         let flakes = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flakes);
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
-        let food = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.food);
+        let items = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.items);
 
         let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(bounds(**pos), &view_proj)).collect();
         // Nearest first, so that the GPU can skip what they hide.
@@ -480,7 +480,7 @@ impl Renderer {
                 draw(&mut pass, &chunk.solid);
             }
             draw(&mut pass, &animals);
-            draw(&mut pass, &food);
+            draw(&mut pass, &items);
             draw(&mut pass, &flakes);
             pass.set_pipeline(&self.far_pipeline);
             for (_, tile) in self.far.shown().filter(|(pos, _)| is_visible(pos.bounds(), &view_proj)) {
