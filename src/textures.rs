@@ -70,6 +70,7 @@ enum Layer {
     FrozenBarley,
     Twig,
     Fiber,
+    Cracks,
 }
 
 use Layer::*;
@@ -77,7 +78,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 62] = [
+const LAYERS: [Layer; 63] = [
     Water,
     Stone,
     Gravel,
@@ -140,6 +141,7 @@ const LAYERS: [Layer; 62] = [
     FrozenBarley,
     Twig,
     Fiber,
+    Cracks,
 ];
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
@@ -208,6 +210,19 @@ pub fn snowy_grass(above: Block) -> u8 {
 /// The texture that glows.
 pub const FIRE: u8 = Fire as u8;
 
+/// Not a picture: the alpha of each pixel is how far along breaking a block is when it cracks.
+/// It's 1 where it never does.
+pub const CRACKS: u8 = Cracks as u8;
+
+/// The texture of something under a block that falls apart pixel by pixel as it's broken, instead of cracking.
+pub fn crumbling(block: Block, above: Block) -> Option<u8> {
+    if block.snowy_grass().is_some() {
+        return Some(snowy_grass(above));
+    }
+    let crumbles = block.is_leaves() || block.is_campfire() || (block.is_plant() && block != Block::Pebbles);
+    crumbles.then(|| layer(block, 0))
+}
+
 /// The texture that turns yellow in autumn.
 pub const TURNING: u8 = BirchLeaves as u8;
 
@@ -242,7 +257,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
         Fire => ["    f   ", "   ff   ", "  fyf f ", " ffyff  ", " fyyyff ", " fywyyf ", " bywwybb", "sSbywbSs"],
         BerryBush => ["", "  g G   ", " gGrgGg ", "gGgGgrG ", "grGgGgGg", " GgrGgG ", "  gbGr  ", "   bb   "],
-        BareBush => ["", "  b  B  ", " g b Bg ", "  B bb B", "b Bbb B ", " b bBg  ", "  bbB   ", "   bb   "],
+        // Snow can hide any of it from the bottom up, so each bit is joined to what's under or next to it.
+        BareBush => ["", " b  B   ", " b  B g ", " Bb B Bb", " bb bbBg", "  bBbbb ", "  bbBb  ", "   bb   "],
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
         Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
@@ -329,6 +345,39 @@ fn halve(image: &Image, thin: bool) -> Image {
         .collect()
 }
 
+/// How far along breaking a block is when a pixel cracks, if it does. Cracks spread from the middle, and fork.
+fn cracks_when(x: i32, y: i32) -> Option<f32> {
+    const MAIN: i32 = 5;
+    /// Steps of half a pixel.
+    const LENGTH: i32 = 24;
+    let mut first: Option<f32> = None;
+    let mut spread = |crack: i32, mut at: (f32, f32), mut angle: f32, start: i32| {
+        let mut path = Vec::new();
+        for step in start..LENGTH {
+            if (at.0.floor() as i32, at.1.floor() as i32) == (x, y) {
+                let when = 0.9 * (step + 1) as f32 / LENGTH as f32;
+                first = Some(first.map_or(when, |f| f.min(when)));
+            }
+            path.push((at, angle));
+            // Zigzags, a few steps at a time.
+            let bend = if step % 4 == 3 { (hash01(91, crack, step) - 0.5) * 1.8 } else { 0.0 };
+            angle += bend;
+            at = (at.0 + angle.cos() * 0.5, at.1 + angle.sin() * 0.5);
+        }
+        path
+    };
+    for i in 0..MAIN {
+        let angle = (i as f32 + 0.7 * hash01(90, i, 0)) / MAIN as f32 * std::f32::consts::TAU;
+        let path = spread(i, (7.8, 7.8), angle, 0);
+        for (fork, step) in [(1, 8), (2, 14)] {
+            let (at, angle) = path[step as usize];
+            let side = if (i + fork) % 2 == 0 { 1.0 } else { -1.0 };
+            spread(i + fork * MAIN, at, angle + side, step);
+        }
+    }
+    first
+}
+
 /// For grass and barley: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
 fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
     Some(match layer {
@@ -366,7 +415,7 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
         (9.0, 7, [64, 112, 38], [112, 178, 64]),
         (14.0, 8, [70, 112, 40], [132, 178, 70]),
         (16.0, 8, [150, 124, 56], [214, 178, 88]),
-        (12.0, 7, [112, 118, 122], [176, 190, 204]),
+        (15.0, 7, [104, 94, 74], [158, 160, 150]),
     ][stage];
     // The shortest with seeds, how far up those are, and their color.
     let seeds = match stage {
@@ -376,13 +425,16 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     };
     let blade = |i: i32| {
         let random = |salt: u32| hash01(0x6A55 + salt, i, stage as i32);
-        let height = tall * if i == 0 { 1.0 } else { 0.5 + 0.5 * random(0) };
+        // Frozen barley stands stiff, so that what's above snow doesn't look like it floats.
+        let stiff = stage == 9;
+        let shortest = if stiff { 0.75 } else { 0.5 };
+        let height = tall * if i == 0 { 1.0 } else { shortest + (1.0 - shortest) * random(0) };
         let along = (up as f32 + 0.5) / height;
         if along > 1.0 {
             return None;
         }
         let root = (i as f32 + 0.2 + 0.6 * random(1)) / count as f32 * 12.0 + 2.0;
-        let lean = (random(2) - 0.5) * (4.0 + tall * 0.2);
+        let lean = (random(2) - 0.5) * if stiff { 2.0 } else { 4.0 + tall * 0.2 };
         // Wide enough to meet the row below.
         let middle = |up: i32| root + lean * ((up as f32 + 0.5) / height).powi(2);
         let (here, below) = (middle(up), middle((up - 1).max(0)));
@@ -458,6 +510,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 _ => rough([134, 98, 62], 0.08),
             }
         }
+        Cracks => return [0, 0, 0, cracks_when(x, y).map_or(255, |when| (when * 255.0) as u8)],
         Water => return [46, 74, 90, 175],
         Stone => {
             let streak = hash01(seed + 3, x / 5, y / 2);
