@@ -290,6 +290,30 @@ fn hunger_kills_and_food_helps() {
 }
 
 /// From nothing to a campfire and tools, with what's really gathered.
+fn hold(sim: &mut Sim, item: Item) {
+    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item));
+    sim.inventory.select(slot.expect("it's carried"));
+    assert_eq!(sim.inventory.held(), Some(item));
+}
+
+/// Or else the last moment of digging could be done with something that doesn't wear.
+#[test]
+fn changing_tools_starts_digging_over() {
+    let mut sim = at_hour(12.0);
+    build(&mut sim, IVec3::new(3, 3, 3), Block::Planks, Block::Stone);
+    sim.inventory.add(Item::Pick, 1);
+    wait(&mut sim, 0.1);
+    sim.player.pitch = -1.5;
+    let dig = Input { dig: true, ..Default::default() };
+    for _ in 0..60 * 4 {
+        sim.tick(&dig);
+    }
+    assert!(sim.hands.progress > 0.5);
+    sim.inventory.select(1);
+    sim.tick(&dig);
+    assert!(sim.hands.progress < 0.1);
+}
+
 #[test]
 fn digs_crafts_and_places() {
     let mut sim = at_hour(12.0);
@@ -316,9 +340,17 @@ fn digs_crafts_and_places() {
     assert_eq!(sim.inventory.count(Item::Block(Block::SpruceLog)), 0, "not by hand");
     assert_eq!(sim.hands.needs, Some(Item::Hatchet));
     sim.inventory.add(Item::Hatchet, 1);
+    assert_ne!(sim.inventory.held(), Some(Item::Hatchet));
+    for _ in 0..60 * 4 {
+        sim.tick(&dig);
+    }
+    assert_eq!(sim.hands.needs, Some(Item::Hatchet), "it has to be in hand");
+    assert_eq!(sim.inventory.condition(Item::Hatchet), Some(1.0));
+    hold(&mut sim, Item::Hatchet);
     for _ in 0..60 {
         sim.tick(&dig);
     }
+    assert!(sim.inventory.condition(Item::Hatchet).unwrap() < 1.0);
     fetch(&mut sim);
     assert_eq!(sim.inventory.count(Item::Block(Block::SpruceLog)), 1, "only the log, as it's no tree");
     sim.inventory.add(Item::Block(Block::SpruceLog), 4);
@@ -334,9 +366,7 @@ fn digs_crafts_and_places() {
         assert!(sim.inventory.count(item) > 0, "no {item:?}: {:?}", sim.inventory);
     }
 
-    let planks =
-        sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Block(Block::Planks))).unwrap();
-    sim.inventory.select(planks);
+    hold(&mut sim, Item::Block(Block::Planks));
     let before = sim.inventory.count(Item::Block(Block::Planks));
     sim.player.yaw = std::f32::consts::FRAC_PI_2;
     let front = sim.target().unwrap().front;
@@ -511,8 +541,7 @@ fn logs_point_away_from_what_they_are_placed_against() {
         sim.player.pos = feet.as_vec3() + glam::Vec3::new(1.5, 0.0, 1.5);
         sim.inventory.add(Item::Hatchet, 1);
         sim.inventory.add(Item::Block(upright), 9);
-        let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Block(upright)));
-        sim.inventory.select(slot.unwrap());
+        hold(&mut sim, Item::Block(upright));
         wait(&mut sim, 0.1);
         let (east, south) = (std::f32::consts::FRAC_PI_2, std::f32::consts::PI);
         let looks = [(east, 0.0, x), (south, 0.0, z), (-east, 0.0, x), (0.0, 0.0, z), (0.0, 1.5, upright)];
@@ -543,6 +572,7 @@ fn logs_point_away_from_what_they_are_placed_against() {
 
         assert_eq!(sim.inventory.count(Item::Block(upright)), 3);
         (sim.player.yaw, sim.player.pitch) = (east, 0.0);
+        hold(&mut sim, Item::Hatchet);
         for _ in 0..60 {
             sim.tick(&Input { dig: true, ..Default::default() });
         }
