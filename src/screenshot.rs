@@ -45,7 +45,7 @@ pub fn take(options: &Options) {
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
 
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
-    let mut renderer = Renderer::new(device.clone(), queue.clone(), FORMAT, WIDTH, HEIGHT);
+    let mut renderer = Renderer::new(device.clone(), queue.clone(), SEED, FORMAT, WIDTH, HEIGHT);
     loop {
         sim.tick(&Input::default());
         renderer.update(&sim.world, &sim.player);

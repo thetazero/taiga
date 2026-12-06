@@ -1,8 +1,9 @@
 //! Draws the simulation. Only ever reads it.
 
+use crate::far::{self, Far};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::textures;
-use glam::{Mat4, Vec3, Vec4};
+use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -16,6 +17,8 @@ const SAMPLES: u32 = 4;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const MESH_THREADS: usize = 3;
 const MAX_MESHING: usize = 24;
+/// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
+const NEAR_GROWTH: f32 = 2.0;
 
 pub fn open_gpu(
     instance: &wgpu::Instance,
@@ -36,8 +39,6 @@ pub struct Camera {
     pub eye: Vec3,
     pub direction: Vec3,
     pub underwater: bool,
-    /// In blocks.
-    pub view_distance: f32,
 }
 
 impl Camera {
@@ -46,13 +47,7 @@ impl Camera {
         let eye = sim.player.eye(t);
         let p = eye.floor().as_ivec3();
         let in_water = sim.world.block(p.x, p.y, p.z) == Some(Block::Water);
-        Self {
-            eye,
-            direction: sim.player.look_direction(),
-            underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
-            // The outermost chunks aren't drawn, because their neighbors aren't loaded.
-            view_distance: ((sim.world.load_radius() - 2) * SIZE) as f32,
-        }
+        Self { eye, direction: sim.player.look_direction(), underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875 }
     }
 }
 
@@ -62,9 +57,10 @@ struct Globals {
     view_proj: Mat4,
     unproject: Mat4,
     eye: Vec3,
-    view_distance: f32,
+    near_distance: f32,
     underwater: u32,
-    padding: [u32; 3],
+    far_distance: f32,
+    padding: [u32; 2],
 }
 
 #[derive(Default)]
@@ -92,18 +88,30 @@ pub struct Renderer {
     solid_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
+    far_pipeline: wgpu::RenderPipeline,
     /// The same for every chunk: two triangles per four vertices.
     indices: wgpu::Buffer,
     /// How many faces `indices` is enough for.
     index_faces: u32,
     chunks: HashMap<ChunkPos, ChunkBuffers>,
+    far: Far<Option<Faces>>,
+    /// Where chunks give way to the far view, in blocks from the eye.
+    near_distance: f32,
+    near_settled: bool,
     meshing: HashSet<ChunkPos>,
     mesh_requests: Sender<MeshRequest>,
     meshes: Receiver<(ChunkPos, Mesh)>,
 }
 
 impl Renderer {
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, width: u32, height: u32) -> Self {
+    pub fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        seed: u32,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> Self {
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: size_of::<Globals>() as u64,
@@ -126,9 +134,13 @@ impl Renderer {
             solid_pipeline: pipelines.make(Kind::Solid),
             water_pipeline: pipelines.make(Kind::Water),
             sky_pipeline: pipelines.make(Kind::Sky),
+            far_pipeline: pipelines.make(Kind::Far),
             indices: face_indices(&device, index_faces),
             index_faces,
             chunks: HashMap::new(),
+            far: Far::new(seed),
+            near_distance: 0.0,
+            near_settled: false,
             meshing: HashSet::new(),
             mesh_requests,
             meshes,
@@ -160,7 +172,21 @@ impl Renderer {
                 self.chunks.insert(pos, buffers);
             }
         }
-        for pos in ChunkPos::containing(player.pos).within(world.load_radius()) {
+        let here = ChunkPos::containing(player.pos);
+        let Self { device, indices, index_faces, .. } = self;
+        self.far.update(here, |vertices| upload(device, indices, index_faces, vertices));
+
+        let nearby = here.within(world.load_radius());
+        // Chunks are shown up to the first one missing. The outermost never get
+        // drawn, because their neighbors aren't loaded; the rest is a margin for
+        // them to load in while walking.
+        let most = ((world.load_radius() - 3) * SIZE) as f32;
+        let missing = nearby.iter().filter(|pos| !self.chunks.contains_key(pos));
+        let reach = missing.map(|&pos| distance_to(pos, player.pos)).fold(most, f32::min);
+        self.near_distance = reach.min(self.near_distance + NEAR_GROWTH);
+        self.near_settled = self.near_distance == most;
+
+        for pos in nearby {
             if self.meshing.len() >= MAX_MESHING {
                 break;
             }
@@ -176,42 +202,32 @@ impl Renderer {
 
     /// Whether every chunk that can be drawn, will be.
     pub fn is_settled(&self) -> bool {
-        self.meshing.is_empty()
+        self.meshing.is_empty() && self.near_settled && self.far.is_settled()
     }
 
     fn upload(&mut self, vertices: &[Vertex]) -> Option<Faces> {
-        if vertices.is_empty() {
-            return None;
-        }
-        let faces = vertices.len() as u32 / 4;
-        if faces > self.index_faces {
-            self.index_faces = faces.next_power_of_two();
-            self.indices = face_indices(&self.device, self.index_faces);
-        }
-        let vertices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        Some(Faces { vertices, count: faces })
+        upload(&self.device, &mut self.indices, &mut self.index_faces, vertices)
     }
 
     pub fn draw(&self, target: &wgpu::TextureView, camera: &Camera) {
         let aspect = self.size.0 as f32 / self.size.1 as f32;
-        let projection = glam::camera::rh::proj::directx::perspective(FIELD_OF_VIEW.to_radians(), aspect, 0.05, 2000.0);
+        // Depth is 1 up close and 0 infinitely far, which keeps it precise in the distance.
+        let projection =
+            glam::camera::rh::proj::directx::perspective_infinite_reverse(FIELD_OF_VIEW.to_radians(), aspect, 0.05);
         let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, camera.direction, Vec3::Y);
         let view_proj = projection * turn * Mat4::from_translation(-camera.eye);
         let globals = Globals {
             view_proj,
             unproject: (projection * turn).inverse(),
             eye: camera.eye,
-            view_distance: camera.view_distance,
+            near_distance: self.near_distance,
             underwater: camera.underwater.into(),
-            padding: [0; 3],
+            far_distance: far::DISTANCE,
+            padding: [0; 2],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
-        let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(**pos, &view_proj)).collect();
+        let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(bounds(**pos), &view_proj)).collect();
         // Nearest first, so that the GPU can skip what they hide.
         let here = ChunkPos::containing(camera.eye);
         visible.sort_by_key(|(pos, _)| pos.distance_squared(here));
@@ -230,7 +246,7 @@ impl Renderer {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
@@ -247,6 +263,10 @@ impl Renderer {
             for (_, chunk) in &visible {
                 draw(&mut pass, &chunk.solid);
             }
+            pass.set_pipeline(&self.far_pipeline);
+            for (_, tile) in self.far.shown().filter(|(pos, _)| is_visible(pos.bounds(), &view_proj)) {
+                draw(&mut pass, tile);
+            }
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
             // Farthest first, so that nearer water goes on top.
@@ -257,6 +277,42 @@ impl Renderer {
         }
         self.queue.submit([encoder.finish()]);
     }
+}
+
+/// Put faces on the GPU, with enough `indices` to draw them.
+fn upload<V: bytemuck::NoUninit>(
+    device: &wgpu::Device,
+    indices: &mut wgpu::Buffer,
+    index_faces: &mut u32,
+    vertices: &[V],
+) -> Option<Faces> {
+    if vertices.is_empty() {
+        return None;
+    }
+    let count = vertices.len() as u32 / 4;
+    if count > *index_faces {
+        *index_faces = count.next_power_of_two();
+        *indices = face_indices(device, *index_faces);
+    }
+    let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    Some(Faces { vertices, count })
+}
+
+/// How far a chunk is, horizontally, at its nearest.
+fn distance_to(chunk: ChunkPos, from: Vec3) -> f32 {
+    let (min, max) = bounds(chunk);
+    let nearest = from.clamp(min, max);
+    (nearest - from).with_y(0.0).length()
+}
+
+/// The box a chunk is inside.
+fn bounds(chunk: ChunkPos) -> (Vec3, Vec3) {
+    let min = IVec3::new(chunk.x * SIZE, 0, chunk.z * SIZE);
+    (min.as_vec3(), (min + IVec3::new(SIZE, HEIGHT, SIZE)).as_vec3())
 }
 
 /// Start the threads that turn chunks into meshes.
@@ -278,16 +334,14 @@ fn start_meshing() -> (Sender<MeshRequest>, Receiver<(ChunkPos, Mesh)>) {
     (requests, meshes)
 }
 
-/// Whether any of a chunk could be on the screen.
-fn is_visible(pos: ChunkPos, view_proj: &Mat4) -> bool {
+/// Whether any of a box could be on the screen.
+fn is_visible((min, max): (Vec3, Vec3), view_proj: &Mat4) -> bool {
     let corners: [Vec4; 8] = std::array::from_fn(|i| {
-        let x = (pos.x + (i & 1) as i32) * SIZE;
-        let y = (i >> 1 & 1) as i32 * HEIGHT;
-        let z = (pos.z + (i >> 2) as i32) * SIZE;
-        *view_proj * Vec4::new(x as f32, y as f32, z as f32, 1.0)
+        let pick = |bit: usize, axis: usize| if i >> bit & 1 == 0 { min[axis] } else { max[axis] };
+        *view_proj * Vec4::new(pick(0, 0), pick(1, 1), pick(2, 2), 1.0)
     });
     // It's off screen if it's entirely past one of the screen's edges.
-    let past: [fn(&Vec4) -> bool; 5] = [|c| c.x < -c.w, |c| c.x > c.w, |c| c.y < -c.w, |c| c.y > c.w, |c| c.z < 0.0];
+    let past: [fn(&Vec4) -> bool; 5] = [|c| c.x < -c.w, |c| c.x > c.w, |c| c.y < -c.w, |c| c.y > c.w, |c| c.z > c.w];
     !past.iter().any(|past| corners.iter().all(past))
 }
 
@@ -409,6 +463,7 @@ enum Kind {
     Solid,
     Water,
     Sky,
+    Far,
 }
 
 struct Pipelines<'a> {
@@ -432,13 +487,20 @@ impl<'a> Pipelines<'a> {
         let (vertex, fragment) = match kind {
             Kind::Solid => ("block_vertex", "solid_fragment"),
             Kind::Water => ("block_vertex", "water_fragment"),
+            Kind::Far => ("far_vertex", "far_fragment"),
             Kind::Sky => ("sky_vertex", "sky_fragment"),
         };
+        let (array_stride, attributes) = if kind == Kind::Far {
+            (size_of::<far::Vertex>(), wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4])
+        } else {
+            (size_of::<Vertex>(), wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4])
+        };
         let vertices = Some(wgpu::VertexBufferLayout {
-            array_stride: size_of::<Vertex>() as u64,
+            array_stride: array_stride as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4],
+            attributes: &attributes,
         });
+        let opaque = matches!(kind, Kind::Solid | Kind::Far);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&self.layout),
@@ -450,13 +512,13 @@ impl<'a> Pipelines<'a> {
             },
             primitive: wgpu::PrimitiveState {
                 // The water's surface is seen from below too.
-                cull_mode: (kind == Kind::Solid).then_some(wgpu::Face::Back),
+                cull_mode: opaque.then_some(wgpu::Face::Back),
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(kind == Kind::Solid),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_write_enabled: Some(opaque),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),

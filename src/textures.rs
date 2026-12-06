@@ -20,6 +20,7 @@ enum Layer {
     MossSide,
     Mud,
     Clay,
+    Snow,
     SpruceBark,
     SpruceEnd,
     SpruceLeaves,
@@ -33,7 +34,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 18] = [
+const LAYERS: [Layer; 19] = [
     Water,
     Stone,
     Gravel,
@@ -46,6 +47,7 @@ const LAYERS: [Layer; 18] = [
     MossSide,
     Mud,
     Clay,
+    Snow,
     SpruceBark,
     SpruceEnd,
     SpruceLeaves,
@@ -71,12 +73,21 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Moss => pick(MossTop, MossSide, Dirt),
         Block::Mud => Mud,
         Block::Clay => Clay,
+        Block::Snow => Snow,
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
         Block::SpruceLeaves => SpruceLeaves,
         Block::BirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
     };
     layer as u8
+}
+
+/// The overall color of a block's top.
+pub fn average(block: Block) -> [u8; 3] {
+    let layer = LAYERS[layer(block, 1) as usize];
+    let pixels: Vec<_> = (0..SIZE * SIZE).map(|i| pixel(layer, (i % SIZE) as i32, (i / SIZE) as i32)).collect();
+    let visible: Vec<_> = pixels.iter().filter(|p| p[3] > 0).collect();
+    std::array::from_fn(|c| (visible.iter().map(|p| p[c] as usize).sum::<usize>() / visible.len()) as u8)
 }
 
 type Image = Vec<[u8; 4]>;
@@ -165,6 +176,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let band = hash01(seed + 3, 0, y / 3);
             shade(rough([164, 146, 140], 0.04), 0.93 + 0.12 * band)
         }
+        Snow => rough([236, 241, 248], 0.025),
         SpruceBark => {
             let ridge = hash01(seed + 3, x, (y + x * 5) / 6);
             shade([84, 62, 46], 0.65 + 0.55 * ridge)

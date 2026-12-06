@@ -3,9 +3,11 @@ struct Globals {
     // From clip space to the direction looked in.
     unproject: mat4x4f,
     eye: vec3f,
-    // Where the fog becomes complete.
-    view_distance: f32,
+    // Where chunks give way to the far view.
+    near_distance: f32,
     underwater: u32,
+    // Where the far view ends.
+    far_distance: f32,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -42,23 +44,45 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u) -> BlockVertex
     return out;
 }
 
-fn shade(in: BlockVertex, color: vec3f) -> vec3f {
-    // Squared because the light values were chosen by eye, not linear.
-    let lit = color * in.light * in.light * vec3f(1.12, 1.06, 0.96);
+// Whether a pixel is where chunks are shown, rather than the far view. The two
+// are dithered together where they meet.
+fn is_near(clip: vec4f, from_eye: vec3f) -> bool {
+    let dither = fract(52.9829189 * fract(dot(floor(clip.xy), vec2f(0.06711056, 0.00583715))));
+    return length(from_eye.xz) < globals.near_distance - 24.0 * dither;
+}
+
+fn add_fog(color: vec3f, from_eye: vec3f) -> vec3f {
     var fog: f32;
     if globals.underwater != 0u {
-        fog = 1.0 - exp(-length(in.from_eye) * 0.16);
+        fog = 1.0 - exp(-length(from_eye) * 0.16);
     } else {
-        let distance = length(in.from_eye.xz) / globals.view_distance;
-        fog = smoothstep(0.45, 1.0, distance);
+        // Haze, which becomes complete before the end of the far view.
+        let distance = length(from_eye.xz) / globals.far_distance;
+        fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
     }
-    return mix(lit, sky(normalize(in.from_eye)), fog);
+    return mix(color, sky(normalize(from_eye)), fog);
+}
+
+const SUNLIGHT = vec3f(1.12, 1.06, 0.96);
+
+fn shade(in: BlockVertex, color: vec3f) -> vec3f {
+    // Squared because the light values were chosen by eye, not linear.
+    return add_fog(color * in.light * in.light * SUNLIGHT, in.from_eye);
+}
+
+// Seen at a glancing angle, water hides what's under it and mirrors the sky.
+fn glancing(direction: vec3f) -> f32 {
+    return pow(1.0 - abs(direction.y), 4.0);
+}
+
+fn mirror_sky(color: vec3f, direction: vec3f) -> vec3f {
+    return mix(color, sky(vec3f(direction.x, abs(direction.y), direction.z)), glancing(direction) * 0.6);
 }
 
 @fragment
 fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
-    if color.a < 0.5 {
+    if color.a < 0.5 || !is_near(in.clip, in.from_eye) {
         discard;
     }
     return vec4f(shade(in, color.rgb), 1.0);
@@ -67,12 +91,38 @@ fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
 @fragment
 fn water_fragment(in: BlockVertex) -> @location(0) vec4f {
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
-    // Seen at a glancing angle, water hides what's under it and mirrors the sky.
+    if !is_near(in.clip, in.from_eye) {
+        discard;
+    }
     let direction = normalize(in.from_eye);
-    let glancing = pow(1.0 - abs(direction.y), 4.0);
-    let mirrored = sky(vec3f(direction.x, abs(direction.y), direction.z));
-    let rgb = mix(color.rgb, mirrored, glancing * 0.6);
-    return vec4f(shade(in, rgb), mix(color.a, 0.95, glancing));
+    return vec4f(shade(in, mirror_sky(color.rgb, direction)), mix(color.a, 0.95, glancing(direction)));
+}
+
+struct FarVertex {
+    @builtin(position) clip: vec4f,
+    @location(0) from_eye: vec3f,
+    @location(1) @interpolate(flat) color: vec4f,
+}
+
+@vertex
+fn far_vertex(@location(0) pos: vec3f, @location(1) color: vec4f) -> FarVertex {
+    var out: FarVertex;
+    out.clip = globals.view_proj * vec4f(pos, 1.0);
+    out.from_eye = pos - globals.eye;
+    out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
+    return out;
+}
+
+@fragment
+fn far_fragment(in: FarVertex) -> @location(0) vec4f {
+    if is_near(in.clip, in.from_eye) {
+        discard;
+    }
+    var color = in.color.rgb;
+    if in.color.a < 0.5 {
+        color = mirror_sky(color, normalize(in.from_eye));
+    }
+    return vec4f(add_fog(color * SUNLIGHT, in.from_eye), 1.0);
 }
 
 struct SkyVertex {
@@ -82,10 +132,10 @@ struct SkyVertex {
 
 @vertex
 fn sky_vertex(@builtin(vertex_index) i: u32) -> SkyVertex {
-    // One triangle that covers the screen, at the far plane.
+    // One triangle that covers the screen, infinitely far.
     let xy = vec2f(f32(i & 1u), f32(i >> 1u)) * 4.0 - 1.0;
     var out: SkyVertex;
-    out.clip = vec4f(xy, 1.0, 1.0);
+    out.clip = vec4f(xy, 0.0, 1.0);
     out.direction = globals.unproject * vec4f(xy, 1.0, 1.0);
     return out;
 }
