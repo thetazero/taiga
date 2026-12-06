@@ -12,9 +12,10 @@ const GRAVITY: f32 = 28.0;
 /// Clears one block, not two.
 const JUMP_SPEED: f32 = 8.6;
 const MAX_FALL_SPEED: f32 = 50.0;
-/// Enough to climb out of water onto a bank.
 const SWIM_UP_SPEED: f32 = 5.0;
 const SINK_SPEED: f32 = 1.5;
+/// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it.
+const CLIMB_OUT: f32 = 1.9;
 /// What the player walks up without jumping, like snow.
 const STEP: f32 = 0.51;
 /// Kept between the player and what they touch, so rounding never puts them inside it.
@@ -120,6 +121,12 @@ impl Player {
         if swimming {
             let target = if input.jump { SWIM_UP_SPEED } else { -SINK_SPEED };
             self.velocity.y += (target - self.velocity.y) * (1.0 - (-8.0 * TICK).exp());
+            if input.jump
+                && let Some(rise) = self.bank(world, direction)
+            {
+                // Just enough to clear it.
+                self.velocity.y = (2.0 * GRAVITY * (rise + 0.1)).sqrt();
+            }
         } else {
             if input.jump && self.on_ground {
                 self.velocity.y = JUMP_SPEED;
@@ -141,6 +148,29 @@ impl Player {
                 self.velocity[axis] = 0.0;
             }
         }
+    }
+
+    /// How far up a swimmer whose head is out of the water has to get to go in a direction, if
+    /// something they can climb out onto is in the way.
+    fn bank(&self, world: &World, direction: Vec3) -> Option<f32> {
+        let head = (self.pos + Vec3::Y * EYE_HEIGHT).floor().as_ivec3();
+        if world.at(head) == Some(Block::Water) {
+            return None;
+        }
+        let up = self.free_distance(world, 1, CLIMB_OUT);
+        // Not for brushing along a bank.
+        let axes = [0, 2].into_iter().filter(|&axis| direction[axis].abs() > 0.3);
+        axes.filter_map(|axis| {
+            let ahead = 0.1 * direction[axis].signum();
+            let is_free = |rise: f32| {
+                let raised = Player { pos: self.pos + Vec3::Y * rise, ..*self };
+                raised.free_distance(world, axis, ahead) == ahead
+            };
+            // Snow comes in eighths of a block.
+            let mut rises = (1..).map(|i| i as f32 / 8.0).take_while(|&rise| rise <= up);
+            if is_free(0.0) { None } else { rises.find(|&rise| is_free(rise)) }
+        })
+        .min_by(f32::total_cmp)
     }
 
     /// Try to get further along an axis than `moved` by stepping up. Returns how far they get then.
