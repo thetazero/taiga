@@ -423,7 +423,7 @@ fn crafting(ui: &mut Painter, sim: &Sim, layout: &Layout, selected: usize) {
         }
         ui.boxed(at + Vec2::new(7.0, 1.0), Vec2::splat(14.0), Some(textures::icon(recipe.makes.0)), [255; 4]);
         ui.text(at.x + 30.0, at.y + 4.0, &amount(recipe.makes), color);
-        let needs: Vec<_> = recipe.needs.iter().map(|&n| amount(n)).collect();
+        let needs: Vec<_> = recipe.needs.iter().map(|&(item, n)| amount((sim.inventory.serving(item), n))).collect();
         ui.text(at.x + 150.0, at.y + 4.0, &format!("from {}", needs.join(", ")), color);
     }
 }

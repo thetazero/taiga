@@ -5,7 +5,7 @@ use crate::textures;
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
-use taiga_sim::block::Bed;
+use taiga_sim::block::{Bed, THIN_LOG};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
@@ -182,12 +182,21 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.in_fence() {
         return add_gate(mesh, blocks, origin, p, block == Block::OpenGate, buried > 0);
     }
+    if block.is_thin_log() {
+        return add_thin_log(mesh, blocks, origin, p, block);
+    }
+    let dark =
+        is_water && (0..p.y).rev().map(|y| blocks.get(p.with_y(y))).find(|&b| b != Block::Water) == Some(Block::Peat);
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
         if front.is_opaque() || (is_water && front == Block::Water) {
             continue;
         }
-        let layer = textures::layer(block, out.y);
+        let layer = match textures::lying_log(block, out) {
+            _ if dark => textures::DARK_WATER,
+            Some(layer) => layer,
+            None => textures::layer(block, out.y),
+        };
         let center = (origin + p).as_vec3() + 0.5;
         let mut corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
@@ -327,6 +336,29 @@ fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, lit: Lit) {
                 }
             }
         }
+    }
+}
+
+/// A trunk that doesn't fill its cell.
+fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let light = plain_light(blocks, p);
+    let half = Vec3::new(THIN_LOG / 2.0, 0.5, THIN_LOG / 2.0);
+    let center = (origin + p).as_vec3() + 0.5;
+    // The middle of the texture.
+    let edge = (GRID as f32 * block.inset()) as u8;
+    for (out, right, up, face_light) in FACES {
+        let next = blocks.get(p + out);
+        if out.y != 0 && (next.is_thin_log() || next.is_opaque()) {
+            continue;
+        }
+        let narrow = |last: bool| if last { GRID as u8 - edge } else { edge };
+        mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+            let v = if out.y == 0 { pixels(u < 0) } else { narrow(u < 0) };
+            light.times(face_light).vertex(
+                center + half * (out + right * r + up * u).as_vec3(),
+                [narrow(r > 0), v, textures::layer(block, out.y)],
+            )
+        }));
     }
 }
 

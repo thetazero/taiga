@@ -68,7 +68,7 @@ impl Item {
     /// How often it can be used before it's worn out, if it's a tool.
     pub fn durability(self) -> Option<u32> {
         match self {
-            // About eight trees.
+            // About five trees.
             Item::Hatchet => Some(90),
             Item::Pick => Some(40),
             Item::Shovel => Some(200),
@@ -92,7 +92,8 @@ impl Item {
     /// How long it burns, in seconds. Four logs last a night.
     pub fn fuel(self) -> Option<f32> {
         match self {
-            Item::Block(block) if block.is_log() => Some(160.0),
+            Item::Block(block) if block.is_full_log() => Some(160.0),
+            Item::Block(block) if block.is_thin_log() => Some(80.0),
             Item::Block(Block::Planks) => Some(40.0),
             Item::Stick => Some(20.0),
             _ => None,
@@ -219,8 +220,22 @@ impl Inventory {
         self.selected = (self.selected as i32 + by).rem_euclid(HOTBAR as i32) as usize;
     }
 
+    /// What there is that does for something in a recipe: logs of any tree do for each other.
+    pub fn serving(&self, item: Item) -> Item {
+        let alike = |other: Item| match (item, other) {
+            (Item::Block(a), Item::Block(b)) => {
+                (a.is_full_log() && b.is_full_log()) || (a.is_thin_log() && b.is_thin_log())
+            }
+            _ => false,
+        };
+        if self.count(item) > 0 {
+            return item;
+        }
+        self.slots.iter().flatten().map(|s| s.0).find(|&other| alike(other)).unwrap_or(item)
+    }
+
     pub fn can_craft(&self, recipe: &Recipe) -> bool {
-        recipe.needs.iter().all(|&(item, count)| self.count(item) >= count)
+        recipe.needs.iter().all(|&(item, count)| self.count(self.serving(item)) >= count)
     }
 
     pub fn craft(&mut self, recipe: &Recipe) -> bool {
@@ -228,7 +243,7 @@ impl Inventory {
             return false;
         }
         for &(item, count) in recipe.needs {
-            self.take(item, count);
+            self.take(self.serving(item), count);
         }
         self.add(recipe.makes.0, recipe.makes.1);
         true
@@ -244,7 +259,7 @@ const PLANKS: Item = Item::Block(Block::Planks);
 
 pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (PLANKS, 4), needs: &[(Item::Block(Block::SpruceLog), 1)] },
-    Recipe { makes: (PLANKS, 4), needs: &[(Item::Block(Block::BirchLog), 1)] },
+    Recipe { makes: (PLANKS, 2), needs: &[(Item::Block(Block::ThinBirchLog), 1)] },
     Recipe { makes: (Item::Stick, 2), needs: &[(PLANKS, 1)] },
     Recipe { makes: (Item::Hatchet, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)] },
     Recipe { makes: (Item::Shovel, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)] },

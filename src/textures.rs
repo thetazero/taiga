@@ -1,5 +1,6 @@
 //! The block textures, painted in code.
 
+use glam::IVec3;
 use taiga_sim::noise::hash01;
 use taiga_sim::{Block, Item};
 
@@ -75,6 +76,25 @@ enum Layer {
     FrozenBarley,
     Twig,
     Fiber,
+    LichenTop,
+    LichenSide,
+    BogMossTop,
+    BogMossSide,
+    Peat,
+    DarkWater,
+    PineBark,
+    PineEnd,
+    PineLeaves,
+    LarchBark,
+    LarchEnd,
+    LarchLeaves,
+    LarchTwigs,
+    DeadBark,
+    DeadBarkAcross,
+    DeadEnd,
+    Shrub,
+    ThinBirchIcon,
+    ThinSpruceIcon,
     Cracks,
 }
 
@@ -83,7 +103,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 68] = [
+const LAYERS: [Layer; 87] = [
     Water,
     Stone,
     Gravel,
@@ -151,6 +171,25 @@ const LAYERS: [Layer; 68] = [
     FrozenBarley,
     Twig,
     Fiber,
+    LichenTop,
+    LichenSide,
+    BogMossTop,
+    BogMossSide,
+    Peat,
+    DarkWater,
+    PineBark,
+    PineEnd,
+    PineLeaves,
+    LarchBark,
+    LarchEnd,
+    LarchLeaves,
+    LarchTwigs,
+    DeadBark,
+    DeadBarkAcross,
+    DeadEnd,
+    Shrub,
+    ThinBirchIcon,
+    ThinSpruceIcon,
     Cracks,
 ];
 
@@ -169,12 +208,21 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Grass => pick(GrassTop, GrassSide, Dirt),
         Block::Needles => pick(NeedlesTop, NeedlesSide, Dirt),
         Block::Moss => pick(MossTop, MossSide, Dirt),
+        Block::Lichen => pick(LichenTop, LichenSide, Dirt),
+        Block::BogMoss => pick(BogMossTop, BogMossSide, Peat),
+        Block::Peat => Peat,
         Block::Mud => Mud,
         Block::Clay => Clay,
         Block::Snow => Snow,
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
         Block::SpruceLeaves => SpruceLeaves,
-        Block::BirchLog => pick(BirchEnd, BirchBark, BirchEnd),
+        Block::ThinSpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
+        Block::PineLog => pick(PineEnd, PineBark, PineEnd),
+        Block::PineLeaves => PineLeaves,
+        Block::LarchLog => pick(LarchEnd, LarchBark, LarchEnd),
+        Block::LarchLeaves => LarchLeaves,
+        Block::DeadLog | Block::DeadLogX | Block::DeadLogZ => pick(DeadEnd, DeadBark, DeadEnd),
+        Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Fence | Block::Gate | Block::OpenGate => Planks,
         Block::Door | Block::OpenDoor => Door,
@@ -184,6 +232,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BerryBush => BerryBush,
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
+        Block::Shrub => Shrub,
         Block::Pebbles => Pebbles,
         Block::Sticks => Twig,
         Block::TallGrass1 => TallGrass1,
@@ -206,6 +255,28 @@ pub fn layer(block: Block, up: i32) -> u8 {
         },
     };
     layer as u8
+}
+
+/// The texture of a face of a lying log.
+pub fn lying_log(block: Block, out: IVec3) -> Option<u8> {
+    let layer = match block {
+        Block::DeadLogX if out.x != 0 => DeadEnd,
+        Block::DeadLogZ if out.z != 0 => DeadEnd,
+        Block::DeadLogX => DeadBarkAcross,
+        Block::DeadLogZ if out.y != 0 => DeadBark,
+        Block::DeadLogZ => DeadBarkAcross,
+        _ => return None,
+    };
+    Some(layer as u8)
+}
+
+/// Water over peat.
+pub const DARK_WATER: u8 = DarkWater as u8;
+
+/// The overall color of that.
+pub fn dark_water() -> [u8; 3] {
+    let [r, g, b, _] = pixel(DarkWater, 0, 0);
+    [r, g, b]
 }
 
 /// The texture of snowy grass under a block, which may be the top of it.
@@ -234,8 +305,9 @@ pub fn crumbling(block: Block, above: Block) -> Option<u8> {
     crumbles.then(|| layer(block, 0))
 }
 
-/// The texture that turns yellow in autumn.
+/// The textures that turn yellow in autumn. The second then gives way to the one after it.
 pub const TURNING: u8 = BirchLeaves as u8;
+pub const FALLING: u8 = LarchLeaves as u8;
 
 /// What beds are made of.
 pub const STRAW: u8 = Straw as u8;
@@ -251,6 +323,8 @@ pub fn icon(item: Item) -> u8 {
         Item::Block(Block::Fence) => FenceIcon,
         Item::Block(Block::Gate) => GateIcon,
         Item::Block(Block::Bed) => BedIcon,
+        Item::Block(Block::ThinBirchLog) => ThinBirchIcon,
+        Item::Block(Block::ThinSpruceLog) => ThinSpruceIcon,
         Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
@@ -274,7 +348,14 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
     Some(match layer {
         Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
         Fire => ["    f   ", "   ff   ", "  fyf f ", " ffyff  ", " fyyyff ", " fywyyf ", " bywwybb", "sSbywbSs"],
-        BerryBush => ["", "  g G   ", " gGrgGg ", "gGgGgrG ", "grGgGgGg", " GgrGgG ", "  gbGr  ", "   bb   "],
+        BerryBush => ["", "", "", "  g G   ", " gGrgGg ", "gGgGgrGg", "grGgGgrG", " GgbGbg "],
+        Shrub => ["", "", "", "", "", " g   gg ", "ggGggGgg", " gggggg "],
+        ThinBirchIcon => {
+            ["  cccc  ", "  ccsc  ", "  cccc  ", "  bccc  ", "  cccc  ", "  ccbb  ", "  cccc  ", "  sccc  "]
+        }
+        ThinSpruceIcon => {
+            ["  bBbb  ", "  bBbb  ", "  bbBb  ", "  Bbbb  ", "  Bbbb  ", "  bbBb  ", "  bBbb  ", "  bBbb  "]
+        }
         // Snow can hide any of it from the bottom up, so each bit is joined to what's under or next to it.
         BareBush => ["", " b  B   ", " b  B g ", " Bb B Bb", " bb bbBg", "  bBbbb ", "  bbBb  ", "   bb   "],
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
@@ -317,9 +398,9 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
     })
 }
 
-/// The overall color of a block's top.
-pub fn average(block: Block) -> [u8; 3] {
-    let layer = LAYERS[layer(block, 1) as usize];
+/// The overall color of a block's face.
+pub fn average(block: Block, up: i32) -> [u8; 3] {
+    let layer = LAYERS[layer(block, up) as usize];
     let pixels: Vec<_> = (0..SIZE * SIZE).map(|i| pixel(layer, (i % SIZE) as i32, (i / SIZE) as i32)).collect();
     let visible: Vec<_> = pixels.iter().filter(|p| p[3] > 0).collect();
     std::array::from_fn(|c| (visible.iter().map(|p| p[c] as usize).sum::<usize>() / visible.len()) as u8)
@@ -335,7 +416,7 @@ pub fn paint() -> Vec<Vec<Image>> {
             let pixels = (0..SIZE * SIZE).map(|i| pixel(layer, (i % SIZE) as i32, (i / SIZE) as i32));
             let mut mips = vec![pixels.collect::<Image>()];
             while mips.last().unwrap().len() > 1 {
-                mips.push(halve(mips.last().unwrap(), tall_grass(layer).is_some()));
+                mips.push(halve(mips.last().unwrap(), tall_grass(layer).is_some() || layer == LarchTwigs));
             }
             mips
         })
@@ -559,7 +640,61 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             if needle < 0.3 { rough([112, 86, 58], 0.15) } else { rough([86, 70, 50], 0.2) }
         }
         NeedlesSide => over_dirt(NeedlesTop),
-        MossTop => rough([84, 102, 54], 0.28),
+        MossTop => {
+            let tuft = hash01(seed + 3, x / 3, y / 3);
+            shade(rough([72, 90, 48], 0.22), 0.86 + 0.28 * tuft)
+        }
+        LichenTop => {
+            let tuft = hash01(seed + 3, (x + 1) / 3, (y + 2) / 3);
+            if tuft < 0.22 { rough([104, 108, 66], 0.2) } else { rough([150, 157, 132], 0.12) }
+        }
+        LichenSide => over_dirt(LichenTop),
+        BogMossTop => match hash01(seed + 3, x, y) {
+            t if t < 0.14 => rough([122, 84, 58], 0.12),
+            _ => rough([106, 108, 58], 0.24),
+        },
+        BogMossSide => {
+            let [r, g, b, _] = pixel(BogMossTop, x, y);
+            if y < 5 + (hash01(seed + 2, x, 0) * 3.0) as i32 { [r, g, b] } else { rough([52, 40, 30], 0.15) }
+        }
+        Peat => rough([52, 40, 30], 0.15),
+        DarkWater => return [24, 24, 20, 215],
+        PineBark => {
+            let plate = hash01(seed + 3, x / 3, (y + x / 3 * 5) / 5);
+            let seam = x % 3 == 0 && fine < 0.7;
+            shade(rough([132, 94, 68], 0.08), if seam { 0.6 } else { 0.8 + 0.3 * plate })
+        }
+        PineEnd => log_end([120, 78, 52], [196, 156, 100]),
+        PineLeaves => match leaves([70, 98, 66], 0.26) {
+            Some(color) => color,
+            None => return [0; 4],
+        },
+        LarchBark => {
+            let ridge = hash01(seed + 3, x / 2, (y + x / 2 * 5) / 4);
+            shade(rough([102, 88, 78], 0.06), 0.7 + 0.45 * ridge)
+        }
+        LarchEnd => log_end([96, 72, 58], [186, 130, 88]),
+        LarchLeaves => match leaves([104, 136, 70], 0.34) {
+            Some(color) => color,
+            None => return pixel(LarchTwigs, x, y),
+        },
+        LarchTwigs => {
+            // Crooked twigs across, and a few up.
+            let bend = |along: i32, row: i32| (hash01(seed + 4, along / 3, row) * 3.0) as i32;
+            let across = y % 8 == 2 + bend(x, y / 8);
+            let up = x % 8 == 3 + bend(y, x / 8) && hash01(seed + 5, x / 8, y / 4) < 0.7;
+            if !across && !up {
+                return [0; 4];
+            }
+            rough([98, 78, 62], 0.15)
+        }
+        DeadBark | DeadBarkAcross => {
+            let (along, around) = if layer == DeadBark { (y, x) } else { (x, y) };
+            let grain = hash01(77, around, (along + around * 5) / 7);
+            let crack = hash01(78, around, (along + around * 3) / 5) < 0.1;
+            shade(rough([138, 132, 122], 0.06), if crack { 0.5 } else { 0.75 + 0.35 * grain })
+        }
+        DeadEnd => log_end([112, 106, 98], [150, 130, 102]),
         MossSide => over_dirt(MossTop),
         Mud => {
             let wet = hash01(seed + 3, x / 4, y / 3);

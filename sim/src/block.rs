@@ -33,6 +33,11 @@ blocks! {
     /// Forest floor: dirt under fallen needles.
     Needles = "needles",
     Moss = "moss",
+    /// Pale, on dry ground.
+    Lichen = "lichen",
+    BogMoss = "bog moss",
+    /// The bottom of a bog's pools, which are dark with it.
+    Peat = "peat",
     Mud = "mud",
     Clay = "clay",
     Snow = "snow",
@@ -40,6 +45,18 @@ blocks! {
     SpruceLeaves = "spruce leaves",
     BirchLog = "birch log",
     BirchLeaves = "birch leaves",
+    /// The trunks of small trees, which don't fill their cell.
+    ThinBirchLog = "thin birch log",
+    ThinSpruceLog = "thin spruce log",
+    PineLog = "pine log",
+    PineLeaves = "pine leaves",
+    LarchLog = "larch log",
+    /// Bare in winter.
+    LarchLeaves = "larch leaves",
+    /// Standing, or lying along x or z.
+    DeadLog = "dead log",
+    DeadLogX = "dead log to the east",
+    DeadLogZ = "dead log to the south",
     Planks = "planks",
     Door = "door",
     /// Too high to jump over, for anything but a wolf.
@@ -64,6 +81,8 @@ blocks! {
     BerryBush = "berry bush",
     BareBush = "bare bush",
     Mushroom = "mushroom",
+    /// Low, without any berries yet.
+    Shrub = "low shrub",
     /// Loose stones lying on the ground.
     Pebbles = "pebbles",
     /// Fallen from trees. On snow that's less than a block, they're in the cell above, but lie on it.
@@ -110,6 +129,9 @@ blocks! {
     RipeBarley = "ripe barley",
     FrozenBarley = "frozen barley",
 }
+
+/// How wide a thin log is.
+pub const THIN_LOG: f32 = 6.0 / 16.0;
 
 /// North, east, south and west.
 const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
@@ -213,11 +235,33 @@ impl Block {
     }
 
     pub fn is_leaves(self) -> bool {
-        matches!(self, Block::SpruceLeaves | Block::BirchLeaves)
+        matches!(self, Block::SpruceLeaves | Block::BirchLeaves | Block::PineLeaves | Block::LarchLeaves)
     }
 
     pub fn is_log(self) -> bool {
-        matches!(self, Block::SpruceLog | Block::BirchLog)
+        self.is_full_log() || self.is_thin_log()
+    }
+
+    pub fn is_full_log(self) -> bool {
+        matches!(
+            self,
+            Block::SpruceLog
+                | Block::BirchLog
+                | Block::PineLog
+                | Block::LarchLog
+                | Block::DeadLog
+                | Block::DeadLogX
+                | Block::DeadLogZ
+        )
+    }
+
+    pub fn is_thin_log(self) -> bool {
+        matches!(self, Block::ThinBirchLog | Block::ThinSpruceLog)
+    }
+
+    /// How far its sides are from those of its cell.
+    pub fn inset(self) -> f32 {
+        if self.is_thin_log() { (1.0 - THIN_LOG) / 2.0 } else { 0.0 }
     }
 
     /// What it becomes when it's opened or closed.
@@ -247,7 +291,8 @@ impl Block {
 
     /// Small things that lie or grow on the ground.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles | Block::Sticks)
+        matches!(self, Block::BerryBush | Block::BareBush | Block::Shrub)
+            || matches!(self, Block::Mushroom | Block::Pebbles | Block::Sticks)
             || self.is_tall_grass()
             || self.snowy_grass().is_some()
             || self.is_crop()
@@ -257,14 +302,16 @@ impl Block {
     pub fn stands_in_snow(self) -> bool {
         let grass = self.is_tall_grass() || self.snowy_grass().is_some();
         self.in_fence()
+            || self.is_thin_log()
             || self.bed().is_some()
             || matches!(self, Block::OpenDoor | Block::Campfire)
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences are too thin to, and beds too low.
+    /// Fences and thin logs are too thin to, as are the needles of larches, and beds too low.
     pub fn blocks_light(self) -> bool {
-        self.is_solid() && !self.is_fence() && self.bed().is_none()
+        let thin = self.is_fence() || self.is_thin_log() || self == Block::LarchLeaves;
+        self.is_solid() && !thin && self.bed().is_none()
     }
 
     pub fn gives_light(self) -> bool {

@@ -42,13 +42,13 @@ impl Wall {
         Some(match block {
             Block::OpenDoor => Wall::OpenDoor,
             Block::Water => Wall::Ground,
-            _ if !block.is_solid() || block.is_fence() || block.bed().is_some() => return None,
-            Block::SpruceLog | Block::BirchLog => Wall::Logs,
+            _ if !block.is_solid() || block.is_fence() || block.is_thin_log() || block.bed().is_some() => return None,
+            _ if block.is_log() => Wall::Logs,
             Block::Planks | Block::Door => Wall::Planks,
             Block::Clay => Wall::Clay,
             Block::Mud => Wall::Mud,
             Block::Snow | Block::PackedSnow => Wall::Snow,
-            Block::SpruceLeaves | Block::BirchLeaves => Wall::Leaves,
+            _ if block.is_leaves() => Wall::Leaves,
             _ => Wall::Ground,
         })
     }

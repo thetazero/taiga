@@ -247,6 +247,12 @@ impl World {
         }
     }
 
+    /// How far the sides of what stops the player are from those of its cell.
+    pub(crate) fn inset(&self, p: IVec3) -> f32 {
+        // Snow around it fills the cell.
+        self.at(p).filter(|_| self.buried(p) == 0).map_or(0.0, Block::inset)
+    }
+
     /// Load and unload chunks around the player. Doesn't block.
     pub fn stream(&mut self, center: ChunkPos) {
         // A margin, so that going back and forth doesn't regenerate chunks.

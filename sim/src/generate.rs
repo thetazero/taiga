@@ -1,9 +1,10 @@
-//! The taiga: forest, lakes, rivers, and mountains with snow on top.
+//! The taiga: forest, bogs, lakes, rivers, and mountains with snow on top.
 //! A chunk depends only on the seed and its position.
 
 use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::noise::{fractal, hash, hash01, noise, smoothstep};
+use glam::IVec3;
 
 /// The y of the highest water block.
 pub const WATER_LEVEL: i32 = 48;
@@ -41,6 +42,16 @@ fn height(seed: u32, x: i32, z: i32) -> f32 {
         height += range * (25.0 + 150.0 * ridge * ridge);
     }
 
+    let bog = bog(seed, x, z) * (1.0 - range);
+    if bog > 0.0 {
+        // Pools in the middle of it, and away from those, so that they're easy to get out of, hummocks.
+        let wet = noise(seed ^ 0xB07, x / 17.0, z / 17.0);
+        let pool = smoothstep(0.22, 0.4, wet) * smoothstep(0.9, 1.0, bog);
+        let hummock = smoothstep(0.1, -0.1, wet) * noise(seed ^ 0xB08, x / 9.0, z / 9.0).max(0.0);
+        let flat = mix(0.6 + 1.2 * hummock, -3.5, pool);
+        height = mix(height, flat, bog);
+    }
+
     let lake = smoothstep(0.22, 0.42, fractal(seed ^ 0x1A, x / 380.0, z / 380.0, 2)) * (1.0 - range);
     height = mix(height, -10.0, lake);
 
@@ -49,6 +60,11 @@ fn height(seed: u32, x: i32, z: i32) -> f32 {
     height = mix(-5.0, height, smoothstep(0.0, valley, river_distance(seed, x, z)));
 
     (WATER_LEVEL as f32 + height).clamp(8.0, HEIGHT as f32 - 24.0)
+}
+
+/// How boggy it is in lowland, 0 to 1.
+fn bog(seed: u32, x: f32, z: f32) -> f32 {
+    smoothstep(0.2, 0.32, fractal(seed ^ 0xB06, x / 260.0, z / 260.0, 2))
 }
 
 /// About how far it is to the middle of the nearest river, for those nearby.
@@ -75,6 +91,11 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
     let (fx, fz) = (x as f32, z as f32);
     let patch = fractal(seed ^ 0xA7, fx / 24.0, fz / 24.0, 2);
     let above_water = y - WATER_LEVEL;
+    // Where it's low, as it isn't in the mountains.
+    let boggy = above_water <= 2 && bog(seed, fx, fz) > 0.75;
+    if boggy {
+        return if above_water < 0 { (Block::Peat, Block::Peat) } else { (Block::BogMoss, Block::Peat) };
+    }
     if above_water < 0 {
         match patch {
             p if p > 0.1 => (Block::Clay, Block::Clay),
@@ -96,10 +117,13 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
         (if patch > 0.2 { Block::Gravel } else { Block::Stone }, Block::Stone)
     } else {
         let forest = forest(seed, x, z, y);
+        // Drier higher up.
+        let dry = fractal(seed ^ 0xD7, fx / 60.0, fz / 60.0, 2) + above_water as f32 / 120.0;
         let top = match () {
-            _ if forest > 0.05 && patch > 0.25 => Block::Moss,
-            _ if forest > 0.15 && patch < 0.1 => Block::Needles,
-            _ => Block::Grass,
+            _ if forest + patch * 0.15 < 0.04 || (above_water <= 3 && patch > -0.1) => Block::Grass,
+            _ if dry + patch * 0.3 > 0.32 => Block::Lichen,
+            _ if patch < -0.22 => Block::Needles,
+            _ => Block::Moss,
         };
         (top, Block::Dirt)
     }
@@ -159,6 +183,16 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
         }
     }
 
+    let cells = |o: i32| (o - LONGEST_LOG).div_euclid(LOG_CELL)..=(o + SIZE).div_euclid(LOG_CELL);
+    for (cx, cz) in cells(ox).flat_map(|cx| cells(oz).map(move |cz| (cx, cz))) {
+        let Some((cells, block)) = fallen_log(seed, cx, cz) else { continue };
+        for IVec3 { x, y, z } in cells.into_iter().map(|p| p - IVec3::new(ox, 0, oz)) {
+            if (0..SIZE).contains(&x) && (0..SIZE).contains(&z) && chunk.get(x, y, z) == Block::Air {
+                chunk.set(x, y, z, block);
+            }
+        }
+    }
+
     for x in 0..SIZE {
         for z in 0..SIZE {
             let y = tops[(x * SIZE + z) as usize];
@@ -177,17 +211,64 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
 /// What there is to pick up in a column, given the top of the ground.
 fn plant(seed: u32, x: i32, z: i32, ground: Block) -> Option<Block> {
     let chance = hash01(seed ^ 0xF00D, x, z);
-    let wooded = matches!(ground, Block::Needles | Block::Moss);
+    let wooded = matches!(ground, Block::Needles | Block::Moss | Block::Lichen);
     // Berries grow in patches.
     let berries = || noise(seed ^ 0xBE, x as f32 / 22.0, z as f32 / 22.0) > 0.3;
+    // As do low shrubs.
+    let shrub = || {
+        let share = match ground {
+            Block::Moss | Block::Needles => 0.45,
+            Block::Lichen | Block::BogMoss => 0.2,
+            _ => return false,
+        };
+        let dense = smoothstep(-0.3, 0.4, noise(seed ^ 0x54, x as f32 / 10.0, z as f32 / 10.0));
+        (0.1..0.1 + share * dense).contains(&chance)
+    };
     match ground {
-        Block::Grass | Block::Moss if chance < 0.06 && berries() => Some(Block::BerryBush),
+        Block::Grass | Block::Moss | Block::Lichen if chance < 0.06 && berries() => Some(Block::BerryBush),
         _ if wooded && (0.06..0.068).contains(&chance) => Some(Block::Mushroom),
         Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
-        Block::Grass | Block::Needles | Block::Moss | Block::Mud | Block::Stone if chance > 0.99 => {
+        Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::Mud | Block::Stone if chance > 0.99 => {
             Some(Block::Pebbles)
         }
+        _ if shrub() => Some(Block::Shrub),
         _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Species {
+    Spruce,
+    Birch,
+    /// On dry, rocky ground.
+    Pine,
+    Larch,
+    /// Stunted, in bogs.
+    BogSpruce,
+    /// Dead: a bare trunk, or a stump.
+    Dead,
+}
+
+impl Species {
+    pub fn log(self) -> Block {
+        match self {
+            Species::Spruce => Block::SpruceLog,
+            Species::Birch => Block::ThinBirchLog,
+            Species::Pine => Block::PineLog,
+            Species::Larch => Block::LarchLog,
+            Species::BogSpruce => Block::ThinSpruceLog,
+            Species::Dead => Block::DeadLog,
+        }
+    }
+
+    pub fn leaves(self) -> Option<Block> {
+        match self {
+            Species::Spruce | Species::BogSpruce => Some(Block::SpruceLeaves),
+            Species::Birch => Some(Block::BirchLeaves),
+            Species::Pine => Some(Block::PineLeaves),
+            Species::Larch => Some(Block::LarchLeaves),
+            Species::Dead => None,
+        }
     }
 }
 
@@ -197,8 +278,12 @@ pub struct Tree {
     pub y: i32,
     pub z: i32,
     pub height: i32,
-    pub birch: bool,
-    size: i32,
+    pub species: Species,
+}
+
+/// Whether something here would be in the way of getting out of the water.
+fn by_water(seed: u32, x: i32, z: i32) -> bool {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| ground(seed, x + dx, z + dz) < WATER_LEVEL)
 }
 
 /// The tree in a tree cell, if there is one.
@@ -215,54 +300,152 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     }
     let y = ground(seed, x, z);
     let forest = forest(seed, x, z, y);
-    if chance > 0.05 + forest.max(0.0) * 0.75 {
+    let surface = surface(seed, x, z, y).0;
+    let density = match surface {
+        Block::Grass | Block::Needles | Block::Moss | Block::Lichen => 0.05 + forest.max(0.0) * 0.8,
+        Block::BogMoss => 0.16,
+        // A few find a crack to grow in.
+        Block::Stone => 0.1 * smoothstep(0.0, 0.2, forest),
+        _ => 0.0,
+    };
+    if chance >= density {
         return None;
     }
-    if !matches!(surface(seed, x, z, y).0, Block::Grass | Block::Needles | Block::Moss) {
+    if surface == Block::BogMoss && by_water(seed, x, z) {
         return None;
     }
+    let larches = fractal(seed ^ 0x1A4C, x as f32 / 110.0, z as f32 / 110.0, 2) > 0.2;
+    let which = hash01(seed ^ 0xBB, cell_x, cell_z);
+    let shares = match surface {
+        Block::BogMoss => [(Species::Dead, 0.12), (Species::Larch, 0.04), (Species::BogSpruce, 1.0)],
+        Block::Stone => [(Species::Dead, 0.1), (Species::Pine, 1.0), (Species::Pine, 1.0)],
+        Block::Lichen => [(Species::Dead, 0.06), (Species::Pine, 0.75), (Species::Spruce, 1.0)],
+        _ if larches => [(Species::Dead, 0.05), (Species::Larch, 0.6), (Species::Spruce, 1.0)],
+        _ if forest < 0.2 => [(Species::Dead, 0.06), (Species::Birch, 0.4), (Species::Spruce, 1.0)],
+        _ => [(Species::Dead, 0.06), (Species::Birch, 0.08), (Species::Spruce, 1.0)],
+    };
+    let mut left = which;
+    let species = shares.into_iter().find(|&(_, share)| {
+        let found = left < share;
+        left -= share;
+        found
+    })?;
     let size = (h >> 12) as i32 & 0xFF;
-    let birch = hash01(seed ^ 0xBB, cell_x, cell_z) < if forest < 0.2 { 0.3 } else { 0.05 };
-    let height = if birch { 7 + size % 3 } else { 10 + size % 8 };
-    Some(Tree { x, y, z, height, birch, size })
+    let height = match species.0 {
+        Species::Spruce => 12 + size % 10,
+        Species::Birch => 9 + size % 4,
+        Species::Pine => 12 + size % 6,
+        Species::Larch => 12 + size % 6,
+        Species::BogSpruce => 3 + size % 4,
+        Species::Dead if size % 5 < 2 => 1,
+        Species::Dead => 4 + size % 6,
+    };
+    Some(Tree { x, y, z, height, species: species.0 })
 }
 
 impl Tree {
+    /// `height` is where the trunk ends, or what hides its end.
     pub(crate) fn put(&self, seed: u32, put: &mut impl FnMut(i32, i32, i32, Block)) {
-        let Self { x, y, z, height, birch, size } = *self;
-        if birch {
-            for dy in -2..=1 {
-                let r = if dy < 0 { 2i32 } else { 1 };
-                for dx in -r..=r {
-                    for dz in -r..=r {
-                        if dx.abs() + dz.abs() < 2 * r || (dy < 0 && hash(seed, x + dx, z + dz + dy) % 3 == 0) {
-                            put(x + dx, y + height + dy, z + dz, Block::BirchLeaves);
+        let Self { x, y, z, height, species } = *self;
+        let top = y + height;
+        // How much of the top is only leaves.
+        let mut tip = 0;
+        if let Some(leaves) = species.leaves() {
+            // A disk of leaves, as squares of the radius: 0 is one block, 1 a plus, 2 a square and so on.
+            // Of those at its edge, some are missing.
+            let mut disk = |y: i32, squared: i32, missing: f32| {
+                let reach = -TREE_REACH..=TREE_REACH;
+                for (dx, dz) in reach.clone().flat_map(|dx| reach.clone().map(move |dz| (dx, dz))) {
+                    let d = dx * dx + dz * dz;
+                    let gone = d > 1 && hash01(seed ^ y as u32, x + dx, z + dz) < missing;
+                    if d <= squared && !gone {
+                        put(x + dx, y, z + dz, leaves);
+                    }
+                }
+            };
+            match species {
+                Species::Spruce => {
+                    // A spire: tiers that hardly widen downwards.
+                    tip = 3;
+                    let skirt = 2 + height % 2;
+                    let crown = height - skirt;
+                    for down in -1..crown {
+                        let squared = match down {
+                            ..=1 => 0,
+                            2 => 1,
+                            _ if down * 5 < crown * 2 => [0, 1, 1][down as usize % 3],
+                            _ if down * 5 < crown * 4 => [1, 2, 1, 4][down as usize % 4],
+                            _ => [1, 4][down as usize % 2],
+                        };
+                        disk(top - down, squared, 0.12);
+                    }
+                }
+                Species::Birch => {
+                    tip = 1;
+                    for (down, squared) in [(-1, 0), (0, 1), (1, 2), (2, 1), (3, 2), (4, 1)] {
+                        disk(top - down, squared, 0.5);
+                    }
+                }
+                Species::Pine => {
+                    // A bare trunk under a flat crown.
+                    for (down, squared) in [(-1, 2), (0, 5), (1, 8), (2, 4), (4, 4)] {
+                        disk(top - down, squared, 0.2);
+                    }
+                }
+                Species::Larch => {
+                    tip = 2;
+                    for down in -1..height - 4 {
+                        let squared = match down {
+                            ..=0 => 0,
+                            _ if down < 5 => [1, 0][down as usize % 2],
+                            _ => [1, 4, 1][down as usize % 3],
+                        };
+                        disk(top - down, squared, 0.3);
+                    }
+                }
+                Species::BogSpruce => {
+                    for (down, squared) in [(-1, 0), (0, 1), (1, 0), (2, 1)] {
+                        if height - down >= 3 {
+                            disk(top - down, squared, 0.0);
                         }
                     }
                 }
-            }
-            for dy in 1..=height {
-                put(x, y + dy, z, Block::BirchLog);
-            }
-        } else {
-            // Spruce: a cone of tiers that widen downwards, pulling in between tiers.
-            let skirt = 3 + size % 2;
-            let top = y + height;
-            put(x, top + 1, z, Block::SpruceLeaves);
-            for down in 0..height - skirt {
-                let widest = (1 + down / 4).min(TREE_REACH);
-                let r = if down % 2 == 0 { widest } else { widest - 1 }.max(if down == 0 { 0 } else { 1 });
-                for dx in -r..=r {
-                    for dz in -r..=r {
-                        if dx * dx + dz * dz <= r * r + i32::from(r > 1) {
-                            put(x + dx, top - down, z + dz, Block::SpruceLeaves);
-                        }
-                    }
-                }
-            }
-            for dy in 1..height {
-                put(x, y + dy, z, Block::SpruceLog);
+                Species::Dead => {}
             }
         }
+        for dy in 1..=height - tip {
+            put(x, y + dy, z, species.log());
+        }
     }
+}
+
+/// Fallen logs are kept apart by having at most one per square cell this wide.
+const LOG_CELL: i32 = 12;
+const LONGEST_LOG: i32 = 6;
+
+/// The cells of the fallen log in a log cell, and which block it's made of, if there is one.
+fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Block)> {
+    let h = hash(seed ^ 0xFA11, cell_x, cell_z);
+    if h % 100 >= 45 {
+        return None;
+    }
+    let spread = (LOG_CELL - LONGEST_LOG) as u32;
+    let (x, z) = (cell_x * LOG_CELL + (h / 128 % spread) as i32, cell_z * LOG_CELL + (h / 1024 % spread) as i32);
+    let length = 3 + (h >> 16) as i32 % (LONGEST_LOG - 2);
+    let (dx, dz, block) = if h >> 31 == 0 { (1, 0, Block::DeadLogX) } else { (0, 1, Block::DeadLogZ) };
+    let y = ground(seed, x, z);
+    if forest(seed, x, z, y) < 0.05 {
+        return None;
+    }
+    let cells: Vec<_> = (0..length).map(|i| IVec3::new(x + dx * i, y + 1, z + dz * i)).collect();
+    // Only where it lies flat.
+    let lies = |&IVec3 { x, z, .. }: &IVec3| {
+        let (top, block) = top(seed, x, z);
+        let soft = matches!(block, Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss);
+        top == y && soft && !by_water(seed, x, z)
+    };
+    let blocked = |&IVec3 { x, z, .. }: &IVec3| {
+        tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL)).is_some_and(|t| (t.x, t.z) == (x, z))
+    };
+    (cells.iter().all(lies) && !cells.iter().any(blocked)).then_some((cells, block))
 }
