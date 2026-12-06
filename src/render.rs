@@ -56,6 +56,8 @@ pub struct Camera {
     pub storm: f32,
     /// How much leaves have turned, 0 to 1.
     pub leaf_turn: f32,
+    /// How much of their leaves birches and larches have dropped, 0 to 1.
+    pub bareness: f32,
     /// Layers of snow on open ground.
     pub snow_cover: f32,
     /// How far along the ripples on water are, in seconds.
@@ -87,6 +89,7 @@ impl Camera {
             snowfall: sim.snowfall(),
             // Indoors, it doesn't hide what's around.
             storm: if sim.heat.room().is_some() { 0.0 } else { sim.storm() },
+            bareness: climate::bareness(sim.time),
             leaf_turn: climate::leaf_turn(sim.time),
             snow_cover: sim.world.snow_cover,
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
@@ -429,13 +432,13 @@ impl Renderer {
             snow_and_ripples: Vec4::new(
                 (camera.snow_cover / 1.5).min(1.0),
                 camera.ripple_time,
-                camera.in_smoke,
-                camera.firelight,
+                camera.bareness,
+                f32::from(textures::FALLING),
             ),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
             breaking_layers: [textures::CRACKS.into(), crumbling.into(), 0, 0],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
-            breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, 0.0, 0.0),
+            breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
             season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), camera.storm, 0.0),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));

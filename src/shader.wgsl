@@ -15,7 +15,7 @@ struct Globals {
     // The color of daylight now, and how hard it's snowing.
     daylight: vec4f,
     // How white the far view is with snow, 0 to 1, in x; how far along ripples are, in seconds, in y;
-    // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
+    // how much of their leaves birches and larches have dropped in z, and the texture that does in w, with bare twigs after it.
     snow_and_ripples: vec4f,
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
@@ -23,7 +23,8 @@ struct Globals {
     breaking_layers: vec4u,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
     cold: vec4f,
-    // How clearly the player's breath shows, in x, and how far along it is, in y.
+    // How clearly the player's breath shows, in x, and how far along it is, in y;
+    // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
     breath: vec4f,
     // How much leaves have turned, 0 to 1, in x; the texture that does in y; how hard it's storming in z.
     season: vec4f,
@@ -96,9 +97,9 @@ const SMOKE_FIRELIGHT = vec3f(0.6, 0.48, 0.38);
 // The smoke between the eye and something, if the eye is in smoke.
 fn add_smoke(color: vec3f, distance: f32) -> vec3f {
     // It doesn't go on past the walls.
-    let hidden = globals.snow_and_ripples.z * (1.0 - exp(-min(distance, 6.0) * 0.4));
+    let hidden = globals.breath.z * (1.0 - exp(-min(distance, 6.0) * 0.4));
     let day = globals.outdoors * globals.outdoors * globals.daylight.rgb;
-    let fire = globals.snow_and_ripples.w * globals.snow_and_ripples.w * SMOKE_FIRELIGHT;
+    let fire = globals.breath.w * globals.breath.w * SMOKE_FIRELIGHT;
     return mix(color, SMOKE * (DARKNESS + day + fire), hidden);
 }
 
@@ -224,19 +225,26 @@ fn break_apart(in: BlockVertex, normal: vec3f) -> f32 {
     return 1.0;
 }
 
+// Leaves turn yellow.
+fn turned(rgb: vec3f) -> vec3f {
+    return mix(rgb, dot(rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(2.5, 1.45, 0.25), globals.season.x);
+}
+
 @fragment
 fn solid_fragment(in: BlockVertex) -> Sampled {
     let normal = normal_of(in.from_eye);
-    let color = textureSample(textures, texture_sampler, in.uv, in.layer);
+    let larch = u32(globals.snow_and_ripples.w);
+    let sheds = in.layer == larch || in.layer == u32(globals.season.y);
+    let fell = sheds && hash(floor(in.uv * 16.0) + 0.5) < globals.snow_and_ripples.z;
+    let color = textureSample(textures, texture_sampler, in.uv, select(in.layer, larch + 1u, fell));
     let broken = break_apart(in, normal);
     let samples = near_samples(in.clip, in.from_eye, 0.0);
     if color.a < 0.5 || broken == 0.0 || samples == 0u {
         discard;
     }
     var rgb = color.rgb;
-    if in.layer == u32(globals.season.y) {
-        // Leaves turn yellow.
-        rgb = mix(rgb, dot(rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(2.5, 1.45, 0.25), globals.season.x);
+    if sheds && !fell {
+        rgb = turned(rgb);
     }
     return Sampled(vec4f(shade(in, rgb * broken), 1.0), samples);
 }
@@ -305,7 +313,13 @@ fn far_fragment(in: FarVertex) -> Sampled {
     let snowy = clamp(in.color.a * 2.0 - 1.0, 0.0, 1.0) * globals.snow_and_ripples.x;
     // The sides of things are darker, snowy or not.
     let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
-    var color = mix(in.color.rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
+    // Trees that turn in autumn, then shed their leaves.
+    let kind = u32(round(in.color.a * 255.0));
+    var rgb = in.color.rgb;
+    if kind == 200u || kind == 136u {
+        rgb = mix(turned(rgb), vec3f(0.1, 0.075, 0.055), globals.snow_and_ripples.z);
+    }
+    var color = mix(rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
     if in.color.a < 0.5 {
         color = mirror_sky(color, normalize(in.from_eye), 1.0);
     }

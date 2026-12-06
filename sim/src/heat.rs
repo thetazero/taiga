@@ -55,13 +55,14 @@ struct Material {
 fn material(block: Block) -> Option<Material> {
     let (conductivity, mass) = match block {
         Block::Water => (0.6, 400.0),
-        _ if !block.is_solid() || block.is_fence() || block.bed().is_some() || block == Block::Crate => return None,
+        _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
+        _ if block.bed().is_some() || block == Block::Crate => return None,
         _ if block.is_log() => (0.22, 100.0),
         Block::Planks | Block::Door => (0.35, 60.0),
         Block::Clay => (0.5, 150.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
-        Block::SpruceLeaves | Block::BirchLeaves => (1.1, 20.0),
+        _ if block.is_leaves() => (1.1, 20.0),
         Block::Stone => (0.8, 250.0),
         _ => (0.4, 150.0),
     };

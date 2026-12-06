@@ -152,7 +152,7 @@ impl Sim {
         }
         removed.extend(leaves);
         for p in removed {
-            self.world.set(p, Block::Air);
+            self.world.set(p, self.world.left_without(p));
             // The snow on its branches.
             if self.world.at(p + IVec3::Y).is_some_and(Block::is_snow) {
                 self.world.set(p + IVec3::Y, Block::Air);

@@ -22,6 +22,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
 - **Wolves:** can't chew stone or wood, and a lit fire scares them anywhere.
 - **Far view:** faraway land is drawn but not simulated.
+- **Land:** moss, pale lichen and low berry shrubs under the trees; bright grass only in clearings and by water. Spruces are narrow spires, pines grow on dry, rocky ground, and larches turn gold and drop their needles. Birches and stunted bog trees have a thin log. There are bogs and dead wood.
 - **Water:** floods what's below its level and never runs out. No currents, unless really simulated.
 - **Early game:** sticks, grass fiber and rocks make a hatchet. Trunks can't be broken by hand; chopping fells the whole tree. The first night can be survived without one: a stick fire in a hut of leaves and mud. Snow buries sticks, but a few fall on top of it, more after storms, and dead grass gives a little fiber, so nobody is ever stuck.
 - **Snow:** stepped layers, eight to a block. It drifts against walls, slides off steep roofs, collapses flat ones, insulates, packs into trails, and lets animals over fences. You shovel it by the layer. A lit fire melts what's near it.

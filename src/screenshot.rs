@@ -6,6 +6,7 @@ use crate::render::{Camera, Renderer, open_gpu};
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
+use taiga_sim::generate;
 use taiga_sim::{Animal, DAY, Input, Player, Sim, TICK};
 
 const WIDTH: u32 = 1600;
@@ -16,6 +17,9 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 pub struct Options {
     file: String,
     at: Option<(f32, f32)>,
+    seed: Option<u32>,
+    /// How far above the ground to look from, in blocks.
+    up: Option<f32>,
     /// Degrees.
     look: (f32, f32),
     /// The game to load.
@@ -50,6 +54,8 @@ impl Options {
             match name.as_str() {
                 "--screenshot" => options.file = value.clone(),
                 "--at" => options.at = Some(pair(value)?),
+                "--seed" => options.seed = Some(value.parse().ok()?),
+                "--up" => options.up = Some(value.parse().ok()?),
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
@@ -90,7 +96,7 @@ pub fn take(options: &Options) {
             let save = std::fs::read_to_string(file).expect("couldn't read the save");
             Sim::load(&save, LOAD_RADIUS).expect("couldn't load the save")
         }
-        None => Sim::new(SEED, LOAD_RADIUS),
+        None => Sim::new(options.seed.unwrap_or(SEED), LOAD_RADIUS),
     };
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
@@ -164,6 +170,11 @@ pub fn take(options: &Options) {
         let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
         animal.yaw = yaw.to_radians();
         sim.animals.all.push(animal);
+    }
+    if let Some(up) = options.up {
+        let (x, z) = (sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+        sim.player.pos.y = generate::ground(sim.world.seed(), x, z) as f32 + 1.0 + up;
+        sim.player.previous_pos = sim.player.pos;
     }
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
 

@@ -62,6 +62,13 @@ const GENERATOR_THREADS: usize = 3;
 /// Few enough that the nearest chunks still come first when the player moves.
 const MAX_PENDING: usize = 24;
 
+/// Whether most of the ground around a column is grass.
+fn is_clearing(seed: u32, x: i32, z: i32) -> bool {
+    let is_grass = |dx: i32, dz: i32| generate::top(seed, x + dx, z + dz).1 == Block::Grass;
+    let around = (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx * 5, dz * 5)));
+    is_grass(0, 0) && around.filter(|&(dx, dz)| is_grass(dx, dz)).count() > 14
+}
+
 impl World {
     pub fn new(seed: u32, load_radius: i32) -> Self {
         let (requests, request_rx) = channel::<ChunkPos>();
@@ -247,6 +254,12 @@ impl World {
         }
     }
 
+    /// How far the sides of what stops the player are from those of its cell.
+    pub(crate) fn inset(&self, p: IVec3) -> Vec3 {
+        // Snow around it fills the cell.
+        self.at(p).filter(|_| self.buried(p) == 0).map_or(Vec3::ZERO, Block::inset)
+    }
+
     /// Load and unload chunks around the player. Doesn't block.
     pub fn stream(&mut self, center: ChunkPos) {
         // A margin, so that going back and forth doesn't regenerate chunks.
@@ -308,6 +321,10 @@ impl World {
             let (x, z) = ((angle.cos() * r) as i32, (angle.sin() * r) as i32);
             let ground = generate::ground(self.seed, x, z);
             if !(WATER_LEVEL + 2..WATER_LEVEL + 10).contains(&ground) {
+                continue;
+            }
+            // In a clearing, if there is one, where there's grass to start with.
+            if i <= 2000 && !is_clearing(self.seed, x, z) {
                 continue;
             }
             let spawn = self.prepare(x, z).floor();

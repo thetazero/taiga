@@ -110,7 +110,20 @@ fn every_block_is_near_the_start() {
         Clay,
         SpruceLog,
         SpruceLeaves,
-        BirchLog,
+        ThinBirchLog,
+        PineLog,
+        PineLeaves,
+        LarchLog,
+        LarchLeaves,
+        Lichen,
+        BogMoss,
+        Peat,
+        ThinSpruceLog,
+        DeadLog,
+        DeadLogX,
+        DeadLogZ,
+        Shrub,
+        Sedge,
         BirchLeaves,
     ];
     let start = ChunkPos::containing(Sim::new(1, 4).player.pos);
@@ -196,4 +209,27 @@ fn gets_out_of_water() {
         assert!(tried > 20, "seed {seed}: only {tried} banks");
         assert!(failed.is_empty(), "seed {seed}, snow {snow}, raised {raised}: stuck at {failed:?} of {tried}");
     }
+}
+
+/// Dark pools are only in bogs: none is next to a river or lake, or on a slope.
+#[test]
+fn bogs_keep_to_themselves() {
+    let (mut pools, mut bog, mut total) = (0, 0, 0);
+    for seed in 0..6 {
+        for (x, z) in (-600..600).step_by(3).flat_map(|x| (-600..600).step_by(3).map(move |z| (x, z))) {
+            let (y, block) = generate::top(seed, x, z);
+            total += 1;
+            bog += i32::from(block == Block::BogMoss);
+            if block != Block::Peat {
+                continue;
+            }
+            pools += 1;
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (beside, block) = generate::top(seed, x + dx, z + dz);
+                assert!(block == Block::Peat || beside >= generate::WATER_LEVEL, "seed {seed} {x} {z}");
+            }
+            assert!(y < generate::WATER_LEVEL);
+        }
+    }
+    assert!(pools > 100 && bog * 100 > total, "{pools} {bog} of {total}");
 }
