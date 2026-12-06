@@ -12,6 +12,9 @@ pub const TREE_CELL: i32 = 4;
 /// How far leaves reach sideways from a trunk.
 const TREE_REACH: i32 = 3;
 
+/// How much of the ground under trees has sticks on it.
+const STICKS: f32 = 0.05;
+
 /// Above this much over the water, steep ground is bare rock.
 const ROCKY: i32 = 14;
 /// Roughly how far over the water snow stays all year.
@@ -159,7 +162,9 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
     for x in 0..SIZE {
         for z in 0..SIZE {
             let y = tops[(x * SIZE + z) as usize];
-            if let Some(plant) = plant(seed, ox + x, oz + z, chunk.get(x, y, z))
+            let under_tree = || (y + 2..HEIGHT).any(|y| chunk.get(x, y, z).is_leaves());
+            let sticks = || (hash01(seed ^ 0x57C, ox + x, oz + z) < STICKS && under_tree()).then_some(Block::Sticks);
+            if let Some(plant) = plant(seed, ox + x, oz + z, chunk.get(x, y, z)).or_else(sticks)
                 && chunk.get(x, y + 1, z) == Block::Air
             {
                 chunk.set(x, y + 1, z, plant);
@@ -223,7 +228,7 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
 }
 
 impl Tree {
-    fn put(&self, seed: u32, put: &mut impl FnMut(i32, i32, i32, Block)) {
+    pub(crate) fn put(&self, seed: u32, put: &mut impl FnMut(i32, i32, i32, Block)) {
         let Self { x, y, z, height, birch, size } = *self;
         if birch {
             for dy in -2..=1 {

@@ -1,6 +1,7 @@
 //! What the player carries, and what they can make of it.
 
 use crate::Block;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
@@ -9,7 +10,9 @@ pub enum Item {
     Rock,
     Berries,
     Mushroom,
-    Axe,
+    /// Cut from tall grass, to tie tools together with.
+    Fiber,
+    Hatchet,
     Pick,
     Shovel,
     Spear,
@@ -28,7 +31,8 @@ impl Item {
             Item::Rock => "rock",
             Item::Berries => "berries",
             Item::Mushroom => "mushroom",
-            Item::Axe => "stone axe",
+            Item::Fiber => "fiber",
+            Item::Hatchet => "hatchet",
             Item::Pick => "stone pick",
             Item::Shovel => "stone shovel",
             Item::Spear => "spear",
@@ -46,7 +50,8 @@ impl Item {
             Item::Rock,
             Item::Berries,
             Item::Mushroom,
-            Item::Axe,
+            Item::Fiber,
+            Item::Hatchet,
             Item::Pick,
             Item::Shovel,
             Item::Spear,
@@ -55,7 +60,21 @@ impl Item {
             Item::Grain,
             Item::Flatbread,
         ];
+        // What saves used to call it.
+        let name = if name == "stone axe" { "hatchet" } else { name };
         items.into_iter().find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
+    }
+
+    /// How often it can be used before it's worn out, if it's a tool.
+    pub fn durability(self) -> Option<u32> {
+        match self {
+            // About eight trees.
+            Item::Hatchet => Some(90),
+            Item::Pick => Some(40),
+            Item::Shovel => Some(200),
+            Item::Spear => Some(30),
+            _ => None,
+        }
     }
 
     /// How much hunger it stills, out of 100.
@@ -93,11 +112,13 @@ pub struct Inventory {
     slots: [Option<(Item, u32)>; SLOTS],
     /// Which slot of the hotbar is in hand.
     selected: usize,
+    /// How often each kind of tool has been used. Of several, one is used until it's worn out.
+    worn: HashMap<Item, u32>,
 }
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self { slots: [None; SLOTS], selected: 0 }
+        Self { slots: [None; SLOTS], selected: 0, worn: HashMap::new() }
     }
 }
 
@@ -135,13 +156,36 @@ impl Inventory {
         possible
     }
 
-    /// How much a hit hurts, and how far it reaches, with the best there is to hit with.
-    pub fn weapon(&self) -> (f32, f32) {
-        match () {
-            _ if self.count(Item::Spear) > 0 => (20.0, 4.0),
-            _ if self.count(Item::Axe) > 0 => (14.0, 3.0),
-            _ => (5.0, 3.0),
+    /// The best there is to hit with, if it's not bare hands.
+    pub(crate) fn weapon(&self) -> Option<Item> {
+        [Item::Spear, Item::Hatchet].into_iter().find(|&i| self.count(i) > 0)
+    }
+
+    /// Use a tool this many times. If that wears it out, it's gone.
+    pub fn wear(&mut self, tool: Item, uses: u32) {
+        let Some(durability) = tool.durability() else { return };
+        let worn = self.worn.get(&tool).copied().unwrap_or(0) + uses;
+        if worn >= durability {
+            self.worn.remove(&tool);
+            self.take(tool, 1);
+        } else {
+            self.worn.insert(tool, worn);
         }
+    }
+
+    /// How much is left of the tool that's being used, 0 to 1, if the item is one.
+    pub fn condition(&self, item: Item) -> Option<f32> {
+        let durability = item.durability()?;
+        let worn = self.worn.get(&item).copied().unwrap_or(0);
+        Some(1.0 - worn as f32 / durability as f32)
+    }
+
+    pub(crate) fn worn(&self) -> impl Iterator<Item = (self::Item, u32)> {
+        self.worn.iter().map(|(item, uses)| (*item, *uses))
+    }
+
+    pub(crate) fn set_worn(&mut self, item: Item, uses: u32) {
+        self.worn.insert(item, uses.min(item.durability().map_or(0, |d| d - 1)));
     }
 
     /// Returns whether there were enough; if not, nothing is taken.
@@ -202,9 +246,9 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (PLANKS, 4), needs: &[(Item::Block(Block::SpruceLog), 1)] },
     Recipe { makes: (PLANKS, 4), needs: &[(Item::Block(Block::BirchLog), 1)] },
     Recipe { makes: (Item::Stick, 2), needs: &[(PLANKS, 1)] },
-    Recipe { makes: (Item::Axe, 1), needs: &[(Item::Stick, 2), (Item::Rock, 3)] },
-    Recipe { makes: (Item::Shovel, 1), needs: &[(Item::Stick, 2), (Item::Rock, 2)] },
-    Recipe { makes: (Item::Pick, 1), needs: &[(Item::Stick, 2), (Item::Rock, 4)] },
+    Recipe { makes: (Item::Hatchet, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)] },
+    Recipe { makes: (Item::Shovel, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)] },
+    Recipe { makes: (Item::Pick, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 4)] },
     Recipe { makes: (Item::Block(Block::Campfire), 1), needs: &[(Item::Rock, 4), (Item::Stick, 3)] },
     Recipe { makes: (Item::Block(Block::PackedSnow), 1), needs: &[(Item::Block(Block::Snow1), 8)] },
     Recipe { makes: (Item::Block(Block::Door), 1), needs: &[(PLANKS, 3)] },
