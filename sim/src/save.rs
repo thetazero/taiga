@@ -59,6 +59,9 @@ impl Sim {
                 line(format_args!("stored {} {} {} {room} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
             }
         }
+        for (s, temperatures) in self.heat.saved() {
+            line(format_args!("heat {} {} {} {temperatures}", s.x, s.y, s.z));
+        }
         line(format_args!("winters {}", self.winters));
         if self.won {
             line(format_args!("won"));
@@ -190,6 +193,10 @@ impl Sim {
             "fire" => {
                 let (p, fuel) = place(rest)?;
                 self.fires.insert(p, fuel.parse().ok()?);
+            }
+            "heat" => {
+                let (s, temperatures) = place(rest)?;
+                return self.heat.restore(s, &temperatures).then_some(());
             }
             "crop" => {
                 let (p, state) = place(rest)?;
