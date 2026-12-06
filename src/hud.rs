@@ -191,10 +191,6 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
         let at = middle + Vec2::new(-7.0, 10.0);
         ui.boxed(at, Vec2::splat(16.0), Some(textures::icon(tool)), [255, 255, 255, 150]);
     }
-    if sim.hands.progress > 0.0 {
-        ui.rect(middle.x - 20.0, middle.y + 10.0, 41.0, 3.0, SHADE);
-        ui.rect(middle.x - 20.0, middle.y + 10.0, 41.0 * sim.hands.progress, 3.0, WHITE);
-    }
 }
 
 /// The edges of a block that face the eye.
