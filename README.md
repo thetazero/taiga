@@ -20,7 +20,7 @@ Needs [Rust](https://rustup.rs). Click the window to start. The game is saved in
 | Space | Jump, or swim up |
 | Left mouse button | Dig, held down |
 | Right mouse button | Place, eat, pick, open a door, or feed a fire |
-| Scroll, or 1 to 9 | Choose what's in hand |
-| E | Craft: W and S choose, a click makes it |
+| Scroll, or 1 to 0 | Choose what's in hand from the hotbar |
+| E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Click a recipe to make it |
 | Esc | Pause |
 | F11 | Full screen |

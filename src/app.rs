@@ -8,9 +8,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use taiga_sim::{ChunkPos, Input, RECIPES, Sim, TICK};
+use taiga_sim::{ChunkPos, HOTBAR, Input, RECIPES, Sim, TICK};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{DeviceEvent, DeviceId, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -131,7 +131,6 @@ impl Screen {
         let done = modes.iter().any(|&mode| self.window.set_cursor_grab(mode).is_ok());
         let captured = capture && done;
         self.window.set_cursor_visible(!captured);
-        self.window.set_title(if captured { "taiga" } else { "taiga (click to play)" });
         captured
     }
 }
@@ -143,18 +142,42 @@ impl App {
         }
     }
 
+    fn set_mode(&mut self, mode: hud::Screen) {
+        self.mode = mode;
+        self.capture_mouse(mode == hud::Screen::Playing);
+        if let Some(screen) = &self.screen {
+            let paused = mode == hud::Screen::Paused;
+            screen.window.set_title(if paused { "taiga (click to play)" } else { "taiga" });
+        }
+    }
+
     fn pause(&mut self) {
-        self.mode = hud::Screen::Paused;
         // Their releases may go to another window.
         self.keys.clear();
         self.buttons.clear();
-        self.capture_mouse(false);
+        self.set_mode(hud::Screen::Paused);
         self.save();
     }
 
     fn play(&mut self) {
-        self.mode = hud::Screen::Playing;
-        self.capture_mouse(true);
+        self.set_mode(hud::Screen::Playing);
+    }
+
+    fn open_inventory(&mut self) {
+        // Or they'd still be held down afterwards.
+        self.keys.clear();
+        self.buttons.clear();
+        let mut open = hud::Open::default();
+        if let Some(Screen { window, config, .. }) = &self.screen {
+            open.cursor = Vec2::new(config.width as f32, config.height as f32) / 2.0;
+            // Where the system can't do this, the cursor is wherever it was left.
+            let _ = window.set_cursor_position(PhysicalPosition::new(open.cursor.x, open.cursor.y));
+        }
+        self.set_mode(hud::Screen::Inventory(open));
+    }
+
+    fn layout(&self) -> Option<hud::Layout> {
+        self.screen.as_ref().map(|s| hud::Layout::new((s.config.width, s.config.height)))
     }
 
     fn save(&mut self) {
@@ -165,36 +188,76 @@ impl App {
     }
 
     fn craft(&mut self) {
-        if let hud::Screen::Crafting(selected) = self.mode {
-            self.sim.inventory.craft(&RECIPES[selected]);
+        if let hud::Screen::Inventory(open) = self.mode {
+            self.sim.inventory.craft(&RECIPES[open.recipe]);
         }
     }
 
-    /// Down the list of recipes, or right along what's carried.
+    /// Down the list of recipes, or right along the hotbar.
     fn scroll(&mut self, by: i32) {
         match &mut self.mode {
-            hud::Screen::Crafting(selected) => {
-                *selected = (*selected as i32 + by).rem_euclid(RECIPES.len() as i32) as usize;
+            hud::Screen::Inventory(hud::Open { recipe, .. }) => {
+                *recipe = (*recipe as i32 + by).rem_euclid(RECIPES.len() as i32) as usize;
             }
             _ => self.sim.inventory.scroll(by),
         }
     }
 
+    fn move_cursor(&mut self, to: Vec2) {
+        let layout = self.layout();
+        if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
+            open.cursor = to;
+            open.recipe = layout.recipe_at(to).unwrap_or(open.recipe);
+        }
+    }
+
+    /// Things are moved by clicking on them and then on another slot, or by dragging them there.
+    fn click_inventory(&mut self, pressed: bool) {
+        let layout = self.layout();
+        let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
+        let slots = self.sim.inventory.slots();
+        // It may have been used up meanwhile.
+        let moving = open.moving.filter(|&i| slots[i].is_some());
+        let slot = layout.slot_at(open.cursor);
+        open.moving = match (moving, slot) {
+            (Some(from), Some(to)) if pressed || from != to => {
+                self.sim.inventory.swap(from, to);
+                None
+            }
+            // Let go of where it was picked up: it's a click, not a drag.
+            (Some(from), Some(_)) => Some(from),
+            (None, Some(i)) if pressed && slots[i].is_some() => Some(i),
+            _ => None,
+        };
+        if pressed && moving.is_none() && layout.recipe_at(open.cursor).is_some() {
+            self.craft();
+        }
+    }
+
+    /// One of the keys 1 to 0: take that in hand, or with the inventory open, put what's pointed at there.
+    fn digit(&mut self, i: usize) {
+        let layout = self.layout();
+        if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
+            let from = open.moving.take().or_else(|| layout.slot_at(open.cursor));
+            if let Some(from) = from {
+                self.sim.inventory.swap(from, i);
+                return;
+            }
+        }
+        self.sim.inventory.select(i);
+    }
+
     fn click(&mut self, button: MouseButton, pressed: bool) {
         if !pressed {
             self.buttons.remove(&button);
-            return;
         }
         match self.mode {
-            hud::Screen::Paused => self.play(),
-            hud::Screen::Crafting(_) => {
-                if button == MouseButton::Left {
-                    self.craft();
-                }
-            }
-            hud::Screen::Playing => {
+            hud::Screen::Paused if pressed => self.play(),
+            hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(pressed),
+            hud::Screen::Playing if pressed => {
                 self.buttons.insert(button);
             }
+            _ => {}
         }
     }
 
@@ -215,8 +278,8 @@ impl App {
     }
 
     fn frame(&mut self) {
-        if self.sim.death.is_some() && self.mode != hud::Screen::Paused {
-            self.mode = hud::Screen::Playing;
+        if self.sim.death.is_some() && matches!(self.mode, hud::Screen::Inventory(_)) {
+            self.play();
         }
         let now = Instant::now();
         // After a long stall, pick up from where it was instead of catching up.
@@ -249,7 +312,7 @@ impl App {
         if repeat {
             return;
         }
-        let digits = [
+        let digits: [_; HOTBAR] = [
             KeyCode::Digit1,
             KeyCode::Digit2,
             KeyCode::Digit3,
@@ -259,24 +322,22 @@ impl App {
             KeyCode::Digit7,
             KeyCode::Digit8,
             KeyCode::Digit9,
+            KeyCode::Digit0,
         ];
-        let crafting = matches!(self.mode, hud::Screen::Crafting(_));
+        let open = matches!(self.mode, hud::Screen::Inventory(_));
         match key {
-            KeyCode::Escape | KeyCode::KeyE if crafting => self.mode = hud::Screen::Playing,
-            KeyCode::KeyW | KeyCode::ArrowUp if crafting => self.scroll(-1),
-            KeyCode::KeyS | KeyCode::ArrowDown if crafting => self.scroll(1),
-            KeyCode::Enter if crafting => self.craft(),
+            KeyCode::Escape | KeyCode::KeyE if open => self.play(),
+            KeyCode::KeyW | KeyCode::ArrowUp if open => self.scroll(-1),
+            KeyCode::KeyS | KeyCode::ArrowDown if open => self.scroll(1),
+            KeyCode::Enter if open => self.craft(),
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
             KeyCode::KeyE if self.mode == hud::Screen::Playing && self.sim.death.is_none() => {
-                // Or they'd still be held down afterwards.
-                self.keys.clear();
-                self.buttons.clear();
-                self.mode = hud::Screen::Crafting(0);
+                self.open_inventory();
             }
             _ if digits.contains(&key) => {
                 let i = digits.iter().position(|&d| d == key).expect("it's in there");
-                self.sim.inventory.select(i);
+                self.digit(i);
             }
             KeyCode::F11 => {
                 if let Some(Screen { window, .. }) = &self.screen {
@@ -295,7 +356,7 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.screen.is_none() {
             self.screen = Some(Screen::open(event_loop, self.sim.world.seed()));
-            self.capture_mouse(false);
+            self.set_mode(self.mode);
             self.last_frame = Instant::now();
         }
     }
@@ -310,6 +371,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(false) => {
                 self.pause();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.move_cursor(Vec2::new(position.x as f32, position.y as f32));
             }
             WindowEvent::MouseInput { state, button, .. } => self.click(button, state.is_pressed()),
             WindowEvent::MouseWheel { delta, .. } => {

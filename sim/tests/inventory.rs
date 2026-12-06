@@ -1,0 +1,59 @@
+use taiga_sim::{Block, HOTBAR, Inventory, Item, SLOTS, Sim};
+
+const CLAY: Item = Item::Block(Block::Clay);
+
+#[test]
+fn slots_stay_put() {
+    let mut inventory = Inventory::default();
+    for item in [Item::Stick, Item::Rock, CLAY] {
+        inventory.add(item, 2);
+    }
+    inventory.select(1);
+    assert!(inventory.take(Item::Stick, 2) && !inventory.take(Item::Rock, 3));
+    assert_eq!(inventory.slots()[..3], [None, Some((Item::Rock, 2)), Some((CLAY, 2))]);
+    assert_eq!(inventory.held(), Some(Item::Rock));
+
+    // The hand stays where it is, too.
+    assert!(inventory.take(Item::Rock, 2));
+    assert_eq!((inventory.selected(), inventory.held()), (1, None));
+
+    // More of something goes where it was moved to; something new goes to the first empty slot.
+    inventory.swap(2, SLOTS - 1);
+    inventory.add(CLAY, 1);
+    inventory.add(Item::Berries, 1);
+    assert_eq!((inventory.slots()[SLOTS - 1], inventory.slots()[0]), (Some((CLAY, 3)), Some((Item::Berries, 1))));
+}
+
+#[test]
+fn the_hotbar_is_what_can_be_held() {
+    let mut inventory = Inventory::default();
+    inventory.scroll(-1);
+    assert_eq!(inventory.selected(), HOTBAR - 1);
+    inventory.select(HOTBAR);
+    assert_eq!(inventory.selected(), HOTBAR - 1);
+    inventory.scroll(1);
+    assert_eq!(inventory.selected(), 0);
+}
+
+#[test]
+fn saving_keeps_slots() {
+    let mut sim = Sim::new(1, 1);
+    sim.inventory.add(Item::Stick, 3);
+    sim.inventory.add(CLAY, 200);
+    sim.inventory.swap(0, 25);
+    sim.inventory.swap(1, 9);
+    sim.inventory.select(9);
+    let save = sim.save();
+    let loaded = Sim::load(&save, 1).unwrap().inventory;
+    assert_eq!(loaded.slots(), sim.inventory.slots());
+    assert_eq!(loaded.held(), Some(CLAY));
+
+    // From before there were slots.
+    let old = save.replace("slot 9 200 clay", "item 200 clay").replace("slot 25 3 stick", "item 3 stick");
+    let loaded = Sim::load(&old, 1).unwrap().inventory;
+    assert_eq!(loaded.slots()[..2], [Some((CLAY, 200)), Some((Item::Stick, 3))]);
+
+    for wrong in ["slot 40 3 stick", "slot 9 3 stick", "slot 1 0 stick", "slot 1 3 clay"] {
+        assert!(Sim::load(&save.replace("slot 25 3 stick", wrong), 1).is_err(), "{wrong}");
+    }
+}
