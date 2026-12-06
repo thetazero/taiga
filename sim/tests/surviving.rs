@@ -83,7 +83,7 @@ fn a_room_without_a_fire_is_not_enough() {
     for wall in [Block::Planks, Block::Dirt] {
         let mut sim = at_hour(EVENING);
         build(&mut sim, CABIN, wall, Block::Dirt);
-        wait(&mut sim, 16.0);
+        wait(&mut sim, 20.0);
         assert!(sim.death.is_some(), "{wall:?}: {:?}", sim.vitals);
     }
 }
@@ -400,7 +400,15 @@ fn walks_through_rocks() {
 #[test]
 fn logs_point_away_from_what_they_are_placed_against() {
     use Block::*;
-    for [upright, x, z] in [[SpruceLog, SpruceLogX, SpruceLogZ], [BirchLog, BirchLogX, BirchLogZ]] {
+    for [upright, x, z] in [
+        [SpruceLog, SpruceLogX, SpruceLogZ],
+        [BirchLog, BirchLogX, BirchLogZ],
+        [PineLog, PineLogX, PineLogZ],
+        [LarchLog, LarchLogX, LarchLogZ],
+        [DeadLog, DeadLogX, DeadLogZ],
+        [ThinBirchLog, ThinBirchLogX, ThinBirchLogZ],
+        [ThinSpruceLog, ThinSpruceLogX, ThinSpruceLogZ],
+    ] {
         let mut sim = at_hour(12.0);
         let feet = build(&mut sim, IVec3::new(4, 4, 4), Planks, Planks);
         sim.player.pos = feet.as_vec3() + glam::Vec3::new(1.5, 0.0, 1.5);

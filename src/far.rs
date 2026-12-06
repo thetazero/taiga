@@ -7,8 +7,9 @@ use glam::{IVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use taiga_sim::block::THIN_LOG;
 use taiga_sim::chunk::HEIGHT;
-use taiga_sim::generate::{self, TREE_CELL, WATER_LEVEL};
+use taiga_sim::generate::{self, Species, TREE_CELL, WATER_LEVEL};
 use taiga_sim::{Block, ChunkPos};
 
 /// How far you can see, in blocks.
@@ -32,6 +33,7 @@ const UPLOADS_PER_FRAME: usize = 2;
 pub struct Vertex {
     pub pos: [f32; 3],
     /// sRGB, and 0 for water, or for land, from 128 up to 255 for the more snow stays on it.
+    /// Some of the values for trees also say that they turn in autumn: see the shader.
     pub color: [u8; 4],
 }
 
@@ -213,8 +215,13 @@ struct Cell {
 
 /// The color of a block from far away.
 fn color(block: Block) -> [u8; 4] {
-    let [r, g, b] = textures::average(block);
+    let [r, g, b] = textures::average(block, 1);
     [r, g, b, if block == Block::Water { 0 } else { 255 }]
+}
+
+fn color_of_side(block: Block) -> [u8; 4] {
+    let [r, g, b] = textures::average(block, 0);
+    [r, g, b, 255]
 }
 
 fn shaded([r, g, b, a]: [u8; 4], light: f32) -> [u8; 4] {
@@ -233,13 +240,21 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
         .flat_map(|x| (-1..=CELLS).map(move |z| (x, z)))
         .map(|(x, z)| {
             let (x, z) = (origin.x + x * width + width / 2, origin.z + z * width + width / 2);
-            if !fine && let Some(tree) = generate::tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL)) {
+            if !fine
+                && let Some(tree) = generate::tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))
+                && tree.height >= FULL_GROWN
+                && let Some(color) = leaves(tree.species)
+            {
                 // Not its full height, because it fills the cell.
-                return Cell { top: (tree.y + 1) as f32 + tree.height as f32 * 0.7, color: leaves(tree.birch) };
+                return Cell { top: (tree.y + 1) as f32 + tree.height as f32 * 0.75, color };
             }
             let (y, block) = generate::top(seed, x, z);
             if y < WATER_LEVEL {
-                Cell { top: WATER_LEVEL as f32 + 0.875, color: color(Block::Water) }
+                let color = match (block, textures::dark_water()) {
+                    (Block::Peat, [r, g, b]) => [r, g, b, 0],
+                    _ => color(Block::Water),
+                };
+                Cell { top: WATER_LEVEL as f32 + 0.875, color }
             } else {
                 Cell { top: (y + 1) as f32, color: color(block) }
             }
@@ -281,28 +296,63 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
         for tree in (tx..tx + CELLS).flat_map(|x| (tz..tz + CELLS).filter_map(move |z| generate::tree(seed, x, z))) {
             let base = Vec3::new(tree.x as f32 + 0.5, (tree.y + 1) as f32, tree.z as f32 + 0.5);
             let height = tree.height as f32;
-            let mut tier = |radius: f32, from: f32, to: f32| {
+            let mut tier = |radius: f32, from: f32, to: f32, color: [u8; 4]| {
                 let side = Vec3::new(radius, 0.0, radius);
                 let (min, max) = (base + Vec3::Y * from - side, base + Vec3::Y * to + side);
                 for face in [0, 2, 3, 4, 5] {
-                    add_face(&mut out, face, min, max, leaves(tree.birch));
+                    add_face(&mut out, face, min, max, color);
                 }
             };
-            if tree.birch {
-                tier(2.0, height - 3.0, height + 1.0);
-            } else {
-                tier(2.5, 3.0, height * 0.6);
-                tier(1.3, height * 0.6, height + 0.5);
+            let [r, g, b, _] = shaded(color_of_side(tree.species.log()), 0.85);
+            let bark = [r, g, b, 205];
+            let Some(leaves) = leaves(tree.species) else {
+                tier(0.5, 0.0, height, bark);
+                continue;
+            };
+            match tree.species {
+                Species::Birch => {
+                    tier(THIN_LOG / 2.0, 0.0, height - 4.0, bark);
+                    tier(1.4, height - 5.0, height, leaves);
+                    tier(0.5, height, height + 1.0, leaves);
+                }
+                Species::Pine => {
+                    tier(0.5, 0.0, height - 6.0, bark);
+                    tier(1.5, height - 7.0, height - 4.5, leaves);
+                    tier(0.5, height - 4.5, height - 4.0, bark);
+                    tier(2.0, height - 4.0, height - 1.0, leaves);
+                    tier(1.2, height - 1.0, height + 2.0, leaves);
+                }
+                Species::YoungSpruce | Species::BogSpruce => {
+                    tier(1.0, 0.0, height * 0.6, leaves);
+                    tier(0.5, height * 0.6, height + 1.0, leaves);
+                }
+                Species::Larch => {
+                    tier(0.5, 0.0, 5.0, bark);
+                    tier(1.3, 5.0, height * 0.6, leaves);
+                    tier(0.9, height * 0.6, height * 0.85, leaves);
+                    tier(0.5, height * 0.85, height + 1.0, leaves);
+                }
+                _ => {
+                    tier(0.5, 0.0, 3.0, bark);
+                    tier(1.9, 3.0, height * 0.55, leaves);
+                    tier(1.3, height * 0.55, height * 0.8, leaves);
+                    tier(0.5, height * 0.8, height + 1.0, leaves);
+                }
             }
         }
     }
     out
 }
 
-fn leaves(birch: bool) -> [u8; 4] {
+/// Trees that are shorter than this don't show from very far away.
+const FULL_GROWN: i32 = 8;
+
+/// The color of a tree's leaves, if it has any.
+fn leaves(species: Species) -> Option<[u8; 4]> {
     // Up close, leaves shade each other.
-    let [r, g, b, _] = shaded(color(if birch { Block::BirchLeaves } else { Block::SpruceLeaves }), 0.85);
-    [r, g, b, 205]
+    let [r, g, b, _] = shaded(color(species.leaves()?), 0.85);
+    let kind = if matches!(species, Species::Birch | Species::Larch) { 200 } else { 205 };
+    Some([r, g, b, kind])
 }
 
 /// Add one of the `FACES` of a box.
@@ -312,7 +362,10 @@ fn add_face(out: &mut Vec<Vertex>, face: usize, min: Vec3, max: Vec3, color: [u8
     let mut color = shaded(color, light);
     if dir != IVec3::Y && color[3] > 0 {
         // Snow hardly stays on the sides of trees; those of the ground are only steps in a slope.
-        color[3] = if color[3] < 255 { 140 } else { 220 };
+        color[3] = match color[3] {
+            255 => 220,
+            tree => tree - 64,
+        };
     }
     out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
         let pos = center + half * (dir + right * r + up * u).as_vec3();

@@ -33,7 +33,10 @@ impl Block {
 
     /// Whether barley can be sown on it.
     fn is_fertile(self) -> bool {
-        matches!(self, Block::Grass | Block::Dirt | Block::Needles | Block::Moss | Block::Mud | Block::Soil)
+        matches!(
+            self,
+            Block::Grass | Block::Dirt | Block::Needles | Block::Moss | Block::Lichen | Block::Mud | Block::Soil
+        )
     }
 }
 
