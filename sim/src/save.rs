@@ -2,7 +2,7 @@
 
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
 use crate::item::Item;
-use crate::vitals::{CHOKED, FROZE, STARVED};
+use crate::vitals::{CHOKED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Crop, Player, Sim, World, day};
 use glam::{IVec3, Vec3};
 use std::fmt::Write;
@@ -25,6 +25,10 @@ impl Sim {
         let (p, v) = (&self.player, &self.vitals);
         let mut line = |args: std::fmt::Arguments| writeln!(out, "{args}").expect("strings don't fail");
         line(format_args!("player {} {} {} {} {}", p.pos.x, p.pos.y, p.pos.z, p.yaw, p.pitch));
+        // So that loading doesn't break a fall.
+        if p.velocity.y < 0.0 {
+            line(format_args!("falling {}", p.velocity.y));
+        }
         line(format_args!("vitals {} {} {}", v.health, v.warmth, v.food));
         if let Some(death) = self.death {
             line(format_args!("dead {death}"));
@@ -117,13 +121,14 @@ impl Sim {
                 let pos = Vec3::new(x, y, z);
                 self.player = Player { pos, previous_pos: pos, yaw, pitch, ..Player::at(pos) };
             }
+            "falling" => self.player.velocity.y = rest.parse().ok().filter(|v: &f32| v.is_finite())?,
             "vitals" => {
                 let [health, warmth, food] = numbers(rest)?[..] else { return None };
                 (self.vitals.health, self.vitals.warmth, self.vitals.food) = (health, warmth, food);
             }
             "dead" => {
                 self.vitals.health = 0.0;
-                self.death = [FROZE, CHOKED, STARVED, KILLED_BY_WOLVES].into_iter().find(|&d| d == rest);
+                self.death = [FROZE, CHOKED, STARVED, FELL, KILLED_BY_WOLVES].into_iter().find(|&d| d == rest);
                 self.death?;
             }
             "pack" => self.animals.next_pack = rest.parse().ok()?,

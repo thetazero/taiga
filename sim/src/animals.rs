@@ -328,8 +328,6 @@ pub struct Animals {
     until_paths: u32,
     /// How far through blocks wolves are, 0 to 1.
     chewed: HashMap<IVec3, f32>,
-    /// How long ago the player was bitten, in seconds.
-    pub since_bite: f32,
 }
 
 impl Default for Animals {
@@ -344,7 +342,6 @@ impl Default for Animals {
             paths: Paths::default(),
             until_paths: 0,
             chewed: HashMap::new(),
-            since_bite: f32::MAX,
         }
     }
 }
@@ -398,7 +395,6 @@ impl Sim {
     }
 
     pub(crate) fn tick_animals(&mut self, input: &Input) {
-        self.animals.since_bite += TICK;
         self.spawn();
         let player = self.player.pos;
         let hunting = self.wolves_hunt();
@@ -561,7 +557,7 @@ impl Sim {
             return false;
         }
         self.vitals.health = (self.vitals.health - BITE).max(0.0);
-        self.animals.since_bite = 0.0;
+        self.since_hurt = 0.0;
         self.make_noise(Sound::Bite, from);
         self.player.velocity += (self.player.pos - wolf.pos).with_y(0.0).normalize_or_zero() * 4.0;
         true

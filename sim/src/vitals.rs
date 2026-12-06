@@ -5,7 +5,20 @@ pub const COMFORTABLE: f32 = 6.0;
 
 pub(crate) const FROZE: &str = "You froze to death.";
 pub(crate) const CHOKED: &str = "You choked on smoke.";
+pub(crate) const FELL: &str = "You fell to your death.";
 pub(crate) const STARVED: &str = "You starved.";
+
+/// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
+const SAFE_FALL: f32 = 4.0;
+const FALL_HURTS: f32 = 7.0;
+/// This many layers of loose snow halve that. More don't help more.
+const SOFT_SNOW: u32 = 8;
+
+/// How much health a fall takes, from how many blocks, into how many layers of loose snow.
+pub(crate) fn fall_damage(fell: f32, snow: u32) -> f32 {
+    let softened = 0.5 * snow.min(SOFT_SNOW) as f32 / SOFT_SNOW as f32;
+    (fell - SAFE_FALL).max(0.0) * FALL_HURTS * (1.0 - softened)
+}
 
 /// Each 0 to 100.
 #[derive(Clone, Copy, PartialEq, Debug)]

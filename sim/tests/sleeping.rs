@@ -137,7 +137,7 @@ fn hunger_and_wolves_wake() {
     lie_down(&mut sim);
     sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(2.5, 0.0, 0.5)));
     assert!(sleep(&mut sim) < 1.0);
-    assert!(sim.animals.since_bite < 0.1 && sim.death.is_none());
+    assert!(sim.since_hurt < 0.1 && sim.death.is_none());
 }
 
 #[test]
