@@ -3,11 +3,21 @@
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
 use crate::item::Item;
 use crate::vitals::{CHOKED, FROZE, STARVED};
-use crate::{Block, ChunkPos, Crop, Player, Sim, World};
+use crate::{Block, ChunkPos, Crop, Player, Sim, World, day};
 use glam::{IVec3, Vec3};
 use std::fmt::Write;
 
 const VERSION: &str = "taiga 1";
+
+/// The day that a save is on, without loading it.
+pub fn saved_day(save: &str) -> Option<u32> {
+    let mut lines = save.lines();
+    if lines.next() != Some(VERSION) {
+        return None;
+    }
+    let time: f64 = lines.find_map(|l| l.strip_prefix("time "))?.parse().ok()?;
+    Some(day(time))
+}
 
 impl Sim {
     pub fn save(&self) -> String {
