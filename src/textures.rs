@@ -44,6 +44,8 @@ enum Layer {
     Spear,
     RawMeat,
     RoastMeat,
+    SmokedMeat,
+    SmokedMushroom,
     HareFur,
     DeerFur,
     WolfFur,
@@ -105,7 +107,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 90] = [
+const LAYERS: [Layer; 92] = [
     Water,
     Stone,
     Gravel,
@@ -142,6 +144,8 @@ const LAYERS: [Layer; 90] = [
     Spear,
     RawMeat,
     RoastMeat,
+    SmokedMeat,
+    SmokedMushroom,
     HareFur,
     DeerFur,
     WolfFur,
@@ -335,6 +339,8 @@ pub fn icon(item: Item) -> u8 {
         Item::Spear => Spear,
         Item::RawMeat => RawMeat,
         Item::RoastMeat => RoastMeat,
+        Item::SmokedMeat => SmokedMeat,
+        Item::SmokedMushroom => SmokedMushroom,
         Item::Grain => Grain,
         Item::Flatbread => Flatbread,
         Item::Rotten => Rotten,
@@ -378,6 +384,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
+        SmokedMeat => ["", "   ddd  ", "  dDDdd ", " dDrDDd ", " dDDrdd ", "  ddddc ", "      cc", ""],
+        SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         Fiber => ["", " G   G  ", "  G G g ", "  gGGg  ", "  MMMM  ", "  gGGg  ", " g G gG ", " G g  G "],
         Grain => ["", "   y    ", "  yM y  ", "  M yM  ", " y  M y ", " My  yM ", "  M  M  ", ""],
         Flatbread => ["", "", "  MMMM  ", " McMMmM ", "MMMmMMcM", "mMcMMMMm", " mmmmmm ", ""],
@@ -400,6 +408,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'm' => [124, 84, 56],
         b'M' => [148, 106, 74],
         b'c' => [226, 214, 190],
+        b'd' => [66, 34, 26],
+        b'D' => [98, 50, 34],
         b'k' => [54, 46, 34],
         b'K' => [78, 70, 44],
         b'o' => [112, 128, 84],

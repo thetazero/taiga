@@ -1,5 +1,5 @@
 //! Food goes bad, faster the warmer it is, and not at all while it's frozen. Crates are for leaving it
-//! somewhere cold.
+//! somewhere cold, or in smoke, which preserves it.
 
 use crate::{DAY, Heat, Item, Sim};
 use glam::IVec3;
@@ -11,6 +11,8 @@ const WARM: f32 = 15.0;
 pub const CRATE_HOLDS: u32 = 50;
 /// How much is taken out of one at a time.
 pub const HANDFUL: u32 = 5;
+/// Seconds it takes to smoke food, in the thickest smoke.
+const SMOKING: f32 = 160.0;
 /// Food that's this close to as bad, out of 1, counts as the same.
 const ALIKE: f32 = 0.05;
 /// A fire this near may be in the same room, in blocks.
@@ -29,9 +31,19 @@ impl Item {
             Item::Berries | Item::RoastMeat => 2.0,
             Item::Flatbread => 3.0,
             Item::Grain => 6.0,
+            Item::SmokedMeat | Item::SmokedMushroom => 8.0,
             _ => return None,
         };
         Some(days * DAY as f32)
+    }
+
+    /// What it becomes in smoke, if that preserves it.
+    pub fn smoked(self) -> Option<Self> {
+        match self {
+            Item::RawMeat => Some(Item::SmokedMeat),
+            Item::Mushroom => Some(Item::SmokedMushroom),
+            _ => None,
+        }
     }
 }
 
@@ -139,9 +151,31 @@ pub struct Stored {
     pub pile: Pile,
     /// How warm the room it's in was when last seen, if it was one with the player or a fire in it.
     pub room: Option<f32>,
+    /// How far along smoking it is, 0 to 1.
+    pub smoked: f32,
 }
 
 impl Stored {
+    pub(crate) fn new(item: Item) -> Self {
+        Self { item, pile: Pile::default(), room: None, smoked: 0.0 }
+    }
+
+    /// What's added hasn't been in the smoke yet.
+    fn add(&mut self, batch: Batch) {
+        let before = self.pile.count() as f32;
+        self.smoked *= before / (before + batch.count as f32);
+        self.pile.add(batch);
+    }
+
+    /// Leave it in smoke this thick for a while. It's no fresher for it.
+    fn smoke(&mut self, thickness: f32, dt: f32) {
+        let Some(smoked) = self.item.smoked() else { return };
+        self.smoked += thickness * dt / SMOKING;
+        if self.smoked >= 1.0 {
+            (self.item, self.smoked) = (smoked, 0.0);
+        }
+    }
+
     fn temperature(&mut self, p: IVec3, loaded: bool, heat: &Heat, fires: &HashMap<IVec3, f32>, outdoors: f32) -> f32 {
         if loaded {
             self.room = heat.room_temperature(p);
@@ -162,6 +196,11 @@ impl Sim {
             let block = world.at(p);
             let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.y as f32));
             stored.pile.spoil(stored.item, temperature, dt);
+            if block.is_some() {
+                // It stands on top, where there may be more.
+                let thickness = heat.smoke_passing(world, p).max(heat.smoke_at(p + IVec3::Y));
+                stored.smoke(thickness, dt);
+            }
             block.is_none_or(|b| b == crate::Block::Crate)
         });
         for drop in &mut self.drops {
@@ -177,9 +216,9 @@ impl Sim {
         let Some(item) = self.inventory.held().filter(fits) else { return false };
         let room = CRATE_HOLDS.saturating_sub(there.map_or(0, |s| s.pile.count()));
         let moved = self.inventory.take_food(item, room);
-        let stored = self.crates.entry(p).or_insert_with(|| Stored { item, pile: Pile::default(), room: None });
+        let stored = self.crates.entry(p).or_insert_with(|| Stored::new(item));
         for batch in moved {
-            stored.pile.add(batch);
+            stored.add(batch);
         }
         true
     }

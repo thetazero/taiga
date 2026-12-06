@@ -2,7 +2,7 @@
 
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
 use crate::drops::Drop;
-use crate::food::{Batch, Pile, Stored};
+use crate::food::{Batch, Stored};
 use crate::item::Item;
 use crate::snow::Winter;
 use crate::vitals::{CHOKED, FELL, FROZE, STARVED};
@@ -59,6 +59,9 @@ impl Sim {
             let (name, room) = (s.item.name(), s.room.map_or("-".into(), |t| t.to_string()));
             for b in s.pile.batches() {
                 line(format_args!("stored {} {} {} {room} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
+            }
+            if s.smoked > 0.0 {
+                line(format_args!("smoked {} {} {} {}", p.x, p.y, p.z, s.smoked));
             }
         }
         for d in &self.drops {
@@ -191,11 +194,16 @@ impl Sim {
                 let (room, rest) = rest.split_once(' ')?;
                 let room = if room == "-" { None } else { Some(numbers(room)?[0]) };
                 let (batch, item) = batch(rest)?;
-                let stored = self.crates.entry(p).or_insert(Stored { item, pile: Pile::default(), room });
+                let stored = self.crates.entry(p).or_insert(Stored { room, ..Stored::new(item) });
                 if stored.item != item {
                     return None;
                 }
                 stored.pile.add(batch);
+            }
+            "smoked" => {
+                let (p, smoked) = place(rest)?;
+                let smoked = smoked.parse().ok().filter(|s| (0.0..=1.0).contains(s))?;
+                self.crates.get_mut(&p)?.smoked = smoked;
             }
             "dropped" => {
                 let [x, y, z, rot, count, name] = rest.splitn(6, ' ').collect::<Vec<_>>()[..] else { return None };

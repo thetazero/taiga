@@ -34,8 +34,13 @@ fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     let most = ROW * ROW;
     let pictures = (count * most).div_ceil(CRATE_HOLDS).clamp(1, most);
     for i in 0..pictures {
-        // Any that's bad shows.
-        let layer = textures::icon(if i * count < rotten * pictures { Item::Rotten } else { stored.item });
+        // Any that's bad shows, and how far along smoking it is.
+        let is_smoked = (i as f32 + 0.5) < stored.smoked * pictures as f32;
+        let layer = textures::icon(match stored.item.smoked() {
+            _ if i * count < rotten * pictures => Item::Rotten,
+            Some(smoked) if is_smoked => smoked,
+            _ => stored.item,
+        });
         // From the middle out.
         let place = (i + most / 2) % most;
         let random = |seed| hash01(seed + i, p.x, p.z) - 0.5;

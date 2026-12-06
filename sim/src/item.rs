@@ -19,6 +19,8 @@ pub enum Item {
     Spear,
     RawMeat,
     RoastMeat,
+    SmokedMeat,
+    SmokedMushroom,
     /// To sow, or to bake.
     Grain,
     Flatbread,
@@ -41,6 +43,8 @@ impl Item {
             Item::Spear => "spear",
             Item::RawMeat => "raw meat",
             Item::RoastMeat => "roast meat",
+            Item::SmokedMeat => "smoked meat",
+            Item::SmokedMushroom => "smoked mushroom",
             Item::Grain => "barley grain",
             Item::Flatbread => "flatbread",
             Item::Rotten => "rotten food",
@@ -61,6 +65,8 @@ impl Item {
             Item::Spear,
             Item::RawMeat,
             Item::RoastMeat,
+            Item::SmokedMeat,
+            Item::SmokedMushroom,
             Item::Grain,
             Item::Flatbread,
             Item::Rotten,
@@ -86,8 +92,8 @@ impl Item {
     pub fn food(self) -> Option<f32> {
         match self {
             Item::Berries => Some(6.0),
-            Item::Mushroom => Some(9.0),
-            Item::RawMeat => Some(8.0),
+            Item::Mushroom | Item::SmokedMushroom => Some(9.0),
+            Item::RawMeat | Item::SmokedMeat => Some(8.0),
             Item::RoastMeat => Some(25.0),
             Item::Flatbread => Some(15.0),
             _ => None,

@@ -69,13 +69,13 @@ fn all_food_goes_bad_in_a_warm_house() {
 fn an_unheated_shed_keeps_food_in_winter_and_a_warm_house_does_not() {
     for (warm, rotten) in [(false, 0), (true, 8)] {
         let (mut sim, feet) = room(WINTER + DAY);
-        sim.inventory.add(Item::RawMeat, 8);
+        sim.inventory.add(Item::Berries, 8);
         click(&mut sim, feet, 0);
-        assert_eq!((sim.inventory.count(Item::RawMeat), sim.crates[&(feet + CRATE)].pile.count()), (0, 8));
+        assert_eq!((sim.inventory.count(Item::Berries), sim.crates[&(feet + CRATE)].pile.count()), (0, 8));
         wait(&mut sim, 2.0, warm.then_some(feet + IVec3::new(0, 0, 2)));
         assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), rotten);
         press(&mut sim, feet, 5, 60);
-        assert_eq!((sim.inventory.count(Item::RawMeat), sim.inventory.count(Item::Rotten)), (8 - rotten, rotten));
+        assert_eq!((sim.inventory.count(Item::Berries), sim.inventory.count(Item::Rotten)), (8 - rotten, rotten));
         assert!(sim.crates.is_empty());
     }
 }
@@ -144,4 +144,60 @@ fn saving_keeps_how_old_food_is() {
     assert_eq!(loaded.inventory.rot(Item::Mushroom), sim.inventory.rot(Item::Mushroom));
     loaded.inventory.take(Item::Mushroom, 2);
     assert_eq!((loaded.inventory.rot(Item::Mushroom), loaded.inventory.count(Item::Mushroom)), (0.0, 3));
+}
+
+#[test]
+fn meat_in_a_smoky_room_is_smoked_and_then_keeps_much_longer() {
+    let (mut sim, feet) = room(DAY);
+    let fire = Some(feet + IVec3::new(0, 0, 2));
+    sim.inventory.add(Item::RawMeat, 8);
+    click(&mut sim, feet, 0);
+    wait(&mut sim, 0.1, fire);
+    let smoked = |sim: &Sim| sim.crates[&(feet + CRATE)].smoked;
+    assert!((0.2..0.9).contains(&smoked(&sim)), "{}", smoked(&sim));
+    let loaded = Sim::load(&sim.save(), 2).expect("it loads");
+    assert_eq!(loaded.crates, sim.crates);
+
+    // More of it sets it back.
+    let before = smoked(&sim);
+    sim.inventory.add(Item::RawMeat, 8);
+    click(&mut sim, feet, 0);
+    assert!(smoked(&sim) < before * 0.6);
+
+    wait(&mut sim, 0.25, fire);
+    assert_eq!(sim.crates[&(feet + CRATE)].item, Item::SmokedMeat);
+    wait(&mut sim, 2.0, fire);
+    assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), 0);
+    press(&mut sim, feet, 5, 120);
+    assert_eq!(sim.inventory.count(Item::SmokedMeat), 16);
+}
+
+#[test]
+fn smoke_rises_past_crates_outdoors_unless_something_is_in_the_way() {
+    for (between, item) in
+        [(Block::Air, Item::SmokedMushroom), (Block::Crate, Item::SmokedMushroom), (Block::Planks, Item::Mushroom)]
+    {
+        let (mut sim, feet) = room(WINTER + DAY);
+        sim.inventory.add(Item::Mushroom, 5);
+        click(&mut sim, feet, 0);
+        let p = feet + CRATE;
+        let stored = sim.crates.remove(&p).expect("there's something in it");
+        let up = p + IVec3::Y * 6;
+        for (y, block) in [(-3, Block::Planks), (-2, Block::LitCampfire), (-1, between), (0, Block::Crate)] {
+            sim.world.set(up + IVec3::Y * y, block);
+        }
+        sim.crates.insert(up, stored);
+        wait(&mut sim, 0.4, Some(up - IVec3::Y * 2));
+        assert_eq!(sim.crates[&up].item, item, "with {between:?} in between");
+    }
+}
+
+#[test]
+fn only_smoke_smokes() {
+    let (mut sim, feet) = room(WINTER + DAY);
+    sim.inventory.add(Item::RawMeat, 8);
+    click(&mut sim, feet, 0);
+    wait(&mut sim, 0.5, None);
+    assert_eq!(sim.crates[&(feet + CRATE)].item, Item::RawMeat);
+    assert_eq!(sim.crates[&(feet + CRATE)].smoked, 0.0);
 }

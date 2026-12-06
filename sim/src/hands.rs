@@ -355,8 +355,10 @@ impl Sim {
                 }
                 return;
             }
-            if block == Block::LitCampfire && held == Some(Item::RawMeat) {
-                if pressed && self.inventory.take(Item::RawMeat, 1) {
+            if block == Block::LitCampfire
+                && let Some(meat @ (Item::RawMeat | Item::SmokedMeat)) = held
+            {
+                if pressed && self.inventory.take(meat, 1) {
                     self.inventory.add(Item::RoastMeat, 1);
                 }
                 return;
