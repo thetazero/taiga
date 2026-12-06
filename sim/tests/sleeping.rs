@@ -23,6 +23,10 @@ fn cabin(hour: f32) -> (Sim, IVec3) {
 fn light_fire(sim: &mut Sim, p: IVec3, seconds: f32) {
     sim.world.set(p, Block::LitCampfire);
     sim.fires.insert(p, seconds);
+    // A hole for the smoke.
+    for y in 2..60 {
+        sim.world.set(p + IVec3::Y * y, Block::Air);
+    }
 }
 
 /// Craft a bed and put it to the south of the player, and let go.

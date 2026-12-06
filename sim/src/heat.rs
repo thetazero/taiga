@@ -1,16 +1,24 @@
 //! How warm it is. Blocks and air hold heat, and pass it to what they touch. Every block has its own
-//! temperature. The air in a closed room has one; outdoors, it's up to the weather (`climate.rs`), however
+//! temperature. The air in a room has one; outdoors, it's up to the weather (`climate.rs`), however
 //! much heat goes into it. Only blocks around rooms are simulated, as nothing warms the others.
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::{Block, ChunkPos, Weather, World};
 use glam::IVec3;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// Any bigger, and it's not a room.
 const MAX_ROOM: usize = 512;
-/// A fire in a smaller room than this, in blocks of air, fills it with smoke.
-const SMOKY_ROOM: usize = 12;
+/// Nor is it with more of what's around it open than this.
+const MAX_OPEN: f32 = 0.25;
+/// Air is indoors if there's something this near, in blocks, in at least so many of the six directions.
+const WALL_REACH: i32 = 8;
+const WALLS: usize = 4;
+/// How much smoke a fire makes, and how much clears from a room once it can, in blocks of air per second.
+const FIRE_SMOKE: f32 = 0.5;
+const SMOKE_CLEARS: f32 = 1.0;
+/// Thicker smoke than this chokes, where 1 is the thickest.
+const CHOKING: f32 = 0.5;
 /// What a fire gives off, per second.
 const FIRE_HEAT: f32 = 700.0;
 /// However many fires, no room gets warmer.
@@ -24,8 +32,9 @@ const AIR_MASS: f32 = 5.0;
 /// How much the air at a face of a block keeps in, and each layer of snow lying there.
 const AIR_RESISTANCE: f32 = 0.25;
 const SNOW_RESISTANCE: f32 = 0.6;
-/// The heat that an open door lets through per degree of difference.
-const OPEN_DOOR: f32 = 25.0;
+/// The heat that a hole lets through per degree of difference. Each lets through that again for every other, as
+/// there's a draft.
+const HOLE: f32 = 4.0;
 /// The temperature deep in the ground.
 const GROUND: f32 = 1.0;
 /// Seconds between sweeps over the blocks.
@@ -162,7 +171,7 @@ impl Blocks {
     /// Pass heat between rooms and the blocks around them, and from block to block.
     fn sweep(&mut self, world: &World, rooms: &mut [Room], weather: &Weather) {
         for room in rooms.iter_mut() {
-            room.sweep(world, self);
+            room.sweep(world, self, weather);
         }
         self.sections.retain(|s, section| {
             let loaded = world.chunk(ChunkPos::new(s.x, s.z)).is_some();
@@ -231,22 +240,50 @@ impl Blocks {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Room {
     pub cells: HashSet<IVec3>,
+    /// Where it's open to the outdoors: cells of it, and a side of each that is.
+    pub holes: Vec<(IVec3, IVec3)>,
     /// How close the roof is to giving way under snow; it does at 1.
     pub roof_strain: f32,
     pub fires: usize,
     pub temperature: f32,
+    /// How much smoke is in it, in blocks of air.
+    smoke: f32,
 }
 
 impl Room {
-    pub fn is_smoky(&self) -> bool {
-        self.fires > 0 && self.cells.len() < SMOKY_ROOM
+    /// Where smoke gets out: the highest hole. It doesn't go down through one.
+    pub fn outlet(&self) -> Option<(IVec3, IVec3)> {
+        self.holes.iter().copied().max_by_key(|&(p, side)| (p.y + side.y.min(0), p.x, p.z))
+    }
+
+    /// How thick smoke is at each height, 0 to 1. It rises, so it fills a room from the top.
+    pub fn smoke(&self) -> BTreeMap<i32, f32> {
+        let mut heights = BTreeMap::<i32, f32>::new();
+        for p in &self.cells {
+            *heights.entry(p.y).or_default() += 1.0;
+        }
+        let mut left = self.smoke;
+        for count in heights.values_mut().rev() {
+            let here = left.min(*count);
+            left -= here;
+            *count = here / *count;
+        }
+        heights
+    }
+
+    /// Fires fill it with smoke, down to where that gets out.
+    fn fill(&mut self, dt: f32) {
+        let lowest = self.outlet().map_or(i32::MIN, |(p, side)| p.y + side.y.min(0) + 1);
+        let most = if self.fires == 0 { 0 } else { self.cells.iter().filter(|p| p.y >= lowest).count() };
+        let (most, made) = (most as f32, self.fires as f32 * FIRE_SMOKE * dt);
+        self.smoke = (self.smoke + made).min(most.max(self.smoke - SMOKE_CLEARS * dt));
     }
 
     /// Heat the air, by fires and by what's around it. The blocks around get the opposite of that in their sweep.
-    fn sweep(&mut self, world: &World, blocks: &Blocks) {
+    fn sweep(&mut self, world: &World, blocks: &Blocks, weather: &Weather) {
         let mass = AIR_MASS * self.cells.len() as f32;
         // Solved for the temperature afterwards, because air changes too fast to go by the one before.
         let (mut heat, mut loss) = (mass * self.temperature + self.fires as f32 * FIRE_HEAT * SWEEP, mass);
@@ -254,58 +291,70 @@ impl Room {
             for side in SIDES {
                 let next = p + side;
                 let Some(block) = world.at(next) else { continue };
-                let (passes, from) = match material(block) {
-                    Some(m) => (passes(m.resistance(), AIR_RESISTANCE), next),
-                    None if block == Block::OpenDoor => (OPEN_DOOR, next + side),
-                    None => continue,
-                };
-                let Some(temperature) = blocks.at(from) else { continue };
+                let Some(material) = material(block) else { continue };
+                let Some(temperature) = blocks.at(next) else { continue };
+                let passes = passes(material.resistance(), AIR_RESISTANCE);
                 heat += passes * SWEEP * temperature;
                 loss += passes * SWEEP;
             }
+        }
+        let draft = HOLE * self.holes.len() as f32;
+        for &(p, side) in &self.holes {
+            heat += draft * SWEEP * weather.outdoors((p + side).y as f32);
+            loss += draft * SWEEP;
         }
         self.temperature = (heat / loss).min(MAX_ROOM_TEMPERATURE.max(self.temperature));
     }
 }
 
-/// Why somewhere isn't a room.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Open {
-    /// Right under the sky.
-    Sky,
-    /// Under cover, but air gets to the sky, first here.
-    Leak(IVec3),
-    /// Under cover, but it goes on and on.
-    TooBig,
-}
-
 const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y];
 
-/// The room around a block of air, if it's closed. Its temperature isn't known yet.
-fn survey(world: &World, start: IVec3) -> Result<Room, Open> {
-    let mut room = Room { cells: HashSet::from([start]), roof_strain: 0.0, fires: 0, temperature: 0.0 };
+/// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
+/// hole in it. Trees in the forest aren't walls.
+fn is_indoors(world: &World, p: IVec3) -> bool {
+    let is_wall = |p| {
+        let Some(block) = world.at(p) else { return false };
+        material(block).is_some() && (!(block.is_log() || block.is_leaves()) || world.is_placed(p))
+    };
+    let walled = |side: &&IVec3| (1..=WALL_REACH).any(|i| is_wall(p + **side * i));
+    SIDES.iter().filter(walled).count() >= WALLS
+}
+
+/// The room around a block of air, if there is one. Its temperature isn't known yet.
+fn survey(world: &World, start: IVec3) -> Option<Room> {
+    if !is_indoors(world, start) {
+        return None;
+    }
+    let mut room = Room { cells: HashSet::from([start]), ..Default::default() };
     let mut queue = VecDeque::from([start]);
+    let mut outdoors = HashSet::new();
+    let (mut walls, mut open) = (0, 0);
     while let Some(p) = queue.pop_front() {
-        if world.sees_sky(p) {
-            return Err(if p == start { Open::Sky } else { Open::Leak(p) });
-        }
         room.fires += usize::from(world.at(p) == Some(Block::LitCampfire));
         for side in SIDES {
             let next = p + side;
-            let Some(block) = world.at(next) else { return Err(Open::TooBig) };
-            if material(block).is_some() || block == Block::OpenDoor {
+            if material(world.at(next)?).is_some() {
+                walls += 1;
                 if side == IVec3::Y {
                     room.roof_strain = room.roof_strain.max(world.roof_strain(next));
                 }
-            } else if room.cells.insert(next) {
+            } else if room.cells.contains(&next) {
+            } else if outdoors.contains(&next) || !is_indoors(world, next) {
+                outdoors.insert(next);
+                open += 1;
+                if room.holes.last().is_none_or(|&(last, _)| last != p) {
+                    room.holes.push((p, side));
+                }
+            } else {
+                room.cells.insert(next);
                 if room.cells.len() > MAX_ROOM {
-                    return Err(Open::TooBig);
+                    return None;
                 }
                 queue.push_back(next);
             }
         }
     }
-    Ok(room)
+    (open as f32 <= MAX_OPEN * (open + walls) as f32).then_some(room)
 }
 
 /// How warm it is where the player is, and why.
@@ -313,10 +362,10 @@ pub struct Heat {
     /// Those with the player or a fire in them, and those still warm from that.
     rooms: Vec<Room>,
     blocks: Blocks,
-    /// The player's, in `rooms`, or why they're not in one.
-    place: Result<usize, Open>,
+    /// The player's, in `rooms`.
+    place: Option<usize>,
     pub outdoors: f32,
-    /// What an open fire nearby adds.
+    /// What a fire nearby adds to the air outdoors, or at a hole in a room.
     pub fire_warmth: f32,
     pub in_water: bool,
     /// Seconds since the last sweep.
@@ -328,7 +377,7 @@ impl Default for Heat {
         Self {
             rooms: Vec::new(),
             blocks: Blocks::default(),
-            place: Err(Open::Sky),
+            place: None,
             outdoors: 10.0,
             fire_warmth: 0.0,
             in_water: false,
@@ -338,18 +387,42 @@ impl Default for Heat {
 }
 
 impl Heat {
-    pub fn room(&self) -> Result<&Room, Open> {
+    /// The one the player is in.
+    pub fn room(&self) -> Option<&Room> {
         self.place.map(|i| &self.rooms[i])
+    }
+
+    /// Those that are simulated.
+    pub fn rooms(&self) -> &[Room] {
+        &self.rooms
+    }
+
+    /// The simulated room around a cell.
+    pub fn room_at(&self, p: IVec3) -> Option<&Room> {
+        self.rooms.iter().find(|r| r.cells.contains(&p))
+    }
+
+    /// How thick the smoke in a cell is, 0 to 1.
+    pub fn smoke_at(&self, p: IVec3) -> f32 {
+        self.room_at(p).and_then(|r| r.smoke().get(&p.y).copied()).unwrap_or(0.0)
+    }
+
+    /// Whether smoke there chokes.
+    pub(crate) fn chokes(&self, p: IVec3) -> bool {
+        self.smoke_at(p) > CHOKING
     }
 
     /// How warm the room around a cell is, if it's one that's simulated.
     pub fn room_temperature(&self, p: IVec3) -> Option<f32> {
-        self.rooms.iter().find(|r| r.cells.contains(&p)).map(|r| r.temperature)
+        self.room_at(p).map(|r| r.temperature)
     }
 
     /// The temperature of the air around the player.
     pub fn air(&self) -> f32 {
-        self.room().map_or(self.outdoors + self.fire_warmth, |room| room.temperature)
+        let by_fire = self.outdoors + self.fire_warmth;
+        self.room().map_or(by_fire, |room| {
+            if room.holes.is_empty() { room.temperature } else { room.temperature.max(by_fire) }
+        })
     }
 
     /// The temperature the player feels.
@@ -376,21 +449,28 @@ impl Heat {
             .collect();
         let find = |start: IVec3, rooms: &mut Vec<Room>| {
             if let Some(i) = rooms.iter().position(|r| r.cells.contains(&start)) {
-                return Ok(i);
+                return Some(i);
             }
             rooms.push(survey(world, start)?);
-            Ok(rooms.len() - 1)
+            Some(rooms.len() - 1)
         };
         let mut rooms = Vec::new();
         self.place = find(head, &mut rooms);
         for start in fires.clone().filter(|&f| world.at(f).is_some()).chain(left) {
-            let _ = find(start, &mut rooms);
+            find(start, &mut rooms);
         }
         self.blocks.cover(world, &rooms, weather);
         for room in &mut rooms {
             // The air that was already in a room keeps its temperature; the rest came from outside.
             let air = |&p: &IVec3| self.blocks.at(p).unwrap_or_else(|| weather.outdoors(p.y as f32));
             room.temperature = room.cells.iter().map(air).sum::<f32>() / room.cells.len() as f32;
+            // So does its smoke.
+            let kept = |old: &Room| {
+                let shared = if old.smoke > 0.0 { old.cells.intersection(&room.cells).count() } else { 0 };
+                old.smoke * shared as f32 / old.cells.len() as f32
+            };
+            room.smoke = self.rooms.iter().map(kept).sum();
+            room.fill(dt);
         }
         self.unswept += dt;
         if self.unswept >= SWEEP {
@@ -399,7 +479,11 @@ impl Heat {
         }
         self.rooms = rooms;
         // Only the nearest fire, or a ring of them would do instead of a house.
-        let open = fires.filter(|f| !self.rooms.iter().any(|r| r.cells.contains(f)));
+        let here = self.room();
+        let open = fires.filter(|f| {
+            let in_here = here.is_some_and(|r| r.cells.contains(f));
+            in_here || self.room_at(*f).is_none()
+        });
         let nearest = open.map(|f| f.as_vec3().distance(head.as_vec3() - glam::Vec3::Y)).fold(f32::MAX, f32::min);
         self.fire_warmth = FIRE_WARMTH * (1.0 - nearest / FIRE_REACH).max(0.0);
     }

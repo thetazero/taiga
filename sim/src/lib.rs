@@ -184,7 +184,7 @@ impl Sim {
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.heat.in_water = self.player.in_water(&self.world);
-        let smoke = self.heat.room().is_ok_and(|room| room.is_smoky());
+        let smoke = self.heat.chokes(self.player.pos.floor().as_ivec3() + IVec3::Y);
         let running = input.run && input.walk != glam::Vec2::ZERO;
         self.death = if fell_to_death {
             Some(vitals::FELL)
@@ -258,15 +258,13 @@ impl Sim {
     }
 
     fn burn(&mut self) {
-        let stormy = self.storm() > 0.5;
         let world = &mut self.world;
         self.fires.retain(|&p, fuel| {
             // Put out by water.
             if world.at(p).is_some_and(|b| b != Block::LitCampfire) {
                 return false;
             }
-            // Storms blow out those in the open.
-            *fuel = if stormy && world.at(p).is_some() && world.sees_sky(p) { 0.0 } else { *fuel - TICK };
+            *fuel -= TICK;
             if *fuel <= 0.0 {
                 world.set(p, Block::Campfire);
             }

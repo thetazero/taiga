@@ -1,5 +1,4 @@
 use glam::IVec3;
-use taiga_sim::heat::Open;
 use taiga_sim::litter::Litter;
 use taiga_sim::{Block, DAY, Input, Item, RECIPES, Sim};
 
@@ -42,6 +41,19 @@ fn light_fire(sim: &mut Sim, p: IVec3) {
     sim.fires.insert(p, 960.0);
 }
 
+/// Make a hole straight up to the sky, from above a cell.
+fn open_above(sim: &mut Sim, p: IVec3) {
+    for y in 1..60 {
+        sim.world.set(p + IVec3::Y * y, Block::Air);
+    }
+}
+
+/// A fire with a hole in the roof over it.
+fn light_vented_fire(sim: &mut Sim, p: IVec3) {
+    light_fire(sim, p);
+    open_above(sim, p);
+}
+
 /// Wait for hours, or until death.
 fn wait(sim: &mut Sim, hours: f32) {
     for _ in 0..(f64::from(hours) / 24.0 * DAY * 60.0) as u32 {
@@ -68,11 +80,11 @@ fn an_open_fire_is_not_enough() {
 }
 
 #[test]
-fn a_fire_in_a_closed_room_keeps_you_alive() {
+fn a_fire_in_a_room_keeps_you_alive() {
     for wall in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay, Block::SpruceLeaves] {
         let mut sim = at_hour(EVENING);
         let feet = build(&mut sim, CABIN, wall, Block::Dirt);
-        light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+        light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
         wait(&mut sim, 16.0);
         assert!(sim.death.is_none() && sim.vitals.warmth > 90.0, "{wall:?}: {:?}", sim.vitals);
     }
@@ -93,12 +105,12 @@ fn a_room_without_a_fire_is_not_enough() {
 fn a_fire_warms_a_house_with_a_dirt_floor() {
     let mut sim = at_hour(23.0);
     let feet = build(&mut sim, IVec3::new(9, 2, 3), Block::Planks, Block::Dirt);
-    light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+    light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
     wait(&mut sim, 3.0);
     assert!(sim.heat.outdoors < -9.0, "{}", sim.heat.outdoors);
     sim.vitals.warmth = 50.0;
     wait(&mut sim, 1.0);
-    assert!(sim.heat.felt() > 10.0 && sim.vitals.warmth > 60.0, "{}: {:?}", sim.heat.felt(), sim.vitals);
+    assert!(sim.heat.felt() > 7.0 && sim.vitals.warmth > 52.0, "{}: {:?}", sim.heat.felt(), sim.vitals);
 }
 
 #[test]
@@ -109,9 +121,9 @@ fn a_fire_warms_a_hole() {
         sim.player.pos.y -= 12.0;
         let feet = build(&mut sim, IVec3::new(5, 2, 5), ground, ground);
         assert!(top.y > feet.y as f32);
-        light_fire(&mut sim, feet + IVec3::new(2, 0, 1));
+        light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 1));
         wait(&mut sim, 4.0);
-        assert!(sim.heat.felt() > 10.0, "{ground:?}: {}", sim.heat.felt());
+        assert!(sim.heat.felt() > 6.5, "{ground:?}: {}", sim.heat.felt());
     }
 }
 
@@ -121,28 +133,104 @@ fn walls_hold_heat() {
     let mut sim = at_hour(23.0);
     let feet = build(&mut sim, CABIN, Block::SpruceLog, Block::Dirt);
     let fire = feet + IVec3::new(2, 0, 2);
-    light_fire(&mut sim, fire);
+    light_vented_fire(&mut sim, fire);
     wait(&mut sim, 3.0);
     sim.world.set(fire, Block::Campfire);
-    let roof = feet + IVec3::new(1, 2, 1);
-    for y in 0..40 {
-        sim.world.set(roof + IVec3::Y * y, Block::Air);
+    // Off with a wall and the roof.
+    let opened = |x: i32, y: i32, z: i32| y == 2 || (x == -1 && y < 2 && (0..3).contains(&z));
+    let cells = || (-3..4).flat_map(|x| (0..3).flat_map(move |y| (-1..4).map(move |z| (x, y, z))));
+    for (x, y, z) in cells().filter(|&(x, y, z)| x < -1 || opened(x, y, z)) {
+        let p = feet + IVec3::new(x, y, z);
+        sim.world.set(p, Block::Air);
+        open_above(&mut sim, p);
     }
     wait(&mut sim, 0.1);
-    assert!(sim.heat.room().is_err() && sim.heat.felt() < -8.0);
-    sim.world.set(roof, Block::SpruceLog);
+    assert!(sim.heat.room().is_none() && sim.heat.felt() < -8.0);
+    for (x, y, z) in cells().filter(|&(x, y, z)| x >= -1 && opened(x, y, z)) {
+        sim.world.set(feet + IVec3::new(x, y, z), Block::SpruceLog);
+    }
     wait(&mut sim, 0.2);
     let aired = sim.heat.felt();
     assert!(aired > sim.heat.outdoors + 5.0, "{aired}");
 }
 
 #[test]
-fn a_fire_in_a_tiny_room_chokes() {
+fn a_fire_in_a_closed_room_chokes() {
+    for size in [IVec3::new(2, 2, 1), CABIN, IVec3::new(6, 3, 6)] {
+        let mut sim = at_hour(12.0);
+        let feet = build(&mut sim, size, Block::Planks, Block::Dirt);
+        light_fire(&mut sim, feet + IVec3::X);
+        wait(&mut sim, 6.0);
+        assert_eq!(sim.death, Some("You choked on smoke."), "{size}");
+    }
+}
+
+#[test]
+fn smoke_rises_out_of_holes() {
+    // Where the hole is, and whether that lets out the smoke.
+    let holes = [
+        ("over the fire", IVec3::new(2, 3, 2), true),
+        ("elsewhere in the roof", IVec3::new(0, 3, 2), true),
+        ("high in a wall", IVec3::new(-1, 2, 1), true),
+        ("at the floor", IVec3::new(-1, 0, 1), false),
+    ];
+    for (name, hole, lets_out) in holes {
+        let mut sim = at_hour(22.0);
+        let feet = build(&mut sim, IVec3::new(3, 3, 3), Block::Planks, Block::Planks);
+        light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+        // Open ground around.
+        for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
+            let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
+            open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 3 }, z));
+        }
+        sim.world.set(feet + hole, Block::Air);
+        wait(&mut sim, 5.0);
+        assert_eq!(sim.death.is_none(), lets_out, "{name}");
+        let room = sim.heat.room().expect(name);
+        assert_eq!(room.holes.len(), 1, "{name}");
+        assert!(sim.heat.felt() > sim.heat.outdoors + 8.0, "{name}: {}", sim.heat.felt());
+    }
+}
+
+#[test]
+fn smoke_clears() {
     let mut sim = at_hour(12.0);
-    let feet = build(&mut sim, IVec3::new(2, 2, 1), Block::Dirt, Block::Dirt);
-    light_fire(&mut sim, feet + IVec3::X);
-    wait(&mut sim, 3.0);
-    assert_eq!(sim.death, Some("You choked on smoke."));
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
+    let (fire, head) = (feet + IVec3::new(2, 0, 2), feet + IVec3::Y);
+    light_fire(&mut sim, fire);
+    wait(&mut sim, 1.0);
+    assert_eq!(sim.heat.smoke_at(head), 1.0);
+    open_above(&mut sim, fire);
+    wait(&mut sim, 1.0);
+    assert_eq!(sim.heat.smoke_at(head), 0.0);
+}
+
+/// The more holes, the colder it is.
+#[test]
+fn holes_let_out_heat() {
+    let warmer = |holes: &[IVec3]| {
+        let mut sim = at_hour(23.0);
+        let feet = build(&mut sim, CABIN, Block::SpruceLeaves, Block::Dirt);
+        for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
+            let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
+            open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 2 }, z));
+        }
+        light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+        for &hole in holes {
+            sim.world.set(feet + hole, Block::Air);
+        }
+        for _ in 0..60 * 120 {
+            sim.vitals = Default::default();
+            sim.tick(&Input::default());
+        }
+        assert_eq!(sim.heat.room().unwrap().holes.len(), holes.len());
+        sim.heat.room().unwrap().temperature - sim.heat.outdoors
+    };
+    let wall: Vec<_> = (0..6).map(|i| IVec3::new(-1, i % 2, i / 2)).collect();
+    let [none, one, two, all] = [0, 1, 2, 6].map(|n| warmer(&wall[6 - n..]));
+    println!("{none} {one} {two} {all}");
+    assert!(none > one && one > two && two > all, "{none} {one} {two} {all}");
+    assert!(one > 15.0 && all < 7.0, "{one} {all}");
 }
 
 #[test]
@@ -151,7 +239,7 @@ fn rooms_are_found() {
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
     wait(&mut sim, 0.1);
     assert_eq!(sim.heat.room().unwrap().cells.len(), 18);
-    // A hole in the wall, out from under the roof.
+    // A hole in the wall is part of it. Out from under the roof.
     sim.world.set(feet + IVec3::new(-1, 1, 1), Block::Air);
     for x in 2..5 {
         for y in 0..60 {
@@ -159,13 +247,17 @@ fn rooms_are_found() {
         }
     }
     wait(&mut sim, 0.1);
-    assert!(matches!(sim.heat.room(), Err(Open::Leak(_))), "{:?}", sim.heat.room());
-    // A door closes it, even while open.
-    for door in [Block::Door, Block::OpenDoor] {
+    let size = |sim: &Sim| sim.heat.room().map(|r| (r.cells.len(), r.holes.len()));
+    assert_eq!(size(&sim), Some((19, 1)));
+    // A door closes it, unless it's open.
+    for (door, expected) in [(Block::Door, (18, 0)), (Block::OpenDoor, (19, 1))] {
         sim.world.set(feet + IVec3::new(-1, 1, 1), door);
         wait(&mut sim, 0.1);
-        assert_eq!(sim.heat.room().unwrap().cells.len(), 18);
+        assert_eq!(size(&sim), Some(expected));
     }
+    sim.player.pos.x -= 4.0;
+    wait(&mut sim, 0.1);
+    assert!(sim.heat.room().is_none());
 }
 
 #[test]
@@ -288,7 +380,7 @@ fn tends_fires_and_opens_doors() {
 fn saves_and_loads() {
     let mut sim = at_hour(EVENING);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
-    light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+    light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
     sim.inventory.add(Item::Mushroom, 2);
     sim.inventory.add(Item::Block(Block::SpruceLog), 7);
     sim.inventory.select(1);

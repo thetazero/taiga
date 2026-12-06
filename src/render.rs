@@ -6,6 +6,7 @@ use crate::flakes;
 use crate::hud;
 use crate::light::{self, Lights};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
+use crate::smoke;
 use crate::textures;
 use crate::{animals, crates};
 use glam::{IVec3, Mat4, Vec3, Vec4};
@@ -62,6 +63,10 @@ pub struct Camera {
     pub cold: Cold,
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
+    pub smoke: Vec<Vertex>,
+    /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
+    pub in_smoke: f32,
+    pub firelight: f32,
     pub animals: Vec<Vertex>,
     /// What's in crates.
     pub food: Vec<Vertex>,
@@ -81,12 +86,15 @@ impl Camera {
             outdoors: lights.at(eye).sky,
             snowfall: sim.snowfall(),
             // Indoors, it doesn't hide what's around.
-            storm: if sim.heat.room().is_ok() { 0.0 } else { sim.storm() },
+            storm: if sim.heat.room().is_some() { 0.0 } else { sim.storm() },
             leaf_turn: climate::leaf_turn(sim.time),
             snow_cover: sim.world.snow_cover,
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
             flakes: flakes::paint(sim, lights, eye, t),
+            smoke: smoke::paint(sim, lights, eye, t),
+            in_smoke: sim.heat.smoke_at(p),
+            firelight: lights.at(eye).fire,
             animals: animals::paint(sim, lights, t),
             food: crates::paint(sim, lights, eye),
         }
@@ -194,6 +202,7 @@ pub struct Renderer {
     depth_bind_group: wgpu::BindGroup,
     solid_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
+    smoke_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     far_pipeline: wgpu::RenderPipeline,
     cold_pipeline: wgpu::RenderPipeline,
@@ -252,6 +261,7 @@ impl Renderer {
             depth_bind_group,
             solid_pipeline: pipelines.make(Kind::Solid),
             water_pipeline: pipelines.make(Kind::Water),
+            smoke_pipeline: pipelines.make(Kind::Smoke),
             sky_pipeline: pipelines.make(Kind::Sky),
             far_pipeline: pipelines.make(Kind::Far),
             cold_pipeline: pipelines.make(Kind::Cold),
@@ -416,7 +426,12 @@ impl Renderer {
             fire_layer: textures::FIRE.into(),
             outdoors: camera.outdoors,
             daylight: camera.daylight.extend(camera.snowfall),
-            snow_and_ripples: Vec4::new((camera.snow_cover / 1.5).min(1.0), camera.ripple_time, 0.0, 0.0),
+            snow_and_ripples: Vec4::new(
+                (camera.snow_cover / 1.5).min(1.0),
+                camera.ripple_time,
+                camera.in_smoke,
+                camera.firelight,
+            ),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
             breaking_layers: [textures::CRACKS.into(), crumbling.into(), 0, 0],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
@@ -428,6 +443,7 @@ impl Renderer {
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
 
         let flakes = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flakes);
+        let smoke = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.smoke);
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
         let food = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.food);
@@ -505,6 +521,8 @@ impl Renderer {
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
+            pass.set_pipeline(&self.smoke_pipeline);
+            draw(&mut pass, &smoke);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -737,6 +755,7 @@ fn bind_group(
 enum Kind {
     Solid,
     Water,
+    Smoke,
     Sky,
     Far,
     Cold,
@@ -774,6 +793,7 @@ impl<'a> Pipelines<'a> {
         let (vertex, fragment) = match kind {
             Kind::Solid => ("block_vertex", "solid_fragment"),
             Kind::Water => ("block_vertex", "water_fragment"),
+            Kind::Smoke => ("block_vertex", "smoke_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
             Kind::Sky => ("sky_vertex", "sky_fragment"),
             Kind::Cold => ("cold_vertex", "cold_fragment"),
@@ -822,7 +842,8 @@ impl<'a> Pipelines<'a> {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.format,
-                    blend: (on_top || kind == Kind::Water).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: (on_top || matches!(kind, Kind::Water | Kind::Smoke))
+                        .then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
