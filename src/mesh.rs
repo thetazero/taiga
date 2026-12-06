@@ -4,6 +4,7 @@ use crate::textures;
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
+use taiga_sim::block::Bed;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
@@ -154,6 +155,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block == Block::OpenDoor {
         return add_open_door(mesh, blocks, origin, p);
+    }
+    if let Some(bed) = block.bed() {
+        return add_bed(mesh, blocks, origin, p, bed);
     }
     if block == Block::Fence {
         return add_fence(mesh, blocks, origin, p, buried > 0);
@@ -360,6 +364,33 @@ fn add_gate(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, open: boo
                 add(side(part), up, (0.44, 0.56), up.1 > 0.5);
             }
         }
+    }
+}
+
+/// Half of a bed: a frame on legs with a board at its end, and a mattress, a blanket and a pillow.
+fn add_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bed: Bed) {
+    let light = plain_light(blocks, p);
+    let middle = (origin + p).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    let (way, side) = (bed.way.as_vec3(), bed.way.as_vec3().cross(Vec3::Y));
+    // From and to where, from this half's foot end to its head end, up, and how far to both sides.
+    let mut add = |layer: u8, along: (f32, f32), up: (f32, f32), wide: f32| {
+        let at = |along: f32, up: f32, across: f32| middle + way * (along - 0.5) + side * across + Vec3::Y * up;
+        let (a, b) = (at(along.0, up.0, -wide), at(along.1, up.1, wide));
+        add_box(&mut mesh.solid, a.min(b), a.max(b), layer, light, |p| p);
+    };
+    let wood = textures::layer(Block::Fence, 0);
+    let top = Block::Bed.height();
+    // Not quite at the edge, where the sides of snow are.
+    if bed.is_head {
+        add(wood, (0.91, 0.98), (0.0, 0.9), 0.48);
+        add(wood, (0.0, 0.91), (0.14, 0.3), 0.46);
+        add(textures::STRAW, (0.0, 0.91), (0.3, 0.47), 0.43);
+        add(textures::BLANKET, (0.0, 0.4), (0.26, top), 0.47);
+        add(textures::LINEN, (0.48, 0.86), (0.47, 0.59), 0.32);
+    } else {
+        add(wood, (0.02, 0.09), (0.0, 0.66), 0.48);
+        add(wood, (0.09, 1.0), (0.14, 0.3), 0.46);
+        add(textures::BLANKET, (0.09, 1.0), (0.26, top), 0.47);
     }
 }
 

@@ -22,6 +22,9 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 const MOUSE_SENSITIVITY: f32 = 0.0022;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(60);
+/// How much faster time goes by while the player sleeps, and how long that may keep a frame, at most.
+const SLEEP_SPEED: usize = 40;
+const SLEEP_FRAME: Duration = Duration::from_millis(12);
 /// How fast the view behind the main menu turns, in radians per second.
 const MENU_TURN: f32 = 0.02;
 
@@ -352,6 +355,12 @@ impl App {
                 self.sim.world.stream(ChunkPos::containing(self.sim.player.pos));
             } else {
                 self.sim.tick(&input);
+                for _ in 1..SLEEP_SPEED {
+                    if self.sim.sleep.is_none() || now.elapsed() > SLEEP_FRAME {
+                        break;
+                    }
+                    self.sim.tick(&input);
+                }
             }
         }
         if !in_menu && self.last_save.elapsed() > SAVE_INTERVAL {
@@ -419,7 +428,7 @@ impl App {
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
             KeyCode::Enter if self.sim.won => self.sim.carry_on(),
-            KeyCode::KeyE if self.sim.death.is_none() && !self.sim.won => {
+            KeyCode::KeyE if self.sim.death.is_none() && !self.sim.won && self.sim.sleep.is_none() => {
                 self.open_inventory();
             }
             _ if digits.contains(&key) => {
@@ -486,6 +495,7 @@ impl ApplicationHandler for App {
             && self.mouse_captured
             && matches!(self.mode, hud::Screen::Playing)
             && self.sim.death.is_none()
+            && self.sim.sleep.is_none()
         {
             self.sim.player.look(x as f32 * MOUSE_SENSITIVITY, -y as f32 * MOUSE_SENSITIVITY);
         }

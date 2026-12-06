@@ -17,6 +17,7 @@ pub mod noise;
 mod paths;
 pub mod player;
 mod save;
+mod sleep;
 pub mod snow;
 mod trees;
 pub mod vitals;
@@ -33,6 +34,7 @@ pub use heat::Heat;
 pub use item::{HOTBAR, Inventory, Item, RECIPES, SLOTS};
 pub use player::{Input, Player};
 pub use save::saved_day;
+pub use sleep::Sleep;
 pub use vitals::Vitals;
 pub use world::World;
 
@@ -70,6 +72,8 @@ pub struct Sim {
     pub won: bool,
     /// What the player died of, if they're dead.
     pub death: Option<&'static str>,
+    /// Set while the player is asleep.
+    pub sleep: Option<Sleep>,
     /// The loose snow under the player's feet.
     treading: Option<IVec3>,
     ticks: u32,
@@ -102,6 +106,7 @@ impl Sim {
             winters: 0,
             won: false,
             death: None,
+            sleep: None,
             treading: None,
             ticks: 0,
         }
@@ -125,6 +130,8 @@ impl Sim {
             self.world.stream(ChunkPos::containing(self.player.pos));
             return;
         }
+        let input = &self.rest(input);
+        let health = self.vitals.health;
         let season = self.season();
         self.time += f64::from(TICK);
         // Before the player moves, so that they're never left inside of it.
@@ -139,7 +146,9 @@ impl Sim {
         self.world.stream(ChunkPos::containing(self.player.pos));
         self.drop_sticks();
         self.tread();
-        self.use_hands(input);
+        if self.sleep.is_none() {
+            self.use_hands(input);
+        }
         self.tick_animals(input);
         self.burn();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
@@ -165,6 +174,7 @@ impl Sim {
             self.winters += 1;
             self.won = true;
         }
+        self.wake(health);
     }
 
     /// After getting through a winter: keep playing.
@@ -245,6 +255,7 @@ impl Sim {
         self.hands = Hands::default();
         self.animals.reset();
         self.death = None;
+        self.sleep = None;
         self.treading = None;
     }
 

@@ -123,6 +123,7 @@ impl World {
         if !(0..HEIGHT).contains(&p.y) {
             return;
         }
+        let bed = self.bed_at(p).filter(|_| self.at(p) != Some(block));
         // Snow that was there lies around what's put in it.
         let snow = self.at(p).filter(|b| b.is_thin_snow() && block.stands_in_snow()).and_then(Block::snow);
         if let Some((layers, _)) = snow {
@@ -143,6 +144,17 @@ impl World {
         if block.is_floodable() {
             self.flood([p]);
         }
+        // Half a bed is no bed.
+        if let Some(other) = bed.filter(|&other| self.at(other).is_some_and(|b| b.bed().is_some())) {
+            self.set(other, self.left_without(other));
+        }
+    }
+
+    /// The other half of the bed that has one here.
+    pub(crate) fn bed_at(&self, p: IVec3) -> Option<IVec3> {
+        let bed = self.at(p)?.bed()?;
+        let other = p + bed.to_other;
+        (self.at(other)?.bed()?.to_other == -bed.to_other).then_some(other)
     }
 
     /// Like `set`, for falling snow and sticks: it only counts as a change where there are others, because
