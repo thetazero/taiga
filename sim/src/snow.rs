@@ -440,7 +440,7 @@ impl World {
             }
             for next in AROUND.into_iter().chain([IVec3::Y, IVec3::NEG_Y]).map(|side| p + side) {
                 let near = next.as_vec3().distance(fire.as_vec3()) <= FIRE_MELTS + 1.0;
-                let open = |b: Block| !b.is_solid() || b.is_leaves() || b == Block::Fence;
+                let open = |b: Block| !b.is_solid() || b.is_leaves() || b.is_fence();
                 if near && self.at(next).is_some_and(open) && seen.insert(next) {
                     queue.push_back((next, distance + 1));
                 }
