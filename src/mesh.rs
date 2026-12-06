@@ -5,7 +5,7 @@ use glam::{IVec3, Vec3};
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::rocks::{GRID, Pile};
+use taiga_sim::rocks::{GRID, Pile, STONES};
 use taiga_sim::{Block, Chunk, ChunkPos, World};
 
 #[repr(C)]
@@ -183,53 +183,57 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
 }
 
 /// How bright each stone of a pile is.
-const STONE_LIGHT: [f32; 6] = [0.9, 1.0, 0.86, 0.96, 0.92, 1.0];
+const STONE_LIGHT: [f32; STONES.len()] = [0.8, 0.92, 1.0, 0.92, 1.0, 0.97, 0.85];
 
 /// A pile of rocks, cell by cell.
 fn add_pile(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let pile = Pile::at(origin + p);
-    let corner = (origin + p).as_vec3();
     let block_light = plain_light(blocks, p);
+    let cells: Vec<_> = (0..GRID.pow(3))
+        .map(|i| IVec3::new(i / GRID / GRID, i / GRID % GRID, i % GRID))
+        .map(|cell| pile.stone_in(cell))
+        .collect();
+    let stone = |c: IVec3| {
+        let inside = c.cmpge(IVec3::ZERO).all() && c.cmplt(IVec3::splat(GRID)).all();
+        if inside { cells[((c.x * GRID + c.y) * GRID + c.z) as usize] } else { None }
+    };
+    // The ground darkens what's on it too.
+    let filled = |c: IVec3| c.y < 0 || stone(c).is_some();
+    let layer = textures::layer(Block::Stone, 0);
     for (out, right, up, face_light) in FACES {
-        // Nothing is seen from below.
-        if out == IVec3::NEG_Y {
-            continue;
-        }
-        // How bright a cell's face is, if it's seen. Crevices are darker.
-        let light = |cell: IVec3| {
-            let stone = pile.stone(cell)?;
+        // Along an axis that points backwards, cells count down from the end.
+        let start = IVec3::select((right + up - out).cmplt(IVec3::ZERO), IVec3::splat(GRID - 1), IVec3::ZERO);
+        // How bright a cell's face is, if it's seen. Each is one even color, like a pixel.
+        let face = |cell: IVec3| {
+            let shade = block_light * face_light * STONE_LIGHT[stone(cell)?];
             let front = cell + out;
-            if pile.stone(front).is_some() {
+            if filled(front) {
                 return None;
             }
-            let around = [right, -right, up, -up].into_iter().filter(|&side| {
-                let next = front + side;
-                next.y < 0 || pile.stone(next).is_some()
-            });
-            let crevice = 1.0 - 0.11 * around.count() as f32;
-            Some((block_light * face_light * STONE_LIGHT[stone] * crevice * 255.0) as u8)
+            let walls = [right, -right, up, -up].into_iter().filter(|&side| filled(front + side)).count();
+            Some((shade * (1.0 - 0.08 * walls as f32) * 255.0) as u8)
         };
-        // Along an axis that points backwards, cells count down from the end.
-        let axes = right + up - out;
-        let start = IVec3::select(axes.cmplt(IVec3::ZERO), IVec3::splat(GRID - 1), IVec3::ZERO);
         for depth in 0..GRID {
             for row in 0..GRID {
                 let line = start - out * depth + up * row;
                 let mut from = 0;
                 while from < GRID {
-                    let Some(brightness) = light(line + right * from) else {
+                    let Some(light) = face(line + right * from) else {
                         from += 1;
                         continue;
                     };
-                    // Faces in a row that look alike are one.
+                    // Faces in a row that are as bright are one.
                     let mut to = from + 1;
-                    while to < GRID && light(line + right * to) == Some(brightness) {
+                    while to < GRID && face(line + right * to) == Some(light) {
                         to += 1;
                     }
                     let base = line.as_vec3() + 0.5 + (out - right - up).as_vec3() * 0.5;
-                    mesh.solid.extend([(from, 0), (to, 0), (to, 1), (from, 1)].map(|(r, u)| Vertex {
-                        pos: (corner + (base + (right * r + up * u).as_vec3()) / GRID as f32).to_array(),
-                        tex: [r as u8, (GRID - row - u) as u8, textures::layer(Block::Stone, 0), brightness],
+                    mesh.solid.extend([(from, 0), (to, 0), (to, 1), (from, 1)].map(|(r, u)| {
+                        let pos = (base + (right * r + up * u).as_vec3()) / GRID as f32;
+                        Vertex {
+                            pos: ((origin + p).as_vec3() + pos).to_array(),
+                            tex: [r as u8, (GRID - row - u) as u8, layer, light],
+                        }
                     }));
                     from = to;
                 }

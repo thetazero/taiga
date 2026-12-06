@@ -189,7 +189,7 @@ fn outline(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
 fn outline_pile(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
     let pile = Pile::at(pos);
     let place = |p: Vec3| pos.as_vec3() + p / GRID as f32;
-    let filled = |cell: IVec3| pile.stone(cell).is_some();
+    let filled = |cell: IVec3| pile.stone_in(cell).is_some();
     let cells = (0..GRID.pow(3)).map(|i| IVec3::new(i % GRID, i / GRID % GRID, i / GRID / GRID));
     for cell in cells.filter(|&c| filled(c)) {
         let center = cell.as_vec3() + 0.5;
