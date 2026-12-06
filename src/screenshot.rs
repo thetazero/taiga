@@ -21,6 +21,8 @@ pub struct Options {
     hour: Option<f32>,
     /// Layers of snow on the ground.
     snow: Option<f32>,
+    /// How warm the player is, 0 to 100.
+    warmth: Option<f32>,
     hud: Option<Screen>,
 }
 
@@ -40,6 +42,7 @@ impl Options {
                 "--save" => options.save = Some(value.clone()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--snow" => options.snow = Some(value.parse().ok()?),
+                "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
@@ -82,6 +85,13 @@ pub fn take(options: &Options) {
             break;
         }
         std::thread::sleep(Duration::from_millis(2));
+    }
+    // However long that took.
+    if let Some(hour) = options.hour {
+        sim.time = f64::from(hour) / 24.0 * DAY;
+    }
+    if let Some(warmth) = options.warmth {
+        sim.vitals.warmth = warmth;
     }
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
 

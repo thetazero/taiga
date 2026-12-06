@@ -15,6 +15,10 @@ struct Globals {
     daylight: vec4f,
     // How white the far view is with snow, 0 to 1, in x; how far along ripples are, in seconds, in y.
     snow_and_ripples: vec4f,
+    // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
+    cold: vec4f,
+    // How clearly the player's breath shows, in x, and how far along it is, in y.
+    breath: vec4f,
     // Where fires burn.
     fires: array<vec4f, 16>,
 }
@@ -271,4 +275,81 @@ fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
         return in.color * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0);
     }
     return in.color;
+}
+
+// How long after the frost starts growing it gets here, where `p` is in units of the screen's
+// height, and `inward` is how far it is from the edges. Frost grows as feathers: each has a
+// spine, with barbs off both sides.
+fn frost_time(p: vec2f, inward: f32) -> f32 {
+    let q = p * 8.0;
+    // The nearest feather's middle, and which way it points.
+    var nearest = 9.0;
+    var offset = vec2f(0.0);
+    var angle = 0.0;
+    for (var i = 0; i < 9; i++) {
+        let cell = floor(q) + vec2f(f32(i % 3), f32(i / 3)) - 1.0;
+        let middle = cell + vec2f(hash(cell + 11.5), hash(cell.yx + 47.5));
+        let distance = length(q - middle);
+        if distance < nearest {
+            nearest = distance;
+            offset = q - middle;
+            angle = hash(cell + 83.5) * 6.2831853;
+        }
+    }
+    let along = dot(offset, vec2f(cos(angle), sin(angle)));
+    let across = abs(dot(offset, vec2f(-sin(angle), cos(angle))));
+    let spine = smoothstep(0.12, 0.0, across);
+    let barb = smoothstep(0.5, 0.95, abs(fract((along - across) * 3.5) * 2.0 - 1.0)) * smoothstep(0.75, 0.1, across);
+    let feather = max(spine, barb * 0.75);
+    let speck = hash(floor(p * 225.0) + 0.5);
+    return inward * 3.0 + 0.5 * (1.0 - feather) + 0.1 * speck;
+}
+
+// The breath, as how much it hides: a puff that starts below the middle, then rises, spreads and fades.
+fn breath(p: vec2f) -> f32 {
+    let age = globals.breath.y / 0.7;
+    if age > 1.0 || globals.underwater != 0u {
+        return 0.0;
+    }
+    let puff = p - vec2f(0.03 * age, 0.3 - 0.16 * age);
+    let size = 0.03 + 0.11 * sqrt(age);
+    let lump = hash(floor(puff * 75.0) + 0.5) * 0.45;
+    let thick = clamp(1.2 - length(puff * vec2f(0.75, 1.0)) / size - lump, 0.0, 1.0);
+    return floor(thick * 5.0 + 0.5) / 5.0 * smoothstep(0.0, 0.12, age) * (1.0 - age) * globals.breath.x * 0.75;
+}
+
+@vertex
+fn cold_vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(vec2f(f32(i & 1u), f32(i >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn cold_fragment(@builtin(position) clip: vec4f) -> @location(0) vec4f {
+    let size = globals.cold.zw;
+    // In big pixels, like the textures.
+    let pixel = max(floor(size.y / 225.0), 1.0);
+    let p = ((floor(clip.xy / pixel) + 0.5) * pixel - size * 0.5) / size.y;
+    let to_edge = max(size * 0.5 / size.y - abs(p), vec2f(0.0));
+    // Corners count as nearer to the edge.
+    let inward = min(to_edge.x, to_edge.y) * mix(0.5, 1.0, smoothstep(0.0, 0.4, max(to_edge.x, to_edge.y)));
+    let frost = globals.cold.x;
+    let glow = globals.cold.y;
+
+    // Seen by what light there is, but never too dark to notice.
+    let light = mix(0.3, 0.9, clamp(globals.daylight.g, 0.0, 1.0));
+    var color = vec3f(1.0, 0.42, 0.1);
+    var alpha = glow * 0.28 * pow(max(1.0 - inward / 0.35, 0.0), 2.0);
+    if frost > 0.0 {
+        let age = frost * 1.02 + min(frost, 0.15) - frost_time(p, inward);
+        let ice = clamp(floor(age * 6.0 + 1.0) / 5.0, 0.0, 1.0) * 0.8;
+        let white = mix(vec3f(0.5, 0.74, 1.0), vec3f(0.85, 0.94, 1.0), ice) * light;
+        // Over the glow, which tints it.
+        let tinted = mix(white, vec3f(1.0, 0.55, 0.22) * max(light, 0.45), glow * 0.45);
+        color = mix(color, tinted, ice / max(ice + alpha * (1.0 - ice), 0.001));
+        alpha = ice + alpha * (1.0 - ice);
+    }
+    let mist = breath(p);
+    let total = mist + alpha * (1.0 - mist);
+    color = mix(color, vec3f(0.85, 0.9, 0.95) * light, mist / max(total, 0.001));
+    return vec4f(color, total);
 }
