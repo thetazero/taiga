@@ -26,6 +26,8 @@ pub struct Options {
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
+    /// How warm the player is, 0 to 100.
+    warmth: Option<f32>,
     hud: Option<Screen>,
     /// What they are, where, and which way they look, in degrees.
     animals: Vec<(Kind, f32, f32, f32)>,
@@ -56,6 +58,7 @@ impl Options {
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
+                "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
@@ -112,6 +115,13 @@ pub fn take(options: &Options) {
             assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
         }
         renderer.update(&sim);
+    }
+    // However long that took.
+    if let Some(hour) = options.hour {
+        sim.time = f64::from(hour) / 24.0 * DAY;
+    }
+    if let Some(warmth) = options.warmth {
+        sim.vitals.warmth = warmth;
     }
     // Now, so that they're where they were put.
     for &(kind, x, z, yaw) in &options.animals {
