@@ -55,42 +55,71 @@ impl Item {
     }
 }
 
-/// How many of each item there are, in the order they were first picked up. None are ever zero.
-#[derive(Default, Clone, Debug)]
+/// How many slots are at hand, on the keys 1 to 0.
+pub const HOTBAR: usize = 10;
+/// How many slots there are, starting with the hotbar.
+pub const SLOTS: usize = 40;
+
+/// Slots that stay as they are until the player moves things. All of an item is in one slot, however many,
+/// and none are ever zero.
+#[derive(Clone, Debug)]
 pub struct Inventory {
-    stacks: Vec<(Item, u32)>,
+    slots: [Option<(Item, u32)>; SLOTS],
+    /// Which slot of the hotbar is in hand.
     selected: usize,
 }
 
+impl Default for Inventory {
+    fn default() -> Self {
+        Self { slots: [None; SLOTS], selected: 0 }
+    }
+}
+
 impl Inventory {
-    pub fn stacks(&self) -> &[(Item, u32)] {
-        &self.stacks
+    pub fn slots(&self) -> &[Option<(Item, u32)>; SLOTS] {
+        &self.slots
+    }
+
+    fn find(&self, item: Item) -> Option<usize> {
+        self.slots.iter().position(|s| s.is_some_and(|s| s.0 == item))
     }
 
     pub fn count(&self, item: Item) -> u32 {
-        self.stacks.iter().find(|s| s.0 == item).map_or(0, |s| s.1)
+        self.slots.iter().flatten().find(|s| s.0 == item).map_or(0, |s| s.1)
     }
 
+    /// To where there is some already, or else to the first empty slot. With more slots than kinds of
+    /// things to carry, there is one; otherwise it'd be left behind.
     pub fn add(&mut self, item: Item, count: u32) {
-        match self.stacks.iter_mut().find(|s| s.0 == item) {
-            Some(stack) => stack.1 += count,
-            None if count > 0 => self.stacks.push((item, count)),
-            None => {}
+        if count == 0 {
+            return;
         }
+        let empty = || self.slots.iter().position(Option::is_none);
+        if let Some(i) = self.find(item).or_else(empty) {
+            self.slots[i].get_or_insert((item, 0)).1 += count;
+        }
+    }
+
+    /// Put an item in an empty slot. Returns whether that was possible.
+    pub(crate) fn put(&mut self, slot: usize, item: Item, count: u32) -> bool {
+        let possible = count > 0 && self.find(item).is_none() && self.slots.get(slot) == Some(&None);
+        if possible {
+            self.slots[slot] = Some((item, count));
+        }
+        possible
     }
 
     /// Returns whether there were enough; if not, nothing is taken.
     pub fn take(&mut self, item: Item, count: u32) -> bool {
-        let Some(i) = self.stacks.iter().position(|s| s.0 == item && s.1 >= count) else { return false };
-        self.stacks[i].1 -= count;
-        if self.stacks[i].1 == 0 {
-            self.stacks.remove(i);
-            // What's in hand stays in hand.
-            if i < self.selected || self.selected == self.stacks.len() {
-                self.selected = self.selected.saturating_sub(1);
-            }
-        }
+        let Some(i) = self.find(item) else { return count == 0 };
+        let Some(left) = self.count(item).checked_sub(count) else { return false };
+        self.slots[i] = (left > 0).then_some((item, left));
         true
+    }
+
+    /// Exchange what's in two slots.
+    pub fn swap(&mut self, a: usize, b: usize) {
+        self.slots.swap(a, b);
     }
 
     pub fn selected(&self) -> usize {
@@ -98,19 +127,17 @@ impl Inventory {
     }
 
     pub fn held(&self) -> Option<Item> {
-        self.stacks.get(self.selected).map(|s| s.0)
+        self.slots[self.selected].map(|s| s.0)
     }
 
     pub fn select(&mut self, i: usize) {
-        if i < self.stacks.len() {
+        if i < HOTBAR {
             self.selected = i;
         }
     }
 
     pub fn scroll(&mut self, by: i32) {
-        if !self.stacks.is_empty() {
-            self.selected = (self.selected as i32 + by).rem_euclid(self.stacks.len() as i32) as usize;
-        }
+        self.selected = (self.selected as i32 + by).rem_euclid(HOTBAR as i32) as usize;
     }
 
     pub fn can_craft(&self, recipe: &Recipe) -> bool {

@@ -17,8 +17,10 @@ impl Sim {
         if let Some(death) = self.death {
             line(format_args!("dead {death}"));
         }
-        for (item, count) in self.inventory.stacks() {
-            line(format_args!("item {count} {}", item.name()));
+        for (i, slot) in self.inventory.slots().iter().enumerate() {
+            if let Some((item, count)) = slot {
+                line(format_args!("slot {i} {count} {}", item.name()));
+            }
         }
         line(format_args!("selected {}", self.inventory.selected()));
         for (p, fuel) in &self.fires {
@@ -79,6 +81,13 @@ impl Sim {
             }
             // Vitals tell again what of.
             "dead" => self.vitals.health = 0.0,
+            "slot" => {
+                let (slot, rest) = rest.split_once(' ')?;
+                let (count, name) = rest.split_once(' ')?;
+                let put = self.inventory.put(slot.parse().ok()?, Item::named(name)?, count.parse().ok()?);
+                return put.then_some(());
+            }
+            // From before there were slots.
             "item" => {
                 let (count, name) = rest.split_once(' ')?;
                 self.inventory.add(Item::named(name)?, count.parse().ok()?);

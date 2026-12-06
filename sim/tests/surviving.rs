@@ -193,7 +193,8 @@ fn digs_crafts_and_places() {
         assert!(sim.inventory.count(item) > 0, "no {item:?}: {:?}", sim.inventory);
     }
 
-    let planks = sim.inventory.stacks().iter().position(|s| s.0 == Item::Block(Block::Planks)).unwrap();
+    let planks =
+        sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Block(Block::Planks))).unwrap();
     sim.inventory.select(planks);
     let before = sim.inventory.count(Item::Block(Block::Planks));
     sim.player.yaw = std::f32::consts::FRAC_PI_2;
@@ -236,7 +237,7 @@ fn tends_fires_and_opens_doors() {
     sim.inventory.add(Item::Stick, 1);
     sim.tick(&use_held);
     assert_eq!(sim.world.at(fire), Some(Block::LitCampfire));
-    assert!(sim.fires.contains_key(&fire) && sim.inventory.stacks().is_empty());
+    assert!(sim.fires.contains_key(&fire) && sim.inventory.count(Item::Stick) == 0);
 }
 
 #[test]
