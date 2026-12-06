@@ -351,11 +351,6 @@ impl Animals {
         self.all.iter().filter(|a| matches(a.kind)).count()
     }
 
-    /// None are left.
-    pub(crate) fn reset(&mut self) {
-        *self = Self { spawning: self.spawning, ..Self::default() };
-    }
-
     /// Nothing moves: for drawing while time stands still.
     pub fn hold_still(&mut self) {
         for animal in &mut self.all {

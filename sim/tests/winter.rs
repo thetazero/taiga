@@ -227,10 +227,57 @@ fn winter_kills_the_unprepared() {
             sim.tick(&Input::default());
         }
         assert_eq!(sim.death, Some(if warm { "You starved." } else { "You froze to death." }));
-        sim.respawn();
-        assert!(sim.season() == Season::LateSummer && sim.time > YEAR && sim.winters == 0 && !sim.won);
-        sim.tick(&Input::default());
-        assert!(sim.death.is_none() && sim.snowfall() == 0.0);
+    }
+}
+
+#[test]
+fn dying_changes_only_the_player() {
+    let (mut sim, feet) = flat(WINTER + NOON);
+    house(&mut sim, feet, Block::SpruceLog, Block::Planks);
+    sow(&mut sim, feet + IVec3::X * 8, 0.5);
+    sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::X * 10.0));
+    sim.world.snow_cover = 12.0;
+    run(&mut sim, 5.0);
+    sim.vitals.health = 0.0;
+    sim.tick(&Input::default());
+    let saved = |sim: &Sim| {
+        let player = ["player", "falling", "vitals", "dead"];
+        let mut lines: Vec<_> = sim.save().lines().map(String::from).collect();
+        lines.retain(|l| !player.iter().any(|p| l.starts_with(p)));
+        lines.sort();
+        lines
+    };
+    let before = saved(&sim);
+    sim.respawn();
+    assert_eq!(saved(&sim), before);
+    assert!(!sim.fires.is_empty() && !sim.crops.is_empty() && !sim.animals.all.is_empty());
+}
+
+#[test]
+fn deep_snow_does_not_move_or_bury_the_start() {
+    for seed in 1..8 {
+        // By the start, and from so far away that it isn't loaded.
+        for far in [false, true] {
+            let mut sim = Sim::new(seed, 4);
+            sim.animals.spawning = false;
+            let start = sim.player.pos;
+            sim.time = WINTER + NOON;
+            sim.world.snow_cover = 12.0;
+            if far {
+                sim.player.pos = sim.world.prepare(1000, 1000);
+            }
+            run(&mut sim, 5.0);
+            sim.vitals.health = 0.0;
+            sim.tick(&Input::default());
+            sim.respawn();
+            for _ in 0..300 {
+                sim.tick(&Input::default());
+                assert!(!sim.player.is_stuck(&sim.world), "{seed} {far}");
+            }
+            let pos = sim.player.pos;
+            assert!((pos.x, pos.z) == (start.x, start.z), "{seed} {far}: {start} to {pos}");
+            assert!(pos.y > start.y + 0.5 && pos.y < start.y + 5.0 && sim.death.is_none(), "{seed} {far}");
+        }
     }
 }
 
