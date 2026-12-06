@@ -9,6 +9,7 @@ pub mod heat;
 pub mod item;
 pub mod noise;
 pub mod player;
+pub mod rocks;
 mod save;
 pub mod snow;
 pub mod vitals;

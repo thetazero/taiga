@@ -304,3 +304,49 @@ fn there_is_something_to_forage() {
         assert!(food > 300.0 && rocks > 60, "seed {seed}: {food} food, {rocks} rocks");
     }
 }
+
+#[test]
+fn points_at_rocks_only_where_they_are() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, IVec3::new(3, 3, 3), Block::Planks, Block::Planks);
+    let rocks = feet + IVec3::X;
+    sim.world.set(rocks, Block::Pebbles);
+    wait(&mut sim, 0.1);
+    let mut look_at = |x: f32, y: f32, z: f32| {
+        let to = rocks.as_vec3() + glam::Vec3::new(x, y, z) - sim.player.eye(1.0);
+        sim.player.pitch = to.normalize().y.asin();
+        sim.player.yaw = to.x.atan2(-to.z);
+        assert!(sim.player.look_direction().dot(to.normalize()) > 0.999);
+        sim.target().unwrap().pos
+    };
+    // Right onto the top of a stone.
+    let cell = (0..16 * 16)
+        .map(|i| IVec3::new(i / 16, 2, i % 16))
+        .find(|&c| taiga_sim::rocks::Rocks::at(rocks).stone_in(c).is_some())
+        .unwrap();
+    let stone = (cell.as_vec3() + 0.5) / 16.0;
+    assert_eq!(look_at(0.5, 0.0, 0.5), rocks - IVec3::Y, "between the stones");
+    assert_eq!(look_at(stone.x, stone.y, stone.z), rocks);
+    for corner in [0.03, 0.97] {
+        assert_eq!(look_at(0.97, 0.0, corner), rocks - IVec3::Y, "the floor next to the stones");
+    }
+    assert_eq!(look_at(0.97, 0.9, 0.5), rocks + IVec3::X * 2, "the wall behind it");
+
+    look_at(stone.x, stone.y, stone.z);
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert_eq!((sim.world.at(rocks), sim.inventory.count(Item::Rock)), (Some(Block::Air), 2));
+}
+
+#[test]
+fn walks_through_rocks() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
+    sim.world.set(feet + IVec3::X, Block::Pebbles);
+    wait(&mut sim, 0.1);
+    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    for _ in 0..60 {
+        sim.tick(&Input { walk: glam::Vec2::Y, ..Default::default() });
+        assert!((sim.player.pos.y - feet.y as f32).abs() < 0.01);
+    }
+    assert!(sim.player.pos.x > feet.x as f32 + 2.0);
+}
