@@ -53,6 +53,12 @@ impl Sim {
         for (p, block) in self.world.changes() {
             line(format_args!("block {} {} {} {}", p.x, p.y, p.z, block.name()));
         }
+        // After the blocks that it's around.
+        for pos in self.world.changes.keys() {
+            for (p, layers) in self.world.buried.get(pos).into_iter().flatten() {
+                line(format_args!("buried {} {} {} {layers}", p.x, p.y, p.z));
+            }
+        }
         // So that a file that was cut short is noticed.
         line(format_args!("end"));
         out
@@ -148,6 +154,10 @@ impl Sim {
             "block" => {
                 let (p, name) = place(rest)?;
                 self.world.set(p, Block::named(&name)?);
+            }
+            "buried" => {
+                let (p, layers) = place(rest)?;
+                self.world.bury(p, layers.parse().ok().filter(|n| *n <= 8)?);
             }
             "end" => *ended = true,
             _ => return None,

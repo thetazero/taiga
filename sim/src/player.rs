@@ -79,7 +79,7 @@ impl Player {
     pub(crate) fn snow_underfoot(&self, world: &World) -> Option<(IVec3, u8)> {
         let feet = self.pos.floor().as_ivec3();
         let on = (self.pos - Vec3::Y * 0.1).floor().as_ivec3();
-        [feet, on].into_iter().find_map(|p| match world.at(p)?.snow()? {
+        [feet, on].into_iter().find_map(|p| match world.snow_at(p)? {
             (layers, false) => Some((p, layers)),
             _ => None,
         })
@@ -188,7 +188,7 @@ impl Player {
 
     /// Snow that falls where the player stands lifts them.
     fn climb_out_of_snow(&mut self, world: &World) {
-        let snowed_in = |at: &IVec3| world.at(*at).is_some_and(Block::is_snow);
+        let snowed_in = |at: &IVec3| world.snow_at(*at).is_some();
         if !self.touched(world).iter().any(snowed_in) {
             return;
         }

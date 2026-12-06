@@ -100,8 +100,20 @@ impl World {
                 continue;
             }
             let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
-            for (x, y, z, block) in taken {
-                chunk.set(x, y, z, block);
+            for &(x, y, z, block) in &taken {
+                if block != Block::Air {
+                    chunk.set(x, y, z, block);
+                }
+            }
+            for (x, y, z, _) in taken.into_iter().filter(|t| t.3 == Block::Air) {
+                let p = IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z);
+                match self.left_without(p) {
+                    Block::Air => {
+                        let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
+                        chunk.set(x, y, z, Block::Air);
+                    }
+                    snow => self.set_snow(p, snow),
+                }
             }
             // One for all of it, as with snow.
             self.log.push(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2));

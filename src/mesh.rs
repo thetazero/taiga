@@ -2,6 +2,7 @@
 
 use crate::textures;
 use glam::{IVec3, Vec3};
+use std::collections::HashMap;
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
@@ -28,6 +29,8 @@ pub struct Mesh {
 pub struct Neighborhood {
     pos: ChunkPos,
     chunks: [Arc<Chunk>; 9],
+    /// Layers of snow around what stands in it.
+    buried: HashMap<IVec3, u8>,
 }
 
 impl Neighborhood {
@@ -42,7 +45,7 @@ impl Neighborhood {
                 chunks.push(world.chunk(ChunkPos::new(pos.x + dx, pos.z + dz))?.clone());
             }
         }
-        Some(Self { pos, chunks: chunks.try_into().ok()? })
+        Some(Self { pos, chunks: chunks.try_into().ok()?, buried: world.buried_in(pos) })
     }
 
     pub fn mesh(&self) -> Mesh {
@@ -51,12 +54,15 @@ impl Neighborhood {
         for x in 0..SIZE {
             for z in 0..SIZE {
                 let top = blocks.tops[Padded::column(IVec3::new(x, 0, z)) as usize];
-                // Small things stand on top of the highest solid block; grass is two blocks high.
-                for y in 0..=(top + 2).clamp(WATER_LEVEL, HEIGHT - 1) {
+                // Small things stand on top of the highest solid block; grass is two blocks high, and
+                // snow can be deeper than what stands in it.
+                for y in 0..=(top + 3).clamp(WATER_LEVEL, HEIGHT - 1) {
                     let p = IVec3::new(x, y, z);
                     let block = blocks.get(p);
                     if block != Block::Air {
-                        add_block(&mut mesh, &blocks, self.pos, p, block);
+                        let at = IVec3::new(self.pos.x * SIZE, 0, self.pos.z * SIZE) + p;
+                        let buried = if block.stands_in_snow() { self.buried.get(&at).copied() } else { None };
+                        add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
                     }
                 }
             }
@@ -65,11 +71,17 @@ impl Neighborhood {
     }
 }
 
+/// Whether it keeps light from what's around and under it. Fences are too thin to.
+fn shades(block: Block) -> bool {
+    block.is_solid() && block != Block::Fence
+}
+
 /// A chunk's blocks plus one more block on each side.
 struct Padded {
     blocks: Vec<Block>,
-    /// The highest solid block of each column.
+    /// The highest solid block of each column, and the highest that shades what's under it.
     tops: Vec<i32>,
+    shade: Vec<i32>,
 }
 
 impl Padded {
@@ -77,17 +89,19 @@ impl Padded {
 
     fn new(around: &Neighborhood) -> Self {
         let mut blocks = Vec::with_capacity((Self::WIDTH * Self::WIDTH * HEIGHT) as usize);
-        let mut tops = Vec::new();
+        let (mut tops, mut shade) = (Vec::new(), Vec::new());
         for x in -1..=SIZE {
             for z in -1..=SIZE {
                 let index = (x.div_euclid(SIZE) + 1) * 3 + z.div_euclid(SIZE) + 1;
                 let chunk = &around.chunks[index as usize];
                 let (x, z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
                 blocks.extend((0..HEIGHT).map(|y| chunk.get(x, y, z)));
-                tops.push(chunk.top(x, z));
+                let top = chunk.top(x, z);
+                tops.push(top);
+                shade.push((0..=top).rev().find(|&y| shades(chunk.get(x, y, z))).unwrap_or(0));
             }
         }
-        Self { blocks, tops }
+        Self { blocks, tops, shade }
     }
 
     fn column(p: IVec3) -> i32 {
@@ -104,7 +118,7 @@ impl Padded {
     }
 
     fn sees_sky(&self, p: IVec3) -> bool {
-        p.y > self.tops[Self::column(p) as usize]
+        p.y > self.shade[Self::column(p) as usize]
     }
 }
 
@@ -119,22 +133,16 @@ pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
     (IVec3::NEG_Z, IVec3::NEG_X, IVec3::Y, 0.84),
 ];
 
-fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block) {
+fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block, buried: u8) {
     let origin = IVec3::new(chunk.x * SIZE, 0, chunk.z * SIZE);
     let is_water = block == Block::Water;
     if block.is_thin_snow() {
         return add_layers(mesh, blocks, origin, p, block);
     }
+    if buried > 0 {
+        add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
+    }
     if block.is_plant() || block.is_campfire() {
-        if block.is_plant() && !block.is_grass_top() {
-            // Snow lies around it. It can bury rocks.
-            let deepest = if block == Block::Pebbles { 7 } else { 4 };
-            let around = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(|side| blocks.get(p + side));
-            let layers = around.iter().filter_map(|b| b.snow()).map(|(layers, _)| layers).max();
-            if let Some(layers) = layers {
-                add_layers(mesh, blocks, origin, p, Block::of_snow(layers.min(deepest), false));
-            }
-        }
         if block == Block::Pebbles {
             return add_rocks(mesh, blocks, origin, p);
         }
@@ -144,7 +152,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_open_door(mesh, blocks, origin, p);
     }
     if block == Block::Fence {
-        return add_fence(mesh, blocks, origin, p);
+        return add_fence(mesh, blocks, origin, p, buried > 0);
     }
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
@@ -182,7 +190,7 @@ fn pixels(last: bool) -> u8 {
     if last { GRID as u8 } else { 0 }
 }
 
-/// Snow less than a block high.
+/// Snow that's a number of layers high.
 fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let height = block.height();
     let half = Vec3::new(0.5, height / 2.0, 0.5);
@@ -196,7 +204,7 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
         if out == IVec3::NEG_Y || (out != IVec3::Y && hidden) {
             continue;
         }
-        let lit = if out == IVec3::Y { p } else { next };
+        let lit = if out == IVec3::Y && height < 1.0 { p } else { next };
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             let light = face_light * corner_light(blocks, lit, right * r, up * u);
             Vertex {
@@ -293,20 +301,30 @@ fn add_rocks(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     }
 }
 
-/// A post, and rails to what's next to it.
-fn add_fence(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+/// A post, and rails to what's next to it, with some snow on top if it's `snowy`. No top is level with
+/// snow around it, which would flicker.
+fn add_fence(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, snowy: bool) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
-    let layer = textures::layer(Block::Fence, 0);
-    let mut add = |min: Vec3, max: Vec3| add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
-    add(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, 1.0, 0.625));
+    let (wood, snow) = (textures::layer(Block::Fence, 0), textures::layer(Block::Snow, 0));
+    let mut add = |min: Vec3, max: Vec3, capped: bool| {
+        add_box(&mut mesh.solid, min, max, wood, light, |p| base + p);
+        if capped && snowy {
+            let (min, max) = (min.with_y(max.y), max + Vec3::Y * 0.06);
+            let wider = Vec3::new(0.01, 0.0, 0.01);
+            add_box(&mut mesh.solid, min - wider, max + wider, snow, light, |p| base + p);
+        }
+    };
+    let stacked = blocks.get(p + IVec3::Y) == Block::Fence;
+    let top = if stacked { 1.0 } else { 0.97 };
+    add(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, top, 0.625), !stacked);
     for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
         let next = blocks.get(p + side);
         if next == Block::Fence || next.is_opaque() {
             let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
-            for y in [0.35, 0.75] {
+            for y in [0.33, 0.73] {
                 let (a, b) = (Vec3::new(0.5, y, 0.5) + side * 0.125, Vec3::new(0.5, y + 0.15, 0.5) + side * 0.5);
-                add(a.min(b) - across, a.max(b) + across);
+                add(a.min(b) - across, a.max(b) + across, y > 0.5);
             }
         }
     }
@@ -335,7 +353,8 @@ fn add_open_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     // The wall it's in runs along x if that's where its neighbors are.
     let along_x = blocks.get(p + IVec3::X).is_solid() || blocks.get(p - IVec3::X).is_solid();
     let half = if along_x { Vec3::new(0.06, 0.5, 0.5) } else { Vec3::new(0.5, 0.5, 0.06) };
-    let center = (origin + p).as_vec3() + half;
+    // Not quite at the edge, where the sides of snow are.
+    let center = (origin + p).as_vec3() + half + (Vec3::ONE - half * 2.0).with_y(0.0) * 0.01;
     let light = plain_light(blocks, p);
     for (out, right, up, face_light) in FACES {
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| Vertex {
@@ -354,7 +373,7 @@ fn add_open_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
 /// there: darker in crevices and under cover.
 fn corner_light(blocks: &Padded, front: IVec3, side_a: IVec3, side_b: IVec3) -> f32 {
     let cells = [front, front + side_a, front + side_b, front + side_a + side_b];
-    let solid = cells.map(|c| blocks.get(c).is_solid());
+    let solid = cells.map(|c| shades(blocks.get(c)));
     // Nothing shows through between two sides that meet.
     let blocked = if solid[1] && solid[2] { 3 } else { solid[1..].iter().filter(|&&s| s).count() };
     let open = cells.iter().filter(|&&c| blocks.sees_sky(c)).count();

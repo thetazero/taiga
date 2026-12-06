@@ -175,6 +175,11 @@ impl Block {
             || self.is_crop()
     }
 
+    /// Whether snow falls past it and lies around it, in the same cell.
+    pub fn stands_in_snow(self) -> bool {
+        matches!(self, Block::Fence | Block::OpenDoor | Block::Campfire) || (self.is_plant() && !self.is_tall_grass())
+    }
+
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
         self.is_solid() && !self.is_leaves() && self != Block::Fence

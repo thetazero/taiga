@@ -37,11 +37,11 @@ pub(crate) struct Paths {
 impl Paths {
     /// Looks until it finds all of `wolves`. `chewing` is whether they may go through blocks.
     pub fn to(world: &World, player: Vec3, wolves: &[Vec3], chewing: bool) -> Self {
-        let solid = |p: IVec3| world.at(p).is_none_or(Block::is_solid);
+        let solid = |p: IVec3| world.at(p).is_none_or(Block::is_solid) || world.buried(p) == 8;
         // What it costs to be in a cell, besides getting there.
         let cost = |p: IVec3| match world.at(p)? {
             Block::Water => Some(30),
-            b if !b.is_solid() => Some(0),
+            _ if !solid(p) => Some(0),
             _ if chewing => chew_time(world, p).map(|t| (t * CHEWING) as u32),
             _ => None,
         };
