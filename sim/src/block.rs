@@ -40,6 +40,8 @@ blocks! {
     Peat = "peat",
     Mud = "mud",
     Clay = "clay",
+    /// Sticks out of the ground here and there.
+    RockSalt = "rock salt",
     Snow = "snow",
     SpruceLog = "spruce log",
     SpruceLeaves = "spruce leaves",

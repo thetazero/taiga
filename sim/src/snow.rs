@@ -272,8 +272,8 @@ impl World {
                     } else if factor > 0.0 {
                         self.pile(ground, added(factor, i32::MAX));
                     }
-                } else if block.is_log() && !self.is_placed(under) {
-                    // Hardly any stays on dead trees and fallen logs.
+                } else if block == Block::RockSalt || (block.is_log() && !self.is_placed(under)) {
+                    // Hardly any stays on salt, dead trees and fallen logs.
                     self.pile(top, added(0.35, ON_BRANCHES));
                 } else if block.is_solid() {
                     let depth = |cover: f32| (self.drift(under, cover) + uneven) as i32;

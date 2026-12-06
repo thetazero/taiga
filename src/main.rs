@@ -6,11 +6,13 @@ mod crates;
 mod drops;
 mod far;
 mod flakes;
+mod hand;
 mod hud;
 mod light;
 mod menu;
 mod mesh;
 mod mixer;
+mod models;
 mod render;
 mod screenshot;
 mod smoke;
@@ -24,7 +26,7 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--warmth WARMTH] [--asleep SECONDS] [--hud play|inventory|pause|menu|load|settings] [--animals KIND,X,Z,YAW;...]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--hud play|inventory|pause|menu|load|settings] [--animals KIND,X,Z,YAW;...]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
        (writes every sound to a file)";
