@@ -264,7 +264,7 @@ fn plain_light(blocks: &Padded, p: IVec3) -> Lit {
 fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let mut base = (origin + p).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     let mut height = 0.9;
-    if block.is_tall_grass() || block.snowy_grass().is_some() {
+    if block.is_tall_grass() || block.snowy_grass().is_some() || block == Block::Sedge {
         // Not in rows. Both blocks of it have to meet.
         let shift = |seed| (hash01(seed, origin.x + p.x, origin.z + p.z) - 0.5) * 0.4;
         base += Vec3::new(shift(0x61), 0.0, shift(0x62));
@@ -275,6 +275,17 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
         None => textures::layer(block, 0),
     };
+    if matches!(block, Block::Shrub | Block::BerryBush) {
+        // From above, they'd be no more than a cross.
+        for (y, size) in [(0.18, 1.0f32), (0.34, 0.75)] {
+            for up in [1.0, -1.0] {
+                mesh.solid.extend([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {
+                    let pos = base + Vec3::new(r * 0.5 * size, y, -u * up * 0.5 * size);
+                    lit.times(0.66 + y).vertex(pos, [pixels(r > 0.0), pixels(u < 0.0), textures::SHRUB_TOP])
+                }));
+            }
+        }
+    }
     for side in [Vec3::new(0.45, 0.0, 0.45), Vec3::new(0.45, 0.0, -0.45)] {
         for side in [side, -side] {
             mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {

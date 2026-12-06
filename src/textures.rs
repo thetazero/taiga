@@ -97,6 +97,8 @@ enum Layer {
     Shrub,
     ThinBirchIcon,
     ThinSpruceIcon,
+    Sedge,
+    ShrubTop,
     Cracks,
 }
 
@@ -105,7 +107,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 89] = [
+const LAYERS: [Layer; 91] = [
     Water,
     Stone,
     Gravel,
@@ -194,6 +196,8 @@ const LAYERS: [Layer; 89] = [
     Shrub,
     ThinBirchIcon,
     ThinSpruceIcon,
+    Sedge,
+    ShrubTop,
     Cracks,
 ];
 
@@ -237,6 +241,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
         Block::Shrub => Shrub,
+        Block::Sedge => Sedge,
         Block::Pebbles => Pebbles,
         Block::Sticks => Twig,
         Block::TallGrass1 => TallGrass1,
@@ -273,6 +278,9 @@ pub fn lying_log(block: Block, out: IVec3) -> Option<u8> {
     };
     Some(layer as u8)
 }
+
+/// The top of low bushes.
+pub const SHRUB_TOP: u8 = ShrubTop as u8;
 
 /// Water over peat.
 pub const DARK_WATER: u8 = DarkWater as u8;
@@ -363,7 +371,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
             ["  bBbb  ", "  bBbb  ", "  bbBb  ", "  Bbbb  ", "  Bbbb  ", "  bbBb  ", "  bBbb  ", "  bBbb  "]
         }
         // Snow can hide any of it from the bottom up, so each bit is joined to what's under or next to it.
-        BareBush => ["", " b  B   ", " b  B g ", " Bb B Bb", " bb bbBg", "  bBbbb ", "  bbBb  ", "   bb   "],
+        BareBush => ["", "", "", "", " b  B b ", " bb BbB ", "  bBbb  ", "   bb   "],
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
         Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
@@ -508,6 +516,7 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
         Barley3 => (7, 0),
         RipeBarley => (8, 0),
         FrozenBarley => (9, 0),
+        Sedge => (10, 0),
         _ => return None,
     })
 }
@@ -516,7 +525,7 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
 const SNOWY_FROM: f32 = 0.82;
 const SNOW_ON_BLADES: [u8; 3] = [222, 229, 240];
 
-/// Blades of grass, or from 5 up of barley, at a stage of growth, from the roots up. If it's `snowy`,
+/// Blades of grass, from 5 up of barley, or at 10 of sedge, at a stage of growth, from the roots up. If it's `snowy`,
 /// snow lies on their tips.
 fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     // How tall, how many, and the colors of roots and tips.
@@ -531,6 +540,7 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
         (14.0, 8, [70, 112, 40], [132, 178, 70]),
         (16.0, 8, [150, 124, 56], [214, 178, 88]),
         (15.0, 7, [104, 94, 74], [158, 160, 150]),
+        (12.0, 10, [76, 68, 44], [132, 108, 68]),
     ][stage];
     // The shortest with seeds, how far up those are, and their color.
     let seeds = match stage {
@@ -572,6 +582,24 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     // White in front of a blade would look like a gap in it, with snow all around, so tips come last.
     let covering = (0..count).rev().filter_map(blade);
     covering.min_by_key(|&(is_tip, _)| is_tip).map(|(_, color)| color)
+}
+
+/// Rounded tufts, so many across: how far it is from the middle of one, 0 to 1 in the gaps, and a
+/// random number for it. Seamless from block to block.
+fn tufts(seed: u32, x: i32, y: i32, across: i32) -> (f32, f32) {
+    let size = SIZE as f32 / across as f32;
+    let (cell_x, cell_y) = ((x as f32 / size) as i32, (y as f32 / size) as i32);
+    let mut nearest = (f32::MAX, 0.0);
+    for (cx, cy) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cell_x + dx, cell_y + dy))) {
+        let random = |salt| hash01(seed + salt, cx.rem_euclid(across), cy.rem_euclid(across));
+        let middle = |c: i32, r: f32| (c as f32 + r) * size;
+        let (dx, dy) = (x as f32 + 0.5 - middle(cx, random(11)), y as f32 + 0.5 - middle(cy, random(12)));
+        let distance = dx.hypot(dy) / (0.8 * size);
+        if distance < nearest.0 {
+            nearest = (distance, random(13));
+        }
+    }
+    (nearest.0.min(1.0), nearest.1)
 }
 
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
@@ -647,7 +675,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Dirt => dirt(),
         Twig => shade(rough([150, 116, 80], 0.1), if hash01(seed + 3, x / 3, y) < 0.25 { 0.75 } else { 1.0 }),
         Soil => shade(rough([88, 62, 42], 0.16), if y % 4 < 2 { 0.75 } else { 1.05 }),
-        GrassTop => rough([94, 116, 70], 0.16),
+        GrassTop => rough([84, 98, 60], 0.2),
         GrassSide => over_dirt(GrassTop),
         NeedlesTop => {
             let needle = hash01(seed + 3, (x + y) / 3, x - y);
@@ -655,30 +683,38 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         }
         NeedlesSide => over_dirt(NeedlesTop),
         MossTop => {
-            let tuft = hash01(seed + 3, x / 3, y / 3);
-            let lump = hash01(seed + 4, (x + 3) / 5, (y + 1) / 5);
-            let color = if fine > 0.92 { [78, 98, 56] } else { [60, 82, 54] };
-            shade(rough(color, 0.2), 0.66 + 0.3 * tuft + 0.36 * lump)
+            let (gap, tuft) = tufts(seed, x, y, 3);
+            shade(rough([64, 82, 52], 0.2), (1.06 - 0.26 * gap) * (0.94 + 0.12 * tuft))
         }
         LichenTop => {
-            let tuft = hash01(seed + 3, (x + 1) / 3, (y + 2) / 3);
-            if tuft < 0.22 { rough([104, 108, 66], 0.2) } else { rough([150, 157, 132], 0.12) }
+            let (gap, tuft) = tufts(seed, x, y, 5);
+            let color = if tuft < 0.25 { [96, 106, 72] } else { [134, 144, 120] };
+            shade(rough(color, 0.1), 1.08 - 0.3 * gap)
         }
         LichenSide => over_dirt(LichenTop),
-        BogMossTop => match hash01(seed + 3, x, y) {
-            t if t < 0.3 => rough([104, 72, 52], 0.16),
-            _ => rough([98, 92, 54], 0.24),
-        },
+        BogMossTop => {
+            let (gap, tuft) = tufts(seed, x, y, 3);
+            let color = if tuft < 0.3 { [106, 80, 56] } else { [96, 92, 54] };
+            shade(rough(color, 0.1), 1.1 - 0.45 * gap)
+        }
         BogMossSide => {
             let [r, g, b, _] = pixel(BogMossTop, x, y);
             if y < 5 + (hash01(seed + 2, x, 0) * 3.0) as i32 { [r, g, b] } else { rough([52, 40, 30], 0.15) }
+        }
+        ShrubTop => {
+            // A round clump of leaves, seen from above.
+            let from_middle = (x as f32 - 7.5).hypot(y as f32 - 7.5);
+            if from_middle + 3.0 * coarse > 8.5 || fine < 0.2 {
+                return [0; 4];
+            }
+            rough([58, 82, 47], 0.3)
         }
         Peat => rough([52, 40, 30], 0.15),
         DarkWater => return [24, 24, 20, 215],
         PineBark => {
             let plate = hash01(seed + 3, x / 3, (y + x / 3 * 5) / 5);
             let seam = x % 3 == 0 && fine < 0.7;
-            shade(rough([132, 94, 68], 0.08), if seam { 0.6 } else { 0.8 + 0.3 * plate })
+            shade(rough([132, 94, 68], 0.08), if seam { 0.78 } else { 0.84 + 0.22 * plate })
         }
         PineEnd => log_end([120, 78, 52], [196, 156, 100]),
         PineLeaves => match leaves([70, 98, 66], 0.26) {
@@ -686,8 +722,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             None => return [0; 4],
         },
         LarchBark => {
-            let ridge = hash01(seed + 3, x / 2, (y + x / 2 * 5) / 4);
-            shade(rough([102, 88, 78], 0.06), 0.7 + 0.45 * ridge)
+            let ridge = hash01(seed + 3, x, (y + (hash01(seed + 4, x, 0) * 8.0) as i32) / 8);
+            shade(rough([98, 84, 74], 0.06), 0.72 + 0.4 * ridge)
         }
         LarchEnd => log_end([96, 72, 58], [186, 130, 88]),
         LarchLeaves => match leaves([82, 110, 64], 0.34) {
@@ -702,13 +738,13 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             if !across && !up {
                 return [0; 4];
             }
-            rough([98, 78, 62], 0.15)
+            rough([110, 98, 88], 0.12)
         }
         DeadBark | DeadBarkAcross => {
             let (along, around) = if layer == DeadBark { (y, x) } else { (x, y) };
             let grain = hash01(77, around, (along + around * 5) / 7);
             let crack = hash01(78, around, (along + around * 3) / 5) < 0.1;
-            shade(rough([138, 132, 122], 0.06), if crack { 0.5 } else { 0.75 + 0.35 * grain })
+            shade(rough([138, 132, 122], 0.06), if crack { 0.66 } else { 0.78 + 0.3 * grain })
         }
         DeadEnd => log_end([112, 106, 98], [150, 130, 102]),
         MossSide => over_dirt(MossTop),

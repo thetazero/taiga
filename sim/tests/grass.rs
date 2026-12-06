@@ -73,7 +73,8 @@ fn grows_through_every_stage() {
     let mut sim = start();
     let before = field(&sim);
     for stage in 1..=STAGES {
-        assert!(before.iter().filter(|g| g.1 == stage).count() > 5, "stage {stage}");
+        let count = before.iter().filter(|g| g.1 == stage).count();
+        assert!(count > 5, "stage {stage}: {count} of {}", before.len());
     }
     age(&mut sim, 1.5);
     assert!(before.iter().all(|&(p, was)| stage(&sim, p) >= was));

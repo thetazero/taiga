@@ -35,24 +35,24 @@ fn height(seed: u32, x: i32, z: i32) -> f32 {
     // All relative to the water.
     let mut height = 9.0 + fractal(seed, x / 130.0, z / 130.0, 4) * 14.0;
 
-    // Ranges, 0 (lowland) to 1 (the middle of one), with ridges along them.
-    let range = smoothstep(0.02, 0.42, fractal(seed ^ 0x51, x / 1000.0, z / 1000.0, 2));
+    // With ridges along them.
+    let range = range(seed, x, z);
     if range > 0.0 {
         let ridge = 1.0 - (fractal(seed ^ 0x52, x / 480.0, z / 480.0, 4).abs() * 2.2).min(1.0);
         height += range * (25.0 + 150.0 * ridge * ridge);
     }
 
-    let bog = bog(seed, x, z) * (1.0 - range);
+    let bog = bog(seed, x, z);
     if bog > 0.0 {
         // Pools in the middle of it, and away from those, so that they're easy to get out of, hummocks.
         let wet = noise(seed ^ 0xB07, x / 17.0, z / 17.0);
-        let pool = smoothstep(0.22, 0.4, wet) * smoothstep(0.9, 1.0, bog);
+        let pool = smoothstep(0.22, 0.4, wet) * smoothstep(POOLS, 1.0, bog);
         let hummock = smoothstep(0.1, -0.1, wet) * noise(seed ^ 0xB08, x / 9.0, z / 9.0).max(0.0);
         let flat = mix(0.6 + 1.2 * hummock, -3.5, pool);
         height = mix(height, flat, bog);
     }
 
-    let lake = smoothstep(0.22, 0.42, fractal(seed ^ 0x1A, x / 380.0, z / 380.0, 2)) * (1.0 - range);
+    let lake = smoothstep(0.22, 0.42, lake(seed, x, z)) * (1.0 - range);
     height = mix(height, -10.0, lake);
 
     // Rivers run level with the lakes, so they cut valleys through the ranges.
@@ -62,10 +62,34 @@ fn height(seed: u32, x: i32, z: i32) -> f32 {
     (WATER_LEVEL as f32 + height).clamp(8.0, HEIGHT as f32 - 24.0)
 }
 
-/// How boggy it is in lowland, 0 to 1.
-fn bog(seed: u32, x: f32, z: f32) -> f32 {
-    smoothstep(0.2, 0.32, fractal(seed ^ 0xB06, x / 260.0, z / 260.0, 2))
+/// Ranges of mountains, 0 (lowland) to 1 (the middle of one).
+fn range(seed: u32, x: f32, z: f32) -> f32 {
+    smoothstep(0.02, 0.42, fractal(seed ^ 0x51, x / 1000.0, z / 1000.0, 2))
 }
+
+/// How much of a lake there'd be in lowland: there is one from 0.22.
+fn lake(seed: u32, x: f32, z: f32) -> f32 {
+    fractal(seed ^ 0x1A, x / 380.0, z / 380.0, 2)
+}
+
+/// How boggy it is, 0 to 1: in lowland that's hardly hilly, away from rivers and lakes.
+fn bog(seed: u32, x: f32, z: f32) -> f32 {
+    let mut bog = smoothstep(0.0, 0.22, fractal(seed ^ 0xB06, x / 260.0, z / 260.0, 2));
+    if bog > 0.0 {
+        bog *= smoothstep(0.1, 0.0, range(seed, x, z));
+        bog *= smoothstep(0.2, 0.05, lake(seed, x, z));
+        // The hills there'd be.
+        bog *= smoothstep(0.45, 0.15, noise(seed, x / 130.0, z / 130.0));
+    }
+    if bog > 0.0 {
+        bog *= smoothstep(40.0, 90.0, river_distance(seed, x, z));
+    }
+    bog
+}
+
+/// From how boggy on it's a bog, and from where on that has pools. In between, it keeps them from other water.
+const BOG: f32 = 0.9;
+const POOLS: f32 = 0.96;
 
 /// About how far it is to the middle of the nearest river, for those nearby.
 fn river_distance(seed: u32, x: f32, z: f32) -> f32 {
@@ -91,8 +115,8 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
     let (fx, fz) = (x as f32, z as f32);
     let patch = fractal(seed ^ 0xA7, fx / 24.0, fz / 24.0, 2);
     let above_water = y - WATER_LEVEL;
-    // Where it's low, as it isn't in the mountains.
-    let boggy = above_water <= 2 && bog(seed, fx, fz) > 0.75;
+    let bog = if above_water <= 1 { bog(seed, fx, fz) } else { 0.0 };
+    let boggy = bog > if above_water < 0 { POOLS } else { BOG };
     if boggy {
         return if above_water < 0 { (Block::Peat, Block::Peat) } else { (Block::BogMoss, Block::Peat) };
     }
@@ -119,10 +143,12 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
         let forest = forest(seed, x, z, y);
         // Drier higher up.
         let dry = fractal(seed ^ 0xD7, fx / 60.0, fz / 60.0, 2) + above_water as f32 / 120.0;
+        // They blend into each other.
+        let blend = hash01(seed ^ 0xB1E, x, z) - 0.5;
         let top = match () {
-            _ if forest + patch * 0.15 < -0.02 || (above_water <= 3 && patch > -0.1) => Block::Grass,
-            _ if dry + patch * 0.3 > 0.32 => Block::Lichen,
-            _ if patch < -0.22 => Block::Needles,
+            _ if forest + patch * 0.15 + blend * 0.1 < -0.02 => Block::Grass,
+            _ if dry + patch * 0.3 + blend * 0.4 > 0.34 => Block::Lichen,
+            _ if patch + blend * 0.3 < -0.22 => Block::Needles,
             _ => Block::Moss,
         };
         (top, Block::Dirt)
@@ -196,9 +222,12 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
     for x in 0..SIZE {
         for z in 0..SIZE {
             let y = tops[(x * SIZE + z) as usize];
+            let beside = |x: i32, z: i32| tops[(x.clamp(0, SIZE - 1) * SIZE + z.clamp(0, SIZE - 1)) as usize];
+            let slopes =
+                [beside(x - 1, z), beside(x + 1, z), beside(x, z - 1), beside(x, z + 1)].iter().any(|&b| b != y);
             let under_tree = || (y + 2..HEIGHT).any(|y| chunk.get(x, y, z).is_leaves());
             let sticks = || (hash01(seed ^ 0x57C, ox + x, oz + z) < STICKS && under_tree()).then_some(Block::Sticks);
-            if let Some(plant) = plant(seed, ox + x, oz + z, chunk.get(x, y, z)).or_else(sticks)
+            if let Some(plant) = plant(seed, ox + x, oz + z, (chunk.get(x, y, z), y), slopes).or_else(sticks)
                 && chunk.get(x, y + 1, z) == Block::Air
             {
                 chunk.set(x, y + 1, z, plant);
@@ -208,18 +237,31 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
     chunk
 }
 
-/// What there is to pick up in a column, given the top of the ground.
-fn plant(seed: u32, x: i32, z: i32, ground: Block) -> Option<Block> {
+/// What grows or lies in a column, given the top of the ground, and whether that's on a slope.
+fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool) -> Option<Block> {
     let chance = hash01(seed ^ 0xF00D, x, z);
     let wooded = matches!(ground, Block::Needles | Block::Moss | Block::Lichen);
     // Berries grow in patches.
     let berries = || noise(seed ^ 0xBE, x as f32 / 22.0, z as f32 / 22.0) > 0.3;
+    let on_shore = (0..=2).contains(&(y - WATER_LEVEL));
+    let sedge = || {
+        let thick = noise(seed ^ 0x5ED6, x as f32 / 8.0, z as f32 / 8.0);
+        match ground {
+            Block::BogMoss => chance > 0.35 + 0.5 * smoothstep(-0.2, 0.4, thick),
+            Block::Mud | Block::Grass | Block::Moss | Block::Needles => {
+                on_shore && chance > 0.4 + 0.5 * smoothstep(0.1, -0.3, thick)
+            }
+            _ => false,
+        }
+    };
     // As do low shrubs.
     let shrub = || {
         let share = match ground {
             Block::Moss | Block::Needles => 0.6,
-            Block::BogMoss => 0.5,
+            Block::BogMoss => 0.1,
             Block::Lichen => 0.2,
+            // They hide the steps.
+            Block::Grass if slopes => 0.3,
             _ => return false,
         };
         let dense = smoothstep(-0.3, 0.4, noise(seed ^ 0x54, x as f32 / 10.0, z as f32 / 10.0));
@@ -232,6 +274,8 @@ fn plant(seed: u32, x: i32, z: i32, ground: Block) -> Option<Block> {
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::Mud | Block::Stone if chance > 0.99 => {
             Some(Block::Pebbles)
         }
+        _ if on_shore && slopes && chance > 0.94 => Some(Block::Pebbles),
+        _ if sedge() => Some(Block::Sedge),
         _ if shrub() => Some(Block::Shrub),
         _ => None,
     }
@@ -323,7 +367,7 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
         Block::BogMoss => [(Species::Dead, 0.12), (Species::Larch, 0.04), (Species::BogSpruce, 1.0)],
         Block::Stone => [(Species::Dead, 0.1), (Species::Pine, 1.0), (Species::Pine, 1.0)],
         Block::Lichen => [(Species::Dead, 0.06), (Species::Pine, 0.75), (Species::Spruce, 1.0)],
-        _ if larches => [(Species::Dead, 0.05), (Species::Larch, 0.6), (Species::Spruce, 1.0)],
+        _ if larches => [(Species::Dead, 0.05), (Species::Larch, 0.28), (Species::Spruce, 1.0)],
         _ if forest < 0.2 => [(Species::Dead, 0.06), (Species::Birch, 0.4), (Species::Spruce, 1.0)],
         _ => [(Species::Dead, 0.06), (Species::Birch, 0.08), (Species::Spruce, 1.0)],
     };
@@ -334,7 +378,7 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
         found
     })?;
     let size = (h >> 12) as i32 & 0xFF;
-    let young = species.0 == Species::Spruce && surface != Block::Lichen && size % 16 < 3;
+    let young = species.0 == Species::Spruce && surface != Block::Lichen && size % 16 < 5;
     let species = if young { Species::YoungSpruce } else { species.0 };
     let height = match species {
         // A few tower over the rest.
@@ -373,28 +417,23 @@ impl Tree {
             match species {
                 Species::Spruce => {
                     // A spire of tiers that droop: each widens downwards, then starts over.
-                    tip = 3;
+                    tip = 2;
                     let bulk = hash(seed ^ 0xB01, x, z);
                     // In among others, the lower branches die.
                     let skirt = 2 + (bulk >> 8) as i32 % 4;
                     let tier: &[i32] = match bulk % 4 {
-                        0 => &[1, 2],
-                        1 | 2 => &[1, 2, 4],
+                        0 => &[1, 2, 2],
+                        1 | 2 => &[2, 2, 4],
                         _ => &[2, 4, 5],
                     };
                     let crown = height - skirt;
                     for down in -1..crown {
                         let squared = match down {
-                            ..=1 => 0,
+                            ..=0 => 0,
                             _ if down * 3 < crown => [1, 1, 2][down as usize % 3],
                             _ => tier[down as usize % tier.len()],
                         };
                         disk(top - down, squared, 0.1);
-                    }
-                }
-                Species::YoungSpruce => {
-                    for down in -1..height - 1 {
-                        disk(top - down, [0, 1][(down.max(0) as usize).min(1)], 0.0);
                     }
                 }
                 Species::Birch => {
@@ -417,22 +456,35 @@ impl Tree {
                     }
                 }
                 Species::Larch => {
+                    // Short branches, apart from each other.
                     tip = 2;
-                    for down in -1..height - 4 {
-                        let squared = match down {
-                            ..=0 => 0,
-                            _ if down < 5 => [1, 0][down as usize % 2],
-                            _ => [1, 4, 1][down as usize % 3],
-                        };
-                        disk(top - down, squared, 0.3);
+                    disk(top + 1, 0, 0.0);
+                    disk(top, 0, 0.0);
+                    disk(top - 1, 0, 0.0);
+                    let turn = hash(seed ^ 0x1A2C, x, z) as i32 & 3;
+                    for down in 2..height - 4 {
+                        let length = if down < 6 { 1 } else { 2 };
+                        // A few at a time, each a bit farther around the trunk.
+                        for (i, (dx, dz)) in [(1, 0), (0, 1), (-1, 0), (0, -1)].into_iter().enumerate() {
+                            if (i as i32 + down * 3 + turn) % 5 < 2 {
+                                for out in 1..=length {
+                                    put(x + dx * out, top - down, z + dz * out, leaves);
+                                }
+                            }
+                        }
                     }
                 }
-                Species::BogSpruce => {
-                    // Scrawny: a tuft on top, and a few twigs.
+                Species::YoungSpruce | Species::BogSpruce => {
+                    // Ragged spikes, with branches all the way down; scrawny ones in bogs.
                     tip = 1;
-                    for (down, squared) in [(-1, 0), (0, 0), (1, 1), (4, 1)] {
-                        if height - down >= 2 {
-                            disk(top - down, squared, 0.0);
+                    let full = if species == Species::YoungSpruce { 0.8 } else { 0.4 };
+                    disk(top + 1, 0, 0.0);
+                    disk(top, 0, 0.0);
+                    for y in y + 2..top {
+                        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            if hash01(seed ^ y as u32, x + dx, z + dz) < full {
+                                put(x + dx, y, z + dz, leaves);
+                            }
                         }
                     }
                 }

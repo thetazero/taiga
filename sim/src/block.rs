@@ -84,6 +84,8 @@ blocks! {
     Mushroom = "mushroom",
     /// Low, without any berries yet.
     Shrub = "low shrub",
+    /// The rusty grass of bogs.
+    Sedge = "sedge",
     /// Loose stones lying on the ground.
     Pebbles = "pebbles",
     /// Fallen from trees. On snow that's less than a block, they're in the cell above, but lie on it.
@@ -297,7 +299,7 @@ impl Block {
 
     /// Small things that lie or grow on the ground.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::BerryBush | Block::BareBush | Block::Shrub)
+        matches!(self, Block::BerryBush | Block::BareBush | Block::Shrub | Block::Sedge)
             || matches!(self, Block::Mushroom | Block::Pebbles | Block::Sticks)
             || self.is_tall_grass()
             || self.snowy_grass().is_some()

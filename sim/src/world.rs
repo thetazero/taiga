@@ -321,7 +321,8 @@ impl World {
             while self.at(top).is_some_and(Block::is_snow) {
                 top.y -= 1;
             }
-            if top.y == ground {
+            // In a clearing, if there is one, where there's grass to start with.
+            if top.y == ground && (i > 2000 || self.at(top) == Some(Block::Grass)) {
                 // The snow that should be there comes first, so that it doesn't bury whoever starts.
                 if self.has_snow() {
                     let center = ChunkPos::of_block(x, z);
