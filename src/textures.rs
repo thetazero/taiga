@@ -41,6 +41,13 @@ enum Layer {
     Pick,
     Shovel,
     PackedSnow,
+    TallGrass1,
+    TallGrass2,
+    TallGrass3,
+    TallGrass4,
+    TallGrass5,
+    TallGrassTop4,
+    TallGrassTop5,
 }
 
 use Layer::*;
@@ -48,7 +55,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 33] = [
+const LAYERS: [Layer; 40] = [
     Water,
     Stone,
     Gravel,
@@ -82,6 +89,13 @@ const LAYERS: [Layer; 33] = [
     Pick,
     Shovel,
     PackedSnow,
+    TallGrass1,
+    TallGrass2,
+    TallGrass3,
+    TallGrass4,
+    TallGrass5,
+    TallGrassTop4,
+    TallGrassTop5,
 ];
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
@@ -114,6 +128,13 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
         Block::Pebbles => Pebbles,
+        Block::TallGrass1 => TallGrass1,
+        Block::TallGrass2 => TallGrass2,
+        Block::TallGrass3 => TallGrass3,
+        Block::TallGrass4 => TallGrass4,
+        Block::TallGrass5 => TallGrass5,
+        Block::TallGrassTop4 => TallGrassTop4,
+        Block::TallGrassTop5 => TallGrassTop5,
         _ => match block.snow() {
             Some((_, true)) => PackedSnow,
             _ => Snow,
@@ -196,14 +217,15 @@ pub fn paint() -> Vec<Vec<Image>> {
             let pixels = (0..SIZE * SIZE).map(|i| pixel(layer, (i % SIZE) as i32, (i / SIZE) as i32));
             let mut mips = vec![pixels.collect::<Image>()];
             while mips.last().unwrap().len() > 1 {
-                mips.push(halve(mips.last().unwrap()));
+                mips.push(halve(mips.last().unwrap(), tall_grass(layer).is_some()));
             }
             mips
         })
         .collect()
 }
 
-fn halve(image: &Image) -> Image {
+/// Grass that closed up with distance would be a wall, so `thin` things stay as thin as they are.
+fn halve(image: &Image, thin: bool) -> Image {
     let size = image.len().isqrt();
     (0..size / 2 * (size / 2))
         .map(|i| {
@@ -212,6 +234,9 @@ fn halve(image: &Image) -> Image {
             // Holes in leaves close up with distance instead of dissolving the tree.
             let mut out = [0; 4];
             out[3] = from.iter().map(|p| p[3]).max().unwrap();
+            if thin && from.iter().filter(|p| p[3] > 0).count() < 2 {
+                out[3] = 0;
+            }
             let visible: Vec<_> = from.iter().filter(|p| p[3] > 0).collect();
             for c in 0..3 {
                 let sum: usize = visible.iter().map(|p| p[c] as usize).sum();
@@ -220,6 +245,54 @@ fn halve(image: &Image) -> Image {
             out
         })
         .collect()
+}
+
+/// The stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
+fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
+    Some(match layer {
+        TallGrass1 => (0, 0),
+        TallGrass2 => (1, 0),
+        TallGrass3 => (2, 0),
+        TallGrass4 => (3, 0),
+        TallGrassTop4 => (3, 16),
+        TallGrass5 => (4, 0),
+        TallGrassTop5 => (4, 16),
+        _ => return None,
+    })
+}
+
+/// Blades of grass at a stage of growth, from the roots up.
+fn blades(stage: usize, x: i32, up: i32) -> Option<[u8; 3]> {
+    // How tall, how many, and the colors of roots and tips.
+    let (tall, count, roots, tips) = [
+        (5.0, 5, [72, 104, 46], [134, 172, 78]),
+        (10.0, 8, [66, 94, 44], [122, 158, 74]),
+        (16.0, 9, [60, 86, 42], [116, 146, 72]),
+        (24.0, 9, [62, 84, 42], [136, 148, 80]),
+        (32.0, 9, [72, 84, 44], [170, 156, 94]),
+    ][stage];
+    let is_seeding = stage == 4;
+    (0..count).rev().find_map(|i| {
+        let random = |salt: u32| hash01(0x6A55 + salt, i, stage as i32);
+        let height = tall * if i == 0 { 1.0 } else { 0.5 + 0.5 * random(0) };
+        let along = (up as f32 + 0.5) / height;
+        if along > 1.0 {
+            return None;
+        }
+        let root = (i as f32 + 0.2 + 0.6 * random(1)) / count as f32 * 12.0 + 2.0;
+        let lean = (random(2) - 0.5) * (4.0 + tall * 0.2);
+        let middle = root + lean * along * along;
+        let is_head = is_seeding && height > 25.0 && along > 0.78;
+        // Thicker at the bottom, and at the seeds.
+        let width = if is_head || along < 0.25 { 2.0 } else { 1.0 };
+        if !(0.0..width).contains(&(x as f32 + 0.5 - middle + width / 2.0)) {
+            return None;
+        }
+        let color = std::array::from_fn(|c| roots[c] as f32 + (tips[c] as f32 - roots[c] as f32) * up as f32 / tall);
+        let shade = if is_head { 0.75 + 0.4 * hash01(0x5EED, x, up) } else { 0.85 + 0.3 * random(3) };
+        let color: [f32; 3] = if is_head { [158.0, 132.0, 86.0] } else { color };
+        Some(color.map(|c| (c * shade).min(255.0) as u8))
+    })
 }
 
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
@@ -244,6 +317,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     };
     let leaves = |color, holes: f32| if fine < holes { None } else { Some(rough(color, 0.35)) };
 
+    if let Some((stage, bottom)) = tall_grass(layer) {
+        return blades(stage, x, bottom + SIZE as i32 - 1 - y).map_or([0; 4], |[r, g, b]| [r, g, b, 255]);
+    }
     if let Some(rows) = sprite(layer) {
         let letter = rows[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
         return sprite_color(letter).map_or([0; 4], |color| {

@@ -21,6 +21,8 @@ pub struct Options {
     hour: Option<f32>,
     /// Layers of snow on the ground.
     snow: Option<f32>,
+    /// Hours that grass has been growing.
+    grass: Option<f64>,
     hud: Option<Screen>,
 }
 
@@ -40,6 +42,7 @@ impl Options {
                 "--save" => options.save = Some(value.clone()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--snow" => options.snow = Some(value.parse().ok()?),
+                "--grass" => options.grass = Some(value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
@@ -67,6 +70,9 @@ pub fn take(options: &Options) {
     }
     if let Some(layers) = options.snow {
         sim.world.snow_cover = layers;
+    }
+    if let Some(hours) = options.grass {
+        sim.world.grass_age = hours / 24.0 * DAY;
     }
     if let Some((x, z)) = options.at {
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));

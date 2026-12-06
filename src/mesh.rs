@@ -5,6 +5,7 @@ use glam::{IVec3, Vec3};
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::noise::hash01;
 use taiga_sim::rocks::{GRID, Rocks, STONES};
 use taiga_sim::{Block, Chunk, ChunkPos, World};
 
@@ -30,9 +31,9 @@ pub struct Neighborhood {
 }
 
 impl Neighborhood {
-    /// `None` until all nine are loaded, and it has its snow.
+    /// `None` until all nine are loaded, and it has its snow and grass.
     pub fn of(world: &World, pos: ChunkPos) -> Option<Self> {
-        if !world.is_snowed(pos) {
+        if !world.is_snowed(pos) || !world.is_grown(pos) {
             return None;
         }
         let mut chunks = Vec::with_capacity(9);
@@ -50,8 +51,8 @@ impl Neighborhood {
         for x in 0..SIZE {
             for z in 0..SIZE {
                 let top = blocks.tops[Padded::column(IVec3::new(x, 0, z)) as usize];
-                // Small things stand on top of the highest solid block.
-                for y in 0..=(top + 1).clamp(WATER_LEVEL, HEIGHT - 1) {
+                // Small things stand on top of the highest solid block; grass is two blocks high.
+                for y in 0..=(top + 2).clamp(WATER_LEVEL, HEIGHT - 1) {
                     let p = IVec3::new(x, y, z);
                     let block = blocks.get(p);
                     if block != Block::Air {
@@ -125,7 +126,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_layers(mesh, blocks, origin, p, block);
     }
     if block.is_plant() || block.is_campfire() {
-        if block.is_plant() {
+        if block.is_plant() && !block.is_grass_top() {
             // Snow lies around it. It can bury rocks.
             let deepest = if block == Block::Pebbles { 7 } else { 4 };
             let around = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(|side| blocks.get(p + side));
@@ -209,13 +210,20 @@ fn plain_light(blocks: &Padded, p: IVec3) -> f32 {
 
 /// Two upright pictures that cross, seen from both sides.
 fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
-    let base = (origin + p).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    let mut base = (origin + p).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    let mut height = 0.9;
+    if block.is_tall_grass() {
+        // Not in rows. Both blocks of it have to meet.
+        let shift = |seed| (hash01(seed, origin.x + p.x, origin.z + p.z) - 0.5) * 0.4;
+        base += Vec3::new(shift(0x61), 0.0, shift(0x62));
+        height = 1.0;
+    }
     let light = (plain_light(blocks, p) * 0.95 * 255.0) as u8;
     let layer = textures::layer(block, 0);
     for side in [Vec3::new(0.45, 0.0, 0.45), Vec3::new(0.45, 0.0, -0.45)] {
         for side in [side, -side] {
             mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| Vertex {
-                pos: (base + side * r + Vec3::Y * u * 0.9).to_array(),
+                pos: (base + side * r + Vec3::Y * u * height).to_array(),
                 tex: [pixels(r > 0.0), pixels(u == 0.0), layer, light],
             }));
         }

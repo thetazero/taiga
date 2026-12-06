@@ -25,6 +25,10 @@ impl Sim {
             line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
         }
         line(format_args!("snow {}", self.world.snow_cover));
+        line(format_args!("grass {}", self.world.grass_age));
+        for (p, age) in &self.world.cut_grass {
+            line(format_args!("cut {} {} {} {age}", p.x, p.y, p.z));
+        }
         for pos in self.world.changes.keys() {
             let cover = self.world.snowed.get(pos).copied().unwrap_or(0.0);
             line(format_args!("snowed {} {} {cover}", pos.x, pos.z));
@@ -89,6 +93,11 @@ impl Sim {
                 self.fires.insert(p, fuel.parse().ok()?);
             }
             "snow" => self.world.snow_cover = rest.parse().ok().filter(|c: &f32| c.is_finite())?,
+            "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
+            "cut" => {
+                let (p, age) = place(rest)?;
+                self.world.cut_grass.insert(p, age.parse().ok()?);
+            }
             "snowed" => {
                 let [x, z, cover] = numbers(rest)?[..] else { return None };
                 self.world.snowed.insert(ChunkPos::new(x as i32, z as i32), cover);
