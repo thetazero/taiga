@@ -15,6 +15,8 @@ const MAX_FALL_SPEED: f32 = 50.0;
 /// Enough to climb out of water onto a bank.
 const SWIM_UP_SPEED: f32 = 5.0;
 const SINK_SPEED: f32 = 1.5;
+/// What the player walks up without jumping, like snow.
+const STEP: f32 = 0.51;
 /// Kept between the player and what they touch, so rounding never puts them inside it.
 const GAP: f32 = 0.001;
 
@@ -42,13 +44,15 @@ pub struct Player {
     /// Radians; more looks up.
     pub pitch: f32,
     pub on_ground: bool,
+    /// How far the eyes still have to rise after a step up, so that it's smooth.
+    pub(crate) rise: f32,
 }
 
 impl Player {
     pub fn at(pos: Vec3) -> Self {
         // Not exactly on the ground, which could round to inside it.
         let pos = pos + Vec3::Y * GAP;
-        Self { pos, previous_pos: pos, velocity: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: false }
+        Self { pos, previous_pos: pos, velocity: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: false, rise: 0.0 }
     }
 
     /// Turn the head, in radians.
@@ -65,7 +69,7 @@ impl Player {
 
     /// Where the eyes are, `t` (0 to 1) of the way from the last tick to this one.
     pub fn eye(&self, t: f32) -> Vec3 {
-        self.previous_pos.lerp(self.pos, t) + Vec3::Y * EYE_HEIGHT
+        self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - self.rise)
     }
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
@@ -73,8 +77,20 @@ impl Player {
         world.block(p.x, p.y, p.z) == Some(Block::Water)
     }
 
+    /// The loose snow under the player's feet, and how many layers it is.
+    pub(crate) fn snow_underfoot(&self, world: &World) -> Option<(IVec3, u8)> {
+        let feet = self.pos.floor().as_ivec3();
+        let on = (self.pos - Vec3::Y * 0.1).floor().as_ivec3();
+        [feet, on].into_iter().find_map(|p| match world.at(p)?.snow()? {
+            (layers, false) => Some((p, layers)),
+            _ => None,
+        })
+    }
+
     pub fn tick(&mut self, world: &World, input: &Input) {
         self.previous_pos = self.pos;
+        self.rise *= (-14.0 * TICK).exp();
+        self.climb_out_of_snow(world);
         let swimming = self.in_water(world);
 
         let (sin, cos) = self.yaw.sin_cos();
@@ -85,6 +101,9 @@ impl Player {
             _ if input.run => RUN_SPEED,
             _ => WALK_SPEED,
         };
+        // Loose snow is slow going, until it's packed.
+        let deep = if self.on_ground { self.snow_underfoot(world).map_or(0, |s| s.1) } else { 0 };
+        let speed = speed * (1.0 - 0.07 * f32::from(deep));
         // Feet grip better than air.
         let grip = if self.on_ground {
             14.0
@@ -112,13 +131,50 @@ impl Player {
         self.on_ground = false;
         // Vertical first, so that landing on an edge counts as landing.
         for axis in [1, 0, 2] {
-            let moved = self.free_distance(world, axis, wanted[axis]);
+            let mut moved = self.free_distance(world, axis, wanted[axis]);
+            if axis != 1 && moved != wanted[axis] && self.on_ground {
+                moved = self.step_up(world, axis, wanted[axis], moved);
+            }
             self.pos[axis] += moved;
             if moved != wanted[axis] {
                 self.on_ground |= axis == 1 && wanted.y < 0.0;
                 self.velocity[axis] = 0.0;
             }
         }
+    }
+
+    /// Try to get further along an axis than `moved` by stepping up. Returns how far they get then.
+    fn step_up(&mut self, world: &World, axis: usize, wanted: f32, moved: f32) -> f32 {
+        let start = self.pos;
+        self.pos.y += self.free_distance(world, 1, STEP);
+        let further = self.free_distance(world, axis, wanted);
+        if further.abs() <= moved.abs() {
+            self.pos = start;
+            return moved;
+        }
+        self.pos[axis] += further;
+        self.pos.y += self.free_distance(world, 1, start.y - self.pos.y);
+        self.pos[axis] = start[axis];
+        self.rise += self.pos.y - start.y;
+        further
+    }
+
+    /// Snow that falls where the player stands lifts them.
+    fn climb_out_of_snow(&mut self, world: &World) {
+        let snowed_in = |at: &IVec3| world.at(*at).is_some_and(Block::is_snow);
+        if !self.touched(world).iter().any(snowed_in) {
+            return;
+        }
+        let start = self.pos.y;
+        for i in 1..=16 {
+            self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
+            if !self.is_stuck(world) {
+                self.rise += self.pos.y - start;
+                self.velocity.y = 0.0;
+                return;
+            }
+        }
+        self.pos.y = start;
     }
 
     /// How much of `distance` the player can go along an axis before hitting a
@@ -137,13 +193,15 @@ impl Player {
         for x in lo.x..=hi.x {
             for y in lo.y..=hi.y {
                 for z in lo.z..=hi.z {
-                    if !world.is_solid(x, y, z) {
+                    let height = world.standing_height(x, y, z);
+                    if height == 0.0 || swept_min.y >= y as f32 + height {
                         continue;
                     }
                     let block = [x, y, z][axis] as f32;
+                    let size = if axis == 1 { height } else { 1.0 };
                     // Never push backwards out of a block.
                     if distance < 0.0 {
-                        free = free.max((block + 1.0 + GAP - min[axis]).min(0.0));
+                        free = free.max((block + size + GAP - min[axis]).min(0.0));
                     } else {
                         free = free.min((block - GAP - max[axis]).max(0.0));
                     }
@@ -161,10 +219,21 @@ impl Player {
         min.cmplt(cell + 1.0).all() && max.cmpgt(cell).all()
     }
 
-    /// Whether any part of the player is inside a solid block.
-    pub fn is_stuck(&self, world: &World) -> bool {
+    /// The cells with something solid in them that the player is inside of.
+    fn touched(&self, world: &World) -> Vec<IVec3> {
         let lo = (self.pos - Vec3::new(WIDTH / 2.0, 0.0, WIDTH / 2.0)).floor().as_ivec3();
         let hi = (self.pos + Vec3::new(WIDTH / 2.0, HEIGHT, WIDTH / 2.0)).floor().as_ivec3();
-        (lo.x..=hi.x).any(|x| (lo.y..=hi.y).any(|y| (lo.z..=hi.z).any(|z| world.is_solid(x, y, z))))
+        let cells = (lo.x..=hi.x).flat_map(|x| (lo.y..=hi.y).map(move |y| (x, y)));
+        let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
+        let solid = |p: &IVec3| {
+            let height = world.standing_height(p.x, p.y, p.z);
+            height > 0.0 && self.pos.y < p.y as f32 + height
+        };
+        cells.filter(solid).collect()
+    }
+
+    /// Whether any part of the player is inside a solid block.
+    pub fn is_stuck(&self, world: &World) -> bool {
+        !self.touched(world).is_empty()
     }
 }

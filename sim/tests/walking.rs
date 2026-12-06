@@ -56,6 +56,8 @@ fn walks_the_way_they_look() {
 fn never_passes_through_blocks() {
     for seed in 0..8 {
         let mut sim = Sim::new(seed, 4);
+        // Some of them deep in snow.
+        sim.world.snow_cover = [0.0, 6.0][seed as usize % 2];
         let start = sim.player.pos;
         let mut farthest = 0.0f32;
         for i in 0..60 * 120 {

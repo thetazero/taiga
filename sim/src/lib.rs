@@ -10,6 +10,7 @@ pub mod item;
 pub mod noise;
 pub mod player;
 mod save;
+pub mod snow;
 pub mod vitals;
 pub mod world;
 
@@ -49,6 +50,8 @@ pub struct Sim {
     pub fires: HashMap<IVec3, f32>,
     /// What the player died of, if they're dead.
     pub death: Option<&'static str>,
+    /// The loose snow under the player's feet.
+    treading: Option<IVec3>,
     ticks: u32,
 }
 
@@ -70,6 +73,7 @@ impl Sim {
             hands: Hands::default(),
             fires: HashMap::new(),
             death: None,
+            treading: None,
             ticks: 0,
         }
     }
@@ -92,20 +96,45 @@ impl Sim {
             return;
         }
         self.time += f64::from(TICK);
+        // Before the player moves, so that they're never left inside of it.
+        let cold = heat::outdoors(self.hour(), 0.0, self.snowfall(), self.world.snow_cover);
+        self.world.change_snow(self.snowfall(), cold, TICK);
+        self.world.settle_snow(ChunkPos::containing(self.player.pos));
         self.player.tick(&self.world, input);
         self.world.stream(ChunkPos::containing(self.player.pos));
+        self.tread();
         self.use_hands(input);
         self.burn();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
-            let hour = self.hour();
-            self.heat.tick(&self.world, head, self.fires.keys().copied(), hour, HEAT_TICKS as f32 * TICK);
+            let (hour, snowfall) = (self.hour(), self.snowfall());
+            let fires = self.fires.keys().copied();
+            self.heat.tick(&self.world, head, fires, (hour, snowfall), HEAT_TICKS as f32 * TICK);
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.heat.in_water = self.player.in_water(&self.world);
         let smoke = self.heat.room().is_ok_and(|room| room.is_smoky());
         let running = input.run && input.walk != glam::Vec2::ZERO;
         self.death = self.vitals.tick(self.heat.felt(), smoke, running);
+    }
+
+    /// How hard it's snowing, 0 to 1.
+    pub fn snowfall(&self) -> f32 {
+        snow::snowfall(self.world.seed(), self.time)
+    }
+
+    /// Pack the snow that the player walks over, as they step off it.
+    fn tread(&mut self) {
+        let on = self.player.on_ground.then(|| self.player.snow_underfoot(&self.world)).flatten();
+        let on = on.map(|(p, _)| p);
+        if let Some(p) = self.treading
+            && self.treading != on
+            && let Some((layers, false)) = self.world.at(p).and_then(Block::snow)
+            && !self.world.at(p + IVec3::Y).is_some_and(Block::is_snow)
+        {
+            self.world.set(p, Block::of_snow(block::trodden(layers), true));
+        }
+        self.treading = on;
     }
 
     fn burn(&mut self) {
@@ -127,6 +156,7 @@ impl Sim {
         self.heat = Heat::default();
         self.hands = Hands::default();
         self.death = None;
+        self.treading = None;
         let days = ((self.time - MORNING) / DAY).floor() + 1.0;
         self.time = days * DAY + MORNING;
     }

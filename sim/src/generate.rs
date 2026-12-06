@@ -3,7 +3,7 @@
 
 use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
-use crate::noise::{fractal, hash, hash01, noise};
+use crate::noise::{fractal, hash, hash01, noise, smoothstep};
 
 /// The y of the highest water block.
 pub const WATER_LEVEL: i32 = 48;
@@ -16,11 +16,6 @@ const TREE_REACH: i32 = 3;
 const ROCKY: i32 = 14;
 /// Roughly how far over the water snow stays all year.
 const SNOW_LINE: f32 = 78.0;
-
-fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
-    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t

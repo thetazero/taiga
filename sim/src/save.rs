@@ -1,7 +1,7 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
 use crate::item::Item;
-use crate::{Block, Player, Sim, World};
+use crate::{Block, ChunkPos, Player, Sim, World};
 use glam::{IVec3, Vec3};
 use std::fmt::Write;
 
@@ -23,6 +23,11 @@ impl Sim {
         line(format_args!("selected {}", self.inventory.selected()));
         for (p, fuel) in &self.fires {
             line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
+        }
+        line(format_args!("snow {}", self.world.snow_cover));
+        for pos in self.world.changes.keys() {
+            let cover = self.world.snowed.get(pos).copied().unwrap_or(0.0);
+            line(format_args!("snowed {} {} {cover}", pos.x, pos.z));
         }
         for (p, block) in self.world.changes() {
             line(format_args!("block {} {} {} {}", p.x, p.y, p.z, block.name()));
@@ -82,6 +87,11 @@ impl Sim {
             "fire" => {
                 let (p, fuel) = place(rest)?;
                 self.fires.insert(p, fuel.parse().ok()?);
+            }
+            "snow" => self.world.snow_cover = rest.parse().ok().filter(|c: &f32| c.is_finite())?,
+            "snowed" => {
+                let [x, z, cover] = numbers(rest)?[..] else { return None };
+                self.world.snowed.insert(ChunkPos::new(x as i32, z as i32), cover);
             }
             "block" => {
                 let (p, name) = place(rest)?;
