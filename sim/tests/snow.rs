@@ -209,6 +209,8 @@ fn lies_around_what_stands_in_it() {
     let (mut sim, middle) = flat();
     let things = [
         Block::Fence,
+        Block::Gate,
+        Block::OpenGate,
         Block::OpenDoor,
         Block::Campfire,
         Block::BareBush,
@@ -216,7 +218,7 @@ fn lies_around_what_stands_in_it() {
         Block::FrozenBarley,
         Block::Mushroom,
     ];
-    let at = |i: usize| middle + IVec3::new(i as i32 * 3 - 9, 0, 8);
+    let at = |i: usize| middle + IVec3::new(i as i32 * 2 - 8, 0, 8);
     for (i, block) in things.into_iter().enumerate() {
         sim.world.set(at(i), block);
     }
@@ -264,4 +266,22 @@ fn snow_on_a_fence_from_an_old_save_falls() {
     snow(&mut sim, 1.0);
     assert!(sim.world.buried(p) >= 2);
     assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
+}
+
+#[test]
+fn snow_stays_around_a_gate_that_is_opened_and_all_melts() {
+    let (mut sim, middle) = flat();
+    let gate = middle + IVec3::new(6, 0, 0);
+    for z in -6..=6 {
+        sim.world.set(middle + IVec3::new(6, 0, z), if z == 0 { Block::Gate } else { Block::Fence });
+    }
+    snow(&mut sim, 3.0);
+    let buried = sim.world.buried(gate);
+    assert!(buried >= 3);
+    sim.world.set(gate, Block::OpenGate);
+    assert_eq!(sim.world.buried(gate), buried);
+    snow(&mut sim, 0.0);
+    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        assert_eq!(sim.world.snow_at(gate + IVec3::new(x, 0, z)), None);
+    }
 }

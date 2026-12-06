@@ -43,6 +43,9 @@ blocks! {
     /// Too high to jump over, for anything but a wolf.
     Fence = "fence",
     OpenDoor = "open door",
+    /// Like a fence until it's opened.
+    Gate = "fence gate",
+    OpenGate = "open fence gate",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
@@ -101,7 +104,7 @@ impl Block {
 
     /// Whether the player collides with it.
     pub fn is_solid(self) -> bool {
-        !(matches!(self, Block::Air | Block::Water | Block::OpenDoor)
+        !(matches!(self, Block::Air | Block::Water | Block::OpenDoor | Block::OpenGate)
             || self.is_campfire()
             || self.is_plant()
             || self.is_thin_snow())
@@ -160,7 +163,7 @@ impl Block {
         match self.lying_snow() {
             Some((layers, false)) if layers < 8 => f32::from(trodden(layers)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
-            None if self == Block::Fence => 1.5,
+            None if self.is_fence() => 1.5,
             None => f32::from(u8::from(self.is_solid())),
         }
     }
@@ -173,8 +176,25 @@ impl Block {
         matches!(self, Block::SpruceLog | Block::BirchLog)
     }
 
-    pub fn is_door(self) -> bool {
-        matches!(self, Block::Door | Block::OpenDoor)
+    /// What it becomes when it's opened or closed.
+    pub fn toggled(self) -> Option<Self> {
+        Some(match self {
+            Block::Door => Block::OpenDoor,
+            Block::OpenDoor => Block::Door,
+            Block::Gate => Block::OpenGate,
+            Block::OpenGate => Block::Gate,
+            _ => return None,
+        })
+    }
+
+    /// Whether it's a fence, or closed off like one.
+    pub fn is_fence(self) -> bool {
+        matches!(self, Block::Fence | Block::Gate)
+    }
+
+    /// Whether it's part of a fence, even if it's open.
+    pub fn in_fence(self) -> bool {
+        self.is_fence() || self == Block::OpenGate
     }
 
     pub fn is_campfire(self) -> bool {
@@ -192,12 +212,12 @@ impl Block {
     /// Whether snow falls past it and lies around it, in the same cell.
     pub fn stands_in_snow(self) -> bool {
         let grass = self.is_tall_grass() || self.snowy_grass().is_some();
-        matches!(self, Block::Fence | Block::OpenDoor | Block::Campfire) || (self.is_plant() && !grass)
+        self.in_fence() || matches!(self, Block::OpenDoor | Block::Campfire) || (self.is_plant() && !grass)
     }
 
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
-        self.is_solid() && !self.is_leaves() && self != Block::Fence
+        self.is_solid() && !self.is_leaves() && !self.is_fence()
     }
 }
 

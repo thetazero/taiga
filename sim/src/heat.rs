@@ -42,8 +42,7 @@ impl Wall {
         Some(match block {
             Block::OpenDoor => Wall::OpenDoor,
             Block::Water => Wall::Ground,
-            Block::Fence => return None,
-            _ if !block.is_solid() => return None,
+            _ if !block.is_solid() || block.is_fence() => return None,
             Block::SpruceLog | Block::BirchLog => Wall::Logs,
             Block::Planks | Block::Door => Wall::Planks,
             Block::Clay => Wall::Clay,

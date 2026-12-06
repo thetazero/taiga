@@ -48,7 +48,8 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         // Meant to be hopeless by hand.
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
         Block::SpruceLog | Block::BirchLog => (2.5, Some((Item::Axe, 0.7))),
-        Block::Planks | Block::Fence | Block::Door | Block::OpenDoor => (1.0, Some((Item::Axe, 0.35))),
+        Block::Planks => (1.0, Some((Item::Axe, 0.35))),
+        _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Axe, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
@@ -77,6 +78,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
         }
         Block::OpenDoor => vec![(Item::Block(Block::Door), 1)],
+        Block::OpenGate => vec![(Item::Block(Block::Gate), 1)],
         Block::LitCampfire => vec![(Item::Block(Block::Campfire), 1)],
         Block::BerryBush => vec![(Item::Berries, 3)],
         Block::BareBush => vec![(Item::Stick, 1)],
@@ -239,9 +241,10 @@ impl Sim {
         if let Some(Target { pos, .. }) = target
             && let Some(block) = self.world.at(pos)
         {
-            if block.is_door() {
+            // What's buried has to be dug out first.
+            if let Some(to) = block.toggled().filter(|_| self.world.buried(pos) < 8) {
                 if pressed {
-                    self.toggle_door(pos, block);
+                    self.toggle(pos, block, to);
                 }
                 return;
             }
@@ -304,7 +307,7 @@ impl Sim {
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return;
         }
-        if block.is_solid() && (self.player.overlaps(pos) || self.animals.overlap(pos)) {
+        if block.is_solid() && self.is_occupied(pos, block) {
             return;
         }
         if block.is_campfire() {
@@ -318,8 +321,15 @@ impl Sim {
         }
     }
 
+    /// Whether someone is where a block would be.
+    fn is_occupied(&self, pos: IVec3, block: Block) -> bool {
+        // Fences are higher than their block.
+        let cells = [Some(pos), block.is_fence().then_some(pos + IVec3::Y)];
+        cells.into_iter().flatten().any(|p| self.player.overlaps(p) || self.animals.overlap(p))
+    }
+
     fn carries_snow(&self, p: IVec3) -> bool {
-        let fence = self.world.at(p) == Some(Block::Fence);
+        let fence = self.world.at(p).is_some_and(Block::is_fence);
         self.world.buried(p) == 8 || (!fence && self.world.at(p).is_some_and(Block::is_solid))
     }
 
@@ -355,20 +365,19 @@ impl Sim {
         }
     }
 
-    /// Open or close a door, and those right above and below it.
-    fn toggle_door(&mut self, pos: IVec3, block: Block) {
-        let to = if block == Block::Door { Block::OpenDoor } else { Block::Door };
+    /// Open or close a door or gate, and those right above and below it.
+    fn toggle(&mut self, pos: IVec3, block: Block, to: Block) {
         let mut doors = vec![pos];
         for step in [IVec3::Y, IVec3::NEG_Y] {
             doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| self.world.at(p) == Some(block)));
         }
-        if to == Block::Door && doors.iter().any(|&p| self.player.overlaps(p) || self.animals.overlap(p)) {
+        if to.is_solid() && doors.iter().any(|&p| self.is_occupied(p, to)) {
             return;
         }
         for p in doors {
             self.world.set(p, to);
         }
-        if to == Block::OpenDoor {
+        if !to.is_solid() {
             self.world.sink(pos.x, pos.z);
         }
     }

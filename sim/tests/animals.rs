@@ -186,13 +186,13 @@ fn prey_flees_but_tires() {
     assert!(deer.pos.distance(sim.player.pos) > 7.0, "{}", deer.pos.distance(sim.player.pos));
 }
 
-/// A deer in a pen of fences around it, chased by the player. Returns whether it got out.
-fn escapes(snow: f32) -> bool {
+/// A deer in a pen of fences or gates around it, chased by the player. Returns whether it got out.
+fn escapes(fence: Block, snow: f32) -> bool {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     let pen = feet - IVec3::Z * 8;
     for (x, z) in (-3i32..=3).flat_map(|x| (-3i32..=3).map(move |z| (x, z))) {
         if x.abs() == 3 || z.abs() == 3 {
-            sim.world.set(pen + IVec3::new(x, 0, z), Block::Fence);
+            sim.world.set(pen + IVec3::new(x, 0, z), fence);
         }
     }
     for _ in 0..600 {
@@ -215,7 +215,55 @@ fn escapes(snow: f32) -> bool {
 
 #[test]
 fn a_fence_holds_until_the_snow_is_deep() {
-    assert!(!escapes(0.0));
-    assert!(escapes(8.0));
-    assert!(escapes(12.0));
+    for fence in [Block::Fence, Block::Gate] {
+        assert!(!escapes(fence, 0.0));
+        assert!(escapes(fence, 8.0));
+        assert!(escapes(fence, 12.0));
+    }
+    assert!(escapes(Block::OpenGate, 0.0));
+}
+
+#[test]
+fn a_gate_opens_and_closes() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    let gate = feet - IVec3::Z * 2;
+    for x in -14..=14 {
+        sim.world.set(feet + IVec3::new(x, 0, -2), Block::Fence);
+    }
+    sim.world.set(gate, Block::Air);
+    sim.inventory.add(Item::Block(Block::Gate), 1);
+    // At the ground where it goes.
+    sim.player.pitch = -0.65;
+    let press = |sim: &mut Sim| {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        sim.tick(&Input::default());
+        sim.world.at(gate)
+    };
+    let walk = |sim: &mut Sim| {
+        for _ in 0..90 {
+            sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
+        }
+        sim.player.pos.z - gate.z as f32
+    };
+    assert_eq!(press(&mut sim), Some(Block::Gate));
+    let start = sim.player.pos;
+    assert!(walk(&mut sim) > 1.0);
+    sim.player.pos = start;
+    assert_eq!(press(&mut sim), Some(Block::OpenGate));
+    // It doesn't close on the player, nor on one right over it.
+    for y in [0.0, 1.2] {
+        sim.player.pos = gate.as_vec3() + Vec3::new(0.5, y + 0.001, 0.8);
+        sim.player.pitch = -1.5;
+        press(&mut sim);
+        assert_eq!(sim.world.at(gate), Some(Block::OpenGate));
+    }
+    sim.player.pos = start;
+    assert!(walk(&mut sim) < -1.0);
+    // It's taken whole.
+    sim.player.pos = start;
+    sim.player.pitch = -0.65;
+    for _ in 0..90 {
+        sim.tick(&Input { dig: sim.world.at(gate) == Some(Block::OpenGate), ..Default::default() });
+    }
+    assert_eq!(sim.inventory.count(Item::Block(Block::Gate)), 1);
 }

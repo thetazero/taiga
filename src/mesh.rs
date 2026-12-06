@@ -73,7 +73,7 @@ impl Neighborhood {
 
 /// Whether it keeps light from what's around and under it. Fences are too thin to.
 fn shades(block: Block) -> bool {
-    block.is_solid() && block != Block::Fence
+    block.is_solid() && !block.is_fence()
 }
 
 /// A chunk's blocks plus one more block on each side.
@@ -156,6 +156,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block == Block::Fence {
         return add_fence(mesh, blocks, origin, p, buried > 0);
+    }
+    if block.in_fence() {
+        return add_gate(mesh, blocks, origin, p, block == Block::OpenGate, buried > 0);
     }
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
@@ -312,27 +315,64 @@ fn add_rocks(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
 fn add_fence(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, snowy: bool) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
-    let (wood, snow) = (textures::layer(Block::Fence, 0), textures::layer(Block::Snow, 0));
-    let mut add = |min: Vec3, max: Vec3, capped: bool| {
-        add_box(&mut mesh.solid, min, max, wood, light, |p| base + p);
-        if capped && snowy {
-            let (min, max) = (min.with_y(max.y), max + Vec3::Y * 0.06);
-            let wider = Vec3::new(0.01, 0.0, 0.01);
-            add_box(&mut mesh.solid, min - wider, max + wider, snow, light, |p| base + p);
-        }
-    };
+    let mut add = |min, max, capped: bool| add_wood(mesh, base, min, max, light, capped && snowy);
     let stacked = blocks.get(p + IVec3::Y) == Block::Fence;
     let top = if stacked { 1.0 } else { 0.97 };
     add(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, top, 0.625), !stacked);
     for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
         let next = blocks.get(p + side);
-        if next == Block::Fence || next.is_opaque() {
+        if next.in_fence() || next.is_opaque() {
             let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
             for y in [0.33, 0.73] {
                 let (a, b) = (Vec3::new(0.5, y, 0.5) + side * 0.125, Vec3::new(0.5, y + 0.15, 0.5) + side * 0.5);
                 add(a.min(b) - across, a.max(b) + across, y > 0.5);
             }
         }
+    }
+}
+
+/// Two posts with a leaf on each, like a fence's rails: closed, or swung out of the way.
+fn add_gate(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, open: bool, snowy: bool) {
+    // The fence it's in runs along x if that's where most of it is. Or the wall, but snow comes and goes.
+    let joins = |side: IVec3| match blocks.get(p + side) {
+        next if next.in_fence() => 2,
+        next => u8::from(next.is_opaque() && !next.is_snow()),
+    };
+    let along_x = joins(IVec3::X) + joins(IVec3::NEG_X) >= joins(IVec3::Z) + joins(IVec3::NEG_Z);
+    let base = (origin + p).as_vec3();
+    let light = plain_light(blocks, p);
+    // From and to where, along the fence, up, and across it.
+    let mut add = |along: (f32, f32), up: (f32, f32), across: (f32, f32), capped: bool| {
+        let place =
+            |along, up, across| if along_x { Vec3::new(along, up, across) } else { Vec3::new(across, up, along) };
+        let (min, max) = (place(along.0, up.0, across.0), place(along.1, up.1, across.1));
+        add_wood(mesh, base, min, max, light, capped && snowy);
+    };
+    for far in [false, true] {
+        let side = |(a, b): (f32, f32)| if far { (1.0 - b, 1.0 - a) } else { (a, b) };
+        // Not quite at the edge, where the sides of snow are.
+        add(side((0.005, 0.135)), (0.0, 0.97), (0.41, 0.59), true);
+        // How far along the leaf its rails and its end are.
+        let leaf = if open { [(0.59, 0.85), (0.85, 0.98)] } else { [(0.135, 0.37), (0.37, 0.49)] };
+        let parts = [(leaf[0], (0.33, 0.48)), (leaf[0], (0.73, 0.88)), (leaf[1], (0.33, 0.88))];
+        for (part, up) in parts {
+            if open {
+                add(side((0.02, 0.12)), up, part, up.1 > 0.5);
+            } else {
+                add(side(part), up, (0.44, 0.56), up.1 > 0.5);
+            }
+        }
+    }
+}
+
+/// A piece of a fence, with some snow on top if it's `snowy`.
+fn add_wood(mesh: &mut Mesh, base: Vec3, min: Vec3, max: Vec3, light: f32, snowy: bool) {
+    let (wood, snow) = (textures::layer(Block::Fence, 0), textures::layer(Block::Snow, 0));
+    add_box(&mut mesh.solid, min, max, wood, light, |p| base + p);
+    if snowy {
+        let (min, max) = (min.with_y(max.y), max + Vec3::Y * 0.06);
+        let wider = Vec3::new(0.01, 0.0, 0.01);
+        add_box(&mut mesh.solid, min - wider, max + wider, snow, light, |p| base + p);
     }
 }
 
