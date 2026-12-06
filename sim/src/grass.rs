@@ -1,0 +1,164 @@
+//! Tall grass. Where it grows and how far along it is follow from the seed, from how long grass has
+//! been growing in this world, and from when the player cut it, so that's all there is to save.
+
+use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::noise::{hash01, noise};
+use crate::{Block, DAY, World};
+use glam::IVec3;
+use std::sync::Arc;
+
+/// How many stages of growth there are.
+pub const STAGES: u8 = 5;
+/// About how long a stage takes, in seconds.
+pub const STAGE: f64 = DAY / 4.0;
+/// The tallest that's only one block.
+const ONE_BLOCK: u8 = 3;
+/// Grass doesn't grow with more snow than this on the ground, in layers.
+const MOST_SNOW: f32 = 1.0;
+
+/// Chunks this near to the player grow often enough to watch; others only now and then.
+const NEAR: i32 = 3;
+const NEAR_INTERVAL: f64 = 5.0;
+const FAR_INTERVAL: f64 = 60.0;
+const CHUNKS_PER_STEP: usize = 4;
+
+impl Block {
+    /// Tall grass at a stage from 1 up, and what's above it. None at all is air.
+    fn of_grass(stage: u8) -> (Self, Self) {
+        match stage {
+            0 => (Block::Air, Block::Air),
+            1 => (Block::TallGrass1, Block::Air),
+            2 => (Block::TallGrass2, Block::Air),
+            3 => (Block::TallGrass3, Block::Air),
+            4 => (Block::TallGrass4, Block::TallGrassTop4),
+            _ => (Block::TallGrass5, Block::TallGrassTop5),
+        }
+    }
+
+    pub fn is_tall_grass(self) -> bool {
+        (Block::TallGrass1 as u8..=Block::TallGrassTop5 as u8).contains(&(self as u8))
+    }
+
+    /// The upper block of tall grass.
+    pub fn is_grass_top(self) -> bool {
+        matches!(self, Block::TallGrassTop4 | Block::TallGrassTop5)
+    }
+}
+
+/// Whether tall grass grows in a column, if the ground there is grassy: in some places densely.
+fn grows(seed: u32, x: i32, z: i32) -> bool {
+    let density = 0.35 + 0.8 * noise(seed ^ 0x6A, x as f32 / 20.0, z as f32 / 20.0);
+    hash01(seed ^ 0x6B, x, z) < density.clamp(0.05, 0.85)
+}
+
+/// The stage at which a column's grass is grown: one to two blocks high.
+fn grown(seed: u32, x: i32, z: i32) -> u8 {
+    ONE_BLOCK + (hash01(seed ^ 0x6C, x, z) * f32::from(STAGES - ONE_BLOCK + 1)) as u8
+}
+
+impl World {
+    /// Time passes for grass.
+    pub(crate) fn age_grass(&mut self, dt: f32) {
+        if self.snow_cover < MOST_SNOW {
+            self.grass_age += f64::from(dt);
+        }
+    }
+
+    /// Whether a chunk has the grass it should have, give or take.
+    pub fn is_grown(&self, pos: ChunkPos) -> bool {
+        self.grown.contains_key(&pos)
+    }
+
+    /// Let chunks catch up with the age of grass, the nearest first.
+    pub(crate) fn grow_grass(&mut self, center: ChunkPos) {
+        let due = |pos: &ChunkPos| {
+            let near = pos.distance_squared(center) <= NEAR * NEAR;
+            let interval = if near { NEAR_INTERVAL } else { FAR_INTERVAL };
+            self.grown.get(pos).is_none_or(|last| self.grass_age - last >= interval)
+        };
+        let mut due: Vec<_> = self.chunks.keys().copied().filter(due).collect();
+        due.sort_unstable_by_key(|pos| pos.distance_squared(center));
+        for pos in due.into_iter().take(CHUNKS_PER_STEP) {
+            self.grow(pos);
+        }
+    }
+
+    fn grow(&mut self, pos: ChunkPos) {
+        self.grown.insert(pos, self.grass_age);
+        let room = |b: Block| b == Block::Air || b.is_tall_grass();
+        let chunk = &self.chunks[&pos];
+        let mut grown = Vec::new();
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            let column = IVec3::new(pos.x * SIZE + x, 0, pos.z * SIZE + z);
+            if !grows(self.seed(), column.x, column.z) {
+                continue;
+            }
+            // Down to the ground. Trees let enough light through, but roofs don't.
+            let mut y = HEIGHT - 1;
+            let mut covered = false;
+            while y > 0 && chunk.get(x, y, z) != Block::Grass {
+                let block = chunk.get(x, y, z);
+                covered |= block.is_solid() && (!block.is_leaves() || self.is_placed(column + IVec3::Y * y));
+                y -= 1;
+            }
+            y += 1;
+            if y <= 1 || y + 1 >= HEIGHT || !room(chunk.get(x, y, z)) {
+                continue;
+            }
+            let has_room_above = room(chunk.get(x, y + 1, z));
+            let stage = match self.grass_stage(column + IVec3::Y * y) {
+                _ if covered => 0,
+                stage if has_room_above => stage,
+                stage => stage.min(ONE_BLOCK),
+            };
+            let (block, above) = Block::of_grass(stage);
+            if chunk.get(x, y, z) != block {
+                grown.push((x, y, z, block));
+            }
+            if has_room_above && chunk.get(x, y + 1, z) != above {
+                grown.push((x, y + 1, z, above));
+            }
+        }
+        if grown.is_empty() {
+            return;
+        }
+        // These aren't changes to save: it would grow the same again.
+        let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
+        for (x, y, z, block) in grown {
+            chunk.set(x, y, z, block);
+        }
+        // One for all of it, as with snow.
+        self.log.push(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2));
+    }
+
+    /// How far grass has grown at a place where it does; 0 if it hasn't sprouted.
+    fn grass_stage(&self, p: IVec3) -> u8 {
+        let seed = self.seed();
+        // Each grows at its own pace.
+        let stage = STAGE * f64::from(0.75 + 0.5 * hash01(seed ^ 0x6D, p.x, p.z));
+        let stages = match self.cut_grass.get(&p) {
+            Some(cut) => (self.grass_age - cut) / stage,
+            // The world starts out with some of every stage.
+            None => self.grass_age / stage + f64::from(hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1),
+        };
+        (stages.max(0.0) as u8).min(grown(seed, p.x, p.z))
+    }
+
+    /// Something was done to a cell: grass there has to start over.
+    pub(crate) fn cut_grass(&mut self, p: IVec3) {
+        if self.at(p - IVec3::Y) == Some(Block::Grass) && grows(self.seed(), p.x, p.z) {
+            self.cut_grass.insert(p, self.grass_age);
+        }
+    }
+
+    /// The top of tall grass goes when what's under it does.
+    pub(crate) fn drop_grass_top(&mut self, p: IVec3) {
+        let above = p + IVec3::Y;
+        if !self.at(p).is_some_and(Block::is_tall_grass)
+            && self.at(above).is_some_and(Block::is_grass_top)
+            && let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(p.x, p.z))
+        {
+            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), above.y, p.z.rem_euclid(SIZE), Block::Air);
+        }
+    }
+}
