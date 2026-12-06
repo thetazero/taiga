@@ -17,6 +17,7 @@ An open world where you build because you need to. You survive winter in a huge 
 
 - **Heat:** rooms are detected automatically, and each is one temperature.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
+- **Wolves:** can't chew stone or wood, and a lit fire scares them anywhere.
 - **Far view:** faraway land is drawn but not simulated.
 - **Water:** floods what's below its level and never runs out. No currents, unless really simulated.
 - **Early game:** sticks, grass fiber and rocks make a hatchet. Trunks can't be broken by hand; chopping fells the whole tree. The first night can be survived without one: a stick fire in a hut of leaves and mud. Snow buries sticks, but a few fall on top of it, more after storms, and dead grass gives a little fiber, so nobody is ever stuck.

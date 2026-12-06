@@ -134,6 +134,9 @@ fn hunger_and_wolves_wake() {
     assert!(sim.vitals.food == 0.0 && sim.vitals.health > 99.0);
 
     sim.vitals.food = 100.0;
+    // Fire would keep the wolf away.
+    sim.world.set(feet + IVec3::new(3, 0, 3), Block::Campfire);
+    sim.fires.clear();
     lie_down(&mut sim);
     sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(2.5, 0.0, 0.5)));
     assert!(sleep(&mut sim) < 1.0);

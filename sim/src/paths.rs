@@ -1,6 +1,6 @@
 //! How wolves get to the player: around things, over them, or through them.
 
-use crate::{Block, World};
+use crate::{Block, World, generate};
 use glam::{IVec3, Vec3};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -13,20 +13,34 @@ const DOWN: i32 = 4;
 /// What a second of chewing is worth in blocks of walking, in tenths.
 const CHEWING: f32 = 40.0;
 
+/// How near a lit fire wolves don't go, in blocks.
+pub(crate) const FEARS_FIRE: f32 = 6.0;
+
 const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 /// Seconds for a wolf to get through a block, if it can.
 pub(crate) fn chew_time(world: &World, p: IVec3) -> Option<f32> {
-    let placed = || world.is_placed(p);
     match world.at(p)? {
-        b if !b.is_solid() => None,
+        b if !b.is_solid() || is_hard(b) => None,
         b if b.is_leaves() || b.is_snow() => Some(1.5),
-        b if b.is_log() => placed().then_some(30.0),
-        Block::Stone => placed().then_some(45.0),
-        Block::Planks | Block::Door | Block::Fence | Block::Gate => Some(12.0),
-        b if b.bed().is_some() => Some(12.0),
-        _ => Some(4.0),
+        // Not the ground under a wall.
+        _ => (p.y > generate::ground(world.seed(), p.x, p.z) || !holds_up_hard(world, p)).then_some(4.0),
     }
+}
+
+/// Stone, or anything made of wood.
+fn is_hard(block: Block) -> bool {
+    block.is_log()
+        || block.is_fence()
+        || block.bed().is_some()
+        || matches!(block, Block::Stone | Block::Planks | Block::Door)
+}
+
+/// Whether the first thing over it that isn't ground is stone or wood.
+fn holds_up_hard(world: &World, p: IVec3) -> bool {
+    let above = (1..).map(|y| world.at(p + IVec3::Y * y).unwrap_or_default());
+    let mut above = above.skip_while(|b| b.is_solid() && !is_hard(*b) && !b.is_leaves() && !b.is_snow());
+    above.next().is_some_and(is_hard)
 }
 
 /// From each cell, the next one on the way to the player.
@@ -36,15 +50,15 @@ pub(crate) struct Paths {
 }
 
 impl Paths {
-    /// Looks until it finds all of `wolves`. `chewing` is whether they may go through blocks.
-    pub fn to(world: &World, player: Vec3, wolves: &[Vec3], chewing: bool) -> Self {
+    /// Looks until it finds all of `wolves`. They keep away from `fires`.
+    pub fn to(world: &World, player: Vec3, wolves: &[Vec3], fires: &[Vec3]) -> Self {
         let solid = |p: IVec3| world.at(p).is_none_or(Block::is_solid) || world.buried(p) == 8;
         // What it costs to be in a cell, besides getting there.
         let cost = |p: IVec3| match world.at(p)? {
+            _ if fires.iter().any(|f| f.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) < FEARS_FIRE) => None,
             Block::Water => Some(30),
             _ if !solid(p) => Some(0),
-            _ if chewing => chew_time(world, p).map(|t| (t * CHEWING) as u32),
-            _ => None,
+            _ => chew_time(world, p).map(|t| (t * CHEWING) as u32),
         };
         let stands = |p: IVec3| solid(p - IVec3::Y) || world.at(p) == Some(Block::Water);
         let is_free = |p: IVec3| !solid(p);
