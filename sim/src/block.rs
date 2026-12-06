@@ -39,6 +39,11 @@ blocks! {
     SpruceLog = "spruce log",
     SpruceLeaves = "spruce leaves",
     BirchLog = "birch log",
+    /// Logs on their side, along x or z. The item is the upright one.
+    SpruceLogX = "spruce log along x",
+    SpruceLogZ = "spruce log along z",
+    BirchLogX = "birch log along x",
+    BirchLogZ = "birch log along z",
     BirchLeaves = "birch leaves",
     Planks = "planks",
     Door = "door",
@@ -219,7 +224,36 @@ impl Block {
     }
 
     pub fn is_log(self) -> bool {
-        matches!(self, Block::SpruceLog | Block::BirchLog)
+        matches!(self.upright(), Block::SpruceLog | Block::BirchLog)
+    }
+
+    /// The same log standing up. Anything else is as it is.
+    pub fn upright(self) -> Self {
+        match self {
+            Block::SpruceLogX | Block::SpruceLogZ => Block::SpruceLog,
+            Block::BirchLogX | Block::BirchLogZ => Block::BirchLog,
+            _ => self,
+        }
+    }
+
+    /// The same log along the axis that a direction is on. Anything else is as it is.
+    pub(crate) fn turned(self, direction: IVec3) -> Self {
+        match (self.upright(), direction.abs()) {
+            (Block::SpruceLog, IVec3::X) => Block::SpruceLogX,
+            (Block::SpruceLog, IVec3::Z) => Block::SpruceLogZ,
+            (Block::BirchLog, IVec3::X) => Block::BirchLogX,
+            (Block::BirchLog, IVec3::Z) => Block::BirchLogZ,
+            (upright, _) => upright,
+        }
+    }
+
+    /// The axis it's upright along: y, but for logs on their side.
+    pub fn axis(self) -> IVec3 {
+        match self {
+            Block::SpruceLogX | Block::BirchLogX => IVec3::X,
+            Block::SpruceLogZ | Block::BirchLogZ => IVec3::Z,
+            _ => IVec3::Y,
+        }
     }
 
     /// What it becomes when it's opened or closed.

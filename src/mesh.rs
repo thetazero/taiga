@@ -190,7 +190,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         if front.is_opaque() || (is_water && front == Block::Water) {
             continue;
         }
-        let layer = textures::layer(block, out.y);
+        let axis = block.axis();
+        let layer = textures::layer(block, out.dot(axis));
+        // The bark of a log on its side runs across the face.
+        let across = right.abs() == axis;
         let center = (origin + p).as_vec3() + 0.5;
         let mut corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
@@ -203,7 +206,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             } else {
                 corner_light(blocks, p + out, out, right * r, up * u).times(face_light)
             };
-            lit.vertex(pos, [pixels(r > 0), pixels(u < 0), layer])
+            let [a, b] = [pixels(r > 0), pixels(u < 0)];
+            lit.vertex(pos, if across { [b, a, layer] } else { [a, b, layer] })
         });
         // The face is split in two along the diagonal from the first corner;
         // the brighter diagonal keeps dark corners from smearing across.

@@ -158,14 +158,15 @@ const LAYERS: [Layer; 70] = [
     Cracks,
 ];
 
-/// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
+/// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side. Along the block's
+/// axis, that is: the top of a log on its side is one of its ends.
 pub fn layer(block: Block, up: i32) -> u8 {
     let pick = |top, side, bottom| match up {
         1 => top,
         0 => side,
         _ => bottom,
     };
-    let layer = match block {
+    let layer = match block.upright() {
         Block::Air | Block::Water => Water,
         Block::Stone => Stone,
         Block::Gravel => Gravel,
