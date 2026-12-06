@@ -24,17 +24,18 @@ struct Globals {
     cold: vec4f,
     // How clearly the player's breath shows, in x, and how far along it is, in y.
     breath: vec4f,
-    // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether the eye is indoors in z.
+    // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether the eye is indoors in z; how cloudy it is here in w.
     season: vec4f,
     // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it snows anywhere in it.
     weather_corner: vec4f,
-    // How cloudy it is, how hard it's snowing and storming, and how dark the clouds are, each 0 to 1.
-    weather: array<vec4f, 256>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var texture_sampler: sampler;
+// How cloudy it is, how hard it's snowing and storming, and how dark the clouds are, each 0 to 1.
+@group(0) @binding(3) var weather: texture_2d<f32>;
+@group(0) @binding(4) var weather_sampler: sampler;
 // What's behind the water.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
 
@@ -45,12 +46,8 @@ const CLOUDS_Y = 400.0;
 const CLOUDS_FAR = 2400.0;
 
 fn weather_at(pos: vec2f) -> vec4f {
-    let p = clamp((pos - globals.weather_corner.xy) / 256.0, vec2f(0.0), vec2f(14.999));
-    let cell = vec2u(p);
-    let f = fract(p);
-    let i = cell.y * 16u + cell.x;
-    return mix(mix(globals.weather[i], globals.weather[i + 1u], f.x),
-        mix(globals.weather[i + 16u], globals.weather[i + 17u], f.x), f.y);
+    let uv = ((pos - globals.weather_corner.xy) / 256.0 + 0.5) / 16.0;
+    return textureSampleLevel(weather, weather_sampler, uv, 0.0);
 }
 
 // How much falling snow hides of what's this far, 0 to 1.
@@ -94,7 +91,7 @@ fn haze(direction: vec3f) -> vec3f {
     let horizon = vec3f(0.62, 0.73, 0.82);
     let zenith = vec3f(0.17, 0.36, 0.66);
     let clear = mix(horizon, zenith, pow(clamp(direction.y, 0.0, 1.0), 0.6));
-    return mix(clear, vec3f(0.56, 0.61, 0.67), weather_at(globals.eye.xz).x * 0.8) * globals.daylight.rgb;
+    return mix(clear, vec3f(0.56, 0.61, 0.67), globals.season.w * 0.8) * globals.daylight.rgb;
 }
 
 fn sky(direction: vec3f) -> vec3f {
@@ -126,6 +123,8 @@ struct BlockVertex {
     @location(3) @interpolate(perspective, centroid) light: f32,
     // How much daylight and firelight reaches it, 0 to 1.
     @location(4) @interpolate(perspective, centroid) level: vec2f,
+    // How much falling snow hides it, 0 to 1. Too slow to find for each pixel.
+    @location(5) @interpolate(perspective, centroid) veil: f32,
 }
 
 @vertex
@@ -137,6 +136,7 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     out.layer = tex.z;
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
+    out.veil = snow_veil(out.from_eye);
     return out;
 }
 
@@ -157,7 +157,7 @@ struct Sampled {
 }
 
 // `sky_level` is how much daylight there is, 0 to 1. Where there's none, nor at the eye, there's nothing for haze to show.
-fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32) -> vec3f {
+fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32, veil: f32) -> vec3f {
     var fog: f32;
     if globals.underwater != 0u {
         fog = 1.0 - exp(-length(from_eye) * 0.16);
@@ -168,7 +168,7 @@ fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32) -> vec3f {
         let lit = max(sky_level, globals.outdoors);
         let hazy = mix(color, haze(normalize(from_eye)), fog * lit);
         // Falling snow hides what's far away.
-        return mix(hazy, snow_color(), snow_veil(from_eye) * lit);
+        return mix(hazy, snow_color(), veil * lit);
     }
     return mix(color, haze(normalize(from_eye)), fog);
 }
@@ -192,7 +192,7 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
     let level = in.level * in.level;
     let light = in.light * in.light * mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x)
         + sqrt(in.light) * level.y * FIRELIGHT;
-    return add_fog(color * light, in.from_eye, in.level.x);
+    return add_fog(color * light, in.from_eye, in.level.x, in.veil);
 }
 
 // Seen at a glancing angle, water hides what's under it and mirrors the sky.
@@ -324,6 +324,7 @@ struct FarVertex {
     @builtin(position) clip: vec4f,
     @location(0) from_eye: vec3f,
     @location(1) @interpolate(flat) color: vec4f,
+    @location(2) @interpolate(perspective, centroid) veil: f32,
 }
 
 @vertex
@@ -334,6 +335,7 @@ fn far_vertex(@location(0) pos: vec3f, @location(1) color: vec4f) -> FarVertex {
     out.clip.z *= 0.9;
     out.from_eye = pos - globals.eye;
     out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
+    out.veil = snow_veil(out.from_eye);
     return out;
 }
 
@@ -353,7 +355,7 @@ fn far_fragment(in: FarVertex) -> Sampled {
     if in.color.a < 0.5 {
         color = mirror_sky(color, normalize(in.from_eye), 1.0);
     }
-    return Sampled(vec4f(add_fog(color, in.from_eye, 1.0), 1.0), samples);
+    return Sampled(vec4f(add_fog(color, in.from_eye, 1.0, in.veil), 1.0), samples);
 }
 
 struct SkyVertex {

@@ -59,6 +59,8 @@ pub struct Camera {
     pub outdoors: f32,
     /// How hard it's snowing, 0 to 1.
     pub snowfall: f32,
+    /// How overcast it is, 0 to 1.
+    pub clouds: f32,
     pub indoors: bool,
     pub weather: WeatherMap,
     /// How much leaves have turned, 0 to 1.
@@ -91,6 +93,7 @@ impl Camera {
                 * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm),
             outdoors: lights.at(eye).sky,
             snowfall: here.snowfall,
+            clouds: here.clouds,
             indoors: sim.heat.room().is_ok(),
             weather: WeatherMap::around(&weather, eye, sim.time + f64::from(t * TICK)),
             leaf_turn: climate::leaf_turn(sim.time),
@@ -122,7 +125,7 @@ pub struct WeatherMap {
     /// How far clouds have drifted, in blocks.
     drift: f32,
     /// How cloudy it is, how hard it's snowing and storming, and how dark the clouds are, each 0 to 1.
-    places: [[Vec4; WEATHER_SIZE]; WEATHER_SIZE],
+    places: [[[u8; 4]; WEATHER_SIZE]; WEATHER_SIZE],
 }
 
 impl WeatherMap {
@@ -133,7 +136,7 @@ impl WeatherMap {
             let p = corner + Vec3::new(x as f32, 0.0, z as f32) * WEATHER_SPACING;
             let there = weather.at(p.with_y(eye.y));
             let dark = smoothstep(0.0, 1.0, there.precipitation);
-            Vec4::new(there.clouds, there.snowfall, there.storm, dark)
+            [there.clouds, there.snowfall, there.storm, dark].map(|v| (v * 255.0).round() as u8)
         };
         let places = std::array::from_fn(|z| std::array::from_fn(|x| at(x, z)));
         Self { corner, drift: (time * climate::DRIFT) as f32, places }
@@ -179,11 +182,10 @@ struct Globals {
     cold: Vec4,
     /// The breath, and how far along it is.
     breath: Vec4,
-    /// How much leaves have turned, the texture that does, and whether the eye is indoors.
+    /// How much leaves have turned, the texture that does, whether the eye is indoors, and clouds.
     season: Vec4,
     /// Where the weather starts along x and z, how far clouds have drifted, and whether it snows anywhere in it.
     weather_corner: Vec4,
-    weather: [[Vec4; WEATHER_SIZE]; WEATHER_SIZE],
 }
 
 #[derive(Default)]
@@ -226,6 +228,7 @@ pub struct Renderer {
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
     globals: wgpu::Buffer,
+    weather: wgpu::Texture,
     bind_group: wgpu::BindGroup,
     /// For water to know how far behind it things are.
     depth_layout: wgpu::BindGroupLayout,
@@ -272,7 +275,8 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let layout = bind_group_layout(&device);
-        let bind_group = bind_group(&device, &queue, &layout, &globals);
+        let weather = weather_texture(&device);
+        let bind_group = bind_group(&device, &queue, &layout, &globals, &weather);
         let depth_layout = depth_layout(&device);
         let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
         let (mesh_requests, meshes) = start_meshing();
@@ -285,6 +289,7 @@ impl Renderer {
             color,
             depth,
             globals,
+            weather,
             bind_group,
             depth_layout,
             depth_bind_group,
@@ -444,7 +449,7 @@ impl Renderer {
         let View { view_proj, unproject } = camera.view(aspect);
         let breaking = self.breaking.as_ref();
         let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
-        let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w.y > 0.0)));
+        let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w[1] > 0)));
         let globals = Globals {
             view_proj,
             unproject,
@@ -460,11 +465,25 @@ impl Renderer {
             breaking_layers: [textures::CRACKS.into(), crumbling.into(), 0, 0],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, 0.0, 0.0),
-            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), f32::from(u8::from(camera.indoors)), 0.0),
+            season: Vec4::new(
+                camera.leaf_turn,
+                f32::from(textures::TURNING),
+                f32::from(u8::from(camera.indoors)),
+                camera.clouds,
+            ),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
-            weather: camera.weather.places,
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        self.queue.write_texture(
+            self.weather.as_image_copy(),
+            bytemuck::cast_slice(&camera.weather.places),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * WEATHER_SIZE as u32),
+                rows_per_image: None,
+            },
+            self.weather.size(),
+        );
         let hud = hud(self.size, &view_proj);
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
 
@@ -720,7 +739,30 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
             ),
             entry(2, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            entry(
+                3,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            entry(4, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
         ],
+    })
+}
+
+fn weather_texture(device: &wgpu::Device) -> wgpu::Texture {
+    let size = WEATHER_SIZE as u32;
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
     })
 }
 
@@ -729,6 +771,7 @@ fn bind_group(
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
+    weather: &wgpu::Texture,
 ) -> wgpu::BindGroup {
     let layers = textures::paint();
     let mip_count = layers[0].len() as u32;
@@ -763,6 +806,11 @@ fn bind_group(
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
         ..Default::default()
     });
+    let weather_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout,
@@ -770,6 +818,11 @@ fn bind_group(
             wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&weather.create_view(&Default::default())),
+            },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&weather_sampler) },
         ],
     })
 }
