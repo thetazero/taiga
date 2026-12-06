@@ -1,7 +1,6 @@
 //! What the player does with their hands: dig, pick, place, eat and tend fires.
 
 use crate::chunk::HEIGHT;
-use crate::grass::grows;
 use crate::item::Item;
 use crate::litter::Litter;
 use crate::noise::hash;
@@ -63,11 +62,6 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
     }
 }
 
-/// How much fiber dead grass gives.
-fn dead_fiber(p: IVec3) -> u32 {
-    u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2))
-}
-
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air | Block::Water => vec![],
@@ -78,7 +72,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::TallGrass4 | Block::TallGrassTop4 => vec![(Item::Fiber, 2)],
         Block::TallGrass3 => vec![(Item::Fiber, 1)],
         _ if block.is_tall_grass() => vec![],
-        _ if block.snowy_grass().is_some() => vec![(Item::Fiber, dead_fiber(p))],
+        _ if block.snowy_grass().is_some() => {
+            vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))]
+        }
         Block::RipeBarley => vec![(Item::Grain, 3)],
         _ if block.is_crop() => vec![(Item::Grain, 1)],
         Block::Soil => vec![(Item::Block(Block::Dirt), 1)],
@@ -247,10 +243,6 @@ impl Sim {
         }
         for (item, count) in drops(block, pos) {
             self.inventory.add(item, count);
-        }
-        // In winter, dead grass comes off along with the turf, however deep the snow was.
-        if block == Block::Grass && self.world.has_snow() && grows(self.world.seed(), pos.x, pos.z) {
-            self.inventory.add(Item::Fiber, dead_fiber(pos));
         }
         let left = match (block.snow(), block.snowy_grass()) {
             (Some((layers, packed)), _) => Block::of_snow(layers - 1, packed),

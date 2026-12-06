@@ -240,24 +240,19 @@ fn sticks_lie_on_snow() {
     assert_eq!(sim.world.at(sticks), Some(Block::Air));
 }
 
-/// However deep the snow, there's fiber for a hatchet in the turf.
 #[test]
 fn dead_grass_gives_a_little_fiber() {
     let mut sim = start();
-    let turf: Vec<_> = find(&sim, |b| b == Block::Grass);
-    sim.world.snow_cover = 12.0;
+    sim.world.snow_cover = 3.0;
     run(&mut sim, 200, &IDLE);
-    for p in turf.into_iter().step_by(40).take(30) {
-        for y in 1..5 {
-            sim.world.set(p + IVec3::Y * y, Block::Air);
-        }
-        sim.player.pos = p.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
-        run(&mut sim, 1, &IDLE);
-        look_at(&mut sim, p.as_vec3() + 0.5);
-        run(&mut sim, 60, &DIG);
+    let grass = find(&sim, |b| b.snowy_grass().is_some());
+    for p in grass.into_iter().take(20) {
+        stand_next_to(&mut sim, p);
+        run(&mut sim, 20, &DIG);
         run(&mut sim, 1, &IDLE);
     }
-    assert!(sim.inventory.count(Item::Fiber) >= 3, "{:?}", sim.inventory);
+    let fiber = sim.inventory.count(Item::Fiber);
+    assert!((3..20).contains(&fiber), "{fiber}");
 }
 
 /// The first night, without a hatchet.
