@@ -4,7 +4,7 @@ use crate::chunk::HEIGHT;
 use crate::item::Item;
 use crate::litter::Litter;
 use crate::noise::hash;
-use crate::{Block, Input, Sim, TICK};
+use crate::{Block, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 
 /// How far the player can reach, in blocks.
@@ -13,6 +13,9 @@ const REACH: f32 = 5.0;
 const PLACE_INTERVAL: f32 = 0.14;
 /// Seconds between hits.
 const HIT_INTERVAL: f32 = 0.5;
+/// Seconds between the sounds of digging, and the least from one to that of something breaking.
+const DIG_SOUND: f32 = 0.25;
+const BREAK_SOUND: f32 = 0.1;
 /// Seconds to chop through a tree, per block of its height.
 const FELL_TIME: f32 = 0.3;
 /// How much grain a flatbread takes.
@@ -30,6 +33,7 @@ pub struct Hands {
     use_held: bool,
     until_next_use: f32,
     until_next_hit: f32,
+    until_dig_sound: f32,
 }
 
 impl Hands {
@@ -169,6 +173,7 @@ impl Sim {
     pub(crate) fn use_hands(&mut self, input: &Input) {
         let target = self.target();
         self.hands.until_next_hit -= TICK;
+        self.hands.until_dig_sound -= TICK;
         let animal = self.animal_in_reach().filter(|_| input.dig);
         if let Some(i) = animal
             && self.hands.until_next_hit <= 0.0
@@ -211,6 +216,12 @@ impl Sim {
         if time.is_infinite() {
             self.hands.needs = tool.map(|t| t.0);
         }
+        let sounds_like = if buried > 0 { Block::Snow1 } else { block };
+        // What's dug at once only breaks.
+        if time > BREAK_SOUND && self.hands.until_dig_sound <= 0.0 {
+            self.hands.until_dig_sound = DIG_SOUND;
+            self.block_noise(Sound::Dig, sounds_like, pos);
+        }
         self.hands.progress += TICK / time;
         if self.hands.progress >= 1.0 {
             (self.hands.digging, self.hands.progress) = (None, 0.0);
@@ -218,6 +229,7 @@ impl Sim {
             if let Some(tree) = tree {
                 uses = self.fell(&tree);
             } else if buried > 0 {
+                self.sound_broken(sounds_like, pos);
                 self.inventory.add(Item::Block(Block::Snow1), 1);
                 self.world.bury(pos, buried - 1);
                 // So that it's drawn anew, and saved.
@@ -226,11 +238,20 @@ impl Sim {
                     self.world.set(pos + IVec3::Y, Block::Air);
                 }
             } else {
+                self.sound_broken(block, pos);
                 self.gather(pos, block);
             }
             if let Some((tool, _)) = with {
                 self.inventory.wear(tool, uses);
             }
+        }
+    }
+
+    /// Unless it would be a rattle, as when shoveling layers of snow.
+    fn sound_broken(&mut self, block: Block, pos: IVec3) {
+        if self.hands.until_dig_sound <= DIG_SOUND - BREAK_SOUND {
+            self.hands.until_dig_sound = DIG_SOUND;
+            self.block_noise(Sound::Break, block, pos);
         }
     }
 
@@ -302,6 +323,7 @@ impl Sim {
                 if pressed && left + fuel <= MAX_FUEL && self.inventory.take(item, 1) {
                     self.fires.insert(pos, left + fuel);
                     self.world.set(pos, Block::LitCampfire);
+                    self.block_noise(Sound::Place, Block::LitCampfire, pos);
                 }
                 return;
             }
@@ -309,6 +331,7 @@ impl Sim {
                 || block.snowy_grass().is_some()
                 || (block.is_crop() && block != Block::RipeBarley);
             if pressed && block.is_plant() && block != Block::BareBush && !only_dug {
+                self.block_noise(Sound::Break, block, pos);
                 return self.gather(pos, block);
             }
         }
@@ -320,6 +343,7 @@ impl Sim {
         } else if let (Item::Grain, Some(target)) = (item, target) {
             if self.sow(target.pos) {
                 self.inventory.take(Item::Grain, 1);
+                self.block_noise(Sound::Place, Block::Soil, target.pos);
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             self.place(block, target);
@@ -358,6 +382,7 @@ impl Sim {
         }
         if self.inventory.take(Item::Block(block), 1) {
             self.world.set(pos, block);
+            self.block_noise(Sound::Place, block, pos);
         }
     }
 
@@ -379,6 +404,7 @@ impl Sim {
             if self.inventory.take(Item::Block(Block::Snow1), 1) {
                 self.world.bury(p, self.world.buried(p) + 1);
                 self.world.set(p, block);
+                self.block_noise(Sound::Place, Block::Snow1, p);
             }
             return;
         }
@@ -400,6 +426,7 @@ impl Sim {
         let in_the_way = self.player.overlaps(pos) && self.player.pos.y < pos.y as f32 + block.standing_height();
         if (0..HEIGHT).contains(&pos.y) && !in_the_way && self.inventory.take(Item::Block(Block::Snow1), 1) {
             self.world.set(pos, block);
+            self.block_noise(Sound::Place, block, pos);
         }
     }
 
@@ -413,6 +440,7 @@ impl Sim {
         if to == Block::Door && doors.iter().any(|&p| self.player.overlaps(p) || self.animals.overlap(p)) {
             return;
         }
+        self.make_noise(Sound::Door, pos.as_vec3() + 0.5);
         for p in doors {
             self.world.set(p, to);
         }

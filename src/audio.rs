@@ -1,0 +1,190 @@
+//! Plays what there is to hear in the sim, if there's something to play it on.
+
+use crate::mixer::{FIRES, Message, Mixer, Play, Scene};
+use crate::sounds::{Library, RATE, Random, loudness};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+use glam::{IVec3, Vec3};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use taiga_sim::Sim;
+
+/// How many messages may wait. If nothing plays them anymore, more are dropped.
+const MESSAGES: usize = 256;
+/// Fires farther than this aren't heard.
+const FIRE_REACH: f32 = 16.0;
+
+pub struct Audio {
+    library: Library,
+    random: Random,
+    /// Nothing if there's nothing to play it on.
+    output: Option<(cpal::Stream, SyncSender<Message>)>,
+}
+
+impl Audio {
+    pub fn new() -> Self {
+        let library = Library::new();
+        let output = open(&library).inspect_err(|error| eprintln!("No sound: {error}")).ok();
+        Self { library, random: Random::new(1), output }
+    }
+
+    fn tell(&self, message: Message) {
+        if let Some((_, messages)) = &self.output {
+            // If there are too many, it's not missed.
+            let _ = messages.try_send(message);
+        }
+    }
+
+    /// After each tick: play what made a sound.
+    pub fn play(&mut self, sim: &Sim) {
+        for message in noises(sim, &self.library, &mut self.random) {
+            self.tell(Message::Play(message));
+        }
+    }
+
+    /// Each frame.
+    pub fn update(&self, sim: &Sim, silent: bool) {
+        self.tell(Message::Scene(scene(sim, silent)));
+    }
+}
+
+/// What made a sound in the last tick and is close enough.
+fn noises(sim: &Sim, library: &Library, random: &mut Random) -> Vec<Play> {
+    let ears = sim.player.eye(1.0);
+    let mut plays = Vec::new();
+    for noise in &sim.noises {
+        let (gain, reach) = loudness(noise.sound);
+        if noise.at.distance(ears) < reach {
+            plays.push(Play {
+                samples: library.get(noise.sound, random.between(0.0, 100.0) as usize),
+                at: noise.at,
+                gain: gain * random.between(0.85, 1.0),
+                reach,
+                pitch: random.between(0.93, 1.07),
+            });
+        }
+    }
+    plays
+}
+
+fn scene(sim: &Sim, silent: bool) -> Scene {
+    let ears = sim.player.eye(1.0);
+    let middle = |p: IVec3| p.as_vec3() + 0.5;
+    let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, middle(p).distance(ears))).collect();
+    near.retain(|f| f.1 < FIRE_REACH);
+    near.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut fires = [None; FIRES];
+    for (slot, (p, _)) in fires.iter_mut().zip(near) {
+        *slot = Some(p);
+    }
+    let wind = (0.12 * sim.snowfall()).max(sim.storm());
+    Scene { ears, yaw: sim.player.yaw, wind, fires, silent }
+}
+
+fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String> {
+    let device = cpal::default_host().default_output_device().ok_or("there's no device for it")?;
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
+    let (sender, receiver) = sync_channel(MESSAGES);
+    let format = config.sample_format();
+    let config: StreamConfig = config.into();
+    let mixer = Mixer::new(config.sample_rate as f32, library.fire.clone());
+    let stream = match format {
+        SampleFormat::F32 => start::<f32>(&device, config, mixer, receiver),
+        SampleFormat::F64 => start::<f64>(&device, config, mixer, receiver),
+        SampleFormat::I8 => start::<i8>(&device, config, mixer, receiver),
+        SampleFormat::I16 => start::<i16>(&device, config, mixer, receiver),
+        SampleFormat::I24 => start::<cpal::I24>(&device, config, mixer, receiver),
+        SampleFormat::I32 => start::<i32>(&device, config, mixer, receiver),
+        SampleFormat::U8 => start::<u8>(&device, config, mixer, receiver),
+        SampleFormat::U16 => start::<u16>(&device, config, mixer, receiver),
+        SampleFormat::U32 => start::<u32>(&device, config, mixer, receiver),
+        _ => return Err(format!("the device wants {format}")),
+    };
+    Ok((stream.map_err(|e| e.to_string())?, sender))
+}
+
+fn start<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: StreamConfig,
+    mut mixer: Mixer,
+    messages: Receiver<Message>,
+) -> Result<cpal::Stream, cpal::Error> {
+    let channels = usize::from(config.channels);
+    let fill = move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
+        messages.try_iter().for_each(|message| mixer.tell(message));
+        for frame in out.chunks_mut(channels) {
+            let [left, right] = mixer.frame();
+            match frame {
+                [only] => *only = T::from_sample((left + right) / 2.0),
+                _ => {
+                    for (i, sample) in frame.iter_mut().enumerate() {
+                        *sample = T::from_sample([left, right].get(i).copied().unwrap_or(0.0));
+                    }
+                }
+            }
+        }
+    };
+    let stream = device.build_output_stream(config, fill, |error| eprintln!("Sound: {error}"), None)?;
+    stream.play()?;
+    Ok(stream)
+}
+
+/// Write every sound to a folder, and a few scenes, to listen to without playing.
+pub fn write_all(folder: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let library = Library::new();
+    let save = |name: &str, scene: Scene, seconds: f32, plays: Vec<Play>| {
+        let mut mixer = Mixer::new(RATE, library.fire.clone());
+        mixer.tell(Message::Scene(scene));
+        // Let the wind settle.
+        (0..RATE as usize * 4).for_each(|_| _ = mixer.frame());
+        plays.into_iter().for_each(|play| mixer.tell(Message::Play(play)));
+        let frames: Vec<_> = (0..(seconds * RATE) as usize).map(|_| mixer.frame()).collect();
+        std::fs::write(format!("{folder}/{name}.wav"), wav(&frames))
+    };
+    let calm = Scene::default();
+    for sound in crate::sounds::all() {
+        let (gain, reach) = loudness(sound);
+        let samples = library.get(sound, 0);
+        let seconds = samples.len() as f32 / RATE + 0.1;
+        let name = format!("{sound:?}").to_lowercase().replace('(', "-").replace(')', "");
+        save(&name, calm, seconds, vec![Play { samples, at: Vec3::NEG_Z, gain, reach, pitch: 1.0 }])?;
+    }
+    let mut fires = [None; FIRES];
+    fires[0] = Some(IVec3::new(0, -1, -2));
+    save("scene-calm", calm, 10.0, vec![])?;
+    save("scene-storm", Scene { wind: 1.0, ..calm }, 15.0, vec![])?;
+    save("scene-fire", Scene { fires, ..calm }, 12.0, vec![])
+}
+
+fn wav(frames: &[[f32; 2]]) -> Vec<u8> {
+    let size = frames.len() as u32 * 4;
+    let rate = RATE as u32;
+    let mut out = Vec::new();
+    out.extend(b"RIFF");
+    out.extend((36 + size).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    // Uncompressed, in stereo.
+    out.extend([1u16, 2].map(u16::to_le_bytes).concat());
+    out.extend([rate, rate * 4].map(u32::to_le_bytes).concat());
+    out.extend([4u16, 16].map(u16::to_le_bytes).concat());
+    out.extend(b"data");
+    out.extend(size.to_le_bytes());
+    for x in frames.iter().flatten() {
+        out.extend(((x * 32767.0) as i16).to_le_bytes());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_works_without_a_device() {
+        let sim = Sim::new(1, 2);
+        let mut audio = Audio { library: Library::new(), random: Random::new(1), output: None };
+        audio.play(&sim);
+        audio.update(&sim, false);
+    }
+}
