@@ -151,8 +151,8 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         // Before the player moves, so that they're never left inside of it.
-        let cold = self.weather().outdoors(0.0);
-        self.world.change_snow(self.snowfall(), cold, TICK);
+        let typical = self.weather().typical();
+        self.world.change_snow(typical.snowfall, typical.temperature, TICK);
         self.world.age_grass(TICK);
         if season == Season::Winter {
             self.world.wither();
@@ -213,9 +213,9 @@ impl Sim {
         Weather::new(self.world.seed(), self.time)
     }
 
-    /// How hard it's storming, 0 to 1.
+    /// How hard it's storming where the player is, 0 to 1.
     pub fn storm(&self) -> f32 {
-        climate::storm(self.world.seed(), self.time)
+        self.weather().at(self.player.pos).storm
     }
 
     /// For drawing while time stands still.
@@ -224,9 +224,9 @@ impl Sim {
         self.animals.hold_still();
     }
 
-    /// How hard it's snowing, 0 to 1.
+    /// How hard it's snowing where the player is, 0 to 1.
     pub fn snowfall(&self) -> f32 {
-        climate::snowfall(self.world.seed(), self.time)
+        self.weather().at(self.player.pos).snowfall
     }
 
     /// Hurt the player if they just landed too hard. Returns whether that killed them.

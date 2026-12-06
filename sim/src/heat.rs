@@ -216,7 +216,7 @@ impl Heat {
         weather: &Weather,
         dt: f32,
     ) {
-        self.outdoors = weather.outdoors(head.y as f32);
+        self.outdoors = weather.outdoors(head.as_vec3());
         // In a game that was just loaded, rooms have long settled.
         let dt = if std::mem::replace(&mut self.started, true) { dt } else { 1e6 };
         let before = std::mem::take(&mut self.rooms);
@@ -226,7 +226,7 @@ impl Heat {
             }
             let mut room = survey(world, start)?;
             // The air that was already in a room keeps its temperature; the rest came from outside.
-            let outdoors = weather.outdoors(start.y as f32);
+            let outdoors = weather.outdoors(start.as_vec3());
             let was = |p| before.iter().find(|r: &&Room| r.cells.contains(p)).map_or(outdoors, |r| r.temperature);
             room.temperature = room.cells.iter().map(was).sum::<f32>() / room.cells.len() as f32;
             room.tick(outdoors, dt);

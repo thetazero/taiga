@@ -29,6 +29,8 @@ fn wait(sim: &mut Sim, days: f64, fire: Option<IVec3>) {
             sim.world.set(fire, Block::LitCampfire);
             sim.fires.insert(fire, 900.0);
         }
+        // Or it would bring down the roof.
+        sim.world.snow_cover = 0.0;
         sim.tick(&Input::default());
     }
 }

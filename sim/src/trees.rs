@@ -4,7 +4,7 @@ use crate::chunk::HEIGHT;
 use crate::generate::{self, TREE_CELL, Tree};
 use crate::item::Item;
 use crate::noise::{hash, hash01};
-use crate::{Block, DAY, Sim, Sound, TICK, World, climate};
+use crate::{Block, DAY, Sim, Sound, TICK, Weather, World};
 use glam::IVec3;
 use std::collections::HashSet;
 
@@ -101,7 +101,7 @@ impl Sim {
     pub(crate) fn drop_sticks(&mut self) {
         let seed = self.world.seed();
         let tick = (self.time / f64::from(TICK)) as i32;
-        let storm = self.storm().max(climate::storm(seed, self.time - AFTER_STORM));
+        let storm = self.storm().max(Weather::new(seed, self.time - AFTER_STORM).at(self.player.pos).storm);
         let calm = if self.world.has_snow() { WINTER_FALL } else { 1.0 };
         let rate = calm + (STORM_FALL - calm) * storm;
         if hash01(seed ^ 0x571, tick, 0) >= rate * TICK / FALL_INTERVAL {

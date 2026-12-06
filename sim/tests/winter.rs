@@ -2,7 +2,7 @@
 
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::climate::{self, FIRST_SNOW, SPRING, WINTER, YEAR};
+use taiga_sim::climate::{self, SPRING, WINTER, YEAR};
 use taiga_sim::crops::{FREEZES, RIPENS};
 use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Season, Sim, Weather};
 
@@ -177,44 +177,112 @@ fn seasons_pass() {
     assert_eq!(climate::season(WINTER), Season::Winter);
     assert_eq!(climate::season(SPRING), Season::Spring);
     assert_eq!(climate::season(YEAR), Season::LateSummer);
-    let warmest = |time: f64| Weather::new(7, time + 15.0 / 24.0 * DAY).outdoors(50.0);
+    let warmest = |time: f64| Weather::new(7, time + 15.0 / 24.0 * DAY).typical().temperature;
     assert!(warmest(0.0) > 15.0 && warmest(WINTER + 2.0 * DAY) < -5.0);
-    for seed in 0..20 {
-        let stormy = |from: f64, to: f64| {
-            let hours = (from / DAY * 24.0) as u32..(to / DAY * 24.0) as u32;
-            hours.filter(|&h| climate::storm(seed, f64::from(h) / 24.0 * DAY) > 0.9).count()
-        };
-        assert_eq!(stormy(0.0, WINTER) + stormy(SPRING, YEAR), 0);
-        assert!((30..60).contains(&stormy(WINTER, SPRING)), "{}", stormy(WINTER, SPRING));
-    }
+}
+
+/// Every ten seconds of a year.
+fn year() -> impl Iterator<Item = f64> {
+    (0..(YEAR / 10.0) as u32).map(|i| f64::from(i) * 10.0)
+}
+
+/// The same, in different worlds.
+fn years() -> impl Iterator<Item = (u32, f64)> {
+    (0..40).flat_map(|seed| year().map(move |time| (seed, time)))
+}
+
+/// Places far apart, low and high.
+fn places() -> impl Iterator<Item = Vec3> {
+    (0..4).flat_map(|i| [50.0, 100.0, 180.0].map(|y| Vec3::new(i as f32 * 1300.0, y, i as f32 * -700.0)))
 }
 
 #[test]
-fn it_only_snows_when_it_is_cold() {
-    for seed in 0..20 {
-        for time in (0..(YEAR / 10.0) as u32).map(|i| f64::from(i) * 10.0) {
-            let temperature = Weather::new(seed, time).outdoors(0.0);
-            assert!(climate::snowfall(seed, time) == 0.0 || temperature < 0.0, "{} {temperature}", time / DAY);
+fn it_only_snows_where_it_is_cold() {
+    let (mut rains, mut only_higher) = (false, false);
+    for (seed, time) in years() {
+        let weather = Weather::new(seed, time);
+        for p in places() {
+            let here = weather.at(p);
+            assert!(here.snowfall == 0.0 || here.temperature < 0.0, "{} {here:?}", time / DAY);
+            let higher = weather.at(p + Vec3::Y * 50.0);
+            assert!(higher.temperature < here.temperature && higher.snowfall >= here.snowfall);
+            rains |= here.precipitation > 0.9 && here.snowfall == 0.0;
+            only_higher |= higher.snowfall > 0.5 && here.snowfall == 0.0;
         }
     }
+    assert!(rains && only_higher);
+}
+
+#[test]
+fn weather_differs_from_place_to_place() {
+    let (mut near, mut far, mut snows_elsewhere) = (0.0f32, 0.0f32, false);
+    for (seed, time) in years() {
+        let weather = Weather::new(seed, time);
+        let [a, b, c] = [0.0, 50.0, 1000.0].map(|x| weather.at(Vec3::new(x + 300.0, 50.0, 300.0)));
+        near = near.max((a.precipitation - b.precipitation).abs());
+        far = far.max((a.temperature - c.temperature).abs());
+        snows_elsewhere |= a.precipitation == 0.0 && c.snowfall > 0.2;
+    }
+    assert!(near < 0.25 && far > 2.0 && snows_elsewhere, "{near} {far}");
+}
+
+/// Storms, snow and clear weather, in any world.
+#[test]
+fn every_winter_is_harsh() {
+    for seed in 0..40 {
+        let share = |from: f64, to: f64, is: fn(climate::Local) -> bool| {
+            let times = year().filter(|t| (from..to).contains(t));
+            let all: Vec<_> = times.map(|t| is(Weather::new(seed, t).typical())).collect();
+            all.iter().filter(|&&is| is).count() as f32 / all.len() as f32
+        };
+        let stormy = |from, to| share(from, to, |w| w.storm > 0.9);
+        let snowy = share(WINTER, SPRING, |w| w.snowfall > 0.1);
+        assert_eq!(stormy(0.0, 4.0 * DAY) + stormy(SPRING, YEAR), 0.0);
+        assert!((0.08..0.5).contains(&stormy(WINTER, SPRING)) && (0.2..0.8).contains(&snowy));
+        assert_eq!(share(0.0, DAY, |w| w.precipitation > 0.0), 0.0, "the first night is clear");
+    }
+}
+
+/// When it first snows in the lowlands.
+fn first_snow(seed: u32) -> f64 {
+    year().find(|&t| Weather::new(seed, t).typical().snowfall > 0.0).unwrap()
 }
 
 #[test]
 fn the_first_snow_lasts() {
-    let (mut sim, _) = flat(FIRST_SNOW);
+    for seed in 0..40 {
+        let start = first_snow(seed);
+        // Until shortly before winter's end.
+        for time in year().filter(|t| (start..11.5 * DAY).contains(t)) {
+            let weather = Weather::new(seed, time).typical();
+            assert!(weather.temperature < 0.0, "{seed} {} {weather:?}", time / DAY);
+        }
+    }
+    let start = first_snow(7);
+    let (mut sim, _) = flat(start);
     let mut most = 0.0f32;
-    while sim.time < FIRST_SNOW + 1.5 * DAY {
+    while sim.time < start + 1.5 * DAY {
         run(&mut sim, 1.0);
         assert!(sim.world.snow_cover >= most, "{} {most}", sim.world.snow_cover);
         most = sim.world.snow_cover;
     }
-    assert!(most > 4.0, "{most}");
+    assert!(most > 2.0, "{most}");
+}
+
+#[test]
+fn it_snows_before_winter() {
+    for seed in 0..40 {
+        let day = first_snow(seed) / DAY;
+        assert!((2.8..6.0).contains(&day), "{seed} {day}");
+    }
 }
 
 #[test]
 fn storms_blow_out_open_fires() {
-    let stormy = (0..).map(|i| WINTER + f64::from(i) * 10.0).find(|&t| climate::storm(7, t) > 0.9).unwrap();
-    let (mut sim, feet) = flat(stormy);
+    let (mut sim, feet) = flat(WINTER);
+    while sim.storm() < 0.9 {
+        sim.time += 10.0;
+    }
     let fire = house(&mut sim, feet, Block::Planks, Block::Planks);
     let open = feet + IVec3::X * 8;
     sim.world.set(open, Block::LitCampfire);

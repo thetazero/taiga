@@ -1,5 +1,5 @@
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::climate::FIRST_SNOW;
+use taiga_sim::climate::AUTUMN;
 use taiga_sim::{Block, DAY, Input, Item, Sim};
 
 fn run(sim: &mut Sim, ticks: u32) {
@@ -55,9 +55,15 @@ fn house(sim: &mut Sim, middle: IVec3, roof: Block) {
 fn it_snows_and_melts() {
     let (mut sim, middle) = flat();
     let p = middle + IVec3::new(8, 0, -8);
-    sim.time = FIRST_SNOW - 1.0;
-    run(&mut sim, 60 * 300);
-    assert!(sim.snowfall() > 0.9 && depth(&sim, p) >= 2, "{} {}", sim.world.snow_cover, depth(&sim, p));
+    sim.time = AUTUMN;
+    while sim.weather().typical().snowfall < 0.9 {
+        sim.time += 10.0;
+    }
+    // As long as it goes on.
+    while sim.weather().typical().snowfall > 0.0 && depth(&sim, p) < 2 {
+        run(&mut sim, 60);
+    }
+    assert!(depth(&sim, p) >= 2, "{} {}", sim.world.snow_cover, depth(&sim, p));
     assert!(!sim.player.is_stuck(&sim.world) && sim.player.pos.y > middle.y as f32 + 0.1);
     // Back to before it ever snowed.
     sim.time = 0.0;

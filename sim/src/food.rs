@@ -145,7 +145,7 @@ impl Sim {
         let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
         self.crates.retain(|&p, stored| {
             let block = world.at(p);
-            let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.y as f32));
+            let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.as_vec3()));
             stored.pile.spoil(stored.item, temperature, dt);
             block.is_none_or(|b| b == crate::Block::Crate)
         });

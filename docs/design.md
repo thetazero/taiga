@@ -15,6 +15,7 @@ An open world where you build because you need to. You survive winter in a huge 
 
 ## Mechanics
 
+- **Weather:** the whole world's, then local differences about 1000 blocks across, then altitude and time of day. Rain, snow and storms follow from that. Snow falls only where it's cold enough, and snowy days are cold, but snow never caps the temperature.
 - **Heat:** rooms are detected automatically, and each is one temperature.
 - **Food:** all of it goes bad when it's warm, grain included, and keeps while it's frozen. Drying, smoking and salting preserve it.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
