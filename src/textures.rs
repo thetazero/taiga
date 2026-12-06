@@ -45,6 +45,8 @@ enum Layer {
     Spear,
     RawMeat,
     RoastMeat,
+    SmokedMeat,
+    SmokedMushroom,
     HareFur,
     DeerFur,
     WolfFur,
@@ -109,7 +111,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 94] = [
+const LAYERS: [Layer; 96] = [
     Water,
     Stone,
     Gravel,
@@ -147,6 +149,8 @@ const LAYERS: [Layer; 94] = [
     Spear,
     RawMeat,
     RoastMeat,
+    SmokedMeat,
+    SmokedMushroom,
     HareFur,
     DeerFur,
     WolfFur,
@@ -239,7 +243,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::DeadLog => pick(DeadEnd, DeadBark, DeadEnd),
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
-        Block::Planks | Block::Fence | Block::Gate | Block::OpenGate | Block::Crate => Planks,
+        Block::Planks | Block::Fence | Block::Gate | Block::OpenGate | Block::Crate | Block::Rack => Planks,
         Block::Door | Block::OpenDoor => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
@@ -344,6 +348,8 @@ pub fn icon(item: Item) -> u8 {
         Item::Spear => Spear,
         Item::RawMeat => RawMeat,
         Item::RoastMeat => RoastMeat,
+        Item::SmokedMeat => SmokedMeat,
+        Item::SmokedMushroom => SmokedMushroom,
         Item::Grain => Grain,
         Item::Flatbread => Flatbread,
         Item::Salt => Salt,
@@ -393,6 +399,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
+        SmokedMeat => ["", "   ddd  ", "  dDDdd ", " dDrDDd ", " dDDrdd ", "  ddddc ", "      cc", ""],
+        SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         Salt => ["", "", "", "   W    ", "  WpW   ", " WWWpWW ", "WpWWWWpW", " WWpWWW "],
         SaltedMeat => ["", "   rWr  ", "  WRRrW ", " rRWRRr ", " WRRWrr ", "  rWrrW ", "      cc", ""],
         SaltedMushroom => ["", "", "", "  mWm   ", " WMmmW  ", " mmWMm  ", "   c    ", "  WcW   "],
@@ -418,6 +426,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'm' => [124, 84, 56],
         b'M' => [148, 106, 74],
         b'c' => [226, 214, 190],
+        b'd' => [66, 34, 26],
+        b'D' => [98, 50, 34],
         b'W' => [240, 236, 232],
         b'p' => [224, 184, 168],
         b'k' => [54, 46, 34],

@@ -19,6 +19,8 @@ pub enum Item {
     Spear,
     RawMeat,
     RoastMeat,
+    SmokedMeat,
+    SmokedMushroom,
     /// To sow, or to bake.
     Grain,
     Flatbread,
@@ -44,6 +46,8 @@ impl Item {
             Item::Spear => "spear",
             Item::RawMeat => "raw meat",
             Item::RoastMeat => "roast meat",
+            Item::SmokedMeat => "smoked meat",
+            Item::SmokedMushroom => "smoked mushroom",
             Item::Grain => "barley grain",
             Item::Flatbread => "flatbread",
             Item::Salt => "salt",
@@ -67,6 +71,8 @@ impl Item {
             Item::Spear,
             Item::RawMeat,
             Item::RoastMeat,
+            Item::SmokedMeat,
+            Item::SmokedMushroom,
             Item::Grain,
             Item::Flatbread,
             Item::Salt,
@@ -95,8 +101,8 @@ impl Item {
     pub fn food(self) -> Option<f32> {
         match self {
             Item::Berries => Some(6.0),
-            Item::Mushroom | Item::SaltedMushroom => Some(9.0),
-            Item::RawMeat | Item::SaltedMeat => Some(8.0),
+            Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom => Some(9.0),
+            Item::RawMeat | Item::SmokedMeat | Item::SaltedMeat => Some(8.0),
             Item::RoastMeat => Some(25.0),
             Item::Flatbread => Some(15.0),
             _ => None,
@@ -347,5 +353,6 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
     Recipe { makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
+    Recipe { makes: (Item::Block(Block::Rack), 1), needs: &[(Item::Stick, 4), (Item::Fiber, 2)] },
     Recipe { makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
 ];
