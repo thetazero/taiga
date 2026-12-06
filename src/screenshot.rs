@@ -1,6 +1,6 @@
 //! Draws one frame to a file, without a window.
 
-use crate::hud::{self, Screen};
+use crate::hud::{self, Open, Screen};
 use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::{LOAD_RADIUS, SEED};
@@ -44,7 +44,7 @@ impl Options {
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
-                        "craft" => Screen::Crafting(0),
+                        "inventory" => Screen::Inventory(Open::default()),
                         "pause" => Screen::Menu(Menu::new(Page::Paused)),
                         "menu" => Screen::Menu(Menu::new(Page::Main)),
                         "load" => Screen::Menu(Menu::new(Page::Load)),

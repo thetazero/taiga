@@ -1,11 +1,11 @@
-//! What's drawn over the world: how the player is doing, what they carry, and crafting.
+//! What's drawn over the world: how the player is doing, what they carry, and the inventory.
 
 use crate::menu::{Menu, Page};
 use crate::mesh::FACES;
 use crate::textures;
 use glam::{IVec3, Mat4, Vec2, Vec3};
 use taiga_sim::rocks::{GRID, Rocks};
-use taiga_sim::{Block, Item, RECIPES, Sim};
+use taiga_sim::{Block, HOTBAR, Item, RECIPES, SLOTS, Sim};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -22,8 +22,18 @@ pub enum Screen {
     Playing,
     /// Time stands still.
     Menu(Menu),
-    /// With this one of `RECIPES` selected.
-    Crafting(usize),
+    Inventory(Open),
+}
+
+/// The open inventory.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub struct Open {
+    /// Which of `RECIPES` is selected.
+    pub recipe: usize,
+    /// In pixels.
+    pub cursor: Vec2,
+    /// The slot whose contents are on the cursor. They're still there until they're put somewhere else.
+    pub moving: Option<usize>,
 }
 
 pub type Color = [u8; 4];
@@ -50,7 +60,7 @@ pub fn scale((width, height): (u32, u32)) -> f32 {
 
 impl Painter {
     pub fn new(window: (u32, u32)) -> Self {
-        Self { out: Vec::new(), size: Vec2::new(window.0 as f32, window.1 as f32) / scale(window) }
+        Self { out: Vec::new(), size: Layout::new(window).size }
     }
 
     /// Corners in order around it.
@@ -114,6 +124,7 @@ impl Painter {
 }
 
 pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> Vec<Vertex> {
+    let layout = Layout::new(size);
     let mut ui = Painter::new(size);
     if let Screen::Menu(menu) = screen
         && menu.page() != Page::Paused
@@ -121,11 +132,12 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         menu.paint(&mut ui);
         return ui.out;
     }
+    let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
     if sim.death.is_none() && matches!(screen, Screen::Playing) {
         aim(&mut ui, sim, view_proj);
     }
     vitals(&mut ui, sim);
-    carried(&mut ui, sim);
+    hotbar(&mut ui, sim, &layout, open);
     let middle = (ui.size.y / 2.0).round();
     if let Some(death) = sim.death
         && !matches!(screen, Screen::Menu(_))
@@ -137,7 +149,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
     match screen {
         Screen::Playing => {}
         Screen::Menu(menu) => menu.paint(&mut ui),
-        Screen::Crafting(selected) => crafting(&mut ui, sim, *selected),
+        Screen::Inventory(open) => inventory(&mut ui, sim, &layout, open),
     }
     ui.out
 }
@@ -233,56 +245,168 @@ fn vitals(ui: &mut Painter, sim: &Sim) {
     }
 }
 
+/// A slot and the gap after it.
 const SLOT: f32 = 26.0;
+const RECIPE: Vec2 = Vec2::new(392.0, 20.0);
+/// From one recipe to the next.
+const RECIPE_ROW: f32 = 22.0;
+const PANEL: Color = [14, 18, 22, 252];
 
-fn carried(ui: &mut Painter, sim: &Sim) {
-    let stacks = sim.inventory.stacks();
-    // As many as fit, around the selected one.
-    let fit = (((ui.size.x - 150.0) / SLOT) as usize).max(1);
-    let first = (sim.inventory.selected() + 1).saturating_sub(fit);
-    let shown = stacks.len().min(fit);
-    let left = (150.0 + (ui.size.x - 150.0 - shown as f32 * SLOT) / 2.0).round();
-    let top = ui.size.y - SLOT - 6.0;
-    for (i, &(item, count)) in stacks.iter().enumerate().skip(first).take(fit) {
-        let x = left + (i - first) as f32 * SLOT;
-        let selected = i == sim.inventory.selected();
-        if selected {
-            ui.rect(x - 1.0, top - 1.0, SLOT, SLOT, YELLOW);
-        }
-        ui.rect(x, top, SLOT - 2.0, SLOT - 2.0, if selected { [40, 44, 48, 255] } else { SHADE });
-        ui.boxed(Vec2::new(x + 4.0, top + 2.0), Vec2::splat(16.0), Some(textures::icon(item)), [255; 4]);
-        if count > 1 {
-            let text = count.to_string();
-            let at = x + SLOT - 3.0 - text.len() as f32 * LETTER;
-            ui.text(at + 1.0, top + 16.0, &text, [0, 0, 0, 255]);
-            ui.text(at, top + 15.0, &text, WHITE);
-        }
-        if selected {
-            let name = item.name();
-            let width = name.len() as f32 * LETTER;
-            let x = (x + SLOT / 2.0 - width / 2.0).round().clamp(150.0, ui.size.x - width - 6.0);
-            ui.text(x + 1.0, top - 12.0, name, [0, 0, 0, 255]);
-            ui.text(x, top - 13.0, name, WHITE);
-        }
+/// Where things are, in a window of some size.
+pub struct Layout {
+    /// Pixels per unit.
+    scale: f32,
+    size: Vec2,
+}
+
+impl Layout {
+    pub fn new(window: (u32, u32)) -> Self {
+        let scale = scale(window);
+        Self { scale, size: Vec2::new(window.0 as f32, window.1 as f32) / scale }
+    }
+
+    /// The top left of a slot: the hotbar at the bottom of the screen, and the rest in rows above it.
+    fn slot(&self, i: usize) -> Vec2 {
+        // In the middle, but clear of the vitals.
+        let left = ((self.size.x - HOTBAR as f32 * SLOT) / 2.0).round().max(150.0);
+        let hotbar = self.size.y - SLOT - 6.0;
+        let top = match i / HOTBAR {
+            0 => hotbar,
+            row => hotbar - 22.0 - (SLOTS / HOTBAR - row) as f32 * SLOT,
+        };
+        Vec2::new(left + (i % HOTBAR) as f32 * SLOT, top)
+    }
+
+    /// The top left of one of `RECIPES`.
+    fn recipe(&self, i: usize) -> Vec2 {
+        let height = RECIPES.len() as f32 * RECIPE_ROW;
+        let lowest = self.slot(HOTBAR).y - 34.0 - height;
+        let top = ((self.size.y - height) / 2.0).min(lowest).round();
+        Vec2::new(((self.size.x - RECIPE.x) / 2.0).round(), top + i as f32 * RECIPE_ROW)
+    }
+
+    /// The slot at a pixel.
+    pub fn slot_at(&self, pixel: Vec2) -> Option<usize> {
+        (0..SLOTS).find(|&i| is_in(pixel / self.scale, self.slot(i), Vec2::splat(SLOT)))
+    }
+
+    /// The recipe at a pixel.
+    pub fn recipe_at(&self, pixel: Vec2) -> Option<usize> {
+        (0..RECIPES.len()).find(|&i| is_in(pixel / self.scale, self.recipe(i), RECIPE))
     }
 }
 
-fn crafting(ui: &mut Painter, sim: &Sim, selected: usize) {
-    const ROW: f32 = 22.0;
-    let (width, height) = (400.0, RECIPES.len() as f32 * ROW + 28.0);
-    let (x, y) = (((ui.size.x - width) / 2.0).round(), ((ui.size.y - height) / 2.0).round());
-    ui.rect(x, y, width, height, [14, 18, 22, 252]);
-    ui.text(x + 10.0, y + 9.0, "Craft", WHITE);
+fn is_in(p: Vec2, at: Vec2, size: Vec2) -> bool {
+    p.cmpge(at).all() && p.cmplt(at + size).all()
+}
+
+fn stack(ui: &mut Painter, at: Vec2, (item, count): (Item, u32)) {
+    ui.boxed(at + Vec2::new(4.0, 2.0), Vec2::splat(16.0), Some(textures::icon(item)), [255; 4]);
+    if count > 1 {
+        let text = count.to_string();
+        let x = at.x + SLOT - 3.0 - text.len() as f32 * LETTER;
+        ui.text(x + 1.0, at.y + 16.0, &text, [0, 0, 0, 255]);
+        ui.text(x, at.y + 15.0, &text, WHITE);
+    }
+}
+
+/// The name of what's in a slot, above it.
+fn label(ui: &mut Painter, slot: Vec2, name: &str) {
+    let width = name.len() as f32 * LETTER;
+    let x = (slot.x + SLOT / 2.0 - width / 2.0).round().min(ui.size.x - width - 6.0);
+    ui.rect(x - 3.0, slot.y - 15.0, width + 6.0, 12.0, SHADE);
+    ui.text(x, slot.y - 13.0, name, WHITE);
+}
+
+fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Open>) {
+    let at = layout.slot(i);
+    let selected = i == sim.inventory.selected();
+    if selected {
+        ui.rect(at.x - 1.0, at.y - 1.0, SLOT, SLOT, YELLOW);
+    }
+    let pointed_at = open.is_some_and(|o| layout.slot_at(o.cursor) == Some(i));
+    let color = match () {
+        _ if pointed_at => [70, 80, 60, 255],
+        _ if selected => [40, 44, 48, 255],
+        _ if i >= HOTBAR => [34, 38, 43, 255],
+        _ => SHADE,
+    };
+    ui.rect(at.x, at.y, SLOT - 2.0, SLOT - 2.0, color);
+    if let Some(contents) = sim.inventory.slots()[i]
+        && open.is_none_or(|o| o.moving != Some(i))
+    {
+        stack(ui, at, contents);
+    }
+}
+
+fn hotbar(ui: &mut Painter, sim: &Sim, layout: &Layout, open: Option<&Open>) {
+    for i in 0..HOTBAR {
+        slot(ui, sim, layout, i, open);
+    }
+    if let (Some(item), None) = (sim.inventory.held(), open) {
+        label(ui, layout.slot(sim.inventory.selected()), item.name());
+    }
+}
+
+/// Crafting, the slots above the hotbar, and what's being moved.
+fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
+    crafting(ui, sim, layout, open.recipe);
+    let first = layout.slot(HOTBAR);
+    let size = Vec2::new(HOTBAR as f32, (SLOTS / HOTBAR - 1) as f32) * SLOT + Vec2::new(10.0, 24.0);
+    ui.boxed(first - Vec2::new(6.0, 18.0), size, None, PANEL);
+    ui.text(first.x, first.y - 13.0, "Inventory", WHITE);
+    for i in HOTBAR..SLOTS {
+        slot(ui, sim, layout, i, Some(open));
+    }
+    let slots = sim.inventory.slots();
+    if let Some(contents) = open.moving.and_then(|i| slots[i]) {
+        // The cursor is on the middle of its picture.
+        stack(ui, (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0), contents);
+    } else if let Some(i) = layout.slot_at(open.cursor)
+        && let Some((item, _)) = slots[i]
+    {
+        label(ui, layout.slot(i), item.name());
+    }
+}
+
+fn crafting(ui: &mut Painter, sim: &Sim, layout: &Layout, selected: usize) {
+    let first = layout.recipe(0);
+    let height = RECIPES.len() as f32 * RECIPE_ROW + 28.0;
+    ui.rect(first.x - 4.0, first.y - 24.0, RECIPE.x + 8.0, height, PANEL);
+    ui.text(first.x + 6.0, first.y - 15.0, "Craft", WHITE);
     let amount = |(item, count): (Item, u32)| format!("{count} {}", item.name());
     for (i, recipe) in RECIPES.iter().enumerate() {
-        let top = y + 24.0 + i as f32 * ROW;
+        let at = layout.recipe(i);
         let color = if sim.inventory.can_craft(recipe) { WHITE } else { GRAY };
         if i == selected {
-            ui.rect(x + 4.0, top, width - 8.0, ROW - 2.0, [70, 80, 60, 255]);
+            ui.boxed(at, RECIPE, None, [70, 80, 60, 255]);
         }
-        ui.boxed(Vec2::new(x + 10.0, top + 2.0), Vec2::splat(16.0), Some(textures::icon(recipe.makes.0)), [255; 4]);
-        ui.text(x + 34.0, top + 6.0, &amount(recipe.makes), color);
+        ui.boxed(at + Vec2::new(6.0, 2.0), Vec2::splat(16.0), Some(textures::icon(recipe.makes.0)), [255; 4]);
+        ui.text(at.x + 30.0, at.y + 6.0, &amount(recipe.makes), color);
         let needs: Vec<_> = recipe.needs.iter().map(|&n| amount(n)).collect();
-        ui.text(x + 190.0, top + 6.0, &format!("from {}", needs.join(", ")), color);
+        ui.text(at.x + 186.0, at.y + 6.0, &format!("from {}", needs.join(", ")), color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cursor_finds_what_is_drawn() {
+        for size in [(1280, 720), (1600, 900), (560, 400), (3840, 2160)] {
+            let layout = Layout::new(size);
+            let pixel = |p: Vec2| (p + 5.0) * layout.scale;
+            for i in 0..SLOTS {
+                assert_eq!(layout.slot_at(pixel(layout.slot(i))), Some(i));
+                assert_eq!(layout.recipe_at(pixel(layout.slot(i))), None);
+                assert!(is_in(layout.slot(i) + SLOT, Vec2::ZERO, layout.size), "{size:?}");
+            }
+            for i in 0..RECIPES.len() {
+                assert_eq!(layout.recipe_at(pixel(layout.recipe(i))), Some(i));
+                assert!(layout.recipe(i).y >= 24.0, "{size:?}");
+            }
+            assert_eq!(layout.slot_at(Vec2::ZERO), None);
+        }
     }
 }

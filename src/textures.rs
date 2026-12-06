@@ -268,7 +268,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 _ => rough([134, 98, 62], 0.08),
             }
         }
-        Water => return [48, 88, 120, 175],
+        Water => return [46, 74, 90, 175],
         Stone => {
             let streak = hash01(seed + 3, x / 5, y / 2);
             shade(rough([126, 128, 130], 0.08), 0.9 + 0.2 * streak)

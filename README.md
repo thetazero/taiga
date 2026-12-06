@@ -20,7 +20,7 @@ Needs [Rust](https://rustup.rs). Start a new world from the main menu, or load a
 | Space | Jump, or swim up |
 | Left mouse button | Dig, held down |
 | Right mouse button | Place, eat, pick, open a door, or feed a fire |
-| Scroll, or 1 to 9 | Choose what's in hand |
-| E | Craft: W and S choose, a click makes it |
+| Scroll, or 1 to 0 | Choose what's in hand from the hotbar |
+| E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Click a recipe to make it |
 | Esc | Pause, or go back to the main menu from there |
 | F11 | Full screen |

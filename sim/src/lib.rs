@@ -20,7 +20,7 @@ pub use block::Block;
 pub use chunk::{Chunk, ChunkPos};
 pub use hands::{Hands, Target};
 pub use heat::Heat;
-pub use item::{Inventory, Item, RECIPES};
+pub use item::{HOTBAR, Inventory, Item, RECIPES, SLOTS};
 pub use player::{Input, Player};
 pub use save::saved_day;
 pub use vitals::Vitals;
