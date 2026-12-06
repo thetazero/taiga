@@ -192,7 +192,7 @@ fn snow_buries_sticks_but_a_few_fall_on_it() {
     let mut sim = start();
     let before = find(&sim, |b| b == Block::Sticks).len();
     sim.time = WINTER;
-    sim.world.snow_cover = 5.0;
+    sim.world.add_snow(5.0);
     run(&mut sim, 200, &IDLE);
     let after = find(&sim, |b| b == Block::Sticks).len();
     assert!(after < before / 2, "{before} {after}");
@@ -205,7 +205,7 @@ fn snow_buries_sticks_but_a_few_fall_on_it() {
 fn sticks_lie_on_snow() {
     let mut sim = start();
     flat(&mut sim);
-    sim.world.snow_cover = 3.0;
+    sim.world.add_snow(3.0);
     run(&mut sim, 60, &IDLE);
     let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
     assert!(sim.world.at(p).unwrap().is_thin_snow());
@@ -226,16 +226,16 @@ fn sticks_lie_on_snow() {
 
     // They come down as it melts.
     lay(&mut sim);
-    sim.world.snow_cover = 0.0;
+    sim.world.add_snow(-40.0);
     run(&mut sim, 60, &IDLE);
     assert_eq!((sim.world.at(sticks), sim.world.at(p)), (Some(Block::Air), Some(Block::Sticks)));
 
     // More snow buries them.
-    sim.world.snow_cover = 2.0;
+    sim.world.add_snow(2.0);
     run(&mut sim, 60, &IDLE);
     assert!(sim.world.at(p).unwrap().is_snow());
     lay(&mut sim);
-    sim.world.snow_cover = 4.0;
+    sim.world.add_snow(2.0);
     run(&mut sim, 60, &IDLE);
     assert_eq!(sim.world.at(sticks), Some(Block::Air));
 }
@@ -243,7 +243,7 @@ fn sticks_lie_on_snow() {
 #[test]
 fn dead_grass_gives_a_little_fiber() {
     let mut sim = start();
-    sim.world.snow_cover = 3.0;
+    sim.world.add_snow(3.0);
     run(&mut sim, 200, &IDLE);
     let grass = find(&sim, |b| b.snowy_grass().is_some());
     for p in grass.into_iter().take(20) {

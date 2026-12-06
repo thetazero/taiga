@@ -13,8 +13,9 @@ pub const SPRING: f64 = (12.0 + 8.0 / 24.0) * DAY;
 
 /// How wet it is on average.
 const WET: f32 = 0.1;
-/// How often a front passes over the world, in days, and how much wetter it is then.
-const FRONTS: f64 = 1.6;
+/// How often a front passes over the world, in days, and how much wetter it is then. A year isn't a whole number
+/// of these, or they'd be on the same dates every year.
+const FRONTS: f64 = 1.7;
 const FRONT_WET: f32 = 0.35;
 /// How long the world's weather takes to change besides, in days, and by how much; and its warm
 /// and cold spells.

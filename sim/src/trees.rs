@@ -102,9 +102,11 @@ impl Sim {
         let seed = self.world.seed();
         let tick = (self.time / f64::from(TICK)) as i32;
         let storm = self.storm().max(Weather::new(seed, self.time - AFTER_STORM).at(self.player.pos).storm);
-        let calm = if self.world.has_snow() { WINTER_FALL } else { 1.0 };
-        let rate = calm + (STORM_FALL - calm) * storm;
-        if hash01(seed ^ 0x571, tick, 0) >= rate * TICK / FALL_INTERVAL {
+        let falls = |calm: f32| {
+            let rate = calm + (STORM_FALL - calm) * storm;
+            hash01(seed ^ 0x571, tick, 0) < rate * TICK / FALL_INTERVAL
+        };
+        if !falls(1.0) {
             return;
         }
         let center = self.player.pos.floor().as_ivec3();
@@ -112,6 +114,7 @@ impl Sim {
         let (x, z) = (center.x + random(0), center.z + random(1));
         if let Some(p) = self.world.under_tree(x, z)
             && !self.world.has_sticks_near(p)
+            && falls(if self.world.at(p - IVec3::Y).is_some_and(Block::is_snow) { WINTER_FALL } else { 1.0 })
         {
             self.world.set_snow(p, Block::Sticks);
             self.world.log_change(p, false);

@@ -14,9 +14,9 @@ struct Globals {
     outdoors: f32,
     // The color of daylight now, and how hard it's snowing.
     daylight: vec4f,
-    // How white the far view is with snow, 0 to 1, in x; how far along ripples are, in seconds, in y;
-    // how much of their leaves birches and larches have dropped in z, and the texture that does in w, with bare twigs after it.
-    snow_and_ripples: vec4f,
+    // How far along ripples are, in seconds, in x; how much of their leaves birches and larches have dropped in y,
+    // and the texture that does in z, with bare twigs after it.
+    ripples_and_leaves: vec4f,
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
     // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255.
@@ -225,7 +225,7 @@ fn ripple_dashes(pos: vec2f, width: f32) -> f32 {
     let dash = vec2f(floor(pos.x / width / 2.0 + hash(vec2f(row, 7.0))), row);
     let at = (dash + 0.5) * vec2f(2.0, 1.0) * width;
     // Moves in steps too, like an animated texture.
-    let time = floor(globals.snow_and_ripples.y * 8.0) / 8.0;
+    let time = floor(globals.ripples_and_leaves.x * 8.0) / 8.0;
     // Each bobs by itself, and waves go through them.
     let bob = hash(dash + 0.5);
     let cycles = 16.0 + floor(hash(dash.yx + 3.5) * 12.0);
@@ -288,9 +288,9 @@ fn turned(rgb: vec3f) -> vec3f {
 @fragment
 fn solid_fragment(in: BlockVertex) -> Sampled {
     let normal = normal_of(in.from_eye);
-    let larch = u32(globals.snow_and_ripples.w);
+    let larch = u32(globals.ripples_and_leaves.z);
     let sheds = in.layer == larch || in.layer == u32(globals.season.y);
-    let fell = sheds && hash(floor(in.uv * 16.0) + 0.5) < globals.snow_and_ripples.z;
+    let fell = sheds && hash(floor(in.uv * 16.0) + 0.5) < globals.ripples_and_leaves.y;
     let color = textureSample(textures, texture_sampler, in.uv, select(in.layer, larch + 1u, fell));
     let broken = break_apart(in, normal);
     let samples = near_samples(in.clip, in.from_eye, 0.0);
@@ -356,16 +356,13 @@ fn far_fragment(in: FarVertex) -> Sampled {
     if samples == 0u {
         discard;
     }
-    let snowy = clamp(in.color.a * 2.0 - 1.0, 0.0, 1.0) * globals.snow_and_ripples.x;
-    // The sides of things are darker, snowy or not.
-    let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
     // Trees that turn in autumn, then shed their leaves.
     let kind = u32(round(in.color.a * 255.0));
     var rgb = in.color.rgb;
     if kind == 200u || kind == 136u {
-        rgb = mix(turned(rgb), vec3f(0.1, 0.075, 0.055), globals.snow_and_ripples.z);
+        rgb = mix(turned(rgb), vec3f(0.1, 0.075, 0.055), globals.ripples_and_leaves.y);
     }
-    var color = mix(rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
+    var color = rgb * SUNLIGHT * globals.daylight.rgb;
     if in.color.a < 0.5 {
         color = mirror_sky(color, normalize(in.from_eye), 1.0);
     }

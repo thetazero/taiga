@@ -642,7 +642,7 @@ impl Sim {
         let winter = self.season() == Season::Winter;
         let (most, interval) = match () {
             _ if winter => (WINTER_PREY, WINTER_PREY_INTERVAL),
-            _ if self.world.snow_cover > 4.0 => (SNOW_PREY, PREY_INTERVAL),
+            _ if self.player.snow_depth(&self.world) > 4 => (SNOW_PREY, PREY_INTERVAL),
             _ => (PREY, PREY_INTERVAL),
         };
         let count = self.animals.count(|k| k != Kind::Wolf);

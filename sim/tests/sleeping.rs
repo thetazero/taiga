@@ -1,6 +1,18 @@
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, DAY, Input, Item, RECIPES, Sim};
+use taiga_sim::climate::YEAR;
+use taiga_sim::{Animal, Block, DAY, Input, Item, RECIPES, Sim, Weather};
+
+/// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
+fn clear_year(sim: &Sim) -> f64 {
+    let clear = |start: f64| {
+        (18..34).all(|h| {
+            let weather = Weather::new(sim.world.seed(), start + f64::from(h) / 24.0 * DAY);
+            weather.at(sim.player.pos).clouds == 0.0
+        })
+    };
+    (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
+}
 
 const BED: Item = Item::Block(Block::Bed);
 const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, dig: false };
@@ -9,7 +21,7 @@ const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: f
 fn cabin(hour: f32) -> (Sim, IVec3) {
     let mut sim = Sim::new(1, 3);
     sim.animals.spawning = false;
-    sim.time = f64::from(hour) / 24.0 * DAY;
+    sim.time = clear_year(&sim) + f64::from(hour) / 24.0 * DAY;
     let feet = sim.player.pos.floor().as_ivec3();
     for (x, y, z) in (-1..=4).flat_map(|x| (-1..=2).flat_map(move |y| (-1..=4).map(move |z| (x, y, z)))) {
         let inside = (0..4).contains(&x) && (0..2).contains(&y) && (0..4).contains(&z);
@@ -98,7 +110,7 @@ fn sleeping_lasts_until_morning_and_uses_up_fuel_and_food() {
     lie_down(&mut sim);
     let hours = sleep(&mut sim);
     assert!((8.9..9.1).contains(&hours), "{hours}");
-    assert!(sim.day() == 2 && (sim.hour() - 6.0).abs() < 0.1 && sim.death.is_none());
+    assert!((sim.day() - 1) % 16 == 1 && (sim.hour() - 6.0).abs() < 0.1 && sim.death.is_none());
     assert!((530.0..545.0).contains(&sim.fires[&fire]), "{}", sim.fires[&fire]);
     assert!((60.0..66.0).contains(&sim.vitals.food), "{:?}", sim.vitals);
 }
@@ -173,16 +185,17 @@ fn snow_buries_a_bed() {
     let (mut sim, feet) = cabin(12.0);
     make_bed(&mut sim);
     let foot = feet + IVec3::Z;
-    sim.world.snow_cover = 8.0;
     for y in 2..40 {
         sim.world.set(foot + IVec3::Y * y, Block::Air);
         sim.world.set(foot + IVec3::new(0, y, 1), Block::Air);
     }
     for _ in 0..600 {
         sim.time = 23.0 / 24.0 * DAY;
-        (sim.world.snow_cover, sim.vitals.warmth) = (8.0, 100.0);
+        sim.vitals.warmth = 100.0;
         sim.tick(&Input::default());
     }
+    sim.world.add_snow(8.0);
+    sim.tick(&Input::default());
     assert!(sim.world.buried(foot) > 4, "{}", sim.world.buried(foot));
     assert!(!sim.world.at(foot + IVec3::Y * 2).unwrap().is_snow());
     lie_down(&mut sim);

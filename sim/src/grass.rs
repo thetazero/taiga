@@ -1,5 +1,5 @@
 //! Tall grass. Where it grows and how far along it is follow from the seed, from how long grass has
-//! been growing in this world, when snow last melted, and when the player cut it, so that's all there is
+//! been growing in this world, and when the player or snow last put an end to it, so that's all there is
 //! to save.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
@@ -83,22 +83,6 @@ fn grown(seed: u32, x: i32, z: i32) -> u8 {
 }
 
 impl World {
-    /// Time passes for grass.
-    pub(crate) fn age_grass(&mut self, dt: f32) {
-        if !self.has_snow() {
-            self.grass_age += f64::from(dt);
-        }
-    }
-
-    /// The snow has melted: all grass starts over, as sprouts.
-    pub(crate) fn thaw_grass(&mut self) {
-        self.thawed = Some(self.grass_age);
-        self.cut_grass.clear();
-        for last in self.grown.values_mut() {
-            *last = f64::NEG_INFINITY;
-        }
-    }
-
     /// Whether a chunk has the grass it should have, give or take.
     pub fn is_grown(&self, pos: ChunkPos) -> bool {
         self.grown.contains_key(&pos)
@@ -109,7 +93,7 @@ impl World {
         let due = |pos: &ChunkPos| {
             let near = pos.distance_squared(center) <= NEAR * NEAR;
             let interval = if near { NEAR_INTERVAL } else { FAR_INTERVAL };
-            self.grown.get(pos).is_none_or(|last| !self.has_snow() && self.grass_age - last >= interval)
+            self.grown.get(pos).is_none_or(|last| self.grass_age - last >= interval)
         };
         let mut due: Vec<_> = self.chunks.keys().copied().filter(due).collect();
         due.sort_unstable_by_key(|pos| pos.distance_squared(center));
@@ -120,9 +104,7 @@ impl World {
 
     fn grow(&mut self, pos: ChunkPos) {
         self.grown.insert(pos, self.grass_age);
-        // Where a bit of snow outlasts the winter, its grass doesn't.
-        let winter = self.has_snow();
-        let room = |b: Block| b == Block::Air || b.is_tall_grass() || (b.snowy_grass().is_some() && !winter);
+        let room = |b: Block| b == Block::Air || b.is_tall_grass();
         let chunk = &self.chunks[&pos];
         let mut grown = Vec::new();
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
@@ -142,11 +124,7 @@ impl World {
             if y <= 1 || y + 1 >= HEIGHT || !room(chunk.get(x, y, z)) {
                 continue;
             }
-            // Snow has been here, and it isn't spring yet.
             let p = column + IVec3::Y * y;
-            if winter && self.changes.get(&pos).is_some_and(|c| c.contains_key(&p)) {
-                continue;
-            }
             let has_room_above = room(chunk.get(x, y + 1, z));
             let stage = match self.grass_stage(p) {
                 _ if covered => 0,
@@ -178,16 +156,15 @@ impl World {
         let seed = self.seed();
         // Each grows at its own pace.
         let stage = STAGE * f64::from(0.75 + 0.5 * hash01(seed ^ 0x6D, p.x, p.z));
-        let stages = match (self.cut_grass.get(&p), self.thawed) {
-            (Some(cut), _) => (self.grass_age - cut) / stage,
-            (None, Some(thawed)) => 1.0 + (self.grass_age - thawed) / stage,
+        let stages = match self.cut_grass.get(&p) {
+            Some(cut) => (self.grass_age - cut) / stage,
             // The world starts out with some of every stage.
-            (None, None) => self.grass_age / stage + f64::from(hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1),
+            None => self.grass_age / stage + f64::from(hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1),
         };
         (stages.max(0.0) as u8).min(grown(seed, p.x, p.z))
     }
 
-    /// Something was done to a cell: grass there has to start over.
+    /// Something was done to a cell, or snow lay on it: grass there has to start over.
     pub(crate) fn cut_grass(&mut self, p: IVec3) {
         if self.at(p - IVec3::Y) == Some(Block::Grass) && grows(self.seed(), p.x, p.z) {
             self.cut_grass.insert(p, self.grass_age);

@@ -142,7 +142,6 @@ impl Sim {
         self.noises.clear();
         if self.death.is_some() || self.won {
             self.hold_still();
-            self.world.settle_snow(ChunkPos::containing(self.player.pos));
             self.world.stream(ChunkPos::containing(self.player.pos));
             return;
         }
@@ -151,13 +150,15 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         // Before the player moves, so that they're never left inside of it.
-        let typical = self.weather().typical();
-        self.world.change_snow(typical.snowfall, typical.temperature, TICK);
-        self.world.age_grass(TICK);
+        let weather = self.weather();
+        self.world.change_snow(&weather, self.ticks);
+        // Nothing grows in the cold.
+        if weather.typical().temperature > 0.0 {
+            self.world.grass_age += f64::from(TICK);
+        }
         if season == Season::Winter {
             self.world.wither();
         }
-        self.world.settle_snow(ChunkPos::containing(self.player.pos));
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
         self.player.tick(&self.world, input);
         self.since_hurt += TICK;

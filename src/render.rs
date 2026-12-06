@@ -67,8 +67,6 @@ pub struct Camera {
     pub leaf_turn: f32,
     /// How much of their leaves birches and larches have dropped, 0 to 1.
     pub bareness: f32,
-    /// Layers of snow on open ground.
-    pub snow_cover: f32,
     /// How far along the ripples on water are, in seconds.
     pub ripple_time: f32,
     pub cold: Cold,
@@ -100,7 +98,6 @@ impl Camera {
             weather: WeatherMap::around(&weather, eye, sim.time + f64::from(t * TICK)),
             bareness: climate::bareness(sim.time),
             leaf_turn: climate::leaf_turn(sim.time),
-            snow_cover: sim.world.snow_cover,
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
             flakes: flakes::paint(sim, lights, eye, t),
@@ -175,8 +172,8 @@ struct Globals {
     fire_layer: u32,
     outdoors: f32,
     daylight: Vec4,
-    /// Snow cover and ripple time.
-    snow_and_ripples: Vec4,
+    /// Ripple time, and how bare trees are, and the texture that is.
+    ripples_and_leaves: Vec4,
     /// The block that's being broken, and how far along that is.
     breaking: Vec4,
     /// The textures of cracks and of what crumbles.
@@ -463,12 +460,7 @@ impl Renderer {
             fire_layer: textures::FIRE.into(),
             outdoors: camera.outdoors,
             daylight: camera.daylight.extend(camera.snowfall),
-            snow_and_ripples: Vec4::new(
-                (camera.snow_cover / 1.5).min(1.0),
-                camera.ripple_time,
-                camera.bareness,
-                f32::from(textures::FALLING),
-            ),
+            ripples_and_leaves: Vec4::new(camera.ripple_time, camera.bareness, f32::from(textures::FALLING), 0.0),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
             breaking_layers: [textures::CRACKS.into(), crumbling.into(), 0, 0],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
