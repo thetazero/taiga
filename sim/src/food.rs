@@ -1,0 +1,173 @@
+//! Food goes bad, faster the warmer it is, and not at all while it's frozen. Crates are for leaving it
+//! somewhere cold.
+
+use crate::{DAY, Heat, Item, Sim};
+use glam::IVec3;
+use std::collections::HashMap;
+
+/// At this temperature, food lasts as long as `Item::keeps`.
+const WARM: f32 = 15.0;
+/// How much food fits in a crate.
+pub const CRATE_HOLDS: u32 = 50;
+/// Food that's this close to as bad, out of 1, counts as the same.
+const ALIKE: f32 = 0.05;
+/// A fire this near may be in the same room, in blocks.
+const SAME_ROOM: f32 = 16.0;
+
+/// How fast food goes bad at a temperature, compared to when it's `WARM`.
+fn spoiling(temperature: f32) -> f32 {
+    (temperature / WARM).max(0.0)
+}
+
+impl Item {
+    /// How long it keeps where it's warm, in seconds, if it's food.
+    pub fn keeps(self) -> Option<f32> {
+        let days = match self {
+            Item::RawMeat | Item::Mushroom => 1.0,
+            Item::Berries | Item::RoastMeat => 2.0,
+            Item::Flatbread => 3.0,
+            Item::Grain => 6.0,
+            _ => return None,
+        };
+        Some(days * DAY as f32)
+    }
+}
+
+/// Some food that's about as old.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Batch {
+    /// 0 is fresh, and 1 has gone bad.
+    pub rot: f32,
+    pub count: u32,
+}
+
+/// All of a kind of food in one place, the oldest first.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Pile(Vec<Batch>);
+
+impl Pile {
+    pub fn batches(&self) -> &[Batch] {
+        &self.0
+    }
+
+    pub fn count(&self) -> u32 {
+        self.0.iter().map(|b| b.count).sum()
+    }
+
+    /// How much of it has gone bad.
+    pub fn rotten(&self) -> u32 {
+        self.0.iter().filter(|b| b.rot >= 1.0).map(|b| b.count).sum()
+    }
+
+    /// How bad the oldest of it is, 0 to 1.
+    pub fn rot(&self) -> f32 {
+        self.0.first().map_or(0.0, |b| b.rot)
+    }
+
+    pub(crate) fn add(&mut self, new: Batch) {
+        if new.count == 0 {
+            return;
+        }
+        // Bad food stays bad, and good food good.
+        let alike = |b: &&mut Batch| (b.rot - new.rot).abs() < ALIKE && (b.rot < 1.0) == (new.rot < 1.0);
+        if let Some(old) = self.0.iter_mut().find(alike) {
+            let count = old.count + new.count;
+            old.rot = (old.rot * old.count as f32 + new.rot * new.count as f32) / count as f32;
+            old.count = count;
+        } else {
+            self.0.push(new);
+        }
+        self.0.sort_by(|a, b| b.rot.total_cmp(&a.rot));
+    }
+
+    /// Take as many as that, or all there are, the oldest first.
+    pub(crate) fn take(&mut self, mut count: u32) -> Vec<Batch> {
+        let mut taken = Vec::new();
+        for batch in &mut self.0 {
+            let n = batch.count.min(count);
+            batch.count -= n;
+            count -= n;
+            if n > 0 {
+                taken.push(Batch { count: n, ..*batch });
+            }
+        }
+        self.0.retain(|b| b.count > 0);
+        taken
+    }
+
+    /// Some of what's fresh isn't. Returns whether there was enough of it.
+    pub(crate) fn make_old(&mut self, old: Batch) -> bool {
+        let fresh = self.0.iter_mut().find(|b| b.rot == 0.0 && b.count >= old.count);
+        let Some(fresh) = fresh else { return false };
+        fresh.count -= old.count;
+        self.0.push(old);
+        self.0.retain(|b| b.count > 0);
+        self.0.sort_by(|a, b| b.rot.total_cmp(&a.rot));
+        true
+    }
+
+    /// Let it lie for a while.
+    pub(crate) fn spoil(&mut self, item: Item, temperature: f32, dt: f32) {
+        let Some(keeps) = item.keeps() else { return };
+        for batch in &mut self.0 {
+            batch.rot = (batch.rot + spoiling(temperature) * dt / keeps).min(1.0);
+        }
+    }
+}
+
+/// What's in a crate: one kind of food.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Stored {
+    pub item: Item,
+    pub pile: Pile,
+    /// How warm the room it's in was when last seen, if it was one with the player or a fire in it.
+    pub room: Option<f32>,
+}
+
+impl Stored {
+    fn temperature(&mut self, p: IVec3, loaded: bool, heat: &Heat, fires: &HashMap<IVec3, f32>, outdoors: f32) -> f32 {
+        if loaded {
+            self.room = heat.room_temperature(p);
+        } else if !fires.keys().any(|f| f.as_vec3().distance(p.as_vec3()) < SAME_ROOM) {
+            // Whatever kept it warm has burned down.
+            self.room = None;
+        }
+        self.room.unwrap_or(outdoors)
+    }
+}
+
+impl Sim {
+    pub(crate) fn spoil_food(&mut self, dt: f32) {
+        self.inventory.spoil(self.heat.air(), dt);
+        let weather = self.weather();
+        let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
+        self.crates.retain(|&p, stored| {
+            let block = world.at(p);
+            let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.y as f32));
+            stored.pile.spoil(stored.item, temperature, dt);
+            block.is_none_or(|b| b == crate::Block::Crate)
+        });
+    }
+
+    /// Put the food in hand in a crate, or else take out what's in it.
+    pub(crate) fn use_crate(&mut self, p: IVec3) {
+        let held = self.inventory.held().filter(|i| i.keeps().is_some());
+        let there = self.crates.get(&p);
+        let Some(item) = held.filter(|&item| there.is_none_or(|s| s.item == item)) else {
+            return self.empty_crate(p);
+        };
+        let room = CRATE_HOLDS.saturating_sub(there.map_or(0, |s| s.pile.count()));
+        let moved = self.inventory.take_food(item, room);
+        let stored = self.crates.entry(p).or_insert_with(|| Stored { item, pile: Pile::default(), room: None });
+        for batch in moved {
+            stored.pile.add(batch);
+        }
+    }
+
+    /// Take everything out of a crate.
+    pub(crate) fn empty_crate(&mut self, p: IVec3) {
+        for batch in self.crates.remove(&p).into_iter().flat_map(|s| s.pile.0.into_iter().map(move |b| (s.item, b))) {
+            self.inventory.add_food(batch.0, batch.1);
+        }
+    }
+}

@@ -42,7 +42,9 @@ impl Wall {
         Some(match block {
             Block::OpenDoor => Wall::OpenDoor,
             Block::Water => Wall::Ground,
-            _ if !block.is_solid() || block.is_fence() || block.bed().is_some() => return None,
+            _ if !block.is_solid() || block.is_fence() || block.bed().is_some() || block == Block::Crate => {
+                return None;
+            }
             Block::SpruceLog | Block::BirchLog => Wall::Logs,
             Block::Planks | Block::Door => Wall::Planks,
             Block::Clay => Wall::Clay,
@@ -195,9 +197,14 @@ impl Heat {
         self.rooms.iter().find(|r| r.cells.contains(&p)).map(|r| r.temperature)
     }
 
+    /// The temperature of the air around the player.
+    pub fn air(&self) -> f32 {
+        self.room().map_or(self.outdoors + self.fire_warmth, |room| room.temperature)
+    }
+
     /// The temperature the player feels.
     pub fn felt(&self) -> f32 {
-        let air = self.room().map_or(self.outdoors + self.fire_warmth, |room| room.temperature);
+        let air = self.air();
         if self.in_water { air.min(4.0) - 12.0 } else { air }
     }
 

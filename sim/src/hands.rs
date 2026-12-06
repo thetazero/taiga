@@ -58,7 +58,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
         Block::SpruceLog | Block::BirchLog => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
-        Block::Planks => (1.0, Some((Item::Hatchet, 0.35))),
+        Block::Planks | Block::Crate => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
@@ -269,6 +269,7 @@ impl Sim {
             pos.y -= 1;
             block = bottom;
         }
+        self.empty_crate(pos);
         for (item, count) in drops(block, pos) {
             self.inventory.add(item, count);
         }
@@ -308,6 +309,13 @@ impl Sim {
             if let Some(to) = block.toggled().filter(|_| self.world.buried(pos) < 8) {
                 if pressed {
                     self.toggle(pos, block, to);
+                }
+                return;
+            }
+            if block == Block::Crate {
+                if pressed {
+                    self.use_crate(pos);
+                    self.block_noise(Sound::Place, block, pos);
                 }
                 return;
             }
@@ -353,6 +361,11 @@ impl Sim {
         if let Some(food) = item.food() {
             if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
+            }
+        } else if item == Item::Rotten {
+            // It's thrown away.
+            if pressed {
+                self.inventory.take(item, self.inventory.count(item));
             }
         } else if let (Item::Grain, Some(target)) = (item, target) {
             if self.sow(target.pos) {

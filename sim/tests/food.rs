@@ -1,0 +1,120 @@
+//! Food going bad, and keeping it from that.
+
+use glam::{IVec3, Vec3};
+use taiga_sim::climate::WINTER;
+use taiga_sim::food::CRATE_HOLDS;
+use taiga_sim::{Block, DAY, Input, Item, Sim};
+
+const FOOD: [Item; 6] = [Item::Berries, Item::Mushroom, Item::RawMeat, Item::RoastMeat, Item::Flatbread, Item::Grain];
+const CRATE: IVec3 = IVec3::new(2, 0, 1);
+
+/// In a closed room with a crate in it.
+fn room(time: f64) -> (Sim, IVec3) {
+    let mut sim = Sim::new(1, 2);
+    sim.animals.spawning = false;
+    sim.time = time;
+    let feet = sim.player.pos.floor().as_ivec3();
+    for (x, y, z) in (-1..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-1..=3).map(move |z| (x, y, z)))) {
+        let inside = (0..3).contains(&x) && (0..2).contains(&y) && (0..3).contains(&z);
+        sim.world.set(feet + IVec3::new(x, y, z), if inside { Block::Air } else { Block::SpruceLog });
+    }
+    sim.world.set(feet + CRATE, Block::Crate);
+    (sim, feet)
+}
+
+fn wait(sim: &mut Sim, days: f64, fire: Option<IVec3>) {
+    for _ in 0..(days * DAY * 60.0) as u32 {
+        sim.vitals = Default::default();
+        if let Some(fire) = fire {
+            sim.world.set(fire, Block::LitCampfire);
+            sim.fires.insert(fire, 900.0);
+        }
+        sim.tick(&Input::default());
+    }
+}
+
+/// Click on the crate with a slot in hand.
+fn click(sim: &mut Sim, feet: IVec3, slot: usize) {
+    sim.inventory.select(slot);
+    let to: Vec3 = ((feet + CRATE).as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.tick(&Input::default());
+}
+
+#[test]
+fn all_food_goes_bad_in_a_warm_house() {
+    let (mut sim, feet) = room(DAY);
+    for item in FOOD {
+        sim.inventory.add(item, 5);
+    }
+    wait(&mut sim, 0.4, Some(feet + IVec3::new(0, 0, 2)));
+    assert!(FOOD.iter().all(|&i| sim.inventory.rot(i) > 0.02), "{:?}", sim.inventory);
+    wait(&mut sim, 8.0, Some(feet + IVec3::new(0, 0, 2)));
+    assert!(FOOD.iter().all(|&i| sim.inventory.count(i) == 0), "{:?}", sim.inventory);
+    assert_eq!(sim.inventory.count(Item::Rotten), 30);
+}
+
+#[test]
+fn an_unheated_shed_keeps_food_in_winter_and_a_warm_house_does_not() {
+    for (warm, rotten) in [(false, 0), (true, 8)] {
+        let (mut sim, feet) = room(WINTER + DAY);
+        sim.inventory.add(Item::RawMeat, 8);
+        click(&mut sim, feet, 0);
+        assert_eq!((sim.inventory.count(Item::RawMeat), sim.crates[&(feet + CRATE)].pile.count()), (0, 8));
+        wait(&mut sim, 2.0, warm.then_some(feet + IVec3::new(0, 0, 2)));
+        assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), rotten);
+        click(&mut sim, feet, 5);
+        assert_eq!((sim.inventory.count(Item::RawMeat), sim.inventory.count(Item::Rotten)), (8 - rotten, rotten));
+        assert!(sim.crates.is_empty());
+    }
+}
+
+#[test]
+fn a_crate_holds_one_kind_and_only_so_much() {
+    let (mut sim, feet) = room(DAY / 2.0);
+    sim.inventory.add(Item::Berries, CRATE_HOLDS + 5);
+    sim.inventory.add(Item::Grain, 3);
+    click(&mut sim, feet, 0);
+    assert_eq!(sim.inventory.count(Item::Berries), 5);
+    click(&mut sim, feet, 0);
+    assert_eq!(sim.inventory.count(Item::Berries), 5);
+    click(&mut sim, feet, 1);
+    assert_eq!((sim.inventory.count(Item::Berries), sim.inventory.count(Item::Grain)), (CRATE_HOLDS + 5, 3));
+    // Breaking it takes what's in it too.
+    click(&mut sim, feet, 1);
+    for _ in 0..90 {
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    assert_eq!(sim.world.at(feet + CRATE), Some(Block::Air));
+    assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Block(Block::Crate))), (3, 1));
+    assert!(sim.crates.is_empty());
+}
+
+#[test]
+fn the_oldest_is_eaten_first_and_goes_bad_first() {
+    let (mut sim, _) = room(DAY / 2.0);
+    sim.inventory.add(Item::Mushroom, 2);
+    wait(&mut sim, 0.2, None);
+    let old = sim.inventory.rot(Item::Mushroom);
+    assert!(old > 0.05, "{old}");
+    sim.inventory.add(Item::Mushroom, 3);
+    assert_eq!(sim.inventory.rot(Item::Mushroom), old);
+    sim.inventory.take(Item::Mushroom, 2);
+    assert_eq!(sim.inventory.rot(Item::Mushroom), 0.0);
+}
+
+#[test]
+fn saving_keeps_how_old_food_is() {
+    let (mut sim, feet) = room(DAY / 2.0);
+    sim.inventory.add(Item::Mushroom, 2);
+    sim.inventory.add(Item::Berries, 9);
+    click(&mut sim, feet, 1);
+    wait(&mut sim, 0.2, None);
+    sim.inventory.add(Item::Mushroom, 3);
+    let mut loaded = Sim::load(&sim.save(), 2).unwrap();
+    assert_eq!(loaded.crates, sim.crates);
+    assert_eq!(loaded.inventory.rot(Item::Mushroom), sim.inventory.rot(Item::Mushroom));
+    loaded.inventory.take(Item::Mushroom, 2);
+    assert_eq!((loaded.inventory.rot(Item::Mushroom), loaded.inventory.count(Item::Mushroom)), (0.0, 3));
+}

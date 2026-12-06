@@ -270,9 +270,9 @@ fn vitals(ui: &mut Painter, sim: &Sim) {
 
 /// A slot and the gap after it.
 const SLOT: f32 = 26.0;
-const RECIPE: Vec2 = Vec2::new(392.0, 16.0);
+const RECIPE: Vec2 = Vec2::new(392.0, 15.0);
 /// From one recipe to the next.
-const RECIPE_ROW: f32 = 16.0;
+const RECIPE_ROW: f32 = 15.0;
 const PANEL: Color = [14, 18, 22, 252];
 
 /// Where things are, in a window of some size.
@@ -323,9 +323,14 @@ fn is_in(p: Vec2, at: Vec2, size: Vec2) -> bool {
     p.cmpge(at).all() && p.cmplt(at + size).all()
 }
 
-/// `condition` is how much is left of a tool, 0 to 1.
-fn stack(ui: &mut Painter, at: Vec2, (item, count): (Item, u32), condition: Option<f32>) {
-    ui.boxed(at + Vec2::new(4.0, 2.0), Vec2::splat(16.0), Some(textures::icon(item)), [255; 4]);
+/// What food that's going bad looks like by the time it has.
+const STALE: Vec3 = Vec3::new(150.0, 180.0, 110.0);
+
+fn stack(ui: &mut Painter, sim: &Sim, at: Vec2, (item, count): (Item, u32)) {
+    // How much is left of a tool, 0 to 1.
+    let condition = sim.inventory.condition(item);
+    let [r, g, b] = Vec3::splat(255.0).lerp(STALE, sim.inventory.rot(item)).to_array().map(|c| c as u8);
+    ui.boxed(at + Vec2::new(4.0, 2.0), Vec2::splat(16.0), Some(textures::icon(item)), [r, g, b, 255]);
     if let Some(left) = condition.filter(|&left| left < 1.0) {
         let color = match left {
             l if l > 0.5 => GREEN,
@@ -370,7 +375,7 @@ fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Op
     if let Some(contents) = sim.inventory.slots()[i]
         && open.is_none_or(|o| o.moving != Some(i))
     {
-        stack(ui, at, contents, sim.inventory.condition(contents.0));
+        stack(ui, sim, at, contents);
     }
 }
 
@@ -396,12 +401,7 @@ fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
     let slots = sim.inventory.slots();
     if let Some(contents) = open.moving.and_then(|i| slots[i]) {
         // The cursor is on the middle of its picture.
-        stack(
-            ui,
-            (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0),
-            contents,
-            sim.inventory.condition(contents.0),
-        );
+        stack(ui, sim, (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0), contents);
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = slots[i]
     {

@@ -2,6 +2,7 @@ mod animals;
 mod app;
 mod audio;
 mod cold;
+mod crates;
 mod far;
 mod flakes;
 mod hud;
