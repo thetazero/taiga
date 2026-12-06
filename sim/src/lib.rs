@@ -280,7 +280,6 @@ impl Sim {
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
         self.inventory = Inventory::default();
-        self.heat = Heat::default();
         self.hands = Hands::default();
         self.death = None;
         self.sleep = None;

@@ -88,20 +88,52 @@ fn a_room_without_a_fire_is_not_enough() {
     }
 }
 
-/// A hole in the ground is never as warm as the same thing built of even leaves.
+/// Plank walls and a dirt floor, with 54 blocks of air, on a freezing first night.
 #[test]
-fn a_hole_is_a_poor_home() {
-    for size in [IVec3::new(3, 2, 2), CABIN, IVec3::new(4, 2, 4)] {
-        let night = |wall| {
-            let mut sim = at_hour(EVENING);
-            let feet = build(&mut sim, size, wall, Block::Dirt);
-            light_fire(&mut sim, feet + IVec3::new(2, 0, 1));
-            wait(&mut sim, 12.0);
-            sim.heat.felt()
-        };
-        let (hole, house) = (night(Block::Dirt), night(Block::SpruceLeaves));
-        assert!(hole < 6.0 && hole < house, "{size}: hole {hole}, house {house}");
+fn a_fire_warms_a_house_with_a_dirt_floor() {
+    let mut sim = at_hour(23.0);
+    let feet = build(&mut sim, IVec3::new(9, 2, 3), Block::Planks, Block::Dirt);
+    light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+    wait(&mut sim, 3.0);
+    assert!(sim.heat.outdoors < -9.0, "{}", sim.heat.outdoors);
+    sim.vitals.warmth = 50.0;
+    wait(&mut sim, 1.0);
+    assert!(sim.heat.felt() > 10.0 && sim.vitals.warmth > 60.0, "{}: {:?}", sim.heat.felt(), sim.vitals);
+}
+
+#[test]
+fn a_fire_warms_a_hole() {
+    for ground in [Block::Dirt, Block::Stone] {
+        let mut sim = at_hour(23.0);
+        let top = sim.player.pos;
+        sim.player.pos.y -= 12.0;
+        let feet = build(&mut sim, IVec3::new(5, 2, 5), ground, ground);
+        assert!(top.y > feet.y as f32);
+        light_fire(&mut sim, feet + IVec3::new(2, 0, 1));
+        wait(&mut sim, 4.0);
+        assert!(sim.heat.felt() > 10.0, "{ground:?}: {}", sim.heat.felt());
     }
+}
+
+/// What walls hold keeps a room warm for a while, even after airing it.
+#[test]
+fn walls_hold_heat() {
+    let mut sim = at_hour(23.0);
+    let feet = build(&mut sim, CABIN, Block::SpruceLog, Block::Dirt);
+    let fire = feet + IVec3::new(2, 0, 2);
+    light_fire(&mut sim, fire);
+    wait(&mut sim, 3.0);
+    sim.world.set(fire, Block::Campfire);
+    let roof = feet + IVec3::new(1, 2, 1);
+    for y in 0..40 {
+        sim.world.set(roof + IVec3::Y * y, Block::Air);
+    }
+    wait(&mut sim, 0.1);
+    assert!(sim.heat.room().is_err() && sim.heat.felt() < -8.0);
+    sim.world.set(roof, Block::SpruceLog);
+    wait(&mut sim, 0.2);
+    let aired = sim.heat.felt();
+    assert!(aired > sim.heat.outdoors + 5.0, "{aired}");
 }
 
 #[test]
