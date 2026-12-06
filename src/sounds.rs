@@ -176,6 +176,20 @@ fn touch(material: Material, weight: f32, random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// Two pieces clacking together in a hand that takes them up.
+fn pick_up(material: Material, random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.4);
+    let (frequency, decay) = match material {
+        Material::Stone => (random.between(1100.0, 1300.0), 0.012),
+        _ => (random.between(420.0, 500.0), 0.02),
+    };
+    add(&mut out, 0.0, &swish(random, 0.16, 1500.0), 0.3);
+    add(&mut out, 0.01, &knock(random, frequency, decay), 0.8);
+    // The second one higher, as it's the end of it.
+    add(&mut out, random.between(0.07, 0.09), &knock(random, frequency * 1.3, decay), 1.0);
+    out
+}
+
 /// A voice: a tone with overtones, at a frequency and loudness for each time.
 fn voice(random: &mut Random, length: f32, breath: f32, at: impl Fn(f32) -> (f32, f32)) -> Vec<f32> {
     let mut phase = 0.0;
@@ -342,7 +356,7 @@ pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![TreeFalls, Door, Strike, Bite, Howl, Growl, Yelp];
     for m in Material::ALL {
-        all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m)]);
+        all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m)]);
     }
     all
 }
@@ -356,6 +370,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Dig(m) => touch(m, 0.7, random),
         Sound::Break(m) => touch(m, 1.5, random),
         Sound::Place(m) => touch(m, 0.9, random),
+        Sound::PickUp(m) => pick_up(m, random),
         Sound::TreeFalls => tree_falls(random),
         Sound::Door => door(random),
         Sound::Strike => strike(random),
@@ -378,6 +393,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Dig(_) => (0.4, 32.0),
         Sound::Break(_) => (0.6, 32.0),
         Sound::Place(_) => (0.5, 32.0),
+        Sound::PickUp(_) => (0.5, 16.0),
         Sound::TreeFalls => (0.95, 80.0),
         Sound::Door => (0.4, 32.0),
         Sound::Strike => (0.6, 32.0),
