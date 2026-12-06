@@ -108,38 +108,48 @@ fn shade(in: BlockVertex, color: vec3f, normal: vec3f) -> vec3f {
 }
 
 // Seen at a glancing angle, water hides what's under it and mirrors the sky.
-fn glancing(direction: vec3f, normal: vec3f) -> f32 {
-    return pow(1.0 - min(abs(dot(direction, normal)), 1.0), 4.0);
+fn glancing(direction: vec3f) -> f32 {
+    return pow(1.0 - abs(direction.y), 4.0);
 }
 
-fn mirror_sky(color: vec3f, direction: vec3f, normal: vec3f) -> vec3f {
-    let mirrored = reflect(direction, normal);
-    let seen = sky(normalize(vec3f(mirrored.x, abs(mirrored.y), mirrored.z)));
-    return mix(color, seen, glancing(direction, normal) * 0.6);
+fn mirror_sky(color: vec3f, direction: vec3f) -> vec3f {
+    return mix(color, sky(vec3f(direction.x, abs(direction.y), direction.z)), glancing(direction) * 0.6);
 }
 
-// The slope of one set of waves: `wave` is its direction, as radians per block,
+// How high one set of waves is, -1 to 1: `wave` is its direction, as radians per block,
 // and it goes by `cycles` times before all ripples repeat, every 64 seconds.
-fn wave_slope(pos: vec2f, wave: vec2f, cycles: f32, steepness: f32, pixel: f32) -> vec2f {
-    // Waves too small to make out would flicker.
-    let visible = 1.0 - smoothstep(0.5, 2.0, pixel * length(wave));
-    let phase = dot(pos, wave) - globals.snow_and_ripples.y * cycles * 6.2831853 / 64.0;
-    return normalize(wave) * cos(phase) * steepness * visible;
+fn wave_height(pos: vec2f, wave: vec2f, cycles: f32, time: f32) -> f32 {
+    return sin(dot(pos, wave) - time * cycles * 6.2831853 / 64.0);
 }
 
-// Which way the rippling surface of water faces. `pixel` is how many blocks a pixel covers.
-fn ripple_normal(pos: vec2f, pixel: f32) -> vec3f {
-    // Like the textures, in squares of a sixteenth of a block, while those can be told apart.
-    let at = mix((floor(pos * 16.0) + 0.5) / 16.0, pos, smoothstep(0.05, 0.1, pixel));
-    // Bends the crests, so that they aren't straight lines.
-    let bent = at + 0.35 * sin(at.yx * vec2f(0.83, 0.71) + vec2f(0.0, 2.0)) + 0.6 * sin(at.yx * vec2f(0.19, -0.23));
-    var slope = wave_slope(bent, vec2f(1.1, 0.5), 17.0, 0.02, pixel);
-    slope += wave_slope(bent, vec2f(-0.9, 2.1), 25.0, 0.026, pixel);
-    slope += wave_slope(bent, vec2f(3.4, 1.9), 37.0, 0.032, pixel);
-    slope += wave_slope(bent, vec2f(-4.6, 1.3), 43.0, 0.032, pixel);
-    slope += wave_slope(bent, vec2f(2.3, -5.9), 49.0, 0.036, pixel);
-    slope += wave_slope(bent, vec2f(6.1, 6.7), 61.0, 0.03, pixel);
-    return normalize(vec3f(-slope.x, 1.0, -slope.y));
+fn hash(cell: vec2f) -> f32 {
+    let p = fract(cell * vec2f(0.1031, 0.1030));
+    let q = p + dot(p, p.yx + 33.33);
+    return fract((q.x + q.y) * q.x * 7.13);
+}
+
+// The shade of the ripples, in steps: flat is 0. They're dashes `width` blocks wide and
+// twice as long, like the specks in the textures.
+fn ripple_dashes(pos: vec2f, width: f32) -> f32 {
+    let row = floor(pos.y / width);
+    let dash = vec2f(floor(pos.x / width / 2.0 + hash(vec2f(row, 7.0))), row);
+    let at = (dash + 0.5) * vec2f(2.0, 1.0) * width;
+    // Moves in steps too, like an animated texture.
+    let time = floor(globals.snow_and_ripples.y * 8.0) / 8.0;
+    // Each bobs by itself, and waves go through them.
+    let bob = hash(dash + 0.5);
+    let cycles = 16.0 + floor(hash(dash.yx + 3.5) * 12.0);
+    var height = sin(6.2831853 * (bob + time * cycles / 64.0));
+    height += 0.5 * wave_height(at, vec2f(0.4, 1.3), 13.0, time) + 0.5 * wave_height(at, vec2f(-0.7, 0.9), 11.0, time);
+    return clamp(round(height * 0.9), -1.0, 1.0) + step(1.65, height);
+}
+
+// `pixel` is how many blocks a pixel covers. Dashes are as big as they need to be to be seen.
+fn ripples(pos: vec2f, pixel: f32) -> f32 {
+    let level = clamp(log2(pixel * 12.0), 0.0, 3.0);
+    let width = exp2(floor(level)) / 8.0;
+    let shade = mix(ripple_dashes(pos, width), ripple_dashes(pos, width * 2.0), smoothstep(0.7, 1.0, fract(level)));
+    return shade * (1.0 - smoothstep(0.3, 1.2, pixel));
 }
 
 // How far what's behind the water is from its surface, along the line of sight.
@@ -152,9 +162,6 @@ fn water_thickness(clip: vec4f, from_eye: vec3f) -> f32 {
     // Depth is inversely proportional to distance.
     return length(from_eye) * max(clip.z / max(depth, 1e-7) - 1.0, 0.0);
 }
-
-// Where the light on ripples comes from.
-const RIPPLE_LIGHT = vec2f(0.8, 0.6);
 
 @fragment
 fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
@@ -169,26 +176,24 @@ fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
 @fragment
 fn water_fragment(in: BlockVertex) -> @location(0) vec4f {
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
-    let face = normal_of(in.from_eye);
+    let normal = normal_of(in.from_eye);
     let pos = (globals.eye + in.from_eye).xz;
     let footprint = fwidth(pos);
     if !is_near(in.clip, in.from_eye) {
         discard;
     }
-    var normal = face;
-    // Not the sides.
-    if abs(face.y) > 0.5 {
-        normal = ripple_normal(pos, max(footprint.x, footprint.y)) * sign(face.y);
-    }
     let direction = normalize(in.from_eye);
-    let slope = normal.xz - face.xz;
-    let shaded = shade(in, color.rgb * (1.0 + 2.2 * dot(slope, RIPPLE_LIGHT)), face);
     var alpha = color.a;
     if globals.underwater == 0u {
         // Murky: the deeper, the less shows through.
         alpha = 1.0 - (1.0 - alpha) * exp(-water_thickness(in.clip, in.from_eye) * 0.5);
     }
-    return vec4f(mirror_sky(shaded, direction, normal), mix(alpha, 1.0, glancing(direction, normal) * 0.85));
+    var out = mirror_sky(shade(in, color.rgb, normal), direction);
+    // Not on the sides.
+    if abs(normal.y) > 0.5 {
+        out *= 1.0 + 0.08 * ripples(pos, max(footprint.x, footprint.y));
+    }
+    return vec4f(out, mix(alpha, 0.98, glancing(direction)));
 }
 
 struct FarVertex {
@@ -216,7 +221,7 @@ fn far_fragment(in: FarVertex) -> @location(0) vec4f {
     let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
     var color = mix(in.color.rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
     if in.color.a < 0.5 {
-        color = mirror_sky(color, normalize(in.from_eye), vec3f(0.0, 1.0, 0.0));
+        color = mirror_sky(color, normalize(in.from_eye));
     }
     return vec4f(add_fog(color, in.from_eye), 1.0);
 }
