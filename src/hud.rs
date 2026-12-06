@@ -182,7 +182,9 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
     ui.rect(middle.x - 4.0, middle.y, 9.0, 1.0, WHITE);
     ui.rect(middle.x, middle.y - 4.0, 1.0, 9.0, WHITE);
     if let Some(tool) = sim.hands.needs {
-        ui.centered(middle.y + 14.0, &format!("needs a {}", tool.name()), WHITE);
+        // Its picture.
+        let at = middle + Vec2::new(-7.0, 10.0);
+        ui.boxed(at, Vec2::splat(16.0), Some(textures::icon(tool)), [255, 255, 255, 150]);
     }
     if sim.hands.progress > 0.0 {
         ui.rect(middle.x - 20.0, middle.y + 10.0, 41.0, 3.0, SHADE);
