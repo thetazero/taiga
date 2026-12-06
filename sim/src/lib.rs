@@ -269,17 +269,8 @@ impl Sim {
         });
     }
 
-    /// After dying: start again with nothing, in the same world. That's the next morning, or if winter
-    /// won, late in the next summer.
+    /// After dying: start again with nothing, in the same world, at the same time.
     pub fn respawn(&mut self) {
-        let days = ((self.time - MORNING) / DAY).floor() + 1.0;
-        let next_year = (self.time / climate::YEAR).floor() + 1.0;
-        if self.season() == Season::Winter {
-            self.time = next_year * climate::YEAR + MORNING;
-            self.end_winter();
-        } else {
-            self.time = days * DAY + MORNING;
-        }
         self.player = Player::at(self.world.prepare_spawn());
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
@@ -290,16 +281,5 @@ impl Sim {
         self.death = None;
         self.sleep = None;
         self.treading = None;
-    }
-
-    /// Skip to when all that was left of winter is long gone.
-    fn end_winter(&mut self) {
-        self.world.snow_cover = 0.0;
-        for p in std::mem::take(&mut self.crops).into_keys() {
-            self.world.set(p, Block::Air);
-        }
-        for p in std::mem::take(&mut self.fires).into_keys() {
-            self.world.set(p, Block::Campfire);
-        }
     }
 }

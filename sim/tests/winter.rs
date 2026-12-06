@@ -227,10 +227,66 @@ fn winter_kills_the_unprepared() {
             sim.tick(&Input::default());
         }
         assert_eq!(sim.death, Some(if warm { "You starved." } else { "You froze to death." }));
+        let time = sim.time;
         sim.respawn();
-        assert!(sim.season() == Season::LateSummer && sim.time > YEAR && sim.winters == 0 && !sim.won);
+        assert!(sim.time == time && sim.winters == 0 && !sim.won);
         sim.tick(&Input::default());
-        assert!(sim.death.is_none() && sim.snowfall() == 0.0);
+        assert!(sim.death.is_none());
+    }
+}
+
+/// Everything that dying should leave as it was.
+fn world_state(sim: &Sim) -> impl PartialEq + std::fmt::Debug + use<> {
+    let sort = |mut all: Vec<String>| {
+        all.sort();
+        all
+    };
+    let blocks = sort(sim.world.changes().map(|c| format!("{c:?}")).collect());
+    let fires = sort(sim.fires.iter().map(|f| format!("{f:?}")).collect());
+    let crops = sort(sim.crops.iter().map(|(p, c)| format!("{p} {}", c.growth)).collect());
+    (sim.time, sim.world.snow_cover, blocks, fires, crops)
+}
+
+#[test]
+fn dying_in_winter_changes_nothing_else() {
+    let (mut sim, feet) = flat(WINTER + NOON);
+    house(&mut sim, feet, Block::SpruceLog, Block::Planks);
+    sow(&mut sim, feet + IVec3::X * 8, 0.5);
+    sim.world.snow_cover = 12.0;
+    run(&mut sim, 5.0);
+    sim.vitals.health = 0.0;
+    sim.tick(&Input::default());
+    assert!(sim.death.is_some() && !sim.fires.is_empty() && !sim.crops.is_empty());
+    let before = world_state(&sim);
+    sim.respawn();
+    assert!(sim.death.is_none() && world_state(&sim) == before);
+}
+
+#[test]
+fn deep_snow_does_not_move_or_bury_the_start() {
+    for seed in 1..8 {
+        // By the start, and from so far away that it isn't loaded.
+        for far in [false, true] {
+            let mut sim = Sim::new(seed, 4);
+            sim.animals.spawning = false;
+            let start = sim.player.pos;
+            sim.time = WINTER + NOON;
+            sim.world.snow_cover = 12.0;
+            if far {
+                sim.player.pos = sim.world.prepare(1000, 1000);
+            }
+            run(&mut sim, 5.0);
+            sim.vitals.health = 0.0;
+            sim.tick(&Input::default());
+            sim.respawn();
+            for _ in 0..300 {
+                sim.tick(&Input::default());
+                assert!(!sim.player.is_stuck(&sim.world), "{seed} {far}");
+            }
+            let pos = sim.player.pos;
+            assert!((pos.x, pos.z) == (start.x, start.z), "{seed} {far}: {start} to {pos}");
+            assert!(pos.y > start.y + 0.5 && pos.y < start.y + 5.0 && sim.death.is_none(), "{seed} {far}");
+        }
     }
 }
 

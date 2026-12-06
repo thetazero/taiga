@@ -56,8 +56,9 @@ fn a_night_outdoors_kills() {
     let mut sim = at_hour(EVENING);
     wait(&mut sim, 16.0);
     assert_eq!(sim.death, Some("You froze to death."));
+    let time = sim.time;
     sim.respawn();
-    assert!(sim.death.is_none() && (sim.hour() - 10.0).abs() < 0.01 && sim.day() == 2);
+    assert!(sim.death.is_none() && sim.time == time);
 }
 
 #[test]

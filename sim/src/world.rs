@@ -310,9 +310,19 @@ impl World {
             if !(WATER_LEVEL + 2..WATER_LEVEL + 10).contains(&ground) {
                 continue;
             }
-            let spawn = self.prepare(x, z);
-            if spawn.y as i32 == ground + 1 {
-                return spawn;
+            let spawn = self.prepare(x, z).floor();
+            let mut top = spawn.as_ivec3() - IVec3::Y;
+            while self.at(top).is_some_and(Block::is_snow) {
+                top.y -= 1;
+            }
+            if top.y == ground {
+                // The snow that should be there comes first, so that it doesn't bury whoever starts.
+                if self.has_snow() {
+                    let center = ChunkPos::of_block(x, z);
+                    self.grow_grass(center);
+                    self.settle_snow(center);
+                }
+                return self.prepare(x, z);
             }
         }
         self.prepare(0, 0)
