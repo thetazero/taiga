@@ -153,8 +153,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
             let mut light = face_light;
             if is_water {
-                // The surface is a bit below the top of the block.
-                if pos.y > center.y && blocks.get(p + IVec3::Y) != Block::Water {
+                // The surface is a bit below the top of the block. Below it, water fills whole blocks.
+                if pos.y > center.y && p.y == WATER_LEVEL {
                     pos -= Vec3::Y * 0.125;
                 }
             } else {

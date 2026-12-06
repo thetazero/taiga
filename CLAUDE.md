@@ -4,5 +4,5 @@ A cube-world survival game: get through a taiga winter. **Read `docs/design.md` 
 
 - **Rust, wgpu, winit. No Bevy** (the user's call, 2026-12-06).
 - **Simulation and rendering are split:** the simulation (`sim/`, its own crate) has no graphics in it, and the renderer (`src/`) only reads it.
-- Built so far: a taiga to walk around in, with a far view (`src/far.rs`), and surviving a night: heat (`sim/src/heat.rs`), digging and placing, foraging, crafting and saving; and snow (`sim/src/snow.rs`). The order of work is in `docs/design.md`.
+- Built so far: a taiga to walk around in, with a far view (`src/far.rs`), and surviving a night: heat (`sim/src/heat.rs`), digging and placing, foraging, crafting and saving; snow (`sim/src/snow.rs`); and water that floods what's dug (`sim/src/water.rs`). The order of work is in `docs/design.md`.
 - `cargo test --workspace` runs the tests. `cargo run --release -- --screenshot out.png --at X,Z --look YAW,PITCH` draws a frame without a window; `--save FILE`, `--hour HOUR` (past 24 for later days), `--snow LAYERS` and `--hud play` set the scene.
