@@ -69,7 +69,7 @@ pub struct Camera {
 impl Camera {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one.
     pub fn of_player(sim: &Sim, t: f32) -> Self {
-        let eye = sim.player.eye(t);
+        let eye = sim.eye(t);
         let p = eye.floor().as_ivec3();
         let in_water = sim.world.block(p.x, p.y, p.z) == Some(Block::Water);
         let mut fires: Vec<_> = sim.fires.keys().map(|p| p.as_vec3() + Vec3::new(0.5, 0.6, 0.5)).collect();
@@ -77,7 +77,7 @@ impl Camera {
         fires.truncate(MAX_FIRES);
         Self {
             eye,
-            direction: sim.player.look_direction(),
+            direction: sim.look_direction(),
             underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
             daylight: daylight(sim.hour(), climate::winteriness(sim.time)),
             fires,

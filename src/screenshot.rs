@@ -29,6 +29,8 @@ pub struct Options {
     dig: Option<f32>,
     /// How warm the player is, 0 to 100.
     warmth: Option<f32>,
+    /// How long the player has slept in the bed they look at, in seconds.
+    asleep: Option<f32>,
     hud: Option<Screen>,
     /// What they are, where, and which way they look, in degrees.
     animals: Vec<(Kind, f32, f32, f32)>,
@@ -60,6 +62,7 @@ impl Options {
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
+                "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
@@ -118,6 +121,13 @@ pub fn take(options: &Options) {
         while sim.hands.progress < progress {
             sim.tick(&Input { dig: true, ..Default::default() });
             assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
+        }
+        renderer.update(&sim);
+    }
+    if let Some(seconds) = options.asleep {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        while sim.sleep.as_ref().expect("the player can't sleep").time < seconds {
+            sim.tick(&Input::default());
         }
         renderer.update(&sim);
     }

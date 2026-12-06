@@ -44,6 +44,9 @@ pub const RED: Color = [240, 90, 75, 255];
 const GREEN: Color = [130, 190, 90, 255];
 pub const SHADE: Color = [10, 14, 18, 165];
 
+/// How long it takes a sleeper's eyes to fall shut, in seconds of the game, which go by fast.
+const SHUT: f32 = 24.0;
+
 pub const LETTER: f32 = 8.0;
 
 /// Draws in units of `scale` pixels, from the top left.
@@ -132,7 +135,11 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         return ui.out;
     }
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
-    if sim.death.is_none() && !sim.won && matches!(screen, Screen::Playing) {
+    if let Some(sleep) = &sim.sleep {
+        // Their eyes fall shut, almost.
+        let shut = (sleep.time / SHUT).min(1.0);
+        ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
+    } else if sim.death.is_none() && !sim.won && matches!(screen, Screen::Playing) {
         aim(&mut ui, sim, view_proj);
     }
     // A flash of red where a wolf bit.
@@ -265,9 +272,9 @@ fn vitals(ui: &mut Painter, sim: &Sim) {
 
 /// A slot and the gap after it.
 const SLOT: f32 = 26.0;
-const RECIPE: Vec2 = Vec2::new(392.0, 17.0);
+const RECIPE: Vec2 = Vec2::new(392.0, 16.0);
 /// From one recipe to the next.
-const RECIPE_ROW: f32 = 17.0;
+const RECIPE_ROW: f32 = 16.0;
 const PANEL: Color = [14, 18, 22, 252];
 
 /// Where things are, in a window of some size.
@@ -416,10 +423,10 @@ fn crafting(ui: &mut Painter, sim: &Sim, layout: &Layout, selected: usize) {
         if i == selected {
             ui.boxed(at, RECIPE, None, [70, 80, 60, 255]);
         }
-        ui.boxed(at + Vec2::new(6.0, 1.0), Vec2::splat(16.0), Some(textures::icon(recipe.makes.0)), [255; 4]);
-        ui.text(at.x + 30.0, at.y + 5.0, &amount(recipe.makes), color);
+        ui.boxed(at + Vec2::new(7.0, 1.0), Vec2::splat(14.0), Some(textures::icon(recipe.makes.0)), [255; 4]);
+        ui.text(at.x + 30.0, at.y + 4.0, &amount(recipe.makes), color);
         let needs: Vec<_> = recipe.needs.iter().map(|&n| amount(n)).collect();
-        ui.text(at.x + 150.0, at.y + 5.0, &format!("from {}", needs.join(", ")), color);
+        ui.text(at.x + 150.0, at.y + 4.0, &format!("from {}", needs.join(", ")), color);
     }
 }
 
