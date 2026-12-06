@@ -40,6 +40,8 @@ pub struct Hands {
     taking_from: Option<IVec3>,
     until_next_hit: f32,
     until_dig_sound: f32,
+    /// Whether the dig button picked something up since it was pressed. Until it's let go, it doesn't dig.
+    picking_up: bool,
 }
 
 impl Hands {
@@ -211,9 +213,15 @@ impl Sim {
             self.strike(i);
         }
         self.hands.needs = None;
+        self.hands.picking_up &= input.dig;
         match target {
             _ if animal.is_some() => (self.hands.digging, self.hands.progress) = (None, 0.0),
-            Some(Target { pos, .. }) if input.dig => self.dig(pos),
+            Some(Target { pos, .. }) if input.dig && self.sticks_out(pos) => {
+                (self.hands.digging, self.hands.progress) = (None, 0.0);
+                self.hands.picking_up = true;
+                self.pick_up(pos);
+            }
+            Some(Target { pos, .. }) if input.dig && !self.hands.picking_up => self.dig(pos),
             _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
         }
 
@@ -224,6 +232,24 @@ impl Sim {
             self.hands.until_next_use = PLACE_INTERVAL;
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
+        }
+    }
+
+    /// Whether there are rocks or sticks here that snow doesn't cover.
+    fn sticks_out(&self, pos: IVec3) -> bool {
+        // Rocks are higher than a layer of snow, but not than two.
+        self.world.at(pos).is_some_and(Block::is_litter) && self.world.buried(pos) <= 1
+    }
+
+    /// Take rocks or sticks off the ground, unless there's no room for them.
+    fn pick_up(&mut self, pos: IVec3) {
+        let Some(block) = self.world.at(pos) else { return };
+        if !drops(block, pos).iter().all(|&(item, _)| self.inventory.has_room_for(item)) {
+            return;
+        }
+        self.block_noise(Sound::PickUp, block, pos);
+        for (item, batch) in self.gather(pos, block) {
+            self.inventory.add_food(item, batch);
         }
     }
 
@@ -378,6 +404,9 @@ impl Sim {
                     self.block_noise(Sound::Place, Block::LitCampfire, pos);
                 }
                 return;
+            }
+            if block.is_litter() && pressed {
+                return self.pick_up(pos);
             }
             let only_dug = block.is_tall_grass()
                 || block.snowy_grass().is_some()

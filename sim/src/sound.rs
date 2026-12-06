@@ -26,6 +26,8 @@ pub enum Sound {
     Dig(Material),
     Break(Material),
     Place(Material),
+    /// Rocks or sticks are taken off the ground.
+    PickUp(Material),
     TreeFalls,
     Door,
     /// An animal is hit.

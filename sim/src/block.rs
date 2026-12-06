@@ -343,6 +343,11 @@ impl Block {
             || self.is_crop()
     }
 
+    /// Rocks or sticks lying on the ground.
+    pub fn is_litter(self) -> bool {
+        matches!(self, Block::Pebbles | Block::Sticks)
+    }
+
     /// Whether snow falls past it and lies around it, in the same cell. Sticks it buries for good.
     pub fn stands_in_snow(self) -> bool {
         let grass = self.is_tall_grass() || self.snowy_grass().is_some();
