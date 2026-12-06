@@ -20,6 +20,8 @@ Here you survive winter in a massive taiga: cold, hunger, storms, snow and wolve
 - No tethers or beacons to keep refueling: a grindy chore.
 - Two Minecraft problems to avoid: placing blocks makes mobs trivial, and living in a hole is the best strategy. Making stone hard to break pushes people onto the surface or into caves, which are both good.
 - You build with wood, mud, clay and leaves.
+- No punching trees. Sticks fall from trees and lie on the ground, breaking tall grass gives fiber, and a hatchet is made of sticks, fiber and rocks (see "Early game").
+- Tools wear out. Remaking a hatchet is fine; grinding for hours to explore one more chunk isn't.
 - Order of work: blocks, rendering and player movement first, to be walking around as soon as possible; then the more complex mechanics.
 
 ## v0
@@ -47,6 +49,16 @@ After the user's first step, a block world to walk around in:
 3. Snow
 4. Hunting and wolves
 5. Farming and the full winter
+
+## Early game
+
+Suggested by Claude and agreed to by the user, except for what's under "Decided by the user":
+
+- Bare hands gather sticks, rocks, fiber and berries, and dig soft things: leaves, mud, clay. They can't break trunks at all.
+- The first night can be survived without a hatchet, roughly: a stick fire, which burns fast, in a hut of leaves and mud.
+- The hatchet gets you logs. The pick and shovel are made from the same ingredients.
+- Chopping a trunk fells the whole tree.
+- Winter: snow buries the sticks and the grass dies back, so it pays to stock up in autumn. Nobody is ever stuck, though: a few sticks still drop on top of the snow, more after storms, and dead grass still gives a little fiber.
 
 ## Snow
 

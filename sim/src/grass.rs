@@ -72,7 +72,7 @@ impl Block {
 }
 
 /// Whether tall grass grows in a column, if the ground there is grassy: in some places densely.
-fn grows(seed: u32, x: i32, z: i32) -> bool {
+pub(crate) fn grows(seed: u32, x: i32, z: i32) -> bool {
     let density = 0.35 + 0.8 * noise(seed ^ 0x6A, x as f32 / 20.0, z as f32 / 20.0);
     hash01(seed ^ 0x6B, x, z) < density.clamp(0.05, 0.85)
 }

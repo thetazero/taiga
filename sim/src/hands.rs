@@ -1,9 +1,10 @@
 //! What the player does with their hands: dig, pick, place, eat and tend fires.
 
 use crate::chunk::HEIGHT;
+use crate::grass::grows;
 use crate::item::Item;
+use crate::litter::Litter;
 use crate::noise::hash;
-use crate::rocks::Rocks;
 use crate::{Block, Input, Sim, TICK};
 use glam::{IVec3, Vec3};
 
@@ -13,6 +14,8 @@ const REACH: f32 = 5.0;
 const PLACE_INTERVAL: f32 = 0.14;
 /// Seconds between hits.
 const HIT_INTERVAL: f32 = 0.5;
+/// Seconds to chop through a tree, per block of its height.
+const FELL_TIME: f32 = 0.3;
 /// How much grain a flatbread takes.
 const GRAIN_PER_BREAD: u32 = 2;
 /// The most a campfire holds, in seconds: more than a night.
@@ -23,6 +26,8 @@ pub struct Hands {
     digging: Option<IVec3>,
     /// How far along that is, 0 to 1.
     pub progress: f32,
+    /// The tool that what's being dug can't be dug without, if it's missing.
+    pub needs: Option<Item>,
     use_held: bool,
     until_next_use: f32,
     until_next_hit: f32,
@@ -35,13 +40,13 @@ pub struct Target {
     pub front: IVec3,
 }
 
-/// Seconds to dig a block, by hand, and the tool that helps and how long it takes with that.
+/// Seconds to dig a block, by hand, which may be forever, and the tool that helps and how long it takes with that.
 fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
     match block {
         // Meant to be hopeless by hand.
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
-        Block::SpruceLog | Block::BirchLog => (2.5, Some((Item::Axe, 0.7))),
-        Block::Planks | Block::Fence | Block::Door | Block::OpenDoor => (1.0, Some((Item::Axe, 0.35))),
+        Block::SpruceLog | Block::BirchLog => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
+        Block::Planks | Block::Fence | Block::Door | Block::OpenDoor => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
@@ -51,14 +56,22 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
     }
 }
 
+/// How much fiber dead grass gives.
+fn dead_fiber(p: IVec3) -> u32 {
+    u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2))
+}
+
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air | Block::Water => vec![],
         // Wild barley is some of the grass that's going to seed.
         Block::TallGrass5 | Block::TallGrassTop5 => {
-            vec![(Item::Grain, u32::from(hash(0xBA, p.x, p.z).is_multiple_of(2)))]
+            vec![(Item::Grain, u32::from(hash(0xBA, p.x, p.z).is_multiple_of(2))), (Item::Fiber, 2)]
         }
-        _ if block.is_tall_grass() || block.snowy_grass().is_some() => vec![],
+        Block::TallGrass4 | Block::TallGrassTop4 => vec![(Item::Fiber, 2)],
+        Block::TallGrass3 => vec![(Item::Fiber, 1)],
+        _ if block.is_tall_grass() => vec![],
+        _ if block.snowy_grass().is_some() => vec![(Item::Fiber, dead_fiber(p))],
         Block::RipeBarley => vec![(Item::Grain, 3)],
         _ if block.is_crop() => vec![(Item::Grain, 1)],
         Block::Soil => vec![(Item::Block(Block::Dirt), 1)],
@@ -75,6 +88,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::BareBush => vec![(Item::Stick, 1)],
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
+        Block::Sticks => vec![(Item::Stick, 2)],
         _ => vec![(Item::Block(block), 1)],
     }
 }
@@ -118,9 +132,19 @@ impl Sim {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
         for Step { mut front, pos, enters, leaves } in march(eye, dir, REACH) {
             let block = self.world.at(pos)?;
+            // Sticks on snow that's less than a block.
+            let above = pos + IVec3::Y;
+            if block.is_thin_snow()
+                && self.world.at(above) == Some(Block::Sticks)
+                && Litter::at(&self.world, above).is_some_and(|l| l.is_hit(eye, dir, REACH))
+            {
+                return Some(Target { pos: above, front: above });
+            }
             let hit = match block {
                 Block::Air | Block::Water => false,
-                Block::Pebbles => Rocks::at(pos).is_hit(eye, dir, REACH),
+                Block::Pebbles | Block::Sticks => {
+                    Litter::at(&self.world, pos).is_some_and(|l| l.is_hit(eye, dir, REACH))
+                }
                 _ if block.is_thin_snow() || block.is_tall_grass() => {
                     // Over the top of it, or down onto it, or into its side.
                     let top = pos.y as f32 + block.height();
@@ -149,6 +173,7 @@ impl Sim {
             self.hands.until_next_hit = HIT_INTERVAL;
             self.strike(i);
         }
+        self.hands.needs = None;
         match target {
             _ if animal.is_some() => (self.hands.digging, self.hands.progress) = (None, 0.0),
             Some(Target { pos, .. }) if input.dig => self.dig(pos),
@@ -171,11 +196,29 @@ impl Sim {
             (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
         }
         let (by_hand, tool) = dig_time(block);
-        let time = tool.filter(|t| self.inventory.count(t.0) > 0).map_or(by_hand, |t| t.1);
+        let tree = self.world.tree_at(pos);
+        let with = tool.filter(|t| self.inventory.count(t.0) > 0);
+        let time = match (with, &tree) {
+            (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
+            (Some((_, time)), None) => time,
+            (None, _) => by_hand,
+        };
+        if time.is_infinite() {
+            self.hands.needs = tool.map(|t| t.0);
+        }
         self.hands.progress += TICK / time;
         if self.hands.progress >= 1.0 {
             (self.hands.digging, self.hands.progress) = (None, 0.0);
-            self.gather(pos, block);
+            let uses = match tree {
+                Some(tree) => self.fell(&tree),
+                None => {
+                    self.gather(pos, block);
+                    1
+                }
+            };
+            if let Some((tool, _)) = with {
+                self.inventory.wear(tool, uses);
+            }
         }
     }
 
@@ -189,6 +232,10 @@ impl Sim {
         for (item, count) in drops(block, pos) {
             self.inventory.add(item, count);
         }
+        // In winter, dead grass comes off along with the turf, however deep the snow was.
+        if block == Block::Grass && self.world.has_snow() && grows(self.world.seed(), pos.x, pos.z) {
+            self.inventory.add(Item::Fiber, dead_fiber(pos));
+        }
         let left = match (block.snow(), block.snowy_grass()) {
             (Some((layers, packed)), _) => Block::of_snow(layers - 1, packed),
             (_, Some(layers)) => Block::of_snow(layers, false),
@@ -198,7 +245,8 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         let above = pos + IVec3::Y;
-        let falls = |b: Block| b.is_plant() || b.is_thin_snow();
+        // Sticks have come down by themselves.
+        let falls = |b: Block| (b.is_plant() && b != Block::Sticks) || b.is_thin_snow();
         if !left.is_solid() && self.world.at(above).is_some_and(falls) {
             self.world.set(above, Block::Air);
         }
@@ -273,6 +321,12 @@ impl Sim {
             target.pos.y -= i32::from(self.under_grass_top(target.pos).is_some());
             target.front = target.pos;
         }
+        // In place of sticks, or of the snow they lie on.
+        if self.world.at(target.pos) == Some(Block::Sticks) {
+            let on_snow = self.world.at(target.pos - IVec3::Y).is_some_and(Block::is_thin_snow);
+            target.pos.y -= i32::from(on_snow);
+            target.front = target.pos;
+        }
         if block == Block::Snow1 {
             return self.place_layer(target);
         }
@@ -302,7 +356,7 @@ impl Sim {
         let pos = if on_snow { target.pos } else { target.front };
         let block = match self.world.at(pos) {
             Some(b)
-                if (b == Block::Air || b.is_tall_grass())
+                if (b == Block::Air || b == Block::Sticks || b.is_tall_grass())
                     && self.world.at(pos - IVec3::Y).is_some_and(Block::is_solid) =>
             {
                 Block::Snow1

@@ -34,6 +34,9 @@ impl Sim {
                 line(format_args!("slot {i} {count} {}", item.name()));
             }
         }
+        for (item, uses) in self.inventory.worn() {
+            line(format_args!("worn {uses} {}", item.name()));
+        }
         line(format_args!("selected {}", self.inventory.selected()));
         for (p, fuel) in &self.fires {
             line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
@@ -136,6 +139,10 @@ impl Sim {
             "item" => {
                 let (count, name) = rest.split_once(' ')?;
                 self.inventory.add(Item::named(name)?, count.parse().ok()?);
+            }
+            "worn" => {
+                let (uses, name) = rest.split_once(' ')?;
+                self.inventory.set_worn(Item::named(name)?, uses.parse().ok()?);
             }
             "selected" => self.inventory.select(rest.parse().ok()?),
             "fire" => {

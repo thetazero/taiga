@@ -58,13 +58,13 @@ impl Heights {
     }
 }
 
-/// Whether snow falls through it, to the ground.
+/// Whether snow falls through it, to the ground, and buries it.
 fn lets_snow_by(block: Block) -> bool {
-    block == Block::Air || block.is_tall_grass()
+    block == Block::Air || block == Block::Sticks || block.is_tall_grass()
 }
 
 impl World {
-    /// The highest y in a column that isn't air, or grass, which snow buries.
+    /// The highest y in a column that isn't air, or something that snow buries.
     fn highest(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return 0 };
         let (x, z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
@@ -303,7 +303,12 @@ impl World {
                 }
                 _ if layers < 0 => return,
                 // Fresh snow hides a trail.
-                Some((n, _)) if n < 8 => self.set_snow(top, Block::of_snow(n + 1, false)),
+                Some((n, _)) if n < 8 => {
+                    self.set_snow(top, Block::of_snow(n + 1, false));
+                    if self.at(top + IVec3::Y) == Some(Block::Sticks) {
+                        self.set_snow(top + IVec3::Y, Block::Air);
+                    }
+                }
                 _ => {
                     top.y += 1;
                     let Some(was) = self.at(top).filter(|&b| block.is_solid() && lets_snow_by(b)) else { return };

@@ -1,0 +1,282 @@
+//! From nothing to logs: sticks, fiber, and a hatchet that wears out.
+
+use glam::{IVec3, Vec3};
+use taiga_sim::climate::WINTER;
+use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, RECIPES, Sim};
+
+const RADIUS: i32 = 4;
+const DIG: Input = Input { dig: true, ..IDLE };
+const USE: Input = Input { use_held: true, ..IDLE };
+const IDLE: Input = Input { walk: glam::Vec2::ZERO, jump: false, run: false, dig: false, use_held: false };
+
+fn start() -> Sim {
+    let mut sim = Sim::new(1, RADIUS);
+    sim.animals.spawning = false;
+    run(&mut sim, 1, &IDLE);
+    while !sim.world.is_settled() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        run(&mut sim, 1, &IDLE);
+    }
+    run(&mut sim, 60, &IDLE);
+    sim
+}
+
+fn run(sim: &mut Sim, ticks: u32, input: &Input) {
+    for _ in 0..ticks {
+        (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+        sim.tick(input);
+    }
+}
+
+fn look_at(sim: &mut Sim, p: Vec3) {
+    let to = (p - sim.player.eye(1.0)).normalize();
+    sim.player.pitch = to.y.asin();
+    sim.player.yaw = to.x.atan2(-to.z);
+}
+
+/// Everywhere near the player that a block is.
+fn find(sim: &Sim, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
+    let mut all = Vec::new();
+    for pos in ChunkPos::containing(sim.player.pos).within(RADIUS - 1) {
+        let chunk = sim.world.chunk(pos).unwrap();
+        for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            all.extend(
+                (0..256).filter(|&y| is(chunk.get(x, y, z))).map(|y| IVec3::new(pos.x * 16 + x, y, pos.z * 16 + z)),
+            );
+        }
+    }
+    all
+}
+
+/// Stand right next to a block, on a platform, with nothing in between. Returns where the feet are.
+fn stand_next_to(sim: &mut Sim, p: IVec3) -> IVec3 {
+    let feet = p + IVec3::X * 2;
+    for x in -1..=1 {
+        sim.world.set(feet + IVec3::new(x, -1, 0), Block::Dirt);
+        for y in 0..3 {
+            if x < 1 {
+                sim.world.set(feet + IVec3::new(x, y, 0), Block::Air);
+            }
+        }
+    }
+    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    run(sim, 30, &IDLE);
+    look_at(sim, p.as_vec3() + 0.5);
+    feet
+}
+
+fn flat(sim: &mut Sim) -> IVec3 {
+    let middle = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+        for y in -3..20 {
+            sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
+        }
+    }
+    run(sim, 60, &IDLE);
+    middle
+}
+
+fn recipe(item: Item) -> &'static taiga_sim::item::Recipe {
+    RECIPES.iter().find(|r| r.makes.0 == item).unwrap()
+}
+
+#[test]
+fn from_nothing_to_logs() {
+    let mut sim = start();
+    let middle = flat(&mut sim);
+    // What bare hands gather.
+    for (block, times) in [(Block::Sticks, 1), (Block::Pebbles, 1), (Block::TallGrass3, 3)] {
+        for _ in 0..times {
+            let p = middle + IVec3::X;
+            sim.world.set(p, block);
+            look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, 0.02, 0.5));
+            // Litter has gaps, so sweep over it.
+            for i in 0..256 {
+                look_at(&mut sim, p.as_vec3() + Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0);
+                if sim.target().is_some_and(|t| t.pos == p) {
+                    break;
+                }
+            }
+            assert_eq!(sim.target().unwrap().pos, p, "{block:?}");
+            run(&mut sim, 10, &DIG);
+            assert_ne!(sim.world.at(p), Some(block));
+            run(&mut sim, 1, &IDLE);
+        }
+    }
+    assert!(sim.inventory.craft(recipe(Item::Hatchet)), "{:?}", sim.inventory);
+
+    let trunk = find(&sim, Block::is_log);
+    let log = *trunk.iter().find(|&&p| sim.world.at(p - IVec3::Y).is_some_and(|b| !b.is_log())).unwrap() + IVec3::Y;
+    let of_tree = trunk.iter().filter(|p| (p.x, p.z) == (log.x, log.z)).count() as u32;
+    let others = trunk.len() as u32 - of_tree;
+    stand_next_to(&mut sim, log);
+    let kind = Item::Block(sim.world.at(log).unwrap());
+    assert_eq!(sim.target().unwrap().pos, log);
+
+    assert!(sim.inventory.take(Item::Hatchet, 1));
+    run(&mut sim, 60 * 60, &DIG);
+    assert_eq!((sim.inventory.count(kind), sim.hands.needs), (0, Some(Item::Hatchet)));
+
+    sim.inventory.add(Item::Hatchet, 1);
+    run(&mut sim, 60 * 6, &DIG);
+    assert_eq!(sim.inventory.count(kind), of_tree, "the whole tree");
+    let left = find(&sim, Block::is_log).iter().filter(|p| (p.x, p.z) == (log.x, log.z)).count();
+    assert_eq!(left, 0);
+    assert!(others > 0 && find(&sim, Block::is_log).len() > 100, "the others still stand");
+    assert!(sim.inventory.condition(Item::Hatchet).unwrap() < 1.0);
+}
+
+#[test]
+fn a_felled_tree_leaves_the_others_alone() {
+    let mut sim = start();
+    let logs = find(&sim, Block::is_log);
+    let log = logs[10];
+    // A leaf that was built with.
+    let built = log + IVec3::Z;
+    sim.world.set(built, Block::SpruceLeaves);
+    stand_next_to(&mut sim, log);
+    sim.inventory.add(Item::Hatchet, 1);
+    let before = find(&sim, Block::is_leaves).len();
+    run(&mut sim, 60 * 6, &DIG);
+    let after = find(&sim, Block::is_leaves).len();
+    assert_eq!(sim.world.at(built), Some(Block::SpruceLeaves));
+    assert!((1..200).contains(&(before - after)), "{before} {after}");
+}
+
+#[test]
+fn tools_wear_out() {
+    let mut inventory = Inventory::default();
+    inventory.add(Item::Shovel, 2);
+    let durability = Item::Shovel.durability().unwrap();
+    assert_eq!((inventory.condition(Item::Shovel), inventory.condition(Item::Stick)), (Some(1.0), None));
+    inventory.wear(Item::Shovel, durability / 2);
+    assert_eq!((inventory.condition(Item::Shovel), inventory.count(Item::Shovel)), (Some(0.5), 2));
+    inventory.wear(Item::Shovel, durability);
+    assert_eq!((inventory.condition(Item::Shovel), inventory.count(Item::Shovel)), (Some(1.0), 1));
+    inventory.wear(Item::Shovel, durability);
+    assert_eq!(inventory.count(Item::Shovel), 0);
+
+    let mut sim = start();
+    sim.inventory.add(Item::Hatchet, 1);
+    sim.inventory.wear(Item::Hatchet, 9);
+    let save = sim.save();
+    let loaded = Sim::load(&save, 1).unwrap().inventory;
+    assert_eq!(loaded.condition(Item::Hatchet), sim.inventory.condition(Item::Hatchet));
+    // What it used to be called.
+    let old = Sim::load(&save.replace("1 hatchet", "1 stone axe"), 1).unwrap().inventory;
+    assert_eq!(old.count(Item::Hatchet), 1);
+}
+
+/// Sticks that fall in a while, with none lying about before.
+fn fallen(sim: &mut Sim, seconds: u32) -> Vec<IVec3> {
+    for p in find(sim, |b| b == Block::Sticks) {
+        sim.world.set(p, Block::Air);
+    }
+    run(sim, 60 * seconds, &IDLE);
+    find(sim, |b| b == Block::Sticks)
+}
+
+#[test]
+fn sticks_keep_falling() {
+    let mut sim = start();
+    let sticks = fallen(&mut sim, 180);
+    assert!(sticks.len() > 10, "{}", sticks.len());
+    for p in sticks {
+        let sky = (p.y + 1..256).any(|y| sim.world.block(p.x, y, p.z).unwrap().is_leaves());
+        assert!(sky && sim.world.at(p - IVec3::Y).unwrap().is_solid());
+    }
+}
+
+#[test]
+fn snow_buries_sticks_but_a_few_fall_on_it() {
+    let mut sim = start();
+    let before = find(&sim, |b| b == Block::Sticks).len();
+    sim.time = WINTER;
+    sim.world.snow_cover = 5.0;
+    run(&mut sim, 200, &IDLE);
+    let after = find(&sim, |b| b == Block::Sticks).len();
+    assert!(after < before / 2, "{before} {after}");
+
+    let fell = fallen(&mut sim, 240);
+    assert!(fell.iter().any(|&p| sim.world.at(p - IVec3::Y).unwrap().is_snow()), "{}", fell.len());
+}
+
+#[test]
+fn sticks_lie_on_snow() {
+    let mut sim = start();
+    flat(&mut sim);
+    sim.world.snow_cover = 3.0;
+    run(&mut sim, 60, &IDLE);
+    let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+    assert!(sim.world.at(p).unwrap().is_thin_snow());
+    let sticks = p + IVec3::Y;
+    let lay = |sim: &mut Sim| sim.world.set(sticks, Block::Sticks);
+
+    // They can be picked up from where they're seen.
+    lay(&mut sim);
+    let height = sim.world.at(p).unwrap().height();
+    let hit = (0..256).find(|i| {
+        let cell = Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0;
+        look_at(&mut sim, p.as_vec3() + Vec3::Y * height + cell);
+        sim.target().unwrap().pos == sticks
+    });
+    assert!(hit.is_some());
+    run(&mut sim, 1, &USE);
+    assert_eq!((sim.world.at(sticks), sim.inventory.count(Item::Stick)), (Some(Block::Air), 2));
+
+    // They come down as it melts.
+    lay(&mut sim);
+    sim.world.snow_cover = 0.0;
+    run(&mut sim, 60, &IDLE);
+    assert_eq!((sim.world.at(sticks), sim.world.at(p)), (Some(Block::Air), Some(Block::Sticks)));
+
+    // More snow buries them.
+    sim.world.snow_cover = 2.0;
+    run(&mut sim, 60, &IDLE);
+    assert!(sim.world.at(p).unwrap().is_snow());
+    lay(&mut sim);
+    sim.world.snow_cover = 4.0;
+    run(&mut sim, 60, &IDLE);
+    assert_eq!(sim.world.at(sticks), Some(Block::Air));
+}
+
+/// However deep the snow, there's fiber for a hatchet in the turf.
+#[test]
+fn dead_grass_gives_a_little_fiber() {
+    let mut sim = start();
+    let turf: Vec<_> = find(&sim, |b| b == Block::Grass);
+    sim.world.snow_cover = 12.0;
+    run(&mut sim, 200, &IDLE);
+    for p in turf.into_iter().step_by(40).take(30) {
+        for y in 1..5 {
+            sim.world.set(p + IVec3::Y * y, Block::Air);
+        }
+        sim.player.pos = p.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
+        run(&mut sim, 1, &IDLE);
+        look_at(&mut sim, p.as_vec3() + 0.5);
+        run(&mut sim, 60, &DIG);
+        run(&mut sim, 1, &IDLE);
+    }
+    assert!(sim.inventory.count(Item::Fiber) >= 3, "{:?}", sim.inventory);
+}
+
+/// The first night, without a hatchet.
+#[test]
+fn a_stick_fire_in_a_hut_of_leaves_lasts_a_night() {
+    let mut sim = start();
+    sim.time = 18.0 / 24.0 * DAY;
+    let feet = sim.player.pos.floor().as_ivec3();
+    for (x, y, z) in (-1..4).flat_map(|x| (-1..3).flat_map(move |y| (-1..4).map(move |z| (x, y, z)))) {
+        let inside = (0..3).contains(&x) && (0..2).contains(&y) && (0..3).contains(&z);
+        let wall = if y < 0 { Block::Dirt } else { Block::SpruceLeaves };
+        sim.world.set(feet + IVec3::new(x, y, z), if inside { Block::Air } else { wall });
+    }
+    let fire = feet + IVec3::new(2, 0, 2);
+    sim.world.set(fire, Block::LitCampfire);
+    let sticks = 32.0;
+    sim.fires.insert(fire, sticks * Item::Stick.fuel().unwrap());
+    for _ in 0..(16.0 / 24.0 * DAY * 60.0) as u32 {
+        sim.tick(&IDLE);
+    }
+    assert!(sim.death.is_none(), "{:?}", sim.vitals);
+}
