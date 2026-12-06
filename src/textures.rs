@@ -53,6 +53,8 @@ enum Layer {
     FenceIcon,
     GateIcon,
     BedIcon,
+    CrateIcon,
+    Rotten,
     Straw,
     Blanket,
     Linen,
@@ -103,7 +105,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 87] = [
+const LAYERS: [Layer; 89] = [
     Water,
     Stone,
     Gravel,
@@ -148,6 +150,8 @@ const LAYERS: [Layer; 87] = [
     FenceIcon,
     GateIcon,
     BedIcon,
+    CrateIcon,
+    Rotten,
     Straw,
     Blanket,
     Linen,
@@ -224,7 +228,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::DeadLog | Block::DeadLogX | Block::DeadLogZ => pick(DeadEnd, DeadBark, DeadEnd),
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
-        Block::Planks | Block::Fence | Block::Gate | Block::OpenGate => Planks,
+        Block::Planks | Block::Fence | Block::Gate | Block::OpenGate | Block::Crate => Planks,
         Block::Door | Block::OpenDoor => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
@@ -325,6 +329,7 @@ pub fn icon(item: Item) -> u8 {
         Item::Block(Block::Bed) => BedIcon,
         Item::Block(Block::ThinBirchLog) => ThinBirchIcon,
         Item::Block(Block::ThinSpruceLog) => ThinSpruceIcon,
+        Item::Block(Block::Crate) => CrateIcon,
         Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
@@ -339,6 +344,7 @@ pub fn icon(item: Item) -> u8 {
         Item::RoastMeat => RoastMeat,
         Item::Grain => Grain,
         Item::Flatbread => Flatbread,
+        Item::Rotten => Rotten,
     };
     layer as u8
 }
@@ -369,6 +375,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         GateIcon => ["", "b      b", "bBBBBBBb", "b  bb  b", "b  bb  b", "bBBBBBBb", "b      b", "b      b"],
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
         BedIcon => ["", "b       ", "b       ", "bcc    b", "bccGgGgb", "bMMgGgGb", "bBBBBBBb", "b      b"],
+        CrateIcon => ["", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB"],
+        Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
         Fiber => ["", " G   G  ", "  G G g ", "  gGGg  ", "  MMMM  ", "  gGGg  ", " g G gG ", " G g  G "],
@@ -393,6 +401,10 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'm' => [158, 92, 52],
         b'M' => [196, 134, 84],
         b'c' => [226, 214, 190],
+        b'k' => [54, 46, 34],
+        b'K' => [78, 70, 44],
+        b'o' => [112, 128, 84],
+        b'O' => [172, 184, 156],
         b'f' => [242, 106, 24],
         b'y' => [255, 190, 50],
         b'w' => [255, 244, 190],

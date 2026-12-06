@@ -1,6 +1,7 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
+use crate::food::{Batch, Pile, Stored};
 use crate::item::Item;
 use crate::vitals::{CHOKED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Crop, Player, Sim, World, day};
@@ -41,6 +42,9 @@ impl Sim {
         for (item, uses) in self.inventory.worn() {
             line(format_args!("worn {uses} {}", item.name()));
         }
+        for (item, b) in self.inventory.old_food() {
+            line(format_args!("old {} {} {}", b.rot, b.count, item.name()));
+        }
         line(format_args!("selected {}", self.inventory.selected()));
         for (p, fuel) in &self.fires {
             line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
@@ -48,6 +52,12 @@ impl Sim {
         for (p, c) in &self.crops {
             let indoors = u8::from(c.indoors);
             line(format_args!("crop {} {} {} {} {} {indoors}", p.x, p.y, p.z, c.growth, c.chill));
+        }
+        for (p, s) in &self.crates {
+            let (name, room) = (s.item.name(), s.room.map_or("-".into(), |t| t.to_string()));
+            for b in s.pile.batches() {
+                line(format_args!("stored {} {} {} {room} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
+            }
         }
         line(format_args!("winters {}", self.winters));
         if self.won {
@@ -114,6 +124,12 @@ impl Sim {
             let p = IVec3::new(number()?, number()?, number()?);
             Some((p, parts.next()?.to_string()))
         };
+        let batch = |s: &str| {
+            let [rot, count, name] = s.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
+            let rot = rot.parse().ok().filter(|r| (0.0..=1.0).contains(r))?;
+            let item = Item::named(name).filter(|i| i.keeps().is_some())?;
+            Some((Batch { rot, count: count.parse().ok().filter(|&n| n > 0)? }, item))
+        };
         match kind {
             "time" => self.time = rest.parse().ok()?,
             "player" => {
@@ -154,6 +170,21 @@ impl Sim {
             "worn" => {
                 let (uses, name) = rest.split_once(' ')?;
                 self.inventory.set_worn(Item::named(name)?, uses.parse().ok()?);
+            }
+            "old" => {
+                let (batch, item) = batch(rest)?;
+                return self.inventory.set_old(item, batch).then_some(());
+            }
+            "stored" => {
+                let (p, rest) = place(rest)?;
+                let (room, rest) = rest.split_once(' ')?;
+                let room = if room == "-" { None } else { Some(numbers(room)?[0]) };
+                let (batch, item) = batch(rest)?;
+                let stored = self.crates.entry(p).or_insert(Stored { item, pile: Pile::default(), room });
+                if stored.item != item {
+                    return None;
+                }
+                stored.pile.add(batch);
             }
             "selected" => self.inventory.select(rest.parse().ok()?),
             "fire" => {

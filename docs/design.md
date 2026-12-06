@@ -16,6 +16,7 @@ An open world where you build because you need to. You survive winter in a huge 
 ## Mechanics
 
 - **Heat:** rooms are detected automatically, and each is one temperature.
+- **Food:** all of it goes bad when it's warm, grain included, and keeps while it's frozen. Drying, smoking and salting preserve it.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
 - **Wolves:** can't chew stone or wood, and a lit fire scares them anywhere.
 - **Far view:** faraway land is drawn but not simulated.

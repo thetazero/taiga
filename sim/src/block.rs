@@ -74,6 +74,8 @@ blocks! {
     BedHeadEast = "head of a bed to the east",
     BedHeadSouth = "head of a bed to the south",
     BedHeadWest = "head of a bed to the west",
+    /// For food. What's in it is in `Sim::crates`.
+    Crate = "crate",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
@@ -312,10 +314,10 @@ impl Block {
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, and beds too low.
+    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, and crates open.
     pub fn blocks_light(self) -> bool {
         let thin = self.is_fence() || self.is_thin_log() || self.is_shed();
-        self.is_solid() && !thin && self.bed().is_none()
+        self.is_solid() && !thin && self.bed().is_none() && self != Block::Crate
     }
 
     pub fn gives_light(self) -> bool {

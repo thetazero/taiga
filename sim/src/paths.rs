@@ -33,7 +33,7 @@ fn is_hard(block: Block) -> bool {
     block.is_log()
         || block.is_fence()
         || block.bed().is_some()
-        || matches!(block, Block::Stone | Block::Planks | Block::Door)
+        || matches!(block, Block::Stone | Block::Planks | Block::Door | Block::Crate)
 }
 
 /// Whether the first thing over it that isn't ground is stone or wood.
