@@ -1,5 +1,6 @@
 mod animals;
 mod app;
+mod audio;
 mod cold;
 mod far;
 mod flakes;
@@ -7,8 +8,10 @@ mod hud;
 mod light;
 mod menu;
 mod mesh;
+mod mixer;
 mod render;
 mod screenshot;
+mod sounds;
 mod textures;
 mod worlds;
 
@@ -19,12 +22,20 @@ const LOAD_RADIUS: i32 = 16;
 const USAGE: &str = "\
 usage: taiga
        taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--warmth WARMTH] [--asleep SECONDS] [--hud play|inventory|pause|menu|load|settings] [--animals KIND,X,Z,YAW;...]
-       (draws one frame without a window; look is in degrees, and progress from 0 to 1)";
+       (draws one frame without a window; look is in degrees, and progress from 0 to 1)
+       taiga --sounds FOLDER
+       (writes every sound to a file)";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         app::run();
+        return;
+    }
+    if let [option, folder] = &args[..]
+        && option == "--sounds"
+    {
+        audio::write_all(folder).expect("couldn't write the sounds");
         return;
     }
     match screenshot::Options::parse(&args) {

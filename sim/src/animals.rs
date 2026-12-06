@@ -8,7 +8,7 @@ use crate::item::Item;
 use crate::noise::hash01;
 use crate::paths::{Paths, chew_time};
 use crate::player::{GRAVITY, Input};
-use crate::{Block, ChunkPos, DAY, Sim, TICK, World};
+use crate::{Block, ChunkPos, DAY, Material, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -38,6 +38,15 @@ const SMELLS_CROPS: f32 = 10.0;
 const EATS_CROP: f32 = 4.0;
 /// Seconds that prey can run before it tires.
 const STAMINA: f32 = 6.0;
+/// A wolf this close to the player growls; farther off, it howls.
+const GROWLS: f32 = 18.0;
+/// Seconds between growls of a wolf, and between howls: the least and the most.
+const GROWL_INTERVAL: (f32, f32) = (2.5, 6.0);
+const HOWL_INTERVAL: (f32, f32) = (12.0, 30.0);
+/// How far a wolf gets with a step that's heard, in blocks.
+const WOLF_STRIDE: f32 = 1.5;
+/// Seconds between the sounds of a wolf gnawing.
+const GNAW_SOUND: f32 = 0.35;
 /// Ticks between looking for a way to the player.
 const PATH_TICKS: u32 = 40;
 
@@ -138,6 +147,8 @@ pub struct Animal {
     stamina: f32,
     /// Where a wolf goes next on its way to the player, and for how many seconds it has.
     next: Option<(IVec3, f32)>,
+    /// Seconds until a wolf howls or growls.
+    until_voice: f32,
 }
 
 impl Animal {
@@ -159,6 +170,7 @@ impl Animal {
             fear: 0.0,
             stamina: STAMINA,
             next: None,
+            until_voice: 0.0,
         }
     }
 
@@ -310,6 +322,8 @@ pub struct Animals {
     pub(crate) next_pack: f64,
     until_prey: f32,
     random: Random,
+    /// For sounds, so that they change nothing else.
+    voices: Random,
     paths: Paths,
     until_paths: u32,
     /// How far through blocks wolves are, 0 to 1.
@@ -326,6 +340,7 @@ impl Default for Animals {
             next_pack: 0.0,
             until_prey: 0.0,
             random: Random(0),
+            voices: Random(0),
             paths: Paths::default(),
             until_paths: 0,
             chewed: HashMap::new(),
@@ -407,7 +422,13 @@ impl Sim {
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
             if animal.kind == Kind::Wolf {
+                let walked = animal.walked;
                 self.tick_wolf(animal, hunting, &wolves);
+                if (walked / WOLF_STRIDE).floor() != (animal.walked / WOLF_STRIDE).floor()
+                    && let Some(material) = Material::underfoot(&self.world, animal.pos)
+                {
+                    self.make_noise(Sound::Paw(material), animal.pos);
+                }
             } else {
                 self.tick_prey(animal, noise, &wolves);
             }
@@ -466,6 +487,7 @@ impl Sim {
             let wanted = wolf.flee(&self.world, player, speed * 0.8, &mut self.animals.random);
             return wolf.step(&self.world, wanted, true);
         }
+        self.speak(wolf, distance);
         if wolf.fear <= 0.0 && self.bite(wolf) {
             wolf.fear = BACK_OFF;
         }
@@ -519,6 +541,18 @@ impl Sim {
         wolf.step(&self.world, wanted, may_jump);
     }
 
+    /// Now and then. Nothing keeps a wolf from sneaking up on the player.
+    fn speak(&mut self, wolf: &mut Animal, distance: f32) {
+        wolf.until_voice -= TICK;
+        if wolf.until_voice > 0.0 {
+            return;
+        }
+        let near = distance < GROWLS;
+        let (sound, (least, most)) = if near { (Sound::Growl, GROWL_INTERVAL) } else { (Sound::Howl, HOWL_INTERVAL) };
+        wolf.until_voice = self.animals.voices.between(least, most);
+        self.make_noise(sound, wolf.middle());
+    }
+
     /// Bite the player, if they're in reach. Returns whether they were.
     fn bite(&mut self, wolf: &Animal) -> bool {
         let (body, from) = (self.player.body(), wolf.middle());
@@ -528,6 +562,7 @@ impl Sim {
         }
         self.vitals.health = (self.vitals.health - BITE).max(0.0);
         self.animals.since_bite = 0.0;
+        self.make_noise(Sound::Bite, from);
         self.player.velocity += (self.player.pos - wolf.pos).with_y(0.0).normalize_or_zero() * 4.0;
         true
     }
@@ -536,8 +571,17 @@ impl Sim {
     fn chew(&mut self, p: IVec3) {
         let Some(time) = chew_time(&self.world, p) else { return };
         let progress = self.animals.chewed.entry(p).or_default();
+        let before = *progress;
         *progress += TICK / time;
-        if *progress >= 1.0 {
+        let after = *progress;
+        let gnaws = |progress: f32| (progress * time / GNAW_SOUND).floor();
+        let block = self.world.at(p).unwrap_or_default();
+        if after >= 1.0 {
+            self.block_noise(Sound::Break, block, p);
+        } else if gnaws(before) != gnaws(after) {
+            self.block_noise(Sound::Dig, block, p);
+        }
+        if after >= 1.0 {
             self.animals.chewed.remove(&p);
             self.animals.until_paths = 0;
             let above = self.world.break_block(p);
@@ -568,9 +612,14 @@ impl Sim {
         animal.since_hit = 0.0;
         animal.velocity += away * 5.0 + Vec3::Y * 3.0;
         animal.fear = if animal.kind == Kind::Wolf { 0.4 } else { 6.0 };
+        let (kind, at) = (animal.kind, animal.middle());
         if animal.health <= 0.0 {
             let dead = self.animals.all.swap_remove(i);
             self.inventory.add(Item::RawMeat, dead.kind.meat());
+        }
+        self.make_noise(Sound::Strike, at);
+        if kind == Kind::Wolf {
+            self.make_noise(Sound::Yelp, at);
         }
     }
 
@@ -619,7 +668,8 @@ impl Sim {
             let offset = Vec3::new(random.between(-4.0, 4.0), 0.0, random.between(-4.0, 4.0));
             let heading = random.between(0.0, std::f32::consts::TAU);
             if let Some(pos) = self.world.place_to_stand(middle + offset) {
-                let animal = Animal { heading, yaw: heading, ..Animal::at(kind, pos) };
+                let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);
+                let animal = Animal { heading, yaw: heading, until_voice, ..Animal::at(kind, pos) };
                 self.animals.all.push(animal);
                 any = true;
                 if self.animals.all.iter().rev().take_while(|a| a.kind == kind && a.walked == 0.0).count()

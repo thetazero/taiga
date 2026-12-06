@@ -1,5 +1,6 @@
 //! The window, the input and the game loop.
 
+use crate::audio::Audio;
 use crate::hud;
 use crate::menu::{Action, Menu, Page};
 use crate::render::{Camera, Renderer};
@@ -41,6 +42,7 @@ pub fn run() {
     let mut app = App {
         sim: Sim::new(SEED, LOAD_RADIUS),
         file: None,
+        audio: Audio::new(),
         screen: None,
         keys: HashSet::new(),
         buttons: HashSet::new(),
@@ -66,6 +68,7 @@ struct App {
     sim: Sim,
     /// Where to save what's being played.
     file: Option<PathBuf>,
+    audio: Audio,
     screen: Option<Screen>,
     keys: HashSet<KeyCode>,
     buttons: HashSet<MouseButton>,
@@ -356,14 +359,20 @@ impl App {
                 self.sim.world.stream(ChunkPos::containing(self.sim.player.pos));
             } else {
                 self.sim.tick(&input);
+                self.audio.play(&self.sim);
                 for _ in 1..SLEEP_SPEED {
                     if self.sim.sleep.is_none() || now.elapsed() > SLEEP_FRAME {
                         break;
                     }
                     self.sim.tick(&input);
+                    // Asleep, it would all be heard at once.
+                    if self.sim.sleep.is_none() {
+                        self.audio.play(&self.sim);
+                    }
                 }
             }
         }
+        self.audio.update(&self.sim, in_menu);
         if !in_menu && self.last_save.elapsed() > SAVE_INTERVAL {
             // If it can't be, pausing or leaving will say so.
             let _ = self.save();

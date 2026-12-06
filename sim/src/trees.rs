@@ -4,7 +4,7 @@ use crate::chunk::HEIGHT;
 use crate::generate::{self, TREE_CELL, Tree};
 use crate::item::Item;
 use crate::noise::{hash, hash01};
-use crate::{Block, DAY, Sim, TICK, World, climate};
+use crate::{Block, DAY, Sim, Sound, TICK, World, climate};
 use glam::IVec3;
 use std::collections::HashSet;
 
@@ -120,6 +120,7 @@ impl Sim {
 
     /// Take down a whole tree: its logs, and sticks from its branches. Returns how many logs that was.
     pub(crate) fn fell(&mut self, tree: &Tree) -> u32 {
+        self.make_noise(Sound::TreeFalls, IVec3::new(tree.x, tree.y + 2, tree.z).as_vec3() + 0.5);
         let mut logs = 0;
         let mut removed = Vec::new();
         for y in 1..=tree.height {

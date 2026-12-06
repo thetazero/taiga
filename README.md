@@ -12,7 +12,7 @@ cargo run --release
 
 It starts in late summer. Winter comes after six days (a day is 16 minutes) and lasts six more; get through it alive. Grain comes from grass that's going to seed. Sow it on bare or grassy ground, fence it off from deer and hares, and bake what you harvest over a fire. The ground freezes late in autumn, and barley with it, except in a room with fires and a roof of leaves.
 
-Needs [Rust](https://rustup.rs). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
+Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
 
 | | |
 |---|---|
@@ -26,3 +26,7 @@ Needs [Rust](https://rustup.rs). Start a new world from the main menu, or load a
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Click a recipe to make it |
 | Esc | Pause, or go back to the main menu from there |
 | F11 | Full screen |
+
+## Sound
+
+All sounds are made in code (`src/sounds.rs`), so there are no sound files to license. `cargo run --release -- --sounds FOLDER` writes them to a folder to listen to.
