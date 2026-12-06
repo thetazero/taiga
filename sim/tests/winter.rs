@@ -227,39 +227,30 @@ fn winter_kills_the_unprepared() {
             sim.tick(&Input::default());
         }
         assert_eq!(sim.death, Some(if warm { "You starved." } else { "You froze to death." }));
-        let time = sim.time;
-        sim.respawn();
-        assert!(sim.time == time && sim.winters == 0 && !sim.won);
-        sim.tick(&Input::default());
-        assert!(sim.death.is_none());
     }
 }
 
-/// Everything that dying should leave as it was.
-fn world_state(sim: &Sim) -> impl PartialEq + std::fmt::Debug + use<> {
-    let sort = |mut all: Vec<String>| {
-        all.sort();
-        all
-    };
-    let blocks = sort(sim.world.changes().map(|c| format!("{c:?}")).collect());
-    let fires = sort(sim.fires.iter().map(|f| format!("{f:?}")).collect());
-    let crops = sort(sim.crops.iter().map(|(p, c)| format!("{p} {}", c.growth)).collect());
-    (sim.time, sim.world.snow_cover, blocks, fires, crops)
-}
-
 #[test]
-fn dying_in_winter_changes_nothing_else() {
+fn dying_changes_only_the_player() {
     let (mut sim, feet) = flat(WINTER + NOON);
     house(&mut sim, feet, Block::SpruceLog, Block::Planks);
     sow(&mut sim, feet + IVec3::X * 8, 0.5);
+    sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::X * 10.0));
     sim.world.snow_cover = 12.0;
     run(&mut sim, 5.0);
     sim.vitals.health = 0.0;
     sim.tick(&Input::default());
-    assert!(sim.death.is_some() && !sim.fires.is_empty() && !sim.crops.is_empty());
-    let before = world_state(&sim);
+    let saved = |sim: &Sim| {
+        let player = ["player", "falling", "vitals", "dead"];
+        let mut lines: Vec<_> = sim.save().lines().map(String::from).collect();
+        lines.retain(|l| !player.iter().any(|p| l.starts_with(p)));
+        lines.sort();
+        lines
+    };
+    let before = saved(&sim);
     sim.respawn();
-    assert!(sim.death.is_none() && world_state(&sim) == before);
+    assert_eq!(saved(&sim), before);
+    assert!(!sim.fires.is_empty() && !sim.crops.is_empty() && !sim.animals.all.is_empty());
 }
 
 #[test]

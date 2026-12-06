@@ -277,7 +277,6 @@ impl Sim {
         self.inventory = Inventory::default();
         self.heat = Heat::default();
         self.hands = Hands::default();
-        self.animals.reset();
         self.death = None;
         self.sleep = None;
         self.treading = None;

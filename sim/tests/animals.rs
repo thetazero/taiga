@@ -54,8 +54,6 @@ fn wolves_kill() {
     let loaded = Sim::load(&sim.save(), 3).unwrap();
     assert_eq!(loaded.death, sim.death);
     assert_eq!(loaded.animals.all.len(), 3);
-    sim.respawn();
-    assert!(sim.animals.all.is_empty());
 }
 
 #[test]
