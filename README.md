@@ -21,6 +21,6 @@ Needs [Rust](https://rustup.rs). Click the window to start. The game is saved in
 | Left mouse button | Dig, held down |
 | Right mouse button | Place, eat, pick, open a door, or feed a fire |
 | Scroll, or 1 to 9 | Choose what's in hand |
-| E | Craft |
+| E | Craft: W and S choose, a click makes it |
 | Esc | Pause |
 | F11 | Full screen |

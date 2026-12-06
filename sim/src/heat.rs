@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 /// Any bigger, and it's not a room.
 const MAX_ROOM: usize = 512;
 /// A fire in a smaller room than this, in blocks of air, fills it with smoke.
-pub const SMOKY_ROOM: usize = 12;
+const SMOKY_ROOM: usize = 12;
 /// What a fire gives off. A wall face passes its `Wall::loss` per degree.
 const FIRE_HEAT: f32 = 700.0;
 /// However many fires, no room gets warmer.
@@ -75,19 +75,6 @@ impl Wall {
             Wall::OpenDoor => 25.0,
         }
     }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Wall::Logs => "logs",
-            Wall::Planks => "planks",
-            Wall::Clay => "clay",
-            Wall::Mud => "mud",
-            Wall::Snow => "snow",
-            Wall::Leaves => "leaves",
-            Wall::Ground => "bare ground",
-            Wall::OpenDoor => "an open door",
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -106,14 +93,6 @@ pub struct Room {
 impl Room {
     pub fn is_smoky(&self) -> bool {
         self.fires > 0 && self.cells.len() < SMOKY_ROOM
-    }
-
-    /// The kind of wall that loses the most heat, and how much of the total that is, 0 to 1.
-    pub fn worst_wall(&self) -> Option<(Wall, f32)> {
-        let loss = |(wall, count): (&Wall, &f32)| wall.loss() * count;
-        let total: f32 = self.walls.iter().map(loss).sum();
-        let worst = self.walls.iter().max_by(|a, b| loss(*a).total_cmp(&loss(*b)))?;
-        Some((*worst.0, loss(worst) / total))
     }
 
     fn tick(&mut self, outdoors: f32, dt: f32) {

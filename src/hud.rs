@@ -1,11 +1,9 @@
-//! What's drawn over the world: how the player is doing and why, what they carry, and crafting.
+//! What's drawn over the world: how the player is doing, what they carry, and crafting.
 
 use crate::mesh::FACES;
 use crate::textures;
 use glam::{IVec3, Mat4, Vec2, Vec3};
-use taiga_sim::heat::{Open, SMOKY_ROOM};
 use taiga_sim::rocks::{GRID, Rocks};
-use taiga_sim::vitals::warming;
 use taiga_sim::{Block, Item, RECIPES, Sim};
 
 #[repr(C)]
@@ -32,13 +30,11 @@ const WHITE: Color = [240, 240, 235, 255];
 const GRAY: Color = [150, 150, 150, 255];
 const YELLOW: Color = [255, 214, 110, 255];
 const RED: Color = [240, 90, 75, 255];
-const BLUE: Color = [140, 190, 255, 255];
 const ORANGE: Color = [255, 160, 70, 255];
 const GREEN: Color = [130, 190, 90, 255];
 const SHADE: Color = [10, 14, 18, 165];
 
 const LETTER: f32 = 8.0;
-const LINE: f32 = 11.0;
 
 /// Draws in units of `scale` pixels, from the top left.
 struct Painter {
@@ -100,14 +96,6 @@ impl Painter {
         self.rect(x - 4.0, y - 3.0, width + 8.0, LETTER + 6.0, SHADE);
         self.text(x, y, text, color);
     }
-
-    fn panel(&mut self, x: f32, y: f32, lines: &[(String, Color)]) {
-        let width = lines.iter().map(|l| l.0.chars().count()).max().unwrap_or(0) as f32 * LETTER;
-        self.rect(x, y, width + 10.0, lines.len() as f32 * LINE + 7.0, SHADE);
-        for (i, (text, color)) in lines.iter().enumerate() {
-            self.text(x + 5.0, y + 5.0 + i as f32 * LINE, text, *color);
-        }
-    }
 }
 
 pub fn paint(sim: &Sim, screen: Screen, size: (u32, u32), view_proj: &Mat4) -> Vec<Vertex> {
@@ -117,7 +105,6 @@ pub fn paint(sim: &Sim, screen: Screen, size: (u32, u32), view_proj: &Mat4) -> V
     if sim.death.is_none() && screen == Screen::Playing {
         aim(&mut ui, sim, view_proj);
     }
-    ui.panel(6.0, 6.0, &surroundings(sim));
     vitals(&mut ui, sim);
     carried(&mut ui, sim);
     let middle = (ui.size.y / 2.0).round();
@@ -134,11 +121,10 @@ pub fn paint(sim: &Sim, screen: Screen, size: (u32, u32), view_proj: &Mat4) -> V
     ui.out
 }
 
-/// The crosshair, and what it's on.
+/// The crosshair, and an outline of what it's on.
 fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
     let middle = (ui.size / 2.0).floor();
-    let target = sim.target();
-    if let Some(target) = target {
+    if let Some(target) = sim.target() {
         let (eye, block) = (sim.player.eye(1.0), sim.world.at(target.pos));
         if block == Some(Block::Pebbles) {
             outline_rocks(ui, eye, target.pos, view_proj);
@@ -152,22 +138,6 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
         ui.rect(middle.x - 20.0, middle.y + 10.0, 41.0, 3.0, SHADE);
         ui.rect(middle.x - 20.0, middle.y + 10.0, 41.0 * sim.hands.progress, 3.0, WHITE);
     }
-    let block = target.and_then(|t| Some((t.pos, sim.world.at(t.pos)?)));
-    let hint = match block {
-        Some((_, Block::BerryBush)) => "Right click: pick berries".into(),
-        Some((_, Block::Mushroom)) => "Right click: pick the mushroom".into(),
-        Some((_, Block::Pebbles)) => "Right click: pick up rocks".into(),
-        Some((_, Block::Door)) => "Right click: open".into(),
-        Some((_, Block::OpenDoor)) => "Right click: close".into(),
-        Some((pos, Block::LitCampfire)) => {
-            let minutes = sim.fires.get(&pos).copied().unwrap_or(0.0) / 60.0;
-            format!("Burns for {minutes:.0} more min. Right click with wood: add it")
-        }
-        Some((_, Block::Campfire)) => "Right click with wood: light it".into(),
-        _ if sim.inventory.held().is_some_and(|i| i.food().is_some()) => "Right click: eat".into(),
-        _ => return,
-    };
-    ui.centered(middle.y + 22.0, &hint, WHITE);
 }
 
 /// The edges of a block that face the eye.
@@ -229,79 +199,6 @@ fn edge(ui: &mut Painter, a: Vec3, b: Vec3, view_proj: &Mat4) {
     }
 }
 
-/// When it is, how warm it is, and why.
-fn surroundings(sim: &Sim) -> Vec<(String, Color)> {
-    let (heat, hour) = (&sim.heat, sim.hour());
-    let outdoors = heat.outdoors.round() as i32;
-    let minute = hour.fract() * 60.0;
-    let mut lines = vec![(format!("Day {}, {:02}:{:02}", sim.day(), hour as u32, minute as u32), WHITE)];
-    let mut line = |text: String, color| lines.push((text, color));
-    match heat.room() {
-        Ok(room) => {
-            line(format!("Indoors {}°, outdoors {}°", room.temperature.round() as i32, outdoors), WHITE);
-            if room.is_smoky() {
-                let has = room.cells.len();
-                line(format!("Smoke! Too small for a fire: {has} blocks of air, needs {SMOKY_ROOM}"), RED);
-            }
-            match room.fires {
-                0 => line("No fire in this room".into(), GRAY),
-                1 => line("A fire heats this room".into(), ORANGE),
-                n => line(format!("{n} fires heat this room"), ORANGE),
-            }
-            if room.roof_strain >= 0.6 {
-                line("The roof creaks under the snow. Shovel it off!".into(), RED);
-            }
-            if let Some((wall, share)) = room.worst_wall() {
-                if room.kept_by_snow >= 0.01 {
-                    let kept = room.kept_by_snow * 100.0;
-                    line(format!("Snow against the walls and roof keeps in {kept:.0}% of the heat"), BLUE);
-                }
-                line(format!("{:.0}% of the heat is lost through {}", share * 100.0, wall.name()), GRAY);
-            }
-        }
-        Err(open) => {
-            line(format!("Outdoors {outdoors}°"), WHITE);
-            if heat.fire_warmth >= 0.5 {
-                line(format!("+{:.0}° from the fire. It'd heat a closed room", heat.fire_warmth), ORANGE);
-            }
-            match open {
-                Open::Sky => {}
-                Open::Leak(p) => line(format!("Under cover, but open {}", whereabouts(sim, p)), GRAY),
-                Open::TooBig => line("Under cover, but not a closed room".into(), GRAY),
-            }
-        }
-    }
-    match sim.snowfall() {
-        s if s > 0.6 => line("It's snowing hard".into(), BLUE),
-        s if s > 0.0 => line("It's snowing".into(), BLUE),
-        _ => {}
-    }
-    if heat.in_water {
-        line("The water is icy".into(), BLUE);
-    }
-    match warming(heat.felt()) {
-        rate if rate < -0.4 => line("You're freezing".into(), BLUE),
-        rate if rate < 0.0 => line("You're getting colder".into(), BLUE),
-        _ if sim.vitals.warmth < 99.0 => line("You're warming up".into(), ORANGE),
-        _ => line("You're warm".into(), GREEN),
-    }
-    lines
-}
-
-/// Where something is, as the player looks: "3 blocks to the left".
-fn whereabouts(sim: &Sim, p: IVec3) -> String {
-    let to = p.as_vec3() + 0.5 - sim.player.pos;
-    let (sin, cos) = sim.player.yaw.sin_cos();
-    let (right, ahead) = (to.x * cos + to.z * sin, to.x * sin - to.z * cos);
-    let direction = match () {
-        _ if to.y - 1.0 > right.abs().max(ahead.abs()) => "above",
-        _ if right.abs() > ahead.abs() => ["to the left", "to the right"][usize::from(right > 0.0)],
-        _ => ["behind you", "ahead"][usize::from(ahead > 0.0)],
-    };
-    let distance = to.length().round().max(1.0);
-    format!("{distance} block{} {direction}", if distance == 1.0 { "" } else { "s" })
-}
-
 fn vitals(ui: &mut Painter, sim: &Sim) {
     let v = sim.vitals;
     let bars = [("Health", v.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
@@ -351,7 +248,7 @@ fn carried(ui: &mut Painter, sim: &Sim) {
 
 fn crafting(ui: &mut Painter, sim: &Sim, selected: usize) {
     const ROW: f32 = 22.0;
-    let (width, height) = (400.0, RECIPES.len() as f32 * ROW + 46.0);
+    let (width, height) = (400.0, RECIPES.len() as f32 * ROW + 28.0);
     let (x, y) = (((ui.size.x - width) / 2.0).round(), ((ui.size.y - height) / 2.0).round());
     ui.rect(x, y, width, height, [14, 18, 22, 252]);
     ui.text(x + 10.0, y + 9.0, "Craft", WHITE);
@@ -367,5 +264,4 @@ fn crafting(ui: &mut Painter, sim: &Sim, selected: usize) {
         let needs: Vec<_> = recipe.needs.iter().map(|&n| amount(n)).collect();
         ui.text(x + 190.0, top + 6.0, &format!("from {}", needs.join(", ")), color);
     }
-    ui.text(x + 10.0, y + height - 14.0, "W/S: choose   Click: craft   E: close", GRAY);
 }
