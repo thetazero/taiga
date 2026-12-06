@@ -1,0 +1,22 @@
+[workspace]
+members = ["sim"]
+
+[package]
+name = "taiga"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+taiga-sim = { path = "sim" }
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = { version = "0.34", features = ["bytemuck"] }
+png = "0.18"
+pollster = "1"
+wgpu = "30"
+winit = "0.30"
+
+# A debug build should still be playable.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

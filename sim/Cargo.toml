@@ -1,0 +1,8 @@
+[package]
+name = "taiga-sim"
+version = "0.1.0"
+edition = "2024"
+description = "The simulation: the world and the player. No graphics."
+
+[dependencies]
+glam = "0.34"
