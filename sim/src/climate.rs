@@ -32,17 +32,19 @@ pub enum Season {
     Spring,
 }
 
-/// The average temperature of a day, and how far it gets from that, by the day of the year.
-const TEMPERATURES: [(f32, f32, f32); 9] = [
-    (0.0, 3.0, 15.0),
-    (3.0, 3.0, 15.0),
-    (5.0, 0.0, 15.0),
-    (7.0, -14.0, 8.0),
-    (11.0, -14.0, 8.0),
-    (12.33, -4.0, 10.0),
-    (13.0, 8.0, 12.0),
-    (15.0, 8.0, 12.0),
-    (16.0, 3.0, 15.0),
+/// How cold nights get, how warm days get, and the temperature of the ground, by the day of the year.
+/// From the first snow until spring, days stay below freezing. The ground takes longer to freeze.
+const TEMPERATURES: [(f32, [f32; 3]); 10] = [
+    (0.0, [-12.0, 18.0, 3.0]),
+    (2.8, [-12.0, 18.0, 3.0]),
+    (3.2, [-12.0, -1.0, 3.0]),
+    (5.0, [-15.0, -1.0, 0.0]),
+    (7.0, [-22.0, -6.0, -14.0]),
+    (11.0, [-22.0, -6.0, -14.0]),
+    (12.33, [-14.0, 6.0, -4.0]),
+    (13.0, [-4.0, 20.0, 8.0]),
+    (15.0, [-4.0, 20.0, 8.0]),
+    (16.0, [-12.0, 18.0, 3.0]),
 ];
 
 pub fn season(time: f64) -> Season {
@@ -100,43 +102,32 @@ pub fn snowfall(seed: u32, time: f64) -> f32 {
 #[derive(Clone, Copy, Debug)]
 pub struct Weather {
     hour: f32,
-    /// The average of the day, and how far it gets from that.
-    average: f32,
-    swing: f32,
-    /// Both 0 to 1.
-    snowfall: f32,
+    coldest: f32,
+    warmest: f32,
+    ground: f32,
+    /// 0 to 1.
     storm: f32,
-    /// Layers of snow lying that keep the days from getting warm.
-    chilling_snow: f32,
 }
 
 impl Weather {
-    pub fn new(seed: u32, time: f64, snow_cover: f32) -> Self {
+    pub fn new(seed: u32, time: f64) -> Self {
         let day = day_of_year(time);
         let i = TEMPERATURES.iter().rposition(|t| t.0 <= day).unwrap_or(0).min(TEMPERATURES.len() - 2);
         let (from, to) = (TEMPERATURES[i], TEMPERATURES[i + 1]);
         let along = ((day - from.0) / (to.0 - from.0)).clamp(0.0, 1.0);
-        Self {
-            hour: (time.rem_euclid(DAY) / DAY * 24.0) as f32,
-            average: from.1 + (to.1 - from.1) * along,
-            swing: from.2 + (to.2 - from.2) * along,
-            snowfall: snowfall(seed, time),
-            storm: storm(seed, time),
-            // In spring, the sun wins.
-            chilling_snow: if season(time) == Season::Spring { 0.0 } else { snow_cover.min(2.0) },
-        }
+        let [coldest, warmest, ground] = [0, 1, 2].map(|j| from.1[j] + (to.1[j] - from.1[j]) * along);
+        Self { hour: (time.rem_euclid(DAY) / DAY * 24.0) as f32, coldest, warmest, ground, storm: storm(seed, time) }
     }
 
     /// The temperature outdoors: coldest at 3:00 and warmest at 15:00.
     pub fn outdoors(&self, y: f32) -> f32 {
-        let temperature = self.average + self.swing * ((self.hour - 15.0) / 24.0 * std::f32::consts::TAU).cos();
-        let most = (18.0 - 7.0 * self.chilling_snow).min(18.0 - 19.0 * self.snowfall);
-        temperature.min(most) - WIND_CHILL * self.storm - altitude_chill(y)
+        let warm = 0.5 + 0.5 * ((self.hour - 15.0) / 24.0 * std::f32::consts::TAU).cos();
+        self.coldest + (self.warmest - self.coldest) * warm - WIND_CHILL * self.storm - altitude_chill(y)
     }
 
     /// The temperature of the ground, which a single night doesn't change.
     pub fn ground(&self, y: f32) -> f32 {
-        self.average - altitude_chill(y)
+        self.ground - altitude_chill(y)
     }
 }
 

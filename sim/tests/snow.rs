@@ -1,6 +1,6 @@
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::FIRST_SNOW;
-use taiga_sim::{Block, Input, Item, Sim};
+use taiga_sim::{Block, DAY, Input, Item, Sim};
 
 fn run(sim: &mut Sim, ticks: u32) {
     for _ in 0..ticks {
@@ -294,6 +294,8 @@ fn light(sim: &mut Sim, p: IVec3) {
 #[test]
 fn fires_melt_snow_near_them() {
     let (mut sim, middle) = flat();
+    // At night, so that only the fire melts it.
+    sim.time = DAY;
     let fire = middle + IVec3::new(4, 0, 0);
     snow(&mut sim, 10.0);
     let far = depth(&sim, fire + IVec3::X * 7);
@@ -322,6 +324,8 @@ fn fires_melt_snow_near_them() {
 #[test]
 fn fires_dont_melt_snow_through_walls() {
     let (mut sim, middle) = flat();
+    // At night, so that only the fire melts it.
+    sim.time = DAY;
     house(&mut sim, middle, Block::SpruceLog);
     snow(&mut sim, 3.0);
     let outside = [IVec3::new(4, 0, 0), IVec3::new(-4, 0, 1), IVec3::new(0, 4, 0)].map(|p| middle + p);
