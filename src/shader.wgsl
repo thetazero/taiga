@@ -23,7 +23,8 @@ struct Globals {
     breaking_layers: vec4u,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
     cold: vec4f,
-    // How clearly the player's breath shows, in x, and how far along it is, in y.
+    // How clearly the player's breath shows, in x, and how far along it is, in y;
+    // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
     breath: vec4f,
     // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether the eye is indoors in z; how cloudy it is here in w.
     season: vec4f,
@@ -126,6 +127,8 @@ struct BlockVertex {
     @location(4) @interpolate(perspective, centroid) level: vec2f,
     // How much falling snow hides it, 0 to 1. Too slow to find for each pixel.
     @location(5) @interpolate(perspective, centroid) veil: f32,
+    // Of smoke.
+    @location(6) @interpolate(flat) alpha: f32,
 }
 
 @vertex
@@ -138,6 +141,7 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
     out.veil = snow_veil(out.from_eye);
+    out.alpha = level.z;
     return out;
 }
 
@@ -157,6 +161,19 @@ struct Sampled {
     @builtin(sample_mask) samples: u32,
 }
 
+const SMOKE = vec3f(0.42, 0.42, 0.42);
+// Grayer than on what's solid, to tell them apart.
+const SMOKE_FIRELIGHT = vec3f(0.6, 0.48, 0.38);
+
+// The smoke between the eye and something, if the eye is in smoke.
+fn add_smoke(color: vec3f, distance: f32) -> vec3f {
+    // It doesn't go on past the walls.
+    let hidden = globals.breath.z * (1.0 - exp(-min(distance, 6.0) * 0.4));
+    let day = globals.outdoors * globals.outdoors * globals.daylight.rgb;
+    let fire = globals.breath.w * globals.breath.w * SMOKE_FIRELIGHT;
+    return mix(color, SMOKE * (DARKNESS + day + fire), hidden);
+}
+
 // `sky_level` is how much daylight there is, 0 to 1. Where there's none, nor at the eye, there's nothing for haze to show.
 fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32, veil: f32) -> vec3f {
     var fog: f32;
@@ -169,9 +186,9 @@ fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32, veil: f32) -> vec3f {
         let lit = max(sky_level, globals.outdoors);
         let hazy = mix(color, haze(normalize(from_eye)), fog * lit);
         // Falling snow hides what's far away.
-        return mix(hazy, snow_color(), veil * lit);
+        return add_smoke(mix(hazy, snow_color(), veil * lit), length(from_eye));
     }
-    return mix(color, haze(normalize(from_eye)), fog);
+    return add_smoke(mix(color, haze(normalize(from_eye)), fog), length(from_eye));
 }
 
 const SUNLIGHT = vec3f(1.12, 1.06, 0.96);
@@ -187,7 +204,7 @@ fn normal_of(from_eye: vec3f) -> vec3f {
 
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {
     if in.layer == globals.fire_layer {
-        return color * 1.1;
+        return add_smoke(color * 1.1, length(in.from_eye));
     }
     // Squared because the light values were chosen by eye, not linear.
     let level = in.level * in.level;
@@ -328,6 +345,17 @@ fn water_fragment(in: BlockVertex) -> Sampled {
     return Sampled(vec4f(out, mix(alpha, 0.98, glancing(direction))), samples);
 }
 
+// A puff: thinner towards its edges, in big pixels like the textures.
+@fragment
+fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
+    let pixel = floor(in.uv * 8.0);
+    let lump = hash(pixel + 0.5) * 0.35;
+    let thick = clamp(1.15 - length((pixel + 0.5) / 4.0 - 1.0) - lump, 0.0, 1.0);
+    let level = in.level * in.level;
+    let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
+    return vec4f(add_fog(SMOKE * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
+}
+
 struct FarVertex {
     @builtin(position) clip: vec4f,
     @location(0) from_eye: vec3f,
@@ -386,7 +414,7 @@ fn sky_vertex(@builtin(vertex_index) i: u32) -> SkyVertex {
 
 @fragment
 fn sky_fragment(in: SkyVertex) -> @location(0) vec4f {
-    return vec4f(sky(normalize(in.direction.xyz / in.direction.w)), 1.0);
+    return vec4f(add_smoke(sky(normalize(in.direction.xyz / in.direction.w)), 1000.0), 1.0);
 }
 
 struct HudVertex {

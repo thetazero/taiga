@@ -1,5 +1,8 @@
 //! Food going bad, and keeping it from that.
 
+mod common;
+
+use common::fetch;
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
 use taiga_sim::food::{CRATE_HOLDS, HANDFUL};
@@ -94,6 +97,7 @@ fn a_crate_holds_one_kind_and_only_so_much() {
         sim.tick(&Input { dig: true, ..Default::default() });
     }
     assert_eq!(sim.world.at(feet + CRATE), Some(Block::Air));
+    fetch(&mut sim);
     assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Block(Block::Crate))), (3, 1));
     assert!(sim.crates.is_empty());
 }

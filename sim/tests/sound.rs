@@ -1,3 +1,6 @@
+mod common;
+
+use common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Sim, Sound};
@@ -57,6 +60,7 @@ fn digging_and_placing() {
     assert!(heard.contains(&Sound::Dig(Material::Wood)), "{heard:?}");
     assert_eq!(heard.iter().filter(|s| matches!(s, Sound::Break(_))).count(), 1, "{heard:?}");
     sim.player.pitch = -0.7;
+    fetch(&mut sim);
     // With the one that was dug, that's two.
     sim.inventory.add(Item::Block(Block::Planks), 1);
     let slot = sim.inventory.slots().iter().position(|s| s.is_some()).unwrap();

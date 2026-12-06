@@ -170,6 +170,11 @@ impl World {
         changes.and_then(|c| c.get(&p)).is_some_and(|b| b.is_solid() && !b.is_snow())
     }
 
+    /// Whether all the chunks around one are loaded.
+    fn is_surrounded(&self, pos: ChunkPos) -> bool {
+        (-1..=1).all(|x| (-1..=1).all(|z| self.chunks.contains_key(&ChunkPos::new(pos.x + x, pos.z + z))))
+    }
+
     /// Snow falls and melts.
     pub(crate) fn change_snow(&mut self, weather: &Weather, tick: u32) {
         let seed = self.seed();
@@ -200,9 +205,8 @@ impl World {
     /// Add this many layers to a chunk, or melt them if it's negative. If it's only part of one, then only some
     /// columns get it, and others on the next turn.
     fn snow_on_chunk(&mut self, pos: ChunkPos, amount: f32, turn: u32) {
-        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
         // It falls on the grass that's there.
-        if amount == 0.0 || !self.is_grown(pos) || !around.into_iter().all(|p| self.chunks.contains_key(&p)) {
+        if amount == 0.0 || !self.is_grown(pos) || !self.is_surrounded(pos) {
             return;
         }
         let touched = self.changes.contains_key(&pos);
@@ -391,10 +395,7 @@ impl World {
             let Some(block) = self.at(top) else { return };
             if let Some(n) = block.snowy_grass() {
                 self.set_snow(top, Block::of_snowy_grass(if layers < 0 { n - 1 } else { n + 1 }));
-                if layers < 0 && n == 1 {
-                    self.cut_grass(top);
-                    top.y -= 1;
-                }
+                top.y -= i32::from(layers < 0 && n == 1);
                 continue;
             }
             match self.snow_at(top) {
@@ -402,11 +403,7 @@ impl World {
                 Some((8, true)) if layers < 0 => return,
                 Some((n, packed)) if layers < 0 => {
                     self.set_layers(top, n - 1, packed);
-                    if n == 1 {
-                        // Grass died under it.
-                        self.cut_grass(top);
-                        top.y -= 1;
-                    }
+                    top.y -= i32::from(n == 1);
                 }
                 _ if layers < 0 => return,
                 // Fresh snow hides a trail.

@@ -28,7 +28,7 @@ pub struct World {
     pub grass_age: f64,
     /// What that was when loaded chunks last caught up with it.
     pub(crate) grown: HashMap<ChunkPos, f64>,
-    /// What that was when grass was last cut somewhere.
+    /// What that was when grass was last cut somewhere, or a stage before snow last killed it. Kept like `buried`.
     pub(crate) cut_grass: HashMap<IVec3, f64>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
@@ -166,6 +166,10 @@ impl World {
     /// elsewhere it's gone once it's far away. Doesn't go in the log.
     pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
         self.bury(p, 0);
+        let is_snow = |b: Block| b.lying_snow().is_some();
+        if is_snow(block) || self.at(p).is_some_and(is_snow) {
+            self.snow_kills_grass(p);
+        }
         let pos = ChunkPos::of_block(p.x, p.z);
         if let Some(changes) = self.changes.get_mut(&pos) {
             changes.insert(p, block);

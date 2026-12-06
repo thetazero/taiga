@@ -149,6 +149,10 @@ fn snow(sim: &mut Sim, layers: f32) {
     run(sim, 300);
 }
 
+fn in_snow(sim: &Sim, p: IVec3) -> bool {
+    sim.world.at(p).unwrap().lying_snow().is_some()
+}
+
 fn is_snowy(sim: &Sim, p: IVec3) -> bool {
     sim.world.at(p).unwrap().snowy_grass().is_some()
 }
@@ -212,10 +216,42 @@ fn starts_over_as_sprouts_when_snow_melts() {
         let melted: Vec<_> = before.iter().filter(snowy).collect();
         assert!(melted.len() * 2 > before.len());
         snow(&mut sim, -40.0);
-        assert!(melted.iter().all(|g| stage(&sim, g.0) <= 1));
+        assert!(melted.iter().all(|g| stage(&sim, g.0) == 1));
         age(&mut sim, 10.0);
         assert!(melted.iter().all(|g| stage(&sim, g.0) >= 3));
     }
+}
+
+#[test]
+fn sprouts_before_all_snow_has_melted() {
+    let mut sim = start();
+    age(&mut sim, 10.0);
+    let before = field(&sim);
+    snow(&mut sim, 3.0);
+    let snowed: Vec<_> = before.iter().filter(|g| in_snow(&sim, g.0)).collect();
+    snow(&mut sim, -2.4);
+    let (still, melted): (Vec<&(IVec3, u8)>, Vec<_>) = snowed.into_iter().partition(|g| in_snow(&sim, g.0));
+    assert!(still.len() > 20 && melted.len() > 20, "{} {}", still.len(), melted.len());
+    assert!(melted.iter().all(|g| stage(&sim, g.0) == 1));
+}
+
+#[test]
+fn stays_where_no_snow_fell() {
+    let mut sim = start();
+    age(&mut sim, 10.0);
+    let center = ChunkPos::containing(sim.player.pos);
+    let near = center.within(RADIUS - 2);
+    let before: Vec<_> = field(&sim).into_iter().filter(|g| near.contains(&ChunkPos::of_block(g.0.x, g.0.z))).collect();
+    // So little that it's patchy.
+    sim.world.add_snow(0.55);
+    let dry: Vec<_> = before.into_iter().filter(|g| !in_snow(&sim, g.0)).collect();
+    assert!(dry.len() > 20, "{}", dry.len());
+    snow(&mut sim, -40.0);
+    assert!(dry.iter().all(|&(p, was)| stage(&sim, p) == was));
+    let mut loaded = Sim::load(&sim.save(), RADIUS).unwrap();
+    settle(&mut loaded);
+    let differ = dry.iter().filter(|&&(p, was)| stage(&loaded, p) != was).count();
+    assert!(differ * 20 < dry.len(), "{differ} of {}", dry.len());
 }
 
 #[test]

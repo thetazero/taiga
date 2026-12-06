@@ -7,7 +7,7 @@ use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate;
-use taiga_sim::{Animal, DAY, Input, Player, Sim};
+use taiga_sim::{Animal, DAY, Input, Player, Sim, TICK};
 
 const WIDTH: u32 = 1600;
 const HEIGHT: u32 = 900;
@@ -25,6 +25,8 @@ pub struct Options {
     /// The game to load.
     save: Option<String>,
     hour: Option<f32>,
+    /// Seconds to let pass first.
+    wait: Option<f32>,
     /// Layers of snow on the ground.
     snow: Option<f32>,
     /// Hours that grass has been growing.
@@ -57,6 +59,7 @@ impl Options {
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
+                "--wait" => options.wait = Some(value.parse().ok()?),
                 "--snow" => options.snow = Some(value.parse().ok()?),
                 "--animals" => {
                     for animal in value.split(';') {
@@ -130,6 +133,16 @@ pub fn take(options: &Options) {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+    if let Some(seconds) = options.wait {
+        for _ in 0..(seconds / TICK) as u32 {
+            sim.tick(&Input::default());
+        }
+        while !renderer.is_settled() {
+            renderer.update(&sim);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        renderer.update(&sim);
     }
     if let Some(progress) = options.dig {
         while sim.hands.progress < progress {

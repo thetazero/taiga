@@ -1,3 +1,6 @@
+mod common;
+
+use common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Sim};
@@ -166,6 +169,8 @@ fn fire_scares_wolves_anywhere() {
         }
         let fire = feet + IVec3::new(1, 0, 1);
         light(&mut sim, fire);
+        // A hole for the smoke.
+        sim.world.set(fire + IVec3::Y * 2, Block::Air);
         add_pack(&mut sim, feet);
         for _ in 0..120 {
             assert!(wait(&mut sim, 1));
@@ -217,6 +222,7 @@ fn hunting_gives_meat_to_roast() {
         }
     }
     assert!(sim.animals.all.is_empty());
+    fetch(&mut sim);
     assert_eq!(sim.inventory.count(Item::RawMeat), 4);
 
     let fire = feet - IVec3::Z * 2;

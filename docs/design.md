@@ -17,6 +17,8 @@ An open world where you build because you need to. You survive winter in a huge 
 
 - **Weather:** the whole world's, then local differences about 1000 blocks across, then altitude and time of day. Rain, snow and storms follow from that. Snow falls only where it's cold enough, and snowy days are cold, but snow never caps the temperature. You can see weather coming: clouds and wind before a storm, and a dark wall of snow in the distance. Storms can be walked out of.
 - **Heat:** really simulated. Each block has a temperature, with a thermal mass and conductivity by type, and a sweep passes heat along every so often. Rooms are detected automatically, and the air in each is one temperature, with a thermal mass too. Outdoor air has infinite thermal mass.
+- **Holes:** a room can have holes. A hole is a very bad wall: a small one makes a room a bit colder, and a missing wall makes it nearly as cold as outside.
+- **Smoke:** fires make it, and it's seen. It rises: it goes up and out if it can, and otherwise stays in and chokes you. There's no chimney block or check.
 - **Food:** all of it goes bad when it's warm, grain included, and keeps while it's frozen. Drying, smoking and salting preserve it.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
 - **Wolves:** can't chew stone or wood, and a lit fire scares them anywhere.

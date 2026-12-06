@@ -1,0 +1,114 @@
+//! Items that lie in the world.
+
+use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::{Block, DAY, Input, Item, Sim};
+
+const PLANKS: Item = Item::Block(Block::Planks);
+
+/// On a wide floor, with nothing else around.
+fn flat() -> (Sim, IVec3) {
+    let mut sim = Sim::new(1, 3);
+    sim.animals.spawning = false;
+    sim.time = DAY / 2.0;
+    let feet = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+        for y in -3..12 {
+            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
+        }
+    }
+    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
+    run(&mut sim, 10, Input::default());
+    (sim, feet)
+}
+
+fn run(sim: &mut Sim, ticks: u32, input: Input) {
+    for _ in 0..ticks {
+        (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+        sim.tick(&input);
+    }
+}
+
+/// Break planks three blocks ahead, as high as the eyes. Returns where they were.
+fn break_planks(sim: &mut Sim, feet: IVec3) -> IVec3 {
+    let p = feet + IVec3::new(0, 1, -3);
+    sim.world.set(p, Block::Planks);
+    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    for _ in 0..90 {
+        let dig = sim.world.at(p) == Some(Block::Planks);
+        run(sim, 1, Input { dig, ..Default::default() });
+    }
+    p
+}
+
+#[test]
+fn what_is_broken_falls_and_is_picked_up() {
+    let (mut sim, feet) = flat();
+    let p = break_planks(&mut sim, feet);
+    assert_eq!((sim.drops.len(), sim.inventory.count(PLANKS)), (1, 0));
+    let drop = &sim.drops[0];
+    assert!((drop.pos.y - feet.y as f32).abs() < 0.01, "on the ground: {}", drop.pos);
+    assert!((drop.pos - p.as_vec3() - 0.5).with_y(0.0).length() < 1.0);
+    run(&mut sim, 30, Input { walk: Vec2::Y, ..Default::default() });
+    assert_eq!((sim.drops.len(), sim.inventory.count(PLANKS)), (0, 1));
+}
+
+#[test]
+fn items_lie_in_heaps() {
+    let (mut sim, feet) = flat();
+    for _ in 0..8 {
+        break_planks(&mut sim, feet);
+    }
+    assert!(sim.drops.len() < 5, "{}", sim.drops.len());
+    assert_eq!(sim.drops.iter().map(|d| d.batch.count).sum::<u32>(), 8);
+}
+
+#[test]
+fn items_stay_on_top() {
+    let (mut sim, feet) = flat();
+    break_planks(&mut sim, feet);
+    let cell = sim.drops[0].pos.floor().as_ivec3();
+    let height = |sim: &Sim| sim.drops[0].pos.y - feet.y as f32;
+    for (block, expected) in [(Block::Snow4, 0.5), (Block::Dirt, 1.0), (Block::Air, 0.0)] {
+        sim.world.set(cell, block);
+        run(&mut sim, 60, Input::default());
+        assert!((height(&sim) - expected).abs() < 0.01, "{block:?}: {}", height(&sim));
+    }
+    // Under a low ceiling, they get out sideways.
+    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        sim.world.set(cell + IVec3::new(x, 1, z), Block::Dirt);
+    }
+    sim.world.set(cell, Block::Dirt);
+    run(&mut sim, 60, Input::default());
+    assert!(height(&sim).abs() < 0.01 && sim.drops[0].pos.floor().as_ivec3() != cell);
+}
+
+#[test]
+fn items_float() {
+    let (mut sim, feet) = flat();
+    break_planks(&mut sim, feet);
+    let cell = sim.drops[0].pos.floor().as_ivec3();
+    sim.world.set(cell, Block::Water);
+    sim.world.set(cell + IVec3::Y, Block::Water);
+    run(&mut sim, 180, Input::default());
+    let height = sim.drops[0].pos.y - cell.y as f32;
+    assert!((height - 1.85).abs() < 0.05, "{height}");
+}
+
+#[test]
+fn items_are_saved() {
+    let (mut sim, feet) = flat();
+    break_planks(&mut sim, feet);
+    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    let all = |sim: &Sim| sim.drops.iter().map(|d| (d.item, d.batch, d.pos)).collect::<Vec<_>>();
+    assert_eq!(all(&loaded), all(&sim));
+}
+
+#[test]
+fn food_goes_bad_where_it_lies() {
+    let (mut sim, feet) = flat();
+    break_planks(&mut sim, feet);
+    sim.drops[0].item = Item::RawMeat;
+    sim.drops[0].batch.rot = 0.9999;
+    run(&mut sim, 600, Input::default());
+    assert_eq!(sim.drops[0].item, Item::Rotten);
+}

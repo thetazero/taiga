@@ -83,6 +83,16 @@ fn grown(seed: u32, x: i32, z: i32) -> u8 {
 }
 
 impl World {
+    /// Snow falls on a cell, or melts there: grass in it dies, and once there's room it's back, as a sprout.
+    pub(crate) fn snow_kills_grass(&mut self, p: IVec3) {
+        if self.grass_grows_at(p) {
+            self.cut_grass.insert(p, self.grass_age - self.stage_time(p));
+            if let Some(last) = self.grown.get_mut(&ChunkPos::of_block(p.x, p.z)) {
+                *last = f64::NEG_INFINITY;
+            }
+        }
+    }
+
     /// Whether a chunk has the grass it should have, give or take.
     pub fn is_grown(&self, pos: ChunkPos) -> bool {
         self.grown.contains_key(&pos)
@@ -151,22 +161,31 @@ impl World {
         self.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), false);
     }
 
+    /// How long a stage takes in a column: each grows at its own pace.
+    fn stage_time(&self, p: IVec3) -> f64 {
+        STAGE * f64::from(0.75 + 0.5 * hash01(self.seed() ^ 0x6D, p.x, p.z))
+    }
+
     /// How far grass has grown at a place where it does; 0 if it hasn't sprouted.
     fn grass_stage(&self, p: IVec3) -> u8 {
         let seed = self.seed();
-        // Each grows at its own pace.
-        let stage = STAGE * f64::from(0.75 + 0.5 * hash01(seed ^ 0x6D, p.x, p.z));
+        let stage = self.stage_time(p);
         let stages = match self.cut_grass.get(&p) {
-            Some(cut) => (self.grass_age - cut) / stage,
+            // Rounding mustn't make a fresh sprout of 0.999 stages.
+            Some(cut) => (self.grass_age - cut) / stage + 1e-6,
             // The world starts out with some of every stage.
             None => self.grass_age / stage + f64::from(hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1),
         };
         (stages.max(0.0) as u8).min(grown(seed, p.x, p.z))
     }
 
-    /// Something was done to a cell, or snow lay on it: grass there has to start over.
+    fn grass_grows_at(&self, p: IVec3) -> bool {
+        self.at(p - IVec3::Y) == Some(Block::Grass) && grows(self.seed(), p.x, p.z)
+    }
+
+    /// Something was done to a cell: grass there has to start over.
     pub(crate) fn cut_grass(&mut self, p: IVec3) {
-        if self.at(p - IVec3::Y) == Some(Block::Grass) && grows(self.seed(), p.x, p.z) {
+        if self.grass_grows_at(p) {
             self.cut_grass.insert(p, self.grass_age);
         }
     }

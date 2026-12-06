@@ -1,0 +1,196 @@
+//! Items that lie in the world. They fall, float, ride up on snow, and are picked up by walking to them.
+
+use crate::body::GAP;
+use crate::food::Batch;
+use crate::item::Item;
+use crate::noise::hash01;
+use crate::player::{GRAVITY, HEIGHT};
+use crate::{Block, Player, Sim, TICK, World};
+use glam::{IVec3, Vec3};
+
+/// How far from the player items are picked up: sideways, and below their feet.
+const REACH: f32 = 1.5;
+/// Seconds until something can be picked up, so that it's seen to come out.
+const SETTLES: f32 = 0.5;
+/// Items of a kind this close together become one heap, in blocks.
+const HEAP: f32 = 0.6;
+/// How far up something that got stuck looks for a way out, in blocks.
+const WAY_UP: i32 = 16;
+/// How high in its cell something floats, and how fast it comes up.
+const FLOATS: f32 = 0.85;
+const RISES: f32 = 1.5;
+/// Slow enough to fall less than a block each tick.
+const MAX_SPEED: f32 = 40.0;
+
+/// Some of an item, lying in the world.
+pub struct Drop {
+    pub item: Item,
+    /// How many, and how bad they've gone.
+    pub batch: Batch,
+    /// The middle of its bottom.
+    pub pos: Vec3,
+    /// Where it was a tick ago, for drawing in between.
+    pub previous_pos: Vec3,
+    /// Which way it's turned, in radians.
+    pub yaw: f32,
+    velocity: Vec3,
+    age: f32,
+    /// Whether it came to rest this tick.
+    landed: bool,
+}
+
+impl World {
+    /// How much of a cell items lie on top of, from the bottom. They don't sink into snow, but they do fall
+    /// through the branches of trees, where they'd be out of reach.
+    fn holds_items(&self, p: IVec3) -> f32 {
+        let branch = |p| self.at(p).is_some_and(Block::is_leaves) && !self.is_placed(p);
+        if branch(p) || (self.at(p).is_some_and(Block::is_snow) && branch(p - IVec3::Y)) {
+            return 0.0;
+        }
+        let snow = self.snow_at(p).map_or(0.0, |(layers, _)| f32::from(layers) / 8.0);
+        self.standing_height(p.x, p.y, p.z).max(snow)
+    }
+
+    /// The top of what a point is inside of, if it is.
+    fn top_of_item_holder(&self, pos: Vec3) -> Option<f32> {
+        let cell = pos.floor().as_ivec3();
+        // Fences are higher than their block.
+        let tops = [cell, cell - IVec3::Y].map(|p| p.y as f32 + self.holds_items(p));
+        tops.into_iter().find(|&top| top > pos.y)
+    }
+}
+
+impl Drop {
+    pub(crate) fn at(item: Item, batch: Batch, pos: Vec3) -> Self {
+        // So that each is turned differently.
+        let bits = pos.to_array().map(|c| c.to_bits() as i32);
+        let yaw = hash01(0xD09 ^ bits[1] as u32, bits[0], bits[2]) * std::f32::consts::TAU;
+        Self { item, batch, pos, previous_pos: pos, yaw, velocity: Vec3::ZERO, age: 0.0, landed: false }
+    }
+
+    /// Move for a tick.
+    fn step(&mut self, world: &World) {
+        self.hold_still();
+        self.age += TICK;
+        let cell = self.pos.floor().as_ivec3();
+        // Where it isn't loaded yet, it waits.
+        if world.at(cell).is_none() {
+            return;
+        }
+        self.come_out(world);
+        let cell = self.pos.floor().as_ivec3();
+        if world.at(cell) == Some(Block::Water) {
+            let deep = world.at(cell + IVec3::Y) == Some(Block::Water);
+            let up = if deep { RISES } else { (cell.y as f32 + FLOATS - self.pos.y) * 4.0 };
+            self.velocity = (self.velocity * 0.9).with_y(up.clamp(-RISES, RISES));
+        } else {
+            self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-MAX_SPEED);
+        }
+        for axis in [1, 0, 2] {
+            let mut to = self.pos;
+            to[axis] += self.velocity[axis] * TICK;
+            if let Some(top) = world.top_of_item_holder(to) {
+                if axis == 1 && self.velocity.y < 0.0 {
+                    // It landed.
+                    self.pos.y = self.pos.y.min(top + GAP);
+                    self.velocity = Vec3::ZERO;
+                }
+                self.velocity[axis] = 0.0;
+            } else {
+                self.pos = to;
+            }
+        }
+    }
+
+    /// Out of snow that fell on it, or a block that was put there.
+    fn come_out(&mut self, world: &World) {
+        let Some(top) = world.top_of_item_holder(self.pos) else { return };
+        let middle = self.pos.floor() + Vec3::new(0.5, GAP, 0.5);
+        let up = [self.pos.with_y(top + GAP)].into_iter();
+        let sides = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].map(|side| middle + side).into_iter();
+        let farther_up = (1..=WAY_UP).map(|y| middle + Vec3::Y * y as f32);
+        let free = |p: &Vec3| world.top_of_item_holder(*p).is_none();
+        if let Some(out) = up.chain(sides).chain(farther_up).find(free) {
+            self.pos = out;
+            self.velocity = Vec3::ZERO;
+        }
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.pos.distance(self.previous_pos) < 0.001
+    }
+
+    fn is_in_reach(&self, player: &Player) -> bool {
+        let to = self.pos - player.pos;
+        self.age >= SETTLES && to.with_y(0.0).length() <= REACH && (-REACH..=HEIGHT).contains(&to.y)
+    }
+
+    /// Whether another can be in one heap with it.
+    fn goes_with(&self, other: &Drop) -> bool {
+        self.item == other.item
+            && self.batch.is_like(other.batch)
+            && self.is_at_rest()
+            && other.is_at_rest()
+            && self.pos.distance(other.pos) < HEAP
+    }
+
+    pub(crate) fn hold_still(&mut self) {
+        self.previous_pos = self.pos;
+    }
+
+    pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) {
+        self.batch.spoil(self.item, temperature, dt);
+        if self.item.keeps().is_some() && self.batch.rot >= 1.0 {
+            self.item = Item::Rotten;
+            self.batch.rot = 0.0;
+        }
+    }
+}
+
+impl Sim {
+    /// Have an item come out of a point in the world.
+    pub(crate) fn drop_item(&mut self, item: Item, batch: Batch, from: Vec3) {
+        if batch.count == 0 {
+            return;
+        }
+        let n = self.drops.len() as i32;
+        let random = |salt: u32| hash01(0xD0 + salt, self.ticks as i32, n) * 2.0 - 1.0;
+        let aside = Vec3::new(random(0), 0.0, random(1));
+        let mut drop = Drop::at(item, batch, from + aside * 0.2);
+        drop.velocity = aside * 0.8 + Vec3::Y * 2.0;
+        self.drops.push(drop);
+    }
+
+    pub(crate) fn tick_drops(&mut self) {
+        for drop in &mut self.drops {
+            let was_at_rest = drop.is_at_rest();
+            drop.step(&self.world);
+            // Only what just landed can be new to a heap.
+            drop.landed = drop.is_at_rest() && !was_at_rest;
+        }
+        self.heap_up();
+        let (player, inventory) = (&self.player, &mut self.inventory);
+        self.drops.retain(|drop| {
+            let picked_up = drop.is_in_reach(player) && inventory.has_room_for(drop.item);
+            if picked_up {
+                inventory.add_food(drop.item, drop.batch);
+            }
+            !picked_up
+        });
+    }
+
+    fn heap_up(&mut self) {
+        let mut i = 0;
+        while i < self.drops.len() {
+            let new = &self.drops[i];
+            let heap = new.landed.then(|| (0..self.drops.len()).find(|&j| j != i && self.drops[j].goes_with(new)));
+            if let Some(heap) = heap.flatten() {
+                let batch = self.drops[i].batch;
+                self.drops[heap].batch.merge(batch);
+                self.drops.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+}

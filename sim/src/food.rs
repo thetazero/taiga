@@ -43,6 +43,26 @@ pub struct Batch {
     pub count: u32,
 }
 
+impl Batch {
+    /// Whether it's about as old as another. Bad food stays bad, and good food good.
+    pub(crate) fn is_like(self, other: Batch) -> bool {
+        (self.rot - other.rot).abs() < ALIKE && (self.rot < 1.0) == (other.rot < 1.0)
+    }
+
+    pub(crate) fn merge(&mut self, other: Batch) {
+        let count = self.count + other.count;
+        self.rot = (self.rot * self.count as f32 + other.rot * other.count as f32) / count as f32;
+        self.count = count;
+    }
+
+    /// Let it lie for a while.
+    pub(crate) fn spoil(&mut self, item: Item, temperature: f32, dt: f32) {
+        if let Some(keeps) = item.keeps() {
+            self.rot = (self.rot + spoiling(temperature) * dt / keeps).min(1.0);
+        }
+    }
+}
+
 /// All of a kind of food in one place, the oldest first.
 #[derive(Clone, PartialEq, Default, Debug)]
 pub struct Pile(Vec<Batch>);
@@ -70,12 +90,8 @@ impl Pile {
         if new.count == 0 {
             return;
         }
-        // Bad food stays bad, and good food good.
-        let alike = |b: &&mut Batch| (b.rot - new.rot).abs() < ALIKE && (b.rot < 1.0) == (new.rot < 1.0);
-        if let Some(old) = self.0.iter_mut().find(alike) {
-            let count = old.count + new.count;
-            old.rot = (old.rot * old.count as f32 + new.rot * new.count as f32) / count as f32;
-            old.count = count;
+        if let Some(old) = self.0.iter_mut().find(|b| b.is_like(new)) {
+            old.merge(new);
         } else {
             self.0.push(new);
         }
@@ -110,9 +126,8 @@ impl Pile {
 
     /// Let it lie for a while.
     pub(crate) fn spoil(&mut self, item: Item, temperature: f32, dt: f32) {
-        let Some(keeps) = item.keeps() else { return };
         for batch in &mut self.0 {
-            batch.rot = (batch.rot + spoiling(temperature) * dt / keeps).min(1.0);
+            batch.spoil(item, temperature, dt);
         }
     }
 }
@@ -149,6 +164,10 @@ impl Sim {
             stored.pile.spoil(stored.item, temperature, dt);
             block.is_none_or(|b| b == crate::Block::Crate)
         });
+        for drop in &mut self.drops {
+            let room = heat.room_temperature(drop.pos.floor().as_ivec3());
+            drop.spoil(room.unwrap_or(weather.outdoors(drop.pos)), dt);
+        }
     }
 
     /// Put the food in hand in a crate. Returns whether that's what it's for, even if it's full.

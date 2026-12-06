@@ -2,6 +2,7 @@
 
 use crate::body::{Body, GAP, STEP};
 use crate::climate::Season;
+use crate::food::Batch;
 use crate::generate;
 use crate::hands::march;
 use crate::item::Item;
@@ -616,7 +617,7 @@ impl Sim {
         let (kind, at) = (animal.kind, animal.middle());
         if animal.health <= 0.0 {
             let dead = self.animals.all.swap_remove(i);
-            self.inventory.add(Item::RawMeat, dead.kind.meat());
+            self.drop_item(Item::RawMeat, Batch { rot: 0.0, count: dead.kind.meat() }, at);
         }
         self.make_noise(Sound::Strike, at);
         if kind == Kind::Wolf {

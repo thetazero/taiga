@@ -1,3 +1,6 @@
+mod common;
+
+use common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, WINTER, YEAR};
 use taiga_sim::{Block, DAY, Input, Item, Sim, Weather};
@@ -192,6 +195,7 @@ fn shovels_a_layer_at_a_time() {
     for _ in 0..6 {
         sim.tick(&Input { dig: true, ..Default::default() });
     }
+    fetch(&mut sim);
     assert_eq!((p.y, depth(&sim, p), sim.inventory.count(Item::Block(Block::Snow1))), (middle.y, before - 1, 1));
     // And back.
     sim.inventory.select(1);
