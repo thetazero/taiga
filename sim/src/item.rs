@@ -353,5 +353,6 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
     Recipe { makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
+    Recipe { makes: (Item::Block(Block::Rack), 1), needs: &[(Item::Stick, 4), (Item::Fiber, 2)] },
     Recipe { makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
 ];

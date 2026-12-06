@@ -90,6 +90,8 @@ blocks! {
     BedHeadWest = "head of a bed to the west",
     /// For food. What's in it is in `Sim::crates`.
     Crate = "crate",
+    /// To hang food on, for smoking. That's in `Sim::crates` too.
+    Rack = "rack",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
@@ -332,6 +334,11 @@ impl Block {
         self.is_fence() || self == Block::OpenGate
     }
 
+    /// Whether food can be put in or on it.
+    pub fn holds_food(self) -> bool {
+        matches!(self, Block::Crate | Block::Rack)
+    }
+
     pub fn is_campfire(self) -> bool {
         matches!(self, Block::Campfire | Block::LitCampfire)
     }
@@ -351,14 +358,15 @@ impl Block {
         self.in_fence()
             || self.is_thin_log()
             || self.bed().is_some()
-            || matches!(self, Block::OpenDoor | Block::Campfire)
+            || matches!(self, Block::OpenDoor | Block::Campfire | Block::Rack)
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, and crates open.
+    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, and crates
+    /// and racks open.
     pub fn blocks_light(self) -> bool {
         let thin = self.is_fence() || self.is_thin_log() || self.is_shed();
-        self.is_solid() && !thin && self.bed().is_none() && self != Block::Crate
+        self.is_solid() && !thin && self.bed().is_none() && !self.holds_food()
     }
 
     pub fn gives_light(self) -> bool {

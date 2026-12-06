@@ -1,7 +1,7 @@
 //! Food goes bad, faster the warmer it is, and not at all while it's frozen. Crates are for leaving it
-//! somewhere cold, or in smoke, which preserves it.
+//! somewhere cold, and racks for hanging it in smoke, which preserves it.
 
-use crate::{DAY, Heat, Item, Sim};
+use crate::{Block, DAY, Heat, Item, Sim};
 use glam::IVec3;
 use std::collections::HashMap;
 
@@ -9,7 +9,9 @@ use std::collections::HashMap;
 const WARM: f32 = 15.0;
 /// How much food fits in a crate.
 pub const CRATE_HOLDS: u32 = 50;
-/// How much is taken out of one at a time.
+/// How much hangs on a rack.
+pub const RACK_HOLDS: u32 = 10;
+/// How much is taken from one at a time.
 pub const HANDFUL: u32 = 5;
 /// Seconds it takes to smoke food, in the thickest smoke.
 const SMOKING: f32 = 160.0;
@@ -155,7 +157,7 @@ impl Pile {
     }
 }
 
-/// What's in a crate: one kind of food.
+/// What's in a crate or on a rack: one kind of food.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Stored {
     pub item: Item,
@@ -207,12 +209,10 @@ impl Sim {
             let block = world.at(p);
             let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.y as f32));
             stored.pile.spoil(stored.item, temperature, dt);
-            if block.is_some() {
-                // It stands on top, where there may be more.
-                let thickness = heat.smoke_passing(world, p).max(heat.smoke_at(p + IVec3::Y));
-                stored.smoke(thickness, dt);
+            if block == Some(Block::Rack) {
+                stored.smoke(heat.smoke_passing(world, p), dt);
             }
-            block.is_none_or(|b| b == crate::Block::Crate)
+            block.is_none_or(Block::holds_food)
         });
         for drop in &mut self.drops {
             let room = heat.room_temperature(drop.pos.floor().as_ivec3());
@@ -234,12 +234,13 @@ impl Sim {
         true
     }
 
-    /// Put the food in hand in a crate. Returns whether that's what it's for, even if it's full.
+    /// Put the food in hand in a crate or on a rack. Returns whether that's what it's for, even if it's full.
     pub(crate) fn store_food(&mut self, p: IVec3) -> bool {
         let there = self.crates.get(&p);
         let fits = |item: &Item| item.keeps().is_some() && there.is_none_or(|s| s.item == *item);
         let Some(item) = self.inventory.held().filter(fits) else { return false };
-        let room = CRATE_HOLDS.saturating_sub(there.map_or(0, |s| s.pile.count()));
+        let most = if self.world.at(p) == Some(Block::Rack) { RACK_HOLDS } else { CRATE_HOLDS };
+        let room = most.saturating_sub(there.map_or(0, |s| s.pile.count()));
         let moved = self.inventory.take_food(item, room);
         let stored = self.crates.entry(p).or_insert_with(|| Stored::new(item));
         for batch in moved {
@@ -248,7 +249,7 @@ impl Sim {
         true
     }
 
-    /// Take this much food out of a crate, and all that's gone bad. Returns whether there was any.
+    /// Take this much food out of a crate or off a rack, and all that's gone bad. Returns whether there was any.
     pub(crate) fn take_stored(&mut self, p: IVec3, count: u32) -> bool {
         let Some(stored) = self.crates.get_mut(&p) else { return false };
         // The bad food is the oldest, so it comes out first.

@@ -198,6 +198,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Crate {
         return add_crate(mesh, blocks, origin, p);
     }
+    if block == Block::Rack {
+        return add_rack(mesh, blocks, origin, p, buried > 0);
+    }
     if block == Block::Fence {
         return add_fence(mesh, blocks, origin, p, buried > 0);
     }
@@ -503,6 +506,28 @@ fn add_crate(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
             add([from - grow, 0.0, from_z - grow], [to + grow, 0.99, to_z + grow], posts, 1.1);
         }
     }
+}
+
+/// Whether the bar of a rack is along x, rather than z: in line with the racks next to it.
+pub fn is_rack_along_x(is_rack: impl Fn(IVec3) -> bool) -> bool {
+    let next = |side: IVec3| u8::from(is_rack(side)) + u8::from(is_rack(-side));
+    next(IVec3::X) >= next(IVec3::Z)
+}
+
+/// Two posts and a bar, with some snow on top if it's `snowy`. What hangs on it is drawn by `crates.rs`.
+fn add_rack(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, snowy: bool) {
+    let along_x = is_rack_along_x(|side| blocks.get(p + side) == Block::Rack);
+    let base = (origin + p).as_vec3();
+    let light = plain_light(blocks, p);
+    let mut add = |min: Vec3, max: Vec3, capped: bool| {
+        let turned = |v: Vec3| if along_x { v } else { Vec3::new(v.z, v.y, v.x) };
+        add_wood(mesh, base, turned(min), turned(max), light, capped && snowy);
+    };
+    // Not quite at the edge, where the sides of snow are.
+    for x in [0.005, 0.895] {
+        add(Vec3::new(x, 0.0, 0.44), Vec3::new(x + 0.1, 0.97, 0.56), false);
+    }
+    add(Vec3::new(0.005, crates::BAR, 0.46), Vec3::new(0.995, crates::BAR + 0.08, 0.54), true);
 }
 
 /// A piece of a fence, with some snow on top if it's `snowy`.

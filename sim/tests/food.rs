@@ -5,7 +5,7 @@ mod common;
 use common::fetch;
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
-use taiga_sim::food::{CRATE_HOLDS, HANDFUL};
+use taiga_sim::food::{CRATE_HOLDS, HANDFUL, RACK_HOLDS};
 use taiga_sim::generate;
 use taiga_sim::{Block, DAY, Input, Item, Sim};
 
@@ -70,13 +70,13 @@ fn all_food_goes_bad_in_a_warm_house() {
 fn an_unheated_shed_keeps_food_in_winter_and_a_warm_house_does_not() {
     for (warm, rotten) in [(false, 0), (true, 8)] {
         let (mut sim, feet) = room(WINTER + DAY);
-        sim.inventory.add(Item::Berries, 8);
+        sim.inventory.add(Item::RawMeat, 8);
         click(&mut sim, feet, 0);
-        assert_eq!((sim.inventory.count(Item::Berries), sim.crates[&(feet + CRATE)].pile.count()), (0, 8));
+        assert_eq!((sim.inventory.count(Item::RawMeat), sim.crates[&(feet + CRATE)].pile.count()), (0, 8));
         wait(&mut sim, 2.0, warm.then_some(feet + IVec3::new(0, 0, 2)));
         assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), rotten);
         press(&mut sim, feet, 5, 60);
-        assert_eq!((sim.inventory.count(Item::Berries), sim.inventory.count(Item::Rotten)), (8 - rotten, rotten));
+        assert_eq!((sim.inventory.count(Item::RawMeat), sim.inventory.count(Item::Rotten)), (8 - rotten, rotten));
         assert!(sim.crates.is_empty());
     }
 }
@@ -205,8 +205,9 @@ fn without_anything_to_salt_the_salt_stays() {
 #[test]
 fn meat_in_a_smoky_room_is_smoked_and_then_keeps_much_longer() {
     let (mut sim, feet) = room(DAY);
+    sim.world.set(feet + CRATE, Block::Rack);
     let fire = Some(feet + IVec3::new(0, 0, 2));
-    sim.inventory.add(Item::RawMeat, 8);
+    sim.inventory.add(Item::RawMeat, 5);
     click(&mut sim, feet, 0);
     wait(&mut sim, 0.1, fire);
     let smoked = |sim: &Sim| sim.crates[&(feet + CRATE)].smoked;
@@ -216,7 +217,7 @@ fn meat_in_a_smoky_room_is_smoked_and_then_keeps_much_longer() {
 
     // More of it sets it back.
     let before = smoked(&sim);
-    sim.inventory.add(Item::RawMeat, 8);
+    sim.inventory.add(Item::RawMeat, 5);
     click(&mut sim, feet, 0);
     assert!(smoked(&sim) < before * 0.6);
 
@@ -225,13 +226,13 @@ fn meat_in_a_smoky_room_is_smoked_and_then_keeps_much_longer() {
     wait(&mut sim, 2.0, fire);
     assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), 0);
     press(&mut sim, feet, 5, 120);
-    assert_eq!(sim.inventory.count(Item::SmokedMeat), 16);
+    assert_eq!(sim.inventory.count(Item::SmokedMeat), RACK_HOLDS);
 }
 
 #[test]
-fn smoke_rises_past_crates_outdoors_unless_something_is_in_the_way() {
+fn smoke_rises_past_racks_outdoors_unless_something_is_in_the_way() {
     for (between, item) in
-        [(Block::Air, Item::SmokedMushroom), (Block::Crate, Item::SmokedMushroom), (Block::Planks, Item::Mushroom)]
+        [(Block::Air, Item::SmokedMushroom), (Block::Rack, Item::SmokedMushroom), (Block::Planks, Item::Mushroom)]
     {
         let (mut sim, feet) = room(WINTER + DAY);
         sim.inventory.add(Item::Mushroom, 5);
@@ -239,7 +240,7 @@ fn smoke_rises_past_crates_outdoors_unless_something_is_in_the_way() {
         let p = feet + CRATE;
         let stored = sim.crates.remove(&p).expect("there's something in it");
         let up = p + IVec3::Y * 6;
-        for (y, block) in [(-3, Block::Planks), (-2, Block::LitCampfire), (-1, between), (0, Block::Crate)] {
+        for (y, block) in [(-3, Block::Planks), (-2, Block::LitCampfire), (-1, between), (0, Block::Rack)] {
             sim.world.set(up + IVec3::Y * y, block);
         }
         sim.crates.insert(up, stored);
@@ -249,11 +250,31 @@ fn smoke_rises_past_crates_outdoors_unless_something_is_in_the_way() {
 }
 
 #[test]
-fn only_smoke_smokes() {
-    let (mut sim, feet) = room(WINTER + DAY);
-    sim.inventory.add(Item::RawMeat, 8);
+fn it_takes_a_rack_and_smoke_to_smoke_food() {
+    for (block, smoky) in [(Block::Rack, false), (Block::Crate, true)] {
+        let (mut sim, feet) = room(WINTER + DAY);
+        sim.world.set(feet + CRATE, block);
+        sim.inventory.add(Item::RawMeat, 8);
+        click(&mut sim, feet, 0);
+        wait(&mut sim, 0.4, smoky.then_some(feet + IVec3::new(0, 0, 2)));
+        let stored = &sim.crates[&(feet + CRATE)];
+        assert_eq!((stored.item, stored.smoked), (Item::RawMeat, 0.0), "{block:?}");
+    }
+}
+
+#[test]
+fn a_rack_holds_only_so_much_and_gives_it_back() {
+    let (mut sim, feet) = room(DAY / 2.0);
+    sim.world.set(feet + CRATE, Block::Rack);
+    sim.inventory.add(Item::RawMeat, RACK_HOLDS + 3);
     click(&mut sim, feet, 0);
-    wait(&mut sim, 0.5, None);
-    assert_eq!(sim.crates[&(feet + CRATE)].item, Item::RawMeat);
-    assert_eq!(sim.crates[&(feet + CRATE)].smoked, 0.0);
+    assert_eq!((sim.inventory.count(Item::RawMeat), sim.crates[&(feet + CRATE)].pile.count()), (3, RACK_HOLDS));
+    sim.inventory.select(5);
+    for _ in 0..90 {
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    fetch(&mut sim);
+    let count = |item| sim.inventory.count(item);
+    assert_eq!((count(Item::RawMeat), count(Item::Block(Block::Rack))), (RACK_HOLDS + 3, 1));
+    assert!(sim.crates.is_empty());
 }

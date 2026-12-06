@@ -73,7 +73,7 @@ pub struct Sim {
     pub fires: HashMap<IVec3, f32>,
     /// Barley that was sown.
     pub crops: HashMap<IVec3, Crop>,
-    /// What's in the crates that aren't empty.
+    /// What's in the crates and on the racks that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
