@@ -6,7 +6,7 @@ use crate::generate;
 use crate::hands::march;
 use crate::item::Item;
 use crate::noise::hash01;
-use crate::paths::{Paths, chew_time};
+use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
 use crate::{Block, ChunkPos, DAY, Material, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
@@ -384,9 +384,9 @@ impl Sim {
         self.is_night() || self.snowfall() > 0.6
     }
 
-    /// Whether the player is in a closed room with a fire, which wolves don't break into.
-    fn is_guarded(&self) -> bool {
-        self.heat.room().is_ok_and(|room| room.fires > 0)
+    /// The bottoms of the lit fires.
+    fn burning(&self) -> impl Iterator<Item = Vec3> {
+        self.fires.keys().map(|f| f.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
     }
 
     pub(crate) fn tick_animals(&mut self, input: &Input) {
@@ -397,9 +397,9 @@ impl Sim {
             self.animals.until_paths = PATH_TICKS;
             let near = |a: &&Animal| a.kind == Kind::Wolf && a.pos.distance(player) < 24.0;
             let wolves: Vec<_> = self.animals.all.iter().filter(near).map(|a| a.pos).collect();
-            let guarded = self.is_guarded();
+            let fires: Vec<_> = self.burning().collect();
             self.animals.paths =
-                if wolves.is_empty() { Paths::default() } else { Paths::to(&self.world, player, &wolves, !guarded) };
+                if wolves.is_empty() { Paths::default() } else { Paths::to(&self.world, player, &wolves, &fires) };
         }
         self.animals.until_paths -= 1;
 
@@ -473,6 +473,11 @@ impl Sim {
         let distance = to.length();
         let speed = wolf.kind.speed();
         wolf.fear -= TICK;
+        let fire = self.burning().min_by(|a, b| a.distance(wolf.pos).total_cmp(&b.distance(wolf.pos)));
+        if let Some(fire) = fire.filter(|f| f.distance(wolf.pos) < FEARS_FIRE) {
+            let wanted = wolf.flee(&self.world, fire, speed, &mut self.animals.random);
+            return wolf.step(&self.world, wanted, true);
+        }
         // Even by day, those that were just hurt fight back.
         if wolf.health < WOLF_GIVES_UP || (!hunting && wolf.since_hit > 20.0 && distance > 4.0) {
             let wanted = wolf.flee(&self.world, player, speed * 0.8, &mut self.animals.random);
@@ -528,6 +533,11 @@ impl Sim {
             if apart.length() < 0.9 {
                 wanted += apart.normalize_or_zero() * 2.0;
             }
+        }
+        // Along the edge of where a fire scares it, but not in.
+        if let Some(fire) = fire.filter(|f| f.distance(wolf.pos) < FEARS_FIRE + 0.5) {
+            let inward = (fire - wolf.pos).with_y(0.0).normalize_or_zero();
+            wanted -= inward * wanted.dot(inward).max(0.0);
         }
         wolf.step(&self.world, wanted, may_jump);
     }

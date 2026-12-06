@@ -7,10 +7,15 @@ const DAYTIME: f64 = 12.0 / 24.0 * DAY;
 
 /// On a wide floor of `ground` over stone, with nothing else around.
 fn flat(time: f64, ground: Block) -> (Sim, IVec3) {
+    sunken(time, ground, 0)
+}
+
+/// The same, this far below where the ground was.
+fn sunken(time: f64, ground: Block, depth: i32) -> (Sim, IVec3) {
     let mut sim = Sim::new(1, 3);
     sim.animals.spawning = false;
     sim.time = time;
-    let feet = sim.player.pos.floor().as_ivec3();
+    let feet = sim.player.pos.floor().as_ivec3() - IVec3::Y * depth;
     for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
         for y in -4..24 {
             let block = match y {
@@ -67,15 +72,13 @@ fn wolves_leave_by_day() {
 #[test]
 fn a_pillar_is_not_safe() {
     for (height, width) in [(2, 1), (3, 1), (8, 1), (3, 2), (6, 2), (12, 2)] {
-        for block in [Block::Dirt, Block::Planks] {
-            let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-            for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
-                sim.world.set(feet + IVec3::new(x, y, 0), block);
-            }
-            sim.player.pos.y += height as f32;
-            add_pack(&mut sim, feet);
-            assert!(!wait(&mut sim, 360), "{height} {width} {block:?}");
+        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+        for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
+            sim.world.set(feet + IVec3::new(x, y, 0), Block::Dirt);
         }
+        sim.player.pos.y += height as f32;
+        add_pack(&mut sim, feet);
+        assert!(!wait(&mut sim, 360), "{height} {width}");
     }
 }
 
@@ -88,8 +91,8 @@ fn wall_in(sim: &mut Sim, feet: IVec3, block: Block) {
 }
 
 #[test]
-fn walling_yourself_in_is_not_safe() {
-    for block in [Block::Dirt, Block::Planks, Block::SpruceLog, Block::Stone, Block::PackedSnow] {
+fn soft_walls_are_not_safe() {
+    for block in [Block::Dirt, Block::Mud, Block::Clay, Block::SpruceLeaves, Block::PackedSnow] {
         let (mut sim, feet) = flat(NIGHT, Block::Dirt);
         wall_in(&mut sim, feet, block);
         add_pack(&mut sim, feet);
@@ -109,29 +112,82 @@ fn a_hole_is_not_safe() {
 }
 
 #[test]
-fn a_house_with_a_fire_is_safe() {
-    for lit in [true, false] {
+fn wolves_cannot_get_through_stone_or_wood() {
+    for block in [Block::Planks, Block::SpruceLog, Block::BirchLog, Block::Stone] {
+        let (mut sim, feet) = sunken(NIGHT, Block::Dirt, 6);
+        // Deep enough to dig under, if they did that.
+        for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+            for y in -4..0 {
+                sim.world.set(feet + IVec3::new(x, y, z), Block::Dirt);
+            }
+        }
+        wall_in(&mut sim, feet, block);
+        sim.world.set(feet + IVec3::X, Block::Door);
+        add_pack(&mut sim, feet);
+        assert!(wait(&mut sim, 180), "{block:?}");
+        assert_eq!(sim.vitals.health, 100.0, "{block:?}");
+        assert_eq!(sim.world.at(feet + IVec3::NEG_X), Some(block));
+    }
+}
+
+#[test]
+fn a_lid_on_a_hole_is_not_safe() {
+    let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        for y in -4..0 {
+            sim.world.set(feet + IVec3::new(x, y, z), Block::Dirt);
+        }
+    }
+    for y in -2..0 {
+        sim.world.set(feet + IVec3::Y * y, Block::Air);
+    }
+    sim.world.set(feet, Block::Planks);
+    sim.player.pos.y -= 2.0;
+    add_pack(&mut sim, feet);
+    assert!(!wait(&mut sim, 120));
+}
+
+fn light(sim: &mut Sim, fire: IVec3) {
+    sim.world.set(fire, Block::LitCampfire);
+    sim.fires.insert(fire, 900.0);
+}
+
+#[test]
+fn fire_scares_wolves_anywhere() {
+    for walls in [None, Some(Block::Mud)] {
         let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-        for x in -2..=2 {
-            for y in -1..=2 {
-                for z in -2..=2 {
-                    let inside = (-1..=1).contains(&x) && (0..=1).contains(&y) && (-1..=1).contains(&z);
-                    let block = if inside { Block::Air } else { Block::Planks };
+        if let Some(block) = walls {
+            for (x, y, z) in (-2..=2).flat_map(|x| (0..=2).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+                let inside = (-1..=1).contains(&x) && y < 2 && (-1..=1).contains(&z);
+                if !inside {
                     sim.world.set(feet + IVec3::new(x, y, z), block);
                 }
             }
         }
-        if lit {
-            let fire = feet + IVec3::new(1, 0, 1);
-            sim.world.set(fire, Block::LitCampfire);
-            sim.fires.insert(fire, 900.0);
-        }
+        let fire = feet + IVec3::new(1, 0, 1);
+        light(&mut sim, fire);
         add_pack(&mut sim, feet);
-        assert_eq!(wait(&mut sim, 120), lit);
-        if lit {
-            assert_eq!(sim.vitals.health, 100.0);
+        for _ in 0..120 {
+            assert!(wait(&mut sim, 1));
+            let near = |a: &Animal| a.pos.distance(fire.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+            assert!(sim.animals.all.iter().all(|a| near(a) > 5.0), "{walls:?}");
         }
+        assert_eq!(sim.vitals.health, 100.0);
+        // It burns out.
+        sim.fires.insert(fire, 0.1);
+        assert!(!wait(&mut sim, 120), "{walls:?}");
     }
+}
+
+#[test]
+fn wolves_run_from_a_fire_lit_next_to_them() {
+    let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+    add(&mut sim, Kind::Wolf, feet, 0.0, 3.0);
+    let fire = feet + IVec3::Z * 2;
+    light(&mut sim, fire);
+    assert!(wait(&mut sim, 3));
+    assert_eq!(sim.vitals.health, 100.0);
+    assert!(sim.animals.all[0].pos.distance(fire.as_vec3()) > 5.0);
 }
 
 #[test]
