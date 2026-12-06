@@ -5,6 +5,8 @@ pub mod animals;
 pub mod block;
 mod body;
 pub mod chunk;
+pub mod climate;
+pub mod crops;
 pub mod generate;
 pub mod grass;
 pub mod hands;
@@ -23,6 +25,8 @@ pub mod world;
 pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use chunk::{Chunk, ChunkPos};
+pub use climate::{Season, Weather};
+pub use crops::Crop;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use item::{HOTBAR, Inventory, Item, RECIPES, SLOTS};
@@ -56,6 +60,12 @@ pub struct Sim {
     pub animals: Animals,
     /// Campfires that are burning, and for how many more seconds.
     pub fires: HashMap<IVec3, f32>,
+    /// Barley that was sown.
+    pub crops: HashMap<IVec3, Crop>,
+    /// How many winters the player got through.
+    pub winters: u32,
+    /// Whether they only just did. Time stands still until they `carry_on`.
+    pub won: bool,
     /// What the player died of, if they're dead.
     pub death: Option<&'static str>,
     /// The loose snow under the player's feet.
@@ -81,6 +91,9 @@ impl Sim {
             hands: Hands::default(),
             animals: Animals::default(),
             fires: HashMap::new(),
+            crops: HashMap::new(),
+            winters: 0,
+            won: false,
             death: None,
             treading: None,
             ticks: 0,
@@ -99,16 +112,21 @@ impl Sim {
 
     /// Advance by one `TICK`.
     pub fn tick(&mut self, input: &Input) {
-        if self.death.is_some() {
+        if self.death.is_some() || self.won {
             self.hold_still();
+            self.world.settle_snow(ChunkPos::containing(self.player.pos));
             self.world.stream(ChunkPos::containing(self.player.pos));
             return;
         }
+        let season = self.season();
         self.time += f64::from(TICK);
         // Before the player moves, so that they're never left inside of it.
-        let cold = heat::outdoors(self.hour(), 0.0, self.snowfall(), self.world.snow_cover);
+        let cold = self.weather().outdoors(0.0);
         self.world.change_snow(self.snowfall(), cold, TICK);
         self.world.age_grass(TICK);
+        if season == Season::Winter {
+            self.world.wither();
+        }
         self.world.settle_snow(ChunkPos::containing(self.player.pos));
         self.player.tick(&self.world, input);
         self.world.stream(ChunkPos::containing(self.player.pos));
@@ -118,9 +136,10 @@ impl Sim {
         self.burn();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
-            let (hour, snowfall) = (self.hour(), self.snowfall());
+            let weather = self.weather();
             let fires = self.fires.keys().copied();
-            self.heat.tick(&self.world, head, fires, (hour, snowfall), HEAT_TICKS as f32 * TICK);
+            self.heat.tick(&self.world, head, fires, &weather, HEAT_TICKS as f32 * TICK);
+            self.tick_crops(HEAT_TICKS as f32 * TICK);
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.heat.in_water = self.player.in_water(&self.world);
@@ -131,6 +150,28 @@ impl Sim {
         } else {
             self.vitals.tick(self.heat.felt(), smoke, running)
         };
+        if self.death.is_none() && season == Season::Winter && self.season() == Season::Spring {
+            self.winters += 1;
+            self.won = true;
+        }
+    }
+
+    /// After getting through a winter: keep playing.
+    pub fn carry_on(&mut self) {
+        self.won = false;
+    }
+
+    pub fn season(&self) -> Season {
+        climate::season(self.time)
+    }
+
+    pub fn weather(&self) -> Weather {
+        Weather::new(self.world.seed(), self.time, self.world.snow_cover)
+    }
+
+    /// How hard it's storming, 0 to 1.
+    pub fn storm(&self) -> f32 {
+        climate::storm(self.world.seed(), self.time)
     }
 
     /// For drawing while time stands still.
@@ -141,7 +182,7 @@ impl Sim {
 
     /// How hard it's snowing, 0 to 1.
     pub fn snowfall(&self) -> f32 {
-        snow::snowfall(self.world.seed(), self.time)
+        climate::snowfall(self.world.seed(), self.time)
     }
 
     /// Pack the snow that the player walks over, as they step off it.
@@ -159,13 +200,15 @@ impl Sim {
     }
 
     fn burn(&mut self) {
+        let stormy = self.storm() > 0.5;
         let world = &mut self.world;
         self.fires.retain(|&p, fuel| {
             // Put out by water.
             if world.at(p).is_some_and(|b| b != Block::LitCampfire) {
                 return false;
             }
-            *fuel -= TICK;
+            // Storms blow out those in the open.
+            *fuel = if stormy && world.at(p).is_some() && world.sees_sky(p) { 0.0 } else { *fuel - TICK };
             if *fuel <= 0.0 {
                 world.set(p, Block::Campfire);
             }
@@ -173,8 +216,17 @@ impl Sim {
         });
     }
 
-    /// After dying: start again the next morning, with nothing, in the same world.
+    /// After dying: start again with nothing, in the same world. That's the next morning, or if winter
+    /// won, late in the next summer.
     pub fn respawn(&mut self) {
+        let days = ((self.time - MORNING) / DAY).floor() + 1.0;
+        let next_year = (self.time / climate::YEAR).floor() + 1.0;
+        if self.season() == Season::Winter {
+            self.time = next_year * climate::YEAR + MORNING;
+            self.end_winter();
+        } else {
+            self.time = days * DAY + MORNING;
+        }
         self.player = Player::at(self.world.prepare_spawn());
         self.vitals = Vitals::default();
         self.inventory = Inventory::default();
@@ -183,7 +235,16 @@ impl Sim {
         self.animals.reset();
         self.death = None;
         self.treading = None;
-        let days = ((self.time - MORNING) / DAY).floor() + 1.0;
-        self.time = days * DAY + MORNING;
+    }
+
+    /// Skip to when all that was left of winter is long gone.
+    fn end_winter(&mut self) {
+        self.world.snow_cover = 0.0;
+        for p in std::mem::take(&mut self.crops).into_keys() {
+            self.world.set(p, Block::Air);
+        }
+        for p in std::mem::take(&mut self.fires).into_keys() {
+            self.world.set(p, Block::Campfire);
+        }
     }
 }

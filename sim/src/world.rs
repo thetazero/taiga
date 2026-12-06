@@ -32,6 +32,8 @@ pub struct World {
     pub(crate) grown: HashMap<ChunkPos, f64>,
     /// What that was when grass was last cut somewhere.
     pub(crate) cut_grass: HashMap<IVec3, f64>,
+    /// Loaded chunks whose berries and mushrooms are gone for the winter.
+    pub(crate) withered: HashSet<ChunkPos>,
 }
 
 /// A freshly generated chunk as the player left it.
@@ -78,6 +80,7 @@ impl World {
             grass_age: 0.0,
             grown: HashMap::new(),
             cut_grass: HashMap::new(),
+            withered: HashSet::new(),
         }
     }
 
@@ -194,6 +197,7 @@ impl World {
             if pos.distance_squared(center) <= keep {
                 let chunk = changed(chunk, self.changes.get(&pos));
                 self.chunks.insert(pos, Arc::new(chunk));
+                self.withered.remove(&pos);
                 loaded.push(pos);
             }
         }
@@ -202,6 +206,7 @@ impl World {
         if self.center != Some(center) {
             self.center = Some(center);
             self.chunks.retain(|pos, _| pos.distance_squared(center) <= keep);
+            self.withered.retain(|pos| self.chunks.contains_key(pos));
             self.grown.retain(|pos, _| self.chunks.contains_key(pos));
             self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.wanted = center.within(self.load_radius);
