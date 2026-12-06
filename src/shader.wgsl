@@ -26,14 +26,15 @@ struct Globals {
     // How clearly the player's breath shows, in x, and how far along it is, in y;
     // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
     breath: vec4f,
-    // How much leaves have turned, 0 to 1, in x; the texture that does in y; how hard it's storming in z.
+    // How much leaves have turned, 0 to 1, in x; the texture that does in y; how hard it's storming in z;
+    // how far up and down is seen, as a tangent, in w.
     season: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var texture_sampler: sampler;
-// What's behind the water.
+// What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
 
 const WATER_FOG = vec3f(0.02, 0.07, 0.11);
@@ -71,6 +72,23 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
     out.alpha = level.z;
+    return out;
+}
+
+// What's in the player's hand. `pos` is as seen from the eye: right, up and back.
+@vertex
+fn held_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) level: vec4f) -> BlockVertex {
+    var out: BlockVertex;
+    let aspect = globals.cold.z / globals.cold.w;
+    out.clip = vec4f(pos.x / aspect, pos.y, 0.0, 0.0) / globals.season.w;
+    // In front of everything, even what's nearer, or it would go into walls.
+    out.clip.w = -pos.z;
+    out.clip.z = 0.5 * out.clip.w + 0.025;
+    out.from_eye = pos;
+    out.uv = vec2f(tex.xy) / 16.0;
+    out.layer = tex.z;
+    out.light = f32(tex.w) / 255.0;
+    out.level = level.xy;
     return out;
 }
 
@@ -250,6 +268,15 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
 }
 
 @fragment
+fn held_fragment(in: BlockVertex) -> @location(0) vec4f {
+    let color = textureSample(textures, texture_sampler, in.uv, in.layer);
+    if color.a < 0.5 {
+        discard;
+    }
+    return vec4f(shade(in, color.rgb), 1.0);
+}
+
+@fragment
 fn water_fragment(in: BlockVertex) -> Sampled {
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
     let normal = normal_of(in.from_eye);
@@ -358,7 +385,7 @@ struct HudVertex {
 fn hud_vertex(@location(0) pos: vec2f, @location(1) tex: vec4u, @location(2) color: vec4f) -> HudVertex {
     var out: HudVertex;
     out.clip = vec4f(pos, 0.0, 1.0);
-    out.uv = vec2f(tex.xy);
+    out.uv = vec2f(tex.xy) / 16.0;
     out.layer = tex.z;
     out.textured = tex.w;
     out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
@@ -367,8 +394,12 @@ fn hud_vertex(@location(0) pos: vec2f, @location(1) tex: vec4u, @location(2) col
 
 @fragment
 fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
-    if in.textured != 0u {
+    if in.textured == 1u {
         return in.color * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0);
+    }
+    // Behind the hand: nothing else is this near.
+    if in.textured == 2u && textureLoad(depths, vec2i(in.clip.xy), 0) > 0.5 {
+        discard;
     }
     return in.color;
 }

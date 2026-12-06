@@ -7,7 +7,7 @@ use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate;
-use taiga_sim::{Animal, DAY, Input, Player, Sim, TICK};
+use taiga_sim::{Animal, DAY, Input, Item, Player, Sim, TICK};
 
 const WIDTH: u32 = 1600;
 const HEIGHT: u32 = 900;
@@ -37,6 +37,8 @@ pub struct Options {
     warmth: Option<f32>,
     /// How long the player has slept in the bed they look at, in seconds.
     asleep: Option<f32>,
+    /// What the player has, starting with what they hold.
+    carry: Vec<Item>,
     hud: Option<Screen>,
     /// What they are, where, and which way they look, in degrees.
     animals: Vec<(Kind, f32, f32, f32)>,
@@ -72,6 +74,7 @@ impl Options {
                 "--dig" => options.dig = Some(value.parse().ok()?),
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
+                "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
@@ -113,6 +116,9 @@ pub fn take(options: &Options) {
     if !options.animals.is_empty() {
         sim.animals.spawning = false;
         sim.animals.all.clear();
+    }
+    for &item in &options.carry {
+        sim.inventory.add(item, 1);
     }
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
 
@@ -189,7 +195,7 @@ pub fn take(options: &Options) {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let camera = Camera::of_player(&sim, renderer.lights(), 1.0);
+    let camera = Camera::of_player(&sim, renderer.lights(), 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));
     renderer.draw(&texture.create_view(&Default::default()), &camera, |size, view| {
         options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
     });
