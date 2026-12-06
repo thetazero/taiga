@@ -51,9 +51,10 @@ struct BlockVertex {
     @location(0) from_eye: vec3f,
     @location(1) uv: vec2f,
     @location(2) @interpolate(flat) layer: u32,
-    @location(3) light: f32,
+    // Centroid, because past the edges of a face seen at a glancing angle, it'd be far too bright.
+    @location(3) @interpolate(perspective, centroid) light: f32,
     // How much daylight and firelight reaches it, 0 to 1.
-    @location(4) level: vec2f,
+    @location(4) @interpolate(perspective, centroid) level: vec2f,
 }
 
 @vertex
@@ -68,11 +69,20 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     return out;
 }
 
-// Whether a pixel is where chunks are shown, rather than the far view. The two
-// are dithered together where they meet.
-fn is_near(clip: vec4f, from_eye: vec3f) -> bool {
+// The samples of a pixel where chunks are shown, rather than the far view. The two are
+// dithered together where they meet: each sample by itself, or the pixels would show as dots.
+// `overlap` moves where that is nearer, in blocks.
+fn near_samples(clip: vec4f, from_eye: vec3f, overlap: f32) -> u32 {
     let dither = fract(52.9829189 * fract(dot(floor(clip.xy), vec2f(0.06711056, 0.00583715))));
-    return length(from_eye.xz) < globals.near_distance - 24.0 * dither;
+    // How many of the four, with fractions: 0 to 4 over the 24 blocks where they meet.
+    let share = (globals.near_distance - overlap - length(from_eye.xz)) / 6.0;
+    let count = u32(clamp(floor(share + dither), 0.0, 4.0));
+    return (1u << count) - 1u;
+}
+
+struct Sampled {
+    @location(0) color: vec4f,
+    @builtin(sample_mask) samples: u32,
 }
 
 // `sky_level` is how much daylight there is, 0 to 1. Where there's none, nor at the eye, there's nothing for haze to show.
@@ -198,11 +208,12 @@ fn break_apart(in: BlockVertex, normal: vec3f) -> f32 {
 }
 
 @fragment
-fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
+fn solid_fragment(in: BlockVertex) -> Sampled {
     let normal = normal_of(in.from_eye);
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
     let broken = break_apart(in, normal);
-    if color.a < 0.5 || broken == 0.0 || !is_near(in.clip, in.from_eye) {
+    let samples = near_samples(in.clip, in.from_eye, 0.0);
+    if color.a < 0.5 || broken == 0.0 || samples == 0u {
         discard;
     }
     var rgb = color.rgb;
@@ -210,16 +221,17 @@ fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
         // Leaves turn yellow.
         rgb = mix(rgb, dot(rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(2.5, 1.45, 0.25), globals.season.x);
     }
-    return vec4f(shade(in, rgb * broken), 1.0);
+    return Sampled(vec4f(shade(in, rgb * broken), 1.0), samples);
 }
 
 @fragment
-fn water_fragment(in: BlockVertex) -> @location(0) vec4f {
+fn water_fragment(in: BlockVertex) -> Sampled {
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
     let normal = normal_of(in.from_eye);
     let pos = (globals.eye + in.from_eye).xz;
     let footprint = fwidth(pos);
-    if !is_near(in.clip, in.from_eye) {
+    let samples = near_samples(in.clip, in.from_eye, 0.0);
+    if samples == 0u {
         discard;
     }
     let direction = normalize(in.from_eye);
@@ -233,7 +245,7 @@ fn water_fragment(in: BlockVertex) -> @location(0) vec4f {
     if abs(normal.y) > 0.5 {
         out *= 1.0 + 0.08 * ripples(pos, max(footprint.x, footprint.y));
     }
-    return vec4f(out, mix(alpha, 0.98, glancing(direction)));
+    return Sampled(vec4f(out, mix(alpha, 0.98, glancing(direction))), samples);
 }
 
 struct FarVertex {
@@ -246,14 +258,20 @@ struct FarVertex {
 fn far_vertex(@location(0) pos: vec3f, @location(1) color: vec4f) -> FarVertex {
     var out: FarVertex;
     out.clip = globals.view_proj * vec4f(pos, 1.0);
+    // Behind the chunks it overlaps, though it may stick out of them. Depth is inversely proportional to distance.
+    out.clip.z *= 0.9;
     out.from_eye = pos - globals.eye;
     out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
     return out;
 }
 
 @fragment
-fn far_fragment(in: FarVertex) -> @location(0) vec4f {
-    if is_near(in.clip, in.from_eye) {
+fn far_fragment(in: FarVertex) -> Sampled {
+    // The far view isn't quite where the chunks are, so without an overlap, a sample can be too near for
+    // one and too far for the other: a hole. Trees need less, with the ground behind them.
+    let is_tree = in.color.a > 0.5 && in.color.a < 0.83;
+    let samples = 15u & ~near_samples(in.clip, in.from_eye, select(16.0, 6.0, is_tree));
+    if samples == 0u {
         discard;
     }
     let snowy = clamp(in.color.a * 2.0 - 1.0, 0.0, 1.0) * globals.snow_and_ripples.x;
@@ -263,7 +281,7 @@ fn far_fragment(in: FarVertex) -> @location(0) vec4f {
     if in.color.a < 0.5 {
         color = mirror_sky(color, normalize(in.from_eye), 1.0);
     }
-    return vec4f(add_fog(color, in.from_eye, 1.0), 1.0);
+    return Sampled(vec4f(add_fog(color, in.from_eye, 1.0), 1.0), samples);
 }
 
 struct SkyVertex {
