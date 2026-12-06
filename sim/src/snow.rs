@@ -73,8 +73,8 @@ impl Heights {
 
 /// Whether snow falls through or past it, to the ground, where it may bury it.
 fn lets_snow_by(block: Block) -> bool {
-    // Larches are bare by the time there's much of it.
-    matches!(block, Block::Air | Block::Sticks | Block::LarchLeaves) || block.is_tall_grass() || block.stands_in_snow()
+    // Birches and larches are bare by the time there's much of it.
+    matches!(block, Block::Air | Block::Sticks) || block.is_shed() || block.is_tall_grass() || block.stands_in_snow()
 }
 
 impl World {

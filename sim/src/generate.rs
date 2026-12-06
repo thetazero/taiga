@@ -120,7 +120,7 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
         // Drier higher up.
         let dry = fractal(seed ^ 0xD7, fx / 60.0, fz / 60.0, 2) + above_water as f32 / 120.0;
         let top = match () {
-            _ if forest + patch * 0.15 < 0.04 || (above_water <= 3 && patch > -0.1) => Block::Grass,
+            _ if forest + patch * 0.15 < -0.02 || (above_water <= 3 && patch > -0.1) => Block::Grass,
             _ if dry + patch * 0.3 > 0.32 => Block::Lichen,
             _ if patch < -0.22 => Block::Needles,
             _ => Block::Moss,
@@ -217,8 +217,9 @@ fn plant(seed: u32, x: i32, z: i32, ground: Block) -> Option<Block> {
     // As do low shrubs.
     let shrub = || {
         let share = match ground {
-            Block::Moss | Block::Needles => 0.45,
-            Block::Lichen | Block::BogMoss => 0.2,
+            Block::Moss | Block::Needles => 0.6,
+            Block::BogMoss => 0.5,
+            Block::Lichen => 0.2,
             _ => return false,
         };
         let dense = smoothstep(-0.3, 0.4, noise(seed ^ 0x54, x as f32 / 10.0, z as f32 / 10.0));
@@ -243,6 +244,7 @@ pub enum Species {
     /// On dry, rocky ground.
     Pine,
     Larch,
+    YoungSpruce,
     /// Stunted, in bogs.
     BogSpruce,
     /// Dead: a bare trunk, or a stump.
@@ -256,14 +258,14 @@ impl Species {
             Species::Birch => Block::ThinBirchLog,
             Species::Pine => Block::PineLog,
             Species::Larch => Block::LarchLog,
-            Species::BogSpruce => Block::ThinSpruceLog,
+            Species::YoungSpruce | Species::BogSpruce => Block::ThinSpruceLog,
             Species::Dead => Block::DeadLog,
         }
     }
 
     pub fn leaves(self) -> Option<Block> {
         match self {
-            Species::Spruce | Species::BogSpruce => Some(Block::SpruceLeaves),
+            Species::Spruce | Species::YoungSpruce | Species::BogSpruce => Some(Block::SpruceLeaves),
             Species::Birch => Some(Block::BirchLeaves),
             Species::Pine => Some(Block::PineLeaves),
             Species::Larch => Some(Block::LarchLeaves),
@@ -283,7 +285,8 @@ pub struct Tree {
 
 /// Whether something here would be in the way of getting out of the water.
 fn by_water(seed: u32, x: i32, z: i32) -> bool {
-    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| ground(seed, x + dx, z + dz) < WATER_LEVEL)
+    let near = || -2..=2;
+    near().any(|dx| near().any(|dz| ground(seed, x + dx, z + dz) < WATER_LEVEL))
 }
 
 /// The tree in a tree cell, if there is one.
@@ -302,8 +305,8 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     let forest = forest(seed, x, z, y);
     let surface = surface(seed, x, z, y).0;
     let density = match surface {
-        Block::Grass | Block::Needles | Block::Moss | Block::Lichen => 0.05 + forest.max(0.0) * 0.8,
-        Block::BogMoss => 0.16,
+        Block::Grass | Block::Needles | Block::Moss | Block::Lichen => 0.04 + 0.88 * smoothstep(-0.04, 0.2, forest),
+        Block::BogMoss => 0.2,
         // A few find a crack to grow in.
         Block::Stone => 0.1 * smoothstep(0.0, 0.2, forest),
         _ => 0.0,
@@ -331,16 +334,20 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
         found
     })?;
     let size = (h >> 12) as i32 & 0xFF;
-    let height = match species.0 {
-        Species::Spruce => 12 + size % 10,
+    let young = species.0 == Species::Spruce && surface != Block::Lichen && size % 16 < 3;
+    let species = if young { Species::YoungSpruce } else { species.0 };
+    let height = match species {
+        // A few tower over the rest.
+        Species::Spruce => 11 + size % 9 + if size >= 200 { 5 } else { 0 },
+        Species::YoungSpruce => 4 + size % 3,
         Species::Birch => 9 + size % 4,
         Species::Pine => 12 + size % 6,
         Species::Larch => 12 + size % 6,
-        Species::BogSpruce => 3 + size % 4,
+        Species::BogSpruce => 3 + size % 6,
         Species::Dead if size % 5 < 2 => 1,
         Species::Dead => 4 + size % 6,
     };
-    Some(Tree { x, y, z, height, species: species.0 })
+    Some(Tree { x, y, z, height, species })
 }
 
 impl Tree {
@@ -365,19 +372,29 @@ impl Tree {
             };
             match species {
                 Species::Spruce => {
-                    // A spire: tiers that hardly widen downwards.
+                    // A spire of tiers that droop: each widens downwards, then starts over.
                     tip = 3;
-                    let skirt = 2 + height % 2;
+                    let bulk = hash(seed ^ 0xB01, x, z);
+                    // In among others, the lower branches die.
+                    let skirt = 2 + (bulk >> 8) as i32 % 4;
+                    let tier: &[i32] = match bulk % 4 {
+                        0 => &[1, 2],
+                        1 | 2 => &[1, 2, 4],
+                        _ => &[2, 4, 5],
+                    };
                     let crown = height - skirt;
                     for down in -1..crown {
                         let squared = match down {
                             ..=1 => 0,
-                            2 => 1,
-                            _ if down * 5 < crown * 2 => [0, 1, 1][down as usize % 3],
-                            _ if down * 5 < crown * 4 => [1, 2, 1, 4][down as usize % 4],
-                            _ => [1, 4][down as usize % 2],
+                            _ if down * 3 < crown => [1, 1, 2][down as usize % 3],
+                            _ => tier[down as usize % tier.len()],
                         };
-                        disk(top - down, squared, 0.12);
+                        disk(top - down, squared, 0.1);
+                    }
+                }
+                Species::YoungSpruce => {
+                    for down in -1..height - 1 {
+                        disk(top - down, [0, 1][(down.max(0) as usize).min(1)], 0.0);
                     }
                 }
                 Species::Birch => {
@@ -387,9 +404,16 @@ impl Tree {
                     }
                 }
                 Species::Pine => {
-                    // A bare trunk under a flat crown.
-                    for (down, squared) in [(-1, 2), (0, 5), (1, 8), (2, 4), (4, 4)] {
-                        disk(top - down, squared, 0.2);
+                    // A bare trunk, with clumps of needles at the ends of a few branches.
+                    for (down, squared) in [(-1, 1), (0, 2), (1, 1)] {
+                        disk(top - down, squared, 0.3);
+                    }
+                    let turn = hash(seed ^ 0x9134, x, z) as usize;
+                    for (i, down) in [2, 3, 5, 6].into_iter().enumerate() {
+                        let (dx, dz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][(turn + i * 3) % 4];
+                        for (ax, ay, az) in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)] {
+                            put(x + dx * 2 + ax, top - down + ay, z + dz * 2 + az, leaves);
+                        }
                     }
                 }
                 Species::Larch => {
@@ -404,8 +428,10 @@ impl Tree {
                     }
                 }
                 Species::BogSpruce => {
-                    for (down, squared) in [(-1, 0), (0, 1), (1, 0), (2, 1)] {
-                        if height - down >= 3 {
+                    // Scrawny: a tuft on top, and a few twigs.
+                    tip = 1;
+                    for (down, squared) in [(-1, 0), (0, 0), (1, 1), (4, 1)] {
+                        if height - down >= 2 {
                             disk(top - down, squared, 0.0);
                         }
                     }
@@ -426,7 +452,7 @@ const LONGEST_LOG: i32 = 6;
 /// The cells of the fallen log in a log cell, and which block it's made of, if there is one.
 fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Block)> {
     let h = hash(seed ^ 0xFA11, cell_x, cell_z);
-    if h % 100 >= 45 {
+    if h % 100 >= 75 {
         return None;
     }
     let spread = (LOG_CELL - LONGEST_LOG) as u32;
@@ -441,7 +467,7 @@ fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Block)
     // Only where it lies flat.
     let lies = |&IVec3 { x, z, .. }: &IVec3| {
         let (top, block) = top(seed, x, z);
-        let soft = matches!(block, Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss);
+        let soft = matches!(block, Block::Grass | Block::Needles | Block::Moss | Block::Lichen);
         top == y && soft && !by_water(seed, x, z)
     };
     let blocked = |&IVec3 { x, z, .. }: &IVec3| {

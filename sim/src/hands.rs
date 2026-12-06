@@ -91,7 +91,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         Block::DeadLogX | Block::DeadLogZ => vec![(Item::Block(Block::DeadLog), 1)],
         // They'd be no use to build with: they let snow through.
-        Block::LarchLeaves => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
+        _ if block.is_shed() => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
         Block::Shrub => vec![],
         _ if block.is_leaves() => {
             let stick = u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3));

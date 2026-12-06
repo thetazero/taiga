@@ -305,7 +305,7 @@ pub fn crumbling(block: Block, above: Block) -> Option<u8> {
     crumbles.then(|| layer(block, 0))
 }
 
-/// The textures that turn yellow in autumn. The second then gives way to the one after it.
+/// The textures that turn yellow in autumn. They then give way to the one after the second.
 pub const TURNING: u8 = BirchLeaves as u8;
 pub const FALLING: u8 = LarchLeaves as u8;
 
@@ -349,7 +349,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
         Fire => ["    f   ", "   ff   ", "  fyf f ", " ffyff  ", " fyyyff ", " fywyyf ", " bywwybb", "sSbywbSs"],
         BerryBush => ["", "", "", "  g G   ", " gGrgGg ", "gGgGgrGg", "grGgGgrG", " GgbGbg "],
-        Shrub => ["", "", "", "", "", " g   gg ", "ggGggGgg", " gggggg "],
+        Shrub => ["", "", "", "", "", " l   Ll ", "lLlLllLl", " llLlLl "],
         ThinBirchIcon => {
             ["  cccc  ", "  ccsc  ", "  cccc  ", "  bccc  ", "  cccc  ", "  ccbb  ", "  cccc  ", "  sccc  "]
         }
@@ -386,6 +386,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'S' => [146, 148, 150],
         b'g' => [62, 92, 48],
         b'G' => [86, 116, 60],
+        b'l' => [44, 66, 42],
+        b'L' => [60, 84, 48],
         b'r' => [176, 34, 44],
         b'R' => [226, 90, 90],
         b'm' => [158, 92, 52],
@@ -569,10 +571,10 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let shade = |[r, g, b]: [u8; 3], light: f32| [r, g, b].map(|c| (c as f32 * light).clamp(0.0, 255.0) as u8);
     let rough = |color, amount: f32| shade(color, 1.0 - amount + 2.0 * amount * speckle);
     let dirt = || rough([112, 82, 58], 0.18);
-    // A covering that hangs raggedly over the top of the dirt.
+    // A covering that hangs raggedly over the dirt: far enough down that slopes aren't striped.
     let over_dirt = |top: Layer| {
         let [r, g, b, _] = pixel(top, x, y);
-        if y < 3 + (hash01(seed + 2, x, 0) * 3.0) as i32 { [r, g, b] } else { dirt() }
+        if y < 9 + (hash01(seed + 2, x, 0) * 6.0) as i32 { [r, g, b] } else { dirt() }
     };
     let from_middle = (x as f32 - 7.5).abs().max((y as f32 - 7.5).abs());
     let log_end = |bark, wood: [u8; 3]| match from_middle {
@@ -642,7 +644,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         NeedlesSide => over_dirt(NeedlesTop),
         MossTop => {
             let tuft = hash01(seed + 3, x / 3, y / 3);
-            shade(rough([72, 90, 48], 0.22), 0.86 + 0.28 * tuft)
+            let lump = hash01(seed + 4, (x + 3) / 5, (y + 1) / 5);
+            let color = if fine > 0.92 { [78, 98, 56] } else { [60, 82, 54] };
+            shade(rough(color, 0.2), 0.66 + 0.3 * tuft + 0.36 * lump)
         }
         LichenTop => {
             let tuft = hash01(seed + 3, (x + 1) / 3, (y + 2) / 3);
@@ -650,8 +654,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         }
         LichenSide => over_dirt(LichenTop),
         BogMossTop => match hash01(seed + 3, x, y) {
-            t if t < 0.14 => rough([122, 84, 58], 0.12),
-            _ => rough([106, 108, 58], 0.24),
+            t if t < 0.3 => rough([104, 72, 52], 0.16),
+            _ => rough([98, 92, 54], 0.24),
         },
         BogMossSide => {
             let [r, g, b, _] = pixel(BogMossTop, x, y);
@@ -674,7 +678,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(rough([102, 88, 78], 0.06), 0.7 + 0.45 * ridge)
         }
         LarchEnd => log_end([96, 72, 58], [186, 130, 88]),
-        LarchLeaves => match leaves([104, 136, 70], 0.34) {
+        LarchLeaves => match leaves([82, 110, 64], 0.34) {
             Some(color) => color,
             None => return pixel(LarchTwigs, x, y),
         },
@@ -714,7 +718,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade([84, 62, 46], 0.65 + 0.55 * ridge)
         }
         SpruceEnd => log_end([74, 54, 40], [170, 134, 88]),
-        SpruceLeaves => match leaves([44, 78, 56], 0.2) {
+        SpruceLeaves => match leaves([42, 70, 48], 0.2) {
             Some(color) => color,
             None => return [0; 4],
         },
@@ -723,7 +727,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             if mark { rough([52, 48, 46], 0.15) } else { rough([216, 212, 202], 0.06) }
         }
         BirchEnd => log_end([206, 200, 190], [200, 172, 122]),
-        BirchLeaves => match leaves([112, 132, 68], 0.26) {
+        BirchLeaves => match leaves([98, 120, 64], 0.3) {
             Some(color) => color,
             None => return [0; 4],
         },

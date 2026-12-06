@@ -51,7 +51,6 @@ blocks! {
     PineLog = "pine log",
     PineLeaves = "pine leaves",
     LarchLog = "larch log",
-    /// Bare in winter.
     LarchLeaves = "larch leaves",
     /// Standing, or lying along x or z.
     DeadLog = "dead log",
@@ -238,6 +237,11 @@ impl Block {
         matches!(self, Block::SpruceLeaves | Block::BirchLeaves | Block::PineLeaves | Block::LarchLeaves)
     }
 
+    /// Leaves that are gone in winter, but for the twigs.
+    pub fn is_shed(self) -> bool {
+        matches!(self, Block::BirchLeaves | Block::LarchLeaves)
+    }
+
     pub fn is_log(self) -> bool {
         self.is_full_log() || self.is_thin_log()
     }
@@ -308,9 +312,9 @@ impl Block {
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences and thin logs are too thin to, as are the needles of larches, and beds too low.
+    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, and beds too low.
     pub fn blocks_light(self) -> bool {
-        let thin = self.is_fence() || self.is_thin_log() || self == Block::LarchLeaves;
+        let thin = self.is_fence() || self.is_thin_log() || self.is_shed();
         self.is_solid() && !thin && self.bed().is_none()
     }
 

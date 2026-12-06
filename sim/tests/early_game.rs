@@ -118,7 +118,7 @@ fn from_nothing_to_logs() {
     assert_eq!((sim.inventory.count(kind), sim.hands.needs), (0, Some(Item::Hatchet)));
 
     sim.inventory.add(Item::Hatchet, 1);
-    run(&mut sim, 60 * 6, &DIG);
+    run(&mut sim, 60 * 9, &DIG);
     assert_eq!(sim.inventory.count(kind), of_tree, "the whole tree");
     let left = find(&sim, Block::is_log).iter().filter(|p| (p.x, p.z) == (log.x, log.z)).count();
     assert_eq!(left, 0);
@@ -137,7 +137,7 @@ fn a_felled_tree_leaves_the_others_alone() {
     stand_next_to(&mut sim, log);
     sim.inventory.add(Item::Hatchet, 1);
     let before = find(&sim, Block::is_leaves).len();
-    run(&mut sim, 60 * 6, &DIG);
+    run(&mut sim, 60 * 9, &DIG);
     let after = find(&sim, Block::is_leaves).len();
     assert_eq!(sim.world.at(built), Some(Block::SpruceLeaves));
     assert!((1..200).contains(&(before - after)), "{before} {after}");

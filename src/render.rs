@@ -55,7 +55,7 @@ pub struct Camera {
     pub storm: f32,
     /// How much leaves have turned, 0 to 1.
     pub leaf_turn: f32,
-    /// How much of their needles larches have dropped, 0 to 1.
+    /// How much of their leaves birches and larches have dropped, 0 to 1.
     pub bareness: f32,
     /// Layers of snow on open ground.
     pub snow_cover: f32,

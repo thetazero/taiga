@@ -246,7 +246,7 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
                 && let Some(color) = leaves(tree.species)
             {
                 // Not its full height, because it fills the cell.
-                return Cell { top: (tree.y + 1) as f32 + tree.height as f32 * 0.65, color };
+                return Cell { top: (tree.y + 1) as f32 + tree.height as f32 * 0.75, color };
             }
             let (y, block) = generate::top(seed, x, z);
             if y < WATER_LEVEL {
@@ -320,7 +320,7 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
                     tier(2.2, height - 3.0, height, leaves);
                     tier(1.3, height, height + 1.0, leaves);
                 }
-                Species::BogSpruce => tier(0.9, 1.0, height + 0.5, leaves),
+                Species::YoungSpruce | Species::BogSpruce => tier(0.9, 1.0, height + 0.5, leaves),
                 _ => {
                     tier(0.5, 0.0, 3.0, bark);
                     tier(1.9, 3.0, height * 0.55, leaves);
@@ -340,11 +340,7 @@ const FULL_GROWN: i32 = 8;
 fn leaves(species: Species) -> Option<[u8; 4]> {
     // Up close, leaves shade each other.
     let [r, g, b, _] = shaded(color(species.leaves()?), 0.85);
-    let kind = match species {
-        Species::Birch => 200,
-        Species::Larch => 196,
-        _ => 205,
-    };
+    let kind = if matches!(species, Species::Birch | Species::Larch) { 200 } else { 205 };
     Some([r, g, b, kind])
 }
 

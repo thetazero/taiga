@@ -70,7 +70,7 @@ pub fn leaf_turn(time: f64) -> f32 {
     smoothstep(2.2, 4.5, day) - smoothstep(12.4, 14.0, day)
 }
 
-/// How much of their needles larches have dropped, 0 to 1.
+/// How much of their leaves birches and larches have dropped, 0 to 1.
 pub fn bareness(time: f64) -> f32 {
     let day = day_of_year(time);
     smoothstep(4.5, 6.0, day) - smoothstep(12.8, 14.0, day)
