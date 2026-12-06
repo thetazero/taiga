@@ -216,6 +216,19 @@ impl Renderer {
         }
     }
 
+    /// Draw a different world from now on.
+    pub fn change_world(&mut self, seed: u32) {
+        self.chunks.clear();
+        self.far = Far::new(seed);
+        self.near_distance = 0.0;
+        self.near_settled = false;
+        self.meshing.clear();
+        self.stale.clear();
+        self.log_seen = 0;
+        // Meshes of the old world that are still being made go nowhere.
+        (self.mesh_requests, self.meshes) = start_meshing();
+    }
+
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }

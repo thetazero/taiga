@@ -1,5 +1,6 @@
 //! What's drawn over the world: how the player is doing, what they carry, and crafting.
 
+use crate::menu::{Menu, Page};
 use crate::mesh::FACES;
 use crate::textures;
 use glam::{IVec3, Mat4, Vec2, Vec3};
@@ -17,32 +18,41 @@ pub struct Vertex {
 }
 
 /// What the player has open.
-#[derive(Clone, Copy, PartialEq)]
 pub enum Screen {
     Playing,
-    Paused,
+    /// Time stands still.
+    Menu(Menu),
     /// With this one of `RECIPES` selected.
     Crafting(usize),
 }
 
-type Color = [u8; 4];
-const WHITE: Color = [240, 240, 235, 255];
-const GRAY: Color = [150, 150, 150, 255];
+pub type Color = [u8; 4];
+pub const WHITE: Color = [240, 240, 235, 255];
+pub const GRAY: Color = [150, 150, 150, 255];
 const YELLOW: Color = [255, 214, 110, 255];
-const RED: Color = [240, 90, 75, 255];
+pub const RED: Color = [240, 90, 75, 255];
 const ORANGE: Color = [255, 160, 70, 255];
 const GREEN: Color = [130, 190, 90, 255];
-const SHADE: Color = [10, 14, 18, 165];
+pub const SHADE: Color = [10, 14, 18, 165];
 
-const LETTER: f32 = 8.0;
+pub const LETTER: f32 = 8.0;
 
 /// Draws in units of `scale` pixels, from the top left.
-struct Painter {
-    out: Vec<Vertex>,
-    size: Vec2,
+pub struct Painter {
+    pub out: Vec<Vertex>,
+    pub size: Vec2,
+}
+
+/// Pixels to a unit, in a window of this size.
+pub fn scale((width, height): (u32, u32)) -> f32 {
+    (height as f32 / 400.0).floor().min((width as f32 / 560.0).floor()).max(1.0)
 }
 
 impl Painter {
+    pub fn new(window: (u32, u32)) -> Self {
+        Self { out: Vec::new(), size: Vec2::new(window.0 as f32, window.1 as f32) / scale(window) }
+    }
+
     /// Corners in order around it.
     fn quad(&mut self, corners: [Vec2; 4], layer: Option<u8>, color: Color) {
         let uvs = [[0, 1], [1, 1], [1, 0], [0, 0]];
@@ -58,7 +68,7 @@ impl Painter {
         self.quad([Vec2::new(a.x, b.y), b, Vec2::new(b.x, a.y), a], layer, color);
     }
 
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
+    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
         self.boxed(Vec2::new(x, y), Vec2::new(w, h), None, color);
     }
 
@@ -67,7 +77,12 @@ impl Painter {
         self.quad([a - side, b - side, b + side, a + side], None, color);
     }
 
-    fn text(&mut self, x: f32, y: f32, text: &str, color: Color) {
+    pub fn text(&mut self, x: f32, y: f32, text: &str, color: Color) {
+        self.big_text(x, y, 1.0, text, color);
+    }
+
+    /// With letters this many times the size.
+    pub fn big_text(&mut self, x: f32, y: f32, size: f32, text: &str, color: Color) {
         for (i, c) in text.chars().enumerate() {
             let code = c as usize;
             let rows = match code {
@@ -81,8 +96,8 @@ impl Painter {
                 while from < 8 {
                     let length = (bits >> from).trailing_ones() as usize;
                     if length > 0 {
-                        let left = x + i as f32 * LETTER + from as f32;
-                        self.rect(left, y + row as f32, length as f32, 1.0, color);
+                        let left = x + (i as f32 * LETTER + from as f32) * size;
+                        self.rect(left, y + row as f32 * size, length as f32 * size, size, color);
                     }
                     from += length.max(1);
                 }
@@ -90,7 +105,7 @@ impl Painter {
         }
     }
 
-    fn centered(&mut self, y: f32, text: &str, color: Color) {
+    pub fn centered(&mut self, y: f32, text: &str, color: Color) {
         let width = text.chars().count() as f32 * LETTER;
         let x = ((self.size.x - width) / 2.0).round();
         self.rect(x - 4.0, y - 3.0, width + 8.0, LETTER + 6.0, SHADE);
@@ -98,25 +113,31 @@ impl Painter {
     }
 }
 
-pub fn paint(sim: &Sim, screen: Screen, size: (u32, u32), view_proj: &Mat4) -> Vec<Vertex> {
-    let size = Vec2::new(size.0 as f32, size.1 as f32);
-    let scale = (size.y / 400.0).floor().min((size.x / 560.0).floor()).max(1.0);
-    let mut ui = Painter { out: Vec::new(), size: size / scale };
-    if sim.death.is_none() && screen == Screen::Playing {
+pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> Vec<Vertex> {
+    let mut ui = Painter::new(size);
+    if let Screen::Menu(menu) = screen
+        && menu.page() != Page::Paused
+    {
+        menu.paint(&mut ui);
+        return ui.out;
+    }
+    if sim.death.is_none() && matches!(screen, Screen::Playing) {
         aim(&mut ui, sim, view_proj);
     }
     vitals(&mut ui, sim);
     carried(&mut ui, sim);
     let middle = (ui.size.y / 2.0).round();
-    if let Some(death) = sim.death {
+    if let Some(death) = sim.death
+        && !matches!(screen, Screen::Menu(_))
+    {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [60, 0, 0, 110]);
         ui.centered(middle - 20.0, death, WHITE);
         ui.centered(middle, "Enter: start again in the morning, with nothing", GRAY);
     }
     match screen {
         Screen::Playing => {}
-        Screen::Paused => ui.centered(middle - 40.0, "Paused. Click to play", WHITE),
-        Screen::Crafting(selected) => crafting(&mut ui, sim, selected),
+        Screen::Menu(menu) => menu.paint(&mut ui),
+        Screen::Crafting(selected) => crafting(&mut ui, sim, *selected),
     }
     ui.out
 }

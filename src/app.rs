@@ -1,11 +1,13 @@
 //! The window, the input and the game loop.
 
 use crate::hud;
+use crate::menu::{Action, Menu, Page};
 use crate::render::{Camera, Renderer};
+use crate::worlds;
 use crate::{LOAD_RADIUS, SEED};
 use glam::Vec2;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use taiga_sim::{ChunkPos, Input, RECIPES, Sim, TICK};
@@ -19,42 +21,29 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 /// Radians per unit of mouse movement.
 const MOUSE_SENSITIVITY: f32 = 0.0022;
 
-const SAVE: &str = "saves/world.txt";
 const SAVE_INTERVAL: Duration = Duration::from_secs(60);
+/// How fast the view behind the main menu turns, in radians per second.
+const MENU_TURN: f32 = 0.02;
 
-/// The saved game, or a new one if there's none. A save that can't be read is
-/// left alone, rather than overwritten with a new game.
-fn load() -> Sim {
-    let result = match std::fs::read_to_string(SAVE) {
-        Ok(save) => Sim::load(&save, LOAD_RADIUS),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Sim::new(SEED, LOAD_RADIUS),
-        Err(error) => Err(error.to_string()),
-    };
-    result.unwrap_or_else(|error| {
-        eprintln!("Couldn't load {SAVE}: {error}. Move it away to start a new game.");
-        std::process::exit(1);
-    })
-}
-
-fn save(sim: &Sim) -> std::io::Result<()> {
-    let path = Path::new(SAVE);
-    std::fs::create_dir_all(path.parent().expect("it's in a folder"))?;
-    // All or nothing, whatever happens meanwhile.
-    let unfinished = path.with_extension("unfinished");
-    std::fs::write(&unfinished, sim.save())?;
-    std::fs::rename(unfinished, path)
+/// A seed for a new world.
+fn new_seed() -> u32 {
+    use std::hash::{BuildHasher, RandomState};
+    // Each `RandomState` is different.
+    RandomState::new().hash_one(0) as u32
 }
 
 pub fn run() {
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {
-        sim: load(),
+        sim: Sim::new(SEED, LOAD_RADIUS),
+        file: None,
         screen: None,
         keys: HashSet::new(),
         buttons: HashSet::new(),
         mouse_captured: false,
-        mode: hud::Screen::Paused,
+        mode: hud::Screen::Menu(Menu::new(Page::Main)),
+        cursor: Vec2::ZERO,
         last_save: Instant::now(),
         last_frame: Instant::now(),
         unsimulated: 0.0,
@@ -70,12 +59,17 @@ struct Screen {
 }
 
 struct App {
+    /// What's being played, or just the view behind the main menu.
     sim: Sim,
+    /// Where to save what's being played.
+    file: Option<PathBuf>,
     screen: Option<Screen>,
     keys: HashSet<KeyCode>,
     buttons: HashSet<MouseButton>,
     mode: hud::Screen,
     last_save: Instant,
+    /// Where the mouse is, in pixels.
+    cursor: Vec2,
     mouse_captured: bool,
     last_frame: Instant,
     /// Seconds that have passed but haven't been simulated yet.
@@ -110,7 +104,7 @@ impl Screen {
         }
     }
 
-    fn draw(&mut self, sim: &Sim, mode: hud::Screen, t: f32) {
+    fn draw(&mut self, sim: &Sim, mode: &hud::Screen, t: f32) {
         use wgpu::CurrentSurfaceTexture as Frame;
         self.renderer.update(&sim.world, &sim.player);
         let frame = match self.surface.get_current_texture() {
@@ -131,7 +125,6 @@ impl Screen {
         let done = modes.iter().any(|&mode| self.window.set_cursor_grab(mode).is_ok());
         let captured = capture && done;
         self.window.set_cursor_visible(!captured);
-        self.window.set_title(if captured { "taiga" } else { "taiga (click to play)" });
         captured
     }
 }
@@ -144,12 +137,62 @@ impl App {
     }
 
     fn pause(&mut self) {
-        self.mode = hud::Screen::Paused;
         // Their releases may go to another window.
         self.keys.clear();
         self.buttons.clear();
+        if matches!(self.mode, hud::Screen::Menu(_)) {
+            return;
+        }
         self.capture_mouse(false);
-        self.save();
+        let saved = self.save();
+        self.show(Page::Paused, saved.err());
+    }
+
+    /// Open a page of the menu.
+    fn show(&mut self, page: Page, error: Option<String>) {
+        let mut menu = Menu::new(page);
+        menu.error = error;
+        self.mode = hud::Screen::Menu(menu);
+    }
+
+    fn act(&mut self, action: Action, event_loop: &ActiveEventLoop) {
+        match action {
+            Action::Show(page) => self.show(page, None),
+            Action::NewWorld => {
+                let file = worlds::unused(Path::new(worlds::FOLDER));
+                self.enter(Sim::new(new_seed(), LOAD_RADIUS), file);
+                // It's a saved world from the start. If it can't be, better to know before playing it.
+                if self.save().is_err() {
+                    self.pause();
+                }
+            }
+            Action::Load(file) => match worlds::load(&file, LOAD_RADIUS) {
+                Ok(sim) => self.enter(sim, file),
+                Err(error) => self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display()))),
+            },
+            Action::Resume => self.play(),
+            Action::Leave => match self.save() {
+                Ok(()) => {
+                    self.file = None;
+                    self.show(Page::Main, None);
+                }
+                Err(error) => self.show(Page::Paused, Some(error)),
+            },
+            Action::Quit => event_loop.exit(),
+        }
+    }
+
+    /// Start playing a world, saved in this file.
+    fn enter(&mut self, sim: Sim, file: PathBuf) {
+        self.sim = sim;
+        self.file = Some(file);
+        self.last_save = Instant::now();
+        self.unsimulated = 0.0;
+        self.last_frame = Instant::now();
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.change_world(self.sim.world.seed());
+        }
+        self.play();
     }
 
     fn play(&mut self) {
@@ -157,11 +200,15 @@ impl App {
         self.capture_mouse(true);
     }
 
-    fn save(&mut self) {
+    /// Save what's being played, if anything is.
+    fn save(&mut self) -> Result<(), String> {
         self.last_save = Instant::now();
-        if let Err(error) = save(&self.sim) {
-            eprintln!("Couldn't save: {error}");
-        }
+        let Some(file) = &self.file else { return Ok(()) };
+        worlds::save(file, &self.sim).map_err(|error| {
+            let error = format!("Couldn't save: {error}");
+            eprintln!("{error}");
+            error
+        })
     }
 
     fn craft(&mut self) {
@@ -176,17 +223,29 @@ impl App {
             hud::Screen::Crafting(selected) => {
                 *selected = (*selected as i32 + by).rem_euclid(RECIPES.len() as i32) as usize;
             }
-            _ => self.sim.inventory.scroll(by),
+            hud::Screen::Menu(menu) => menu.scroll(by),
+            hud::Screen::Playing => self.sim.inventory.scroll(by),
         }
     }
 
-    fn click(&mut self, button: MouseButton, pressed: bool) {
+    /// Select what the mouse is on in the menu. Returns whether it's on something.
+    fn point(&mut self) -> bool {
+        let (hud::Screen::Menu(menu), Some(screen)) = (&mut self.mode, &self.screen) else { return false };
+        menu.point(self.cursor, (screen.config.width, screen.config.height))
+    }
+
+    fn click(&mut self, button: MouseButton, pressed: bool, event_loop: &ActiveEventLoop) {
         if !pressed {
             self.buttons.remove(&button);
             return;
         }
-        match self.mode {
-            hud::Screen::Paused => self.play(),
+        let on_button = button == MouseButton::Left && self.point();
+        match &self.mode {
+            hud::Screen::Menu(menu) => {
+                if on_button {
+                    self.act(menu.selected(), event_loop);
+                }
+            }
             hud::Screen::Crafting(_) => {
                 if button == MouseButton::Left {
                     self.craft();
@@ -199,7 +258,7 @@ impl App {
     }
 
     fn input(&self) -> Input {
-        if self.mode != hud::Screen::Playing {
+        if !matches!(self.mode, hud::Screen::Playing) {
             return Input::default();
         }
         let axis = |negative, positive| {
@@ -215,38 +274,70 @@ impl App {
     }
 
     fn frame(&mut self) {
-        if self.sim.death.is_some() && self.mode != hud::Screen::Paused {
+        let in_menu = matches!(self.mode, hud::Screen::Menu(_));
+        if self.sim.death.is_some() && !in_menu {
             self.mode = hud::Screen::Playing;
         }
         let now = Instant::now();
         // After a long stall, pick up from where it was instead of catching up.
-        self.unsimulated += (now - self.last_frame).as_secs_f32().min(0.1);
+        let passed = (now - self.last_frame).as_secs_f32().min(0.1);
+        self.unsimulated += passed;
+        if self.file.is_none() {
+            self.sim.player.look(passed * MENU_TURN, 0.0);
+        }
         self.last_frame = now;
         let input = self.input();
         while self.unsimulated >= TICK {
             self.unsimulated -= TICK;
-            if self.mode == hud::Screen::Paused {
+            if in_menu {
                 self.sim.player.previous_pos = self.sim.player.pos;
                 self.sim.world.stream(ChunkPos::containing(self.sim.player.pos));
             } else {
                 self.sim.tick(&input);
             }
         }
-        if self.mode != hud::Screen::Paused && self.last_save.elapsed() > SAVE_INTERVAL {
-            self.save();
+        if !in_menu && self.last_save.elapsed() > SAVE_INTERVAL {
+            // If it can't be, pausing or leaving will say so.
+            let _ = self.save();
         }
         if let Some(screen) = &mut self.screen {
-            screen.draw(&self.sim, self.mode, self.unsimulated / TICK);
+            screen.draw(&self.sim, &self.mode, self.unsimulated / TICK);
             screen.window.request_redraw();
         }
     }
 
-    fn key(&mut self, key: KeyCode, pressed: bool, repeat: bool) {
+    fn key(&mut self, key: KeyCode, pressed: bool, repeat: bool, event_loop: &ActiveEventLoop) {
         if !pressed {
             self.keys.remove(&key);
             return;
         }
         if repeat {
+            return;
+        }
+        if key == KeyCode::F11 {
+            if let Some(Screen { window, .. }) = &self.screen {
+                let to = window.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
+                window.set_fullscreen(to);
+            }
+            return;
+        }
+        if let hud::Screen::Menu(menu) = &mut self.mode {
+            let action = match key {
+                KeyCode::KeyW | KeyCode::ArrowUp => {
+                    menu.step(-1);
+                    None
+                }
+                KeyCode::KeyS | KeyCode::ArrowDown => {
+                    menu.step(1);
+                    None
+                }
+                KeyCode::Enter | KeyCode::NumpadEnter => Some(menu.selected()),
+                KeyCode::Escape => menu.back(),
+                _ => None,
+            };
+            if let Some(action) = action {
+                self.act(action, event_loop);
+            }
             return;
         }
         let digits = [
@@ -268,7 +359,7 @@ impl App {
             KeyCode::Enter if crafting => self.craft(),
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
-            KeyCode::KeyE if self.mode == hud::Screen::Playing && self.sim.death.is_none() => {
+            KeyCode::KeyE if self.sim.death.is_none() => {
                 // Or they'd still be held down afterwards.
                 self.keys.clear();
                 self.buttons.clear();
@@ -277,12 +368,6 @@ impl App {
             _ if digits.contains(&key) => {
                 let i = digits.iter().position(|&d| d == key).expect("it's in there");
                 self.sim.inventory.select(i);
-            }
-            KeyCode::F11 => {
-                if let Some(Screen { window, .. }) = &self.screen {
-                    let to = window.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
-                    window.set_fullscreen(to);
-                }
             }
             _ => {
                 self.keys.insert(key);
@@ -311,7 +396,11 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 self.pause();
             }
-            WindowEvent::MouseInput { state, button, .. } => self.click(button, state.is_pressed()),
+            WindowEvent::MouseInput { state, button, .. } => self.click(button, state.is_pressed(), event_loop),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Vec2::new(position.x as f32, position.y as f32);
+                self.point();
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let up = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
@@ -323,7 +412,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
-                    self.key(key, event.state.is_pressed(), event.repeat);
+                    self.key(key, event.state.is_pressed(), event.repeat, event_loop);
                 }
             }
             WindowEvent::RedrawRequested => self.frame(),
@@ -332,13 +421,14 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        self.save();
+        // It has printed what went wrong, if anything did.
+        let _ = self.save();
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta: (x, y) } = event
             && self.mouse_captured
-            && self.mode == hud::Screen::Playing
+            && matches!(self.mode, hud::Screen::Playing)
             && self.sim.death.is_none()
         {
             self.sim.player.look(x as f32 * MOUSE_SENSITIVITY, -y as f32 * MOUSE_SENSITIVITY);

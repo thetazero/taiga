@@ -10,7 +10,7 @@ What it is and what v0 contains: [`docs/design.md`](docs/design.md).
 cargo run --release
 ```
 
-Needs [Rust](https://rustup.rs). Click the window to start. The game is saved in `saves/`, every minute and whenever it's paused or closed.
+Needs [Rust](https://rustup.rs). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
 
 | | |
 |---|---|
@@ -22,5 +22,5 @@ Needs [Rust](https://rustup.rs). Click the window to start. The game is saved in
 | Right mouse button | Place, eat, pick, open a door, or feed a fire |
 | Scroll, or 1 to 9 | Choose what's in hand |
 | E | Craft: W and S choose, a click makes it |
-| Esc | Pause |
+| Esc | Pause, or go back to the main menu from there |
 | F11 | Full screen |

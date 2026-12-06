@@ -1,6 +1,7 @@
 //! Draws one frame to a file, without a window.
 
 use crate::hud::{self, Screen};
+use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
@@ -44,6 +45,10 @@ impl Options {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
                         "craft" => Screen::Crafting(0),
+                        "pause" => Screen::Menu(Menu::new(Page::Paused)),
+                        "menu" => Screen::Menu(Menu::new(Page::Main)),
+                        "load" => Screen::Menu(Menu::new(Page::Load)),
+                        "settings" => Screen::Menu(Menu::new(Page::Settings)),
                         _ => return None,
                     });
                 }
@@ -97,7 +102,7 @@ pub fn take(options: &Options) {
         view_formats: &[],
     });
     renderer.draw(&texture.create_view(&Default::default()), &Camera::of_player(&sim, 1.0), |size, view| {
-        options.hud.map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
+        options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
     });
 
     // 1600 pixels of 4 bytes is already a multiple of the 256 that rows are aligned to.

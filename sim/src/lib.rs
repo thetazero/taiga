@@ -22,6 +22,7 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use item::{Inventory, Item, RECIPES};
 pub use player::{Input, Player};
+pub use save::saved_day;
 pub use vitals::Vitals;
 pub use world::World;
 
@@ -57,6 +58,11 @@ pub struct Sim {
     ticks: u32,
 }
 
+/// The day that a `Sim::time` is on, starting from 1.
+fn day(time: f64) -> u32 {
+    (time / DAY) as u32 + 1
+}
+
 impl Sim {
     pub fn new(seed: u32, load_radius: i32) -> Self {
         let mut world = World::new(seed, load_radius);
@@ -87,7 +93,7 @@ impl Sim {
 
     /// Starting from 1.
     pub fn day(&self) -> u32 {
-        (self.time / DAY) as u32 + 1
+        day(self.time)
     }
 
     /// Advance by one `TICK`.
