@@ -61,6 +61,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
     match block {
         // Meant to be hopeless by hand.
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
+        Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         Block::Planks | Block::Crate => (1.0, Some((Item::Hatchet, 0.35))),
@@ -93,6 +94,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
+        Block::RockSalt => vec![(Item::Salt, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
@@ -355,8 +357,10 @@ impl Sim {
                 }
                 return;
             }
-            if block == Block::LitCampfire && held == Some(Item::RawMeat) {
-                if pressed && self.inventory.take(Item::RawMeat, 1) {
+            if block == Block::LitCampfire
+                && let Some(meat @ (Item::RawMeat | Item::SaltedMeat)) = held
+            {
+                if pressed && self.inventory.take(meat, 1) {
                     self.inventory.add(Item::RoastMeat, 1);
                 }
                 return;
@@ -400,6 +404,10 @@ impl Sim {
             // It's thrown away.
             if pressed {
                 self.inventory.take(item, self.inventory.count(item));
+            }
+        } else if item == Item::Salt {
+            if self.salt_food() {
+                self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
             }
         } else if let (Item::Grain, Some(target)) = (item, target) {
             if self.sow(target.pos) {
