@@ -138,11 +138,13 @@ pub fn take(options: &Options) {
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
         }
-        while !renderer.is_settled() {
+        loop {
             renderer.update(&sim);
+            if renderer.is_settled() {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
-        renderer.update(&sim);
     }
     if let Some(progress) = options.dig {
         while sim.hands.progress < progress {
