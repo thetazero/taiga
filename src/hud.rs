@@ -4,7 +4,7 @@ use crate::mesh::FACES;
 use crate::textures;
 use glam::{IVec3, Mat4, Vec2, Vec3};
 use taiga_sim::heat::{Open, SMOKY_ROOM};
-use taiga_sim::rocks::{GRID, Pile};
+use taiga_sim::rocks::{GRID, Rocks};
 use taiga_sim::vitals::warming;
 use taiga_sim::{Block, Item, RECIPES, Sim};
 
@@ -141,7 +141,7 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
     if let Some(target) = target {
         let (eye, block) = (sim.player.eye(1.0), sim.world.at(target.pos));
         if block == Some(Block::Pebbles) {
-            outline_pile(ui, eye, target.pos, view_proj);
+            outline_rocks(ui, eye, target.pos, view_proj);
         } else {
             outline(ui, eye, target.pos, block.map_or(1.0, Block::height), view_proj);
         }
@@ -186,11 +186,11 @@ fn outline(ui: &mut Painter, eye: Vec3, pos: IVec3, height: f32, view_proj: &Mat
     }
 }
 
-/// The outline of each stone of a pile, as seen from the eye.
-fn outline_pile(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
-    let pile = Pile::at(pos);
+/// The outline of each scattered stone, as seen from the eye.
+fn outline_rocks(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
+    let rocks = Rocks::at(pos);
     let place = |p: Vec3| pos.as_vec3() + p / GRID as f32;
-    let filled = |cell: IVec3| pile.stone_in(cell).is_some();
+    let filled = |cell: IVec3| rocks.stone_in(cell).is_some();
     let cells = (0..GRID.pow(3)).map(|i| IVec3::new(i % GRID, i / GRID % GRID, i / GRID / GRID));
     for cell in cells.filter(|&c| filled(c)) {
         let center = cell.as_vec3() + 0.5;
@@ -206,7 +206,7 @@ fn outline_pile(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
                 }
                 let middle = center + (out + side).as_vec3() * 0.502;
                 let to_eye = eye - place(middle);
-                if pile.is_hit(place(middle), to_eye.normalize_or_zero(), to_eye.length()) {
+                if rocks.is_hit(place(middle), to_eye.normalize_or_zero(), to_eye.length()) {
                     continue;
                 }
                 let half = along.as_vec3() * 0.5;

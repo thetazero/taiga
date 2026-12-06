@@ -5,7 +5,7 @@ use glam::{IVec3, Vec3};
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::rocks::{GRID, Pile, STONES};
+use taiga_sim::rocks::{GRID, Rocks, STONES};
 use taiga_sim::{Block, Chunk, ChunkPos, World};
 
 #[repr(C)]
@@ -126,8 +126,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block.is_plant() || block.is_campfire() {
         if block.is_plant() {
-            // Snow lies around it, but doesn't bury it.
-            let deepest = if block == Block::Pebbles { 1 } else { 4 };
+            // Snow lies around it. It can bury rocks.
+            let deepest = if block == Block::Pebbles { 7 } else { 4 };
             let around = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(|side| blocks.get(p + side));
             let layers = around.iter().filter_map(|b| b.snow()).map(|(layers, _)| layers).max();
             if let Some(layers) = layers {
@@ -135,7 +135,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             }
         }
         if block == Block::Pebbles {
-            return add_pile(mesh, blocks, origin, p);
+            return add_rocks(mesh, blocks, origin, p);
         }
         return add_cross(mesh, blocks, origin, p, block);
     }
@@ -222,16 +222,16 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     }
 }
 
-/// How bright each stone of a pile is.
-const STONE_LIGHT: [f32; STONES.len()] = [0.8, 0.92, 1.0, 0.92, 1.0, 0.97, 0.85];
+/// How bright each scattered stone is.
+const STONE_LIGHT: [f32; STONES.len()] = [0.92, 1.0, 1.0, 0.92];
 
-/// A pile of rocks, cell by cell.
-fn add_pile(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
-    let pile = Pile::at(origin + p);
+/// Scattered rocks, cell by cell.
+fn add_rocks(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let rocks = Rocks::at(origin + p);
     let block_light = plain_light(blocks, p);
     let cells: Vec<_> = (0..GRID.pow(3))
         .map(|i| IVec3::new(i / GRID / GRID, i / GRID % GRID, i % GRID))
-        .map(|cell| pile.stone_in(cell))
+        .map(|cell| rocks.stone_in(cell))
         .collect();
     let stone = |c: IVec3| {
         let inside = c.cmpge(IVec3::ZERO).all() && c.cmplt(IVec3::splat(GRID)).all();

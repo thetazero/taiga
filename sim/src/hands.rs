@@ -3,7 +3,7 @@
 use crate::chunk::HEIGHT;
 use crate::item::Item;
 use crate::noise::hash;
-use crate::rocks::Pile;
+use crate::rocks::Rocks;
 use crate::{Block, Input, Sim, TICK};
 use glam::{IVec3, Vec3};
 
@@ -107,7 +107,7 @@ impl Sim {
             let block = self.world.at(pos)?;
             let hit = match block {
                 Block::Air | Block::Water => false,
-                Block::Pebbles => Pile::at(pos).is_hit(eye, dir, REACH),
+                Block::Pebbles => Rocks::at(pos).is_hit(eye, dir, REACH),
                 _ if block.is_thin_snow() => {
                     // Over the top of it, or down onto it, or into its side.
                     let top = pos.y as f32 + block.height();

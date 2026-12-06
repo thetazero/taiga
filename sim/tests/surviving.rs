@@ -319,13 +319,20 @@ fn points_at_rocks_only_where_they_are() {
         assert!(sim.player.look_direction().dot(to.normalize()) > 0.999);
         sim.target().unwrap().pos
     };
-    assert_eq!(look_at(0.5, 0.2, 0.5), rocks);
+    // Right onto the top of a stone.
+    let cell = (0..16 * 16)
+        .map(|i| IVec3::new(i / 16, 2, i % 16))
+        .find(|&c| taiga_sim::rocks::Rocks::at(rocks).stone_in(c).is_some())
+        .unwrap();
+    let stone = (cell.as_vec3() + 0.5) / 16.0;
+    assert_eq!(look_at(0.5, 0.0, 0.5), rocks - IVec3::Y, "between the stones");
+    assert_eq!(look_at(stone.x, stone.y, stone.z), rocks);
     for corner in [0.03, 0.97] {
-        assert_eq!(look_at(0.97, 0.0, corner), rocks - IVec3::Y, "the floor next to the pile");
+        assert_eq!(look_at(0.97, 0.0, corner), rocks - IVec3::Y, "the floor next to the stones");
     }
     assert_eq!(look_at(0.97, 0.9, 0.5), rocks + IVec3::X * 2, "the wall behind it");
 
-    look_at(0.5, 0.2, 0.5);
+    look_at(stone.x, stone.y, stone.z);
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!((sim.world.at(rocks), sim.inventory.count(Item::Rock)), (Some(Block::Air), 2));
 }
