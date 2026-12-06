@@ -112,7 +112,7 @@ impl Screen {
 
     fn draw(&mut self, sim: &Sim, mode: hud::Screen, t: f32) {
         use wgpu::CurrentSurfaceTexture as Frame;
-        self.renderer.update(&sim.world, &sim.player);
+        self.renderer.update(sim);
         let frame = match self.surface.get_current_texture() {
             Frame::Success(frame) | Frame::Suboptimal(frame) => frame,
             Frame::Outdated | Frame::Lost => return self.resize(self.config.width, self.config.height),

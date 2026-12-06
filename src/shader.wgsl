@@ -15,6 +15,10 @@ struct Globals {
     daylight: vec4f,
     // How white the far view is with snow, 0 to 1, in x; how far along ripples are, in seconds, in y.
     snow_and_ripples: vec4f,
+    // The block that's being broken, and how far along that is, 0 to 1.
+    breaking: vec4f,
+    // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255.
+    breaking_layers: vec4u,
     // Where fires burn.
     fires: array<vec4f, 16>,
 }
@@ -163,14 +167,42 @@ fn water_thickness(clip: vec4f, from_eye: vec3f) -> f32 {
     return length(from_eye) * max(clip.z / max(depth, 1e-7) - 1.0, 0.0);
 }
 
+fn has_cracked(pixel: vec2i) -> bool {
+    return textureLoad(textures, pixel, globals.breaking_layers.x, 0).a <= globals.breaking.w;
+}
+
+// How bright breaking leaves a pixel of a block: 0 if it's gone.
+fn break_apart(in: BlockVertex, normal: vec3f) -> f32 {
+    // Just below the surface, so that it's in the block the surface belongs to.
+    let inside = globals.eye + in.from_eye - normal * 0.02 - globals.breaking.xyz;
+    if globals.breaking.w <= 0.0 || any(inside < vec3f(0.0)) || any(inside > vec3f(1.0)) {
+        return 1.0;
+    }
+    let pixel = clamp(vec2i(floor(in.uv * 16.0)), vec2i(0), vec2i(15));
+    if globals.breaking_layers.y != 255u {
+        // Not the snow around it.
+        let gone = in.layer == globals.breaking_layers.y && hash(vec2f(pixel) + 0.5) < globals.breaking.w * 0.9;
+        return select(1.0, 0.0, gone);
+    }
+    if has_cracked(pixel) {
+        return 0.22;
+    }
+    // Light catches the lower edge of a crack.
+    if pixel.y > 0 && has_cracked(pixel - vec2i(0, 1)) {
+        return 1.3;
+    }
+    return 1.0;
+}
+
 @fragment
 fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
     let normal = normal_of(in.from_eye);
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
-    if color.a < 0.5 || !is_near(in.clip, in.from_eye) {
+    let broken = break_apart(in, normal);
+    if color.a < 0.5 || broken == 0.0 || !is_near(in.clip, in.from_eye) {
         discard;
     }
-    return vec4f(shade(in, color.rgb, normal), 1.0);
+    return vec4f(shade(in, color.rgb * broken, normal), 1.0);
 }
 
 @fragment

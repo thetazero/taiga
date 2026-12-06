@@ -13,8 +13,8 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--hud play|inventory]
-       (draws one frame without a window; look is in degrees)";
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--dig PROGRESS] [--hud play|inventory]
+       (draws one frame without a window; look is in degrees, and progress from 0 to 1)";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

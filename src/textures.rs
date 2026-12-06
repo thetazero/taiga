@@ -41,6 +41,7 @@ enum Layer {
     Pick,
     Shovel,
     PackedSnow,
+    Cracks,
 }
 
 use Layer::*;
@@ -48,7 +49,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 33] = [
+const LAYERS: [Layer; 34] = [
     Water,
     Stone,
     Gravel,
@@ -82,6 +83,7 @@ const LAYERS: [Layer; 33] = [
     Pick,
     Shovel,
     PackedSnow,
+    Cracks,
 ];
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
@@ -124,6 +126,16 @@ pub fn layer(block: Block, up: i32) -> u8 {
 
 /// The texture that glows.
 pub const FIRE: u8 = Fire as u8;
+
+/// Not a picture: the alpha of each pixel is how far along breaking a block is when it cracks.
+/// It's 1 where it never does.
+pub const CRACKS: u8 = Cracks as u8;
+
+/// The texture of something that falls apart pixel by pixel as it's broken, instead of cracking.
+pub fn crumbling(block: Block) -> Option<u8> {
+    let crumbles = block.is_leaves() || block.is_campfire() || (block.is_plant() && block != Block::Pebbles);
+    crumbles.then(|| layer(block, 0))
+}
 
 /// The picture of an item.
 pub fn icon(item: Item) -> u8 {
@@ -222,6 +234,39 @@ fn halve(image: &Image) -> Image {
         .collect()
 }
 
+/// How far along breaking a block is when a pixel cracks, if it does. Cracks spread from the middle, and fork.
+fn cracks_when(x: i32, y: i32) -> Option<f32> {
+    const MAIN: i32 = 5;
+    /// Steps of half a pixel.
+    const LENGTH: i32 = 24;
+    let mut first: Option<f32> = None;
+    let mut spread = |crack: i32, mut at: (f32, f32), mut angle: f32, start: i32| {
+        let mut path = Vec::new();
+        for step in start..LENGTH {
+            if (at.0.floor() as i32, at.1.floor() as i32) == (x, y) {
+                let when = 0.9 * (step + 1) as f32 / LENGTH as f32;
+                first = Some(first.map_or(when, |f| f.min(when)));
+            }
+            path.push((at, angle));
+            // Zigzags, a few steps at a time.
+            let bend = if step % 4 == 3 { (hash01(91, crack, step) - 0.5) * 1.8 } else { 0.0 };
+            angle += bend;
+            at = (at.0 + angle.cos() * 0.5, at.1 + angle.sin() * 0.5);
+        }
+        path
+    };
+    for i in 0..MAIN {
+        let angle = (i as f32 + 0.7 * hash01(90, i, 0)) / MAIN as f32 * std::f32::consts::TAU;
+        let path = spread(i, (7.8, 7.8), angle, 0);
+        for (fork, step) in [(1, 8), (2, 14)] {
+            let (at, angle) = path[step as usize];
+            let side = if (i + fork) % 2 == 0 { 1.0 } else { -1.0 };
+            spread(i + fork * MAIN, at, angle + side, step);
+        }
+    }
+    first
+}
+
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let seed = layer as u32 * 7919;
     let fine = hash01(seed, x, y);
@@ -268,6 +313,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 _ => rough([134, 98, 62], 0.08),
             }
         }
+        Cracks => return [0, 0, 0, cracks_when(x, y).map_or(255, |when| (when * 255.0) as u8)],
         Water => return [46, 74, 90, 175],
         Stone => {
             let streak = hash01(seed + 3, x / 5, y / 2);

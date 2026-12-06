@@ -21,6 +21,8 @@ pub struct Options {
     hour: Option<f32>,
     /// Layers of snow on the ground.
     snow: Option<f32>,
+    /// How far along digging what's looked at is, 0 to 1.
+    dig: Option<f32>,
     hud: Option<Screen>,
 }
 
@@ -40,6 +42,7 @@ impl Options {
                 "--save" => options.save = Some(value.clone()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--snow" => options.snow = Some(value.parse().ok()?),
+                "--dig" => options.dig = Some(value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
@@ -77,11 +80,18 @@ pub fn take(options: &Options) {
     let mut renderer = Renderer::new(device.clone(), queue.clone(), sim.world.seed(), FORMAT, WIDTH, HEIGHT);
     loop {
         sim.tick(&Input::default());
-        renderer.update(&sim.world, &sim.player);
+        renderer.update(&sim);
         if sim.world.is_settled() && renderer.is_settled() {
             break;
         }
         std::thread::sleep(Duration::from_millis(2));
+    }
+    if let Some(progress) = options.dig {
+        while sim.hands.progress < progress {
+            sim.tick(&Input { dig: true, ..Default::default() });
+            assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
+        }
+        renderer.update(&sim);
     }
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
 

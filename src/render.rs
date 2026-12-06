@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Block, ChunkPos, Player, Sim, TICK, World};
+use taiga_sim::{Block, ChunkPos, Sim, TICK};
 use wgpu::util::DeviceExt;
 
 const FIELD_OF_VIEW: f32 = 70.0;
@@ -125,6 +125,10 @@ struct Globals {
     daylight: Vec4,
     /// Snow cover and ripple time.
     snow_and_ripples: Vec4,
+    /// The block that's being broken, and how far along that is.
+    breaking: Vec4,
+    /// The textures of cracks and of what crumbles.
+    breaking_layers: [u32; 4],
     fires: [Vec4; MAX_FIRES],
 }
 
@@ -137,6 +141,21 @@ struct ChunkBuffers {
 struct Faces {
     vertices: wgpu::Buffer,
     count: u32,
+}
+
+/// A block that's being broken.
+struct Breaking {
+    pos: IVec3,
+    block: Block,
+    /// 0 to 1.
+    progress: f32,
+}
+
+impl Breaking {
+    fn of(sim: &Sim) -> Option<Self> {
+        let (pos, progress) = sim.hands.digging()?;
+        Some(Self { pos, block: sim.world.at(pos)?, progress })
+    }
 }
 
 type MeshRequest = (ChunkPos, Neighborhood);
@@ -170,6 +189,7 @@ pub struct Renderer {
     meshing: HashSet<ChunkPos>,
     /// Chunks whose mesh is out of date.
     stale: HashSet<ChunkPos>,
+    breaking: Option<Breaking>,
     /// How much of the world's log of changes has been seen.
     log_seen: usize,
     mesh_requests: Sender<MeshRequest>,
@@ -221,6 +241,7 @@ impl Renderer {
             near_settled: false,
             meshing: HashSet::new(),
             stale: HashSet::new(),
+            breaking: None,
             log_seen: 0,
             mesh_requests,
             meshes,
@@ -244,7 +265,8 @@ impl Renderer {
     }
 
     /// Catch up with the world: which chunks there are to draw. Doesn't block.
-    pub fn update(&mut self, world: &World, player: &Player) {
+    pub fn update(&mut self, sim: &Sim) {
+        let (world, player) = (&sim.world, &sim.player);
         self.chunks.retain(|&pos, _| world.chunk(pos).is_some());
         while let Ok((pos, mesh)) = self.meshes.try_recv() {
             self.meshing.remove(&pos);
@@ -286,6 +308,8 @@ impl Renderer {
             }
         }
 
+        self.update_breaking(sim);
+
         for pos in nearby {
             if self.meshing.len() >= MAX_MESHING {
                 break;
@@ -297,6 +321,19 @@ impl Renderer {
                 self.meshing.insert(pos);
                 self.mesh_requests.send((pos, neighborhood)).expect("the mesh threads outlive the renderer");
             }
+        }
+    }
+
+    /// Catch up with what's being broken.
+    fn update_breaking(&mut self, sim: &Sim) {
+        // What has just been broken is drawn until its chunk's new mesh is there. It shouldn't look whole again.
+        let lingers = self.breaking.as_ref().is_some_and(|b| {
+            let chunk = ChunkPos::of_block(b.pos.x, b.pos.z);
+            let outdated = self.meshing.contains(&chunk) || self.stale.contains(&chunk);
+            outdated && sim.world.at(b.pos).is_some_and(|block| block != b.block)
+        });
+        if !lingers {
+            self.breaking = Breaking::of(sim);
         }
     }
 
@@ -318,6 +355,8 @@ impl Renderer {
     ) {
         let aspect = self.size.0 as f32 / self.size.1 as f32;
         let View { view_proj, unproject } = camera.view(aspect);
+        let breaking = self.breaking.as_ref();
+        let crumbling = breaking.and_then(|b| textures::crumbling(b.block)).unwrap_or(u8::MAX);
         let globals = Globals {
             view_proj,
             unproject,
@@ -329,6 +368,8 @@ impl Renderer {
             fire_count: camera.fires.len() as u32,
             daylight: camera.daylight.extend(camera.snowfall),
             snow_and_ripples: Vec4::new((camera.snow_cover / 1.5).min(1.0), camera.ripple_time, 0.0, 0.0),
+            breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
+            breaking_layers: [textures::CRACKS.into(), crumbling.into(), 0, 0],
             fires: std::array::from_fn(|i| camera.fires.get(i).map_or(Vec4::ZERO, |f| f.extend(0.0))),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
