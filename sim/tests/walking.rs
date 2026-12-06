@@ -118,3 +118,25 @@ fn every_block_is_near_the_start() {
     }
     assert!(missing.is_empty(), "missing {missing:?}");
 }
+
+/// Forest, water and snowy mountains are all within a few minutes' walk, in any world.
+#[test]
+fn the_taiga_has_everything() {
+    for seed in 0..10 {
+        let (mut trees, mut water, mut snow, mut total) = (0, 0, 0, 0);
+        for x in (-2000..2000).step_by(40) {
+            for z in (-2000..2000).step_by(40) {
+                let (y, block) = generate::top(seed, x, z);
+                total += 1;
+                water += i32::from(y < generate::WATER_LEVEL);
+                snow += i32::from(block == Block::Snow);
+                let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
+                trees += i32::from(generate::tree(seed, cell(x), cell(z)).is_some());
+            }
+        }
+        let percent = |n: i32| n as f32 * 100.0 / total as f32;
+        assert!(percent(trees) > 10.0, "seed {seed}: {}% trees", percent(trees));
+        assert!((3.0..35.0).contains(&percent(water)), "seed {seed}: {}% water", percent(water));
+        assert!((1.0..30.0).contains(&percent(snow)), "seed {seed}: {}% snow", percent(snow));
+    }
+}

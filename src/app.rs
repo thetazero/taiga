@@ -64,7 +64,7 @@ impl Screen {
         config.format = formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(config.format);
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
-        let renderer = Renderer::new(device, queue, config.format, config.width, config.height);
+        let renderer = Renderer::new(device, queue, SEED, config.format, config.width, config.height);
         Self { window, surface, config, renderer }
     }
 

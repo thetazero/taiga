@@ -1,4 +1,5 @@
 mod app;
+mod far;
 mod mesh;
 mod render;
 mod screenshot;

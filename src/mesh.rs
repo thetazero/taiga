@@ -4,6 +4,7 @@ use crate::textures;
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
+use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::{Block, Chunk, ChunkPos, World};
 
 #[repr(C)]
@@ -44,7 +45,8 @@ impl Neighborhood {
         let mut mesh = Mesh::default();
         for x in 0..SIZE {
             for z in 0..SIZE {
-                for y in 0..HEIGHT {
+                let top = blocks.tops[Padded::column(IVec3::new(x, 0, z)) as usize];
+                for y in 0..=top.max(WATER_LEVEL) {
                     let p = IVec3::new(x, y, z);
                     let block = blocks.get(p);
                     if block != Block::Air {
@@ -102,7 +104,7 @@ impl Padded {
 
 /// Each face's outward direction, and the directions right and up across it as
 /// seen from outside, and how bright it is.
-const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
+pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
     (IVec3::Y, IVec3::X, IVec3::NEG_Z, 1.0),
     (IVec3::NEG_Y, IVec3::X, IVec3::Z, 0.5),
     (IVec3::X, IVec3::NEG_Z, IVec3::Y, 0.68),

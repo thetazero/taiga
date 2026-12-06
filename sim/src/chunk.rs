@@ -4,7 +4,7 @@ use glam::Vec3;
 /// Width of a chunk along x and z, in blocks.
 pub const SIZE: i32 = 16;
 /// Height of the world, in blocks.
-pub const HEIGHT: i32 = 128;
+pub const HEIGHT: i32 = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ChunkPos {

@@ -13,6 +13,7 @@ pub enum Block {
     Moss,
     Mud,
     Clay,
+    Snow,
     SpruceLog,
     SpruceLeaves,
     BirchLog,

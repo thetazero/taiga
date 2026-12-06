@@ -119,7 +119,7 @@ impl World {
     pub(crate) fn prepare_spawn(&mut self) -> Vec3 {
         for i in 0..4000 {
             // A spiral outwards.
-            let (angle, r) = (i as f32 * 2.4, (i as f32).sqrt() * 4.0);
+            let (angle, r) = (i as f32 * 2.4, (i as f32).sqrt() * 8.0);
             let (x, z) = ((angle.cos() * r) as i32, (angle.sin() * r) as i32);
             let ground = generate::ground(self.seed, x, z);
             if !(WATER_LEVEL + 2..WATER_LEVEL + 10).contains(&ground) {
