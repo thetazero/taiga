@@ -1,6 +1,5 @@
 //! The block textures, painted in code.
 
-use glam::IVec3;
 use taiga_sim::noise::hash01;
 use taiga_sim::{Block, Item};
 
@@ -92,7 +91,6 @@ enum Layer {
     LarchLeaves,
     LarchTwigs,
     DeadBark,
-    DeadBarkAcross,
     DeadEnd,
     Shrub,
     ThinBirchIcon,
@@ -107,7 +105,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 91] = [
+const LAYERS: [Layer; 90] = [
     Water,
     Stone,
     Gravel,
@@ -191,7 +189,6 @@ const LAYERS: [Layer; 91] = [
     LarchLeaves,
     LarchTwigs,
     DeadBark,
-    DeadBarkAcross,
     DeadEnd,
     Shrub,
     ThinBirchIcon,
@@ -201,14 +198,15 @@ const LAYERS: [Layer; 91] = [
     Cracks,
 ];
 
-/// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
+/// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side. Along the block's
+/// axis, that is: the top of a log on its side is one of its ends.
 pub fn layer(block: Block, up: i32) -> u8 {
     let pick = |top, side, bottom| match up {
         1 => top,
         0 => side,
         _ => bottom,
     };
-    let layer = match block {
+    let layer = match block.upright() {
         Block::Air | Block::Water => Water,
         Block::Stone => Stone,
         Block::Gravel => Gravel,
@@ -229,7 +227,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::PineLeaves => PineLeaves,
         Block::LarchLog => pick(LarchEnd, LarchBark, LarchEnd),
         Block::LarchLeaves => LarchLeaves,
-        Block::DeadLog | Block::DeadLogX | Block::DeadLogZ => pick(DeadEnd, DeadBark, DeadEnd),
+        Block::DeadLog => pick(DeadEnd, DeadBark, DeadEnd),
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Fence | Block::Gate | Block::OpenGate | Block::Crate => Planks,
@@ -264,19 +262,6 @@ pub fn layer(block: Block, up: i32) -> u8 {
         },
     };
     layer as u8
-}
-
-/// The texture of a face of a lying log.
-pub fn lying_log(block: Block, out: IVec3) -> Option<u8> {
-    let layer = match block {
-        Block::DeadLogX if out.x != 0 => DeadEnd,
-        Block::DeadLogZ if out.z != 0 => DeadEnd,
-        Block::DeadLogX => DeadBarkAcross,
-        Block::DeadLogZ if out.y != 0 => DeadBark,
-        Block::DeadLogZ => DeadBarkAcross,
-        _ => return None,
-    };
-    Some(layer as u8)
 }
 
 /// The top of low bushes.
@@ -741,7 +726,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
             rough([110, 98, 88], 0.12)
         }
-        DeadBark | DeadBarkAcross => {
+        DeadBark => {
             let (along, around) = if layer == DeadBark { (y, x) } else { (x, y) };
             let grain = hash01(77, around, (along + around * 5) / 7);
             let crack = hash01(78, around, (along + around * 3) / 5) < 0.1;

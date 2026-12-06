@@ -94,7 +94,6 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
-        Block::DeadLogX | Block::DeadLogZ => vec![(Item::Block(Block::DeadLog), 1)],
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
         Block::Shrub => vec![],
@@ -112,7 +111,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
         Block::Sticks => vec![(Item::Stick, 2)],
-        _ => vec![(Item::Block(block), 1)],
+        _ => vec![(Item::Block(block.upright()), 1)],
     }
 }
 
@@ -180,7 +179,7 @@ impl Sim {
                     height_at(enters).min(height_at(leaves)) < top
                 }
                 _ if block.is_thin_log() && self.world.buried(pos) == 0 => {
-                    let inset = Vec3::splat(block.inset()).with_y(0.0);
+                    let inset = block.inset();
                     let (a, b) = (pos.as_vec3() + inset, pos.as_vec3() + 1.0 - inset);
                     let (a, b) = ((a - eye) / dir, (b - eye) / dir);
                     let (nearest, farthest) = (a.min(b), a.max(b));
@@ -457,6 +456,8 @@ impl Sim {
             }
         }
         if self.inventory.take(Item::Block(block), 1) {
+            // Logs point away from what they're placed against, and stand on what they replace.
+            let block = if replaces { block } else { block.turned(target.front - target.pos) };
             self.world.set(pos, block);
             self.block_noise(Sound::Place, block, pos);
         }

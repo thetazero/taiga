@@ -255,9 +255,9 @@ impl World {
     }
 
     /// How far the sides of what stops the player are from those of its cell.
-    pub(crate) fn inset(&self, p: IVec3) -> f32 {
+    pub(crate) fn inset(&self, p: IVec3) -> Vec3 {
         // Snow around it fills the cell.
-        self.at(p).filter(|_| self.buried(p) == 0).map_or(0.0, Block::inset)
+        self.at(p).filter(|_| self.buried(p) == 0).map_or(Vec3::ZERO, Block::inset)
     }
 
     /// Load and unload chunks around the player. Doesn't block.

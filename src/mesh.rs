@@ -195,11 +195,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         if front.is_opaque() || (is_water && front == Block::Water) {
             continue;
         }
-        let layer = match textures::lying_log(block, out) {
-            _ if dark => textures::DARK_WATER,
-            Some(layer) => layer,
-            None => textures::layer(block, out.y),
-        };
+        let axis = block.axis();
+        let layer = if dark { textures::DARK_WATER } else { textures::layer(block, out.dot(axis)) };
+        // The bark of a log on its side runs across the face.
+        let across = right.abs() == axis;
         let center = (origin + p).as_vec3() + 0.5;
         let mut corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
@@ -212,7 +211,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             } else {
                 corner_light(blocks, p + out, out, right * r, up * u).times(face_light)
             };
-            lit.vertex(pos, [pixels(r > 0), pixels(u < 0), layer])
+            let [a, b] = [pixels(r > 0), pixels(u < 0)];
+            lit.vertex(pos, if across { [b, a, layer] } else { [a, b, layer] })
         });
         // The face is split in two along the diagonal from the first corner;
         // the brighter diagonal keeps dark corners from smearing across.
@@ -356,22 +356,29 @@ fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, lit: Lit) {
 /// A trunk that doesn't fill its cell.
 fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let light = plain_light(blocks, p);
-    let half = Vec3::new(THIN_LOG / 2.0, 0.5, THIN_LOG / 2.0);
+    let axis = block.axis();
+    let half = Vec3::splat(THIN_LOG / 2.0) + axis.as_vec3() * (0.5 - THIN_LOG / 2.0);
     let center = (origin + p).as_vec3() + 0.5;
     // The middle of the texture.
-    let edge = (GRID as f32 * block.inset()) as u8;
+    let edge = (GRID as f32 * (1.0 - THIN_LOG) / 2.0) as u8;
     for (out, right, up, face_light) in FACES {
         let next = blocks.get(p + out);
-        if out.y != 0 && (next.is_thin_log() || next.is_opaque()) {
+        let is_end = out.dot(axis) != 0;
+        let goes_on = next.is_thin_log() && next.axis() == axis;
+        if is_end && (goes_on || next.is_opaque()) {
             continue;
         }
-        let narrow = |last: bool| if last { GRID as u8 - edge } else { edge };
+        let along = |dir: IVec3, last: bool| match last {
+            _ if dir.abs() == axis => pixels(last),
+            true => GRID as u8 - edge,
+            false => edge,
+        };
+        let layer = textures::layer(block, out.dot(axis));
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
-            let v = if out.y == 0 { pixels(u < 0) } else { narrow(u < 0) };
-            light.times(face_light).vertex(
-                center + half * (out + right * r + up * u).as_vec3(),
-                [narrow(r > 0), v, textures::layer(block, out.y)],
-            )
+            let [a, b] = [along(right, r > 0), along(up, u < 0)];
+            // The bark of one on its side runs across the face.
+            let texture = if right.abs() == axis { [b, a, layer] } else { [a, b, layer] };
+            light.times(face_light).vertex(center + half * (out + right * r + up * u).as_vec3(), texture)
         }));
     }
 }

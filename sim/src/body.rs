@@ -16,9 +16,9 @@ pub(crate) struct Body {
 }
 
 /// Whether a box in a cell's space also touches what's in it, if that isn't as wide.
-fn overlaps_inset(min: Vec3, max: Vec3, cell: IVec3, inset: f32) -> bool {
+fn overlaps_inset(min: Vec3, max: Vec3, cell: IVec3, inset: Vec3) -> bool {
     let (lo, hi) = (cell.as_vec3() + inset, cell.as_vec3() + 1.0 - inset);
-    inset == 0.0 || (min.x < hi.x && max.x > lo.x && min.z < hi.z && max.z > lo.z)
+    inset == Vec3::ZERO || (min.x < hi.x && max.x > lo.x && min.z < hi.z && max.z > lo.z)
 }
 
 impl Body {
@@ -54,7 +54,7 @@ impl Body {
                     if !overlaps_inset(swept_min, swept_max, IVec3::new(x, y, z), inset) {
                         continue;
                     }
-                    let inset = if axis == 1 { 0.0 } else { inset };
+                    let inset = if axis == 1 { 0.0 } else { inset[axis] };
                     let block = [x, y, z][axis] as f32 + inset;
                     let size = if axis == 1 { height } else { 1.0 - 2.0 * inset };
                     // Never push backwards out of a block.
