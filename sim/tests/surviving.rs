@@ -173,6 +173,10 @@ fn digs_crafts_and_places() {
     sim.player.pitch = -1.5;
     sim.tick(&dig);
     assert_eq!(sim.world.at(feet - IVec3::Y), Some(Block::Gravel), "takes time");
+    let (digging, progress) = sim.hands.digging().expect("it's being dug");
+    assert!(digging == feet - IVec3::Y && progress > 0.0 && progress < 1.0);
+    sim.tick(&Input::default());
+    assert_eq!(sim.hands.digging(), None, "stopping starts it over");
     for _ in 0..60 {
         sim.tick(&dig);
     }

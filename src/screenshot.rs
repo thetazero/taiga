@@ -25,6 +25,8 @@ pub struct Options {
     snow: Option<f32>,
     /// Hours that grass has been growing.
     grass: Option<f64>,
+    /// How far along digging what's looked at is, 0 to 1.
+    dig: Option<f32>,
     /// How warm the player is, 0 to 100.
     warmth: Option<f32>,
     hud: Option<Screen>,
@@ -56,6 +58,7 @@ impl Options {
                     }
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
+                "--dig" => options.dig = Some(value.parse().ok()?),
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
@@ -105,11 +108,18 @@ pub fn take(options: &Options) {
     let mut renderer = Renderer::new(device.clone(), queue.clone(), sim.world.seed(), FORMAT, WIDTH, HEIGHT);
     loop {
         sim.tick(&Input::default());
-        renderer.update(&sim.world, &sim.player);
+        renderer.update(&sim);
         if sim.world.is_settled() && renderer.is_settled() {
             break;
         }
         std::thread::sleep(Duration::from_millis(2));
+    }
+    if let Some(progress) = options.dig {
+        while sim.hands.progress < progress {
+            sim.tick(&Input { dig: true, ..Default::default() });
+            assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
+        }
+        renderer.update(&sim);
     }
     // However long that took.
     if let Some(hour) = options.hour {

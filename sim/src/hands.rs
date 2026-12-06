@@ -28,6 +28,13 @@ pub struct Hands {
     until_next_hit: f32,
 }
 
+impl Hands {
+    /// What's being dug, and how far along that is, 0 to 1.
+    pub fn digging(&self) -> Option<(IVec3, f32)> {
+        self.digging.map(|pos| (pos, self.progress))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Target {
     pub pos: IVec3,
