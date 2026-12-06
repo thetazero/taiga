@@ -223,29 +223,71 @@ fn weather_differs_from_place_to_place() {
         far = far.max((a.temperature - c.temperature).abs());
         snows_elsewhere |= a.precipitation == 0.0 && c.snowfall > 0.2;
     }
-    assert!(near < 0.25 && far > 2.0 && snows_elsewhere, "{near} {far}");
+    assert!(near < 0.4 && far > 2.0 && snows_elsewhere, "{near} {far}");
 }
 
 /// Storms, snow and clear weather, in any world.
 #[test]
 fn every_winter_is_harsh() {
+    let here = Vec3::new(37.0, 60.0, 21.0);
     for seed in 0..40 {
         let share = |from: f64, to: f64, is: fn(climate::Local) -> bool| {
             let times = year().filter(|t| (from..to).contains(t));
-            let all: Vec<_> = times.map(|t| is(Weather::new(seed, t).typical())).collect();
+            let all: Vec<_> = times.map(|t| is(Weather::new(seed, t).at(here))).collect();
             all.iter().filter(|&&is| is).count() as f32 / all.len() as f32
         };
-        let stormy = |from, to| share(from, to, |w| w.storm > 0.9);
+        let stormy = |from, to| share(from, to, |w| w.storm > 0.5);
         let snowy = share(WINTER, SPRING, |w| w.snowfall > 0.1);
-        assert_eq!(stormy(0.0, 4.0 * DAY) + stormy(SPRING, YEAR), 0.0);
-        assert!((0.08..0.5).contains(&stormy(WINTER, SPRING)) && (0.2..0.8).contains(&snowy));
+        let winter = stormy(WINTER, SPRING);
+        assert_eq!(stormy(0.0, 3.0 * DAY) + stormy(SPRING, YEAR), 0.0);
+        assert!((0.04..0.5).contains(&winter) && (0.2..0.8).contains(&snowy), "{seed}: {winter} {snowy}");
         assert_eq!(share(0.0, DAY, |w| w.precipitation > 0.0), 0.0, "the first night is clear");
     }
 }
 
+/// Before a storm, it clouds over and the wind rises.
+#[test]
+fn storms_give_warning() {
+    let here = Vec3::new(37.0, 60.0, 21.0);
+    let mut storms = 0;
+    for seed in 0..40 {
+        let at = |time: f64| Weather::new(seed, time).at(here);
+        let (mut clear, mut stormy) = (f64::MAX, true);
+        for time in (0..(YEAR / 2.0) as u32).map(|i| f64::from(i) * 2.0) {
+            let weather = at(time);
+            if weather.clouds < 0.5 {
+                (clear, stormy) = (time, false);
+            } else if weather.storm > 0.5 && !stormy {
+                // At least an hour.
+                assert!(time - clear > DAY / 24.0, "{seed} {}: {}", time / DAY, time - clear);
+                assert!(at(time - 10.0).wind > 0.2);
+                (storms, stormy) = (storms + 1, true);
+            }
+        }
+    }
+    assert!(storms > 80, "{storms}");
+}
+
+/// You can walk out of most storms, or see them from where it's clear.
+#[test]
+fn storms_have_edges() {
+    let (mut storms, mut escapes) = (0, 0);
+    for (seed, time) in years() {
+        let weather = Weather::new(seed, time);
+        let storm = |x: f32, z: f32| weather.at(Vec3::new(x, 60.0, z)).storm;
+        if storm(0.0, 0.0) > 0.9 {
+            storms += 1;
+            let around = (0..16).map(|i| (i as f32 / 16.0 * std::f32::consts::TAU).sin_cos());
+            escapes += u32::from(around.into_iter().any(|(x, z)| storm(x * 800.0, z * 800.0) < 0.1));
+        }
+    }
+    println!("{escapes} of {storms}");
+    assert!(escapes * 2 > storms, "{escapes} of {storms}");
+}
+
 /// When it first snows in the lowlands.
 fn first_snow(seed: u32) -> f64 {
-    year().find(|&t| Weather::new(seed, t).typical().snowfall > 0.0).unwrap()
+    year().find(|&t| Weather::new(seed, t).snowfall() > 0.0).unwrap()
 }
 
 #[test]

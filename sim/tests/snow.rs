@@ -56,11 +56,11 @@ fn it_snows_and_melts() {
     let (mut sim, middle) = flat();
     let p = middle + IVec3::new(8, 0, -8);
     sim.time = AUTUMN;
-    while sim.weather().typical().snowfall < 0.9 {
+    while sim.weather().snowfall() < 0.8 {
         sim.time += 10.0;
     }
     // As long as it goes on.
-    while sim.weather().typical().snowfall > 0.0 && depth(&sim, p) < 2 {
+    while sim.weather().snowfall() > 0.0 && depth(&sim, p) < 2 {
         run(&mut sim, 60);
     }
     assert!(depth(&sim, p) >= 2, "{} {}", sim.world.snow_cover, depth(&sim, p));

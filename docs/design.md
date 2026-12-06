@@ -15,7 +15,7 @@ An open world where you build because you need to. You survive winter in a huge 
 
 ## Mechanics
 
-- **Weather:** the whole world's, then local differences about 1000 blocks across, then altitude and time of day. Rain, snow and storms follow from that. Snow falls only where it's cold enough, and snowy days are cold, but snow never caps the temperature.
+- **Weather:** the whole world's, then local differences about 1000 blocks across, then altitude and time of day. Rain, snow and storms follow from that. Snow falls only where it's cold enough, and snowy days are cold, but snow never caps the temperature. You can see weather coming: clouds and wind before a storm, and a dark wall of snow in the distance. Storms can be walked out of.
 - **Heat:** really simulated. Each block has a temperature, with a thermal mass and conductivity by type, and a sweep passes heat along every so often. Rooms are detected automatically, and the air in each is one temperature, with a thermal mass too. Outdoor air has infinite thermal mass.
 - **Food:** all of it goes bad when it's warm, grain included, and keeps while it's frozen. Drying, smoking and salting preserve it.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.

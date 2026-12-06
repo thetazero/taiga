@@ -14,12 +14,19 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::noise::smoothstep;
 use taiga_sim::{Block, ChunkPos, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
 const FIELD_OF_VIEW: f32 = 70.0;
 const SAMPLES: u32 = 4;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// The shader gets the weather at this many places along x and z, this many blocks apart. It knows these too.
+const WEATHER_SIZE: usize = 16;
+const WEATHER_SPACING: f32 = 256.0;
+/// How much darker it gets under clouds, and in a storm besides.
+const CLOUDS_DARKEN: f32 = 0.2;
+const STORM_DARKENS: f32 = 0.2;
 /// Seconds until the ripples on water repeat. The shader knows this too.
 const RIPPLE_PERIOD: f64 = 64.0;
 const MESH_THREADS: usize = 4;
@@ -50,9 +57,10 @@ pub struct Camera {
     pub daylight: Vec3,
     /// How much daylight there is where the eye is, 0 to 1.
     pub outdoors: f32,
-    /// How hard it's snowing and storming, 0 to 1.
+    /// How hard it's snowing, 0 to 1.
     pub snowfall: f32,
-    pub storm: f32,
+    pub indoors: bool,
+    pub weather: WeatherMap,
     /// How much leaves have turned, 0 to 1.
     pub leaf_turn: f32,
     /// Layers of snow on open ground.
@@ -72,16 +80,19 @@ impl Camera {
     pub fn of_player(sim: &Sim, lights: &Lights, t: f32) -> Self {
         let eye = sim.eye(t);
         let p = eye.floor().as_ivec3();
+        let weather = sim.weather();
+        let here = weather.at(sim.player.pos);
         let in_water = sim.world.block(p.x, p.y, p.z) == Some(Block::Water);
         Self {
             eye,
             direction: sim.look_direction(),
             underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
-            daylight: daylight(sim.hour(), climate::winteriness(sim.time)),
+            daylight: daylight(sim.hour(), climate::winteriness(sim.time))
+                * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm),
             outdoors: lights.at(eye).sky,
-            snowfall: sim.snowfall(),
-            // Indoors, it doesn't hide what's around.
-            storm: if sim.heat.room().is_ok() { 0.0 } else { sim.storm() },
+            snowfall: here.snowfall,
+            indoors: sim.heat.room().is_ok(),
+            weather: WeatherMap::around(&weather, eye, sim.time + f64::from(t * TICK)),
             leaf_turn: climate::leaf_turn(sim.time),
             snow_cover: sim.world.snow_cover,
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
@@ -102,6 +113,30 @@ impl Camera {
             view_proj: projection * turn * Mat4::from_translation(-self.eye),
             unproject: (projection * turn).inverse(),
         }
+    }
+}
+
+/// The weather around the eye.
+pub struct WeatherMap {
+    corner: Vec3,
+    /// How far clouds have drifted, in blocks.
+    drift: f32,
+    /// How cloudy it is, how hard it's snowing and storming, and how dark the clouds are, each 0 to 1.
+    places: [[Vec4; WEATHER_SIZE]; WEATHER_SIZE],
+}
+
+impl WeatherMap {
+    fn around(weather: &taiga_sim::Weather, eye: Vec3, time: f64) -> Self {
+        let corner = (eye / WEATHER_SPACING).floor() * WEATHER_SPACING
+            - Vec3::splat((WEATHER_SIZE / 2 - 1) as f32 * WEATHER_SPACING);
+        let at = |x: usize, z: usize| {
+            let p = corner + Vec3::new(x as f32, 0.0, z as f32) * WEATHER_SPACING;
+            let there = weather.at(p.with_y(eye.y));
+            let dark = smoothstep(0.0, 1.0, there.precipitation);
+            Vec4::new(there.clouds, there.snowfall, there.storm, dark)
+        };
+        let places = std::array::from_fn(|z| std::array::from_fn(|x| at(x, z)));
+        Self { corner, drift: (time * climate::DRIFT) as f32, places }
     }
 }
 
@@ -144,8 +179,11 @@ struct Globals {
     cold: Vec4,
     /// The breath, and how far along it is.
     breath: Vec4,
-    /// How much leaves have turned, the texture that does, and the storm.
+    /// How much leaves have turned, the texture that does, and whether the eye is indoors.
     season: Vec4,
+    /// Where the weather starts along x and z, how far clouds have drifted, and whether it snows anywhere in it.
+    weather_corner: Vec4,
+    weather: [[Vec4; WEATHER_SIZE]; WEATHER_SIZE],
 }
 
 #[derive(Default)]
@@ -406,6 +444,7 @@ impl Renderer {
         let View { view_proj, unproject } = camera.view(aspect);
         let breaking = self.breaking.as_ref();
         let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
+        let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w.y > 0.0)));
         let globals = Globals {
             view_proj,
             unproject,
@@ -421,7 +460,9 @@ impl Renderer {
             breaking_layers: [textures::CRACKS.into(), crumbling.into(), 0, 0],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, 0.0, 0.0),
-            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), camera.storm, 0.0),
+            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), f32::from(u8::from(camera.indoors)), 0.0),
+            weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
+            weather: camera.weather.places,
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         let hud = hud(self.size, &view_proj);

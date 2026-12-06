@@ -24,8 +24,12 @@ struct Globals {
     cold: vec4f,
     // How clearly the player's breath shows, in x, and how far along it is, in y.
     breath: vec4f,
-    // How much leaves have turned, 0 to 1, in x; the texture that does in y; how hard it's storming in z.
+    // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether the eye is indoors in z.
     season: vec4f,
+    // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it snows anywhere in it.
+    weather_corner: vec4f,
+    // How cloudy it is, how hard it's snowing and storming, and how dark the clouds are, each 0 to 1.
+    weather: array<vec4f, 256>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -36,14 +40,81 @@ struct Globals {
 
 const WATER_FOG = vec3f(0.02, 0.07, 0.11);
 
-fn sky(direction: vec3f) -> vec3f {
+// How high clouds are, and how far off they're seen.
+const CLOUDS_Y = 400.0;
+const CLOUDS_FAR = 2400.0;
+
+fn weather_at(pos: vec2f) -> vec4f {
+    let p = clamp((pos - globals.weather_corner.xy) / 256.0, vec2f(0.0), vec2f(14.999));
+    let cell = vec2u(p);
+    let f = fract(p);
+    let i = cell.y * 16u + cell.x;
+    return mix(mix(globals.weather[i], globals.weather[i + 1u], f.x),
+        mix(globals.weather[i + 16u], globals.weather[i + 17u], f.x), f.y);
+}
+
+// How much falling snow hides of what's this far, 0 to 1.
+fn snow_veil(from_eye: vec3f) -> f32 {
+    if globals.weather_corner.w == 0.0 {
+        return 0.0;
+    }
+    let outside = 1.0 - globals.season.z;
+    var thickness = 0.0;
+    var start = 0.0;
+    // Finer up close.
+    for (var i = 1; i <= 10; i++) {
+        let end = f32(i * i) / 100.0;
+        let there = weather_at(globals.eye.xz + from_eye.xz * (start + end) * 0.5);
+        thickness += (end - start) * (0.009 * there.y + 0.035 * there.z * outside);
+        start = end;
+    }
+    return 1.0 - exp(-thickness * length(from_eye));
+}
+
+// Pale all around, but dark from outside of it.
+fn snow_color() -> vec3f {
+    let inside = smoothstep(0.0, 0.6, globals.daylight.a);
+    return mix(vec3f(0.27, 0.32, 0.4), vec3f(0.6, 0.64, 0.69), inside) * globals.daylight.rgb;
+}
+
+// Random, but smooth, 0 to 1.
+fn billow(p: vec2f) -> f32 {
+    let cell = floor(p);
+    let f = smoothstep(vec2f(0.0), vec2f(1.0), p - cell);
+    let a = mix(hash(cell + 0.5), hash(cell + vec2f(1.5, 0.5)), f.x);
+    let b = mix(hash(cell + vec2f(0.5, 1.5)), hash(cell + 1.5), f.x);
+    return mix(a, b, f.y);
+}
+
+// The sky with no clouds, in a haze that's as gray as it is cloudy here.
+fn haze(direction: vec3f) -> vec3f {
     if globals.underwater != 0u {
         return WATER_FOG * globals.daylight.rgb;
     }
     let horizon = vec3f(0.62, 0.73, 0.82);
     let zenith = vec3f(0.17, 0.36, 0.66);
     let clear = mix(horizon, zenith, pow(clamp(direction.y, 0.0, 1.0), 0.6));
-    return mix(clear, vec3f(0.6, 0.64, 0.69), globals.daylight.a * 0.95) * globals.daylight.rgb;
+    return mix(clear, vec3f(0.56, 0.61, 0.67), weather_at(globals.eye.xz).x * 0.8) * globals.daylight.rgb;
+}
+
+fn sky(direction: vec3f) -> vec3f {
+    var color = haze(direction);
+    if globals.underwater != 0u {
+        return color;
+    }
+    let reach = min((CLOUDS_Y - globals.eye.y) / max(direction.y, 0.001), CLOUDS_FAR);
+    let seen = direction * reach;
+    let distance = length(seen.xz);
+    // In big squares, like everything.
+    let pos = globals.eye.xz + seen.xz;
+    let square = floor((pos - vec2f(globals.weather_corner.z, 0.0)) / 24.0);
+    let there = weather_at(pos);
+    let shape = 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
+    let cloud = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w) * (0.92 + 0.16 * shape);
+    // Scattered at first, then closed.
+    let covered = step(shape, there.x * 1.05) * (1.0 - smoothstep(0.6, 1.0, distance / CLOUDS_FAR));
+    color = mix(color, cloud * globals.daylight.rgb, covered * 0.9);
+    return mix(color, snow_color(), snow_veil(seen));
 }
 
 struct BlockVertex {
@@ -94,11 +165,12 @@ fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32) -> vec3f {
         // Haze, which becomes complete before the end of the far view.
         let distance = length(from_eye.xz) / globals.far_distance;
         fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
+        let lit = max(sky_level, globals.outdoors);
+        let hazy = mix(color, haze(normalize(from_eye)), fog * lit);
         // Falling snow hides what's far away.
-        fog = max(fog, 1.0 - exp(-length(from_eye) * (0.009 * globals.daylight.a + 0.035 * globals.season.z)));
-        fog *= max(sky_level, globals.outdoors);
+        return mix(hazy, snow_color(), snow_veil(from_eye) * lit);
     }
-    return mix(color, sky(normalize(from_eye)), fog);
+    return mix(color, haze(normalize(from_eye)), fog);
 }
 
 const SUNLIGHT = vec3f(1.12, 1.06, 0.96);

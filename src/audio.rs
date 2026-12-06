@@ -76,7 +76,7 @@ fn scene(sim: &Sim, silent: bool) -> Scene {
     for (slot, (p, _)) in fires.iter_mut().zip(near) {
         *slot = Some(p);
     }
-    let wind = (0.12 * sim.snowfall()).max(sim.storm());
+    let wind = sim.weather().at(sim.player.pos).wind;
     Scene { ears, yaw: sim.player.yaw, wind, fires, silent }
 }
 

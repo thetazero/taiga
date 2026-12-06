@@ -17,16 +17,16 @@ const FRONT_WET: f32 = 0.35;
 /// How long the world's weather takes to change besides, in days, and by how much; and its warm
 /// and cold spells.
 const CHANGES: f64 = 0.35;
-const CHANGE_WET: f32 = 0.7;
+const CHANGE_WET: f32 = 0.4;
 const SPELL: f64 = 1.7;
 /// How many degrees spells make.
 const SPELL_WARMTH: f32 = 1.5;
 
 /// How far it is to different weather, in blocks, and how many of them the wind carries it in a second.
 const LOCAL: f64 = 1000.0;
-const DRIFT: f64 = 1.5;
+pub const DRIFT: f64 = 1.5;
 /// How much that changes how wet it is, and the temperature.
-const LOCAL_WET: f32 = 0.35;
+const LOCAL_WET: f32 = 0.65;
 const LOCAL_WARMTH: f32 = 2.0;
 
 /// How wet it is when there are no clouds yet; when it's overcast, and rain or snow starts; when that
@@ -41,6 +41,8 @@ const STORM_COLD: [f32; 2] = [-7.0, -10.0];
 const OVERCAST_SWING: f32 = 1.0;
 /// Degrees below freezing at which nothing falls as rain anymore.
 const ALL_SNOW: f32 = 1.0;
+/// How hard the wind blows, of 1, just before a storm.
+const RISING_WIND: f32 = 0.35;
 /// How much colder the wind of a storm makes it.
 const WIND_CHILL: f32 = 10.0;
 
@@ -142,6 +144,10 @@ pub struct Weather {
 pub struct Local {
     /// Outdoors, with the wind.
     pub temperature: f32,
+    /// How overcast it is, 0 to 1. It clouds over before anything falls.
+    pub clouds: f32,
+    /// How hard the wind blows, 0 to 1. It rises before a storm.
+    pub wind: f32,
     /// How hard it's raining or snowing, 0 to 1.
     pub precipitation: f32,
     /// How hard it's snowing, 0 to 1.
@@ -174,6 +180,12 @@ impl Weather {
         self.with(0.0, 0.0)
     }
 
+    /// How hard it's snowing in the lowlands, averaged over the world.
+    pub fn snowfall(&self) -> f32 {
+        let wetter = [-0.5, -0.25, 0.0, 0.25, 0.5].map(|local| local * LOCAL_WET);
+        wetter.iter().map(|&w| self.with(w, 0.0).snowfall).sum::<f32>() / wetter.len() as f32
+    }
+
     fn with(&self, wetter: f32, warmer: f32) -> Local {
         let (wet, warmer) = (self.wet + wetter, self.warmth + warmer);
         let Normal { coldest, warmest, overcast, .. } = self.normal;
@@ -186,6 +198,8 @@ impl Weather {
         let storm = smoothstep(STORMY[0], STORMY[1], wet) * smoothstep(STORM_COLD[0], STORM_COLD[1], still);
         Local {
             temperature: still - WIND_CHILL * storm,
+            clouds,
+            wind: storm.max(RISING_WIND * smoothstep(CLEAR, STORMY[0], wet)),
             precipitation,
             snowfall: precipitation * smoothstep(0.0, -ALL_SNOW, still),
             storm,
