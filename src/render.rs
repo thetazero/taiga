@@ -8,7 +8,7 @@ use crate::light::{self, Lights};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::smoke;
 use crate::textures;
-use crate::{animals, crates, drops};
+use crate::{animals, crates, drops, hand};
 use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -80,11 +80,14 @@ pub struct Camera {
     pub animals: Vec<Vertex>,
     /// What's in crates, and lying around.
     pub items: Vec<Vertex>,
+    /// The player's arm, and what's in their hand, as seen from the eye.
+    pub hand: Vec<Vertex>,
 }
 
 impl Camera {
-    /// What the player sees, `t` (0 to 1) of the way from the last tick to this one.
-    pub fn of_player(sim: &Sim, lights: &Lights, t: f32) -> Self {
+    /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` is whether they're
+    /// in the world, rather than its being only the view behind a menu.
+    pub fn of_player(sim: &Sim, lights: &Lights, t: f32, playing: bool) -> Self {
         let eye = sim.eye(t);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
@@ -111,6 +114,7 @@ impl Camera {
             firelight: lights.at(eye).fire,
             animals: animals::paint(sim, lights, t),
             items: [crates::paint(sim, lights, eye), drops::paint(sim, lights, eye, t)].concat(),
+            hand: if playing { hand::paint(sim, lights, t) } else { Vec::new() },
         }
     }
 
@@ -180,7 +184,7 @@ struct Globals {
     fire_layer: u32,
     outdoors: f32,
     daylight: Vec4,
-    /// Ripple time, and how bare trees are, and the texture that is.
+    /// Ripple time, and how bare trees are, the texture that is, and how far up and down is seen.
     ripples_and_leaves: Vec4,
     /// The block that's being broken, and how far along that is.
     breaking: Vec4,
@@ -238,10 +242,11 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     weather: wgpu::Texture,
     bind_group: wgpu::BindGroup,
-    /// For water to know how far behind it things are.
+    /// For water to know how far behind it things are, and for outlines to know where the hand is.
     depth_layout: wgpu::BindGroupLayout,
     depth_bind_group: wgpu::BindGroup,
     solid_pipeline: wgpu::RenderPipeline,
+    held_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
@@ -303,6 +308,7 @@ impl Renderer {
             depth_layout,
             depth_bind_group,
             solid_pipeline: pipelines.make(Kind::Solid),
+            held_pipeline: pipelines.make(Kind::Held),
             water_pipeline: pipelines.make(Kind::Water),
             smoke_pipeline: pipelines.make(Kind::Smoke),
             sky_pipeline: pipelines.make(Kind::Sky),
@@ -470,7 +476,12 @@ impl Renderer {
             fire_layer: textures::FIRE.into(),
             outdoors: camera.outdoors,
             daylight: camera.daylight.extend(camera.snowfall),
-            ripples_and_leaves: Vec4::new(camera.ripple_time, camera.bareness, f32::from(textures::FALLING), 0.0),
+            ripples_and_leaves: Vec4::new(
+                camera.ripple_time,
+                camera.bareness,
+                f32::from(textures::FALLING),
+                (FIELD_OF_VIEW / 2.0).to_radians().tan(),
+            ),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
             breaking_layers: [textures::CRACKS.into(), crumbling.into(), 0, 0],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
@@ -502,6 +513,7 @@ impl Renderer {
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
         let items = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.items);
+        let hand = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.hand);
 
         let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(bounds(**pos), &view_proj)).collect();
         // Nearest first, so that the GPU can skip what they hide.
@@ -538,6 +550,9 @@ impl Renderer {
                 ..Default::default()
             });
             start(&mut pass);
+            // First, because it hides what's behind it.
+            pass.set_pipeline(&self.held_pipeline);
+            draw(&mut pass, &hand);
             pass.set_pipeline(&self.solid_pipeline);
             for (_, chunk) in &visible {
                 draw(&mut pass, &chunk.solid);
@@ -592,6 +607,7 @@ impl Renderer {
             start(&mut pass);
             pass.set_pipeline(&self.cold_pipeline);
             pass.draw(0..3, 0..1);
+            pass.set_bind_group(1, &self.depth_bind_group, &[]);
             pass.set_pipeline(&self.hud_pipeline);
             draw(&mut pass, &hud);
         }
@@ -843,6 +859,7 @@ fn bind_group(
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Solid,
+    Held,
     Water,
     Smoke,
     Sky,
@@ -855,8 +872,8 @@ struct Pipelines<'a> {
     device: &'a wgpu::Device,
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
-    /// Water also gets to see the depth.
-    water_layout: wgpu::PipelineLayout,
+    /// For those that get to see the depth too.
+    depth_layout: wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
 }
 
@@ -874,13 +891,14 @@ impl<'a> Pipelines<'a> {
             })
         };
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
-        let (layout, water_layout) = (make(&[Some(layout)]), make(&[Some(layout), Some(depth_layout)]));
-        Self { device, shader, layout, water_layout, format }
+        let (layout, depth_layout) = (make(&[Some(layout)]), make(&[Some(layout), Some(depth_layout)]));
+        Self { device, shader, layout, depth_layout, format }
     }
 
     fn make(&self, kind: Kind) -> wgpu::RenderPipeline {
         let (vertex, fragment) = match kind {
             Kind::Solid => ("block_vertex", "solid_fragment"),
+            Kind::Held => ("held_vertex", "held_fragment"),
             Kind::Water => ("block_vertex", "water_fragment"),
             Kind::Smoke => ("block_vertex", "smoke_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
@@ -902,10 +920,10 @@ impl<'a> Pipelines<'a> {
         });
         // Straight onto the finished picture.
         let on_top = matches!(kind, Kind::Cold | Kind::Hud);
-        let opaque = matches!(kind, Kind::Solid | Kind::Far);
+        let opaque = matches!(kind, Kind::Solid | Kind::Held | Kind::Far);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
-            layout: Some(if kind == Kind::Water { &self.water_layout } else { &self.layout }),
+            layout: Some(if matches!(kind, Kind::Water | Kind::Hud) { &self.depth_layout } else { &self.layout }),
             vertex: wgpu::VertexState {
                 module: &self.shader,
                 entry_point: Some(vertex),

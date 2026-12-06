@@ -256,8 +256,8 @@ impl World {
                     };
                     self.pile(top, on_top);
                     self.pile(ground, below);
-                } else if block.is_log() && !self.is_placed(under) {
-                    // Hardly any stays on dead trees and fallen logs.
+                } else if block == Block::RockSalt || (block.is_log() && !self.is_placed(under)) {
+                    // Hardly any stays on salt, dead trees and fallen logs.
                     let on_top = hardly(under);
                     self.pile(top, on_top);
                 } else if block.is_solid() {

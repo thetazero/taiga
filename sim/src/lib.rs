@@ -229,6 +229,7 @@ impl Sim {
     pub fn hold_still(&mut self) {
         self.player.previous_pos = self.player.pos;
         self.animals.hold_still();
+        self.hands.hold_still();
         self.drops.iter_mut().for_each(Drop::hold_still);
     }
 

@@ -93,6 +93,25 @@ impl Neighborhood {
     }
 }
 
+/// What blocks look like by themselves, around where `at` zero is.
+pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
+    // Away from the edges, and the ground.
+    let middle = IVec3::splat(8);
+    let mut chunk = Chunk::default();
+    for &(at, block) in blocks {
+        let p = middle + at;
+        chunk.set(p.x, p.y, p.z, block);
+    }
+    let air = Arc::new(Chunk::default());
+    let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
+    chunks[4] = Arc::new(chunk);
+    let mut faces = Neighborhood { pos: ChunkPos::new(0, 0), chunks, buried: HashMap::new() }.mesh().solid;
+    for vertex in &mut faces {
+        vertex.pos = (Vec3::from(vertex.pos) - middle.as_vec3()).to_array();
+    }
+    faces
+}
+
 /// A chunk's blocks plus one more block on each side.
 struct Padded {
     blocks: Vec<Block>,

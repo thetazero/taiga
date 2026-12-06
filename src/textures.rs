@@ -20,6 +20,7 @@ enum Layer {
     MossSide,
     Mud,
     Clay,
+    RockSalt,
     Snow,
     SpruceBark,
     SpruceEnd,
@@ -97,6 +98,9 @@ enum Layer {
     ThinSpruceIcon,
     Sedge,
     ShrubTop,
+    Salt,
+    SaltedMeat,
+    SaltedMushroom,
     Cracks,
 }
 
@@ -105,7 +109,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 90] = [
+const LAYERS: [Layer; 94] = [
     Water,
     Stone,
     Gravel,
@@ -118,6 +122,7 @@ const LAYERS: [Layer; 90] = [
     MossSide,
     Mud,
     Clay,
+    RockSalt,
     Snow,
     SpruceBark,
     SpruceEnd,
@@ -195,6 +200,9 @@ const LAYERS: [Layer; 90] = [
     ThinSpruceIcon,
     Sedge,
     ShrubTop,
+    Salt,
+    SaltedMeat,
+    SaltedMushroom,
     Cracks,
 ];
 
@@ -219,6 +227,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Peat => Peat,
         Block::Mud => Mud,
         Block::Clay => Clay,
+        Block::RockSalt => RockSalt,
         Block::Snow => Snow,
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
         Block::SpruceLeaves => SpruceLeaves,
@@ -337,15 +346,21 @@ pub fn icon(item: Item) -> u8 {
         Item::RoastMeat => RoastMeat,
         Item::Grain => Grain,
         Item::Flatbread => Flatbread,
+        Item::Salt => Salt,
+        Item::SaltedMeat => SaltedMeat,
+        Item::SaltedMushroom => SaltedMushroom,
         Item::Rotten => Rotten,
     };
     layer as u8
 }
 
-/// Whether an item looks like a whole block, rather than its picture.
-pub fn is_cube(item: Item) -> bool {
-    matches!(item, Item::Block(block) if (block.is_solid() || block.is_snow()) && icon(item) == layer(block, 0))
-        && sprite(LAYERS[usize::from(icon(item))]).is_none()
+/// How many pixels wide and high small pictures are. They're twice as big as those of other textures.
+pub const SPRITE: i32 = 8;
+
+/// Whether there's anything at a pixel of a small picture.
+pub fn is_filled(layer: u8, x: i32, y: i32) -> bool {
+    let inside = (0..SPRITE).contains(&x) && (0..SPRITE).contains(&y);
+    inside && pixel(LAYERS[usize::from(layer)], x * 2, y * 2)[3] > 0
 }
 
 /// The small pictures, in letters that stand for colors.
@@ -378,6 +393,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
+        Salt => ["", "", "", "   W    ", "  WpW   ", " WWWpWW ", "WpWWWWpW", " WWpWWW "],
+        SaltedMeat => ["", "   rWr  ", "  WRRrW ", " rRWRRr ", " WRRWrr ", "  rWrrW ", "      cc", ""],
+        SaltedMushroom => ["", "", "", "  mWm   ", " WMmmW  ", " mmWMm  ", "   c    ", "  WcW   "],
         Fiber => ["", " G   G  ", "  G G g ", "  gGGg  ", "  MMMM  ", "  gGGg  ", " g G gG ", " G g  G "],
         Grain => ["", "   y    ", "  yM y  ", "  M yM  ", " y  M y ", " My  yM ", "  M  M  ", ""],
         Flatbread => ["", "", "  MMMM  ", " McMMmM ", "MMMmMMcM", "mMcMMMMm", " mmmmmm ", ""],
@@ -400,6 +418,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'm' => [124, 84, 56],
         b'M' => [148, 106, 74],
         b'c' => [226, 214, 190],
+        b'W' => [240, 236, 232],
+        b'p' => [224, 184, 168],
         b'k' => [54, 46, 34],
         b'K' => [78, 70, 44],
         b'o' => [112, 128, 84],
@@ -745,6 +765,12 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(rough([74, 58, 46], 0.1), 0.85 + 0.3 * wet)
         }
         Clay => rough([134, 131, 126], 0.06),
+        RockSalt => {
+            // In layers, with a few crystals that glint.
+            let layers = hash01(seed + 3, 0, (y + (hash01(seed + 4, x / 4, 0) * 2.0) as i32) % 16 / 2);
+            let color = if layers < 0.4 { [204, 160, 144] } else { [216, 192, 182] };
+            if fine > 0.93 { [242, 234, 230] } else { rough(color, 0.07) }
+        }
         Snow => rough([236, 241, 248], 0.025),
         PackedSnow => {
             let dent = hash01(seed + 3, x / 3, y / 4);
