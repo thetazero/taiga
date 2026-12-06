@@ -265,9 +265,9 @@ fn vitals(ui: &mut Painter, sim: &Sim) {
 
 /// A slot and the gap after it.
 const SLOT: f32 = 26.0;
-const RECIPE: Vec2 = Vec2::new(392.0, 18.0);
+const RECIPE: Vec2 = Vec2::new(392.0, 17.0);
 /// From one recipe to the next.
-const RECIPE_ROW: f32 = 18.0;
+const RECIPE_ROW: f32 = 17.0;
 const PANEL: Color = [14, 18, 22, 252];
 
 /// Where things are, in a window of some size.
