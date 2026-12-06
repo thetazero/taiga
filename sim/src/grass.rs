@@ -1,5 +1,6 @@
 //! Tall grass. Where it grows and how far along it is follow from the seed, from how long grass has
-//! been growing in this world, and from when the player cut it, so that's all there is to save.
+//! been growing in this world, when snow last melted, and when the player cut it, so that's all there is
+//! to save.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::noise::{hash01, noise};
@@ -13,8 +14,6 @@ pub const STAGES: u8 = 5;
 pub const STAGE: f64 = DAY / 4.0;
 /// The tallest that's only one block.
 const ONE_BLOCK: u8 = 3;
-/// Grass doesn't grow with more snow than this on the ground, in layers.
-const MOST_SNOW: f32 = 1.0;
 
 /// Chunks this near to the player grow often enough to watch; others only now and then.
 const NEAR: i32 = 3;
@@ -39,6 +38,33 @@ impl Block {
         (Block::TallGrass1 as u8..=Block::TallGrassTop5 as u8).contains(&(self as u8))
     }
 
+    /// How many layers of snow lie around it, 1 to 7, if it's snowy grass.
+    pub fn snowy_grass(self) -> Option<u8> {
+        let first = Block::SnowyGrass1 as u8;
+        (first..=Block::SnowyGrass7 as u8).contains(&(self as u8)).then(|| self as u8 - first + 1)
+    }
+
+    /// Snowy grass among this many layers of snow: none of it is air, and a full block hides the grass.
+    pub(crate) fn of_snowy_grass(layers: u8) -> Self {
+        match layers {
+            0 | 8.. => Block::of_snow(layers, false),
+            n => Self::ALL[(Block::SnowyGrass1 as u8 + n - 1) as usize],
+        }
+    }
+
+    /// What it becomes when the first snow falls on it.
+    pub(crate) fn snowed_on(self) -> Self {
+        match self {
+            Block::TallGrass3 | Block::TallGrass4 | Block::TallGrass5 => Block::SnowyGrass1,
+            _ => Block::Snow1,
+        }
+    }
+
+    /// Whether the top of tall grass stands on it.
+    fn holds_grass_top(self) -> bool {
+        self.is_tall_grass() || self.snowy_grass().is_some() || matches!(self.snow(), Some((8, _)))
+    }
+
     /// The upper block of tall grass.
     pub fn is_grass_top(self) -> bool {
         matches!(self, Block::TallGrassTop4 | Block::TallGrassTop5)
@@ -59,8 +85,17 @@ fn grown(seed: u32, x: i32, z: i32) -> u8 {
 impl World {
     /// Time passes for grass.
     pub(crate) fn age_grass(&mut self, dt: f32) {
-        if self.snow_cover < MOST_SNOW {
+        if !self.has_snow() {
             self.grass_age += f64::from(dt);
+        }
+    }
+
+    /// The snow has melted: all grass starts over, as sprouts.
+    pub(crate) fn thaw_grass(&mut self) {
+        self.thawed = Some(self.grass_age);
+        self.cut_grass.clear();
+        for last in self.grown.values_mut() {
+            *last = f64::NEG_INFINITY;
         }
     }
 
@@ -74,7 +109,7 @@ impl World {
         let due = |pos: &ChunkPos| {
             let near = pos.distance_squared(center) <= NEAR * NEAR;
             let interval = if near { NEAR_INTERVAL } else { FAR_INTERVAL };
-            self.grown.get(pos).is_none_or(|last| self.grass_age - last >= interval)
+            self.grown.get(pos).is_none_or(|last| !self.has_snow() && self.grass_age - last >= interval)
         };
         let mut due: Vec<_> = self.chunks.keys().copied().filter(due).collect();
         due.sort_unstable_by_key(|pos| pos.distance_squared(center));
@@ -85,7 +120,9 @@ impl World {
 
     fn grow(&mut self, pos: ChunkPos) {
         self.grown.insert(pos, self.grass_age);
-        let room = |b: Block| b == Block::Air || b.is_tall_grass();
+        // Where a bit of snow outlasts the winter, its grass doesn't.
+        let winter = self.has_snow();
+        let room = |b: Block| b == Block::Air || b.is_tall_grass() || (b.snowy_grass().is_some() && !winter);
         let chunk = &self.chunks[&pos];
         let mut grown = Vec::new();
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
@@ -105,8 +142,13 @@ impl World {
             if y <= 1 || y + 1 >= HEIGHT || !room(chunk.get(x, y, z)) {
                 continue;
             }
+            // Snow has been here, and it isn't spring yet.
+            let p = column + IVec3::Y * y;
+            if winter && self.changes.get(&pos).is_some_and(|c| c.contains_key(&p)) {
+                continue;
+            }
             let has_room_above = room(chunk.get(x, y + 1, z));
-            let stage = match self.grass_stage(column + IVec3::Y * y) {
+            let stage = match self.grass_stage(p) {
                 _ if covered => 0,
                 stage if has_room_above => stage,
                 stage => stage.min(ONE_BLOCK),
@@ -136,10 +178,11 @@ impl World {
         let seed = self.seed();
         // Each grows at its own pace.
         let stage = STAGE * f64::from(0.75 + 0.5 * hash01(seed ^ 0x6D, p.x, p.z));
-        let stages = match self.cut_grass.get(&p) {
-            Some(cut) => (self.grass_age - cut) / stage,
+        let stages = match (self.cut_grass.get(&p), self.thawed) {
+            (Some(cut), _) => (self.grass_age - cut) / stage,
+            (None, Some(thawed)) => 1.0 + (self.grass_age - thawed) / stage,
             // The world starts out with some of every stage.
-            None => self.grass_age / stage + f64::from(hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1),
+            (None, None) => self.grass_age / stage + f64::from(hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1),
         };
         (stages.max(0.0) as u8).min(grown(seed, p.x, p.z))
     }
@@ -154,10 +197,15 @@ impl World {
     /// The top of tall grass goes when what's under it does.
     pub(crate) fn drop_grass_top(&mut self, p: IVec3) {
         let above = p + IVec3::Y;
-        if !self.at(p).is_some_and(Block::is_tall_grass)
+        let pos = ChunkPos::of_block(p.x, p.z);
+        if !self.at(p).is_some_and(Block::holds_grass_top)
             && self.at(above).is_some_and(Block::is_grass_top)
-            && let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(p.x, p.z))
+            && let Some(chunk) = self.chunks.get_mut(&pos)
         {
+            // If it stood on snow, it was saved.
+            if let Some(saved) = self.changes.get_mut(&pos).and_then(|c| c.get_mut(&above)) {
+                *saved = Block::Air;
+            }
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), above.y, p.z.rem_euclid(SIZE), Block::Air);
         }
     }

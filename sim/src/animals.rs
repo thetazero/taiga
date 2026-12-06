@@ -184,7 +184,7 @@ impl Animal {
         let swimming = world.at(cell) == Some(Block::Water);
         let layers = [self.pos, self.pos - Vec3::Y * 0.1]
             .iter()
-            .find_map(|p| world.at(p.floor().as_ivec3())?.snow().filter(|s| !s.1))
+            .find_map(|p| world.at(p.floor().as_ivec3())?.lying_snow().filter(|s| !s.1))
             .map_or(0.0, |s| f32::from(s.0));
         let slow = if swimming { 0.35 } else { 1.0 - self.kind.slowed() * layers };
         let blend = 1.0 - (-TICK * if self.on_ground { 12.0 } else { 6.0 }).exp();

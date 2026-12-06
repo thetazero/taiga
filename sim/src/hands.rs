@@ -58,7 +58,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::TallGrass5 | Block::TallGrassTop5 => {
             vec![(Item::Grain, u32::from(hash(0xBA, p.x, p.z).is_multiple_of(2)))]
         }
-        _ if block.is_tall_grass() => vec![],
+        _ if block.is_tall_grass() || block.snowy_grass().is_some() => vec![],
         Block::RipeBarley => vec![(Item::Grain, 3)],
         _ if block.is_crop() => vec![(Item::Grain, 1)],
         Block::Soil => vec![(Item::Block(Block::Dirt), 1)],
@@ -180,17 +180,21 @@ impl Sim {
     }
 
     /// Remove a block and take what it's made of.
-    fn gather(&mut self, pos: IVec3, block: Block) {
+    fn gather(&mut self, mut pos: IVec3, mut block: Block) {
+        // All of grass, whichever part was cut.
+        if let Some(bottom) = self.under_grass_top(pos) {
+            pos.y -= 1;
+            block = bottom;
+        }
         for (item, count) in drops(block, pos) {
             self.inventory.add(item, count);
         }
-        let left = match block.snow() {
-            Some((layers, packed)) => Block::of_snow(layers - 1, packed),
-            None if block == Block::BerryBush => Block::BareBush,
-            None => Block::Air,
+        let left = match (block.snow(), block.snowy_grass()) {
+            (Some((layers, packed)), _) => Block::of_snow(layers - 1, packed),
+            (_, Some(layers)) => Block::of_snow(layers, false),
+            _ if block == Block::BerryBush => Block::BareBush,
+            _ => Block::Air,
         };
-        // All of it, whichever part was cut.
-        let pos = if block.is_grass_top() { pos - IVec3::Y } else { pos };
         self.world.set(pos, left);
         self.fires.remove(&pos);
         let above = pos + IVec3::Y;
@@ -198,6 +202,13 @@ impl Sim {
         if !left.is_solid() && self.world.at(above).is_some_and(falls) {
             self.world.set(above, Block::Air);
         }
+    }
+
+    /// The bottom of the grass that a cell has the top of, unless snow buried it.
+    fn under_grass_top(&self, p: IVec3) -> Option<Block> {
+        let bottom = self.world.at(p - IVec3::Y)?;
+        let is_grass = bottom.is_tall_grass() || bottom.snowy_grass().is_some();
+        (is_grass && self.world.at(p)?.is_grass_top()).then_some(bottom)
     }
 
     /// `pressed` is whether the button was only just pressed, rather than held.
@@ -235,8 +246,10 @@ impl Sim {
                 }
                 return;
             }
-            let unripe = block.is_crop() && block != Block::RipeBarley;
-            if pressed && block.is_plant() && block != Block::BareBush && !block.is_tall_grass() && !unripe {
+            let only_dug = block.is_tall_grass()
+                || block.snowy_grass().is_some()
+                || (block.is_crop() && block != Block::RipeBarley);
+            if pressed && block.is_plant() && block != Block::BareBush && !only_dug {
                 return self.gather(pos, block);
             }
         }
@@ -256,8 +269,8 @@ impl Sim {
 
     fn place(&mut self, block: Block, mut target: Target) {
         // In place of grass, on the ground it grows on.
-        if let Some(grass) = self.world.at(target.pos).filter(|b| b.is_tall_grass()) {
-            target.pos.y -= i32::from(grass.is_grass_top());
+        if self.world.at(target.pos).is_some_and(Block::is_tall_grass) {
+            target.pos.y -= i32::from(self.under_grass_top(target.pos).is_some());
             target.front = target.pos;
         }
         if block == Block::Snow1 {
