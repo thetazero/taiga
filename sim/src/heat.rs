@@ -1,9 +1,8 @@
-//! How warm it is. Outdoors, that follows the time of day. A closed room is a
+//! How warm it is. Outdoors, that's up to the weather (`climate.rs`). A closed room is a
 //! single cell at one temperature: fires heat it, and every face of its walls
 //! loses heat, depending on what it's made of.
 
-use crate::generate::WATER_LEVEL;
-use crate::{Block, World};
+use crate::{Block, Weather, World};
 use glam::IVec3;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -23,15 +22,6 @@ const FIRE_WARMTH: f32 = 5.0;
 
 /// How much each layer of snow against the outside of a wall keeps in.
 const SNOW_INSULATION: f32 = 0.4;
-
-/// The temperature outdoors: coldest at 3:00 and warmest at 15:00. Snow, falling (0 to 1) or lying (in
-/// layers), keeps the days from getting warm.
-pub fn outdoors(hour: f32, y: f32, snowfall: f32, snow_cover: f32) -> f32 {
-    let altitude = (y - WATER_LEVEL as f32 - 20.0).max(0.0);
-    let temperature = 3.0 + 15.0 * ((hour - 15.0) / 24.0 * std::f32::consts::TAU).cos();
-    let most = (18.0 - 7.0 * snow_cover.min(2.0)).min(18.0 - 19.0 * snowfall);
-    temperature.min(most) - 0.06 * altitude
-}
 
 /// What a face of a room is made of.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -201,6 +191,11 @@ impl Heat {
         self.place.map(|i| &self.rooms[i])
     }
 
+    /// How warm the room around a cell is, if it's one with the player or a fire in it.
+    pub fn room_temperature(&self, p: IVec3) -> Option<f32> {
+        self.rooms.iter().find(|r| r.cells.contains(&p)).map(|r| r.temperature)
+    }
+
     /// The temperature the player feels.
     pub fn felt(&self) -> f32 {
         let air = self.room().map_or(self.outdoors + self.fire_warmth, |room| room.temperature);
@@ -212,11 +207,10 @@ impl Heat {
         world: &World,
         head: IVec3,
         fires: impl Iterator<Item = IVec3> + Clone,
-        // The hour, and how hard it's snowing.
-        (hour, snowfall): (f32, f32),
+        weather: &Weather,
         dt: f32,
     ) {
-        self.outdoors = outdoors(hour, head.y as f32, snowfall, world.snow_cover);
+        self.outdoors = weather.outdoors(head.y as f32);
         // In a game that was just loaded, rooms have long settled.
         let dt = if std::mem::replace(&mut self.started, true) { dt } else { 1e6 };
         let before = std::mem::take(&mut self.rooms);
@@ -226,7 +220,7 @@ impl Heat {
             }
             let mut room = survey(world, start)?;
             // The air that was already in a room keeps its temperature; the rest came from outside.
-            let outdoors = outdoors(hour, start.y as f32, snowfall, world.snow_cover);
+            let outdoors = weather.outdoors(start.y as f32);
             let was = |p| before.iter().find(|r: &&Room| r.cells.contains(p)).map_or(outdoors, |r| r.temperature);
             room.temperature = room.cells.iter().map(was).sum::<f32>() / room.cells.len() as f32;
             room.tick(outdoors, dt);

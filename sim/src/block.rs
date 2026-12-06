@@ -76,6 +76,14 @@ blocks! {
     TallGrass5 = "seeding grass",
     TallGrassTop4 = "top of taller grass",
     TallGrassTop5 = "top of seeding grass",
+    /// Where barley was sown.
+    Soil = "tilled soil",
+    /// Stages of growth, in order.
+    Barley1 = "sprouting barley",
+    Barley2 = "young barley",
+    Barley3 = "green barley",
+    RipeBarley = "ripe barley",
+    FrozenBarley = "frozen barley",
 }
 
 impl Block {
@@ -162,7 +170,9 @@ impl Block {
 
     /// Small things that lie or grow on the ground.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles) || self.is_tall_grass()
+        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles)
+            || self.is_tall_grass()
+            || self.is_crop()
     }
 
     /// Whether it completely hides what's behind it.

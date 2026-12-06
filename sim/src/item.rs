@@ -15,6 +15,9 @@ pub enum Item {
     Spear,
     RawMeat,
     RoastMeat,
+    /// To sow, or to bake.
+    Grain,
+    Flatbread,
 }
 
 impl Item {
@@ -31,6 +34,8 @@ impl Item {
             Item::Spear => "spear",
             Item::RawMeat => "raw meat",
             Item::RoastMeat => "roast meat",
+            Item::Grain => "barley grain",
+            Item::Flatbread => "flatbread",
         }
     }
 
@@ -47,6 +52,8 @@ impl Item {
             Item::Spear,
             Item::RawMeat,
             Item::RoastMeat,
+            Item::Grain,
+            Item::Flatbread,
         ];
         items.into_iter().find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
     }
@@ -58,6 +65,7 @@ impl Item {
             Item::Mushroom => Some(9.0),
             Item::RawMeat => Some(8.0),
             Item::RoastMeat => Some(25.0),
+            Item::Flatbread => Some(15.0),
             _ => None,
         }
     }

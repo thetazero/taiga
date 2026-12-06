@@ -4,7 +4,7 @@ use crate::mesh::FACES;
 use crate::textures;
 use glam::{IVec3, Mat4, Vec2, Vec3};
 use taiga_sim::rocks::{GRID, Rocks};
-use taiga_sim::{Block, HOTBAR, Item, RECIPES, SLOTS, Sim};
+use taiga_sim::{Block, HOTBAR, Item, RECIPES, SLOTS, Season, Sim};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -112,7 +112,7 @@ pub fn paint(sim: &Sim, screen: Screen, size: (u32, u32), view_proj: &Mat4) -> V
     let layout = Layout::new(size);
     let mut ui = Painter { out: Vec::new(), size: layout.size };
     let open = if let Screen::Inventory(open) = &screen { Some(open) } else { None };
-    if sim.death.is_none() && screen == Screen::Playing {
+    if sim.death.is_none() && !sim.won && screen == Screen::Playing {
         aim(&mut ui, sim, view_proj);
     }
     // A flash of red where a wolf bit.
@@ -126,7 +126,13 @@ pub fn paint(sim: &Sim, screen: Screen, size: (u32, u32), view_proj: &Mat4) -> V
     if let Some(death) = sim.death {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [60, 0, 0, 110]);
         ui.centered(middle - 20.0, death, WHITE);
-        ui.centered(middle, "Enter: start again in the morning, with nothing", GRAY);
+        let winter = sim.season() == Season::Winter;
+        let when = if winter { "next summer" } else { "in the morning" };
+        ui.centered(middle, &format!("Enter: start again {when}, with nothing"), GRAY);
+    } else if sim.won {
+        ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [20, 34, 24, 120]);
+        ui.centered(middle - 20.0, "You made it through the winter.", YELLOW);
+        ui.centered(middle, "Enter: keep playing", GRAY);
     }
     match screen {
         Screen::Playing => {}
