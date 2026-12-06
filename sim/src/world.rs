@@ -139,10 +139,7 @@ impl World {
             self.bury(p, 0);
         }
         let pos = ChunkPos::of_block(p.x, p.z);
-        if !self.changes.contains_key(&pos) {
-            let snow = self.snow_in(pos);
-            self.changes.insert(pos, snow);
-        }
+        self.keep_changes(pos);
         self.changes.entry(pos).or_default().insert(p, block);
         if let Some(chunk) = self.chunks.get_mut(&pos) {
             let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
@@ -174,6 +171,14 @@ impl World {
         // It may have been melting snow that kept water out.
         if block.is_floodable() {
             self.flood([p]);
+        }
+    }
+
+    /// From now on, what falling snow does in a chunk counts as a change, along with the snow there.
+    pub(crate) fn keep_changes(&mut self, pos: ChunkPos) {
+        if !self.changes.contains_key(&pos) {
+            let snow = self.snow_in(pos);
+            self.changes.insert(pos, snow);
         }
     }
 
