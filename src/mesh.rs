@@ -1,7 +1,7 @@
 //! Turns a chunk's blocks into the faces to draw.
 
 use crate::light::{ChunkLight, Level, Light};
-use crate::textures;
+use crate::{crates, textures};
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -31,7 +31,7 @@ pub struct Lit {
 }
 
 impl Lit {
-    fn vertex(self, pos: Vec3, [u, v, layer]: [u8; 3]) -> Vertex {
+    pub fn vertex(self, pos: Vec3, [u, v, layer]: [u8; 3]) -> Vertex {
         Vertex { pos: pos.to_array(), tex: [u, v, layer, (self.shade * 255.0) as u8], level: self.level.bytes() }
     }
 
@@ -175,6 +175,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if let Some(bed) = block.bed() {
         return add_bed(mesh, blocks, origin, p, bed);
+    }
+    if block == Block::Crate {
+        return add_crate(mesh, blocks, origin, p);
     }
     if block == Block::Fence {
         return add_fence(mesh, blocks, origin, p, buried > 0);
@@ -409,6 +412,27 @@ fn add_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bed: Bed) 
         add(wood, (0.02, 0.09), (0.0, 0.66), 0.48);
         add(wood, (0.09, 1.0), (0.14, 0.3), 0.46);
         add(textures::BLANKET, (0.09, 1.0), (0.26, top), 0.47);
+    }
+}
+
+/// A box of boards, with a rim around the top. What's in it is drawn by `crates.rs`.
+fn add_crate(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let light = plain_light(blocks, p);
+    let base = (origin + p).as_vec3();
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, shade: f32| {
+        add_box(&mut mesh.solid, Vec3::from(min), Vec3::from(max), layer, light.times(shade), |p| base + p);
+    };
+    let (boards, posts) = (textures::layer(Block::Planks, 0), textures::layer(Block::SpruceLog, 0));
+    // Not quite at the edge, where the sides of snow are.
+    let (a, b, thick) = (0.03, 0.97, 0.08);
+    add([a + 0.01, 0.7, a + 0.01], [b - 0.01, crates::BOTTOM, b - 0.01], boards, 0.75);
+    for (from, to) in [(a, a + thick), (b - thick, b)] {
+        add([from, 0.0, a], [to, 0.97, b], boards, 1.0);
+        add([a + thick, 0.0, from], [b - thick, 0.97, to], boards, 1.0);
+        for (from_z, to_z) in [(a, a + thick), (b - thick, b)] {
+            let grow = 0.02;
+            add([from - grow, 0.0, from_z - grow], [to + grow, 0.99, to_z + grow], posts, 1.1);
+        }
     }
 }
 

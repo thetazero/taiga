@@ -1,6 +1,7 @@
 //! What the player carries, and what they can make of it.
 
 use crate::Block;
+use crate::food::{Batch, Pile};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -21,6 +22,8 @@ pub enum Item {
     /// To sow, or to bake.
     Grain,
     Flatbread,
+    /// Any food that has gone bad.
+    Rotten,
 }
 
 impl Item {
@@ -40,6 +43,7 @@ impl Item {
             Item::RoastMeat => "roast meat",
             Item::Grain => "barley grain",
             Item::Flatbread => "flatbread",
+            Item::Rotten => "rotten food",
         }
     }
 
@@ -59,6 +63,7 @@ impl Item {
             Item::RoastMeat,
             Item::Grain,
             Item::Flatbread,
+            Item::Rotten,
         ];
         // What saves used to call it.
         let name = if name == "stone axe" { "hatchet" } else { name };
@@ -114,11 +119,13 @@ pub struct Inventory {
     selected: usize,
     /// How often each kind of tool has been used. Of several, one is used until it's worn out.
     worn: HashMap<Item, u32>,
+    /// How old the food in the slots is: as much of it as there is.
+    food: HashMap<Item, Pile>,
 }
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self { slots: [None; SLOTS], selected: 0, worn: HashMap::new() }
+        Self { slots: [None; SLOTS], selected: 0, worn: HashMap::new(), food: HashMap::new() }
     }
 }
 
@@ -138,12 +145,24 @@ impl Inventory {
     /// To where there is some already, or else to the first empty slot. With more slots than kinds of
     /// things to carry, there is one; otherwise it'd be left behind.
     pub fn add(&mut self, item: Item, count: u32) {
+        self.add_food(item, Batch { rot: 0.0, count });
+    }
+
+    /// The same, for food that may not be fresh.
+    pub(crate) fn add_food(&mut self, mut item: Item, batch: Batch) {
+        let count = batch.count;
+        if item.keeps().is_some() && batch.rot >= 1.0 {
+            item = Item::Rotten;
+        }
         if count == 0 {
             return;
         }
         let empty = || self.slots.iter().position(Option::is_none);
         if let Some(i) = self.find(item).or_else(empty) {
             self.slots[i].get_or_insert((item, 0)).1 += count;
+            if item.keeps().is_some() {
+                self.food.entry(item).or_default().add(batch);
+            }
         }
     }
 
@@ -152,6 +171,9 @@ impl Inventory {
         let possible = count > 0 && self.find(item).is_none() && self.slots.get(slot) == Some(&None);
         if possible {
             self.slots[slot] = Some((item, count));
+            if item.keeps().is_some() {
+                self.food.entry(item).or_default().add(Batch { rot: 0.0, count });
+            }
         }
         possible
     }
@@ -193,7 +215,48 @@ impl Inventory {
         let Some(i) = self.find(item) else { return count == 0 };
         let Some(left) = self.count(item).checked_sub(count) else { return false };
         self.slots[i] = (left > 0).then_some((item, left));
+        if let Some(pile) = self.food.get_mut(&item) {
+            pile.take(count);
+        }
         true
+    }
+
+    /// Take as much of a food as that, or all there is.
+    pub(crate) fn take_food(&mut self, item: Item, most: u32) -> Vec<Batch> {
+        let count = self.count(item).min(most);
+        let batches = self.food.get(&item).map(|pile| pile.clone().take(count)).unwrap_or_default();
+        self.take(item, count);
+        batches
+    }
+
+    /// Let food go bad for a while.
+    pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) {
+        let mut bad = Vec::new();
+        for (&item, pile) in &mut self.food {
+            pile.spoil(item, temperature, dt);
+            bad.push((item, pile.rotten()));
+        }
+        for (item, count) in bad {
+            // The oldest, which are the bad ones.
+            self.take(item, count);
+            self.add(Item::Rotten, count);
+        }
+    }
+
+    /// How bad the oldest of a food is, 0 to 1.
+    pub fn rot(&self, item: Item) -> f32 {
+        self.food.get(&item).map_or(0.0, Pile::rot)
+    }
+
+    /// The food that isn't fresh.
+    pub(crate) fn old_food(&self) -> impl Iterator<Item = (self::Item, Batch)> {
+        self.food.iter().flat_map(|(item, pile)| pile.batches().iter().map(|b| (*item, *b))).filter(|b| b.1.rot > 0.0)
+    }
+
+    /// Some of the food that's fresh isn't.
+    pub(crate) fn set_old(&mut self, item: Item, old: Batch) -> bool {
+        let Some(pile) = self.food.get_mut(&item) else { return false };
+        pile.make_old(old)
     }
 
     /// Exchange what's in two slots.
@@ -255,5 +318,6 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (Item::Spear, 1), needs: &[(Item::Stick, 3), (Item::Rock, 1)] },
     Recipe { makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
+    Recipe { makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
     Recipe { makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
 ];

@@ -7,6 +7,7 @@ mod body;
 pub mod chunk;
 pub mod climate;
 pub mod crops;
+pub mod food;
 pub mod generate;
 pub mod grass;
 pub mod hands;
@@ -70,6 +71,8 @@ pub struct Sim {
     pub fires: HashMap<IVec3, f32>,
     /// Barley that was sown.
     pub crops: HashMap<IVec3, Crop>,
+    /// What's in the crates that aren't empty.
+    pub crates: HashMap<IVec3, food::Stored>,
     /// How many winters the player got through.
     pub winters: u32,
     /// Whether they only just did. Time stands still until they `carry_on`.
@@ -112,6 +115,7 @@ impl Sim {
             animals: Animals::default(),
             fires: HashMap::new(),
             crops: HashMap::new(),
+            crates: HashMap::new(),
             winters: 0,
             won: false,
             death: None,
@@ -176,6 +180,7 @@ impl Sim {
                 self.world.melt_near(fire, self.ticks / HEAT_TICKS);
             }
             self.tick_crops(HEAT_TICKS as f32 * TICK);
+            self.spoil_food(HEAT_TICKS as f32 * TICK);
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.heat.in_water = self.player.in_water(&self.world);

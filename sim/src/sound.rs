@@ -67,7 +67,7 @@ impl Material {
             _ if block.lying_snow().is_some() => Material::Snow,
             Block::Stone | Block::Gravel | Block::Pebbles => Material::Stone,
             Block::Planks | Block::Door | Block::OpenDoor | Block::Fence | Block::Sticks => Material::Wood,
-            Block::Gate | Block::OpenGate => Material::Wood,
+            Block::Gate | Block::OpenGate | Block::Crate => Material::Wood,
             _ if block.is_log() || block.is_campfire() || block.bed().is_some() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss => Material::Grass,

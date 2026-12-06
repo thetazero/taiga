@@ -303,7 +303,7 @@ fn deep_snow_does_not_move_or_bury_the_start() {
     }
 }
 
-/// With a house, and firewood and bread for the winter.
+/// With a house, firewood for the winter, and bread in a shed, where it keeps.
 #[test]
 fn the_prepared_live_through_winter() {
     let (mut sim, feet) = flat(WINTER);
@@ -312,13 +312,33 @@ fn the_prepared_live_through_winter() {
     let (log, bread) = (Item::Block(Block::SpruceLog), Item::Flatbread);
     sim.inventory.add(log, 45);
     sim.inventory.add(bread, 50);
+    let (home, shed) = (sim.player.pos, feet + IVec3::X * 10);
+    for (x, y, z) in (-2..=2).flat_map(|x| (-1..=2).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+        let wall = IVec3::new(x, 0, z).abs().max_element() == 2 || y == -1 || y == 2;
+        sim.world.set(shed + IVec3::new(x, y, z), if wall { Block::SpruceLog } else { Block::Air });
+    }
+    let larder = shed + IVec3::X;
+    sim.world.set(larder, Block::Crate);
+    let carry = |sim: &mut Sim, put_in: bool| {
+        sim.player.pos = shed.as_vec3() + Vec3::new(0.3, 0.0, 0.5);
+        sim.tick(&Input::default());
+        hold(sim, if put_in { bread } else { log });
+        look_at(sim, larder.as_vec3() + 0.5);
+        click(sim);
+    };
+    carry(&mut sim, true);
+    sim.player.pos = home;
     while sim.death.is_none() && !sim.won {
         assert!(sim.time < SPRING + 10.0);
         if sim.vitals.food < 60.0 {
+            carry(&mut sim, false);
             hold(&mut sim, bread);
             let away = sim.player.eye(1.0) + Vec3::Z;
             look_at(&mut sim, away);
             click(&mut sim);
+            click(&mut sim);
+            carry(&mut sim, true);
+            sim.player.pos = home;
         }
         if sim.fires.get(&fire).is_none_or(|&f| f < 60.0) {
             hold(&mut sim, log);
@@ -329,7 +349,7 @@ fn the_prepared_live_through_winter() {
     }
     assert_eq!(sim.death, None, "{:?} {:?}", sim.vitals, sim.time / DAY);
     assert_eq!((sim.winters, sim.season()), (1, Season::Spring));
-    println!("{} logs and {} bread left", sim.inventory.count(log), sim.inventory.count(bread));
+    println!("{} logs and {} bread left", sim.inventory.count(log), sim.crates[&larder].pile.count());
     let time = sim.time;
     sim.tick(&Input::default());
     assert_eq!(sim.time, time);
