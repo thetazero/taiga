@@ -19,5 +19,5 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Far view:** faraway land is drawn but not simulated.
 - **Water:** floods what's below its level and never runs out. No currents, unless really simulated.
 - **Early game:** sticks, grass fiber and rocks make a hatchet. Trunks can't be broken by hand; chopping fells the whole tree. The first night can be survived without one: a stick fire in a hut of leaves and mud. Snow buries sticks, but a few fall on top of it, more after storms, and dead grass gives a little fiber, so nobody is ever stuck.
-- **Snow:** stepped layers, eight to a block. It drifts against walls, slides off steep roofs, collapses flat ones, insulates, packs into trails, and lets animals over fences. You shovel it by the layer.
+- **Snow:** stepped layers, eight to a block. It drifts against walls, slides off steep roofs, collapses flat ones, insulates, packs into trails, and lets animals over fences. You shovel it by the layer. A lit fire melts what's near it.
 - **Grass in snow:** snow replaces short grass. Taller grass turns snowy until the snow is a block deep, and what's above that stays standing. It regrows from sprouts after the melt.

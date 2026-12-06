@@ -2,7 +2,7 @@
 //! the whole world, `World::snow_cover`, in layers; chunks catch up with it one after another.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
-use crate::noise::noise;
+use crate::noise::{hash01, noise};
 use crate::{Block, DAY, World};
 use glam::IVec3;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -34,6 +34,16 @@ const ROOF_STRENGTH: f32 = 12.0;
 /// The most layers by which snow that slid off a roof is higher than that next to it.
 const STEEPEST: i32 = 5;
 const MAX_SPAN: i32 = 6;
+
+/// How far a fire melts snow, in blocks; within how far it melts all of it; and how many more layers
+/// it leaves with each block from there.
+const FIRE_MELTS: f32 = 5.5;
+const FIRE_CLEARS: f32 = 2.5;
+const FIRE_LEAVES: f32 = 4.0;
+/// How far its heat gets, around corners, in blocks.
+const FIRE_PATH: i32 = 9;
+/// A fire melts a layer from each column in this many turns.
+const FIRE_TURNS: u32 = 16;
 
 const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
@@ -410,6 +420,45 @@ impl World {
                         self.set_snow(above, grass);
                     }
                 }
+            }
+        }
+    }
+
+    /// A fire melts some of the snow near it, where its heat gets through the air. Snow only melts from the
+    /// top, so a closed snow cave stays. Columns take turns.
+    pub(crate) fn melt_near(&mut self, fire: IVec3, turn: u32) {
+        let mut seen = HashSet::from([fire]);
+        let mut queue = VecDeque::from([(fire, 0)]);
+        let mut tops = HashSet::new();
+        while let Some((p, distance)) = queue.pop_front() {
+            let top = if self.snow_at(p).is_some() { p } else { p - IVec3::Y };
+            if self.snow_at(top + IVec3::Y).is_none() {
+                tops.insert(top);
+            }
+            if distance == FIRE_PATH {
+                continue;
+            }
+            for next in AROUND.into_iter().chain([IVec3::Y, IVec3::NEG_Y]).map(|side| p + side) {
+                let near = next.as_vec3().distance(fire.as_vec3()) <= FIRE_MELTS + 1.0;
+                let open = |b: Block| !b.is_solid() || b.is_leaves() || b == Block::Fence;
+                if near && self.at(next).is_some_and(open) && seen.insert(next) {
+                    queue.push_back((next, distance + 1));
+                }
+            }
+        }
+        for top in tops {
+            let its_turn = (hash01(self.seed() ^ 0xF1, top.x, top.z) * FIRE_TURNS as f32) as u32;
+            // What's been built of snow stays.
+            if its_turn != turn % FIRE_TURNS || self.snow_at(top).is_none_or(|snow| snow == (8, true)) {
+                continue;
+            }
+            let under = self.under_snow(top);
+            let distance = (under + IVec3::Y).as_vec3().distance(fire.as_vec3());
+            let leaves = ((distance - FIRE_CLEARS) * FIRE_LEAVES).max(0.0).ceil() as i32;
+            if distance <= FIRE_MELTS && self.snow_on(under) > leaves {
+                self.keep_changes(ChunkPos::of_block(top.x, top.z));
+                self.pile(top, -1);
+                self.log.push(top);
             }
         }
     }
