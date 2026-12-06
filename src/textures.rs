@@ -49,6 +49,7 @@ enum Layer {
     WolfFur,
     PaleFur,
     DarkFur,
+    FenceIcon,
 }
 
 use Layer::*;
@@ -56,7 +57,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 41] = [
+const LAYERS: [Layer; 42] = [
     Water,
     Stone,
     Gravel,
@@ -98,6 +99,7 @@ const LAYERS: [Layer; 41] = [
     WolfFur,
     PaleFur,
     DarkFur,
+    FenceIcon,
 ];
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
@@ -147,6 +149,7 @@ pub const FUR: [u8; 5] = [HareFur as u8, DeerFur as u8, WolfFur as u8, PaleFur a
 /// The picture of an item.
 pub fn icon(item: Item) -> u8 {
     let layer = match item {
+        Item::Block(Block::Fence) => FenceIcon,
         Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
@@ -177,6 +180,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
         _ => return None,

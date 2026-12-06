@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 /// How many cells to look at, at most.
-const MOST: usize = 3000;
+const MOST: usize = 2000;
 /// How far up a wolf jumps, and down, in blocks.
 const UP: i32 = 2;
 const DOWN: i32 = 4;
