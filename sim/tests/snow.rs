@@ -265,3 +265,79 @@ fn snow_on_a_fence_from_an_old_save_falls() {
     assert!(sim.world.buried(p) >= 2);
     assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
 }
+
+fn light(sim: &mut Sim, p: IVec3) {
+    sim.world.set(p, Block::LitCampfire);
+    sim.fires.insert(p, 1e6);
+}
+
+#[test]
+fn fires_melt_snow_near_them() {
+    let (mut sim, middle) = flat();
+    let fire = middle + IVec3::new(4, 0, 0);
+    snow(&mut sim, 10.0);
+    let far = depth(&sim, fire + IVec3::X * 7);
+    assert!(far >= 8);
+    light(&mut sim, fire);
+    run(&mut sim, 60 * 90);
+    let at = |sim: &Sim, x, z| depth(sim, fire + IVec3::new(x, 0, z));
+    for (x, z) in [(1, 0), (-1, 0), (0, 2), (1, -2), (2, 1)] {
+        assert_eq!(at(&sim, x, z), 0, "{x} {z}");
+    }
+    assert!(at(&sim, 3, 0) > 0 && at(&sim, 3, 0) < at(&sim, 4, 0) && at(&sim, 4, 0) < far);
+    assert_eq!(at(&sim, 7, 0), far);
+
+    // It doesn't pile up while the fire burns.
+    snow(&mut sim, 12.0);
+    run(&mut sim, 60 * 30);
+    assert_eq!(at(&sim, 1, 0), 0);
+    // It does once it's out.
+    sim.fires.insert(fire, 0.0);
+    run(&mut sim, 2);
+    snow(&mut sim, 9.0);
+    snow(&mut sim, 12.0);
+    assert!(at(&sim, 1, 0) >= 2 && at(&sim, 0, 2) >= 2);
+}
+
+#[test]
+fn fires_dont_melt_snow_through_walls() {
+    let (mut sim, middle) = flat();
+    house(&mut sim, middle, Block::SpruceLog);
+    snow(&mut sim, 3.0);
+    let outside = [IVec3::new(4, 0, 0), IVec3::new(-4, 0, 1), IVec3::new(0, 4, 0)].map(|p| middle + p);
+    let before = outside.map(|p| depth(&sim, p));
+    assert!(before.iter().all(|&d| d > 0), "{before:?}");
+    let floor = middle + IVec3::new(2, 0, 2);
+    sim.world.set(floor, Block::Snow3);
+    light(&mut sim, middle + IVec3::X * 2);
+    run(&mut sim, 60 * 60);
+    assert_eq!(outside.map(|p| depth(&sim, p)), before);
+    assert_eq!(depth(&sim, floor), 0);
+}
+
+#[test]
+fn fires_leave_what_is_built_of_snow() {
+    let (mut sim, middle) = flat();
+    let fire = middle + IVec3::new(4, 0, 0);
+    sim.world.set(fire + IVec3::X, Block::PackedSnow);
+    light(&mut sim, fire);
+    run(&mut sim, 60 * 30);
+    assert_eq!(sim.world.at(fire + IVec3::X), Some(Block::PackedSnow));
+}
+
+#[test]
+fn what_a_fire_melted_is_saved() {
+    let (mut sim, middle) = flat();
+    let fire = middle + IVec3::new(4, 0, 0);
+    snow(&mut sim, 6.0);
+    light(&mut sim, fire);
+    run(&mut sim, 60 * 60);
+    sim.fires.insert(fire, 0.0);
+    run(&mut sim, 2);
+    let around: Vec<_> = (-6..=6).flat_map(|x| (-6..=6).map(move |z| fire + IVec3::new(x, 0, z))).collect();
+    let mut loaded = Sim::load(&sim.save(), 4).unwrap();
+    run(&mut loaded, 60);
+    for p in around {
+        assert_eq!(loaded.world.at(p), sim.world.at(p), "{p}");
+    }
+}

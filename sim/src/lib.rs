@@ -145,6 +145,9 @@ impl Sim {
             let weather = self.weather();
             let fires = self.fires.keys().copied();
             self.heat.tick(&self.world, head, fires, &weather, HEAT_TICKS as f32 * TICK);
+            for &fire in self.fires.keys() {
+                self.world.melt_near(fire, self.ticks / HEAT_TICKS);
+            }
             self.tick_crops(HEAT_TICKS as f32 * TICK);
         }
         self.ticks = self.ticks.wrapping_add(1);
