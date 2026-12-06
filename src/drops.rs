@@ -36,7 +36,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
         5..=9 => 3,
         _ => 4,
     };
-    for i in 0..shown as i32 {
+    for i in 0..shown {
         let random = |salt: u32| hash01(salt, i, 0xD0) - 0.5;
         let turn = Mat3::from_rotation_y(drop.yaw + i as f32 * 2.0);
         let cube = textures::is_cube(drop.item);
