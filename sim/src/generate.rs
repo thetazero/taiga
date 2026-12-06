@@ -27,7 +27,35 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 
 /// The y of the highest ground block in a column.
 pub fn ground(seed: u32, x: i32, z: i32) -> i32 {
-    height(seed, x, z) as i32
+    height(seed, x, z) as i32 + salt(seed, x, z)
+}
+
+/// Outcrops of rock salt are kept apart by having at most one per square cell this wide.
+const SALT_CELL: i32 = 72;
+/// How far one reaches from its middle.
+const SALT_REACH: i32 = 3;
+
+/// How far rock salt sticks out of the ground in a column: 0 if there's none.
+fn salt(seed: u32, x: i32, z: i32) -> i32 {
+    let (cell_x, cell_z) = (x.div_euclid(SALT_CELL), z.div_euclid(SALT_CELL));
+    let h = hash(seed ^ 0x5A17, cell_x, cell_z);
+    let spread = (SALT_CELL - 2 * SALT_REACH) as u32;
+    let (middle_x, middle_z) = (
+        cell_x * SALT_CELL + SALT_REACH + (h % spread) as i32,
+        cell_z * SALT_CELL + SALT_REACH + (h / 1024 % spread) as i32,
+    );
+    let distance = ((x - middle_x) as f32).hypot((z - middle_z) as f32);
+    let ragged = hash01(seed ^ 0x5A18, x, z);
+    if distance + ragged > SALT_REACH as f32 {
+        return 0;
+    }
+    // Neither in water or bogs, nor up on mountains.
+    let up = height(seed, middle_x, middle_z) as i32 - WATER_LEVEL;
+    if !(4..40).contains(&up) || height(seed, x, z) as i32 - WATER_LEVEL < 3 {
+        return 0;
+    }
+    // Sheer, so that snow doesn't hide it.
+    if distance < 1.5 { 3 + (ragged * 2.0) as i32 } else { 2 + (ragged * 2.0) as i32 }
 }
 
 fn height(seed: u32, x: i32, z: i32) -> f32 {
@@ -112,6 +140,9 @@ fn steepness(seed: u32, x: i32, z: i32) -> f32 {
 
 /// The top block of a column, and the block just under it.
 fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
+    if salt(seed, x, z) > 0 {
+        return (Block::RockSalt, Block::RockSalt);
+    }
     let (fx, fz) = (x as f32, z as f32);
     let patch = fractal(seed ^ 0xA7, fx / 24.0, fz / 24.0, 2);
     let above_water = y - WATER_LEVEL;
