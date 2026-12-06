@@ -142,12 +142,13 @@ impl World {
         }
         self.cut_grass(p);
         self.drop_grass_top(p);
+        self.lower_sticks(p);
         if block.is_floodable() {
             self.flood([p]);
         }
     }
 
-    /// Like `set`, for falling snow: it only counts as a change where there are others, because
+    /// Like `set`, for falling snow and sticks: it only counts as a change where there are others, because
     /// elsewhere it would fall the same again. Doesn't go in the log.
     pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
         self.bury(p, 0);
@@ -159,6 +160,7 @@ impl World {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
         }
         self.drop_grass_top(p);
+        self.lower_sticks(p);
         // It may have been melting snow that kept water out.
         if block.is_floodable() {
             self.flood([p]);
