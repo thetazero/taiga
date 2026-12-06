@@ -104,9 +104,6 @@ pub fn take(options: &Options) {
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
     }
-    if let Some(layers) = options.snow {
-        sim.world.snow_cover = layers;
-    }
     if let Some(hours) = options.grass {
         sim.world.grass_age = hours / 24.0 * DAY;
     }
@@ -132,15 +129,28 @@ pub fn take(options: &Options) {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
+    if let Some(layers) = options.snow {
+        sim.world.add_snow(layers);
+        loop {
+            sim.tick(&Input::default());
+            renderer.update(&sim);
+            if renderer.is_settled() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
     if let Some(seconds) = options.wait {
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
         }
-        while !renderer.is_settled() {
+        loop {
             renderer.update(&sim);
+            if renderer.is_settled() {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
-        renderer.update(&sim);
     }
     if let Some(progress) = options.dig {
         while sim.hands.progress < progress {

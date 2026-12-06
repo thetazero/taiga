@@ -56,9 +56,9 @@ pub struct Neighborhood {
 }
 
 impl Neighborhood {
-    /// `None` until all nine are loaded, and it has its snow and grass.
+    /// `None` until all nine are loaded, and it has its grass.
     pub fn of(world: &World, pos: ChunkPos) -> Option<Self> {
-        if !world.is_snowed(pos) || !world.is_grown(pos) {
+        if !world.is_grown(pos) {
             return None;
         }
         let mut chunks = Vec::with_capacity(9);

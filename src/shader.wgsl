@@ -14,9 +14,9 @@ struct Globals {
     outdoors: f32,
     // The color of daylight now, and how hard it's snowing.
     daylight: vec4f,
-    // How white the far view is with snow, 0 to 1, in x; how far along ripples are, in seconds, in y;
-    // how much of their leaves birches and larches have dropped in z, and the texture that does in w, with bare twigs after it.
-    snow_and_ripples: vec4f,
+    // How far along ripples are, in seconds, in x; how much of their leaves birches and larches have dropped in y,
+    // and the texture that does in z, with bare twigs after it; how far up and down is seen, as a tangent, in w.
+    ripples_and_leaves: vec4f,
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
     // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255.
@@ -26,27 +26,94 @@ struct Globals {
     // How clearly the player's breath shows, in x, and how far along it is, in y;
     // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
     breath: vec4f,
-    // How much leaves have turned, 0 to 1, in x; the texture that does in y; how hard it's storming in z;
-    // how far up and down is seen, as a tangent, in w.
+    // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether the eye is indoors in z; how cloudy it is here in w.
     season: vec4f,
+    // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it snows anywhere in it.
+    weather_corner: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var texture_sampler: sampler;
+// How cloudy it is, how hard it's snowing and storming, and how dark the clouds are, each 0 to 1.
+@group(0) @binding(3) var weather: texture_2d<f32>;
+@group(0) @binding(4) var weather_sampler: sampler;
 // What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
 
 const WATER_FOG = vec3f(0.02, 0.07, 0.11);
 
-fn sky(direction: vec3f) -> vec3f {
+// How high clouds are, and how far off they're seen.
+const CLOUDS_Y = 400.0;
+const CLOUDS_FAR = 2400.0;
+
+fn weather_at(pos: vec2f) -> vec4f {
+    let uv = ((pos - globals.weather_corner.xy) / 256.0 + 0.5) / 16.0;
+    return textureSampleLevel(weather, weather_sampler, uv, 0.0);
+}
+
+// How much falling snow hides of what's this far, 0 to 1.
+fn snow_veil(from_eye: vec3f) -> f32 {
+    if globals.weather_corner.w == 0.0 {
+        return 0.0;
+    }
+    let outside = 1.0 - globals.season.z;
+    var thickness = 0.0;
+    var start = 0.0;
+    // Finer up close.
+    for (var i = 1; i <= 10; i++) {
+        let end = f32(i * i) / 100.0;
+        let there = weather_at(globals.eye.xz + from_eye.xz * (start + end) * 0.5);
+        thickness += (end - start) * (0.009 * there.y + 0.035 * there.z * outside);
+        start = end;
+    }
+    return 1.0 - exp(-thickness * length(from_eye));
+}
+
+// Pale all around, but dark from outside of it.
+fn snow_color() -> vec3f {
+    let inside = smoothstep(0.0, 0.6, globals.daylight.a);
+    return mix(vec3f(0.27, 0.32, 0.4), vec3f(0.6, 0.64, 0.69), inside) * globals.daylight.rgb;
+}
+
+// Random, but smooth, 0 to 1.
+fn billow(p: vec2f) -> f32 {
+    let cell = floor(p);
+    let f = smoothstep(vec2f(0.0), vec2f(1.0), p - cell);
+    let a = mix(hash(cell + 0.5), hash(cell + vec2f(1.5, 0.5)), f.x);
+    let b = mix(hash(cell + vec2f(0.5, 1.5)), hash(cell + 1.5), f.x);
+    return mix(a, b, f.y);
+}
+
+// The sky with no clouds, in a haze that's as gray as it is cloudy here.
+fn haze(direction: vec3f) -> vec3f {
     if globals.underwater != 0u {
         return WATER_FOG * globals.daylight.rgb;
     }
     let horizon = vec3f(0.62, 0.73, 0.82);
     let zenith = vec3f(0.17, 0.36, 0.66);
     let clear = mix(horizon, zenith, pow(clamp(direction.y, 0.0, 1.0), 0.6));
-    return mix(clear, vec3f(0.6, 0.64, 0.69), globals.daylight.a * 0.95) * globals.daylight.rgb;
+    return mix(clear, vec3f(0.56, 0.61, 0.67), globals.season.w * 0.8) * globals.daylight.rgb;
+}
+
+fn sky(direction: vec3f) -> vec3f {
+    var color = haze(direction);
+    if globals.underwater != 0u {
+        return color;
+    }
+    let reach = min((CLOUDS_Y - globals.eye.y) / max(direction.y, 0.001), CLOUDS_FAR);
+    let seen = direction * reach;
+    let distance = length(seen.xz);
+    // In big squares, like everything.
+    let pos = globals.eye.xz + seen.xz;
+    let square = floor((pos - vec2f(globals.weather_corner.z, 0.0)) / 24.0);
+    let there = weather_at(pos);
+    let shape = 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
+    let cloud = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w) * (0.92 + 0.16 * shape);
+    // Scattered at first, then closed.
+    let covered = step(shape, there.x * 1.05) * (1.0 - smoothstep(0.6, 1.0, distance / CLOUDS_FAR));
+    color = mix(color, cloud * globals.daylight.rgb, covered * 0.9);
+    return mix(color, snow_color(), snow_veil(seen));
 }
 
 struct BlockVertex {
@@ -58,8 +125,10 @@ struct BlockVertex {
     @location(3) @interpolate(perspective, centroid) light: f32,
     // How much daylight and firelight reaches it, 0 to 1.
     @location(4) @interpolate(perspective, centroid) level: vec2f,
+    // How much falling snow hides it, 0 to 1. Too slow to find for each pixel.
+    @location(5) @interpolate(perspective, centroid) veil: f32,
     // Of smoke.
-    @location(5) @interpolate(flat) alpha: f32,
+    @location(6) @interpolate(flat) alpha: f32,
 }
 
 @vertex
@@ -71,6 +140,7 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     out.layer = tex.z;
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
+    out.veil = snow_veil(out.from_eye);
     out.alpha = level.z;
     return out;
 }
@@ -80,7 +150,7 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
 fn held_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) level: vec4f) -> BlockVertex {
     var out: BlockVertex;
     let aspect = globals.cold.z / globals.cold.w;
-    out.clip = vec4f(pos.x / aspect, pos.y, 0.0, 0.0) / globals.season.w;
+    out.clip = vec4f(pos.x / aspect, pos.y, 0.0, 0.0) / globals.ripples_and_leaves.w;
     // In front of everything, even what's nearer, or it would go into walls.
     out.clip.w = -pos.z;
     out.clip.z = 0.5 * out.clip.w + 0.025;
@@ -122,7 +192,7 @@ fn add_smoke(color: vec3f, distance: f32) -> vec3f {
 }
 
 // `sky_level` is how much daylight there is, 0 to 1. Where there's none, nor at the eye, there's nothing for haze to show.
-fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32) -> vec3f {
+fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32, veil: f32) -> vec3f {
     var fog: f32;
     if globals.underwater != 0u {
         fog = 1.0 - exp(-length(from_eye) * 0.16);
@@ -130,11 +200,12 @@ fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32) -> vec3f {
         // Haze, which becomes complete before the end of the far view.
         let distance = length(from_eye.xz) / globals.far_distance;
         fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
+        let lit = max(sky_level, globals.outdoors);
+        let hazy = mix(color, haze(normalize(from_eye)), fog * lit);
         // Falling snow hides what's far away.
-        fog = max(fog, 1.0 - exp(-length(from_eye) * (0.009 * globals.daylight.a + 0.035 * globals.season.z)));
-        fog *= max(sky_level, globals.outdoors);
+        return add_smoke(mix(hazy, snow_color(), veil * lit), length(from_eye));
     }
-    return add_smoke(mix(color, sky(normalize(from_eye)), fog), length(from_eye));
+    return add_smoke(mix(color, haze(normalize(from_eye)), fog), length(from_eye));
 }
 
 const SUNLIGHT = vec3f(1.12, 1.06, 0.96);
@@ -156,7 +227,7 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
     let level = in.level * in.level;
     let light = in.light * in.light * mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x)
         + sqrt(in.light) * level.y * FIRELIGHT;
-    return add_fog(color * light, in.from_eye, in.level.x);
+    return add_fog(color * light, in.from_eye, in.level.x, in.veil);
 }
 
 // Seen at a glancing angle, water hides what's under it and mirrors the sky.
@@ -188,7 +259,7 @@ fn ripple_dashes(pos: vec2f, width: f32) -> f32 {
     let dash = vec2f(floor(pos.x / width / 2.0 + hash(vec2f(row, 7.0))), row);
     let at = (dash + 0.5) * vec2f(2.0, 1.0) * width;
     // Moves in steps too, like an animated texture.
-    let time = floor(globals.snow_and_ripples.y * 8.0) / 8.0;
+    let time = floor(globals.ripples_and_leaves.x * 8.0) / 8.0;
     // Each bobs by itself, and waves go through them.
     let bob = hash(dash + 0.5);
     let cycles = 16.0 + floor(hash(dash.yx + 3.5) * 12.0);
@@ -251,9 +322,9 @@ fn turned(rgb: vec3f) -> vec3f {
 @fragment
 fn solid_fragment(in: BlockVertex) -> Sampled {
     let normal = normal_of(in.from_eye);
-    let larch = u32(globals.snow_and_ripples.w);
+    let larch = u32(globals.ripples_and_leaves.z);
     let sheds = in.layer == larch || in.layer == u32(globals.season.y);
-    let fell = sheds && hash(floor(in.uv * 16.0) + 0.5) < globals.snow_and_ripples.z;
+    let fell = sheds && hash(floor(in.uv * 16.0) + 0.5) < globals.ripples_and_leaves.y;
     let color = textureSample(textures, texture_sampler, in.uv, select(in.layer, larch + 1u, fell));
     let broken = break_apart(in, normal);
     let samples = near_samples(in.clip, in.from_eye, 0.0);
@@ -308,13 +379,14 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let thick = clamp(1.15 - length((pixel + 0.5) / 4.0 - 1.0) - lump, 0.0, 1.0);
     let level = in.level * in.level;
     let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
-    return vec4f(add_fog(SMOKE * light, in.from_eye, in.level.x), thick * in.alpha);
+    return vec4f(add_fog(SMOKE * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
 }
 
 struct FarVertex {
     @builtin(position) clip: vec4f,
     @location(0) from_eye: vec3f,
     @location(1) @interpolate(flat) color: vec4f,
+    @location(2) @interpolate(perspective, centroid) veil: f32,
 }
 
 @vertex
@@ -325,6 +397,7 @@ fn far_vertex(@location(0) pos: vec3f, @location(1) color: vec4f) -> FarVertex {
     out.clip.z *= 0.9;
     out.from_eye = pos - globals.eye;
     out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
+    out.veil = snow_veil(out.from_eye);
     return out;
 }
 
@@ -337,20 +410,17 @@ fn far_fragment(in: FarVertex) -> Sampled {
     if samples == 0u {
         discard;
     }
-    let snowy = clamp(in.color.a * 2.0 - 1.0, 0.0, 1.0) * globals.snow_and_ripples.x;
-    // The sides of things are darker, snowy or not.
-    let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
     // Trees that turn in autumn, then shed their leaves.
     let kind = u32(round(in.color.a * 255.0));
     var rgb = in.color.rgb;
     if kind == 200u || kind == 136u {
-        rgb = mix(turned(rgb), vec3f(0.1, 0.075, 0.055), globals.snow_and_ripples.z);
+        rgb = mix(turned(rgb), vec3f(0.1, 0.075, 0.055), globals.ripples_and_leaves.y);
     }
-    var color = mix(rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
+    var color = rgb * SUNLIGHT * globals.daylight.rgb;
     if in.color.a < 0.5 {
         color = mirror_sky(color, normalize(in.from_eye), 1.0);
     }
-    return Sampled(vec4f(add_fog(color, in.from_eye, 1.0), 1.0), samples);
+    return Sampled(vec4f(add_fog(color, in.from_eye, 1.0, in.veil), 1.0), samples);
 }
 
 struct SkyVertex {

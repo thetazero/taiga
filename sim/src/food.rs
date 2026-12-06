@@ -171,13 +171,13 @@ impl Sim {
         let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
         self.crates.retain(|&p, stored| {
             let block = world.at(p);
-            let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.y as f32));
+            let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.as_vec3()));
             stored.pile.spoil(stored.item, temperature, dt);
             block.is_none_or(|b| b == crate::Block::Crate)
         });
         for drop in &mut self.drops {
             let room = heat.room_temperature(drop.pos.floor().as_ivec3());
-            drop.spoil(room.unwrap_or(weather.outdoors(drop.pos.y)), dt);
+            drop.spoil(room.unwrap_or(weather.outdoors(drop.pos)), dt);
         }
     }
 

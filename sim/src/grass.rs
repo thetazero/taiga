@@ -1,10 +1,9 @@
 //! Tall grass. Where it grows and how far along it is follow from the seed, from how long grass has
-//! been growing in this world, the last winter, and when the player or snow cut it down, so that's all there
-//! is to save.
+//! been growing in this world, and when the player or snow last put an end to it, so that's all there is
+//! to save.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::noise::{hash01, noise};
-use crate::snow::Heights;
 use crate::{Block, DAY, World};
 use glam::IVec3;
 use std::sync::Arc;
@@ -84,13 +83,6 @@ fn grown(seed: u32, x: i32, z: i32) -> u8 {
 }
 
 impl World {
-    /// Time passes for grass.
-    pub(crate) fn age_grass(&mut self, dt: f32) {
-        if !self.has_snow() {
-            self.grass_age += f64::from(dt);
-        }
-    }
-
     /// Snow falls on a cell, or melts there: grass in it dies, and once there's room it's back, as a sprout.
     pub(crate) fn snow_kills_grass(&mut self, p: IVec3) {
         if self.grass_grows_at(p) {
@@ -111,11 +103,7 @@ impl World {
         let due = |pos: &ChunkPos| {
             let near = pos.distance_squared(center) <= NEAR * NEAR;
             let interval = if near { NEAR_INTERVAL } else { FAR_INTERVAL };
-            match self.grown.get(pos) {
-                Some(last) => self.grass_age - last >= interval,
-                // Where the last winter's snow fell depends on what's around.
-                None => self.last_winter.is_none() || self.is_surrounded(*pos),
-            }
+            self.grown.get(pos).is_none_or(|last| self.grass_age - last >= interval)
         };
         let mut due: Vec<_> = self.chunks.keys().copied().filter(due).collect();
         due.sort_unstable_by_key(|pos| pos.distance_squared(center));
@@ -125,13 +113,9 @@ impl World {
     }
 
     fn grow(&mut self, pos: ChunkPos) {
-        let is_new = self.grown.insert(pos, self.grass_age).is_none();
-        // It may not have been loaded when that winter's snow killed its grass.
-        let missed = self.last_winter.filter(|_| is_new).map(|winter| (winter, Heights::new(self, pos)));
-        // Where a bit of snow outlasts the winter, its grass doesn't.
-        let winter = self.has_snow();
-        let room = |b: Block| b == Block::Air || b.is_tall_grass() || (b.snowy_grass().is_some() && !winter);
-        let chunk = self.chunks[&pos].clone();
+        self.grown.insert(pos, self.grass_age);
+        let room = |b: Block| b == Block::Air || b.is_tall_grass();
+        let chunk = &self.chunks[&pos];
         let mut grown = Vec::new();
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
             let column = IVec3::new(pos.x * SIZE + x, 0, pos.z * SIZE + z);
@@ -151,12 +135,6 @@ impl World {
                 continue;
             }
             let p = column + IVec3::Y * y;
-            if let Some((winter, heights)) = &missed
-                && self.cut_grass.get(&p).is_none_or(|&cut| cut < winter.thawed - self.stage_time(p))
-                && self.snow_reaches(p - IVec3::Y, winter.deepest, heights)
-            {
-                self.cut_grass.insert(p, winter.thawed - self.stage_time(p));
-            }
             let has_room_above = room(chunk.get(x, y + 1, z));
             let stage = match self.grass_stage(p) {
                 _ if covered => 0,
@@ -174,7 +152,6 @@ impl World {
         if grown.is_empty() {
             return;
         }
-        drop(chunk);
         // These aren't changes to save: it would grow the same again.
         let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
         for (x, y, z, block) in grown {

@@ -107,9 +107,9 @@ fn thin_logs_are_no_wall_but_burn_and_make_planks() {
 fn a_birch_in_snow_is_still_a_tree() {
     let mut sim = start();
     let birch = near(&sim, Species::Birch);
-    sim.world.snow_cover = 6.0;
     sim.player.pos = sim.world.prepare(birch.x + 2, birch.z);
     run(&mut sim, 400, &Input::default());
+    sim.world.add_snow(6.0);
     let base = IVec3::new(birch.x, birch.y + 1, birch.z);
     assert_eq!(sim.world.at(base), Some(Block::ThinBirchLog));
     for x in 1..=2 {
@@ -142,9 +142,14 @@ fn hardly_any_snow_lies_on_trunks() {
     for species in [Species::Dead, Species::Larch, Species::BogSpruce] {
         let mut sim = start();
         let tree = near(&sim, species);
-        sim.world.snow_cover = 12.0;
         sim.player.pos = sim.world.prepare(tree.x + 2, tree.z);
-        run(&mut sim, 400, &Input::default());
+        run(&mut sim, 1, &Input::default());
+        while !sim.world.is_settled() {
+            run(&mut sim, 1, &Input::default());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        run(&mut sim, 60, &Input::default());
+        sim.world.add_snow(12.0);
         let mut logs = 0;
         for (x, z) in (-24..24).flat_map(|x| (-24..24).map(move |z| (tree.x + x, tree.z + z))) {
             let at = |y: i32| sim.world.block(x, y, z).unwrap();
