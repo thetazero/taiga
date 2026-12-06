@@ -274,6 +274,10 @@ fn a_stick_fire_in_a_hut_of_leaves_lasts_a_night() {
     }
     let fire = feet + IVec3::new(2, 0, 2);
     sim.world.set(fire, Block::LitCampfire);
+    // A hole for the smoke.
+    for y in 2..60 {
+        sim.world.set(fire + IVec3::Y * y, Block::Air);
+    }
     let sticks = 32.0;
     sim.fires.insert(fire, sticks * Item::Stick.fuel().unwrap());
     for _ in 0..(16.0 / 24.0 * DAY * 60.0) as u32 {

@@ -13,6 +13,7 @@ mod mesh;
 mod mixer;
 mod render;
 mod screenshot;
+mod smoke;
 mod sounds;
 mod textures;
 mod worlds;

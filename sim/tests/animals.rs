@@ -169,6 +169,8 @@ fn fire_scares_wolves_anywhere() {
         }
         let fire = feet + IVec3::new(1, 0, 1);
         light(&mut sim, fire);
+        // A hole for the smoke.
+        sim.world.set(fire + IVec3::Y * 2, Block::Air);
         add_pack(&mut sim, feet);
         for _ in 0..120 {
             assert!(wait(&mut sim, 1));
