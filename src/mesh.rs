@@ -224,7 +224,10 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         height = 1.0;
     }
     let light = (plain_light(blocks, p) * 0.95 * 255.0) as u8;
-    let layer = textures::layer(block, 0);
+    let layer = match block.snowy_grass() {
+        Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
+        None => textures::layer(block, 0),
+    };
     for side in [Vec3::new(0.45, 0.0, 0.45), Vec3::new(0.45, 0.0, -0.45)] {
         for side in [side, -side] {
             mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| Vertex {
