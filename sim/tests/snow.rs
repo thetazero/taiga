@@ -203,3 +203,65 @@ fn snow_is_saved() {
         assert_eq!(sim.world.at(p), loaded.world.at(p), "{p}");
     }
 }
+
+#[test]
+fn lies_around_what_stands_in_it() {
+    let (mut sim, middle) = flat();
+    let things = [
+        Block::Fence,
+        Block::OpenDoor,
+        Block::Campfire,
+        Block::BareBush,
+        Block::Pebbles,
+        Block::FrozenBarley,
+        Block::Mushroom,
+    ];
+    let at = |i: usize| middle + IVec3::new(i as i32 * 3 - 9, 0, 8);
+    for (i, block) in things.into_iter().enumerate() {
+        sim.world.set(at(i), block);
+    }
+    snow(&mut sim, 3.0);
+    for (i, block) in things.into_iter().enumerate() {
+        assert_eq!(sim.world.at(at(i)), Some(block));
+        assert!(sim.world.buried(at(i)) >= 3, "{block:?}");
+        assert_eq!(sim.world.at(at(i) + IVec3::Y), Some(Block::Air), "{block:?}");
+    }
+    // It's saved.
+    let loaded = Sim::load(&sim.save(), 4).unwrap();
+    for i in 0..things.len() {
+        assert_eq!(loaded.world.buried(at(i)), sim.world.buried(at(i)));
+    }
+    // Deeper than they're high.
+    snow(&mut sim, 12.0);
+    for i in 0..things.len() {
+        assert_eq!(sim.world.buried(at(i)), 8);
+        assert!(sim.world.at(at(i) + IVec3::Y).unwrap().is_snow());
+    }
+    snow(&mut sim, 0.0);
+    for (i, block) in things.into_iter().enumerate() {
+        assert_eq!(sim.world.at(at(i)), Some(block));
+        assert_eq!((sim.world.buried(at(i)), sim.world.at(at(i) + IVec3::Y)), (0, Some(Block::Air)));
+    }
+}
+
+#[test]
+fn drifts_are_no_higher_than_fences() {
+    let (mut sim, middle) = flat();
+    for z in -6..=6 {
+        sim.world.set(middle + IVec3::new(6, 0, z), Block::Fence);
+    }
+    snow(&mut sim, 6.0);
+    let deep = depth(&sim, middle + IVec3::new(5, 0, 2));
+    assert!((8..=11).contains(&deep), "{deep}");
+}
+
+#[test]
+fn snow_on_a_fence_from_an_old_save_falls() {
+    let (mut sim, middle) = flat();
+    let p = middle + IVec3::new(6, 0, 6);
+    sim.world.set(p, Block::Fence);
+    sim.world.set(p + IVec3::Y, Block::Snow2);
+    snow(&mut sim, 1.0);
+    assert!(sim.world.buried(p) >= 2);
+    assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
+}

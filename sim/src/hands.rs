@@ -177,12 +177,24 @@ impl Sim {
         if self.hands.digging != Some(pos) {
             (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
         }
-        let (by_hand, tool) = dig_time(block);
+        // What's buried has to be dug out first.
+        let buried = self.world.buried(pos);
+        let (by_hand, tool) = dig_time(if buried > 0 { Block::Snow1 } else { block });
         let time = tool.filter(|t| self.inventory.count(t.0) > 0).map_or(by_hand, |t| t.1);
         self.hands.progress += TICK / time;
         if self.hands.progress >= 1.0 {
             (self.hands.digging, self.hands.progress) = (None, 0.0);
-            self.gather(pos, block);
+            if buried > 0 {
+                self.inventory.add(Item::Block(Block::Snow1), 1);
+                self.world.bury(pos, buried - 1);
+                // So that it's drawn anew, and saved.
+                self.world.set(pos, block);
+                if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
+                    self.world.set(pos + IVec3::Y, Block::Air);
+                }
+            } else {
+                self.gather(pos, block);
+            }
         }
     }
 
@@ -200,14 +212,17 @@ impl Sim {
             (Some((layers, packed)), _) => Block::of_snow(layers - 1, packed),
             (_, Some(layers)) => Block::of_snow(layers, false),
             _ if block == Block::BerryBush => Block::BareBush,
-            _ => Block::Air,
+            _ => self.world.left_without(pos),
         };
         self.world.set(pos, left);
         self.fires.remove(&pos);
         let above = pos + IVec3::Y;
         let falls = |b: Block| b.is_plant() || b.is_thin_snow();
-        if !left.is_solid() && self.world.at(above).is_some_and(falls) {
-            self.world.set(above, Block::Air);
+        if !left.is_solid() {
+            if self.world.at(above).is_some_and(falls) {
+                self.world.set(above, Block::Air);
+            }
+            self.world.bury(above, 0);
         }
     }
 
@@ -303,17 +318,31 @@ impl Sim {
         }
     }
 
+    fn carries_snow(&self, p: IVec3) -> bool {
+        let fence = self.world.at(p) == Some(Block::Fence);
+        self.world.buried(p) == 8 || (!fence && self.world.at(p).is_some_and(Block::is_solid))
+    }
+
     /// Add a layer of snow to what's there.
     fn place_layer(&mut self, target: Target) {
+        let around = [target.pos, target.front].into_iter().find(|&p| {
+            let room = self.world.at(p).is_some_and(Block::stands_in_snow) && self.world.buried(p) < 8;
+            let ground = p - IVec3::Y;
+            room && (self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
+        });
+        if let Some(p) = around
+            && let Some(block) = self.world.at(p)
+        {
+            if self.inventory.take(Item::Block(Block::Snow1), 1) {
+                self.world.bury(p, self.world.buried(p) + 1);
+                self.world.set(p, block);
+            }
+            return;
+        }
         let on_snow = self.world.at(target.pos).is_some_and(Block::is_thin_snow);
         let pos = if on_snow { target.pos } else { target.front };
         let block = match self.world.at(pos) {
-            Some(b)
-                if (b == Block::Air || b.is_tall_grass())
-                    && self.world.at(pos - IVec3::Y).is_some_and(Block::is_solid) =>
-            {
-                Block::Snow1
-            }
+            Some(b) if (b == Block::Air || b.is_tall_grass()) && self.carries_snow(pos - IVec3::Y) => Block::Snow1,
             Some(b) if b.is_thin_snow() => {
                 let (layers, packed) = b.snow().expect("it's snow");
                 Block::of_snow(layers + 1, packed)
@@ -338,6 +367,9 @@ impl Sim {
         }
         for p in doors {
             self.world.set(p, to);
+        }
+        if to == Block::OpenDoor {
+            self.world.sink(pos.x, pos.z);
         }
     }
 }

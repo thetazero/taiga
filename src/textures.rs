@@ -251,7 +251,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
         Fire => ["    f   ", "   ff   ", "  fyf f ", " ffyff  ", " fyyyff ", " fywyyf ", " bywwybb", "sSbywbSs"],
         BerryBush => ["", "  g G   ", " gGrgGg ", "gGgGgrG ", "grGgGgGg", " GgrGgG ", "  gbGr  ", "   bb   "],
-        BareBush => ["", "  b  B  ", " g b Bg ", "  B bb B", "b Bbb B ", " b bBg  ", "  bbB   ", "   bb   "],
+        // Snow can hide any of it from the bottom up, so each bit is joined to what's under or next to it.
+        BareBush => ["", " b  B   ", " b  B g ", " Bb B Bb", " bb bbBg", "  bBbbb ", "  bbBb  ", "   bb   "],
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
         Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
@@ -407,7 +408,7 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
         (9.0, 7, [64, 112, 38], [112, 178, 64]),
         (14.0, 8, [70, 112, 40], [132, 178, 70]),
         (16.0, 8, [150, 124, 56], [214, 178, 88]),
-        (12.0, 7, [112, 118, 122], [176, 190, 204]),
+        (15.0, 7, [104, 94, 74], [158, 160, 150]),
     ][stage];
     // The shortest with seeds, how far up those are, and their color.
     let seeds = match stage {
@@ -417,13 +418,16 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     };
     let blade = |i: i32| {
         let random = |salt: u32| hash01(0x6A55 + salt, i, stage as i32);
-        let height = tall * if i == 0 { 1.0 } else { 0.5 + 0.5 * random(0) };
+        // Frozen barley stands stiff, so that what's above snow doesn't look like it floats.
+        let stiff = stage == 9;
+        let shortest = if stiff { 0.75 } else { 0.5 };
+        let height = tall * if i == 0 { 1.0 } else { shortest + (1.0 - shortest) * random(0) };
         let along = (up as f32 + 0.5) / height;
         if along > 1.0 {
             return None;
         }
         let root = (i as f32 + 0.2 + 0.6 * random(1)) / count as f32 * 12.0 + 2.0;
-        let lean = (random(2) - 0.5) * (4.0 + tall * 0.2);
+        let lean = (random(2) - 0.5) * if stiff { 2.0 } else { 4.0 + tall * 0.2 };
         // Wide enough to meet the row below.
         let middle = |up: i32| root + lean * ((up as f32 + 0.5) / height).powi(2);
         let (here, below) = (middle(up), middle((up - 1).max(0)));

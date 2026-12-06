@@ -28,6 +28,8 @@ pub struct World {
     pub(crate) deepest_snow: f32,
     /// The cover that chunks have caught up with. Kept for loaded ones, and those in `changes`.
     pub(crate) snowed: HashMap<ChunkPos, f32>,
+    /// Layers of loose snow around things that stand in it. Kept like `snowed`.
+    pub(crate) buried: HashMap<ChunkPos, HashMap<IVec3, u8>>,
     /// For how long grass has been growing, in seconds.
     pub grass_age: f64,
     /// What that was when snow last melted.
@@ -82,6 +84,7 @@ impl World {
             snow_cover: 0.0,
             deepest_snow: 0.0,
             snowed: HashMap::new(),
+            buried: HashMap::new(),
             grass_age: 0.0,
             thawed: None,
             grown: HashMap::new(),
@@ -120,6 +123,13 @@ impl World {
         if !(0..HEIGHT).contains(&p.y) {
             return;
         }
+        // Snow that was there lies around what's put in it.
+        let snow = self.at(p).filter(|b| b.is_thin_snow() && block.stands_in_snow()).and_then(Block::snow);
+        if let Some((layers, _)) = snow {
+            self.bury(p, layers);
+        } else if !block.stands_in_snow() {
+            self.bury(p, 0);
+        }
         let pos = ChunkPos::of_block(p.x, p.z);
         if !self.changes.contains_key(&pos) {
             let snow = self.snow_in(pos);
@@ -140,6 +150,7 @@ impl World {
     /// Like `set`, for falling snow: it only counts as a change where there are others, because
     /// elsewhere it would fall the same again. Doesn't go in the log.
     pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
+        self.bury(p, 0);
         let pos = ChunkPos::of_block(p.x, p.z);
         if let Some(changes) = self.changes.get_mut(&pos) {
             changes.insert(p, block);
@@ -193,7 +204,14 @@ impl World {
     /// How much of a cell stops the player, from the bottom. What isn't loaded, and
     /// what's below the world, stops them, so they can't fall out of it.
     pub fn standing_height(&self, x: i32, y: i32, z: i32) -> f32 {
-        if y < 0 { 1.0 } else { self.block(x, y, z).map_or(1.0, Block::standing_height) }
+        let p = IVec3::new(x, y, z);
+        match self.at(p) {
+            Some(block) if y >= 0 => {
+                let snow = Block::of_snow(self.buried(p), false);
+                block.standing_height().max(snow.standing_height())
+            }
+            _ => 1.0,
+        }
     }
 
     /// Load and unload chunks around the player. Doesn't block.
@@ -217,6 +235,7 @@ impl World {
             self.chunks.retain(|pos, _| pos.distance_squared(center) <= keep);
             self.withered.retain(|pos| self.chunks.contains_key(pos));
             self.grown.retain(|pos, _| self.chunks.contains_key(pos));
+            self.buried.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.wanted = center.within(self.load_radius);
             self.wanted.reverse();
