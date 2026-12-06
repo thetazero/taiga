@@ -57,6 +57,7 @@ After the user's first step, a block world to walk around in:
 - Walking packs it into trails.
 - Animals walk up a deep drift and over a fence.
 - You shovel it a layer at a time.
+- Grass (agreed with the user): sprouts and short grass are replaced by the first snow. Full-block grass becomes snowy grass until the snow is a block deep; the top of two-block grass is left standing on that. It starts over as sprouts when the snow melts.
 
 ## Later: suggested by Claude, not agreed
 

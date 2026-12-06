@@ -1,0 +1,120 @@
+//! What animals look like: boxes.
+
+use crate::mesh::{Vertex, add_box};
+use crate::textures::FUR;
+use glam::{Mat3, Vec3};
+use taiga_sim::animals::Kind;
+use taiga_sim::{Animal, Sim};
+
+const HARE: u8 = FUR[0];
+const DEER: u8 = FUR[1];
+const WOLF: u8 = FUR[2];
+const PALE: u8 = FUR[3];
+const DARK: u8 = FUR[4];
+
+/// Part of an animal that looks along -z, in sixteenths of a block.
+struct Part {
+    min: [f32; 3],
+    max: [f32; 3],
+    layer: u8,
+}
+
+const fn part(min: [f32; 3], max: [f32; 3], layer: u8) -> Part {
+    Part { min, max, layer }
+}
+
+/// The body, and how long and thick the legs are and how far from the middle, sideways and lengthwise.
+fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
+    match kind {
+        Kind::Hare => (
+            const {
+                &[
+                    part([-2.5, 2.0, -3.5], [2.5, 6.5, 4.0], HARE),
+                    part([-2.0, 4.5, -6.5], [2.0, 8.0, -2.5], HARE),
+                    part([-1.7, 8.0, -4.2], [-0.5, 12.0, -3.2], HARE),
+                    part([0.5, 8.0, -4.2], [1.7, 12.0, -3.2], HARE),
+                    part([-2.2, 6.0, -5.5], [2.2, 7.0, -4.7], DARK),
+                    part([-1.0, 4.0, 4.0], [1.0, 6.0, 5.2], PALE),
+                ]
+            },
+            (2.5, 1.5, 1.5, 2.5),
+            HARE,
+        ),
+        Kind::Deer => (
+            const {
+                &[
+                    part([-4.0, 11.0, -9.0], [4.0, 19.0, 9.0], DEER),
+                    part([-3.0, 16.0, -12.0], [3.0, 25.0, -7.0], DEER),
+                    part([-2.5, 22.0, -18.0], [2.5, 27.0, -9.0], DEER),
+                    part([-1.7, 22.2, -18.4], [1.7, 24.2, -17.0], DARK),
+                    part([-2.8, 24.6, -14.5], [2.8, 25.8, -13.3], DARK),
+                    part([-5.0, 25.5, -11.0], [-2.5, 27.5, -9.5], DEER),
+                    part([2.5, 25.5, -11.0], [5.0, 27.5, -9.5], DEER),
+                    // Antlers.
+                    part([-3.0, 27.0, -11.5], [-2.0, 34.0, -10.5], PALE),
+                    part([2.0, 27.0, -11.5], [3.0, 34.0, -10.5], PALE),
+                    part([-6.0, 31.0, -11.5], [-3.0, 32.0, -10.5], PALE),
+                    part([3.0, 31.0, -11.5], [6.0, 32.0, -10.5], PALE),
+                    part([-6.0, 32.0, -11.5], [-5.0, 35.0, -10.5], PALE),
+                    part([5.0, 32.0, -11.5], [6.0, 35.0, -10.5], PALE),
+                    part([-1.5, 15.0, 9.0], [1.5, 19.0, 10.5], PALE),
+                ]
+            },
+            (11.5, 2.2, 2.6, 7.2),
+            DEER,
+        ),
+        Kind::Wolf => (
+            const {
+                &[
+                    part([-3.5, 6.5, -3.0], [3.5, 13.0, 8.5], WOLF),
+                    // The mane.
+                    part([-4.2, 6.0, -8.0], [4.2, 14.5, -2.0], WOLF),
+                    part([-3.2, 9.5, -13.0], [3.2, 15.5, -7.5], WOLF),
+                    part([-1.6, 9.7, -17.0], [1.6, 12.5, -13.0], PALE),
+                    part([-0.9, 11.6, -17.5], [0.9, 13.0, -16.4], DARK),
+                    part([-3.0, 15.5, -9.5], [-1.2, 18.0, -8.3], DARK),
+                    part([1.2, 15.5, -9.5], [3.0, 18.0, -8.3], DARK),
+                    part([-2.5, 13.0, -13.3], [-1.2, 14.0, -12.8], DARK),
+                    part([1.2, 13.0, -13.3], [2.5, 14.0, -12.8], DARK),
+                    part([-1.3, 8.0, 8.5], [1.3, 11.5, 16.0], WOLF),
+                    part([-1.0, 8.3, 16.0], [1.0, 11.0, 18.0], DARK),
+                    part([-3.0, 5.5, -7.0], [3.0, 6.5, 6.0], PALE),
+                ]
+            },
+            (7.0, 2.2, 2.3, 6.2),
+            WOLF,
+        ),
+    }
+}
+
+/// Where the animals are, `t` (0 to 1) of the way from the last tick to this one.
+pub fn paint(sim: &Sim, t: f32) -> Vec<Vertex> {
+    let mut out = Vec::new();
+    for animal in &sim.animals.all {
+        paint_one(&mut out, sim, animal, t);
+    }
+    out
+}
+
+fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, animal: &Animal, t: f32) {
+    let pos = animal.previous_pos.lerp(animal.pos, t);
+    let turn = Mat3::from_rotation_y(-animal.yaw);
+    let mut light = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
+    if animal.since_hit < 0.2 {
+        light *= 0.6;
+    }
+    let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
+    let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
+    for part in parts {
+        add_box(out, scale(part.min), scale(part.max), part.layer, light, |p| pos + turn * p);
+    }
+    let pace = animal.velocity.with_y(0.0).length();
+    let swing = (pace * 0.2).min(0.8);
+    for (side, end) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let angle = (animal.walked * 3.5 + if side == end { 0.0 } else { std::f32::consts::PI }).sin() * swing;
+        let hip = Vec3::new(side * aside, length, end * along) / 16.0;
+        let swung = Mat3::from_rotation_x(angle);
+        let (min, max) = ([-thick / 2.0, -length, -thick / 2.0], [thick / 2.0, 0.5, thick / 2.0]);
+        add_box(out, scale(min), scale(max), fur, light, |p| pos + turn * (hip + swung * p));
+    }
+}

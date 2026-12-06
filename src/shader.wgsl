@@ -19,6 +19,8 @@ struct Globals {
     breaking: vec4f,
     // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255.
     breaking_layers: vec4u,
+    // How much leaves have turned, 0 to 1, in x; the texture that does in y; how hard it's storming in z.
+    season: vec4f,
     // Where fires burn.
     fires: array<vec4f, 16>,
 }
@@ -76,7 +78,7 @@ fn add_fog(color: vec3f, from_eye: vec3f) -> vec3f {
         let distance = length(from_eye.xz) / globals.far_distance;
         fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
         // Falling snow hides what's far away.
-        fog = max(fog, 1.0 - exp(-length(from_eye) * 0.009 * globals.daylight.a));
+        fog = max(fog, 1.0 - exp(-length(from_eye) * (0.009 * globals.daylight.a + 0.035 * globals.season.z)));
     }
     return mix(color, sky(normalize(from_eye)), fog);
 }
@@ -202,7 +204,12 @@ fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
     if color.a < 0.5 || broken == 0.0 || !is_near(in.clip, in.from_eye) {
         discard;
     }
-    return vec4f(shade(in, color.rgb * broken, normal), 1.0);
+    var rgb = color.rgb;
+    if in.layer == u32(globals.season.y) {
+        // Leaves turn yellow.
+        rgb = mix(rgb, dot(rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(2.5, 1.45, 0.25), globals.season.x);
+    }
+    return vec4f(shade(in, rgb * broken, normal), 1.0);
 }
 
 @fragment

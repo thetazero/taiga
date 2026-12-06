@@ -1,5 +1,6 @@
 //! Draws the simulation. Only ever reads it.
 
+use crate::animals;
 use crate::far::{self, Far};
 use crate::flakes;
 use crate::hud;
@@ -11,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Block, ChunkPos, Sim, TICK};
+use taiga_sim::{Block, ChunkPos, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
 const FIELD_OF_VIEW: f32 = 70.0;
@@ -49,14 +50,18 @@ pub struct Camera {
     pub daylight: Vec3,
     /// Where fires burn, nearest first.
     pub fires: Vec<Vec3>,
-    /// How hard it's snowing, 0 to 1.
+    /// How hard it's snowing and storming, 0 to 1.
     pub snowfall: f32,
+    pub storm: f32,
+    /// How much leaves have turned, 0 to 1.
+    pub leaf_turn: f32,
     /// Layers of snow on open ground.
     pub snow_cover: f32,
     /// How far along the ripples on water are, in seconds.
     pub ripple_time: f32,
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
+    pub animals: Vec<Vertex>,
 }
 
 impl Camera {
@@ -72,12 +77,16 @@ impl Camera {
             eye,
             direction: sim.player.look_direction(),
             underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
-            daylight: daylight(sim.hour()),
+            daylight: daylight(sim.hour(), climate::winteriness(sim.time)),
             fires,
             snowfall: sim.snowfall(),
+            // Indoors, it doesn't hide what's around.
+            storm: if sim.heat.room().is_ok() { 0.0 } else { sim.storm() },
+            leaf_turn: climate::leaf_turn(sim.time),
             snow_cover: sim.world.snow_cover,
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             flakes: flakes::paint(sim, eye, t),
+            animals: animals::paint(sim, t),
         }
     }
 
@@ -99,10 +108,10 @@ struct View {
     unproject: Mat4,
 }
 
-/// The color of daylight at a time of day.
-fn daylight(hour: f32) -> Vec3 {
-    // How high the sun is: up from about 5:30 to 20:30.
-    let sun = ((hour - 13.0) / 24.0 * std::f32::consts::TAU).cos() + 0.38;
+/// The color of daylight at a time of day. `winter`, 0 to 1, is how short days are.
+fn daylight(hour: f32, winter: f32) -> Vec3 {
+    // How high the sun is: up from about 5:30 to 20:30, or in winter, 8:30 to 17:30.
+    let sun = ((hour - 13.0) / 24.0 * std::f32::consts::TAU).cos() + 0.38 - 0.76 * winter;
     let ramp = |from: f32, to: f32| {
         let t = ((sun - from) / (to - from)).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
@@ -129,6 +138,8 @@ struct Globals {
     breaking: Vec4,
     /// The textures of cracks and of what crumbles.
     breaking_layers: [u32; 4],
+    /// How much leaves have turned, the texture that does, and the storm.
+    season: Vec4,
     fires: [Vec4; MAX_FIRES],
 }
 
@@ -147,6 +158,8 @@ struct Faces {
 struct Breaking {
     pos: IVec3,
     block: Block,
+    /// The texture that crumbles, if it doesn't crack.
+    crumbling: Option<u8>,
     /// 0 to 1.
     progress: f32,
 }
@@ -154,7 +167,9 @@ struct Breaking {
 impl Breaking {
     fn of(sim: &Sim) -> Option<Self> {
         let (pos, progress) = sim.hands.digging()?;
-        Some(Self { pos, block: sim.world.at(pos)?, progress })
+        let block = sim.world.at(pos)?;
+        let above = sim.world.at(pos + IVec3::Y).unwrap_or(Block::Air);
+        Some(Self { pos, block, crumbling: textures::crumbling(block, above), progress })
     }
 }
 
@@ -356,7 +371,7 @@ impl Renderer {
         let aspect = self.size.0 as f32 / self.size.1 as f32;
         let View { view_proj, unproject } = camera.view(aspect);
         let breaking = self.breaking.as_ref();
-        let crumbling = breaking.and_then(|b| textures::crumbling(b.block)).unwrap_or(u8::MAX);
+        let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
         let globals = Globals {
             view_proj,
             unproject,
@@ -370,6 +385,7 @@ impl Renderer {
             snow_and_ripples: Vec4::new((camera.snow_cover / 1.5).min(1.0), camera.ripple_time, 0.0, 0.0),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
             breaking_layers: [textures::CRACKS.into(), crumbling.into(), 0, 0],
+            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), camera.storm, 0.0),
             fires: std::array::from_fn(|i| camera.fires.get(i).map_or(Vec4::ZERO, |f| f.extend(0.0))),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -377,6 +393,7 @@ impl Renderer {
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
 
         let flakes = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flakes);
+        let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
         let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(bounds(**pos), &view_proj)).collect();
         // Nearest first, so that the GPU can skip what they hide.
@@ -417,6 +434,7 @@ impl Renderer {
             for (_, chunk) in &visible {
                 draw(&mut pass, &chunk.solid);
             }
+            draw(&mut pass, &animals);
             draw(&mut pass, &flakes);
             pass.set_pipeline(&self.far_pipeline);
             for (_, tile) in self.far.shown().filter(|(pos, _)| is_visible(pos.bounds(), &view_proj)) {

@@ -2,14 +2,11 @@
 //! the whole world, `World::snow_cover`, in layers; chunks catch up with it one after another.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
-use crate::noise::{noise, smoothstep};
+use crate::noise::noise;
 use crate::{Block, DAY, World};
 use glam::IVec3;
 use std::collections::{HashSet, VecDeque};
 
-/// When it first snows: a day after the start. It goes on for `FIRST_SNOWFALL`.
-pub const FIRST_SNOW: f64 = (1.0 + 10.0 / 24.0) * DAY;
-const FIRST_SNOWFALL: f64 = 10.0 / 24.0 * DAY;
 /// Layers per second, when it snows as hard as it can.
 const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
 /// Layers that melt per second, per degree above freezing.
@@ -36,19 +33,6 @@ const STEEPEST: i32 = 5;
 const MAX_SPAN: i32 = 6;
 
 const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
-
-/// How hard it's snowing, 0 to 1.
-pub fn snowfall(seed: u32, time: f64) -> f32 {
-    let since = time - FIRST_SNOW;
-    if since < 0.0 {
-        return 0.0;
-    }
-    if since < FIRST_SNOWFALL {
-        let edge = since.min(FIRST_SNOWFALL - since) as f32;
-        return smoothstep(0.0, 20.0, edge);
-    }
-    smoothstep(0.05, 0.4, noise(seed ^ 0x5408, (time / (DAY * 0.4)) as f32, 0.5))
-}
 
 /// How high each column reaches, in a chunk and `BLOWS_IN` around it: the highest y that isn't air.
 struct Heights {
@@ -90,7 +74,7 @@ impl World {
     /// What the snow in a column lies on, if `top` is the top of the snow.
     fn under_snow(&self, mut top: IVec3) -> IVec3 {
         for _ in 0..6 {
-            if !self.at(top).is_some_and(Block::is_snow) {
+            if self.at(top).and_then(Block::lying_snow).is_none() {
                 break;
             }
             top.y -= 1;
@@ -100,7 +84,7 @@ impl World {
 
     /// Layers of snow lying on a block.
     fn snow_on(&self, p: IVec3) -> i32 {
-        (1..8).map_while(|dy| self.at(p + IVec3::Y * dy)?.snow()).map(|(layers, _)| i32::from(layers)).sum()
+        (1..8).map_while(|dy| self.at(p + IVec3::Y * dy)?.lying_snow()).map(|(layers, _)| i32::from(layers)).sum()
     }
 
     /// Whether the player put this block here.
@@ -113,6 +97,23 @@ impl World {
     pub(crate) fn change_snow(&mut self, snowfall: f32, temperature: f32, dt: f32) {
         let melts = if snowfall > 0.0 { 0.0 } else { temperature.max(0.0) * MELT_RATE };
         self.snow_cover = (self.snow_cover + (snowfall * SNOW_RATE - melts) * dt).clamp(0.0, MAX_COVER);
+        self.deepest_snow = self.deepest_snow.max(self.snow_cover);
+        if self.snow_cover == 0.0 {
+            if self.has_snow() {
+                self.thaw_grass();
+            }
+            self.deepest_snow = 0.0;
+        }
+    }
+
+    /// Whether snow has fallen that hasn't all melted yet.
+    pub(crate) fn has_snow(&self) -> bool {
+        self.deepest_snow >= LAG
+    }
+
+    /// Whether a chunk has had none of this winter's snow yet.
+    fn missed_winter(&self, pos: ChunkPos) -> bool {
+        self.has_snow() && self.snowed.get(&pos).is_none_or(|&cover| cover == 0.0)
     }
 
     fn snow_lag(&self, pos: ChunkPos) -> f32 {
@@ -121,14 +122,16 @@ impl World {
 
     /// Whether a chunk has the snow it should have.
     pub fn is_snowed(&self, pos: ChunkPos) -> bool {
-        self.snow_lag(pos).abs() < LAG * 1.5
+        !self.missed_winter(pos) && self.snow_lag(pos).abs() < LAG * 1.5
     }
 
     /// Let chunks catch up with the cover, the nearest first.
     pub(crate) fn settle_snow(&mut self, center: ChunkPos) {
         let late = |pos: &ChunkPos| {
             let lag = self.snow_lag(*pos);
-            lag.abs() >= LAG || (lag < 0.0 && self.snow_cover == 0.0)
+            let late = lag.abs() >= LAG || (lag < 0.0 && self.snow_cover == 0.0) || self.missed_winter(*pos);
+            // It falls on the grass that's there.
+            late && self.is_grown(*pos)
         };
         let mut late: Vec<_> = self.chunks.keys().copied().filter(late).collect();
         late.sort_unstable_by_key(|pos| pos.distance_squared(center));
@@ -137,13 +140,17 @@ impl World {
         };
         let now: Vec<_> = late.into_iter().filter(surrounded).take(CHUNKS_PER_TICK).collect();
         for pos in now {
-            self.settle(pos);
+            // Whatever was buried stays so, even if the snow isn't as deep anymore.
+            if self.missed_winter(pos) && self.deepest_snow > self.snow_cover {
+                self.settle(pos, self.deepest_snow);
+            }
+            self.settle(pos, self.snow_cover);
         }
     }
 
-    fn settle(&mut self, pos: ChunkPos) {
-        let before = self.snowed.insert(pos, self.snow_cover).unwrap_or(0.0);
-        let after = self.snow_cover;
+    /// Change a chunk's snow to what it is at a cover of `after`.
+    fn settle(&mut self, pos: ChunkPos, after: f32) {
+        let before = self.snowed.insert(pos, after).unwrap_or(0.0);
         let heights = Heights::new(self, pos);
         let touched = self.changes.contains_key(&pos);
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
@@ -190,6 +197,10 @@ impl World {
         if touched {
             self.collapse_roofs(pos);
         }
+        if after == 0.0 {
+            // There's room for grass again.
+            self.grown.insert(pos, f64::NEG_INFINITY);
+        }
         // One for all of it: the middle, as chunks around it needn't be drawn anew.
         self.log.push(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2));
     }
@@ -208,7 +219,7 @@ impl World {
             for (i, factor) in factors.into_iter().enumerate() {
                 let p = under + side * (i as i32 + 1);
                 if wall(p + IVec3::Y) {
-                    if wall(p + IVec3::Y * 2) {
+                    if wall(p + IVec3::Y * 2) || self.at(p + IVec3::Y) == Some(Block::Fence) {
                         most = most.max(factor);
                     }
                     break;
@@ -278,6 +289,11 @@ impl World {
     pub(crate) fn pile(&mut self, mut top: IVec3, layers: i32) {
         for _ in 0..layers.abs() {
             let Some(block) = self.at(top) else { return };
+            if let Some(n) = block.snowy_grass() {
+                self.set_snow(top, Block::of_snowy_grass(if layers < 0 { n - 1 } else { n + 1 }));
+                top.y -= i32::from(layers < 0 && n == 1);
+                continue;
+            }
             match block.snow() {
                 // What's been built of snow stays.
                 Some((8, true)) if layers < 0 => return,
@@ -290,10 +306,13 @@ impl World {
                 Some((n, _)) if n < 8 => self.set_snow(top, Block::of_snow(n + 1, false)),
                 _ => {
                     top.y += 1;
-                    if !block.is_solid() || !self.at(top).is_some_and(lets_snow_by) {
-                        return;
+                    let Some(was) = self.at(top).filter(|&b| block.is_solid() && lets_snow_by(b)) else { return };
+                    self.set_snow(top, was.snowed_on());
+                    // The top of grass that's left standing won't grow again, so it's saved along with the snow.
+                    let above = top + IVec3::Y;
+                    if let Some(grass) = self.at(above).filter(|b| b.is_grass_top()) {
+                        self.set_snow(above, grass);
                     }
-                    self.set_snow(top, Block::of_snow(1, false));
                 }
             }
         }

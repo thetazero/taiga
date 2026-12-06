@@ -130,8 +130,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             // Snow lies around it. It can bury rocks.
             let deepest = if block == Block::Pebbles { 7 } else { 4 };
             let around = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(|side| blocks.get(p + side));
-            let layers = around.iter().filter_map(|b| b.snow()).map(|(layers, _)| layers).max();
-            if let Some(layers) = layers {
+            let layers = around.iter().filter_map(|b| b.lying_snow()).map(|(layers, _)| layers).max();
+            if let Some(layers) = block.snowy_grass() {
+                add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
+            } else if let Some(layers) = layers {
                 add_layers(mesh, blocks, origin, p, Block::of_snow(layers.min(deepest), false));
             }
         }
@@ -142,6 +144,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block == Block::OpenDoor {
         return add_open_door(mesh, blocks, origin, p);
+    }
+    if block == Block::Fence {
+        return add_fence(mesh, blocks, origin, p);
     }
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
@@ -212,14 +217,17 @@ fn plain_light(blocks: &Padded, p: IVec3) -> f32 {
 fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let mut base = (origin + p).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     let mut height = 0.9;
-    if block.is_tall_grass() {
+    if block.is_tall_grass() || block.snowy_grass().is_some() {
         // Not in rows. Both blocks of it have to meet.
         let shift = |seed| (hash01(seed, origin.x + p.x, origin.z + p.z) - 0.5) * 0.4;
         base += Vec3::new(shift(0x61), 0.0, shift(0x62));
         height = 1.0;
     }
     let light = (plain_light(blocks, p) * 0.95 * 255.0) as u8;
-    let layer = textures::layer(block, 0);
+    let layer = match block.snowy_grass() {
+        Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
+        None => textures::layer(block, 0),
+    };
     for side in [Vec3::new(0.45, 0.0, 0.45), Vec3::new(0.45, 0.0, -0.45)] {
         for side in [side, -side] {
             mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| Vertex {
@@ -287,6 +295,43 @@ fn add_rocks(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
                 }
             }
         }
+    }
+}
+
+/// A post, and rails to what's next to it.
+fn add_fence(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let base = (origin + p).as_vec3();
+    let light = plain_light(blocks, p);
+    let layer = textures::layer(Block::Fence, 0);
+    let mut add = |min: Vec3, max: Vec3| add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
+    add(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, 1.0, 0.625));
+    for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        let next = blocks.get(p + side);
+        if next == Block::Fence || next.is_opaque() {
+            let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
+            for y in [0.35, 0.75] {
+                let (a, b) = (Vec3::new(0.5, y, 0.5) + side * 0.125, Vec3::new(0.5, y + 0.15, 0.5) + side * 0.5);
+                add(a.min(b) - across, a.max(b) + across);
+            }
+        }
+    }
+}
+
+/// A box from corner to corner, put in the world by `place`.
+pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, light: f32, place: impl Fn(Vec3) -> Vec3) {
+    let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
+    for (face, right, up, face_light) in FACES {
+        let pixels = |along: IVec3| ((half * along.as_vec3()).length() * 32.0).round().clamp(1.0, 16.0) as u8;
+        let (width, height) = (pixels(right), pixels(up));
+        out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| Vertex {
+            pos: place(center + half * (face + right * r + up * u).as_vec3()).to_array(),
+            tex: [
+                if r > 0 { width } else { 0 },
+                if u < 0 { height } else { 0 },
+                layer,
+                (light * face_light * 255.0) as u8,
+            ],
+        }));
     }
 }
 

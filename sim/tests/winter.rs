@@ -1,0 +1,282 @@
+//! Farming, the seasons, and getting through a winter.
+
+use glam::{IVec3, Vec3};
+use taiga_sim::animals::Kind;
+use taiga_sim::climate::{self, SPRING, WINTER, YEAR};
+use taiga_sim::crops::{FREEZES, RIPENS};
+use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Season, Sim, Weather};
+
+const NOON: f64 = DAY / 2.0;
+
+/// Open, level ground around the player, and the cell that their feet are in.
+fn flat(time: f64) -> (Sim, IVec3) {
+    let mut sim = Sim::new(7, 4);
+    sim.animals.spawning = false;
+    sim.time = time;
+    while !sim.world.is_settled() {
+        sim.world.stream(taiga_sim::ChunkPos::containing(sim.player.pos));
+    }
+    let feet = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        for y in 0..24 {
+            sim.world.set(feet + IVec3::new(x, y, z), Block::Air);
+        }
+        sim.world.set(feet + IVec3::new(x, -1, z), Block::Dirt);
+    }
+    (sim, feet)
+}
+
+fn run(sim: &mut Sim, seconds: f32) {
+    for _ in 0..(seconds * 60.0) as u32 {
+        sim.vitals = Default::default();
+        sim.tick(&Input::default());
+    }
+}
+
+fn look_at(sim: &mut Sim, at: Vec3) {
+    let to = (at - sim.player.eye(1.0)).normalize();
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+}
+
+/// Press and let go of the right mouse button.
+fn click(sim: &mut Sim) {
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.tick(&Input::default());
+}
+
+fn hold(sim: &mut Sim, item: Item) {
+    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("there's some");
+    sim.inventory.select(slot);
+}
+
+fn sow(sim: &mut Sim, p: IVec3, growth: f32) {
+    sim.world.set(p - IVec3::Y, Block::Soil);
+    sim.world.set(p, Block::Barley1);
+    sim.crops.insert(p, Crop { growth, ..Default::default() });
+}
+
+/// A house with a roof of some block, pitched unless it's leaves. Returns where a fire burns in it.
+fn house(sim: &mut Sim, feet: IVec3, roof: Block, floor: Block) -> IVec3 {
+    for x in -3i32..=3 {
+        for z in -3i32..=3 {
+            sim.world.set(feet + IVec3::new(x, -1, z), floor);
+            // A greenhouse is low, to keep warm.
+            let top = if roof.is_leaves() { 2 } else { 6 - x.abs() };
+            for y in 0..top {
+                if x.abs() == 3 || z.abs() == 3 {
+                    sim.world.set(feet + IVec3::new(x, y, z), Block::SpruceLog);
+                }
+            }
+            sim.world.set(feet + IVec3::new(x, top, z), roof);
+        }
+    }
+    let fire = feet + IVec3::new(0, 0, -2);
+    sim.world.set(fire, Block::LitCampfire);
+    sim.fires.insert(fire, 900.0);
+    fire
+}
+
+#[test]
+fn barley_is_sown_ripens_and_is_baked() {
+    let (mut sim, feet) = flat(NOON);
+    sim.inventory.add(Item::Grain, 1);
+    let p = feet + IVec3::X * 2;
+    look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+    click(&mut sim);
+    assert_eq!(sim.world.at(p), Some(Block::Barley1));
+    assert_eq!(sim.inventory.count(Item::Grain), 0);
+
+    let mut seen = vec![Block::Barley1];
+    for _ in 0..4 {
+        sim.crops.get_mut(&p).unwrap().growth += RIPENS / 4.0;
+        run(&mut sim, 0.6);
+        let block = sim.world.at(p).unwrap();
+        if seen.last() != Some(&block) {
+            seen.push(block);
+        }
+    }
+    assert_eq!(seen, [Block::Barley1, Block::Barley2, Block::Barley3, Block::RipeBarley]);
+    click(&mut sim);
+    assert_eq!(sim.world.at(p), Some(Block::Air));
+    assert_eq!(sim.inventory.count(Item::Grain), 3);
+
+    let fire = feet - IVec3::X * 2;
+    sim.world.set(fire, Block::LitCampfire);
+    sim.fires.insert(fire, 100.0);
+    look_at(&mut sim, fire.as_vec3() + 0.5);
+    click(&mut sim);
+    assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Flatbread)), (1, 1));
+    run(&mut sim, 0.6);
+    assert!(sim.crops.is_empty());
+}
+
+#[test]
+fn there_is_time_for_two_harvests() {
+    let ground = |days: f64| Weather::new(7, days * DAY, 0.0).ground(50.0);
+    let frozen = (0..160).find(|&i| ground(f64::from(i) / 10.0) < 0.0).unwrap();
+    let days = f64::from(frozen) / 10.0 - 10.0 / 24.0;
+    assert!(days > 2.0 * f64::from(RIPENS) / DAY && frozen < 60, "{days}");
+}
+
+#[test]
+fn barley_freezes_outdoors_but_not_in_a_greenhouse() {
+    let (mut sim, feet) = flat(WINTER + DAY);
+    let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
+    // Leaves keep in less than logs.
+    let second = fire + IVec3::X;
+    sim.world.set(second, Block::LitCampfire);
+    sim.fires.insert(second, 900.0);
+    let (inside, dark, outside) = (feet + IVec3::X, feet + IVec3::Z, feet + IVec3::X * 8);
+    for p in [inside, dark, outside] {
+        sow(&mut sim, p, 100.0);
+    }
+    sim.world.set(dark + IVec3::Y * 2, Block::Planks);
+    run(&mut sim, FREEZES + 20.0);
+    assert_eq!(sim.world.at(outside), Some(Block::FrozenBarley));
+    assert_eq!(sim.world.at(inside), Some(Block::Barley1));
+    assert!(sim.crops[&inside].growth > 150.0, "{:?}", sim.crops[&inside]);
+    assert!(sim.crops[&dark].growth < 101.0 && sim.crops[&dark].chill == 0.0);
+
+    sim.fires.insert(fire, 0.1);
+    sim.fires.insert(second, 0.1);
+    run(&mut sim, FREEZES * 3.0);
+    assert_eq!(sim.world.at(inside), Some(Block::FrozenBarley));
+}
+
+#[test]
+fn deer_eat_what_is_not_fenced_in() {
+    for fenced in [false, true] {
+        let (mut sim, feet) = flat(NOON);
+        let p = feet + IVec3::X * 12;
+        sow(&mut sim, p, 0.0);
+        if fenced {
+            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).filter(|&at| at != (0, 0)) {
+                sim.world.set(p + IVec3::new(x, 0, z), Block::Fence);
+            }
+        }
+        sim.animals.all.push(Animal::at(Kind::Deer, p.as_vec3() + Vec3::new(0.5, 0.0, 6.0)));
+        run(&mut sim, 40.0);
+        assert_eq!(sim.world.at(p) == Some(Block::Barley1), fenced);
+    }
+}
+
+#[test]
+fn crops_are_saved() {
+    let (mut sim, feet) = flat(NOON);
+    sow(&mut sim, feet + IVec3::X * 3, 12.5);
+    (sim.winters, sim.won) = (2, true);
+    let loaded = Sim::load(&sim.save(), 4).unwrap();
+    assert_eq!(loaded.crops, sim.crops);
+    assert_eq!((loaded.winters, loaded.won), (2, true));
+}
+
+#[test]
+fn seasons_pass() {
+    let (sim, _) = flat(0.0);
+    assert_eq!(sim.season(), Season::LateSummer);
+    assert_eq!(climate::season(WINTER), Season::Winter);
+    assert_eq!(climate::season(SPRING), Season::Spring);
+    assert_eq!(climate::season(YEAR), Season::LateSummer);
+    let warmest = |time: f64| Weather::new(7, time + 15.0 / 24.0 * DAY, 0.0).outdoors(50.0);
+    assert!(warmest(0.0) > 15.0 && warmest(WINTER + 2.0 * DAY) < -5.0);
+    for seed in 0..20 {
+        let stormy = |from: f64, to: f64| {
+            let hours = (from / DAY * 24.0) as u32..(to / DAY * 24.0) as u32;
+            hours.filter(|&h| climate::storm(seed, f64::from(h) / 24.0 * DAY) > 0.9).count()
+        };
+        assert_eq!(stormy(0.0, WINTER) + stormy(SPRING, YEAR), 0);
+        assert!((30..60).contains(&stormy(WINTER, SPRING)), "{}", stormy(WINTER, SPRING));
+    }
+}
+
+#[test]
+fn storms_blow_out_open_fires() {
+    let stormy = (0..).map(|i| WINTER + f64::from(i) * 10.0).find(|&t| climate::storm(7, t) > 0.9).unwrap();
+    let (mut sim, feet) = flat(stormy);
+    let fire = house(&mut sim, feet, Block::Planks, Block::Planks);
+    let open = feet + IVec3::X * 8;
+    sim.world.set(open, Block::LitCampfire);
+    sim.fires.insert(open, 900.0);
+    run(&mut sim, 1.0);
+    assert!(sim.fires.contains_key(&fire) && sim.world.at(open) == Some(Block::Campfire));
+}
+
+#[test]
+fn winter_takes_the_berries() {
+    let (mut sim, feet) = flat(WINTER - 1.0);
+    let p = feet + IVec3::X * 3;
+    sim.world.set(p, Block::BerryBush);
+    run(&mut sim, 0.5);
+    assert_eq!(sim.world.at(p), Some(Block::BerryBush));
+    run(&mut sim, 3.0);
+    assert_eq!(sim.world.at(p), Some(Block::BareBush));
+}
+
+#[test]
+fn winter_kills_the_unprepared() {
+    // Nothing at all; and a warm house, but no food.
+    for warm in [false, true] {
+        let (mut sim, feet) = flat(WINTER);
+        if warm {
+            house(&mut sim, feet, Block::SpruceLog, Block::Planks);
+        }
+        while sim.death.is_none() && sim.time < WINTER + 2.0 * DAY {
+            for fuel in sim.fires.values_mut() {
+                *fuel = 900.0;
+            }
+            sim.tick(&Input::default());
+        }
+        assert_eq!(sim.death, Some(if warm { "You starved." } else { "You froze to death." }));
+        sim.respawn();
+        assert!(sim.season() == Season::LateSummer && sim.time > YEAR && sim.winters == 0 && !sim.won);
+        sim.tick(&Input::default());
+        assert!(sim.death.is_none() && sim.snowfall() == 0.0);
+    }
+}
+
+/// With a house, and firewood and bread for the winter.
+#[test]
+fn the_prepared_live_through_winter() {
+    let (mut sim, feet) = flat(WINTER);
+    let fire = house(&mut sim, feet, Block::SpruceLog, Block::Planks);
+    sim.animals.spawning = true;
+    let (log, bread) = (Item::Block(Block::SpruceLog), Item::Flatbread);
+    sim.inventory.add(log, 45);
+    sim.inventory.add(bread, 50);
+    while sim.death.is_none() && !sim.won {
+        assert!(sim.time < SPRING + 10.0);
+        if sim.vitals.food < 60.0 {
+            hold(&mut sim, bread);
+            let away = sim.player.eye(1.0) + Vec3::Z;
+            look_at(&mut sim, away);
+            click(&mut sim);
+        }
+        if sim.fires.get(&fire).is_none_or(|&f| f < 60.0) {
+            hold(&mut sim, log);
+            look_at(&mut sim, fire.as_vec3() + 0.5);
+            click(&mut sim);
+        }
+        sim.tick(&Input::default());
+    }
+    assert_eq!(sim.death, None, "{:?} {:?}", sim.vitals, sim.time / DAY);
+    assert_eq!((sim.winters, sim.season()), (1, Season::Spring));
+    println!("{} logs and {} bread left", sim.inventory.count(log), sim.inventory.count(bread));
+    let time = sim.time;
+    sim.tick(&Input::default());
+    assert_eq!(sim.time, time);
+    sim.carry_on();
+    sim.tick(&Input::default());
+    assert!(sim.time > time && !sim.won);
+}
+
+#[test]
+fn snow_is_gone_by_summer() {
+    let mut cover = 12.0f32;
+    let (mut sim, _) = flat(SPRING);
+    sim.world.snow_cover = cover;
+    while sim.time < SPRING + 2.0 * DAY && cover > 0.0 {
+        run(&mut sim, 10.0);
+        cover = sim.world.snow_cover;
+    }
+    assert_eq!(cover, 0.0);
+}
