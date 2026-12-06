@@ -74,12 +74,17 @@ impl Heights {
     }
 }
 
+/// Whether snow falls through it, to the ground.
+fn lets_snow_by(block: Block) -> bool {
+    block == Block::Air || block.is_tall_grass()
+}
+
 impl World {
-    /// The highest y in a column that isn't air.
+    /// The highest y in a column that isn't air, or grass, which snow buries.
     fn highest(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return 0 };
         let (x, z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        (0..HEIGHT).rev().find(|&y| chunk.get(x, y, z) != Block::Air).unwrap_or(0)
+        (0..HEIGHT).rev().find(|&y| !lets_snow_by(chunk.get(x, y, z))).unwrap_or(0)
     }
 
     /// What the snow in a column lies on, if `top` is the top of the snow.
@@ -99,7 +104,7 @@ impl World {
     }
 
     /// Whether the player put this block here.
-    fn is_placed(&self, p: IVec3) -> bool {
+    pub(crate) fn is_placed(&self, p: IVec3) -> bool {
         let changes = self.changes.get(&ChunkPos::of_block(p.x, p.z));
         changes.and_then(|c| c.get(&p)).is_some_and(|b| b.is_solid() && !b.is_snow())
     }
@@ -155,7 +160,7 @@ impl World {
                 if block.is_leaves() && !self.is_placed(under) {
                     self.pile(top, added(0.35, ON_BRANCHES));
                     let mut ground = under;
-                    while ground.y > 0 && self.at(ground).is_some_and(|b| b == Block::Air || b.is_leaves()) {
+                    while ground.y > 0 && self.at(ground).is_some_and(|b| lets_snow_by(b) || b.is_leaves()) {
                         ground.y -= 1;
                     }
                     let factor = self.blown_in(ground, &heights);
@@ -285,7 +290,7 @@ impl World {
                 Some((n, _)) if n < 8 => self.set_snow(top, Block::of_snow(n + 1, false)),
                 _ => {
                     top.y += 1;
-                    if !block.is_solid() || self.at(top) != Some(Block::Air) {
+                    if !block.is_solid() || !self.at(top).is_some_and(lets_snow_by) {
                         return;
                     }
                     self.set_snow(top, Block::of_snow(1, false));

@@ -4,6 +4,7 @@
 pub mod block;
 pub mod chunk;
 pub mod generate;
+pub mod grass;
 pub mod hands;
 pub mod heat;
 pub mod item;
@@ -107,6 +108,7 @@ impl Sim {
         // Before the player moves, so that they're never left inside of it.
         let cold = heat::outdoors(self.hour(), 0.0, self.snowfall(), self.world.snow_cover);
         self.world.change_snow(self.snowfall(), cold, TICK);
+        self.world.age_grass(TICK);
         self.world.settle_snow(ChunkPos::containing(self.player.pos));
         self.player.tick(&self.world, input);
         self.world.stream(ChunkPos::containing(self.player.pos));
