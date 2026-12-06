@@ -29,8 +29,11 @@ pub struct Neighborhood {
 }
 
 impl Neighborhood {
-    /// `None` until all nine are loaded.
+    /// `None` until all nine are loaded, and it has its snow.
     pub fn of(world: &World, pos: ChunkPos) -> Option<Self> {
+        if !world.is_snowed(pos) {
+            return None;
+        }
         let mut chunks = Vec::with_capacity(9);
         for dx in -1..=1 {
             for dz in -1..=1 {
@@ -117,7 +120,18 @@ pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
 fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block) {
     let origin = IVec3::new(chunk.x * SIZE, 0, chunk.z * SIZE);
     let is_water = block == Block::Water;
+    if block.is_thin_snow() {
+        return add_layers(mesh, blocks, origin, p, block);
+    }
     if block.is_plant() || block.is_campfire() {
+        if block.is_plant() {
+            // Snow lies around it.
+            let around = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(|side| blocks.get(p + side));
+            let layers = around.iter().filter_map(|b| b.snow()).map(|(layers, _)| layers).max();
+            if let Some(layers) = layers {
+                add_layers(mesh, blocks, origin, p, Block::of_snow(layers.min(4), false));
+            }
+        }
         return add_cross(mesh, blocks, origin, p, block);
     }
     if block == Block::OpenDoor {
@@ -151,6 +165,31 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             corners.rotate_left(1);
         }
         if is_water { &mut mesh.water } else { &mut mesh.solid }.extend(corners);
+    }
+}
+
+/// Snow less than a block high.
+fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let height = block.height();
+    let half = Vec3::new(0.5, height / 2.0, 0.5);
+    let center = (origin + p).as_vec3() + half;
+    for (out, right, up, face_light) in FACES {
+        let next = p + out;
+        let front = blocks.get(next);
+        // Snow in the next chunk may change without this one being drawn anew.
+        let in_chunk = (0..SIZE).contains(&next.x) && (0..SIZE).contains(&next.z);
+        let hidden = front.is_opaque() || (in_chunk && front.is_thin_snow() && front.height() >= height);
+        if out == IVec3::NEG_Y || (out != IVec3::Y && hidden) {
+            continue;
+        }
+        let lit = if out == IVec3::Y { p } else { next };
+        mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+            let light = face_light * corner_light(blocks, lit, right * r, up * u);
+            Vertex {
+                pos: (center + half * (out + right * r + up * u).as_vec3()).to_array(),
+                tex: [u8::from(r > 0), u8::from(u < 0), textures::layer(block, out.y), (light * 255.0) as u8],
+            }
+        }));
     }
 }
 

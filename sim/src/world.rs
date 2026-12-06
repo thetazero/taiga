@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 pub struct World {
     seed: u32,
     load_radius: i32,
-    chunks: HashMap<ChunkPos, Arc<Chunk>>,
+    pub(crate) chunks: HashMap<ChunkPos, Arc<Chunk>>,
     /// Asked of the generator threads, but not back yet.
     pending: HashSet<ChunkPos>,
     requests: Sender<ChunkPos>,
@@ -19,9 +19,13 @@ pub struct World {
     /// Still to be asked for, farthest first.
     wanted: Vec<ChunkPos>,
     /// What isn't as it was generated, loaded or not.
-    changes: HashMap<ChunkPos, HashMap<IVec3, Block>>,
+    pub(crate) changes: HashMap<ChunkPos, HashMap<IVec3, Block>>,
     /// Everywhere a block was changed, oldest first.
-    log: Vec<IVec3>,
+    pub(crate) log: Vec<IVec3>,
+    /// How much snow lies on open, level ground, in layers.
+    pub snow_cover: f32,
+    /// The cover that chunks have caught up with. Kept for loaded ones, and those in `changes`.
+    pub(crate) snowed: HashMap<ChunkPos, f32>,
 }
 
 /// A freshly generated chunk as the player left it.
@@ -63,6 +67,8 @@ impl World {
             wanted: Vec::new(),
             changes: HashMap::new(),
             log: Vec::new(),
+            snow_cover: 0.0,
+            snowed: HashMap::new(),
         }
     }
 
@@ -97,11 +103,45 @@ impl World {
             return;
         }
         let pos = ChunkPos::of_block(p.x, p.z);
+        if !self.changes.contains_key(&pos) {
+            let snow = self.snow_in(pos);
+            self.changes.insert(pos, snow);
+        }
         self.changes.entry(pos).or_default().insert(p, block);
         if let Some(chunk) = self.chunks.get_mut(&pos) {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
             self.log.push(p);
         }
+    }
+
+    /// Like `set`, for falling snow: it only counts as a change where there are others, because
+    /// elsewhere it would fall the same again. Doesn't go in the log.
+    pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
+        let pos = ChunkPos::of_block(p.x, p.z);
+        if let Some(changes) = self.changes.get_mut(&pos) {
+            changes.insert(p, block);
+        }
+        if let Some(chunk) = self.chunks.get_mut(&pos) {
+            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+        }
+    }
+
+    /// All the snow in a chunk, if any has fallen on it.
+    fn snow_in(&self, pos: ChunkPos) -> HashMap<IVec3, Block> {
+        let mut snow = HashMap::new();
+        if let Some(chunk) = self.chunks.get(&pos)
+            && self.snowed.get(&pos).is_some_and(|&cover| cover > 0.0)
+        {
+            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+                for y in 0..HEIGHT {
+                    let block = chunk.get(x, y, z);
+                    if block.is_snow() {
+                        snow.insert(IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z), block);
+                    }
+                }
+            }
+        }
+        snow
     }
 
     /// Everything that isn't as it was generated.
@@ -119,10 +159,10 @@ impl World {
         (p.y + 1..HEIGHT).all(|y| !self.block(p.x, y, p.z).is_some_and(|b| b.is_solid() || b == Block::OpenDoor))
     }
 
-    /// Whether the player is stopped here. What isn't loaded, and what's below
-    /// the world, stops them, so they can't fall out of it.
-    pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
-        y < 0 || self.block(x, y, z).is_none_or(Block::is_solid)
+    /// How much of a cell stops the player, from the bottom. What isn't loaded, and
+    /// what's below the world, stops them, so they can't fall out of it.
+    pub fn standing_height(&self, x: i32, y: i32, z: i32) -> f32 {
+        if y < 0 { 1.0 } else { self.block(x, y, z).map_or(1.0, Block::standing_height) }
     }
 
     /// Load and unload chunks around the player. Doesn't block.
@@ -139,6 +179,7 @@ impl World {
         if self.center != Some(center) {
             self.center = Some(center);
             self.chunks.retain(|pos, _| pos.distance_squared(center) <= keep);
+            self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.wanted = center.within(self.load_radius);
             self.wanted.reverse();
         }
