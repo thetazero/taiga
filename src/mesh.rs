@@ -5,13 +5,14 @@ use glam::{IVec3, Vec3};
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::rocks::{GRID, Pile};
 use taiga_sim::{Block, Chunk, ChunkPos, World};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    /// Texture u and v (0 or 1), texture layer, brightness (0 to 255).
+    /// Texture u and v (0 to 16), texture layer, brightness (0 to 255).
     pub tex: [u8; 4],
 }
 
@@ -117,6 +118,9 @@ pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
 fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block) {
     let origin = IVec3::new(chunk.x * SIZE, 0, chunk.z * SIZE);
     let is_water = block == Block::Water;
+    if block == Block::Pebbles {
+        return add_pile(mesh, blocks, origin, p);
+    }
     if block.is_plant() || block.is_campfire() {
         return add_cross(mesh, blocks, origin, p, block);
     }
@@ -141,7 +145,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             } else {
                 light *= corner_light(blocks, p + out, right * r, up * u);
             }
-            let tex = [u8::from(r > 0), u8::from(u < 0), layer, (light * 255.0) as u8];
+            let tex = [pixels(r > 0), pixels(u < 0), layer, (light * 255.0) as u8];
             Vertex { pos: pos.to_array(), tex }
         });
         // The face is split in two along the diagonal from the first corner;
@@ -152,6 +156,11 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         }
         if is_water { &mut mesh.water } else { &mut mesh.solid }.extend(corners);
     }
+}
+
+/// Where one end of a texture is: the first or the last.
+fn pixels(last: bool) -> u8 {
+    if last { GRID as u8 } else { 0 }
 }
 
 fn plain_light(blocks: &Padded, p: IVec3) -> f32 {
@@ -167,8 +176,64 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         for side in [side, -side] {
             mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| Vertex {
                 pos: (base + side * r + Vec3::Y * u * 0.9).to_array(),
-                tex: [u8::from(r > 0.0), u8::from(u == 0.0), layer, light],
+                tex: [pixels(r > 0.0), pixels(u == 0.0), layer, light],
             }));
+        }
+    }
+}
+
+/// How bright each stone of a pile is.
+const STONE_LIGHT: [f32; 6] = [0.9, 1.0, 0.86, 0.96, 0.92, 1.0];
+
+/// A pile of rocks, cell by cell.
+fn add_pile(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let pile = Pile::at(origin + p);
+    let corner = (origin + p).as_vec3();
+    let block_light = plain_light(blocks, p);
+    for (out, right, up, face_light) in FACES {
+        // Nothing is seen from below.
+        if out == IVec3::NEG_Y {
+            continue;
+        }
+        // How bright a cell's face is, if it's seen. Crevices are darker.
+        let light = |cell: IVec3| {
+            let stone = pile.stone(cell)?;
+            let front = cell + out;
+            if pile.stone(front).is_some() {
+                return None;
+            }
+            let around = [right, -right, up, -up].into_iter().filter(|&side| {
+                let next = front + side;
+                next.y < 0 || pile.stone(next).is_some()
+            });
+            let crevice = 1.0 - 0.11 * around.count() as f32;
+            Some((block_light * face_light * STONE_LIGHT[stone] * crevice * 255.0) as u8)
+        };
+        // Along an axis that points backwards, cells count down from the end.
+        let axes = right + up - out;
+        let start = IVec3::select(axes.cmplt(IVec3::ZERO), IVec3::splat(GRID - 1), IVec3::ZERO);
+        for depth in 0..GRID {
+            for row in 0..GRID {
+                let line = start - out * depth + up * row;
+                let mut from = 0;
+                while from < GRID {
+                    let Some(brightness) = light(line + right * from) else {
+                        from += 1;
+                        continue;
+                    };
+                    // Faces in a row that look alike are one.
+                    let mut to = from + 1;
+                    while to < GRID && light(line + right * to) == Some(brightness) {
+                        to += 1;
+                    }
+                    let base = line.as_vec3() + 0.5 + (out - right - up).as_vec3() * 0.5;
+                    mesh.solid.extend([(from, 0), (to, 0), (to, 1), (from, 1)].map(|(r, u)| Vertex {
+                        pos: (corner + (base + (right * r + up * u).as_vec3()) / GRID as f32).to_array(),
+                        tex: [r as u8, (GRID - row - u) as u8, textures::layer(Block::Stone, 0), brightness],
+                    }));
+                    from = to;
+                }
+            }
         }
     }
 }
@@ -184,8 +249,8 @@ fn add_open_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| Vertex {
             pos: (center + half * (out + right * r + up * u).as_vec3()).to_array(),
             tex: [
-                u8::from(r > 0),
-                u8::from(u < 0),
+                pixels(r > 0),
+                pixels(u < 0),
                 textures::layer(Block::OpenDoor, 0),
                 (light * face_light * 255.0) as u8,
             ],

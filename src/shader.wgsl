@@ -45,7 +45,7 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u) -> BlockVertex
     var out: BlockVertex;
     out.clip = globals.view_proj * vec4f(pos, 1.0);
     out.from_eye = pos - globals.eye;
-    out.uv = vec2f(tex.xy);
+    out.uv = vec2f(tex.xy) / 16.0;
     out.layer = tex.z;
     out.light = f32(tex.w) / 255.0;
     return out;

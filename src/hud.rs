@@ -4,6 +4,7 @@ use crate::mesh::FACES;
 use crate::textures;
 use glam::{IVec3, Mat4, Vec2, Vec3};
 use taiga_sim::heat::{Open, SMOKY_ROOM};
+use taiga_sim::rocks::{GRID, Pile};
 use taiga_sim::vitals::warming;
 use taiga_sim::{Block, Item, RECIPES, Sim};
 
@@ -138,7 +139,12 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
     let middle = (ui.size / 2.0).floor();
     let target = sim.target();
     if let Some(target) = target {
-        outline(ui, sim.player.eye(1.0), target.pos, view_proj);
+        let eye = sim.player.eye(1.0);
+        if sim.world.at(target.pos) == Some(Block::Pebbles) {
+            outline_pile(ui, eye, target.pos, view_proj);
+        } else {
+            outline(ui, eye, target.pos, view_proj);
+        }
     }
     ui.rect(middle.x - 4.0, middle.y, 9.0, 1.0, WHITE);
     ui.rect(middle.x, middle.y - 4.0, 1.0, 9.0, WHITE);
@@ -172,16 +178,53 @@ fn outline(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
         if (eye - face).dot(out.as_vec3()) <= 0.0 {
             continue;
         }
-        let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
-            let p = *view_proj * (face + (right * r + up * u).as_vec3() * 0.502).extend(1.0);
-            // Behind the eye, there's no such point on the screen.
-            (p.w > 0.01).then(|| Vec2::new(p.x / p.w + 1.0, 1.0 - p.y / p.w) / 2.0 * ui.size)
-        });
+        let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| face + (right * r + up * u).as_vec3() * 0.502);
         for i in 0..4 {
-            if let (Some(a), Some(b)) = (corners[i], corners[(i + 1) % 4]) {
-                ui.line(a, b, 1.0, [0, 0, 0, 150]);
+            edge(ui, corners[i], corners[(i + 1) % 4], view_proj);
+        }
+    }
+}
+
+/// The outline of each stone of a pile, as seen from the eye.
+fn outline_pile(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
+    let pile = Pile::at(pos);
+    let place = |p: Vec3| pos.as_vec3() + p / GRID as f32;
+    let filled = |cell: IVec3| pile.stone(cell).is_some();
+    let cells = (0..GRID.pow(3)).map(|i| IVec3::new(i % GRID, i / GRID % GRID, i / GRID / GRID));
+    for cell in cells.filter(|&c| filled(c)) {
+        let center = cell.as_vec3() + 0.5;
+        let faces_eye = |out: IVec3| (eye - place(center + out.as_vec3() * 0.5)).dot(out.as_vec3()) > 0.0;
+        for (out, right, up, _) in FACES {
+            if filled(cell + out) || !faces_eye(out) {
+                continue;
+            }
+            for (side, along) in [(right, up), (-right, up), (up, right), (-up, right)] {
+                // Only where the surface turns away from the eye.
+                if filled(cell + side) || filled(cell + side + out) || faces_eye(side) {
+                    continue;
+                }
+                let middle = center + (out + side).as_vec3() * 0.502;
+                let to_eye = eye - place(middle);
+                if pile.is_hit(place(middle), to_eye.normalize_or_zero(), to_eye.length()) {
+                    continue;
+                }
+                let half = along.as_vec3() * 0.5;
+                edge(ui, place(middle - half), place(middle + half), view_proj);
             }
         }
+    }
+}
+
+/// A line between two points in the world.
+fn edge(ui: &mut Painter, a: Vec3, b: Vec3, view_proj: &Mat4) {
+    let size = ui.size;
+    let on_screen = |p: Vec3| {
+        let p = *view_proj * p.extend(1.0);
+        // Behind the eye, there's no such point on the screen.
+        (p.w > 0.01).then(|| Vec2::new(p.x / p.w + 1.0, 1.0 - p.y / p.w) / 2.0 * size)
+    };
+    if let (Some(a), Some(b)) = (on_screen(a), on_screen(b)) {
+        ui.line(a, b, 1.0, [0, 0, 0, 150]);
     }
 }
 

@@ -3,6 +3,7 @@
 use crate::chunk::HEIGHT;
 use crate::item::Item;
 use crate::noise::hash;
+use crate::rocks::Pile;
 use crate::{Block, Input, Sim, TICK};
 use glam::{IVec3, Vec3};
 
@@ -62,31 +63,44 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     }
 }
 
+/// The cells that a ray enters, each with the one it comes from.
+pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<Item = (IVec3, IVec3)> {
+    let mut pos = from.floor().as_ivec3();
+    let step = direction.signum().as_ivec3();
+    let per_cell = direction.abs().max(Vec3::splat(1e-6)).recip();
+    // How far along the ray the next cell begins, for each axis.
+    let mut next = Vec3::ZERO;
+    for a in 0..3 {
+        let into = from[a] - pos[a] as f32;
+        next[a] = per_cell[a] * if step[a] > 0 { 1.0 - into } else { into };
+    }
+    std::iter::from_fn(move || {
+        let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b]))?;
+        if next[axis] > reach {
+            return None;
+        }
+        let front = pos;
+        pos[axis] += step[axis];
+        next[axis] += per_cell[axis];
+        Some((front, pos))
+    })
+}
+
 impl Sim {
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
-        let mut pos = eye.floor().as_ivec3();
-        let step = dir.signum().as_ivec3();
-        let per_block = dir.abs().max(Vec3::splat(1e-6)).recip();
-        // How far along the ray the next cell begins, for each axis.
-        let mut next = Vec3::ZERO;
-        for a in 0..3 {
-            let into = eye[a] - pos[a] as f32;
-            next[a] = per_block[a] * if step[a] > 0 { 1.0 - into } else { into };
-        }
-        loop {
-            let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b]))?;
-            if next[axis] > REACH {
-                return None;
-            }
-            let front = pos;
-            pos[axis] += step[axis];
-            next[axis] += per_block[axis];
-            if !matches!(self.world.at(pos)?, Block::Air | Block::Water) {
+        for (front, pos) in march(eye, dir, REACH) {
+            let hit = match self.world.at(pos)? {
+                Block::Air | Block::Water => false,
+                Block::Pebbles => Pile::at(pos).is_hit(eye, dir, REACH),
+                _ => true,
+            };
+            if hit {
                 return Some(Target { pos, front });
             }
         }
+        None
     }
 
     pub(crate) fn use_hands(&mut self, input: &Input) {
