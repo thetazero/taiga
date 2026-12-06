@@ -68,12 +68,12 @@ pub struct Camera {
 impl Camera {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one.
     pub fn of_player(sim: &Sim, lights: &Lights, t: f32) -> Self {
-        let eye = sim.player.eye(t);
+        let eye = sim.eye(t);
         let p = eye.floor().as_ivec3();
         let in_water = sim.world.block(p.x, p.y, p.z) == Some(Block::Water);
         Self {
             eye,
-            direction: sim.player.look_direction(),
+            direction: sim.look_direction(),
             underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
             daylight: daylight(sim.hour(), climate::winteriness(sim.time)),
             outdoors: lights.at(eye).sky,

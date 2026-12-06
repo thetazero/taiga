@@ -1,7 +1,7 @@
 //! Animals: deer and hares to hunt, and wolves that hunt the player.
 
 use crate::body::{Body, GAP, STEP};
-use crate::climate::{self, Season};
+use crate::climate::Season;
 use crate::generate;
 use crate::hands::march;
 use crate::item::Item;
@@ -374,9 +374,7 @@ fn hit_with(weapon: Option<Item>) -> (f32, f32) {
 impl Sim {
     /// Whether wolves hunt now: at night, and in storms.
     pub fn wolves_hunt(&self) -> bool {
-        let hour = self.hour();
-        let winter = climate::winteriness(self.time);
-        !(6.0 + 2.5 * winter..20.0 - 2.5 * winter).contains(&hour) || self.snowfall() > 0.6
+        self.is_night() || self.snowfall() > 0.6
     }
 
     /// Whether the player is in a closed room with a fire, which wolves don't break into.

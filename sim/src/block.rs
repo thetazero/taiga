@@ -1,3 +1,5 @@
+use glam::IVec3;
+
 /// Defines `Block`, with a name for each: what the player and save files call it.
 macro_rules! blocks {
     ($($(#[$doc:meta])* $block:ident = $name:literal,)*) => {
@@ -46,6 +48,16 @@ blocks! {
     /// Like a fence until it's opened.
     Gate = "fence gate",
     OpenGate = "open fence gate",
+    /// The foot of a bed, by which way its head is: in the order of `WAYS`. The first is also the item.
+    Bed = "bed",
+    BedEast = "bed to the east",
+    BedSouth = "bed to the south",
+    BedWest = "bed to the west",
+    /// The same for the head.
+    BedHead = "head of a bed",
+    BedHeadEast = "head of a bed to the east",
+    BedHeadSouth = "head of a bed to the south",
+    BedHeadWest = "head of a bed to the west",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
@@ -99,7 +111,33 @@ blocks! {
     FrozenBarley = "frozen barley",
 }
 
+/// North, east, south and west.
+const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
+
+/// Half of a bed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bed {
+    pub is_head: bool,
+    /// From the foot to the head.
+    pub way: IVec3,
+    /// From this half to the other.
+    pub to_other: IVec3,
+}
+
 impl Block {
+    pub fn bed(self) -> Option<Bed> {
+        let i = (self as usize).checked_sub(Block::Bed as usize).filter(|&i| i < 2 * WAYS.len())?;
+        let (is_head, way) = (i >= WAYS.len(), WAYS[i % WAYS.len()]);
+        Some(Bed { is_head, way, to_other: if is_head { -way } else { way } })
+    }
+
+    /// Half of a bed whose head is that way from its foot.
+    pub(crate) fn of_bed(is_head: bool, way: IVec3) -> Self {
+        let first = if is_head { Block::BedHead } else { Block::Bed };
+        let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
+        Self::ALL[first as usize + i]
+    }
+
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|b| b.name() == name)
     }
@@ -108,6 +146,7 @@ impl Block {
     pub fn is_solid(self) -> bool {
         !(matches!(self, Block::Air | Block::Water | Block::OpenDoor | Block::OpenGate)
             || self.is_campfire()
+            || self.bed().is_some()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -156,6 +195,8 @@ impl Block {
             Block::TallGrass1 => 0.3,
             Block::TallGrass2 => 0.6,
             Block::TallGrassTop4 => 0.5,
+            // Not level with snow around it, which would flicker.
+            _ if self.bed().is_some() => 0.53,
             _ => self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0),
         }
     }
@@ -166,6 +207,7 @@ impl Block {
             Some((layers, false)) if layers < 8 => f32::from(trodden(layers)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
+            None if self.bed().is_some() => 0.5,
             None => f32::from(u8::from(self.is_solid())),
         }
     }
@@ -215,6 +257,7 @@ impl Block {
     pub fn stands_in_snow(self) -> bool {
         let grass = self.is_tall_grass() || self.snowy_grass().is_some();
         self.in_fence()
+            || self.bed().is_some()
             || matches!(self, Block::OpenDoor | Block::Campfire)
             || (self.is_plant() && !grass && self != Block::Sticks)
     }

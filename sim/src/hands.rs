@@ -27,7 +27,8 @@ pub struct Hands {
     pub progress: f32,
     /// The tool that what's being dug can't be dug without, if it's missing.
     pub needs: Option<Item>,
-    use_held: bool,
+    /// Whether the button was down.
+    pub(crate) use_held: bool,
     until_next_use: f32,
     until_next_hit: f32,
 }
@@ -52,6 +53,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         // Meant to be hopeless by hand.
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
         Block::SpruceLog | Block::BirchLog => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
+        _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         Block::Planks => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
@@ -86,6 +88,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
             let stick = u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
         }
+        _ if block.bed().is_some() => vec![(Item::Block(Block::Bed), 1)],
         Block::OpenDoor => vec![(Item::Block(Block::Door), 1)],
         Block::OpenGate => vec![(Item::Block(Block::Gate), 1)],
         Block::LitCampfire => vec![(Item::Block(Block::Campfire), 1)],
@@ -150,9 +153,11 @@ impl Sim {
                 Block::Pebbles | Block::Sticks => {
                     Litter::at(&self.world, pos).is_some_and(|l| l.is_hit(eye, dir, REACH))
                 }
-                _ if block.is_thin_snow() || block.is_tall_grass() => {
+                _ if block.is_thin_snow() || block.is_tall_grass() || block.bed().is_some() => {
                     // Over the top of it, or down onto it, or into its side.
-                    let top = pos.y as f32 + block.height();
+                    let snow = Block::of_snow(self.world.buried(pos), false);
+                    let snow = if snow == Block::Air { 0.0 } else { snow.height() };
+                    let top = pos.y as f32 + block.height().max(snow);
                     let height_at = |t: f32| eye.y + dir.y * t;
                     if height_at(enters) >= top {
                         front = pos + IVec3::Y;
@@ -285,6 +290,12 @@ impl Sim {
                 }
                 return;
             }
+            if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
+                if pressed {
+                    self.go_to_sleep(pos);
+                }
+                return;
+            }
             if block == Block::LitCampfire && held == Some(Item::RawMeat) {
                 if pressed && self.inventory.take(Item::RawMeat, 1) {
                     self.inventory.add(Item::RoastMeat, 1);
@@ -348,6 +359,12 @@ impl Sim {
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| matches!(b, Block::Air | Block::Water) || b.is_plant() || b.is_thin_snow();
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
+            return;
+        }
+        if block == Block::Bed {
+            if self.inventory.count(Item::Block(block)) > 0 && self.place_bed(pos) {
+                self.inventory.take(Item::Block(block), 1);
+            }
             return;
         }
         if block.is_solid() && self.is_occupied(pos, block) {

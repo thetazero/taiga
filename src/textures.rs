@@ -51,6 +51,10 @@ enum Layer {
     DarkFur,
     FenceIcon,
     GateIcon,
+    BedIcon,
+    Straw,
+    Blanket,
+    Linen,
     TallGrass1,
     TallGrass2,
     TallGrass3,
@@ -79,7 +83,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 64] = [
+const LAYERS: [Layer; 68] = [
     Water,
     Stone,
     Gravel,
@@ -123,6 +127,10 @@ const LAYERS: [Layer; 64] = [
     DarkFur,
     FenceIcon,
     GateIcon,
+    BedIcon,
+    Straw,
+    Blanket,
+    Linen,
     TallGrass1,
     TallGrass2,
     TallGrass3,
@@ -170,6 +178,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Fence | Block::Gate | Block::OpenGate => Planks,
         Block::Door | Block::OpenDoor => Door,
+        _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         Block::LitCampfire => Fire,
         Block::BerryBush => BerryBush,
@@ -228,6 +237,11 @@ pub fn crumbling(block: Block, above: Block) -> Option<u8> {
 /// The texture that turns yellow in autumn.
 pub const TURNING: u8 = BirchLeaves as u8;
 
+/// What beds are made of.
+pub const STRAW: u8 = Straw as u8;
+pub const BLANKET: u8 = Blanket as u8;
+pub const LINEN: u8 = Linen as u8;
+
 /// Of hares, deer and wolves, and pale and dark.
 pub const FUR: [u8; 5] = [HareFur as u8, DeerFur as u8, WolfFur as u8, PaleFur as u8, DarkFur as u8];
 
@@ -236,6 +250,7 @@ pub fn icon(item: Item) -> u8 {
     let layer = match item {
         Item::Block(Block::Fence) => FenceIcon,
         Item::Block(Block::Gate) => GateIcon,
+        Item::Block(Block::Bed) => BedIcon,
         Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
@@ -272,6 +287,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         GateIcon => ["", "b      b", "bBBBBBBb", "b  bb  b", "b  bb  b", "bBBBBBBb", "b      b", "b      b"],
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
+        BedIcon => ["", "b       ", "b       ", "bcc    b", "bccGgGgb", "bMMgGgGb", "bBBBBBBb", "b      b"],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
         Fiber => ["", " G   G  ", "  G G g ", "  gGGg  ", "  MMMM  ", "  gGGg  ", " g G gG ", " G g  G "],
@@ -513,6 +529,15 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 _ if brace => rough([104, 76, 48], 0.06),
                 _ => rough([134, 98, 62], 0.08),
             }
+        }
+        Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),
+        Linen => rough([214, 204, 178], 0.05),
+        Blanket => {
+            // Woven, with stripes both ways.
+            let weave = if (x + y) % 2 == 0 { 1.0 } else { 0.9 };
+            let stripes = u8::from(x % 8 == 3) + u8::from(y % 8 == 3);
+            let color = [[92, 104, 62], [150, 132, 78], [186, 164, 98]][usize::from(stripes)];
+            shade(rough(color, 0.06), weave)
         }
         Cracks => return [0, 0, 0, cracks_when(x, y).map_or(255, |when| (when * 255.0) as u8)],
         Water => return [46, 74, 90, 175],
