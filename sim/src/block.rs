@@ -68,6 +68,14 @@ blocks! {
     Packed7 = "7 packed snow layers",
     /// Trodden, or built with.
     PackedSnow = "packed snow",
+    /// Stages of growth, in order. The last two are two blocks high.
+    TallGrass1 = "sprouting grass",
+    TallGrass2 = "short grass",
+    TallGrass3 = "tall grass",
+    TallGrass4 = "taller grass",
+    TallGrass5 = "seeding grass",
+    TallGrassTop4 = "top of taller grass",
+    TallGrassTop5 = "top of seeding grass",
 }
 
 impl Block {
@@ -118,7 +126,12 @@ impl Block {
 
     /// How much of its cell it fills, from the bottom, to the eye.
     pub fn height(self) -> f32 {
-        self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0)
+        match self {
+            Block::TallGrass1 => 0.3,
+            Block::TallGrass2 => 0.6,
+            Block::TallGrassTop4 => 0.5,
+            _ => self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0),
+        }
     }
 
     /// How high the player stands on it: 0 if they don't. They sink into loose snow.
@@ -149,7 +162,7 @@ impl Block {
 
     /// Small things that lie or grow on the ground.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles)
+        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles) || self.is_tall_grass()
     }
 
     /// Whether it completely hides what's behind it.

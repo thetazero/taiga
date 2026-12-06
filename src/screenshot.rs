@@ -22,6 +22,8 @@ pub struct Options {
     hour: Option<f32>,
     /// Layers of snow on the ground.
     snow: Option<f32>,
+    /// Hours that grass has been growing.
+    grass: Option<f64>,
     hud: Option<Screen>,
     /// What they are, where, and which way they look, in degrees.
     animals: Vec<(Kind, f32, f32, f32)>,
@@ -50,6 +52,7 @@ impl Options {
                         options.animals.push((Kind::named(kind)?, place.0, place.1, place.2));
                     }
                 }
+                "--grass" => options.grass = Some(value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
@@ -77,6 +80,9 @@ pub fn take(options: &Options) {
     }
     if let Some(layers) = options.snow {
         sim.world.snow_cover = layers;
+    }
+    if let Some(hours) = options.grass {
+        sim.world.grass_age = hours / 24.0 * DAY;
     }
     if let Some((x, z)) = options.at {
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));

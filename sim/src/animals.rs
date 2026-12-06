@@ -613,8 +613,11 @@ impl World {
     fn break_block(&mut self, p: IVec3) -> IVec3 {
         self.set(p, Block::Air);
         let above = p + IVec3::Y;
-        if self.at(above).is_some_and(|b| b.is_plant() || b.is_thin_snow()) {
-            self.set(above, Block::Air);
+        let mut lying = above;
+        // Grass can be two blocks high.
+        while self.at(lying).is_some_and(|b| b.is_plant() || b.is_thin_snow()) {
+            self.set(lying, Block::Air);
+            lying += IVec3::Y;
         }
         above
     }

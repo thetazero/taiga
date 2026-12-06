@@ -52,6 +52,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air | Block::Water => vec![],
+        _ if block.is_tall_grass() => vec![],
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
@@ -111,7 +112,7 @@ impl Sim {
             let hit = match block {
                 Block::Air | Block::Water => false,
                 Block::Pebbles => Rocks::at(pos).is_hit(eye, dir, REACH),
-                _ if block.is_thin_snow() => {
+                _ if block.is_thin_snow() || block.is_tall_grass() => {
                     // Over the top of it, or down onto it, or into its side.
                     let top = pos.y as f32 + block.height();
                     let height_at = |t: f32| eye.y + dir.y * t;
@@ -179,6 +180,8 @@ impl Sim {
             None if block == Block::BerryBush => Block::BareBush,
             None => Block::Air,
         };
+        // All of it, whichever part was cut.
+        let pos = if block.is_grass_top() { pos - IVec3::Y } else { pos };
         self.world.set(pos, left);
         self.fires.remove(&pos);
         let above = pos + IVec3::Y;
@@ -217,7 +220,7 @@ impl Sim {
                 }
                 return;
             }
-            if pressed && block.is_plant() && block != Block::BareBush {
+            if pressed && block.is_plant() && block != Block::BareBush && !block.is_tall_grass() {
                 return self.gather(pos, block);
             }
         }
@@ -231,7 +234,12 @@ impl Sim {
         }
     }
 
-    fn place(&mut self, block: Block, target: Target) {
+    fn place(&mut self, block: Block, mut target: Target) {
+        // In place of grass, on the ground it grows on.
+        if let Some(grass) = self.world.at(target.pos).filter(|b| b.is_tall_grass()) {
+            target.pos.y -= i32::from(grass.is_grass_top());
+            target.front = target.pos;
+        }
         if block == Block::Snow1 {
             return self.place_layer(target);
         }
@@ -260,7 +268,12 @@ impl Sim {
         let on_snow = self.world.at(target.pos).is_some_and(Block::is_thin_snow);
         let pos = if on_snow { target.pos } else { target.front };
         let block = match self.world.at(pos) {
-            Some(Block::Air) if self.world.at(pos - IVec3::Y).is_some_and(Block::is_solid) => Block::Snow1,
+            Some(b)
+                if (b == Block::Air || b.is_tall_grass())
+                    && self.world.at(pos - IVec3::Y).is_some_and(Block::is_solid) =>
+            {
+                Block::Snow1
+            }
             Some(b) if b.is_thin_snow() => {
                 let (layers, packed) = b.snow().expect("it's snow");
                 Block::of_snow(layers + 1, packed)
