@@ -115,6 +115,11 @@ pub fn paint(sim: &Sim, screen: Screen, size: (u32, u32), view_proj: &Mat4) -> V
     if sim.death.is_none() && screen == Screen::Playing {
         aim(&mut ui, sim, view_proj);
     }
+    // A flash of red where a wolf bit.
+    let pain = (1.0 - sim.animals.since_bite / 0.5).max(0.0);
+    if pain > 0.0 && sim.death.is_none() {
+        ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [150, 0, 0, (pain * 110.0) as u8]);
+    }
     vitals(&mut ui, sim);
     hotbar(&mut ui, sim, &layout, open);
     let middle = (ui.size.y / 2.0).round();
@@ -134,7 +139,11 @@ pub fn paint(sim: &Sim, screen: Screen, size: (u32, u32), view_proj: &Mat4) -> V
 /// The crosshair, and an outline of what it's on.
 fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
     let middle = (ui.size / 2.0).floor();
-    if let Some(target) = sim.target() {
+    if sim.animal_in_reach().is_some() {
+        // It would be hit, rather than what's behind it.
+        ui.rect(middle.x - 5.0, middle.y - 1.0, 11.0, 3.0, RED);
+        ui.rect(middle.x - 1.0, middle.y - 5.0, 3.0, 11.0, RED);
+    } else if let Some(target) = sim.target() {
         let (eye, block) = (sim.player.eye(1.0), sim.world.at(target.pos));
         if block == Some(Block::Pebbles) {
             outline_rocks(ui, eye, target.pos, view_proj);
@@ -224,9 +233,9 @@ fn vitals(ui: &mut Painter, sim: &Sim) {
 
 /// A slot and the gap after it.
 const SLOT: f32 = 26.0;
-const RECIPE: Vec2 = Vec2::new(392.0, 20.0);
+const RECIPE: Vec2 = Vec2::new(392.0, 18.0);
 /// From one recipe to the next.
-const RECIPE_ROW: f32 = 22.0;
+const RECIPE_ROW: f32 = 18.0;
 const PANEL: Color = [14, 18, 22, 252];
 
 /// Where things are, in a window of some size.
@@ -359,10 +368,10 @@ fn crafting(ui: &mut Painter, sim: &Sim, layout: &Layout, selected: usize) {
         if i == selected {
             ui.boxed(at, RECIPE, None, [70, 80, 60, 255]);
         }
-        ui.boxed(at + Vec2::new(6.0, 2.0), Vec2::splat(16.0), Some(textures::icon(recipe.makes.0)), [255; 4]);
-        ui.text(at.x + 30.0, at.y + 6.0, &amount(recipe.makes), color);
+        ui.boxed(at + Vec2::new(6.0, 1.0), Vec2::splat(16.0), Some(textures::icon(recipe.makes.0)), [255; 4]);
+        ui.text(at.x + 30.0, at.y + 5.0, &amount(recipe.makes), color);
         let needs: Vec<_> = recipe.needs.iter().map(|&n| amount(n)).collect();
-        ui.text(at.x + 186.0, at.y + 6.0, &format!("from {}", needs.join(", ")), color);
+        ui.text(at.x + 186.0, at.y + 5.0, &format!("from {}", needs.join(", ")), color);
     }
 }
 

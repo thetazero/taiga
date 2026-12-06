@@ -99,7 +99,7 @@ impl World {
     }
 
     /// Whether the player put this block here.
-    fn is_placed(&self, p: IVec3) -> bool {
+    pub(crate) fn is_placed(&self, p: IVec3) -> bool {
         let changes = self.changes.get(&ChunkPos::of_block(p.x, p.z));
         changes.and_then(|c| c.get(&p)).is_some_and(|b| b.is_solid() && !b.is_snow())
     }
@@ -203,7 +203,7 @@ impl World {
             for (i, factor) in factors.into_iter().enumerate() {
                 let p = under + side * (i as i32 + 1);
                 if wall(p + IVec3::Y) {
-                    if wall(p + IVec3::Y * 2) {
+                    if wall(p + IVec3::Y * 2) || self.at(p + IVec3::Y) == Some(Block::Fence) {
                         most = most.max(factor);
                     }
                     break;

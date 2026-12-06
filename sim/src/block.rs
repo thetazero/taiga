@@ -40,6 +40,8 @@ blocks! {
     BirchLeaves = "birch leaves",
     Planks = "planks",
     Door = "door",
+    /// Too high to jump over, for anything but a wolf.
+    Fence = "fence",
     OpenDoor = "open door",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
@@ -124,6 +126,7 @@ impl Block {
         match self.snow() {
             Some((layers, false)) if layers < 8 => f32::from(trodden(layers)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
+            None if self == Block::Fence => 1.5,
             None => f32::from(u8::from(self.is_solid())),
         }
     }
@@ -151,7 +154,7 @@ impl Block {
 
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
-        self.is_solid() && !self.is_leaves()
+        self.is_solid() && !self.is_leaves() && self != Block::Fence
     }
 }
 

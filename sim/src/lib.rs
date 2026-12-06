@@ -1,13 +1,16 @@
 //! The simulation: blocks, the world and the player, and what keeps them alive. It knows nothing about
 //! graphics; the renderer reads it.
 
+pub mod animals;
 pub mod block;
+mod body;
 pub mod chunk;
 pub mod generate;
 pub mod hands;
 pub mod heat;
 pub mod item;
 pub mod noise;
+mod paths;
 pub mod player;
 pub mod rocks;
 mod save;
@@ -16,6 +19,7 @@ pub mod vitals;
 mod water;
 pub mod world;
 
+pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use chunk::{Chunk, ChunkPos};
 pub use hands::{Hands, Target};
@@ -48,6 +52,7 @@ pub struct Sim {
     pub inventory: Inventory,
     pub heat: Heat,
     pub hands: Hands,
+    pub animals: Animals,
     /// Campfires that are burning, and for how many more seconds.
     pub fires: HashMap<IVec3, f32>,
     /// What the player died of, if they're dead.
@@ -73,6 +78,7 @@ impl Sim {
             inventory: Inventory::default(),
             heat: Heat::default(),
             hands: Hands::default(),
+            animals: Animals::default(),
             fires: HashMap::new(),
             death: None,
             treading: None,
@@ -93,7 +99,7 @@ impl Sim {
     /// Advance by one `TICK`.
     pub fn tick(&mut self, input: &Input) {
         if self.death.is_some() {
-            self.player.previous_pos = self.player.pos;
+            self.hold_still();
             self.world.stream(ChunkPos::containing(self.player.pos));
             return;
         }
@@ -106,6 +112,7 @@ impl Sim {
         self.world.stream(ChunkPos::containing(self.player.pos));
         self.tread();
         self.use_hands(input);
+        self.tick_animals(input);
         self.burn();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
@@ -117,7 +124,17 @@ impl Sim {
         self.heat.in_water = self.player.in_water(&self.world);
         let smoke = self.heat.room().is_ok_and(|room| room.is_smoky());
         let running = input.run && input.walk != glam::Vec2::ZERO;
-        self.death = self.vitals.tick(self.heat.felt(), smoke, running);
+        self.death = if self.vitals.health <= 0.0 {
+            Some(animals::KILLED_BY_WOLVES)
+        } else {
+            self.vitals.tick(self.heat.felt(), smoke, running)
+        };
+    }
+
+    /// For drawing while time stands still.
+    pub fn hold_still(&mut self) {
+        self.player.previous_pos = self.player.pos;
+        self.animals.hold_still();
     }
 
     /// How hard it's snowing, 0 to 1.
@@ -161,6 +178,7 @@ impl Sim {
         self.inventory = Inventory::default();
         self.heat = Heat::default();
         self.hands = Hands::default();
+        self.animals.reset();
         self.death = None;
         self.treading = None;
         let days = ((self.time - MORNING) / DAY).floor() + 1.0;

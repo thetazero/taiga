@@ -142,6 +142,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::OpenDoor {
         return add_open_door(mesh, blocks, origin, p);
     }
+    if block == Block::Fence {
+        return add_fence(mesh, blocks, origin, p);
+    }
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
         if front.is_opaque() || (is_water && front == Block::Water) {
@@ -279,6 +282,43 @@ fn add_rocks(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
                 }
             }
         }
+    }
+}
+
+/// A post, and rails to what's next to it.
+fn add_fence(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let base = (origin + p).as_vec3();
+    let light = plain_light(blocks, p);
+    let layer = textures::layer(Block::Fence, 0);
+    let mut add = |min: Vec3, max: Vec3| add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
+    add(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, 1.0, 0.625));
+    for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        let next = blocks.get(p + side);
+        if next == Block::Fence || next.is_opaque() {
+            let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
+            for y in [0.35, 0.75] {
+                let (a, b) = (Vec3::new(0.5, y, 0.5) + side * 0.125, Vec3::new(0.5, y + 0.15, 0.5) + side * 0.5);
+                add(a.min(b) - across, a.max(b) + across);
+            }
+        }
+    }
+}
+
+/// A box from corner to corner, put in the world by `place`.
+pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, light: f32, place: impl Fn(Vec3) -> Vec3) {
+    let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
+    for (face, right, up, face_light) in FACES {
+        let pixels = |along: IVec3| ((half * along.as_vec3()).length() * 32.0).round().clamp(1.0, 16.0) as u8;
+        let (width, height) = (pixels(right), pixels(up));
+        out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| Vertex {
+            pos: place(center + half * (face + right * r + up * u).as_vec3()).to_array(),
+            tex: [
+                if r > 0 { width } else { 0 },
+                if u < 0 { height } else { 0 },
+                layer,
+                (light * face_light * 255.0) as u8,
+            ],
+        }));
     }
 }
 

@@ -4,7 +4,8 @@ use crate::hud::{self, Open, Screen};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
-use taiga_sim::{DAY, Input, Player, Sim};
+use taiga_sim::animals::Kind;
+use taiga_sim::{Animal, DAY, Input, Player, Sim};
 
 const WIDTH: u32 = 1600;
 const HEIGHT: u32 = 900;
@@ -22,6 +23,8 @@ pub struct Options {
     /// Layers of snow on the ground.
     snow: Option<f32>,
     hud: Option<Screen>,
+    /// What they are, where, and which way they look, in degrees.
+    animals: Vec<(Kind, f32, f32, f32)>,
 }
 
 impl Options {
@@ -40,6 +43,13 @@ impl Options {
                 "--save" => options.save = Some(value.clone()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--snow" => options.snow = Some(value.parse().ok()?),
+                "--animals" => {
+                    for animal in value.split(';') {
+                        let [kind, x, z, yaw] = animal.split(',').collect::<Vec<_>>()[..] else { return None };
+                        let place = (x.parse().ok()?, z.parse().ok()?, yaw.parse().ok()?);
+                        options.animals.push((Kind::named(kind)?, place.0, place.1, place.2));
+                    }
+                }
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
@@ -71,6 +81,10 @@ pub fn take(options: &Options) {
     if let Some((x, z)) = options.at {
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));
     }
+    if !options.animals.is_empty() {
+        sim.animals.spawning = false;
+        sim.animals.all.clear();
+    }
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
 
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
@@ -82,6 +96,20 @@ pub fn take(options: &Options) {
             break;
         }
         std::thread::sleep(Duration::from_millis(2));
+    }
+    // Now, so that they're where they were put.
+    for &(kind, x, z, yaw) in &options.animals {
+        let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
+        let near = sim.player.pos.y as i32;
+        // The ground near the player's height, rather than the top of a tree.
+        let ground = (near - 12..near + 4).rev().find(|&y| {
+            let height = |y| sim.world.standing_height(cell_x, y, cell_z);
+            height(y) > 0.0 && height(y + 1) == 0.0
+        });
+        let y = ground.map_or(sim.player.pos.y, |y| y as f32 + sim.world.standing_height(cell_x, y, cell_z));
+        let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
+        animal.yaw = yaw.to_radians();
+        sim.animals.all.push(animal);
     }
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
 
