@@ -41,6 +41,15 @@ enum Layer {
     Pick,
     Shovel,
     PackedSnow,
+    Spear,
+    RawMeat,
+    RoastMeat,
+    HareFur,
+    DeerFur,
+    WolfFur,
+    PaleFur,
+    DarkFur,
+    FenceIcon,
     TallGrass1,
     TallGrass2,
     TallGrass3,
@@ -48,6 +57,14 @@ enum Layer {
     TallGrass5,
     TallGrassTop4,
     TallGrassTop5,
+    Grain,
+    Flatbread,
+    Soil,
+    Barley1,
+    Barley2,
+    Barley3,
+    RipeBarley,
+    FrozenBarley,
 }
 
 use Layer::*;
@@ -55,7 +72,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 40] = [
+const LAYERS: [Layer; 57] = [
     Water,
     Stone,
     Gravel,
@@ -89,6 +106,15 @@ const LAYERS: [Layer; 40] = [
     Pick,
     Shovel,
     PackedSnow,
+    Spear,
+    RawMeat,
+    RoastMeat,
+    HareFur,
+    DeerFur,
+    WolfFur,
+    PaleFur,
+    DarkFur,
+    FenceIcon,
     TallGrass1,
     TallGrass2,
     TallGrass3,
@@ -96,6 +122,14 @@ const LAYERS: [Layer; 40] = [
     TallGrass5,
     TallGrassTop4,
     TallGrassTop5,
+    Grain,
+    Flatbread,
+    Soil,
+    Barley1,
+    Barley2,
+    Barley3,
+    RipeBarley,
+    FrozenBarley,
 ];
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
@@ -120,7 +154,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::SpruceLeaves => SpruceLeaves,
         Block::BirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
-        Block::Planks => Planks,
+        Block::Planks | Block::Fence => Planks,
         Block::Door | Block::OpenDoor => Door,
         Block::Campfire => Campfire,
         Block::LitCampfire => Fire,
@@ -135,6 +169,12 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::TallGrass5 => TallGrass5,
         Block::TallGrassTop4 => TallGrassTop4,
         Block::TallGrassTop5 => TallGrassTop5,
+        Block::Soil => pick(Soil, Dirt, Dirt),
+        Block::Barley1 => Barley1,
+        Block::Barley2 => Barley2,
+        Block::Barley3 => Barley3,
+        Block::RipeBarley => RipeBarley,
+        Block::FrozenBarley => FrozenBarley,
         _ => match block.snow() {
             Some((_, true)) => PackedSnow,
             _ => Snow,
@@ -146,9 +186,16 @@ pub fn layer(block: Block, up: i32) -> u8 {
 /// The texture that glows.
 pub const FIRE: u8 = Fire as u8;
 
+/// The texture that turns yellow in autumn.
+pub const TURNING: u8 = BirchLeaves as u8;
+
+/// Of hares, deer and wolves, and pale and dark.
+pub const FUR: [u8; 5] = [HareFur as u8, DeerFur as u8, WolfFur as u8, PaleFur as u8, DarkFur as u8];
+
 /// The picture of an item.
 pub fn icon(item: Item) -> u8 {
     let layer = match item {
+        Item::Block(Block::Fence) => FenceIcon,
         Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
@@ -157,6 +204,11 @@ pub fn icon(item: Item) -> u8 {
         Item::Axe => Axe,
         Item::Pick => Pick,
         Item::Shovel => Shovel,
+        Item::Spear => Spear,
+        Item::RawMeat => RawMeat,
+        Item::RoastMeat => RoastMeat,
+        Item::Grain => Grain,
+        Item::Flatbread => Flatbread,
     };
     layer as u8
 }
@@ -175,6 +227,12 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Axe => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
+        RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
+        RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
+        Grain => ["", "   y    ", "  yM y  ", "  M yM  ", " y  M y ", " My  yM ", "  M  M  ", ""],
+        Flatbread => ["", "", "  MMMM  ", " McMMmM ", "MMMmMMcM", "mMcMMMMm", " mmmmmm ", ""],
         _ => return None,
     })
 }
@@ -247,7 +305,7 @@ fn halve(image: &Image, thin: bool) -> Image {
         .collect()
 }
 
-/// The stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
+/// For grass and barley: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
 fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
     Some(match layer {
         TallGrass1 => (0, 0),
@@ -257,11 +315,16 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
         TallGrassTop4 => (3, 16),
         TallGrass5 => (4, 0),
         TallGrassTop5 => (4, 16),
+        Barley1 => (5, 0),
+        Barley2 => (6, 0),
+        Barley3 => (7, 0),
+        RipeBarley => (8, 0),
+        FrozenBarley => (9, 0),
         _ => return None,
     })
 }
 
-/// Blades of grass at a stage of growth, from the roots up.
+/// Blades of grass, or from 5 up of barley, at a stage of growth, from the roots up.
 fn blades(stage: usize, x: i32, up: i32) -> Option<[u8; 3]> {
     // How tall, how many, and the colors of roots and tips.
     let (tall, count, roots, tips) = [
@@ -270,8 +333,18 @@ fn blades(stage: usize, x: i32, up: i32) -> Option<[u8; 3]> {
         (16.0, 9, [60, 86, 42], [116, 146, 72]),
         (24.0, 9, [62, 84, 42], [136, 148, 80]),
         (32.0, 9, [72, 84, 44], [170, 156, 94]),
+        (5.0, 6, [70, 120, 40], [120, 190, 70]),
+        (9.0, 7, [64, 112, 38], [112, 178, 64]),
+        (14.0, 8, [70, 112, 40], [132, 178, 70]),
+        (16.0, 8, [150, 124, 56], [214, 178, 88]),
+        (12.0, 7, [112, 118, 122], [176, 190, 204]),
     ][stage];
-    let is_seeding = stage == 4;
+    // The shortest with seeds, how far up those are, and their color.
+    let seeds = match stage {
+        4 => Some((25.0, 0.78, [158.0, 132.0, 86.0])),
+        8 => Some((0.0, 0.6, [226.0, 182.0, 84.0])),
+        _ => None,
+    };
     (0..count).rev().find_map(|i| {
         let random = |salt: u32| hash01(0x6A55 + salt, i, stage as i32);
         let height = tall * if i == 0 { 1.0 } else { 0.5 + 0.5 * random(0) };
@@ -282,7 +355,8 @@ fn blades(stage: usize, x: i32, up: i32) -> Option<[u8; 3]> {
         let root = (i as f32 + 0.2 + 0.6 * random(1)) / count as f32 * 12.0 + 2.0;
         let lean = (random(2) - 0.5) * (4.0 + tall * 0.2);
         let middle = root + lean * along * along;
-        let is_head = is_seeding && height > 25.0 && along > 0.78;
+        let head = seeds.filter(|s| height > s.0 && along > s.1);
+        let is_head = head.is_some();
         // Thicker at the bottom, and at the seeds.
         let width = if is_head || along < 0.25 { 2.0 } else { 1.0 };
         if !(0.0..width).contains(&(x as f32 + 0.5 - middle + width / 2.0)) {
@@ -290,7 +364,7 @@ fn blades(stage: usize, x: i32, up: i32) -> Option<[u8; 3]> {
         }
         let color = std::array::from_fn(|c| roots[c] as f32 + (tips[c] as f32 - roots[c] as f32) * up as f32 / tall);
         let shade = if is_head { 0.75 + 0.4 * hash01(0x5EED, x, up) } else { 0.85 + 0.3 * random(3) };
-        let color: [f32; 3] = if is_head { [158.0, 132.0, 86.0] } else { color };
+        let color: [f32; 3] = head.map_or(color, |h| h.2);
         Some(color.map(|c| (c * shade).min(255.0) as u8))
     })
 }
@@ -354,6 +428,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(rough([132, 124, 116], 0.14), 0.75 + 0.45 * pebble)
         }
         Dirt => dirt(),
+        Soil => shade(rough([88, 62, 42], 0.16), if y % 4 < 2 { 0.75 } else { 1.05 }),
         GrassTop => rough([94, 116, 70], 0.16),
         GrassSide => over_dirt(GrassTop),
         NeedlesTop => {
@@ -394,6 +469,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             Some(color) => color,
             None => return [0; 4],
         },
+        HareFur => rough([150, 124, 98], 0.12),
+        DeerFur => rough([128, 88, 56], 0.1),
+        WolfFur => rough([98, 98, 102], 0.16),
+        PaleFur => rough([206, 198, 184], 0.06),
+        DarkFur => rough([44, 38, 36], 0.12),
         _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]

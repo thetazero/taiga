@@ -1,0 +1,692 @@
+//! Animals: deer and hares to hunt, and wolves that hunt the player.
+
+use crate::body::{Body, GAP, STEP};
+use crate::climate::{self, Season};
+use crate::generate;
+use crate::hands::march;
+use crate::item::Item;
+use crate::noise::hash01;
+use crate::paths::{Paths, chew_time};
+use crate::player::{GRAVITY, Input};
+use crate::{Block, ChunkPos, DAY, Sim, TICK, World};
+use glam::{IVec3, Vec3};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
+
+/// How much health a bite takes, and how long a wolf backs off after one, in seconds.
+const BITE: f32 = 11.0;
+const BACK_OFF: f32 = 1.3;
+/// How far a wolf bites, from its middle.
+const BITE_REACH: f32 = 1.15;
+/// Below this much health, a wolf gives up.
+const WOLF_GIVES_UP: f32 = 18.0;
+/// Seconds between packs.
+const PACK_INTERVAL: f64 = 0.25 * DAY;
+/// Animals farther than this from the player are gone.
+const GONE: f32 = 90.0;
+/// Seconds between chances for prey to turn up.
+const PREY_INTERVAL: f32 = 12.0;
+/// How much prey there is around the player, and how much when snow lies deep.
+const PREY: usize = 9;
+const SNOW_PREY: usize = 4;
+/// The same for all of winter, when food is scarce.
+const WINTER_PREY_INTERVAL: f32 = 400.0;
+const WINTER_PREY: usize = 1;
+/// How far off prey smells crops, and about how long it takes to eat one, in seconds.
+const SMELLS_CROPS: f32 = 10.0;
+const EATS_CROP: f32 = 4.0;
+/// Seconds that prey can run before it tires.
+const STAMINA: f32 = 6.0;
+/// Ticks between looking for a way to the player.
+const PATH_TICKS: u32 = 40;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    Hare,
+    Deer,
+    Wolf,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 3] = [Kind::Hare, Kind::Deer, Kind::Wolf];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Hare => "hare",
+            Kind::Deer => "deer",
+            Kind::Wolf => "wolf",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// Width and height.
+    pub fn size(self) -> (f32, f32) {
+        match self {
+            Kind::Hare => (0.4, 0.5),
+            Kind::Deer => (0.8, 1.5),
+            Kind::Wolf => (0.6, 0.9),
+        }
+    }
+
+    pub fn health(self) -> f32 {
+        match self {
+            Kind::Hare => 8.0,
+            Kind::Deer => 45.0,
+            Kind::Wolf => 50.0,
+        }
+    }
+
+    fn meat(self) -> u32 {
+        match self {
+            Kind::Hare => 1,
+            Kind::Deer => 4,
+            Kind::Wolf => 2,
+        }
+    }
+
+    /// Blocks per second, at most. The player runs at 7.
+    fn speed(self) -> f32 {
+        match self {
+            Kind::Hare => 8.5,
+            Kind::Deer => 8.0,
+            Kind::Wolf => 7.6,
+        }
+    }
+
+    /// A wolf gets two blocks up; others one, but not over a fence.
+    fn jump_speed(self) -> f32 {
+        if self == Kind::Wolf { 11.0 } else { 8.6 }
+    }
+
+    /// How much each layer of loose snow slows it down.
+    fn slowed(self) -> f32 {
+        match self {
+            Kind::Hare => 0.02,
+            Kind::Deer => 0.06,
+            Kind::Wolf => 0.035,
+        }
+    }
+}
+
+pub struct Animal {
+    pub kind: Kind,
+    /// The middle of its bottom.
+    pub pos: Vec3,
+    /// Where it was a tick ago, for drawing in between.
+    pub previous_pos: Vec3,
+    pub velocity: Vec3,
+    /// Radians, like the player's.
+    pub yaw: f32,
+    pub health: f32,
+    /// How far it has walked, for moving its legs.
+    pub walked: f32,
+    /// How long ago it was hit, in seconds.
+    pub since_hit: f32,
+    on_ground: bool,
+    /// Whether something was in its way last tick.
+    blocked: bool,
+    /// Where it's going, if it isn't after or away from something.
+    heading: f32,
+    /// Seconds until it picks another heading.
+    until_turn: f32,
+    /// Seconds that it keeps running away, or for a wolf, backs off.
+    fear: f32,
+    stamina: f32,
+    /// Where a wolf goes next on its way to the player, and for how many seconds it has.
+    next: Option<(IVec3, f32)>,
+}
+
+impl Animal {
+    pub fn at(kind: Kind, pos: Vec3) -> Self {
+        let pos = pos + Vec3::Y * GAP;
+        Self {
+            kind,
+            pos,
+            previous_pos: pos,
+            velocity: Vec3::ZERO,
+            yaw: 0.0,
+            health: kind.health(),
+            walked: 0.0,
+            since_hit: f32::MAX,
+            on_ground: false,
+            blocked: false,
+            heading: 0.0,
+            until_turn: 0.0,
+            fear: 0.0,
+            stamina: STAMINA,
+            next: None,
+        }
+    }
+
+    pub(crate) fn body(&self) -> Body {
+        let (width, height) = self.kind.size();
+        Body { pos: self.pos, width, height }
+    }
+
+    fn middle(&self) -> Vec3 {
+        self.pos + Vec3::Y * self.kind.size().1 / 2.0
+    }
+
+    /// Move for a tick, with the horizontal velocity it wants.
+    fn step(&mut self, world: &World, wanted: Vec3, may_jump: bool) {
+        self.previous_pos = self.pos;
+        self.since_hit += TICK;
+        let cell = (self.pos + Vec3::Y * 0.3).floor().as_ivec3();
+        // Where it isn't loaded yet, it waits.
+        if world.at(cell).is_none() {
+            return;
+        }
+        self.climb_out(world);
+        let swimming = world.at(cell) == Some(Block::Water);
+        let layers = [self.pos, self.pos - Vec3::Y * 0.1]
+            .iter()
+            .find_map(|p| world.at(p.floor().as_ivec3())?.snow().filter(|s| !s.1))
+            .map_or(0.0, |s| f32::from(s.0));
+        let slow = if swimming { 0.35 } else { 1.0 - self.kind.slowed() * layers };
+        let blend = 1.0 - (-TICK * if self.on_ground { 12.0 } else { 6.0 }).exp();
+        let change = (wanted * slow - self.velocity) * blend;
+        self.velocity += change.with_y(0.0);
+        if self.blocked && may_jump && (self.on_ground || swimming) {
+            self.velocity.y = self.kind.jump_speed();
+        } else if swimming {
+            self.velocity.y += (1.5 - self.velocity.y) * (1.0 - (-8.0 * TICK).exp());
+        } else {
+            self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-50.0);
+        }
+
+        let moving = self.velocity * TICK;
+        self.on_ground = false;
+        self.blocked = false;
+        for axis in [1, 0, 2] {
+            let mut free = self.body().free_distance(world, axis, moving[axis]);
+            if axis != 1 && free != moving[axis] && self.on_ground {
+                free = self.step_up(world, axis, moving[axis], free);
+            }
+            self.pos[axis] += free;
+            if free != moving[axis] {
+                self.on_ground |= axis == 1 && moving.y < 0.0;
+                // Not for brushing along something.
+                self.blocked |= axis != 1 && wanted[axis].abs() > 0.4 * wanted.length();
+                self.velocity[axis] = 0.0;
+            }
+        }
+        let moved = (self.pos - self.previous_pos).with_y(0.0);
+        self.walked += moved.length();
+        if wanted.length() > 0.1 {
+            self.turn_to(wanted);
+        }
+    }
+
+    fn step_up(&mut self, world: &World, axis: usize, wanted: f32, moved: f32) -> f32 {
+        let start = self.pos;
+        self.pos.y += self.body().free_distance(world, 1, STEP);
+        let further = self.body().free_distance(world, axis, wanted);
+        if further.abs() <= moved.abs() {
+            self.pos = start;
+            return moved;
+        }
+        self.pos[axis] += further;
+        self.pos.y += self.body().free_distance(world, 1, start.y - self.pos.y);
+        self.pos[axis] = start[axis];
+        further
+    }
+
+    /// Out of snow that fell on it, or anything else it ended up in.
+    fn climb_out(&mut self, world: &World) {
+        let start = self.pos.y;
+        for i in 0..=24 {
+            if i > 0 {
+                self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
+            }
+            if self.body().touched(world).is_empty() {
+                return;
+            }
+        }
+        self.pos.y = start;
+    }
+
+    fn turn_to(&mut self, direction: Vec3) {
+        let to = direction.x.atan2(-direction.z);
+        let pi = std::f32::consts::PI;
+        let turn = (to - self.yaw + pi).rem_euclid(2.0 * pi) - pi;
+        self.yaw += turn * (1.0 - (-10.0 * TICK).exp());
+    }
+
+    /// Go the way it's heading, turning where it can't go on or at water.
+    fn wander(&mut self, world: &World, speed: f32, random: &mut Random) -> Vec3 {
+        let ahead = |heading: f32| Vec3::new(heading.sin(), 0.0, -heading.cos());
+        let next = (self.pos + ahead(self.heading) * 1.2).floor().as_ivec3();
+        let wet = (-1..=0).any(|dy| world.at(next + IVec3::Y * dy) == Some(Block::Water));
+        self.until_turn -= TICK;
+        if self.until_turn <= 0.0 || ((self.blocked && self.on_ground) || wet) && self.until_turn < 2.0 {
+            self.heading += if self.until_turn <= 0.0 { random.between(-1.5, 1.5) } else { random.between(1.0, 2.5) };
+            self.until_turn = random.between(2.2, 5.0);
+        }
+        ahead(self.heading) * speed
+    }
+
+    /// Run from a point.
+    fn flee(&mut self, world: &World, from: Vec3, speed: f32, random: &mut Random) -> Vec3 {
+        let away = self.pos - from;
+        // Something in the way has priority for a moment.
+        if self.until_turn <= 2.0 || self.until_turn > 2.8 {
+            self.heading = away.x.atan2(-away.z) + random.between(-0.3, 0.3);
+            self.until_turn = 2.0;
+        }
+        if self.blocked && self.velocity.y < 1.0 && self.until_turn <= 2.0 {
+            self.heading += if random.next() < 0.5 { 1.3 } else { -1.3 };
+            self.until_turn = 2.8;
+        }
+        let until_turn = self.until_turn - TICK;
+        let wanted = self.wander(world, speed, random);
+        self.until_turn = until_turn;
+        wanted
+    }
+}
+
+struct Random(u32);
+
+impl Random {
+    /// From 0 up to 1.
+    fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(1);
+        hash01(0xA11, self.0 as i32, 5)
+    }
+
+    fn between(&mut self, from: f32, to: f32) -> f32 {
+        from + (to - from) * self.next()
+    }
+}
+
+pub struct Animals {
+    pub all: Vec<Animal>,
+    /// Whether more turn up.
+    pub spawning: bool,
+    /// When the next pack may come.
+    pub(crate) next_pack: f64,
+    until_prey: f32,
+    random: Random,
+    paths: Paths,
+    until_paths: u32,
+    /// How far through blocks wolves are, 0 to 1.
+    chewed: HashMap<IVec3, f32>,
+    /// How long ago the player was bitten, in seconds.
+    pub since_bite: f32,
+}
+
+impl Default for Animals {
+    fn default() -> Self {
+        Self {
+            all: Vec::new(),
+            spawning: true,
+            next_pack: 0.0,
+            until_prey: 0.0,
+            random: Random(0),
+            paths: Paths::default(),
+            until_paths: 0,
+            chewed: HashMap::new(),
+            since_bite: f32::MAX,
+        }
+    }
+}
+
+impl Animals {
+    fn count(&self, matches: impl Fn(Kind) -> bool) -> usize {
+        self.all.iter().filter(|a| matches(a.kind)).count()
+    }
+
+    /// None are left.
+    pub(crate) fn reset(&mut self) {
+        *self = Self { spawning: self.spawning, ..Self::default() };
+    }
+
+    /// Nothing moves: for drawing while time stands still.
+    pub fn hold_still(&mut self) {
+        for animal in &mut self.all {
+            animal.previous_pos = animal.pos;
+        }
+    }
+
+    pub(crate) fn overlap(&self, cell: IVec3) -> bool {
+        self.all.iter().any(|a| a.body().overlaps(cell))
+    }
+}
+
+/// Whether nothing solid is between two points.
+fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
+    let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
+    !march(from, direction, distance).any(|s| world.at(s.pos).is_none_or(Block::is_solid))
+}
+
+impl Sim {
+    /// Whether wolves hunt now: at night, and in storms.
+    pub fn wolves_hunt(&self) -> bool {
+        let hour = self.hour();
+        let winter = climate::winteriness(self.time);
+        !(6.0 + 2.5 * winter..20.0 - 2.5 * winter).contains(&hour) || self.snowfall() > 0.6
+    }
+
+    /// Whether the player is in a closed room with a fire, which wolves don't break into.
+    fn is_guarded(&self) -> bool {
+        self.heat.room().is_ok_and(|room| room.fires > 0)
+    }
+
+    pub(crate) fn tick_animals(&mut self, input: &Input) {
+        self.animals.since_bite += TICK;
+        self.spawn();
+        let player = self.player.pos;
+        let hunting = self.wolves_hunt();
+        if self.animals.until_paths == 0 {
+            self.animals.until_paths = PATH_TICKS;
+            let near = |a: &&Animal| a.kind == Kind::Wolf && a.pos.distance(player) < 24.0;
+            let wolves: Vec<_> = self.animals.all.iter().filter(near).map(|a| a.pos).collect();
+            let guarded = self.is_guarded();
+            self.animals.paths =
+                if wolves.is_empty() { Paths::default() } else { Paths::to(&self.world, player, &wolves, !guarded) };
+        }
+        self.animals.until_paths -= 1;
+
+        // Prey hears running from farther.
+        let noise = match () {
+            _ if input.walk == glam::Vec2::ZERO => 5.0,
+            _ if input.run => 14.0,
+            _ => 9.0,
+        };
+        let wolves: Vec<_> = self.animals.all.iter().filter(|a| a.kind == Kind::Wolf).map(|a| a.pos).collect();
+        let mut all = std::mem::take(&mut self.animals.all);
+        for animal in &mut all {
+            if animal.kind == Kind::Wolf {
+                self.tick_wolf(animal, hunting, &wolves);
+            } else {
+                self.tick_prey(animal, noise, &wolves);
+            }
+        }
+        all.retain(|a| {
+            let far = (a.pos - player).with_y(0.0).length();
+            // Wolves that are done hunting slip away.
+            far < GONE && !(a.kind == Kind::Wolf && far > 50.0 && (!hunting || a.health < WOLF_GIVES_UP))
+        });
+        self.animals.all = all;
+    }
+
+    fn tick_prey(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
+        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0);
+        let random = &mut self.animals.random;
+        let player = self.player.pos;
+        let noise = if animal.kind == Kind::Hare { noise * 0.7 } else { noise };
+        let wolf = wolves.iter().copied().find(|w| w.distance(animal.pos) < 9.0);
+        if wolf.is_some() || player.distance(animal.pos) < noise {
+            animal.fear = animal.fear.max(3.0);
+        }
+        animal.fear -= TICK;
+        let wanted = if animal.fear > 0.0 {
+            animal.stamina = (animal.stamina - TICK).max(0.0);
+            let speed = if animal.stamina > 0.0 { animal.kind.speed() } else { 4.6 };
+            animal.flee(&self.world, wolf.unwrap_or(player), speed, random)
+        } else if let Some(crop) = crop {
+            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
+            let to = crop.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos;
+            if to.length() > 0.9 {
+                to.with_y(0.0).normalize_or_zero() * 1.2
+            } else {
+                if random.next() < TICK / EATS_CROP {
+                    self.world.set(crop, Block::Air);
+                }
+                Vec3::ZERO
+            }
+        } else {
+            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
+            // It grazes about half of the time.
+            let grazing = (animal.heading * 7.0).sin() > 0.0;
+            let wanted = animal.wander(&self.world, 1.2, random);
+            if grazing { Vec3::ZERO } else { wanted }
+        };
+        animal.step(&self.world, wanted, true);
+    }
+
+    fn tick_wolf(&mut self, wolf: &mut Animal, hunting: bool, pack: &[Vec3]) {
+        let player = self.player.pos;
+        let to = (player - wolf.pos).with_y(0.0);
+        let distance = to.length();
+        let speed = wolf.kind.speed();
+        wolf.fear -= TICK;
+        // Even by day, those that were just hurt fight back.
+        if wolf.health < WOLF_GIVES_UP || (!hunting && wolf.since_hit > 20.0 && distance > 4.0) {
+            let wanted = wolf.flee(&self.world, player, speed * 0.8, &mut self.animals.random);
+            return wolf.step(&self.world, wanted, true);
+        }
+        if wolf.fear <= 0.0 && self.bite(wolf) {
+            wolf.fear = BACK_OFF;
+        }
+        let direction = to.normalize_or_zero();
+        let around = Vec3::new(-direction.z, 0.0, direction.x);
+        let around = if wolf.heading.sin() > 0.0 { around } else { -around };
+        let mut may_jump = true;
+        // In the middle of a jump, or over an edge, it goes on to where it was going.
+        wolf.next = match self.animals.paths.next(wolf.pos) {
+            Some(next) => Some((next, 0.0)),
+            None => wolf.next.map(|(next, time)| (next, time + TICK)).filter(|n| n.1 < 1.5),
+        };
+        let mut wanted = match wolf.next.map(|n| n.0) {
+            _ if wolf.fear > 0.0 => (around - direction * 0.8) * speed * 0.6,
+            Some(next) => {
+                let center = next.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+                if self.world.at(next).is_some_and(Block::is_solid) {
+                    may_jump = next.y as f32 > wolf.pos.y + 0.9;
+                    if wolf.middle().distance(center + Vec3::Y * 0.5) < 1.9 {
+                        self.chew(next);
+                    }
+                }
+                let to = (center - wolf.pos).with_y(0.0);
+                // Right up.
+                wolf.blocked |= to.length() < 0.5 && center.y > wolf.pos.y + 0.9;
+                // All the way to the player, not the middle of where they stand.
+                if to.length() < 0.3 && distance < 1.5 { direction * speed } else { to.normalize_or_zero() * speed }
+            }
+            // It can't get there, so it prowls around, waiting.
+            None if distance < 9.0 => {
+                (around + direction * (distance - 6.0).clamp(-1.0, 1.0) * 0.5).normalize_or_zero() * 2.5
+            }
+            None => {
+                if wolf.blocked && wolf.on_ground {
+                    wolf.until_turn = 1.0;
+                }
+                wolf.until_turn -= TICK;
+                if wolf.until_turn > 0.0 { (around + direction * 0.3) * speed } else { direction * speed }
+            }
+        };
+        if distance < 0.8 && (player.y - wolf.pos.y).abs() < 1.0 && wolf.fear <= 0.0 {
+            wanted = Vec3::ZERO;
+            wolf.turn_to(to);
+        }
+        for other in pack {
+            let apart = (wolf.pos - *other).with_y(0.0);
+            if apart.length() < 0.9 {
+                wanted += apart.normalize_or_zero() * 2.0;
+            }
+        }
+        wolf.step(&self.world, wanted, may_jump);
+    }
+
+    /// Bite the player, if they're in reach. Returns whether they were.
+    fn bite(&mut self, wolf: &Animal) -> bool {
+        let (body, from) = (self.player.body(), wolf.middle());
+        let nearest = from.clamp(body.min(), body.max());
+        if from.distance(nearest) > BITE_REACH || !is_clear(&self.world, from, nearest) {
+            return false;
+        }
+        self.vitals.health = (self.vitals.health - BITE).max(0.0);
+        self.animals.since_bite = 0.0;
+        self.player.velocity += (self.player.pos - wolf.pos).with_y(0.0).normalize_or_zero() * 4.0;
+        true
+    }
+
+    /// Dig or gnaw through a block.
+    fn chew(&mut self, p: IVec3) {
+        let Some(time) = chew_time(&self.world, p) else { return };
+        let progress = self.animals.chewed.entry(p).or_default();
+        *progress += TICK / time;
+        if *progress >= 1.0 {
+            self.animals.chewed.remove(&p);
+            self.animals.until_paths = 0;
+            let above = self.world.break_block(p);
+            self.fires.remove(&p);
+            self.world.topple(above);
+        }
+    }
+
+    /// The animal the player is looking at, if they can reach it: where it is in `animals.all`.
+    pub fn animal_in_reach(&self) -> Option<usize> {
+        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let hits = self.animals.all.iter().enumerate().filter_map(|(i, a)| Some((i, a.body().hit(eye, direction)?)));
+        let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let reach = self.inventory.weapon().1;
+        (distance <= reach && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
+    }
+
+    /// Hit an animal.
+    pub(crate) fn strike(&mut self, i: usize) {
+        let (damage, _) = self.inventory.weapon();
+        let away = self.player.look_direction().with_y(0.0).normalize_or_zero();
+        let animal = &mut self.animals.all[i];
+        animal.health -= damage;
+        animal.since_hit = 0.0;
+        animal.velocity += away * 5.0 + Vec3::Y * 3.0;
+        animal.fear = if animal.kind == Kind::Wolf { 0.4 } else { 6.0 };
+        if animal.health <= 0.0 {
+            let dead = self.animals.all.swap_remove(i);
+            self.inventory.add(Item::RawMeat, dead.kind.meat());
+        }
+    }
+
+    fn spawn(&mut self) {
+        if !self.animals.spawning {
+            return;
+        }
+        if self.wolves_hunt() && self.time >= self.animals.next_pack && self.animals.count(|k| k == Kind::Wolf) == 0 {
+            // Bigger as winter goes on.
+            let pack = (1 + self.day()).min(5);
+            if self.spawn_group(Kind::Wolf, pack, (36.0, 48.0)) {
+                self.animals.next_pack = self.time + PACK_INTERVAL;
+            }
+        }
+        self.animals.until_prey -= TICK;
+        if self.animals.until_prey > 0.0 {
+            return;
+        }
+        let winter = self.season() == Season::Winter;
+        let (most, interval) = match () {
+            _ if winter => (WINTER_PREY, WINTER_PREY_INTERVAL),
+            _ if self.world.snow_cover > 4.0 => (SNOW_PREY, PREY_INTERVAL),
+            _ => (PREY, PREY_INTERVAL),
+        };
+        let count = self.animals.count(|k| k != Kind::Wolf);
+        // Wherever the player arrives, some are there already.
+        self.animals.until_prey = if count < most / 2 { 1.0 } else { interval };
+        if count < most {
+            // Most deer move south.
+            let (hares, herd) = if winter { (0.8, 1) } else { (0.5, 2) };
+            let (kind, group) = if self.animals.random.next() < hares { (Kind::Hare, 1) } else { (Kind::Deer, herd) };
+            if self.spawn_group(kind, group, (24.0, 70.0)) && count >= most / 2 {
+                self.animals.until_prey = interval;
+            }
+        }
+    }
+
+    /// Put some animals this far from the player. Returns whether there was room.
+    fn spawn_group(&mut self, kind: Kind, count: u32, (nearest, farthest): (f32, f32)) -> bool {
+        let random = &mut self.animals.random;
+        let (angle, distance) = (random.between(0.0, std::f32::consts::TAU), random.between(nearest, farthest));
+        let middle = self.player.pos + Vec3::new(angle.cos(), 0.0, angle.sin()) * distance;
+        let mut any = false;
+        for _ in 0..count * 3 {
+            let random = &mut self.animals.random;
+            let offset = Vec3::new(random.between(-4.0, 4.0), 0.0, random.between(-4.0, 4.0));
+            let heading = random.between(0.0, std::f32::consts::TAU);
+            if let Some(pos) = self.world.place_to_stand(middle + offset) {
+                let animal = Animal { heading, yaw: heading, ..Animal::at(kind, pos) };
+                self.animals.all.push(animal);
+                any = true;
+                if self.animals.all.iter().rev().take_while(|a| a.kind == kind && a.walked == 0.0).count()
+                    >= count as usize
+                {
+                    break;
+                }
+            }
+        }
+        any
+    }
+}
+
+impl World {
+    /// Somewhere natural for an animal to be, in a column.
+    fn place_to_stand(&self, at: Vec3) -> Option<Vec3> {
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
+        self.chunk(ChunkPos::of_block(x, z))?;
+        let ground = generate::ground(self.seed(), x, z);
+        let free = |y: i32| self.block(x, y, z).is_some_and(|b| !b.is_solid() && b != Block::Water);
+        let y = (ground + 1..ground + 8).find(|&y| free(y) && free(y + 1))?;
+        let on = self.block(x, y - 1, z)?;
+        let natural = on.is_solid() && !on.is_leaves() && !on.is_log() && !self.is_placed(IVec3::new(x, y - 1, z));
+        let height = self.standing_height(x, y, z);
+        natural.then(|| Vec3::new(x as f32 + 0.5, y as f32 + height, z as f32 + 0.5))
+    }
+
+    /// Remove a block, and what lay on it. Returns the cell above.
+    fn break_block(&mut self, p: IVec3) -> IVec3 {
+        self.set(p, Block::Air);
+        let above = p + IVec3::Y;
+        let mut lying = above;
+        // Grass can be two blocks high.
+        while self.at(lying).is_some_and(|b| b.is_plant() || b.is_thin_snow()) {
+            self.set(lying, Block::Air);
+            lying += IVec3::Y;
+        }
+        above
+    }
+
+    /// Let what was built from here up come down by a block, if too little is left under it.
+    fn topple(&mut self, start: IVec3) {
+        const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+        // Anything bigger is sturdy.
+        const MOST: usize = 64;
+        // How many blocks each one on the ground holds up.
+        const CARRIES: usize = 5;
+        if !self.is_placed(start) {
+            return;
+        }
+        let mut seen = HashSet::from([start]);
+        let mut queue = VecDeque::from([start]);
+        while let Some(p) = queue.pop_front() {
+            for next in SIDES.map(|side| p + side) {
+                if next.y >= start.y && self.is_placed(next) && seen.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+            if seen.len() > MOST {
+                return;
+            }
+        }
+        let stands = |p: &IVec3| {
+            let below = *p - IVec3::Y;
+            !seen.contains(&below) && self.at(below).is_none_or(Block::is_solid)
+        };
+        if seen.iter().filter(|p| stands(p)).count() * CARRIES >= seen.len() {
+            return;
+        }
+        let mut falling: Vec<_> = seen.into_iter().collect();
+        falling.sort_by_key(|p| p.y);
+        for p in falling {
+            let block = self.at(p).unwrap_or_default();
+            // What's already on the ground is crushed.
+            if !self.at(p - IVec3::Y).is_none_or(Block::is_solid) {
+                self.set(p - IVec3::Y, block);
+            }
+            self.set(p, Block::Air);
+        }
+    }
+}

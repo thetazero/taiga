@@ -2,14 +2,11 @@
 //! the whole world, `World::snow_cover`, in layers; chunks catch up with it one after another.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
-use crate::noise::{noise, smoothstep};
+use crate::noise::noise;
 use crate::{Block, DAY, World};
 use glam::IVec3;
 use std::collections::{HashSet, VecDeque};
 
-/// When it first snows: a day after the start. It goes on for `FIRST_SNOWFALL`.
-pub const FIRST_SNOW: f64 = (1.0 + 10.0 / 24.0) * DAY;
-const FIRST_SNOWFALL: f64 = 10.0 / 24.0 * DAY;
 /// Layers per second, when it snows as hard as it can.
 const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
 /// Layers that melt per second, per degree above freezing.
@@ -36,19 +33,6 @@ const STEEPEST: i32 = 5;
 const MAX_SPAN: i32 = 6;
 
 const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
-
-/// How hard it's snowing, 0 to 1.
-pub fn snowfall(seed: u32, time: f64) -> f32 {
-    let since = time - FIRST_SNOW;
-    if since < 0.0 {
-        return 0.0;
-    }
-    if since < FIRST_SNOWFALL {
-        let edge = since.min(FIRST_SNOWFALL - since) as f32;
-        return smoothstep(0.0, 20.0, edge);
-    }
-    smoothstep(0.05, 0.4, noise(seed ^ 0x5408, (time / (DAY * 0.4)) as f32, 0.5))
-}
 
 /// How high each column reaches, in a chunk and `BLOWS_IN` around it: the highest y that isn't air.
 struct Heights {
@@ -208,7 +192,7 @@ impl World {
             for (i, factor) in factors.into_iter().enumerate() {
                 let p = under + side * (i as i32 + 1);
                 if wall(p + IVec3::Y) {
-                    if wall(p + IVec3::Y * 2) {
+                    if wall(p + IVec3::Y * 2) || self.at(p + IVec3::Y) == Some(Block::Fence) {
                         most = most.max(factor);
                     }
                     break;

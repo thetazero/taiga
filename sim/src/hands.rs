@@ -11,6 +11,10 @@ use glam::{IVec3, Vec3};
 const REACH: f32 = 5.0;
 /// Seconds between blocks placed while the button is held.
 const PLACE_INTERVAL: f32 = 0.14;
+/// Seconds between hits.
+const HIT_INTERVAL: f32 = 0.5;
+/// How much grain a flatbread takes.
+const GRAIN_PER_BREAD: u32 = 2;
 /// The most a campfire holds, in seconds: more than a night.
 pub const MAX_FUEL: f32 = 960.0;
 
@@ -21,6 +25,7 @@ pub struct Hands {
     pub progress: f32,
     use_held: bool,
     until_next_use: f32,
+    until_next_hit: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -36,7 +41,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         // Meant to be hopeless by hand.
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
         Block::SpruceLog | Block::BirchLog => (2.5, Some((Item::Axe, 0.7))),
-        Block::Planks | Block::Door | Block::OpenDoor => (1.0, Some((Item::Axe, 0.35))),
+        Block::Planks | Block::Fence | Block::Door | Block::OpenDoor => (1.0, Some((Item::Axe, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
@@ -49,7 +54,14 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air | Block::Water => vec![],
+        // Wild barley is some of the grass that's going to seed.
+        Block::TallGrass5 | Block::TallGrassTop5 => {
+            vec![(Item::Grain, u32::from(hash(0xBA, p.x, p.z).is_multiple_of(2)))]
+        }
         _ if block.is_tall_grass() => vec![],
+        Block::RipeBarley => vec![(Item::Grain, 3)],
+        _ if block.is_crop() => vec![(Item::Grain, 1)],
+        Block::Soil => vec![(Item::Block(Block::Dirt), 1)],
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
@@ -129,7 +141,16 @@ impl Sim {
 
     pub(crate) fn use_hands(&mut self, input: &Input) {
         let target = self.target();
+        self.hands.until_next_hit -= TICK;
+        let animal = self.animal_in_reach().filter(|_| input.dig);
+        if let Some(i) = animal
+            && self.hands.until_next_hit <= 0.0
+        {
+            self.hands.until_next_hit = HIT_INTERVAL;
+            self.strike(i);
+        }
         match target {
+            _ if animal.is_some() => (self.hands.digging, self.hands.progress) = (None, 0.0),
             Some(Target { pos, .. }) if input.dig => self.dig(pos),
             _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
         }
@@ -191,6 +212,18 @@ impl Sim {
                 }
                 return;
             }
+            if block == Block::LitCampfire && held == Some(Item::RawMeat) {
+                if pressed && self.inventory.take(Item::RawMeat, 1) {
+                    self.inventory.add(Item::RoastMeat, 1);
+                }
+                return;
+            }
+            if block == Block::LitCampfire && held == Some(Item::Grain) {
+                if pressed && self.inventory.take(Item::Grain, GRAIN_PER_BREAD) {
+                    self.inventory.add(Item::Flatbread, 1);
+                }
+                return;
+            }
             if block.is_campfire()
                 && let Some(item) = held
                 && let Some(fuel) = item.fuel()
@@ -202,7 +235,8 @@ impl Sim {
                 }
                 return;
             }
-            if pressed && block.is_plant() && block != Block::BareBush && !block.is_tall_grass() {
+            let unripe = block.is_crop() && block != Block::RipeBarley;
+            if pressed && block.is_plant() && block != Block::BareBush && !block.is_tall_grass() && !unripe {
                 return self.gather(pos, block);
             }
         }
@@ -210,6 +244,10 @@ impl Sim {
         if let Some(food) = item.food() {
             if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
+            }
+        } else if let (Item::Grain, Some(target)) = (item, target) {
+            if self.sow(target.pos) {
+                self.inventory.take(Item::Grain, 1);
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             self.place(block, target);
@@ -231,7 +269,7 @@ impl Sim {
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return;
         }
-        if block.is_solid() && self.player.overlaps(pos) {
+        if block.is_solid() && (self.player.overlaps(pos) || self.animals.overlap(pos)) {
             return;
         }
         if block.is_campfire() {
@@ -275,7 +313,7 @@ impl Sim {
         for step in [IVec3::Y, IVec3::NEG_Y] {
             doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| self.world.at(p) == Some(block)));
         }
-        if to == Block::Door && doors.iter().any(|&p| self.player.overlaps(p)) {
+        if to == Block::Door && doors.iter().any(|&p| self.player.overlaps(p) || self.animals.overlap(p)) {
             return;
         }
         for p in doors {

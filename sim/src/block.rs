@@ -40,6 +40,8 @@ blocks! {
     BirchLeaves = "birch leaves",
     Planks = "planks",
     Door = "door",
+    /// Too high to jump over, for anything but a wolf.
+    Fence = "fence",
     OpenDoor = "open door",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
@@ -74,6 +76,14 @@ blocks! {
     TallGrass5 = "seeding grass",
     TallGrassTop4 = "top of taller grass",
     TallGrassTop5 = "top of seeding grass",
+    /// Where barley was sown.
+    Soil = "tilled soil",
+    /// Stages of growth, in order.
+    Barley1 = "sprouting barley",
+    Barley2 = "young barley",
+    Barley3 = "green barley",
+    RipeBarley = "ripe barley",
+    FrozenBarley = "frozen barley",
 }
 
 impl Block {
@@ -137,6 +147,7 @@ impl Block {
         match self.snow() {
             Some((layers, false)) if layers < 8 => f32::from(trodden(layers)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
+            None if self == Block::Fence => 1.5,
             None => f32::from(u8::from(self.is_solid())),
         }
     }
@@ -159,12 +170,14 @@ impl Block {
 
     /// Small things that lie or grow on the ground.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles) || self.is_tall_grass()
+        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles)
+            || self.is_tall_grass()
+            || self.is_crop()
     }
 
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
-        self.is_solid() && !self.is_leaves()
+        self.is_solid() && !self.is_leaves() && self != Block::Fence
     }
 }
 

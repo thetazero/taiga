@@ -1,5 +1,5 @@
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::snow::FIRST_SNOW;
+use taiga_sim::climate::FIRST_SNOW;
 use taiga_sim::{Block, Input, Item, Sim};
 
 fn run(sim: &mut Sim, ticks: u32) {
@@ -13,6 +13,7 @@ fn run(sim: &mut Sim, ticks: u32) {
 /// Flat, open ground. Returns the middle, above ground.
 fn flat() -> (Sim, IVec3) {
     let mut sim = Sim::new(1, 4);
+    sim.animals.spawning = false;
     let middle = sim.player.pos.floor().as_ivec3();
     for x in -12..=12 {
         for z in -12..=12 {

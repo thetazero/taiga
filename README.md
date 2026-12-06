@@ -10,6 +10,8 @@ What it is and what v0 contains: [`docs/design.md`](docs/design.md).
 cargo run --release
 ```
 
+It starts in late summer. Winter comes after six days (a day is 16 minutes) and lasts six more; get through it alive. Grain comes from grass that's going to seed. Sow it on bare or grassy ground, fence it off from deer and hares, and bake what you harvest over a fire. The ground freezes late in autumn, and barley with it, except in a room with fires and a roof of leaves.
+
 Needs [Rust](https://rustup.rs). Click the window to start. The game is saved in `saves/`, every minute and whenever it's paused or closed.
 
 | | |
@@ -18,8 +20,8 @@ Needs [Rust](https://rustup.rs). Click the window to start. The game is saved in
 | W A S D | Walk |
 | Left Shift | Run |
 | Space | Jump, or swim up |
-| Left mouse button | Dig, held down |
-| Right mouse button | Place, eat, pick, open a door, or feed a fire |
+| Left mouse button | Dig, held down, or hit an animal |
+| Right mouse button | Place, eat, pick, open a door, feed a fire, roast meat or bake grain on one, or sow grain |
 | Scroll, or 1 to 0 | Choose what's in hand from the hotbar |
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Click a recipe to make it |
 | Esc | Pause |
