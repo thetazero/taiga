@@ -1,0 +1,306 @@
+use glam::IVec3;
+use taiga_sim::heat::Open;
+use taiga_sim::{Block, DAY, Input, Item, RECIPES, Sim};
+
+const EVENING: f32 = 18.0;
+
+fn at_hour(hour: f32) -> Sim {
+    let mut sim = Sim::new(1, 3);
+    sim.time = f64::from(hour) / 24.0 * DAY;
+    sim
+}
+
+/// Around the player, 3 by 3 by 2 blocks of air inside.
+fn build(sim: &mut Sim, size: IVec3, wall: Block, floor: Block) -> IVec3 {
+    let feet = sim.player.pos.floor().as_ivec3();
+    for x in -1..=size.x {
+        for y in -1..=size.y {
+            for z in -1..=size.z {
+                let p = IVec3::new(x, y, z);
+                let inside = p.cmpge(IVec3::ZERO).all() && p.cmplt(size).all();
+                let block = if inside {
+                    Block::Air
+                } else if y < 0 {
+                    floor
+                } else {
+                    wall
+                };
+                sim.world.set(feet + p, block);
+            }
+        }
+    }
+    feet
+}
+
+const CABIN: IVec3 = IVec3::new(3, 2, 3);
+
+fn light_fire(sim: &mut Sim, p: IVec3) {
+    sim.world.set(p, Block::LitCampfire);
+    sim.fires.insert(p, 960.0);
+}
+
+/// Wait for hours, or until death.
+fn wait(sim: &mut Sim, hours: f32) {
+    for _ in 0..(f64::from(hours) / 24.0 * DAY * 60.0) as u32 {
+        // This is about the cold.
+        sim.vitals.food = 100.0;
+        sim.tick(&Input::default());
+    }
+}
+
+#[test]
+fn a_night_outdoors_kills() {
+    let mut sim = at_hour(EVENING);
+    wait(&mut sim, 16.0);
+    assert_eq!(sim.death, Some("You froze to death."));
+    sim.respawn();
+    assert!(sim.death.is_none() && (sim.hour() - 10.0).abs() < 0.01 && sim.day() == 2);
+}
+
+#[test]
+fn an_open_fire_is_not_enough() {
+    let mut sim = at_hour(EVENING);
+    let feet = sim.player.pos.floor().as_ivec3();
+    light_fire(&mut sim, feet);
+    wait(&mut sim, 16.0);
+    assert!(sim.death.is_some());
+}
+
+#[test]
+fn a_fire_in_a_closed_room_keeps_you_alive() {
+    for wall in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay, Block::SpruceLeaves] {
+        let mut sim = at_hour(EVENING);
+        let feet = build(&mut sim, CABIN, wall, Block::Dirt);
+        light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+        wait(&mut sim, 16.0);
+        assert!(sim.death.is_none() && sim.vitals.warmth > 90.0, "{wall:?}: {:?}", sim.vitals);
+    }
+}
+
+#[test]
+fn a_room_without_a_fire_is_not_enough() {
+    for wall in [Block::Planks, Block::Dirt] {
+        let mut sim = at_hour(EVENING);
+        build(&mut sim, CABIN, wall, Block::Dirt);
+        wait(&mut sim, 16.0);
+        assert!(sim.death.is_some(), "{wall:?}: {:?}", sim.vitals);
+    }
+}
+
+/// A hole in the ground is never as warm as the same thing built of even leaves.
+#[test]
+fn a_hole_is_a_poor_home() {
+    for size in [IVec3::new(3, 2, 2), CABIN, IVec3::new(4, 2, 4)] {
+        let night = |wall| {
+            let mut sim = at_hour(EVENING);
+            let feet = build(&mut sim, size, wall, Block::Dirt);
+            light_fire(&mut sim, feet + IVec3::new(2, 0, 1));
+            wait(&mut sim, 12.0);
+            sim.heat.felt()
+        };
+        let (hole, house) = (night(Block::Dirt), night(Block::SpruceLeaves));
+        assert!(hole < 6.0 && hole < house, "{size}: hole {hole}, house {house}");
+    }
+}
+
+#[test]
+fn a_fire_in_a_tiny_room_chokes() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, IVec3::new(2, 2, 1), Block::Dirt, Block::Dirt);
+    light_fire(&mut sim, feet + IVec3::X);
+    wait(&mut sim, 3.0);
+    assert_eq!(sim.death, Some("You choked on smoke."));
+}
+
+#[test]
+fn rooms_are_found() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
+    wait(&mut sim, 0.1);
+    assert_eq!(sim.heat.room().unwrap().cells.len(), 18);
+    // A hole in the wall, out from under the roof.
+    sim.world.set(feet + IVec3::new(-1, 1, 1), Block::Air);
+    for x in 2..5 {
+        for y in 0..60 {
+            sim.world.set(feet + IVec3::new(-x, y, 1), Block::Air);
+        }
+    }
+    wait(&mut sim, 0.1);
+    assert!(matches!(sim.heat.room(), Err(Open::Leak(_))), "{:?}", sim.heat.room());
+    // A door closes it, even while open.
+    for door in [Block::Door, Block::OpenDoor] {
+        sim.world.set(feet + IVec3::new(-1, 1, 1), door);
+        wait(&mut sim, 0.1);
+        assert_eq!(sim.heat.room().unwrap().cells.len(), 18);
+    }
+}
+
+#[test]
+fn fires_burn_out() {
+    let mut sim = at_hour(12.0);
+    let p = sim.player.pos.floor().as_ivec3() + IVec3::new(3, 0, 0);
+    light_fire(&mut sim, p);
+    sim.fires.insert(p, 1.0);
+    wait(&mut sim, 0.1);
+    assert!(sim.fires.is_empty());
+    assert_eq!(sim.world.at(p), Some(Block::Campfire));
+}
+
+#[test]
+fn hunger_kills_and_food_helps() {
+    let mut sim = at_hour(12.0);
+    sim.vitals.food = 1.0;
+    sim.inventory.add(Item::Berries, 2);
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert!(sim.vitals.food > 6.0 && sim.inventory.count(Item::Berries) == 1);
+    sim.vitals.food = 0.0;
+    for _ in 0..60 * 300 {
+        sim.vitals.warmth = 100.0;
+        sim.tick(&Input::default());
+    }
+    assert_eq!(sim.death, Some("You starved."));
+}
+
+/// From nothing to a campfire and tools, with what's really gathered.
+#[test]
+fn digs_crafts_and_places() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, IVec3::new(3, 3, 3), Block::SpruceLog, Block::Gravel);
+    wait(&mut sim, 0.1);
+    let dig = Input { dig: true, ..Default::default() };
+    sim.player.pitch = -1.5;
+    sim.tick(&dig);
+    assert_eq!(sim.world.at(feet - IVec3::Y), Some(Block::Gravel), "takes time");
+    for _ in 0..60 {
+        sim.tick(&dig);
+    }
+    assert_eq!((sim.world.at(feet - IVec3::Y), sim.inventory.count(Item::Rock)), (Some(Block::Air), 1));
+
+    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    for _ in 0..60 * 4 {
+        sim.tick(&dig);
+    }
+    assert_eq!(sim.inventory.count(Item::Block(Block::SpruceLog)), 1);
+    sim.inventory.add(Item::Block(Block::SpruceLog), 4);
+    sim.inventory.add(Item::Rock, 20);
+    for (i, recipe) in RECIPES.iter().enumerate() {
+        // Planks and sticks several times, the rest once.
+        for _ in 0..if i < 3 { 5 } else { 1 } {
+            sim.inventory.craft(recipe);
+        }
+    }
+    for item in [Item::Axe, Item::Pick, Item::Shovel, Item::Block(Block::Campfire), Item::Block(Block::Planks)] {
+        assert!(sim.inventory.count(item) > 0, "no {item:?}: {:?}", sim.inventory);
+    }
+
+    let planks = sim.inventory.stacks().iter().position(|s| s.0 == Item::Block(Block::Planks)).unwrap();
+    sim.inventory.select(planks);
+    let before = sim.inventory.count(Item::Block(Block::Planks));
+    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    let front = sim.target().unwrap().front;
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert_eq!(sim.world.at(front), Some(Block::Planks));
+    assert_eq!(sim.inventory.count(Item::Block(Block::Planks)), before - 1);
+    assert!(!sim.player.is_stuck(&sim.world));
+}
+
+#[test]
+fn never_places_a_block_in_the_player() {
+    let mut sim = at_hour(12.0);
+    wait(&mut sim, 0.1);
+    sim.inventory.add(Item::Block(Block::Planks), 99);
+    sim.player.pitch = -1.5;
+    for i in 0..300 {
+        sim.tick(&Input { use_held: true, jump: i % 40 == 0, ..Default::default() });
+        assert!(!sim.player.is_stuck(&sim.world));
+    }
+}
+
+#[test]
+fn tends_fires_and_opens_doors() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
+    wait(&mut sim, 0.1);
+    let use_held = Input { use_held: true, ..Default::default() };
+    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    let wall = feet + IVec3::new(3, 1, 0);
+    sim.world.set(wall, Block::Door);
+    sim.world.set(wall - IVec3::Y, Block::Door);
+    sim.tick(&use_held);
+    sim.tick(&use_held);
+    assert_eq!([0, 1].map(|y| sim.world.at(wall - IVec3::Y * y)), [Some(Block::OpenDoor); 2]);
+    sim.tick(&Input::default());
+
+    let fire = feet + IVec3::new(2, 1, 0);
+    sim.world.set(fire, Block::Campfire);
+    sim.inventory.add(Item::Stick, 1);
+    sim.tick(&use_held);
+    assert_eq!(sim.world.at(fire), Some(Block::LitCampfire));
+    assert!(sim.fires.contains_key(&fire) && sim.inventory.stacks().is_empty());
+}
+
+#[test]
+fn saves_and_loads() {
+    let mut sim = at_hour(EVENING);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
+    light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+    sim.inventory.add(Item::Mushroom, 2);
+    sim.inventory.add(Item::Block(Block::SpruceLog), 7);
+    sim.inventory.select(1);
+    sim.player.look(1.0, 0.3);
+    wait(&mut sim, 2.0);
+    let save = sim.save();
+    let mut loaded = Sim::load(&save, 3).unwrap();
+    let sorted = |s: &str| {
+        let mut lines: Vec<_> = s.lines().map(String::from).collect();
+        lines.sort();
+        lines
+    };
+    assert_eq!(sorted(&save), sorted(&loaded.save()));
+    let warm = sim.heat.felt();
+    wait(&mut loaded, 0.1);
+    assert!((loaded.heat.felt() - warm).abs() < 1.0);
+    assert_eq!(loaded.player.pos, sim.player.pos);
+    assert_eq!(loaded.heat.room().unwrap().fires, 1);
+
+    for broken in ["", "taiga 1\nseed 1\nnonsense\nend\n", save.trim_end().strip_suffix("end").unwrap()] {
+        assert!(Sim::load(broken, 3).is_err());
+    }
+}
+
+/// What the player changed is still there after they've been far away.
+#[test]
+fn changes_outlast_unloading() {
+    let mut sim = at_hour(12.0);
+    let home = sim.player.pos;
+    let p = home.floor().as_ivec3() + IVec3::new(2, 5, 0);
+    sim.world.set(p, Block::Clay);
+    sim.player.pos = sim.world.prepare(1000, 1000);
+    wait(&mut sim, 0.1);
+    assert_eq!(sim.world.at(p), None);
+    sim.world.prepare(home.x as i32, home.z as i32);
+    assert_eq!(sim.world.at(p), Some(Block::Clay));
+}
+
+/// Enough to eat and to make tools of is within a short walk, in any world.
+#[test]
+fn there_is_something_to_forage() {
+    for seed in 0..10 {
+        let sim = Sim::new(seed, 3);
+        let (mut food, mut rocks) = (0.0, 0);
+        for pos in taiga_sim::ChunkPos::containing(sim.player.pos).within(8) {
+            let chunk = taiga_sim::generate::generate(seed, pos);
+            for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+                for y in 48..160 {
+                    match chunk.get(x, y, z) {
+                        Block::BerryBush => food += 18.0,
+                        Block::Mushroom => food += 9.0,
+                        Block::Pebbles => rocks += 2,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(food > 300.0 && rocks > 60, "seed {seed}: {food} food, {rocks} rocks");
+    }
+}

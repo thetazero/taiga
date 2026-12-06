@@ -63,7 +63,12 @@ fn never_passes_through_blocks() {
                 sim.player.yaw += (hash01(seed, i, 0) - 0.5) * 2.5;
             }
             let jump = hash01(seed, i / 20, 1) < 0.5;
-            sim.tick(&Input { walk: Vec2::new(hash01(seed, i / 50, 2) - 0.5, 1.0), jump, run: true });
+            sim.tick(&Input {
+                walk: Vec2::new(hash01(seed, i / 50, 2) - 0.5, 1.0),
+                jump,
+                run: true,
+                ..Default::default()
+            });
             assert!(!sim.player.is_stuck(&sim.world), "seed {seed} tick {i} at {}", sim.player.pos);
             assert!(sim.player.pos.y > 1.0);
             farthest = farthest.max(sim.player.pos.distance(start));

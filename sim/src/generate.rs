@@ -122,9 +122,11 @@ fn forest(seed: u32, x: i32, z: i32, y: i32) -> f32 {
 pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
     let mut chunk = Chunk::default();
     let (ox, oz) = (pos.x * SIZE, pos.z * SIZE);
+    let mut tops = Vec::with_capacity((SIZE * SIZE) as usize);
     for x in 0..SIZE {
         for z in 0..SIZE {
             let top = ground(seed, ox + x, oz + z);
+            tops.push(top);
             let (surface, under) = surface(seed, ox + x, oz + z, top);
             for y in 0..=top {
                 let block = match top - y {
@@ -158,7 +160,35 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             });
         }
     }
+
+    for x in 0..SIZE {
+        for z in 0..SIZE {
+            let y = tops[(x * SIZE + z) as usize];
+            if let Some(plant) = plant(seed, ox + x, oz + z, chunk.get(x, y, z))
+                && chunk.get(x, y + 1, z) == Block::Air
+            {
+                chunk.set(x, y + 1, z, plant);
+            }
+        }
+    }
     chunk
+}
+
+/// What there is to pick up in a column, given the top of the ground.
+fn plant(seed: u32, x: i32, z: i32, ground: Block) -> Option<Block> {
+    let chance = hash01(seed ^ 0xF00D, x, z);
+    let wooded = matches!(ground, Block::Needles | Block::Moss);
+    // Berries grow in patches.
+    let berries = || noise(seed ^ 0xBE, x as f32 / 22.0, z as f32 / 22.0) > 0.3;
+    match ground {
+        Block::Grass | Block::Moss if chance < 0.06 && berries() => Some(Block::BerryBush),
+        _ if wooded && (0.06..0.068).contains(&chance) => Some(Block::Mushroom),
+        Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
+        Block::Grass | Block::Needles | Block::Moss | Block::Mud | Block::Stone if chance > 0.99 => {
+            Some(Block::Pebbles)
+        }
+        _ => None,
+    }
 }
 
 pub struct Tree {

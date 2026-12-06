@@ -1,5 +1,6 @@
 mod app;
 mod far;
+mod hud;
 mod mesh;
 mod render;
 mod screenshot;
@@ -11,7 +12,8 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH]   (degrees; draws one frame without a window)";
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--hud play|craft]
+       (draws one frame without a window; look is in degrees)";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

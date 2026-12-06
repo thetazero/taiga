@@ -41,6 +41,7 @@ impl ChunkPos {
 }
 
 /// A full-height column of blocks, `SIZE` by `SIZE`.
+#[derive(Clone)]
 pub struct Chunk {
     blocks: Box<[Block]>,
 }

@@ -46,7 +46,8 @@ impl Neighborhood {
         for x in 0..SIZE {
             for z in 0..SIZE {
                 let top = blocks.tops[Padded::column(IVec3::new(x, 0, z)) as usize];
-                for y in 0..=top.max(WATER_LEVEL) {
+                // Small things stand on top of the highest solid block.
+                for y in 0..=(top + 1).clamp(WATER_LEVEL, HEIGHT - 1) {
                     let p = IVec3::new(x, y, z);
                     let block = blocks.get(p);
                     if block != Block::Air {
@@ -116,6 +117,12 @@ pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
 fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block) {
     let origin = IVec3::new(chunk.x * SIZE, 0, chunk.z * SIZE);
     let is_water = block == Block::Water;
+    if block.is_plant() || block.is_campfire() {
+        return add_cross(mesh, blocks, origin, p, block);
+    }
+    if block == Block::OpenDoor {
+        return add_open_door(mesh, blocks, origin, p);
+    }
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
         if front.is_opaque() || (is_water && front == Block::Water) {
@@ -144,6 +151,45 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             corners.rotate_left(1);
         }
         if is_water { &mut mesh.water } else { &mut mesh.solid }.extend(corners);
+    }
+}
+
+fn plain_light(blocks: &Padded, p: IVec3) -> f32 {
+    if blocks.sees_sky(p) { 1.0 } else { 0.62 }
+}
+
+/// Two upright pictures that cross, seen from both sides.
+fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let base = (origin + p).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    let light = (plain_light(blocks, p) * 0.95 * 255.0) as u8;
+    let layer = textures::layer(block, 0);
+    for side in [Vec3::new(0.45, 0.0, 0.45), Vec3::new(0.45, 0.0, -0.45)] {
+        for side in [side, -side] {
+            mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| Vertex {
+                pos: (base + side * r + Vec3::Y * u * 0.9).to_array(),
+                tex: [u8::from(r > 0.0), u8::from(u == 0.0), layer, light],
+            }));
+        }
+    }
+}
+
+/// A thin panel, swung out of the way.
+fn add_open_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    // The wall it's in runs along x if that's where its neighbors are.
+    let along_x = blocks.get(p + IVec3::X).is_solid() || blocks.get(p - IVec3::X).is_solid();
+    let half = if along_x { Vec3::new(0.06, 0.5, 0.5) } else { Vec3::new(0.5, 0.5, 0.06) };
+    let center = (origin + p).as_vec3() + half;
+    let light = plain_light(blocks, p);
+    for (out, right, up, face_light) in FACES {
+        mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| Vertex {
+            pos: (center + half * (out + right * r + up * u).as_vec3()).to_array(),
+            tex: [
+                u8::from(r > 0),
+                u8::from(u < 0),
+                textures::layer(Block::OpenDoor, 0),
+                (light * face_light * 255.0) as u8,
+            ],
+        }));
     }
 }
 
