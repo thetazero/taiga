@@ -396,3 +396,52 @@ fn walks_through_rocks() {
     }
     assert!(sim.player.pos.x > feet.x as f32 + 2.0);
 }
+
+#[test]
+fn logs_point_away_from_what_they_are_placed_against() {
+    use Block::*;
+    for [upright, x, z] in [[SpruceLog, SpruceLogX, SpruceLogZ], [BirchLog, BirchLogX, BirchLogZ]] {
+        let mut sim = at_hour(12.0);
+        let feet = build(&mut sim, IVec3::new(4, 4, 4), Planks, Planks);
+        sim.player.pos = feet.as_vec3() + glam::Vec3::new(1.5, 0.0, 1.5);
+        sim.inventory.add(Item::Hatchet, 1);
+        sim.inventory.add(Item::Block(upright), 9);
+        let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Block(upright)));
+        sim.inventory.select(slot.unwrap());
+        wait(&mut sim, 0.1);
+        let (east, south) = (std::f32::consts::FRAC_PI_2, std::f32::consts::PI);
+        let looks = [(east, 0.0, x), (south, 0.0, z), (-east, 0.0, x), (0.0, 0.0, z), (0.0, 1.5, upright)];
+        let mut placed = Vec::new();
+        for (yaw, pitch, expected) in looks {
+            (sim.player.yaw, sim.player.pitch) = (yaw, pitch);
+            let front = sim.target().unwrap().front;
+            sim.tick(&Input { use_held: true, ..Default::default() });
+            sim.tick(&Input::default());
+            assert_eq!(sim.world.at(front), Some(expected));
+            placed.push((front, expected));
+        }
+        // Grass makes way for a log, which stands on the ground, though it's the side of the grass that's seen.
+        let p = feet + IVec3::new(3, 0, 3);
+        sim.world.set(p, TallGrass3);
+        let to = (p.as_vec3() + glam::Vec3::new(0.05, 0.5, 0.3) - sim.player.eye(1.0)).normalize();
+        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+        assert_eq!(sim.target().unwrap().pos, p);
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        sim.tick(&Input::default());
+        assert_eq!(sim.world.at(p), Some(upright));
+        placed.push((p, upright));
+
+        let loaded = Sim::load(&sim.save(), 3).unwrap();
+        for &(p, block) in &placed {
+            assert_eq!(loaded.world.at(p), Some(block), "after loading");
+        }
+
+        assert_eq!(sim.inventory.count(Item::Block(upright)), 3);
+        (sim.player.yaw, sim.player.pitch) = (east, 0.0);
+        for _ in 0..60 {
+            sim.tick(&Input { dig: true, ..Default::default() });
+        }
+        assert_eq!(sim.world.at(placed[0].0), Some(Air));
+        assert_eq!(sim.inventory.count(Item::Block(upright)), 4, "it's the same item again");
+    }
+}

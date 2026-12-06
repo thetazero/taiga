@@ -61,7 +61,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
     match block {
         // Meant to be hopeless by hand.
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
-        Block::SpruceLog | Block::BirchLog => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
+        _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         Block::Planks | Block::Crate => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
@@ -106,7 +106,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
         Block::Sticks => vec![(Item::Stick, 2)],
-        _ => vec![(Item::Block(block), 1)],
+        _ => vec![(Item::Block(block.upright()), 1)],
     }
 }
 
@@ -432,6 +432,8 @@ impl Sim {
             }
         }
         if self.inventory.take(Item::Block(block), 1) {
+            // Logs point away from what they're placed against, and stand on what they replace.
+            let block = if replaces { block } else { block.turned(target.front - target.pos) };
             self.world.set(pos, block);
             self.block_noise(Sound::Place, block, pos);
         }
