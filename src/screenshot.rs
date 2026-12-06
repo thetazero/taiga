@@ -1,6 +1,7 @@
 //! Draws one frame to a file, without a window.
 
 use crate::hud::{self, Open, Screen};
+use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
@@ -24,6 +25,8 @@ pub struct Options {
     snow: Option<f32>,
     /// Hours that grass has been growing.
     grass: Option<f64>,
+    /// How warm the player is, 0 to 100.
+    warmth: Option<f32>,
     hud: Option<Screen>,
     /// What they are, where, and which way they look, in degrees.
     animals: Vec<(Kind, f32, f32, f32)>,
@@ -53,10 +56,15 @@ impl Options {
                     }
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
+                "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
                         "inventory" => Screen::Inventory(Open::default()),
+                        "pause" => Screen::Menu(Menu::new(Page::Paused)),
+                        "menu" => Screen::Menu(Menu::new(Page::Main)),
+                        "load" => Screen::Menu(Menu::new(Page::Load)),
+                        "settings" => Screen::Menu(Menu::new(Page::Settings)),
                         _ => return None,
                     });
                 }
@@ -103,6 +111,13 @@ pub fn take(options: &Options) {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
+    // However long that took.
+    if let Some(hour) = options.hour {
+        sim.time = f64::from(hour) / 24.0 * DAY;
+    }
+    if let Some(warmth) = options.warmth {
+        sim.vitals.warmth = warmth;
+    }
     // Now, so that they're where they were put.
     for &(kind, x, z, yaw) in &options.animals {
         let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
@@ -131,7 +146,7 @@ pub fn take(options: &Options) {
         view_formats: &[],
     });
     renderer.draw(&texture.create_view(&Default::default()), &Camera::of_player(&sim, 1.0), |size, view| {
-        options.hud.map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
+        options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
     });
 
     // 1600 pixels of 4 bytes is already a multiple of the 256 that rows are aligned to.

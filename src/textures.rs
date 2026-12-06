@@ -57,6 +57,9 @@ enum Layer {
     TallGrass5,
     TallGrassTop4,
     TallGrassTop5,
+    SnowyGrass3,
+    SnowyGrass4,
+    SnowyGrass5,
     Grain,
     Flatbread,
     Soil,
@@ -72,7 +75,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 57] = [
+const LAYERS: [Layer; 60] = [
     Water,
     Stone,
     Gravel,
@@ -122,6 +125,9 @@ const LAYERS: [Layer; 57] = [
     TallGrass5,
     TallGrassTop4,
     TallGrassTop5,
+    SnowyGrass3,
+    SnowyGrass4,
+    SnowyGrass5,
     Grain,
     Flatbread,
     Soil,
@@ -169,6 +175,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::TallGrass5 => TallGrass5,
         Block::TallGrassTop4 => TallGrassTop4,
         Block::TallGrassTop5 => TallGrassTop5,
+        _ if block.snowy_grass().is_some() => SnowyGrass3,
         Block::Soil => pick(Soil, Dirt, Dirt),
         Block::Barley1 => Barley1,
         Block::Barley2 => Barley2,
@@ -179,6 +186,16 @@ pub fn layer(block: Block, up: i32) -> u8 {
             Some((_, true)) => PackedSnow,
             _ => Snow,
         },
+    };
+    layer as u8
+}
+
+/// The texture of snowy grass under a block, which may be the top of it.
+pub fn snowy_grass(above: Block) -> u8 {
+    let layer = match above {
+        Block::TallGrassTop4 => SnowyGrass4,
+        Block::TallGrassTop5 => SnowyGrass5,
+        _ => SnowyGrass3,
     };
     layer as u8
 }
@@ -219,7 +236,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
         Fire => ["    f   ", "   ff   ", "  fyf f ", " ffyff  ", " fyyyff ", " fywyyf ", " bywwybb", "sSbywbSs"],
         BerryBush => ["", "  g G   ", " gGrgGg ", "gGgGgrG ", "grGgGgGg", " GgrGgG ", "  gbGr  ", "   bb   "],
-        BareBush => ["", "  b  B  ", " g b Bg ", "  B bb B", "b Bbb B ", " b bBg  ", "  bbB   ", "   bb   "],
+        // Snow can hide any of it from the bottom up, so each bit is joined to what's under or next to it.
+        BareBush => ["", " b  B   ", " b  B g ", " Bb B Bb", " bb bbBg", "  bBbbb ", "  bbBb  ", "   bb   "],
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
         Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
@@ -310,10 +328,10 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
     Some(match layer {
         TallGrass1 => (0, 0),
         TallGrass2 => (1, 0),
-        TallGrass3 => (2, 0),
-        TallGrass4 => (3, 0),
+        TallGrass3 | SnowyGrass3 => (2, 0),
+        TallGrass4 | SnowyGrass4 => (3, 0),
         TallGrassTop4 => (3, 16),
-        TallGrass5 => (4, 0),
+        TallGrass5 | SnowyGrass5 => (4, 0),
         TallGrassTop5 => (4, 16),
         Barley1 => (5, 0),
         Barley2 => (6, 0),
@@ -324,8 +342,13 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
     })
 }
 
-/// Blades of grass, or from 5 up of barley, at a stage of growth, from the roots up.
-fn blades(stage: usize, x: i32, up: i32) -> Option<[u8; 3]> {
+/// How far up a blade of snowy grass the snow starts, and what color it is.
+const SNOWY_FROM: f32 = 0.82;
+const SNOW_ON_BLADES: [u8; 3] = [222, 229, 240];
+
+/// Blades of grass, or from 5 up of barley, at a stage of growth, from the roots up. If it's `snowy`,
+/// snow lies on their tips.
+fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     // How tall, how many, and the colors of roots and tips.
     let (tall, count, roots, tips) = [
         (5.0, 5, [72, 104, 46], [134, 172, 78]),
@@ -337,7 +360,7 @@ fn blades(stage: usize, x: i32, up: i32) -> Option<[u8; 3]> {
         (9.0, 7, [64, 112, 38], [112, 178, 64]),
         (14.0, 8, [70, 112, 40], [132, 178, 70]),
         (16.0, 8, [150, 124, 56], [214, 178, 88]),
-        (12.0, 7, [112, 118, 122], [176, 190, 204]),
+        (15.0, 7, [104, 94, 74], [158, 160, 150]),
     ][stage];
     // The shortest with seeds, how far up those are, and their color.
     let seeds = match stage {
@@ -345,28 +368,40 @@ fn blades(stage: usize, x: i32, up: i32) -> Option<[u8; 3]> {
         8 => Some((0.0, 0.6, [226.0, 182.0, 84.0])),
         _ => None,
     };
-    (0..count).rev().find_map(|i| {
+    let blade = |i: i32| {
         let random = |salt: u32| hash01(0x6A55 + salt, i, stage as i32);
-        let height = tall * if i == 0 { 1.0 } else { 0.5 + 0.5 * random(0) };
+        // Frozen barley stands stiff, so that what's above snow doesn't look like it floats.
+        let stiff = stage == 9;
+        let shortest = if stiff { 0.75 } else { 0.5 };
+        let height = tall * if i == 0 { 1.0 } else { shortest + (1.0 - shortest) * random(0) };
         let along = (up as f32 + 0.5) / height;
         if along > 1.0 {
             return None;
         }
         let root = (i as f32 + 0.2 + 0.6 * random(1)) / count as f32 * 12.0 + 2.0;
-        let lean = (random(2) - 0.5) * (4.0 + tall * 0.2);
-        let middle = root + lean * along * along;
+        let lean = (random(2) - 0.5) * if stiff { 2.0 } else { 4.0 + tall * 0.2 };
+        // Wide enough to meet the row below.
+        let middle = |up: i32| root + lean * ((up as f32 + 0.5) / height).powi(2);
+        let (here, below) = (middle(up), middle((up - 1).max(0)));
         let head = seeds.filter(|s| height > s.0 && along > s.1);
         let is_head = head.is_some();
         // Thicker at the bottom, and at the seeds.
         let width = if is_head || along < 0.25 { 2.0 } else { 1.0 };
-        if !(0.0..width).contains(&(x as f32 + 0.5 - middle + width / 2.0)) {
+        let (left, right) = (here.min(below) - width / 2.0, here.max(below) + width / 2.0);
+        if !(left..right).contains(&(x as f32 + 0.5)) {
             return None;
+        }
+        if snowy && along > SNOWY_FROM {
+            return Some((true, SNOW_ON_BLADES));
         }
         let color = std::array::from_fn(|c| roots[c] as f32 + (tips[c] as f32 - roots[c] as f32) * up as f32 / tall);
         let shade = if is_head { 0.75 + 0.4 * hash01(0x5EED, x, up) } else { 0.85 + 0.3 * random(3) };
         let color: [f32; 3] = head.map_or(color, |h| h.2);
-        Some(color.map(|c| (c * shade).min(255.0) as u8))
-    })
+        Some((false, color.map(|c| (c * shade).min(255.0) as u8)))
+    };
+    // White in front of a blade would look like a gap in it, with snow all around, so tips come last.
+    let covering = (0..count).rev().filter_map(blade);
+    covering.min_by_key(|&(is_tip, _)| is_tip).map(|(_, color)| color)
 }
 
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
@@ -392,7 +427,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let leaves = |color, holes: f32| if fine < holes { None } else { Some(rough(color, 0.35)) };
 
     if let Some((stage, bottom)) = tall_grass(layer) {
-        return blades(stage, x, bottom + SIZE as i32 - 1 - y).map_or([0; 4], |[r, g, b]| [r, g, b, 255]);
+        let up = bottom + SIZE as i32 - 1 - y;
+        let snowy = matches!(layer, SnowyGrass3 | SnowyGrass4 | SnowyGrass5);
+        return blades(stage, x, up, snowy).map_or([0; 4], |[r, g, b]| [r, g, b, 255]);
     }
     if let Some(rows) = sprite(layer) {
         let letter = rows[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');

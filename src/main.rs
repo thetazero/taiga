@@ -1,12 +1,15 @@
 mod animals;
 mod app;
+mod cold;
 mod far;
 mod flakes;
 mod hud;
+mod menu;
 mod mesh;
 mod render;
 mod screenshot;
 mod textures;
+mod worlds;
 
 const SEED: u32 = 1;
 /// How far the world is loaded, in chunks.
@@ -14,7 +17,7 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--hud play|inventory] [--animals KIND,X,Z,YAW;...]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--warmth WARMTH] [--hud play|inventory|pause|menu|load|settings] [--animals KIND,X,Z,YAW;...]
        (draws one frame without a window; look is in degrees)";
 
 fn main() {

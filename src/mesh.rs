@@ -143,6 +143,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
     }
     if block.is_plant() || block.is_campfire() {
+        if let Some(layers) = block.snowy_grass() {
+            add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
+        }
         if block == Block::Pebbles {
             return add_rocks(mesh, blocks, origin, p);
         }
@@ -223,14 +226,17 @@ fn plain_light(blocks: &Padded, p: IVec3) -> f32 {
 fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let mut base = (origin + p).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     let mut height = 0.9;
-    if block.is_tall_grass() {
+    if block.is_tall_grass() || block.snowy_grass().is_some() {
         // Not in rows. Both blocks of it have to meet.
         let shift = |seed| (hash01(seed, origin.x + p.x, origin.z + p.z) - 0.5) * 0.4;
         base += Vec3::new(shift(0x61), 0.0, shift(0x62));
         height = 1.0;
     }
     let light = (plain_light(blocks, p) * 0.95 * 255.0) as u8;
-    let layer = textures::layer(block, 0);
+    let layer = match block.snowy_grass() {
+        Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
+        None => textures::layer(block, 0),
+    };
     for side in [Vec3::new(0.45, 0.0, 0.45), Vec3::new(0.45, 0.0, -0.45)] {
         for side in [side, -side] {
             mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| Vertex {

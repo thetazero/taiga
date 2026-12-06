@@ -24,12 +24,16 @@ pub struct World {
     pub(crate) log: Vec<IVec3>,
     /// How much snow lies on open, level ground, in layers.
     pub snow_cover: f32,
+    /// The most that was since there last was none.
+    pub(crate) deepest_snow: f32,
     /// The cover that chunks have caught up with. Kept for loaded ones, and those in `changes`.
     pub(crate) snowed: HashMap<ChunkPos, f32>,
     /// Layers of loose snow around things that stand in it. Kept like `snowed`.
     pub(crate) buried: HashMap<ChunkPos, HashMap<IVec3, u8>>,
     /// For how long grass has been growing, in seconds.
     pub grass_age: f64,
+    /// What that was when snow last melted.
+    pub(crate) thawed: Option<f64>,
     /// What that was when loaded chunks last caught up with it.
     pub(crate) grown: HashMap<ChunkPos, f64>,
     /// What that was when grass was last cut somewhere.
@@ -78,9 +82,11 @@ impl World {
             changes: HashMap::new(),
             log: Vec::new(),
             snow_cover: 0.0,
+            deepest_snow: 0.0,
             snowed: HashMap::new(),
             buried: HashMap::new(),
             grass_age: 0.0,
+            thawed: None,
             grown: HashMap::new(),
             cut_grass: HashMap::new(),
             withered: HashSet::new(),
@@ -159,7 +165,7 @@ impl World {
         }
     }
 
-    /// All the snow in a chunk, if any has fallen on it.
+    /// All the snow in a chunk, if any has fallen on it, and what it did to the grass.
     fn snow_in(&self, pos: ChunkPos) -> HashMap<IVec3, Block> {
         let mut snow = HashMap::new();
         if let Some(chunk) = self.chunks.get(&pos)
@@ -168,7 +174,10 @@ impl World {
             for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
                 for y in 0..HEIGHT {
                     let block = chunk.get(x, y, z);
-                    if block.is_snow() {
+                    let below = if y > 0 { chunk.get(x, y - 1, z) } else { Block::Stone };
+                    let grass_top = block.is_grass_top() && !below.is_tall_grass();
+                    let melted = block == Block::Air && below == Block::Grass;
+                    if block.lying_snow().is_some() || grass_top || melted {
                         snow.insert(IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z), block);
                     }
                 }
