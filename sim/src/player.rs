@@ -1,3 +1,4 @@
+use crate::body::{Body, GAP, STEP};
 use crate::{Block, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
@@ -8,7 +9,7 @@ pub const EYE_HEIGHT: f32 = 1.62;
 const WALK_SPEED: f32 = 4.5;
 const RUN_SPEED: f32 = 7.0;
 const SWIM_SPEED: f32 = 2.5;
-const GRAVITY: f32 = 28.0;
+pub(crate) const GRAVITY: f32 = 28.0;
 /// Clears one block, not two.
 const JUMP_SPEED: f32 = 8.6;
 const MAX_FALL_SPEED: f32 = 50.0;
@@ -16,10 +17,6 @@ const SWIM_UP_SPEED: f32 = 5.0;
 const SINK_SPEED: f32 = 1.5;
 /// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it.
 const CLIMB_OUT: f32 = 1.9;
-/// What the player walks up without jumping, like snow.
-const STEP: f32 = 0.51;
-/// Kept between the player and what they touch, so rounding never puts them inside it.
-const GAP: f32 = 0.001;
 
 /// What the player is trying to do this tick.
 #[derive(Clone, Copy, Default, Debug)]
@@ -28,7 +25,7 @@ pub struct Input {
     pub walk: Vec2,
     pub jump: bool,
     pub run: bool,
-    /// Dig what's looked at. Held down until it's done.
+    /// Dig what's looked at, or hit it. Held down until it's done.
     pub dig: bool,
     /// Use or place what's in hand. Held down to keep placing.
     pub use_held: bool,
@@ -207,59 +204,22 @@ impl Player {
         self.pos.y = start;
     }
 
-    /// How much of `distance` the player can go along an axis before hitting a
-    /// block. Checks everything on the way, so no speed gets through a wall.
+    pub(crate) fn body(&self) -> Body {
+        Body { pos: self.pos, width: WIDTH, height: HEIGHT }
+    }
+
     fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {
-        let min = self.pos - Vec3::new(WIDTH / 2.0, 0.0, WIDTH / 2.0);
-        let max = self.pos + Vec3::new(WIDTH / 2.0, HEIGHT, WIDTH / 2.0);
-        let (mut swept_min, mut swept_max) = (min, max);
-        if distance < 0.0 {
-            swept_min[axis] += distance - GAP;
-        } else {
-            swept_max[axis] += distance + GAP;
-        }
-        let (lo, hi) = (swept_min.floor().as_ivec3(), swept_max.floor().as_ivec3());
-        let mut free = distance;
-        for x in lo.x..=hi.x {
-            for y in lo.y..=hi.y {
-                for z in lo.z..=hi.z {
-                    let height = world.standing_height(x, y, z);
-                    if height == 0.0 || swept_min.y >= y as f32 + height {
-                        continue;
-                    }
-                    let block = [x, y, z][axis] as f32;
-                    let size = if axis == 1 { height } else { 1.0 };
-                    // Never push backwards out of a block.
-                    if distance < 0.0 {
-                        free = free.max((block + size + GAP - min[axis]).min(0.0));
-                    } else {
-                        free = free.min((block - GAP - max[axis]).max(0.0));
-                    }
-                }
-            }
-        }
-        free
+        self.body().free_distance(world, axis, distance)
     }
 
     /// Whether any part of the player is inside a cell.
     pub fn overlaps(&self, cell: IVec3) -> bool {
-        let min = self.pos - Vec3::new(WIDTH / 2.0, 0.0, WIDTH / 2.0);
-        let max = self.pos + Vec3::new(WIDTH / 2.0, HEIGHT, WIDTH / 2.0);
-        let cell = cell.as_vec3();
-        min.cmplt(cell + 1.0).all() && max.cmpgt(cell).all()
+        self.body().overlaps(cell)
     }
 
     /// The cells with something solid in them that the player is inside of.
     fn touched(&self, world: &World) -> Vec<IVec3> {
-        let lo = (self.pos - Vec3::new(WIDTH / 2.0, 0.0, WIDTH / 2.0)).floor().as_ivec3();
-        let hi = (self.pos + Vec3::new(WIDTH / 2.0, HEIGHT, WIDTH / 2.0)).floor().as_ivec3();
-        let cells = (lo.x..=hi.x).flat_map(|x| (lo.y..=hi.y).map(move |y| (x, y)));
-        let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
-        let solid = |p: &IVec3| {
-            let height = world.standing_height(p.x, p.y, p.z);
-            height > 0.0 && self.pos.y < p.y as f32 + height
-        };
-        cells.filter(solid).collect()
+        self.body().touched(world)
     }
 
     /// Whether any part of the player is inside a solid block.

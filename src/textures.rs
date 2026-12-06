@@ -41,6 +41,15 @@ enum Layer {
     Pick,
     Shovel,
     PackedSnow,
+    Spear,
+    RawMeat,
+    RoastMeat,
+    HareFur,
+    DeerFur,
+    WolfFur,
+    PaleFur,
+    DarkFur,
+    FenceIcon,
     TallGrass1,
     TallGrass2,
     TallGrass3,
@@ -55,7 +64,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 40] = [
+const LAYERS: [Layer; 49] = [
     Water,
     Stone,
     Gravel,
@@ -89,6 +98,15 @@ const LAYERS: [Layer; 40] = [
     Pick,
     Shovel,
     PackedSnow,
+    Spear,
+    RawMeat,
+    RoastMeat,
+    HareFur,
+    DeerFur,
+    WolfFur,
+    PaleFur,
+    DarkFur,
+    FenceIcon,
     TallGrass1,
     TallGrass2,
     TallGrass3,
@@ -120,7 +138,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::SpruceLeaves => SpruceLeaves,
         Block::BirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
-        Block::Planks => Planks,
+        Block::Planks | Block::Fence => Planks,
         Block::Door | Block::OpenDoor => Door,
         Block::Campfire => Campfire,
         Block::LitCampfire => Fire,
@@ -146,9 +164,13 @@ pub fn layer(block: Block, up: i32) -> u8 {
 /// The texture that glows.
 pub const FIRE: u8 = Fire as u8;
 
+/// Of hares, deer and wolves, and pale and dark.
+pub const FUR: [u8; 5] = [HareFur as u8, DeerFur as u8, WolfFur as u8, PaleFur as u8, DarkFur as u8];
+
 /// The picture of an item.
 pub fn icon(item: Item) -> u8 {
     let layer = match item {
+        Item::Block(Block::Fence) => FenceIcon,
         Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
@@ -157,6 +179,9 @@ pub fn icon(item: Item) -> u8 {
         Item::Axe => Axe,
         Item::Pick => Pick,
         Item::Shovel => Shovel,
+        Item::Spear => Spear,
+        Item::RawMeat => RawMeat,
+        Item::RoastMeat => RoastMeat,
     };
     layer as u8
 }
@@ -175,6 +200,10 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Axe => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
+        RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
+        RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
         _ => return None,
     })
 }
@@ -394,6 +423,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             Some(color) => color,
             None => return [0; 4],
         },
+        HareFur => rough([150, 124, 98], 0.12),
+        DeerFur => rough([128, 88, 56], 0.1),
+        WolfFur => rough([98, 98, 102], 0.16),
+        PaleFur => rough([206, 198, 184], 0.06),
+        DarkFur => rough([44, 38, 36], 0.12),
         _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]

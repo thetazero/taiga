@@ -1,5 +1,6 @@
 //! Draws the simulation. Only ever reads it.
 
+use crate::animals;
 use crate::far::{self, Far};
 use crate::flakes;
 use crate::hud;
@@ -57,6 +58,7 @@ pub struct Camera {
     pub ripple_time: f32,
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
+    pub animals: Vec<Vertex>,
 }
 
 impl Camera {
@@ -78,6 +80,7 @@ impl Camera {
             snow_cover: sim.world.snow_cover,
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             flakes: flakes::paint(sim, eye, t),
+            animals: animals::paint(sim, t),
         }
     }
 
@@ -349,6 +352,7 @@ impl Renderer {
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
 
         let flakes = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flakes);
+        let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
         let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(bounds(**pos), &view_proj)).collect();
         // Nearest first, so that the GPU can skip what they hide.
@@ -389,6 +393,7 @@ impl Renderer {
             for (_, chunk) in &visible {
                 draw(&mut pass, &chunk.solid);
             }
+            draw(&mut pass, &animals);
             draw(&mut pass, &flakes);
             pass.set_pipeline(&self.far_pipeline);
             for (_, tile) in self.far.shown().filter(|(pos, _)| is_visible(pos.bounds(), &view_proj)) {
