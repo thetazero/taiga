@@ -26,6 +26,12 @@ pub struct World {
     pub snow_cover: f32,
     /// The cover that chunks have caught up with. Kept for loaded ones, and those in `changes`.
     pub(crate) snowed: HashMap<ChunkPos, f32>,
+    /// For how long grass has been growing, in seconds.
+    pub grass_age: f64,
+    /// What that was when loaded chunks last caught up with it.
+    pub(crate) grown: HashMap<ChunkPos, f64>,
+    /// What that was when grass was last cut somewhere.
+    pub(crate) cut_grass: HashMap<IVec3, f64>,
 }
 
 /// A freshly generated chunk as the player left it.
@@ -69,6 +75,9 @@ impl World {
             log: Vec::new(),
             snow_cover: 0.0,
             snowed: HashMap::new(),
+            grass_age: 0.0,
+            grown: HashMap::new(),
+            cut_grass: HashMap::new(),
         }
     }
 
@@ -112,6 +121,8 @@ impl World {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
             self.log.push(p);
         }
+        self.cut_grass(p);
+        self.drop_grass_top(p);
         if block.is_floodable() {
             self.flood([p]);
         }
@@ -127,6 +138,7 @@ impl World {
         if let Some(chunk) = self.chunks.get_mut(&pos) {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
         }
+        self.drop_grass_top(p);
         // It may have been melting snow that kept water out.
         if block.is_floodable() {
             self.flood([p]);
@@ -186,9 +198,11 @@ impl World {
             }
         }
         self.flood_loaded(&loaded);
+        self.grow_grass(center);
         if self.center != Some(center) {
             self.center = Some(center);
             self.chunks.retain(|pos, _| pos.distance_squared(center) <= keep);
+            self.grown.retain(|pos, _| self.chunks.contains_key(pos));
             self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.wanted = center.within(self.load_radius);
             self.wanted.reverse();
