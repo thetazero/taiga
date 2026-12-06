@@ -1,6 +1,8 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
+use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
 use crate::item::Item;
+use crate::vitals::{CHOKED, FROZE, STARVED};
 use crate::{Block, ChunkPos, Player, Sim, World};
 use glam::{IVec3, Vec3};
 use std::fmt::Write;
@@ -25,6 +27,11 @@ impl Sim {
         line(format_args!("selected {}", self.inventory.selected()));
         for (p, fuel) in &self.fires {
             line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
+        }
+        line(format_args!("pack {}", self.animals.next_pack));
+        for a in &self.animals.all {
+            let (p, name) = (a.pos, a.kind.name());
+            line(format_args!("animal {name} {} {} {} {} {}", p.x, p.y, p.z, a.yaw, a.health));
         }
         line(format_args!("snow {}", self.world.snow_cover));
         line(format_args!("grass {}", self.world.grass_age));
@@ -83,8 +90,20 @@ impl Sim {
                 let [health, warmth, food] = numbers(rest)?[..] else { return None };
                 (self.vitals.health, self.vitals.warmth, self.vitals.food) = (health, warmth, food);
             }
-            // Vitals tell again what of.
-            "dead" => self.vitals.health = 0.0,
+            "dead" => {
+                self.vitals.health = 0.0;
+                self.death = [FROZE, CHOKED, STARVED, KILLED_BY_WOLVES].into_iter().find(|&d| d == rest);
+                self.death?;
+            }
+            "pack" => self.animals.next_pack = rest.parse().ok()?,
+            "animal" => {
+                let (name, rest) = rest.split_once(' ')?;
+                let [x, y, z, yaw, health] = numbers(rest)?[..] else { return None };
+                let pos = Vec3::new(x, y, z);
+                let mut animal = Animal::at(Kind::named(name)?, pos);
+                (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (pos, pos, yaw, health);
+                self.animals.all.push(animal);
+            }
             "slot" => {
                 let (slot, rest) = rest.split_once(' ')?;
                 let (count, name) = rest.split_once(' ')?;

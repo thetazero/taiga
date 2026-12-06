@@ -289,7 +289,7 @@ impl App {
         while self.unsimulated >= TICK {
             self.unsimulated -= TICK;
             if self.mode == hud::Screen::Paused {
-                self.sim.player.previous_pos = self.sim.player.pos;
+                self.sim.hold_still();
                 self.sim.world.stream(ChunkPos::containing(self.sim.player.pos));
             } else {
                 self.sim.tick(&input);

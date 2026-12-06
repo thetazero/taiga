@@ -6,6 +6,8 @@ const EVENING: f32 = 18.0;
 
 fn at_hour(hour: f32) -> Sim {
     let mut sim = Sim::new(1, 3);
+    // Wolves have their own tests.
+    sim.animals.spawning = false;
     sim.time = f64::from(hour) / 24.0 * DAY;
     sim
 }

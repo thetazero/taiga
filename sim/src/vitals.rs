@@ -3,6 +3,10 @@ use crate::TICK;
 /// The player warms up when it feels warmer than this, and gets colder when it doesn't.
 pub const COMFORTABLE: f32 = 6.0;
 
+pub(crate) const FROZE: &str = "You froze to death.";
+pub(crate) const CHOKED: &str = "You choked on smoke.";
+pub(crate) const STARVED: &str = "You starved.";
+
 /// Each 0 to 100.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Vitals {
@@ -31,11 +35,7 @@ impl Vitals {
         let effort = 1.0 + 0.8 * f32::from(u8::from(running)) + 0.5 * f32::from(u8::from(self.warmth < 50.0));
         self.food = (self.food - 0.1 * effort * TICK).max(0.0);
 
-        let harms = [
-            (self.warmth <= 0.0, 1.5, "You froze to death."),
-            (smoke, 2.0, "You choked on smoke."),
-            (self.food <= 0.0, 0.4, "You starved."),
-        ];
+        let harms = [(self.warmth <= 0.0, 1.5, FROZE), (smoke, 2.0, CHOKED), (self.food <= 0.0, 0.4, STARVED)];
         let mut harmed = false;
         for (applies, rate, death) in harms {
             if applies {

@@ -1,0 +1,86 @@
+//! How the player and animals bump into blocks. A body is a box; its position is the middle of its bottom.
+
+use crate::World;
+use glam::{IVec3, Vec3};
+
+/// Kept between a body and what it touches, so rounding never puts it inside.
+pub(crate) const GAP: f32 = 0.001;
+/// What's walked up without jumping, like snow.
+pub(crate) const STEP: f32 = 0.51;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Body {
+    pub pos: Vec3,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Body {
+    pub fn min(&self) -> Vec3 {
+        self.pos - Vec3::new(self.width / 2.0, 0.0, self.width / 2.0)
+    }
+
+    pub fn max(&self) -> Vec3 {
+        self.pos + Vec3::new(self.width / 2.0, self.height, self.width / 2.0)
+    }
+
+    /// How much of `distance` it can go along an axis before hitting a block.
+    /// Checks everything on the way, so no speed gets through a wall.
+    pub fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {
+        let (min, max) = (self.min(), self.max());
+        let (mut swept_min, mut swept_max) = (min, max);
+        if distance < 0.0 {
+            swept_min[axis] += distance - GAP;
+        } else {
+            swept_max[axis] += distance + GAP;
+        }
+        let (lo, hi) = (swept_min.floor().as_ivec3(), swept_max.floor().as_ivec3());
+        let mut free = distance;
+        for x in lo.x..=hi.x {
+            // From one lower, because fences are higher than their block.
+            for y in lo.y - 1..=hi.y {
+                for z in lo.z..=hi.z {
+                    let height = world.standing_height(x, y, z);
+                    if height == 0.0 || swept_min.y >= y as f32 + height {
+                        continue;
+                    }
+                    let block = [x, y, z][axis] as f32;
+                    let size = if axis == 1 { height } else { 1.0 };
+                    // Never push backwards out of a block.
+                    if distance < 0.0 {
+                        free = free.max((block + size + GAP - min[axis]).min(0.0));
+                    } else {
+                        free = free.min((block - GAP - max[axis]).max(0.0));
+                    }
+                }
+            }
+        }
+        free
+    }
+
+    /// The cells with something solid in them that it's inside of.
+    pub fn touched(&self, world: &World) -> Vec<IVec3> {
+        let (lo, hi) = (self.min().floor().as_ivec3(), self.max().floor().as_ivec3());
+        let cells = (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=hi.y).map(move |y| (x, y)));
+        let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
+        let solid = |p: &IVec3| {
+            let height = world.standing_height(p.x, p.y, p.z);
+            height > 0.0 && self.pos.y < p.y as f32 + height
+        };
+        cells.filter(solid).collect()
+    }
+
+    /// Whether any part of it is inside a cell.
+    pub fn overlaps(&self, cell: IVec3) -> bool {
+        let cell = cell.as_vec3();
+        self.min().cmplt(cell + 1.0).all() && self.max().cmpgt(cell).all()
+    }
+
+    /// How far along a ray it's hit, if it is.
+    pub fn hit(&self, from: Vec3, direction: Vec3) -> Option<f32> {
+        let a = (self.min() - from) / direction;
+        let b = (self.max() - from) / direction;
+        let (enters, leaves) = (a.min(b).max_element(), a.max(b).min_element());
+        (leaves >= enters.max(0.0)).then_some(enters.max(0.0))
+    }
+}

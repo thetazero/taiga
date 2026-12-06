@@ -12,6 +12,9 @@ pub enum Item {
     Axe,
     Pick,
     Shovel,
+    Spear,
+    RawMeat,
+    RoastMeat,
 }
 
 impl Item {
@@ -25,14 +28,27 @@ impl Item {
             Item::Axe => "stone axe",
             Item::Pick => "stone pick",
             Item::Shovel => "stone shovel",
+            Item::Spear => "spear",
+            Item::RawMeat => "raw meat",
+            Item::RoastMeat => "roast meat",
         }
     }
 
     pub fn named(name: &str) -> Option<Self> {
         // Items first: the mushroom that's carried is the food, not the block.
-        let mut items =
-            [Item::Stick, Item::Rock, Item::Berries, Item::Mushroom, Item::Axe, Item::Pick, Item::Shovel].into_iter();
-        items.find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
+        let items = [
+            Item::Stick,
+            Item::Rock,
+            Item::Berries,
+            Item::Mushroom,
+            Item::Axe,
+            Item::Pick,
+            Item::Shovel,
+            Item::Spear,
+            Item::RawMeat,
+            Item::RoastMeat,
+        ];
+        items.into_iter().find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
     }
 
     /// How much hunger it stills, out of 100.
@@ -40,6 +56,8 @@ impl Item {
         match self {
             Item::Berries => Some(6.0),
             Item::Mushroom => Some(9.0),
+            Item::RawMeat => Some(8.0),
+            Item::RoastMeat => Some(25.0),
             _ => None,
         }
     }
@@ -109,6 +127,15 @@ impl Inventory {
         possible
     }
 
+    /// How much a hit hurts, and how far it reaches, with the best there is to hit with.
+    pub fn weapon(&self) -> (f32, f32) {
+        match () {
+            _ if self.count(Item::Spear) > 0 => (20.0, 4.0),
+            _ if self.count(Item::Axe) > 0 => (14.0, 3.0),
+            _ => (5.0, 3.0),
+        }
+    }
+
     /// Returns whether there were enough; if not, nothing is taken.
     pub fn take(&mut self, item: Item, count: u32) -> bool {
         let Some(i) = self.find(item) else { return count == 0 };
@@ -173,4 +200,6 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { makes: (Item::Block(Block::Campfire), 1), needs: &[(Item::Rock, 4), (Item::Stick, 3)] },
     Recipe { makes: (Item::Block(Block::PackedSnow), 1), needs: &[(Item::Block(Block::Snow1), 8)] },
     Recipe { makes: (Item::Block(Block::Door), 1), needs: &[(PLANKS, 3)] },
+    Recipe { makes: (Item::Spear, 1), needs: &[(Item::Stick, 3), (Item::Rock, 1)] },
+    Recipe { makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
 ];
