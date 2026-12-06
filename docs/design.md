@@ -19,6 +19,8 @@ Here you survive winter in a massive taiga: cold, hunger, storms, snow and wolve
 - Snow looks like Minecraft's: thin stepped layers, not a smooth surface.
 - No tethers or beacons to keep refueling: a grindy chore.
 - Two Minecraft problems to avoid: placing blocks makes mobs trivial, and living in a hole is the best strategy. Making stone hard to break pushes people onto the surface or into caves, which are both good.
+- You build with wood, mud, clay and leaves.
+- Order of work: blocks, rendering and player movement first, to be walking around as soon as possible; then the more complex mechanics.
 
 ## v0
 
@@ -36,7 +38,9 @@ Plus a season clock (starting in late summer), campfires and firewood, and savin
 
 Not in v0: carts, rails, chutes, other biomes' bases.
 
-## Order: proposed by Claude
+## Order of the mechanics: proposed by Claude
+
+After the user's first step, a block world to walk around in:
 
 1. World and far view
 2. Heat, fire, foraging and crafting: survive one night
@@ -68,4 +72,4 @@ Not in v0: carts, rails, chutes, other biomes' bases.
 
 ## Open
 
-- What do you build with if stone is hard to break? Is the journey building a proper quarry?
+- Stone is hard to break: is the journey building a proper quarry?

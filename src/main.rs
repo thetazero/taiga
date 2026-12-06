@@ -1,0 +1,28 @@
+mod app;
+mod mesh;
+mod render;
+mod screenshot;
+mod textures;
+
+const SEED: u32 = 1;
+/// How far the world is loaded, in chunks.
+const LOAD_RADIUS: i32 = 16;
+
+const USAGE: &str = "\
+usage: taiga
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH]   (degrees; draws one frame without a window)";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        app::run();
+        return;
+    }
+    match screenshot::Options::parse(&args) {
+        Some(options) => screenshot::take(&options),
+        None => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    }
+}

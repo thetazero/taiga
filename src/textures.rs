@@ -1,0 +1,188 @@
+//! The block textures, painted in code.
+
+use taiga_sim::Block;
+use taiga_sim::noise::hash01;
+
+pub const SIZE: usize = 16;
+
+#[derive(Clone, Copy, PartialEq)]
+#[repr(u8)]
+enum Layer {
+    Water,
+    Stone,
+    Gravel,
+    Dirt,
+    GrassTop,
+    GrassSide,
+    NeedlesTop,
+    NeedlesSide,
+    MossTop,
+    MossSide,
+    Mud,
+    Clay,
+    SpruceBark,
+    SpruceEnd,
+    SpruceLeaves,
+    BirchBark,
+    BirchEnd,
+    BirchLeaves,
+}
+
+use Layer::*;
+
+pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
+
+/// In order.
+const LAYERS: [Layer; 18] = [
+    Water,
+    Stone,
+    Gravel,
+    Dirt,
+    GrassTop,
+    GrassSide,
+    NeedlesTop,
+    NeedlesSide,
+    MossTop,
+    MossSide,
+    Mud,
+    Clay,
+    SpruceBark,
+    SpruceEnd,
+    SpruceLeaves,
+    BirchBark,
+    BirchEnd,
+    BirchLeaves,
+];
+
+/// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
+pub fn layer(block: Block, up: i32) -> u8 {
+    let pick = |top, side, bottom| match up {
+        1 => top,
+        0 => side,
+        _ => bottom,
+    };
+    let layer = match block {
+        Block::Air | Block::Water => Water,
+        Block::Stone => Stone,
+        Block::Gravel => Gravel,
+        Block::Dirt => Dirt,
+        Block::Grass => pick(GrassTop, GrassSide, Dirt),
+        Block::Needles => pick(NeedlesTop, NeedlesSide, Dirt),
+        Block::Moss => pick(MossTop, MossSide, Dirt),
+        Block::Mud => Mud,
+        Block::Clay => Clay,
+        Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
+        Block::SpruceLeaves => SpruceLeaves,
+        Block::BirchLog => pick(BirchEnd, BirchBark, BirchEnd),
+        Block::BirchLeaves => BirchLeaves,
+    };
+    layer as u8
+}
+
+type Image = Vec<[u8; 4]>;
+
+/// Every layer, each with its mip levels from largest to smallest.
+pub fn paint() -> Vec<Vec<Image>> {
+    LAYERS
+        .iter()
+        .map(|&layer| {
+            let pixels = (0..SIZE * SIZE).map(|i| pixel(layer, (i % SIZE) as i32, (i / SIZE) as i32));
+            let mut mips = vec![pixels.collect::<Image>()];
+            while mips.last().unwrap().len() > 1 {
+                mips.push(halve(mips.last().unwrap()));
+            }
+            mips
+        })
+        .collect()
+}
+
+fn halve(image: &Image) -> Image {
+    let size = image.len().isqrt();
+    (0..size / 2 * (size / 2))
+        .map(|i| {
+            let (x, y) = (i % (size / 2) * 2, i / (size / 2) * 2);
+            let from = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| image[(y + dy) * size + x + dx]);
+            // Holes in leaves close up with distance instead of dissolving the tree.
+            let mut out = [0; 4];
+            out[3] = from.iter().map(|p| p[3]).max().unwrap();
+            let visible: Vec<_> = from.iter().filter(|p| p[3] > 0).collect();
+            for c in 0..3 {
+                let sum: usize = visible.iter().map(|p| p[c] as usize).sum();
+                out[c] = (sum / visible.len().max(1)) as u8;
+            }
+            out
+        })
+        .collect()
+}
+
+fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
+    let seed = layer as u32 * 7919;
+    let fine = hash01(seed, x, y);
+    // Blotches two pixels across.
+    let coarse = hash01(seed + 1, x / 2, y / 2);
+    let speckle = (fine + coarse) / 2.0;
+    let shade = |[r, g, b]: [u8; 3], light: f32| [r, g, b].map(|c| (c as f32 * light).clamp(0.0, 255.0) as u8);
+    let rough = |color, amount: f32| shade(color, 1.0 - amount + 2.0 * amount * speckle);
+    let dirt = || rough([112, 82, 58], 0.18);
+    // A covering that hangs raggedly over the top of the dirt.
+    let over_dirt = |top: Layer| {
+        let [r, g, b, _] = pixel(top, x, y);
+        if y < 3 + (hash01(seed + 2, x, 0) * 3.0) as i32 { [r, g, b] } else { dirt() }
+    };
+    let from_middle = (x as f32 - 7.5).abs().max((y as f32 - 7.5).abs());
+    let log_end = |bark, wood: [u8; 3]| match from_middle {
+        d if d > 7.0 => rough(bark, 0.2),
+        d if d as i32 % 2 == 0 => rough(wood, 0.06),
+        _ => shade(rough(wood, 0.06), 0.84),
+    };
+    let leaves = |color, holes: f32| if fine < holes { None } else { Some(rough(color, 0.35)) };
+
+    let color = match layer {
+        Water => return [48, 88, 120, 175],
+        Stone => {
+            let streak = hash01(seed + 3, x / 5, y / 2);
+            shade(rough([126, 128, 130], 0.08), 0.9 + 0.2 * streak)
+        }
+        Gravel => {
+            let pebble = hash01(seed + 3, (x + y / 3) / 3, y / 3);
+            shade(rough([132, 124, 116], 0.14), 0.75 + 0.45 * pebble)
+        }
+        Dirt => dirt(),
+        GrassTop => rough([94, 116, 70], 0.16),
+        GrassSide => over_dirt(GrassTop),
+        NeedlesTop => {
+            let needle = hash01(seed + 3, (x + y) / 3, x - y);
+            if needle < 0.3 { rough([112, 86, 58], 0.15) } else { rough([86, 70, 50], 0.2) }
+        }
+        NeedlesSide => over_dirt(NeedlesTop),
+        MossTop => rough([84, 102, 54], 0.28),
+        MossSide => over_dirt(MossTop),
+        Mud => {
+            let wet = hash01(seed + 3, x / 4, y / 3);
+            shade(rough([74, 58, 46], 0.1), 0.85 + 0.3 * wet)
+        }
+        Clay => {
+            let band = hash01(seed + 3, 0, y / 3);
+            shade(rough([164, 146, 140], 0.04), 0.93 + 0.12 * band)
+        }
+        SpruceBark => {
+            let ridge = hash01(seed + 3, x, (y + x * 5) / 6);
+            shade([84, 62, 46], 0.65 + 0.55 * ridge)
+        }
+        SpruceEnd => log_end([74, 54, 40], [170, 134, 88]),
+        SpruceLeaves => match leaves([44, 78, 56], 0.2) {
+            Some(color) => color,
+            None => return [0; 4],
+        },
+        BirchBark => {
+            let mark = hash01(seed + 3, x / 4, y) < 0.16;
+            if mark { rough([52, 48, 46], 0.15) } else { rough([216, 212, 202], 0.06) }
+        }
+        BirchEnd => log_end([206, 200, 190], [200, 172, 122]),
+        BirchLeaves => match leaves([112, 132, 68], 0.26) {
+            Some(color) => color,
+            None => return [0; 4],
+        },
+    };
+    [color[0], color[1], color[2], 255]
+}

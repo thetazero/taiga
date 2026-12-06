@@ -1,0 +1,73 @@
+use crate::Block;
+use glam::Vec3;
+
+/// Width of a chunk along x and z, in blocks.
+pub const SIZE: i32 = 16;
+/// Height of the world, in blocks.
+pub const HEIGHT: i32 = 128;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ChunkPos {
+    pub x: i32,
+    pub z: i32,
+}
+
+impl ChunkPos {
+    pub fn new(x: i32, z: i32) -> Self {
+        Self { x, z }
+    }
+
+    pub fn containing(p: Vec3) -> Self {
+        Self::of_block(p.x.floor() as i32, p.z.floor() as i32)
+    }
+
+    pub fn of_block(x: i32, z: i32) -> Self {
+        Self::new(x.div_euclid(SIZE), z.div_euclid(SIZE))
+    }
+
+    pub fn distance_squared(self, other: Self) -> i32 {
+        (self.x - other.x).pow(2) + (self.z - other.z).pow(2)
+    }
+
+    /// Every position within `radius`, nearest first.
+    pub fn within(self, radius: i32) -> Vec<Self> {
+        let mut all: Vec<_> = (-radius..=radius)
+            .flat_map(|x| (-radius..=radius).map(move |z| Self::new(self.x + x, self.z + z)))
+            .filter(|p| p.distance_squared(self) <= radius * radius)
+            .collect();
+        all.sort_by_key(|p| p.distance_squared(self));
+        all
+    }
+}
+
+/// A full-height column of blocks, `SIZE` by `SIZE`.
+pub struct Chunk {
+    blocks: Box<[Block]>,
+}
+
+impl Default for Chunk {
+    fn default() -> Self {
+        Self { blocks: vec![Block::Air; (SIZE * SIZE * HEIGHT) as usize].into() }
+    }
+}
+
+impl Chunk {
+    fn index(x: i32, y: i32, z: i32) -> usize {
+        debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
+        ((x * SIZE + z) * HEIGHT + y) as usize
+    }
+
+    /// Coordinates are relative to the chunk.
+    pub fn get(&self, x: i32, y: i32, z: i32) -> Block {
+        self.blocks[Self::index(x, y, z)]
+    }
+
+    pub fn set(&mut self, x: i32, y: i32, z: i32, block: Block) {
+        self.blocks[Self::index(x, y, z)] = block;
+    }
+
+    /// The y of the highest block in a column that isn't air or water.
+    pub fn top(&self, x: i32, z: i32) -> i32 {
+        (0..HEIGHT).rev().find(|&y| self.get(x, y, z).is_solid()).unwrap_or(0)
+    }
+}
