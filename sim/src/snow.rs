@@ -172,7 +172,7 @@ impl World {
 
     /// Snow falls, or melts, at a temperature.
     pub(crate) fn change_snow(&mut self, snowfall: f32, temperature: f32, dt: f32) {
-        let melts = if snowfall > 0.0 { 0.0 } else { temperature.max(0.0) * MELT_RATE };
+        let melts = temperature.max(0.0) * MELT_RATE;
         self.snow_cover = (self.snow_cover + (snowfall * SNOW_RATE - melts) * dt).clamp(0.0, MAX_COVER);
         self.deepest_snow = self.deepest_snow.max(self.snow_cover);
         if self.snow_cover == 0.0 {

@@ -151,8 +151,8 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         // Before the player moves, so that they're never left inside of it.
-        let weather = self.weather();
-        self.world.change_snow(weather.snowfall(), weather.typical().temperature, TICK);
+        let typical = self.weather().typical();
+        self.world.change_snow(typical.snowfall, typical.temperature, TICK);
         self.world.age_grass(TICK);
         if season == Season::Winter {
             self.world.wither();

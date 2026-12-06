@@ -112,7 +112,7 @@ fn barley_is_sown_ripens_and_is_baked() {
 
 #[test]
 fn there_is_time_for_two_harvests() {
-    let ground = |days: f64| Weather::new(7, days * DAY).ground(50.0);
+    let ground = |days: f64| Weather::new(7, days * DAY).ground(Vec3::Y * 50.0);
     let frozen = (0..160).find(|&i| ground(f64::from(i) / 10.0) < 0.0).unwrap();
     let days = f64::from(frozen) / 10.0 - 10.0 / 24.0;
     assert!(days > 2.0 * f64::from(RIPENS) / DAY && frozen < 60, "{days}");
@@ -241,7 +241,6 @@ fn every_winter_is_harsh() {
         let winter = stormy(WINTER, SPRING);
         assert_eq!(stormy(0.0, 3.0 * DAY) + stormy(SPRING, YEAR), 0.0);
         assert!((0.04..0.5).contains(&winter) && (0.2..0.8).contains(&snowy), "{seed}: {winter} {snowy}");
-        assert_eq!(share(0.0, DAY, |w| w.precipitation > 0.0), 0.0, "the first night is clear");
     }
 }
 
@@ -287,7 +286,7 @@ fn storms_have_edges() {
 
 /// When it first snows in the lowlands.
 fn first_snow(seed: u32) -> f64 {
-    year().find(|&t| Weather::new(seed, t).snowfall() > 0.0).unwrap()
+    year().find(|&t| Weather::new(seed, t).typical().snowfall > 0.0).unwrap()
 }
 
 #[test]

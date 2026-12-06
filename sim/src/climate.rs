@@ -11,7 +11,9 @@ pub const WINTER: f64 = 6.0 * DAY;
 /// Winter ends in the morning.
 pub const SPRING: f64 = (12.0 + 8.0 / 24.0) * DAY;
 
-/// How often a front passes over the world, in days, and how much wetter it is than normal then.
+/// How wet it is on average.
+const WET: f32 = 0.1;
+/// How often a front passes over the world, in days, and how much wetter it is then.
 const FRONTS: f64 = 1.6;
 const FRONT_WET: f32 = 0.35;
 /// How long the world's weather takes to change besides, in days, and by how much; and its warm
@@ -37,8 +39,11 @@ const POURING: f32 = 0.45;
 const STORMY: [f32; 2] = [0.35, 0.45];
 /// How cold a storm needs it to be to start, and to be at its worst.
 const STORM_COLD: [f32; 2] = [-7.0, -10.0];
-/// How much warmer than at other times it is in the afternoon when it's overcast, or colder at night.
-const OVERCAST_SWING: f32 = 1.0;
+/// How much of the difference between day and night is left when it's overcast.
+const OVERCAST_SWING: f32 = 0.15;
+/// How long the ground takes to follow the air, in days, and how many times a day it's worked out from that.
+const GROUND_LAG: f64 = 1.3;
+const GROUND_SAMPLES: u32 = 6;
 /// Degrees below freezing at which nothing falls as rain anymore.
 const ALL_SNOW: f32 = 1.0;
 /// How hard the wind blows, of 1, just before a storm.
@@ -54,52 +59,25 @@ pub enum Season {
     Spring,
 }
 
-/// What's usual on a day of the year.
-#[derive(Clone, Copy, Debug)]
-struct Normal {
-    /// How cold clear nights get, and how warm clear days get.
-    coldest: f32,
-    warmest: f32,
-    /// The temperature under clouds, which keep out the sun and keep in the warmth.
-    overcast: f32,
-    /// The temperature of the ground, which takes longer to freeze.
-    ground: f32,
-    wet: f32,
-}
-
-const fn normal(coldest: f32, warmest: f32, overcast: f32, ground: f32, wet: f32) -> Normal {
-    Normal { coldest, warmest, overcast, ground, wet }
-}
-
-/// By the day of the year. From early autumn until spring, days stay below freezing.
-const NORMALS: [(f32, Normal); 11] = [
-    (0.0, normal(-12.0, 18.0, 4.0, 3.0, -0.9)),
-    (1.3, normal(-12.0, 18.0, 4.0, 3.0, -0.9)),
-    (2.8, normal(-12.0, 18.0, 4.0, 3.0, 0.0)),
-    (3.2, normal(-12.0, -2.0, -6.0, 3.0, 0.3)),
-    (5.0, normal(-15.0, -2.0, -7.0, 0.0, 0.2)),
-    (7.0, normal(-22.0, -6.0, -13.0, -14.0, 0.2)),
-    (11.0, normal(-22.0, -6.0, -13.0, -14.0, 0.2)),
-    (12.33, normal(-14.0, 6.0, 2.0, -4.0, 0.0)),
-    (13.0, normal(-4.0, 20.0, 9.0, 8.0, 0.0)),
-    (15.0, normal(-4.0, 20.0, 9.0, 8.0, 0.0)),
-    (16.0, normal(-12.0, 18.0, 4.0, 3.0, -0.9)),
+/// What's usual on a day of the year: the day, the average temperature, and how much warmer than that a clear
+/// day gets, or colder a clear night.
+const NORMALS: [(f32, f32, f32); 9] = [
+    (0.0, 4.0, 15.0),
+    (2.8, 4.0, 15.0),
+    (3.2, -8.0, 4.0),
+    (5.0, -9.0, 5.0),
+    (7.0, -14.0, 8.0),
+    (11.0, -14.0, 8.0),
+    (12.33, -4.0, 10.0),
+    (13.0, 8.0, 12.0),
+    (16.0, 4.0, 15.0),
 ];
 
-impl Normal {
-    fn on(day: f32) -> Self {
-        let i = NORMALS.iter().rposition(|n| n.0 <= day).unwrap_or(0).min(NORMALS.len() - 2);
-        let ((from, a), (to, b)) = (NORMALS[i], NORMALS[i + 1]);
-        let along = ((day - from) / (to - from)).clamp(0.0, 1.0);
-        let mix = |a: f32, b: f32| a + (b - a) * along;
-        Self {
-            coldest: mix(a.coldest, b.coldest),
-            warmest: mix(a.warmest, b.warmest),
-            overcast: mix(a.overcast, b.overcast),
-            ground: mix(a.ground, b.ground),
-            wet: mix(a.wet, b.wet),
-        }
-    }
+fn normal(day: f32) -> (f32, f32) {
+    let i = NORMALS.iter().rposition(|n| n.0 <= day).unwrap_or(0).min(NORMALS.len() - 2);
+    let (from, to) = (NORMALS[i], NORMALS[i + 1]);
+    let along = ((day - from.0) / (to.0 - from.0)).clamp(0.0, 1.0);
+    (from.1 + (to.1 - from.1) * along, from.2 + (to.2 - from.2) * along)
 }
 
 pub fn season(time: f64) -> Season {
@@ -132,7 +110,9 @@ pub fn leaf_turn(time: f64) -> f32 {
 pub struct Weather {
     seed: u32,
     time: f64,
-    normal: Normal,
+    /// The average temperature, and how far it is from that at noon or at night.
+    mean: f32,
+    swing: f32,
     /// Clouds come as this rises above `CLEAR`, then rain or snow.
     wet: f32,
     /// How much warmer than normal it is.
@@ -158,12 +138,12 @@ pub struct Local {
 
 impl Weather {
     pub fn new(seed: u32, time: f64) -> Self {
-        let normal = Normal::on(day_of_year(time));
+        let (mean, swing) = normal(day_of_year(time));
         let over = |salt: u32, days: f64| noise(seed ^ salt, (time / (days * DAY)) as f32, 0.5);
         let turns = time / (FRONTS * DAY) + f64::from(hash01(seed ^ 0x540A, 0, 0));
         let front = (turns.fract() * std::f64::consts::TAU).sin() as f32;
-        let wet = normal.wet + FRONT_WET * front + CHANGE_WET * over(0x5408, CHANGES);
-        Self { seed, time, normal, wet, warmth: SPELL_WARMTH * over(0x5409, SPELL) }
+        let wet = WET + FRONT_WET * front + CHANGE_WET * over(0x5408, CHANGES);
+        Self { seed, time, mean, swing, wet, warmth: SPELL_WARMTH * over(0x5409, SPELL) }
     }
 
     pub fn at(&self, p: Vec3) -> Local {
@@ -180,20 +160,13 @@ impl Weather {
         self.with(0.0, 0.0)
     }
 
-    /// How hard it's snowing in the lowlands, averaged over the world.
-    pub fn snowfall(&self) -> f32 {
-        let wetter = [-0.5, -0.25, 0.0, 0.25, 0.5].map(|local| local * LOCAL_WET);
-        wetter.iter().map(|&w| self.with(w, 0.0).snowfall).sum::<f32>() / wetter.len() as f32
-    }
-
     fn with(&self, wetter: f32, warmer: f32) -> Local {
         let (wet, warmer) = (self.wet + wetter, self.warmth + warmer);
-        let Normal { coldest, warmest, overcast, .. } = self.normal;
         // From -1 at 3:00 to 1 at 15:00.
         let sun = ((self.time.rem_euclid(DAY) / DAY - 15.0 / 24.0) as f32 * std::f32::consts::TAU).cos();
-        let clear = coldest + (warmest - coldest) * (0.5 + 0.5 * sun);
+        // Clouds keep out the sun, and keep in the warmth.
         let clouds = smoothstep(CLEAR, OVERCAST, wet);
-        let still = clear + (overcast + OVERCAST_SWING * sun - clear) * clouds + warmer;
+        let still = self.mean + self.swing * sun * (1.0 - (1.0 - OVERCAST_SWING) * clouds) + warmer;
         let precipitation = smoothstep(OVERCAST, POURING, wet);
         let storm = smoothstep(STORMY[0], STORMY[1], wet) * smoothstep(STORM_COLD[0], STORM_COLD[1], still);
         Local {
@@ -211,9 +184,16 @@ impl Weather {
         self.at(p).temperature
     }
 
-    /// The temperature of the ground at a height, which passing weather doesn't change.
-    pub fn ground(&self, y: f32) -> f32 {
-        self.normal.ground - altitude_chill(y)
+    /// The temperature of the ground, which follows that of the air.
+    pub fn ground(&self, p: Vec3) -> f32 {
+        let (mut sum, mut total) = (0.0, 0.0);
+        for i in 0..GROUND_SAMPLES * 4 {
+            let ago = f64::from(i) / f64::from(GROUND_SAMPLES);
+            let weight = (-ago / GROUND_LAG).exp() as f32;
+            sum += weight * Self::new(self.seed, self.time - ago * DAY).outdoors(p);
+            total += weight;
+        }
+        sum / total
     }
 }
 
