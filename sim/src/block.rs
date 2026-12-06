@@ -1,4 +1,4 @@
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
 /// Defines `Block`, with a name for each: what the player and save files call it.
 macro_rules! blocks {
@@ -33,6 +33,11 @@ blocks! {
     /// Forest floor: dirt under fallen needles.
     Needles = "needles",
     Moss = "moss",
+    /// Pale, on dry ground.
+    Lichen = "lichen",
+    BogMoss = "bog moss",
+    /// The bottom of a bog's pools, which are dark with it.
+    Peat = "peat",
     Mud = "mud",
     Clay = "clay",
     Snow = "snow",
@@ -45,6 +50,24 @@ blocks! {
     BirchLogX = "birch log along x",
     BirchLogZ = "birch log along z",
     BirchLeaves = "birch leaves",
+    /// The trunks of small trees, which don't fill their cell.
+    ThinBirchLog = "thin birch log",
+    ThinSpruceLog = "thin spruce log",
+    PineLog = "pine log",
+    PineLeaves = "pine leaves",
+    LarchLog = "larch log",
+    LarchLeaves = "larch leaves",
+    DeadLog = "dead log",
+    ThinBirchLogX = "thin birch log along x",
+    ThinBirchLogZ = "thin birch log along z",
+    ThinSpruceLogX = "thin spruce log along x",
+    ThinSpruceLogZ = "thin spruce log along z",
+    PineLogX = "pine log along x",
+    PineLogZ = "pine log along z",
+    LarchLogX = "larch log along x",
+    LarchLogZ = "larch log along z",
+    DeadLogX = "dead log along x",
+    DeadLogZ = "dead log along z",
     Planks = "planks",
     Door = "door",
     /// Too high to jump over, for anything but a wolf.
@@ -71,6 +94,10 @@ blocks! {
     BerryBush = "berry bush",
     BareBush = "bare bush",
     Mushroom = "mushroom",
+    /// Low, without any berries yet.
+    Shrub = "low shrub",
+    /// The rusty grass of bogs.
+    Sedge = "sedge",
     /// Loose stones lying on the ground.
     Pebbles = "pebbles",
     /// Fallen from trees. On snow that's less than a block, they're in the cell above, but lie on it.
@@ -117,6 +144,20 @@ blocks! {
     RipeBarley = "ripe barley",
     FrozenBarley = "frozen barley",
 }
+
+/// Logs: upright, along x and along z.
+const LOGS: [[Block; 3]; 7] = [
+    [Block::SpruceLog, Block::SpruceLogX, Block::SpruceLogZ],
+    [Block::BirchLog, Block::BirchLogX, Block::BirchLogZ],
+    [Block::PineLog, Block::PineLogX, Block::PineLogZ],
+    [Block::LarchLog, Block::LarchLogX, Block::LarchLogZ],
+    [Block::DeadLog, Block::DeadLogX, Block::DeadLogZ],
+    [Block::ThinBirchLog, Block::ThinBirchLogX, Block::ThinBirchLogZ],
+    [Block::ThinSpruceLog, Block::ThinSpruceLogX, Block::ThinSpruceLogZ],
+];
+
+/// How wide a thin log is.
+pub const THIN_LOG: f32 = 6.0 / 16.0;
 
 /// North, east, south and west.
 const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
@@ -215,43 +256,55 @@ impl Block {
             None if self.is_fence() => 1.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
+            None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
             None => f32::from(u8::from(self.is_solid())),
         }
     }
 
     pub fn is_leaves(self) -> bool {
-        matches!(self, Block::SpruceLeaves | Block::BirchLeaves)
+        matches!(self, Block::SpruceLeaves | Block::BirchLeaves | Block::PineLeaves | Block::LarchLeaves)
+    }
+
+    /// Leaves that are gone in winter, but for the twigs.
+    pub fn is_shed(self) -> bool {
+        matches!(self, Block::BirchLeaves | Block::LarchLeaves)
     }
 
     pub fn is_log(self) -> bool {
-        matches!(self.upright(), Block::SpruceLog | Block::BirchLog)
+        self.is_full_log() || self.is_thin_log()
+    }
+
+    pub fn is_full_log(self) -> bool {
+        use Block::*;
+        matches!(self.upright(), SpruceLog | BirchLog | PineLog | LarchLog | DeadLog)
+    }
+
+    pub fn is_thin_log(self) -> bool {
+        matches!(self.upright(), Block::ThinBirchLog | Block::ThinSpruceLog)
+    }
+
+    /// How far its sides are from those of its cell.
+    pub fn inset(self) -> Vec3 {
+        let inset = if self.is_thin_log() { (1.0 - THIN_LOG) / 2.0 } else { 0.0 };
+        (IVec3::ONE - self.axis()).as_vec3() * inset
     }
 
     /// The same log standing up. Anything else is as it is.
     pub fn upright(self) -> Self {
-        match self {
-            Block::SpruceLogX | Block::SpruceLogZ => Block::SpruceLog,
-            Block::BirchLogX | Block::BirchLogZ => Block::BirchLog,
-            _ => self,
-        }
+        LOGS.iter().find(|log| log[1..].contains(&self)).map_or(self, |log| log[0])
     }
 
     /// The same log along the axis that a direction is on. Anything else is as it is.
     pub(crate) fn turned(self, direction: IVec3) -> Self {
-        match (self.upright(), direction.abs()) {
-            (Block::SpruceLog, IVec3::X) => Block::SpruceLogX,
-            (Block::SpruceLog, IVec3::Z) => Block::SpruceLogZ,
-            (Block::BirchLog, IVec3::X) => Block::BirchLogX,
-            (Block::BirchLog, IVec3::Z) => Block::BirchLogZ,
-            (upright, _) => upright,
-        }
+        let axis = [IVec3::Y, IVec3::X, IVec3::Z].iter().position(|&a| a == direction.abs()).unwrap_or(0);
+        LOGS.iter().find(|log| log.contains(&self)).map_or(self, |log| log[axis])
     }
 
     /// The axis it's upright along: y, but for logs on their side.
     pub fn axis(self) -> IVec3 {
-        match self {
-            Block::SpruceLogX | Block::BirchLogX => IVec3::X,
-            Block::SpruceLogZ | Block::BirchLogZ => IVec3::Z,
+        match LOGS.iter().find_map(|log| log.iter().position(|&l| l == self)) {
+            Some(1) => IVec3::X,
+            Some(2) => IVec3::Z,
             _ => IVec3::Y,
         }
     }
@@ -283,7 +336,8 @@ impl Block {
 
     /// Small things that lie or grow on the ground.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles | Block::Sticks)
+        matches!(self, Block::BerryBush | Block::BareBush | Block::Shrub | Block::Sedge)
+            || matches!(self, Block::Mushroom | Block::Pebbles | Block::Sticks)
             || self.is_tall_grass()
             || self.snowy_grass().is_some()
             || self.is_crop()
@@ -293,14 +347,16 @@ impl Block {
     pub fn stands_in_snow(self) -> bool {
         let grass = self.is_tall_grass() || self.snowy_grass().is_some();
         self.in_fence()
+            || self.is_thin_log()
             || self.bed().is_some()
             || matches!(self, Block::OpenDoor | Block::Campfire)
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences are too thin to, beds too low, and crates open.
+    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, and crates open.
     pub fn blocks_light(self) -> bool {
-        self.is_solid() && !self.is_fence() && self.bed().is_none() && self != Block::Crate
+        let thin = self.is_fence() || self.is_thin_log() || self.is_shed();
+        self.is_solid() && !thin && self.bed().is_none() && self != Block::Crate
     }
 
     pub fn gives_light(self) -> bool {

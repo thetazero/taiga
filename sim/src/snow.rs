@@ -73,7 +73,8 @@ impl Heights {
 
 /// Whether snow falls through or past it, to the ground, where it may bury it.
 fn lets_snow_by(block: Block) -> bool {
-    block == Block::Air || block == Block::Sticks || block.is_tall_grass() || block.stands_in_snow()
+    // Birches and larches are bare by the time there's much of it.
+    matches!(block, Block::Air | Block::Sticks) || block.is_shed() || block.is_tall_grass() || block.stands_in_snow()
 }
 
 impl World {
@@ -256,9 +257,14 @@ impl World {
                         ground.y -= 1;
                     }
                     let factor = self.blown_in(ground, &heights);
-                    if factor > 0.0 && !self.at(ground).is_some_and(Block::is_log) {
+                    if self.at(ground).is_some_and(Block::is_log) {
+                        self.pile(ground, added(factor.min(0.35), ON_BRANCHES));
+                    } else if factor > 0.0 {
                         self.pile(ground, added(factor, i32::MAX));
                     }
+                } else if block.is_log() && !self.is_placed(under) {
+                    // Hardly any stays on dead trees and fallen logs.
+                    self.pile(top, added(0.35, ON_BRANCHES));
                 } else if block.is_solid() {
                     let depth = |cover: f32| (self.drift(under, cover) + uneven) as i32;
                     let layers = depth(after) - depth(before);
@@ -408,7 +414,9 @@ impl World {
                 snow => {
                     top.y += 1;
                     let carries = block.is_solid() || snow.is_some();
-                    let Some(was) = self.at(top).filter(|&b| carries && lets_snow_by(b)) else { return };
+                    let Some(was) = self.at(top).filter(|&b| carries && lets_snow_by(b) && !b.is_leaves()) else {
+                        return;
+                    };
                     if was.stands_in_snow() {
                         self.bury(top, 1);
                         continue;

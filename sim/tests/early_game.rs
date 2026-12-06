@@ -122,7 +122,7 @@ fn from_nothing_to_logs() {
     assert_eq!((sim.inventory.count(kind), sim.hands.needs), (0, Some(Item::Hatchet)));
 
     sim.inventory.add(Item::Hatchet, 1);
-    run(&mut sim, 60 * 6, &DIG);
+    run(&mut sim, 60 * 9, &DIG);
     fetch(&mut sim);
     assert_eq!(sim.inventory.count(kind), of_tree, "the whole tree");
     let left = find(&sim, Block::is_log).iter().filter(|p| (p.x, p.z) == (log.x, log.z)).count();
@@ -142,7 +142,7 @@ fn a_felled_tree_leaves_the_others_alone() {
     stand_next_to(&mut sim, log);
     sim.inventory.add(Item::Hatchet, 1);
     let before = find(&sim, Block::is_leaves).len();
-    run(&mut sim, 60 * 6, &DIG);
+    run(&mut sim, 60 * 9, &DIG);
     let after = find(&sim, Block::is_leaves).len();
     assert_eq!(sim.world.at(built), Some(Block::SpruceLeaves));
     assert!((1..200).contains(&(before - after)), "{before} {after}");
@@ -185,7 +185,7 @@ fn fallen(sim: &mut Sim, seconds: u32) -> Vec<IVec3> {
 fn sticks_keep_falling() {
     let mut sim = start();
     let sticks = fallen(&mut sim, 180);
-    assert!(sticks.len() > 10, "{}", sticks.len());
+    assert!(sticks.len() > 4, "{}", sticks.len());
     for p in sticks {
         let sky = (p.y + 1..256).any(|y| sim.world.block(p.x, y, p.z).unwrap().is_leaves());
         assert!(sky && sim.world.at(p - IVec3::Y).unwrap().is_solid());

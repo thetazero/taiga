@@ -5,7 +5,7 @@ use crate::food::{Batch, HANDFUL};
 use crate::item::Item;
 use crate::litter::Litter;
 use crate::noise::hash;
-use crate::{Block, Input, Sim, Sound, TICK};
+use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 
 /// How far the player can reach, in blocks.
@@ -91,9 +91,14 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_crop() => vec![(Item::Grain, 1)],
         Block::Soil => vec![(Item::Block(Block::Dirt), 1)],
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
-        Block::Grass | Block::Needles | Block::Moss => vec![(Item::Block(Block::Dirt), 1)],
+        Block::Grass | Block::Needles | Block::Moss | Block::Lichen => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
-        Block::SpruceLeaves | Block::BirchLeaves => {
+        Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
+        // They'd be no use to build with: they let snow through.
+        _ if block.is_shed() => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
+        Block::Shrub => vec![],
+        Block::Sedge => vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(3)))],
+        _ if block.is_leaves() => {
             let stick = u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
         }
@@ -173,6 +178,18 @@ impl Sim {
                     }
                     height_at(enters).min(height_at(leaves)) < top
                 }
+                _ if block.is_thin_log() && self.world.buried(pos) == 0 => {
+                    let inset = block.inset();
+                    let (a, b) = (pos.as_vec3() + inset, pos.as_vec3() + 1.0 - inset);
+                    let (a, b) = ((a - eye) / dir, (b - eye) / dir);
+                    let (nearest, farthest) = (a.min(b), a.max(b));
+                    let at = nearest.max_element();
+                    // The side that it's hit on.
+                    let axis = (0..3).find(|&i| nearest[i] == at).unwrap_or(0);
+                    front = pos;
+                    front[axis] -= dir[axis].signum() as i32;
+                    (0.0..=REACH).contains(&at) && at <= farthest.min_element()
+                }
                 _ => true,
             };
             if hit {
@@ -219,8 +236,9 @@ impl Sim {
         let buried = self.world.buried(pos);
         let (by_hand, tool) = dig_time(if buried > 0 { Block::Snow1 } else { block });
         let tree = self.world.tree_at(pos);
+        let fells = tree.as_ref().filter(|_| buried == 0);
         let with = tool.filter(|t| self.inventory.count(t.0) > 0);
-        let time = match (with, &tree) {
+        let time = match (with, fells) {
             (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
             (Some((_, time)), None) => time,
             (None, _) => by_hand,
@@ -238,15 +256,21 @@ impl Sim {
         if self.hands.progress >= 1.0 {
             (self.hands.digging, self.hands.progress) = (None, 0.0);
             let mut uses = 1;
-            if let Some(tree) = tree {
-                uses = self.fell(&tree);
+            if let Some(tree) = fells {
+                uses = self.fell(tree);
             } else if buried > 0 {
                 self.sound_broken(sounds_like, pos);
                 let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
                 self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
                 self.world.bury(pos, buried - 1);
                 // So that it's drawn anew, and saved.
-                self.world.set(pos, block);
+                if tree.is_some() {
+                    // But it's still the tree that grew there.
+                    self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
+                    self.world.log_change(pos, false);
+                } else {
+                    self.world.set(pos, block);
+                }
                 if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
                     self.world.set(pos + IVec3::Y, Block::Air);
                 }
@@ -471,7 +495,13 @@ impl Sim {
         {
             if self.inventory.take(Item::Block(Block::Snow1), 1) {
                 self.world.bury(p, self.world.buried(p) + 1);
-                self.world.set(p, block);
+                if self.world.tree_at(p).is_some() {
+                    // Still the tree that grew there.
+                    self.world.keep_changes(ChunkPos::of_block(p.x, p.z));
+                    self.world.log_change(p, false);
+                } else {
+                    self.world.set(p, block);
+                }
                 self.block_noise(Sound::Place, Block::Snow1, p);
             }
             return;
