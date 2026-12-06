@@ -1,6 +1,7 @@
 //! Draws the simulation. Only ever reads it.
 
 use crate::far::{self, Far};
+use crate::flakes;
 use crate::hud;
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::textures;
@@ -46,6 +47,12 @@ pub struct Camera {
     pub daylight: Vec3,
     /// Where fires burn, nearest first.
     pub fires: Vec<Vec3>,
+    /// How hard it's snowing, 0 to 1.
+    pub snowfall: f32,
+    /// Layers of snow on open ground.
+    pub snow_cover: f32,
+    /// The snow in the air.
+    pub flakes: Vec<Vertex>,
 }
 
 impl Camera {
@@ -63,6 +70,9 @@ impl Camera {
             underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
             daylight: daylight(sim.hour()),
             fires,
+            snowfall: sim.snowfall(),
+            snow_cover: sim.world.snow_cover,
+            flakes: flakes::paint(sim, eye, t),
         }
     }
 
@@ -108,6 +118,7 @@ struct Globals {
     fire_layer: u32,
     fire_count: u32,
     daylight: Vec4,
+    snow: Vec4,
     fires: [Vec4; MAX_FIRES],
 }
 
@@ -302,12 +313,15 @@ impl Renderer {
             far_distance: far::DISTANCE,
             fire_layer: textures::FIRE.into(),
             fire_count: camera.fires.len() as u32,
-            daylight: camera.daylight.extend(0.0),
+            daylight: camera.daylight.extend(camera.snowfall),
+            snow: Vec4::new((camera.snow_cover / 1.5).min(1.0), 0.0, 0.0, 0.0),
             fires: std::array::from_fn(|i| camera.fires.get(i).map_or(Vec4::ZERO, |f| f.extend(0.0))),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         let hud = hud(self.size, &view_proj);
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
+
+        let flakes = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flakes);
 
         let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(bounds(**pos), &view_proj)).collect();
         // Nearest first, so that the GPU can skip what they hide.
@@ -345,6 +359,7 @@ impl Renderer {
             for (_, chunk) in &visible {
                 draw(&mut pass, &chunk.solid);
             }
+            draw(&mut pass, &flakes);
             pass.set_pipeline(&self.far_pipeline);
             for (_, tile) in self.far.shown().filter(|(pos, _)| is_visible(pos.bounds(), &view_proj)) {
                 draw(&mut pass, tile);

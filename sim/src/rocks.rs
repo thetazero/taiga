@@ -8,12 +8,13 @@ use glam::{IVec3, Vec3};
 pub const GRID: i32 = 16;
 
 /// Each stone, from a corner up to another, in cells. Where stones overlap, the first one is there.
+/// None is as high as one layer of snow, which would flicker.
 pub const STONES: [(IVec3, IVec3); 7] = [
     (IVec3::new(4, 0, 4), IVec3::new(10, 4, 10)),
     (IVec3::new(10, 0, 5), IVec3::new(14, 3, 10)),
     (IVec3::new(5, 0, 10), IVec3::new(11, 3, 14)),
-    (IVec3::new(7, 0, 1), IVec3::new(12, 2, 5)),
-    (IVec3::new(1, 0, 6), IVec3::new(4, 2, 10)),
+    (IVec3::new(7, 0, 1), IVec3::new(12, 3, 5)),
+    (IVec3::new(1, 0, 6), IVec3::new(4, 3, 10)),
     (IVec3::new(6, 4, 5), IVec3::new(11, 6, 9)),
     (IVec3::new(12, 0, 11), IVec3::new(14, 1, 13)),
 ];
@@ -43,6 +44,6 @@ impl Pile {
     pub fn is_hit(self, from: Vec3, direction: Vec3, reach: f32) -> bool {
         let scale = GRID as f32;
         let from = (from - self.pos.as_vec3()) * scale;
-        march(from, direction, reach * scale).any(|(_, cell)| self.stone_in(cell).is_some())
+        march(from, direction, reach * scale).any(|step| self.stone_in(step.pos).is_some())
     }
 }

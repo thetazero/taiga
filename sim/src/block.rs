@@ -49,6 +49,23 @@ blocks! {
     Mushroom = "mushroom",
     /// Loose stones lying on the ground.
     Pebbles = "pebbles",
+    /// Less than a full block of snow. In order, as are those of packed snow.
+    Snow1 = "snow layer",
+    Snow2 = "2 snow layers",
+    Snow3 = "3 snow layers",
+    Snow4 = "4 snow layers",
+    Snow5 = "5 snow layers",
+    Snow6 = "6 snow layers",
+    Snow7 = "7 snow layers",
+    Packed1 = "1 packed snow layers",
+    Packed2 = "2 packed snow layers",
+    Packed3 = "3 packed snow layers",
+    Packed4 = "4 packed snow layers",
+    Packed5 = "5 packed snow layers",
+    Packed6 = "6 packed snow layers",
+    Packed7 = "7 packed snow layers",
+    /// Trodden, or built with.
+    PackedSnow = "packed snow",
 }
 
 impl Block {
@@ -58,7 +75,57 @@ impl Block {
 
     /// Whether the player collides with it.
     pub fn is_solid(self) -> bool {
-        !(matches!(self, Block::Air | Block::Water | Block::OpenDoor) || self.is_campfire() || self.is_plant())
+        !(matches!(self, Block::Air | Block::Water | Block::OpenDoor)
+            || self.is_campfire()
+            || self.is_plant()
+            || self.is_thin_snow())
+    }
+
+    /// How many layers of snow it is, 1 to 8, and whether they're packed.
+    pub fn snow(self) -> Option<(u8, bool)> {
+        match self {
+            Block::Snow => Some((8, false)),
+            _ if (Block::Snow1 as u8..=Block::Snow7 as u8).contains(&(self as u8)) => {
+                Some((self as u8 - Block::Snow1 as u8 + 1, false))
+            }
+            _ if (Block::Packed1 as u8..=Block::PackedSnow as u8).contains(&(self as u8)) => {
+                Some((self as u8 - Block::Packed1 as u8 + 1, true))
+            }
+            _ => None,
+        }
+    }
+
+    /// The block that's this many layers of snow: none is air.
+    pub fn of_snow(layers: u8, packed: bool) -> Self {
+        let first = if packed { Block::Packed1 } else { Block::Snow1 };
+        match layers {
+            0 => Block::Air,
+            8 if !packed => Block::Snow,
+            n => Self::ALL[(first as u8 + n - 1) as usize],
+        }
+    }
+
+    pub fn is_snow(self) -> bool {
+        self.snow().is_some()
+    }
+
+    /// Less than a full block of it.
+    pub fn is_thin_snow(self) -> bool {
+        (Block::Snow1 as u8..=Block::Packed7 as u8).contains(&(self as u8))
+    }
+
+    /// How much of its cell it fills, from the bottom, to the eye.
+    pub fn height(self) -> f32 {
+        self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0)
+    }
+
+    /// How high the player stands on it: 0 if they don't. They sink into loose snow.
+    pub fn standing_height(self) -> f32 {
+        match self.snow() {
+            Some((layers, false)) if layers < 8 => f32::from(trodden(layers)) / 8.0,
+            Some((layers, _)) => f32::from(layers) / 8.0,
+            None => f32::from(u8::from(self.is_solid())),
+        }
     }
 
     pub fn is_leaves(self) -> bool {
@@ -86,4 +153,9 @@ impl Block {
     pub fn is_opaque(self) -> bool {
         self.is_solid() && !self.is_leaves()
     }
+}
+
+/// How many layers are left of loose ones that were walked on.
+pub fn trodden(layers: u8) -> u8 {
+    layers - (layers / 2).min(3)
 }

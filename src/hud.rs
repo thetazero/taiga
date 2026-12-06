@@ -139,11 +139,11 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
     let middle = (ui.size / 2.0).floor();
     let target = sim.target();
     if let Some(target) = target {
-        let eye = sim.player.eye(1.0);
-        if sim.world.at(target.pos) == Some(Block::Pebbles) {
+        let (eye, block) = (sim.player.eye(1.0), sim.world.at(target.pos));
+        if block == Some(Block::Pebbles) {
             outline_pile(ui, eye, target.pos, view_proj);
         } else {
-            outline(ui, eye, target.pos, view_proj);
+            outline(ui, eye, target.pos, block.map_or(1.0, Block::height), view_proj);
         }
     }
     ui.rect(middle.x - 4.0, middle.y, 9.0, 1.0, WHITE);
@@ -171,14 +171,15 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
 }
 
 /// The edges of a block that face the eye.
-fn outline(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
-    let center = pos.as_vec3() + 0.5;
+fn outline(ui: &mut Painter, eye: Vec3, pos: IVec3, height: f32, view_proj: &Mat4) {
+    let half = Vec3::new(0.502, height / 2.0 + 0.002, 0.502);
+    let center = pos.as_vec3() + Vec3::new(0.5, height / 2.0, 0.5);
     for (out, right, up, _) in FACES {
-        let face = center + out.as_vec3() * 0.502;
+        let face = center + out.as_vec3() * half;
         if (eye - face).dot(out.as_vec3()) <= 0.0 {
             continue;
         }
-        let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| face + (right * r + up * u).as_vec3() * 0.502);
+        let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| face + (right * r + up * u).as_vec3() * half);
         for i in 0..4 {
             edge(ui, corners[i], corners[(i + 1) % 4], view_proj);
         }
@@ -247,7 +248,14 @@ fn surroundings(sim: &Sim) -> Vec<(String, Color)> {
                 1 => line("A fire heats this room".into(), ORANGE),
                 n => line(format!("{n} fires heat this room"), ORANGE),
             }
+            if room.roof_strain >= 0.6 {
+                line("The roof creaks under the snow. Shovel it off!".into(), RED);
+            }
             if let Some((wall, share)) = room.worst_wall() {
+                if room.kept_by_snow >= 0.01 {
+                    let kept = room.kept_by_snow * 100.0;
+                    line(format!("Snow against the walls and roof keeps in {kept:.0}% of the heat"), BLUE);
+                }
                 line(format!("{:.0}% of the heat is lost through {}", share * 100.0, wall.name()), GRAY);
             }
         }
@@ -262,6 +270,11 @@ fn surroundings(sim: &Sim) -> Vec<(String, Color)> {
                 Open::TooBig => line("Under cover, but not a closed room".into(), GRAY),
             }
         }
+    }
+    match sim.snowfall() {
+        s if s > 0.6 => line("It's snowing hard".into(), BLUE),
+        s if s > 0.0 => line("It's snowing".into(), BLUE),
+        _ => {}
     }
     if heat.in_water {
         line("The water is icy".into(), BLUE);

@@ -1,5 +1,6 @@
 mod app;
 mod far;
+mod flakes;
 mod hud;
 mod mesh;
 mod render;
@@ -12,7 +13,7 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--hud play|craft]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--hud play|craft]
        (draws one frame without a window; look is in degrees)";
 
 fn main() {

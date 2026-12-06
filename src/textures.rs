@@ -40,6 +40,7 @@ enum Layer {
     Axe,
     Pick,
     Shovel,
+    PackedSnow,
 }
 
 use Layer::*;
@@ -47,7 +48,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 32] = [
+const LAYERS: [Layer; 33] = [
     Water,
     Stone,
     Gravel,
@@ -80,6 +81,7 @@ const LAYERS: [Layer; 32] = [
     Axe,
     Pick,
     Shovel,
+    PackedSnow,
 ];
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
@@ -112,6 +114,10 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
         Block::Pebbles => Pebbles,
+        _ => match block.snow() {
+            Some((_, true)) => PackedSnow,
+            _ => Snow,
+        },
     };
     layer as u8
 }
@@ -290,6 +296,10 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(rough([164, 146, 140], 0.04), 0.93 + 0.12 * band)
         }
         Snow => rough([236, 241, 248], 0.025),
+        PackedSnow => {
+            let dent = hash01(seed + 3, x / 3, y / 4);
+            shade(rough([200, 210, 226], 0.03), if dent < 0.3 { 0.9 } else { 1.0 })
+        }
         SpruceBark => {
             let ridge = hash01(seed + 3, x, (y + x * 5) / 6);
             shade([84, 62, 46], 0.65 + 0.55 * ridge)

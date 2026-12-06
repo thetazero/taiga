@@ -31,7 +31,7 @@ const UPLOADS_PER_FRAME: usize = 2;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    /// sRGB, and 255 for land or 0 for water.
+    /// sRGB, and 0 for water, or for land, from 128 up to 255 for the more snow stays on it.
     pub color: [u8; 4],
 }
 
@@ -301,14 +301,19 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
 
 fn leaves(birch: bool) -> [u8; 4] {
     // Up close, leaves shade each other.
-    shaded(color(if birch { Block::BirchLeaves } else { Block::SpruceLeaves }), 0.85)
+    let [r, g, b, _] = shaded(color(if birch { Block::BirchLeaves } else { Block::SpruceLeaves }), 0.85);
+    [r, g, b, 205]
 }
 
 /// Add one of the `FACES` of a box.
 fn add_face(out: &mut Vec<Vertex>, face: usize, min: Vec3, max: Vec3, color: [u8; 4]) {
     let (dir, right, up, light) = FACES[face];
     let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
-    let color = shaded(color, light);
+    let mut color = shaded(color, light);
+    if dir != IVec3::Y && color[3] > 0 {
+        // Snow hardly stays on the sides of trees; those of the ground are only steps in a slope.
+        color[3] = if color[3] < 255 { 140 } else { 220 };
+    }
     out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
         let pos = center + half * (dir + right * r + up * u).as_vec3();
         Vertex { pos: pos.to_array(), color }

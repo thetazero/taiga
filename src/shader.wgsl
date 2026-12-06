@@ -11,8 +11,10 @@ struct Globals {
     // The texture that glows.
     fire_layer: u32,
     fire_count: u32,
-    // The color of daylight now.
+    // The color of daylight now, and how hard it's snowing.
     daylight: vec4f,
+    // How white the far view is with snow, 0 to 1, in x.
+    snow: vec4f,
     // Where fires burn.
     fires: array<vec4f, 16>,
 }
@@ -29,7 +31,8 @@ fn sky(direction: vec3f) -> vec3f {
     }
     let horizon = vec3f(0.62, 0.73, 0.82);
     let zenith = vec3f(0.17, 0.36, 0.66);
-    return mix(horizon, zenith, pow(clamp(direction.y, 0.0, 1.0), 0.6)) * globals.daylight.rgb;
+    let clear = mix(horizon, zenith, pow(clamp(direction.y, 0.0, 1.0), 0.6));
+    return mix(clear, vec3f(0.6, 0.64, 0.69), globals.daylight.a * 0.95) * globals.daylight.rgb;
 }
 
 struct BlockVertex {
@@ -66,6 +69,8 @@ fn add_fog(color: vec3f, from_eye: vec3f) -> vec3f {
         // Haze, which becomes complete before the end of the far view.
         let distance = length(from_eye.xz) / globals.far_distance;
         fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
+        // Falling snow hides what's far away.
+        fog = max(fog, 1.0 - exp(-length(from_eye) * 0.009 * globals.daylight.a));
     }
     return mix(color, sky(normalize(from_eye)), fog);
 }
@@ -150,7 +155,10 @@ fn far_fragment(in: FarVertex) -> @location(0) vec4f {
     if is_near(in.clip, in.from_eye) {
         discard;
     }
-    var color = in.color.rgb * SUNLIGHT * globals.daylight.rgb;
+    let snowy = clamp(in.color.a * 2.0 - 1.0, 0.0, 1.0) * globals.snow.x;
+    // The sides of things are darker, snowy or not.
+    let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
+    var color = mix(in.color.rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
     if in.color.a < 0.5 {
         color = mirror_sky(color, normalize(in.from_eye));
     }

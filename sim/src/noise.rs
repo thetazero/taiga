@@ -36,3 +36,9 @@ pub fn fractal(seed: u32, x: f32, z: f32, octaves: u32) -> f32 {
     }
     sum / total
 }
+
+/// From 0 at `from` to 1 at `to`, gently.
+pub fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}

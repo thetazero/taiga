@@ -1,0 +1,204 @@
+use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::snow::FIRST_SNOW;
+use taiga_sim::{Block, Input, Item, Sim};
+
+fn run(sim: &mut Sim, ticks: u32) {
+    for _ in 0..ticks {
+        sim.vitals.warmth = 100.0;
+        sim.vitals.food = 100.0;
+        sim.tick(&Input::default());
+    }
+}
+
+/// Flat, open ground. Returns the middle, above ground.
+fn flat() -> (Sim, IVec3) {
+    let mut sim = Sim::new(1, 4);
+    let middle = sim.player.pos.floor().as_ivec3();
+    for x in -12..=12 {
+        for z in -12..=12 {
+            for y in -4..24 {
+                let block = if y < 0 { Block::Dirt } else { Block::Air };
+                sim.world.set(middle + IVec3::new(x, y, z), block);
+            }
+        }
+    }
+    run(&mut sim, 120);
+    (sim, middle)
+}
+
+/// Set how much lies, and let it settle.
+fn snow(sim: &mut Sim, cover: f32) {
+    sim.world.snow_cover = cover;
+    run(sim, 200);
+}
+
+/// Layers on top of a cell that had air in it.
+fn depth(sim: &Sim, p: IVec3) -> u32 {
+    (0..8).map_while(|y| sim.world.at(p + IVec3::Y * y)?.snow()).map(|s| u32::from(s.0)).sum()
+}
+
+/// A house with 5 by 5 blocks of air inside, 3 high.
+fn house(sim: &mut Sim, middle: IVec3, roof: Block) {
+    for x in -3i32..=3 {
+        for z in -3i32..=3 {
+            let wall = x.abs() == 3 || z.abs() == 3;
+            for y in 0..3 {
+                sim.world.set(middle + IVec3::new(x, y, z), if wall { Block::Planks } else { Block::Air });
+            }
+            sim.world.set(middle + IVec3::new(x, 3, z), roof);
+        }
+    }
+}
+
+#[test]
+fn it_snows_and_melts() {
+    let (mut sim, middle) = flat();
+    let p = middle + IVec3::new(8, 0, -8);
+    sim.time = FIRST_SNOW - 1.0;
+    run(&mut sim, 60 * 300);
+    assert!(sim.snowfall() > 0.9 && depth(&sim, p) >= 2, "{} {}", sim.world.snow_cover, depth(&sim, p));
+    assert!(!sim.player.is_stuck(&sim.world) && sim.player.pos.y > middle.y as f32 + 0.1);
+    // Back to before it ever snowed.
+    sim.time = 0.0;
+    snow(&mut sim, 0.0);
+    for (x, z) in (-12..12).flat_map(|x| (-12..12).map(move |z| (x, z))) {
+        assert_eq!(depth(&sim, middle + IVec3::new(x, 0, z)), 0);
+    }
+}
+
+#[test]
+fn drifts_against_walls() {
+    let (mut sim, middle) = flat();
+    for z in -6..=6 {
+        for y in 0..4 {
+            sim.world.set(middle + IVec3::new(6, y, z), Block::SpruceLog);
+        }
+    }
+    snow(&mut sim, 5.0);
+    let at = |x| depth(&sim, middle + IVec3::new(x, 0, 2));
+    assert!(at(5) >= 12 && at(5) > at(4) && at(4) > at(3) && at(3) > at(0), "{:?}", [0, 3, 4, 5].map(at));
+    assert!(at(7) > at(0) && at(7) < at(5));
+}
+
+#[test]
+fn flat_roofs_collapse() {
+    let (mut sim, middle) = flat();
+    house(&mut sim, middle, Block::Planks);
+    let roof = middle + IVec3::Y * 3;
+    snow(&mut sim, 3.0);
+    assert_eq!(sim.world.at(roof), Some(Block::Planks));
+    assert!(sim.heat.room().unwrap().roof_strain > 0.6);
+    snow(&mut sim, 6.0);
+    assert!(!sim.world.at(roof).unwrap().is_solid());
+    assert!(depth(&sim, middle) > 0, "it falls in");
+    assert!(!sim.player.is_stuck(&sim.world));
+    assert_eq!(sim.world.at(roof + IVec3::X * 3), Some(Block::Planks), "held up by the wall");
+}
+
+#[test]
+fn steep_roofs_shed() {
+    let (mut sim, middle) = flat();
+    house(&mut sim, middle, Block::Air);
+    // Up from both sides to a ridge along z.
+    for x in -4i32..=4 {
+        for z in -3..=3 {
+            let y = 3 + 4 - x.abs();
+            sim.world.set(middle + IVec3::new(x, y, z), Block::Planks);
+        }
+    }
+    snow(&mut sim, 8.0);
+    for x in -4i32..=4 {
+        let p = middle + IVec3::new(x, 7 - x.abs(), 0);
+        assert_eq!(sim.world.at(p), Some(Block::Planks));
+        assert!(depth(&sim, p + IVec3::Y) <= 2, "{x}: {}", depth(&sim, p + IVec3::Y));
+    }
+    let at = |x| depth(&sim, middle + IVec3::new(x, 0, 0));
+    let eaves: u32 = (5..9).map(|x| at(x) + at(-x)).sum();
+    assert!(eaves > 8 * 10 + 20, "{eaves}");
+}
+
+#[test]
+fn insulates() {
+    let (mut sim, middle) = flat();
+    house(&mut sim, middle, Block::SpruceLog);
+    run(&mut sim, 60);
+    assert_eq!(sim.heat.room().unwrap().kept_by_snow, 0.0);
+    snow(&mut sim, 5.0);
+    let room = sim.heat.room().unwrap();
+    assert!(room.kept_by_snow > 0.02, "{}", room.kept_by_snow);
+}
+
+#[test]
+fn walking_packs_a_trail() {
+    let (mut sim, middle) = flat();
+    snow(&mut sim, 5.0);
+    let mut walk = || {
+        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 1.2, 0.5);
+        sim.player.velocity = Vec3::ZERO;
+        run(&mut sim, 60);
+        let start = sim.player.pos;
+        for _ in 0..100 {
+            sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
+            assert!(!sim.player.is_stuck(&sim.world));
+        }
+        start.z - sim.player.pos.z
+    };
+    let (first, second) = (walk(), walk());
+    assert!(first > 3.0 && second > first * 1.2, "{first} {second}");
+    let (trail, _) = sim.world.at(middle - IVec3::Z * 2).unwrap().snow().unwrap();
+    assert_eq!(sim.world.at(middle - IVec3::Z * 2), Some(Block::of_snow(trail, true)));
+    assert!(u32::from(trail) < depth(&sim, middle + IVec3::new(3, 0, -2)));
+    // New snow hides it.
+    snow(&mut sim, 7.0);
+    assert!(matches!(sim.world.at(middle - IVec3::Z * 2).unwrap().snow(), Some((_, false))));
+}
+
+#[test]
+fn shovels_a_layer_at_a_time() {
+    let (mut sim, middle) = flat();
+    snow(&mut sim, 5.0);
+    sim.player.pitch = -0.8;
+    let p = sim.target().unwrap().pos;
+    let before = depth(&sim, p);
+    sim.inventory.add(Item::Shovel, 1);
+    for _ in 0..6 {
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    assert_eq!((p.y, depth(&sim, p), sim.inventory.count(Item::Block(Block::Snow1))), (middle.y, before - 1, 1));
+    // And back.
+    sim.inventory.select(1);
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert_eq!((depth(&sim, p), sim.inventory.count(Item::Block(Block::Snow1))), (before, 0));
+}
+
+/// Eight layers are a solid block, and one that's dug out from under others leaves a tunnel.
+#[test]
+fn deep_snow_can_be_tunneled() {
+    let (mut sim, middle) = flat();
+    let wall = middle - IVec3::Z * 2;
+    for y in 0..4 {
+        sim.world.set(wall + IVec3::Y * y, Block::Snow);
+    }
+    sim.inventory.add(Item::Shovel, 1);
+    sim.player.pitch = 0.0;
+    for _ in 0..60 {
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    assert!(!sim.world.at(wall + IVec3::Y).unwrap().is_solid());
+    assert_eq!(sim.world.at(wall + IVec3::Y * 2), Some(Block::Snow));
+}
+
+#[test]
+fn snow_is_saved() {
+    let (mut sim, middle) = flat();
+    snow(&mut sim, 5.0);
+    for _ in 0..60 {
+        sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
+    }
+    let mut loaded = Sim::load(&sim.save(), 4).unwrap();
+    run(&mut loaded, 200);
+    for (x, z) in (-12..12).flat_map(|x| (-12..12).map(move |z| (x, z))) {
+        let p = middle + IVec3::new(x, 0, z);
+        assert_eq!(sim.world.at(p), loaded.world.at(p), "{p}");
+    }
+}

@@ -37,6 +37,8 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
         Block::SpruceLog | Block::BirchLog => (2.5, Some((Item::Axe, 0.7))),
         Block::Planks | Block::Door | Block::OpenDoor => (1.0, Some((Item::Axe, 0.35))),
+        // A layer at a time.
+        _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
         Block::BareBush | Block::Campfire | Block::LitCampfire => (0.6, None),
         _ if block.is_plant() => (0.05, None),
@@ -47,6 +49,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air | Block::Water => vec![],
+        _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
         Block::SpruceLeaves | Block::BirchLeaves => {
@@ -63,8 +66,18 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     }
 }
 
-/// The cells that a ray enters, each with the one it comes from.
-pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<Item = (IVec3, IVec3)> {
+/// A ray passing through a cell.
+pub(crate) struct Step {
+    pub pos: IVec3,
+    /// The cell it comes from.
+    pub front: IVec3,
+    /// How far along the ray the cell begins and ends.
+    pub enters: f32,
+    pub leaves: f32,
+}
+
+/// The cells that a ray enters.
+pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<Item = Step> {
     let mut pos = from.floor().as_ivec3();
     let step = direction.signum().as_ivec3();
     let per_cell = direction.abs().max(Vec3::splat(1e-6)).recip();
@@ -79,10 +92,10 @@ pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<It
         if next[axis] > reach {
             return None;
         }
-        let front = pos;
+        let (front, enters) = (pos, next[axis]);
         pos[axis] += step[axis];
         next[axis] += per_cell[axis];
-        Some((front, pos))
+        Some(Step { pos, front, enters, leaves: next.min_element() })
     })
 }
 
@@ -90,10 +103,20 @@ impl Sim {
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
-        for (front, pos) in march(eye, dir, REACH) {
-            let hit = match self.world.at(pos)? {
+        for Step { mut front, pos, enters, leaves } in march(eye, dir, REACH) {
+            let block = self.world.at(pos)?;
+            let hit = match block {
                 Block::Air | Block::Water => false,
                 Block::Pebbles => Pile::at(pos).is_hit(eye, dir, REACH),
+                _ if block.is_thin_snow() => {
+                    // Over the top of it, or down onto it, or into its side.
+                    let top = pos.y as f32 + block.height();
+                    let height_at = |t: f32| eye.y + dir.y * t;
+                    if height_at(enters) >= top {
+                        front = pos + IVec3::Y;
+                    }
+                    height_at(enters).min(height_at(leaves)) < top
+                }
                 _ => true,
             };
             if hit {
@@ -139,10 +162,16 @@ impl Sim {
         for (item, count) in drops(block, pos) {
             self.inventory.add(item, count);
         }
-        self.world.set(pos, if block == Block::BerryBush { Block::BareBush } else { Block::Air });
+        let left = match block.snow() {
+            Some((layers, packed)) => Block::of_snow(layers - 1, packed),
+            None if block == Block::BerryBush => Block::BareBush,
+            None => Block::Air,
+        };
+        self.world.set(pos, left);
         self.fires.remove(&pos);
         let above = pos + IVec3::Y;
-        if block.is_solid() && self.world.at(above).is_some_and(Block::is_plant) {
+        let falls = |b: Block| b.is_plant() || b.is_thin_snow();
+        if !left.is_solid() && self.world.at(above).is_some_and(falls) {
             self.world.set(above, Block::Air);
         }
     }
@@ -185,9 +214,12 @@ impl Sim {
     }
 
     fn place(&mut self, block: Block, target: Target) {
-        let replaces = self.world.at(target.pos).is_some_and(Block::is_plant);
+        if block == Block::Snow1 {
+            return self.place_layer(target);
+        }
+        let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| matches!(b, Block::Air | Block::Water) || b.is_plant();
+        let room = |b: Block| matches!(b, Block::Air | Block::Water) || b.is_plant() || b.is_thin_snow();
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return;
         }
@@ -201,6 +233,24 @@ impl Sim {
             }
         }
         if self.inventory.take(Item::Block(block), 1) {
+            self.world.set(pos, block);
+        }
+    }
+
+    /// Add a layer of snow to what's there.
+    fn place_layer(&mut self, target: Target) {
+        let on_snow = self.world.at(target.pos).is_some_and(Block::is_thin_snow);
+        let pos = if on_snow { target.pos } else { target.front };
+        let block = match self.world.at(pos) {
+            Some(Block::Air) if self.world.at(pos - IVec3::Y).is_some_and(Block::is_solid) => Block::Snow1,
+            Some(b) if b.is_thin_snow() => {
+                let (layers, packed) = b.snow().expect("it's snow");
+                Block::of_snow(layers + 1, packed)
+            }
+            _ => return,
+        };
+        let in_the_way = self.player.overlaps(pos) && self.player.pos.y < pos.y as f32 + block.standing_height();
+        if (0..HEIGHT).contains(&pos.y) && !in_the_way && self.inventory.take(Item::Block(Block::Snow1), 1) {
             self.world.set(pos, block);
         }
     }
