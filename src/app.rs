@@ -116,7 +116,8 @@ impl Screen {
             _ => return,
         };
         let view = frame.texture.create_view(&Default::default());
-        self.renderer.draw(&view, &Camera::of_player(sim, t), |size, view| hud::paint(sim, mode, size, view));
+        let camera = Camera::of_player(sim, self.renderer.lights(), t);
+        self.renderer.draw(&view, &camera, |size, view| hud::paint(sim, mode, size, view));
         self.window.pre_present_notify();
         self.renderer.queue().present(frame);
     }

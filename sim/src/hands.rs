@@ -389,8 +389,7 @@ impl Sim {
     }
 
     fn carries_snow(&self, p: IVec3) -> bool {
-        let fence = self.world.at(p).is_some_and(Block::is_fence);
-        self.world.buried(p) == 8 || (!fence && self.world.at(p).is_some_and(Block::is_solid))
+        self.world.buried(p) == 8 || self.world.at(p).is_some_and(|b| b.is_solid() && !b.stands_in_snow())
     }
 
     /// Add a layer of snow to what's there.

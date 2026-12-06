@@ -1,5 +1,6 @@
 //! The snow in the air.
 
+use crate::light::{Level, Lights};
 use crate::mesh::Vertex;
 use crate::textures;
 use glam::{IVec3, Vec3};
@@ -19,7 +20,7 @@ const STORM_FALL: Vec3 = Vec3::new(17.0, -5.0, 3.0);
 const SIZE: f32 = 0.028;
 
 /// Where the flakes are, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     let count = (sim.snowfall() * COUNT) as i32;
     if count == 0 {
         return Vec::new();
@@ -57,8 +58,9 @@ pub fn paint(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
         if (p - eye).dot(look) < 0.4 || covered(p.floor().as_ivec3()) {
             continue;
         }
+        let level = if sim.fires.is_empty() { Level::OUTDOORS } else { lights.at(p) }.bytes();
         let corners = [-right - up, right - up, right + up, -right + up];
-        out.extend(corners.map(|c| Vertex { pos: (p + c).to_array(), tex: [0, 0, layer, 250] }));
+        out.extend(corners.map(|c| Vertex { pos: (p + c).to_array(), tex: [0, 0, layer, 250], level }));
     }
     out
 }

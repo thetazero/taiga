@@ -185,3 +185,23 @@ fn snow_buries_a_bed() {
     lie_down(&mut sim);
     assert!(sim.sleep.is_none());
 }
+
+#[test]
+fn a_bed_is_in_the_way() {
+    let (mut sim, feet) = cabin(12.0);
+    make_bed(&mut sim);
+    look(&mut sim, 0.0);
+    let walk = Input { walk: Vec2::Y, ..Default::default() };
+    for _ in 0..60 {
+        sim.tick(&walk);
+    }
+    assert!(sim.player.pos.z < feet.z as f32 + 1.0 && sim.player.pos.y < feet.y as f32 + 0.1, "{}", sim.player.pos);
+    // The ceiling is too low to jump.
+    for z in 0..3 {
+        sim.world.set(feet + IVec3::new(0, 2, z), Block::Air);
+    }
+    for _ in 0..60 {
+        sim.tick(&Input { jump: true, ..walk });
+    }
+    assert!(sim.player.pos.z > feet.z as f32 + 1.0, "they can't jump onto it");
+}

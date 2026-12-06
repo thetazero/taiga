@@ -4,6 +4,7 @@ mod cold;
 mod far;
 mod flakes;
 mod hud;
+mod light;
 mod menu;
 mod mesh;
 mod render;
