@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Block, ChunkPos, Player, Sim, World};
+use taiga_sim::{Block, ChunkPos, Player, Sim, TICK, World};
 use wgpu::util::DeviceExt;
 
 const FIELD_OF_VIEW: f32 = 70.0;
@@ -19,6 +19,8 @@ const SAMPLES: u32 = 4;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// How many fires give light. The shader knows this too.
 const MAX_FIRES: usize = 16;
+/// Seconds until the ripples on water repeat. The shader knows this too.
+const RIPPLE_PERIOD: f64 = 64.0;
 const MESH_THREADS: usize = 3;
 const MAX_MESHING: usize = 24;
 /// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
@@ -51,6 +53,8 @@ pub struct Camera {
     pub snowfall: f32,
     /// Layers of snow on open ground.
     pub snow_cover: f32,
+    /// How far along the ripples on water are, in seconds.
+    pub ripple_time: f32,
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
 }
@@ -72,6 +76,7 @@ impl Camera {
             fires,
             snowfall: sim.snowfall(),
             snow_cover: sim.world.snow_cover,
+            ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             flakes: flakes::paint(sim, eye, t),
         }
     }
@@ -118,7 +123,8 @@ struct Globals {
     fire_layer: u32,
     fire_count: u32,
     daylight: Vec4,
-    snow: Vec4,
+    /// Snow cover and ripple time.
+    snow_and_ripples: Vec4,
     fires: [Vec4; MAX_FIRES],
 }
 
@@ -144,6 +150,9 @@ pub struct Renderer {
     depth: wgpu::TextureView,
     globals: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// For water to know how far behind it things are.
+    depth_layout: wgpu::BindGroupLayout,
+    depth_bind_group: wgpu::BindGroup,
     solid_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
@@ -184,9 +193,11 @@ impl Renderer {
         });
         let layout = bind_group_layout(&device);
         let bind_group = bind_group(&device, &queue, &layout, &globals);
-        let pipelines = Pipelines::new(&device, &layout, format);
+        let depth_layout = depth_layout(&device);
+        let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
         let (mesh_requests, meshes) = start_meshing();
         let (color, depth) = targets(&device, format, width, height);
+        let depth_bind_group = depth_bind_group(&device, &depth_layout, &depth);
         let index_faces = 4096;
         Self {
             format,
@@ -195,6 +206,8 @@ impl Renderer {
             depth,
             globals,
             bind_group,
+            depth_layout,
+            depth_bind_group,
             solid_pipeline: pipelines.make(Kind::Solid),
             water_pipeline: pipelines.make(Kind::Water),
             sky_pipeline: pipelines.make(Kind::Sky),
@@ -227,6 +240,7 @@ impl Renderer {
     pub fn resize(&mut self, width: u32, height: u32) {
         self.size = (width, height);
         (self.color, self.depth) = targets(&self.device, self.format, width, height);
+        self.depth_bind_group = depth_bind_group(&self.device, &self.depth_layout, &self.depth);
     }
 
     /// Catch up with the world: which chunks there are to draw. Doesn't block.
@@ -314,7 +328,7 @@ impl Renderer {
             fire_layer: textures::FIRE.into(),
             fire_count: camera.fires.len() as u32,
             daylight: camera.daylight.extend(camera.snowfall),
-            snow: Vec4::new((camera.snow_cover / 1.5).min(1.0), 0.0, 0.0, 0.0),
+            snow_and_ripples: Vec4::new((camera.snow_cover / 1.5).min(1.0), camera.ripple_time, 0.0, 0.0),
             fires: std::array::from_fn(|i| camera.fires.get(i).map_or(Vec4::ZERO, |f| f.extend(0.0))),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -329,32 +343,35 @@ impl Renderer {
         visible.sort_by_key(|(pos, _)| pos.distance_squared(here));
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        let start = |pass: &mut wgpu::RenderPass| {
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        };
+        let draw = |pass: &mut wgpu::RenderPass, faces: &Option<Faces>| {
+            if let Some(faces) = faces {
+                pass.set_vertex_buffer(0, faces.vertices.slice(..));
+                pass.draw_indexed(0..faces.count * 6, 0, 0..1);
+            }
+        };
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &self.color,
                     depth_slice: None,
-                    resolve_target: Some(target),
+                    resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Discard,
+                        store: wgpu::StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            let draw = |pass: &mut wgpu::RenderPass, faces: &Option<Faces>| {
-                if let Some(faces) = faces {
-                    pass.set_vertex_buffer(0, faces.vertices.slice(..));
-                    pass.draw_indexed(0..faces.count * 6, 0, 0..1);
-                }
-            };
+            start(&mut pass);
             pass.set_pipeline(&self.solid_pipeline);
             for (_, chunk) in &visible {
                 draw(&mut pass, &chunk.solid);
@@ -366,8 +383,28 @@ impl Renderer {
             }
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
-            // Farthest first, so that nearer water goes on top.
+        }
+        {
+            // Water has a pass of its own, which can read the depth of what's behind it.
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.color,
+                    depth_slice: None,
+                    resolve_target: Some(target),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth,
+                    // Read-only.
+                    depth_ops: None,
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            start(&mut pass);
+            pass.set_bind_group(1, &self.depth_bind_group, &[]);
             pass.set_pipeline(&self.water_pipeline);
+            // Farthest first, so that nearer water goes on top.
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
@@ -383,8 +420,7 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.hud_pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+            start(&mut pass);
             pass.set_vertex_buffer(0, hud.vertices.slice(..));
             pass.draw_indexed(0..hud.count * 6, 0, 0..1);
         }
@@ -474,7 +510,7 @@ fn targets(
     width: u32,
     height: u32,
 ) -> (wgpu::TextureView, wgpu::TextureView) {
-    let make = |format| {
+    let make = |format, usage| {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -482,12 +518,40 @@ fn targets(
             sample_count: SAMPLES,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
             view_formats: &[],
         });
         texture.create_view(&Default::default())
     };
-    (make(format), make(DEPTH_FORMAT))
+    (make(format, wgpu::TextureUsages::empty()), make(DEPTH_FORMAT, wgpu::TextureUsages::TEXTURE_BINDING))
+}
+
+fn depth_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: true,
+            },
+            count: None,
+        }],
+    })
+}
+
+fn depth_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    depth: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) }],
+    })
 }
 
 fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -584,17 +648,27 @@ struct Pipelines<'a> {
     device: &'a wgpu::Device,
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
+    /// Water also gets to see the depth.
+    water_layout: wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
 }
 
 impl<'a> Pipelines<'a> {
-    fn new(device: &'a wgpu::Device, layout: &wgpu::BindGroupLayout, format: wgpu::TextureFormat) -> Self {
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            bind_group_layouts: &[Some(layout)],
-            ..Default::default()
-        });
+    fn new(
+        device: &'a wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        depth_layout: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        let make = |groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                bind_group_layouts: groups,
+                ..Default::default()
+            })
+        };
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
-        Self { device, shader, layout, format }
+        let (layout, water_layout) = (make(&[Some(layout)]), make(&[Some(layout), Some(depth_layout)]));
+        Self { device, shader, layout, water_layout, format }
     }
 
     fn make(&self, kind: Kind) -> wgpu::RenderPipeline {
@@ -620,7 +694,7 @@ impl<'a> Pipelines<'a> {
         let opaque = matches!(kind, Kind::Solid | Kind::Far);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
-            layout: Some(&self.layout),
+            layout: Some(if kind == Kind::Water { &self.water_layout } else { &self.layout }),
             vertex: wgpu::VertexState {
                 module: &self.shader,
                 entry_point: Some(vertex),
