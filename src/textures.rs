@@ -342,10 +342,13 @@ pub fn icon(item: Item) -> u8 {
     layer as u8
 }
 
-/// Whether an item looks like a whole block, rather than its picture.
-pub fn is_cube(item: Item) -> bool {
-    matches!(item, Item::Block(block) if (block.is_solid() || block.is_snow()) && icon(item) == layer(block, 0))
-        && sprite(LAYERS[usize::from(icon(item))]).is_none()
+/// How many pixels wide and high small pictures are. They're twice as big as those of other textures.
+pub const SPRITE: i32 = 8;
+
+/// Whether there's anything at a pixel of a small picture.
+pub fn is_filled(layer: u8, x: i32, y: i32) -> bool {
+    let inside = (0..SPRITE).contains(&x) && (0..SPRITE).contains(&y);
+    inside && pixel(LAYERS[usize::from(layer)], x * 2, y * 2)[3] > 0
 }
 
 /// The small pictures, in letters that stand for colors.

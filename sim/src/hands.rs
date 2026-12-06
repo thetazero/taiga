@@ -19,6 +19,8 @@ const HIT_INTERVAL: f32 = 0.5;
 /// Seconds between the sounds of digging, and the least from one to that of something breaking.
 const DIG_SOUND: f32 = 0.25;
 const BREAK_SOUND: f32 = 0.1;
+/// Seconds that a swing of the arm takes: one to each sound of digging.
+const SWING: f32 = DIG_SOUND;
 /// Seconds to chop through a tree, per block of its height.
 const FELL_TIME: f32 = 0.3;
 /// How much grain a flatbread takes.
@@ -40,12 +42,36 @@ pub struct Hands {
     taking_from: Option<IVec3>,
     until_next_hit: f32,
     until_dig_sound: f32,
+    /// Seconds since the arm began to swing, if it's swinging.
+    swing: Option<f32>,
+    /// The tool it swings, if what's dug or hit calls for one.
+    tool: Option<Item>,
 }
 
 impl Hands {
     /// What's being dug, and how far along that is, 0 to 1.
     pub fn digging(&self) -> Option<(IVec3, f32)> {
         self.digging.map(|pos| (pos, self.progress))
+    }
+
+    /// How far along the swing of the arm is, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn swing(&self, t: f32) -> f32 {
+        self.swing.map_or(0.0, |time| (time - TICK * (1.0 - t)).max(0.0) / SWING)
+    }
+
+    /// `again` is whether to start over once it's done.
+    fn keep_swinging(&mut self, again: bool) {
+        self.swing = match self.swing {
+            Some(time) if time + TICK < SWING => Some(time + TICK),
+            _ => again.then_some(0.0),
+        };
+        if self.swing.is_none() {
+            self.tool = None;
+        }
+    }
+
+    pub(crate) fn hold_still(&mut self) {
+        (self.swing, self.tool) = (None, None);
     }
 }
 
@@ -149,6 +175,12 @@ pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<It
 }
 
 impl Sim {
+    /// What's seen in the player's hand: what's selected, or the tool that they're using instead.
+    pub fn in_hand(&self) -> Option<Item> {
+        let tool = self.hands.tool.filter(|&tool| self.inventory.count(tool) > 0);
+        tool.or_else(|| self.inventory.held())
+    }
+
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
@@ -204,9 +236,10 @@ impl Sim {
         self.hands.until_next_hit -= TICK;
         self.hands.until_dig_sound -= TICK;
         let animal = self.animal_in_reach().filter(|_| input.dig);
-        if let Some(i) = animal
-            && self.hands.until_next_hit <= 0.0
-        {
+        let strikes = animal.filter(|_| self.hands.until_next_hit <= 0.0);
+        self.hands.keep_swinging(if animal.is_some() { strikes.is_some() } else { input.dig });
+        if let Some(i) = strikes {
+            self.hands.tool = self.inventory.weapon();
             self.hands.until_next_hit = HIT_INTERVAL;
             self.strike(i);
         }
@@ -238,6 +271,7 @@ impl Sim {
         let tree = self.world.tree_at(pos);
         let fells = tree.as_ref().filter(|_| buried == 0);
         let with = tool.filter(|t| self.inventory.count(t.0) > 0);
+        self.hands.tool = with.map(|t| t.0);
         let time = match (with, fells) {
             (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
             (Some((_, time)), None) => time,
