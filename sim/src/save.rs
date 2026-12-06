@@ -3,6 +3,7 @@
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
 use crate::food::{Batch, Pile, Stored};
 use crate::item::Item;
+use crate::snow::Winter;
 use crate::vitals::{CHOKED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Crop, Player, Sim, World, day};
 use glam::{IVec3, Vec3};
@@ -74,10 +75,12 @@ impl Sim {
         line(format_args!("snow {}", self.world.snow_cover));
         line(format_args!("deepest {}", self.world.deepest_snow));
         line(format_args!("grass {}", self.world.grass_age));
-        if let Some(age) = self.world.thawed {
-            line(format_args!("thawed {age}"));
+        if let Some(winter) = self.world.last_winter {
+            line(format_args!("thawed {} {}", winter.thawed, winter.deepest));
         }
-        for (p, age) in &self.world.cut_grass {
+        // Elsewhere, it follows from the winters.
+        let changed = |p: &IVec3| self.world.changes.contains_key(&ChunkPos::of_block(p.x, p.z));
+        for (p, age) in self.world.cut_grass.iter().filter(|(p, _)| changed(p)) {
             line(format_args!("cut {} {} {} {age}", p.x, p.y, p.z));
         }
         for pos in self.world.changes.keys() {
@@ -207,7 +210,13 @@ impl Sim {
             "won" => self.won = true,
             "snow" => self.world.snow_cover = rest.parse().ok().filter(|c: &f32| c.is_finite())?,
             "deepest" => self.world.deepest_snow = rest.parse().ok().filter(|c: &f32| c.is_finite())?,
-            "thawed" => self.world.thawed = Some(rest.parse().ok().filter(|a: &f64| a.is_finite())?),
+            "thawed" => {
+                // It used to be only the first.
+                let (thawed, deepest) = rest.split_once(' ').unwrap_or((rest, "12"));
+                let thawed = thawed.parse().ok().filter(|a: &f64| a.is_finite())?;
+                let deepest = deepest.parse().ok().filter(|d: &f32| d.is_finite())?;
+                self.world.last_winter = Some(Winter { thawed, deepest });
+            }
             "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
             "cut" => {
                 let (p, age) = place(rest)?;

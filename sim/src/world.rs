@@ -1,6 +1,7 @@
 use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{self, WATER_LEVEL};
+use crate::snow::Winter;
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -32,11 +33,10 @@ pub struct World {
     pub(crate) buried: HashMap<ChunkPos, HashMap<IVec3, u8>>,
     /// For how long grass has been growing, in seconds.
     pub grass_age: f64,
-    /// What that was when snow last melted.
-    pub(crate) thawed: Option<f64>,
+    pub(crate) last_winter: Option<Winter>,
     /// What that was when loaded chunks last caught up with it.
     pub(crate) grown: HashMap<ChunkPos, f64>,
-    /// What that was when grass was last cut somewhere.
+    /// What that was when grass was last cut somewhere, or a stage before snow last killed it. Kept like `snowed`.
     pub(crate) cut_grass: HashMap<IVec3, f64>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
@@ -101,7 +101,7 @@ impl World {
             snowed: HashMap::new(),
             buried: HashMap::new(),
             grass_age: 0.0,
-            thawed: None,
+            last_winter: None,
             grown: HashMap::new(),
             cut_grass: HashMap::new(),
             withered: HashSet::new(),
@@ -178,6 +178,10 @@ impl World {
     /// elsewhere it would fall the same again. Doesn't go in the log.
     pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
         self.bury(p, 0);
+        let is_snow = |b: Block| b.lying_snow().is_some();
+        if is_snow(block) || self.at(p).is_some_and(is_snow) {
+            self.snow_kills_grass(p);
+        }
         let pos = ChunkPos::of_block(p.x, p.z);
         if let Some(changes) = self.changes.get_mut(&pos) {
             changes.insert(p, block);
@@ -212,9 +216,12 @@ impl World {
                     let block = chunk.get(x, y, z);
                     let below = if y > 0 { chunk.get(x, y - 1, z) } else { Block::Stone };
                     let grass_top = block.is_grass_top() && !below.is_tall_grass();
-                    let melted = block == Block::Air && below == Block::Grass;
-                    if block.lying_snow().is_some() || grass_top || melted {
-                        snow.insert(IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z), block);
+                    let p = IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z);
+                    if block.lying_snow().is_some() || grass_top {
+                        snow.insert(p, block);
+                    } else if below == Block::Grass && (block == Block::Air || block.is_tall_grass()) {
+                        // It may have melted. Grass grows again by itself.
+                        snow.insert(p, Block::Air);
                     }
                 }
             }
@@ -283,6 +290,10 @@ impl World {
             self.grown.retain(|pos, _| self.chunks.contains_key(pos));
             self.buried.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
+            self.cut_grass.retain(|p, _| {
+                let pos = ChunkPos::of_block(p.x, p.z);
+                self.chunks.contains_key(&pos) || self.changes.contains_key(&pos)
+            });
             self.wanted = center.within(self.load_radius);
             self.wanted.reverse();
         }
