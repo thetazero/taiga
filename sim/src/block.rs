@@ -198,6 +198,22 @@ impl Block {
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
+    /// Fences are too thin to.
+    pub fn blocks_light(self) -> bool {
+        self.is_solid() && self != Block::Fence
+    }
+
+    pub fn gives_light(self) -> bool {
+        self == Block::LitCampfire
+    }
+
+    /// Whether it makes a difference to the light around if one becomes the other.
+    pub fn lit_differently(self, other: Self) -> bool {
+        self.blocks_light() != other.blocks_light()
+            || self.is_leaves() != other.is_leaves()
+            || self.gives_light() != other.gives_light()
+    }
+
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
         self.is_solid() && !self.is_leaves() && self != Block::Fence

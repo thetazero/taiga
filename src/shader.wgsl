@@ -10,7 +10,8 @@ struct Globals {
     far_distance: f32,
     // The texture that glows.
     fire_layer: u32,
-    fire_count: u32,
+    // How much daylight there is where the eye is, 0 to 1.
+    outdoors: f32,
     // The color of daylight now, and how hard it's snowing.
     daylight: vec4f,
     // How white the far view is with snow, 0 to 1, in x; how far along ripples are, in seconds, in y.
@@ -25,8 +26,6 @@ struct Globals {
     breath: vec4f,
     // How much leaves have turned, 0 to 1, in x; the texture that does in y; how hard it's storming in z.
     season: vec4f,
-    // Where fires burn.
-    fires: array<vec4f, 16>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -53,16 +52,19 @@ struct BlockVertex {
     @location(1) uv: vec2f,
     @location(2) @interpolate(flat) layer: u32,
     @location(3) light: f32,
+    // How much daylight and firelight reaches it, 0 to 1.
+    @location(4) level: vec2f,
 }
 
 @vertex
-fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u) -> BlockVertex {
+fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) level: vec4f) -> BlockVertex {
     var out: BlockVertex;
     out.clip = globals.view_proj * vec4f(pos, 1.0);
     out.from_eye = pos - globals.eye;
     out.uv = vec2f(tex.xy) / 16.0;
     out.layer = tex.z;
     out.light = f32(tex.w) / 255.0;
+    out.level = level.xy;
     return out;
 }
 
@@ -73,7 +75,8 @@ fn is_near(clip: vec4f, from_eye: vec3f) -> bool {
     return length(from_eye.xz) < globals.near_distance - 24.0 * dither;
 }
 
-fn add_fog(color: vec3f, from_eye: vec3f) -> vec3f {
+// `sky_level` is how much daylight there is, 0 to 1. Where there's none, nor at the eye, there's nothing for haze to show.
+fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32) -> vec3f {
     var fog: f32;
     if globals.underwater != 0u {
         fog = 1.0 - exp(-length(from_eye) * 0.16);
@@ -83,38 +86,31 @@ fn add_fog(color: vec3f, from_eye: vec3f) -> vec3f {
         fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
         // Falling snow hides what's far away.
         fog = max(fog, 1.0 - exp(-length(from_eye) * (0.009 * globals.daylight.a + 0.035 * globals.season.z)));
+        fog *= max(sky_level, globals.outdoors);
     }
     return mix(color, sky(normalize(from_eye)), fog);
 }
 
 const SUNLIGHT = vec3f(1.12, 1.06, 0.96);
 
-// The light of fires on a surface. Walls don't block it, but their far sides face away from it.
-fn firelight(from_eye: vec3f, normal: vec3f) -> vec3f {
-    let pos = globals.eye + from_eye;
-    var sum = 0.0;
-    for (var i = 0u; i < globals.fire_count; i++) {
-        let to = globals.fires[i].xyz - pos;
-        let distance = length(to);
-        let facing = dot(normal, to) / max(distance, 0.01);
-        let near = max(1.0 - distance / 13.0, 0.0);
-        sum += near * near * smoothstep(0.0, 0.15, facing) * (0.45 + 0.55 * facing);
-    }
-    return vec3f(1.0, 0.6, 0.28) * sum * 1.3;
-}
+const FIRELIGHT = vec3f(1.2, 0.72, 0.34);
+// Enough to make out that there's something in the dark.
+const DARKNESS = vec3f(0.02, 0.021, 0.025);
 
 fn normal_of(from_eye: vec3f) -> vec3f {
     let n = normalize(cross(dpdx(from_eye), dpdy(from_eye)));
     return select(n, -n, dot(n, from_eye) > 0.0);
 }
 
-fn shade(in: BlockVertex, color: vec3f, normal: vec3f) -> vec3f {
+fn shade(in: BlockVertex, color: vec3f) -> vec3f {
     if in.layer == globals.fire_layer {
         return color * 1.1;
     }
     // Squared because the light values were chosen by eye, not linear.
-    let light = in.light * in.light * SUNLIGHT * globals.daylight.rgb + sqrt(in.light) * firelight(in.from_eye, normal);
-    return add_fog(color * light, in.from_eye);
+    let level = in.level * in.level;
+    let light = in.light * in.light * mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x)
+        + sqrt(in.light) * level.y * FIRELIGHT;
+    return add_fog(color * light, in.from_eye, in.level.x);
 }
 
 // Seen at a glancing angle, water hides what's under it and mirrors the sky.
@@ -122,8 +118,9 @@ fn glancing(direction: vec3f) -> f32 {
     return pow(1.0 - abs(direction.y), 4.0);
 }
 
-fn mirror_sky(color: vec3f, direction: vec3f) -> vec3f {
-    return mix(color, sky(vec3f(direction.x, abs(direction.y), direction.z)), glancing(direction) * 0.6);
+fn mirror_sky(color: vec3f, direction: vec3f, sky_level: f32) -> vec3f {
+    let mirrored = sky(vec3f(direction.x, abs(direction.y), direction.z)) * sky_level * sky_level;
+    return mix(color, mirrored, glancing(direction) * 0.6);
 }
 
 // How high one set of waves is, -1 to 1: `wave` is its direction, as radians per block,
@@ -213,7 +210,7 @@ fn solid_fragment(in: BlockVertex) -> @location(0) vec4f {
         // Leaves turn yellow.
         rgb = mix(rgb, dot(rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(2.5, 1.45, 0.25), globals.season.x);
     }
-    return vec4f(shade(in, rgb * broken, normal), 1.0);
+    return vec4f(shade(in, rgb * broken), 1.0);
 }
 
 @fragment
@@ -231,7 +228,7 @@ fn water_fragment(in: BlockVertex) -> @location(0) vec4f {
         // Murky: the deeper, the less shows through.
         alpha = 1.0 - (1.0 - alpha) * exp(-water_thickness(in.clip, in.from_eye) * 0.5);
     }
-    var out = mirror_sky(shade(in, color.rgb, normal), direction);
+    var out = mirror_sky(shade(in, color.rgb), direction, in.level.x);
     // Not on the sides.
     if abs(normal.y) > 0.5 {
         out *= 1.0 + 0.08 * ripples(pos, max(footprint.x, footprint.y));
@@ -264,9 +261,9 @@ fn far_fragment(in: FarVertex) -> @location(0) vec4f {
     let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
     var color = mix(in.color.rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
     if in.color.a < 0.5 {
-        color = mirror_sky(color, normalize(in.from_eye));
+        color = mirror_sky(color, normalize(in.from_eye), 1.0);
     }
-    return vec4f(add_fog(color, in.from_eye), 1.0);
+    return vec4f(add_fog(color, in.from_eye, 1.0), 1.0);
 }
 
 struct SkyVertex {

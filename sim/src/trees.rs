@@ -114,7 +114,7 @@ impl Sim {
             && !self.world.has_sticks_near(p)
         {
             self.world.set_snow(p, Block::Sticks);
-            self.world.log.push(p);
+            self.world.log_change(p, false);
         }
     }
 

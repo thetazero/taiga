@@ -1,6 +1,7 @@
 //! What animals look like: boxes.
 
-use crate::mesh::{Vertex, add_box};
+use crate::light::Lights;
+use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::FUR;
 use glam::{Mat3, Vec3};
 use taiga_sim::animals::Kind;
@@ -88,21 +89,23 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
 }
 
 /// Where the animals are, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for animal in &sim.animals.all {
-        paint_one(&mut out, sim, animal, t);
+        paint_one(&mut out, sim, lights, animal, t);
     }
     out
 }
 
-fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, animal: &Animal, t: f32) {
+fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
     let pos = animal.previous_pos.lerp(animal.pos, t);
     let turn = Mat3::from_rotation_y(-animal.yaw);
-    let mut light = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
+    let mut shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
     if animal.since_hit < 0.2 {
-        light *= 0.6;
+        shade *= 0.6;
     }
+    // In the cell that its feet are in, even if they've sunk a bit.
+    let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
     for part in parts {

@@ -5,6 +5,7 @@ use crate::cold::Cold;
 use crate::far::{self, Far};
 use crate::flakes;
 use crate::hud;
+use crate::light::{self, Lights};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::textures;
 use glam::{IVec3, Mat4, Vec3, Vec4};
@@ -19,11 +20,9 @@ use wgpu::util::DeviceExt;
 const FIELD_OF_VIEW: f32 = 70.0;
 const SAMPLES: u32 = 4;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// How many fires give light. The shader knows this too.
-const MAX_FIRES: usize = 16;
 /// Seconds until the ripples on water repeat. The shader knows this too.
 const RIPPLE_PERIOD: f64 = 64.0;
-const MESH_THREADS: usize = 3;
+const MESH_THREADS: usize = 4;
 const MAX_MESHING: usize = 24;
 /// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
 const NEAR_GROWTH: f32 = 2.0;
@@ -49,8 +48,8 @@ pub struct Camera {
     pub underwater: bool,
     /// The color of daylight.
     pub daylight: Vec3,
-    /// Where fires burn, nearest first.
-    pub fires: Vec<Vec3>,
+    /// How much daylight there is where the eye is, 0 to 1.
+    pub outdoors: f32,
     /// How hard it's snowing and storming, 0 to 1.
     pub snowfall: f32,
     pub storm: f32,
@@ -68,19 +67,16 @@ pub struct Camera {
 
 impl Camera {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one.
-    pub fn of_player(sim: &Sim, t: f32) -> Self {
+    pub fn of_player(sim: &Sim, lights: &Lights, t: f32) -> Self {
         let eye = sim.player.eye(t);
         let p = eye.floor().as_ivec3();
         let in_water = sim.world.block(p.x, p.y, p.z) == Some(Block::Water);
-        let mut fires: Vec<_> = sim.fires.keys().map(|p| p.as_vec3() + Vec3::new(0.5, 0.6, 0.5)).collect();
-        fires.sort_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
-        fires.truncate(MAX_FIRES);
         Self {
             eye,
             direction: sim.player.look_direction(),
             underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
             daylight: daylight(sim.hour(), climate::winteriness(sim.time)),
-            fires,
+            outdoors: lights.at(eye).sky,
             snowfall: sim.snowfall(),
             // Indoors, it doesn't hide what's around.
             storm: if sim.heat.room().is_ok() { 0.0 } else { sim.storm() },
@@ -88,8 +84,8 @@ impl Camera {
             snow_cover: sim.world.snow_cover,
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
-            flakes: flakes::paint(sim, eye, t),
-            animals: animals::paint(sim, t),
+            flakes: flakes::paint(sim, lights, eye, t),
+            animals: animals::paint(sim, lights, t),
         }
     }
 
@@ -133,7 +129,7 @@ struct Globals {
     underwater: u32,
     far_distance: f32,
     fire_layer: u32,
-    fire_count: u32,
+    outdoors: f32,
     daylight: Vec4,
     /// Snow cover and ripple time.
     snow_and_ripples: Vec4,
@@ -147,7 +143,6 @@ struct Globals {
     breath: Vec4,
     /// How much leaves have turned, the texture that does, and the storm.
     season: Vec4,
-    fires: [Vec4; MAX_FIRES],
 }
 
 #[derive(Default)]
@@ -205,6 +200,7 @@ pub struct Renderer {
     /// How many faces `indices` is enough for.
     index_faces: u32,
     chunks: HashMap<ChunkPos, ChunkBuffers>,
+    lights: Lights,
     far: Far<Option<Faces>>,
     /// Where chunks give way to the far view, in blocks from the eye.
     near_distance: f32,
@@ -260,6 +256,7 @@ impl Renderer {
             indices: face_indices(&device, index_faces),
             index_faces,
             chunks: HashMap::new(),
+            lights: Lights::default(),
             far: Far::new(seed),
             near_distance: 0.0,
             near_settled: false,
@@ -277,6 +274,7 @@ impl Renderer {
     /// Draw a different world from now on.
     pub fn change_world(&mut self, seed: u32) {
         self.chunks.clear();
+        self.lights.0.clear();
         self.far = Far::new(seed);
         self.near_distance = 0.0;
         self.near_settled = false;
@@ -290,6 +288,10 @@ impl Renderer {
 
     pub fn device(&self) -> &wgpu::Device {
         &self.device
+    }
+
+    pub fn lights(&self) -> &Lights {
+        &self.lights
     }
 
     pub fn queue(&self) -> &wgpu::Queue {
@@ -306,11 +308,13 @@ impl Renderer {
     pub fn update(&mut self, sim: &Sim) {
         let (world, player) = (&sim.world, &sim.player);
         self.chunks.retain(|&pos, _| world.chunk(pos).is_some());
+        self.lights.0.retain(|&pos, _| world.chunk(pos).is_some());
         while let Ok((pos, mesh)) = self.meshes.try_recv() {
             self.meshing.remove(&pos);
             if world.chunk(pos).is_some() {
                 let buffers = ChunkBuffers { solid: self.upload(&mesh.solid), water: self.upload(&mesh.water) };
                 self.chunks.insert(pos, buffers);
+                self.lights.0.insert(pos, mesh.light);
             }
         }
         let here = ChunkPos::containing(player.pos);
@@ -327,15 +331,19 @@ impl Renderer {
         self.near_distance = reach.min(self.near_distance + NEAR_GROWTH);
         self.near_settled = self.near_distance == most;
 
-        // Blocks also decide how those next to them look, which can be in the next chunk.
-        for p in &world.log()[self.log_seen..] {
-            for (dx, dz) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
-                self.stale.insert(ChunkPos::of_block(p.x + dx, p.z + dz));
+        // Blocks also decide how those next to them look, which can be in the next chunk, and how far light gets.
+        for change in &world.log()[self.log_seen..] {
+            let reach = if change.relit { light::REACH } else { 1 };
+            for (dx, dz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx * reach, dz * reach))) {
+                self.stale.insert(ChunkPos::of_block(change.at.x + dx, change.at.z + dz));
             }
         }
         self.log_seen = world.log().len();
         self.stale.retain(|pos| self.chunks.contains_key(pos) || self.meshing.contains(pos));
-        for pos in self.stale.clone() {
+        // Nearest first, so that what the player does shows right away.
+        let mut stale: Vec<_> = self.stale.iter().copied().collect();
+        stale.sort_by_key(|pos| pos.distance_squared(here));
+        for pos in stale {
             // One at a time, or an older mesh might arrive last.
             if !self.meshing.contains(&pos)
                 && let Some(neighborhood) = Neighborhood::of(world, pos)
@@ -403,7 +411,7 @@ impl Renderer {
             underwater: camera.underwater.into(),
             far_distance: far::DISTANCE,
             fire_layer: textures::FIRE.into(),
-            fire_count: camera.fires.len() as u32,
+            outdoors: camera.outdoors,
             daylight: camera.daylight.extend(camera.snowfall),
             snow_and_ripples: Vec4::new((camera.snow_cover / 1.5).min(1.0), camera.ripple_time, 0.0, 0.0),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
@@ -411,7 +419,6 @@ impl Renderer {
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, 0.0, 0.0),
             season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), camera.storm, 0.0),
-            fires: std::array::from_fn(|i| camera.fires.get(i).map_or(Vec4::ZERO, |f| f.extend(0.0))),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         let hud = hud(self.size, &view_proj);
@@ -771,7 +778,7 @@ impl<'a> Pipelines<'a> {
             Kind::Hud => {
                 (size_of::<hud::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint8x4, 2 => Unorm8x4])
             }
-            _ => (size_of::<Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4]),
+            _ => (size_of::<Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4, 2 => Unorm8x4]),
         };
         let vertices = Some(wgpu::VertexBufferLayout {
             array_stride: array_stride as u64,

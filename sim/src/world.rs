@@ -21,7 +21,7 @@ pub struct World {
     /// What isn't as it was generated, loaded or not.
     pub(crate) changes: HashMap<ChunkPos, HashMap<IVec3, Block>>,
     /// Everywhere a block was changed, oldest first.
-    pub(crate) log: Vec<IVec3>,
+    log: Vec<Change>,
     /// How much snow lies on open, level ground, in layers.
     pub snow_cover: f32,
     /// The most that was since there last was none.
@@ -40,6 +40,14 @@ pub struct World {
     pub(crate) cut_grass: HashMap<IVec3, f64>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
+}
+
+/// Somewhere that a block was changed.
+#[derive(Clone, Copy)]
+pub struct Change {
+    pub at: IVec3,
+    /// Whether that also changes the light around it.
+    pub relit: bool,
 }
 
 /// A freshly generated chunk as the player left it.
@@ -137,8 +145,10 @@ impl World {
         }
         self.changes.entry(pos).or_default().insert(p, block);
         if let Some(chunk) = self.chunks.get_mut(&pos) {
-            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
-            self.log.push(p);
+            let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+            let relit = chunk.get(x, p.y, z).lit_differently(block);
+            Arc::make_mut(chunk).set(x, p.y, z, block);
+            self.log_change(p, relit);
         }
         self.cut_grass(p);
         self.drop_grass_top(p);
@@ -194,8 +204,12 @@ impl World {
     }
 
     /// Everywhere that a loaded block was changed, oldest first. Only ever grows.
-    pub fn log(&self) -> &[IVec3] {
+    pub fn log(&self) -> &[Change] {
         &self.log
+    }
+
+    pub(crate) fn log_change(&mut self, at: IVec3, relit: bool) {
+        self.log.push(Change { at, relit });
     }
 
     /// Whether there's nothing above a cell.

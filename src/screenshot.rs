@@ -155,7 +155,8 @@ pub fn take(options: &Options) {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    renderer.draw(&texture.create_view(&Default::default()), &Camera::of_player(&sim, 1.0), |size, view| {
+    let camera = Camera::of_player(&sim, renderer.lights(), 1.0);
+    renderer.draw(&texture.create_view(&Default::default()), &camera, |size, view| {
         options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
     });
 

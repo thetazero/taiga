@@ -261,7 +261,7 @@ impl World {
                             let top = IVec3::new(to.x, self.highest(to.x, to.z), to.z);
                             self.pile(top, 1);
                             if ChunkPos::of_block(to.x, to.z) != pos {
-                                self.log.push(to);
+                                self.log_change(to, false);
                             }
                         }
                     } else {
@@ -278,7 +278,7 @@ impl World {
             self.grown.insert(pos, f64::NEG_INFINITY);
         }
         // One for all of it: the middle, as chunks around it needn't be drawn anew.
-        self.log.push(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2));
+        self.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), false);
     }
 
     /// How deep snow gets on a block, in layers, with walls around it. Drifts hardly get higher than
