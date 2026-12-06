@@ -1,8 +1,9 @@
-//! How warm it is. Outdoors, that's up to the weather (`climate.rs`). A closed room is a
-//! single cell at one temperature: fires heat it, and every face of its walls
-//! loses heat, depending on what it's made of.
+//! How warm it is. Blocks and air hold heat, and pass it to what they touch. Every block has its own
+//! temperature. The air in a closed room has one; outdoors, it's up to the weather (`climate.rs`), however
+//! much heat goes into it. Only blocks around rooms are simulated, as nothing warms the others.
 
-use crate::{Block, Weather, World};
+use crate::chunk::{HEIGHT, SIZE};
+use crate::{Block, ChunkPos, Weather, World};
 use glam::IVec3;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -10,71 +11,230 @@ use std::collections::{HashMap, HashSet, VecDeque};
 const MAX_ROOM: usize = 512;
 /// A fire in a smaller room than this, in blocks of air, fills it with smoke.
 const SMOKY_ROOM: usize = 12;
-/// What a fire gives off. A wall face passes its `Wall::loss` per degree.
+/// What a fire gives off, per second.
 const FIRE_HEAT: f32 = 700.0;
 /// However many fires, no room gets warmer.
 const MAX_ROOM_TEMPERATURE: f32 = 24.0;
-/// Heat it takes to warm a block of air by a degree. Decides how fast rooms warm up.
-const HEAT_CAPACITY: f32 = 25.0;
 /// How far an open fire can be felt, in blocks, and how much warmer it is right next to it.
 const FIRE_REACH: f32 = 5.0;
 const FIRE_WARMTH: f32 = 5.0;
 
-/// How much each layer of snow against the outside of a wall keeps in.
-const SNOW_INSULATION: f32 = 0.4;
+/// Heat it takes to warm a block of air by a degree.
+const AIR_MASS: f32 = 5.0;
+/// How much the air at a face of a block keeps in, and each layer of snow lying there.
+const AIR_RESISTANCE: f32 = 0.25;
+const SNOW_RESISTANCE: f32 = 0.6;
+/// The heat that an open door lets through per degree of difference.
+const OPEN_DOOR: f32 = 25.0;
+/// The temperature deep in the ground.
+const GROUND: f32 = 1.0;
+/// Seconds between sweeps over the blocks.
+const SWEEP: f32 = 1.0;
+/// How far around rooms blocks are simulated, at least, and for how many sweeps after there's no room.
+const MARGIN: i32 = 5;
+const KEPT: u32 = 1000;
 
-/// What a face of a room is made of.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Wall {
-    Logs,
-    Planks,
-    Clay,
-    Mud,
-    Snow,
-    Leaves,
-    /// Dirt, stone and water: cold and damp, so that a hole makes a poor home.
-    Ground,
-    OpenDoor,
+#[derive(Clone, Copy)]
+struct Material {
+    /// Heat that passes through a block of it, from one face to the opposite, per degree of difference.
+    conductivity: f32,
+    /// Heat it takes to warm a block of it by a degree.
+    mass: f32,
 }
 
-impl Wall {
-    fn of(block: Block) -> Option<Self> {
-        Some(match block {
-            Block::OpenDoor => Wall::OpenDoor,
-            Block::Water => Wall::Ground,
-            _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
-            _ if block.bed().is_some() || block == Block::Crate => return None,
-            _ if block.is_log() => Wall::Logs,
-            Block::Planks | Block::Door => Wall::Planks,
-            Block::Clay => Wall::Clay,
-            Block::Mud => Wall::Mud,
-            Block::Snow | Block::PackedSnow => Wall::Snow,
-            _ if block.is_leaves() => Wall::Leaves,
-            _ => Wall::Ground,
-        })
+/// `None` is air, or lets it by.
+fn material(block: Block) -> Option<Material> {
+    let (conductivity, mass) = match block {
+        Block::Water => (0.6, 400.0),
+        _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
+        _ if block.bed().is_some() || block == Block::Crate => return None,
+        _ if block.is_log() => (0.22, 100.0),
+        Block::Planks | Block::Door => (0.35, 60.0),
+        Block::Clay => (0.5, 150.0),
+        Block::Mud => (0.67, 120.0),
+        Block::Snow | Block::PackedSnow => (0.2, 30.0),
+        _ if block.is_leaves() => (1.1, 20.0),
+        Block::Stone => (0.8, 250.0),
+        _ => (0.4, 150.0),
+    };
+    Some(Material { conductivity, mass })
+}
+
+/// The heat that passes between two things per degree of difference, from what each keeps in.
+fn passes(a: f32, b: f32) -> f32 {
+    1.0 / (a + b)
+}
+
+impl Material {
+    /// What half a block of it keeps in.
+    fn resistance(self) -> f32 {
+        0.5 / self.conductivity
+    }
+}
+
+/// A temperature as it's stored: in steps of 1/512 of a degree, from -64 degrees.
+fn pack(temperature: f32) -> u16 {
+    ((temperature + 64.0) * 512.0).round() as u16
+}
+
+fn unpack(stored: u16) -> f32 {
+    f32::from(stored) / 512.0 - 64.0
+}
+
+/// The temperature of everything in a cube of `SIZE`. Where there's air, what that was in the last sweep.
+struct Section {
+    temperatures: Vec<u16>,
+    /// Sweeps since it was last near a room.
+    unused: u32,
+}
+
+const CELLS: usize = (SIZE * SIZE * SIZE) as usize;
+
+fn section_of(p: IVec3) -> IVec3 {
+    p.div_euclid(IVec3::splat(SIZE))
+}
+
+fn index(p: IVec3) -> usize {
+    let p = p.rem_euclid(IVec3::splat(SIZE));
+    ((p.x * SIZE + p.z) * SIZE + p.y) as usize
+}
+
+/// All cells of a cube from `from` up to `to`, without it.
+fn cells(from: i32, to: i32) -> impl Iterator<Item = IVec3> {
+    let along = move || from..to;
+    along().flat_map(move |x| along().flat_map(move |z| along().map(move |y| IVec3::new(x, y, z))))
+}
+
+/// The heat of blocks, wherever it's simulated.
+#[derive(Default)]
+struct Blocks {
+    sections: HashMap<IVec3, Section>,
+}
+
+/// A cell as a sweep sees it.
+#[derive(Clone, Copy)]
+struct Cell {
+    /// `None` is air.
+    material: Option<Material>,
+    /// What it keeps in, from its middle to its faces.
+    resistance: f32,
+    temperature: f32,
+}
+
+/// A section, and the cells around it.
+const PADDED: i32 = SIZE + 2;
+
+fn padded(p: IVec3) -> usize {
+    (((p.x + 1) * PADDED + p.z + 1) * PADDED + p.y + 1) as usize
+}
+
+impl Blocks {
+    fn at(&self, p: IVec3) -> Option<f32> {
+        self.sections.get(&section_of(p)).map(|s| unpack(s.temperatures[index(p)]))
     }
 
-    /// Heat lost through a face per degree of difference.
-    pub fn loss(self) -> f32 {
-        match self {
-            Wall::Logs => 0.2,
-            Wall::Planks | Wall::Snow => 0.3,
-            Wall::Clay => 0.4,
-            Wall::Mud => 0.5,
-            Wall::Leaves => 0.7,
-            Wall::Ground => 4.0,
-            Wall::OpenDoor => 25.0,
+    /// Start simulating what's around rooms. Blocks start as cold as outdoors if they touch that, or else like the ground.
+    fn cover(&mut self, world: &World, rooms: &[Room], weather: &Weather) {
+        let mut near = HashSet::new();
+        for &p in rooms.iter().flat_map(|r| &r.cells) {
+            let corners = cells(0, 2).map(|c| section_of(p + (c * 2 - 1) * MARGIN));
+            near.extend(corners.filter(|s| (0..HEIGHT / SIZE).contains(&s.y)));
         }
+        for s in near {
+            if let Some(section) = self.sections.get_mut(&s) {
+                section.unused = 0;
+            } else if world.chunk(ChunkPos::new(s.x, s.z)).is_some() {
+                let outdoors = |p: IVec3| {
+                    let air = |p| world.at(p).is_some_and(|b| material(b).is_none());
+                    air(p) && !rooms.iter().any(|r| r.cells.contains(&p))
+                };
+                let start = |c| {
+                    let p = s * SIZE + c;
+                    let air = world.at(p).is_none_or(|b| material(b).is_none());
+                    let cold = air || SIDES.iter().any(|&side| outdoors(p + side));
+                    pack(if cold { weather.outdoors(p.y as f32) } else { GROUND })
+                };
+                let temperatures = cells(0, SIZE).map(start).collect();
+                self.sections.insert(s, Section { temperatures, unused: 0 });
+            }
+        }
+    }
+
+    /// Pass heat between rooms and the blocks around them, and from block to block.
+    fn sweep(&mut self, world: &World, rooms: &mut [Room], weather: &Weather) {
+        for room in rooms.iter_mut() {
+            room.sweep(world, self);
+        }
+        self.sections.retain(|s, section| {
+            let loaded = world.chunk(ChunkPos::new(s.x, s.z)).is_some();
+            section.unused += u32::from(loaded);
+            section.unused < KEPT
+        });
+        let swept: Vec<_> = self
+            .sections
+            .keys()
+            .filter(|s| world.chunk(ChunkPos::new(s.x, s.z)).is_some())
+            .map(|&s| (s, self.swept(world, rooms, weather, s)))
+            .collect();
+        for (s, temperatures) in swept {
+            self.sections.get_mut(&s).expect("it was swept").temperatures = temperatures;
+        }
+    }
+
+    /// What the temperatures in a section become.
+    fn swept(&self, world: &World, rooms: &[Room], weather: &Weather, s: IVec3) -> Vec<u16> {
+        let origin = s * SIZE;
+        let chunk = world.chunk(ChunkPos::new(s.x, s.z)).expect("it's loaded");
+        let section = &self.sections[&s];
+        let inside = |c: IVec3| c.cmpge(IVec3::ZERO).all() && c.cmplt(IVec3::splat(SIZE)).all();
+        let outdoors: Vec<_> = (-1..=SIZE).map(|y| weather.outdoors((origin.y + y) as f32)).collect();
+        let see = |c: IVec3| {
+            let p = origin + c;
+            let (block, stored) = if inside(c) {
+                (Some(chunk.get(c.x, p.y, c.z)), Some(unpack(section.temperatures[index(c)])))
+            } else {
+                (world.at(p), self.at(p))
+            };
+            let block = block.unwrap_or(Block::Stone);
+            match material(block) {
+                Some(m) => {
+                    Cell { material: Some(m), resistance: m.resistance(), temperature: stored.unwrap_or(GROUND) }
+                }
+                None => {
+                    let snow = block.lying_snow().map_or(0.0, |(layers, _)| f32::from(layers));
+                    let resistance = AIR_RESISTANCE + SNOW_RESISTANCE * snow;
+                    Cell { material: None, resistance, temperature: outdoors[(c.y + 1) as usize] }
+                }
+            }
+        };
+        let mut grid: Vec<_> = cells(-1, SIZE + 1).map(see).collect();
+        for room in rooms {
+            for c in room.cells.iter().map(|&p| p - origin) {
+                if c.cmpge(IVec3::NEG_ONE).all() && c.cmple(IVec3::splat(SIZE)).all() {
+                    let (resistance, temperature) = (AIR_RESISTANCE, room.temperature);
+                    grid[padded(c)] = Cell { material: None, resistance, temperature };
+                }
+            }
+        }
+        let sweep = |c| {
+            let i = padded(c);
+            let cell = grid[i];
+            let Some(material) = cell.material else { return pack(cell.temperature) };
+            let mut heat = 0.0;
+            for step in [1, PADDED as usize, (PADDED * PADDED) as usize] {
+                for other in [grid[i - step], grid[i + step]] {
+                    heat += passes(cell.resistance, other.resistance) * (other.temperature - cell.temperature);
+                }
+            }
+            pack(cell.temperature + heat * SWEEP / material.mass)
+        };
+        cells(0, SIZE).map(sweep).collect()
     }
 }
 
 #[derive(Debug)]
 pub struct Room {
     pub cells: HashSet<IVec3>,
-    /// How many faces of each kind it has. Those with snow on the outside count for less.
-    pub walls: HashMap<Wall, f32>,
-    /// How much of the heat that would be lost is kept in by snow outside, 0 to 1.
-    pub kept_by_snow: f32,
     /// How close the roof is to giving way under snow; it does at 1.
     pub roof_strain: f32,
     pub fires: usize,
@@ -86,18 +246,26 @@ impl Room {
         self.fires > 0 && self.cells.len() < SMOKY_ROOM
     }
 
-    fn tick(&mut self, outdoors: f32, dt: f32) {
-        // The ground lags behind the air.
-        let ground = outdoors.clamp(0.0, 8.0);
-        let (mut heat, mut loss) = (self.fires as f32 * FIRE_HEAT, 0.0);
-        for (wall, &count) in &self.walls {
-            let passes = wall.loss() * count;
-            heat += passes * if *wall == Wall::Ground { ground } else { outdoors };
-            loss += passes;
+    /// Heat the air, by fires and by what's around it. The blocks around get the opposite of that in their sweep.
+    fn sweep(&mut self, world: &World, blocks: &Blocks) {
+        let mass = AIR_MASS * self.cells.len() as f32;
+        // Solved for the temperature afterwards, because air changes too fast to go by the one before.
+        let (mut heat, mut loss) = (mass * self.temperature + self.fires as f32 * FIRE_HEAT * SWEEP, mass);
+        for &p in &self.cells {
+            for side in SIDES {
+                let next = p + side;
+                let Some(block) = world.at(next) else { continue };
+                let (passes, from) = match material(block) {
+                    Some(m) => (passes(m.resistance(), AIR_RESISTANCE), next),
+                    None if block == Block::OpenDoor => (OPEN_DOOR, next + side),
+                    None => continue,
+                };
+                let Some(temperature) = blocks.at(from) else { continue };
+                heat += passes * SWEEP * temperature;
+                loss += passes * SWEEP;
+            }
         }
-        let settles_at = (heat / loss).min(MAX_ROOM_TEMPERATURE.max(outdoors));
-        let rate = loss / (HEAT_CAPACITY * self.cells.len() as f32);
-        self.temperature += (settles_at - self.temperature) * (1.0 - (-rate * dt).exp());
+        self.temperature = (heat / loss).min(MAX_ROOM_TEMPERATURE.max(self.temperature));
     }
 }
 
@@ -116,15 +284,7 @@ const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3
 
 /// The room around a block of air, if it's closed. Its temperature isn't known yet.
 fn survey(world: &World, start: IVec3) -> Result<Room, Open> {
-    let mut room = Room {
-        cells: HashSet::from([start]),
-        walls: HashMap::new(),
-        kept_by_snow: 0.0,
-        roof_strain: 0.0,
-        fires: 0,
-        temperature: 0.0,
-    };
-    let (mut bare, mut lost) = (0.0, 0.0);
+    let mut room = Room { cells: HashSet::from([start]), roof_strain: 0.0, fires: 0, temperature: 0.0 };
     let mut queue = VecDeque::from([start]);
     while let Some(p) = queue.pop_front() {
         if world.sees_sky(p) {
@@ -134,16 +294,7 @@ fn survey(world: &World, start: IVec3) -> Result<Room, Open> {
         for side in SIDES {
             let next = p + side;
             let Some(block) = world.at(next) else { return Err(Open::TooBig) };
-            if let Some(wall) = Wall::of(block) {
-                let outside = world.snow_at(next + side);
-                let layers = match wall {
-                    Wall::Ground | Wall::OpenDoor => 0.0,
-                    _ => outside.map_or(0.0, |(layers, _)| f32::from(layers)),
-                };
-                let face = 1.0 / (1.0 + SNOW_INSULATION * layers);
-                *room.walls.entry(wall).or_default() += face;
-                bare += wall.loss();
-                lost += wall.loss() * face;
+            if material(block).is_some() || block == Block::OpenDoor {
                 if side == IVec3::Y {
                     room.roof_strain = room.roof_strain.max(world.roof_strain(next));
                 }
@@ -155,33 +306,34 @@ fn survey(world: &World, start: IVec3) -> Result<Room, Open> {
             }
         }
     }
-    room.kept_by_snow = 1.0 - lost / bare;
     Ok(room)
 }
 
 /// How warm it is where the player is, and why.
-#[derive(Debug)]
 pub struct Heat {
-    /// Those with the player or a fire in them. The others are as cold as outdoors soon enough.
+    /// Those with the player or a fire in them, and those still warm from that.
     rooms: Vec<Room>,
+    blocks: Blocks,
     /// The player's, in `rooms`, or why they're not in one.
     place: Result<usize, Open>,
     pub outdoors: f32,
     /// What an open fire nearby adds.
     pub fire_warmth: f32,
     pub in_water: bool,
-    started: bool,
+    /// Seconds since the last sweep.
+    unswept: f32,
 }
 
 impl Default for Heat {
     fn default() -> Self {
         Self {
             rooms: Vec::new(),
+            blocks: Blocks::default(),
             place: Err(Open::Sky),
             outdoors: 10.0,
             fire_warmth: 0.0,
             in_water: false,
-            started: false,
+            unswept: 0.0,
         }
     }
 }
@@ -191,7 +343,7 @@ impl Heat {
         self.place.map(|i| &self.rooms[i])
     }
 
-    /// How warm the room around a cell is, if it's one with the player or a fire in it.
+    /// How warm the room around a cell is, if it's one that's simulated.
     pub fn room_temperature(&self, p: IVec3) -> Option<f32> {
         self.rooms.iter().find(|r| r.cells.contains(&p)).map(|r| r.temperature)
     }
@@ -216,31 +368,64 @@ impl Heat {
         dt: f32,
     ) {
         self.outdoors = weather.outdoors(head.y as f32);
-        // In a game that was just loaded, rooms have long settled.
-        let dt = if std::mem::replace(&mut self.started, true) { dt } else { 1e6 };
-        let before = std::mem::take(&mut self.rooms);
+        // Those that were left may still be warm.
+        let left: Vec<_> = self
+            .rooms
+            .iter()
+            .filter(|r| (r.temperature - self.outdoors).abs() > 1.0)
+            .filter_map(|r| r.cells.iter().copied().find(|&p| world.at(p).is_some_and(|b| material(b).is_none())))
+            .collect();
         let find = |start: IVec3, rooms: &mut Vec<Room>| {
             if let Some(i) = rooms.iter().position(|r| r.cells.contains(&start)) {
                 return Ok(i);
             }
-            let mut room = survey(world, start)?;
-            // The air that was already in a room keeps its temperature; the rest came from outside.
-            let outdoors = weather.outdoors(start.y as f32);
-            let was = |p| before.iter().find(|r: &&Room| r.cells.contains(p)).map_or(outdoors, |r| r.temperature);
-            room.temperature = room.cells.iter().map(was).sum::<f32>() / room.cells.len() as f32;
-            room.tick(outdoors, dt);
-            rooms.push(room);
+            rooms.push(survey(world, start)?);
             Ok(rooms.len() - 1)
         };
         let mut rooms = Vec::new();
         self.place = find(head, &mut rooms);
-        for fire in fires.clone().filter(|&f| world.at(f).is_some()) {
-            let _ = find(fire, &mut rooms);
+        for start in fires.clone().filter(|&f| world.at(f).is_some()).chain(left) {
+            let _ = find(start, &mut rooms);
+        }
+        self.blocks.cover(world, &rooms, weather);
+        for room in &mut rooms {
+            // The air that was already in a room keeps its temperature; the rest came from outside.
+            let air = |&p: &IVec3| self.blocks.at(p).unwrap_or_else(|| weather.outdoors(p.y as f32));
+            room.temperature = room.cells.iter().map(air).sum::<f32>() / room.cells.len() as f32;
+        }
+        self.unswept += dt;
+        if self.unswept >= SWEEP {
+            self.unswept -= SWEEP;
+            self.blocks.sweep(world, &mut rooms, weather);
         }
         self.rooms = rooms;
         // Only the nearest fire, or a ring of them would do instead of a house.
         let open = fires.filter(|f| !self.rooms.iter().any(|r| r.cells.contains(f)));
         let nearest = open.map(|f| f.as_vec3().distance(head.as_vec3() - glam::Vec3::Y)).fold(f32::MAX, f32::min);
         self.fire_warmth = FIRE_WARMTH * (1.0 - nearest / FIRE_REACH).max(0.0);
+    }
+
+    /// Every simulated section, and the temperatures in it as runs of the same one, for saving.
+    pub(crate) fn saved(&self) -> impl Iterator<Item = (IVec3, String)> {
+        self.blocks.sections.iter().map(|(&s, section)| {
+            let runs = section.temperatures.chunk_by(|a, b| a == b);
+            let runs: Vec<_> = runs.map(|run| format!("{}*{}", run[0], run.len())).collect();
+            (s, runs.join(" "))
+        })
+    }
+
+    /// Put back a section that was saved. Returns whether it makes sense.
+    pub(crate) fn restore(&mut self, s: IVec3, runs: &str) -> bool {
+        let mut temperatures = Vec::with_capacity(CELLS);
+        for run in runs.split(' ') {
+            let run = run.split_once('*').and_then(|(t, n)| Some((t.parse().ok()?, n.parse::<u16>().ok()?)));
+            let Some((temperature, count)) = run else { return false };
+            temperatures.extend(std::iter::repeat_n::<u16>(temperature, count.into()));
+        }
+        let fits = temperatures.len() == CELLS && (0..HEIGHT / SIZE).contains(&s.y);
+        if fits {
+            self.blocks.sections.insert(s, Section { temperatures, unused: 0 });
+        }
+        fits
     }
 }

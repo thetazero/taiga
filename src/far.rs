@@ -316,11 +316,22 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
                     tier(0.5, height, height + 1.0, leaves);
                 }
                 Species::Pine => {
-                    tier(0.5, 0.0, height - 3.0, bark);
-                    tier(2.2, height - 3.0, height, leaves);
-                    tier(1.3, height, height + 1.0, leaves);
+                    tier(0.5, 0.0, height - 6.0, bark);
+                    tier(1.5, height - 7.0, height - 4.5, leaves);
+                    tier(0.5, height - 4.5, height - 4.0, bark);
+                    tier(2.0, height - 4.0, height - 1.0, leaves);
+                    tier(1.2, height - 1.0, height + 2.0, leaves);
                 }
-                Species::YoungSpruce | Species::BogSpruce => tier(0.9, 1.0, height + 0.5, leaves),
+                Species::YoungSpruce | Species::BogSpruce => {
+                    tier(1.0, 0.0, height * 0.6, leaves);
+                    tier(0.5, height * 0.6, height + 1.0, leaves);
+                }
+                Species::Larch => {
+                    tier(0.5, 0.0, 5.0, bark);
+                    tier(1.3, 5.0, height * 0.6, leaves);
+                    tier(0.9, height * 0.6, height * 0.85, leaves);
+                    tier(0.5, height * 0.85, height + 1.0, leaves);
+                }
                 _ => {
                     tier(0.5, 0.0, 3.0, bark);
                     tier(1.9, 3.0, height * 0.55, leaves);

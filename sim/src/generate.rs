@@ -142,13 +142,13 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
     } else {
         let forest = forest(seed, x, z, y);
         // Drier higher up.
-        let dry = fractal(seed ^ 0xD7, fx / 60.0, fz / 60.0, 2) + above_water as f32 / 120.0;
+        let dry = fractal(seed ^ 0xD7, fx / 60.0, fz / 60.0, 2) + above_water as f32 / 200.0;
         // They blend into each other.
         let blend = hash01(seed ^ 0xB1E, x, z) - 0.5;
         let top = match () {
-            _ if forest + patch * 0.15 + blend * 0.1 < -0.02 => Block::Grass,
-            _ if dry + patch * 0.3 + blend * 0.4 > 0.34 => Block::Lichen,
-            _ if patch + blend * 0.3 < -0.22 => Block::Needles,
+            _ if forest + patch * 0.15 + blend * 0.1 < 0.04 => Block::Grass,
+            _ if above_water > 3 && dry + patch * 0.3 + blend * 0.12 > 0.34 => Block::Lichen,
+            _ if patch + blend * 0.12 < -0.22 => Block::Needles,
             _ => Block::Moss,
         };
         (top, Block::Dirt)
@@ -336,16 +336,31 @@ fn by_water(seed: u32, x: i32, z: i32) -> bool {
 /// The tree in a tree cell, if there is one.
 pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     let h = hash(seed ^ 0x7EE, cell_x, cell_z);
-    // Not in the last row of a cell, so that trunks never touch.
-    let spread = TREE_CELL as u32 - 1;
-    let x = cell_x * TREE_CELL + (h % spread) as i32;
-    let z = cell_z * TREE_CELL + (h / 16 % spread) as i32;
+    let place = |cell_x: i32, cell_z: i32| {
+        let h = hash(seed ^ 0x7EE, cell_x, cell_z);
+        // Not in the last row of a cell, so that trunks never touch.
+        let spread = TREE_CELL as u32 - 1;
+        (cell_x * TREE_CELL + (h % spread) as i32, cell_z * TREE_CELL + (h / 16 % spread) as i32)
+    };
+    let (x, z) = place(cell_x, cell_z);
+    // Nor do they look like a single one.
+    let crowded = [(-1, 0), (0, -1), (-1, -1), (-1, 1)].into_iter().any(|(dx, dz)| {
+        let (other_x, other_z) = place(cell_x + dx, cell_z + dz);
+        (x - other_x).abs().max((z - other_z).abs()) < 3
+    });
+    if crowded {
+        return None;
+    }
     let chance = hash01(seed ^ 0xB1, cell_x, cell_z);
     // Too much for even the densest forest, so don't look further.
     if chance > 0.95 {
         return None;
     }
     let y = ground(seed, x, z);
+    let up = (y - WATER_LEVEL) as f32;
+    if up > SNOW_LINE - 5.0 {
+        return None;
+    }
     let forest = forest(seed, x, z, y);
     let surface = surface(seed, x, z, y).0;
     let density = match surface {
@@ -365,8 +380,8 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     let which = hash01(seed ^ 0xBB, cell_x, cell_z);
     let shares = match surface {
         Block::BogMoss => [(Species::Dead, 0.12), (Species::Larch, 0.04), (Species::BogSpruce, 1.0)],
-        Block::Stone => [(Species::Dead, 0.1), (Species::Pine, 1.0), (Species::Pine, 1.0)],
-        Block::Lichen => [(Species::Dead, 0.06), (Species::Pine, 0.75), (Species::Spruce, 1.0)],
+        Block::Stone => [(Species::Dead, 0.1), (Species::Pine, 0.4), (Species::Spruce, 1.0)],
+        Block::Lichen => [(Species::Dead, 0.06), (Species::Pine, 0.55), (Species::Spruce, 1.0)],
         _ if larches => [(Species::Dead, 0.05), (Species::Larch, 0.28), (Species::Spruce, 1.0)],
         _ if forest < 0.2 => [(Species::Dead, 0.06), (Species::Birch, 0.4), (Species::Spruce, 1.0)],
         _ => [(Species::Dead, 0.06), (Species::Birch, 0.08), (Species::Spruce, 1.0)],
@@ -380,6 +395,10 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     let size = (h >> 12) as i32 & 0xFF;
     let young = species.0 == Species::Spruce && surface != Block::Lichen && size % 16 < 5;
     let species = if young { Species::YoungSpruce } else { species.0 };
+    // Its branches would keep swimmers from getting out.
+    if young && by_water(seed, x, z) {
+        return None;
+    }
     let height = match species {
         // A few tower over the rest.
         Species::Spruce => 11 + size % 9 + if size >= 200 { 5 } else { 0 },
@@ -390,6 +409,13 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
         Species::BogSpruce => 3 + size % 6,
         Species::Dead if size % 5 < 2 => 1,
         Species::Dead => 4 + size % 6,
+    };
+    // Smaller towards where none grow.
+    let height = match species {
+        Species::Spruce | Species::Pine | Species::Larch => {
+            (height as f32 * (1.0 - 0.45 * smoothstep(SNOW_LINE - 35.0, SNOW_LINE - 5.0, up))) as i32
+        }
+        _ => height,
     };
     Some(Tree { x, y, z, height, species })
 }
@@ -444,11 +470,11 @@ impl Tree {
                 }
                 Species::Pine => {
                     // A bare trunk, with clumps of needles at the ends of a few branches.
-                    for (down, squared) in [(-1, 1), (0, 2), (1, 1)] {
+                    for (down, squared) in [(-2, 0), (-1, 2), (0, 4), (1, 5), (2, 2)] {
                         disk(top - down, squared, 0.3);
                     }
                     let turn = hash(seed ^ 0x9134, x, z) as usize;
-                    for (i, down) in [2, 3, 5, 6].into_iter().enumerate() {
+                    for (i, down) in [4, 5, 7, 8].into_iter().enumerate() {
                         let (dx, dz) = [(1, 0), (0, 1), (-1, 0), (0, -1)][(turn + i * 3) % 4];
                         for (ax, ay, az) in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0)] {
                             put(x + dx * 2 + ax, top - down + ay, z + dz * 2 + az, leaves);
@@ -456,33 +482,46 @@ impl Tree {
                     }
                 }
                 Species::Larch => {
-                    // Short branches, apart from each other.
+                    // Whorls of thin branches that droop, with bare trunk in between.
                     tip = 2;
                     disk(top + 1, 0, 0.0);
                     disk(top, 0, 0.0);
-                    disk(top - 1, 0, 0.0);
-                    let turn = hash(seed ^ 0x1A2C, x, z) as i32 & 3;
-                    for down in 2..height - 4 {
-                        let length = if down < 6 { 1 } else { 2 };
-                        // A few at a time, each a bit farther around the trunk.
-                        for (i, (dx, dz)) in [(1, 0), (0, 1), (-1, 0), (0, -1)].into_iter().enumerate() {
-                            if (i as i32 + down * 3 + turn) % 5 < 2 {
-                                for out in 1..=length {
-                                    put(x + dx * out, top - down, z + dz * out, leaves);
-                                }
+                    for down in 1..height - 4 {
+                        let wide = down * 2 > height;
+                        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            let random = hash01(seed ^ (down as u32 / 2) << 8, x + dx, z + dz);
+                            let y = top - down;
+                            if down % 2 == 1 && random < 0.8 {
+                                put(x + dx, y, z + dz, leaves);
+                            }
+                            // The end hangs a block lower.
+                            if down % 2 == 0 && wide && random < 0.5 {
+                                put(x + dx * 2, y, z + dz * 2, leaves);
+                                put(x + dx, y, z + dz, leaves);
                             }
                         }
                     }
                 }
-                Species::YoungSpruce | Species::BogSpruce => {
-                    // Ragged spikes, with branches all the way down; scrawny ones in bogs.
+                Species::YoungSpruce => {
+                    // A cone, down to the ground.
                     tip = 1;
-                    let full = if species == Species::YoungSpruce { 0.8 } else { 0.4 };
+                    for down in -1..height {
+                        let squared = match down {
+                            ..=0 => 0,
+                            _ if down == height - 1 => 2,
+                            _ => down % 2,
+                        };
+                        disk(top - down, squared, 0.4);
+                    }
+                }
+                Species::BogSpruce => {
+                    // A scrawny, ragged spike.
+                    tip = 1;
                     disk(top + 1, 0, 0.0);
                     disk(top, 0, 0.0);
                     for y in y + 2..top {
                         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                            if hash01(seed ^ y as u32, x + dx, z + dz) < full {
+                            if hash01(seed ^ y as u32, x + dx, z + dz) < 0.4 {
                                 put(x + dx, y, z + dz, leaves);
                             }
                         }

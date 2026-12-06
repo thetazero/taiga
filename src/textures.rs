@@ -406,8 +406,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'L' => [60, 84, 48],
         b'r' => [176, 34, 44],
         b'R' => [226, 90, 90],
-        b'm' => [158, 92, 52],
-        b'M' => [196, 134, 84],
+        b'm' => [124, 84, 56],
+        b'M' => [148, 106, 74],
         b'c' => [226, 214, 190],
         b'k' => [54, 46, 34],
         b'K' => [78, 70, 44],
@@ -530,17 +530,17 @@ const SNOW_ON_BLADES: [u8; 3] = [222, 229, 240];
 fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     // How tall, how many, and the colors of roots and tips.
     let (tall, count, roots, tips) = [
-        (5.0, 5, [72, 104, 46], [134, 172, 78]),
-        (10.0, 8, [66, 94, 44], [122, 158, 74]),
-        (16.0, 9, [60, 86, 42], [116, 146, 72]),
-        (24.0, 9, [62, 84, 42], [136, 148, 80]),
-        (32.0, 9, [72, 84, 44], [170, 156, 94]),
+        (5.0, 5, [64, 84, 46], [108, 132, 72]),
+        (10.0, 8, [60, 80, 44], [102, 124, 68]),
+        (16.0, 9, [56, 74, 42], [100, 118, 66]),
+        (24.0, 9, [58, 74, 42], [114, 122, 72]),
+        (32.0, 9, [66, 74, 44], [140, 130, 84]),
         (5.0, 6, [70, 120, 40], [120, 190, 70]),
         (9.0, 7, [64, 112, 38], [112, 178, 64]),
         (14.0, 8, [70, 112, 40], [132, 178, 70]),
         (16.0, 8, [150, 124, 56], [214, 178, 88]),
         (15.0, 7, [104, 94, 74], [158, 160, 150]),
-        (12.0, 10, [76, 68, 44], [132, 108, 68]),
+        (12.0, 10, [74, 66, 42], [116, 96, 60]),
     ][stage];
     // The shortest with seeds, how far up those are, and their color.
     let seeds = match stage {
@@ -687,15 +687,16 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(rough([64, 82, 52], 0.2), (1.06 - 0.26 * gap) * (0.94 + 0.12 * tuft))
         }
         LichenTop => {
+            // With moss in between.
             let (gap, tuft) = tufts(seed, x, y, 5);
-            let color = if tuft < 0.25 { [96, 106, 72] } else { [134, 144, 120] };
-            shade(rough(color, 0.1), 1.08 - 0.3 * gap)
+            let color = if tuft * 0.3 + fine * 0.7 < 0.3 { [72, 88, 58] } else { [114, 126, 102] };
+            shade(rough(color, 0.12), 1.08 - 0.25 * gap)
         }
         LichenSide => over_dirt(LichenTop),
         BogMossTop => {
             let (gap, tuft) = tufts(seed, x, y, 3);
-            let color = if tuft < 0.3 { [106, 80, 56] } else { [96, 92, 54] };
-            shade(rough(color, 0.1), 1.1 - 0.45 * gap)
+            let color = if tuft * 0.4 + fine * 0.6 < 0.3 { [104, 80, 56] } else { [96, 92, 54] };
+            shade(rough(color, 0.2), 1.06 - 0.16 * gap)
         }
         BogMossSide => {
             let [r, g, b, _] = pixel(BogMossTop, x, y);
@@ -752,10 +753,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let wet = hash01(seed + 3, x / 4, y / 3);
             shade(rough([74, 58, 46], 0.1), 0.85 + 0.3 * wet)
         }
-        Clay => {
-            let band = hash01(seed + 3, 0, y / 3);
-            shade(rough([164, 146, 140], 0.04), 0.93 + 0.12 * band)
-        }
+        Clay => rough([134, 131, 126], 0.06),
         Snow => rough([236, 241, 248], 0.025),
         PackedSnow => {
             let dent = hash01(seed + 3, x / 3, y / 4);

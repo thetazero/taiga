@@ -62,6 +62,13 @@ const GENERATOR_THREADS: usize = 3;
 /// Few enough that the nearest chunks still come first when the player moves.
 const MAX_PENDING: usize = 24;
 
+/// Whether most of the ground around a column is grass.
+fn is_clearing(seed: u32, x: i32, z: i32) -> bool {
+    let is_grass = |dx: i32, dz: i32| generate::top(seed, x + dx, z + dz).1 == Block::Grass;
+    let around = (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx * 5, dz * 5)));
+    is_grass(0, 0) && around.filter(|&(dx, dz)| is_grass(dx, dz)).count() > 14
+}
+
 impl World {
     pub fn new(seed: u32, load_radius: i32) -> Self {
         let (requests, request_rx) = channel::<ChunkPos>();
@@ -316,13 +323,16 @@ impl World {
             if !(WATER_LEVEL + 2..WATER_LEVEL + 10).contains(&ground) {
                 continue;
             }
+            // In a clearing, if there is one, where there's grass to start with.
+            if i <= 2000 && !is_clearing(self.seed, x, z) {
+                continue;
+            }
             let spawn = self.prepare(x, z).floor();
             let mut top = spawn.as_ivec3() - IVec3::Y;
             while self.at(top).is_some_and(Block::is_snow) {
                 top.y -= 1;
             }
-            // In a clearing, if there is one, where there's grass to start with.
-            if top.y == ground && (i > 2000 || self.at(top) == Some(Block::Grass)) {
+            if top.y == ground {
                 // The snow that should be there comes first, so that it doesn't bury whoever starts.
                 if self.has_snow() {
                     let center = ChunkPos::of_block(x, z);

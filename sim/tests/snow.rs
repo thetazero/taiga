@@ -120,13 +120,19 @@ fn steep_roofs_shed() {
 
 #[test]
 fn insulates() {
-    let (mut sim, middle) = flat();
-    house(&mut sim, middle, Block::SpruceLog);
-    run(&mut sim, 60);
-    assert_eq!(sim.heat.room().unwrap().kept_by_snow, 0.0);
-    snow(&mut sim, 5.0);
-    let room = sim.heat.room().unwrap();
-    assert!(room.kept_by_snow > 0.02, "{}", room.kept_by_snow);
+    let warmth = |layers: f32| {
+        let (mut sim, middle) = flat();
+        sim.time += 12.0 / 24.0 * taiga_sim::DAY;
+        house(&mut sim, middle, Block::SpruceLog);
+        snow(&mut sim, layers);
+        let fire = middle + IVec3::X;
+        sim.world.set(fire, Block::LitCampfire);
+        sim.fires.insert(fire, 900.0);
+        run(&mut sim, 60 * 60);
+        sim.heat.room().unwrap().temperature
+    };
+    let (bare, snowed) = (warmth(0.0), warmth(5.0));
+    assert!(snowed > bare + 0.2, "{bare} {snowed}");
 }
 
 #[test]

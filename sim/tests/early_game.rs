@@ -180,7 +180,7 @@ fn fallen(sim: &mut Sim, seconds: u32) -> Vec<IVec3> {
 fn sticks_keep_falling() {
     let mut sim = start();
     let sticks = fallen(&mut sim, 180);
-    assert!(sticks.len() > 10, "{}", sticks.len());
+    assert!(sticks.len() > 4, "{}", sticks.len());
     for p in sticks {
         let sky = (p.y + 1..256).any(|y| sim.world.block(p.x, y, p.z).unwrap().is_leaves());
         assert!(sky && sim.world.at(p - IVec3::Y).unwrap().is_solid());
