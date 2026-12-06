@@ -271,7 +271,7 @@ impl World {
                             let top = IVec3::new(to.x, self.highest(to.x, to.z), to.z);
                             self.pile(top, 1);
                             if ChunkPos::of_block(to.x, to.z) != pos {
-                                self.log.push(to);
+                                self.log_change(to, false);
                             }
                         }
                     } else {
@@ -288,7 +288,7 @@ impl World {
             self.grown.insert(pos, f64::NEG_INFINITY);
         }
         // One for all of it: the middle, as chunks around it needn't be drawn anew.
-        self.log.push(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2));
+        self.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), false);
     }
 
     /// How deep snow gets on a block, in layers, with walls around it. Drifts hardly get higher than
@@ -440,7 +440,7 @@ impl World {
             }
             for next in AROUND.into_iter().chain([IVec3::Y, IVec3::NEG_Y]).map(|side| p + side) {
                 let near = next.as_vec3().distance(fire.as_vec3()) <= FIRE_MELTS + 1.0;
-                let open = |b: Block| !b.is_solid() || b.is_leaves() || b.is_fence();
+                let open = |b: Block| !b.is_opaque();
                 if near && self.at(next).is_some_and(open) && seen.insert(next) {
                     queue.push_back((next, distance + 1));
                 }
@@ -457,8 +457,10 @@ impl World {
             let leaves = ((distance - FIRE_CLEARS) * FIRE_LEAVES).max(0.0).ceil() as i32;
             if distance <= FIRE_MELTS && self.snow_on(under) > leaves {
                 self.keep_changes(ChunkPos::of_block(top.x, top.z));
+                let before = self.at(top);
                 self.pile(top, -1);
-                self.log.push(top);
+                let relit = before.zip(self.at(top)).is_some_and(|(before, now)| before.lit_differently(now));
+                self.log_change(top, relit);
             }
         }
     }

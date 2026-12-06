@@ -1,5 +1,6 @@
 //! Turns a chunk's blocks into the faces to draw.
 
+use crate::light::{ChunkLight, Level, Light};
 use crate::textures;
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
@@ -17,13 +18,33 @@ pub struct Vertex {
     pub pos: [f32; 3],
     /// Texture u and v (0 to 16), texture layer, brightness (0 to 255).
     pub tex: [u8; 4],
+    /// Daylight and firelight (0 to 255).
+    pub level: [u8; 4],
+}
+
+/// How a surface is lit.
+#[derive(Clone, Copy)]
+pub struct Lit {
+    /// How bright it is for the light it's in, 0 to 1.
+    pub shade: f32,
+    pub level: Level,
+}
+
+impl Lit {
+    fn vertex(self, pos: Vec3, [u, v, layer]: [u8; 3]) -> Vertex {
+        Vertex { pos: pos.to_array(), tex: [u, v, layer, (self.shade * 255.0) as u8], level: self.level.bytes() }
+    }
+
+    pub fn times(self, shade: f32) -> Self {
+        Self { shade: self.shade * shade, ..self }
+    }
 }
 
 /// Four vertices per face.
-#[derive(Default)]
 pub struct Mesh {
     pub solid: Vec<Vertex>,
     pub water: Vec<Vertex>,
+    pub light: ChunkLight,
 }
 
 /// A chunk and the eight around it, which decide how its edges look.
@@ -51,7 +72,7 @@ impl Neighborhood {
 
     pub fn mesh(&self) -> Mesh {
         let blocks = Padded::new(self);
-        let mut mesh = Mesh::default();
+        let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
         for x in 0..SIZE {
             for z in 0..SIZE {
                 let top = blocks.tops[Padded::column(IVec3::new(x, 0, z)) as usize];
@@ -72,17 +93,13 @@ impl Neighborhood {
     }
 }
 
-/// Whether it keeps light from what's around and under it. Fences are too thin to.
-fn shades(block: Block) -> bool {
-    block.is_solid() && !block.is_fence()
-}
-
 /// A chunk's blocks plus one more block on each side.
 struct Padded {
     blocks: Vec<Block>,
     /// The highest solid block of each column, and the highest that shades what's under it.
     tops: Vec<i32>,
     shade: Vec<i32>,
+    light: Light,
 }
 
 impl Padded {
@@ -99,10 +116,10 @@ impl Padded {
                 blocks.extend((0..HEIGHT).map(|y| chunk.get(x, y, z)));
                 let top = chunk.top(x, z);
                 tops.push(top);
-                shade.push((0..=top).rev().find(|&y| shades(chunk.get(x, y, z))).unwrap_or(0));
+                shade.push((0..=top).rev().find(|&y| chunk.get(x, y, z).blocks_light()).unwrap_or(0));
             }
         }
-        Self { blocks, tops, shade }
+        Self { blocks, tops, shade, light: Light::new(&around.chunks) }
     }
 
     fn column(p: IVec3) -> i32 {
@@ -174,21 +191,23 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         let center = (origin + p).as_vec3() + 0.5;
         let mut corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
-            let mut light = face_light;
-            if is_water {
+            let lit = if is_water {
                 // The surface is a bit below the top of the block. Below it, water fills whole blocks.
                 if pos.y > center.y && p.y == WATER_LEVEL {
                     pos -= Vec3::Y * 0.125;
                 }
+                Lit { shade: face_light, level: blocks.light.get(p + out) }
             } else {
-                light *= corner_light(blocks, p + out, right * r, up * u);
-            }
-            let tex = [pixels(r > 0), pixels(u < 0), layer, (light * 255.0) as u8];
-            Vertex { pos: pos.to_array(), tex }
+                corner_light(blocks, p + out, out, right * r, up * u).times(face_light)
+            };
+            lit.vertex(pos, [pixels(r > 0), pixels(u < 0), layer])
         });
         // The face is split in two along the diagonal from the first corner;
         // the brighter diagonal keeps dark corners from smearing across.
-        let light = |i: usize| u32::from(corners[i].tex[3]);
+        let light = |i: usize| {
+            let Vertex { tex, level, .. } = corners[i];
+            u32::from(tex[3]) * (u32::from(level[0]) + u32::from(level[1]))
+        };
         if light(0) + light(2) < light(1) + light(3) {
             corners.rotate_left(1);
         }
@@ -217,17 +236,16 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
         }
         let lit = if out == IVec3::Y && height < 1.0 { p } else { next };
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
-            let light = face_light * corner_light(blocks, lit, right * r, up * u);
-            Vertex {
-                pos: (center + half * (out + right * r + up * u).as_vec3()).to_array(),
-                tex: [pixels(r > 0), pixels(u < 0), textures::layer(block, out.y), (light * 255.0) as u8],
-            }
+            corner_light(blocks, lit, out, right * r, up * u).times(face_light).vertex(
+                center + half * (out + right * r + up * u).as_vec3(),
+                [pixels(r > 0), pixels(u < 0), textures::layer(block, out.y)],
+            )
         }));
     }
 }
 
-fn plain_light(blocks: &Padded, p: IVec3) -> f32 {
-    if blocks.sees_sky(p) { 1.0 } else { 0.62 }
+fn plain_light(blocks: &Padded, p: IVec3) -> Lit {
+    Lit { shade: if blocks.sees_sky(p) { 1.0 } else { 0.62 }, level: blocks.light.get(p) }
 }
 
 /// Two upright pictures that cross, seen from both sides.
@@ -240,16 +258,15 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         base += Vec3::new(shift(0x61), 0.0, shift(0x62));
         height = 1.0;
     }
-    let light = (plain_light(blocks, p) * 0.95 * 255.0) as u8;
+    let lit = plain_light(blocks, p).times(0.95);
     let layer = match block.snowy_grass() {
         Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
         None => textures::layer(block, 0),
     };
     for side in [Vec3::new(0.45, 0.0, 0.45), Vec3::new(0.45, 0.0, -0.45)] {
         for side in [side, -side] {
-            mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| Vertex {
-                pos: (base + side * r + Vec3::Y * u * height).to_array(),
-                tex: [pixels(r > 0.0), pixels(u == 0.0), layer, light],
+            mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {
+                lit.vertex(base + side * r + Vec3::Y * u * height, [pixels(r > 0.0), pixels(u == 0.0), layer])
             }));
         }
     }
@@ -259,7 +276,7 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
 const PIECE_LIGHT: [f32; 4] = [0.92, 1.0, 1.0, 0.92];
 
 /// Scattered rocks or sticks, cell by cell.
-fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, block_light: f32) {
+fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, lit: Lit) {
     let cells: Vec<_> = (0..GRID.pow(3))
         .map(|i| IVec3::new(i / GRID / GRID, i / GRID % GRID, i % GRID))
         .map(|cell| litter.piece_in(cell))
@@ -275,7 +292,7 @@ fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, block_light: f32) {
         let start = IVec3::select((right + up - out).cmplt(IVec3::ZERO), IVec3::splat(GRID - 1), IVec3::ZERO);
         // How bright a cell's face is, if it's seen. Each is one even color, like a pixel.
         let face = |cell: IVec3| {
-            let shade = block_light * face_light * PIECE_LIGHT[piece(cell)? % PIECE_LIGHT.len()];
+            let shade = lit.shade * face_light * PIECE_LIGHT[piece(cell)? % PIECE_LIGHT.len()];
             let front = cell + out;
             if filled(front) {
                 return None;
@@ -303,6 +320,7 @@ fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, block_light: f32) {
                         Vertex {
                             pos: (litter.corner() + pos).to_array(),
                             tex: [r as u8, (GRID - row - u) as u8, layer, light],
+                            level: lit.level.bytes(),
                         }
                     }));
                     from = to;
@@ -395,7 +413,7 @@ fn add_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bed: Bed) 
 }
 
 /// A piece of a fence, with some snow on top if it's `snowy`.
-fn add_wood(mesh: &mut Mesh, base: Vec3, min: Vec3, max: Vec3, light: f32, snowy: bool) {
+fn add_wood(mesh: &mut Mesh, base: Vec3, min: Vec3, max: Vec3, light: Lit, snowy: bool) {
     let (wood, snow) = (textures::layer(Block::Fence, 0), textures::layer(Block::Snow, 0));
     add_box(&mut mesh.solid, min, max, wood, light, |p| base + p);
     if snowy {
@@ -406,19 +424,14 @@ fn add_wood(mesh: &mut Mesh, base: Vec3, min: Vec3, max: Vec3, light: f32, snowy
 }
 
 /// A box from corner to corner, put in the world by `place`.
-pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, light: f32, place: impl Fn(Vec3) -> Vec3) {
+pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
     for (face, right, up, face_light) in FACES {
         let pixels = |along: IVec3| ((half * along.as_vec3()).length() * 32.0).round().clamp(1.0, 16.0) as u8;
         let (width, height) = (pixels(right), pixels(up));
-        out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| Vertex {
-            pos: place(center + half * (face + right * r + up * u).as_vec3()).to_array(),
-            tex: [
-                if r > 0 { width } else { 0 },
-                if u < 0 { height } else { 0 },
-                layer,
-                (light * face_light * 255.0) as u8,
-            ],
+        out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+            let pos = place(center + half * (face + right * r + up * u).as_vec3());
+            lit.times(face_light).vertex(pos, [if r > 0 { width } else { 0 }, if u < 0 { height } else { 0 }, layer])
         }));
     }
 }
@@ -432,25 +445,50 @@ fn add_open_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let center = (origin + p).as_vec3() + half + (Vec3::ONE - half * 2.0).with_y(0.0) * 0.01;
     let light = plain_light(blocks, p);
     for (out, right, up, face_light) in FACES {
-        mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| Vertex {
-            pos: (center + half * (out + right * r + up * u).as_vec3()).to_array(),
-            tex: [
-                pixels(r > 0),
-                pixels(u < 0),
-                textures::layer(Block::OpenDoor, 0),
-                (light * face_light * 255.0) as u8,
-            ],
+        mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+            light.times(face_light).vertex(
+                center + half * (out + right * r + up * u).as_vec3(),
+                [pixels(r > 0), pixels(u < 0), textures::layer(Block::OpenDoor, 0)],
+            )
         }));
     }
 }
 
-/// How bright the corner of a face is, from the four cells in front that meet
-/// there: darker in crevices and under cover.
-fn corner_light(blocks: &Padded, front: IVec3, side_a: IVec3, side_b: IVec3) -> f32 {
+/// How the corner of a face is lit, from the four cells in front that meet
+/// there: darker in crevices and under cover. `out` is which way it faces.
+fn corner_light(blocks: &Padded, front: IVec3, out: IVec3, side_a: IVec3, side_b: IVec3) -> Lit {
     let cells = [front, front + side_a, front + side_b, front + side_a + side_b];
-    let solid = cells.map(|c| shades(blocks.get(c)));
+    let solid = cells.map(|c| blocks.get(c).blocks_light());
     // Nothing shows through between two sides that meet.
     let blocked = if solid[1] && solid[2] { 3 } else { solid[1..].iter().filter(|&&s| s).count() };
     let open = cells.iter().filter(|&&c| blocks.sees_sky(c)).count();
-    (1.0 - 0.17 * blocked as f32) * (0.62 + 0.38 * open as f32 / 4.0)
+    let shade = (1.0 - 0.17 * blocked as f32) * (0.62 + 0.38 * open as f32 / 4.0);
+
+    // The average of those that light gets to this one through. Leaves are lit from the other side too.
+    let in_leaves = blocks.get(front).is_leaves();
+    let connected = cells.map(|c| {
+        let block = blocks.get(c);
+        !block.blocks_light() || (in_leaves && block.is_leaves())
+    });
+    let (mut sum, mut count) = (Level { sky: 0.0, fire: 0.0 }, 0.0);
+    for (i, &cell) in cells.iter().enumerate() {
+        if i == 0 || (connected[i] && (i < 3 || connected[1] || connected[2])) {
+            let level = blocks.light.get(cell);
+            sum.sky += level.sky;
+            sum.fire += level.fire * facing_fire(blocks, cell, out);
+            count += 1.0;
+        }
+    }
+    Lit { shade, level: Level { sky: sum.sky / count, fire: sum.fire / count } }
+}
+
+/// How much of the firelight in a cell falls on a wall that faces `out` into it, 0 to 1: little if it
+/// comes from behind the wall, as it does next to a doorway.
+fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
+    let (here, ahead) = (blocks.light.get(cell).fire, blocks.light.get(cell + out).fire);
+    // The floor and ceiling get it from all around. There's none ahead if there's a block.
+    if out.y != 0 || ahead == 0.0 {
+        return 1.0;
+    }
+    ((ahead - here) * 12.0 + 0.75).clamp(0.45, 1.0)
 }

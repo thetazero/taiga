@@ -15,6 +15,7 @@ pollster = "1"
 wgpu = "30"
 winit = "0.30"
 font8x8 = "0.3.1"
+cpal = "0.18"
 
 # A debug build should still be playable.
 [profile.dev]

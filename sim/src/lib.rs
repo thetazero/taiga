@@ -19,6 +19,7 @@ pub mod player;
 mod save;
 mod sleep;
 pub mod snow;
+pub mod sound;
 mod trees;
 pub mod vitals;
 mod water;
@@ -35,6 +36,7 @@ pub use item::{HOTBAR, Inventory, Item, RECIPES, SLOTS};
 pub use player::{Input, Player};
 pub use save::saved_day;
 pub use sleep::Sleep;
+pub use sound::{Material, Noise, Sound};
 pub use vitals::Vitals;
 pub use world::World;
 
@@ -74,6 +76,10 @@ pub struct Sim {
     pub won: bool,
     /// What the player died of, if they're dead.
     pub death: Option<&'static str>,
+    /// What made a sound in the last tick.
+    pub noises: Vec<Noise>,
+    /// How far the player has walked since their last step.
+    stride: f32,
     /// Set while the player is asleep.
     pub sleep: Option<Sleep>,
     /// The loose snow under the player's feet.
@@ -109,6 +115,8 @@ impl Sim {
             winters: 0,
             won: false,
             death: None,
+            noises: Vec::new(),
+            stride: 0.0,
             sleep: None,
             treading: None,
             ticks: 0,
@@ -127,6 +135,7 @@ impl Sim {
 
     /// Advance by one `TICK`.
     pub fn tick(&mut self, input: &Input) {
+        self.noises.clear();
         if self.death.is_some() || self.won {
             self.hold_still();
             self.world.settle_snow(ChunkPos::containing(self.player.pos));
@@ -145,9 +154,11 @@ impl Sim {
             self.world.wither();
         }
         self.world.settle_snow(ChunkPos::containing(self.player.pos));
+        let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
         self.player.tick(&self.world, input);
         self.since_hurt += TICK;
         let fell_to_death = self.land();
+        self.hear_steps(falling, input.run);
         self.world.stream(ChunkPos::containing(self.player.pos));
         self.drop_sticks();
         self.tread();

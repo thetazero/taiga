@@ -116,7 +116,7 @@ impl World {
                 }
             }
             // One for all of it, as with snow.
-            self.log.push(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2));
+            self.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), false);
         }
     }
 }

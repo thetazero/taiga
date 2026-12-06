@@ -1,0 +1,85 @@
+use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::animals::Kind;
+use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Sim, Sound};
+
+/// On a wide floor, with nothing else around.
+fn flat(ground: Block) -> (Sim, IVec3) {
+    let mut sim = Sim::new(1, 3);
+    sim.animals.spawning = false;
+    let feet = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        for y in -2..8 {
+            let block = if y < 0 { ground } else { Block::Air };
+            sim.world.set(feet + IVec3::new(x, y, z), block);
+        }
+    }
+    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.tick(&Input::default());
+    (sim, feet)
+}
+
+fn hear(sim: &mut Sim, input: Input, seconds: f32) -> Vec<Sound> {
+    let mut heard = Vec::new();
+    for _ in 0..(seconds * 60.0) as u32 {
+        sim.tick(&input);
+        heard.extend(sim.noises.iter().map(|n| n.sound));
+    }
+    heard
+}
+
+#[test]
+fn steps_depend_on_the_ground() {
+    let walk = Input { walk: Vec2::Y, ..Input::default() };
+    for (block, material) in
+        [(Block::Planks, Material::Wood), (Block::Stone, Material::Stone), (Block::PackedSnow, Material::Snow)]
+    {
+        let (mut sim, _) = flat(block);
+        assert_eq!(hear(&mut sim, Input::default(), 1.0), []);
+        let steps = hear(&mut sim, walk, 2.0);
+        assert!((3..=7).contains(&steps.len()), "{steps:?}");
+        assert!(steps.iter().all(|&s| s == Sound::Step(material)), "{steps:?}");
+    }
+}
+
+#[test]
+fn jumping_lands() {
+    let (mut sim, _) = flat(Block::Planks);
+    sim.tick(&Input { jump: true, ..Input::default() });
+    assert_eq!(hear(&mut sim, Input::default(), 2.0), [Sound::Land(Material::Wood)]);
+}
+
+#[test]
+fn digging_and_placing() {
+    let (mut sim, feet) = flat(Block::Dirt);
+    let wall = feet + IVec3::new(0, 1, -2);
+    sim.world.set(wall, Block::Planks);
+    let heard = hear(&mut sim, Input { dig: true, ..Input::default() }, 1.05);
+    assert!(heard.contains(&Sound::Dig(Material::Wood)), "{heard:?}");
+    assert_eq!(heard.iter().filter(|s| matches!(s, Sound::Break(_))).count(), 1, "{heard:?}");
+    sim.player.pitch = -0.7;
+    // With the one that was dug, that's two.
+    sim.inventory.add(Item::Block(Block::Planks), 1);
+    let slot = sim.inventory.slots().iter().position(|s| s.is_some()).unwrap();
+    sim.inventory.select(slot);
+    let heard = hear(&mut sim, Input { use_held: true, ..Input::default() }, 0.5);
+    assert_eq!(heard, [Sound::Place(Material::Wood); 2]);
+}
+
+#[test]
+fn wolves_and_fights() {
+    let (mut sim, feet) = flat(Block::Dirt);
+    sim.time = 23.0 / 24.0 * DAY;
+    sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5)));
+    let mut bitten = 0;
+    let mut heard = Vec::new();
+    for _ in 0..600 {
+        let health = sim.vitals.health;
+        sim.tick(&Input { dig: true, ..Input::default() });
+        bitten += u32::from(sim.vitals.health < health - 5.0);
+        heard.extend(sim.noises.iter().map(|n| n.sound));
+    }
+    let count = |sound| heard.iter().filter(|&&s| s == sound).count() as u32;
+    assert!(bitten > 0 && count(Sound::Bite) == bitten);
+    assert!(count(Sound::Growl) > 0 && count(Sound::Paw(Material::Earth)) > 3);
+    assert_eq!(count(Sound::Strike), count(Sound::Yelp));
+}

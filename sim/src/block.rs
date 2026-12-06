@@ -146,7 +146,6 @@ impl Block {
     pub fn is_solid(self) -> bool {
         !(matches!(self, Block::Air | Block::Water | Block::OpenDoor | Block::OpenGate)
             || self.is_campfire()
-            || self.bed().is_some()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -207,7 +206,8 @@ impl Block {
             Some((layers, false)) if layers < 8 => f32::from(trodden(layers)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
-            None if self.bed().is_some() => 0.5,
+            // Too high to walk onto without jumping.
+            None if self.bed().is_some() => 0.53,
             None => f32::from(u8::from(self.is_solid())),
         }
     }
@@ -262,9 +262,25 @@ impl Block {
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
+    /// Fences are too thin to, and beds too low.
+    pub fn blocks_light(self) -> bool {
+        self.is_solid() && !self.is_fence() && self.bed().is_none()
+    }
+
+    pub fn gives_light(self) -> bool {
+        self == Block::LitCampfire
+    }
+
+    /// Whether it makes a difference to the light around if one becomes the other.
+    pub fn lit_differently(self, other: Self) -> bool {
+        self.blocks_light() != other.blocks_light()
+            || self.is_leaves() != other.is_leaves()
+            || self.gives_light() != other.gives_light()
+    }
+
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
-        self.is_solid() && !self.is_leaves() && !self.is_fence()
+        self.blocks_light() && !self.is_leaves()
     }
 }
 
