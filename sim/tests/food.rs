@@ -2,7 +2,7 @@
 
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
-use taiga_sim::food::CRATE_HOLDS;
+use taiga_sim::food::{CRATE_HOLDS, HANDFUL};
 use taiga_sim::{Block, DAY, Input, Item, Sim};
 
 const FOOD: [Item; 6] = [Item::Berries, Item::Mushroom, Item::RawMeat, Item::RoastMeat, Item::Flatbread, Item::Grain];
@@ -35,10 +35,17 @@ fn wait(sim: &mut Sim, days: f64, fire: Option<IVec3>) {
 
 /// Click on the crate with a slot in hand.
 fn click(sim: &mut Sim, feet: IVec3, slot: usize) {
+    press(sim, feet, slot, 6);
+}
+
+/// The same, holding the button for a number of ticks.
+fn press(sim: &mut Sim, feet: IVec3, slot: usize, ticks: u32) {
     sim.inventory.select(slot);
     let to: Vec3 = ((feet + CRATE).as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
-    sim.tick(&Input { use_held: true, ..Default::default() });
+    for _ in 0..ticks {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
     sim.tick(&Input::default());
 }
 
@@ -64,7 +71,7 @@ fn an_unheated_shed_keeps_food_in_winter_and_a_warm_house_does_not() {
         assert_eq!((sim.inventory.count(Item::RawMeat), sim.crates[&(feet + CRATE)].pile.count()), (0, 8));
         wait(&mut sim, 2.0, warm.then_some(feet + IVec3::new(0, 0, 2)));
         assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), rotten);
-        click(&mut sim, feet, 5);
+        press(&mut sim, feet, 5, 60);
         assert_eq!((sim.inventory.count(Item::RawMeat), sim.inventory.count(Item::Rotten)), (8 - rotten, rotten));
         assert!(sim.crates.is_empty());
     }
@@ -79,7 +86,7 @@ fn a_crate_holds_one_kind_and_only_so_much() {
     assert_eq!(sim.inventory.count(Item::Berries), 5);
     click(&mut sim, feet, 0);
     assert_eq!(sim.inventory.count(Item::Berries), 5);
-    click(&mut sim, feet, 1);
+    press(&mut sim, feet, 1, 180);
     assert_eq!((sim.inventory.count(Item::Berries), sim.inventory.count(Item::Grain)), (CRATE_HOLDS + 5, 3));
     // Breaking it takes what's in it too.
     click(&mut sim, feet, 1);
@@ -88,6 +95,22 @@ fn a_crate_holds_one_kind_and_only_so_much() {
     }
     assert_eq!(sim.world.at(feet + CRATE), Some(Block::Air));
     assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Block(Block::Crate))), (3, 1));
+    assert!(sim.crates.is_empty());
+}
+
+#[test]
+fn a_click_takes_a_handful_and_holding_takes_the_rest() {
+    let (mut sim, feet) = room(DAY / 2.0);
+    sim.inventory.add(Item::Berries, 30);
+    click(&mut sim, feet, 0);
+    // The hand is empty, so what's taken ends up in it.
+    click(&mut sim, feet, 0);
+    assert_eq!(sim.inventory.held(), Some(Item::Berries));
+    assert_eq!((sim.inventory.count(Item::Berries), sim.crates[&(feet + CRATE)].pile.count()), (HANDFUL, 30 - HANDFUL));
+    click(&mut sim, feet, 0);
+    assert_eq!((sim.inventory.count(Item::Berries), sim.crates[&(feet + CRATE)].pile.count()), (0, 30));
+    press(&mut sim, feet, 0, 180);
+    assert_eq!(sim.inventory.count(Item::Berries), 30);
     assert!(sim.crates.is_empty());
 }
 

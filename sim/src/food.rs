@@ -9,6 +9,8 @@ use std::collections::HashMap;
 const WARM: f32 = 15.0;
 /// How much food fits in a crate.
 pub const CRATE_HOLDS: u32 = 50;
+/// How much is taken out of one at a time.
+pub const HANDFUL: u32 = 5;
 /// Food that's this close to as bad, out of 1, counts as the same.
 const ALIKE: f32 = 0.05;
 /// A fire this near may be in the same room, in blocks.
@@ -149,25 +151,32 @@ impl Sim {
         });
     }
 
-    /// Put the food in hand in a crate, or else take out what's in it.
-    pub(crate) fn use_crate(&mut self, p: IVec3) {
-        let held = self.inventory.held().filter(|i| i.keeps().is_some());
+    /// Put the food in hand in a crate. Returns whether that's what it's for, even if it's full.
+    pub(crate) fn store_food(&mut self, p: IVec3) -> bool {
         let there = self.crates.get(&p);
-        let Some(item) = held.filter(|&item| there.is_none_or(|s| s.item == item)) else {
-            return self.empty_crate(p);
-        };
+        let fits = |item: &Item| item.keeps().is_some() && there.is_none_or(|s| s.item == *item);
+        let Some(item) = self.inventory.held().filter(fits) else { return false };
         let room = CRATE_HOLDS.saturating_sub(there.map_or(0, |s| s.pile.count()));
         let moved = self.inventory.take_food(item, room);
         let stored = self.crates.entry(p).or_insert_with(|| Stored { item, pile: Pile::default(), room: None });
         for batch in moved {
             stored.pile.add(batch);
         }
+        true
     }
 
-    /// Take everything out of a crate.
-    pub(crate) fn empty_crate(&mut self, p: IVec3) {
-        for batch in self.crates.remove(&p).into_iter().flat_map(|s| s.pile.0.into_iter().map(move |b| (s.item, b))) {
-            self.inventory.add_food(batch.0, batch.1);
+    /// Take this much food out of a crate, and all that's gone bad. Returns whether there was any.
+    pub(crate) fn take_stored(&mut self, p: IVec3, count: u32) -> bool {
+        let Some(stored) = self.crates.get_mut(&p) else { return false };
+        // The bad food is the oldest, so it comes out first.
+        let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
+        let item = stored.item;
+        if stored.pile.count() == 0 {
+            self.crates.remove(&p);
         }
+        for batch in taken {
+            self.inventory.add_food(item, batch);
+        }
+        true
     }
 }

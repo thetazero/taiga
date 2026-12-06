@@ -1,6 +1,7 @@
 //! What the player does with their hands: dig, pick, place, eat and tend fires.
 
 use crate::chunk::HEIGHT;
+use crate::food::HANDFUL;
 use crate::item::Item;
 use crate::litter::Litter;
 use crate::noise::hash;
@@ -11,6 +12,8 @@ use glam::{IVec3, Vec3};
 const REACH: f32 = 5.0;
 /// Seconds between blocks placed while the button is held.
 const PLACE_INTERVAL: f32 = 0.14;
+/// Seconds the button is held before more is taken out of a crate, so that a click isn't.
+const TAKE_MORE: f32 = 0.4;
 /// Seconds between hits.
 const HIT_INTERVAL: f32 = 0.5;
 /// Seconds between the sounds of digging, and the least from one to that of something breaking.
@@ -33,6 +36,8 @@ pub struct Hands {
     /// Whether the button was down.
     pub(crate) use_held: bool,
     until_next_use: f32,
+    /// The crate that food is being taken out of, for as long as the button is held.
+    taking_from: Option<IVec3>,
     until_next_hit: f32,
     until_dig_sound: f32,
 }
@@ -269,7 +274,7 @@ impl Sim {
             pos.y -= 1;
             block = bottom;
         }
-        self.empty_crate(pos);
+        self.take_stored(pos, u32::MAX);
         for (item, count) in drops(block, pos) {
             self.inventory.add(item, count);
         }
@@ -313,11 +318,7 @@ impl Sim {
                 return;
             }
             if block == Block::Crate {
-                if pressed {
-                    self.use_crate(pos);
-                    self.block_noise(Sound::Place, block, pos);
-                }
-                return;
+                return self.use_crate(pos, pressed);
             }
             if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
                 if pressed {
@@ -374,6 +375,22 @@ impl Sim {
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             self.place(block, target);
+        }
+    }
+
+    /// Put the food in hand in a crate, or else take some out: more as long as the button is held.
+    fn use_crate(&mut self, p: IVec3, pressed: bool) {
+        if pressed {
+            self.hands.taking_from = None;
+            if self.store_food(p) {
+                return self.block_noise(Sound::Place, Block::Crate, p);
+            }
+            // What's taken may end up in hand, and shouldn't go back in.
+            self.hands.taking_from = Some(p);
+            self.hands.until_next_use = TAKE_MORE;
+        }
+        if self.hands.taking_from == Some(p) && self.take_stored(p, HANDFUL) {
+            self.block_noise(Sound::Place, Block::Crate, p);
         }
     }
 
