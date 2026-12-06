@@ -5,7 +5,7 @@ use crate::mesh::FACES;
 use crate::textures;
 use glam::{IVec3, Mat4, Vec2, Vec3};
 use taiga_sim::rocks::{GRID, Rocks};
-use taiga_sim::{Block, HOTBAR, Item, RECIPES, SLOTS, Sim};
+use taiga_sim::{Block, HOTBAR, Item, RECIPES, SLOTS, Season, Sim};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -41,7 +41,6 @@ pub const WHITE: Color = [240, 240, 235, 255];
 pub const GRAY: Color = [150, 150, 150, 255];
 const YELLOW: Color = [255, 214, 110, 255];
 pub const RED: Color = [240, 90, 75, 255];
-const ORANGE: Color = [255, 160, 70, 255];
 const GREEN: Color = [130, 190, 90, 255];
 pub const SHADE: Color = [10, 14, 18, 165];
 
@@ -133,7 +132,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         return ui.out;
     }
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
-    if sim.death.is_none() && matches!(screen, Screen::Playing) {
+    if sim.death.is_none() && !sim.won && matches!(screen, Screen::Playing) {
         aim(&mut ui, sim, view_proj);
     }
     // A flash of red where a wolf bit.
@@ -149,7 +148,13 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
     {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [60, 0, 0, 110]);
         ui.centered(middle - 20.0, death, WHITE);
-        ui.centered(middle, "Enter: start again in the morning, with nothing", GRAY);
+        let winter = sim.season() == Season::Winter;
+        let when = if winter { "next summer" } else { "in the morning" };
+        ui.centered(middle, &format!("Enter: start again {when}, with nothing"), GRAY);
+    } else if sim.won && !matches!(screen, Screen::Menu(_)) {
+        ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [20, 34, 24, 120]);
+        ui.centered(middle - 20.0, "You made it through the winter.", YELLOW);
+        ui.centered(middle, "Enter: keep playing", GRAY);
     }
     match screen {
         Screen::Playing => {}
@@ -243,9 +248,9 @@ fn edge(ui: &mut Painter, a: Vec3, b: Vec3, view_proj: &Mat4) {
 
 fn vitals(ui: &mut Painter, sim: &Sim) {
     let v = sim.vitals;
-    let bars = [("Health", v.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
-    let top = ui.size.y - 46.0;
-    ui.rect(6.0, top - 5.0, 136.0, 45.0, SHADE);
+    let bars = [("Health", v.health, RED), ("Food", v.food, GREEN)];
+    let top = ui.size.y - 33.0;
+    ui.rect(6.0, top - 5.0, 136.0, 32.0, SHADE);
     for (i, (name, value, color)) in bars.into_iter().enumerate() {
         let y = top + i as f32 * 13.0;
         ui.text(11.0, y, name, if value < 25.0 { RED } else { WHITE });

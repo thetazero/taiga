@@ -13,6 +13,9 @@ const COUNT: f32 = 7000.0;
 const BOX: f32 = 36.0;
 /// Blocks per second.
 const FALL: Vec3 = Vec3::new(2.2, -3.2, 0.5);
+/// The same, for what a storm adds.
+const STORM_COUNT: f32 = 9000.0;
+const STORM_FALL: Vec3 = Vec3::new(17.0, -5.0, 3.0);
 const SIZE: f32 = 0.028;
 
 /// Where the flakes are, `t` (0 to 1) of the way from the last tick to this one.
@@ -37,14 +40,16 @@ pub fn paint(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
         p.y <= top
     };
     let mut out = Vec::new();
-    for i in 0..count {
+    let storm_count = (sim.storm() * STORM_COUNT) as i32;
+    for i in 0..count + storm_count {
+        let fall = if i < storm_count { STORM_FALL } else { FALL };
         let pace = 0.8 + 0.4 * hash01(3, i, 0);
         let sway = (time as f32 * 1.5 + i as f32).sin() * 0.3;
         let mut p = Vec3::ZERO;
         for a in 0..3 {
             let start = f64::from(hash01(a as u32, i, 1) * BOX);
             // Wherever the eye is, the box around it is full.
-            let moved = start + time * f64::from(FALL[a] * pace);
+            let moved = start + time * f64::from(fall[a] * pace);
             let corner = f64::from(eye[a] - BOX / 2.0);
             p[a] = (corner + (moved - corner).rem_euclid(f64::from(BOX))) as f32;
         }

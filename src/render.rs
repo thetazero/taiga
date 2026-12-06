@@ -1,6 +1,7 @@
 //! Draws the simulation. Only ever reads it.
 
 use crate::animals;
+use crate::cold::Cold;
 use crate::far::{self, Far};
 use crate::flakes;
 use crate::hud;
@@ -12,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Block, ChunkPos, Player, Sim, TICK, World};
+use taiga_sim::{Block, ChunkPos, Player, Sim, TICK, World, climate};
 use wgpu::util::DeviceExt;
 
 const FIELD_OF_VIEW: f32 = 70.0;
@@ -50,12 +51,16 @@ pub struct Camera {
     pub daylight: Vec3,
     /// Where fires burn, nearest first.
     pub fires: Vec<Vec3>,
-    /// How hard it's snowing, 0 to 1.
+    /// How hard it's snowing and storming, 0 to 1.
     pub snowfall: f32,
+    pub storm: f32,
+    /// How much leaves have turned, 0 to 1.
+    pub leaf_turn: f32,
     /// Layers of snow on open ground.
     pub snow_cover: f32,
     /// How far along the ripples on water are, in seconds.
     pub ripple_time: f32,
+    pub cold: Cold,
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
     pub animals: Vec<Vertex>,
@@ -74,11 +79,15 @@ impl Camera {
             eye,
             direction: sim.player.look_direction(),
             underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
-            daylight: daylight(sim.hour()),
+            daylight: daylight(sim.hour(), climate::winteriness(sim.time)),
             fires,
             snowfall: sim.snowfall(),
+            // Indoors, it doesn't hide what's around.
+            storm: if sim.heat.room().is_ok() { 0.0 } else { sim.storm() },
+            leaf_turn: climate::leaf_turn(sim.time),
             snow_cover: sim.world.snow_cover,
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
+            cold: Cold::of_player(sim, t),
             flakes: flakes::paint(sim, eye, t),
             animals: animals::paint(sim, t),
         }
@@ -102,10 +111,10 @@ struct View {
     unproject: Mat4,
 }
 
-/// The color of daylight at a time of day.
-fn daylight(hour: f32) -> Vec3 {
-    // How high the sun is: up from about 5:30 to 20:30.
-    let sun = ((hour - 13.0) / 24.0 * std::f32::consts::TAU).cos() + 0.38;
+/// The color of daylight at a time of day. `winter`, 0 to 1, is how short days are.
+fn daylight(hour: f32, winter: f32) -> Vec3 {
+    // How high the sun is: up from about 5:30 to 20:30, or in winter, 8:30 to 17:30.
+    let sun = ((hour - 13.0) / 24.0 * std::f32::consts::TAU).cos() + 0.38 - 0.76 * winter;
     let ramp = |from: f32, to: f32| {
         let t = ((sun - from) / (to - from)).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
@@ -128,6 +137,12 @@ struct Globals {
     daylight: Vec4,
     /// Snow cover and ripple time.
     snow_and_ripples: Vec4,
+    /// Frost, glow, and the screen's size.
+    cold: Vec4,
+    /// The breath, and how far along it is.
+    breath: Vec4,
+    /// How much leaves have turned, the texture that does, and the storm.
+    season: Vec4,
     fires: [Vec4; MAX_FIRES],
 }
 
@@ -160,6 +175,7 @@ pub struct Renderer {
     water_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     far_pipeline: wgpu::RenderPipeline,
+    cold_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
     /// The same for every chunk: two triangles per four vertices.
     indices: wgpu::Buffer,
@@ -215,6 +231,7 @@ impl Renderer {
             water_pipeline: pipelines.make(Kind::Water),
             sky_pipeline: pipelines.make(Kind::Sky),
             far_pipeline: pipelines.make(Kind::Far),
+            cold_pipeline: pipelines.make(Kind::Cold),
             hud_pipeline: pipelines.make(Kind::Hud),
             indices: face_indices(&device, index_faces),
             index_faces,
@@ -345,6 +362,9 @@ impl Renderer {
             fire_count: camera.fires.len() as u32,
             daylight: camera.daylight.extend(camera.snowfall),
             snow_and_ripples: Vec4::new((camera.snow_cover / 1.5).min(1.0), camera.ripple_time, 0.0, 0.0),
+            cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
+            breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, 0.0, 0.0),
+            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), camera.storm, 0.0),
             fires: std::array::from_fn(|i| camera.fires.get(i).map_or(Vec4::ZERO, |f| f.extend(0.0))),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -427,7 +447,7 @@ impl Renderer {
                 draw(&mut pass, &chunk.water);
             }
         }
-        if let Some(hud) = hud {
+        {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target,
@@ -437,10 +457,11 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.hud_pipeline);
             start(&mut pass);
-            pass.set_vertex_buffer(0, hud.vertices.slice(..));
-            pass.draw_indexed(0..hud.count * 6, 0, 0..1);
+            pass.set_pipeline(&self.cold_pipeline);
+            pass.draw(0..3, 0..1);
+            pass.set_pipeline(&self.hud_pipeline);
+            draw(&mut pass, &hud);
         }
         self.queue.submit([encoder.finish()]);
     }
@@ -659,6 +680,7 @@ enum Kind {
     Water,
     Sky,
     Far,
+    Cold,
     Hud,
 }
 
@@ -695,6 +717,7 @@ impl<'a> Pipelines<'a> {
             Kind::Water => ("block_vertex", "water_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
             Kind::Sky => ("sky_vertex", "sky_fragment"),
+            Kind::Cold => ("cold_vertex", "cold_fragment"),
             Kind::Hud => ("hud_vertex", "hud_fragment"),
         };
         let (array_stride, attributes): (_, &[wgpu::VertexAttribute]) = match kind {
@@ -709,6 +732,8 @@ impl<'a> Pipelines<'a> {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes,
         });
+        // Straight onto the finished picture.
+        let on_top = matches!(kind, Kind::Cold | Kind::Hud);
         let opaque = matches!(kind, Kind::Solid | Kind::Far);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
@@ -717,32 +742,28 @@ impl<'a> Pipelines<'a> {
                 module: &self.shader,
                 entry_point: Some(vertex),
                 compilation_options: Default::default(),
-                buffers: if kind == Kind::Sky { &[] } else { std::slice::from_ref(&vertices) },
+                buffers: if matches!(kind, Kind::Sky | Kind::Cold) { &[] } else { std::slice::from_ref(&vertices) },
             },
             primitive: wgpu::PrimitiveState {
                 // The water's surface is seen from below too.
                 cull_mode: opaque.then_some(wgpu::Face::Back),
                 ..Default::default()
             },
-            // The HUD goes straight onto the finished picture.
-            depth_stencil: (kind != Kind::Hud).then(|| wgpu::DepthStencilState {
+            depth_stencil: (!on_top).then(|| wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(opaque),
                 depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: wgpu::MultisampleState {
-                count: if kind == Kind::Hud { 1 } else { SAMPLES },
-                ..Default::default()
-            },
+            multisample: wgpu::MultisampleState { count: if on_top { 1 } else { SAMPLES }, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
                 entry_point: Some(fragment),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.format,
-                    blend: matches!(kind, Kind::Water | Kind::Hud).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: (on_top || kind == Kind::Water).then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
