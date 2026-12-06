@@ -36,11 +36,7 @@ Plus a season clock (starting in late summer), campfires and firewood, and savin
 
 Not in v0: carts, rails, chutes, other biomes' bases.
 
-## How: proposed by Claude
-
-The user asked for snow "as described", so that section is agreed. The rest got no objection, but the details are Claude's.
-
-### Order
+## Order: proposed by Claude
 
 1. World and far view
 2. Heat, fire, foraging and crafting: survive one night
@@ -48,53 +44,15 @@ The user asked for snow "as described", so that section is agreed. The rest got 
 4. Hunting and wolves
 5. Farming and the full winter
 
-### Data
+## Snow
 
-Two crates: a simulation with no graphics, so heat, snow and world gen can be unit tested, and a renderer that only reads it.
-
-| Data | Structure |
-|---|---|
-| Blocks | 32³ sections in a hash map, palette-compressed |
-| Snow | One byte of depth per column, beside the blocks, so a storm doesn't rewrite them |
-| Rooms | A short list (temperature, volume, leakiness), rebuilt only when a block in or next to one changes |
-| Far terrain | Height map tiles straight from world gen, coarser with distance, never loaded as chunks; white above a snow line that moves with the season |
-| Animals | A plain list |
-
-World gen and meshing run on background threads over read-only copies of sections.
-
-### Heat
-
-At rest, **degrees above outside = fire ÷ leakiness**. Leakiness is the sum over wall and roof faces of how badly each leaks: logs 1 W/K a face, stone 2, a roof face under snow 0.4. The floor loses nothing. With a 2,500 W fire at −30°:
-
-| Building (inside size) | Leakiness | Inside |
-|---|---|---|
-| Log cabin, 5×4×3 | 74 | +4° |
-| Same, snow on the roof | 62 | +10° |
-| Same, in stone | 148 | −13° |
-| Log hall, 10×10×4 | 260 | −20° |
-
-These make good unit tests. Show the player the sum.
-
-A room is connected air under a roof (leaves don't count). It doesn't need a perfect seal: openings just leak a lot, so caves and lean-tos are bad shelter instead of none.
-
-### Snow (agreed)
-
-Depth is one number per column, drawn and walked on in steps of an eighth of a block; eight layers are a real snow block, so drifts can be tunneled.
-
-- **Falls** by adding to the number. A chunk that was away catches up when it loads.
-- **Drifts:** look upwind. Spots sheltered by a wall or hill collect more, exposed ones less.
-- **Roofs:** steep ones shed (a column much higher than its neighbor slides). Flat ones collapse: depth is weight, and a roof block is weaker the farther it is from a wall.
-- **Insulates** what it lies on.
-- **Trails:** walking packs it down.
-- **Fences:** animals walk on ground plus snow, so a deep drift is a ramp over.
-- **Shoveling** takes a layer at a time.
-- **Trees** let about half through to the ground.
-
-An all-white field has no depth, so blue shadows, low sun, footprints and dark trees matter.
-
-### Cold against the Minecraft exploits
-
-Pillar up to escape wolves and they wait while you freeze. In winter the ground is frozen too hard to dig a hole.
+- Thin stepped layers, eight to a full snow block, which can be dug and tunneled.
+- It drifts against walls.
+- Steep roofs shed it; flat ones collapse under it.
+- It insulates.
+- Walking packs it into trails.
+- Animals walk up a deep drift and over a fence.
+- You shovel it a layer at a time.
 
 ## Later: suggested by Claude, not agreed
 
