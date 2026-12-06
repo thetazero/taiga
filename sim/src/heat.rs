@@ -32,7 +32,7 @@ pub enum Wall {
     Mud,
     Snow,
     Leaves,
-    /// Dirt, stone and water: cold and damp, so that a hole makes a poor home.
+    /// Dirt, stone and water, with more of it behind. A dirt or stone wall with air behind it counts as mud.
     Ground,
     OpenDoor,
 }
@@ -57,11 +57,10 @@ impl Wall {
     pub fn loss(self) -> f32 {
         match self {
             Wall::Logs => 0.2,
-            Wall::Planks | Wall::Snow => 0.3,
+            Wall::Planks | Wall::Snow | Wall::Ground => 0.3,
             Wall::Clay => 0.4,
             Wall::Mud => 0.5,
             Wall::Leaves => 0.7,
-            Wall::Ground => 4.0,
             Wall::OpenDoor => 25.0,
         }
     }
@@ -133,7 +132,11 @@ fn survey(world: &World, start: IVec3) -> Result<Room, Open> {
         for side in SIDES {
             let next = p + side;
             let Some(block) = world.at(next) else { return Err(Open::TooBig) };
-            if let Some(wall) = Wall::of(block) {
+            if let Some(mut wall) = Wall::of(block) {
+                let thin = world.at(next + side).is_some_and(|b| Wall::of(b) != Some(Wall::Ground));
+                if wall == Wall::Ground && thin {
+                    wall = Wall::Mud;
+                }
                 let outside = world.snow_at(next + side);
                 let layers = match wall {
                     Wall::Ground | Wall::OpenDoor => 0.0,

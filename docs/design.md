@@ -7,7 +7,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - It's a block game: simple, block-based mechanics.
 - Building is quick. You build with wood, mud, clay and leaves.
 - Harsh: storms and scarce food, always on top of hostile mobs.
-- Placing blocks must not make mobs trivial, and living in a hole must not be the best strategy. Stone is hard to break.
+- Placing blocks must not make mobs trivial, and living in a hole must not be the best strategy. What's against holes is that stone is slow to mine; they aren't made cold on purpose.
 - Exploring is risky and hard while encumbered, with resources in different places, so infrastructure pays off.
 - Mechanics reward building: crops, furnaces that need space, storage that is a place.
 - No grindy chores, like beacons to refuel. Tools do wear out.
@@ -15,7 +15,7 @@ An open world where you build because you need to. You survive winter in a huge 
 
 ## Mechanics
 
-- **Heat:** rooms are detected automatically, and each is one temperature.
+- **Heat:** rooms are detected automatically, and each is one temperature. A lit campfire keeps a closed house warm on a freezing night, even one with a dirt floor.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
 - **Wolves:** can't chew stone or wood, and a lit fire scares them anywhere.
 - **Far view:** faraway land is drawn but not simulated.

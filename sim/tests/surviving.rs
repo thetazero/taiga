@@ -1,5 +1,5 @@
 use glam::IVec3;
-use taiga_sim::heat::Open;
+use taiga_sim::heat::{Open, Wall};
 use taiga_sim::litter::Litter;
 use taiga_sim::{Block, DAY, Input, Item, RECIPES, Sim};
 
@@ -88,20 +88,50 @@ fn a_room_without_a_fire_is_not_enough() {
     }
 }
 
-/// A hole in the ground is never as warm as the same thing built of even leaves.
+/// Plank walls and a dirt floor, with 54 blocks of air, on a freezing first night.
 #[test]
-fn a_hole_is_a_poor_home() {
-    for size in [IVec3::new(3, 2, 2), CABIN, IVec3::new(4, 2, 4)] {
-        let night = |wall| {
-            let mut sim = at_hour(EVENING);
-            let feet = build(&mut sim, size, wall, Block::Dirt);
-            light_fire(&mut sim, feet + IVec3::new(2, 0, 1));
-            wait(&mut sim, 12.0);
-            sim.heat.felt()
-        };
-        let (hole, house) = (night(Block::Dirt), night(Block::SpruceLeaves));
-        assert!(hole < 6.0 && hole < house, "{size}: hole {hole}, house {house}");
+fn a_fire_warms_a_house_with_a_dirt_floor() {
+    let mut sim = at_hour(EVENING);
+    let feet = build(&mut sim, IVec3::new(9, 2, 3), Block::Planks, Block::Dirt);
+    light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+    wait(&mut sim, 8.0);
+    assert!(sim.heat.outdoors < -9.0, "{}", sim.heat.outdoors);
+    sim.vitals.warmth = 50.0;
+    wait(&mut sim, 2.0);
+    assert!(sim.heat.felt() > 10.0 && sim.vitals.warmth > 60.0, "{}: {:?}", sim.heat.felt(), sim.vitals);
+}
+
+/// The ground around a hole doesn't make it colder than a house.
+#[test]
+fn a_fire_warms_a_hole() {
+    let mut sim = at_hour(EVENING);
+    let size = IVec3::new(5, 2, 5);
+    let start = sim.player.pos;
+    // With ground behind its walls.
+    sim.player.pos -= glam::Vec3::ONE;
+    build(&mut sim, size + 2, Block::Dirt, Block::Dirt);
+    sim.player.pos = start;
+    let feet = build(&mut sim, size, Block::Dirt, Block::Dirt);
+    light_fire(&mut sim, feet + IVec3::new(2, 0, 1));
+    wait(&mut sim, 8.0);
+    let hole = sim.heat.felt();
+    assert!(hole > 10.0, "{hole}");
+}
+
+/// Walls of dirt are no warmer than walls of mud: only the ground is.
+#[test]
+fn a_thin_dirt_wall_is_not_the_ground() {
+    let mut sim = at_hour(EVENING);
+    let feet = build(&mut sim, CABIN, Block::Dirt, Block::Planks);
+    for p in [IVec3::new(-2, 0, 1), IVec3::new(-2, 1, 1)] {
+        sim.world.set(feet + p, Block::Stone);
     }
+    for p in [IVec3::new(4, 0, 1), IVec3::new(4, 1, 1)] {
+        sim.world.set(feet + p, Block::Air);
+    }
+    wait(&mut sim, 0.1);
+    let walls = &sim.heat.room().unwrap().walls;
+    assert!(walls[&Wall::Ground] >= 2.0 && walls[&Wall::Mud] >= 2.0, "{walls:?}");
 }
 
 #[test]
