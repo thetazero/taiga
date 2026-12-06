@@ -15,6 +15,12 @@ pub(crate) struct Body {
     pub height: f32,
 }
 
+/// Whether a box in a cell's space also touches what's in it, if that isn't as wide.
+fn overlaps_inset(min: Vec3, max: Vec3, cell: IVec3, inset: Vec3) -> bool {
+    let (lo, hi) = (cell.as_vec3() + inset, cell.as_vec3() + 1.0 - inset);
+    inset == Vec3::ZERO || (min.x < hi.x && max.x > lo.x && min.z < hi.z && max.z > lo.z)
+}
+
 impl Body {
     pub fn min(&self) -> Vec3 {
         self.pos - Vec3::new(self.width / 2.0, 0.0, self.width / 2.0)
@@ -44,8 +50,13 @@ impl Body {
                     if height == 0.0 || swept_min.y >= y as f32 + height {
                         continue;
                     }
-                    let block = [x, y, z][axis] as f32;
-                    let size = if axis == 1 { height } else { 1.0 };
+                    let inset = world.inset(IVec3::new(x, y, z));
+                    if !overlaps_inset(swept_min, swept_max, IVec3::new(x, y, z), inset) {
+                        continue;
+                    }
+                    let inset = if axis == 1 { 0.0 } else { inset[axis] };
+                    let block = [x, y, z][axis] as f32 + inset;
+                    let size = if axis == 1 { height } else { 1.0 - 2.0 * inset };
                     // Never push backwards out of a block.
                     if distance < 0.0 {
                         free = free.max((block + size + GAP - min[axis]).min(0.0));
@@ -65,7 +76,9 @@ impl Body {
         let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
         let solid = |p: &IVec3| {
             let height = world.standing_height(p.x, p.y, p.z);
-            height > 0.0 && self.pos.y < p.y as f32 + height
+            height > 0.0
+                && self.pos.y < p.y as f32 + height
+                && overlaps_inset(self.min(), self.max(), *p, world.inset(*p))
         };
         cells.filter(solid).collect()
     }

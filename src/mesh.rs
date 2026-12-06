@@ -5,7 +5,7 @@ use crate::{crates, textures};
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
-use taiga_sim::block::Bed;
+use taiga_sim::block::{Bed, THIN_LOG};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
@@ -185,13 +185,18 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.in_fence() {
         return add_gate(mesh, blocks, origin, p, block == Block::OpenGate, buried > 0);
     }
+    if block.is_thin_log() {
+        return add_thin_log(mesh, blocks, origin, p, block);
+    }
+    let dark =
+        is_water && (0..p.y).rev().map(|y| blocks.get(p.with_y(y))).find(|&b| b != Block::Water) == Some(Block::Peat);
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
         if front.is_opaque() || (is_water && front == Block::Water) {
             continue;
         }
         let axis = block.axis();
-        let layer = textures::layer(block, out.dot(axis));
+        let layer = if dark { textures::DARK_WATER } else { textures::layer(block, out.dot(axis)) };
         // The bark of a log on its side runs across the face.
         let across = right.abs() == axis;
         let center = (origin + p).as_vec3() + 0.5;
@@ -259,7 +264,7 @@ fn plain_light(blocks: &Padded, p: IVec3) -> Lit {
 fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let mut base = (origin + p).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     let mut height = 0.9;
-    if block.is_tall_grass() || block.snowy_grass().is_some() {
+    if block.is_tall_grass() || block.snowy_grass().is_some() || block == Block::Sedge {
         // Not in rows. Both blocks of it have to meet.
         let shift = |seed| (hash01(seed, origin.x + p.x, origin.z + p.z) - 0.5) * 0.4;
         base += Vec3::new(shift(0x61), 0.0, shift(0x62));
@@ -270,6 +275,17 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
         None => textures::layer(block, 0),
     };
+    if matches!(block, Block::Shrub | Block::BerryBush) {
+        // From above, they'd be no more than a cross.
+        for (y, size) in [(0.18, 1.0f32), (0.34, 0.75)] {
+            for up in [1.0, -1.0] {
+                mesh.solid.extend([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {
+                    let pos = base + Vec3::new(r * 0.5 * size, y, -u * up * 0.5 * size);
+                    lit.times(0.66 + y).vertex(pos, [pixels(r > 0.0), pixels(u < 0.0), textures::SHRUB_TOP])
+                }));
+            }
+        }
+    }
     for side in [Vec3::new(0.45, 0.0, 0.45), Vec3::new(0.45, 0.0, -0.45)] {
         for side in [side, -side] {
             mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {
@@ -334,6 +350,36 @@ fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, lit: Lit) {
                 }
             }
         }
+    }
+}
+
+/// A trunk that doesn't fill its cell.
+fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let light = plain_light(blocks, p);
+    let axis = block.axis();
+    let half = Vec3::splat(THIN_LOG / 2.0) + axis.as_vec3() * (0.5 - THIN_LOG / 2.0);
+    let center = (origin + p).as_vec3() + 0.5;
+    // The middle of the texture.
+    let edge = (GRID as f32 * (1.0 - THIN_LOG) / 2.0) as u8;
+    for (out, right, up, face_light) in FACES {
+        let next = blocks.get(p + out);
+        let is_end = out.dot(axis) != 0;
+        let goes_on = next.is_thin_log() && next.axis() == axis;
+        if is_end && (goes_on || next.is_opaque()) {
+            continue;
+        }
+        let along = |dir: IVec3, last: bool| match last {
+            _ if dir.abs() == axis => pixels(last),
+            true => GRID as u8 - edge,
+            false => edge,
+        };
+        let layer = textures::layer(block, out.dot(axis));
+        mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+            let [a, b] = [along(right, r > 0), along(up, u < 0)];
+            // The bark of one on its side runs across the face.
+            let texture = if right.abs() == axis { [b, a, layer] } else { [a, b, layer] };
+            light.times(face_light).vertex(center + half * (out + right * r + up * u).as_vec3(), texture)
+        }));
     }
 }
 
