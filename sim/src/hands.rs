@@ -388,6 +388,7 @@ impl Sim {
         if block == Block::Bed {
             if self.inventory.count(Item::Block(block)) > 0 && self.place_bed(pos) {
                 self.inventory.take(Item::Block(block), 1);
+                self.block_noise(Sound::Place, block, pos);
             }
             return;
         }
