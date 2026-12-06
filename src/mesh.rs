@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::noise::hash01;
-use taiga_sim::rocks::{GRID, Rocks, STONES};
 use taiga_sim::{Block, Chunk, ChunkPos, World};
 
 #[repr(C)]
@@ -146,8 +146,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         if let Some(layers) = block.snowy_grass() {
             add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
         }
-        if block == Block::Pebbles {
-            return add_rocks(mesh, blocks, origin, p);
+        if let Some(litter) = Litter::of(block, blocks.get(p - IVec3::Y), origin + p) {
+            let layer = textures::layer(if block == Block::Pebbles { Block::Stone } else { block }, 0);
+            return add_litter(mesh, litter, layer, plain_light(blocks, p));
         }
         return add_cross(mesh, blocks, origin, p, block);
     }
@@ -250,30 +251,27 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     }
 }
 
-/// How bright each scattered stone is.
-const STONE_LIGHT: [f32; STONES.len()] = [0.92, 1.0, 1.0, 0.92];
+/// How bright scattered pieces are, in turn.
+const PIECE_LIGHT: [f32; 4] = [0.92, 1.0, 1.0, 0.92];
 
-/// Scattered rocks, cell by cell.
-fn add_rocks(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
-    let rocks = Rocks::at(origin + p);
-    let block_light = plain_light(blocks, p);
+/// Scattered rocks or sticks, cell by cell.
+fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, block_light: f32) {
     let cells: Vec<_> = (0..GRID.pow(3))
         .map(|i| IVec3::new(i / GRID / GRID, i / GRID % GRID, i % GRID))
-        .map(|cell| rocks.stone_in(cell))
+        .map(|cell| litter.piece_in(cell))
         .collect();
-    let stone = |c: IVec3| {
+    let piece = |c: IVec3| {
         let inside = c.cmpge(IVec3::ZERO).all() && c.cmplt(IVec3::splat(GRID)).all();
         if inside { cells[((c.x * GRID + c.y) * GRID + c.z) as usize] } else { None }
     };
     // The ground darkens what's on it too.
-    let filled = |c: IVec3| c.y < 0 || stone(c).is_some();
-    let layer = textures::layer(Block::Stone, 0);
+    let filled = |c: IVec3| c.y < 0 || piece(c).is_some();
     for (out, right, up, face_light) in FACES {
         // Along an axis that points backwards, cells count down from the end.
         let start = IVec3::select((right + up - out).cmplt(IVec3::ZERO), IVec3::splat(GRID - 1), IVec3::ZERO);
         // How bright a cell's face is, if it's seen. Each is one even color, like a pixel.
         let face = |cell: IVec3| {
-            let shade = block_light * face_light * STONE_LIGHT[stone(cell)?];
+            let shade = block_light * face_light * PIECE_LIGHT[piece(cell)? % PIECE_LIGHT.len()];
             let front = cell + out;
             if filled(front) {
                 return None;
@@ -299,7 +297,7 @@ fn add_rocks(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
                     mesh.solid.extend([(from, 0), (to, 0), (to, 1), (from, 1)].map(|(r, u)| {
                         let pos = (base + (right * r + up * u).as_vec3()) / GRID as f32;
                         Vertex {
-                            pos: ((origin + p).as_vec3() + pos).to_array(),
+                            pos: (litter.corner() + pos).to_array(),
                             tex: [r as u8, (GRID - row - u) as u8, layer, light],
                         }
                     }));

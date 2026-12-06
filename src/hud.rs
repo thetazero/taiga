@@ -4,7 +4,7 @@ use crate::menu::{Menu, Page};
 use crate::mesh::FACES;
 use crate::textures;
 use glam::{IVec3, Mat4, Vec2, Vec3};
-use taiga_sim::rocks::{GRID, Rocks};
+use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::{Block, HOTBAR, Item, RECIPES, SLOTS, Season, Sim};
 
 #[repr(C)]
@@ -173,14 +173,19 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
         ui.rect(middle.x - 1.0, middle.y - 5.0, 3.0, 11.0, RED);
     } else if let Some(target) = sim.target() {
         let (eye, block) = (sim.player.eye(1.0), sim.world.at(target.pos));
-        if block == Some(Block::Pebbles) {
-            outline_rocks(ui, eye, target.pos, view_proj);
+        if let Some(litter) = Litter::at(&sim.world, target.pos) {
+            outline_litter(ui, eye, litter, view_proj);
         } else {
             outline(ui, eye, target.pos, block.map_or(1.0, Block::height), view_proj);
         }
     }
     ui.rect(middle.x - 4.0, middle.y, 9.0, 1.0, WHITE);
     ui.rect(middle.x, middle.y - 4.0, 1.0, 9.0, WHITE);
+    if let Some(tool) = sim.hands.needs {
+        // Its picture.
+        let at = middle + Vec2::new(-7.0, 10.0);
+        ui.boxed(at, Vec2::splat(16.0), Some(textures::icon(tool)), [255, 255, 255, 150]);
+    }
     if sim.hands.progress > 0.0 {
         ui.rect(middle.x - 20.0, middle.y + 10.0, 41.0, 3.0, SHADE);
         ui.rect(middle.x - 20.0, middle.y + 10.0, 41.0 * sim.hands.progress, 3.0, WHITE);
@@ -203,11 +208,10 @@ fn outline(ui: &mut Painter, eye: Vec3, pos: IVec3, height: f32, view_proj: &Mat
     }
 }
 
-/// The outline of each scattered stone, as seen from the eye.
-fn outline_rocks(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
-    let rocks = Rocks::at(pos);
-    let place = |p: Vec3| pos.as_vec3() + p / GRID as f32;
-    let filled = |cell: IVec3| rocks.stone_in(cell).is_some();
+/// The outline of each scattered piece, as seen from the eye.
+fn outline_litter(ui: &mut Painter, eye: Vec3, litter: Litter, view_proj: &Mat4) {
+    let place = |p: Vec3| litter.corner() + p / GRID as f32;
+    let filled = |cell: IVec3| litter.piece_in(cell).is_some();
     let cells = (0..GRID.pow(3)).map(|i| IVec3::new(i % GRID, i / GRID % GRID, i / GRID / GRID));
     for cell in cells.filter(|&c| filled(c)) {
         let center = cell.as_vec3() + 0.5;
@@ -223,7 +227,7 @@ fn outline_rocks(ui: &mut Painter, eye: Vec3, pos: IVec3, view_proj: &Mat4) {
                 }
                 let middle = center + (out + side).as_vec3() * 0.502;
                 let to_eye = eye - place(middle);
-                if rocks.is_hit(place(middle), to_eye.normalize_or_zero(), to_eye.length()) {
+                if litter.is_hit(place(middle), to_eye.normalize_or_zero(), to_eye.length()) {
                     continue;
                 }
                 let half = along.as_vec3() * 0.5;
@@ -314,13 +318,25 @@ fn is_in(p: Vec2, at: Vec2, size: Vec2) -> bool {
     p.cmpge(at).all() && p.cmplt(at + size).all()
 }
 
-fn stack(ui: &mut Painter, at: Vec2, (item, count): (Item, u32)) {
+/// `condition` is how much is left of a tool, 0 to 1.
+fn stack(ui: &mut Painter, at: Vec2, (item, count): (Item, u32), condition: Option<f32>) {
     ui.boxed(at + Vec2::new(4.0, 2.0), Vec2::splat(16.0), Some(textures::icon(item)), [255; 4]);
+    if let Some(left) = condition.filter(|&left| left < 1.0) {
+        let color = match left {
+            l if l > 0.5 => GREEN,
+            l if l > 0.2 => YELLOW,
+            _ => RED,
+        };
+        ui.rect(at.x + 3.0, at.y + 19.0, 18.0, 3.0, [0, 0, 0, 200]);
+        ui.rect(at.x + 3.0, at.y + 19.0, (18.0 * left).ceil(), 2.0, color);
+    }
     if count > 1 {
+        // Clear of how worn a tool is.
+        let y = at.y + if condition.is_some() { 1.0 } else { 15.0 };
         let text = count.to_string();
         let x = at.x + SLOT - 3.0 - text.len() as f32 * LETTER;
-        ui.text(x + 1.0, at.y + 16.0, &text, [0, 0, 0, 255]);
-        ui.text(x, at.y + 15.0, &text, WHITE);
+        ui.text(x + 1.0, y + 1.0, &text, [0, 0, 0, 255]);
+        ui.text(x, y, &text, WHITE);
     }
 }
 
@@ -349,7 +365,7 @@ fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Op
     if let Some(contents) = sim.inventory.slots()[i]
         && open.is_none_or(|o| o.moving != Some(i))
     {
-        stack(ui, at, contents);
+        stack(ui, at, contents, sim.inventory.condition(contents.0));
     }
 }
 
@@ -375,7 +391,12 @@ fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
     let slots = sim.inventory.slots();
     if let Some(contents) = open.moving.and_then(|i| slots[i]) {
         // The cursor is on the middle of its picture.
-        stack(ui, (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0), contents);
+        stack(
+            ui,
+            (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0),
+            contents,
+            sim.inventory.condition(contents.0),
+        );
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = slots[i]
     {
@@ -398,7 +419,7 @@ fn crafting(ui: &mut Painter, sim: &Sim, layout: &Layout, selected: usize) {
         ui.boxed(at + Vec2::new(6.0, 1.0), Vec2::splat(16.0), Some(textures::icon(recipe.makes.0)), [255; 4]);
         ui.text(at.x + 30.0, at.y + 5.0, &amount(recipe.makes), color);
         let needs: Vec<_> = recipe.needs.iter().map(|&n| amount(n)).collect();
-        ui.text(at.x + 186.0, at.y + 5.0, &format!("from {}", needs.join(", ")), color);
+        ui.text(at.x + 150.0, at.y + 5.0, &format!("from {}", needs.join(", ")), color);
     }
 }
 

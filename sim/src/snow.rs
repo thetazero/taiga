@@ -61,9 +61,9 @@ impl Heights {
     }
 }
 
-/// Whether snow falls through or past it, to the ground.
+/// Whether snow falls through or past it, to the ground, where it may bury it.
 fn lets_snow_by(block: Block) -> bool {
-    block == Block::Air || block.is_tall_grass() || block.stands_in_snow()
+    block == Block::Air || block == Block::Sticks || block.is_tall_grass() || block.stands_in_snow()
 }
 
 impl World {
@@ -389,7 +389,12 @@ impl World {
                 }
                 _ if layers < 0 => return,
                 // Fresh snow hides a trail.
-                Some((n, _)) if n < 8 => self.set_layers(top, n + 1, false),
+                Some((n, _)) if n < 8 => {
+                    self.set_layers(top, n + 1, false);
+                    if self.at(top + IVec3::Y) == Some(Block::Sticks) {
+                        self.set_snow(top + IVec3::Y, Block::Air);
+                    }
+                }
                 snow => {
                     top.y += 1;
                     let carries = block.is_solid() || snow.is_some();

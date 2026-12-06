@@ -54,6 +54,8 @@ blocks! {
     Mushroom = "mushroom",
     /// Loose stones lying on the ground.
     Pebbles = "pebbles",
+    /// Fallen from trees. On snow that's less than a block, they're in the cell above, but lie on it.
+    Sticks = "sticks",
     /// Less than a full block of snow. In order, as are those of packed snow.
     Snow1 = "snow layer",
     Snow2 = "2 snow layers",
@@ -203,16 +205,18 @@ impl Block {
 
     /// Small things that lie or grow on the ground.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles)
+        matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles | Block::Sticks)
             || self.is_tall_grass()
             || self.snowy_grass().is_some()
             || self.is_crop()
     }
 
-    /// Whether snow falls past it and lies around it, in the same cell.
+    /// Whether snow falls past it and lies around it, in the same cell. Sticks it buries for good.
     pub fn stands_in_snow(self) -> bool {
         let grass = self.is_tall_grass() || self.snowy_grass().is_some();
-        self.in_fence() || matches!(self, Block::OpenDoor | Block::Campfire) || (self.is_plant() && !grass)
+        self.in_fence()
+            || matches!(self, Block::OpenDoor | Block::Campfire)
+            || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
     /// Whether it completely hides what's behind it.

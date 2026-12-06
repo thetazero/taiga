@@ -37,7 +37,7 @@ enum Layer {
     Pebbles,
     Stick,
     Berries,
-    Axe,
+    Hatchet,
     Pick,
     Shovel,
     PackedSnow,
@@ -69,6 +69,8 @@ enum Layer {
     Barley3,
     RipeBarley,
     FrozenBarley,
+    Twig,
+    Fiber,
     Cracks,
 }
 
@@ -77,7 +79,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 62] = [
+const LAYERS: [Layer; 64] = [
     Water,
     Stone,
     Gravel,
@@ -107,7 +109,7 @@ const LAYERS: [Layer; 62] = [
     Pebbles,
     Stick,
     Berries,
-    Axe,
+    Hatchet,
     Pick,
     Shovel,
     PackedSnow,
@@ -139,6 +141,8 @@ const LAYERS: [Layer; 62] = [
     Barley3,
     RipeBarley,
     FrozenBarley,
+    Twig,
+    Fiber,
     Cracks,
 ];
 
@@ -172,6 +176,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
         Block::Pebbles => Pebbles,
+        Block::Sticks => Twig,
         Block::TallGrass1 => TallGrass1,
         Block::TallGrass2 => TallGrass2,
         Block::TallGrass3 => TallGrass3,
@@ -236,7 +241,8 @@ pub fn icon(item: Item) -> u8 {
         Item::Rock => Pebbles,
         Item::Berries => Berries,
         Item::Mushroom => Mushroom,
-        Item::Axe => Axe,
+        Item::Fiber => Fiber,
+        Item::Hatchet => Hatchet,
         Item::Pick => Pick,
         Item::Shovel => Shovel,
         Item::Spear => Spear,
@@ -260,7 +266,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
         Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
         Berries => ["", "    G   ", "   Gg   ", "  rr rr ", " rrRrrrR", " rrr rr ", "  rRrr  ", "   rr   "],
-        Axe => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
+        Hatchet => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
@@ -268,6 +274,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
+        Fiber => ["", " G   G  ", "  G G g ", "  gGGg  ", "  MMMM  ", "  gGGg  ", " g G gG ", " G g  G "],
         Grain => ["", "   y    ", "  yM y  ", "  M yM  ", " y  M y ", " My  yM ", "  M  M  ", ""],
         Flatbread => ["", "", "  MMMM  ", " McMMmM ", "MMMmMMcM", "mMcMMMMm", " mmmmmm ", ""],
         _ => return None,
@@ -518,6 +525,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(rough([132, 124, 116], 0.14), 0.75 + 0.45 * pebble)
         }
         Dirt => dirt(),
+        Twig => shade(rough([150, 116, 80], 0.1), if hash01(seed + 3, x / 3, y) < 0.25 { 0.75 } else { 1.0 }),
         Soil => shade(rough([88, 62, 42], 0.16), if y % 4 < 2 { 0.75 } else { 1.05 }),
         GrassTop => rough([94, 116, 70], 0.16),
         GrassSide => over_dirt(GrassTop),

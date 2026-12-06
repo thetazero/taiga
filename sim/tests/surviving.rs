@@ -1,5 +1,6 @@
 use glam::IVec3;
 use taiga_sim::heat::Open;
+use taiga_sim::litter::Litter;
 use taiga_sim::{Block, DAY, Input, Item, RECIPES, Sim};
 
 const EVENING: f32 = 18.0;
@@ -186,8 +187,15 @@ fn digs_crafts_and_places() {
     for _ in 0..60 * 4 {
         sim.tick(&dig);
     }
-    assert_eq!(sim.inventory.count(Item::Block(Block::SpruceLog)), 1);
+    assert_eq!(sim.inventory.count(Item::Block(Block::SpruceLog)), 0, "not by hand");
+    assert_eq!(sim.hands.needs, Some(Item::Hatchet));
+    sim.inventory.add(Item::Hatchet, 1);
+    for _ in 0..60 {
+        sim.tick(&dig);
+    }
+    assert_eq!(sim.inventory.count(Item::Block(Block::SpruceLog)), 1, "only the log, as it's no tree");
     sim.inventory.add(Item::Block(Block::SpruceLog), 4);
+    sim.inventory.add(Item::Fiber, 20);
     sim.inventory.add(Item::Rock, 20);
     for (i, recipe) in RECIPES.iter().enumerate() {
         // Planks and sticks several times, the rest once.
@@ -195,7 +203,7 @@ fn digs_crafts_and_places() {
             sim.inventory.craft(recipe);
         }
     }
-    for item in [Item::Axe, Item::Pick, Item::Shovel, Item::Block(Block::Campfire), Item::Block(Block::Planks)] {
+    for item in [Item::Hatchet, Item::Pick, Item::Shovel, Item::Block(Block::Campfire), Item::Block(Block::Planks)] {
         assert!(sim.inventory.count(item) > 0, "no {item:?}: {:?}", sim.inventory);
     }
 
@@ -294,7 +302,7 @@ fn changes_outlast_unloading() {
 fn there_is_something_to_forage() {
     for seed in 0..10 {
         let sim = Sim::new(seed, 3);
-        let (mut food, mut rocks) = (0.0, 0);
+        let (mut food, mut rocks, mut sticks) = (0.0, 0, 0);
         for pos in taiga_sim::ChunkPos::containing(sim.player.pos).within(8) {
             let chunk = taiga_sim::generate::generate(seed, pos);
             for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
@@ -303,12 +311,13 @@ fn there_is_something_to_forage() {
                         Block::BerryBush => food += 18.0,
                         Block::Mushroom => food += 9.0,
                         Block::Pebbles => rocks += 2,
+                        Block::Sticks => sticks += 2,
                         _ => {}
                     }
                 }
             }
         }
-        assert!(food > 300.0 && rocks > 60, "seed {seed}: {food} food, {rocks} rocks");
+        assert!(food > 300.0 && rocks > 60 && sticks > 200, "seed {seed}: {food} food, {rocks} rocks, {sticks} sticks");
     }
 }
 
@@ -329,7 +338,7 @@ fn points_at_rocks_only_where_they_are() {
     // Right onto the top of a stone.
     let cell = (0..16 * 16)
         .map(|i| IVec3::new(i / 16, 2, i % 16))
-        .find(|&c| taiga_sim::rocks::Rocks::at(rocks).stone_in(c).is_some())
+        .find(|&c| Litter::of(Block::Pebbles, Block::Planks, rocks).unwrap().piece_in(c).is_some())
         .unwrap();
     let stone = (cell.as_vec3() + 0.5) / 16.0;
     assert_eq!(look_at(0.5, 0.0, 0.5), rocks - IVec3::Y, "between the stones");

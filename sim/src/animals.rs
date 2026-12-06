@@ -362,6 +362,15 @@ fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
     !march(from, direction, distance).any(|s| world.at(s.pos).is_none_or(Block::is_solid))
 }
 
+/// How much a hit hurts, and how far it reaches.
+fn hit_with(weapon: Option<Item>) -> (f32, f32) {
+    match weapon {
+        Some(Item::Spear) => (20.0, 4.0),
+        Some(Item::Hatchet) => (14.0, 3.0),
+        _ => (5.0, 3.0),
+    }
+}
+
 impl Sim {
     /// Whether wolves hunt now: at night, and in storms.
     pub fn wolves_hunt(&self) -> bool {
@@ -544,13 +553,17 @@ impl Sim {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
         let hits = self.animals.all.iter().enumerate().filter_map(|(i, a)| Some((i, a.body().hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
-        let reach = self.inventory.weapon().1;
+        let (_, reach) = hit_with(self.inventory.weapon());
         (distance <= reach && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
     }
 
     /// Hit an animal.
     pub(crate) fn strike(&mut self, i: usize) {
-        let (damage, _) = self.inventory.weapon();
+        let weapon = self.inventory.weapon();
+        let (damage, _) = hit_with(weapon);
+        if let Some(weapon) = weapon {
+            self.inventory.wear(weapon, 1);
+        }
         let away = self.player.look_direction().with_y(0.0).normalize_or_zero();
         let animal = &mut self.animals.all[i];
         animal.health -= damage;
