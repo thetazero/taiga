@@ -42,6 +42,8 @@ pub struct Player {
     /// Radians; more looks up.
     pub pitch: f32,
     pub on_ground: bool,
+    /// How far they'd have to fall to land as hard as they did this tick, in blocks. 0 if they didn't.
+    pub(crate) fell: f32,
     /// How far the eyes still have to rise after a step up, so that it's smooth.
     pub(crate) rise: f32,
 }
@@ -50,7 +52,16 @@ impl Player {
     pub fn at(pos: Vec3) -> Self {
         // Not exactly on the ground, which could round to inside it.
         let pos = pos + Vec3::Y * GAP;
-        Self { pos, previous_pos: pos, velocity: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: false, rise: 0.0 }
+        Self {
+            pos,
+            previous_pos: pos,
+            velocity: Vec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+            fell: 0.0,
+            rise: 0.0,
+        }
     }
 
     /// Turn the head, in radians.
@@ -83,6 +94,13 @@ impl Player {
             (layers, false) => Some((p, layers)),
             _ => None,
         })
+    }
+
+    /// How many layers of loose snow they'd land in here.
+    pub(crate) fn snow_depth(&self, world: &World) -> u32 {
+        let Some((top, _)) = self.snow_underfoot(world) else { return 0 };
+        let loose = |y| world.snow_at(top.with_y(y)).filter(|&(_, packed)| !packed);
+        (0..=top.y).rev().map_while(loose).map(|(layers, _)| u32::from(layers)).sum()
     }
 
     pub fn tick(&mut self, world: &World, input: &Input) {
@@ -133,6 +151,7 @@ impl Player {
 
         let wanted = self.velocity * TICK;
         self.on_ground = false;
+        self.fell = 0.0;
         // Vertical first, so that landing on an edge counts as landing.
         for axis in [1, 0, 2] {
             let mut moved = self.free_distance(world, axis, wanted[axis]);
@@ -141,7 +160,10 @@ impl Player {
             }
             self.pos[axis] += moved;
             if moved != wanted[axis] {
-                self.on_ground |= axis == 1 && wanted.y < 0.0;
+                if axis == 1 && wanted.y < 0.0 {
+                    self.on_ground = true;
+                    self.fell = self.velocity.y.powi(2) / (2.0 * GRAVITY);
+                }
                 self.velocity[axis] = 0.0;
             }
         }

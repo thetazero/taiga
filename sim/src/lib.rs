@@ -58,6 +58,8 @@ pub struct Sim {
     /// Seconds since midnight before the first day.
     pub time: f64,
     pub vitals: Vitals,
+    /// Seconds since the player was last bitten, or hurt by a fall.
+    pub since_hurt: f32,
     pub inventory: Inventory,
     pub heat: Heat,
     pub hands: Hands,
@@ -97,6 +99,7 @@ impl Sim {
             player,
             time: MORNING,
             vitals: Vitals::default(),
+            since_hurt: f32::MAX,
             inventory: Inventory::default(),
             heat: Heat::default(),
             hands: Hands::default(),
@@ -143,6 +146,8 @@ impl Sim {
         }
         self.world.settle_snow(ChunkPos::containing(self.player.pos));
         self.player.tick(&self.world, input);
+        self.since_hurt += TICK;
+        let fell_to_death = self.land();
         self.world.stream(ChunkPos::containing(self.player.pos));
         self.drop_sticks();
         self.tread();
@@ -165,7 +170,9 @@ impl Sim {
         self.heat.in_water = self.player.in_water(&self.world);
         let smoke = self.heat.room().is_ok_and(|room| room.is_smoky());
         let running = input.run && input.walk != glam::Vec2::ZERO;
-        self.death = if self.vitals.health <= 0.0 {
+        self.death = if fell_to_death {
+            Some(vitals::FELL)
+        } else if self.vitals.health <= 0.0 {
             Some(animals::KILLED_BY_WOLVES)
         } else {
             self.vitals.tick(self.heat.felt(), smoke, running)
@@ -204,6 +211,20 @@ impl Sim {
     /// How hard it's snowing, 0 to 1.
     pub fn snowfall(&self) -> f32 {
         climate::snowfall(self.world.seed(), self.time)
+    }
+
+    /// Hurt the player if they just landed too hard. Returns whether that killed them.
+    fn land(&mut self) -> bool {
+        // However shallow the water is.
+        if self.player.in_water(&self.world) {
+            return false;
+        }
+        let damage = vitals::fall_damage(self.player.fell, self.player.snow_depth(&self.world));
+        if damage > 0.0 {
+            self.vitals.health = (self.vitals.health - damage).max(0.0);
+            self.since_hurt = 0.0;
+        }
+        damage > 0.0 && self.vitals.health <= 0.0
     }
 
     /// Pack the snow that the player walks over, as they step off it.
@@ -250,6 +271,7 @@ impl Sim {
         }
         self.player = Player::at(self.world.prepare_spawn());
         self.vitals = Vitals::default();
+        self.since_hurt = f32::MAX;
         self.inventory = Inventory::default();
         self.heat = Heat::default();
         self.hands = Hands::default();

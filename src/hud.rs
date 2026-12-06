@@ -143,7 +143,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         aim(&mut ui, sim, view_proj);
     }
     // A flash of red where a wolf bit.
-    let pain = (1.0 - sim.animals.since_bite / 0.5).max(0.0);
+    let pain = (1.0 - sim.since_hurt / 0.5).max(0.0);
     if pain > 0.0 && sim.death.is_none() {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [150, 0, 0, (pain * 110.0) as u8]);
     }
