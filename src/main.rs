@@ -14,7 +14,7 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--warmth WARMTH] [--hud play|inventory]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--warmth WARMTH] [--hud play|inventory]
        (draws one frame without a window; look is in degrees)";
 
 fn main() {
