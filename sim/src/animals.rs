@@ -1,6 +1,7 @@
 //! Animals: deer and hares to hunt, and wolves that hunt the player.
 
 use crate::body::{Body, GAP, STEP};
+use crate::climate::{self, Season};
 use crate::generate;
 use crate::hands::march;
 use crate::item::Item;
@@ -28,7 +29,13 @@ const GONE: f32 = 90.0;
 const PREY_INTERVAL: f32 = 12.0;
 /// How much prey there is around the player, and how much when snow lies deep.
 const PREY: usize = 9;
-const WINTER_PREY: usize = 4;
+const SNOW_PREY: usize = 4;
+/// The same for all of winter, when food is scarce.
+const WINTER_PREY_INTERVAL: f32 = 400.0;
+const WINTER_PREY: usize = 1;
+/// How far off prey smells crops, and about how long it takes to eat one, in seconds.
+const SMELLS_CROPS: f32 = 10.0;
+const EATS_CROP: f32 = 4.0;
 /// Seconds that prey can run before it tires.
 const STAMINA: f32 = 6.0;
 /// Ticks between looking for a way to the player.
@@ -359,7 +366,8 @@ impl Sim {
     /// Whether wolves hunt now: at night, and in storms.
     pub fn wolves_hunt(&self) -> bool {
         let hour = self.hour();
-        !(6.0..20.0).contains(&hour) || self.snowfall() > 0.6
+        let winter = climate::winteriness(self.time);
+        !(6.0 + 2.5 * winter..20.0 - 2.5 * winter).contains(&hour) || self.snowfall() > 0.6
     }
 
     /// Whether the player is in a closed room with a fire, which wolves don't break into.
@@ -406,6 +414,7 @@ impl Sim {
     }
 
     fn tick_prey(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
+        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0);
         let random = &mut self.animals.random;
         let player = self.player.pos;
         let noise = if animal.kind == Kind::Hare { noise * 0.7 } else { noise };
@@ -418,6 +427,17 @@ impl Sim {
             animal.stamina = (animal.stamina - TICK).max(0.0);
             let speed = if animal.stamina > 0.0 { animal.kind.speed() } else { 4.6 };
             animal.flee(&self.world, wolf.unwrap_or(player), speed, random)
+        } else if let Some(crop) = crop {
+            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
+            let to = crop.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos;
+            if to.length() > 0.9 {
+                to.with_y(0.0).normalize_or_zero() * 1.2
+            } else {
+                if random.next() < TICK / EATS_CROP {
+                    self.world.set(crop, Block::Air);
+                }
+                Vec3::ZERO
+            }
         } else {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             // It grazes about half of the time.
@@ -558,14 +578,21 @@ impl Sim {
         if self.animals.until_prey > 0.0 {
             return;
         }
-        let most = if self.world.snow_cover > 4.0 { WINTER_PREY } else { PREY };
+        let winter = self.season() == Season::Winter;
+        let (most, interval) = match () {
+            _ if winter => (WINTER_PREY, WINTER_PREY_INTERVAL),
+            _ if self.world.snow_cover > 4.0 => (SNOW_PREY, PREY_INTERVAL),
+            _ => (PREY, PREY_INTERVAL),
+        };
         let count = self.animals.count(|k| k != Kind::Wolf);
         // Wherever the player arrives, some are there already.
-        self.animals.until_prey = if count < most / 2 { 1.0 } else { PREY_INTERVAL };
+        self.animals.until_prey = if count < most / 2 { 1.0 } else { interval };
         if count < most {
-            let (kind, group) = if self.animals.random.next() < 0.5 { (Kind::Hare, 1) } else { (Kind::Deer, 2) };
+            // Most deer move south.
+            let (hares, herd) = if winter { (0.8, 1) } else { (0.5, 2) };
+            let (kind, group) = if self.animals.random.next() < hares { (Kind::Hare, 1) } else { (Kind::Deer, herd) };
             if self.spawn_group(kind, group, (24.0, 70.0)) && count >= most / 2 {
-                self.animals.until_prey = PREY_INTERVAL;
+                self.animals.until_prey = interval;
             }
         }
     }

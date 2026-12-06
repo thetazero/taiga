@@ -84,6 +84,14 @@ blocks! {
     SnowyGrass5 = "snowy grass in 5 snow layers",
     SnowyGrass6 = "snowy grass in 6 snow layers",
     SnowyGrass7 = "snowy grass in 7 snow layers",
+    /// Where barley was sown.
+    Soil = "tilled soil",
+    /// Stages of growth, in order.
+    Barley1 = "sprouting barley",
+    Barley2 = "young barley",
+    Barley3 = "green barley",
+    RipeBarley = "ripe barley",
+    FrozenBarley = "frozen barley",
 }
 
 impl Block {
@@ -178,6 +186,7 @@ impl Block {
         matches!(self, Block::BerryBush | Block::BareBush | Block::Mushroom | Block::Pebbles)
             || self.is_tall_grass()
             || self.snowy_grass().is_some()
+            || self.is_crop()
     }
 
     /// Whether it completely hides what's behind it.

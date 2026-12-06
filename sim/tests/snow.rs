@@ -1,5 +1,5 @@
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::snow::FIRST_SNOW;
+use taiga_sim::climate::FIRST_SNOW;
 use taiga_sim::{Block, Input, Item, Sim};
 
 fn run(sim: &mut Sim, ticks: u32) {

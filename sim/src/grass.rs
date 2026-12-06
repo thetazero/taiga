@@ -85,7 +85,7 @@ fn grown(seed: u32, x: i32, z: i32) -> u8 {
 impl World {
     /// Time passes for grass.
     pub(crate) fn age_grass(&mut self, dt: f32) {
-        if !self.is_winter() {
+        if !self.has_snow() {
             self.grass_age += f64::from(dt);
         }
     }
@@ -109,7 +109,7 @@ impl World {
         let due = |pos: &ChunkPos| {
             let near = pos.distance_squared(center) <= NEAR * NEAR;
             let interval = if near { NEAR_INTERVAL } else { FAR_INTERVAL };
-            self.grown.get(pos).is_none_or(|last| !self.is_winter() && self.grass_age - last >= interval)
+            self.grown.get(pos).is_none_or(|last| !self.has_snow() && self.grass_age - last >= interval)
         };
         let mut due: Vec<_> = self.chunks.keys().copied().filter(due).collect();
         due.sort_unstable_by_key(|pos| pos.distance_squared(center));
@@ -121,7 +121,7 @@ impl World {
     fn grow(&mut self, pos: ChunkPos) {
         self.grown.insert(pos, self.grass_age);
         // Where a bit of snow outlasts the winter, its grass doesn't.
-        let winter = self.is_winter();
+        let winter = self.has_snow();
         let room = |b: Block| b == Block::Air || b.is_tall_grass() || (b.snowy_grass().is_some() && !winter);
         let chunk = &self.chunks[&pos];
         let mut grown = Vec::new();

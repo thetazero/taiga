@@ -278,7 +278,7 @@ impl App {
     }
 
     fn frame(&mut self) {
-        if self.sim.death.is_some() && matches!(self.mode, hud::Screen::Inventory(_)) {
+        if (self.sim.death.is_some() || self.sim.won) && matches!(self.mode, hud::Screen::Inventory(_)) {
             self.play();
         }
         let now = Instant::now();
@@ -332,7 +332,8 @@ impl App {
             KeyCode::Enter if open => self.craft(),
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
-            KeyCode::KeyE if self.mode == hud::Screen::Playing && self.sim.death.is_none() => {
+            KeyCode::Enter if self.sim.won => self.sim.carry_on(),
+            KeyCode::KeyE if self.mode == hud::Screen::Playing && self.sim.death.is_none() && !self.sim.won => {
                 self.open_inventory();
             }
             _ if digits.contains(&key) => {

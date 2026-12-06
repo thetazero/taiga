@@ -3,7 +3,7 @@
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
 use crate::item::Item;
 use crate::vitals::{CHOKED, FROZE, STARVED};
-use crate::{Block, ChunkPos, Player, Sim, World};
+use crate::{Block, ChunkPos, Crop, Player, Sim, World};
 use glam::{IVec3, Vec3};
 use std::fmt::Write;
 
@@ -27,6 +27,14 @@ impl Sim {
         line(format_args!("selected {}", self.inventory.selected()));
         for (p, fuel) in &self.fires {
             line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
+        }
+        for (p, c) in &self.crops {
+            let indoors = u8::from(c.indoors);
+            line(format_args!("crop {} {} {} {} {} {indoors}", p.x, p.y, p.z, c.growth, c.chill));
+        }
+        line(format_args!("winters {}", self.winters));
+        if self.won {
+            line(format_args!("won"));
         }
         line(format_args!("pack {}", self.animals.next_pack));
         for a in &self.animals.all {
@@ -124,6 +132,13 @@ impl Sim {
                 let (p, fuel) = place(rest)?;
                 self.fires.insert(p, fuel.parse().ok()?);
             }
+            "crop" => {
+                let (p, state) = place(rest)?;
+                let [growth, chill, indoors] = numbers(&state)?[..] else { return None };
+                self.crops.insert(p, Crop { growth, chill, indoors: indoors > 0.0 });
+            }
+            "winters" => self.winters = rest.parse().ok()?,
+            "won" => self.won = true,
             "snow" => self.world.snow_cover = rest.parse().ok().filter(|c: &f32| c.is_finite())?,
             "deepest" => self.world.deepest_snow = rest.parse().ok().filter(|c: &f32| c.is_finite())?,
             "thawed" => self.world.thawed = Some(rest.parse().ok().filter(|a: &f64| a.is_finite())?),

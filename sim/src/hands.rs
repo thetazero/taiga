@@ -13,6 +13,8 @@ const REACH: f32 = 5.0;
 const PLACE_INTERVAL: f32 = 0.14;
 /// Seconds between hits.
 const HIT_INTERVAL: f32 = 0.5;
+/// How much grain a flatbread takes.
+const GRAIN_PER_BREAD: u32 = 2;
 /// The most a campfire holds, in seconds: more than a night.
 pub const MAX_FUEL: f32 = 960.0;
 
@@ -52,7 +54,14 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air | Block::Water => vec![],
+        // Wild barley is some of the grass that's going to seed.
+        Block::TallGrass5 | Block::TallGrassTop5 => {
+            vec![(Item::Grain, u32::from(hash(0xBA, p.x, p.z).is_multiple_of(2)))]
+        }
         _ if block.is_tall_grass() || block.snowy_grass().is_some() => vec![],
+        Block::RipeBarley => vec![(Item::Grain, 3)],
+        _ if block.is_crop() => vec![(Item::Grain, 1)],
+        Block::Soil => vec![(Item::Block(Block::Dirt), 1)],
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
@@ -220,6 +229,12 @@ impl Sim {
                 }
                 return;
             }
+            if block == Block::LitCampfire && held == Some(Item::Grain) {
+                if pressed && self.inventory.take(Item::Grain, GRAIN_PER_BREAD) {
+                    self.inventory.add(Item::Flatbread, 1);
+                }
+                return;
+            }
             if block.is_campfire()
                 && let Some(item) = held
                 && let Some(fuel) = item.fuel()
@@ -231,12 +246,10 @@ impl Sim {
                 }
                 return;
             }
-            if pressed
-                && block.is_plant()
-                && block != Block::BareBush
-                && !block.is_tall_grass()
-                && block.snowy_grass().is_none()
-            {
+            let only_dug = block.is_tall_grass()
+                || block.snowy_grass().is_some()
+                || (block.is_crop() && block != Block::RipeBarley);
+            if pressed && block.is_plant() && block != Block::BareBush && !only_dug {
                 return self.gather(pos, block);
             }
         }
@@ -244,6 +257,10 @@ impl Sim {
         if let Some(food) = item.food() {
             if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
+            }
+        } else if let (Item::Grain, Some(target)) = (item, target) {
+            if self.sow(target.pos) {
+                self.inventory.take(Item::Grain, 1);
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             self.place(block, target);
