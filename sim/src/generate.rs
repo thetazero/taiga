@@ -482,22 +482,18 @@ impl Tree {
                     }
                 }
                 Species::Larch => {
-                    // Whorls of thin branches that droop, with bare trunk in between.
-                    tip = 2;
+                    // Ragged branches, with the trunk showing in between.
+                    tip = 1;
                     disk(top + 1, 0, 0.0);
                     disk(top, 0, 0.0);
                     for down in 1..height - 4 {
-                        let wide = down * 2 > height;
                         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                            let random = hash01(seed ^ (down as u32 / 2) << 8, x + dx, z + dz);
-                            let y = top - down;
-                            if down % 2 == 1 && random < 0.8 {
-                                put(x + dx, y, z + dz, leaves);
+                            let random = hash01(seed ^ (down as u32) << 8, x + dx, z + dz);
+                            if random < 0.55 {
+                                put(x + dx, top - down, z + dz, leaves);
                             }
-                            // The end hangs a block lower.
-                            if down % 2 == 0 && wide && random < 0.5 {
-                                put(x + dx * 2, y, z + dz * 2, leaves);
-                                put(x + dx, y, z + dz, leaves);
+                            if random < 0.2 && down * 5 > height * 2 {
+                                put(x + dx * 2, top - down, z + dz * 2, leaves);
                             }
                         }
                     }
