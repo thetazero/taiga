@@ -210,7 +210,7 @@ impl Sim {
     }
 
     pub fn weather(&self) -> Weather {
-        Weather::new(self.world.seed(), self.time, self.world.snow_cover)
+        Weather::new(self.world.seed(), self.time)
     }
 
     /// How hard it's storming, 0 to 1.
