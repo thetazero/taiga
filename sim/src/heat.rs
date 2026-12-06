@@ -145,7 +145,7 @@ fn survey(world: &World, start: IVec3) -> Result<Room, Open> {
             let next = p + side;
             let Some(block) = world.at(next) else { return Err(Open::TooBig) };
             if let Some(wall) = Wall::of(block) {
-                let outside = world.at(next + side).and_then(Block::snow);
+                let outside = world.at(next + side).and_then(Block::lying_snow);
                 let layers = match wall {
                     Wall::Ground | Wall::OpenDoor => 0.0,
                     _ => outside.map_or(0.0, |(layers, _)| f32::from(layers)),

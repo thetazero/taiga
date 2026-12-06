@@ -57,6 +57,7 @@ enum Layer {
     TallGrass5,
     TallGrassTop4,
     TallGrassTop5,
+    SnowyGrass,
 }
 
 use Layer::*;
@@ -64,7 +65,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 49] = [
+const LAYERS: [Layer; 50] = [
     Water,
     Stone,
     Gravel,
@@ -114,6 +115,7 @@ const LAYERS: [Layer; 49] = [
     TallGrass5,
     TallGrassTop4,
     TallGrassTop5,
+    SnowyGrass,
 ];
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side.
@@ -153,6 +155,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::TallGrass5 => TallGrass5,
         Block::TallGrassTop4 => TallGrassTop4,
         Block::TallGrassTop5 => TallGrassTop5,
+        _ if block.snowy_grass().is_some() => SnowyGrass,
         _ => match block.snow() {
             Some((_, true)) => PackedSnow,
             _ => Snow,
@@ -281,7 +284,7 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
     Some(match layer {
         TallGrass1 => (0, 0),
         TallGrass2 => (1, 0),
-        TallGrass3 => (2, 0),
+        TallGrass3 | SnowyGrass => (2, 0),
         TallGrass4 => (3, 0),
         TallGrassTop4 => (3, 16),
         TallGrass5 => (4, 0),
@@ -347,7 +350,13 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let leaves = |color, holes: f32| if fine < holes { None } else { Some(rough(color, 0.35)) };
 
     if let Some((stage, bottom)) = tall_grass(layer) {
-        return blades(stage, x, bottom + SIZE as i32 - 1 - y).map_or([0; 4], |[r, g, b]| [r, g, b, 255]);
+        let up = bottom + SIZE as i32 - 1 - y;
+        return blades(stage, x, up).map_or([0; 4], |color| {
+            // More of it lies higher up.
+            let snowy = layer == SnowyGrass && coarse < 0.06 * (up - 5) as f32;
+            let [r, g, b] = if snowy { rough([228, 234, 243], 0.04) } else { color };
+            [r, g, b, 255]
+        });
     }
     if let Some(rows) = sprite(layer) {
         let letter = rows[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');

@@ -34,7 +34,11 @@ impl Sim {
             line(format_args!("animal {name} {} {} {} {} {}", p.x, p.y, p.z, a.yaw, a.health));
         }
         line(format_args!("snow {}", self.world.snow_cover));
+        line(format_args!("deepest {}", self.world.deepest_snow));
         line(format_args!("grass {}", self.world.grass_age));
+        if let Some(age) = self.world.thawed {
+            line(format_args!("thawed {age}"));
+        }
         for (p, age) in &self.world.cut_grass {
             line(format_args!("cut {} {} {} {age}", p.x, p.y, p.z));
         }
@@ -121,6 +125,8 @@ impl Sim {
                 self.fires.insert(p, fuel.parse().ok()?);
             }
             "snow" => self.world.snow_cover = rest.parse().ok().filter(|c: &f32| c.is_finite())?,
+            "deepest" => self.world.deepest_snow = rest.parse().ok().filter(|c: &f32| c.is_finite())?,
+            "thawed" => self.world.thawed = Some(rest.parse().ok().filter(|a: &f64| a.is_finite())?),
             "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
             "cut" => {
                 let (p, age) = place(rest)?;

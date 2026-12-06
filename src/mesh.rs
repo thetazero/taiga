@@ -130,8 +130,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             // Snow lies around it. It can bury rocks.
             let deepest = if block == Block::Pebbles { 7 } else { 4 };
             let around = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(|side| blocks.get(p + side));
-            let layers = around.iter().filter_map(|b| b.snow()).map(|(layers, _)| layers).max();
-            if let Some(layers) = layers {
+            let layers = around.iter().filter_map(|b| b.lying_snow()).map(|(layers, _)| layers).max();
+            if let Some(layers) = block.snowy_grass() {
+                add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
+            } else if let Some(layers) = layers {
                 add_layers(mesh, blocks, origin, p, Block::of_snow(layers.min(deepest), false));
             }
         }
@@ -215,7 +217,7 @@ fn plain_light(blocks: &Padded, p: IVec3) -> f32 {
 fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let mut base = (origin + p).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     let mut height = 0.9;
-    if block.is_tall_grass() {
+    if block.is_tall_grass() || block.snowy_grass().is_some() {
         // Not in rows. Both blocks of it have to meet.
         let shift = |seed| (hash01(seed, origin.x + p.x, origin.z + p.z) - 0.5) * 0.4;
         base += Vec3::new(shift(0x61), 0.0, shift(0x62));
