@@ -3,6 +3,7 @@
 use crate::chunk::HEIGHT;
 use crate::item::Item;
 use crate::noise::hash;
+use crate::rocks::Rocks;
 use crate::{Block, Input, Sim, TICK};
 use glam::{IVec3, Vec3};
 
@@ -65,45 +66,64 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     }
 }
 
+/// A ray passing through a cell.
+pub(crate) struct Step {
+    pub pos: IVec3,
+    /// The cell it comes from.
+    pub front: IVec3,
+    /// How far along the ray the cell begins and ends.
+    pub enters: f32,
+    pub leaves: f32,
+}
+
+/// The cells that a ray enters.
+pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<Item = Step> {
+    let mut pos = from.floor().as_ivec3();
+    let step = direction.signum().as_ivec3();
+    let per_cell = direction.abs().max(Vec3::splat(1e-6)).recip();
+    // How far along the ray the next cell begins, for each axis.
+    let mut next = Vec3::ZERO;
+    for a in 0..3 {
+        let into = from[a] - pos[a] as f32;
+        next[a] = per_cell[a] * if step[a] > 0 { 1.0 - into } else { into };
+    }
+    std::iter::from_fn(move || {
+        let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b]))?;
+        if next[axis] > reach {
+            return None;
+        }
+        let (front, enters) = (pos, next[axis]);
+        pos[axis] += step[axis];
+        next[axis] += per_cell[axis];
+        Some(Step { pos, front, enters, leaves: next.min_element() })
+    })
+}
+
 impl Sim {
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
-        let mut pos = eye.floor().as_ivec3();
-        let step = dir.signum().as_ivec3();
-        let per_block = dir.abs().max(Vec3::splat(1e-6)).recip();
-        // How far along the ray the next cell begins, for each axis.
-        let mut next = Vec3::ZERO;
-        for a in 0..3 {
-            let into = eye[a] - pos[a] as f32;
-            next[a] = per_block[a] * if step[a] > 0 { 1.0 - into } else { into };
-        }
-        loop {
-            let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b]))?;
-            if next[axis] > REACH {
-                return None;
-            }
-            let mut front = pos;
-            let enters = next[axis];
-            pos[axis] += step[axis];
-            next[axis] += per_block[axis];
+        for Step { mut front, pos, enters, leaves } in march(eye, dir, REACH) {
             let block = self.world.at(pos)?;
-            if block.is_thin_snow() {
-                // Over the top of it, or down onto it, or into its side.
-                let top = pos.y as f32 + block.height();
-                let height_at = |t: f32| eye.y + dir.y * t;
-                let leaves = next.min_element();
-                if height_at(enters).min(height_at(leaves)) >= top {
-                    continue;
+            let hit = match block {
+                Block::Air | Block::Water => false,
+                Block::Pebbles => Rocks::at(pos).is_hit(eye, dir, REACH),
+                _ if block.is_thin_snow() => {
+                    // Over the top of it, or down onto it, or into its side.
+                    let top = pos.y as f32 + block.height();
+                    let height_at = |t: f32| eye.y + dir.y * t;
+                    if height_at(enters) >= top {
+                        front = pos + IVec3::Y;
+                    }
+                    height_at(enters).min(height_at(leaves)) < top
                 }
-                if height_at(enters) >= top {
-                    front = pos + IVec3::Y;
-                }
-            }
-            if !matches!(block, Block::Air | Block::Water) {
+                _ => true,
+            };
+            if hit {
                 return Some(Target { pos, front });
             }
         }
+        None
     }
 
     pub(crate) fn use_hands(&mut self, input: &Input) {
