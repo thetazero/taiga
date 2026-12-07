@@ -61,7 +61,7 @@ fn material(block: Block) -> Option<Material> {
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_food() => return None,
         _ if block.is_log() => (0.22, 100.0),
-        Block::Planks | Block::Door => (0.35, 60.0),
+        Block::Planks | Block::Door | Block::DoorTop => (0.35, 60.0),
         Block::Clay => (0.5, 150.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
