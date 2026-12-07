@@ -308,3 +308,15 @@ fn bogs_keep_to_themselves() {
     }
     assert!(pools > 100 && bog * 100 > total, "{pools} {bog} of {total}");
 }
+
+#[test]
+fn new_worlds_still_have_to_load() {
+    let mut sim = Sim::new(1, 4);
+    assert!(!sim.world.is_settled());
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let here = taiga_sim::ChunkPos::containing(sim.player.pos);
+    assert!(here.within(4).iter().all(|&pos| sim.world.chunk(pos).is_some()));
+}
