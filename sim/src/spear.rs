@@ -22,7 +22,7 @@ const STEEP: f32 = 0.8;
 impl Sim {
     /// Throw the spear that's in hand.
     pub(crate) fn throw_spear(&mut self) {
-        let Some(worn) = self.inventory.take_tool(Item::Spear) else { return };
+        let Some(worn) = self.inventory.take_used(Item::Spear) else { return };
         let eye = self.player.eye(1.0);
         let mut spear = Drop::at(Item::Spear, Batch { rot: 0.0, count: 1 }, eye);
         spear.worn = worn;

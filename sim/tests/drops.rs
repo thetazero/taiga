@@ -1,7 +1,7 @@
 //! Items that lie in the world.
 
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::{Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Block, Cure, DAY, Input, Item, Meat, SLOTS, Sim};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 
@@ -137,18 +137,21 @@ fn what_you_carried_drops_where_you_died() {
     assert!(sim.player.pos.distance(died) > 3.0, "{} to {}", died, sim.player.pos);
     assert!(sim.inventory.slots().iter().all(Option::is_none));
     run(&mut sim, 120, Input::default());
-    assert_eq!(sim.drops.len(), 3);
+    assert_eq!(sim.drops.len(), 4);
     for drop in &sim.drops {
         assert!((drop.pos - died).with_y(0.0).length() < 1.5, "{:?} at {}", drop.item, drop.pos);
     }
     let mut sim = Sim::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
-    // Other worn tools add up: 50 and 45 uses are one hatchet and 5.
+    // Each tool keeps its own wear.
     sim.inventory.add(Item::Hatchet, 1);
     sim.inventory.wear(Item::Hatchet, 50);
     sim.player.pos = died;
     run(&mut sim, 60, Input::default());
     assert!(sim.drops.is_empty());
-    assert_eq!([PLANKS, RAW_MEAT, Item::Hatchet].map(|i| sim.inventory.count(i)), [70, 3, 2]);
-    assert!((sim.inventory.condition(Item::Hatchet).unwrap() - 85.0 / 90.0).abs() < 1e-4);
+    assert_eq!([PLANKS, RAW_MEAT, Item::Hatchet].map(|i| sim.inventory.count(i)), [70, 3, 3]);
+    let mut left: Vec<_> =
+        (0..SLOTS).filter_map(|i| sim.inventory.condition_in(i)).map(|c| (c * 90.0).round()).collect();
+    left.sort_by(f32::total_cmp);
+    assert_eq!(left, [40.0, 45.0, 90.0]);
 }

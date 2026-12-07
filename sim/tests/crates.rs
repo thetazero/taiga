@@ -44,7 +44,7 @@ fn dig(sim: &mut Sim, ticks: u32) {
 #[test]
 fn a_crate_holds_anything_by_weight() {
     let blocks = [Block::SpruceLog, Block::Stone, Block::Planks, Block::Crate, Block::Bed, Block::Snow1, Block::Torch];
-    let others = [Item::Stick, Item::Rock, Item::Salt, Item::Hatchet, Item::Fiber, Item::Leather, Item::Rotten];
+    let others = [Item::Stick, Item::Rock, Item::Salt, Item::Fiber, Item::Leather, Item::Rotten];
     for item in blocks.map(Item::Block).into_iter().chain(others).chain(Item::meats()) {
         let (mut sim, p) = by_crate();
         sim.inventory.add(item, 5000);
@@ -79,20 +79,30 @@ fn a_crate_has_to_be_emptied_to_be_taken() {
 #[test]
 fn tools_stay_as_worn_as_they_are() {
     let (mut sim, p) = by_crate();
-    sim.inventory.add(Item::Hatchet, 2);
+    sim.inventory.add(Item::Hatchet, 3);
     sim.inventory.wear(Item::Hatchet, 50);
-    let condition = sim.inventory.condition(Item::Hatchet);
-    press(&mut sim, 2);
-    assert_eq!(sim.crates[&p].worn, 50);
+    sim.inventory.select(1);
+    sim.inventory.wear(Item::Hatchet, 80);
+    // Only the one in hand is put in.
+    for slot in 0..3 {
+        assert_eq!(sim.inventory.count(Item::Hatchet), 3 - slot as u32);
+        sim.inventory.select(slot);
+        press(&mut sim, 2);
+    }
+    assert_eq!((&sim.crates[&p].worn[..], sim.crates[&p].pile.count()), (&[80, 50][..], 3));
     let mut sim = Sim::load(&sim.save(), 2).expect("it loads");
     sim.collapses = false;
-    assert_eq!(sim.crates[&p].worn, 50);
-    // A new one isn't worn, and neither is mended.
-    sim.inventory.add(Item::Hatchet, 1);
-    assert_eq!(sim.inventory.condition(Item::Hatchet), Some(1.0));
-    press(&mut sim, 2);
-    press(&mut sim, 2);
-    assert_eq!((sim.inventory.count(Item::Hatchet), sim.inventory.condition(Item::Hatchet)), (3, condition));
+    assert_eq!(sim.crates[&p].worn, [80, 50]);
+
+    // They're taken one by one, the most worn first.
+    sim.inventory.select(9);
+    for n in 1..=3 {
+        press(&mut sim, 2);
+        assert_eq!(sim.inventory.count(Item::Hatchet), n);
+    }
+    assert!(sim.crates.is_empty());
+    let left = [0, 1, 2].map(|i| sim.inventory.condition_in(i).map(|c| (c * 90.0).round()));
+    assert_eq!(left, [Some(10.0), Some(40.0), Some(90.0)]);
 }
 
 #[test]

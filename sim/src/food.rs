@@ -218,8 +218,8 @@ pub struct Stored {
     pub dried: f32,
     /// How it hung when last seen, if it's on a rack.
     pub(crate) hung: Option<Hung>,
-    /// How often one of them has been used, if they're tools.
-    pub worn: u32,
+    /// How often those that have been used were, the most used first, if they're tools. Of torches, only one has been.
+    pub worn: Vec<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -230,7 +230,7 @@ pub(crate) enum Hung {
 
 impl Stored {
     pub(crate) fn new(item: Item) -> Self {
-        Self { item, pile: Pile::default(), room: None, smoked: 0.0, dried: 0.0, hung: None, worn: 0 }
+        Self { item, pile: Pile::default(), room: None, smoked: 0.0, dried: 0.0, hung: None, worn: Vec::new() }
     }
 
     /// What's added hasn't been drying or in the smoke yet.
@@ -246,15 +246,40 @@ impl Stored {
         self.pile.count() as f32 * self.item.weight()
     }
 
-    /// Add the wear of tools that were just added. As when they're carried, if it adds up to a whole tool, that's one
-    /// less.
+    /// Add the wear of a tool, or of torches, that were just added. As when torches are carried, if theirs adds up to a
+    /// whole one, that's one less.
     fn add_wear(&mut self, uses: u32) {
         let Some(durability) = self.item.durability() else { return };
-        self.worn += uses;
-        if self.worn >= durability {
-            self.worn -= durability;
-            self.pile.take(1);
+        let mut worn = uses;
+        if !self.item.is_tool() {
+            worn += self.take_wear();
+            if worn >= durability {
+                worn -= durability;
+                self.pile.take(1);
+            }
         }
+        if worn > 0 {
+            self.worn.push(worn);
+            self.worn.sort_by(|a, b| b.cmp(a));
+        }
+    }
+
+    /// Forget how often the most used one has been, because it's taken out. Returns it.
+    fn take_wear(&mut self) -> u32 {
+        if self.worn.is_empty() { 0 } else { self.worn.remove(0) }
+    }
+
+    /// How worn they are, as if that were going bad, if any are.
+    pub fn wear(&self) -> Pile {
+        let mut pile = Pile::default();
+        let Some(durability) = self.item.durability().filter(|_| !self.worn.is_empty()) else { return pile };
+        for &uses in &self.worn {
+            pile.add(Batch { rot: uses as f32 / durability as f32, count: 1 });
+        }
+        if self.item.is_tool() {
+            pile.add(Batch { rot: 0.0, count: self.pile.count().saturating_sub(self.worn.len() as u32) });
+        }
+        pile
     }
 
     /// How many more fit in a crate.
@@ -348,7 +373,7 @@ impl Sim {
         true
     }
 
-    /// Put what's in hand in a crate or on a rack. Returns whether it's for that, even if it's full.
+    /// Put what's in hand in a crate or on a rack: of tools, only that one. Returns whether it's for that, even if it's full.
     pub(crate) fn store(&mut self, p: IVec3) -> bool {
         let Some(held) = self.inventory.held() else { return false };
         // It goes out.
@@ -359,12 +384,12 @@ impl Sim {
         }
         let stored = self.crates.entry(p).or_insert_with(|| Stored::new(item));
         let room = if on_rack { RACK_HOLDS.saturating_sub(stored.pile.count()) } else { stored.room() };
-        let moved = self.inventory.take_food(held, room);
-        if !moved.is_empty() {
-            for batch in moved {
+        if room > 0 {
+            let worn = self.inventory.take_wear(held);
+            for batch in self.inventory.take_food(held, if held.is_tool() { 1 } else { room }) {
                 stored.add(batch);
             }
-            stored.add_wear(self.inventory.take_wear(held));
+            stored.add_wear(worn);
         }
         true
     }
@@ -388,21 +413,19 @@ impl Sim {
         }
     }
 
-    /// Take this much out of a crate or off a rack, and all that's gone bad. Returns whether there was any.
+    /// Take this much out of a crate or off a rack, and all that's gone bad. Tools are taken one by one. Returns whether there was any.
     pub(crate) fn take_stored(&mut self, p: IVec3, count: u32) -> bool {
         let Some(stored) = self.crates.get_mut(&p) else { return false };
+        let count = if stored.item.is_tool() { 1 } else { count };
         // The bad food is the oldest, so it comes out first.
         let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
-        let (item, worn) = (stored.item, std::mem::take(&mut stored.worn));
+        let (item, worn) = (stored.item, stored.take_wear());
         if stored.pile.count() == 0 {
             self.crates.remove(&p);
         }
         for batch in taken {
             let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { Item::Rotten } else { item };
-            if self.inventory.has_room_for(becomes) {
-                self.inventory.add_food(item, batch);
-                self.inventory.add_wear(item, worn);
-            } else {
+            if !self.inventory.pick_up(becomes, batch, worn) {
                 self.drop_worn(item, batch, worn, self.player.pos + Vec3::Y * 0.5);
             }
         }
@@ -411,9 +434,15 @@ impl Sim {
 
     /// Have all that's in a crate or on a rack fall out of it.
     pub(crate) fn spill(&mut self, p: IVec3) {
-        let Some(stored) = self.crates.remove(&p) else { return };
-        for &batch in stored.pile.batches() {
-            self.drop_worn(stored.item, batch, stored.worn, p.as_vec3() + 0.5);
+        let Some(mut stored) = self.crates.remove(&p) else { return };
+        let from = p.as_vec3() + 0.5;
+        for batch in stored.pile.batches().to_vec() {
+            // Tools each by themselves, as worn as they are.
+            let (times, count) = if stored.item.is_tool() { (batch.count, 1) } else { (1, batch.count) };
+            for _ in 0..times {
+                let worn = stored.take_wear();
+                self.drop_worn(stored.item, Batch { count, ..batch }, worn, from);
+            }
         }
     }
 

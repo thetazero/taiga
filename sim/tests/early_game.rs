@@ -182,6 +182,10 @@ fn tools_wear_out() {
     assert_eq!((inventory.condition(Item::Shovel), inventory.condition(Item::Stick)), (Some(1.0), None));
     inventory.wear(Item::Shovel, durability / 2);
     assert_eq!((inventory.condition(Item::Shovel), inventory.count(Item::Shovel)), (Some(0.5), 2));
+    // The other has its own wear.
+    inventory.select(1);
+    assert_eq!(inventory.condition(Item::Shovel), Some(1.0));
+    inventory.select(0);
     inventory.wear(Item::Shovel, durability);
     assert_eq!((inventory.condition(Item::Shovel), inventory.count(Item::Shovel)), (Some(1.0), 1));
     inventory.wear(Item::Shovel, durability);
