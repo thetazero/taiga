@@ -1,12 +1,14 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
+use crate::burrows::Burrow;
 use crate::chunk::SIZE;
 use crate::climate::YEAR;
 use crate::drops::Drop;
 use crate::ecology::Roamer;
 use crate::food::{Batch, Hung, Stored};
 use crate::item::Item;
+use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Crop, FallingTree, Notch, Player, Sim, World, day};
 use glam::{IVec3, Vec2, Vec3};
@@ -56,6 +58,9 @@ impl Sim {
         for (p, fuel) in &self.fires {
             line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
         }
+        for (p, t) in &self.torches {
+            line(format_args!("torch {} {} {} {} {}", p.x, p.y, p.z, t.left, u8::from(t.lit)));
+        }
         for (p, c) in &self.crops {
             let indoors = u8::from(c.indoors);
             line(format_args!("crop {} {} {} {} {} {indoors}", p.x, p.y, p.z, c.growth, c.chill));
@@ -93,11 +98,21 @@ impl Sim {
         }
         for a in &self.animals.all {
             let (p, name) = (a.pos, a.kind.name());
-            line(format_args!("animal {name} {} {} {} {} {} {}", p.x, p.y, p.z, a.yaw, a.health, a.food));
+            let (hibernating, asleep) = (u8::from(a.hibernating), u8::from(a.asleep));
+            let (yaw, health, food) = (a.yaw, a.health, a.food);
+            line(format_args!("animal {name} {} {} {} {yaw} {health} {food} {hibernating} {asleep}", p.x, p.y, p.z));
         }
         let ecology = &self.animals.ecology;
         for r in &ecology.roamers {
-            line(format_args!("roamer {} {} {} {} {}", r.kind.name(), r.pos.x, r.pos.y, r.food, r.health));
+            let (name, hibernating) = (r.kind.name(), u8::from(r.hibernating));
+            line(format_args!("roamer {name} {} {} {} {} {hibernating}", r.pos.x, r.pos.y, r.food, r.health));
+        }
+        for b in &self.animals.burrows {
+            let way: String = b.way.iter().map(|p| format!(" {} {} {}", p.x, p.y, p.z)).collect();
+            line(format_args!("burrow {}{way}", b.kind.name()));
+            for (p, was) in &b.dug {
+                line(format_args!("dug {} {} {} {}", p.x, p.y, p.z, was.name()));
+            }
         }
         for ((x, z), area) in &ecology.areas {
             line(format_args!("area {x} {z} {} {} {}", area.plants.eaten, area.trees.eaten, area.snow));
@@ -183,7 +198,7 @@ impl Sim {
         let batch = |s: &str| {
             let [rot, count, name] = s.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
             let rot = rot.parse().ok().filter(|r| (0.0..=1.0).contains(r))?;
-            let item = Item::named(name).filter(|i| i.keeps().is_some())?;
+            let item = Item::named(name).filter(|i| i.is_storable())?;
             Some((Batch { rot, count: count.parse().ok().filter(|&n| n > 0)? }, item))
         };
         match kind {
@@ -212,19 +227,37 @@ impl Sim {
             "animal" => {
                 let (name, rest) = rest.split_once(' ')?;
                 let numbers = numbers(rest)?;
-                let [x, y, z, yaw, health, ref food @ ..] = numbers[..] else { return None };
+                let [x, y, z, yaw, health, ref more @ ..] = numbers[..] else { return None };
                 let pos = Vec3::new(x, y, z);
                 let mut animal = Animal::at(Kind::named(name)?, pos);
-                // Older versions didn't save this.
-                animal.food = food.first().copied().unwrap_or(animal.food);
+                // Older versions didn't save these.
+                animal.hibernating = more.get(1).is_some_and(|&h| h > 0.0);
+                animal.asleep = more.get(2).is_some_and(|&a| a > 0.0);
+                animal.food = more.first().copied().unwrap_or(animal.food);
                 (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (pos, pos, yaw, health);
                 self.animals.all.push(animal);
             }
             "roamer" => {
                 let (name, rest) = rest.split_once(' ')?;
-                let [x, z, food, health] = numbers(rest)?[..] else { return None };
-                let roamer = Roamer { kind: Kind::named(name)?, pos: Vec2::new(x, z), food, health, near: None };
+                let numbers = numbers(rest)?;
+                let [x, z, food, health, ref more @ ..] = numbers[..] else { return None };
+                // Older versions didn't save this.
+                let hibernating = more.first().is_some_and(|&h| h > 0.0);
+                let (kind, pos) = (Kind::named(name)?, Vec2::new(x, z));
+                let roamer = Roamer { kind, pos, food, health, hibernating, near: None };
                 self.animals.ecology.roamers.push(roamer);
+            }
+            "burrow" => {
+                let mut parts = rest.split(' ');
+                let kind = Kind::named(parts.next()?)?;
+                let way: Vec<i32> = parts.map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                let way = way.chunks(3).map(|p| Some(IVec3::new(p[0], *p.get(1)?, *p.get(2)?)));
+                self.animals.burrows.push(Burrow::new(kind, way.collect::<Option<_>>()?));
+            }
+            // For the last burrow.
+            "dug" => {
+                let (p, name) = place(rest)?;
+                self.animals.burrows.last_mut()?.dug.push((p, Block::named(&name)?));
             }
             "area" => {
                 let [x, z, plants, trees, snow] = numbers(rest)?[..] else { return None };
@@ -300,6 +333,11 @@ impl Sim {
             "fire" => {
                 let (p, fuel) = place(rest)?;
                 self.fires.insert(p, fuel.parse().ok()?);
+            }
+            "torch" => {
+                let (p, state) = place(rest)?;
+                let [left, lit] = numbers(&state)?[..] else { return None };
+                self.torches.insert(p, Placed { left, lit: lit > 0.0 });
             }
             "heat" => {
                 let (s, temperatures) = place(rest)?;

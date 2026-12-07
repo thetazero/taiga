@@ -13,6 +13,8 @@ pub enum Item {
     Mushroom,
     /// Cut from tall grass, to tie tools together with.
     Fiber,
+    /// Peeled off a birch.
+    BirchBark,
     Hatchet,
     Pick,
     Shovel,
@@ -30,6 +32,11 @@ pub enum Item {
     Flatbread,
     Salt,
     SaltedMushroom,
+    /// Of animals. Hung up, it dries to rawhide.
+    Hide,
+    /// Lets light through. In smoke, it becomes leather.
+    Rawhide,
+    Leather,
     /// Any food that has gone bad.
     Rotten,
 }
@@ -43,6 +50,7 @@ impl Item {
             Item::Berries => "berries",
             Item::Mushroom => "mushroom",
             Item::Fiber => "fiber",
+            Item::BirchBark => "birch bark",
             Item::Hatchet => "hatchet",
             Item::Pick => "stone pick",
             Item::Shovel => "stone shovel",
@@ -57,6 +65,9 @@ impl Item {
             Item::Flatbread => "flatbread",
             Item::Salt => "salt",
             Item::SaltedMushroom => "salted mushroom",
+            Item::Hide => "hide",
+            Item::Rawhide => "rawhide",
+            Item::Leather => "leather",
             Item::Rotten => "rotten food",
         }
     }
@@ -74,6 +85,7 @@ impl Item {
             Item::Berries,
             Item::Mushroom,
             Item::Fiber,
+            Item::BirchBark,
             Item::Hatchet,
             Item::Pick,
             Item::Shovel,
@@ -87,6 +99,9 @@ impl Item {
             Item::Flatbread,
             Item::Salt,
             Item::SaltedMushroom,
+            Item::Hide,
+            Item::Rawhide,
+            Item::Leather,
             Item::Rotten,
         ];
         // What saves used to call it.
@@ -98,7 +113,7 @@ impl Item {
             .or_else(|| Block::named(name).map(Item::Block))
     }
 
-    /// How often it can be used before it's worn out, if it's a tool.
+    /// How often it can be used before it's worn out, if it's a tool, or a torch.
     pub fn durability(self) -> Option<u32> {
         match self {
             // About five trees.
@@ -107,6 +122,8 @@ impl Item {
             Item::Shovel => Some(200),
             Item::Hoe => Some(60),
             Item::Spear => Some(30),
+            // In seconds.
+            TORCH | LIT_TORCH => Some(TORCH_LASTS),
             _ => None,
         }
     }
@@ -199,12 +216,19 @@ meats! {
 pub const HOTBAR: usize = 10;
 /// How many slots there are, starting with the hotbar.
 pub const SLOTS: usize = 40;
+/// One more slot, after those: what's held in the other hand. Nothing gets there by itself.
+pub const OFF_HAND: usize = SLOTS;
+
+pub const TORCH: Item = Item::Block(Block::Torch);
+pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
+/// How long a torch burns, in seconds.
+pub const TORCH_LASTS: u32 = 240;
 
 /// Slots that stay as they are until the player moves things. All of an item is in one slot, however many,
 /// and none are ever zero.
 #[derive(Clone, Debug)]
 pub struct Inventory {
-    slots: [Option<(Item, u32)>; SLOTS],
+    slots: [Option<(Item, u32)>; SLOTS + 1],
     /// Which slot of the hotbar is in hand.
     selected: usize,
     /// How often each kind of tool has been used. Of several, one is used until it's worn out.
@@ -215,17 +239,22 @@ pub struct Inventory {
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self { slots: [None; SLOTS], selected: 0, worn: HashMap::new(), food: HashMap::new() }
+        Self { slots: [None; SLOTS + 1], selected: 0, worn: HashMap::new(), food: HashMap::new() }
     }
 }
 
 impl Inventory {
-    pub fn slots(&self) -> &[Option<(Item, u32)>; SLOTS] {
+    pub fn slots(&self) -> &[Option<(Item, u32)>; SLOTS + 1] {
         &self.slots
     }
 
     fn find(&self, item: Item) -> Option<usize> {
         self.slots.iter().position(|s| s.is_some_and(|s| s.0 == item))
+    }
+
+    /// The first empty slot.
+    fn empty(&self) -> Option<usize> {
+        self.slots[..SLOTS].iter().position(Option::is_none)
     }
 
     pub fn count(&self, item: Item) -> u32 {
@@ -247,8 +276,7 @@ impl Inventory {
         if count == 0 {
             return;
         }
-        let empty = || self.slots.iter().position(Option::is_none);
-        if let Some(i) = self.find(item).or_else(empty) {
+        if let Some(i) = self.find(item).or_else(|| self.empty()) {
             self.slots[i].get_or_insert((item, 0)).1 += count;
             if item.keeps().is_some() {
                 self.food.entry(item).or_default().add(batch);
@@ -257,7 +285,7 @@ impl Inventory {
     }
 
     pub(crate) fn has_room_for(&self, item: Item) -> bool {
-        self.find(item).is_some() || self.slots.contains(&None)
+        self.find(item).is_some() || self.empty().is_some()
     }
 
     /// Put an item in an empty slot. Returns whether that was possible.
@@ -330,10 +358,14 @@ impl Inventory {
         true
     }
 
-    /// Take as much of a food as that, or all there is.
+    /// Take as much of a food, or of hides, as that, or all there is.
     pub(crate) fn take_food(&mut self, item: Item, most: u32) -> Vec<Batch> {
         let count = self.count(item).min(most);
-        let batches = self.food.get(&item).map(|pile| pile.clone().take(count)).unwrap_or_default();
+        let batches = match self.food.get(&item) {
+            Some(pile) => pile.clone().take(count),
+            None if count > 0 => vec![Batch { rot: 0.0, count }],
+            None => Vec::new(),
+        };
         self.take(item, count);
         batches
     }
@@ -390,6 +422,60 @@ impl Inventory {
 
     pub fn held(&self) -> Option<Item> {
         self.slots[self.selected].map(|s| s.0)
+    }
+
+    /// What's in the other hand.
+    pub fn off_hand(&self) -> Option<Item> {
+        self.slots[OFF_HAND].map(|s| s.0)
+    }
+
+    /// Whether it's in either hand.
+    pub fn holds(&self, item: Item) -> bool {
+        [self.held(), self.off_hand()].contains(&Some(item))
+    }
+
+    /// Exchange what's in the two hands.
+    pub fn swap_hands(&mut self) {
+        self.swap(self.selected, OFF_HAND);
+    }
+
+    /// Take the tool or torch that's being used. Returns how often it has been.
+    pub(crate) fn take_used(&mut self, tool: Item) -> Option<u32> {
+        self.take(tool, 1).then(|| self.worn.remove(&tool).unwrap_or(0))
+    }
+
+    /// Light one of the torches in a slot. It stays there, and the others go elsewhere. Returns whether there's one,
+    /// and room.
+    pub(crate) fn light_torch(&mut self, slot: usize) -> bool {
+        let Some((TORCH, count)) = self.slots[slot] else { return false };
+        let (lit, empty) = (self.find(LIT_TORCH), self.empty());
+        if lit.is_none() && count > 1 && empty.is_none() {
+            return false;
+        }
+        let uses = self.take_used(TORCH).unwrap_or(0);
+        if lit.is_none() {
+            let others = self.slots[slot].replace((LIT_TORCH, 1));
+            if let Some(empty) = empty.filter(|_| others.is_some()) {
+                self.slots[empty] = others;
+            }
+        } else {
+            self.add(LIT_TORCH, 1);
+        }
+        self.add_wear(LIT_TORCH, uses);
+        true
+    }
+
+    /// Put out all torches.
+    pub(crate) fn douse_torches(&mut self) {
+        let Some(i) = self.find(LIT_TORCH) else { return };
+        let uses = self.worn.remove(&LIT_TORCH).unwrap_or(0);
+        let count = self.slots[i].take().map_or(0, |s| s.1);
+        if self.find(TORCH).is_some() {
+            self.add(TORCH, count);
+        } else {
+            self.slots[i] = Some((TORCH, count));
+        }
+        self.add_wear(TORCH, uses);
     }
 
     pub fn select(&mut self, i: usize) {
@@ -496,6 +582,12 @@ pub const RECIPES: &[Recipe] = &[
         needs: &[(Item::Block(Block::Snow1), 8)],
     },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Door), 1), needs: &[(PLANKS, 3)] },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::Window), 1),
+        needs: &[(Item::Rawhide, 1), (Item::Stick, 4)],
+    },
+    Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(Item::BirchBark, 1), (Item::Stick, 1)] },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(Item::Stick, 3), (Item::Rock, 1)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },

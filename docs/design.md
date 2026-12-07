@@ -21,10 +21,15 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Holes:** a room can have holes. A hole is a very bad wall: a small one makes a room a bit colder, and a missing wall makes it nearly as cold as outside.
 - **Smoke:** fires make it, and it's seen. It rises: it goes up and out if it can, and otherwise stays in and chokes you. There's no chimney block or check.
 - **Food:** all of it goes bad when it's warm, grain included, and keeps while it's frozen. Drying, smoking and salting preserve it. Drying is slow; it works under a roof in any weather, and rain ruins food hung in the open.
+- **Hides:** hunting gives hide, which dries to rawhide. That makes windows, which let light in but lose heat, or is smoked to leather.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
 - **Dying:** you respawn by your bed. What you carried drops where you died.
 - **Animals:** real populations, simulated simply from afar. They eat, breed, starve and wander, also while you're away. Hunting can empty an area until animals wander in from elsewhere. They eat real plants (grass, moss, lichen, berry shrubs, mushrooms), and in winter, when snow buries those, the twigs and bark of real trees, which are visibly stripped. Far away, plants are only counted, but what was eaten is missing when you get there.
+- **Sleep:** animals sleep. Chipmunks and bears hibernate: they sleep through winter in a burrow, on fat from autumn. Hares don't.
+- **Burrows:** real holes. Only some kinds of animal dig, and a family reuses its burrow. The dug dirt is a mound by the entrance, which is how you spot one. Burrows cave in now and then, more so in rain, which leaves the ground as it was; animals that still live there dig it out again. Holes that the player dug don't cave in. Rats tunnel through dirt into a pantry, but not through planks or stone.
 - **Wolves:** hunt deer and hares, and come for you when they're hungry. They can't chew stone or wood, and a lit fire scares them anywhere.
+- **Torches:** birch bark peeled off a birch, which is stripped for days, and a stick. Lit at a campfire or another torch, they last about 4 minutes, held or on a wall, and rain and snow put them out. They scare wolves, which aren't meant to be the truly scary thing.
+- **Off-hand:** holds anything, while the main hand is used.
 - **Far view:** faraway land is drawn but not simulated.
 - **Land:** moss, pale lichen and low berry shrubs under the trees; bright grass only in clearings and by water. Spruces are narrow spires, pines grow on dry, rocky ground, and larches turn gold and drop their needles. Birches and stunted bog trees have a thin log. There are bogs and dead wood.
 - **Water:** floods what's below its level and never runs out. No currents, unless really simulated. It freezes over into ice in stages, by the heat simulation.

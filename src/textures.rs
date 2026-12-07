@@ -116,6 +116,13 @@ enum Layer {
     StrippedBirch,
     StrippedPine,
     StrippedLarch,
+    Window,
+    Hide,
+    Rawhide,
+    Leather,
+    Bark,
+    TorchIcon,
+    LitTorchIcon,
 }
 
 use Layer::*;
@@ -129,7 +136,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 108] = [
+const LAYERS: [Layer; 115] = [
     Water,
     Stone,
     Gravel,
@@ -238,6 +245,13 @@ const LAYERS: [Layer; 108] = [
     StrippedBirch,
     StrippedPine,
     StrippedLarch,
+    Window,
+    Hide,
+    Rawhide,
+    Leather,
+    Bark,
+    TorchIcon,
+    LitTorchIcon,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -266,7 +280,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::ThickIce => ThickIce,
         Block::Stone => Stone,
         Block::Gravel => Gravel,
-        Block::Dirt => Dirt,
+        Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,
         Block::Grass => pick(GrassTop, GrassSide, Dirt),
         Block::Needles => pick(NeedlesTop, NeedlesSide, Dirt),
         Block::Moss => pick(MossTop, MossSide, Dirt),
@@ -275,6 +289,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Peat => Peat,
         Block::Mud => Mud,
         Block::Clay => Clay,
+        Block::Window => Window,
         Block::RockSalt => RockSalt,
         Block::Snow => Snow,
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
@@ -292,6 +307,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
+        _ if block.torch().is_some() => BirchBark,
         Block::BerryBush => BerryBush,
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
@@ -401,12 +417,15 @@ pub fn icon(item: Item) -> u8 {
         Item::Block(Block::ThinBirchLog) => ThinBirchIcon,
         Item::Block(Block::ThinSpruceLog) => ThinSpruceIcon,
         Item::Block(Block::Crate) => CrateIcon,
+        Item::Block(Block::Torch) => TorchIcon,
+        Item::Block(Block::LitTorch) => LitTorchIcon,
         Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
         Item::Berries => Berries,
         Item::Mushroom => Mushroom,
         Item::Fiber => Fiber,
+        Item::BirchBark => Bark,
         Item::Hatchet => Hatchet,
         Item::Pick => Pick,
         Item::Shovel => Shovel,
@@ -424,6 +443,9 @@ pub fn icon(item: Item) -> u8 {
         Item::Flatbread => Flatbread,
         Item::Salt => Salt,
         Item::SaltedMushroom => SaltedMushroom,
+        Item::Hide => Hide,
+        Item::Rawhide => Rawhide,
+        Item::Leather => Leather,
         Item::Rotten => Rotten,
     };
     layer as u8
@@ -473,6 +495,10 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
         BedIcon => ["", "b       ", "b       ", "bcc    b", "bccGgGgb", "bMMgGgGb", "bBBBBBBb", "b      b"],
         CrateIcon => ["", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB"],
+        // With the fur on, scraped and dried, and smoked.
+        Hide => ["bb    bb", "bBBbbBBb", " BBBBBB ", "  BbBB  ", " BBBBbB ", " BbBBBB ", "bBBbbBBb", "bb    bb"],
+        Rawhide => ["tt    tt", "tccttcct", " cccccc ", "  ctcc  ", " cccctc ", " ctcccc ", "tccttcct", "tt    tt"],
+        Leather => ["hh    hh", "hHHhhHHh", " HHHHHH ", "  HhHH  ", " HHHHhH ", " HhHHHH ", "hHHhhHHh", "hh    hh"],
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         // Slices and wrinkled berries.
@@ -483,6 +509,11 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         SaltedMushroom => ["", "", "", "  mWm   ", " WMmmW  ", " mmWMm  ", "   c    ", "  WcW   "],
         Fiber => ["", " G   G  ", "  G G g ", "  gGGg  ", "  MMMM  ", "  gGGg  ", " g G gG ", " G g  G "],
         Grain => ["", "   y    ", "  yM y  ", "  M yM  ", " y  M y ", " My  yM ", "  M  M  ", ""],
+        Bark => ["", "  cccc  ", " cccscc ", " cccccM ", " bbcccM ", " cccccM ", "  ccsc  ", ""],
+        TorchIcon => ["     cc ", "    cccc", "    ccsc", "    bcc ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        LitTorchIcon => {
+            ["    fF f", "    FFFf", "   fFFcc", "    bcc ", "   bB   ", "  bB    ", " bB     ", " b      "]
+        }
         Flatbread => ["", "", "  MMMM  ", " McMMmM ", "MMMmMMcM", "mMcMMMMm", " mmmmmm ", ""],
         _ => return None,
     })
@@ -539,6 +570,8 @@ fn meat_letter(meat: Meat, cure: Cure, x: i32, y: i32) -> u8 {
 
 fn sprite_color(letter: u8) -> Option<[u8; 3]> {
     Some(match letter {
+        b'f' => [240, 120, 30],
+        b'F' => [255, 214, 100],
         b'b' => [92, 68, 46],
         b'B' => [122, 92, 62],
         b's' => [112, 114, 118],
@@ -556,6 +589,8 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'D' => [98, 50, 34],
         b'n' => [92, 36, 28],
         b'N' => [122, 56, 40],
+        b'h' => [138, 78, 38],
+        b'H' => [170, 102, 52],
         b't' => [204, 168, 104],
         b'v' => [70, 22, 40],
         b'V' => [112, 44, 62],
@@ -850,6 +885,20 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Door => {
             let board = hash01(seed + 3, x / 4, 0);
             shade(rough([140, 100, 62], 0.08), if x % 4 == 3 { 0.6 } else { 0.88 + 0.2 * board })
+        }
+        // Hide that's stretched in a frame of sticks, and laced to it.
+        Window => {
+            let edge = x.min(y).min(15 - x).min(15 - y);
+            let along = if x.min(15 - x) < y.min(15 - y) { y } else { x };
+            match edge {
+                0 | 1 => shade(rough([104, 76, 50], 0.14), if edge == 0 { 0.8 } else { 1.0 }),
+                2 if along % 4 == 1 => [150, 122, 82],
+                2 => rough([196, 164, 112], 0.05),
+                _ => {
+                    let blotch = hash01(seed + 3, x / 3, y / 4) + hash01(seed + 4, (x + 1) / 4, (y + 2) / 3);
+                    shade(rough([232, 204, 152], 0.04), 0.9 + 0.06 * blotch)
+                }
+            }
         }
         Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),
         Char => rough([44, 38, 35], 0.3),

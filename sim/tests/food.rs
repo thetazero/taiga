@@ -321,6 +321,40 @@ fn rack(time: f64, item: Item) -> (Sim, IVec3) {
     (sim, feet)
 }
 
+#[test]
+fn hide_dries_to_rawhide_for_windows_and_is_smoked_to_leather() {
+    let (mut sim, feet) = rack(DAY, Item::Hide);
+    assert_eq!(sim.inventory.count(Item::Hide), 0);
+    wait(&mut sim, 0.52, None);
+    let stored = |sim: &Sim| (sim.crates[&(feet + CRATE)].item, sim.crates[&(feet + CRATE)].pile.count());
+    assert_eq!(stored(&sim), (Item::Rawhide, 5));
+    assert_eq!(Sim::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
+
+    click(&mut sim, feet, 0);
+    assert_eq!(sim.inventory.count(Item::Rawhide), 5);
+    sim.inventory.add(Item::Stick, 4);
+    let window = Item::Block(Block::Window);
+    let recipe = taiga_sim::RECIPES.iter().find(|r| r.makes.0 == window).expect("there's one");
+    assert!(sim.inventory.craft(recipe));
+    assert_eq!(sim.inventory.count(window), 1);
+
+    click(&mut sim, feet, 0);
+    wait(&mut sim, 0.4, Some(feet + IVec3::new(0, 0, 2)));
+    assert_eq!(stored(&sim), (Item::Leather, 4));
+    assert_eq!(Sim::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
+}
+
+#[test]
+fn rain_keeps_hides_from_drying_but_does_not_ruin_them() {
+    let (mut sim, feet) = rack(when(true), Item::Hide);
+    for y in 1..80 {
+        sim.world.set(feet + CRATE + IVec3::Y * y, Block::Air);
+    }
+    wait(&mut sim, 0.1, None);
+    let stored = &sim.crates[&(feet + CRATE)];
+    assert!(stored.item == Item::Hide && stored.dried < 0.01 && stored.pile.rotten() == 0, "{stored:?}");
+}
+
 /// A time in late summer from which it rains, or doesn't, for a while.
 fn when(rainy: bool) -> f64 {
     let (sim, _) = room(0.0);

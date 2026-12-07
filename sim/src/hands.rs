@@ -2,7 +2,7 @@
 
 use crate::chunk::HEIGHT;
 use crate::food::{Batch, HANDFUL};
-use crate::item::Item;
+use crate::item::{Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
 use crate::noise::hash;
 use crate::shape::Part;
@@ -43,6 +43,8 @@ pub struct Hands {
     until_next_use: f32,
     /// The crate or rack that food is being taken from, for as long as the button is held.
     taking_from: Option<IVec3>,
+    /// Whether a birch was peeled, for as long as the button is held.
+    peeled: bool,
     until_next_hit: f32,
     until_dig_sound: f32,
     /// Seconds since the arm began to swing, if it's swinging.
@@ -90,14 +92,15 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
-        Block::Planks | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),
+        Block::Planks | Block::Window | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
         Block::BareBush => (0.6, None),
         _ if block.is_campfire() => (0.6, None),
-        _ if block.is_plant() => (0.05, None),
+        _ if block.is_dug_out() => (0.4, Some((Item::Shovel, 0.15))),
+        _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Item::Shovel, 0.25))),
     }
 }
@@ -106,6 +109,8 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air => vec![],
         _ if block.is_water() || block.is_ice() => vec![],
+        // It's dropped by `drop_torch`, which knows how much of it is left.
+        _ if block.torch().is_some() => vec![],
         // Wild barley is some of the grass that's going to seed.
         Block::TallGrass5 | Block::TallGrassTop5 => {
             vec![(Item::Grain, u32::from(hash(0xBA, p.x, p.z).is_multiple_of(2))), (Item::Fiber, 2)]
@@ -118,7 +123,8 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         Block::RipeBarley => vec![(Item::Grain, 3)],
         _ if block.is_crop() => vec![(Item::Grain, 1)],
-        Block::Soil => vec![(Item::Block(Block::Dirt), 1)],
+        Block::Soil | Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
+        Block::LooseDirt => vec![],
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
@@ -352,6 +358,7 @@ impl Sim {
         for (item, batch) in self.gather(pos, block) {
             self.drop_item(item, batch, pos.as_vec3() + 0.5);
         }
+        self.drop_torch(pos);
     }
 
     /// Remove a block. Returns what it gives.
@@ -381,7 +388,7 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves.
-        let falls = |b: Block| (b.is_plant() && b != Block::Sticks) || b.is_thin_snow();
+        let falls = |b: Block| (b.is_plant() && b != Block::Sticks) || b.is_thin_snow() || b.is_dug_out();
         if !left.is_solid() {
             if self.world.at(above).is_some_and(falls) {
                 self.world.set(above, Block::Air);
@@ -420,34 +427,10 @@ impl Sim {
                 }
                 return;
             }
-            if block.fire() > 0.0
-                && let Some((meat, roast)) = held.and_then(|meat| Some((meat, meat.roasted()?)))
-            {
-                if pressed && self.inventory.take(meat, 1) {
-                    self.inventory.add(roast, 1);
+            for slot in self.hand_slots() {
+                if self.tend(slot, pos, block, pressed) {
+                    return;
                 }
-                return;
-            }
-            if block.fire() > 0.0
-                && let Some(grain) = held.filter(|i| i.is_grain())
-            {
-                if pressed && self.inventory.take(grain, GRAIN_PER_BREAD) {
-                    self.inventory.add(Item::Flatbread, 1);
-                }
-                return;
-            }
-            if block.is_campfire()
-                && let Some(item) = held
-                && let Some(fuel) = item.fuel()
-            {
-                let left = self.fires.get(&pos).map_or(0.0, |left| left.max(0.0));
-                if pressed && left + fuel <= MAX_FUEL && self.inventory.take(item, 1) {
-                    self.fires.insert(pos, left + fuel);
-                    let block = Block::of_fire(left + fuel);
-                    self.world.set(pos, block);
-                    self.block_noise(Sound::Place, block, pos);
-                }
-                return;
             }
             if block.is_litter() && pressed {
                 return self.pick_up(pos);
@@ -464,7 +447,51 @@ impl Sim {
                 return;
             }
         }
-        let Some(item) = held else { return };
+        // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
+        if held.is_some_and(|item| self.use_item(item, target, pressed)) {
+            return;
+        }
+        if pressed {
+            self.hands.peeled = target.is_some_and(|target| self.peel(target.pos));
+            if self.hands.peeled {
+                self.hands.swing = Some(0.0);
+            }
+        }
+        if let Some(item) = self.inventory.off_hand().filter(|_| !self.hands.peeled) {
+            self.use_item(item, target, pressed);
+        }
+    }
+
+    /// Cook what's in a slot at a fire, feed the fire with it, or light a torch. Returns whether it's for that.
+    fn tend(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
+        let Some((item, _)) = self.inventory.slots()[slot] else { return false };
+        if let Some(roast) = item.roasted().filter(|_| block.fire() > 0.0) {
+            if pressed && self.inventory.take(item, 1) {
+                self.inventory.add(roast, 1);
+            }
+            return true;
+        }
+        if block.fire() > 0.0 && item.is_grain() {
+            if pressed && self.inventory.take(item, GRAIN_PER_BREAD) {
+                self.inventory.add(Item::Flatbread, 1);
+            }
+            return true;
+        }
+        if let Some(fuel) = item.fuel().filter(|_| block.is_campfire()) {
+            let left = self.fires.get(&pos).map_or(0.0, |left| left.max(0.0));
+            if pressed && left + fuel <= MAX_FUEL && self.inventory.take(item, 1) {
+                self.fires.insert(pos, left + fuel);
+                let block = Block::of_fire(left + fuel);
+                self.world.set(pos, block);
+                self.block_noise(Sound::Place, block, pos);
+            }
+            return true;
+        }
+        self.use_torch(slot, pos, block, pressed)
+    }
+
+    /// Use an item that's in either hand. Returns whether it's of use here.
+    fn use_item(&mut self, item: Item, target: Option<Target>, pressed: bool) -> bool {
         if let Some(food) = item.food() {
             if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
@@ -491,12 +518,20 @@ impl Sim {
                 self.inventory.take(item, 1);
                 self.block_noise(Sound::Place, Block::Soil, target.pos);
             }
+        } else if let (TORCH | LIT_TORCH, Some(target)) = (item, target) {
+            // Not a row of them.
+            if pressed {
+                self.place_torch(item, target);
+            }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             self.place(block, target);
+        } else {
+            return false;
         }
+        true
     }
 
-    /// Put the food in hand in a crate or on a rack, or else take some: more as long as the button is held.
+    /// Put the food or hides in hand in a crate or on a rack, or else take some: more as long as the button is held.
     fn use_stored(&mut self, p: IVec3, block: Block, pressed: bool) {
         if pressed {
             self.hands.taking_from = None;
@@ -527,9 +562,10 @@ impl Sim {
         if block == Block::Snow1 {
             return self.place_layer(target);
         }
-        let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
+        let gives_way = |b: Block| b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
+        let replaces = self.world.at(target.pos).is_some_and(gives_way);
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow();
+        let room = |b: Block| b == Block::Air || b.is_water() || gives_way(b);
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return;
         }

@@ -2,11 +2,12 @@
 
 use crate::light::Level;
 use crate::mesh::{FACES, Lit, Vertex, add_box};
-use crate::textures;
+use crate::{hand, textures};
 use glam::{IVec3, Vec3};
 use std::cmp::Reverse;
 use taiga_sim::heat::lets_air_by;
 use taiga_sim::noise::hash01;
+use taiga_sim::shape;
 use taiga_sim::{Block, Sim, TICK};
 
 /// How far off flames are drawn, in blocks, and sparks.
@@ -22,18 +23,60 @@ fn fires(sim: &Sim, eye: Vec3, seen: f32) -> impl Iterator<Item = IVec3> {
     sim.fires.keys().copied().filter(burns)
 }
 
-/// The boxes that flames are in. The shader draws what's in them.
-pub fn paint(sim: &Sim, eye: Vec3) -> Vec<Vertex> {
-    let mut fires: Vec<_> = fires(sim, eye, SEEN).collect();
+/// How big the flames of torches are, next to a campfire's.
+const TORCH_SIZE: f32 = 0.36;
+const HELD_SIZE: f32 = 0.24;
+
+/// Flames, in a box.
+struct Flame {
+    /// Where the corner of the block would be if it were a campfire as small as this.
+    corner: Vec3,
+    /// How high they are, 0 to 1.
+    high: f32,
+    /// How big, next to a campfire's.
+    size: f32,
+    /// Whether they're in the player's hand, where nothing hides them.
+    held: bool,
+}
+
+impl Flame {
+    fn of_torch(tip: Vec3, high: f32, held: bool) -> Self {
+        // From inside of the bark.
+        let size = if held { HELD_SIZE } else { TORCH_SIZE };
+        let corner = tip - Vec3::new(0.5, 0.3, 0.5) * size;
+        Self { corner, high, size, held }
+    }
+}
+
+/// The boxes that flames are in, `t` (0 to 1) of the way from the last tick to this one. The shader draws what's in
+/// them.
+pub fn paint(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
+    let campfire = |p: IVec3| Flame { corner: p.as_vec3(), high: sim.flames(p), size: 1.0, held: false };
+    let mut flames: Vec<_> = fires(sim, eye, SEEN).map(campfire).collect();
+    for (p, placed) in sim.torches.iter().filter(|(p, _)| p.as_vec3().distance(eye) < SEEN) {
+        if let Some(torch) = sim.world.at(*p).and_then(Block::torch).filter(|t| t.lit) {
+            let (foot, turn) = shape::torch_pose(torch);
+            let tip = p.as_vec3() + foot + turn * Vec3::Y * shape::TORCH_TIP;
+            flames.push(Flame::of_torch(tip, placed.flame(), false));
+        }
+    }
     // Farthest first, so that nearer ones go on top.
-    fires.sort_by_key(|p| Reverse((p.as_vec3().distance_squared(eye) * 16.0) as i32));
+    flames.sort_by_key(|f| Reverse((f.corner.distance_squared(eye) * 16.0) as i32));
+    let look = sim.look_direction();
+    let right = look.cross(Vec3::Y).normalize();
+    let up = right.cross(look);
+    flames.extend(hand::torch_tips(sim, t).into_iter().map(|tip| {
+        let tip = eye + right * tip.x + up * tip.y - look * tip.z;
+        Flame::of_torch(tip, sim.held_flame(), true)
+    }));
     let mut out = Vec::new();
-    for fire in fires {
-        let high = (sim.flames(fire) * 255.0).ceil() as u8;
+    for flame in flames {
+        let [high, size] = [flame.high, flame.size].map(|v| (v * 255.0).ceil() as u8);
         for (face, right, up, _) in FACES {
             out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
                 let [x, y, z] = (face + right * r + up * u).to_array().map(|side| u8::from(side > 0));
-                Vertex { pos: fire.as_vec3().to_array(), tex: [x, y, z, high], level: [0; 4] }
+                let level = [size, if flame.held { 255 } else { 0 }, 0, 0];
+                Vertex { pos: flame.corner.to_array(), tex: [x, y, z, high], level }
             }));
         }
     }

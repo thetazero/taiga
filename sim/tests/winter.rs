@@ -524,6 +524,8 @@ fn the_prepared_live_through_winter() {
     let (home, shed) = (sim.player.pos, feet + IVec3::X * 10);
     for (x, y, z) in (-2..=2).flat_map(|x| (-1..=2).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
         let wall = IVec3::new(x, 0, z).abs().max_element() == 2 || y == -1 || y == 2;
+        // Or the roof would collapse.
+        let wall = wall || (x, z) == (0, 1);
         sim.world.set(shed + IVec3::new(x, y, z), if wall { Block::SpruceLog } else { Block::Air });
     }
     let larder = shed + IVec3::X;

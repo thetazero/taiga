@@ -157,7 +157,7 @@ impl World {
         for (x, y, z, block) in grown {
             chunk.set(x, y, z, block);
         }
-        // One for all of it, as with snow.
+        // One for all of it: the middle, as chunks around it needn't be drawn anew.
         self.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), false);
     }
 

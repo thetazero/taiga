@@ -316,6 +316,18 @@ impl World {
         }
     }
 
+    /// Take the bark off a birch, as if an animal had eaten it. `p` is where it's seen to be missing. Returns whether
+    /// there was any.
+    pub(crate) fn peel(&mut self, p: IVec3) -> bool {
+        let Some(tree) = self.tree_at(p).filter(|t| matches!(t.species, Species::Birch)) else { return false };
+        let bottom = IVec3::new(tree.x, tree.y + 1, tree.z);
+        if p.y > bottom.y + 1 || self.buried(p) == 8 || self.forage.is_stripped(bottom) {
+            return false;
+        }
+        self.eat(bottom, true);
+        true
+    }
+
     /// Eat what `forage_near` found.
     pub(crate) fn eat(&mut self, p: IVec3, is_tree: bool) {
         self.forage.bitten.insert(p, (is_tree, self.grass_age));

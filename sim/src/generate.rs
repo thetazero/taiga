@@ -2,6 +2,7 @@
 //! A chunk depends only on the seed and its position.
 
 use crate::Block;
+use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::noise::{fractal, hash, hash01, noise, smoothstep};
 use glam::IVec3;
@@ -17,7 +18,7 @@ const TREE_REACH: i32 = 3;
 const STICKS: f32 = 0.05;
 
 /// Above this much over the water, steep ground is bare rock.
-const ROCKY: i32 = 14;
+pub(crate) const ROCKY: i32 = 14;
 /// Roughly how far over the water it's too high for trees.
 const TREE_LINE: f32 = 78.0;
 
@@ -215,6 +216,29 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             }
             for y in top + 1..=WATER_LEVEL {
                 chunk.set(x, y, z, Block::Water);
+            }
+        }
+    }
+
+    // Before anything grows, so that nothing does where the ground is gone.
+    for cave in caves::near(seed, ox, oz, SIZE) {
+        for (&(x, z), hollow) in &cave.hollows {
+            let (cx, cz) = (x - ox, z - oz);
+            if !(0..SIZE).contains(&cx) || !(0..SIZE).contains(&cz) {
+                continue;
+            }
+            let top = &mut tops[(cx * SIZE + cz) as usize];
+            for y in hollow.floor..=hollow.ceiling.max(if hollow.open { *top } else { 0 }) {
+                chunk.set(cx, y, cz, Block::Air);
+            }
+            if hollow.open {
+                *top = (*top).min(hollow.floor - 1);
+                continue;
+            }
+            let (floor, lying) = caves::floor(seed, x, z);
+            chunk.set(cx, hollow.floor - 1, cz, floor);
+            if let Some(lying) = lying {
+                chunk.set(cx, hollow.floor, cz, lying);
             }
         }
     }

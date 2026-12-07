@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use taiga_sim::{ChunkPos, HOTBAR, Input, Sim, TICK};
+use taiga_sim::{ChunkPos, HOTBAR, Input, OFF_HAND, Sim, TICK};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -195,6 +195,9 @@ impl App {
             Action::Leave => match self.save() {
                 Ok(()) => {
                     self.file = None;
+                    if let Some(screen) = &mut self.screen {
+                        screen.renderer.thermal.on = false;
+                    }
                     self.show(Page::Main, None);
                 }
                 Err(error) => self.show(Page::Paused, Some(error)),
@@ -334,6 +337,18 @@ impl App {
         self.sim.inventory.select(i);
     }
 
+    /// Exchange what's in the two hands, or with the inventory open, put what's pointed at in the off-hand.
+    fn swap_hands(&mut self) {
+        let layout = self.layout();
+        if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
+            if let Some(from) = open.moving.take().or_else(|| layout.slot_at(open.cursor)) {
+                self.sim.inventory.swap(from, OFF_HAND);
+            }
+        } else {
+            self.sim.inventory.swap_hands();
+        }
+    }
+
     fn click(&mut self, button: MouseButton, pressed: bool, event_loop: &ActiveEventLoop) {
         if !pressed {
             self.buttons.remove(&button);
@@ -466,9 +481,15 @@ impl App {
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
             KeyCode::Enter if self.sim.won => self.sim.carry_on(),
+            KeyCode::KeyT => {
+                if let Some(Screen { renderer, .. }) = &mut self.screen {
+                    renderer.thermal.on = !renderer.thermal.on;
+                }
+            }
             KeyCode::KeyE if self.sim.death.is_none() && !self.sim.won && self.sim.sleep.is_none() => {
                 self.open_inventory();
             }
+            KeyCode::KeyF => self.swap_hands(),
             _ if digits.contains(&key) => {
                 let i = digits.iter().position(|&d| d == key).expect("it's in there");
                 self.digit(i);

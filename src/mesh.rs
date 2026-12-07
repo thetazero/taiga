@@ -5,7 +5,7 @@ use crate::{crates, textures};
 use glam::{IVec3, Mat3, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use taiga_sim::block::{Bed, THIN_LOG};
+use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
@@ -18,7 +18,8 @@ pub struct Vertex {
     pub pos: [f32; 3],
     /// Texture u and v (0 to 16), texture layer, brightness (0 to 255).
     pub tex: [u8; 4],
-    /// Daylight and firelight, and how much of an animal is red (0 to 255). Smoke's third is alpha.
+    /// Daylight and firelight, and how much of an animal is red (0 to 255). Smoke's third is alpha. The fourth is
+    /// how much warmth of its own it has, up to a body's.
     pub level: [u8; 4],
 }
 
@@ -165,7 +166,7 @@ pub fn of_block(world: &World, at: IVec3) -> Vec<Vertex> {
 /// A chunk's blocks plus one more block on each side.
 struct Padded {
     blocks: Vec<Block>,
-    /// The highest solid block of each column, and the highest that shades what's under it.
+    /// The highest solid block or torch of each column, and the highest that shades what's under it.
     tops: Vec<i32>,
     shade: Vec<i32>,
     light: Light,
@@ -184,7 +185,9 @@ impl Padded {
                 let (x, z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
                 blocks.extend((0..HEIGHT).map(|y| chunk.get(x, y, z)));
                 let top = chunk.top(x, z);
-                tops.push(top);
+                // Torches can be high up on a wall that's in another column.
+                let torch = (top + 1..HEIGHT).rev().find(|&y| chunk.get(x, y, z).torch().is_some());
+                tops.push(torch.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| chunk.get(x, y, z).blocks_light()).unwrap_or(0));
             }
         }
@@ -239,6 +242,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if buried > 0 {
         add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
     }
+    if let Some(torch) = block.torch() {
+        return add_torch(mesh, blocks, origin, p, torch);
+    }
     if block.is_campfire() {
         return add_campfire(mesh, blocks, origin, p, block);
     }
@@ -261,8 +267,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Crate {
         return add_crate(mesh, blocks, origin, p);
     }
-    if block == Block::Rack || block.in_fence() {
-        return add_wood(mesh, blocks, origin, p, block, buried > 0);
+    if block == Block::Rack || block.in_fence() || block.is_dug_out() {
+        return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
     if block.is_thin_log() {
         return add_thin_log(mesh, blocks, origin, p, block);
@@ -294,6 +300,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             } else {
                 corner_light(blocks, p + out, out, right * r, up * u).times(face_light)
             };
+            let lit = if block == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
             let [a, b] = [pixels(r > 0), pixels(u < 0)];
             lit.vertex(pos, if across { [b, a, layer] } else { [a, b, layer] })
         });
@@ -310,6 +317,12 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
 }
 
+/// How the face of a window is lit, if there's this much light in it: it shines through.
+fn shining(lit: Lit, within: Level) -> Lit {
+    let level = Level { sky: lit.level.sky.max(within.sky), fire: lit.level.fire.max(within.fire) };
+    Lit { shade: lit.shade.max(0.85), level }
+}
+
 /// Where one end of a texture is: the first or the last.
 fn pixels(last: bool) -> u8 {
     if last { GRID as u8 } else { 0 }
@@ -323,9 +336,7 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
     for (out, right, up, face_light) in FACES {
         let next = p + out;
         let front = blocks.get(next);
-        // Snow in the next chunk may change without this one being drawn anew.
-        let in_chunk = (0..SIZE).contains(&next.x) && (0..SIZE).contains(&next.z);
-        let hidden = front.is_opaque() || (in_chunk && front.is_thin_snow() && front.height() >= height);
+        let hidden = front.is_opaque() || (front.is_thin_snow() && front.height() >= height);
         if out == IVec3::NEG_Y || (out != IVec3::Y && hidden) {
             continue;
         }
@@ -544,13 +555,13 @@ fn add_chopped_log(mesh: &mut Mesh, blocks: &Padded, at: IVec3, p: IVec3, block:
     );
 }
 
-/// Fences, gates and racks, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
-fn add_wood(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
+/// Fences, gates, racks and mounds, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
+fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
-    let (wood, snow) = (textures::layer(Block::Fence, 0), textures::layer(Block::Snow, 0));
+    let (layer, snow) = (textures::layer(block, 0), textures::layer(Block::Snow, 0));
     for Part { min, max, capped } in shape::parts(block, origin + p, |to| blocks.get(p + to)) {
-        add_box(&mut mesh.solid, min, max, wood, light, |p| base + p);
+        add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
         if capped && snowy {
             let (min, max) = (min.with_y(max.y), max + Vec3::Y * shape::CAP);
             let wider = Vec3::new(0.01, 0.0, 0.01);
@@ -609,6 +620,26 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
             };
             add(burnt, piece.to, 0.9, end, light);
         }
+    }
+}
+
+/// A torch. Its flame is drawn by `flames.rs`.
+fn add_torch(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, torch: Torch) {
+    let (foot, turn) = shape::torch_pose(torch);
+    let base = (origin + p).as_vec3() + foot;
+    torch_boxes(&mut mesh.solid, torch.lit, plain_light(blocks, p), |p| base + turn * p);
+}
+
+/// A torch, from the middle of its bottom, upright.
+pub fn torch_boxes(out: &mut Vec<Vertex>, lit: bool, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let layers = [textures::layer(Block::SpruceLog, 0), textures::layer(Block::BirchLog, 0)];
+    for ((min, max), layer) in shape::TORCH.into_iter().zip(layers) {
+        add_box(out, min, max, layer, light, &place);
+    }
+    // Its end glows.
+    if lit {
+        let (min, max) = (Vec3::new(-0.06, shape::TORCH_TIP, -0.06), Vec3::new(0.06, shape::TORCH_TIP + 0.02, 0.06));
+        add_box(out, min, max, textures::EMBERS, light, &place);
     }
 }
 
@@ -746,7 +777,9 @@ fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
     if out.y != 0 || ahead == 0.0 {
         return 1.0;
     }
-    ((ahead - here) * 12.0 + 0.75).clamp(0.45, 1.0)
+    // So bright, it's right there: a torch on that wall.
+    let least = 0.45 + 0.55 * ((here - 0.5) / 0.35).clamp(0.0, 1.0);
+    ((ahead - here) * 12.0 + 0.75).clamp(least, 1.0)
 }
 
 #[cfg(test)]

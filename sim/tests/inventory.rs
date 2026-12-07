@@ -1,4 +1,4 @@
-use taiga_sim::{Block, HOTBAR, Inventory, Item, SLOTS, Sim};
+use taiga_sim::{Block, HOTBAR, Inventory, Item, OFF_HAND, SLOTS, Sim};
 
 const CLAY: Item = Item::Block(Block::Clay);
 
@@ -53,7 +53,7 @@ fn saving_keeps_slots() {
     let loaded = Sim::load(&old, 1).unwrap().inventory;
     assert_eq!(loaded.slots()[..2], [Some((CLAY, 200)), Some((Item::Stick, 3))]);
 
-    for wrong in ["slot 40 3 stick", "slot 9 3 stick", "slot 1 0 stick", "slot 1 3 clay"] {
+    for wrong in ["slot 41 3 stick", "slot 9 3 stick", "slot 1 0 stick", "slot 1 3 clay"] {
         assert!(Sim::load(&save.replace("slot 25 3 stick", wrong), 1).is_err(), "{wrong}");
     }
 }
@@ -69,6 +69,10 @@ fn things_are_sent_to_and_from_the_hotbar() {
     assert_eq!(inventory.slots()[HOTBAR + 1], Some((Item::Rock, 3)));
     inventory.send_across(HOTBAR + 1);
     assert_eq!((inventory.slots()[0], inventory.slots()[HOTBAR + 1]), (Some((Item::Rock, 3)), None));
+    // From the off-hand too.
+    inventory.swap(0, OFF_HAND);
+    inventory.send_across(OFF_HAND);
+    assert_eq!((inventory.slots()[0], inventory.off_hand()), (Some((Item::Rock, 3)), None));
 
     // In a full hotbar, it takes the place of what's in hand.
     let blocks = [Block::Clay, Block::Dirt, Block::Stone, Block::Grass, Block::Mud, Block::Planks, Block::Moss];

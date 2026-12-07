@@ -32,6 +32,12 @@ struct Globals {
     weather_corner: vec4f,
     // Where `cover` starts along x and z, and the texture of thin ice in z.
     cover_corner: vec4f,
+    // The section that thermal vision is around in xyz, and whether it's on.
+    thermal: vec4i,
+    // The temperature outdoors at the eye, and the height above which it gets colder.
+    outdoor_heat: vec4f,
+    // How bright the torch in the player's hand is, 0 to 1, in x.
+    torch: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -43,6 +49,8 @@ struct Globals {
 // How much snow lies on open ground, 0 to 1, at four heights; then, in the second half, how thick ice is on water of
 // three depths, and how much snow lies on it.
 @group(0) @binding(5) var cover: texture_2d<f32>;
+// How warm cells are, in two bytes, and how much what's seen of them is like the air at it instead. Alpha is 0 outdoors.
+@group(0) @binding(6) var warmth: texture_3d<f32>;
 // What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
 
@@ -137,6 +145,86 @@ fn sky(direction: vec3f) -> vec3f {
     return mix(color, snow_color(), snow_veil(seen));
 }
 
+fn is_thermal() -> bool {
+    return globals.thermal.w != 0;
+}
+
+// What a temperature looks like in thermal vision.
+fn thermal_color(temperature: f32) -> vec3f {
+    var at = array<f32, 9>(-40.0, -20.0, -8.0, 2.0, 10.0, 18.0, 26.0, 36.0, 60.0);
+    var colors = array<vec3f, 9>(
+        vec3f(0.06, 0.07, 0.3),
+        vec3f(0.12, 0.24, 0.72),
+        vec3f(0.1, 0.58, 0.8),
+        vec3f(0.2, 0.7, 0.35),
+        vec3f(0.8, 0.82, 0.2),
+        vec3f(0.98, 0.58, 0.1),
+        vec3f(0.9, 0.2, 0.1),
+        vec3f(1.0, 0.62, 0.55),
+        vec3f(1.0, 1.0, 0.95),
+    );
+    var color = colors[0];
+    for (var i = 1; i < 9; i++) {
+        color = mix(color, colors[i], clamp((temperature - at[i - 1]) / (at[i] - at[i - 1]), 0.0, 1.0));
+    }
+    return pow(color, vec3f(2.2));
+}
+
+fn outdoor_temperature(y: f32) -> f32 {
+    let base = globals.outdoor_heat.y;
+    return globals.outdoor_heat.x - 0.06 * (max(y - base, 0.0) - max(globals.eye.y - base, 0.0));
+}
+
+// The temperature in a cell, and how much what's seen of it is like the air at it instead.
+fn warmth_in(pos: vec3f) -> vec2f {
+    let cell = vec3i(floor(pos));
+    let section = (cell >> vec3u(4u)) - globals.thermal.xyz;
+    if all(section >= vec3i(-4)) && all(section < vec3i(4)) {
+        let stored = textureLoad(warmth, cell & vec3i(127), 0);
+        if stored.a > 0.5 {
+            return vec2f(dot(stored.rg, vec2f(255.0, 255.0 / 256.0)) - 128.0, stored.b);
+        }
+    }
+    return vec2f(outdoor_temperature(pos.y), 1.0);
+}
+
+// The temperature of a surface.
+fn surface_temperature(pos: vec3f, normal: vec3f) -> f32 {
+    let inside = warmth_in(pos - normal * 0.02);
+    let air = warmth_in(pos + normal * 0.6);
+    return mix(inside.x, air.x, inside.y * step(inside.y, 0.99));
+}
+
+fn thermal_sky(direction: vec3f) -> vec3f {
+    let low = outdoor_temperature(globals.eye.y);
+    return thermal_color(low - 25.0 * pow(clamp(direction.y, 0.0, 1.0), 0.5));
+}
+
+// `detail` is how bright it is otherwise, 0 to 1, for shapes to be seen. Snow in the air still hides what's far.
+fn thermal_look(temperature: f32, detail: f32, from_eye: vec3f, veil: f32) -> vec3f {
+    let color = thermal_color(temperature) * mix(0.4, 1.05, detail);
+    if globals.underwater != 0u {
+        let around = thermal_color(max(outdoor_temperature(globals.eye.y), 0.0));
+        return mix(color, around * 0.5, 1.0 - exp(-length(from_eye) * 0.16));
+    }
+    let distance = length(from_eye.xz) / globals.far_distance;
+    let fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
+    return mix(color, thermal_sky(normalize(from_eye)), max(fog, veil));
+}
+
+fn brightness(rgb: vec3f) -> f32 {
+    return sqrt(clamp(dot(rgb, vec3f(0.3, 0.6, 0.1)), 0.0, 1.0));
+}
+
+// How a block, or something as small, looks in thermal vision.
+fn thermal_block(in: BlockVertex, pos: vec3f, normal: vec3f, rgb: vec3f) -> vec3f {
+    var temperature = mix(surface_temperature(pos, normal), 34.0, in.heat);
+    if in.layer == globals.ember_layer || in.layer == globals.ember_layer + 1u {
+        temperature = 60.0;
+    }
+    return thermal_look(temperature, in.light * mix(0.45, 1.1, brightness(rgb)), in.from_eye, in.veil);
+}
+
 struct BlockVertex {
     @builtin(position) clip: vec4f,
     @location(0) from_eye: vec3f,
@@ -150,6 +238,8 @@ struct BlockVertex {
     @location(5) @interpolate(perspective, centroid) veil: f32,
     // Of smoke. Of animals, how much is red, 0 to 1.
     @location(6) @interpolate(flat) alpha: f32,
+    // How much warmth of its own it has, up to a body's, 0 to 1.
+    @location(7) @interpolate(flat) heat: f32,
 }
 
 @vertex
@@ -163,6 +253,7 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     out.level = level.xy;
     out.veil = snow_veil(out.from_eye);
     out.alpha = level.z;
+    out.heat = level.w;
     return out;
 }
 
@@ -180,6 +271,7 @@ fn held_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) le
     out.layer = tex.z;
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
+    out.heat = level.w;
     return out;
 }
 
@@ -208,7 +300,8 @@ fn add_smoke(color: vec3f, distance: f32) -> vec3f {
     // It doesn't go on past the walls.
     let hidden = globals.breath.z * (1.0 - exp(-min(distance, 6.0) * 0.4));
     let day = globals.outdoors * globals.outdoors * globals.daylight.rgb;
-    let fire = globals.breath.w * globals.breath.w * SMOKE_FIRELIGHT;
+    let fire_here = fire_level(globals.breath.w, vec3f(0.0));
+    let fire = fire_here * fire_here * SMOKE_FIRELIGHT;
     return mix(color, SMOKE * (DARKNESS + day + fire), hidden);
 }
 
@@ -248,6 +341,12 @@ fn normal_of(from_eye: vec3f) -> vec3f {
     return select(n, -n, dot(n, from_eye) > 0.0);
 }
 
+// How much firelight reaches something, 0 to 1, with that of a torch in the player's hand. It's so near the eye that
+// whatever is seen is lit by it.
+fn fire_level(level: f32, from_eye: vec3f) -> f32 {
+    return max(level, sqrt(globals.torch.x) * 0.9 * max(1.0 - length(from_eye) / 12.0, 0.0));
+}
+
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {
     if in.layer == globals.ember_layer || in.layer == globals.ember_layer + 1u {
         // Each pixel glows brighter and dimmer by itself.
@@ -257,7 +356,8 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
         return add_smoke(color * (1.0 + 0.35 * glow), length(in.from_eye));
     }
     // Squared because the light values were chosen by eye, not linear.
-    let level = in.level * in.level;
+    let fire = fire_level(in.level.y, in.from_eye);
+    let level = vec2f(in.level.x * in.level.x, fire * fire);
     let light = in.light * in.light * mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x)
         + sqrt(in.light) * level.y * FIRELIGHT * flicker();
     return add_fog(color * light, in.from_eye, in.level.x, in.veil);
@@ -371,6 +471,9 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
     if hash(floor(in.uv * 16.0) + 3.5) < in.alpha {
         rgb = mix(rgb, BLOOD, 0.8);
     }
+    if is_thermal() {
+        return Sampled(vec4f(thermal_block(in, globals.eye + in.from_eye, normal, rgb * broken), 1.0), samples);
+    }
     return Sampled(vec4f(shade(in, rgb * broken), 1.0), samples);
 }
 
@@ -379,6 +482,10 @@ fn held_fragment(in: BlockVertex) -> @location(0) vec4f {
     let color = textureSample(textures, texture_sampler, in.uv, in.layer);
     if color.a < 0.5 {
         discard;
+    }
+    if is_thermal() {
+        // It's as warm as the air where the eye is.
+        return vec4f(thermal_block(in, globals.eye, vec3f(0.0), color.rgb), 1.0);
     }
     return vec4f(shade(in, color.rgb), 1.0);
 }
@@ -392,6 +499,12 @@ fn water_fragment(in: BlockVertex) -> Sampled {
     let samples = near_samples(in.clip, in.from_eye, 0.0);
     if samples == 0u {
         discard;
+    }
+    if is_thermal() {
+        // Warmth doesn't show through it.
+        let found = surface_temperature(globals.eye + in.from_eye, normal);
+        let temperature = select(max(found, 0.0), min(found, 0.0), in.layer == u32(globals.cover_corner.z));
+        return Sampled(vec4f(thermal_look(temperature, in.light * 0.8, in.from_eye, in.veil), 1.0), samples);
     }
     let direction = normalize(in.from_eye);
     var alpha = color.a;
@@ -419,13 +532,16 @@ struct FlameVertex {
     @location(2) @interpolate(flat) veil: f32,
     // How high the flames are, 0 to 1.
     @location(3) @interpolate(flat) high: f32,
+    // How big they are, next to a campfire's, and whether they're in the player's hand.
+    @location(4) @interpolate(flat) size_and_held: vec2f,
 }
 
 // `corner` is which corner of the box it is: 0 or 1 along each axis. In w, it's how high the flames are, 0 to 255.
 @vertex
-fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u) -> FlameVertex {
+fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u, @location(2) size_and_held: vec4f) -> FlameVertex {
     var out: FlameVertex;
-    let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0;
+    let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0 * size_and_held.x;
+    out.size_and_held = size_and_held.xy;
     out.clip = globals.view_proj * vec4f(pos, 1.0);
     out.from_eye = pos - globals.eye;
     out.block = block;
@@ -488,8 +604,9 @@ fn flame_color(heat: f32) -> vec3f {
 @fragment
 fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     // In voxels, all along.
-    let start = (globals.eye - in.block) * 16.0;
-    let ray = in.from_eye * 16.0;
+    let voxels = 16.0 / in.size_and_held.x;
+    let start = (globals.eye - in.block) * voxels;
+    let ray = in.from_eye * voxels;
     let inverse = 1.0 / select(ray, vec3f(1e-5), abs(ray) < vec3f(1e-5));
     let sides = min((FLAMES_FROM - start) * inverse, (FLAMES_TO - start) * inverse);
     var t = max(max(sides.x, max(sides.y, sides.z)), 0.0);
@@ -498,7 +615,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     for (var i = 0; i < 4; i++) {
         depth = min(depth, textureLoad(depths, vec2i(in.clip.xy), i));
     }
-    let end = min(in.clip.z / max(depth, 1e-7), 1.0);
+    let end = select(min(in.clip.z / max(depth, 1e-7), 1.0), 1.0, in.size_and_held.y > 0.5);
 
     let seed = vec3i(i32(in.block.x) * 37 & 1023, 0, i32(in.block.z) * 37 & 1023);
     let way = sign(inverse);
@@ -527,6 +644,9 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     if alpha <= 0.0 {
         discard;
     }
+    if is_thermal() {
+        return vec4f(thermal_color(60.0), alpha * (1.0 - in.veil));
+    }
     return vec4f(add_smoke(color / alpha * 1.1, length(in.from_eye)), alpha * (1.0 - in.veil));
 }
 
@@ -536,14 +656,16 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let pixel = floor(in.uv * 8.0);
     let lump = hash(pixel + 0.5) * 0.35;
     let thick = clamp(1.15 - length((pixel + 0.5) / 4.0 - 1.0) - lump, 0.0, 1.0);
-    let level = in.level * in.level;
+    let fire = fire_level(in.level.y, in.from_eye);
+    let level = vec2f(in.level.x * in.level.x, fire * fire);
     let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
     return vec4f(add_fog(SMOKE * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
 }
 
 @fragment
 fn rain_fragment(in: BlockVertex) -> @location(0) vec4f {
-    let level = in.level * in.level;
+    let fire = fire_level(in.level.y, in.from_eye);
+    let level = vec2f(in.level.x * in.level.x, fire * fire);
     let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
     return vec4f(add_fog(vec3f(0.62, 0.68, 0.75) * light, in.from_eye, in.level.x, in.veil), in.alpha);
 }
@@ -608,6 +730,15 @@ fn far_fragment(in: FarVertex) -> Sampled {
         let frozen = rgb * SUNLIGHT * globals.daylight.rgb;
         color = mix(mirror_sky(frozen, normalize(in.from_eye), 1.0), frozen, carries);
     }
+    if is_thermal() {
+        var temperature = outdoor_temperature(globals.eye.y + in.from_eye.y);
+        if in.color.a < 0.5 && ice_at((globals.eye + in.from_eye).xz)[min(kind, 2u)] < 0.02 {
+            temperature = max(temperature, 0.0);
+        }
+        // Like blocks, whose sides are darker too.
+        let detail = mix(0.6, 1.0, brightness(mix(rgb, white, snowy)));
+        return Sampled(vec4f(thermal_look(temperature, detail, in.from_eye, in.veil), 1.0), samples);
+    }
     return Sampled(vec4f(add_fog(color, in.from_eye, 1.0, in.veil), 1.0), samples);
 }
 
@@ -628,6 +759,10 @@ fn sky_vertex(@builtin(vertex_index) i: u32) -> SkyVertex {
 
 @fragment
 fn sky_fragment(in: SkyVertex) -> @location(0) vec4f {
+    if is_thermal() {
+        let direction = normalize(in.direction.xyz / in.direction.w);
+        return vec4f(thermal_sky(direction), 1.0);
+    }
     return vec4f(add_smoke(sky(normalize(in.direction.xyz / in.direction.w)), 1000.0), 1.0);
 }
 
@@ -695,7 +830,7 @@ fn frost_time(p: vec2f, inward: f32) -> f32 {
 // The breath, as how much it hides: a puff that starts below the middle, then rises, spreads and fades.
 fn breath(p: vec2f) -> f32 {
     let age = globals.breath.y / 0.7;
-    if age > 1.0 || globals.underwater != 0u {
+    if age > 1.0 || globals.underwater != 0u || is_thermal() {
         return 0.0;
     }
     let puff = p - vec2f(0.03 * age, 0.3 - 0.16 * age);

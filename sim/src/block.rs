@@ -98,7 +98,9 @@ blocks! {
     BedHeadWest = "head of a bed to the west",
     /// For food. What's in it is in `Sim::crates`.
     Crate = "crate",
-    /// To hang food on, for smoking. That's in `Sim::crates` too.
+    /// Rawhide in a frame. Light gets through, but it can't be seen through.
+    Window = "rawhide window",
+    /// To hang food and hides on, to dry or in smoke. That's in `Sim::crates` too.
     Rack = "rack",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
@@ -155,12 +157,28 @@ blocks! {
     SnowyGrass7 = "snowy grass in 7 snow layers",
     /// For sowing, and only made with a hoe.
     Soil = "tilled soil",
+    /// What animals dug out of a burrow: the heap, and what's strewn around it.
+    Mound = "mound of dirt",
+    LooseDirt = "loose dirt",
     /// Stages of growth, in order.
     Barley1 = "sprouting barley",
     Barley2 = "young barley",
     Barley3 = "green barley",
     RipeBarley = "ripe barley",
     FrozenBarley = "frozen barley",
+    /// A torch, by where what it's on is: below, or to one of the `WAYS`. The first is also the item. How long it still
+    /// burns is in `Sim::torches`.
+    Torch = "torch",
+    TorchNorth = "torch on a wall to the north",
+    TorchEast = "torch on a wall to the east",
+    TorchSouth = "torch on a wall to the south",
+    TorchWest = "torch on a wall to the west",
+    /// The same, burning.
+    LitTorch = "lit torch",
+    LitTorchNorth = "lit torch on a wall to the north",
+    LitTorchEast = "lit torch on a wall to the east",
+    LitTorchSouth = "lit torch on a wall to the south",
+    LitTorchWest = "lit torch on a wall to the west",
 }
 
 /// Logs: upright, along x and along z.
@@ -190,7 +208,37 @@ pub struct Bed {
     pub to_other: IVec3,
 }
 
+/// A torch that's been put somewhere.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Torch {
+    pub lit: bool,
+    /// Where what it's on is.
+    pub on: IVec3,
+}
+
+impl Torch {
+    const PLACES: [IVec3; 5] = [IVec3::NEG_Y, WAYS[0], WAYS[1], WAYS[2], WAYS[3]];
+
+    /// None on a ceiling.
+    pub(crate) fn block(self) -> Option<Block> {
+        let i = Self::PLACES.iter().position(|&on| on == self.on)?;
+        let first = if self.lit { Block::LitTorch } else { Block::Torch };
+        Some(Block::ALL[first as usize + i])
+    }
+}
+
 impl Block {
+    pub fn torch(self) -> Option<Torch> {
+        let count = Torch::PLACES.len();
+        let i = (self as usize).checked_sub(Block::Torch as usize).filter(|&i| i < 2 * count)?;
+        Some(Torch { lit: i >= count, on: Torch::PLACES[i % count] })
+    }
+
+    /// How bright a light it is, 0 to 1.
+    pub fn glow(self) -> f32 {
+        if self.torch().is_some_and(|t| t.lit) { 0.8 } else { self.fire() }
+    }
+
     pub fn bed(self) -> Option<Bed> {
         let i = (self as usize).checked_sub(Block::Bed as usize).filter(|&i| i < 2 * WAYS.len())?;
         let (is_head, way) = (i >= WAYS.len(), WAYS[i % WAYS.len()]);
@@ -210,9 +258,10 @@ impl Block {
 
     /// Whether the player collides with it.
     pub fn is_solid(self) -> bool {
-        !(matches!(self, Block::Air | Block::Water | Block::ThinIce | Block::OpenGate)
+        !(matches!(self, Block::Air | Block::Water | Block::ThinIce | Block::OpenGate | Block::LooseDirt)
             || self.is_open_door()
             || self.is_campfire()
+            || self.torch().is_some()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -270,6 +319,8 @@ impl Block {
             Some((layers, false)) if layers < 8 => f32::from(trodden(layers)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
+            // Low enough to walk onto: it gives way.
+            None if self == Block::Mound => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
@@ -408,6 +459,11 @@ impl Block {
             || self.is_crop()
     }
 
+    /// Whether it's dirt from a burrow.
+    pub fn is_dug_out(self) -> bool {
+        matches!(self, Block::Mound | Block::LooseDirt)
+    }
+
     /// Rocks or sticks lying on the ground.
     pub fn is_litter(self) -> bool {
         matches!(self, Block::Pebbles | Block::Sticks)
@@ -420,14 +476,16 @@ impl Block {
             || self.is_thin_log()
             || self.bed().is_some()
             || self.is_open_door()
+            || self.is_dug_out()
             || matches!(self, Block::Campfire | Block::Rack)
+            || self.torch().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
     /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, crates
-    /// and racks open, and ice is clear.
+    /// and racks open, mounds in the open, and ice is clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
-        let thin = self.is_fence() || self.is_thin_log() || self.is_shed();
+        let thin = self.is_dug_out() || self.is_fence() || self.is_thin_log() || self.is_shed();
         self.is_solid() && !thin && self.bed().is_none() && !self.holds_food() && !self.is_ice()
     }
 
@@ -435,7 +493,8 @@ impl Block {
     pub fn lit_differently(self, other: Self) -> bool {
         self.blocks_light() != other.blocks_light()
             || self.is_leaves() != other.is_leaves()
-            || self.fire() != other.fire()
+            || (self == Block::Window) != (other == Block::Window)
+            || self.glow() != other.glow()
     }
 
     /// Whether it completely hides what's behind it.

@@ -542,3 +542,66 @@ fn snow_converges() {
     let (none, lots) = (after(0.0), after(14.0));
     assert!(none.abs_diff(lots) <= 2 && none > 2, "{none} {lots}");
 }
+
+/// A hill of stone with a tunnel into it from -x, 3 wide and 3 high. Returns where one stands in front of it.
+fn tunnel(sim: &mut Sim, middle: IVec3) -> IVec3 {
+    for (x, y, z) in (2..=11).flat_map(|x| (0..8).flat_map(move |y| (-6i32..=6).map(move |z| (x, y, z)))) {
+        let hollow = x < 10 && y < 3 && z.abs() <= 1;
+        sim.world.set(middle + IVec3::new(x, y, z), if hollow { Block::Air } else { Block::Stone });
+    }
+    middle + IVec3::X
+}
+
+/// As it does into caves.
+#[test]
+fn snow_blows_into_what_is_dug() {
+    let (mut sim, middle) = flat();
+    let mouth = tunnel(&mut sim, middle);
+    snow(&mut sim, 10.0);
+    let at = |sim: &Sim, x, z| depth(sim, mouth + IVec3::new(x, 0, z));
+    let depths = [0, 1, 2, 3, 4].map(|x| at(&sim, x, 0));
+    assert!(depths.is_sorted_by(|a, b| a > b) && depths[3] > 0 && depths[4] == 0, "{depths:?}");
+    // It drifts against the hill, but not in front of the tunnel.
+    assert!(at(&sim, 0, 5) > 16 && at(&sim, 0, 0) <= 16, "{} {}", at(&sim, 0, 5), at(&sim, 0, 0));
+    snow(&mut sim, -40.0);
+    assert_eq!([0, 1, 2, 3].map(|x| at(&sim, x, 0)), [0; 4]);
+}
+
+#[test]
+fn doors_keep_snow_out() {
+    for open in [false, true] {
+        let (mut sim, middle) = flat();
+        house(&mut sim, middle, Block::SpruceLog);
+        let door = middle - IVec3::X * 3;
+        let blocks = if open { [Block::OpenDoor, Block::OpenDoorTop] } else { [Block::Door, Block::DoorTop] };
+        sim.world.set(door, blocks[0]);
+        sim.world.set(door + IVec3::Y, blocks[1]);
+        snow(&mut sim, 4.0);
+        let lying = [1, 2].map(|x| depth(&sim, door + IVec3::X * x));
+        assert_eq!(lying.map(|n| n > 0), [open; 2], "{lying:?}");
+        // What blew in melts even once it's closed.
+        sim.world.set(door, Block::Door);
+        sim.world.set(door + IVec3::Y, Block::DoorTop);
+        snow(&mut sim, -40.0);
+        assert_eq!([1, 2].map(|x| depth(&sim, door + IVec3::X * x)), [0; 2]);
+    }
+}
+
+/// Snow at the edge of a chunk also changes how the next one looks.
+#[test]
+fn snow_at_edges_is_logged_there() {
+    let (mut sim, _) = flat();
+    let chunk = sim.player.pos.floor().as_ivec3().div_euclid(IVec3::splat(16)) * 16;
+    let logged = |sim: &Sim, from: usize| {
+        let inside = |c: &&taiga_sim::world::Change| c.at.x == chunk.x && c.at.z.div_euclid(16) * 16 == chunk.z;
+        sim.world.log()[from..].iter().filter(inside).count()
+    };
+    let before = sim.world.log().len();
+    sim.world.add_snow(2.0);
+    assert!(logged(&sim, before) > 0);
+    // Not if nothing changes.
+    sim.world.add_snow(-40.0);
+    let before = sim.world.log().len();
+    sim.world.add_snow(-1.0);
+    assert_eq!(logged(&sim, before), 0);
+}
