@@ -105,6 +105,7 @@ blocks! {
     Coals = "coals",
     DyingCoals = "dying coals",
     BerryBush = "berry bush",
+    /// Without its berries, picked or in winter. It keeps its leaves.
     BareBush = "bare bush",
     Mushroom = "mushroom",
     /// Low, without any berries yet.

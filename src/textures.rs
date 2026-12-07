@@ -393,6 +393,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
     Some(match layer {
         Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
         BerryBush => ["", "", "", "  g G   ", " gGrgGg ", "gGgGgrGg", "grGgGgrG", " GgbGbg "],
+        // Snow can hide any of it from the bottom up, so each bit is joined to what's under or next to it.
+        // It's the berry bush without its berries.
+        BareBush => ["", "", "", "  g G   ", " gGggGg ", "gGgGggGg", "gGGgGgGG", " GgbGbg "],
         Shrub => ["", "", "", "", "", " l   Ll ", "lLlLllLl", " llLlLl "],
         ThinBirchIcon => {
             ["  cccc  ", "  ccsc  ", "  cccc  ", "  bccc  ", "  cccc  ", "  ccbb  ", "  cccc  ", "  sccc  "]
@@ -400,8 +403,6 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         ThinSpruceIcon => {
             ["  bBbb  ", "  bBbb  ", "  bbBb  ", "  Bbbb  ", "  Bbbb  ", "  bbBb  ", "  bBbb  ", "  bBbb  "]
         }
-        // Snow can hide any of it from the bottom up, so each bit is joined to what's under or next to it.
-        BareBush => ["", "", "", "", " b  B b ", " bb BbB ", "  bBbb  ", "   bb   "],
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
         Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
