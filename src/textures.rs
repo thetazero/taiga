@@ -549,6 +549,8 @@ fn whole(meat: Meat) -> [&'static str; 8] {
         Meat::Fish => ["", "", "  sSs  s", " sSSSssS", "sxSsSSs ", " SWWWSsS", "  WW   s", ""],
         // Small, with the tail still on.
         Meat::Rat => ["", "", "  rr    ", " rRRrr  ", " rRxRRr ", "  rrrr c", "     ccc", ""],
+        // Smaller still, on a bone.
+        Meat::Chipmunk => ["", "", "    rr  ", "   rRRr ", "   rxRr ", "  crrr  ", " cc     ", ""],
     }
 }
 
@@ -557,6 +559,7 @@ fn strips(meat: Meat) -> [&'static str; 8] {
     match meat {
         Meat::Fish => ["", "  nn   n", " nNNNnN ", "  nn   n", "  nn   n", " nNNNnN ", "  nn   n", ""],
         Meat::Rat => ["", "", "  nN  N ", " nN  nN ", " nN nN  ", "  nNn  c", "   n ccc", ""],
+        Meat::Chipmunk => ["", "", "   nN N ", "   nN N ", "  nN nN ", "  nN n  ", "   n    ", ""],
         _ => ["  nN nN ", "  nN nN ", " nNn nN ", " nN nNn ", " nN nN  ", " nNnnN  ", "  n nN  ", "     n  "],
     }
 }

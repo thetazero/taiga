@@ -211,6 +211,7 @@ meats! {
     Game: "raw meat", "meat", 8.0, 25.0;
     Fish: "raw fish", "fish", 6.0, 18.0;
     Rat: "rat meat", "rat", 3.0, 8.0;
+    Chipmunk: "chipmunk meat", "chipmunk", 3.0, 8.0;
 }
 
 /// How many slots are at hand, on the keys 1 to 0.

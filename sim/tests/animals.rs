@@ -9,6 +9,7 @@ use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
 const RAT_MEAT: Item = Item::Meat(Meat::Rat, Cure::Raw);
+const CHIPMUNK_MEAT: Item = Item::Meat(Meat::Chipmunk, Cure::Raw);
 const ROAST_RAT: Item = Item::Meat(Meat::Rat, Cure::Roast);
 
 const NIGHT: f64 = 23.0 / 24.0 * DAY;
@@ -345,6 +346,21 @@ fn rats_run_from_the_player_and_die_at_a_blow() {
     add(&mut sim, Kind::Rat, feet, 0.0, -1.5);
     wait(&mut sim, 2);
     assert!(sim.animals.all[0].pos.distance(sim.player.pos) > 4.0);
+}
+
+#[test]
+fn a_chipmunk_is_less_food_than_a_hare() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    add(&mut sim, Kind::Chipmunk, feet, 0.0, -1.5);
+    sim.player.pitch = -0.8;
+    sim.tick(&Input { dig: true, ..Default::default() });
+    wait(&mut sim, 3);
+    fetch(&mut sim);
+    assert_eq!((sim.inventory.count(CHIPMUNK_MEAT), sim.inventory.count(RAW_MEAT)), (1, 0));
+    for cure in Cure::ALL {
+        let food = |meat| Item::Meat(meat, cure).food().unwrap();
+        assert!(food(Meat::Chipmunk) < food(Meat::Game) / 2.0);
+    }
 }
 
 #[test]
