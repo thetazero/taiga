@@ -529,9 +529,10 @@ impl Sim {
         self.is_night() || self.snowfall() > 0.6
     }
 
-    /// The bottoms of the fires that wolves fear. Coals aren't.
+    /// The bottoms of the fires and torches that wolves fear. Coals aren't.
     fn burning(&self) -> impl Iterator<Item = Vec3> {
-        self.fires.iter().filter(|f| *f.1 > 0.0).map(|(f, _)| f.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
+        let fires = self.fires.iter().filter(|f| *f.1 > 0.0).map(|(f, _)| f.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        fires.chain(self.lit_torches())
     }
 
     pub(crate) fn tick_animals(&mut self, input: &Input) {

@@ -5,7 +5,7 @@ use crate::{crates, textures};
 use glam::{IVec3, Mat3, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use taiga_sim::block::{Bed, THIN_LOG};
+use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
@@ -166,7 +166,7 @@ pub fn of_block(world: &World, at: IVec3) -> Vec<Vertex> {
 /// A chunk's blocks plus one more block on each side.
 struct Padded {
     blocks: Vec<Block>,
-    /// The highest solid block of each column, and the highest that shades what's under it.
+    /// The highest solid block or torch of each column, and the highest that shades what's under it.
     tops: Vec<i32>,
     shade: Vec<i32>,
     light: Light,
@@ -185,7 +185,9 @@ impl Padded {
                 let (x, z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
                 blocks.extend((0..HEIGHT).map(|y| chunk.get(x, y, z)));
                 let top = chunk.top(x, z);
-                tops.push(top);
+                // Torches can be high up on a wall that's in another column.
+                let torch = (top + 1..HEIGHT).rev().find(|&y| chunk.get(x, y, z).torch().is_some());
+                tops.push(torch.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| chunk.get(x, y, z).blocks_light()).unwrap_or(0));
             }
         }
@@ -239,6 +241,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if buried > 0 {
         add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
+    }
+    if let Some(torch) = block.torch() {
+        return add_torch(mesh, blocks, origin, p, torch);
     }
     if block.is_campfire() {
         return add_campfire(mesh, blocks, origin, p, block);
@@ -618,6 +623,26 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
+/// A torch. Its flame is drawn by `flames.rs`.
+fn add_torch(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, torch: Torch) {
+    let (foot, turn) = shape::torch_pose(torch);
+    let base = (origin + p).as_vec3() + foot;
+    torch_boxes(&mut mesh.solid, torch.lit, plain_light(blocks, p), |p| base + turn * p);
+}
+
+/// A torch, from the middle of its bottom, upright.
+pub fn torch_boxes(out: &mut Vec<Vertex>, lit: bool, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let layers = [textures::layer(Block::SpruceLog, 0), textures::layer(Block::BirchLog, 0)];
+    for ((min, max), layer) in shape::TORCH.into_iter().zip(layers) {
+        add_box(out, min, max, layer, light, &place);
+    }
+    // Its end glows.
+    if lit {
+        let (min, max) = (Vec3::new(-0.06, shape::TORCH_TIP, -0.06), Vec3::new(0.06, shape::TORCH_TIP + 0.02, 0.06));
+        add_box(out, min, max, textures::EMBERS, light, &place);
+    }
+}
+
 /// A box of boards, with a rim around the top. What's in it is drawn by `crates.rs`.
 fn add_crate(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let light = plain_light(blocks, p);
@@ -752,7 +777,9 @@ fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
     if out.y != 0 || ahead == 0.0 {
         return 1.0;
     }
-    ((ahead - here) * 12.0 + 0.75).clamp(0.45, 1.0)
+    // So bright, it's right there: a torch on that wall.
+    let least = 0.45 + 0.55 * ((here - 0.5) / 0.35).clamp(0.0, 1.0);
+    ((ahead - here) * 12.0 + 0.75).clamp(least, 1.0)
 }
 
 #[cfg(test)]

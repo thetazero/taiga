@@ -1,6 +1,6 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
-use crate::block::Bed;
+use crate::block::{Bed, Torch};
 use crate::noise::hash01;
 use crate::{Block, World};
 use glam::{IVec3, Mat3, Vec3};
@@ -101,6 +101,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         // Its corners. The boards between them are a bit further in.
         Block::Crate => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
+        _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
         _ if block.is_door() => door(block, next),
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
@@ -113,6 +114,33 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             None => vec![Part::new(Vec3::ZERO, Vec3::new(1.0, block.height(), 1.0))],
         },
     }
+}
+
+/// The parts of a torch: its stick, and the bark around its end. They're from the middle of its bottom, upright.
+pub const TORCH: [(Vec3, Vec3); 2] = [
+    (Vec3::new(-0.045, 0.0, -0.045), Vec3::new(0.045, 0.4, 0.045)),
+    (Vec3::new(-0.075, 0.36, -0.075), Vec3::new(0.075, 0.6, 0.075)),
+];
+/// How high its tip is.
+pub const TORCH_TIP: f32 = 0.6;
+
+/// Where the bottom of a torch is in its cell, and how it's turned: it leans away from a wall.
+pub fn torch_pose(torch: Torch) -> (Vec3, Mat3) {
+    if torch.on.y != 0 {
+        return (Vec3::new(0.5, 0.0, 0.5), Mat3::IDENTITY);
+    }
+    let on = torch.on.as_vec3();
+    (Vec3::new(0.5, 0.2, 0.5) + on * 0.44, Mat3::from_axis_angle(on.cross(Vec3::Y), 0.4))
+}
+
+/// All around it.
+fn torch(torch: Torch) -> Part {
+    let (foot, turn) = torch_pose(torch);
+    let corners = TORCH.into_iter().flat_map(|(min, max)| {
+        (0..8).map(move |i| Vec3::select(glam::BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), min, max))
+    });
+    let part = |p: Vec3| Part::new(p, p);
+    corners.map(|p| part(foot + turn * p)).reduce(Part::around).expect("it has corners")
 }
 
 /// Grass, which grows anywhere in its cell.

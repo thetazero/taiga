@@ -86,9 +86,9 @@ impl Light {
             let (chunk, x, z) = column(x, z);
             for y in 0..height {
                 let block = chunk.get(x, y, z);
-                if block.fire() > 0.0 {
+                if block.glow() > 0.0 {
                     // Light is squared when it's drawn.
-                    light.fire[cells.len()] = (f32::from(FULL) * block.fire().sqrt()) as u8;
+                    light.fire[cells.len()] = (f32::from(FULL) * block.glow().sqrt()) as u8;
                     fires.push(cells.len());
                 }
                 cells.push(Cell::of(block));

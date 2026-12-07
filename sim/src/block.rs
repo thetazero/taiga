@@ -166,6 +166,19 @@ blocks! {
     Barley3 = "green barley",
     RipeBarley = "ripe barley",
     FrozenBarley = "frozen barley",
+    /// A torch, by where what it's on is: below, or to one of the `WAYS`. The first is also the item. How long it still
+    /// burns is in `Sim::torches`.
+    Torch = "torch",
+    TorchNorth = "torch on a wall to the north",
+    TorchEast = "torch on a wall to the east",
+    TorchSouth = "torch on a wall to the south",
+    TorchWest = "torch on a wall to the west",
+    /// The same, burning.
+    LitTorch = "lit torch",
+    LitTorchNorth = "lit torch on a wall to the north",
+    LitTorchEast = "lit torch on a wall to the east",
+    LitTorchSouth = "lit torch on a wall to the south",
+    LitTorchWest = "lit torch on a wall to the west",
 }
 
 /// Logs: upright, along x and along z.
@@ -195,7 +208,37 @@ pub struct Bed {
     pub to_other: IVec3,
 }
 
+/// A torch that's been put somewhere.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Torch {
+    pub lit: bool,
+    /// Where what it's on is.
+    pub on: IVec3,
+}
+
+impl Torch {
+    const PLACES: [IVec3; 5] = [IVec3::NEG_Y, WAYS[0], WAYS[1], WAYS[2], WAYS[3]];
+
+    /// None on a ceiling.
+    pub(crate) fn block(self) -> Option<Block> {
+        let i = Self::PLACES.iter().position(|&on| on == self.on)?;
+        let first = if self.lit { Block::LitTorch } else { Block::Torch };
+        Some(Block::ALL[first as usize + i])
+    }
+}
+
 impl Block {
+    pub fn torch(self) -> Option<Torch> {
+        let count = Torch::PLACES.len();
+        let i = (self as usize).checked_sub(Block::Torch as usize).filter(|&i| i < 2 * count)?;
+        Some(Torch { lit: i >= count, on: Torch::PLACES[i % count] })
+    }
+
+    /// How bright a light it is, 0 to 1.
+    pub fn glow(self) -> f32 {
+        if self.torch().is_some_and(|t| t.lit) { 0.8 } else { self.fire() }
+    }
+
     pub fn bed(self) -> Option<Bed> {
         let i = (self as usize).checked_sub(Block::Bed as usize).filter(|&i| i < 2 * WAYS.len())?;
         let (is_head, way) = (i >= WAYS.len(), WAYS[i % WAYS.len()]);
@@ -218,6 +261,7 @@ impl Block {
         !(matches!(self, Block::Air | Block::Water | Block::ThinIce | Block::OpenGate | Block::LooseDirt)
             || self.is_open_door()
             || self.is_campfire()
+            || self.torch().is_some()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -434,6 +478,7 @@ impl Block {
             || self.is_open_door()
             || self.is_dug_out()
             || matches!(self, Block::Campfire | Block::Rack)
+            || self.torch().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
@@ -449,7 +494,7 @@ impl Block {
         self.blocks_light() != other.blocks_light()
             || self.is_leaves() != other.is_leaves()
             || (self == Block::Window) != (other == Block::Window)
-            || self.fire() != other.fire()
+            || self.glow() != other.glow()
     }
 
     /// Whether it completely hides what's behind it.

@@ -87,10 +87,12 @@ pub struct Camera {
     /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
     pub in_smoke: f32,
     pub firelight: f32,
+    /// How bright the torch in the player's hand is, 0 to 1.
+    pub torch: f32,
     pub animals: Vec<Vertex>,
     /// What's in crates, and lying around, and sparks, and trees that are falling.
     pub items: Vec<Vertex>,
-    /// The player's arm, and what's in their hand, as seen from the eye.
+    /// The player's arms, and what's in their hands, as seen from the eye.
     pub hand: Vec<Vertex>,
 }
 
@@ -120,11 +122,12 @@ impl Camera {
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
             flakes: flakes::paint(sim, lights, eye, t),
-            flames: flames::paint(sim, eye),
+            flames: flames::paint(sim, eye, t),
             rain: rain::paint(sim, lights, eye, t),
             smoke: smoke::paint(sim, lights, eye, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
+            torch: if playing { sim.held_flame() } else { 0.0 },
             animals: animals::paint(sim, lights, t),
             items: [
                 crates::paint(sim, lights, eye),
@@ -228,6 +231,8 @@ struct Globals {
     thermal: [i32; 4],
     /// The temperature outdoors, and the height above which it gets colder.
     outdoor_heat: Vec4,
+    /// How bright the torch in the player's hand is.
+    torch: Vec4,
 }
 
 #[derive(Default)]
@@ -561,6 +566,7 @@ impl Renderer {
             cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], textures::THIN_ICE.into(), 0.0),
             thermal: self.thermal.center.extend(self.thermal.on.into()).to_array(),
             outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
+            torch: Vec4::new(camera.torch, 0.0, 0.0, 0.0),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         write_map(&self.queue, &self.weather, bytemuck::cast_slice(&camera.weather.places));
