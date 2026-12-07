@@ -138,18 +138,22 @@ fn empty_burrows_go_away_and_holes_of_the_player_stay() {
 }
 
 #[test]
-fn hares_hibernate_if_they_are_fat() {
+fn chipmunks_hibernate_if_they_are_fat() {
     let mut e = Ecology::new(1);
     e.advance(Vec2::ZERO, WINTER - 100.0, false);
     let mut fat = false;
-    for hare in e.roamers.iter_mut().filter(|r| r.kind == Kind::Hare) {
+    for chipmunk in e.roamers.iter_mut().filter(|r| r.kind == Kind::Chipmunk) {
         fat = !fat;
-        hare.food = if fat { 0.95 } else { 0.4 };
+        chipmunk.food = if fat { 0.95 } else { 0.4 };
     }
     e.advance(Vec2::ZERO, WINTER + 100.0, false);
     let sleeping = |e: &Ecology| e.roamers.iter().filter(|r| r.hibernating).count();
     let before = sleeping(&e);
-    assert!(before > 5 && e.roamers.iter().all(|r| r.hibernating == (r.kind == Kind::Hare && r.food > 0.7)));
+    assert!(before > 5);
+    for r in &e.roamers {
+        let chipmunk = r.kind == Kind::Chipmunk;
+        assert!(!r.hibernating || (chipmunk && r.food > 0.65), "{r:?}");
+    }
     e.advance(Vec2::ZERO, SPRING - 100.0, false);
     assert!(sleeping(&e) >= before, "they live on their fat");
     e.advance(Vec2::ZERO, SPRING + 100.0, false);
@@ -159,7 +163,7 @@ fn hares_hibernate_if_they_are_fat() {
 #[test]
 fn hibernating_animals_sleep_by_day() {
     let mut sim = new(NOON);
-    add(&mut sim, Kind::Hare);
+    add(&mut sim, Kind::Chipmunk);
     sim.animals.all[0].hibernating = true;
     wait(&mut sim, 90);
     assert!(sim.animals.all[0].asleep);

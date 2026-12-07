@@ -1,4 +1,4 @@
-//! Animals near the player: deer and hares to hunt, rats, and wolves that hunt deer, hares and the player.
+//! Animals near the player: deer and hares to hunt, rats, chipmunks, and wolves that hunt deer, hares and the player.
 //! `ecology` has those farther away.
 
 use crate::body::{Body, GAP, STEP};
@@ -88,10 +88,11 @@ pub enum Kind {
     Rat,
     Deer,
     Wolf,
+    Chipmunk,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Hare, Kind::Rat, Kind::Deer, Kind::Wolf];
+    pub const ALL: [Kind; 5] = [Kind::Hare, Kind::Rat, Kind::Deer, Kind::Wolf, Kind::Chipmunk];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -99,6 +100,7 @@ impl Kind {
             Kind::Rat => "rat",
             Kind::Deer => "deer",
             Kind::Wolf => "wolf",
+            Kind::Chipmunk => "chipmunk",
         }
     }
 
@@ -110,8 +112,8 @@ impl Kind {
     pub fn size(self) -> (f32, f32) {
         match self {
             Kind::Hare => (0.4, 0.5),
-            // Taller than it looks, so that it can be hit, also on top of snow.
-            Kind::Rat => (0.4, 0.5),
+            // Taller than they look, so that they can be hit, also on top of snow.
+            Kind::Rat | Kind::Chipmunk => (0.4, 0.5),
             Kind::Deer => (0.8, 1.5),
             Kind::Wolf => (0.6, 0.9),
         }
@@ -120,7 +122,7 @@ impl Kind {
     pub fn health(self) -> f32 {
         match self {
             Kind::Hare => 8.0,
-            Kind::Rat => 4.0,
+            Kind::Rat | Kind::Chipmunk => 4.0,
             Kind::Deer => 45.0,
             Kind::Wolf => 50.0,
         }
@@ -128,7 +130,7 @@ impl Kind {
 
     fn meat(self) -> (Item, u32) {
         let (meat, count) = match self {
-            Kind::Hare => (Meat::Game, 1),
+            Kind::Hare | Kind::Chipmunk => (Meat::Game, 1),
             Kind::Rat => (Meat::Rat, 1),
             Kind::Deer => (Meat::Game, 4),
             Kind::Wolf => (Meat::Game, 2),
@@ -141,6 +143,7 @@ impl Kind {
         match self {
             Kind::Hare => 8.5,
             Kind::Rat => 6.5,
+            Kind::Chipmunk => 7.0,
             Kind::Deer => 8.0,
             Kind::Wolf => 7.6,
         }
@@ -155,7 +158,7 @@ impl Kind {
     fn sleeps(self, hour: f32, habit: f32) -> bool {
         let hour = hour - habit * 1.5;
         match self {
-            Kind::Hare | Kind::Deer => !(5.0..21.0).contains(&hour),
+            Kind::Hare | Kind::Deer | Kind::Chipmunk => !(5.0..21.0).contains(&hour),
             Kind::Rat | Kind::Wolf => (7.0..17.0).contains(&hour),
         }
     }
@@ -164,7 +167,7 @@ impl Kind {
     fn slowed(self) -> f32 {
         match self {
             Kind::Hare => 0.02,
-            Kind::Rat => 0.02,
+            Kind::Rat | Kind::Chipmunk => 0.02,
             Kind::Deer => 0.06,
             Kind::Wolf => 0.035,
         }
@@ -619,7 +622,7 @@ impl Sim {
         let noise = hears
             * match animal.kind {
                 Kind::Hare => noise * 0.7,
-                Kind::Rat => noise * 0.4,
+                Kind::Rat | Kind::Chipmunk => noise * 0.4,
                 _ => noise,
             };
         let wolf = wolves.iter().copied().find(|w| w.distance(animal.pos) < FEARS_WOLF * hears);

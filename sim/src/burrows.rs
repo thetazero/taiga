@@ -36,7 +36,7 @@ const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 impl Kind {
     pub(crate) fn burrows(self) -> bool {
-        matches!(self, Kind::Hare | Kind::Rat)
+        matches!(self, Kind::Hare | Kind::Rat | Kind::Chipmunk)
     }
 }
 

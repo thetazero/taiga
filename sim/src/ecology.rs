@@ -60,18 +60,20 @@ const HEALS: f32 = 0.5;
 /// left they get up early.
 const FAT: f32 = 0.7;
 const TURNS_IN: f64 = 1.0;
-const USUALLY_FAT: f32 = 0.4;
+const USUALLY_FAT: f32 = 0.9;
 const DORMANT: f32 = 0.1;
+/// The same in autumn, when they live off what they hoarded.
+const HOARD: f32 = 0.6;
 const EMPTY: f32 = 0.12;
 
-/// How land usually is on a day of the year: how many hares, rats, deer and wolves there are in the richest area, how
+/// How land usually is on a day of the year: how many hares, rats, deer, wolves and chipmunks there are in the richest area, how
 /// many of its trees have their bark, and how well fed they are.
-const USUAL: [(f32, [f32; 4], f32, f32); 5] = [
-    (0.0, [1.1, 1.5, 0.6, 0.1], 0.7, 0.9),
-    (3.0, [1.2, 2.0, 0.65, 0.1], 0.8, 0.95),
-    (9.0, [0.5, 0.8, 0.55, 0.1], 0.5, 0.5),
-    (12.5, [0.25, 0.4, 0.3, 0.1], 0.4, 0.4),
-    (16.0, [1.1, 1.5, 0.6, 0.1], 0.7, 0.9),
+const USUAL: [(f32, [f32; 5], f32, f32); 5] = [
+    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6], 0.7, 0.9),
+    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8], 0.8, 0.95),
+    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6], 0.5, 0.5),
+    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5], 0.4, 0.4),
+    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6], 0.7, 0.9),
 ];
 
 impl Kind {
@@ -79,7 +81,7 @@ impl Kind {
     pub(crate) fn endures(self) -> f32 {
         match self {
             Kind::Hare => 4.5,
-            Kind::Rat => 3.0,
+            Kind::Rat | Kind::Chipmunk => 3.0,
             Kind::Deer => 5.0,
             Kind::Wolf => 5.0,
         }
@@ -89,7 +91,7 @@ impl Kind {
     pub(crate) fn grazes(self) -> f32 {
         match self {
             Kind::Hare => 0.7,
-            Kind::Rat => 0.1,
+            Kind::Rat | Kind::Chipmunk => 0.1,
             Kind::Deer => 2.5,
             Kind::Wolf => 0.0,
         }
@@ -97,7 +99,7 @@ impl Kind {
 
     /// Whether it sleeps through winter, if it's fat enough.
     pub(crate) fn hibernates(self) -> bool {
-        self == Kind::Hare
+        self == Kind::Chipmunk
     }
 
     /// How many layers of snow keep it from all food on the ground.
@@ -113,6 +115,7 @@ impl Kind {
         match self {
             Kind::Hare => 0.75,
             Kind::Rat => 0.9,
+            Kind::Chipmunk => 0.8,
             Kind::Deer => 0.55,
             Kind::Wolf => 0.06,
         }
@@ -123,6 +126,7 @@ impl Kind {
         match self {
             Kind::Hare => 28,
             Kind::Rat => 30,
+            Kind::Chipmunk => 16,
             Kind::Deer => 14,
             Kind::Wolf => PACK,
         }
@@ -132,13 +136,13 @@ impl Kind {
     fn roams(self) -> f32 {
         match self {
             Kind::Hare => 8.0,
-            Kind::Rat => 5.0,
+            Kind::Rat | Kind::Chipmunk => 5.0,
             Kind::Deer => 12.0,
             Kind::Wolf => 40.0,
         }
     }
 
-    /// Whether wolves hunt it. Rats aren't worth it.
+    /// Whether wolves hunt it. Rats and chipmunks aren't worth it.
     pub(crate) fn is_game(self) -> bool {
         matches!(self, Kind::Hare | Kind::Deer)
     }
@@ -147,7 +151,7 @@ impl Kind {
     fn feeds(self) -> f32 {
         match self {
             Kind::Hare => 0.35,
-            Kind::Rat => 0.0,
+            Kind::Rat | Kind::Chipmunk => 0.0,
             Kind::Deer => 1.3,
             Kind::Wolf => 0.0,
         }
@@ -264,12 +268,12 @@ impl Area {
 }
 
 /// How land usually is at a time of year.
-fn usual(time: f64) -> ([f32; 4], f32, f32) {
+fn usual(time: f64) -> ([f32; 5], f32, f32) {
     let day = (time.rem_euclid(YEAR) / DAY) as f32;
     let i = USUAL.iter().rposition(|u| u.0 <= day).unwrap_or(0).min(USUAL.len() - 2);
     let (a, b) = (USUAL[i], USUAL[i + 1]);
     let mix = |from: f32, to: f32| from + (to - from) * (day - a.0) / (b.0 - a.0);
-    ([0, 1, 2, 3].map(|k| mix(a.1[k], b.1[k])), mix(a.2, b.2), mix(a.3, b.3))
+    ([0, 1, 2, 3, 4].map(|k| mix(a.1[k], b.1[k])), mix(a.2, b.2), mix(a.3, b.3))
 }
 
 /// Whether animals have young: in spring and summer, and wolves only in spring.
@@ -398,7 +402,7 @@ impl Ecology {
         // The strong eat first, so that when there's too little, it's enough for some.
         self.roamers.sort_by(|a, b| b.food.total_cmp(&a.food));
         self.hibernate(time);
-        self.graze();
+        self.graze(time);
         self.hunt();
         // Those near the player are seen to starve.
         self.roamers.retain(|r| r.near.is_some() || r.food > 0.0);
@@ -417,9 +421,14 @@ impl Ecology {
         }
     }
 
-    fn graze(&mut self) {
+    fn graze(&mut self, time: f64) {
+        let autumn = season(time) == Season::Autumn;
         for r in &mut self.roamers {
-            let mut change = if r.hibernating { -DORMANT } else { -1.0 };
+            let mut change = match r.kind.hibernates() {
+                true if r.hibernating => -DORMANT,
+                true if autumn => -HOARD,
+                _ => -1.0,
+            };
             // Those near the player go and eat by themselves.
             if r.kind != Kind::Wolf
                 && r.near.is_none()
@@ -570,6 +579,10 @@ impl Ecology {
                     continue;
                 }
                 for (kind, count) in Kind::ALL.into_iter().zip(counts) {
+                    // It's asleep.
+                    if kind.hibernates() && season(time) == Season::Winter {
+                        continue;
+                    }
                     // How many of those in an area cross one side of it in a step.
                     let cross = LEAVES * count * area.rich() * kind.roams().min(12.0) / (AREA * std::f32::consts::PI);
                     if self.random.next() < cross {
@@ -592,7 +605,7 @@ mod tests {
     use super::*;
     use crate::climate::{SPRING, WINTER};
 
-    fn count(e: &Ecology) -> [usize; 4] {
+    fn count(e: &Ecology) -> [usize; 5] {
         Kind::ALL.map(|k| e.roamers.iter().filter(|r| r.kind == k).count())
     }
 
@@ -607,11 +620,12 @@ mod tests {
                     e.advance(Vec2::ZERO, f64::from(year) * YEAR + at, false);
                     count(&e)
                 });
-                for [hares, rats, deer, wolves] in [summer, midwinter, spring] {
+                for [hares, rats, deer, wolves, chipmunks] in [summer, midwinter, spring] {
                     assert!(
                         (3..600).contains(&hares)
                             && (3..600).contains(&rats)
                             && (3..300).contains(&deer)
+                            && (3..600).contains(&chipmunks)
                             && wolves < 100
                             && (wolves > 1 || !open)
                     );
