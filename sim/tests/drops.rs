@@ -1,7 +1,9 @@
 //! Items that lie in the world.
 
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::{Block, DAY, Input, Item, Sim};
+use taiga_sim::{Block, Cure, DAY, Input, Item, Meat, Sim};
+
+const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 
 const PLANKS: Item = Item::Block(Block::Planks);
 
@@ -107,7 +109,7 @@ fn items_are_saved() {
 fn food_goes_bad_where_it_lies() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
-    sim.drops[0].item = Item::RawMeat;
+    sim.drops[0].item = RAW_MEAT;
     sim.drops[0].batch.rot = 0.9999;
     run(&mut sim, 600, Input::default());
     assert_eq!(sim.drops[0].item, Item::Rotten);
@@ -122,7 +124,7 @@ fn what_you_carried_drops_where_you_died() {
     sim.world.set(bed, Block::BedSouth);
     sim.world.set(bed + IVec3::Z, Block::BedHeadSouth);
     sim.inventory.add(PLANKS, 70);
-    sim.inventory.add(Item::RawMeat, 3);
+    sim.inventory.add(RAW_MEAT, 3);
     sim.inventory.add(Item::Hatchet, 2);
     sim.inventory.wear(Item::Hatchet, 45);
     sim.vitals.health = 0.0;
@@ -147,6 +149,6 @@ fn what_you_carried_drops_where_you_died() {
     sim.player.pos = died;
     run(&mut sim, 60, Input::default());
     assert!(sim.drops.is_empty());
-    assert_eq!([PLANKS, Item::RawMeat, Item::Hatchet].map(|i| sim.inventory.count(i)), [70, 3, 2]);
+    assert_eq!([PLANKS, RAW_MEAT, Item::Hatchet].map(|i| sim.inventory.count(i)), [70, 3, 2]);
     assert!((sim.inventory.condition(Item::Hatchet).unwrap() - 85.0 / 90.0).abs() < 1e-4);
 }

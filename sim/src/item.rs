@@ -19,13 +19,8 @@ pub enum Item {
     /// To till the ground with, for sowing.
     Hoe,
     Spear,
-    RawMeat,
-    RoastMeat,
-    RatMeat,
-    RoastRat,
-    SmokedMeat,
+    Meat(Meat, Cure),
     SmokedMushroom,
-    DriedMeat,
     DriedMushroom,
     DriedBerries,
     /// To sow or bake too.
@@ -34,7 +29,6 @@ pub enum Item {
     Grain,
     Flatbread,
     Salt,
-    SaltedMeat,
     SaltedMushroom,
     /// Any food that has gone bad.
     Rotten,
@@ -54,23 +48,22 @@ impl Item {
             Item::Shovel => "stone shovel",
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
-            Item::RawMeat => "raw meat",
-            Item::RoastMeat => "roast meat",
-            Item::RatMeat => "rat meat",
-            Item::RoastRat => "roast rat",
-            Item::SmokedMeat => "smoked meat",
+            Item::Meat(meat, cure) => meat.name(cure),
             Item::SmokedMushroom => "smoked mushroom",
-            Item::DriedMeat => "dried meat",
             Item::DriedMushroom => "dried mushroom",
             Item::DriedBerries => "dried berries",
             Item::DriedGrain => "dried grain",
             Item::Grain => "barley grain",
             Item::Flatbread => "flatbread",
             Item::Salt => "salt",
-            Item::SaltedMeat => "salted meat",
             Item::SaltedMushroom => "salted mushroom",
             Item::Rotten => "rotten food",
         }
+    }
+
+    /// All meat there is, however it's prepared.
+    pub fn meats() -> impl Iterator<Item = Self> {
+        Meat::ALL.into_iter().flat_map(|meat| Cure::ALL.map(|cure| Item::Meat(meat, cure)))
     }
 
     pub fn named(name: &str) -> Option<Self> {
@@ -86,26 +79,23 @@ impl Item {
             Item::Shovel,
             Item::Hoe,
             Item::Spear,
-            Item::RawMeat,
-            Item::RoastMeat,
-            Item::RatMeat,
-            Item::RoastRat,
-            Item::SmokedMeat,
             Item::SmokedMushroom,
-            Item::DriedMeat,
             Item::DriedMushroom,
             Item::DriedBerries,
             Item::DriedGrain,
             Item::Grain,
             Item::Flatbread,
             Item::Salt,
-            Item::SaltedMeat,
             Item::SaltedMushroom,
             Item::Rotten,
         ];
         // What saves used to call it.
         let name = if name == "stone axe" { "hatchet" } else { name };
-        items.into_iter().find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
+        items
+            .into_iter()
+            .chain(Item::meats())
+            .find(|i| i.name() == name)
+            .or_else(|| Block::named(name).map(Item::Block))
     }
 
     /// How often it can be used before it's worn out, if it's a tool.
@@ -126,10 +116,8 @@ impl Item {
         match self {
             Item::Berries | Item::DriedBerries => Some(6.0),
             Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(9.0),
-            Item::RawMeat | Item::SmokedMeat | Item::DriedMeat | Item::SaltedMeat => Some(8.0),
-            Item::RoastMeat => Some(25.0),
-            Item::RatMeat => Some(3.0),
-            Item::RoastRat => Some(8.0),
+            Item::Meat(meat, Cure::Roast) => Some(meat.roast_food()),
+            Item::Meat(meat, _) => Some(meat.food()),
             Item::Flatbread => Some(15.0),
             _ => None,
         }
@@ -145,6 +133,66 @@ impl Item {
             _ => None,
         }
     }
+}
+
+/// How meat is prepared.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Cure {
+    Raw,
+    Roast,
+    Smoked,
+    Dried,
+    Salted,
+}
+
+impl Cure {
+    pub const ALL: [Self; 5] = [Cure::Raw, Cure::Roast, Cure::Smoked, Cure::Dried, Cure::Salted];
+}
+
+/// Each kind of meat: what it's called raw, and otherwise, as in "roast rat", and how much hunger it stills, out of
+/// 100, and roast.
+macro_rules! meats {
+    ($($(#[$doc:meta])* $meat:ident: $raw:literal, $name:literal, $food:literal, $roast:literal;)*) => {
+        /// What meat is of.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum Meat {
+            $($(#[$doc])* $meat,)*
+        }
+
+        impl Meat {
+            pub const ALL: [Self; [$($raw),*].len()] = [$(Meat::$meat),*];
+
+            fn name(self, cure: Cure) -> &'static str {
+                match (self, cure) {
+                    $(
+                        (Meat::$meat, Cure::Raw) => $raw,
+                        (Meat::$meat, Cure::Roast) => concat!("roast ", $name),
+                        (Meat::$meat, Cure::Smoked) => concat!("smoked ", $name),
+                        (Meat::$meat, Cure::Dried) => concat!("dried ", $name),
+                        (Meat::$meat, Cure::Salted) => concat!("salted ", $name),
+                    )*
+                }
+            }
+
+            fn food(self) -> f32 {
+                match self {
+                    $(Meat::$meat => $food,)*
+                }
+            }
+
+            fn roast_food(self) -> f32 {
+                match self {
+                    $(Meat::$meat => $roast,)*
+                }
+            }
+        }
+    };
+}
+
+meats! {
+    /// Of hares, deer and wolves.
+    Game: "raw meat", "meat", 8.0, 25.0;
+    Rat: "rat meat", "rat", 3.0, 8.0;
 }
 
 /// How many slots are at hand, on the keys 1 to 0.
