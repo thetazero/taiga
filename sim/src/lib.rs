@@ -35,7 +35,7 @@ pub use crops::Crop;
 pub use drops::Drop;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
-pub use item::{HOTBAR, Inventory, Item, RECIPES, SLOTS};
+pub use item::{Group, HOTBAR, Inventory, Item, RECIPES, Recipe, SLOTS};
 pub use player::{Input, Player};
 pub use save::saved_day;
 pub use sleep::Sleep;
