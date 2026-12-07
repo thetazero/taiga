@@ -4,10 +4,13 @@ use crate::TICK;
 pub const COMFORTABLE: f32 = 6.0;
 
 pub(crate) const FROZE: &str = "You froze to death.";
+pub(crate) const BURNED: &str = "You burned to death.";
 pub(crate) const CHOKED: &str = "You choked on smoke.";
 pub(crate) const FELL: &str = "You fell to your death.";
 pub(crate) const STARVED: &str = "You starved.";
 
+/// How much health standing in a fire takes, per second.
+const BURNING_HURTS: f32 = 10.0;
 /// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
 const SAFE_FALL: f32 = 4.0;
 const FALL_HURTS: f32 = 7.0;
@@ -42,13 +45,18 @@ pub fn warming(felt: f32) -> f32 {
 
 impl Vitals {
     /// Returns what the player died of, if they did.
-    pub(crate) fn tick(&mut self, felt: f32, smoke: bool, running: bool) -> Option<&'static str> {
+    pub(crate) fn tick(&mut self, felt: f32, burning: bool, smoke: bool, running: bool) -> Option<&'static str> {
         self.warmth = (self.warmth + warming(felt) * TICK).clamp(0.0, 100.0);
         // Running and being cold take energy.
         let effort = 1.0 + 0.8 * f32::from(u8::from(running)) + 0.5 * f32::from(u8::from(self.warmth < 50.0));
         self.food = (self.food - 0.1 * effort * TICK).max(0.0);
 
-        let harms = [(self.warmth <= 0.0, 1.5, FROZE), (smoke, 2.0, CHOKED), (self.food <= 0.0, 0.4, STARVED)];
+        let harms = [
+            (burning, BURNING_HURTS, BURNED),
+            (self.warmth <= 0.0, 1.5, FROZE),
+            (smoke, 2.0, CHOKED),
+            (self.food <= 0.0, 0.4, STARVED),
+        ];
         let mut harmed = false;
         for (applies, rate, death) in harms {
             if applies {
