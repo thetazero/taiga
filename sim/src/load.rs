@@ -1,0 +1,69 @@
+//! What carrying things does to the player. Everything weighs as much as it does in what's built. However much it is, it
+//! can be carried, but it's harder the more it is.
+
+use crate::structure::LAYER;
+use crate::{Block, Cure, Inventory, Item};
+
+/// What's carried without noticing. The weight of planks is 1.
+const LIGHT: f32 = 12.0;
+/// How much more than that halves the player's speed.
+const HALVES_SPEED: f32 = 60.0;
+/// How much more makes walking take as much more food as living does.
+const HUNGER: f32 = 40.0;
+/// How much more makes them sink another layer into snow, and the most layers that does: no more than what's walked up.
+const SINKS: f32 = 20.0;
+const DEEPEST: u8 = 4;
+
+impl Item {
+    /// The weight of one.
+    pub fn weight(self) -> f32 {
+        match self {
+            // Both halves.
+            Item::Block(block @ (Block::Door | Block::Bed)) => 2.0 * block.weight(),
+            Item::Block(Block::Campfire) => 4.0 * Item::Rock.weight() + 3.0 * Item::Stick.weight(),
+            Item::Block(block) if block.torch().is_some() => 0.1,
+            Item::Block(block) => match (block.weight(), block.snow()) {
+                (_, Some((layers, _))) => f32::from(layers) * LAYER,
+                // Small plants and the like.
+                (0.0, None) => 0.05,
+                (weight, None) => weight,
+            },
+            Item::Rock => 0.3,
+            Item::Hatchet | Item::Shovel | Item::Hoe => 0.7,
+            Item::Pick => 1.3,
+            Item::Spear => 0.5,
+            Item::Hide | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
+            Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
+            Item::Stick => 0.05,
+            Item::Berries | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
+            Item::DriedMushroom | Item::DriedBerries | Item::DriedGrain | Item::Fiber | Item::BirchBark => 0.01,
+        }
+    }
+}
+
+impl Inventory {
+    /// The weight of everything in it.
+    pub fn weight(&self) -> f32 {
+        self.slots().iter().flatten().map(|&(item, count)| item.weight() * count as f32).sum()
+    }
+
+    /// How much of that is too much to not notice.
+    pub(crate) fn load(&self) -> f32 {
+        (self.weight() - LIGHT).max(0.0)
+    }
+}
+
+/// What's left of the player's speed with a load, 0 to 1.
+pub(crate) fn speed(load: f32) -> f32 {
+    1.0 / (1.0 + load / HALVES_SPEED)
+}
+
+/// How much food walking with a load takes, compared to just living.
+pub(crate) fn effort(load: f32) -> f32 {
+    load / HUNGER
+}
+
+/// How many more layers of snow a load makes the player sink into.
+pub(crate) fn sinks(load: f32) -> u8 {
+    ((load / SINKS) as u8).min(DEEPEST)
+}

@@ -25,6 +25,7 @@ pub mod ice;
 pub mod item;
 pub mod land;
 pub mod litter;
+mod load;
 pub mod noise;
 mod paths;
 pub mod player;
@@ -210,9 +211,11 @@ impl Sim {
             self.world.wither();
         }
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
+        self.player.load = self.inventory.load();
         self.player.tick(&self.world, input);
         self.since_hurt += TICK;
         self.fall_through_ice();
+        self.strain_ice();
         let fell_to_death = self.land();
         self.hear_steps(falling, input.run);
         self.world.stream(ChunkPos::containing(self.player.pos));
@@ -247,7 +250,10 @@ impl Sim {
         if burning {
             self.since_hurt = 0.0;
         }
-        let running = input.run && input.walk != glam::Vec2::ZERO;
+        let exertion = match input.walk {
+            glam::Vec2::ZERO => 0.0,
+            _ => load::effort(self.player.load) + if input.run { 0.8 } else { 0.0 },
+        };
         self.death = if fell_to_death {
             Some(vitals::FELL)
         } else if crushed {
@@ -255,7 +261,7 @@ impl Sim {
         } else if self.vitals.health <= 0.0 {
             Some(self.animals.bitten_by)
         } else {
-            self.vitals.tick(self.heat.felt(), burning, smoke, running)
+            self.vitals.tick(self.heat.felt(), burning, smoke, exertion)
         };
         if self.death.is_none() && season == Season::Winter && self.season() == Season::Spring {
             self.winters += 1;
@@ -337,7 +343,7 @@ impl Sim {
             && let Some((layers, false)) = self.world.at(p).and_then(Block::snow)
             && !self.world.at(p + IVec3::Y).is_some_and(Block::is_snow)
         {
-            self.world.set(p, Block::of_snow(block::trodden(layers), true));
+            self.world.set(p, Block::of_snow(block::trodden(layers, load::sinks(self.player.load)), true));
         }
         self.treading = on;
     }

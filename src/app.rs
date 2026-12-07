@@ -434,7 +434,8 @@ impl App {
             self.keys.remove(&key);
             return;
         }
-        if repeat {
+        // But to keep throwing.
+        if repeat && key != KeyCode::KeyQ {
             return;
         }
         if key == KeyCode::F11 {
@@ -490,6 +491,7 @@ impl App {
                 self.open_inventory();
             }
             KeyCode::KeyF => self.swap_hands(),
+            KeyCode::KeyQ if !open => self.sim.throw(self.keys.contains(&KeyCode::ControlLeft)),
             _ if digits.contains(&key) => {
                 let i = digits.iter().position(|&d| d == key).expect("it's in there");
                 self.digit(i);

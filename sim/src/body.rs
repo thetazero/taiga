@@ -14,6 +14,8 @@ pub(crate) struct Body {
     pub pos: Vec3,
     pub width: f32,
     pub height: f32,
+    /// How many more layers it sinks into loose snow than usual.
+    pub sinks: u8,
 }
 
 fn overlap(min: Vec3, max: Vec3, part: &Part) -> bool {
@@ -21,13 +23,13 @@ fn overlap(min: Vec3, max: Vec3, part: &Part) -> bool {
 }
 
 impl World {
-    /// What stops bodies in a cell, in the world.
-    fn obstacles(&self, p: IVec3) -> impl Iterator<Item = Part> {
+    /// What stops bodies in a cell, in the world, if they sink this many more layers into loose snow.
+    fn obstacles(&self, p: IVec3, sinks: u8) -> impl Iterator<Item = Part> {
         let parts = match self.at(p).and_then(Block::stairs) {
             // Feet get through the snow on them, or it'd be too high a step, unless it fills the cell.
             Some(way) if self.buried(p) < 8 => shape::stairs(way).map(Some),
             _ => {
-                let height = self.standing_height(p.x, p.y, p.z);
+                let height = self.standing_height_with(p, sinks);
                 let inset = self.inset(p).with_y(0.0);
                 let part = Part { min: inset, max: (1.0 - inset).with_y(height), capped: false };
                 [(height > 0.0).then_some(part), None]
@@ -68,7 +70,8 @@ impl Body {
             // From one lower, because fences are higher than their block.
             for y in lo.y - 1..=hi.y {
                 for z in lo.z..=hi.z {
-                    for part in world.obstacles(IVec3::new(x, y, z)).filter(|p| overlap(swept_min, swept_max, p)) {
+                    let parts = world.obstacles(IVec3::new(x, y, z), self.sinks);
+                    for part in parts.filter(|p| overlap(swept_min, swept_max, p)) {
                         // Never push backwards out of a block.
                         if distance < 0.0 {
                             free = free.max((part.max[axis] + GAP - min[axis]).min(0.0));
@@ -87,7 +90,7 @@ impl Body {
         let (lo, hi) = (self.min().floor().as_ivec3(), self.max().floor().as_ivec3());
         let cells = (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=hi.y).map(move |y| (x, y)));
         let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
-        let solid = |p: &IVec3| world.obstacles(*p).any(|part| overlap(self.min(), self.max(), &part));
+        let solid = |p: &IVec3| world.obstacles(*p, self.sinks).any(|part| overlap(self.min(), self.max(), &part));
         cells.filter(solid).collect()
     }
 

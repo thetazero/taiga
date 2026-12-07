@@ -336,8 +336,14 @@ impl Block {
 
     /// How high the player stands on it: 0 if they don't. They sink into loose snow.
     pub fn standing_height(self) -> f32 {
+        self.standing_height_with(0)
+    }
+
+    /// The same, sinking this many more layers into loose snow.
+    pub(crate) fn standing_height_with(self, sinks: u8) -> f32 {
         match self.lying_snow() {
-            Some((layers, false)) if layers < 8 => f32::from(trodden(layers)) / 8.0,
+            Some((layers, false)) if layers < 8 => f32::from(trodden(layers, sinks)) / 8.0,
+            Some((8, false)) => f32::from(8 - sinks.min(7)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
             // Low enough to walk onto: it gives way.
@@ -526,7 +532,7 @@ impl Block {
     }
 }
 
-/// How many layers are left of loose ones that were walked on.
-pub fn trodden(layers: u8) -> u8 {
-    layers - (layers / 2).min(3)
+/// How many layers are left of loose ones that were walked on by someone who sinks this many deeper than usual.
+pub fn trodden(layers: u8, sinks: u8) -> u8 {
+    (layers - (layers / 2).min(3)).saturating_sub(sinks).max(1)
 }
