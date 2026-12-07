@@ -164,9 +164,10 @@ impl Kind {
     /// A jay is too small to have any worth taking.
     fn meat(self) -> (Item, u32) {
         let (meat, count) = match self {
-            Kind::Hare | Kind::Chipmunk | Kind::Grouse => (Meat::Game, 1),
+            Kind::Hare | Kind::Grouse => (Meat::Game, 1),
             Kind::Jay => (Meat::Game, 0),
             Kind::Rat => (Meat::Rat, 1),
+            Kind::Chipmunk => (Meat::Chipmunk, 1),
             Kind::Perch => (Meat::Fish, 1),
             Kind::Deer => (Meat::Game, 4),
             Kind::Wolf => (Meat::Game, 2),
