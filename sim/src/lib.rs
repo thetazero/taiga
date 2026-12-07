@@ -30,6 +30,7 @@ pub mod shape;
 mod sleep;
 pub mod snow;
 pub mod sound;
+pub mod torches;
 mod trees;
 pub mod vitals;
 mod water;
@@ -44,7 +45,7 @@ pub use drops::Drop;
 pub use felled::{FallingTree, Notch};
 pub use hands::{Hands, Target};
 pub use heat::Heat;
-pub use item::{Cure, Group, HOTBAR, Inventory, Item, Meat, RECIPES, Recipe, SLOTS};
+pub use item::{Cure, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat, OFF_HAND, RECIPES, Recipe, SLOTS, TORCH};
 pub use player::{Input, Player};
 pub use save::saved_day;
 pub use sleep::Sleep;
@@ -84,6 +85,8 @@ pub struct Sim {
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: HashMap<IVec3, f32>,
+    /// Torches that have been put somewhere.
+    pub torches: HashMap<IVec3, torches::Placed>,
     /// Barley that was sown.
     pub crops: HashMap<IVec3, Crop>,
     /// What's in the crates and on the racks that aren't empty.
@@ -136,6 +139,7 @@ impl Sim {
             hands: Hands::default(),
             animals,
             fires: HashMap::new(),
+            torches: HashMap::new(),
             crops: HashMap::new(),
             crates: HashMap::new(),
             drops: Vec::new(),
@@ -201,6 +205,7 @@ impl Sim {
         self.tick_falling_trees();
         self.tick_drops();
         self.burn();
+        self.tick_torches();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
             let weather = self.weather();
@@ -275,10 +280,14 @@ impl Sim {
 
     /// Whether something over the player's head keeps rain off them. Trees do too.
     pub fn is_under_roof(&self) -> bool {
-        let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
+        self.is_covered(self.player.pos.floor().as_ivec3() + IVec3::Y)
+    }
+
+    /// Whether something over a cell keeps rain out of it.
+    fn is_covered(&self, p: IVec3) -> bool {
         let within = |v: i32| v.rem_euclid(chunk::SIZE);
-        let chunk = self.world.chunk(ChunkPos::of_block(head.x, head.z));
-        chunk.is_some_and(|c| c.top(within(head.x), within(head.z)) > head.y)
+        let chunk = self.world.chunk(ChunkPos::of_block(p.x, p.z));
+        chunk.is_some_and(|c| c.top(within(p.x), within(p.z)) > p.y)
     }
 
     /// Hurt the player if they just landed too hard. Returns whether that killed them.

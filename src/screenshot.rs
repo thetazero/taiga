@@ -44,6 +44,8 @@ pub struct Options {
     asleep: Option<f32>,
     /// What the player has, starting with what they hold.
     carry: Vec<Item>,
+    /// And in the off-hand.
+    off_hand: Option<Item>,
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
     thermal: bool,
@@ -110,6 +112,7 @@ impl Options {
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
+                "--off-hand" => options.off_hand = Some(Item::named(value)?),
                 "--size" => {
                     let (width, height) = pair(value)?;
                     // The rows of 4-byte pixels must be a multiple of 256 bytes.
@@ -181,6 +184,10 @@ pub fn take(options: &mut Options) {
     if !options.animals.is_empty() || options.burrow.is_some() {
         sim.animals.spawning = false;
         sim.animals.all.clear();
+    }
+    if let Some(item) = options.off_hand {
+        sim.inventory.add(item, 1);
+        sim.inventory.swap_hands();
     }
     for &item in &options.carry {
         sim.inventory.add(item, 1);

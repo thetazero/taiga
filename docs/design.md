@@ -28,6 +28,8 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Sleep:** animals sleep. Chipmunks and bears hibernate: they sleep through winter in a burrow, on fat from autumn. Hares don't.
 - **Burrows:** real holes. Only some kinds of animal dig, and a family reuses its burrow. The dug dirt is a mound by the entrance, which is how you spot one. Burrows cave in now and then, more so in rain, which leaves the ground as it was; animals that still live there dig it out again. Holes that the player dug don't cave in. Rats tunnel through dirt into a pantry, but not through planks or stone.
 - **Wolves:** hunt deer and hares, and come for you when they're hungry. They can't chew stone or wood, and a lit fire scares them anywhere.
+- **Torches:** birch bark peeled off a birch, which is stripped for days, and a stick. Lit at a campfire or another torch, they last about 4 minutes, held or on a wall, and rain and snow put them out. They scare wolves, which aren't meant to be the truly scary thing.
+- **Off-hand:** holds anything, while the main hand is used.
 - **Far view:** faraway land is drawn but not simulated.
 - **Land:** moss, pale lichen and low berry shrubs under the trees; bright grass only in clearings and by water. Spruces are narrow spires, pines grow on dry, rocky ground, and larches turn gold and drop their needles. Birches and stunted bog trees have a thin log. There are bogs and dead wood.
 - **Water:** floods what's below its level and never runs out. No currents, unless really simulated. It freezes over into ice in stages, by the heat simulation.

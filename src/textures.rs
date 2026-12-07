@@ -120,6 +120,9 @@ enum Layer {
     Hide,
     Rawhide,
     Leather,
+    Bark,
+    TorchIcon,
+    LitTorchIcon,
     Plumage,
     Rust,
 }
@@ -135,7 +138,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 114] = [
+const LAYERS: [Layer; 117] = [
     Water,
     Stone,
     Gravel,
@@ -248,6 +251,9 @@ const LAYERS: [Layer; 114] = [
     Hide,
     Rawhide,
     Leather,
+    Bark,
+    TorchIcon,
+    LitTorchIcon,
     Plumage,
     Rust,
 ];
@@ -305,6 +311,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
+        _ if block.torch().is_some() => BirchBark,
         Block::BerryBush => BerryBush,
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
@@ -423,12 +430,15 @@ pub fn icon(item: Item) -> u8 {
         Item::Block(Block::ThinBirchLog) => ThinBirchIcon,
         Item::Block(Block::ThinSpruceLog) => ThinSpruceIcon,
         Item::Block(Block::Crate) => CrateIcon,
+        Item::Block(Block::Torch) => TorchIcon,
+        Item::Block(Block::LitTorch) => LitTorchIcon,
         Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
         Item::Berries => Berries,
         Item::Mushroom => Mushroom,
         Item::Fiber => Fiber,
+        Item::BirchBark => Bark,
         Item::Hatchet => Hatchet,
         Item::Pick => Pick,
         Item::Shovel => Shovel,
@@ -512,6 +522,11 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         SaltedMushroom => ["", "", "", "  mWm   ", " WMmmW  ", " mmWMm  ", "   c    ", "  WcW   "],
         Fiber => ["", " G   G  ", "  G G g ", "  gGGg  ", "  MMMM  ", "  gGGg  ", " g G gG ", " G g  G "],
         Grain => ["", "   y    ", "  yM y  ", "  M yM  ", " y  M y ", " My  yM ", "  M  M  ", ""],
+        Bark => ["", "  cccc  ", " cccscc ", " cccccM ", " bbcccM ", " cccccM ", "  ccsc  ", ""],
+        TorchIcon => ["     cc ", "    cccc", "    ccsc", "    bcc ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        LitTorchIcon => {
+            ["    fF f", "    FFFf", "   fFFcc", "    bcc ", "   bB   ", "  bB    ", " bB     ", " b      "]
+        }
         Flatbread => ["", "", "  MMMM  ", " McMMmM ", "MMMmMMcM", "mMcMMMMm", " mmmmmm ", ""],
         _ => return None,
     })
@@ -568,6 +583,8 @@ fn meat_letter(meat: Meat, cure: Cure, x: i32, y: i32) -> u8 {
 
 fn sprite_color(letter: u8) -> Option<[u8; 3]> {
     Some(match letter {
+        b'f' => [240, 120, 30],
+        b'F' => [255, 214, 100],
         b'b' => [92, 68, 46],
         b'B' => [122, 92, 62],
         b's' => [112, 114, 118],

@@ -8,6 +8,7 @@ use crate::drops::Drop;
 use crate::ecology::Roamer;
 use crate::food::{Batch, Hung, Stored};
 use crate::item::Item;
+use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Crop, FallingTree, Notch, Player, Sim, World, day};
 use glam::{IVec3, Vec2, Vec3};
@@ -56,6 +57,9 @@ impl Sim {
         line(format_args!("selected {}", self.inventory.selected()));
         for (p, fuel) in &self.fires {
             line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
+        }
+        for (p, t) in &self.torches {
+            line(format_args!("torch {} {} {} {} {}", p.x, p.y, p.z, t.left, u8::from(t.lit)));
         }
         for (p, c) in &self.crops {
             let indoors = u8::from(c.indoors);
@@ -329,6 +333,11 @@ impl Sim {
             "fire" => {
                 let (p, fuel) = place(rest)?;
                 self.fires.insert(p, fuel.parse().ok()?);
+            }
+            "torch" => {
+                let (p, state) = place(rest)?;
+                let [left, lit] = numbers(&state)?[..] else { return None };
+                self.torches.insert(p, Placed { left, lit: lit > 0.0 });
             }
             "heat" => {
                 let (s, temperatures) = place(rest)?;
