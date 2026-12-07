@@ -133,6 +133,7 @@ impl Sim {
             return Err("it's incomplete".into());
         }
         sim.world.time = sim.time;
+        sim.keep_crops_loaded();
         // Older versions didn't save this.
         for pos in sim.world.changes.keys() {
             sim.world.snowed.entry(*pos).or_insert(sim.time);

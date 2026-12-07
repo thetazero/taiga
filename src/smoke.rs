@@ -3,7 +3,7 @@
 use crate::light::Lights;
 use crate::mesh::Vertex;
 use glam::{IVec3, Vec3};
-use taiga_sim::heat::lets_air_by;
+use taiga_sim::heat::{Room, lets_air_by};
 use taiga_sim::noise::hash01;
 use taiga_sim::{Block, Sim, TICK};
 
@@ -36,7 +36,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
             rise(&path(sim, fire), fire, time, sim.flames(fire), &mut puffs);
         }
     }
-    for room in sim.heat.rooms() {
+    let seen = |r: &&Room| r.cells.iter().any(|p| p.as_vec3().distance(eye) < SEEN);
+    for room in sim.heat.rooms().iter().filter(seen) {
         let thickness = room.smoke();
         for p in &room.cells {
             let thick = thickness[&p.y];

@@ -188,6 +188,63 @@ fn barley_freezes_outdoors_but_not_in_a_greenhouse() {
     assert_eq!(sim.world.at(inside), Some(Block::FrozenBarley));
 }
 
+/// A greenhouse in winter that's warm, and where barley grows in it.
+fn greenhouse() -> (Sim, IVec3) {
+    let (mut sim, feet) = flat(WINTER + DAY);
+    let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
+    let fires = [fire, fire + IVec3::X];
+    sim.world.set(fires[1], Block::LitCampfire);
+    for f in fires {
+        sim.fires.insert(f, 300.0);
+    }
+    sow(&mut sim, feet + IVec3::X, 100.0);
+    run(&mut sim, 30.0);
+    (sim, feet + IVec3::X)
+}
+
+fn leave(sim: &mut Sim) {
+    let (x, z) = (sim.player.pos.x as i32 + 600, sim.player.pos.z as i32);
+    sim.player.pos = sim.world.prepare(x, z);
+}
+
+#[test]
+fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
+    let (mut stayed, p) = greenhouse();
+    let (mut left, _) = greenhouse();
+    leave(&mut left);
+    let similar = |a: &Sim, b: &Sim| {
+        let (a, b) = (a.crops[&p], b.crops[&p]);
+        assert!((a.growth - b.growth).abs() < 5.0 && (a.chill - b.chill).abs() < 5.0, "{a:?} {b:?}");
+    };
+    for sim in [&mut stayed, &mut left] {
+        run(sim, 150.0);
+    }
+    assert!(stayed.crops[&p].growth > 200.0, "{:?}", stayed.crops[&p]);
+    similar(&stayed, &left);
+
+    // Saving and loading changes nothing.
+    let mut left = Sim::load(&left.save(), 4).unwrap();
+    left.animals.spawning = false;
+    for sim in [&mut stayed, &mut left] {
+        run(sim, 50.0);
+    }
+    similar(&stayed, &left);
+
+    // The fires go out, and it freezes.
+    for sim in [&mut stayed, &mut left] {
+        run(sim, 150.0 + FREEZES * 3.0);
+        assert!(sim.fires.is_empty());
+        assert!(sim.crops[&p].chill >= FREEZES);
+    }
+    similar(&stayed, &left);
+    // There's nothing left to wait for, so it's only loaded again once the player is back.
+    leave(&mut left);
+    run(&mut left, 1.0);
+    assert_eq!(left.world.at(p), None);
+    left.world.prepare(p.x, p.z);
+    assert_eq!(left.world.at(p), Some(Block::FrozenBarley));
+}
+
 #[test]
 fn deer_eat_what_is_not_fenced_in() {
     for fenced in [false, true] {

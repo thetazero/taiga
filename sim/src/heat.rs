@@ -471,8 +471,11 @@ impl Heat {
         let left: Vec<_> = self
             .rooms
             .iter()
-            .filter(|r| (r.temperature - self.outdoors).abs() > 1.0)
-            .filter_map(|r| r.cells.iter().copied().find(|&p| world.at(p).is_some_and(|b| material(b).is_none())))
+            .filter_map(|r| {
+                let air = |p: &IVec3| world.at(*p).is_some_and(|b| material(b).is_none());
+                let p = r.cells.iter().copied().find(air)?;
+                ((r.temperature - weather.outdoors(p.as_vec3())).abs() > 1.0).then_some(p)
+            })
             .collect();
         let find = |start: IVec3, rooms: &mut Vec<Room>| {
             if let Some(i) = rooms.iter().position(|r| r.cells.contains(&start)) {

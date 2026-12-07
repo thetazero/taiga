@@ -407,11 +407,15 @@ impl Renderer {
     /// Catch up with the world: which chunks there are to draw. Doesn't block.
     pub fn update(&mut self, sim: &Sim) {
         let (world, player) = (&sim.world, &sim.player);
-        self.chunks.retain(|&pos, _| world.chunk(pos).is_some());
-        self.lights.0.retain(|&pos, _| world.chunk(pos).is_some());
+        let here = ChunkPos::containing(player.pos);
+        // Others are loaded for what's in them, not to be seen.
+        let shown = (world.load_radius() + 2).pow(2);
+        let is_shown = |pos: ChunkPos| pos.distance_squared(here) <= shown && world.chunk(pos).is_some();
+        self.chunks.retain(|&pos, _| is_shown(pos));
+        self.lights.0.retain(|&pos, _| is_shown(pos));
         while let Ok((pos, mesh)) = self.meshes.try_recv() {
             self.meshing.remove(&pos);
-            if world.chunk(pos).is_some() {
+            if is_shown(pos) {
                 let buffers = ChunkBuffers { solid: self.upload(&mesh.solid), water: self.upload(&mesh.water) };
                 self.chunks.insert(pos, buffers);
                 self.lights.0.insert(pos, mesh.light);
@@ -421,7 +425,6 @@ impl Renderer {
             write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&map.places));
             self.cover_corner = map.corner();
         }
-        let here = ChunkPos::containing(player.pos);
         let Self { device, indices, index_faces, .. } = self;
         self.far.update(here, |vertices| upload(device, indices, index_faces, vertices));
 
