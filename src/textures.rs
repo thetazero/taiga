@@ -112,6 +112,10 @@ enum Layer {
     ThinIce,
     Ice,
     ThickIce,
+    StrippedSpruce,
+    StrippedBirch,
+    StrippedPine,
+    StrippedLarch,
 }
 
 use Layer::*;
@@ -125,7 +129,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 104] = [
+const LAYERS: [Layer; 108] = [
     Water,
     Stone,
     Gravel,
@@ -230,7 +234,22 @@ const LAYERS: [Layer; 104] = [
     ThinIce,
     Ice,
     ThickIce,
+    StrippedSpruce,
+    StrippedBirch,
+    StrippedPine,
+    StrippedLarch,
 ];
+
+/// The side of a log whose bark animals ate.
+pub fn stripped(log: Block) -> u8 {
+    let layer = match log.upright() {
+        Block::BirchLog | Block::ThinBirchLog => StrippedBirch,
+        Block::PineLog => StrippedPine,
+        Block::LarchLog => StrippedLarch,
+        _ => StrippedSpruce,
+    };
+    layer as u8
+}
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side. Along the block's
 /// axis, that is: the top of a log on its side is one of its ends.
@@ -948,6 +967,22 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 return [0; 4];
             }
             rough([110, 98, 88], 0.12)
+        }
+        StrippedSpruce | StrippedBirch | StrippedPine | StrippedLarch => {
+            let (bark, wood) = match layer {
+                StrippedBirch => (BirchBark, [206, 160, 104]),
+                StrippedPine => (PineBark, [226, 184, 120]),
+                StrippedLarch => (LarchBark, [218, 160, 108]),
+                _ => (SpruceBark, [222, 190, 136]),
+            };
+            // Strips of bark are left.
+            let strip = hash01(seed + 3, x / 2, (y + x / 2 * 7) / 9);
+            if strip < 0.22 {
+                return pixel(bark, x, y);
+            }
+            // Tooth marks.
+            let bitten = hash01(seed + 4, x / 3, y) < 0.18;
+            shade(rough(wood, 0.05), if bitten { 0.82 } else { 1.0 })
         }
         DeadBark => {
             let (along, around) = if layer == DeadBark { (y, x) } else { (x, y) };

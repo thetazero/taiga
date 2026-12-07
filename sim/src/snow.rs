@@ -64,6 +64,11 @@ pub(crate) fn rate(here: &Local) -> f32 {
     here.snowfall * SNOW_RATE - here.temperature.max(0.0) * MELT_RATE
 }
 
+/// Layers of snow on open ground after some seconds of this weather.
+pub(crate) fn settled(cover: f32, here: &Local, seconds: f32) -> f32 {
+    (cover * (1.0 - SETTLE_RATE * seconds) + rate(here) * seconds).clamp(0.0, MAX_COVER)
+}
+
 /// The weather up to some time, for as long as it still matters to snow.
 pub struct Past {
     /// Oldest first.

@@ -1,4 +1,5 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::forage::Forage;
 use crate::generate::{self, WATER_LEVEL};
 use crate::{Block, Notch};
 use glam::{IVec3, Vec3};
@@ -46,6 +47,8 @@ pub struct World {
     pub(crate) air_over_water: HashMap<IVec3, f32>,
     /// What's been cut out of trees that still stand.
     pub(crate) notches: HashMap<IVec3, Notch>,
+    /// What animals ate.
+    pub(crate) forage: Forage,
 }
 
 /// Somewhere that a block was changed.
@@ -114,6 +117,7 @@ impl World {
             water_heat: HashMap::new(),
             air_over_water: HashMap::new(),
             notches: HashMap::new(),
+            forage: Forage::default(),
         }
     }
 
@@ -292,6 +296,8 @@ impl World {
         while let Ok((pos, chunk)) = self.generated.try_recv() {
             self.pending.remove(&pos);
             if pos.distance_squared(center) <= keep || self.kept.contains(&pos) {
+                let mut chunk = chunk;
+                self.forage_in(pos, &mut chunk);
                 let chunk = changed(chunk, self.changes.get(&pos));
                 self.chunks.insert(pos, Arc::new(chunk));
                 self.withered.remove(&pos);
@@ -321,6 +327,8 @@ impl World {
                 self.chunks.contains_key(&pos) || self.changes.contains_key(&pos)
             };
             self.cut_grass.retain(|p, _| kept(p));
+            let (chunks, changes) = (&self.chunks, &self.changes);
+            self.forage.unload(|pos| chunks.contains_key(pos), |pos| changes.contains_key(pos));
             self.wanted = center.within(self.load_radius);
             self.wanted.extend(&self.kept);
             self.wanted.reverse();
@@ -344,7 +352,9 @@ impl World {
         let mut loaded = center.within(2);
         loaded.retain(|pos| !self.chunks.contains_key(pos));
         for &pos in &loaded {
-            let chunk = changed(generate::generate(self.seed, pos), self.changes.get(&pos));
+            let mut chunk = generate::generate(self.seed, pos);
+            self.forage_in(pos, &mut chunk);
+            let chunk = changed(chunk, self.changes.get(&pos));
             self.chunks.insert(pos, Arc::new(chunk));
         }
         self.flood_loaded(&loaded);
