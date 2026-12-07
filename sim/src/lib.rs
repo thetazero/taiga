@@ -322,13 +322,14 @@ impl Sim {
         self.fires.get(&fire).map_or(0.0, |fuel| (fuel / FADES).clamp(0.0, 1.0))
     }
 
-    /// After dying: start again with nothing, in the same world, at the same time, by the bed if there is one.
+    /// After dying: drop everything there, and start again in the same world, at the same time, by the bed if
+    /// there is one.
     pub fn respawn(&mut self) {
+        self.drop_inventory();
         let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn());
         self.player = Player::at(pos);
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
-        self.inventory = Inventory::default();
         self.hands = Hands::default();
         self.death = None;
         self.sleep = None;

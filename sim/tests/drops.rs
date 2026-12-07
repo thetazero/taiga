@@ -112,3 +112,41 @@ fn food_goes_bad_where_it_lies() {
     run(&mut sim, 600, Input::default());
     assert_eq!(sim.drops[0].item, Item::Rotten);
 }
+
+#[test]
+fn what_you_carried_drops_where_you_died() {
+    let (mut sim, _) = flat();
+    let died = sim.player.pos;
+    // A bed to respawn by, out of reach.
+    let bed = died.floor().as_ivec3() + IVec3::new(6, 0, 6);
+    sim.world.set(bed, Block::BedSouth);
+    sim.world.set(bed + IVec3::Z, Block::BedHeadSouth);
+    sim.inventory.add(PLANKS, 70);
+    sim.inventory.add(Item::RawMeat, 3);
+    sim.inventory.add(Item::Hatchet, 2);
+    sim.inventory.wear(Item::Hatchet, 45);
+    sim.vitals.health = 0.0;
+    sim.tick(&Input::default());
+    assert!(sim.death.is_some());
+    // It works from the death screen of a save, too.
+    let mut sim = Sim::load(&sim.save(), 3).unwrap();
+    sim.animals.spawning = false;
+    sim.respawn();
+    assert!(sim.player.pos.distance(died) > 3.0, "{} to {}", died, sim.player.pos);
+    assert!(sim.inventory.slots().iter().all(Option::is_none));
+    run(&mut sim, 120, Input::default());
+    assert_eq!(sim.drops.len(), 3);
+    for drop in &sim.drops {
+        assert!((drop.pos - died).with_y(0.0).length() < 1.5, "{:?} at {}", drop.item, drop.pos);
+    }
+    let mut sim = Sim::load(&sim.save(), 3).unwrap();
+    sim.animals.spawning = false;
+    // Other worn tools add up: 50 and 45 uses are one hatchet and 5.
+    sim.inventory.add(Item::Hatchet, 1);
+    sim.inventory.wear(Item::Hatchet, 50);
+    sim.player.pos = died;
+    run(&mut sim, 60, Input::default());
+    assert!(sim.drops.is_empty());
+    assert_eq!([PLANKS, Item::RawMeat, Item::Hatchet].map(|i| sim.inventory.count(i)), [70, 3, 2]);
+    assert!((sim.inventory.condition(Item::Hatchet).unwrap() - 85.0 / 90.0).abs() < 1e-4);
+}
