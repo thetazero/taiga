@@ -22,6 +22,7 @@ mod screenshot;
 mod smoke;
 mod sounds;
 mod textures;
+mod thermal;
 mod trees;
 mod worlds;
 

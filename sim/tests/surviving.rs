@@ -176,6 +176,28 @@ fn a_fire_warms_a_hole() {
     }
 }
 
+#[test]
+fn thermal_vision_sees_a_warm_house() {
+    let mut like_air = Vec::new();
+    for wall in [Block::SpruceLog, Block::SpruceLeaves] {
+        let mut sim = at_hour(23.0);
+        let feet = build(&mut sim, CABIN, wall, Block::Dirt);
+        light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+        wait(&mut sim, 3.0);
+        let seen = |p: IVec3| {
+            let (s, c) = (p.div_euclid(IVec3::splat(16)), p.rem_euclid(IVec3::splat(16)));
+            sim.heat.seen(&sim.world, s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
+        };
+        let (air, beside) = (seen(feet).unwrap(), seen(feet - IVec3::X).unwrap());
+        assert_eq!(Some(air.temperature), sim.heat.room_temperature(feet));
+        assert!(beside.temperature < air.temperature && beside.temperature > sim.heat.outdoors, "{beside:?}");
+        assert_eq!(seen(feet + IVec3::Y * 8), None);
+        like_air.push(beside.like_air);
+    }
+    // Leaves keep less heat in.
+    assert!(like_air[0] > like_air[1], "{like_air:?}");
+}
+
 /// What walls hold keeps a room warm for a while, even after airing it.
 #[test]
 fn walls_hold_heat() {

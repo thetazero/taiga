@@ -45,6 +45,8 @@ pub struct Options {
     /// What the player has, starting with what they hold.
     carry: Vec<Item>,
     hud: Option<Screen>,
+    /// Whether to show it in thermal vision.
+    thermal: bool,
     /// Of the picture, in pixels.
     size: Option<(u32, u32)>,
     /// The inventory's recipe book, and where the cursor is, in pixels.
@@ -102,6 +104,7 @@ impl Options {
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
+                "--thermal" => options.thermal = value.parse().ok()?,
                 "--cursor" => options.cursor = pair(value)?,
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
@@ -260,6 +263,8 @@ pub fn take(options: &mut Options) {
         sim.player.pos.y = generate::ground(sim.world.seed(), x, z) as f32 + 1.0 + up;
         sim.player.previous_pos = sim.player.pos;
     }
+    renderer.thermal.on = options.thermal;
+    renderer.update(&sim);
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
 
     let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };

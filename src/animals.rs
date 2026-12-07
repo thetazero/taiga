@@ -3,6 +3,7 @@
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::FUR;
+use crate::thermal;
 use glam::{Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
 use taiga_sim::animals::{DYING, Kind};
@@ -189,6 +190,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let size = ((DYING - dead_for) / SHRINKS).clamp(0.0, 1.0);
     for vertex in &mut out[start..] {
+        vertex.level[3] = thermal::BODY;
         vertex.level[2] = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
         if size < 1.0 {
             vertex.pos = ground.lerp(vertex.pos.into(), size).to_array();

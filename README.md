@@ -24,6 +24,7 @@ Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` 
 | Right mouse button | Place, eat, pick, open a door, feed a fire, roast meat or bake grain on one, or sow grain |
 | Scroll, or 1 to 0 | Choose what's in hand from the hotbar |
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Click a recipe to make it. The check mark hides those you can't make |
+| T | Thermal vision, on or off |
 | Esc | Pause, or go back to the main menu from there |
 | F11 | Full screen |
 
