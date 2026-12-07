@@ -505,8 +505,11 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
 
 /// What's in a crate or on a rack, above the hotbar.
 fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
-    // Hides don't go bad.
-    let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { &[] };
+    // Of tools, one may be worn.
+    let worn = stored.item.durability().filter(|_| stored.worn > 0).map(|most| stored.worn as f32 / most as f32);
+    let worn = worn.map(|rot| Batch { rot, count: 1 });
+    // Only food goes bad.
+    let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { worn.as_slice() };
     let becoming = stored.becoming().filter(|_| block == Block::Rack);
     let title = format!("{} {}", stored.pile.count(), stored.item.name());
     let left = 30.0;

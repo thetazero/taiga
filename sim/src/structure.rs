@@ -391,7 +391,7 @@ impl<'a> Frame<'a> {
                     load += part.2;
                 }
                 let Some((weight, strength)) = self.at(run.cell(y)).bearing() else { continue };
-                load += weight;
+                load += weight + self.stored(run.cell(y));
                 if parts_left.len() < parts.len() {
                     let here = load / (strength * UPRIGHT);
                     self.upright.push((run.cell(y), here));
@@ -406,7 +406,12 @@ impl<'a> Frame<'a> {
         // Snow lies on stairs in the same cell.
         let on_top = run.top + i32::from(!self.at(run.cell(run.top)).is_stairs());
         let snow = self.world.snow_at(run.cell(on_top)).map_or(0.0, |(layers, _)| f32::from(layers) * LAYER);
-        self.cells(run).map(|(_, b)| b.weight()).sum::<f32>() + snow
+        self.cells(run).map(|(p, b)| b.weight() + self.stored(p)).sum::<f32>() + snow
+    }
+
+    /// The weight of what's in a crate or on a rack.
+    fn stored(&self, p: IVec3) -> f32 {
+        self.world.stored.get(&p).copied().unwrap_or(0.0)
     }
 
     /// Of a run, the block that doesn't hold up any others: of a thick ceiling, that's the lowest.
@@ -616,6 +621,7 @@ impl Sim {
             return false;
         }
         if self.ticks.is_multiple_of(CHECK_TICKS) {
+            self.weigh_stored();
             let here = ChunkPos::containing(self.player.pos);
             let nearest = |p: &&ChunkPos| (p.distance_squared(here), p.x, p.z);
             if let Some(pos) = self.world.disturbed.iter().min_by_key(nearest).copied() {
@@ -650,6 +656,15 @@ impl Sim {
             self.world.disturbed.insert(ChunkPos::of_block(creak.at.x, creak.at.z));
         }
         self.tick_falling_blocks()
+    }
+
+    /// What's put in crates weighs on what holds them.
+    fn weigh_stored(&mut self) {
+        let stored: HashMap<_, _> = self.crates.iter().map(|(&p, s)| (p, s.weight())).collect();
+        let before = std::mem::replace(&mut self.world.stored, stored);
+        let stored = &self.world.stored;
+        let changed = before.keys().chain(stored.keys()).filter(|p| before.get(p) != stored.get(p));
+        self.world.disturbed.extend(changed.map(|p| ChunkPos::of_block(p.x, p.z)));
     }
 
     /// Have what nothing holds up fall in and around a chunk, and creak what's overloaded.

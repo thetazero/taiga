@@ -2,18 +2,19 @@
 //! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
 //! Hides hang there too.
 
-use crate::{Block, Cure, DAY, Heat, Item, Sim};
-use glam::IVec3;
+use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Sim, TORCH};
+use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 
 /// At this temperature, food lasts as long as `Item::keeps`.
 const WARM: f32 = 15.0;
-/// How much food fits in a crate.
-pub const CRATE_HOLDS: u32 = 50;
+/// The weight of what fits in a crate. That of planks is 1.
+pub const CRATE_HOLDS: f32 = 40.0;
 /// How much hangs on a rack.
 pub const RACK_HOLDS: u32 = 10;
-/// How much is taken from one at a time.
+/// How much is taken from one at a time, and what part of it once the button is held, if that's more.
 pub const HANDFUL: u32 = 5;
+pub(crate) const ARMFUL: u32 = 8;
 /// Seconds it takes to smoke food, in the thickest smoke.
 const SMOKING: f32 = 160.0;
 /// Seconds it takes to dry food. However warm it is: frozen food dries too.
@@ -49,8 +50,8 @@ impl Item {
         Some(days * DAY as f32)
     }
 
-    /// Whether it can be put in a crate or on a rack: food, and hides, which don't go bad.
-    pub(crate) fn is_storable(self) -> bool {
+    /// Whether it can be hung on a rack: food, and hides, which don't go bad. Crates hold anything.
+    pub(crate) fn can_hang(self) -> bool {
         self.keeps().is_some() || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
     }
 
@@ -204,7 +205,7 @@ impl Pile {
     }
 }
 
-/// What's in a crate or on a rack: one kind of food or hide.
+/// What's in a crate or on a rack: one kind of thing.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Stored {
     pub item: Item,
@@ -217,6 +218,8 @@ pub struct Stored {
     pub dried: f32,
     /// How it hung when last seen, if it's on a rack.
     pub(crate) hung: Option<Hung>,
+    /// How often one of them has been used, if they're tools.
+    pub worn: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -227,7 +230,7 @@ pub(crate) enum Hung {
 
 impl Stored {
     pub(crate) fn new(item: Item) -> Self {
-        Self { item, pile: Pile::default(), room: None, smoked: 0.0, dried: 0.0, hung: None }
+        Self { item, pile: Pile::default(), room: None, smoked: 0.0, dried: 0.0, hung: None, worn: 0 }
     }
 
     /// What's added hasn't been drying or in the smoke yet.
@@ -237,6 +240,27 @@ impl Stored {
         self.smoked *= share;
         self.dried *= share;
         self.pile.add(batch);
+    }
+
+    pub fn weight(&self) -> f32 {
+        self.pile.count() as f32 * self.item.weight()
+    }
+
+    /// Add the wear of tools that were just added. As when they're carried, if it adds up to a whole tool, that's one
+    /// less.
+    fn add_wear(&mut self, uses: u32) {
+        let Some(durability) = self.item.durability() else { return };
+        self.worn += uses;
+        if self.worn >= durability {
+            self.worn -= durability;
+            self.pile.take(1);
+        }
+    }
+
+    /// How many more fit in a crate.
+    fn room(&self) -> u32 {
+        // Not one less for rounding.
+        (((CRATE_HOLDS - self.weight()) / self.item.weight() + 0.01).max(0.0)) as u32
     }
 
     /// Leave it in smoke this thick for a while. It's no fresher for it.
@@ -302,7 +326,7 @@ impl Sim {
                 Some(_) => stored.dry(dt),
                 None => {}
             }
-            block.is_none_or(Block::holds_food)
+            block.is_none_or(Block::holds_things)
         });
         for drop in &mut self.drops {
             let room = heat.room_temperature(drop.pos.floor().as_ivec3());
@@ -324,17 +348,23 @@ impl Sim {
         true
     }
 
-    /// Put the food or hides in hand in a crate or on a rack. Returns whether that's what it's for, even if it's full.
-    pub(crate) fn store_food(&mut self, p: IVec3) -> bool {
-        let there = self.crates.get(&p);
-        let fits = |item: &Item| item.is_storable() && there.is_none_or(|s| s.item == *item);
-        let Some(item) = self.inventory.held().filter(fits) else { return false };
-        let most = if self.world.at(p) == Some(Block::Rack) { RACK_HOLDS } else { CRATE_HOLDS };
-        let room = most.saturating_sub(there.map_or(0, |s| s.pile.count()));
-        let moved = self.inventory.take_food(item, room);
+    /// Put what's in hand in a crate or on a rack. Returns whether it's for that, even if it's full.
+    pub(crate) fn store(&mut self, p: IVec3) -> bool {
+        let Some(held) = self.inventory.held() else { return false };
+        // It goes out.
+        let item = if held == LIT_TORCH { TORCH } else { held };
+        let on_rack = self.world.at(p) == Some(Block::Rack);
+        if (on_rack && !item.can_hang()) || self.crates.get(&p).is_some_and(|s| s.item != item) {
+            return false;
+        }
         let stored = self.crates.entry(p).or_insert_with(|| Stored::new(item));
-        for batch in moved {
-            stored.add(batch);
+        let room = if on_rack { RACK_HOLDS.saturating_sub(stored.pile.count()) } else { stored.room() };
+        let moved = self.inventory.take_food(held, room);
+        if !moved.is_empty() {
+            for batch in moved {
+                stored.add(batch);
+            }
+            stored.add_wear(self.inventory.take_wear(held));
         }
         true
     }
@@ -345,7 +375,7 @@ impl Sim {
             return None;
         }
         let p = self.target()?.pos;
-        let block = self.world.at(p).filter(|b| b.holds_food() && self.world.buried(p) < 8)?;
+        let block = self.world.at(p).filter(|b| b.holds_things() && self.world.buried(p) < 8)?;
         Some((block, self.crates.get(&p)?))
     }
 
@@ -358,18 +388,37 @@ impl Sim {
         }
     }
 
-    /// Take this much food out of a crate or off a rack, and all that's gone bad. Returns whether there was any.
+    /// Take this much out of a crate or off a rack, and all that's gone bad. Returns whether there was any.
     pub(crate) fn take_stored(&mut self, p: IVec3, count: u32) -> bool {
         let Some(stored) = self.crates.get_mut(&p) else { return false };
         // The bad food is the oldest, so it comes out first.
         let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
-        let item = stored.item;
+        let (item, worn) = (stored.item, std::mem::take(&mut stored.worn));
         if stored.pile.count() == 0 {
             self.crates.remove(&p);
         }
         for batch in taken {
-            self.inventory.add_food(item, batch);
+            let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { Item::Rotten } else { item };
+            if self.inventory.has_room_for(becomes) {
+                self.inventory.add_food(item, batch);
+                self.inventory.add_wear(item, worn);
+            } else {
+                self.drop_worn(item, batch, worn, self.player.pos + Vec3::Y * 0.5);
+            }
         }
         true
+    }
+
+    /// Have all that's in a crate or on a rack fall out of it.
+    pub(crate) fn spill(&mut self, p: IVec3) {
+        let Some(stored) = self.crates.remove(&p) else { return };
+        for &batch in stored.pile.batches() {
+            self.drop_worn(stored.item, batch, stored.worn, p.as_vec3() + 0.5);
+        }
+    }
+
+    /// Whether it's a crate with something in it, which is too much to take along.
+    pub(crate) fn is_full_crate(&self, p: IVec3) -> bool {
+        self.world.at(p) == Some(Block::Crate) && self.crates.contains_key(&p)
     }
 }

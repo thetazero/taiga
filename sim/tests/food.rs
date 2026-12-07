@@ -91,16 +91,16 @@ fn an_unheated_shed_keeps_food_in_winter_and_a_warm_house_does_not() {
 #[test]
 fn a_crate_holds_one_kind_and_only_so_much() {
     let (mut sim, feet) = room(DAY / 2.0);
-    sim.inventory.add(Item::Berries, CRATE_HOLDS + 5);
+    let full = (CRATE_HOLDS / Item::Berries.weight()).round() as u32;
+    sim.inventory.add(Item::Berries, full + 5);
     sim.inventory.add(Item::Grain, 3);
     click(&mut sim, feet, 0);
     assert_eq!(sim.inventory.count(Item::Berries), 5);
     click(&mut sim, feet, 0);
     assert_eq!(sim.inventory.count(Item::Berries), 5);
-    press(&mut sim, feet, 1, 180);
-    assert_eq!((sim.inventory.count(Item::Berries), sim.inventory.count(Item::Grain)), (CRATE_HOLDS + 5, 3));
-    // Breaking it takes what's in it too.
-    click(&mut sim, feet, 1);
+    press(&mut sim, feet, 1, 600);
+    assert_eq!((sim.inventory.count(Item::Berries), sim.inventory.count(Item::Grain)), (full + 5, 3));
+    assert!(sim.crates.is_empty());
     for _ in 0..90 {
         sim.tick(&Input { dig: true, ..Default::default() });
     }

@@ -71,6 +71,9 @@ impl Sim {
             for b in s.pile.batches() {
                 line(format_args!("stored {} {} {} {room} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
             }
+            if s.worn > 0 {
+                line(format_args!("stored_worn {} {} {} {}", p.x, p.y, p.z, s.worn));
+            }
             if s.smoked > 0.0 {
                 line(format_args!("smoked {} {} {} {}", p.x, p.y, p.z, s.smoked));
             }
@@ -226,7 +229,7 @@ impl Sim {
         let batch = |s: &str| {
             let [rot, count, name] = s.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
             let rot = rot.parse().ok().filter(|r| (0.0..=1.0).contains(r))?;
-            let item = Item::named(name).filter(|i| i.is_storable())?;
+            let item = Item::named(name)?;
             Some((Batch { rot, count: count.parse().ok().filter(|&n| n > 0)? }, item))
         };
         match kind {
@@ -332,6 +335,12 @@ impl Sim {
                     return None;
                 }
                 stored.pile.add(batch);
+            }
+            "stored_worn" => {
+                let (p, worn) = place(rest)?;
+                let stored = self.crates.get_mut(&p)?;
+                let durability = stored.item.durability()?;
+                stored.worn = worn.parse().ok().filter(|&n| n < durability)?;
             }
             "smoked" => {
                 let (p, smoked) = place(rest)?;
