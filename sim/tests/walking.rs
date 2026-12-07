@@ -1,7 +1,8 @@
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::chunk::SIZE;
 use taiga_sim::noise::hash01;
-use taiga_sim::{Block, ChunkPos, Input, Player, Sim, generate};
+use taiga_sim::snow::Past;
+use taiga_sim::{Block, ChunkPos, DAY, Input, Player, Sim, generate};
 
 fn settled(seed: u32) -> Sim {
     let mut sim = Sim::new(seed, 4);
@@ -146,13 +147,14 @@ fn every_block_is_near_the_start() {
 #[test]
 fn the_taiga_has_everything() {
     for seed in 0..10 {
+        let summer = Past::new(seed, DAY);
         let (mut trees, mut water, mut snow, mut total) = (0, 0, 0, 0);
         for x in (-2000..2000).step_by(40) {
             for z in (-2000..2000).step_by(40) {
-                let (y, block) = generate::top(seed, x, z);
+                let y = generate::ground(seed, x, z);
                 total += 1;
                 water += i32::from(y < generate::WATER_LEVEL);
-                snow += i32::from(block == Block::Snow);
+                snow += i32::from(summer.cover(Vec3::new(x as f32, y as f32, z as f32)) >= 1.0);
                 let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
                 trees += i32::from(generate::tree(seed, cell(x), cell(z)).is_some());
             }

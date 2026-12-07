@@ -1,6 +1,7 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
+use crate::climate::YEAR;
 use crate::drops::Drop;
 use crate::food::{Batch, Hung, Stored};
 use crate::item::Item;
@@ -102,8 +103,8 @@ impl Sim {
             line(format_args!("notch {} {} {} {} {} {}", p.x, p.y, p.z, n.side.x, n.side.z, n.progress));
         }
         for pos in self.world.changes.keys() {
-            // Where it never was, it's since the world began.
-            let time = self.world.snowed(*pos).unwrap_or(0.0);
+            // Where it never was, a year makes up for it.
+            let time = self.world.snowed(*pos).unwrap_or(self.time - YEAR);
             line(format_args!("caught_up {} {} {time}", pos.x, pos.z));
         }
         // After the blocks that it's around.

@@ -60,9 +60,9 @@ fn weather_at(pos: vec2f) -> vec4f {
 fn cover_at(pos: vec3f) -> f32 {
     let uv = ((pos.xz - globals.cover_corner.xy) / 256.0 + 0.5) / vec2f(textureDimensions(cover));
     let heights = textureSampleLevel(cover, weather_sampler, uv, 0.0);
-    let up = clamp((pos.y - 68.0) / 30.0, 0.0, 3.0);
+    let up = clamp((pos.y - 68.0) / 40.0, 0.0, 3.0);
     let low = u32(min(up, 2.0));
-    return 12.0 * mix(heights[low], heights[low + 1u], up - f32(low));
+    return 16.0 * mix(heights[low], heights[low + 1u], up - f32(low));
 }
 
 // How much falling snow or rain hides of what's this far, 0 to 1.
