@@ -13,7 +13,7 @@ use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 
 /// The weight of a layer of snow. That of planks is 1.
-const LAYER: f32 = 0.1;
+pub(crate) const LAYER: f32 = 0.1;
 /// How much more a block carries on top of it than sideways.
 const UPRIGHT: f32 = 60.0;
 /// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
@@ -62,7 +62,7 @@ impl Block {
         })
     }
 
-    fn weight(self) -> f32 {
+    pub(crate) fn weight(self) -> f32 {
         self.bearing().map_or(0.0, |b| b.0)
     }
 

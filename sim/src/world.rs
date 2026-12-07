@@ -289,11 +289,17 @@ impl World {
     /// How much of a cell stops the player, from the bottom. What isn't loaded, and
     /// what's below the world, stops them, so they can't fall out of it.
     pub fn standing_height(&self, x: i32, y: i32, z: i32) -> f32 {
-        let p = IVec3::new(x, y, z);
+        self.standing_height_with(IVec3::new(x, y, z), 0)
+    }
+
+    /// The same, for someone who sinks this many more layers into loose snow.
+    pub(crate) fn standing_height_with(&self, p: IVec3, sinks: u8) -> f32 {
         match self.at(p) {
-            Some(block) if y >= 0 => {
+            Some(block) if p.y >= 0 => {
+                // Only into the topmost.
+                let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
                 let snow = Block::of_snow(self.buried(p), false);
-                block.standing_height().max(snow.standing_height())
+                block.standing_height_with(sinks).max(snow.standing_height_with(sinks))
             }
             _ => 1.0,
         }

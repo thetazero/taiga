@@ -45,11 +45,11 @@ pub fn warming(felt: f32) -> f32 {
 }
 
 impl Vitals {
-    /// Returns what the player died of, if they did.
-    pub(crate) fn tick(&mut self, felt: f32, burning: bool, smoke: bool, running: bool) -> Option<&'static str> {
+    /// `exertion` is how much food moving takes, compared to just living. Returns what the player died of, if they did.
+    pub(crate) fn tick(&mut self, felt: f32, burning: bool, smoke: bool, exertion: f32) -> Option<&'static str> {
         self.warmth = (self.warmth + warming(felt) * TICK).clamp(0.0, 100.0);
-        // Running and being cold take energy.
-        let effort = 1.0 + 0.8 * f32::from(u8::from(running)) + 0.5 * f32::from(u8::from(self.warmth < 50.0));
+        // Moving and being cold take energy.
+        let effort = 1.0 + exertion + 0.5 * f32::from(u8::from(self.warmth < 50.0));
         self.food = (self.food - 0.1 * effort * TICK).max(0.0);
 
         let harms = [

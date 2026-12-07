@@ -25,6 +25,7 @@ Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` 
 | Scroll, or 1 to 0 | Choose what's in hand from the hotbar |
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Shift-click a thing to move it to or from the hotbar at once. Click a recipe to make it. The check mark hides those you can't make |
 | F | Swap what's in the two hands. In the inventory, put what's pointed at in the off-hand |
+| Q | Throw one of what's in hand, or with Ctrl, all of it |
 | T | Thermal vision, on or off |
 | Esc | Pause, or go back to the main menu from there |
 | F11 | Full screen |

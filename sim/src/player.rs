@@ -1,5 +1,5 @@
 use crate::body::{Body, GAP, STEP};
-use crate::{Block, TICK, World};
+use crate::{Block, TICK, World, load};
 use glam::{IVec3, Vec2, Vec3};
 
 pub const WIDTH: f32 = 0.6;
@@ -45,6 +45,8 @@ pub struct Player {
     /// Radians; more looks up.
     pub pitch: f32,
     pub on_ground: bool,
+    /// How much more they carry than they don't notice.
+    pub(crate) load: f32,
     /// How far they'd have to fall to land as hard as they did this tick, in blocks. 0 if they didn't.
     pub(crate) fell: f32,
     /// How far the eyes still have to rise after a step up, so that it's smooth.
@@ -62,6 +64,7 @@ impl Player {
             yaw: 0.0,
             pitch: 0.0,
             on_ground: false,
+            load: 0.0,
             fell: 0.0,
             rise: 0.0,
         }
@@ -137,7 +140,7 @@ impl Player {
         };
         // Loose snow is slow going, until it's packed.
         let deep = if self.on_ground { self.snow_underfoot(world).map_or(0, |s| s.1) } else { 0 };
-        let speed = speed * (1.0 - 0.07 * f32::from(deep));
+        let speed = speed * (1.0 - 0.07 * f32::from(deep)) * load::speed(self.load);
         // Feet grip better than air.
         let grip = if self.on_ground {
             14.0
@@ -245,7 +248,7 @@ impl Player {
     }
 
     pub(crate) fn body(&self) -> Body {
-        Body { pos: self.pos, width: WIDTH, height: HEIGHT }
+        Body { pos: self.pos, width: WIDTH, height: HEIGHT, sinks: load::sinks(self.load) }
     }
 
     fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {

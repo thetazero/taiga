@@ -5,13 +5,15 @@ use crate::food::Batch;
 use crate::item::Item;
 use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
-use crate::{Block, Player, Sim, TICK, World};
+use crate::{Block, LIT_TORCH, Player, Sim, TICK, TORCH, World};
 use glam::{IVec3, Vec3};
 
 /// How far from the player items are picked up: sideways, and below their feet.
 const REACH: f32 = 1.5;
 /// Seconds until something can be picked up, so that it's seen to come out.
 const SETTLES: f32 = 0.5;
+/// How many more until what was thrown can be.
+const STAYS: f32 = 1.5;
 /// Items of a kind this close together become one heap, in blocks.
 const HEAP: f32 = 0.6;
 /// How far up something that got stuck looks for a way out, in blocks.
@@ -182,6 +184,33 @@ impl Sim {
             } else {
                 self.drop_worn(item, Batch { rot: 0.0, count }, carried.uses(item), from);
             }
+        }
+    }
+
+    /// Throw one of what's in hand, or all of it, to where it isn't picked up again right away.
+    pub fn throw(&mut self, all: bool) {
+        let Some(item) = self.inventory.held().filter(|_| self.death.is_none() && !self.won && self.sleep.is_none())
+        else {
+            return;
+        };
+        let count = if all { self.inventory.count(item) } else { 1 };
+        let first = self.drops.len();
+        let from = self.player.eye(1.0) - Vec3::Y * 0.3;
+        if item.keeps().is_some() {
+            for batch in self.inventory.take_food(item, count) {
+                self.drop_item(item, batch, from);
+            }
+        } else {
+            let worn = self.inventory.take_used(item).unwrap_or(0);
+            self.inventory.take(item, count - 1);
+            // It goes out.
+            let item = if item == LIT_TORCH { TORCH } else { item };
+            self.drop_worn(item, Batch { rot: 0.0, count }, worn, from);
+        }
+        let velocity = self.player.look_direction() * 6.0 + Vec3::Y * 2.0;
+        for drop in &mut self.drops[first..] {
+            drop.velocity += velocity;
+            drop.age = -STAYS;
         }
     }
 
