@@ -1,4 +1,4 @@
-//! Animals near the player: deer and hares to hunt, rats, chipmunks, birds, wolves that hunt deer, hares and
+//! Animals near the player: deer and hares to hunt, rats, chipmunks, birds, fish, wolves that hunt deer, hares and
 //! the player, and bears that don't like company. `ecology` has those farther away.
 
 use crate::birds::{Flight, UNTIL_FLIGHT};
@@ -98,11 +98,21 @@ pub enum Kind {
     Grouse,
     Jay,
     Bear,
+    Perch,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] =
-        [Kind::Hare, Kind::Rat, Kind::Deer, Kind::Wolf, Kind::Chipmunk, Kind::Grouse, Kind::Jay, Kind::Bear];
+    pub const ALL: [Kind; 9] = [
+        Kind::Hare,
+        Kind::Rat,
+        Kind::Deer,
+        Kind::Wolf,
+        Kind::Chipmunk,
+        Kind::Grouse,
+        Kind::Jay,
+        Kind::Bear,
+        Kind::Perch,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -114,6 +124,7 @@ impl Kind {
             Kind::Grouse => "grouse",
             Kind::Jay => "jay",
             Kind::Bear => "bear",
+            Kind::Perch => "perch",
         }
     }
 
@@ -128,6 +139,7 @@ impl Kind {
             Kind::Grouse => (0.4, 0.6),
             // Taller than they look, so that they can be hit, also on top of snow.
             Kind::Rat | Kind::Chipmunk | Kind::Jay => (0.4, 0.5),
+            Kind::Perch => (0.4, 0.4),
             Kind::Deer => (0.8, 1.5),
             Kind::Wolf => (0.6, 0.9),
             Kind::Bear => (0.9, 1.4),
@@ -138,7 +150,7 @@ impl Kind {
         match self {
             Kind::Hare => 8.0,
             Kind::Grouse => 6.0,
-            Kind::Rat | Kind::Chipmunk | Kind::Jay => 4.0,
+            Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Perch => 4.0,
             Kind::Deer => 45.0,
             Kind::Wolf => 50.0,
             Kind::Bear => 120.0,
@@ -151,6 +163,7 @@ impl Kind {
             Kind::Hare | Kind::Chipmunk | Kind::Grouse => (Meat::Game, 1),
             Kind::Jay => (Meat::Game, 0),
             Kind::Rat => (Meat::Rat, 1),
+            Kind::Perch => (Meat::Fish, 1),
             Kind::Deer => (Meat::Game, 4),
             Kind::Wolf => (Meat::Game, 2),
             Kind::Bear => (Meat::Game, 6),
@@ -161,7 +174,7 @@ impl Kind {
     /// How many hides it gives.
     fn hides(self) -> u32 {
         match self {
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => 0,
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => 0,
             Kind::Hare | Kind::Wolf => 1,
             Kind::Deer => 2,
             Kind::Bear => 3,
@@ -178,7 +191,7 @@ impl Kind {
         matches!(self, Kind::Wolf | Kind::Bear)
     }
 
-    /// Blocks per second, at most: birds in the air. The player runs at 7.
+    /// Blocks per second, at most: birds in the air, and fish in water. The player runs at 7.
     pub(crate) fn speed(self) -> f32 {
         match self {
             Kind::Hare => 8.5,
@@ -190,6 +203,7 @@ impl Kind {
             Kind::Jay => 9.0,
             // So it can be run from, but not in snow.
             Kind::Bear => 6.8,
+            Kind::Perch => 4.5,
         }
     }
 
@@ -202,7 +216,7 @@ impl Kind {
     pub(crate) fn sleeps(self, hour: f32, habit: f32) -> bool {
         let hour = hour - habit * 1.5;
         match self {
-            Kind::Hare | Kind::Deer | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Bear => {
+            Kind::Hare | Kind::Deer | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Bear | Kind::Perch => {
                 !(5.0..21.0).contains(&hour)
             }
             Kind::Rat | Kind::Wolf => (7.0..17.0).contains(&hour),
@@ -215,6 +229,8 @@ impl Kind {
             Kind::Hare | Kind::Jay => 0.7,
             // Grouse sit tight.
             Kind::Rat | Kind::Chipmunk | Kind::Grouse => 0.4,
+            // Who wades in with a spear gets close enough.
+            Kind::Perch => 0.3,
             Kind::Deer | Kind::Wolf | Kind::Bear => 1.0,
         }
     }
@@ -223,7 +239,7 @@ impl Kind {
     fn slowed(self) -> f32 {
         match self {
             Kind::Hare => 0.02,
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => 0.02,
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => 0.02,
             Kind::Deer => 0.06,
             Kind::Wolf => 0.035,
             Kind::Bear => 0.025,
@@ -272,9 +288,9 @@ pub struct Animal {
     /// Whether something was in its way last tick.
     blocked: bool,
     /// Where it's going, if it isn't after or away from something.
-    heading: f32,
+    pub(crate) heading: f32,
     /// Seconds until it picks another heading.
-    until_turn: f32,
+    pub(crate) until_turn: f32,
     /// Seconds that it keeps running away, or for a wolf, backs off.
     pub(crate) fear: f32,
     /// Seconds that a bear keeps going for the player.
@@ -637,6 +653,7 @@ impl Sim {
         let wolves: Vec<_> = self.animals.living().filter(|a| a.kind == Kind::Wolf).map(|a| a.pos).collect();
         let living = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && a.is_prey());
         let prey: Vec<_> = living.map(|(i, a)| (i, a.middle())).collect();
+        let fish: Vec<_> = self.animals.living().filter(|a| a.kind.swims()).map(|a| a.pos).collect();
         let mut bitten = Vec::new();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
@@ -664,6 +681,8 @@ impl Sim {
                 }
             } else if animal.kind.flies() {
                 self.tick_bird(animal, noise, &wolves);
+            } else if animal.kind.swims() {
+                self.tick_fish(animal, noise, &fish);
             } else {
                 self.tick_prey(animal, noise, &wolves);
             }
@@ -1124,7 +1143,11 @@ impl Sim {
         if !(TURNS_UP..GONE).contains(&distance) {
             return false;
         }
-        let Some(pos) = self.world.place_to_stand(Vec3::new(at.x, 0.0, at.y)) else { return false };
+        let place = match r.kind.swims() {
+            true => self.world.place_to_swim(at, &mut self.animals.random),
+            false => self.world.place_to_stand(Vec3::new(at.x, 0.0, at.y)),
+        };
+        let Some(pos) = place else { return false };
         let mut perch = || self.world.landing(pos, None, true, &mut self.animals.random);
         let pos = if r.kind.flies() { perch().unwrap_or(pos) } else { pos };
         let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);

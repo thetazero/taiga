@@ -209,6 +209,7 @@ macro_rules! meats {
 meats! {
     /// Of hares, deer and wolves.
     Game: "raw meat", "meat", 8.0, 25.0;
+    Fish: "raw fish", "fish", 6.0, 18.0;
     Rat: "rat meat", "rat", 3.0, 8.0;
 }
 
