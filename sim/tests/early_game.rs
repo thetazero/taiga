@@ -95,7 +95,7 @@ fn look_into(sim: &mut Sim, p: IVec3) {
 }
 
 #[test]
-fn knocks_down_plants_after_picking_up_rocks() {
+fn keeps_digging_after_picking_up_rocks() {
     let mut sim = start();
     let middle = flat(&mut sim);
     let row = [Block::TallGrass3, Block::Pebbles, Block::TallGrass3, Block::Sticks, Block::Shrub];
@@ -109,12 +109,11 @@ fn knocks_down_plants_after_picking_up_rocks() {
         run(&mut sim, 10, &DIG);
         assert_eq!(sim.world.at(p), Some(Block::Air), "{block:?}");
     }
-    // But the ground stays.
     let ground = middle + IVec3::X - IVec3::Y;
     look_at(&mut sim, ground.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
     assert_eq!(sim.target().unwrap().pos, ground);
     run(&mut sim, 120, &DIG);
-    assert_eq!(sim.world.at(ground), Some(Block::Dirt));
+    assert_eq!(sim.world.at(ground), Some(Block::Air));
 }
 
 #[test]
