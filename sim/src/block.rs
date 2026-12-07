@@ -98,7 +98,9 @@ blocks! {
     BedHeadWest = "head of a bed to the west",
     /// For food. What's in it is in `Sim::crates`.
     Crate = "crate",
-    /// To hang food on, for smoking. That's in `Sim::crates` too.
+    /// Rawhide in a frame. Light gets through, but it can't be seen through.
+    Window = "rawhide window",
+    /// To hang food and hides on, to dry or in smoke. That's in `Sim::crates` too.
     Rack = "rack",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
@@ -436,7 +438,7 @@ impl Block {
     }
 
     /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, crates
-    /// and racks open, mounds in the open, and ice is clear.
+    /// and racks open, mounds in the open, and ice is clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
         let thin = self.is_dug_out() || self.is_fence() || self.is_thin_log() || self.is_shed();
         self.is_solid() && !thin && self.bed().is_none() && !self.holds_food() && !self.is_ice()
@@ -446,6 +448,7 @@ impl Block {
     pub fn lit_differently(self, other: Self) -> bool {
         self.blocks_light() != other.blocks_light()
             || self.is_leaves() != other.is_leaves()
+            || (self == Block::Window) != (other == Block::Window)
             || self.fire() != other.fire()
     }
 

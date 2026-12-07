@@ -295,6 +295,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             } else {
                 corner_light(blocks, p + out, out, right * r, up * u).times(face_light)
             };
+            let lit = if block == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
             let [a, b] = [pixels(r > 0), pixels(u < 0)];
             lit.vertex(pos, if across { [b, a, layer] } else { [a, b, layer] })
         });
@@ -311,6 +312,12 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
 }
 
+/// How the face of a window is lit, if there's this much light in it: it shines through.
+fn shining(lit: Lit, within: Level) -> Lit {
+    let level = Level { sky: lit.level.sky.max(within.sky), fire: lit.level.fire.max(within.fire) };
+    Lit { shade: lit.shade.max(0.85), level }
+}
+
 /// Where one end of a texture is: the first or the last.
 fn pixels(last: bool) -> u8 {
     if last { GRID as u8 } else { 0 }
@@ -324,9 +331,7 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
     for (out, right, up, face_light) in FACES {
         let next = p + out;
         let front = blocks.get(next);
-        // Snow in the next chunk may change without this one being drawn anew.
-        let in_chunk = (0..SIZE).contains(&next.x) && (0..SIZE).contains(&next.z);
-        let hidden = front.is_opaque() || (in_chunk && front.is_thin_snow() && front.height() >= height);
+        let hidden = front.is_opaque() || (front.is_thin_snow() && front.height() >= height);
         if out == IVec3::NEG_Y || (out != IVec3::Y && hidden) {
             continue;
         }

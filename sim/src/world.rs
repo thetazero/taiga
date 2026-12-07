@@ -16,7 +16,7 @@ pub struct World {
     pending: HashSet<ChunkPos>,
     requests: Sender<ChunkPos>,
     generated: Receiver<(ChunkPos, Chunk)>,
-    center: Option<ChunkPos>,
+    pub(crate) center: Option<ChunkPos>,
     /// These stay loaded however far away the player is.
     pub(crate) kept: HashSet<ChunkPos>,
     /// Still to be asked for, farthest first.
@@ -39,6 +39,8 @@ pub struct World {
     pub(crate) snowed: HashMap<ChunkPos, f64>,
     /// Loaded chunks that have the snow they should.
     pub(crate) caught_up: HashSet<ChunkPos>,
+    /// Chunks as they were before snow that isn't in the log yet: their blocks, and what was buried.
+    pub(crate) before_snow: HashMap<ChunkPos, (Arc<Chunk>, HashMap<IVec3, u8>)>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
     /// The heat of the columns of water in chunks, if there are any. Kept like `buried`.
@@ -113,6 +115,7 @@ impl World {
             time: 0.0,
             snowed: HashMap::new(),
             caught_up: HashSet::new(),
+            before_snow: HashMap::new(),
             withered: HashSet::new(),
             water_heat: HashMap::new(),
             air_over_water: HashMap::new(),

@@ -6,6 +6,7 @@ mod birds;
 pub mod block;
 mod body;
 pub mod burrows;
+pub mod caves;
 pub mod chunk;
 pub mod climate;
 pub mod crops;

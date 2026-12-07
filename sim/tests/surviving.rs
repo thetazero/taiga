@@ -198,6 +198,25 @@ fn thermal_vision_sees_a_warm_house() {
     assert!(like_air[0] > like_air[1], "{like_air:?}");
 }
 
+#[test]
+fn windows_let_heat_out() {
+    let warmth = |block: Block| {
+        let mut sim = at_hour(23.0);
+        let feet = build(&mut sim, CABIN, Block::SpruceLog, Block::Dirt);
+        sim.world.set(feet + IVec3::new(-1, 1, 1), block);
+        let fire = feet + IVec3::new(2, 0, 2);
+        light_vented_fire(&mut sim, fire);
+        wait(&mut sim, 3.0);
+        // While it burns, such a small room is as warm as any gets.
+        sim.world.set(fire, Block::Campfire);
+        sim.fires.clear();
+        wait(&mut sim, 0.5);
+        sim.heat.room().expect("it's a room").temperature
+    };
+    let [wall, window, hole] = [Block::SpruceLog, Block::Window, Block::Air].map(warmth);
+    assert!(wall > window + 0.2 && window > hole + 1.0, "{wall} {window} {hole}");
+}
+
 /// What walls hold keeps a room warm for a while, even after airing it.
 #[test]
 fn walls_hold_heat() {

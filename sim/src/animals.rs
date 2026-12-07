@@ -147,6 +147,15 @@ impl Kind {
         (Item::Meat(meat, Cure::Raw), count)
     }
 
+    /// How many hides it gives.
+    fn hides(self) -> u32 {
+        match self {
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => 0,
+            Kind::Hare | Kind::Wolf => 1,
+            Kind::Deer => 2,
+        }
+    }
+
     /// Blocks per second, at most: birds in the air. The player runs at 7.
     pub(crate) fn speed(self) -> f32 {
         match self {
@@ -603,8 +612,8 @@ impl Sim {
                 animal.step(&self.world, Vec3::ZERO, false);
                 if animal.dead_for >= DYING && !animal.eaten {
                     let (meat, count) = animal.kind.meat();
-                    if count > 0 {
-                        self.drop_item(meat, Batch { rot: 0.0, count }, animal.pos + Vec3::Y * 0.2);
+                    for (item, count) in [(meat, count), (Item::Hide, animal.kind.hides())] {
+                        self.drop_item(item, Batch { rot: 0.0, count }, animal.pos + Vec3::Y * 0.2);
                     }
                 }
             } else if animal.kind == Kind::Wolf {

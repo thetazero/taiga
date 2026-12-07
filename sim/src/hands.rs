@@ -90,7 +90,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
-        Block::Planks | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),
+        Block::Planks | Block::Window | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
@@ -498,7 +498,7 @@ impl Sim {
         }
     }
 
-    /// Put the food in hand in a crate or on a rack, or else take some: more as long as the button is held.
+    /// Put the food or hides in hand in a crate or on a rack, or else take some: more as long as the button is held.
     fn use_stored(&mut self, p: IVec3, block: Block, pressed: bool) {
         if pressed {
             self.hands.taking_from = None;
