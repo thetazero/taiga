@@ -3,6 +3,7 @@ mod app;
 mod audio;
 mod book;
 mod cold;
+mod cover;
 mod crates;
 mod drops;
 mod far;

@@ -112,7 +112,7 @@ impl World {
         }
     }
 
-    fn grow(&mut self, pos: ChunkPos) {
+    pub(crate) fn grow(&mut self, pos: ChunkPos) {
         self.grown.insert(pos, self.grass_age);
         let room = |b: Block| b == Block::Air || b.is_tall_grass();
         let chunk = &self.chunks[&pos];

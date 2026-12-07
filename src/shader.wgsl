@@ -30,6 +30,8 @@ struct Globals {
     season: vec4f,
     // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it rains or snows anywhere in it.
     weather_corner: vec4f,
+    // Where `cover` starts along x and z.
+    cover_corner: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -38,6 +40,8 @@ struct Globals {
 // How cloudy it is, how thick snow or rain is, how hard it's storming, and how dark the clouds are, each 0 to 1.
 @group(0) @binding(3) var weather: texture_2d<f32>;
 @group(0) @binding(4) var weather_sampler: sampler;
+// How much snow lies on open ground, 0 to 1, at four heights.
+@group(0) @binding(5) var cover: texture_2d<f32>;
 // What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
 
@@ -50,6 +54,15 @@ const CLOUDS_FAR = 2400.0;
 fn weather_at(pos: vec2f) -> vec4f {
     let uv = ((pos - globals.weather_corner.xy) / 256.0 + 0.5) / 16.0;
     return textureSampleLevel(weather, weather_sampler, uv, 0.0);
+}
+
+// Layers of snow on open ground.
+fn cover_at(pos: vec3f) -> f32 {
+    let uv = ((pos.xz - globals.cover_corner.xy) / 256.0 + 0.5) / vec2f(textureDimensions(cover));
+    let heights = textureSampleLevel(cover, weather_sampler, uv, 0.0);
+    let up = clamp((pos.y - 68.0) / 30.0, 0.0, 3.0);
+    let low = u32(min(up, 2.0));
+    return 12.0 * mix(heights[low], heights[low + 1u], up - f32(low));
 }
 
 // How much falling snow or rain hides of what's this far, 0 to 1.
@@ -561,7 +574,18 @@ fn far_fragment(in: FarVertex) -> Sampled {
     if kind == 200u || kind == 136u {
         rgb = mix(turned(rgb), vec3f(0.1, 0.075, 0.055), globals.ripples_and_leaves.y);
     }
-    var color = rgb * SUNLIGHT * globals.daylight.rgb;
+    let layers = cover_at(globals.eye + in.from_eye);
+    // Less of it stays on branches, and hardly any on those that are bare.
+    var snowy = min(layers, 1.0) * clamp(in.color.a * 2.0 - 1.0, 0.0, 1.0);
+    if is_tree {
+        snowy = min(layers * 0.35, 1.0) * select(0.03, 0.95, in.color.a > 0.7);
+    }
+    if kind == 200u || kind == 136u {
+        snowy *= 1.0 - 0.8 * globals.ripples_and_leaves.y;
+    }
+    // The sides of things are darker, snowy or not.
+    let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
+    var color = mix(rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
     if in.color.a < 0.5 {
         color = mirror_sky(color, normalize(in.from_eye), 1.0);
     }
