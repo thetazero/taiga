@@ -354,7 +354,9 @@ fn a_gate_opens_and_closes() {
     assert!(walk(&mut sim) < -1.0);
     // It's taken whole.
     sim.player.pos = start;
-    sim.player.pitch = -0.65;
+    // At one of its posts.
+    let to = (gate.as_vec3() + Vec3::new(0.07, 0.5, 0.5) - sim.player.eye(1.0)).normalize();
+    (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
     for _ in 0..90 {
         sim.tick(&Input { dig: sim.world.at(gate) == Some(Block::OpenGate), ..Default::default() });
     }

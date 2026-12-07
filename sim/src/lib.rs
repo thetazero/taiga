@@ -20,6 +20,7 @@ pub mod noise;
 mod paths;
 pub mod player;
 mod save;
+pub mod shape;
 mod sleep;
 pub mod snow;
 pub mod sound;

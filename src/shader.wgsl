@@ -618,12 +618,14 @@ struct HudVertex {
     @location(1) @interpolate(flat) layer: u32,
     @location(2) @interpolate(flat) textured: u32,
     @location(3) color: vec4f,
+    @location(4) depth: f32,
 }
 
 @vertex
-fn hud_vertex(@location(0) pos: vec2f, @location(1) tex: vec4u, @location(2) color: vec4f) -> HudVertex {
+fn hud_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) color: vec4f) -> HudVertex {
     var out: HudVertex;
-    out.clip = vec4f(pos, 0.0, 1.0);
+    out.clip = vec4f(pos.xy, 0.0, 1.0);
+    out.depth = pos.z;
     out.uv = vec2f(tex.xy) / 16.0;
     out.layer = tex.z;
     out.textured = tex.w;
@@ -636,8 +638,8 @@ fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
     if in.textured == 1u {
         return in.color * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0);
     }
-    // Behind the hand: nothing else is this near.
-    if in.textured == 2u && textureLoad(depths, vec2i(in.clip.xy), 0) > 0.5 {
+    // An outline, behind something. What it's around is just as near.
+    if in.textured == 2u && textureLoad(depths, vec2i(in.clip.xy), 0) > in.depth * 1.01 {
         discard;
     }
     return in.color;
