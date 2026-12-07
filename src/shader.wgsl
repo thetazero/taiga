@@ -9,7 +9,7 @@ struct Globals {
     // Where the far view ends.
     far_distance: f32,
     // The texture that glows.
-    fire_layer: u32,
+    ember_layer: u32,
     // How much daylight there is where the eye is, 0 to 1.
     outdoors: f32,
     // The color of daylight now, and how hard it's snowing.
@@ -214,19 +214,29 @@ const FIRELIGHT = vec3f(1.2, 0.72, 0.34);
 // Enough to make out that there's something in the dark.
 const DARKNESS = vec3f(0.02, 0.021, 0.025);
 
+// How bright firelight is at the moment.
+fn flicker() -> f32 {
+    let turn = globals.ripples_and_leaves.x * 6.2831853 / 64.0;
+    return 1.0 + 0.03 * sin(turn * 83.0) + 0.025 * sin(turn * 211.0 + 2.0 * sin(turn * 47.0)) + 0.015 * sin(turn * 397.0);
+}
+
 fn normal_of(from_eye: vec3f) -> vec3f {
     let n = normalize(cross(dpdx(from_eye), dpdy(from_eye)));
     return select(n, -n, dot(n, from_eye) > 0.0);
 }
 
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {
-    if in.layer == globals.fire_layer {
-        return add_smoke(color * 1.1, length(in.from_eye));
+    if in.layer == globals.ember_layer {
+        // Each pixel glows brighter and dimmer by itself.
+        let pixel = floor(in.uv * 16.0) + 0.5;
+        let cycles = 20.0 + floor(hash(pixel) * 40.0);
+        let glow = sin(6.2831853 * (hash(pixel.yx + 9.0) + globals.ripples_and_leaves.x * cycles / 64.0));
+        return add_smoke(color * (1.0 + 0.35 * glow), length(in.from_eye));
     }
     // Squared because the light values were chosen by eye, not linear.
     let level = in.level * in.level;
     let light = in.light * in.light * mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x)
-        + sqrt(in.light) * level.y * FIRELIGHT;
+        + sqrt(in.light) * level.y * FIRELIGHT * flicker();
     return add_fog(color * light, in.from_eye, in.level.x, in.veil);
 }
 
@@ -369,6 +379,124 @@ fn water_fragment(in: BlockVertex) -> Sampled {
         out *= 1.0 + 0.08 * ripples(pos, max(footprint.x, footprint.y));
     }
     return Sampled(vec4f(out, mix(alpha, 0.98, glancing(direction))), samples);
+}
+
+// Flames are in a box of voxels as big as the pixels of textures, from here to here in the fire's block.
+const FLAMES_FROM = vec3f(1.0, 1.0, 1.0);
+const FLAMES_TO = vec3f(15.0, 24.0, 15.0);
+
+struct FlameVertex {
+    @builtin(position) clip: vec4f,
+    @location(0) from_eye: vec3f,
+    // The corner of the fire's block.
+    @location(1) @interpolate(flat) block: vec3f,
+    @location(2) @interpolate(flat) veil: f32,
+}
+
+// `corner` is which corner of the box it is: 0 or 1 along each axis.
+@vertex
+fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u) -> FlameVertex {
+    var out: FlameVertex;
+    let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0;
+    out.clip = globals.view_proj * vec4f(pos, 1.0);
+    out.from_eye = pos - globals.eye;
+    out.block = block;
+    out.veil = snow_veil(block - globals.eye);
+    return out;
+}
+
+fn hash3(p: vec3i) -> f32 {
+    // It repeats along y, because time does.
+    let q = vec3u(vec3i(p.x, p.y & 255, p.z)) * vec3u(1597334677u, 3812015801u, 2798796415u);
+    var n = (q.x ^ q.y ^ q.z) * 1597334677u;
+    n = (n ^ (n >> 15u)) * 2246822519u;
+    return f32((n ^ (n >> 13u)) & 0xffffu) / 65535.0;
+}
+
+// Random, but smooth, 0 to 1.
+fn billow3(p: vec3f, seed: vec3i) -> f32 {
+    let cell = vec3i(floor(p)) + seed;
+    let f = smoothstep(vec3f(0.0), vec3f(1.0), fract(p));
+    var sides: array<f32, 2>;
+    for (var y = 0; y < 2; y++) {
+        let a = mix(hash3(cell + vec3i(0, y, 0)), hash3(cell + vec3i(1, y, 0)), f.x);
+        let b = mix(hash3(cell + vec3i(0, y, 1)), hash3(cell + vec3i(1, y, 1)), f.x);
+        sides[y] = mix(a, b, f.z);
+    }
+    return mix(sides[0], sides[1], f.y);
+}
+
+// How hot a voxel is: 1 in the middle of the fire, and 0 where flames end.
+fn flame_heat(voxel: vec3f, seed: vec3i) -> f32 {
+    let p = (voxel + 0.5) / 16.0 - vec3f(0.5, 0.0, 0.5);
+    let time = globals.ripples_and_leaves.x;
+    let turn = time * 6.2831853 / 64.0;
+    let up = p.y / 1.25;
+    let phase = f32(seed.x % 7);
+    let sway = vec2f(sin(turn * 61.0 - p.y * 4.0 + phase), sin(turn * 47.0 - p.y * 5.0 + phase * 2.0)) * 0.1 * up;
+    let cone = 1.12 - length(p.xz - sway) / 0.3 - up * 0.8 - up * up * 0.4;
+    // Too far out for any flame.
+    if cone < -0.7 {
+        return 0.0;
+    }
+    // Rising, and stretched upward.
+    let big = billow3(vec3f(p.x * 5.5, p.y * 3.6 - time * 4.0, p.z * 5.5), seed);
+    let small = billow3(vec3f(p.x * 11.0, p.y * 6.0 - time * 8.0, p.z * 11.0), seed + 31);
+    return cone + ((big - 0.5) * 1.5 + (small - 0.5) * 0.7) * (0.35 + 0.65 * min(up * 2.0, 1.0));
+}
+
+fn flame_color(heat: f32) -> vec3f {
+    // In steps, like everything.
+    let h = floor(heat * 8.0) / 8.0;
+    var color = mix(vec3f(0.62, 0.05, 0.004), vec3f(1.0, 0.2, 0.012), smoothstep(0.0, 0.25, h));
+    color = mix(color, vec3f(1.0, 0.5, 0.06), smoothstep(0.2, 0.5, h));
+    return mix(color, vec3f(1.0, 0.86, 0.42), smoothstep(0.5, 0.9, h));
+}
+
+// Goes along the line of sight, voxel by voxel.
+@fragment
+fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
+    // In voxels, all along.
+    let start = (globals.eye - in.block) * 16.0;
+    let ray = in.from_eye * 16.0;
+    let inverse = 1.0 / select(ray, vec3f(1e-5), abs(ray) < vec3f(1e-5));
+    let sides = min((FLAMES_FROM - start) * inverse, (FLAMES_TO - start) * inverse);
+    var t = max(max(sides.x, max(sides.y, sides.z)), 0.0);
+    // Up to what's solid. Depth is inversely proportional to distance.
+    var depth = 1.0;
+    for (var i = 0; i < 4; i++) {
+        depth = min(depth, textureLoad(depths, vec2i(in.clip.xy), i));
+    }
+    let end = min(in.clip.z / max(depth, 1e-7), 1.0);
+
+    let seed = vec3i(i32(in.block.x) * 37 & 1023, 0, i32(in.block.z) * 37 & 1023);
+    let way = sign(inverse);
+    let scale = length(ray);
+    var voxel = clamp(floor(start + ray * t + way * 1e-3), FLAMES_FROM, FLAMES_TO - 1.0);
+    var color = vec3f(0.0);
+    var through = 1.0;
+    for (var i = 0; i < 64; i++) {
+        if t >= end || through < 0.03 || any(voxel < FLAMES_FROM) || any(voxel >= FLAMES_TO) {
+            break;
+        }
+        let exits = (voxel + max(way, vec3f(0.0)) - start) * inverse;
+        let next = min(exits.x, min(exits.y, exits.z));
+        let heat = flame_heat(voxel, seed);
+        if heat > 0.0 {
+            // Even where only a corner is crossed, or voxels would be a blur.
+            let length = max((min(next, end) - t) * scale, 0.8);
+            let hidden = 1.0 - exp(-length * (0.16 + 0.5 * heat));
+            color += through * hidden * flame_color(heat);
+            through *= 1.0 - hidden;
+        }
+        t = next;
+        voxel += select(vec3f(0.0), way, exits <= vec3f(next));
+    }
+    let alpha = 1.0 - through;
+    if alpha <= 0.0 {
+        discard;
+    }
+    return vec4f(add_smoke(color / alpha * 1.1, length(in.from_eye)), alpha * (1.0 - in.veil));
 }
 
 // A puff: thinner towards its edges, in big pixels like the textures.

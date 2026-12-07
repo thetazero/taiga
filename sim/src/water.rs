@@ -38,7 +38,7 @@ impl World {
             if wet {
                 for p in space {
                     // Water goes through an open door or gate, and washes anything else away.
-                    if !matches!(self.at(p), Some(Block::OpenDoor | Block::OpenGate)) {
+                    if !self.at(p).is_some_and(|b| b.is_open_door() || b == Block::OpenGate) {
                         self.set(p, Block::Water);
                     }
                 }

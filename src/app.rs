@@ -1,6 +1,7 @@
 //! The window, the input and the game loop.
 
 use crate::audio::Audio;
+use crate::book::Book;
 use crate::hud;
 use crate::menu::{Action, Menu, Page};
 use crate::render::{Camera, Renderer};
@@ -11,12 +12,12 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use taiga_sim::{ChunkPos, HOTBAR, Input, RECIPES, Sim, TICK};
+use taiga_sim::{ChunkPos, HOTBAR, Input, Sim, TICK};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{DeviceEvent, DeviceId, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// Radians per unit of mouse movement.
@@ -48,6 +49,7 @@ pub fn run() {
         buttons: HashSet::new(),
         mouse_captured: false,
         mode: hud::Screen::Menu(Menu::new(Page::Main)),
+        book: Book::default(),
         cursor: Vec2::ZERO,
         last_save: Instant::now(),
         last_frame: Instant::now(),
@@ -73,6 +75,8 @@ struct App {
     keys: HashSet<KeyCode>,
     buttons: HashSet<MouseButton>,
     mode: hud::Screen,
+    /// As it was left when the inventory was closed.
+    book: Book,
     last_save: Instant,
     /// Where the mouse is, in pixels.
     cursor: Vec2,
@@ -145,7 +149,10 @@ impl App {
 
     fn set_mode(&mut self, mode: hud::Screen) {
         self.capture_mouse(matches!(mode, hud::Screen::Playing));
-        self.mode = mode;
+        if let hud::Screen::Inventory(open) = std::mem::replace(&mut self.mode, mode) {
+            self.book = open.book;
+            self.book.close();
+        }
     }
 
     fn pause(&mut self) {
@@ -214,7 +221,7 @@ impl App {
         // Or they'd still be held down afterwards.
         self.keys.clear();
         self.buttons.clear();
-        let mut open = hud::Open::default();
+        let mut open = hud::Open { book: std::mem::take(&mut self.book), ..Default::default() };
         if let Some(Screen { window, config, .. }) = &self.screen {
             open.cursor = Vec2::new(config.width as f32, config.height as f32) / 2.0;
             // Where the system can't do this, the cursor is wherever it was left.
@@ -238,21 +245,32 @@ impl App {
         })
     }
 
-    fn craft(&mut self) {
-        if let hud::Screen::Inventory(open) = self.mode {
-            self.sim.inventory.craft(&RECIPES[open.recipe]);
-        }
-    }
-
-    /// Down the list of recipes, or right along the hotbar.
+    /// Down the recipes, or right along the hotbar.
     fn scroll(&mut self, by: i32) {
+        let layout = self.layout();
         match &mut self.mode {
-            hud::Screen::Inventory(hud::Open { recipe, .. }) => {
-                *recipe = (*recipe as i32 + by).rem_euclid(RECIPES.len() as i32) as usize;
+            hud::Screen::Inventory(open) => {
+                if let Some(layout) = layout {
+                    open.book.scroll(&layout, by);
+                }
             }
             hud::Screen::Menu(menu) => menu.scroll(by),
             hud::Screen::Playing => self.sim.inventory.scroll(by),
         }
+    }
+
+    /// Returns whether the key was for the recipe book's search bar.
+    fn type_key(&mut self, event: &KeyEvent) -> bool {
+        let hud::Screen::Inventory(open) = &mut self.mode else { return false };
+        if !open.book.is_typing() || !event.state.is_pressed() {
+            return false;
+        }
+        match &event.logical_key {
+            Key::Named(NamedKey::Backspace) => open.book.erase(),
+            Key::Named(NamedKey::Enter) => open.book.stop_typing(),
+            _ => return event.text.as_ref().is_some_and(|text| open.book.type_in(text)),
+        }
+        true
     }
 
     /// Select what the mouse is on in the menu. Returns whether it's on something.
@@ -264,10 +282,8 @@ impl App {
     fn move_cursor(&mut self, to: Vec2) {
         self.cursor = to;
         self.point();
-        let layout = self.layout();
-        if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
+        if let hud::Screen::Inventory(open) = &mut self.mode {
             open.cursor = to;
-            open.recipe = layout.recipe_at(to).unwrap_or(open.recipe);
         }
     }
 
@@ -289,8 +305,11 @@ impl App {
             (None, Some(i)) if pressed && slots[i].is_some() => Some(i),
             _ => None,
         };
-        if pressed && moving.is_none() && layout.recipe_at(open.cursor).is_some() {
-            self.craft();
+        if pressed
+            && moving.is_none()
+            && let Some(recipe) = open.book.click(&layout, open.cursor)
+        {
+            self.sim.inventory.craft(recipe);
         }
     }
 
@@ -377,6 +396,10 @@ impl App {
             // If it can't be, pausing or leaving will say so.
             let _ = self.save();
         }
+        let layout = self.layout();
+        if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
+            open.book.update(&self.sim.inventory, &layout, open.cursor);
+        }
         if let Some(screen) = &mut self.screen {
             screen.draw(&self.sim, &self.mode, self.unsimulated / TICK);
             screen.window.request_redraw();
@@ -432,9 +455,6 @@ impl App {
         let open = matches!(self.mode, hud::Screen::Inventory(_));
         match key {
             KeyCode::Escape | KeyCode::KeyE if open => self.play(),
-            KeyCode::KeyW | KeyCode::ArrowUp if open => self.scroll(-1),
-            KeyCode::KeyS | KeyCode::ArrowDown if open => self.scroll(1),
-            KeyCode::Enter if open => self.craft(),
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
             KeyCode::Enter if self.sim.won => self.sim.carry_on(),
@@ -486,7 +506,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if let PhysicalKey::Code(key) = event.physical_key {
+                if !self.type_key(&event)
+                    && let PhysicalKey::Code(key) = event.physical_key
+                {
                     self.key(key, event.state.is_pressed(), event.repeat, event_loop);
                 }
             }

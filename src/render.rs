@@ -3,6 +3,7 @@
 use crate::cold::Cold;
 use crate::far::{self, Far};
 use crate::flakes;
+use crate::flames;
 use crate::hud;
 use crate::light::{self, Lights};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
@@ -73,12 +74,13 @@ pub struct Camera {
     pub cold: Cold,
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
+    pub flames: Vec<Vertex>,
     pub smoke: Vec<Vertex>,
     /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
     pub in_smoke: f32,
     pub firelight: f32,
     pub animals: Vec<Vertex>,
-    /// What's in crates, and lying around, and trees that are falling.
+    /// What's in crates, and lying around, and sparks, and trees that are falling.
     pub items: Vec<Vertex>,
     /// The player's arm, and what's in their hand, as seen from the eye.
     pub hand: Vec<Vertex>,
@@ -109,12 +111,18 @@ impl Camera {
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
             flakes: flakes::paint(sim, lights, eye, t),
+            flames: flames::paint(sim, eye),
             smoke: smoke::paint(sim, lights, eye, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
             animals: animals::paint(sim, lights, t),
-            items: [crates::paint(sim, lights, eye), drops::paint(sim, lights, eye, t), trees::paint(sim, lights, t)]
-                .concat(),
+            items: [
+                crates::paint(sim, lights, eye),
+                drops::paint(sim, lights, eye, t),
+                flames::sparks(sim, eye, t),
+                trees::paint(sim, lights, t),
+            ]
+            .concat(),
             hand: if playing { hand::paint(sim, lights, t) } else { Vec::new() },
         }
     }
@@ -182,7 +190,7 @@ struct Globals {
     near_distance: f32,
     underwater: u32,
     far_distance: f32,
-    fire_layer: u32,
+    ember_layer: u32,
     outdoors: f32,
     daylight: Vec4,
     /// Ripple time, and how bare trees are, the texture that is, and how far up and down is seen.
@@ -253,6 +261,7 @@ pub struct Renderer {
     solid_pipeline: wgpu::RenderPipeline,
     held_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
+    flame_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     far_pipeline: wgpu::RenderPipeline,
@@ -315,6 +324,7 @@ impl Renderer {
             solid_pipeline: pipelines.make(Kind::Solid),
             held_pipeline: pipelines.make(Kind::Held),
             water_pipeline: pipelines.make(Kind::Water),
+            flame_pipeline: pipelines.make(Kind::Flame),
             smoke_pipeline: pipelines.make(Kind::Smoke),
             sky_pipeline: pipelines.make(Kind::Sky),
             far_pipeline: pipelines.make(Kind::Far),
@@ -478,7 +488,7 @@ impl Renderer {
             near_distance: self.near_distance,
             underwater: camera.underwater.into(),
             far_distance: far::DISTANCE,
-            fire_layer: textures::FIRE.into(),
+            ember_layer: textures::EMBERS.into(),
             outdoors: camera.outdoors,
             daylight: camera.daylight.extend(camera.snowfall),
             ripples_and_leaves: Vec4::new(
@@ -514,6 +524,7 @@ impl Renderer {
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
 
         let flakes = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flakes);
+        let flames = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flames);
         let smoke = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.smoke);
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
@@ -596,6 +607,8 @@ impl Renderer {
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
+            pass.set_pipeline(&self.flame_pipeline);
+            draw(&mut pass, &flames);
             pass.set_pipeline(&self.smoke_pipeline);
             draw(&mut pass, &smoke);
         }
@@ -866,6 +879,7 @@ enum Kind {
     Solid,
     Held,
     Water,
+    Flame,
     Smoke,
     Sky,
     Far,
@@ -905,6 +919,7 @@ impl<'a> Pipelines<'a> {
             Kind::Solid => ("block_vertex", "solid_fragment"),
             Kind::Held => ("held_vertex", "held_fragment"),
             Kind::Water => ("block_vertex", "water_fragment"),
+            Kind::Flame => ("flame_vertex", "flame_fragment"),
             Kind::Smoke => ("block_vertex", "smoke_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
             Kind::Sky => ("sky_vertex", "sky_fragment"),
@@ -928,7 +943,11 @@ impl<'a> Pipelines<'a> {
         let opaque = matches!(kind, Kind::Solid | Kind::Held | Kind::Far);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
-            layout: Some(if matches!(kind, Kind::Water | Kind::Hud) { &self.depth_layout } else { &self.layout }),
+            layout: Some(if matches!(kind, Kind::Water | Kind::Flame | Kind::Hud) {
+                &self.depth_layout
+            } else {
+                &self.layout
+            }),
             vertex: wgpu::VertexState {
                 module: &self.shader,
                 entry_point: Some(vertex),
@@ -937,13 +956,21 @@ impl<'a> Pipelines<'a> {
             },
             primitive: wgpu::PrimitiveState {
                 // The water's surface is seen from below too.
-                cull_mode: opaque.then_some(wgpu::Face::Back),
+                cull_mode: match kind {
+                    // Only the far sides of what they're in, which are seen from within too.
+                    Kind::Flame => Some(wgpu::Face::Front),
+                    _ => opaque.then_some(wgpu::Face::Back),
+                },
                 ..Default::default()
             },
             depth_stencil: (!on_top).then(|| wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(opaque),
-                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                depth_compare: Some(match kind {
+                    // What's in front of the far sides may still be behind some of the flames.
+                    Kind::Flame => wgpu::CompareFunction::Always,
+                    _ => wgpu::CompareFunction::GreaterEqual,
+                }),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -954,7 +981,7 @@ impl<'a> Pipelines<'a> {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.format,
-                    blend: (on_top || matches!(kind, Kind::Water | Kind::Smoke))
+                    blend: (on_top || matches!(kind, Kind::Water | Kind::Flame | Kind::Smoke))
                         .then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],

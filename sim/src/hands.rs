@@ -1,4 +1,4 @@
-//! What the player does with their hands: dig, pick, place, eat and tend fires.
+//! What the player does with their hands: dig, till, pick, place, eat and tend fires.
 
 use crate::chunk::HEIGHT;
 use crate::food::{Batch, HANDFUL};
@@ -130,7 +130,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
         }
         _ if block.bed().is_some() => vec![(Item::Block(Block::Bed), 1)],
-        Block::OpenDoor => vec![(Item::Block(Block::Door), 1)],
+        _ if block.is_door() => vec![(Item::Block(Block::Door), 1)],
         Block::OpenGate => vec![(Item::Block(Block::Gate), 1)],
         Block::LitCampfire => vec![(Item::Block(Block::Campfire), 1)],
         Block::BerryBush => vec![(Item::Berries, 3)],
@@ -337,9 +337,7 @@ impl Sim {
                 }
             } else {
                 self.sound_broken(block, pos);
-                for (item, batch) in self.gather(pos, block) {
-                    self.drop_item(item, batch, pos.as_vec3() + 0.5);
-                }
+                self.break_block(pos, block);
             }
             if let Some((tool, _)) = with {
                 self.inventory.wear(tool, uses);
@@ -366,6 +364,13 @@ impl Sim {
         }
     }
 
+    /// Remove a block, and leave what it gives lying there.
+    pub(crate) fn break_block(&mut self, pos: IVec3, block: Block) {
+        for (item, batch) in self.gather(pos, block) {
+            self.drop_item(item, batch, pos.as_vec3() + 0.5);
+        }
+    }
+
     /// Remove a block. Returns what it gives.
     fn gather(&mut self, mut pos: IVec3, mut block: Block) -> Vec<(Item, Batch)> {
         // All of grass, whichever part was cut.
@@ -378,6 +383,8 @@ impl Sim {
         if let Some(stored) = self.crates.remove(&pos) {
             given.extend(stored.pile.batches().iter().map(|&batch| (stored.item, batch)));
         }
+        // Over all of a door.
+        let above = self.world.door_at(pos).map_or(pos, |other| pos.max(other)) + IVec3::Y;
         let left = match (block.snow(), block.snowy_grass()) {
             (Some((layers, packed)), _) => Block::of_snow(layers - 1, packed),
             (_, Some(layers)) => Block::of_snow(layers, false),
@@ -386,7 +393,6 @@ impl Sim {
         };
         self.world.set(pos, left);
         self.fires.remove(&pos);
-        let above = pos + IVec3::Y;
         // Sticks have come down by themselves.
         let falls = |b: Block| (b.is_plant() && b != Block::Sticks) || b.is_thin_snow();
         if !left.is_solid() {
@@ -482,6 +488,12 @@ impl Sim {
             if self.salt_food() {
                 self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
             }
+        } else if let (Item::Hoe, Some(target)) = (item, target) {
+            if let Some(ground) = self.till(target.pos) {
+                self.hands.swing = Some(0.0);
+                self.inventory.wear(Item::Hoe, 1);
+                self.block_noise(Sound::Dig, Block::Soil, ground);
+            }
         } else if let (Item::Grain, Some(target)) = (item, target) {
             if self.sow(target.pos) {
                 self.inventory.take(Item::Grain, 1);
@@ -536,6 +548,13 @@ impl Sim {
             }
             return;
         }
+        if block == Block::Door {
+            if self.inventory.count(Item::Block(block)) > 0 && self.place_door(pos) {
+                self.inventory.take(Item::Block(block), 1);
+                self.block_noise(Sound::Place, block, pos);
+            }
+            return;
+        }
         if block.is_solid() && self.is_occupied(pos, block) {
             return;
         }
@@ -551,6 +570,20 @@ impl Sim {
             self.world.set(pos, block);
             self.block_noise(Sound::Place, block, pos);
         }
+    }
+
+    /// Put a door here, up from this cell or else from the one below. Returns whether there's room.
+    fn place_door(&mut self, pos: IVec3) -> bool {
+        let fits = |p: IVec3| {
+            let room = |b: Block| matches!(b, Block::Air | Block::Water) || b.is_plant() || b.is_thin_snow();
+            (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, Block::Door)
+        };
+        let bottom = [pos, pos - IVec3::Y].into_iter().find(|&p| fits(p) && fits(p + IVec3::Y));
+        if let Some(bottom) = bottom {
+            self.world.set(bottom, Block::Door);
+            self.world.set(bottom + IVec3::Y, Block::DoorTop);
+        }
+        bottom.is_some()
     }
 
     /// Whether someone is where a block would be.
@@ -613,14 +646,20 @@ impl Sim {
     fn toggle(&mut self, pos: IVec3, block: Block, to: Block) {
         let mut doors = vec![pos];
         for step in [IVec3::Y, IVec3::NEG_Y] {
-            doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| self.world.at(p) == Some(block)));
+            doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| {
+                let is_same =
+                    |b: Block| b == block || (b.is_door() && block.is_door() && b.is_solid() == block.is_solid());
+                self.world.at(p).is_some_and(is_same)
+            }));
         }
         if to.is_solid() && doors.iter().any(|&p| self.is_occupied(p, to)) {
             return;
         }
         self.make_noise(Sound::Door, pos.as_vec3() + 0.5);
         for p in doors {
-            self.world.set(p, to);
+            if let Some(to) = self.world.at(p).and_then(Block::toggled) {
+                self.world.set(p, to);
+            }
         }
         if !to.is_solid() {
             self.world.sink(pos.x, pos.z);
