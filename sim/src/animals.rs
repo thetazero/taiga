@@ -50,6 +50,8 @@ const WOLF_STRIDE: f32 = 1.5;
 const GNAW_SOUND: f32 = 0.35;
 /// Ticks between looking for a way to the player.
 const PATH_TICKS: u32 = 40;
+/// Seconds from an animal's death until only its meat is left.
+pub const DYING: f32 = 2.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
@@ -136,6 +138,8 @@ pub struct Animal {
     pub walked: f32,
     /// How long ago it was hit, in seconds.
     pub since_hit: f32,
+    /// How long it has been dead, in seconds, if it is.
+    pub dead_for: f32,
     on_ground: bool,
     /// Whether something was in its way last tick.
     blocked: bool,
@@ -164,6 +168,7 @@ impl Animal {
             health: kind.health(),
             walked: 0.0,
             since_hit: f32::MAX,
+            dead_for: 0.0,
             on_ground: false,
             blocked: false,
             heading: 0.0,
@@ -173,6 +178,10 @@ impl Animal {
             next: None,
             until_voice: 0.0,
         }
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.health <= 0.0
     }
 
     pub(crate) fn body(&self) -> Body {
@@ -349,7 +358,11 @@ impl Default for Animals {
 
 impl Animals {
     fn count(&self, matches: impl Fn(Kind) -> bool) -> usize {
-        self.all.iter().filter(|a| matches(a.kind)).count()
+        self.living().filter(|a| matches(a.kind)).count()
+    }
+
+    fn living(&self) -> impl Iterator<Item = &Animal> {
+        self.all.iter().filter(|a| !a.is_dead())
     }
 
     /// Nothing moves: for drawing while time stands still.
@@ -360,7 +373,7 @@ impl Animals {
     }
 
     pub(crate) fn overlap(&self, cell: IVec3) -> bool {
-        self.all.iter().any(|a| a.body().overlaps(cell))
+        self.living().any(|a| a.body().overlaps(cell))
     }
 }
 
@@ -397,7 +410,7 @@ impl Sim {
         if self.animals.until_paths == 0 {
             self.animals.until_paths = PATH_TICKS;
             let near = |a: &&Animal| a.kind == Kind::Wolf && a.pos.distance(player) < 24.0;
-            let wolves: Vec<_> = self.animals.all.iter().filter(near).map(|a| a.pos).collect();
+            let wolves: Vec<_> = self.animals.living().filter(near).map(|a| a.pos).collect();
             let fires: Vec<_> = self.burning().collect();
             self.animals.paths =
                 if wolves.is_empty() { Paths::default() } else { Paths::to(&self.world, player, &wolves, &fires) };
@@ -410,10 +423,18 @@ impl Sim {
             _ if input.run => 14.0,
             _ => 9.0,
         };
-        let wolves: Vec<_> = self.animals.all.iter().filter(|a| a.kind == Kind::Wolf).map(|a| a.pos).collect();
+        let wolves: Vec<_> = self.animals.living().filter(|a| a.kind == Kind::Wolf).map(|a| a.pos).collect();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
-            if animal.kind == Kind::Wolf {
+            if animal.is_dead() {
+                animal.dead_for += TICK;
+                // It slides to a stop.
+                animal.step(&self.world, Vec3::ZERO, false);
+                if animal.dead_for >= DYING {
+                    let batch = Batch { rot: 0.0, count: animal.kind.meat() };
+                    self.drop_item(Item::RawMeat, batch, animal.pos + Vec3::Y * 0.2);
+                }
+            } else if animal.kind == Kind::Wolf {
                 let walked = animal.walked;
                 self.tick_wolf(animal, hunting, &wolves);
                 if (walked / WOLF_STRIDE).floor() != (animal.walked / WOLF_STRIDE).floor()
@@ -426,6 +447,10 @@ impl Sim {
             }
         }
         all.retain(|a| {
+            // However far it is, so that its meat isn't lost.
+            if a.is_dead() {
+                return a.dead_for < DYING;
+            }
             let far = (a.pos - player).with_y(0.0).length();
             // Wolves that are done hunting slip away.
             far < GONE && !(a.kind == Kind::Wolf && far > 50.0 && (!hunting || a.health < WOLF_GIVES_UP))
@@ -595,7 +620,8 @@ impl Sim {
     /// The animal the player is looking at, if they can reach it: where it is in `animals.all`.
     pub fn animal_in_reach(&self) -> Option<usize> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let hits = self.animals.all.iter().enumerate().filter_map(|(i, a)| Some((i, a.body().hit(eye, direction)?)));
+        let alive = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
+        let hits = alive.filter_map(|(i, a)| Some((i, a.body().hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         let (_, reach) = hit_with(self.inventory.weapon());
         (distance <= reach && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
@@ -615,10 +641,6 @@ impl Sim {
         animal.velocity += away * 5.0 + Vec3::Y * 3.0;
         animal.fear = if animal.kind == Kind::Wolf { 0.4 } else { 6.0 };
         let (kind, at) = (animal.kind, animal.middle());
-        if animal.health <= 0.0 {
-            let dead = self.animals.all.swap_remove(i);
-            self.drop_item(Item::RawMeat, Batch { rot: 0.0, count: dead.kind.meat() }, at);
-        }
         self.make_noise(Sound::Strike, at);
         if kind == Kind::Wolf {
             self.make_noise(Sound::Yelp, at);
