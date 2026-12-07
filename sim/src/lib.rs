@@ -8,6 +8,7 @@ pub mod chunk;
 pub mod climate;
 pub mod crops;
 mod drops;
+pub mod ecology;
 pub mod felled;
 pub mod food;
 pub mod generate;
@@ -119,6 +120,7 @@ impl Sim {
     }
 
     fn empty(world: World, player: Player) -> Self {
+        let animals = Animals::new(world.seed());
         Self {
             world,
             player,
@@ -128,7 +130,7 @@ impl Sim {
             inventory: Inventory::default(),
             heat: Heat::default(),
             hands: Hands::default(),
-            animals: Animals::default(),
+            animals,
             fires: HashMap::new(),
             crops: HashMap::new(),
             crates: HashMap::new(),

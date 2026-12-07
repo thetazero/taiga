@@ -1,7 +1,7 @@
 mod common;
 
 use common::fetch;
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Sim};
 
@@ -196,15 +196,76 @@ fn wolves_run_from_a_fire_lit_next_to_them() {
 }
 
 #[test]
-fn a_pack_comes_at_night() {
-    let mut sim = Sim::new(1, 4);
-    sim.time = 19.0 / 24.0 * DAY;
-    let wolves = |sim: &Sim| sim.animals.all.iter().filter(|a| a.kind == Kind::Wolf).count();
-    wait(&mut sim, 20);
-    assert_eq!(wolves(&sim), 0);
-    assert!(sim.animals.all.len() > 1);
-    let alive = wait(&mut sim, 180);
-    assert!(!alive && wolves(&sim) == 2, "{alive} {}", wolves(&sim));
+fn hungry_packs_come_at_night() {
+    for (hour, food, come) in [(17.0, 0.4, false), (21.0, 0.4, true), (21.0, 1.0, false)] {
+        let mut sim = Sim::new(1, 4);
+        sim.time = hour / 24.0 * DAY;
+        wait(&mut sim, 1);
+        // Only one pack.
+        sim.animals.all.clear();
+        let ecology = &mut sim.animals.ecology;
+        ecology.roamers.retain(|r| r.kind == Kind::Wolf);
+        ecology.roamers.truncate(2);
+        assert_eq!(ecology.roamers.len(), 2);
+        for r in &mut ecology.roamers {
+            (r.pos, r.food) = (sim.player.pos.xz() + Vec2::new(0.0, 50.0), food);
+        }
+        let mut health: f32 = 100.0;
+        for _ in 0..60 {
+            wait(&mut sim, 1);
+            health = health.min(sim.vitals.health);
+        }
+        assert_eq!(health < 100.0, come, "at {hour}:00, {food}");
+    }
+}
+
+#[test]
+fn wolves_hunt_deer_and_hares() {
+    for kind in [Kind::Deer, Kind::Hare] {
+        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+        // In a pen, so that it's quick.
+        for (x, z) in (-12i32..=12).flat_map(|x| (-12i32..=12).map(move |z| (x, z))) {
+            if x.abs().max(z.abs()) == 12 {
+                (0..4).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Stone));
+            }
+        }
+        // Out of the way.
+        for y in 0..20 {
+            sim.world.set(feet + IVec3::Y * y, Block::Stone);
+        }
+        sim.player.pos.y += 20.0;
+        add(&mut sim, kind, feet, 8.0, 4.0);
+        add(&mut sim, Kind::Wolf, feet, 8.0, -4.0);
+        let wolf = |sim: &Sim| sim.animals.all.iter().find(|a| a.kind == Kind::Wolf).map(|a| a.food);
+        let before = wolf(&sim).unwrap();
+        wait(&mut sim, 60);
+        assert!(sim.animals.all.iter().all(|a| a.kind == Kind::Wolf), "the {kind:?} got away");
+        assert!(wolf(&sim).is_some_and(|food| food > before) && sim.drops.is_empty());
+    }
+}
+
+#[test]
+fn fed_wolves_do_not_hunt() {
+    let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+    add_pack(&mut sim, feet);
+    sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
+    wait(&mut sim, 30);
+    assert_eq!(sim.vitals.health, 100.0);
+}
+
+#[test]
+fn animals_are_only_ever_moved_between_near_and_far() {
+    let mut sim = Sim::new(1, 6);
+    wait(&mut sim, 5);
+    let count = |sim: &Sim| sim.animals.all.len() + sim.animals.ecology.roamers.len();
+    let before = count(&sim);
+    assert!(!sim.animals.all.is_empty());
+    let loaded = Sim::load(&sim.save(), 6).unwrap();
+    assert_eq!((count(&loaded), loaded.animals.all.len()), (before, sim.animals.all.len()));
+    // They're left behind.
+    sim.animals.all.iter_mut().for_each(|a| a.pos.x += 100.0);
+    sim.tick(&Input::default());
+    assert_eq!(count(&sim), before);
 }
 
 #[test]
@@ -248,7 +309,7 @@ fn rats_turn_up_also_in_winter() {
         sim.time = hours / 24.0 * DAY;
         wait(&mut sim, 90);
         let rats = sim.animals.all.iter().filter(|a| a.kind == Kind::Rat).count();
-        assert!((1..=5).contains(&rats), "{rats} in {:?}", sim.season());
+        assert!((1..=12).contains(&rats), "{rats} in {:?}", sim.season());
         let loaded = Sim::load(&sim.save(), 4).unwrap();
         assert_eq!(loaded.animals.all.iter().filter(|a| a.kind == Kind::Rat).count(), rats);
     }

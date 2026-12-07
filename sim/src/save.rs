@@ -4,11 +4,12 @@ use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
 use crate::chunk::SIZE;
 use crate::climate::YEAR;
 use crate::drops::Drop;
+use crate::ecology::Roamer;
 use crate::food::{Batch, Hung, Stored};
 use crate::item::Item;
 use crate::vitals::{BURNED, CHOKED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Crop, FallingTree, Notch, Player, Sim, World, day};
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use std::fmt::Write;
 
 const VERSION: &str = "taiga 1";
@@ -90,10 +91,19 @@ impl Sim {
         if self.won {
             line(format_args!("won"));
         }
-        line(format_args!("pack {}", self.animals.next_pack));
         for a in &self.animals.all {
             let (p, name) = (a.pos, a.kind.name());
-            line(format_args!("animal {name} {} {} {} {} {}", p.x, p.y, p.z, a.yaw, a.health));
+            line(format_args!("animal {name} {} {} {} {} {} {}", p.x, p.y, p.z, a.yaw, a.health, a.food));
+        }
+        let ecology = &self.animals.ecology;
+        for r in &ecology.roamers {
+            line(format_args!("roamer {} {} {} {} {}", r.kind.name(), r.pos.x, r.pos.y, r.food, r.health));
+        }
+        for ((x, z), area) in &ecology.areas {
+            line(format_args!("area {x} {z} {} {}", area.forage, area.snow));
+        }
+        if let Some(time) = ecology.time {
+            line(format_args!("ecology {time}"));
         }
         line(format_args!("grass {}", self.world.grass_age));
         let changed = |p: &IVec3| self.world.changes.contains_key(&ChunkPos::of_block(p.x, p.z));
@@ -190,15 +200,28 @@ impl Sim {
                 self.death = deaths.into_iter().find(|&d| d == rest);
                 self.death?;
             }
-            "pack" => self.animals.next_pack = rest.parse().ok()?,
             "animal" => {
                 let (name, rest) = rest.split_once(' ')?;
-                let [x, y, z, yaw, health] = numbers(rest)?[..] else { return None };
+                let numbers = numbers(rest)?;
+                let [x, y, z, yaw, health, ref food @ ..] = numbers[..] else { return None };
                 let pos = Vec3::new(x, y, z);
                 let mut animal = Animal::at(Kind::named(name)?, pos);
+                // Older versions didn't save this.
+                animal.food = food.first().copied().unwrap_or(animal.food);
                 (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (pos, pos, yaw, health);
                 self.animals.all.push(animal);
             }
+            "roamer" => {
+                let (name, rest) = rest.split_once(' ')?;
+                let [x, z, food, health] = numbers(rest)?[..] else { return None };
+                let roamer = Roamer { kind: Kind::named(name)?, pos: Vec2::new(x, z), food, health, near: None };
+                self.animals.ecology.roamers.push(roamer);
+            }
+            "area" => {
+                let [x, z, forage, snow] = numbers(rest)?[..] else { return None };
+                self.animals.ecology.add_area((x as i32, z as i32), forage, snow);
+            }
+            "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "slot" => {
                 let (slot, rest) = rest.split_once(' ')?;
                 let (count, name) = rest.split_once(' ')?;
@@ -271,7 +294,7 @@ impl Sim {
             "winters" => self.winters = rest.parse().ok()?,
             "won" => self.won = true,
             // From older versions.
-            "snow" | "deepest" | "thawed" | "snowed" => {}
+            "pack" | "snow" | "deepest" | "thawed" | "snowed" => {}
             "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
             "cut" => {
                 let (p, age) = place(rest)?;
