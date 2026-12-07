@@ -6,6 +6,7 @@ use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
+use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{Block, HOTBAR, Item, OFF_HAND, SLOTS, Sim};
@@ -182,11 +183,12 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         return ui.out;
     }
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
+    let is_aiming = sim.sleep.is_none() && sim.death.is_none() && !sim.won && matches!(screen, Screen::Playing);
     if let Some(sleep) = &sim.sleep {
         // Their eyes fall shut, almost.
         let shut = (sleep.time / SHUT).min(1.0);
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
-    } else if sim.death.is_none() && !sim.won && matches!(screen, Screen::Playing) {
+    } else if is_aiming {
         aim(&mut ui, sim, view_proj);
     }
     // A flash of red where a wolf bit.
@@ -195,7 +197,11 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [150, 0, 0, (pain * 110.0) as u8]);
     }
     vitals(&mut ui, sim);
-    hotbar(&mut ui, sim, &layout, open);
+    let stored = sim.stored_in_reach().filter(|_| is_aiming);
+    hotbar(&mut ui, sim, &layout, open, stored.is_none());
+    if let Some((block, stored)) = stored {
+        describe_stored(&mut ui, &layout, block, stored);
+    }
     let middle = (ui.size.y / 2.0).round();
     if let Some(death) = sim.death
         && !matches!(screen, Screen::Menu(_))
@@ -428,23 +434,84 @@ pub fn is_in(p: Vec2, at: Vec2, size: Vec2) -> bool {
 /// What food that's going bad looks like by the time it has.
 const STALE: Vec3 = Vec3::new(150.0, 180.0, 110.0);
 
+/// Food that's less bad than this, out of 1, is fresh.
+const FRESH: f32 = 0.1;
+
+/// The color of a bar for how much is left of a tool, or how fresh food is, 0 to 1.
+fn how_good(left: f32) -> Color {
+    match left {
+        l if l > 0.5 => GREEN,
+        l if l > 0.2 => YELLOW,
+        _ => RED,
+    }
+}
+
+/// How high a row for food of one age is.
+const AGE: f32 = 11.0;
+/// How big its bar is.
+const AGE_BAR: Vec2 = Vec2::new(50.0, 6.0);
+
+/// A bar that's filled this much, 0 to 1, in a row.
+fn bar(ui: &mut Painter, at: Vec2, filled: f32, color: Color) {
+    ui.boxed(at, AGE_BAR, None, [0, 0, 0, 200]);
+    ui.boxed(at, Vec2::new((AGE_BAR.x * filled).ceil(), AGE_BAR.y), None, color);
+}
+
+/// How wide the rows for food of each age are.
+fn ages_width(ages: &[Batch]) -> f32 {
+    let text = |b: &Batch| b.count.to_string().len() as f32 * LETTER;
+    ages.iter().map(|b| AGE_BAR.x + 6.0 + text(b)).fold(0.0, f32::max)
+}
+
+/// A row for food of each age: how fresh it is, and how many there are.
+fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
+    for (row, batch) in ages.iter().enumerate() {
+        let at = at + Vec2::Y * AGE * row as f32;
+        let left = 1.0 - batch.rot;
+        bar(ui, at + Vec2::Y, left, how_good(left));
+        let color = if batch.rot >= 1.0 { RED } else { WHITE };
+        ui.text(at.x + AGE_BAR.x + 6.0, at.y, &batch.count.to_string(), color);
+    }
+}
+
+/// What's in a crate or on a rack, above the hotbar.
+fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
+    // Hides don't go bad.
+    let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { &[] };
+    let becoming = stored.becoming().filter(|_| block == Block::Rack);
+    let title = format!("{} {}", stored.pile.count(), stored.item.name());
+    let left = 30.0;
+    let wide = (title.len() as f32 * LETTER).max(ages_width(ages));
+    let ages_high = ages.len() as f32 * AGE;
+    let size = Vec2::new(left + wide + 6.0, 24.0 + ages_high + if becoming.is_some() { 18.0 } else { 0.0 });
+    let hotbar = layout.slot(0);
+    let at = Vec2::new(hotbar.x + (HOTBAR as f32 * SLOT - size.x) / 2.0, hotbar.y - 3.0 - size.y).round();
+    ui.boxed(at, size, None, SHADE);
+    ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item, [255; 3]);
+    ui.text(at.x + left, at.y + 8.0, &title, WHITE);
+    paint_ages(ui, at + Vec2::new(left, 22.0), ages);
+    if let Some((item, along)) = becoming {
+        let row = at + Vec2::new(0.0, 22.0 + ages_high);
+        ui.item(row + Vec2::new(8.0, 0.0), 14.0, item, [255; 3]);
+        bar(ui, row + Vec2::new(left, 4.0), along, WHITE);
+    }
+}
+
 fn stack(ui: &mut Painter, sim: &Sim, at: Vec2, (item, count): (Item, u32)) {
     // How much is left of a tool, 0 to 1.
     let condition = sim.inventory.condition(item);
     let color = Vec3::splat(255.0).lerp(STALE, sim.inventory.rot(item)).to_array().map(|c| c as u8);
     ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, color);
-    if let Some(left) = condition.filter(|&left| left < 1.0) {
-        let color = match left {
-            l if l > 0.5 => GREEN,
-            l if l > 0.2 => YELLOW,
-            _ => RED,
-        };
+    let rot = sim.inventory.rot(item);
+    let freshness = (rot >= FRESH).then_some(1.0 - rot);
+    if let Some(left) = condition.filter(|&left| left < 1.0).or(freshness) {
         ui.rect(at.x + 3.0, at.y + 19.0, 18.0, 3.0, [0, 0, 0, 200]);
-        ui.rect(at.x + 3.0, at.y + 19.0, (18.0 * left).ceil(), 2.0, color);
+        ui.rect(at.x + 3.0, at.y + 19.0, (18.0 * left).ceil(), 2.0, how_good(left));
     }
     if count > 1 {
-        // Clear of how worn a tool is.
-        let y = at.y + if condition.is_some() { 1.0 } else { 15.0 };
+        // Clear of how worn a tool is, or how fresh food is.
+        let has_bar = condition.is_some() || item.keeps().is_some();
+        let y = at.y + if has_bar { 1.0 } else { 15.0 };
         amount(ui, Vec2::new(at.x, y), count, WHITE);
     }
 }
@@ -496,14 +563,14 @@ fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Op
     }
 }
 
-fn hotbar(ui: &mut Painter, sim: &Sim, layout: &Layout, open: Option<&Open>) {
+fn hotbar(ui: &mut Painter, sim: &Sim, layout: &Layout, open: Option<&Open>, name_held: bool) {
     for i in 0..HOTBAR {
         slot(ui, sim, layout, i, open);
     }
     if open.is_some() || sim.inventory.off_hand().is_some() {
         slot(ui, sim, layout, OFF_HAND, open);
     }
-    if let (Some(item), None) = (sim.inventory.held(), open) {
+    if let (Some(item), None) = (sim.inventory.held().filter(|_| name_held), open) {
         label(ui, layout.slot(sim.inventory.selected()), item.name());
     }
 }
@@ -526,9 +593,12 @@ fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = slots[i]
     {
-        let size = Vec2::new(item.name().len() as f32 * LETTER + 12.0, 20.0);
+        let ages = sim.inventory.ages(item);
+        let width = (item.name().len() as f32 * LETTER).max(ages_width(ages));
+        let size = Vec2::new(width + 12.0, 20.0 + ages.len() as f32 * AGE);
         let at = tip(ui, layout, open.cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, item.name(), WHITE);
+        paint_ages(ui, at + Vec2::new(6.0, 19.0), ages);
     } else if let Some(spot) = pointed_at {
         open.book.describe(ui, sim, layout, spot, open.cursor);
     }

@@ -385,6 +385,11 @@ impl Inventory {
         }
     }
 
+    /// How old the food of a kind is, the oldest first.
+    pub fn ages(&self, item: Item) -> &[Batch] {
+        self.food.get(&item).map_or(&[], Pile::batches)
+    }
+
     /// How bad the oldest of a food is, 0 to 1.
     pub fn rot(&self, item: Item) -> f32 {
         self.food.get(&item).map_or(0.0, Pile::rot)
