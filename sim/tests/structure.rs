@@ -1,5 +1,5 @@
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, ChunkPos, Input, Sim, caves};
+use taiga_sim::{Block, ChunkPos, Input, Item, Sim, caves};
 
 fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
@@ -234,5 +234,61 @@ fn new_worlds_stand() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn stress_shows_what_is_about_to_fall() {
+    let (mut sim, middle) = flat(Block::Dirt);
+    for y in 0..4 {
+        sim.world.set(middle + IVec3::Y * y, Block::Planks);
+    }
+    let beam = |x: i32| middle + IVec3::new(x, 3, 0);
+    let stress = |sim: &Sim, p: IVec3| sim.world.stresses(ChunkPos::of_block(p.x, p.z)).get(&p).copied().unwrap_or(0.0);
+    for x in 1..=6 {
+        // As it's shown before it's placed, so it is.
+        let expected = sim.world.stress_with(&[(beam(x), Block::Planks)]);
+        sim.world.set(beam(x), Block::Planks);
+        let found = stress(&sim, beam(x));
+        assert_eq!(found, expected, "{x}");
+        assert!(expected < 1.0, "{x}");
+    }
+    assert!(stress(&sim, beam(6)) >= stress(&sim, beam(1)), "it falls with what holds it");
+    assert!(sim.world.stress_with(&[(beam(7), Block::Planks)]) > 1.0);
+    assert!(sim.world.stress_with(&[(middle + IVec3::new(5, 8, 5), Block::Planks)]) > 1.0, "nothing holds it");
+    assert_eq!(sim.world.stress_with(&[(middle + IVec3::new(5, 0, 5), Block::Planks)]), 0.0, "it's on the ground");
+    assert_eq!(stress(&sim, middle + IVec3::new(5, -1, 5)), 0.0);
+    sim.world.set(beam(7), Block::Planks);
+    assert!(stress(&sim, beam(7)) > 1.0);
+}
+
+#[test]
+fn stress_shows_where_to_shovel_a_roof() {
+    let (mut sim, middle) = flat(Block::Dirt);
+    house(&mut sim, middle, (7, 7), Block::Planks);
+    let roof = middle + IVec3::Y * 3;
+    let stress = |sim: &Sim, p: IVec3| sim.world.stresses(ChunkPos::of_block(p.x, p.z)).get(&p).copied().unwrap_or(0.0);
+    let before = stress(&sim, roof);
+    sim.world.add_snow(4.0);
+    assert!(stress(&sim, roof) > before, "it weighs on it");
+    let snow = roof + IVec3::Y;
+    assert!(sim.world.snow_at(snow).is_some());
+    assert!(stress(&sim, snow) > stress(&sim, snow + IVec3::new(3, 0, 3)), "more in the middle than in a corner");
+    assert_eq!(stress(&sim, middle + IVec3::new(15, 0, 15)), 0.0, "on the ground, it doesn't matter");
+}
+
+#[test]
+fn what_is_about_to_be_placed_is_what_is_placed() {
+    for block in [Block::Planks, Block::SpruceLog, Block::Stairs, Block::Door, Block::Bed, Block::Crate] {
+        let (mut sim, middle) = flat(Block::Dirt);
+        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
+        sim.player.pitch = -0.7;
+        sim.inventory = Default::default();
+        sim.inventory.add(Item::Block(block), 1);
+        let placing = sim.placing();
+        assert!(!placing.is_empty(), "{block:?}");
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        assert!(placing.iter().all(|&(p, b)| sim.world.at(p) == Some(b)), "{block:?} {placing:?}");
+        assert!(sim.placing().is_empty(), "it was the only one");
     }
 }

@@ -5,6 +5,7 @@ use crate::cold::Cold;
 use crate::hud::{self, Open, Screen};
 use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
+use crate::stress::Stress;
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
@@ -57,6 +58,8 @@ pub struct Options {
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
     thermal: bool,
+    /// Or in the stress view.
+    stress: bool,
     /// Of the picture, in pixels.
     size: Option<(u32, u32)>,
     /// The inventory's recipe book, and where the cursor is, in pixels.
@@ -136,6 +139,7 @@ impl Options {
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
+                "--stress" => options.stress = value.parse().ok()?,
                 "--thermal" => options.thermal = value.parse().ok()?,
                 "--cursor" => options.cursor = pair(value)?,
                 "--hud" => {
@@ -322,8 +326,10 @@ pub fn take(options: &mut Options) {
         sim.player.pos = eye - glam::Vec3::Y * EYE_HEIGHT;
         sim.player.previous_pos = sim.player.pos;
     }
-    renderer.thermal.on = options.thermal;
-    renderer.update(&sim);
+    (renderer.thermal.on, renderer.stress.on) = (options.thermal, options.stress);
+    for _ in 0..if options.stress { Stress::UPDATES } else { 1 } {
+        renderer.update(&sim);
+    }
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
 
     let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };

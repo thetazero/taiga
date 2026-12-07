@@ -10,6 +10,7 @@ use crate::light::{self, Lights};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::rain;
 use crate::smoke;
+use crate::stress::{self, Stress};
 use crate::textures;
 use crate::thermal::{self, Thermal};
 use crate::{animals, crates, drops, falling, hand, trees};
@@ -228,7 +229,7 @@ struct Globals {
     weather_corner: Vec4,
     /// Where the far view's snow starts along x and z.
     cover_corner: Vec4,
-    /// The section that thermal vision is around, and whether it's on.
+    /// The section that thermal vision or the stress view is around, and 1 or 2 if one of them is on.
     thermal: [i32; 4],
     /// The temperature outdoors, and the height above which it gets colder.
     outdoor_heat: Vec4,
@@ -285,6 +286,8 @@ pub struct Renderer {
     cover_corner: [f32; 2],
     thermal_texture: wgpu::Texture,
     pub thermal: Thermal,
+    stress_texture: wgpu::Texture,
+    pub stress: Stress,
     bind_group: wgpu::BindGroup,
     /// For water to know how far behind it things are, and for outlines to know what hides them.
     depth_layout: wgpu::BindGroupLayout,
@@ -295,6 +298,7 @@ pub struct Renderer {
     flame_pipeline: wgpu::RenderPipeline,
     rain_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
+    ghost_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     far_pipeline: wgpu::RenderPipeline,
     cold_pipeline: wgpu::RenderPipeline,
@@ -339,7 +343,9 @@ impl Renderer {
         let weather = map_texture(&device, WEATHER_SIZE, WEATHER_SIZE);
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
         let thermal_texture = thermal::texture(&device);
-        let bind_group = bind_group(&device, &queue, &layout, &globals, [&weather, &cover_texture, &thermal_texture]);
+        let stress_texture = stress::texture(&device);
+        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture];
+        let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
         let depth_layout = depth_layout(&device);
         let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
         let (mesh_requests, meshes) = start_meshing();
@@ -357,6 +363,8 @@ impl Renderer {
             cover_corner: [0.0; 2],
             thermal_texture,
             thermal: Thermal::default(),
+            stress_texture,
+            stress: Stress::default(),
             bind_group,
             depth_layout,
             depth_bind_group,
@@ -366,6 +374,7 @@ impl Renderer {
             flame_pipeline: pipelines.make(Kind::Flame),
             rain_pipeline: pipelines.make(Kind::Rain),
             smoke_pipeline: pipelines.make(Kind::Smoke),
+            ghost_pipeline: pipelines.make(Kind::Ghost),
             sky_pipeline: pipelines.make(Kind::Sky),
             far_pipeline: pipelines.make(Kind::Far),
             cold_pipeline: pipelines.make(Kind::Cold),
@@ -445,6 +454,7 @@ impl Renderer {
             self.cover_corner = map.corner();
         }
         self.thermal.update(&self.queue, &self.thermal_texture, sim);
+        self.stress.update(&self.queue, &self.stress_texture, sim);
         let Self { device, indices, index_faces, .. } = self;
         self.far.update(here, |vertices| upload(device, indices, index_faces, vertices));
 
@@ -565,7 +575,11 @@ impl Renderer {
             ),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
             cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], textures::THIN_ICE.into(), 0.0),
-            thermal: self.thermal.center.extend(self.thermal.on.into()).to_array(),
+            thermal: if self.stress.on {
+                self.stress.center.extend(2).to_array()
+            } else {
+                self.thermal.center.extend(self.thermal.on.into()).to_array()
+            },
             outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
             torch: Vec4::new(camera.torch, 0.0, 0.0, 0.0),
         };
@@ -581,6 +595,7 @@ impl Renderer {
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
         let items = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.items);
+        let ghost = upload(&self.device, &mut self.indices, &mut self.index_faces, &self.stress.ghost);
         let hand = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.hand);
 
         let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(bounds(**pos), &view_proj)).collect();
@@ -627,8 +642,9 @@ impl Renderer {
             }
             draw(&mut pass, &animals);
             draw(&mut pass, &items);
-            // It would hide what's warm.
-            if !self.thermal.on {
+            // It would hide what's warm, or under stress.
+            let plain = !self.thermal.on && !self.stress.on;
+            if plain {
                 draw(&mut pass, &flakes);
             }
             pass.set_pipeline(&self.far_pipeline);
@@ -662,16 +678,19 @@ impl Renderer {
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
+            let plain = !self.thermal.on && !self.stress.on;
             pass.set_pipeline(&self.rain_pipeline);
-            if !self.thermal.on {
+            if plain {
                 draw(&mut pass, &rain);
             }
             pass.set_pipeline(&self.flame_pipeline);
             draw(&mut pass, &flames);
-            if !self.thermal.on {
+            if plain {
                 pass.set_pipeline(&self.smoke_pipeline);
                 draw(&mut pass, &smoke);
             }
+            pass.set_pipeline(&self.ghost_pipeline);
+            draw(&mut pass, &ghost);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -872,6 +891,14 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                     multisampled: false,
                 },
             ),
+            entry(
+                7,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                    multisampled: false,
+                },
+            ),
         ],
     })
 }
@@ -902,7 +929,7 @@ fn bind_group(
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
-    [weather, cover, thermal]: [&wgpu::Texture; 3],
+    [weather, cover, thermal, stress]: [&wgpu::Texture; 4],
 ) -> wgpu::BindGroup {
     let layers = textures::paint();
     let mip_count = layers[0].len() as u32;
@@ -962,6 +989,10 @@ fn bind_group(
                 binding: 6,
                 resource: wgpu::BindingResource::TextureView(&thermal.create_view(&Default::default())),
             },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(&stress.create_view(&Default::default())),
+            },
         ],
     })
 }
@@ -974,6 +1005,7 @@ enum Kind {
     Flame,
     Rain,
     Smoke,
+    Ghost,
     Sky,
     Far,
     Cold,
@@ -1015,6 +1047,7 @@ impl<'a> Pipelines<'a> {
             Kind::Flame => ("flame_vertex", "flame_fragment"),
             Kind::Rain => ("block_vertex", "rain_fragment"),
             Kind::Smoke => ("block_vertex", "smoke_fragment"),
+            Kind::Ghost => ("block_vertex", "ghost_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
             Kind::Sky => ("sky_vertex", "sky_fragment"),
             Kind::Cold => ("cold_vertex", "cold_fragment"),
@@ -1053,6 +1086,7 @@ impl<'a> Pipelines<'a> {
                 cull_mode: match kind {
                     // Only the far sides of what they're in, which are seen from within too.
                     Kind::Flame => Some(wgpu::Face::Front),
+                    Kind::Ghost => Some(wgpu::Face::Back),
                     _ => opaque.then_some(wgpu::Face::Back),
                 },
                 ..Default::default()
@@ -1075,8 +1109,9 @@ impl<'a> Pipelines<'a> {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.format,
-                    blend: (on_top || matches!(kind, Kind::Water | Kind::Flame | Kind::Rain | Kind::Smoke))
-                        .then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: (on_top
+                        || matches!(kind, Kind::Water | Kind::Flame | Kind::Rain | Kind::Smoke | Kind::Ghost))
+                    .then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),

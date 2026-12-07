@@ -197,6 +197,7 @@ impl App {
                     self.file = None;
                     if let Some(screen) = &mut self.screen {
                         screen.renderer.thermal.on = false;
+                        screen.renderer.stress.on = false;
                     }
                     self.show(Page::Main, None);
                 }
@@ -484,6 +485,13 @@ impl App {
             KeyCode::KeyT => {
                 if let Some(Screen { renderer, .. }) = &mut self.screen {
                     renderer.thermal.on = !renderer.thermal.on;
+                    renderer.stress.on = false;
+                }
+            }
+            KeyCode::KeyG => {
+                if let Some(Screen { renderer, .. }) = &mut self.screen {
+                    renderer.stress.on = !renderer.stress.on;
+                    renderer.thermal.on = false;
                 }
             }
             KeyCode::KeyE if self.sim.death.is_none() && !self.sim.won && self.sim.sleep.is_none() => {

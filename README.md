@@ -26,6 +26,7 @@ Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` 
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Shift-click a thing to move it to or from the hotbar at once. Click a recipe to make it. The check mark hides those you can't make |
 | F | Swap what's in the two hands. In the inventory, put what's pointed at in the off-hand |
 | T | Thermal vision, on or off |
+| G | Stress view, on or off: gray blocks carry nothing, then they're green, yellow, and red when about to fall |
 | Esc | Pause, or go back to the main menu from there |
 | F11 | Full screen |
 

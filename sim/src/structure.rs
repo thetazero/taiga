@@ -11,13 +11,15 @@ use crate::player::{self, GRAVITY};
 use crate::snow::STEEPEST;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
+use std::borrow::Cow;
+use std::collections::HashMap;
 
 /// The weight of a layer of snow. That of planks is 1.
 const LAYER: f32 = 0.1;
 /// How much more a block carries on top of it than sideways.
 const UPRIGHT: f32 = 60.0;
 /// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
-const REACH: i32 = 9;
+pub const REACH: i32 = 9;
 /// Runs share what they carry between ways to the ground that differ by less than this, in blocks.
 const SHARES: f32 = 0.3;
 /// Ticks between looking at places where something changed.
@@ -38,7 +40,7 @@ const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 impl Block {
     /// Its weight and strength, if it holds and has to be held.
-    fn bearing(self) -> Option<(f32, f32)> {
+    pub(crate) fn bearing(self) -> Option<(f32, f32)> {
         use Block::*;
         let stands = (self.is_solid() && self != Mound) || self.is_open_door() || self == OpenGate;
         stands.then(|| match self {
@@ -117,12 +119,16 @@ impl Run {
 /// The runs in a chunk and around it.
 struct Frame<'a> {
     world: &'a World,
+    /// Blocks that it's as if they were there.
+    added: &'a [(IVec3, Block)],
     pos: ChunkPos,
     runs: Vec<Run>,
     /// Those in each column.
     columns: Vec<std::ops::Range<usize>>,
     /// The runs that each run holds up.
     holds: Vec<Vec<usize>>,
+    /// The stress in grounded runs, from where they carry others down.
+    upright: Vec<(IVec3, f32)>,
 }
 
 /// What's about to come down.
@@ -141,7 +147,12 @@ impl<'a> Frame<'a> {
     const WIDTH: i32 = SIZE + 2 * Self::MARGIN;
 
     fn new(world: &'a World, pos: ChunkPos) -> Self {
-        let mut frame = Self { world, pos, runs: Vec::new(), columns: Vec::new(), holds: Vec::new() };
+        Self::with(world, pos, &[])
+    }
+
+    fn with(world: &'a World, pos: ChunkPos, added: &'a [(IVec3, Block)]) -> Self {
+        let (runs, columns, holds, upright) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut frame = Self { world, added, pos, runs, columns, holds, upright };
         let corner = frame.corner();
         for (x, z) in (0..Self::WIDTH).flat_map(|x| (0..Self::WIDTH).map(move |z| (x, z))) {
             let first = frame.runs.len();
@@ -170,7 +181,10 @@ impl<'a> Frame<'a> {
             // Whatever is there, it holds.
             return add(0, HEIGHT - 1, true);
         };
-        let column = chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let mut column = Cow::Borrowed(chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE)));
+        for (p, block) in self.added.iter().filter(|(p, _)| (p.x, p.z) == (x, z)) {
+            column.to_mut()[p.y as usize] = *block;
+        }
         let mut start = None;
         for y in 0..=HEIGHT {
             let block = column.get(y as usize).copied().unwrap_or(Block::Air);
@@ -200,7 +214,8 @@ impl<'a> Frame<'a> {
     }
 
     fn at(&self, p: IVec3) -> Block {
-        self.world.at(p).unwrap_or(Block::Stone)
+        let added = self.added.iter().find(|a| a.0 == p).map(|a| a.1);
+        added.or_else(|| self.world.at(p)).unwrap_or(Block::Stone)
     }
 
     fn cells(&self, run: &Run) -> impl Iterator<Item = (IVec3, Block)> {
@@ -320,7 +335,9 @@ impl<'a> Frame<'a> {
                 let Some((weight, strength)) = self.at(run.cell(y)).bearing() else { continue };
                 load += weight;
                 if parts_left.len() < parts.len() {
-                    stress = stress.max(load / (strength * UPRIGHT));
+                    let here = load / (strength * UPRIGHT);
+                    self.upright.push((run.cell(y), here));
+                    stress = stress.max(here);
                 }
             }
             self.runs[parts[0].0].stress = stress;
@@ -341,6 +358,36 @@ impl<'a> Frame<'a> {
         let rest = Run { bottom: low.y + 1, top: high.y, links: Vec::new(), ..*run };
         let held = run.links.iter().any(|l| self.grip(&rest, &self.runs[l.to], low.y + 1) > 0.0);
         if cells.len() > 1 && held { low } else { high }
+    }
+
+    /// For each run, the most stress there is in it and in what it rests on.
+    fn rests_on(&self) -> Vec<f32> {
+        let mut most: Vec<f32> =
+            self.runs.iter().map(|run| if run.reach.is_finite() { run.stress } else { f32::INFINITY }).collect();
+        let mut order: Vec<usize> = (0..self.runs.len()).filter(|&i| !self.holds[i].is_empty()).collect();
+        // From the ground up.
+        order.sort_by(|&a, &b| self.runs[a].reach.total_cmp(&self.runs[b].reach));
+        for i in order {
+            for &held in &self.holds[i] {
+                most[held] = most[held].max(most[i]);
+            }
+        }
+        most
+    }
+
+    /// The stress of each block in the chunk that's under any. What hangs is as bad off as what it rests on, because
+    /// it's what falls if that gives way, and what to prop up or shovel off to relieve it.
+    fn stresses(&self) -> HashMap<IVec3, f32> {
+        let here = |p: IVec3| ChunkPos::of_block(p.x, p.z) == self.pos;
+        let mut out: HashMap<IVec3, f32> = self.upright.iter().copied().filter(|(p, _)| here(*p)).collect();
+        let rests_on = self.rests_on();
+        for (run, &most) in self.runs.iter().zip(&rests_on).filter(|(run, _)| !run.grounded && here(run.cell(0))) {
+            // With the snow on it.
+            let snow = run.cell(run.top + 1);
+            let snow = self.world.snow_at(snow).map(|_| snow);
+            out.extend(self.cells(run).map(|(p, _)| p).chain(snow).map(|p| (p, most)));
+        }
+        out
     }
 
     fn failing(&self) -> Failing {
@@ -385,6 +432,24 @@ impl World {
     /// What's about to come down in and around a chunk.
     pub fn failing(&self, pos: ChunkPos) -> Failing {
         Frame::new(self, pos).failing()
+    }
+
+    /// How close blocks in a chunk are to falling: how much of what they, or those they rest on, could carry they do.
+    /// From 1 on, they're about to.
+    pub fn stresses(&self, pos: ChunkPos) -> HashMap<IVec3, f32> {
+        Frame::new(self, pos).stresses()
+    }
+
+    /// The most stress there would be in what these blocks rest on, if they were there. From 1 on, they'd fall.
+    pub fn stress_with(&self, added: &[(IVec3, Block)]) -> f32 {
+        let Some((first, _)) = added.first() else { return 0.0 };
+        let frame = Frame::with(self, ChunkPos::of_block(first.x, first.z), added);
+        let rests_on = frame.rests_on();
+        let of = |p: IVec3| {
+            let mut column = frame.column(p.x, p.z);
+            column.find(|&i| (frame.runs[i].bottom..=frame.runs[i].top).contains(&p.y)).map_or(0.0, |i| rests_on[i])
+        };
+        added.iter().map(|(p, _)| of(*p)).fold(0.0, f32::max)
     }
 
     /// Something changed, so others may fall.
