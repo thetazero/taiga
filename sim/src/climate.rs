@@ -139,6 +139,8 @@ pub struct Local {
     pub precipitation: f32,
     /// How hard it's snowing, 0 to 1.
     pub snowfall: f32,
+    /// How hard it's raining, 0 to 1.
+    pub rain: f32,
     /// How hard it's storming, 0 to 1.
     pub storm: f32,
 }
@@ -175,13 +177,15 @@ impl Weather {
         let clouds = smoothstep(CLEAR, OVERCAST, wet);
         let still = self.mean + self.swing * sun * (1.0 - (1.0 - OVERCAST_SWING) * clouds) + warmer;
         let precipitation = smoothstep(OVERCAST, POURING, wet);
+        let snowfall = precipitation * smoothstep(0.0, -ALL_SNOW, still);
         let storm = smoothstep(STORMY[0], STORMY[1], wet) * smoothstep(STORM_COLD[0], STORM_COLD[1], still);
         Local {
             temperature: still - WIND_CHILL * storm,
             clouds,
             wind: storm.max(RISING_WIND * smoothstep(CLEAR, STORMY[0], wet)),
             precipitation,
-            snowfall: precipitation * smoothstep(0.0, -ALL_SNOW, still),
+            snowfall,
+            rain: precipitation - snowfall,
             storm,
         }
     }

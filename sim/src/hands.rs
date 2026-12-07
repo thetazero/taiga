@@ -247,7 +247,7 @@ impl Sim {
                 self.hands.picking_up = true;
                 self.pick_up(pos);
             }
-            Some(Target { pos, .. }) if input.dig && !self.hands.picking_up => self.dig(pos),
+            Some(target) if input.dig && !self.hands.picking_up => self.dig(target),
             _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
         }
 
@@ -279,7 +279,8 @@ impl Sim {
         }
     }
 
-    fn dig(&mut self, pos: IVec3) {
+    fn dig(&mut self, target: Target) {
+        let pos = target.pos;
         let Some(block) = self.world.at(pos) else { return };
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
@@ -290,7 +291,9 @@ impl Sim {
         // Changing tools starts over, or else the last blow with another would save the wear.
         let tool_in_hand = with.map(|t| t.0);
         if self.hands.digging != Some(pos) || self.hands.with != tool_in_hand {
-            (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
+            // Trees stay as they were left.
+            let notch = self.world.notch(pos).filter(|_| fells.is_some());
+            (self.hands.digging, self.hands.progress) = (Some(pos), notch.map_or(0.0, |n| n.progress));
             self.hands.with = tool_in_hand;
         }
         let time = match (with, fells) {
@@ -308,6 +311,10 @@ impl Sim {
             self.block_noise(Sound::Dig, sounds_like, pos);
         }
         self.hands.progress += TICK / time;
+        if with.is_some() && fells.is_some() {
+            let side = self.side_of(target);
+            self.world.chop(pos, side, self.hands.progress.min(1.0));
+        }
         if self.hands.progress >= 1.0 {
             (self.hands.digging, self.hands.progress) = (None, 0.0);
             let mut uses = 1;
@@ -336,6 +343,17 @@ impl Sim {
             if let Some((tool, _)) = with {
                 self.inventory.wear(tool, uses);
             }
+        }
+    }
+
+    /// The side of a block that the player is at.
+    fn side_of(&self, Target { pos, front }: Target) -> IVec3 {
+        let side = front - pos;
+        let look = self.player.look_direction();
+        match side {
+            _ if side.y == 0 && side != IVec3::ZERO => side,
+            _ if look.x.abs() > look.z.abs() => IVec3::X * -look.x.signum() as i32,
+            _ => IVec3::Z * -look.z.signum() as i32,
         }
     }
 

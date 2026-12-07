@@ -76,8 +76,9 @@ fn scene(sim: &Sim, silent: bool) -> Scene {
     for (slot, (p, _)) in fires.iter_mut().zip(near) {
         *slot = Some((p, sim.flames(p)));
     }
-    let wind = sim.weather().at(sim.player.pos).wind;
-    Scene { ears, yaw: sim.player.yaw, wind, fires, silent }
+    let weather = sim.weather().at(sim.player.pos);
+    let (wind, rain, under_roof) = (weather.wind, weather.rain, sim.is_under_roof());
+    Scene { ears, yaw: sim.player.yaw, wind, rain, under_roof, fires, silent }
 }
 
 fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String> {
@@ -153,6 +154,8 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     fires[0] = Some((IVec3::new(0, -1, -2), 1.0));
     save("scene-calm", calm, 10.0, vec![])?;
     save("scene-storm", Scene { wind: 1.0, ..calm }, 15.0, vec![])?;
+    save("scene-rain", Scene { rain: 1.0, ..calm }, 10.0, vec![])?;
+    save("scene-rain-indoors", Scene { rain: 1.0, under_roof: true, ..calm }, 10.0, vec![])?;
     save("scene-fire", Scene { fires, ..calm }, 12.0, vec![])
 }
 

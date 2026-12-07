@@ -8,6 +8,7 @@ pub mod chunk;
 pub mod climate;
 pub mod crops;
 mod drops;
+pub mod felled;
 pub mod food;
 pub mod generate;
 pub mod grass;
@@ -33,6 +34,7 @@ pub use chunk::{Chunk, ChunkPos};
 pub use climate::{Season, Weather};
 pub use crops::Crop;
 pub use drops::Drop;
+pub use felled::{FallingTree, Notch};
 pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use item::{Group, HOTBAR, Inventory, Item, RECIPES, Recipe, SLOTS};
@@ -81,6 +83,8 @@ pub struct Sim {
     pub crates: HashMap<IVec3, food::Stored>,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
+    /// Trees that were felled and aren't items yet.
+    pub falling_trees: Vec<FallingTree>,
     /// How many winters the player got through.
     pub winters: u32,
     /// Whether they only just did. Time stands still until they `carry_on`.
@@ -125,6 +129,7 @@ impl Sim {
             crops: HashMap::new(),
             crates: HashMap::new(),
             drops: Vec::new(),
+            falling_trees: Vec::new(),
             winters: 0,
             won: false,
             death: None,
@@ -180,6 +185,7 @@ impl Sim {
             self.use_hands(input);
         }
         self.tick_animals(input);
+        self.tick_falling_trees();
         self.tick_drops();
         self.burn();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
@@ -195,6 +201,7 @@ impl Sim {
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.heat.in_water = self.player.in_water(&self.world);
+        self.heat.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
         let smoke = self.heat.chokes(self.player.pos.floor().as_ivec3() + IVec3::Y);
         let burning = self.player.in_fire(&self.world);
         if burning {
@@ -239,11 +246,25 @@ impl Sim {
         self.animals.hold_still();
         self.hands.hold_still();
         self.drops.iter_mut().for_each(Drop::hold_still);
+        self.falling_trees.iter_mut().for_each(FallingTree::hold_still);
     }
 
     /// How hard it's snowing where the player is, 0 to 1.
     pub fn snowfall(&self) -> f32 {
         self.weather().at(self.player.pos).snowfall
+    }
+
+    /// How hard it's raining where the player is, 0 to 1, even if it doesn't reach them.
+    pub fn rain(&self) -> f32 {
+        self.weather().at(self.player.pos).rain
+    }
+
+    /// Whether something over the player's head keeps rain off them. Trees do too.
+    pub fn is_under_roof(&self) -> bool {
+        let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
+        let within = |v: i32| v.rem_euclid(chunk::SIZE);
+        let chunk = self.world.chunk(ChunkPos::of_block(head.x, head.z));
+        chunk.is_some_and(|c| c.top(within(head.x), within(head.z)) > head.y)
     }
 
     /// Hurt the player if they just landed too hard. Returns whether that killed them.

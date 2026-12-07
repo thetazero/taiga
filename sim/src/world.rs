@@ -1,6 +1,6 @@
-use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{self, WATER_LEVEL};
+use crate::{Block, Notch};
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -32,6 +32,8 @@ pub struct World {
     pub(crate) cut_grass: HashMap<IVec3, f64>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
+    /// What's been cut out of trees that still stand.
+    pub(crate) notches: HashMap<IVec3, Notch>,
 }
 
 /// Somewhere that a block was changed.
@@ -93,6 +95,7 @@ impl World {
             grown: HashMap::new(),
             cut_grass: HashMap::new(),
             withered: HashSet::new(),
+            notches: HashMap::new(),
         }
     }
 
@@ -126,6 +129,7 @@ impl World {
         if !(0..HEIGHT).contains(&p.y) {
             return;
         }
+        self.notches.remove(&p);
         let bed = self.bed_at(p).filter(|_| self.at(p) != Some(block));
         // One that's opened or closed is still there.
         let door = self.door_at(p).filter(|_| !block.is_door());

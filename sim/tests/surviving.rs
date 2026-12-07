@@ -78,6 +78,40 @@ fn wait(sim: &mut Sim, hours: f32) {
     }
 }
 
+/// In the open, in heavy rain.
+fn in_rain() -> Sim {
+    let mut sim = Sim::new(1, 3);
+    sim.animals.spawning = false;
+    let feet = sim.player.pos.floor().as_ivec3();
+    open_above(&mut sim, feet);
+    let rain = |t: f64| Weather::new(1, t).at(sim.player.pos).rain;
+    let hours = (0..).map(|h| f64::from(h) / 24.0 * DAY);
+    sim.time = hours.into_iter().find(|&t| rain(t) > 0.9 && rain(t + 20.0) > 0.9).expect("it rains");
+    sim
+}
+
+#[test]
+fn rain_makes_you_colder_unless_there_is_a_roof() {
+    let mut sim = in_rain();
+    wait(&mut sim, 0.1);
+    assert!(sim.heat.rained_on > 0.9 && sim.heat.felt() < sim.heat.air() - 5.0);
+    let roof = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
+    sim.world.set(roof, Block::Planks);
+    wait(&mut sim, 0.1);
+    assert_eq!((sim.rain() > 0.9, sim.heat.felt()), (true, sim.heat.air()));
+}
+
+#[test]
+fn rain_does_not_put_out_fires() {
+    let mut sim = in_rain();
+    let fire = sim.player.pos.floor().as_ivec3() + IVec3::X;
+    light_fire(&mut sim, fire);
+    open_above(&mut sim, fire);
+    wait(&mut sim, 0.4);
+    assert!(sim.rain() > 0.9 && sim.fires.contains_key(&fire));
+    assert_eq!(sim.world.at(fire), Some(Block::LitCampfire));
+}
+
 #[test]
 fn a_night_outdoors_kills() {
     let mut sim = at_hour(EVENING);

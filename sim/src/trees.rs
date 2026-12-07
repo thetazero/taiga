@@ -1,9 +1,7 @@
 //! What trees give: sticks that fall from them, and logs when they're felled.
 
 use crate::chunk::HEIGHT;
-use crate::food::Batch;
 use crate::generate::{self, TREE_CELL, Tree};
-use crate::item::Item;
 use crate::noise::{hash, hash01};
 use crate::{Block, DAY, Sim, Sound, TICK, Weather, World};
 use glam::IVec3;
@@ -20,8 +18,6 @@ const STORM_FALL: f32 = 6.0;
 const AFTER_STORM: f64 = 3.0 / 24.0 * DAY;
 /// Sticks don't fall this close to others, so that they never cover the ground.
 const APART: i32 = 3;
-/// One in this many of a felled tree's leaves leaves a stick.
-const LEAVES_PER_STICK: u32 = 10;
 
 impl Block {
     /// Whether sticks can lie on it.
@@ -122,23 +118,12 @@ impl Sim {
         }
     }
 
-    /// Take down a whole tree: its logs, and sticks from its branches. Returns how many logs that was.
+    /// Have a whole tree fall. Returns how many logs it has.
     pub(crate) fn fell(&mut self, tree: &Tree) -> u32 {
         self.make_noise(Sound::TreeFalls, IVec3::new(tree.x, tree.y + 2, tree.z).as_vec3() + 0.5);
-        let one = Batch { rot: 0.0, count: 1 };
-        let mut logs = 0;
-        let mut removed = Vec::new();
-        for y in 1..=tree.height {
-            let p = IVec3::new(tree.x, tree.y + y, tree.z);
-            if let Some(block) = self.world.at(p)
-                && block.is_log()
-                && !self.world.is_placed(p)
-            {
-                logs += 1;
-                self.drop_item(Item::Block(block), one, p.as_vec3() + 0.5);
-                removed.push(p);
-            }
-        }
+        let trunk = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
+        let logs: Vec<_> =
+            trunk.filter(|&p| self.world.at(p).is_some_and(Block::is_log) && !self.world.is_placed(p)).collect();
         let mut leaves = self.world.leaves_of(tree);
         // Not those of the trees around it.
         let cell = (tree.x.div_euclid(TREE_CELL), tree.z.div_euclid(TREE_CELL));
@@ -151,19 +136,19 @@ impl Sim {
             }
         }
         leaves.retain(|&p| self.world.at(p).is_some_and(Block::is_leaves) && !self.world.is_placed(p));
-        for &p in &leaves {
-            if hash(p.y as u32, p.x, p.z).is_multiple_of(LEAVES_PER_STICK) {
-                self.drop_item(Item::Stick, one, p.as_vec3() + 0.5);
-            }
-        }
-        removed.extend(leaves);
-        for p in removed {
+        let notches = logs.iter().filter_map(|&p| Some((p, self.world.notch(p)?))).collect();
+        let mut fallen = Vec::new();
+        for &p in logs.iter().chain(&leaves) {
+            fallen.extend(self.world.at(p).map(|block| (p, block)));
             self.world.set(p, self.world.left_without(p));
             // The snow on its branches.
-            if self.world.at(p + IVec3::Y).is_some_and(Block::is_snow) {
-                self.world.set(p + IVec3::Y, Block::Air);
+            let above = p + IVec3::Y;
+            if let Some(snow) = self.world.at(above).filter(|b| b.is_snow()) {
+                fallen.push((above, snow));
+                self.world.set(above, Block::Air);
             }
         }
-        logs
+        self.topple(fallen, notches);
+        logs.len() as u32
     }
 }

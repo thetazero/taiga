@@ -42,7 +42,7 @@ pub struct Drop {
 impl World {
     /// How much of a cell items lie on top of, from the bottom. They don't sink into snow, but they do fall
     /// through the branches of trees, where they'd be out of reach.
-    fn holds_items(&self, p: IVec3) -> f32 {
+    pub(crate) fn holds_items(&self, p: IVec3) -> f32 {
         let branch = |p| self.at(p).is_some_and(Block::is_leaves) && !self.is_placed(p);
         if branch(p) || (self.at(p).is_some_and(Block::is_snow) && branch(p - IVec3::Y)) {
             return 0.0;

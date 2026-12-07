@@ -168,3 +168,63 @@ fn hardly_any_snow_lies_on_trunks() {
         assert!(logs > 10);
     }
 }
+
+/// Next to a birch, with a hatchet, looking at its trunk. Returns what's looked at.
+fn at_a_birch(sim: &mut Sim) -> IVec3 {
+    let birch = near(sim, Species::Birch);
+    sim.player.pos = sim.world.prepare(birch.x + 2, birch.z);
+    run(sim, 400, &Input::default());
+    let base = IVec3::new(birch.x, birch.y + 1, birch.z);
+    for x in 1..=2 {
+        for y in 0..4 {
+            sim.world.set(base + IVec3::new(x, y, 0), Block::Air);
+        }
+        sim.world.set(base + IVec3::new(x, -1, 0), Block::Dirt);
+    }
+    sim.player.pos = base.as_vec3() + Vec3::new(2.5, 0.0, 0.5);
+    sim.inventory.add(Item::Hatchet, 1);
+    run(sim, 2, &Input::default());
+    look_at(sim, (base + IVec3::Y).as_vec3() + 0.5);
+    base + IVec3::Y
+}
+
+#[test]
+fn a_tree_stays_as_damaged_as_it_was_left() {
+    let mut sim = start();
+    let log = at_a_birch(&mut sim);
+    run(&mut sim, 60, &DIG);
+    let notch = sim.world.notch(log).unwrap();
+    assert!(notch.side == IVec3::X && notch.progress > 0.2, "{notch:?}");
+    run(&mut sim, 60, &Input::default());
+    let mut sim = Sim::load(&sim.save(), 4).unwrap();
+    sim.animals.spawning = false;
+    assert_eq!(sim.world.notch(log), Some(notch));
+    run(&mut sim, 1, &DIG);
+    assert!(sim.hands.progress > notch.progress);
+}
+
+#[test]
+fn a_felled_tree_falls_before_it_is_items() {
+    let mut sim = start();
+    let log = at_a_birch(&mut sim);
+    while sim.falling_trees.is_empty() {
+        run(&mut sim, 1, &DIG);
+    }
+    assert!(sim.world.notch(log).is_none() && sim.drops.is_empty());
+    let tree = &sim.falling_trees[0];
+    let logs = tree.blocks.iter().filter(|(_, b)| b.is_log()).count() as u32;
+    let top =
+        tree.blocks.iter().filter(|(_, b)| b.is_log()).map(|(p, _)| p.as_vec3()).max_by(|a, b| a.y.total_cmp(&b.y));
+    let top = top.unwrap();
+    let count = |sim: &Sim| {
+        let logs = sim.drops.iter().filter(|d| d.item == Item::Block(Block::ThinBirchLog));
+        logs.map(|d| d.batch.count).sum::<u32>()
+    };
+    run(&mut sim, 70, &Input::default());
+    let now = sim.falling_trees[0].placed(1.0).1(top);
+    assert!(now.y < top.y - 0.3 && now.x < top.x - 1.0, "away from the player: {top} {now}");
+    assert_eq!(count(&Sim::load(&sim.save(), 1).unwrap()), logs, "nothing is lost");
+    run(&mut sim, 120, &Input::default());
+    assert!(sim.falling_trees.is_empty());
+    assert_eq!(count(&sim), logs);
+}

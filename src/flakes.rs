@@ -19,6 +19,44 @@ const STORM_COUNT: f32 = 9000.0;
 const STORM_FALL: Vec3 = Vec3::new(17.0, -5.0, 3.0);
 const SIZE: f32 = 0.028;
 
+/// Finds where rain and snow don't get: in and under what they land on.
+pub struct Cover<'a> {
+    sim: &'a Sim,
+    tops: HashMap<(i32, i32), i32>,
+}
+
+impl<'a> Cover<'a> {
+    pub fn new(sim: &'a Sim) -> Self {
+        Self { sim, tops: HashMap::new() }
+    }
+
+    /// The y of the block that they land on in a column.
+    pub fn top(&mut self, x: i32, z: i32) -> i32 {
+        *self.tops.entry((x, z)).or_insert_with(|| {
+            let Some(chunk) = self.sim.world.chunk(ChunkPos::of_block(x, z)) else { return 0 };
+            let (x, z) = (x.rem_euclid(taiga_sim::chunk::SIZE), z.rem_euclid(taiga_sim::chunk::SIZE));
+            let mut top = chunk.top(x, z);
+            while top + 1 < taiga_sim::chunk::HEIGHT && chunk.get(x, top + 1, z) == Block::Water {
+                top += 1;
+            }
+            top
+        })
+    }
+
+    pub fn covers(&mut self, p: IVec3) -> bool {
+        p.y <= self.top(p.x, p.z)
+    }
+}
+
+/// Where something is that falls this fast, in a box this wide around the eye. Wherever that is, the box is full.
+pub fn falling(i: i32, time: f64, fall: Vec3, size: f32, eye: Vec3) -> Vec3 {
+    Vec3::from_array(std::array::from_fn(|a| {
+        let moved = f64::from(hash01(a as u32, i, 1) * size) + time * f64::from(fall[a]);
+        let corner = f64::from(eye[a] - size / 2.0);
+        (corner + (moved - corner).rem_euclid(f64::from(size))) as f32
+    }))
+}
+
 /// Where the flakes are, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     let count = (sim.snowfall() * COUNT) as i32;
@@ -30,32 +68,16 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     let right = look.cross(Vec3::Y).normalize() * SIZE;
     let up = right.cross(look).normalize() * SIZE;
     let layer = textures::layer(Block::Snow, 0);
-    let mut tops = HashMap::new();
-    // Nothing falls through a roof.
-    let mut covered = |p: IVec3| {
-        let top = *tops.entry((p.x, p.z)).or_insert_with(|| {
-            let chunk = sim.world.chunk(ChunkPos::of_block(p.x, p.z));
-            let within = |v: i32| v.rem_euclid(taiga_sim::chunk::SIZE);
-            chunk.map_or(0, |c| c.top(within(p.x), within(p.z)))
-        });
-        p.y <= top
-    };
+    let mut cover = Cover::new(sim);
     let mut out = Vec::new();
     let storm_count = (sim.storm() * STORM_COUNT) as i32;
     for i in 0..count + storm_count {
         let fall = if i < storm_count { STORM_FALL } else { FALL };
         let pace = 0.8 + 0.4 * hash01(3, i, 0);
         let sway = (time as f32 * 1.5 + i as f32).sin() * 0.3;
-        let mut p = Vec3::ZERO;
-        for a in 0..3 {
-            let start = f64::from(hash01(a as u32, i, 1) * BOX);
-            // Wherever the eye is, the box around it is full.
-            let moved = start + time * f64::from(fall[a] * pace);
-            let corner = f64::from(eye[a] - BOX / 2.0);
-            p[a] = (corner + (moved - corner).rem_euclid(f64::from(BOX))) as f32;
-        }
+        let mut p = falling(i, time, fall * pace, BOX, eye);
         p.x += sway;
-        if (p - eye).dot(look) < 0.4 || covered(p.floor().as_ivec3()) {
+        if (p - eye).dot(look) < 0.4 || cover.covers(p.floor().as_ivec3()) {
             continue;
         }
         let level = if sim.fires.is_empty() { Level::OUTDOORS } else { lights.at(p) }.bytes();

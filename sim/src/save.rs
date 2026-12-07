@@ -5,7 +5,7 @@ use crate::drops::Drop;
 use crate::food::{Batch, Stored};
 use crate::item::Item;
 use crate::vitals::{BURNED, CHOKED, FELL, FROZE, STARVED};
-use crate::{Block, ChunkPos, Crop, Player, Sim, World, day};
+use crate::{Block, ChunkPos, Crop, FallingTree, Notch, Player, Sim, World, day};
 use glam::{IVec3, Vec3};
 use std::fmt::Write;
 
@@ -67,6 +67,10 @@ impl Sim {
             let (p, b, name) = (d.pos, d.batch, d.item.name());
             line(format_args!("dropped {} {} {} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
         }
+        // What trees that are falling will give.
+        for (item, p) in self.falling_trees.iter().flat_map(FallingTree::items) {
+            line(format_args!("dropped {} {} {} 0 1 {}", p.x, p.y, p.z, item.name()));
+        }
         for (s, temperatures) in self.heat.saved() {
             line(format_args!("heat {} {} {} {temperatures}", s.x, s.y, s.z));
         }
@@ -86,6 +90,9 @@ impl Sim {
         }
         for (p, block) in self.world.changes() {
             line(format_args!("block {} {} {} {}", p.x, p.y, p.z, block.name()));
+        }
+        for (p, n) in &self.world.notches {
+            line(format_args!("notch {} {} {} {} {} {}", p.x, p.y, p.z, n.side.x, n.side.z, n.progress));
         }
         // After the blocks that it's around.
         for pos in self.world.changes.keys() {
@@ -228,6 +235,15 @@ impl Sim {
             "block" => {
                 let (p, name) = place(rest)?;
                 self.world.set(p, Block::named(&name)?);
+            }
+            "notch" => {
+                let (p, notch) = place(rest)?;
+                let [x, z, progress] = numbers(&notch)?[..] else { return None };
+                let side = IVec3::new(x as i32, 0, z as i32);
+                if side.length_squared() != 1 {
+                    return None;
+                }
+                self.world.notches.insert(p, Notch { side, progress });
             }
             "buried" => {
                 let (p, layers) = place(rest)?;

@@ -297,6 +297,7 @@ fn door(random: &mut Random) -> Vec<f32> {
 }
 
 fn tree_falls(random: &mut Random) -> Vec<f32> {
+    // It hits the ground when the sim says a tree on level ground does.
     let mut out = silence(2.8);
     for _ in 0..9 {
         let (at, frequency) = (random.between(0.0, 0.9), random.between(250.0, 600.0));

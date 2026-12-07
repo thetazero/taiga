@@ -30,6 +30,9 @@ const MAX_ROOM_TEMPERATURE: f32 = 24.0;
 const FIRE_REACH: f32 = 5.0;
 const FIRE_WARMTH: f32 = 5.0;
 
+/// How much colder the heaviest rain makes whoever it falls on.
+const RAIN_CHILL: f32 = 6.0;
+
 /// Heat it takes to warm a block of air by a degree.
 const AIR_MASS: f32 = 5.0;
 /// How much the air at a face of a block keeps in, and each layer of snow lying there.
@@ -382,6 +385,8 @@ pub struct Heat {
     /// What a fire nearby adds to the air outdoors, or at a hole in a room.
     pub fire_warmth: f32,
     pub in_water: bool,
+    /// How hard it's raining on the player, 0 to 1.
+    pub rained_on: f32,
     /// Seconds since the last sweep.
     unswept: f32,
 }
@@ -395,6 +400,7 @@ impl Default for Heat {
             outdoors: 10.0,
             fire_warmth: 0.0,
             in_water: false,
+            rained_on: 0.0,
             unswept: 0.0,
         }
     }
@@ -449,7 +455,7 @@ impl Heat {
     /// The temperature the player feels.
     pub fn felt(&self) -> f32 {
         let air = self.air();
-        if self.in_water { air.min(4.0) - 12.0 } else { air }
+        if self.in_water { air.min(4.0) - 12.0 } else { air - RAIN_CHILL * self.rained_on }
     }
 
     pub(crate) fn tick(

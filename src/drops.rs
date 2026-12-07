@@ -11,7 +11,7 @@ use taiga_sim::{Drop, Sim};
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 64.0;
 /// How big a block is, and a picture.
-const BLOCK: f32 = 0.28;
+pub const BLOCK: f32 = 0.28;
 const PICTURE: f32 = 0.5;
 
 /// Where they are, `t` (0 to 1) of the way from the last tick to this one.
