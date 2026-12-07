@@ -155,6 +155,9 @@ blocks! {
     SnowyGrass7 = "snowy grass in 7 snow layers",
     /// For sowing, and only made with a hoe.
     Soil = "tilled soil",
+    /// What animals dug out of a burrow: the heap, and what's strewn around it.
+    Mound = "mound of dirt",
+    LooseDirt = "loose dirt",
     /// Stages of growth, in order.
     Barley1 = "sprouting barley",
     Barley2 = "young barley",
@@ -210,7 +213,7 @@ impl Block {
 
     /// Whether the player collides with it.
     pub fn is_solid(self) -> bool {
-        !(matches!(self, Block::Air | Block::Water | Block::ThinIce | Block::OpenGate)
+        !(matches!(self, Block::Air | Block::Water | Block::ThinIce | Block::OpenGate | Block::LooseDirt)
             || self.is_open_door()
             || self.is_campfire()
             || self.is_plant()
@@ -270,6 +273,8 @@ impl Block {
             Some((layers, false)) if layers < 8 => f32::from(trodden(layers)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
+            // Low enough to walk onto: it gives way.
+            None if self == Block::Mound => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
@@ -408,6 +413,11 @@ impl Block {
             || self.is_crop()
     }
 
+    /// Whether it's dirt from a burrow.
+    pub fn is_dug_out(self) -> bool {
+        matches!(self, Block::Mound | Block::LooseDirt)
+    }
+
     /// Rocks or sticks lying on the ground.
     pub fn is_litter(self) -> bool {
         matches!(self, Block::Pebbles | Block::Sticks)
@@ -420,14 +430,15 @@ impl Block {
             || self.is_thin_log()
             || self.bed().is_some()
             || self.is_open_door()
+            || self.is_dug_out()
             || matches!(self, Block::Campfire | Block::Rack)
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
     /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, crates
-    /// and racks open, and ice is clear.
+    /// and racks open, mounds in the open, and ice is clear.
     pub fn blocks_light(self) -> bool {
-        let thin = self.is_fence() || self.is_thin_log() || self.is_shed();
+        let thin = self.is_dug_out() || self.is_fence() || self.is_thin_log() || self.is_shed();
         self.is_solid() && !thin && self.bed().is_none() && !self.holds_food() && !self.is_ice()
     }
 

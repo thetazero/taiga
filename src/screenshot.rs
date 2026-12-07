@@ -55,6 +55,10 @@ pub struct Options {
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit.
     animals: Vec<(Kind, [f32; 5])>,
+    /// Whether those are asleep.
+    animals_asleep: bool,
+    /// Dig a burrow for this kind near here, with one of them in it.
+    burrow: Option<(Kind, (f32, f32))>,
 }
 
 impl Options {
@@ -88,6 +92,11 @@ impl Options {
                         };
                         options.animals.push((Kind::named(kind)?, numbers));
                     }
+                }
+                "--animals-asleep" => options.animals_asleep = value.parse().ok()?,
+                "--burrow" => {
+                    let (kind, at) = value.split_once(',')?;
+                    options.burrow = Some((Kind::named(kind)?, pair(at)?));
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
@@ -163,7 +172,7 @@ pub fn take(options: &mut Options) {
     if let Some((x, z)) = options.at {
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));
     }
-    if !options.animals.is_empty() {
+    if !options.animals.is_empty() || options.burrow.is_some() {
         sim.animals.spawning = false;
         sim.animals.all.clear();
     }
@@ -181,6 +190,15 @@ pub fn take(options: &mut Options) {
             break;
         }
         std::thread::sleep(Duration::from_millis(2));
+    }
+    if let Some((kind, (x, z))) = options.burrow {
+        let near = glam::Vec3::new(x, sim.player.pos.y, z);
+        let (start, bed) = sim.settle(kind, near).expect("there's no place for a burrow");
+        println!("a burrow from {start} to {bed}");
+        let mut animal = Animal::at(kind, bed);
+        (animal.asleep, animal.hibernating) = (true, true);
+        sim.animals.all.push(animal);
+        settle(&mut renderer, &sim);
     }
     if let Some(layers) = options.snow {
         sim.world.add_snow(layers);
@@ -253,6 +271,7 @@ pub fn take(options: &mut Options) {
         });
         let y = ground.map_or(sim.player.pos.y, |y| y as f32 + sim.world.standing_height(cell_x, y, cell_z));
         let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
+        animal.asleep = options.animals_asleep;
         animal.yaw = yaw.to_radians();
         animal.health = health * kind.health();
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);

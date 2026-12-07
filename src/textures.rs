@@ -266,7 +266,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::ThickIce => ThickIce,
         Block::Stone => Stone,
         Block::Gravel => Gravel,
-        Block::Dirt => Dirt,
+        Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,
         Block::Grass => pick(GrassTop, GrassSide, Dirt),
         Block::Needles => pick(NeedlesTop, NeedlesSide, Dirt),
         Block::Moss => pick(MossTop, MossSide, Dirt),

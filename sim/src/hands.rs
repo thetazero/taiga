@@ -98,6 +98,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::BareBush => (0.6, None),
         _ if block.is_campfire() => (0.6, None),
         _ if block.is_plant() => (0.05, None),
+        _ if block.is_dug_out() => (0.4, Some((Item::Shovel, 0.15))),
         _ => (0.8, Some((Item::Shovel, 0.25))),
     }
 }
@@ -118,7 +119,8 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         Block::RipeBarley => vec![(Item::Grain, 3)],
         _ if block.is_crop() => vec![(Item::Grain, 1)],
-        Block::Soil => vec![(Item::Block(Block::Dirt), 1)],
+        Block::Soil | Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
+        Block::LooseDirt => vec![],
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
@@ -381,7 +383,7 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves.
-        let falls = |b: Block| (b.is_plant() && b != Block::Sticks) || b.is_thin_snow();
+        let falls = |b: Block| (b.is_plant() && b != Block::Sticks) || b.is_thin_snow() || b.is_dug_out();
         if !left.is_solid() {
             if self.world.at(above).is_some_and(falls) {
                 self.world.set(above, Block::Air);
@@ -527,9 +529,10 @@ impl Sim {
         if block == Block::Snow1 {
             return self.place_layer(target);
         }
-        let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
+        let gives_way = |b: Block| b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
+        let replaces = self.world.at(target.pos).is_some_and(gives_way);
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow();
+        let room = |b: Block| b == Block::Air || b.is_water() || gives_way(b);
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return;
         }
