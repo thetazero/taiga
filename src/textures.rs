@@ -382,6 +382,12 @@ pub fn is_filled(layer: u8, x: i32, y: i32) -> bool {
     inside && pixel(LAYERS[usize::from(layer)], x * 2, y * 2)[3] > 0
 }
 
+/// Whether a pixel isn't see-through.
+pub fn is_seen(layer: u8, x: i32, y: i32) -> bool {
+    static PAINTED: std::sync::LazyLock<Vec<Vec<Image>>> = std::sync::LazyLock::new(paint);
+    PAINTED[usize::from(layer)][0][(y * SIZE as i32 + x) as usize][3] > 0
+}
+
 /// The small pictures, in letters that stand for colors.
 fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
     Some(match layer {

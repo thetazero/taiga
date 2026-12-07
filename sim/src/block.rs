@@ -250,12 +250,9 @@ impl Block {
         (Block::Snow1 as u8..=Block::Packed7 as u8).contains(&(self as u8))
     }
 
-    /// How much of its cell it fills, from the bottom, to the eye.
+    /// How much of its cell a bed or snow fills, from the bottom, to the eye. For anything else, see `shape`.
     pub fn height(self) -> f32 {
         match self {
-            Block::TallGrass1 => 0.3,
-            Block::TallGrass2 => 0.6,
-            Block::TallGrassTop4 => 0.5,
             // Not level with snow around it, which would flicker.
             _ if self.bed().is_some() => 0.53,
             _ => self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0),

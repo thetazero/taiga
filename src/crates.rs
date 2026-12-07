@@ -1,12 +1,13 @@
 //! The food in crates and on racks. In crates, it stands on top, where it's seen.
 
 use crate::light::Lights;
-use crate::mesh::{self, Lit, Vertex, add_box};
+use crate::mesh::{Lit, Vertex, add_box};
 use crate::models::Model;
 use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
 use taiga_sim::food::{CRATE_HOLDS, RACK_HOLDS, Stored};
 use taiga_sim::noise::hash01;
+use taiga_sim::shape::{BAR, is_rack_along_x};
 use taiga_sim::{Block, Item, Sim};
 
 /// How far away it's drawn, in blocks.
@@ -16,8 +17,7 @@ pub const BOTTOM: f32 = 0.86;
 /// How many pictures of it are in a full crate, along x and z, and how big each is.
 const ROW: u32 = 3;
 const SIZE: f32 = 0.36;
-/// How high the bar of a rack is, how many things hang on a full one, how big each is, and how high.
-pub const BAR: f32 = 0.86;
+/// How many things hang on a full rack, how big each is, and how high.
 const HANGING: u32 = 4;
 const HUNG_SIZE: f32 = 0.5;
 const HUNG_AT: f32 = 0.52;
@@ -28,7 +28,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3) -> Vec<Vertex> {
         let above = p + IVec3::Y;
         let shade = if sim.world.sees_sky(p) { 1.0 } else { 0.8 };
         if sim.world.at(p) == Some(Block::Rack) {
-            let along_x = mesh::is_rack_along_x(|side| sim.world.at(p + side) == Some(Block::Rack));
+            let along_x = is_rack_along_x(|side| sim.world.at(p + side).unwrap_or(Block::Air));
             hang(&mut out, stored, p, along_x, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.

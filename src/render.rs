@@ -265,7 +265,7 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     weather: wgpu::Texture,
     bind_group: wgpu::BindGroup,
-    /// For water to know how far behind it things are, and for outlines to know where the hand is.
+    /// For water to know how far behind it things are, and for outlines to know what hides them.
     depth_layout: wgpu::BindGroupLayout,
     depth_bind_group: wgpu::BindGroup,
     solid_pipeline: wgpu::RenderPipeline,
@@ -946,7 +946,7 @@ impl<'a> Pipelines<'a> {
         let (array_stride, attributes): (_, &[wgpu::VertexAttribute]) = match kind {
             Kind::Far => (size_of::<far::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4]),
             Kind::Hud => {
-                (size_of::<hud::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint8x4, 2 => Unorm8x4])
+                (size_of::<hud::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4, 2 => Unorm8x4])
             }
             _ => (size_of::<Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4, 2 => Unorm8x4]),
         };
