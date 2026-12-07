@@ -3,7 +3,7 @@
 use crate::light::{ChunkLight, Level, Light};
 use crate::{crates, textures};
 use glam::{IVec3, Mat3, Vec3};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG};
 use taiga_sim::chunk::{HEIGHT, SIZE};
@@ -55,6 +55,8 @@ pub struct Neighborhood {
     buried: HashMap<IVec3, u8>,
     /// What's been cut out of trees.
     notches: HashMap<IVec3, Notch>,
+    /// Logs whose bark animals ate.
+    stripped: HashSet<IVec3>,
 }
 
 impl Neighborhood {
@@ -74,6 +76,7 @@ impl Neighborhood {
             chunks: chunks.try_into().ok()?,
             buried: world.buried_in(pos),
             notches: world.notches_in(pos),
+            stripped: world.stripped_in(pos),
         })
     }
 
@@ -90,15 +93,22 @@ impl Neighborhood {
                     let block = blocks.get(p);
                     if block != Block::Air {
                         let at = IVec3::new(self.pos.x * SIZE, 0, self.pos.z * SIZE) + p;
+                        let start = mesh.solid.len();
                         let buried = if block.stands_in_snow() { self.buried.get(&at).copied() } else { None };
                         if let Some(&notch) = self.notches.get(&at).filter(|_| block.is_log()) {
                             add_chopped_log(&mut mesh, &blocks, at, p, block, notch);
                             if let Some(layers) = buried.filter(|&n| n > 0) {
                                 add_layers(&mut mesh, &blocks, at - p, p, Block::of_snow(layers, false));
                             }
-                            continue;
+                        } else {
+                            add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
                         }
-                        add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
+                        if block.is_log() && self.stripped.contains(&at) {
+                            let bark = textures::layer(block, 0);
+                            for vertex in mesh.solid[start..].iter_mut().filter(|v| v.tex[2] == bark) {
+                                vertex.tex[2] = textures::stripped(block);
+                            }
+                        }
                     }
                 }
             }
@@ -119,8 +129,15 @@ pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
     let air = Arc::new(Chunk::default());
     let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
     chunks[4] = Arc::new(chunk);
-    let mut faces =
-        Neighborhood { pos: ChunkPos::new(0, 0), chunks, buried: HashMap::new(), notches: HashMap::new() }.mesh().solid;
+    let mut faces = Neighborhood {
+        pos: ChunkPos::new(0, 0),
+        chunks,
+        buried: HashMap::new(),
+        notches: HashMap::new(),
+        stripped: HashSet::new(),
+    }
+    .mesh()
+    .solid;
     for vertex in &mut faces {
         vertex.pos = (Vec3::from(vertex.pos) - middle.as_vec3()).to_array();
     }
@@ -254,8 +271,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         && (0..p.y).rev().map(|y| blocks.get(p.with_y(y))).find(|&b| b != Block::Water) == Some(Block::Peat);
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
-        let may_melt = front.is_snow() && is_in_next_chunk(p + out);
-        if (front.is_opaque() && !may_melt) || (is_water && front.is_water()) {
+        if front.is_opaque() || (is_water && front.is_water()) {
             continue;
         }
         let axis = block.axis();
@@ -276,9 +292,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
                 }
                 Lit { shade: face_light, level: blocks.light.get(p + out) }
             } else {
-                // As it'll be lit once that has melted.
-                let lit = if may_melt { p + out + IVec3::Y } else { p + out };
-                corner_light(blocks, lit, out, right * r, up * u).times(face_light)
+                corner_light(blocks, p + out, out, right * r, up * u).times(face_light)
             };
             let [a, b] = [pixels(r > 0), pixels(u < 0)];
             lit.vertex(pos, if across { [b, a, layer] } else { [a, b, layer] })
@@ -301,11 +315,6 @@ fn pixels(last: bool) -> u8 {
     if last { GRID as u8 } else { 0 }
 }
 
-/// Whether a cell isn't in the chunk that's drawn. Snow there may change without this one being drawn anew.
-fn is_in_next_chunk(p: IVec3) -> bool {
-    !(0..SIZE).contains(&p.x) || !(0..SIZE).contains(&p.z)
-}
-
 /// Snow that's a number of layers high.
 fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let height = block.height();
@@ -314,16 +323,11 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
     for (out, right, up, face_light) in FACES {
         let next = p + out;
         let front = blocks.get(next);
-        let may_melt = (front.is_snow() || front.is_thin_snow()) && is_in_next_chunk(next);
-        let hidden = !may_melt && (front.is_opaque() || (front.is_thin_snow() && front.height() >= height));
+        let hidden = front.is_opaque() || (front.is_thin_snow() && front.height() >= height);
         if out == IVec3::NEG_Y || (out != IVec3::Y && hidden) {
             continue;
         }
-        let lit = match () {
-            _ if out == IVec3::Y && height < 1.0 => p,
-            _ if may_melt && front.is_opaque() => next + IVec3::Y,
-            _ => next,
-        };
+        let lit = if out == IVec3::Y && height < 1.0 { p } else { next };
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             corner_light(blocks, lit, out, right * r, up * u).times(face_light).vertex(
                 center + half * (out + right * r + up * u).as_vec3(),
@@ -762,7 +766,13 @@ mod tests {
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
         let pos = ChunkPos::new(0, 0);
-        let blocks = Padded::new(&Neighborhood { pos, chunks, buried: HashMap::new(), notches: HashMap::new() });
+        let blocks = Padded::new(&Neighborhood {
+            pos,
+            chunks,
+            buried: HashMap::new(),
+            notches: HashMap::new(),
+            stripped: HashSet::new(),
+        });
         let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
         add_block(&mut mesh, &blocks, pos, P, block, buried);
         let mut points = Vec::new();

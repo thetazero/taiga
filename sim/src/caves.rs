@@ -21,8 +21,6 @@ const MOUTH: f32 = 5.5;
 const ROOF: i32 = 2;
 /// How far from the mouth the player must be able to walk, so that it's not up on a cliff.
 const WAY_OUT: i32 = 14;
-/// How much of the snow blows in, 1, 2 and 3 blocks from the open.
-const BLOWN_IN: [f32; 3] = [0.7, 0.45, 0.2];
 
 const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
@@ -36,20 +34,11 @@ pub struct Hollow {
     pub open: bool,
 }
 
-/// Ground under a roof that snow blows onto.
-pub(crate) struct BlownIn {
-    /// It, and before that, what's between it and the open.
-    pub way: Vec<IVec3>,
-    /// How much of the snow gets there.
-    pub share: f32,
-}
-
 pub struct Cave {
     /// Where to stand in front of it.
     pub mouth: IVec3,
     /// By x and z.
     pub hollows: HashMap<(i32, i32), Hollow>,
-    pub(crate) blown_in: Vec<BlownIn>,
 }
 
 /// Part of a cave: between two points, which are the same for a room.
@@ -141,8 +130,7 @@ fn cave_at(seed: u32, x: i32, z: i32) -> Option<Cave> {
     if trees_near(seed, mouth, inward) || !has_way_out(seed, mouth_at, &hollows) {
         return None;
     }
-    let blown_in = blown_in(&hollows);
-    Some(Cave { mouth: mouth_at, hollows, blown_in })
+    Some(Cave { mouth: mouth_at, hollows })
 }
 
 fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {
@@ -250,28 +238,6 @@ fn has_way_out(seed: u32, mouth: IVec3, hollows: &HashMap<(i32, i32), Hollow>) -
         }
     }
     false
-}
-
-fn blown_in(hollows: &HashMap<(i32, i32), Hollow>) -> Vec<BlownIn> {
-    let mut seen: HashSet<_> = hollows.iter().filter(|(_, h)| h.open).map(|(&at, _)| at).collect();
-    // In order, so that it's the same every time.
-    let mut edge: Vec<_> = seen.iter().map(|&at| (at, Vec::new())).collect();
-    edge.sort_unstable_by_key(|e| e.0);
-    let mut all = Vec::new();
-    for share in BLOWN_IN {
-        let mut next = Vec::new();
-        for ((x, z), way) in edge {
-            for at in AROUND.map(|(dx, dz)| (x + dx, z + dz)) {
-                let Some(hollow) = hollows.get(&at).filter(|_| seen.insert(at)) else { continue };
-                let mut way = way.clone();
-                way.push(IVec3::new(at.0, hollow.floor - 1, at.1));
-                all.push(BlownIn { way: way.clone(), share });
-                next.push((at, way));
-            }
-        }
-        edge = next;
-    }
-    all
 }
 
 /// What the floor of a cave is made of, and what lies on it.

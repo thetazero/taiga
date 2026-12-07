@@ -237,8 +237,7 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             }
             let (floor, lying) = caves::floor(seed, x, z);
             chunk.set(cx, hollow.floor - 1, cz, floor);
-            let snowy = cave.blown_in.iter().any(|b| b.way.last().is_some_and(|p| (p.x, p.z) == (x, z)));
-            if let Some(lying) = lying.filter(|_| !snowy) {
+            if let Some(lying) = lying {
                 chunk.set(cx, hollow.floor, cz, lying);
             }
         }
