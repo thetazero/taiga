@@ -49,6 +49,8 @@ enum Layer {
     Spear,
     RawMeat,
     RoastMeat,
+    RatMeat,
+    RoastRat,
     SmokedMeat,
     SmokedMushroom,
     HareFur,
@@ -126,7 +128,7 @@ pub const LAYER_COUNT: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 2;
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 106] = [
+const LAYERS: [Layer; 108] = [
     Water,
     Stone,
     Gravel,
@@ -168,6 +170,8 @@ const LAYERS: [Layer; 106] = [
     Spear,
     RawMeat,
     RoastMeat,
+    RatMeat,
+    RoastRat,
     SmokedMeat,
     SmokedMushroom,
     HareFur,
@@ -392,6 +396,8 @@ pub fn icon(item: Item) -> u8 {
         Item::Spear => Spear,
         Item::RawMeat => RawMeat,
         Item::RoastMeat => RoastMeat,
+        Item::RatMeat => RatMeat,
+        Item::RoastRat => RoastRat,
         Item::SmokedMeat => SmokedMeat,
         Item::SmokedMushroom => SmokedMushroom,
         Item::DriedMeat => DriedMeat,
@@ -455,6 +461,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
+        // Small, with the tail still on.
+        RatMeat => ["", "", "  rr    ", " rRRrr  ", " rRcRRr ", "  rrrr c", "     ccc", ""],
+        RoastRat => ["", "", "  mm    ", " mMMmm  ", " mMbMMm ", "  mmmm c", "     ccc", ""],
         SmokedMeat => ["", "   ddd  ", "  dDDdd ", " dDrDDd ", " dDDrdd ", "  ddddc ", "      cc", ""],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         // Strips, slices and wrinkled berries.

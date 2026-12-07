@@ -261,7 +261,18 @@ fn rats_run_from_the_player_and_die_at_a_blow() {
     sim.player.pitch = -0.8;
     sim.tick(&Input { dig: true, ..Default::default() });
     wait(&mut sim, 3);
-    assert!(sim.animals.all.is_empty() && sim.drops.is_empty());
+    assert!(sim.animals.all.is_empty());
+    fetch(&mut sim);
+    assert_eq!(sim.inventory.count(Item::RatMeat), 1);
+    let fire = feet - IVec3::Z * 2;
+    sim.world.set(fire, Block::LitCampfire);
+    sim.fires.insert(fire, 100.0);
+    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pitch = -0.7;
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert_eq!((sim.inventory.count(Item::RatMeat), sim.inventory.count(Item::RoastRat)), (0, 1));
+    sim.world.set(fire, Block::Air);
+    sim.fires.clear();
 
     add(&mut sim, Kind::Rat, feet, 0.0, -1.5);
     wait(&mut sim, 2);

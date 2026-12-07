@@ -34,9 +34,12 @@ const SNOW_PREY: usize = 4;
 /// The same for all of winter, when food is scarce.
 const WINTER_PREY_INTERVAL: f32 = 400.0;
 const WINTER_PREY: usize = 1;
-/// Seconds between chances for a rat to turn up, and how many there are around the player, also in winter.
-const RAT_INTERVAL: f32 = 10.0;
+/// Seconds between rats turning up, and how many there are around the player.
+const RAT_INTERVAL: f32 = 30.0;
 const RATS: usize = 5;
+/// The same in winter, or they'd be an easy meal.
+const WINTER_RAT_INTERVAL: f32 = 300.0;
+const WINTER_RATS: usize = 2;
 /// How far off prey smells crops, and about how long it takes to eat one, in seconds.
 const SMELLS_CROPS: f32 = 10.0;
 const EATS_CROP: f32 = 4.0;
@@ -100,13 +103,12 @@ impl Kind {
         }
     }
 
-    fn meat(self) -> u32 {
+    fn meat(self) -> (Item, u32) {
         match self {
-            Kind::Hare => 1,
-            // Too little to be worth it, or winter would be easy.
-            Kind::Rat => 0,
-            Kind::Deer => 4,
-            Kind::Wolf => 2,
+            Kind::Hare => (Item::RawMeat, 1),
+            Kind::Rat => (Item::RatMeat, 1),
+            Kind::Deer => (Item::RawMeat, 4),
+            Kind::Wolf => (Item::RawMeat, 2),
         }
     }
 
@@ -444,9 +446,9 @@ impl Sim {
                 animal.dead_for += TICK;
                 // It slides to a stop.
                 animal.step(&self.world, Vec3::ZERO, false);
-                if animal.dead_for >= DYING && animal.kind.meat() > 0 {
-                    let batch = Batch { rot: 0.0, count: animal.kind.meat() };
-                    self.drop_item(Item::RawMeat, batch, animal.pos + Vec3::Y * 0.2);
+                if animal.dead_for >= DYING {
+                    let (meat, count) = animal.kind.meat();
+                    self.drop_item(meat, Batch { rot: 0.0, count }, animal.pos + Vec3::Y * 0.2);
                 }
             } else if animal.kind == Kind::Wolf {
                 let walked = animal.walked;
@@ -676,18 +678,18 @@ impl Sim {
                 self.animals.next_pack = self.time + PACK_INTERVAL;
             }
         }
+        let winter = self.season() == Season::Winter;
         self.animals.until_rat -= TICK;
         if self.animals.until_rat <= 0.0 {
-            self.animals.until_rat = RAT_INTERVAL;
-            if self.animals.count(|k| k == Kind::Rat) < RATS {
-                self.spawn_group(Kind::Rat, 1, (10.0, 32.0));
-            }
+            let (most, interval) = if winter { (WINTER_RATS, WINTER_RAT_INTERVAL) } else { (RATS, RAT_INTERVAL) };
+            let turned_up =
+                self.animals.count(|k| k == Kind::Rat) >= most || self.spawn_group(Kind::Rat, 1, (10.0, 32.0));
+            self.animals.until_rat = if turned_up { interval } else { 1.0 };
         }
         self.animals.until_prey -= TICK;
         if self.animals.until_prey > 0.0 {
             return;
         }
-        let winter = self.season() == Season::Winter;
         let (most, interval) = match () {
             _ if winter => (WINTER_PREY, WINTER_PREY_INTERVAL),
             _ if self.player.snow_depth(&self.world) > 4 => (SNOW_PREY, PREY_INTERVAL),
