@@ -70,7 +70,7 @@ fn small_houses_hold_any_snow() {
 #[test]
 fn snow_opens_a_hole_in_a_wide_roof() {
     let (mut sim, middle) = flat(Block::Dirt);
-    house(&mut sim, middle, (9, 9), Block::Planks);
+    house(&mut sim, middle, (11, 11), Block::Planks);
     run(&mut sim, 5);
     let before = count(&sim, middle, Block::Planks, 0..4);
     sim.world.add_snow(14.0);
@@ -84,8 +84,8 @@ fn snow_opens_a_hole_in_a_wide_roof() {
     assert!(sim.world.snow_at(middle).is_some(), "snow falls in");
     let lost = before - count(&sim, middle, Block::Planks, 0..4);
     assert!((1..40).contains(&lost), "{lost}");
-    for i in -4..=4 {
-        for p in [IVec3::new(i, 0, 4), IVec3::new(4, 0, i), IVec3::new(i, 0, -4), IVec3::new(-4, 0, i)] {
+    for i in -5..=5 {
+        for p in [IVec3::new(i, 0, 5), IVec3::new(5, 0, i), IVec3::new(i, 0, -5), IVec3::new(-5, 0, i)] {
             assert_eq!(sim.world.at(roof + p), Some(Block::Planks), "by the wall");
         }
     }
@@ -183,7 +183,7 @@ fn wide_mines_need_props() {
     assert!(dig(Block::Dirt, 9, 9, false) > 0);
     assert_eq!(dig(Block::Dirt, 9, 9, true), 0);
     assert_eq!(dig(Block::Stone, 9, 9, false), 0);
-    assert!(dig(Block::Stone, 19, 19, false) > 0);
+    assert!(dig(Block::Stone, 23, 23, false) > 0);
 }
 
 #[test]
@@ -290,5 +290,35 @@ fn what_is_about_to_be_placed_is_what_is_placed() {
         sim.tick(&Input { use_held: true, ..Default::default() });
         assert!(placing.iter().all(|&(p, b)| sim.world.at(p) == Some(b)), "{block:?} {placing:?}");
         assert!(sim.placing().is_empty(), "it was the only one");
+    }
+}
+
+#[test]
+fn even_roofs_are_stressed_evenly() {
+    for (wide, door) in [(7, false), (8, false), (7, true), (8, true)] {
+        let (mut sim, middle) = flat(Block::Dirt);
+        house(&mut sim, middle, (wide, wide), Block::Planks);
+        for y in 0..if door { 2 } else { 0 } {
+            sim.world.set(middle + IVec3::new(0, y, -1 - wide / 2), Block::Air);
+        }
+        sim.world.add_snow(12.0);
+        let stress = |x: i32, z: i32| {
+            let p = middle + IVec3::new(x - wide / 2, 3, z - wide / 2);
+            sim.world.stresses(ChunkPos::of_block(p.x, p.z)).get(&p).copied().unwrap_or(0.0)
+        };
+        let last = wide - 1;
+        let most = stress(wide / 2, wide / 2);
+        for (x, z) in (0..wide).flat_map(|x| (0..wide).map(move |z| (x, z))) {
+            let here = stress(x, z);
+            // A doorway hardly matters.
+            let same = if door { 0.03 } else { 0.001 };
+            for other in [stress(last - x, z), stress(x, last - z), stress(z, x)] {
+                assert!((here - other).abs() < same, "{wide} {door} {x} {z}: {here} {other}");
+            }
+            if x < last / 2 {
+                let step = stress(x + 1, z) - here;
+                assert!(step > -same && step < most * 0.4, "{wide} {door} {x} {z}: {step}");
+            }
+        }
     }
 }
