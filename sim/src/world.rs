@@ -1,6 +1,7 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::forage::Forage;
 use crate::generate::{self, WATER_LEVEL};
+use crate::land::{Land, generate_on};
 use crate::{Block, Notch};
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet};
@@ -10,6 +11,8 @@ use std::sync::{Arc, Mutex};
 /// The loaded chunks around the player. Others are generated in the background.
 pub struct World {
     seed: u32,
+    /// The land of an older version of the game, to look at a world of that.
+    pub land: Option<Arc<Land>>,
     load_radius: i32,
     pub(crate) chunks: HashMap<ChunkPos, Arc<Chunk>>,
     /// Asked of the generator threads, but not back yet.
@@ -82,15 +85,19 @@ fn is_clearing(seed: u32, x: i32, z: i32) -> bool {
 
 impl World {
     pub fn new(seed: u32, load_radius: i32) -> Self {
+        Self::on_land(seed, load_radius, None)
+    }
+
+    pub(crate) fn on_land(seed: u32, load_radius: i32, land: Option<Arc<Land>>) -> Self {
         let (requests, request_rx) = channel::<ChunkPos>();
         let (generated_tx, generated) = channel();
         let request_rx = Arc::new(Mutex::new(request_rx));
         for _ in 0..GENERATOR_THREADS {
-            let (rx, tx) = (request_rx.clone(), generated_tx.clone());
+            let (rx, tx, land) = (request_rx.clone(), generated_tx.clone(), land.clone());
             std::thread::spawn(move || {
                 loop {
                     let Ok(pos) = rx.lock().unwrap().recv() else { break };
-                    if tx.send((pos, generate::generate(seed, pos))).is_err() {
+                    if tx.send((pos, generate_on(land.as_deref(), seed, pos))).is_err() {
                         break;
                     }
                 }
@@ -98,6 +105,7 @@ impl World {
         }
         Self {
             seed,
+            land,
             load_radius,
             chunks: HashMap::new(),
             pending: HashSet::new(),
@@ -355,7 +363,7 @@ impl World {
         let mut loaded = center.within(2);
         loaded.retain(|pos| !self.chunks.contains_key(pos));
         for &pos in &loaded {
-            let mut chunk = generate::generate(self.seed, pos);
+            let mut chunk = generate_on(self.land.as_deref(), self.seed, pos);
             self.forage_in(pos, &mut chunk);
             let chunk = changed(chunk, self.changes.get(&pos));
             self.chunks.insert(pos, Arc::new(chunk));

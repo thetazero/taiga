@@ -1,0 +1,55 @@
+# Moving a house to another world
+
+A save is a seed and what the player changed, so when world generation changes, the land moves under their house. The game doesn't adapt old worlds. Instead, Claude moves the house, and the player, to a new world by hand when asked to. None of this opens a window, and none of it changes the old save: work on a copy anyway, outside of `saves/`.
+
+`taiga` below is `cargo run --release --`.
+
+## 1. Get the land that the world was played on
+
+World generation is what's in `sim/src/generate.rs`, `noise.rs` and `caves.rs`. If it has changed since the save was last played (look at when the file was changed, and at `git log` for those files), generate its land with the last version it was played on:
+
+```
+tools/old-land.sh COMMIT SAVE land.txt
+```
+
+Give every command below `--land land.txt`. Without it, they take the save to be on the land of today.
+
+## 2. Look
+
+```
+taiga house look --save SAVE [--land land.txt]
+```
+
+It lists what was built and where, what's in it, and what the player has. It also says whether what lies on the ground does: if not, that's the wrong land, so try another commit.
+
+Then take screenshots, from several sides and inside:
+
+```
+taiga --screenshot out.png --save SAVE [--land land.txt] --eye X,Y,Z --look YAW,PITCH
+```
+
+`--eye` can be anywhere, also in the air or indoors. A yaw of 0 looks along -z, 90 along +x, and a pitch of -20 a bit down. From above and far enough away, branches are less in the way. Land farther away than about 100 blocks is always that of today. `--hour` changes the date too, so leave it out.
+
+## 3. Find a spot
+
+```
+taiga house find --save SAVE [--land land.txt] --from X,Z,X,Z [--seed SEED] [--near X,Z] [--radius BLOCKS]
+```
+
+`--from` is two corners of what to move, at any height: the ones that `look` gives, or wider to bring items that lie around it. `--seed` is the new world's: the same as the old one's if it's left out, which also keeps the weather. It looks for similar land near where the house was, or near `--near`.
+
+## 4. Move
+
+```
+taiga house move --save SAVE [--land land.txt] --from X,Z,X,Z [--seed SEED] --at X,Z [--turns N] [--up BLOCKS] --out NEW
+```
+
+- `--at` is where the middle of `--from` goes, and `--turns` how many quarter turns to the right.
+- It's put level with most of the ground there. `--up` is for when that isn't right: how much higher than in the old world.
+- The ground is raised or lowered to meet it, and trees in the way are gone.
+- It brings the blocks, what's in crates and on racks, the bed, fires, torches, crops, items lying there and how warm it is, and the player, with their inventory, health and the date. Snow is as it should be in the new world, but never indoors. Animals, and things built or dropped elsewhere, stay behind.
+- `NEW` mustn't exist yet.
+
+To bring another house along, do it again with `--into NEW` instead of `--seed`, and another `--out`. Then the player and the date are already there.
+
+Take the same screenshots of the new world, compare them, and try another spot if it doesn't look right. Then put the new save in `saves/`, under a name that isn't taken.

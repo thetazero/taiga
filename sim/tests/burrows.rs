@@ -138,11 +138,11 @@ fn empty_burrows_go_away_and_holes_of_the_player_stay() {
 }
 
 #[test]
-fn chipmunks_hibernate_if_they_are_fat() {
+fn chipmunks_and_bears_hibernate_if_they_are_fat() {
     let mut e = Ecology::new(1);
     e.advance(Vec2::ZERO, WINTER - 100.0, false);
     let mut fat = false;
-    for chipmunk in e.roamers.iter_mut().filter(|r| r.kind == Kind::Chipmunk) {
+    for chipmunk in e.roamers.iter_mut().filter(|r| matches!(r.kind, Kind::Chipmunk | Kind::Bear)) {
         fat = !fat;
         chipmunk.food = if fat { 0.95 } else { 0.4 };
     }
@@ -151,8 +151,8 @@ fn chipmunks_hibernate_if_they_are_fat() {
     let before = sleeping(&e);
     assert!(before > 5);
     for r in &e.roamers {
-        let chipmunk = r.kind == Kind::Chipmunk;
-        assert!(!r.hibernating || (chipmunk && r.food > 0.65), "{r:?}");
+        let hibernates = matches!(r.kind, Kind::Chipmunk | Kind::Bear);
+        assert!(!r.hibernating || (hibernates && r.food > 0.65), "{r:?}");
     }
     e.advance(Vec2::ZERO, SPRING - 100.0, false);
     assert!(sleeping(&e) >= before, "they live on their fat");
@@ -170,6 +170,26 @@ fn hibernating_animals_sleep_by_day() {
     burrow(&sim);
     let loaded = Sim::load(&sim.save(), 3).unwrap();
     assert!(loaded.animals.all[0].hibernating);
+}
+
+#[test]
+fn bears_dig_a_den_only_for_the_winter() {
+    let mut sim = new(NIGHT);
+    add(&mut sim, Kind::Bear);
+    wait(&mut sim, 60);
+    assert!(sim.animals.all[0].asleep && sim.animals.burrows.is_empty());
+    sim.time = NOON;
+    sim.animals.all[0].hibernating = true;
+    wait(&mut sim, 240);
+    let bear = &sim.animals.all[0];
+    let den = burrow(&sim);
+    let bed = *den.way.last().unwrap();
+    assert!(bear.asleep && bear.pos.floor().as_ivec3() == bed, "{} {:?}", bear.pos, den.way);
+    assert!(is_open(&sim, bed) && is_open(&sim, bed + IVec3::Y));
+    sim.animals.all[0].hibernating = false;
+    sim.time = NOON;
+    wait(&mut sim, 60);
+    assert!(sim.animals.all[0].pos.y > bed.y as f32 + 0.9, "it's still in there");
 }
 
 #[test]

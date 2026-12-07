@@ -1,6 +1,6 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
-use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
+use crate::animals::{Animal, KILLED_BY_BEAR, KILLED_BY_WOLVES, Kind};
 use crate::burrows::Burrow;
 use crate::chunk::SIZE;
 use crate::climate::YEAR;
@@ -10,9 +10,10 @@ use crate::food::{Batch, Hung, Stored};
 use crate::item::Item;
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, FELL, FROZE, STARVED};
-use crate::{Block, ChunkPos, Crop, FallingTree, Notch, Player, Sim, World, day};
+use crate::{Block, ChunkPos, Crop, FallingTree, Land, Notch, Player, Sim, World, day};
 use glam::{IVec3, Vec2, Vec3};
 use std::fmt::Write;
+use std::sync::Arc;
 
 const VERSION: &str = "taiga 1";
 
@@ -160,15 +161,31 @@ impl Sim {
     }
 
     pub fn load(save: &str, load_radius: i32) -> Result<Self, String> {
+        let (sim, unclear) = Self::load_old(save, load_radius, None)?;
+        match unclear.first() {
+            Some(line) => Err(format!("can't make sense of \"{line}\"")),
+            None => Ok(sim),
+        }
+    }
+
+    /// Load a save of an older version of the game, with the land that had. Also returns what's in it that doesn't
+    /// make sense to this one, and is left out.
+    pub fn load_old(save: &str, load_radius: i32, land: Option<Arc<Land>>) -> Result<(Self, Vec<String>), String> {
         let mut lines = save.lines();
         if lines.next() != Some(VERSION) {
             return Err("not a save of this version".into());
         }
         let seed = lines.next().and_then(|l| l.strip_prefix("seed ")?.parse().ok()).ok_or("no seed")?;
-        let mut sim = Self::empty(World::new(seed, load_radius), Player::at(Vec3::ZERO));
+        if land.as_ref().is_some_and(|l| l.seed != seed) {
+            return Err("the land has another seed".into());
+        }
+        let mut sim = Self::empty(World::on_land(seed, load_radius, land), Player::at(Vec3::ZERO));
         let mut ended = false;
+        let mut unclear = Vec::new();
         for line in lines {
-            sim.load_line(line, &mut ended).ok_or_else(|| format!("can't make sense of \"{line}\""))?;
+            if sim.load_line(line, &mut ended).is_none() {
+                unclear.push(line.to_string());
+            }
         }
         if !ended {
             return Err("it's incomplete".into());
@@ -182,7 +199,7 @@ impl Sim {
         }
         let p = sim.player.pos;
         sim.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
-        Ok(sim)
+        Ok((sim, unclear))
     }
 
     fn load_line(&mut self, line: &str, ended: &mut bool) -> Option<()> {
@@ -220,7 +237,7 @@ impl Sim {
             }
             "dead" => {
                 self.vitals.health = 0.0;
-                let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, KILLED_BY_WOLVES];
+                let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, KILLED_BY_WOLVES, KILLED_BY_BEAR];
                 self.death = deaths.into_iter().find(|&d| d == rest);
                 self.death?;
             }

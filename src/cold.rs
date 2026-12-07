@@ -9,7 +9,7 @@ const FROSTLESS: f32 = 92.0;
 const BREATH: f64 = 3.2;
 const HEARTBEAT: f64 = 1.2;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Cold {
     /// How far the frost has grown, 0 to 1. A bit more as it throbs, once the player is freezing to death.
     pub frost: f32,

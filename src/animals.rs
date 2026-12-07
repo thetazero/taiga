@@ -18,6 +18,7 @@ const RAT: u8 = FUR[5];
 const SKIN: u8 = FUR[6];
 const PLUMAGE: u8 = FUR[7];
 const RUST: u8 = FUR[8];
+const BEAR: u8 = FUR[9];
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
@@ -186,6 +187,29 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (7.0, 2.2, 2.3, 6.2),
             WOLF,
         ),
+        Kind::Bear => (
+            const {
+                &[
+                    part([-7.0, 7.0, -4.0], [7.0, 20.0, 13.0], BEAR),
+                    // The shoulders, with their hump.
+                    part([-6.5, 7.5, -11.0], [6.5, 21.0, -4.0], BEAR),
+                    part([-4.0, 21.0, -10.0], [4.0, 23.0, -2.0], BEAR),
+                    // The rump.
+                    part([-6.0, 7.5, 13.0], [6.0, 18.0, 15.5], BEAR),
+                    part([-1.5, 14.0, 15.5], [1.5, 16.5, 17.0], BEAR),
+                    // The head.
+                    part([-4.5, 12.5, -19.0], [4.5, 21.0, -11.0], BEAR),
+                    part([-2.4, 12.8, -23.5], [2.4, 16.5, -19.0], DEER),
+                    part([-1.3, 15.2, -24.0], [1.3, 17.0, -22.8], DARK),
+                    part([-4.9, 20.0, -14.5], [-2.2, 23.0, -13.0], BEAR),
+                    part([2.2, 20.0, -14.5], [4.9, 23.0, -13.0], BEAR),
+                    part([-3.2, 17.2, -19.3], [-2.0, 18.4, -18.8], DARK),
+                    part([2.0, 17.2, -19.3], [3.2, 18.4, -18.8], DARK),
+                ]
+            },
+            (8.0, 4.6, 4.3, 9.5),
+            BEAR,
+        ),
     }
 }
 
@@ -228,6 +252,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Jay => (1.8, 2.6),
         Kind::Deer => (4.0, 13.0),
         Kind::Wolf => (4.2, 9.0),
+        Kind::Bear => (7.0, 13.5),
     }
 }
 
@@ -241,6 +266,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Jay => 1.0,
         Kind::Deer => 10.5,
         Kind::Wolf => 5.3,
+        Kind::Bear => 7.0,
     }
 }
 
@@ -255,7 +281,8 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         | (Kind::Chipmunk, 10)
         | (Kind::Grouse, 6)
         | (Kind::Jay, 5)
-        | (Kind::Wolf, 7 | 8) => None,
+        | (Kind::Wolf, 7 | 8)
+        | (Kind::Bear, 10 | 11) => None,
         (Kind::Hare, 1) => down(2.3),
         // The ears are laid back.
         (Kind::Hare, 2 | 3) => Some(([x, 5.7, -4.0], [x2, 6.9, 0.5])),
@@ -270,6 +297,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Deer, 2..=12) => down(10.5),
         (Kind::Wolf, 2..=8) => down(4.0),
         (Kind::Wolf, 9 | 10) => down(2.4),
+        (Kind::Bear, 5..=9) => down(5.5),
         _ => down(0.0),
     }
 }

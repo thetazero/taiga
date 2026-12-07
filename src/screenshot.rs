@@ -1,6 +1,7 @@
 //! Draws one frame to a file, without a window.
 
 use crate::book::Book;
+use crate::cold::Cold;
 use crate::hud::{self, Open, Screen};
 use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
@@ -8,6 +9,7 @@ use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate;
+use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::{Animal, DAY, Group, Input, Item, Player, Sim, TICK};
 
 /// In pixels.
@@ -23,8 +25,12 @@ pub struct Options {
     up: Option<f32>,
     /// Degrees.
     look: (f32, f32),
+    /// Where the eyes are, exactly. It can be inside of a house, or in the air.
+    eye: Option<glam::Vec3>,
     /// The game to load.
     save: Option<String>,
+    /// The land that it's on, if it's from an older version: what `tools/old-land.sh` wrote.
+    land: Option<String>,
     hour: Option<f32>,
     /// Seconds to let pass first.
     wait: Option<f32>,
@@ -83,6 +89,11 @@ impl Options {
                 "--up" => options.up = Some(value.parse().ok()?),
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
+                "--land" => options.land = Some(value.clone()),
+                "--eye" => {
+                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                    options.eye = Some(<[f32; 3]>::try_from(numbers).ok()?.into());
+                }
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--wait" => options.wait = Some(value.parse().ok()?),
                 "--fuel" => options.fuel = Some(value.parse().ok()?),
@@ -160,16 +171,14 @@ fn settle(renderer: &mut Renderer, sim: &Sim) {
 pub fn take(options: &mut Options) {
     let (width, height) = options.size.unwrap_or(SIZE);
     let mut sim = match &options.save {
-        Some(file) => {
-            let save = std::fs::read_to_string(file).expect("couldn't read the save");
-            Sim::load(&save, LOAD_RADIUS).expect("couldn't load the save")
-        }
+        Some(file) => crate::house::open(file, options.land.as_deref()).expect("couldn't load the save"),
         None => Sim::new(options.seed.unwrap_or(SEED), LOAD_RADIUS),
     };
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
         // With the snow there is by then.
-        sim = Sim::load(&sim.save(), LOAD_RADIUS).expect("couldn't load what was just saved");
+        let reloaded = Sim::load_old(&sim.save(), LOAD_RADIUS, sim.world.land.clone());
+        (sim, _) = reloaded.expect("couldn't load what was just saved");
         let p = sim.player.pos.floor();
         if options.save.is_none() {
             sim.player.pos = sim.world.prepare(p.x as i32, p.z as i32);
@@ -178,7 +187,7 @@ pub fn take(options: &mut Options) {
     if let Some(hours) = options.grass {
         sim.world.grass_age = hours / 24.0 * DAY;
     }
-    if let Some((x, z)) = options.at {
+    if let Some((x, z)) = options.eye.map(|e| (e.x.floor(), e.z.floor())).or(options.at) {
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));
     }
     if !options.animals.is_empty() || options.burrow.is_some() {
@@ -301,6 +310,10 @@ pub fn take(options: &mut Options) {
         sim.player.pos.y = generate::ground(sim.world.seed(), x, z) as f32 + 1.0 + up;
         sim.player.previous_pos = sim.player.pos;
     }
+    if let Some(eye) = options.eye {
+        sim.player.pos = eye - glam::Vec3::Y * EYE_HEIGHT;
+        sim.player.previous_pos = sim.player.pos;
+    }
     renderer.thermal.on = options.thermal;
     renderer.update(&sim);
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
@@ -319,7 +332,12 @@ pub fn take(options: &mut Options) {
     if let Some(Screen::Inventory(open)) = &mut options.hud {
         open.book.update(&sim.inventory, &hud::Layout::new((width, height)), open.cursor);
     }
-    let camera = Camera::of_player(&sim, renderer.lights(), 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));
+    let mut camera =
+        Camera::of_player(&sim, renderer.lights(), 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));
+    if options.eye.is_some() {
+        // It isn't the player who's looking.
+        camera.cold = Cold::default();
+    }
     renderer.draw(&texture.create_view(&Default::default()), &camera, |size, view| {
         options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
     });
