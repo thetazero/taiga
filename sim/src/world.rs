@@ -366,7 +366,9 @@ impl World {
 
     /// Whether everything within the load radius is loaded, and has its snow.
     pub fn is_settled(&self) -> bool {
-        self.wanted.is_empty() && self.pending.is_empty() && self.behind().next().is_none()
+        // Until it's first streamed, nothing is wanted yet.
+        let asked = self.center.is_some() && self.wanted.is_empty();
+        asked && self.pending.is_empty() && self.behind().next().is_none()
     }
 
     /// Load the chunks around a column right now, and return where to stand in it.
