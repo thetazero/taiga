@@ -1,4 +1,4 @@
-use taiga_sim::{Block, HOTBAR, Inventory, Item, OFF_HAND, SLOTS, Sim};
+use taiga_sim::{Block, HOTBAR, Input, Inventory, Item, OFF_HAND, SLOTS, Sim};
 
 const CLAY: Item = Item::Block(Block::Clay);
 
@@ -85,4 +85,60 @@ fn things_are_sent_to_and_from_the_hotbar() {
     assert!(held.is_some() && inventory.slots()[..HOTBAR].iter().all(Option::is_some));
     inventory.send_across(HOTBAR);
     assert_eq!((inventory.slots()[3], inventory.slots()[HOTBAR]), (Some((Item::Stick, 2)), held));
+}
+
+#[test]
+fn tools_do_not_stack() {
+    let mut inventory = Inventory::default();
+    inventory.add(Item::Hatchet, 2);
+    inventory.add(Item::Stick, 2);
+    assert_eq!(inventory.slots()[..2], [Some((Item::Hatchet, 1)); 2]);
+    // The one in hand is used, and its wear goes where it goes.
+    inventory.select(1);
+    inventory.wear(Item::Hatchet, 45);
+    inventory.swap(1, 20);
+    assert_eq!([0, 2, 20].map(|i| inventory.condition_in(i)), [Some(1.0), None, Some(0.5)]);
+    assert!(inventory.take(Item::Hatchet, 2) && inventory.count(Item::Hatchet) == 0);
+
+    let mut sim = Sim::new(1, 1);
+    sim.inventory.add(Item::Hatchet, 3);
+    sim.inventory.select(2);
+    sim.inventory.wear(Item::Hatchet, 45);
+    let loaded = Sim::load(&sim.save(), 1).unwrap().inventory;
+    assert_eq!([0, 1, 2].map(|i| loaded.condition_in(i)), [Some(1.0), Some(1.0), Some(0.5)]);
+    // One thrown is the one in hand, even if all are meant.
+    sim.throw(true);
+    assert_eq!((sim.inventory.count(Item::Hatchet), sim.inventory.held(), sim.drops.len()), (2, None, 1));
+}
+
+#[test]
+fn stacked_tools_of_old_saves_are_kept() {
+    let mut sim = Sim::new(1, 1);
+    sim.inventory.add(Item::Hatchet, 1);
+    sim.inventory.add(Item::Stick, 1);
+    let p = sim.player.pos;
+    let save = sim.save();
+    let old = save
+        .replace("slot 0 1 hatchet", "slot 0 3 hatchet")
+        .replace("slot 1 1 stick", "slot 1 1 stick\nworn 45 hatchet");
+    let loaded = Sim::load(&old, 1).unwrap().inventory;
+    let hatchet = Some((Item::Hatchet, 1));
+    assert_eq!(loaded.slots()[..5], [hatchet, Some((Item::Stick, 1)), hatchet, hatchet, None]);
+    assert_eq!([0, 2, 3].map(|i| loaded.condition_in(i)), [Some(0.5), Some(1.0), Some(1.0)]);
+
+    // Those that don't fit are dropped, and those that lay in a heap are there.
+    let many = old
+        .replace("slot 0 3", "slot 0 45")
+        .replace("selected 0", &format!("selected 0\ndropped {} {} {} 0 3 hatchet\ndropped_worn 9", p.x, p.y, p.z));
+    let mut loaded = Sim::load(&many, 1).unwrap();
+    assert_eq!((loaded.inventory.count(Item::Hatchet), loaded.drops.len()), (39, 3));
+    // Also if it's saved right away.
+    assert_eq!(Sim::load(&loaded.save(), 1).unwrap().drops.len(), 9);
+    loaded.tick(&Input::default());
+    assert_eq!(loaded.drops.len(), 9);
+    assert!(loaded.drops.iter().all(|d| d.batch.count == 1));
+    for _ in 0..120 {
+        loaded.tick(&Input::default());
+    }
+    assert_eq!((loaded.inventory.count(Item::Hatchet), loaded.drops.len()), (39, 9));
 }

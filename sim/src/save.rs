@@ -49,8 +49,11 @@ impl Sim {
                 line(format_args!("slot {i} {count} {}", item.name()));
             }
         }
-        for (item, uses) in self.inventory.worn() {
-            line(format_args!("worn {uses} {}", item.name()));
+        for (i, uses) in self.inventory.worn().iter().enumerate().filter(|(_, uses)| **uses > 0) {
+            line(format_args!("worn_slot {i} {uses}"));
+        }
+        for (item, b) in self.inventory.spilled() {
+            line(format_args!("dropped {} {} {} {} {} {}", p.pos.x, p.pos.y, p.pos.z, b.rot, b.count, item.name()));
         }
         for (item, b) in self.inventory.old_food() {
             line(format_args!("old {} {} {}", b.rot, b.count, item.name()));
@@ -201,6 +204,8 @@ impl Sim {
         if !ended {
             return Err("it's incomplete".into());
         }
+        // Tools that were stacked.
+        sim.inventory.gather_spilled();
         sim.world.time = sim.time;
         sim.keep_crops_loaded();
         sim.world.forage.shares = sim.animals.ecology.eaten();
@@ -314,6 +319,11 @@ impl Sim {
                 let (count, name) = rest.split_once(' ')?;
                 self.inventory.add(Item::named(name)?, count.parse().ok()?);
             }
+            "worn_slot" => {
+                let (slot, uses) = rest.split_once(' ')?;
+                return self.inventory.set_worn_in(slot.parse().ok()?, uses.parse().ok()?).then_some(());
+            }
+            // From when tools stacked.
             "worn" => {
                 let (uses, name) = rest.split_once(' ')?;
                 self.inventory.set_worn(Item::named(name)?, uses.parse().ok()?);
@@ -350,7 +360,14 @@ impl Sim {
                 let number = |s: &str| s.parse().ok().filter(|n: &f32| n.is_finite());
                 let pos = Vec3::new(number(x)?, number(y)?, number(z)?);
                 let batch = Batch { rot: number(rot)?, count: count.parse().ok().filter(|&n| n > 0)? };
-                self.drops.push(Drop::at(Item::named(name)?, batch, pos));
+                let item = Item::named(name)?;
+                // Tools used to lie in heaps.
+                let (heaps, count) = if item.is_tool() { (batch.count, 1) } else { (1, batch.count) };
+                for i in 0..heaps {
+                    let mut drop = Drop::at(item, Batch { count, ..batch }, pos);
+                    drop.yaw += i as f32;
+                    self.drops.push(drop);
+                }
             }
             // Of the last one dropped.
             "dropped_worn" => {

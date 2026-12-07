@@ -29,7 +29,7 @@ pub struct Drop {
     pub item: Item,
     /// How many, and how bad they've gone.
     pub batch: Batch,
-    /// How often it has been used, if it's a tool. Of several, only one has.
+    /// How often it has been used, if it's a tool or a torch. Tools are never several, and of torches, only one has.
     pub(crate) worn: u32,
     /// The middle of its bottom.
     pub pos: Vec3,
@@ -162,6 +162,7 @@ impl Drop {
     /// Whether another can be in one heap with it.
     fn goes_with(&self, other: &Drop) -> bool {
         self.item == other.item
+            && !self.item.is_tool()
             && self.batch.is_like(other.batch)
             && self.worn + other.worn == 0
             && self.points.is_none()
@@ -195,24 +196,28 @@ impl Sim {
         let mut carried = std::mem::take(&mut self.inventory);
         carried.douse_torches();
         let from = self.player.pos + Vec3::Y * 0.5;
-        for (item, count) in carried.slots().iter().flatten().copied().collect::<Vec<_>>() {
+        for (item, batch) in carried.take_spilled() {
+            self.drop_item(item, batch, from);
+        }
+        let slots = carried.slots().iter().copied().zip(*carried.worn()).collect::<Vec<_>>();
+        for (item, count, worn) in slots.into_iter().filter_map(|(slot, worn)| slot.map(|s| (s.0, s.1, worn))) {
             if item.keeps().is_some() {
                 for batch in carried.take_food(item, count) {
                     self.drop_item(item, batch, from);
                 }
             } else {
-                self.drop_worn(item, Batch { rot: 0.0, count }, carried.uses(item), from);
+                self.drop_worn(item, Batch { rot: 0.0, count }, worn, from);
             }
         }
     }
 
-    /// Throw one of what's in hand, or all of it, to where it isn't picked up again right away.
+    /// Throw one of what's in the slot in hand, or all of it, to where it isn't picked up again right away.
     pub fn throw(&mut self, all: bool) {
         let Some(item) = self.inventory.held().filter(|_| self.death.is_none() && !self.won && self.sleep.is_none())
         else {
             return;
         };
-        let count = if all { self.inventory.count(item) } else { 1 };
+        let count = if all && !item.is_tool() { self.inventory.count(item) } else { 1 };
         let first = self.drops.len();
         let from = self.player.eye(1.0) - Vec3::Y * 0.3;
         if item.keeps().is_some() {
@@ -233,7 +238,15 @@ impl Sim {
         }
     }
 
+    /// The same, for tools and torches that may have been used. Of several, one has.
     pub(crate) fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: Vec3) {
+        if item.is_tool() && batch.count > 1 {
+            // Each by itself.
+            for i in 0..batch.count {
+                self.drop_worn(item, Batch { count: 1, ..batch }, if i == 0 { worn } else { 0 }, from);
+            }
+            return;
+        }
         if batch.count == 0 {
             return;
         }
@@ -247,6 +260,9 @@ impl Sim {
     }
 
     pub(crate) fn tick_drops(&mut self) {
+        for (item, batch) in self.inventory.take_spilled() {
+            self.drop_item(item, batch, self.player.pos + Vec3::Y * 0.5);
+        }
         self.tick_spears();
         for drop in self.drops.iter_mut().filter(|d| !d.flying) {
             let was_at_rest = drop.is_at_rest();
@@ -256,14 +272,7 @@ impl Sim {
         }
         self.heap_up();
         let (player, inventory) = (&self.player, &mut self.inventory);
-        self.drops.retain(|drop| {
-            let picked_up = drop.is_in_reach(player) && inventory.has_room_for(drop.item);
-            if picked_up {
-                inventory.add_food(drop.item, drop.batch);
-                inventory.add_wear(drop.item, drop.worn);
-            }
-            !picked_up
-        });
+        self.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
     }
 
     fn heap_up(&mut self) {

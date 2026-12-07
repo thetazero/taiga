@@ -526,9 +526,11 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
     }
 }
 
-fn stack(ui: &mut Painter, sim: &Sim, at: Vec2, (item, count): (Item, u32)) {
+/// What's in a slot.
+fn stack(ui: &mut Painter, sim: &Sim, at: Vec2, slot: usize) {
+    let Some((item, count)) = sim.inventory.slots()[slot] else { return };
     // How much is left of a tool, 0 to 1.
-    let condition = sim.inventory.condition(item);
+    let condition = sim.inventory.condition_in(slot);
     let color = Vec3::splat(255.0).lerp(STALE, sim.inventory.rot(item)).to_array().map(|c| c as u8);
     ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, color);
     let rot = sim.inventory.rot(item);
@@ -585,10 +587,8 @@ fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Op
         _ => SHADE,
     };
     ui.rect(at.x, at.y, SLOT - 2.0, SLOT - 2.0, color);
-    if let Some(contents) = sim.inventory.slots()[i]
-        && open.is_none_or(|o| o.moving != Some(i))
-    {
-        stack(ui, sim, at, contents);
+    if open.is_none_or(|o| o.moving != Some(i)) {
+        stack(ui, sim, at, i);
     }
 }
 
@@ -616,9 +616,9 @@ fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
         slot(ui, sim, layout, i, Some(open));
     }
     let slots = sim.inventory.slots();
-    if let Some(contents) = open.moving.and_then(|i| slots[i]) {
+    if let Some(i) = open.moving.filter(|&i| slots[i].is_some()) {
         // The cursor is on the middle of its picture.
-        stack(ui, sim, (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0), contents);
+        stack(ui, sim, (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0), i);
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = slots[i]
     {

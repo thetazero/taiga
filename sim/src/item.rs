@@ -113,6 +113,11 @@ impl Item {
             .or_else(|| Block::named(name).map(Item::Block))
     }
 
+    /// Whether it's a tool. They don't stack: each wears by itself.
+    pub fn is_tool(self) -> bool {
+        matches!(self, Item::Hatchet | Item::Pick | Item::Shovel | Item::Hoe | Item::Spear)
+    }
+
     /// How often it can be used before it's worn out, if it's a tool, or a torch.
     pub fn durability(self) -> Option<u32> {
         match self {
@@ -227,21 +232,23 @@ pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
 pub const TORCH_LASTS: u32 = 240;
 
 /// Slots that stay as they are until the player moves things. All of an item is in one slot, however many,
-/// and none are ever zero.
+/// except for tools, which have one each. None are ever zero.
 #[derive(Clone, Debug)]
 pub struct Inventory {
     slots: [Option<(Item, u32)>; SLOTS + 1],
     /// Which slot of the hotbar is in hand.
     selected: usize,
-    /// How often each kind of tool has been used. Of several, one is used until it's worn out.
-    worn: HashMap<Item, u32>,
+    /// How often the tool in each slot has been used. Of several torches, one is used until it's worn out.
+    worn: [u32; SLOTS + 1],
+    /// What there was no slot for. It's dropped in the next tick.
+    spilled: Vec<(Item, Batch)>,
     /// How old the food in the slots is: as much of it as there is.
     food: HashMap<Item, Pile>,
 }
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self { slots: [None; SLOTS + 1], selected: 0, worn: HashMap::new(), food: HashMap::new() }
+        Self { slots: [None; SLOTS + 1], selected: 0, worn: [0; SLOTS + 1], spilled: Vec::new(), food: HashMap::new() }
     }
 }
 
@@ -254,17 +261,22 @@ impl Inventory {
         self.slots.iter().position(|s| s.is_some_and(|s| s.0 == item))
     }
 
+    /// The slot of the one that's being used: in hand, if there's one.
+    fn in_use(&self, item: Item) -> Option<usize> {
+        let hands = [self.selected, OFF_HAND].into_iter();
+        hands.filter(|&i| self.slots[i].is_some_and(|s| s.0 == item)).chain(self.find(item)).next()
+    }
+
     /// The first empty slot.
     fn empty(&self) -> Option<usize> {
         self.slots[..SLOTS].iter().position(Option::is_none)
     }
 
     pub fn count(&self, item: Item) -> u32 {
-        self.slots.iter().flatten().find(|s| s.0 == item).map_or(0, |s| s.1)
+        self.slots.iter().flatten().filter(|s| s.0 == item).map(|s| s.1).sum()
     }
 
-    /// To where there is some already, or else to the first empty slot. With more slots than kinds of
-    /// things to carry, there is one; otherwise it'd be left behind.
+    /// To where there is some already, or else to the first empty slot. If there's none, it's dropped.
     pub fn add(&mut self, item: Item, count: u32) {
         self.add_food(item, Batch { rot: 0.0, count });
     }
@@ -278,22 +290,72 @@ impl Inventory {
         if count == 0 {
             return;
         }
-        if let Some(i) = self.find(item).or_else(|| self.empty()) {
+        if item.is_tool() {
+            for left in (1..=count).rev() {
+                if !self.add_tool(item, 0) {
+                    self.spilled.push((item, Batch { count: left, ..batch }));
+                    break;
+                }
+            }
+        } else if let Some(i) = self.find(item).or_else(|| self.empty()) {
             self.slots[i].get_or_insert((item, 0)).1 += count;
             if item.keeps().is_some() {
                 self.food.entry(item).or_default().add(batch);
             }
+        } else {
+            self.spilled.push((item, batch));
+        }
+    }
+
+    /// Add a tool that may have been used. Returns whether there's room.
+    fn add_tool(&mut self, tool: Item, uses: u32) -> bool {
+        let Some(i) = self.empty() else { return false };
+        (self.slots[i], self.worn[i]) = (Some((tool, 1)), uses);
+        true
+    }
+
+    /// Add what lay in the world, if there's room for it. Returns whether there was.
+    pub(crate) fn pick_up(&mut self, item: Item, batch: Batch, uses: u32) -> bool {
+        if item.is_tool() {
+            return self.add_tool(item, uses);
+        }
+        let room = self.has_room_for(item);
+        if room {
+            self.add_food(item, batch);
+            self.add_wear(item, uses);
+        }
+        room
+    }
+
+    pub(crate) fn spilled(&self) -> &[(Item, Batch)] {
+        &self.spilled
+    }
+
+    pub(crate) fn take_spilled(&mut self) -> Vec<(Item, Batch)> {
+        std::mem::take(&mut self.spilled)
+    }
+
+    /// Put what there was no slot for where there's one now.
+    pub(crate) fn gather_spilled(&mut self) {
+        for (item, batch) in self.take_spilled() {
+            self.add_food(item, batch);
         }
     }
 
     pub(crate) fn has_room_for(&self, item: Item) -> bool {
-        self.find(item).is_some() || self.empty().is_some()
+        (!item.is_tool() && self.find(item).is_some()) || self.empty().is_some()
     }
 
-    /// Put an item in an empty slot. Returns whether that was possible.
+    /// Put an item in an empty slot. Returns whether that was possible. Tools used to stack; all but one are spilled.
     pub(crate) fn put(&mut self, slot: usize, item: Item, count: u32) -> bool {
-        let possible = count > 0 && self.find(item).is_none() && self.slots.get(slot) == Some(&None);
-        if possible {
+        let fits = item.is_tool() || self.find(item).is_none();
+        let possible = count > 0 && fits && self.slots.get(slot) == Some(&None);
+        if possible && item.is_tool() {
+            self.slots[slot] = Some((item, 1));
+            if count > 1 {
+                self.spilled.push((item, Batch { rot: 0.0, count: count - 1 }));
+            }
+        } else if possible {
             self.slots[slot] = Some((item, count));
             if item.keeps().is_some() {
                 self.food.entry(item).or_default().add(Batch { rot: 0.0, count });
@@ -309,24 +371,16 @@ impl Inventory {
 
     /// Use a tool this many times. If that wears it out, it's gone.
     pub fn wear(&mut self, tool: Item, uses: u32) {
-        let Some(durability) = tool.durability() else { return };
-        let worn = self.uses(tool) + uses;
-        if worn >= durability {
-            self.worn.remove(&tool);
-            self.take(tool, 1);
-        } else {
-            self.worn.insert(tool, worn);
+        let (Some(durability), Some(i)) = (tool.durability(), self.in_use(tool)) else { return };
+        self.worn[i] += uses;
+        if self.worn[i] >= durability {
+            self.take_used(tool);
         }
     }
 
-    /// Take the tool that's being used. Returns how often it has been.
-    pub(crate) fn take_tool(&mut self, tool: Item) -> Option<u32> {
-        self.take(tool, 1).then(|| self.worn.remove(&tool).unwrap_or(0))
-    }
-
-    /// Add the wear of tools that were just picked up. If that and the wear of those already carried add up
-    /// to a whole tool, that's one tool less.
-    pub(crate) fn add_wear(&mut self, tool: Item, uses: u32) {
+    /// Add the wear of torches that were just picked up. If that and the wear of those already carried add up
+    /// to a whole torch, that's one less.
+    fn add_wear(&mut self, tool: Item, uses: u32) {
         let Some(durability) = tool.durability() else { return };
         let worn = self.uses(tool) + uses;
         if worn >= durability {
@@ -341,24 +395,52 @@ impl Inventory {
         Some(1.0 - self.uses(item) as f32 / durability as f32)
     }
 
-    /// How often the tool that's being used has been.
-    pub(crate) fn uses(&self, tool: Item) -> u32 {
-        self.worn.get(&tool).copied().unwrap_or(0)
+    /// The same, of what's in a slot.
+    pub fn condition_in(&self, slot: usize) -> Option<f32> {
+        let durability = self.slots[slot]?.0.durability()?;
+        Some(1.0 - self.worn[slot] as f32 / durability as f32)
     }
 
-    pub(crate) fn worn(&self) -> impl Iterator<Item = (self::Item, u32)> {
-        self.worn.iter().map(|(item, uses)| (*item, *uses))
+    /// How often the tool that's being used has been.
+    pub(crate) fn uses(&self, tool: Item) -> u32 {
+        self.in_use(tool).map_or(0, |i| self.worn[i])
+    }
+
+    /// How often what's in each slot has been used.
+    pub(crate) fn worn(&self) -> &[u32; SLOTS + 1] {
+        &self.worn
     }
 
     pub(crate) fn set_worn(&mut self, item: Item, uses: u32) {
-        self.worn.insert(item, uses.min(item.durability().map_or(0, |d| d - 1)));
+        if let Some(i) = self.in_use(item) {
+            self.set_worn_in(i, uses);
+        }
+    }
+
+    /// Returns whether there's something in the slot that wears.
+    pub(crate) fn set_worn_in(&mut self, slot: usize, uses: u32) -> bool {
+        let durability = self.slots.get(slot).copied().flatten().and_then(|s| s.0.durability());
+        if let Some(durability) = durability {
+            self.worn[slot] = uses.min(durability - 1);
+        }
+        durability.is_some()
     }
 
     /// Returns whether there were enough; if not, nothing is taken.
     pub fn take(&mut self, item: Item, count: u32) -> bool {
-        let Some(i) = self.find(item) else { return count == 0 };
-        let Some(left) = self.count(item).checked_sub(count) else { return false };
-        self.slots[i] = (left > 0).then_some((item, left));
+        if self.count(item) < count {
+            return false;
+        }
+        let mut more = count;
+        while let Some(i) = self.in_use(item).filter(|_| more > 0) {
+            let here = self.slots[i].map_or(0, |s| s.1);
+            let left = here.saturating_sub(more);
+            more -= here - left;
+            self.slots[i] = (left > 0).then_some((item, left));
+            if left == 0 {
+                self.worn[i] = 0;
+            }
+        }
         if let Some(pile) = self.food.get_mut(&item) {
             pile.take(count);
         }
@@ -415,6 +497,7 @@ impl Inventory {
     /// Exchange what's in two slots.
     pub fn swap(&mut self, a: usize, b: usize) {
         self.slots.swap(a, b);
+        self.worn.swap(a, b);
     }
 
     /// Move what's in a slot to the hotbar, or from there to the rest: to the first empty slot. If the
@@ -453,7 +536,9 @@ impl Inventory {
 
     /// Take the tool or torch that's being used. Returns how often it has been.
     pub(crate) fn take_used(&mut self, tool: Item) -> Option<u32> {
-        self.take(tool, 1).then(|| self.worn.remove(&tool).unwrap_or(0))
+        let i = self.in_use(tool)?;
+        let uses = std::mem::take(&mut self.worn[i]);
+        self.take(tool, 1).then_some(uses)
     }
 
     /// Light one of the torches in a slot. It stays there, and the others go elsewhere. Returns whether there's one,
@@ -480,7 +565,7 @@ impl Inventory {
     /// Put out all torches.
     pub(crate) fn douse_torches(&mut self) {
         let Some(i) = self.find(LIT_TORCH) else { return };
-        let uses = self.worn.remove(&LIT_TORCH).unwrap_or(0);
+        let uses = std::mem::take(&mut self.worn[i]);
         let count = self.slots[i].take().map_or(0, |s| s.1);
         if self.find(TORCH).is_some() {
             self.add(TORCH, count);
