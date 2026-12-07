@@ -20,6 +20,11 @@ const SETTLE_RATE: f32 = 0.4 / DAY as f32;
 pub const MAX_COVER: f32 = 16.0;
 /// Ticks between a chunk's turns to get snow, or for it to melt there. They're not all at once.
 const TURN: u32 = 30 * TICK_RATE as u32;
+/// Chunks in a square this wide have their turns within `GROUP_TURN` ticks, and what changed is logged after
+/// that. So most of them are drawn anew once, rather than each time that one next to them changes.
+const GROUP: i32 = 4;
+const GROUP_TURN: u32 = 20;
+const _: () = assert!(TURN.is_multiple_of(GROUP_TURN) && (GROUP * GROUP) as u32 <= GROUP_TURN);
 /// Seconds between the times that past weather is looked at.
 const PAST_STEP: f64 = 60.0;
 /// More layers than lie anywhere, even in drifts.
@@ -42,7 +47,7 @@ const BLOWS_IN: i32 = 4;
 /// How much of it blows in under a roof, 1, 2 and 3 blocks from the open.
 const UNDER_ROOFS: [f32; 3] = [0.7, 0.45, 0.2];
 /// How far from an opening that goes in at least that far there are no drifts, as wind blows in and out.
-const WINDSWEPT: i32 = 2;
+const WINDSWEPT: i32 = 3;
 /// Layers that a plank roof carries one block from what holds it up.
 const ROOF_STRENGTH: f32 = 12.0;
 /// The most layers by which snow that slid off a roof is higher than that next to it.
@@ -279,12 +284,21 @@ impl World {
 
     /// Snow falls and melts.
     pub(crate) fn change_snow(&mut self, weather: &Weather, tick: u32) {
+        if tick.is_multiple_of(GROUP_TURN) {
+            for (pos, (blocks, buried)) in std::mem::take(&mut self.before_snow) {
+                self.log_changes_since(pos, &blocks, &buried);
+            }
+        }
         let seed = self.seed();
+        let turn = |p: &ChunkPos| {
+            let group = hash(seed, p.x.div_euclid(GROUP), p.z.div_euclid(GROUP)) % (TURN / GROUP_TURN);
+            group * GROUP_TURN + (p.x.rem_euclid(GROUP) * GROUP + p.z.rem_euclid(GROUP)) as u32
+        };
         let now: Vec<_> = self
             .chunks
             .keys()
             .copied()
-            .filter(|p| hash(seed, p.x, p.z).wrapping_add(tick).is_multiple_of(TURN))
+            .filter(|p| turn(p) == tick % TURN)
             .filter(|p| self.caught_up.contains(p))
             .collect();
         for pos in now {
@@ -297,6 +311,7 @@ impl World {
                 Vec3::new((pos.x * SIZE + SIZE / 2) as f32, WATER_LEVEL as f32, (pos.z * SIZE + SIZE / 2) as f32);
             self.change_ice(pos, weather.outdoors(over_water), seconds);
             let change = self.by_height(pos, |p| rate(&weather.at(p)) * seconds);
+            self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
             self.snow_on_chunk(pos, |p| change(p.y), 1.0 - SETTLE_RATE * seconds, tick / TURN);
         }
     }
@@ -320,6 +335,16 @@ impl World {
             let i = (up as usize).min(values.len() - 2);
             values[i] + (values[i + 1] - values[i]) * (up - i as f32)
         })
+    }
+
+    /// Whether a chunk has the snow it should have, or won't get it, as not all around it will be loaded.
+    pub fn is_snowed_if_ever(&self, pos: ChunkPos) -> bool {
+        let loads = |p: ChunkPos| {
+            let near = self.center.is_some_and(|c| p.distance_squared(c) <= self.load_radius().pow(2));
+            near || self.chunks.contains_key(&p)
+        };
+        let around = || (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+        self.is_snowed(pos) || !around().all(loads)
     }
 
     /// Whether a chunk has the snow it should have, give or take.
@@ -360,6 +385,7 @@ impl World {
         let past = Past::new(self.seed(), self.time);
         for &pos in chunks {
             self.caught_up.insert(pos);
+            let before = (self.chunks[&pos].clone(), self.buried_in(pos));
             // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
             // Roofs shed it and collapse layer by layer, but that's slow.
             let step = if self.changes.contains_key(&pos) { 1.0 } else { 3.0 };
@@ -392,6 +418,7 @@ impl World {
                     }
                 }
             }
+            self.log_changes_since(pos, &before.0, &before.1);
         }
     }
 
@@ -399,9 +426,11 @@ impl World {
     pub fn add_snow(&mut self, layers: f32) {
         let steps = layers.abs().ceil() as u32;
         for pos in self.chunks.keys().copied().collect::<Vec<_>>() {
+            let before = (self.chunks[&pos].clone(), self.buried_in(pos));
             for i in 0..steps {
                 self.snow_on_chunk(pos, |_| layers / steps as f32, 1.0, i);
             }
+            self.log_changes_since(pos, &before.0, &before.1);
         }
     }
 
@@ -412,7 +441,6 @@ impl World {
         if !self.is_grown(pos) || !self.is_surrounded(pos) {
             return;
         }
-        let before = (self.chunks[&pos].clone(), self.buried_in(pos));
         let touched = self.changes.contains_key(&pos);
         if touched {
             for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
@@ -500,14 +528,13 @@ impl World {
             // There may be room for grass again.
             self.grown.insert(pos, f64::NEG_INFINITY);
         }
-        self.log_changes_since(pos, &before.0, &before.1);
     }
 
     /// Log what's different in a chunk: once, and once for each of its edges and corners where something is,
     /// which the chunks there show too.
     fn log_changes_since(&mut self, pos: ChunkPos, blocks: &Chunk, buried: &HashMap<IVec3, u8>) {
         let origin = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
-        let chunk = &self.chunks[&pos];
+        let Some(chunk) = self.chunks.get(&pos) else { return };
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
         let mut changed: HashSet<_> = columns.filter(|&(x, z)| chunk.column(x, z) != blocks.column(x, z)).collect();
         let buried_now = self.buried_in(pos);
@@ -552,9 +579,14 @@ impl World {
             let share = if is_near(ground, reach) { self.blown_in(ground, heights) } else { 0.0 };
             (self.under_snow(ground), share)
         };
-        let columns = || (-2 * reach..SIZE + 2 * reach).map(|v| corner + IVec3::new(v, 0, v));
-        let grounds: HashMap<(i32, i32), (IVec3, f32)> =
-            columns().flat_map(|a| columns().map(move |b| (a.x, b.z))).map(|(x, z)| ((x, z), outside(x, z))).collect();
+        let (margin, width) = (2 * reach, SIZE + 4 * reach);
+        let grounds: Vec<(IVec3, f32)> =
+            (0..width * width).map(|i| outside(corner.x - margin + i / width, corner.z - margin + i % width)).collect();
+        let ground = |p: IVec3| {
+            let p = p - corner + margin;
+            let inside = (0..width).contains(&p.x) && (0..width).contains(&p.z);
+            inside.then(|| grounds[(p.x * width + p.z) as usize])
+        };
 
         struct Step {
             floor: IVec3,
@@ -562,7 +594,7 @@ impl World {
             share: f32,
             shut: bool,
         }
-        let starts = grounds.values().filter(|(ground, _)| is_near(*ground, reach));
+        let starts = grounds.iter().filter(|(ground, _)| is_near(*ground, reach));
         let starts = starts.filter(|(ground, _)| self.at(*ground).is_some_and(Block::is_solid));
         let mut edge: Vec<_> = starts.map(|&(floor, share)| Step { floor, from: floor, share, shut: false }).collect();
         // In order, so that it's the same every time.
@@ -574,7 +606,7 @@ impl World {
             for step in edge {
                 for side in AROUND {
                     let Some((floor, door)) = self.floor_beside(step.floor, side) else { continue };
-                    let roofed = grounds.get(&(floor.x, floor.z)).is_some_and(|(ground, _)| floor.y < ground.y);
+                    let roofed = ground(floor).is_some_and(|(ground, _)| floor.y < ground.y);
                     if !roofed || !seen.insert(floor) {
                         continue;
                     }
@@ -585,7 +617,7 @@ impl World {
                     if i + 1 == UNDER_ROOFS.len() && !shut {
                         let around = || -WINDSWEPT..=WINDSWEPT;
                         for (dx, dz) in around().flat_map(|dx| around().map(move |dz| (dx, dz))) {
-                            let ground = grounds.get(&(step.from.x + dx, step.from.z + dz)).map(|g| g.0);
+                            let ground = ground(step.from + IVec3::new(dx, 0, dz)).map(|g| g.0);
                             // Not on top of the roof.
                             windswept.extend(ground.filter(|g| (g.y - step.from.y).abs() <= 2));
                         }
