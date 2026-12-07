@@ -97,6 +97,8 @@ pub struct Sim {
     stride: f32,
     /// Set while the player is asleep.
     pub sleep: Option<Sleep>,
+    /// The head of the bed the player last placed or used.
+    bed: Option<IVec3>,
     /// The loose snow under the player's feet.
     treading: Option<IVec3>,
     ticks: u32,
@@ -136,6 +138,7 @@ impl Sim {
             noises: Vec::new(),
             stride: 0.0,
             sleep: None,
+            bed: None,
             treading: None,
             ticks: 0,
         }
@@ -317,9 +320,10 @@ impl Sim {
         self.fires.get(&fire).map_or(0.0, |fuel| (fuel / FADES).clamp(0.0, 1.0))
     }
 
-    /// After dying: start again with nothing, in the same world, at the same time.
+    /// After dying: start again with nothing, in the same world, at the same time, by the bed if there is one.
     pub fn respawn(&mut self) {
-        self.player = Player::at(self.world.prepare_spawn());
+        let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn());
+        self.player = Player::at(pos);
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
         self.inventory = Inventory::default();

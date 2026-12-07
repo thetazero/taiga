@@ -31,6 +31,9 @@ impl Sim {
         if p.velocity.y < 0.0 {
             line(format_args!("falling {}", p.velocity.y));
         }
+        if let Some(p) = self.bed {
+            line(format_args!("bed {} {} {}", p.x, p.y, p.z));
+        }
         line(format_args!("vitals {} {} {}", v.health, v.warmth, v.food));
         if let Some(death) = self.death {
             line(format_args!("dead {death}"));
@@ -151,6 +154,11 @@ impl Sim {
             "vitals" => {
                 let [health, warmth, food] = numbers(rest)?[..] else { return None };
                 (self.vitals.health, self.vitals.warmth, self.vitals.food) = (health, warmth, food);
+            }
+            "bed" => {
+                let parts: Option<Vec<i32>> = rest.split(' ').map(|n| n.parse().ok()).collect();
+                let [x, y, z] = parts?[..] else { return None };
+                self.bed = Some(IVec3::new(x, y, z));
             }
             "dead" => {
                 self.vitals.health = 0.0;
