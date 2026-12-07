@@ -126,6 +126,20 @@ fn a_click_takes_a_handful_and_holding_takes_the_rest() {
 }
 
 #[test]
+fn what_is_in_a_crate_is_seen_by_looking_at_it() {
+    let (mut sim, feet) = room(DAY / 2.0);
+    sim.inventory.add(Item::Berries, 3);
+    // It's looked at, but empty.
+    click(&mut sim, feet, 1);
+    assert_eq!(sim.stored_in_reach(), None);
+    click(&mut sim, feet, 0);
+    let (block, stored) = sim.stored_in_reach().unwrap();
+    assert_eq!((block, stored.item, stored.pile.count()), (Block::Crate, Item::Berries, 3));
+    sim.player.yaw += std::f32::consts::PI;
+    assert_eq!(sim.stored_in_reach(), None);
+}
+
+#[test]
 fn the_oldest_is_eaten_first_and_goes_bad_first() {
     let (mut sim, _) = room(DAY / 2.0);
     sim.inventory.add(Item::Mushroom, 2);

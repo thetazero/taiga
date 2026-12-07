@@ -339,6 +339,16 @@ impl Sim {
         true
     }
 
+    /// What's in the crate or on the rack that the player is looking at, and which of those it is, if they can reach it.
+    pub fn stored_in_reach(&self) -> Option<(Block, &Stored)> {
+        if self.animal_in_reach().is_some() {
+            return None;
+        }
+        let p = self.target()?.pos;
+        let block = self.world.at(p).filter(|b| b.holds_food() && self.world.buried(p) < 8)?;
+        Some((block, self.crates.get(&p)?))
+    }
+
     /// Remove a piece of what's in a crate or on a rack, the oldest.
     pub(crate) fn lose_stored(&mut self, p: IVec3) {
         let Some(stored) = self.crates.get_mut(&p) else { return };
