@@ -11,6 +11,7 @@ use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::rain;
 use crate::smoke;
 use crate::textures;
+use crate::thermal::{self, Thermal};
 use crate::{animals, crates, drops, hand, trees};
 use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
@@ -68,6 +69,8 @@ pub struct Camera {
     /// How overcast it is, 0 to 1.
     pub clouds: f32,
     pub indoors: bool,
+    /// The temperature outdoors.
+    pub temperature: f32,
     pub weather: WeatherMap,
     /// How much leaves have turned, 0 to 1.
     pub leaf_turn: f32,
@@ -110,6 +113,7 @@ impl Camera {
             veil: veil(&here),
             clouds: here.clouds,
             indoors: sim.heat.room().is_some(),
+            temperature: weather.outdoors(eye),
             weather: WeatherMap::around(&weather, eye, sim.time + f64::from(t * TICK)),
             bareness: climate::bareness(sim.time),
             leaf_turn: climate::leaf_turn(sim.time),
@@ -220,6 +224,10 @@ struct Globals {
     weather_corner: Vec4,
     /// Where the far view's snow starts along x and z.
     cover_corner: Vec4,
+    /// The section that thermal vision is around, and whether it's on.
+    thermal: [i32; 4],
+    /// The temperature outdoors, and the height above which it gets colder.
+    outdoor_heat: Vec4,
 }
 
 #[derive(Default)]
@@ -269,6 +277,8 @@ pub struct Renderer {
     weather: wgpu::Texture,
     cover_texture: wgpu::Texture,
     cover_corner: [f32; 2],
+    thermal_texture: wgpu::Texture,
+    pub thermal: Thermal,
     bind_group: wgpu::BindGroup,
     /// For water to know how far behind it things are, and for outlines to know what hides them.
     depth_layout: wgpu::BindGroupLayout,
@@ -322,7 +332,8 @@ impl Renderer {
         let layout = bind_group_layout(&device);
         let weather = map_texture(&device, WEATHER_SIZE, WEATHER_SIZE);
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
-        let bind_group = bind_group(&device, &queue, &layout, &globals, &weather, &cover_texture);
+        let thermal_texture = thermal::texture(&device);
+        let bind_group = bind_group(&device, &queue, &layout, &globals, [&weather, &cover_texture, &thermal_texture]);
         let depth_layout = depth_layout(&device);
         let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
         let (mesh_requests, meshes) = start_meshing();
@@ -338,6 +349,8 @@ impl Renderer {
             weather,
             cover_texture,
             cover_corner: [0.0; 2],
+            thermal_texture,
+            thermal: Thermal::default(),
             bind_group,
             depth_layout,
             depth_bind_group,
@@ -425,6 +438,7 @@ impl Renderer {
             write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&map.places));
             self.cover_corner = map.corner();
         }
+        self.thermal.update(&self.queue, &self.thermal_texture, sim);
         let Self { device, indices, index_faces, .. } = self;
         self.far.update(here, |vertices| upload(device, indices, index_faces, vertices));
 
@@ -545,6 +559,8 @@ impl Renderer {
             ),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
             cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], textures::THIN_ICE.into(), 0.0),
+            thermal: self.thermal.center.extend(self.thermal.on.into()).to_array(),
+            outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         write_map(&self.queue, &self.weather, bytemuck::cast_slice(&camera.weather.places));
@@ -604,7 +620,10 @@ impl Renderer {
             }
             draw(&mut pass, &animals);
             draw(&mut pass, &items);
-            draw(&mut pass, &flakes);
+            // It would hide what's warm.
+            if !self.thermal.on {
+                draw(&mut pass, &flakes);
+            }
             pass.set_pipeline(&self.far_pipeline);
             for (_, tile) in self.far.shown().filter(|(pos, _)| is_visible(pos.bounds(), &view_proj)) {
                 draw(&mut pass, tile);
@@ -637,11 +656,15 @@ impl Renderer {
                 draw(&mut pass, &chunk.water);
             }
             pass.set_pipeline(&self.rain_pipeline);
-            draw(&mut pass, &rain);
+            if !self.thermal.on {
+                draw(&mut pass, &rain);
+            }
             pass.set_pipeline(&self.flame_pipeline);
             draw(&mut pass, &flames);
-            pass.set_pipeline(&self.smoke_pipeline);
-            draw(&mut pass, &smoke);
+            if !self.thermal.on {
+                pass.set_pipeline(&self.smoke_pipeline);
+                draw(&mut pass, &smoke);
+            }
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -834,6 +857,14 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                     multisampled: false,
                 },
             ),
+            entry(
+                6,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                    multisampled: false,
+                },
+            ),
         ],
     })
 }
@@ -864,8 +895,7 @@ fn bind_group(
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
-    weather: &wgpu::Texture,
-    cover: &wgpu::Texture,
+    [weather, cover, thermal]: [&wgpu::Texture; 3],
 ) -> wgpu::BindGroup {
     let layers = textures::paint();
     let mip_count = layers[0].len() as u32;
@@ -920,6 +950,10 @@ fn bind_group(
             wgpu::BindGroupEntry {
                 binding: 5,
                 resource: wgpu::BindingResource::TextureView(&cover.create_view(&Default::default())),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(&thermal.create_view(&Default::default())),
             },
         ],
     })

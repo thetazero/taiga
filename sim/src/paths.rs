@@ -1,4 +1,4 @@
-//! How wolves get to the player: around things, over them, or through them.
+//! How wolves get to the player, and rats to food: around things, over them, or through them.
 
 use crate::{Block, World, generate};
 use glam::{IVec3, Vec3};
@@ -10,6 +10,11 @@ const MOST: usize = 2000;
 /// How far up a wolf jumps, and down, in blocks.
 const UP: i32 = 2;
 const DOWN: i32 = 4;
+/// The same for a rat.
+const RAT_UP: i32 = 1;
+const RAT_DOWN: i32 = 1;
+/// What digging through a block is worth to one.
+const RAT_DIGS: u32 = 60;
 /// What a second of chewing is worth in blocks of walking, in tenths.
 const CHEWING: f32 = 40.0;
 
@@ -45,7 +50,12 @@ fn holds_up_hard(world: &World, p: IVec3) -> bool {
     above.next().is_some_and(is_hard)
 }
 
-/// From each cell, the next one on the way to the player.
+/// Whether something fills a cell, if only snow.
+fn is_solid(world: &World, p: IVec3) -> bool {
+    world.at(p).is_none_or(Block::is_solid) || world.buried(p) == 8
+}
+
+/// From each cell, the next one on the way.
 #[derive(Default)]
 pub(crate) struct Paths {
     next: HashMap<IVec3, IVec3>,
@@ -54,7 +64,7 @@ pub(crate) struct Paths {
 impl Paths {
     /// Looks until it finds all of `wolves`. They keep away from `fires`.
     pub fn to(world: &World, player: Vec3, wolves: &[Vec3], fires: &[Vec3]) -> Self {
-        let solid = |p: IVec3| world.at(p).is_none_or(Block::is_solid) || world.buried(p) == 8;
+        let solid = |p: IVec3| is_solid(world, p);
         // What it costs to be in a cell, besides getting there.
         let cost = |p: IVec3| match world.at(p)? {
             _ if fires.iter().any(|f| f.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) < FEARS_FIRE) => None,
@@ -63,7 +73,6 @@ impl Paths {
             _ => chew_time(world, p).map(|t| (t * CHEWING) as u32),
         };
         let stands = |p: IVec3| solid(p - IVec3::Y) || world.at(p).is_some_and(Block::is_water);
-        let is_free = |p: IVec3| !solid(p);
 
         let mut goal = (player + Vec3::Y * 0.1).floor().as_ivec3();
         for _ in 0..3 {
@@ -71,7 +80,34 @@ impl Paths {
                 goal.y -= 1;
             }
         }
-        let mut missing: Vec<_> = wolves.iter().map(|w| (*w + Vec3::Y * 0.1).floor().as_ivec3()).collect();
+        Self::search(world, goal, wolves, cost, (UP, DOWN), true)
+    }
+
+    /// To food that's in this cell, through ground but nothing harder.
+    pub fn to_food(world: &World, goal: IVec3, rats: &[Vec3]) -> Self {
+        let cost = |p: IVec3| match world.at(p)? {
+            _ if p == goal => Some(0),
+            b if b.is_water() => None,
+            b if b.is_solid() || is_solid(world, p) => (b.is_diggable() || b.is_snow()).then_some(RAT_DIGS),
+            _ => Some(0),
+        };
+        Self::search(world, goal, rats, cost, (RAT_UP, RAT_DOWN), false)
+    }
+
+    /// `cost` is what it costs to be in a cell, besides getting there. `by_column` is whether they also get at the
+    /// goal from right below or above.
+    fn search(
+        world: &World,
+        goal: IVec3,
+        from: &[Vec3],
+        cost: impl Fn(IVec3) -> Option<u32>,
+        (up, down): (i32, i32),
+        by_column: bool,
+    ) -> Self {
+        let solid = |p: IVec3| is_solid(world, p);
+        let is_free = |p: IVec3| !solid(p);
+        let stands = |p: IVec3| solid(p - IVec3::Y) || world.at(p).is_some_and(Block::is_water);
+        let mut missing: Vec<_> = from.iter().map(|w| (*w + Vec3::Y * 0.1).floor().as_ivec3()).collect();
         let mut next = HashMap::new();
         let mut best = HashMap::from([(goal, 0)]);
         let mut queue = BinaryHeap::from([(Reverse(0), goal.to_array())]);
@@ -86,7 +122,7 @@ impl Paths {
             if missing.is_empty() || looked > MOST {
                 break;
             }
-            // From the goal backwards: where could a wolf come from to get here?
+            // From the goal backwards: where could an animal come from to get here?
             let Some(entering) = cost(to) else { continue };
             let mut consider = |from: IVec3, distance: u32| {
                 let total = so_far + entering + distance;
@@ -97,7 +133,7 @@ impl Paths {
                 }
             };
             for side in AROUND {
-                for dy in -UP..=DOWN {
+                for dy in -up..=down {
                     let from = to + side + IVec3::Y * dy;
                     if cost(from).is_none() || !stands(from) {
                         continue;
@@ -112,7 +148,7 @@ impl Paths {
             }
             // Bring down what they stand on, or dig down to them.
             for from in [to - IVec3::Y, to + IVec3::Y] {
-                let in_column = (to.x, to.z) == (goal.x, goal.z);
+                let in_column = by_column && (to.x, to.z) == (goal.x, goal.z);
                 let in_a_jump = (1..=UP).any(|down| solid(from - IVec3::Y * down));
                 let ways = from.y > to.y || solid(from) || in_a_jump;
                 if in_column && ways && cost(from).is_some() {

@@ -51,6 +51,8 @@ const SWEEP: f32 = 1.0;
 /// How far around rooms blocks are simulated, at least, and for how many sweeps after there's no room.
 const MARGIN: i32 = 5;
 const KEPT: u32 = 1000;
+/// How deep into blocks thermal vision sees, in blocks. Any less, and even a bad wall would look like the air at it.
+const SEEN_DEPTH: f32 = 0.25;
 
 #[derive(Clone, Copy)]
 struct Material {
@@ -66,7 +68,7 @@ fn material(block: Block) -> Option<Material> {
         _ if block.is_water() => (0.6, WATER_MASS),
         _ if block.is_ice() => (ICE_CONDUCTIVITY, 200.0),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
-        _ if block.bed().is_some() || block.holds_food() => return None,
+        _ if block.bed().is_some() || block.holds_food() || block.is_dug_out() => return None,
         _ if block.is_log() => (0.22, 100.0),
         Block::Planks | Block::Door | Block::DoorTop => (0.35, 60.0),
         Block::Clay => (0.5, 150.0),
@@ -333,6 +335,14 @@ impl Room {
     }
 }
 
+/// What's in a cell, as thermal vision sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    pub temperature: f32,
+    /// How much of what's seen of it is as warm as the air at it instead, 0 to 1. The better it keeps heat in, the more.
+    pub like_air: f32,
+}
+
 const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y];
 
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
@@ -530,6 +540,35 @@ impl Heat {
             FIRE_WARMTH * world.at(f).map_or(0.0, Block::fire) * (1.0 - distance / FIRE_REACH)
         };
         self.fire_warmth = open.map(warmth).fold(0.0, f32::max);
+    }
+
+    /// The cubes of `SIZE` where blocks are simulated.
+    pub fn sections(&self) -> impl Iterator<Item = IVec3> {
+        self.blocks.sections.keys().copied()
+    }
+
+    /// What's in each cell of one of those, along x, then y, then z. `None` is outdoor air.
+    pub fn seen(&self, world: &World, s: IVec3) -> Option<Vec<Option<Seen>>> {
+        let section = self.blocks.sections.get(&s)?;
+        let chunk = world.chunk(ChunkPos::new(s.x, s.z))?;
+        let origin = s * SIZE;
+        let in_here = |p: &IVec3| section_of(*p) == s;
+        let mut indoors = HashMap::new();
+        for room in &self.rooms {
+            indoors.extend(room.cells.iter().copied().filter(in_here).map(|p| (p, room.temperature)));
+        }
+        let see = |c: IVec3| {
+            let p = origin + c;
+            let block = chunk.get(c.x, p.y, c.z);
+            let Some(material) = material(block) else {
+                return indoors.get(&p).map(|&temperature| Seen { temperature, like_air: 1.0 });
+            };
+            let deeper = (0.5 - SEEN_DEPTH) / material.conductivity;
+            let like_air = deeper / (material.resistance() + AIR_RESISTANCE);
+            Some(Seen { temperature: unpack(section.temperatures[index(c)]), like_air })
+        };
+        // `cells` goes along y, then z, then x.
+        Some(cells(0, SIZE).map(|c| see(IVec3::new(c.y, c.z, c.x))).collect())
     }
 
     /// Every simulated section, and the temperatures in it as runs of the same one, for saving.

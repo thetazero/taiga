@@ -679,7 +679,8 @@ impl World {
             self.at(p).is_some_and(|b| {
                 let tree = b.is_leaves() || b.is_log();
                 // An open gate too: drifts don't depend on whether it's open when they're added to, or melt.
-                (b.is_solid() && !b.is_snow() && (!tree || self.is_placed(p))) || b == Block::OpenGate
+                (b.is_solid() && !b.is_snow() && !b.is_dug_out() && (!tree || self.is_placed(p)))
+                    || b == Block::OpenGate
             })
         };
         let fenced = |p: IVec3| self.at(p + IVec3::Y).is_some_and(Block::in_fence);
