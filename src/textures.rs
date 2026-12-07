@@ -128,6 +128,7 @@ enum Layer {
     Rust,
     Scales,
     Fin,
+    Sled,
 }
 
 use Layer::*;
@@ -141,7 +142,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 120] = [
+const LAYERS: [Layer; 121] = [
     Water,
     Stone,
     Gravel,
@@ -262,6 +263,7 @@ const LAYERS: [Layer; 120] = [
     Rust,
     Scales,
     Fin,
+    Sled,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -454,6 +456,7 @@ pub fn icon(item: Item) -> u8 {
         Item::Shovel => Shovel,
         Item::Hoe => Hoe,
         Item::Spear => Spear,
+        Item::Sled => Sled,
         Item::Meat(..) => {
             let i = Item::meats().position(|m| m == item).expect("it's one of them");
             return (MEATS_FROM as usize + i) as u8;
@@ -513,6 +516,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         Hoe => ["  sSSb  ", " sS bB  ", " s bB   ", "   bB   ", "  bB    ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        Sled => ["", "", "       b", "MMMMMM b", "mmmmmmbb", " b  b b ", "BBBBBB  ", ""],
         GateIcon => ["", "b      b", "bBBBBBBb", "b  bb  b", "b  bb  b", "bBBBBBBb", "b      b", "b      b"],
         DoorIcon => ["  bBbBb ", "  bbbbb ", "  bBbBb ", "  bBbBb ", "  bBbsb ", "  bBbBb ", "  bbbbb ", "  bBbBb "],
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],

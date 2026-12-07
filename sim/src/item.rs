@@ -21,6 +21,8 @@ pub enum Item {
     /// To till the ground with, for sowing.
     Hoe,
     Spear,
+    /// Put down, it's a `Sled`.
+    Sled,
     Meat(Meat, Cure),
     SmokedMushroom,
     DriedMushroom,
@@ -56,6 +58,7 @@ impl Item {
             Item::Shovel => "stone shovel",
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
+            Item::Sled => "sled",
             Item::Meat(meat, cure) => meat.name(cure),
             Item::SmokedMushroom => "smoked mushroom",
             Item::DriedMushroom => "dried mushroom",
@@ -91,6 +94,7 @@ impl Item {
             Item::Shovel,
             Item::Hoe,
             Item::Spear,
+            Item::Sled,
             Item::SmokedMushroom,
             Item::DriedMushroom,
             Item::DriedBerries,
@@ -691,6 +695,7 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(Item::BirchBark, 1), (Item::Stick, 1)] },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(Item::Stick, 3), (Item::Rock, 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Sled, 1), needs: &[(PLANKS, 4), (Item::Stick, 6), (Item::Fiber, 6)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },

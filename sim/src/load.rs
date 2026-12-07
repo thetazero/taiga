@@ -2,7 +2,7 @@
 //! can be carried, but it's harder the more it is.
 
 use crate::structure::LAYER;
-use crate::{Block, Cure, Inventory, Item};
+use crate::{Block, Cure, Inventory, Item, Sim};
 
 /// What's carried without noticing. The weight of planks is 1.
 const LIGHT: f32 = 12.0;
@@ -32,6 +32,7 @@ impl Item {
             Item::Hatchet | Item::Shovel | Item::Hoe => 0.7,
             Item::Pick => 1.3,
             Item::Spear => 0.5,
+            Item::Sled => 5.0,
             Item::Hide | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
             Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Stick => 0.05,
@@ -60,6 +61,13 @@ impl Inventory {
     /// How much of the player's speed the rest takes, 0 to 1.
     pub fn slows(&self) -> f32 {
         1.0 - speed(self.load())
+    }
+}
+
+impl Sim {
+    /// How much of the player's speed what they carry and pull takes, 0 to 1.
+    pub fn slows(&self) -> f32 {
+        1.0 - speed(self.inventory.load() + self.player.pull)
     }
 }
 
