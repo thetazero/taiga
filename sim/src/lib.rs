@@ -40,7 +40,7 @@ pub use drops::Drop;
 pub use felled::{FallingTree, Notch};
 pub use hands::{Hands, Target};
 pub use heat::Heat;
-pub use item::{Group, HOTBAR, Inventory, Item, RECIPES, Recipe, SLOTS};
+pub use item::{Cure, Group, HOTBAR, Inventory, Item, Meat, RECIPES, Recipe, SLOTS};
 pub use player::{Input, Player};
 pub use save::saved_day;
 pub use sleep::Sleep;

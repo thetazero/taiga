@@ -1,7 +1,7 @@
 //! The block textures, painted in code.
 
 use taiga_sim::noise::hash01;
-use taiga_sim::{Block, Item};
+use taiga_sim::{Block, Cure, Item, Meat};
 
 pub const SIZE: usize = 16;
 
@@ -47,11 +47,11 @@ enum Layer {
     Hoe,
     PackedSnow,
     Spear,
-    RawMeat,
-    RoastMeat,
-    RatMeat,
-    RoastRat,
-    SmokedMeat,
+    Salt,
+    SaltedMushroom,
+    DriedMushroom,
+    DriedBerries,
+    DriedGrain,
     SmokedMushroom,
     HareFur,
     DeerFur,
@@ -108,13 +108,6 @@ enum Layer {
     ThinSpruceIcon,
     Sedge,
     ShrubTop,
-    Salt,
-    SaltedMeat,
-    SaltedMushroom,
-    DriedMeat,
-    DriedMushroom,
-    DriedBerries,
-    DriedGrain,
     Cracks,
     ThinIce,
     Ice,
@@ -123,15 +116,16 @@ enum Layer {
 
 use Layer::*;
 
-/// After `LAYERS` come the rest of the pictures of planks, then of clay.
-pub const LAYER_COUNT: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 2;
+/// After `LAYERS` come the rest of the pictures of planks, then of clay, then all `Item::meats`.
+const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 2;
+pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 
 /// The boards of planks and the cracks in clay run on from block to block, so those have a picture for each of this
 /// many blocks across and down, after which they repeat.
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 111] = [
+const LAYERS: [Layer; 104] = [
     Water,
     Stone,
     Gravel,
@@ -171,11 +165,11 @@ const LAYERS: [Layer; 111] = [
     Hoe,
     PackedSnow,
     Spear,
-    RawMeat,
-    RoastMeat,
-    RatMeat,
-    RoastRat,
-    SmokedMeat,
+    Salt,
+    SaltedMushroom,
+    DriedMushroom,
+    DriedBerries,
+    DriedGrain,
     SmokedMushroom,
     HareFur,
     DeerFur,
@@ -232,13 +226,6 @@ const LAYERS: [Layer; 111] = [
     ThinSpruceIcon,
     Sedge,
     ShrubTop,
-    Salt,
-    SaltedMeat,
-    SaltedMushroom,
-    DriedMeat,
-    DriedMushroom,
-    DriedBerries,
-    DriedGrain,
     Cracks,
     ThinIce,
     Ice,
@@ -406,20 +393,17 @@ pub fn icon(item: Item) -> u8 {
         Item::Shovel => Shovel,
         Item::Hoe => Hoe,
         Item::Spear => Spear,
-        Item::RawMeat => RawMeat,
-        Item::RoastMeat => RoastMeat,
-        Item::RatMeat => RatMeat,
-        Item::RoastRat => RoastRat,
-        Item::SmokedMeat => SmokedMeat,
+        Item::Meat(..) => {
+            let i = Item::meats().position(|m| m == item).expect("it's one of them");
+            return (MEATS_FROM as usize + i) as u8;
+        }
         Item::SmokedMushroom => SmokedMushroom,
-        Item::DriedMeat => DriedMeat,
         Item::DriedMushroom => DriedMushroom,
         Item::DriedBerries => DriedBerries,
         Item::DriedGrain => DriedGrain,
         Item::Grain => Grain,
         Item::Flatbread => Flatbread,
         Item::Salt => Salt,
-        Item::SaltedMeat => SaltedMeat,
         Item::SaltedMushroom => SaltedMushroom,
         Item::Rotten => Rotten,
     };
@@ -432,7 +416,7 @@ pub const SPRITE: i32 = 8;
 /// Whether there's anything at a pixel of a small picture.
 pub fn is_filled(layer: u8, x: i32, y: i32) -> bool {
     let inside = (0..SPRITE).contains(&x) && (0..SPRITE).contains(&y);
-    inside && pixel(LAYERS[usize::from(layer)], x * 2, y * 2)[3] > 0
+    inside && is_seen(layer, x * 2, y * 2)
 }
 
 /// Whether a pixel isn't see-through.
@@ -471,26 +455,67 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         BedIcon => ["", "b       ", "b       ", "bcc    b", "bccGgGgb", "bMMgGgGb", "bBBBBBBb", "b      b"],
         CrateIcon => ["", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB"],
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
-        RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
-        RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
-        // Small, with the tail still on.
-        RatMeat => ["", "", "  rr    ", " rRRrr  ", " rRcRRr ", "  rrrr c", "     ccc", ""],
-        RoastRat => ["", "", "  mm    ", " mMMmm  ", " mMbMMm ", "  mmmm c", "     ccc", ""],
-        SmokedMeat => ["", "   ddd  ", "  dDDdd ", " dDrDDd ", " dDDrdd ", "  ddddc ", "      cc", ""],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
-        // Strips, slices and wrinkled berries.
-        DriedMeat => ["  nN nN ", "  nN nN ", " nNn nN ", " nN nNn ", " nN nN  ", " nNnnN  ", "  n nN  ", "     n  "],
+        // Slices and wrinkled berries.
         DriedMushroom => ["", "  ccc   ", " cMMMc  ", "  ccc   ", "   cccc ", "  cMMMMc", "   cccc ", "    c   "],
         DriedBerries => ["", "    b   ", "   b    ", "  vv v  ", " vVv vV ", "  v vVv ", "  Vv v  ", "   v    "],
         DriedGrain => ["", "   t    ", "  tB t  ", "  B tB  ", " t  B t ", " Bt  tB ", "  B  B  ", ""],
         Salt => ["", "", "", "   W    ", "  WpW   ", " WWWpWW ", "WpWWWWpW", " WWpWWW "],
-        SaltedMeat => ["", "   rWr  ", "  WRRrW ", " rRWRRr ", " WRRWrr ", "  rWrrW ", "      cc", ""],
         SaltedMushroom => ["", "", "", "  mWm   ", " WMmmW  ", " mmWMm  ", "   c    ", "  WcW   "],
         Fiber => ["", " G   G  ", "  G G g ", "  gGGg  ", "  MMMM  ", "  gGGg  ", " g G gG ", " G g  G "],
         Grain => ["", "   y    ", "  yM y  ", "  M yM  ", " y  M y ", " My  yM ", "  M  M  ", ""],
         Flatbread => ["", "", "  MMMM  ", " McMMmM ", "MMMmMMcM", "mMcMMMMm", " mmmmmm ", ""],
         _ => return None,
     })
+}
+
+/// Meat, whole: r and R are the meat itself, and x and X what's in it. Fresh, only x differs from the rest.
+fn whole(meat: Meat) -> [&'static str; 8] {
+    match meat {
+        Meat::Game => ["", "   rrr  ", "  rRRrr ", " rRxRRr ", " rRRXrr ", "  rrrrc ", "      cc", ""],
+        // Small, with the tail still on.
+        Meat::Rat => ["", "", "  rr    ", " rRRrr  ", " rRxRRr ", "  rrrr c", "     ccc", ""],
+    }
+}
+
+/// Meat, in strips.
+fn strips(meat: Meat) -> [&'static str; 8] {
+    match meat {
+        Meat::Rat => ["", "", "  nN  N ", " nN  nN ", " nN nN  ", "  nNn  c", "   n ccc", ""],
+        _ => ["  nN nN ", "  nN nN ", " nNn nN ", " nN nNn ", " nN nN  ", " nNnnN  ", "  n nN  ", "     n  "],
+    }
+}
+
+/// Where grains of salt are on meat, across and down.
+const GRAINS: [(i32, i32); 8] = [(4, 1), (2, 2), (6, 2), (3, 3), (1, 4), (4, 4), (3, 5), (6, 5)];
+
+fn meat_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
+    let Item::Meat(meat, cure) = item else { return [0; 4] };
+    sprite_color(meat_letter(meat, cure, x / 2, y / 2)).map_or([0; 4], |color| {
+        let seed = u32::from(icon(item)) * 7919;
+        let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
+        let [r, g, b] = color.map(|c| (f32::from(c) * (0.92 + 0.16 * speckle)).min(255.0) as u8);
+        [r, g, b, 255]
+    })
+}
+
+/// What's at a place in the small picture of a meat.
+fn meat_letter(meat: Meat, cure: Cure, x: i32, y: i32) -> u8 {
+    let rows = if cure == Cure::Dried { strips(meat) } else { whole(meat) };
+    let letter = rows[y as usize].as_bytes().get(x as usize).copied().unwrap_or(b' ');
+    match (cure, letter) {
+        (_, b' ') | (Cure::Dried, _) => letter,
+        (Cure::Salted, _) if GRAINS.contains(&(x, y)) => b'W',
+        (Cure::Roast, b'r') => b'm',
+        (Cure::Roast, b'R') => b'M',
+        (Cure::Roast, b'x' | b'X') => b'b',
+        (Cure::Smoked, b'r') => b'd',
+        (Cure::Smoked, b'R') => b'D',
+        (Cure::Smoked, b'x' | b'X') => b'r',
+        (_, b'x') => b'c',
+        (_, b'X') => b'R',
+        _ => letter,
+    }
 }
 
 fn sprite_color(letter: u8) -> Option<[u8; 3]> {
@@ -542,19 +567,22 @@ pub fn paint() -> Vec<Vec<Image>> {
     let running = [Planks, Clay]
         .into_iter()
         .flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
-    LAYERS
-        .iter()
-        .map(|&layer| (layer, 0, 0))
-        .chain(running)
-        .map(|(layer, left, top)| {
-            let pixels = (0..size * size).map(|i| pixel(layer, left + i % size, top + i / size));
-            let mut mips = vec![pixels.collect::<Image>()];
-            while mips.last().unwrap().len() > 1 {
-                mips.push(halve(mips.last().unwrap(), tall_grass(layer).is_some() || layer == LarchTwigs));
-            }
-            mips
-        })
-        .collect()
+    let image = |pixel: &dyn Fn(i32, i32) -> [u8; 4]| (0..size * size).map(|i| pixel(i % size, i / size)).collect();
+    let layers = LAYERS.iter().map(|&layer| (layer, 0, 0)).chain(running).map(|(layer, left, top)| {
+        let thin = tall_grass(layer).is_some() || layer == LarchTwigs;
+        mips(image(&|x, y| pixel(layer, left + x, top + y)), thin)
+    });
+    let meats = Item::meats().map(|meat| mips(image(&|x, y| meat_pixel(meat, x, y)), false));
+    layers.chain(meats).collect()
+}
+
+/// An image, and smaller and smaller ones of it.
+fn mips(image: Image, thin: bool) -> Vec<Image> {
+    let mut mips = vec![image];
+    while mips.last().unwrap().len() > 1 {
+        mips.push(halve(mips.last().unwrap(), thin));
+    }
+    mips
 }
 
 /// Grass that closed up with distance would be a wall, so `thin` things stay as thin as they are.

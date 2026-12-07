@@ -6,7 +6,7 @@ use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, feast};
 use crate::food::Batch;
 use crate::generate;
 use crate::hands::march;
-use crate::item::Item;
+use crate::item::{Cure, Item, Meat};
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
@@ -106,12 +106,13 @@ impl Kind {
     }
 
     fn meat(self) -> (Item, u32) {
-        match self {
-            Kind::Hare => (Item::RawMeat, 1),
-            Kind::Rat => (Item::RatMeat, 1),
-            Kind::Deer => (Item::RawMeat, 4),
-            Kind::Wolf => (Item::RawMeat, 2),
-        }
+        let (meat, count) = match self {
+            Kind::Hare => (Meat::Game, 1),
+            Kind::Rat => (Meat::Rat, 1),
+            Kind::Deer => (Meat::Game, 4),
+            Kind::Wolf => (Meat::Game, 2),
+        };
+        (Item::Meat(meat, Cure::Raw), count)
     }
 
     /// Blocks per second, at most. The player runs at 7.

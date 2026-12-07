@@ -3,7 +3,12 @@ mod common;
 use common::fetch;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, DAY, Input, Item, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+
+const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
+const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
+const RAT_MEAT: Item = Item::Meat(Meat::Rat, Cure::Raw);
+const ROAST_RAT: Item = Item::Meat(Meat::Rat, Cure::Roast);
 
 const NIGHT: f64 = 23.0 / 24.0 * DAY;
 const DAYTIME: f64 = 12.0 / 24.0 * DAY;
@@ -290,16 +295,16 @@ fn hunting_gives_meat_to_roast() {
     wait(&mut sim, 2);
     assert!(sim.animals.all.is_empty());
     fetch(&mut sim);
-    assert_eq!(sim.inventory.count(Item::RawMeat), 4);
+    assert_eq!(sim.inventory.count(RAW_MEAT), 4);
 
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 100.0);
     sim.player.pitch = -0.7;
     sim.inventory.scroll(1);
-    assert_eq!(sim.inventory.held(), Some(Item::RawMeat));
+    assert_eq!(sim.inventory.held(), Some(RAW_MEAT));
     sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!((sim.inventory.count(Item::RawMeat), sim.inventory.count(Item::RoastMeat)), (3, 1));
+    assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(ROAST_MEAT)), (3, 1));
 }
 
 #[test]
@@ -324,14 +329,14 @@ fn rats_run_from_the_player_and_die_at_a_blow() {
     wait(&mut sim, 3);
     assert!(sim.animals.all.is_empty());
     fetch(&mut sim);
-    assert_eq!(sim.inventory.count(Item::RatMeat), 1);
+    assert_eq!(sim.inventory.count(RAT_MEAT), 1);
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 100.0);
     sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
     sim.player.pitch = -0.7;
     sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!((sim.inventory.count(Item::RatMeat), sim.inventory.count(Item::RoastRat)), (0, 1));
+    assert_eq!((sim.inventory.count(RAT_MEAT), sim.inventory.count(ROAST_RAT)), (0, 1));
     sim.world.set(fire, Block::Air);
     sim.fires.clear();
 
