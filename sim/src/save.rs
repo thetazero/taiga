@@ -31,6 +31,9 @@ impl Sim {
         if p.velocity.y < 0.0 {
             line(format_args!("falling {}", p.velocity.y));
         }
+        if let Some(p) = self.bed {
+            line(format_args!("bed {} {} {}", p.x, p.y, p.z));
+        }
         line(format_args!("vitals {} {} {}", v.health, v.warmth, v.food));
         if let Some(death) = self.death {
             line(format_args!("dead {death}"));
@@ -94,6 +97,11 @@ impl Sim {
         for (p, n) in &self.world.notches {
             line(format_args!("notch {} {} {} {} {} {}", p.x, p.y, p.z, n.side.x, n.side.z, n.progress));
         }
+        for pos in self.world.changes.keys() {
+            // Where it never was, it's since the world began.
+            let time = self.world.snowed(*pos).unwrap_or(0.0);
+            line(format_args!("caught_up {} {} {time}", pos.x, pos.z));
+        }
         // After the blocks that it's around.
         for pos in self.world.changes.keys() {
             for (p, layers) in self.world.buried.get(pos).into_iter().flatten() {
@@ -118,6 +126,11 @@ impl Sim {
         }
         if !ended {
             return Err("it's incomplete".into());
+        }
+        sim.world.time = sim.time;
+        // Older versions didn't save this.
+        for pos in sim.world.changes.keys() {
+            sim.world.snowed.entry(*pos).or_insert(sim.time);
         }
         let p = sim.player.pos;
         sim.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
@@ -151,6 +164,11 @@ impl Sim {
             "vitals" => {
                 let [health, warmth, food] = numbers(rest)?[..] else { return None };
                 (self.vitals.health, self.vitals.warmth, self.vitals.food) = (health, warmth, food);
+            }
+            "bed" => {
+                let parts: Option<Vec<i32>> = rest.split(' ').map(|n| n.parse().ok()).collect();
+                let [x, y, z] = parts?[..] else { return None };
+                self.bed = Some(IVec3::new(x, y, z));
             }
             "dead" => {
                 self.vitals.health = 0.0;
@@ -235,6 +253,11 @@ impl Sim {
             "block" => {
                 let (p, name) = place(rest)?;
                 self.world.set(p, Block::named(&name)?);
+            }
+            "caught_up" => {
+                let [x, z, time] = rest.split(' ').collect::<Vec<_>>()[..] else { return None };
+                let time = time.parse().ok().filter(|t: &f64| t.is_finite())?;
+                self.world.snowed.insert(ChunkPos::new(x.parse().ok()?, z.parse().ok()?), time);
             }
             "notch" => {
                 let (p, notch) = place(rest)?;

@@ -54,6 +54,7 @@ impl Level {
 }
 
 /// The light in a chunk and the eight around it. Only right in the middle one, and next to it.
+#[derive(Default)]
 pub struct Light {
     /// Everything higher up is under the open sky.
     height: i32,
@@ -237,6 +238,7 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
 }
 
 /// The light in one chunk: daylight and firelight, 0 to 15, in a byte.
+#[derive(Default)]
 pub struct ChunkLight {
     height: i32,
     levels: Vec<u8>,

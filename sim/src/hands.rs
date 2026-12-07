@@ -5,6 +5,7 @@ use crate::food::{Batch, HANDFUL};
 use crate::item::Item;
 use crate::litter::Litter;
 use crate::noise::hash;
+use crate::shape::Part;
 use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 
@@ -148,9 +149,6 @@ pub(crate) struct Step {
     pub pos: IVec3,
     /// The cell it comes from.
     pub front: IVec3,
-    /// How far along the ray the cell begins and ends.
-    pub enters: f32,
-    pub leaves: f32,
 }
 
 /// The cells that a ray enters.
@@ -169,10 +167,10 @@ pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<It
         if next[axis] > reach {
             return None;
         }
-        let (front, enters) = (pos, next[axis]);
+        let front = pos;
         pos[axis] += step[axis];
         next[axis] += per_cell[axis];
-        Some(Step { pos, front, enters, leaves: next.min_element() })
+        Some(Step { pos, front })
     })
 }
 
@@ -180,7 +178,7 @@ impl Sim {
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
-        for Step { mut front, pos, enters, leaves } in march(eye, dir, REACH) {
+        for Step { mut front, pos } in march(eye, dir, REACH) {
             let block = self.world.at(pos)?;
             // Sticks on snow that's less than a block.
             let above = pos + IVec3::Y;
@@ -190,36 +188,21 @@ impl Sim {
             {
                 return Some(Target { pos: above, front: above });
             }
-            let hit = match block {
-                Block::Air | Block::Water => false,
-                Block::Pebbles | Block::Sticks => {
-                    Litter::at(&self.world, pos).is_some_and(|l| l.is_hit(eye, dir, REACH))
-                }
-                _ if block.is_thin_snow() || block.is_tall_grass() || block.bed().is_some() => {
-                    // Over the top of it, or down onto it, or into its side.
-                    let snow = Block::of_snow(self.world.buried(pos), false);
-                    let snow = if snow == Block::Air { 0.0 } else { snow.height() };
-                    let top = pos.y as f32 + block.height().max(snow);
-                    let height_at = |t: f32| eye.y + dir.y * t;
-                    if height_at(enters) >= top {
-                        front = pos + IVec3::Y;
-                    }
-                    height_at(enters).min(height_at(leaves)) < top
-                }
-                _ if block.is_thin_log() && self.world.buried(pos) == 0 => {
-                    let inset = block.inset();
-                    let (a, b) = (pos.as_vec3() + inset, pos.as_vec3() + 1.0 - inset);
-                    let (a, b) = ((a - eye) / dir, (b - eye) / dir);
-                    let (nearest, farthest) = (a.min(b), a.max(b));
-                    let at = nearest.max_element();
-                    // The side that it's hit on.
-                    let axis = (0..3).find(|&i| nearest[i] == at).unwrap_or(0);
+            let mut hit = block.is_litter() && Litter::at(&self.world, pos).is_some_and(|l| l.is_hit(eye, dir, REACH));
+            let shape = self.world.aimed_at(pos);
+            if shape.contains(&Part::CELL.moved(pos.as_vec3())) {
+                hit = true;
+            } else if !hit
+                && let Some((at, axis)) =
+                    shape.iter().filter_map(|part| part.hit(eye, dir)).min_by(|a, b| a.0.total_cmp(&b.0))
+            {
+                hit = at <= REACH;
+                // The side that it's hit on.
+                if let Some(axis) = axis {
                     front = pos;
                     front[axis] -= dir[axis].signum() as i32;
-                    (0.0..=REACH).contains(&at) && at <= farthest.min_element()
                 }
-                _ => true,
-            };
+            }
             if hit {
                 return Some(Target { pos, front });
             }

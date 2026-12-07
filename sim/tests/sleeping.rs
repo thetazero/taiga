@@ -229,3 +229,86 @@ fn a_bed_is_in_the_way() {
     }
     assert!(sim.player.pos.z > feet.z as f32 + 1.0, "they can't jump onto it");
 }
+
+/// Dead, and back again.
+fn die(sim: &mut Sim) {
+    sim.vitals.health = 0.0;
+    sim.tick(&Input::default());
+    assert!(sim.death.is_some());
+    sim.respawn();
+    assert!(sim.death.is_none());
+}
+
+fn is_inside(sim: &Sim, corner: IVec3) -> bool {
+    let d = sim.player.pos.floor().as_ivec3() - corner;
+    (0..4).contains(&d.x) && (0..2).contains(&d.y) && (0..4).contains(&d.z)
+}
+
+/// Far enough for the bed to be unloaded.
+fn go_far_away(sim: &mut Sim, corner: IVec3) {
+    sim.player.pos = sim.world.prepare(corner.x + 500, corner.z);
+    sim.tick(&Input::default());
+    assert!(sim.world.at(corner).is_none());
+}
+
+#[test]
+fn you_respawn_by_your_bed() {
+    let (mut sim, corner) = cabin(12.0);
+    make_bed(&mut sim);
+    go_far_away(&mut sim, corner);
+    let mut sim = Sim::load(&sim.save(), 3).unwrap();
+    sim.animals.spawning = false;
+    die(&mut sim);
+    assert!(is_inside(&sim, corner), "{} isn't by {corner}", sim.player.pos);
+    let pos = sim.player.pos;
+    for _ in 0..30 {
+        sim.tick(&Input::default());
+    }
+    assert!(sim.player.pos.distance(pos) < 0.1, "they didn't stay put");
+    sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
+    sim.tick(&Input { walk: Vec2::NEG_Y, ..Default::default() });
+    assert_ne!(sim.player.pos, pos, "they're stuck");
+}
+
+#[test]
+fn saves_from_before_beds_were_remembered_still_have_one() {
+    let (mut sim, corner) = cabin(12.0);
+    make_bed(&mut sim);
+    go_far_away(&mut sim, corner);
+    let save: Vec<String> = sim.save().lines().filter(|l| !l.starts_with("bed ")).map(String::from).collect();
+    let mut sim = Sim::load(&save.join("\n"), 3).unwrap();
+    die(&mut sim);
+    assert!(is_inside(&sim, corner), "{} isn't by {corner}", sim.player.pos);
+}
+
+#[test]
+fn the_last_bed_used_is_yours() {
+    let (mut sim, corner) = cabin(12.0);
+    make_bed(&mut sim);
+    let other = corner + IVec3::new(3, 0, 1);
+    sim.world.set(other, Block::BedSouth);
+    sim.world.set(other + IVec3::Z, Block::BedHeadSouth);
+    sim.player.pos = corner.as_vec3() + Vec3::new(3.5, 0.001, 0.5);
+    lie_down(&mut sim);
+    die(&mut sim);
+    let x = sim.player.pos.x - corner.x as f32;
+    assert!(x >= 2.0, "{x}");
+    // It's gone, so the other one.
+    sim.world.set(other, Block::Air);
+    die(&mut sim);
+    let x = sim.player.pos.x - corner.x as f32;
+    assert!(x < 2.0, "{x}");
+}
+
+#[test]
+fn without_a_bed_you_respawn_near_where_you_started() {
+    let (mut sim, corner) = cabin(12.0);
+    make_bed(&mut sim);
+    sim.world.set(corner + IVec3::Z, Block::Air);
+    assert_eq!(beds(&sim), 0);
+    go_far_away(&mut sim, corner);
+    die(&mut sim);
+    // Near there, as the cabin is in the way.
+    assert!(!is_inside(&sim, corner));
+    assert!(sim.player.pos.distance(corner.as_vec3()) < 200.0, "{}", sim.player.pos);
+}

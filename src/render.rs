@@ -1,6 +1,7 @@
 //! Draws the simulation. Only ever reads it.
 
 use crate::cold::Cold;
+use crate::cover::{self, Cover};
 use crate::far::{self, Far};
 use crate::flakes;
 use crate::flames;
@@ -217,6 +218,8 @@ struct Globals {
     season: Vec4,
     /// Where the weather starts along x and z, how far clouds have drifted, and whether it rains or snows anywhere in it.
     weather_corner: Vec4,
+    /// Where the far view's snow starts along x and z.
+    cover_corner: Vec4,
 }
 
 #[derive(Default)]
@@ -264,8 +267,10 @@ pub struct Renderer {
     depth: wgpu::TextureView,
     globals: wgpu::Buffer,
     weather: wgpu::Texture,
+    cover_texture: wgpu::Texture,
+    cover_corner: [f32; 2],
     bind_group: wgpu::BindGroup,
-    /// For water to know how far behind it things are, and for outlines to know where the hand is.
+    /// For water to know how far behind it things are, and for outlines to know what hides them.
     depth_layout: wgpu::BindGroupLayout,
     depth_bind_group: wgpu::BindGroup,
     solid_pipeline: wgpu::RenderPipeline,
@@ -285,6 +290,7 @@ pub struct Renderer {
     chunks: HashMap<ChunkPos, ChunkBuffers>,
     lights: Lights,
     far: Far<Option<Faces>>,
+    cover: Cover,
     /// Where chunks give way to the far view, in blocks from the eye.
     near_distance: f32,
     near_settled: bool,
@@ -314,8 +320,9 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let layout = bind_group_layout(&device);
-        let weather = weather_texture(&device);
-        let bind_group = bind_group(&device, &queue, &layout, &globals, &weather);
+        let weather = map_texture(&device, WEATHER_SIZE);
+        let cover_texture = map_texture(&device, cover::SIZE);
+        let bind_group = bind_group(&device, &queue, &layout, &globals, &weather, &cover_texture);
         let depth_layout = depth_layout(&device);
         let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
         let (mesh_requests, meshes) = start_meshing();
@@ -329,6 +336,8 @@ impl Renderer {
             depth,
             globals,
             weather,
+            cover_texture,
+            cover_corner: [0.0; 2],
             bind_group,
             depth_layout,
             depth_bind_group,
@@ -347,6 +356,7 @@ impl Renderer {
             chunks: HashMap::new(),
             lights: Lights::default(),
             far: Far::new(seed),
+            cover: Cover::new(seed),
             near_distance: 0.0,
             near_settled: false,
             meshing: HashSet::new(),
@@ -365,6 +375,7 @@ impl Renderer {
         self.chunks.clear();
         self.lights.0.clear();
         self.far = Far::new(seed);
+        self.cover = Cover::new(seed);
         self.near_distance = 0.0;
         self.near_settled = false;
         self.meshing.clear();
@@ -405,6 +416,10 @@ impl Renderer {
                 self.chunks.insert(pos, buffers);
                 self.lights.0.insert(pos, mesh.light);
             }
+        }
+        if let Some(map) = self.cover.update(sim.time, player.pos) {
+            write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&map.places));
+            self.cover_corner = map.corner();
         }
         let here = ChunkPos::containing(player.pos);
         let Self { device, indices, index_faces, .. } = self;
@@ -474,7 +489,8 @@ impl Renderer {
 
     /// Whether every chunk that can be drawn, will be.
     pub fn is_settled(&self) -> bool {
-        self.meshing.is_empty() && self.stale.is_empty() && self.near_settled && self.far.is_settled()
+        let near = self.meshing.is_empty() && self.stale.is_empty() && self.near_settled;
+        near && self.far.is_settled() && self.cover.is_settled()
     }
 
     fn upload(&mut self, vertices: &[Vertex]) -> Option<Faces> {
@@ -520,18 +536,10 @@ impl Renderer {
                 camera.clouds,
             ),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
+            cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], 0.0, 0.0),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-        self.queue.write_texture(
-            self.weather.as_image_copy(),
-            bytemuck::cast_slice(&camera.weather.places),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4 * WEATHER_SIZE as u32),
-                rows_per_image: None,
-            },
-            self.weather.size(),
-        );
+        write_map(&self.queue, &self.weather, bytemuck::cast_slice(&camera.weather.places));
         let hud = hud(self.size, &view_proj);
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
 
@@ -810,12 +818,27 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
             ),
             entry(4, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+            entry(
+                5,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
         ],
     })
 }
 
-fn weather_texture(device: &wgpu::Device) -> wgpu::Texture {
-    let size = WEATHER_SIZE as u32;
+fn write_map(queue: &wgpu::Queue, texture: &wgpu::Texture, places: &[u8]) {
+    let bytes_per_row = Some(4 * texture.width());
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row, rows_per_image: None };
+    queue.write_texture(texture.as_image_copy(), places, layout, texture.size());
+}
+
+/// Four values for each place around the player.
+fn map_texture(device: &wgpu::Device, size: usize) -> wgpu::Texture {
+    let size = size as u32;
     device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
@@ -834,6 +857,7 @@ fn bind_group(
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
     weather: &wgpu::Texture,
+    cover: &wgpu::Texture,
 ) -> wgpu::BindGroup {
     let layers = textures::paint();
     let mip_count = layers[0].len() as u32;
@@ -885,6 +909,10 @@ fn bind_group(
                 resource: wgpu::BindingResource::TextureView(&weather.create_view(&Default::default())),
             },
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&weather_sampler) },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&cover.create_view(&Default::default())),
+            },
         ],
     })
 }
@@ -946,7 +974,7 @@ impl<'a> Pipelines<'a> {
         let (array_stride, attributes): (_, &[wgpu::VertexAttribute]) = match kind {
             Kind::Far => (size_of::<far::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4]),
             Kind::Hud => {
-                (size_of::<hud::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x2, 1 => Uint8x4, 2 => Unorm8x4])
+                (size_of::<hud::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4, 2 => Unorm8x4])
             }
             _ => (size_of::<Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4, 2 => Unorm8x4]),
         };

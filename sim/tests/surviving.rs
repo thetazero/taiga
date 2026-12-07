@@ -496,6 +496,8 @@ fn tends_fires_and_opens_doors() {
     let fire = feet + IVec3::new(2, 1, 0);
     sim.world.set(fire, Block::Campfire);
     sim.inventory.add(Item::Stick, 1);
+    // It's lower than the eyes.
+    sim.player.pitch = -0.2;
     sim.tick(&use_held);
     assert!(sim.world.at(fire).unwrap().has_flames());
     assert!(sim.fires.contains_key(&fire) && sim.inventory.count(Item::Stick) == 0);

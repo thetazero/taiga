@@ -2,25 +2,26 @@
 
 use crate::book::Book;
 use crate::menu::{Menu, Page};
-use crate::mesh::FACES;
+use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::textures;
-use glam::{IVec3, Mat3, Mat4, Vec2, Vec3};
+use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
 use taiga_sim::litter::{GRID, Litter};
+use taiga_sim::shape::Part;
 use taiga_sim::{Block, HOTBAR, Item, SLOTS, Sim};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
-    /// In clip space.
-    pos: [f32; 2],
-    /// Texture u and v (0 to 16), texture layer, and whether there is a texture, or else `BEHIND_HAND`.
+    /// In clip space. The depth only matters for `OUTLINE`.
+    pos: [f32; 3],
+    /// Texture u and v (0 to 16), texture layer, and whether there is a texture, or else `OUTLINE`.
     tex: [u8; 4],
     color: [u8; 4],
 }
 
 /// The shader knows this too.
-const BEHIND_HAND: u8 = 2;
+const OUTLINE: u8 = 2;
 
 /// What the player has open.
 pub enum Screen {
@@ -82,7 +83,7 @@ impl Painter {
         self.out.extend((0..4).map(|i| {
             let p = corners[i] / self.size * 2.0 - 1.0;
             let [u, v] = uvs[i];
-            Vertex { pos: [p.x, -p.y], tex: [u, v, layer.unwrap_or(0), layer.is_some().into()], color }
+            Vertex { pos: [p.x, -p.y, 0.0], tex: [u, v, layer.unwrap_or(0), layer.is_some().into()], color }
         }));
     }
 
@@ -113,7 +114,7 @@ impl Painter {
                 let pos = on_screen / self.size * 2.0 - 1.0;
                 let [u, v, layer, light] = vertex.tex;
                 let [r, g, b] = [r, g, b].map(|c| (u32::from(c) * u32::from(light) / 255) as u8);
-                Vertex { pos: [pos.x, -pos.y], tex: [u, v, layer, 1], color: [r, g, b, 255] }
+                Vertex { pos: [pos.x, -pos.y, 0.0], tex: [u, v, layer, 1], color: [r, g, b, 255] }
             }));
         }
     }
@@ -122,12 +123,15 @@ impl Painter {
         self.boxed(Vec2::new(x, y), Vec2::new(w, h), None, color);
     }
 
-    /// The hand hides it.
-    fn line(&mut self, a: Vec2, b: Vec2, width: f32, color: Color) {
+    /// Hidden by what's in front of it, by the depth of its ends.
+    fn line(&mut self, [a, b]: [Vec2; 2], depths: [f32; 2], width: f32, color: Color) {
         let side = (b - a).perp().normalize_or_zero() * width / 2.0;
         self.quad([a - side, b - side, b + side, a + side], None, color);
-        for vertex in self.out.iter_mut().rev().take(4) {
-            vertex.tex[3] = BEHIND_HAND;
+        let [a, b] = depths;
+        let first = self.out.len() - 4;
+        for (vertex, depth) in self.out[first..].iter_mut().zip([a, b, b, a]) {
+            vertex.tex[3] = OUTLINE;
+            vertex.pos[2] = depth;
         }
     }
 
@@ -219,11 +223,18 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
         ui.rect(middle.x - 5.0, middle.y - 1.0, 11.0, 3.0, RED);
         ui.rect(middle.x - 1.0, middle.y - 5.0, 3.0, 11.0, RED);
     } else if let Some(target) = sim.target() {
-        let (eye, block) = (sim.player.eye(1.0), sim.world.at(target.pos));
+        let eye = sim.player.eye(1.0);
         if let Some(litter) = Litter::at(&sim.world, target.pos) {
             outline_litter(ui, eye, litter, view_proj);
+        }
+        let is_boxy = |b: Block| !b.is_campfire() && (!b.is_plant() || b.is_litter());
+        let is_chopped = sim.world.notch(target.pos).is_some();
+        if is_chopped || !sim.world.at(target.pos).is_some_and(is_boxy) {
+            outline_drawn(ui, eye, &mesh::of_block(&sim.world, target.pos), view_proj);
         } else {
-            outline(ui, eye, target.pos, block.map_or(1.0, Block::height), view_proj);
+            for part in sim.world.shape(target.pos) {
+                outline(ui, eye, part, view_proj);
+            }
         }
     }
     ui.rect(middle.x - 4.0, middle.y, 9.0, 1.0, WHITE);
@@ -235,10 +246,9 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
     }
 }
 
-/// The edges of a block that face the eye.
-fn outline(ui: &mut Painter, eye: Vec3, pos: IVec3, height: f32, view_proj: &Mat4) {
-    let half = Vec3::new(0.502, height / 2.0 + 0.002, 0.502);
-    let center = pos.as_vec3() + Vec3::new(0.5, height / 2.0, 0.5);
+/// The edges of a part of a block that face the eye.
+fn outline(ui: &mut Painter, eye: Vec3, part: Part, view_proj: &Mat4) {
+    let (center, half) = ((part.min + part.max) / 2.0, (part.max - part.min) / 2.0 + 0.002);
     for (out, right, up, _) in FACES {
         let face = center + out.as_vec3() * half;
         if (eye - face).dot(out.as_vec3()) <= 0.0 {
@@ -249,6 +259,66 @@ fn outline(ui: &mut Painter, eye: Vec3, pos: IVec3, height: f32, view_proj: &Mat
             edge(ui, corners[i], corners[(i + 1) % 4], view_proj);
         }
     }
+}
+
+/// The outline of whatever is drawn, which needn't be like a box at all.
+fn outline_drawn(ui: &mut Painter, eye: Vec3, faces: &[mesh::Vertex], view_proj: &Mat4) {
+    let mut edges: Vec<[Vec3; 2]> = Vec::new();
+    for face in faces.chunks_exact(4) {
+        let [start, right, up] = [0, 1, 3].map(|i| Vec3::from(face[i].pos));
+        let (right, up) = (right - start, up - start);
+        if (eye - start).dot(right.cross(up)) > 0.0 {
+            edges.extend(picture_edges(face).into_iter().map(|e| e.map(|p| start + right * p.x + up * p.y)));
+        }
+    }
+    let is_same = |a: &[Vec3; 2], b: &[Vec3; 2]| {
+        let near = |a: Vec3, b: Vec3| a.distance_squared(b) < 1e-6;
+        (near(a[0], b[0]) && near(a[1], b[1])) || (near(a[0], b[1]) && near(a[1], b[0]))
+    };
+    for e in &edges {
+        // Between two faces that are both seen, there's no outline.
+        if edges.iter().filter(|other| is_same(e, other)).count() == 1 {
+            edge(ui, e[0], e[1], view_proj);
+        }
+    }
+}
+
+/// The lines around what's filled of a face's picture, without the holes in it: how far right and up, 0 to 1.
+fn picture_edges(face: &[mesh::Vertex]) -> Vec<[Vec2; 2]> {
+    let [start, right, up] = [0, 1, 3].map(|i| Vec2::new(face[i].tex[0].into(), face[i].tex[1].into()));
+    let (right, up) = (right - start, up - start);
+    let (wide, high) = (right.length().round() as i32, up.length().round() as i32);
+    let size = IVec2::new(wide, high);
+    let inside = |p: IVec2| p.cmpge(IVec2::ZERO).all() && p.cmplt(size).all();
+    let is_filled = |p: IVec2| {
+        let at = (p.as_vec2() + 0.5) / size.as_vec2();
+        let texel = start + right * at.x + up * at.y;
+        inside(p) && textures::is_seen(face[0].tex[2], texel.x as i32, texel.y as i32)
+    };
+    // What's empty and connected to what's around the picture.
+    let mut outside = vec![false; ((wide + 2) * (high + 2)) as usize];
+    let index = |p: IVec2| ((p.y + 1) * (wide + 2) + p.x + 1) as usize;
+    let mut reached = vec![IVec2::NEG_ONE];
+    while let Some(p) = reached.pop() {
+        let around = p.cmpge(IVec2::NEG_ONE).all() && p.cmple(size).all();
+        if around && !is_filled(p) && !std::mem::replace(&mut outside[index(p)], true) {
+            reached.extend([IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y].map(|side| p + side));
+        }
+    }
+    let mut edges = Vec::new();
+    for side in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+        let along = IVec2::ONE - side.abs();
+        let is_edge = |p: IVec2| is_filled(p) && outside[index(p + side)];
+        for p in (0..wide * high).map(|i| IVec2::new(i % wide, i / wide)) {
+            // Those in a row are one.
+            if is_edge(p) && !is_edge(p - along) {
+                let length = (1..).find(|&i| !is_edge(p + along * i)).unwrap_or(1);
+                let from = p + side.max(IVec2::ZERO);
+                edges.push([from, from + along * length].map(|p| p.as_vec2() / size.as_vec2()));
+            }
+        }
+    }
+    edges
 }
 
 /// The outline of each scattered piece, as seen from the eye.
@@ -286,10 +356,10 @@ fn edge(ui: &mut Painter, a: Vec3, b: Vec3, view_proj: &Mat4) {
     let on_screen = |p: Vec3| {
         let p = *view_proj * p.extend(1.0);
         // Behind the eye, there's no such point on the screen.
-        (p.w > 0.01).then(|| Vec2::new(p.x / p.w + 1.0, 1.0 - p.y / p.w) / 2.0 * size)
+        (p.w > 0.01).then(|| (Vec2::new(p.x / p.w + 1.0, 1.0 - p.y / p.w) / 2.0 * size, p.z / p.w))
     };
-    if let (Some(a), Some(b)) = (on_screen(a), on_screen(b)) {
-        ui.line(a, b, 1.0, [0, 0, 0, 150]);
+    if let (Some((a, depth_a)), Some((b, depth_b))) = (on_screen(a), on_screen(b)) {
+        ui.line([a, b], [depth_a, depth_b], 1.0, [0, 0, 0, 150]);
     }
 }
 

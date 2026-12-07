@@ -63,6 +63,12 @@ impl Chunk {
         self.blocks[Self::index(x, y, z)]
     }
 
+    /// All the blocks in a column, from the bottom up.
+    pub(crate) fn column(&self, x: i32, z: i32) -> &[Block] {
+        let start = Self::index(x, 0, z);
+        &self.blocks[start..start + HEIGHT as usize]
+    }
+
     pub fn set(&mut self, x: i32, y: i32, z: i32, block: Block) {
         self.blocks[Self::index(x, y, z)] = block;
     }

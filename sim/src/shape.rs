@@ -1,0 +1,434 @@
+//! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
+
+use crate::block::Bed;
+use crate::noise::hash01;
+use crate::{Block, World};
+use glam::{IVec3, Mat3, Vec3};
+use std::f32::consts::TAU;
+
+/// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Part {
+    pub min: Vec3,
+    pub max: Vec3,
+    /// Whether some snow lies on top of it when there's snow around it.
+    pub capped: bool,
+}
+
+/// How high the snow on top of a part is.
+pub const CAP: f32 = 0.06;
+/// How high the bar of a rack is.
+pub const BAR: f32 = 0.86;
+/// How far from its middle each upright picture of a plant reaches, along x and z.
+pub const CROSS: f32 = 0.45;
+
+impl Part {
+    pub const CELL: Self = Self::new(Vec3::ZERO, Vec3::ONE);
+
+    const fn new(min: Vec3, max: Vec3) -> Self {
+        Self { min, max, capped: false }
+    }
+
+    /// Between any two opposite corners.
+    fn between(a: Vec3, b: Vec3) -> Self {
+        Self::new(a.min(b), a.max(b))
+    }
+
+    fn around(self, other: Self) -> Self {
+        Self::new(self.min.min(other.min), self.max.max(other.max))
+    }
+
+    pub(crate) fn moved(self, by: Vec3) -> Self {
+        Self { min: self.min + by, max: self.max + by, ..self }
+    }
+
+    /// How far along a ray it begins, and along which axis. None, if that's inside of it.
+    pub(crate) fn hit(self, from: Vec3, direction: Vec3) -> Option<(f32, Option<usize>)> {
+        let (a, b) = ((self.min - from) / direction, (self.max - from) / direction);
+        let (nearest, farthest) = (a.min(b), a.max(b));
+        let at = nearest.max_element();
+        if farthest.min_element() < at.max(0.0) {
+            return None;
+        }
+        Some(if at < 0.0 { (0.0, None) } else { (at, (0..3).find(|&i| nearest[i] == at)) })
+    }
+}
+
+impl World {
+    /// What's seen at a position, in the world: the block, and the snow around it. But rocks and sticks are
+    /// `Litter`.
+    pub fn shape(&self, p: IVec3) -> Vec<Part> {
+        let Some(block) = self.at(p) else { return vec![] };
+        let parts = parts(block, p, |to| self.at(p + to).unwrap_or(Block::Air));
+        in_snow(parts, self.buried(p)).into_iter().map(|part| part.moved(p.as_vec3())).collect()
+    }
+
+    /// What can be pointed at, which is also what's between some of the parts.
+    pub(crate) fn aimed_at(&self, p: IVec3) -> Vec<Part> {
+        let shape = self.shape(p);
+        match self.at(p) {
+            // Or else they'd be hard to use. But snow around them is wider.
+            Some(Block::Gate | Block::Rack) if self.buried(p) == 0 => {
+                shape.into_iter().reduce(Part::around).into_iter().collect()
+            }
+            _ => shape,
+        }
+    }
+}
+
+/// Parts of a block and the layers of snow around it.
+pub fn in_snow(mut parts: Vec<Part>, layers: u8) -> Vec<Part> {
+    if layers > 0 {
+        for part in parts.iter_mut().filter(|part| part.capped) {
+            part.max.y += CAP;
+        }
+        let top = f32::from(layers) / 8.0;
+        parts.retain(|part| part.max.y > top);
+        parts.push(Part::new(Vec3::ZERO, Vec3::new(1.0, top, 1.0)));
+    }
+    parts
+}
+
+/// The parts of a block at a position. `next` is the block that's some way from it. New blocks fill their cell until
+/// it's said here that they don't, and a test compares that with how they're drawn.
+pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    match block {
+        Block::Air | Block::Water => vec![],
+        _ if block.is_litter() => vec![],
+        Block::Fence => fence(next),
+        Block::Gate | Block::OpenGate => gate(block == Block::OpenGate, next),
+        Block::Rack => rack(next),
+        // Its corners. The boards between them are a bit further in.
+        Block::Crate => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
+        _ if block.is_campfire() => campfire(at),
+        _ if block.is_door() => door(block, next),
+        _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
+        _ if block.is_plant() => {
+            let parts = vec![plant(block, at, next(IVec3::Y))];
+            in_snow(parts, block.snowy_grass().unwrap_or(0))
+        }
+        _ => match block.bed() {
+            Some(bed) => self::bed(bed),
+            None => vec![Part::new(Vec3::ZERO, Vec3::new(1.0, block.height(), 1.0))],
+        },
+    }
+}
+
+/// Grass, which grows anywhere in its cell.
+fn is_loose(block: Block) -> bool {
+    block.is_tall_grass() || block.snowy_grass().is_some() || block == Block::Sedge
+}
+
+/// How far from the middle of its cell a plant grows.
+pub fn plant_shift(block: Block, at: IVec3) -> Vec3 {
+    if !is_loose(block) {
+        return Vec3::ZERO;
+    }
+    // Not in rows. Both blocks of it have to meet.
+    let shift = |seed| (hash01(seed, at.x, at.z) - 0.5) * 0.4;
+    Vec3::new(shift(0x61), 0.0, shift(0x62))
+}
+
+/// How high the whole picture of a plant is.
+pub fn plant_height(block: Block) -> f32 {
+    if is_loose(block) { 1.0 } else { 0.9 }
+}
+
+fn plant(block: Block, at: IVec3, above: Block) -> Part {
+    // How far from its middle, and how high, its picture is filled, of 8 and 16 pixels.
+    let (wide, high) = match block {
+        Block::BerryBush => (8.0, 10.0),
+        Block::BareBush => (6.0, 8.0),
+        Block::Mushroom => (6.0, 10.0),
+        Block::Shrub => (8.0, 6.0),
+        Block::Sedge => (7.0, 12.0),
+        Block::TallGrass1 => (6.0, 5.0),
+        Block::TallGrass2 => (8.0, 10.0),
+        Block::TallGrass3 => (7.0, 16.0),
+        Block::TallGrassTop4 => (6.0, 8.0),
+        Block::Barley1 => (6.0, 5.0),
+        Block::Barley2 => (7.0, 9.0),
+        Block::Barley3 => (7.0, 14.0),
+        Block::FrozenBarley => (6.0, 15.0),
+        _ if block.snowy_grass().is_some() && !above.is_grass_top() => (7.0, 16.0),
+        _ => (8.0, 16.0),
+    };
+    let wide = match block {
+        // The flat pictures that are seen from above.
+        Block::Shrub | Block::BerryBush => 0.5,
+        _ => CROSS * wide / 8.0,
+    };
+    let high = plant_height(block) * high / 16.0;
+    let middle = Vec3::new(0.5, 0.0, 0.5) + plant_shift(block, at);
+    Part::new(middle - Vec3::new(wide, 0.0, wide), middle + Vec3::new(wide, high, wide))
+}
+
+/// A post, and rails to what's next to it. No top is level with snow around it, which would flicker.
+fn fence(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let stacked = next(IVec3::Y) == Block::Fence;
+    let top = if stacked { 1.0 } else { 0.97 };
+    let post = Part::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, top, 0.625));
+    let mut parts = vec![Part { capped: !stacked, ..post }];
+    for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        let next = next(side);
+        if next.in_fence() || next.is_opaque() {
+            let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
+            for y in [0.33, 0.73] {
+                let (a, b) = (Vec3::new(0.5, y, 0.5) + side * 0.125, Vec3::new(0.5, y + 0.15, 0.5) + side * 0.5);
+                parts.push(Part { min: a.min(b) - across, max: a.max(b) + across, capped: y > 0.5 });
+            }
+        }
+    }
+    parts
+}
+
+/// Along x, up, and along z, or with x and z the other way around.
+fn turned(v: Vec3, along_x: bool) -> Vec3 {
+    if along_x { v } else { Vec3::new(v.z, v.y, v.x) }
+}
+
+/// Two posts with a leaf on each, like a fence's rails: closed, or swung out of the way.
+fn gate(open: bool, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    // The fence it's in runs along x if that's where most of it is. Or the wall, but snow comes and goes.
+    let joins = |side: IVec3| match next(side) {
+        next if next.in_fence() => 2,
+        next => u8::from(next.is_opaque() && !next.is_snow()),
+    };
+    let along_x = joins(IVec3::X) + joins(IVec3::NEG_X) >= joins(IVec3::Z) + joins(IVec3::NEG_Z);
+    let mut parts = Vec::new();
+    // From and to where, along the fence, up, and across it.
+    let mut add = |along: (f32, f32), up: (f32, f32), across: (f32, f32), capped: bool| {
+        let (min, max) = (Vec3::new(along.0, up.0, across.0), Vec3::new(along.1, up.1, across.1));
+        parts.push(Part { min: turned(min, along_x), max: turned(max, along_x), capped });
+    };
+    for far in [false, true] {
+        let side = |(a, b): (f32, f32)| if far { (1.0 - b, 1.0 - a) } else { (a, b) };
+        // Not quite at the edge, where the sides of snow are.
+        add(side((0.005, 0.135)), (0.0, 0.97), (0.41, 0.59), true);
+        // How far along the leaf its rails and its end are.
+        let leaf = if open { [(0.59, 0.85), (0.85, 0.98)] } else { [(0.135, 0.37), (0.37, 0.49)] };
+        for (part, up) in [(leaf[0], (0.33, 0.48)), (leaf[0], (0.73, 0.88)), (leaf[1], (0.33, 0.88))] {
+            if open {
+                add(side((0.02, 0.12)), up, part, up.1 > 0.5);
+            } else {
+                add(side(part), up, (0.44, 0.56), up.1 > 0.5);
+            }
+        }
+    }
+    parts
+}
+
+/// Whether the bar of a rack is along x, rather than z: in line with the racks next to it.
+pub fn is_rack_along_x(next: impl Fn(IVec3) -> Block) -> bool {
+    let racks = |side: IVec3| [side, -side].into_iter().filter(|&side| next(side) == Block::Rack).count();
+    racks(IVec3::X) >= racks(IVec3::Z)
+}
+
+/// Two posts and a bar.
+fn rack(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let along_x = is_rack_along_x(next);
+    // Not quite at the edge, where the sides of snow are.
+    let posts = [0.005, 0.895].map(|x| (Vec3::new(x, 0.0, 0.44), Vec3::new(x + 0.1, 0.97, 0.56), false));
+    let bar = (Vec3::new(0.005, BAR, 0.46), Vec3::new(0.995, BAR + 0.08, 0.54), true);
+    let parts = posts.into_iter().chain([bar]);
+    parts.map(|(min, max, capped)| Part { min: turned(min, along_x), max: turned(max, along_x), capped }).collect()
+}
+
+/// Half of a bed: the board at its end, the frame, and the blanket; and at the head, the mattress and the pillow.
+pub fn bed(bed: Bed) -> Vec<Part> {
+    let (way, side) = (bed.way.as_vec3(), bed.way.as_vec3().cross(Vec3::Y));
+    // From and to where, from this half's foot end to its head end, up, and how far to both sides.
+    let part = |along: (f32, f32), up: (f32, f32), wide: f32| {
+        let at = |along: f32, up: f32, across: f32| Vec3::new(0.5, up, 0.5) + way * (along - 0.5) + side * across;
+        Part::between(at(along.0, up.0, -wide), at(along.1, up.1, wide))
+    };
+    let top = Block::Bed.height();
+    // Not quite at the edge, where the sides of snow are.
+    if bed.is_head {
+        vec![
+            part((0.91, 0.98), (0.0, 0.9), 0.48),
+            part((0.0, 0.91), (0.14, 0.3), 0.46),
+            part((0.0, 0.4), (0.26, top), 0.47),
+            part((0.0, 0.91), (0.3, 0.47), 0.43),
+            part((0.48, 0.86), (0.47, 0.59), 0.32),
+        ]
+    } else {
+        vec![
+            part((0.02, 0.09), (0.0, 0.66), 0.48),
+            part((0.09, 1.0), (0.14, 0.3), 0.46),
+            part((0.09, 1.0), (0.26, top), 0.47),
+        ]
+    }
+}
+
+/// How a door hangs.
+pub struct Hung {
+    pub open: bool,
+    /// Whether it's an upper half, or a lower one with an upper one on it.
+    pub is_top: bool,
+    pub has_top: bool,
+    /// The directions along the wall it's in, and through it.
+    pub along: IVec3,
+    pub out: IVec3,
+    /// Whether the hinges are on the far side.
+    mirrored: bool,
+}
+
+impl Hung {
+    pub fn new(block: Block, next: impl Fn(IVec3) -> Block) -> Self {
+        // Doors of one block each, from before they were two high, look like one if they're stacked.
+        let (below, above) = (next(IVec3::NEG_Y), next(IVec3::Y));
+        let is_top = block.is_door_top() || (below.is_door() && !below.is_door_top() && !above.is_door_top());
+        let has_top = !is_top && above.is_door();
+        let other = match () {
+            _ if is_top => IVec3::NEG_Y,
+            _ if has_top => IVec3::Y,
+            _ => IVec3::ZERO,
+        };
+        // The wall it's in runs along x if that's where most of it is. Snow comes and goes.
+        let walls = |side: IVec3| {
+            let cells = [side, -side, side + other, other - side].into_iter().map(&next);
+            cells.filter(|b| b.is_door() || (b.is_opaque() && !b.is_snow())).count()
+        };
+        let along_x = walls(IVec3::X) >= walls(IVec3::Z);
+        let (along, out) = if along_x { (IVec3::X, IVec3::Z) } else { (IVec3::Z, IVec3::X) };
+        // Of two doors side by side, each hangs on its own side.
+        let mirrored = next(-along).is_door() && !next(along).is_door();
+        Self { open: block.is_open_door(), is_top, has_top, along, out, mirrored }
+    }
+
+    /// Between two points that are so far from the hinges to the latch, up, and through the wall.
+    pub fn place(&self, a: Vec3, b: Vec3) -> Part {
+        let place = |v: Vec3| {
+            let a = if self.mirrored { 1.0 - v.x } else { v.x };
+            self.along.as_vec3() * a + Vec3::Y * v.y + self.out.as_vec3() * v.z
+        };
+        Part::between(place(a), place(b))
+    }
+
+    /// The same for the leaf as if it were closed: how far from the hinges, up, and out from the middle of the boards.
+    pub fn place_on_leaf(&self, a: Vec3, b: Vec3) -> Part {
+        let leaf = |v: Vec3| match self.open {
+            true => Vec3::new(0.16 + v.z, v.y, 0.08 + v.x),
+            false => Vec3::new(0.08 + v.x, v.y, 0.5 + v.z),
+        };
+        self.place(leaf(a), leaf(b))
+    }
+
+    /// How far from its frame's edges of the cell the leaf begins and ends, up.
+    pub fn bottom_and_top(&self) -> (f32, f32) {
+        (if self.is_top { 0.0 } else { 0.03 }, if self.has_top { 1.0 } else { 0.91 })
+    }
+
+    /// How far the frame is from the edges of the cell. An open one isn't quite there, where the sides of snow are.
+    pub fn edge(&self) -> f32 {
+        if self.open { 0.01 } else { 0.0 }
+    }
+}
+
+/// How thick half of a door's leaf is.
+pub const LEAF: f32 = 0.05;
+
+/// The frame and the leaf.
+fn door(block: Block, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let hung = Hung::new(block, next);
+    let ((bottom, top), from) = (hung.bottom_and_top(), hung.edge());
+    let frame = |x: (f32, f32), y: (f32, f32)| hung.place(Vec3::new(x.0, y.0, from), Vec3::new(x.1, y.1, 1.0 - from));
+    let mut parts = vec![frame((0.0, 0.08), (0.0, 1.0)), frame((0.92, 1.0), (0.0, 1.0))];
+    if !hung.has_top {
+        parts.push(frame((0.08, 0.92), (top, 1.0)));
+    }
+    if !hung.is_top {
+        parts.push(frame((0.08, 0.92), (0.0, bottom)));
+    }
+    parts.push(hung.place_on_leaf(Vec3::new(0.0, bottom, -LEAF), Vec3::new(0.84, top, LEAF)));
+    parts
+}
+
+/// A stone or a log of a campfire: a box that's turned, and then moved.
+pub struct FirePiece {
+    pub is_log: bool,
+    pub half_width: Vec3,
+    /// How far up it goes before it's turned.
+    pub from: f32,
+    pub to: f32,
+    pub turn: Mat3,
+    /// From the middle of the cell's bottom.
+    pub place: Vec3,
+    /// For anything else that's random about it: 4 and up.
+    pub seed: u32,
+}
+
+/// Something random about a campfire.
+pub fn fire_random(at: IVec3, seed: u32, from: f32, to: f32) -> f32 {
+    from + (to - from) * hash01(seed, at.x, at.z)
+}
+
+/// A ring of stones, with logs that lean together in it.
+pub fn fire_pieces(at: IVec3) -> Vec<FirePiece> {
+    const STONES: u32 = 10;
+    const LOGS: u32 = 6;
+    let between = |seed: u32, from: f32, to: f32| fire_random(at, seed, from, to);
+    let stones = (0..STONES).map(|i| {
+        let seed = 0xCA00 + i * 8;
+        let turn = Mat3::from_rotation_y((i as f32 + between(seed, -0.15, 0.15)) / STONES as f32 * TAU);
+        let half =
+            Vec3::new(between(seed + 1, 0.075, 0.11), between(seed + 2, 0.06, 0.1), between(seed + 3, 0.06, 0.08));
+        FirePiece {
+            is_log: false,
+            half_width: half.with_y(0.0),
+            from: -half.y,
+            to: half.y,
+            turn: turn * Mat3::from_rotation_y(between(seed + 4, -0.25, 0.25)),
+            place: turn * Vec3::new(0.0, half.y - 0.01, 0.385),
+            seed,
+        }
+    });
+    let logs = (0..LOGS).map(|i| {
+        let seed = 0xCB00 + i * 8;
+        let around = Mat3::from_rotation_y((i as f32 + between(seed, -0.2, 0.2)) / LOGS as f32 * TAU);
+        let wide = between(seed + 2, 0.038, 0.052);
+        FirePiece {
+            is_log: true,
+            half_width: Vec3::new(wide, 0.0, wide),
+            from: 0.0,
+            to: between(seed + 3, 0.46, 0.58),
+            // They pass each other at the top.
+            turn: around * Mat3::from_rotation_z(between(seed + 1, 0.12, 0.25)) * Mat3::from_rotation_x(-0.72),
+            place: around * Vec3::new(0.0, 0.03, 0.33),
+            seed,
+        }
+    });
+    stones.chain(logs).collect()
+}
+
+/// The ring, and what sticks out of it.
+fn campfire(at: IVec3) -> Vec<Part> {
+    let pieces = fire_pieces(at);
+    let corners = |piece: &FirePiece| -> Vec<Vec3> {
+        let corner = |i: usize| {
+            let side = |bit: usize| if i & bit > 0 { 1.0 } else { -1.0 };
+            let y = if i & 4 > 0 { piece.to } else { piece.from };
+            let p = piece.half_width * Vec3::new(side(1), 0.0, side(2)) + Vec3::Y * y;
+            Vec3::new(0.5, 0.0, 0.5) + piece.place + piece.turn * p
+        };
+        (0..8).map(corner).collect()
+    };
+    let bounds = |points: &[Vec3]| {
+        let of = |from: Vec3, f: fn(Vec3, Vec3) -> Vec3| points.iter().copied().fold(from, f);
+        Part::new(of(Vec3::MAX, Vec3::min), of(Vec3::MIN, Vec3::max))
+    };
+    let stones: Vec<_> = pieces.iter().filter(|p| !p.is_log).flat_map(corners).collect();
+    let mut ring = bounds(&stones);
+    ring.min.y = 0.0;
+    // The edges of the logs, from where they leave the ring.
+    let logs = pieces.iter().filter(|p| p.is_log).map(corners);
+    let above: Vec<_> = logs
+        .flat_map(|c| (0..4).map(move |i| (c[i], c[i + 4])))
+        .filter(|(_, top)| top.y > ring.max.y)
+        .flat_map(|(foot, top)| [foot.lerp(top, (ring.max.y - foot.y) / (top.y - foot.y)), top])
+        .collect();
+    let mut pile = bounds(&above);
+    pile.min.y = ring.max.y;
+    vec![ring, pile]
+}

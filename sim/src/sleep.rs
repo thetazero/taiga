@@ -1,7 +1,7 @@
 //! Sleeping in a bed. The game only goes by faster meanwhile: everything in it still happens.
 
 use crate::vitals::warming;
-use crate::{Block, Input, Sim, TICK, climate};
+use crate::{Block, ChunkPos, Input, Player, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 
 /// Colder than this, and getting colder, the player doesn't sleep.
@@ -56,6 +56,7 @@ impl Sim {
     pub(crate) fn go_to_sleep(&mut self, pos: IVec3) {
         let Some(bed) = self.world.at(pos).and_then(Block::bed) else { return };
         let head = if bed.is_head { pos } else { pos + bed.to_other };
+        self.bed = Some(head);
         if self.can_sleep(head) {
             self.sleep = Some(Sleep { head, way: bed.way, time: 0.0, restless: true });
         }
@@ -102,7 +103,46 @@ impl Sim {
         if fits {
             self.world.set(foot, Block::of_bed(false, way));
             self.world.set(head, Block::of_bed(true, way));
+            self.bed = Some(head);
         }
         fits
+    }
+
+    /// Where to stand by the player's bed, which is loaded if need be. If it's gone, by the nearest other one.
+    pub(crate) fn by_bed(&mut self) -> Option<Vec3> {
+        // It may be too far away to be loaded.
+        let is_head = |p: &IVec3| {
+            let changes = self.world.changes.get(&ChunkPos::of_block(p.x, p.z));
+            changes.and_then(|c| c.get(p)?.bed()).is_some_and(|b| b.is_head)
+        };
+        let here = self.player.pos.floor().as_ivec3().as_i64vec3();
+        let others = self.world.changes().map(|(p, _)| p).filter(is_head);
+        let nearest = || others.min_by_key(|p| p.as_i64vec3().distance_squared(here));
+        let head = self.bed.filter(is_head).or_else(nearest)?;
+        let top = self.world.prepare(head.x, head.z);
+        let foot = self.world.bed_at(head).unwrap_or(head);
+
+        let range = |r: i32| -r..=r;
+        let around = range(4).flat_map(|x| range(3).flat_map(move |y| range(4).map(move |z| IVec3::new(x, y, z))));
+        let mut around: Vec<IVec3> = around.map(|d| head + d).collect();
+        around.sort_by_key(|&p| {
+            let far = |half: IVec3| (p - half).abs().element_sum();
+            // Right next to it, where there's no wall in between, or else on it.
+            match far(head).min(far(foot)) {
+                0 => 3,
+                n => 2 * n,
+            }
+        });
+        Some(around.into_iter().find_map(|p| self.standing_room(p)).unwrap_or(top))
+    }
+
+    /// Where the player's feet would be if they stood in a cell, if they can.
+    fn standing_room(&self, p: IVec3) -> Option<Vec3> {
+        let height = self.world.standing_height(p.x, p.y, p.z);
+        let held_up = height > 0.0 || self.world.standing_height(p.x, p.y - 1, p.z) >= 1.0;
+        let pos = p.as_vec3() + Vec3::new(0.5, height, 0.5);
+        let player = Player::at(pos);
+        let fits = height < 1.0 && held_up && player.body().touched(&self.world).is_empty();
+        (fits && !player.in_water(&self.world) && !player.in_fire(&self.world)).then_some(pos)
     }
 }

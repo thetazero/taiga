@@ -1,7 +1,8 @@
 //! Snow: where it falls, and where it ends up. It falls and melts in the chunks that are loaded, by the
-//! weather there.
+//! weather there. Those that weren't loaded catch up once they are, because weather follows from the time.
 
-use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::chunk::{ChunkPos, SIZE};
+use crate::climate::{Local, YEAR};
 use crate::noise::{hash, hash01, noise};
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
@@ -12,9 +13,15 @@ const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
 /// Layers that melt per second, per degree above freezing.
 const MELT_RATE: f32 = 0.04 * 24.0 / DAY as f32;
 /// The most that lies on open ground, in layers. Drifts get deeper.
-const MAX_COVER: f32 = 12.0;
+pub const MAX_COVER: f32 = 12.0;
 /// Ticks between a chunk's turns to get snow, or for it to melt there. They're not all at once.
 const TURN: u32 = 30 * TICK_RATE as u32;
+/// Seconds between the times that past weather is looked at.
+const PAST_STEP: f64 = 60.0;
+/// More layers than lie anywhere, even in drifts.
+const ALL_LAYERS: f32 = 40.0;
+/// How many chunks catch up at a time.
+const CATCH_UP: usize = 2;
 
 /// Which way the wind blows.
 const WIND: IVec3 = IVec3::X;
@@ -43,6 +50,60 @@ const FIRE_LEAVES: f32 = 4.0;
 const FIRE_PATH: i32 = 9;
 /// A fire melts a layer from each column in this many turns.
 const FIRE_TURNS: u32 = 16;
+
+/// Layers of snow that fall per second on open ground, or melt if it's negative.
+fn rate(here: &Local) -> f32 {
+    here.snowfall * SNOW_RATE - here.temperature.max(0.0) * MELT_RATE
+}
+
+/// The weather up to some time, for as long as it still matters to snow.
+pub struct Past {
+    /// Oldest first.
+    weather: Vec<Weather>,
+    /// Seconds between them.
+    step: f32,
+}
+
+impl Past {
+    /// The last year, or since the world began.
+    pub fn new(seed: u32, time: f64) -> Self {
+        Self::since(seed, 0.0, time)
+    }
+
+    fn since(seed: u32, from: f64, time: f64) -> Self {
+        let from = from.max(time - YEAR).max(0.0);
+        let steps = ((time - from) / PAST_STEP).ceil().max(0.0);
+        let step = if steps > 0.0 { (time - from) / steps } else { 0.0 };
+        let weather = (0..steps as u32).map(|i| Weather::new(seed, from + (f64::from(i) + 0.5) * step)).collect();
+        Self { weather, step: step as f32 }
+    }
+
+    /// How many layers fell, or melted if it's negative, in each step.
+    fn changes(&self, p: Vec3) -> impl Iterator<Item = f32> {
+        self.weather.iter().map(move |w| rate(&w.at(p)) * self.step)
+    }
+
+    /// Layers of snow on open ground by now, if there were none at first.
+    pub fn cover(&self, p: Vec3) -> f32 {
+        self.changes(p).fold(0.0, |cover, change| (cover + change).clamp(0.0, MAX_COVER))
+    }
+
+    /// What to do to snow that was there at first: how many layers to add, or melt if it's negative, in turn.
+    fn spells(&self, p: Vec3) -> Vec<f32> {
+        let mut spells: Vec<f32> = Vec::new();
+        for change in self.changes(p).filter(|&c| c != 0.0) {
+            match spells.last_mut().filter(|last| **last * change > 0.0) {
+                Some(last) => *last = (*last + change).clamp(-ALL_LAYERS, MAX_COVER),
+                None => spells.push(change),
+            }
+            // It all melted, so nothing before that matters.
+            if spells.last() == Some(&-ALL_LAYERS) {
+                spells.drain(..spells.len() - 1);
+            }
+        }
+        spells
+    }
+}
 
 const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
@@ -140,14 +201,13 @@ impl World {
     /// The highest y in a column that isn't air, or anything else that snow falls past or buries.
     fn highest(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return 0 };
-        let (in_x, in_z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        let stops = |y: i32| {
-            let block = chunk.get(in_x, y, in_z);
-            // Mostly it's air, and this is called a lot.
+        let stops = |(y, &block): (usize, &Block)| {
+            // Most of it is air.
             block != Block::Air
-                && (!lets_snow_by(block) || (block.stands_in_snow() && self.buried(IVec3::new(x, y, z)) > 0))
+                && (!lets_snow_by(block) || (block.stands_in_snow() && self.buried(IVec3::new(x, y as i32, z)) > 0))
         };
-        (0..HEIGHT).rev().find(|&y| stops(y)).unwrap_or(0)
+        let mut down = chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE)).iter().enumerate().rev();
+        down.find(|&at| stops(at)).map_or(0, |(y, _)| y as i32)
     }
 
     /// What the snow in a column lies on, if `top` is the top of the snow.
@@ -185,12 +245,81 @@ impl World {
             .keys()
             .copied()
             .filter(|p| hash(seed, p.x, p.z).wrapping_add(tick).is_multiple_of(TURN))
+            .filter(|p| self.caught_up.contains(p))
             .collect();
         for pos in now {
-            let (x, z) = (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2);
-            let here = weather.at(Vec3::new(x as f32, self.highest(x, z) as f32, z as f32));
-            let rate = here.snowfall * SNOW_RATE - here.temperature.max(0.0) * MELT_RATE;
+            if !self.is_surrounded(pos) {
+                self.fall_behind(pos);
+                continue;
+            }
+            let rate = rate(&weather.at(self.middle(pos)));
             self.snow_on_chunk(pos, rate * TURN as f32 * TICK, tick / TURN);
+        }
+    }
+
+    /// The top of the middle of a chunk.
+    fn middle(&self, pos: ChunkPos) -> Vec3 {
+        let (x, z) = (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2);
+        IVec3::new(x, self.highest(x, z), z).as_vec3()
+    }
+
+    /// Whether a chunk has the snow it should have, give or take.
+    pub fn is_snowed(&self, pos: ChunkPos) -> bool {
+        self.caught_up.contains(&pos)
+    }
+
+    /// From now on, a chunk doesn't get the snow it should.
+    pub(crate) fn fall_behind(&mut self, pos: ChunkPos) {
+        if self.caught_up.remove(&pos) {
+            self.snowed.insert(pos, self.time);
+        }
+    }
+
+    /// When a chunk last had the snow it should have, if ever.
+    pub(crate) fn snowed(&self, pos: ChunkPos) -> Option<f64> {
+        if self.is_snowed(pos) { Some(self.time) } else { self.snowed.get(&pos).copied() }
+    }
+
+    /// Loaded chunks that don't have the snow they should, but can get it now.
+    pub(crate) fn behind(&self) -> impl Iterator<Item = ChunkPos> {
+        let can = |pos: &ChunkPos| !self.is_snowed(*pos) && self.is_grown(*pos) && self.is_surrounded(*pos);
+        self.chunks.keys().copied().filter(can)
+    }
+
+    /// Let chunks catch up with the snow that fell and melted while they weren't loaded, the nearest first.
+    pub(crate) fn catch_up_near(&mut self, center: ChunkPos) {
+        let mut behind: Vec<_> = self.behind().collect();
+        behind.sort_unstable_by_key(|pos| pos.distance_squared(center));
+        behind.truncate(CATCH_UP);
+        self.catch_up(&behind);
+    }
+
+    pub(crate) fn catch_up(&mut self, chunks: &[ChunkPos]) {
+        if chunks.is_empty() {
+            return;
+        }
+        let past = Past::new(self.seed(), self.time);
+        for &pos in chunks {
+            self.caught_up.insert(pos);
+            let middle = self.middle(pos);
+            let spells = match self.snowed.remove(&pos) {
+                None => vec![past.cover(middle)],
+                // It isn't its turn yet.
+                Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => Vec::new(),
+                Some(from) => Past::since(self.seed(), from, self.time).spells(middle),
+            };
+            for spell in spells {
+                if spell < 0.0 {
+                    self.snow_on_chunk(pos, spell, 0);
+                    continue;
+                }
+                // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
+                // Roofs shed it and collapse layer by layer, but that's slow.
+                let step = if self.changes.contains_key(&pos) { 1.0 } else { 3.0 };
+                for i in 0..(spell / step).ceil() as u32 {
+                    self.snow_on_chunk(pos, (spell - i as f32 * step).min(step), i);
+                }
+            }
         }
     }
 
