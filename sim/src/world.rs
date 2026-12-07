@@ -127,6 +127,8 @@ impl World {
             return;
         }
         let bed = self.bed_at(p).filter(|_| self.at(p) != Some(block));
+        // One that's opened or closed is still there.
+        let door = self.door_at(p).filter(|_| !block.is_door());
         // Snow that was there lies around what's put in it.
         let snow = self.at(p).filter(|b| b.is_thin_snow() && block.stands_in_snow()).and_then(Block::snow);
         if let Some((layers, _)) = snow {
@@ -153,6 +155,10 @@ impl World {
         if let Some(other) = bed.filter(|&other| self.at(other).is_some_and(|b| b.bed().is_some())) {
             self.set(other, self.left_without(other));
         }
+        // Nor is half a door.
+        if let Some(other) = door.filter(|&other| self.at(other).is_some_and(Block::is_door)) {
+            self.set(other, self.left_without(other));
+        }
     }
 
     /// The other half of the bed that has one here.
@@ -160,6 +166,13 @@ impl World {
         let bed = self.at(p)?.bed()?;
         let other = p + bed.to_other;
         (self.at(other)?.bed()?.to_other == -bed.to_other).then_some(other)
+    }
+
+    /// The other half of the door that has one here.
+    pub(crate) fn door_at(&self, p: IVec3) -> Option<IVec3> {
+        let is_top = self.at(p).filter(|b| b.is_door())?.is_door_top();
+        let other = if is_top { p - IVec3::Y } else { p + IVec3::Y };
+        self.at(other).filter(|b| b.is_door() && b.is_door_top() != is_top).map(|_| other)
     }
 
     /// Like `set`, for falling snow and sticks: it only counts as a change where there are others, so
@@ -227,7 +240,7 @@ impl World {
 
     /// Whether there's nothing above a cell.
     pub fn sees_sky(&self, p: IVec3) -> bool {
-        (p.y + 1..HEIGHT).all(|y| !self.block(p.x, y, p.z).is_some_and(|b| b.is_solid() || b == Block::OpenDoor))
+        (p.y + 1..HEIGHT).all(|y| !self.block(p.x, y, p.z).is_some_and(|b| b.is_solid() || b.is_open_door()))
     }
 
     /// How much of a cell stops the player, from the bottom. What isn't loaded, and

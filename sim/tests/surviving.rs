@@ -425,6 +425,37 @@ fn tends_fires_and_opens_doors() {
 }
 
 #[test]
+fn doors_are_two_blocks_high() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
+    wait(&mut sim, 0.1);
+    let use_held = Input { use_held: true, ..Default::default() };
+    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    let top = feet + IVec3::new(2, 1, 0);
+    let bottom = top - IVec3::Y;
+    let door = |sim: &Sim| [bottom, top].map(|p| sim.world.at(p).unwrap());
+    // Against the wall, where the ceiling may leave room for only one more block above the eyes.
+    sim.world.set(top + IVec3::Y, Block::Planks);
+    sim.inventory.add(Item::Block(Block::Door), 1);
+    sim.tick(&use_held);
+    assert_eq!(door(&sim), [Block::Door, Block::DoorTop]);
+    assert_eq!(sim.inventory.count(Item::Block(Block::Door)), 0);
+    sim.tick(&Input::default());
+    sim.tick(&use_held);
+    assert_eq!(door(&sim), [Block::OpenDoor, Block::OpenDoorTop]);
+    for _ in 0..200 {
+        if door(&sim)[1] == Block::Air {
+            break;
+        }
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    assert_eq!(door(&sim), [Block::Air; 2]);
+    wait(&mut sim, 2.0);
+    let lying: u32 = sim.drops.iter().filter(|d| d.item == Item::Block(Block::Door)).map(|d| d.batch.count).sum();
+    assert_eq!(sim.inventory.count(Item::Block(Block::Door)) + lying, 1);
+}
+
+#[test]
 fn saves_and_loads() {
     let mut sim = at_hour(EVENING);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);

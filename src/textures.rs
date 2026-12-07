@@ -30,6 +30,7 @@ enum Layer {
     BirchLeaves,
     Planks,
     Door,
+    DoorIcon,
     Campfire,
     Embers,
     Char,
@@ -136,6 +137,7 @@ const LAYERS: [Layer; 98] = [
     BirchLeaves,
     Planks,
     Door,
+    DoorIcon,
     Campfire,
     Embers,
     Char,
@@ -248,7 +250,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Fence | Block::Gate | Block::OpenGate | Block::Crate | Block::Rack => Planks,
-        Block::Door | Block::OpenDoor => Door,
+        _ if block.is_door() => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         Block::LitCampfire => Embers,
@@ -338,6 +340,7 @@ pub fn icon(item: Item) -> u8 {
     let layer = match item {
         Item::Block(Block::Fence) => FenceIcon,
         Item::Block(Block::Gate) => GateIcon,
+        Item::Block(Block::Door) => DoorIcon,
         Item::Block(Block::Bed) => BedIcon,
         Item::Block(Block::ThinBirchLog) => ThinBirchIcon,
         Item::Block(Block::ThinSpruceLog) => ThinSpruceIcon,
@@ -400,6 +403,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Hoe => ["  sSSb  ", " sS bB  ", " s bB   ", "   bB   ", "  bB    ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         GateIcon => ["", "b      b", "bBBBBBBb", "b  bb  b", "b  bb  b", "bBBBBBBb", "b      b", "b      b"],
+        DoorIcon => ["  bBbBb ", "  bbbbb ", "  bBbBb ", "  bBbBb ", "  bBbsb ", "  bBbBb ", "  bbbbb ", "  bBbBb "],
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
         BedIcon => ["", "b       ", "b       ", "bcc    b", "bccGgGgb", "bMMgGgGb", "bBBBBBBb", "b      b"],
         CrateIcon => ["", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB"],
@@ -669,15 +673,10 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let board = hash01(seed + 3, 0, y / 4);
             shade(rough([168, 130, 86], 0.07), if seam { 0.68 } else { 0.92 + 0.14 * board })
         }
+        // Upright boards.
         Door => {
-            let handle = (12..14).contains(&x) && (7..10).contains(&y);
-            let brace = y == 2 || y == 3 || y == 12 || y == 13;
-            match () {
-                _ if handle => [50, 46, 44],
-                _ if x % 4 == 3 => rough([84, 60, 38], 0.06),
-                _ if brace => rough([104, 76, 48], 0.06),
-                _ => rough([134, 98, 62], 0.08),
-            }
+            let board = hash01(seed + 3, x / 4, 0);
+            shade(rough([140, 100, 62], 0.08), if x % 4 == 3 { 0.6 } else { 0.88 + 0.2 * board })
         }
         Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),
         Char => rough([44, 38, 35], 0.3),
