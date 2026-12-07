@@ -57,6 +57,10 @@ pub struct Options {
     animals: Vec<(Kind, [f32; 5])>,
     /// Whether those are asleep.
     animals_asleep: bool,
+    /// Whether those are on whatever is highest there.
+    animals_on_top: bool,
+    /// How far over the ground those are in the air, if they are.
+    animals_up: Option<f32>,
     /// Dig a burrow for this kind near here, with one of them in it.
     burrow: Option<(Kind, (f32, f32))>,
 }
@@ -93,6 +97,8 @@ impl Options {
                         options.animals.push((Kind::named(kind)?, numbers));
                     }
                 }
+                "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
+                "--animals-up" => options.animals_up = Some(value.parse().ok()?),
                 "--animals-asleep" => options.animals_asleep = value.parse().ok()?,
                 "--burrow" => {
                     let (kind, at) = value.split_once(',')?;
@@ -270,8 +276,14 @@ pub fn take(options: &mut Options) {
             height(y) > 0.0 && height(y + 1) == 0.0
         });
         let y = ground.map_or(sim.player.pos.y, |y| y as f32 + sim.world.standing_height(cell_x, y, cell_z));
+        let y = if options.animals_on_top { sim.world.prepare(cell_x, cell_z).y } else { y };
         let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
         animal.asleep = options.animals_asleep;
+        if let Some(up) = options.animals_up {
+            // Not all with their wings at the same height.
+            (animal.pos.y, animal.airborne) = (animal.pos.y + up, 1.0 + x.abs());
+            animal.previous_pos = animal.pos;
+        }
         animal.yaw = yaw.to_radians();
         animal.health = health * kind.health();
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);

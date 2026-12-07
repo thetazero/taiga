@@ -3,6 +3,7 @@ mod common;
 use common::fetch;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
+use taiga_sim::generate;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
@@ -465,4 +466,78 @@ fn a_gate_opens_and_closes() {
         sim.tick(&Input { dig: sim.world.at(gate) == Some(Block::OpenGate), ..Default::default() });
     }
     assert_eq!(sim.inventory.count(Item::Block(Block::Gate)), 1);
+}
+
+/// Where there are trees, with nobody else around.
+fn forest() -> (Sim, Vec3) {
+    let mut sim = Sim::new(1, 4);
+    sim.animals.spawning = false;
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+    }
+    let start = sim.player.pos;
+    (sim, start)
+}
+
+/// Birds on the ground around a point.
+fn add_birds(sim: &mut Sim, kind: Kind, start: Vec3, distance: f32) {
+    for i in 0..8 {
+        let at = start.xz() + Vec2::from_angle(i as f32) * distance;
+        let ground = generate::ground(sim.world.seed(), at.x.floor() as i32, at.y.floor() as i32);
+        sim.animals.all.push(Animal::at(kind, Vec3::new(at.x, ground as f32 + 1.0, at.y)));
+    }
+}
+
+fn in_tree(sim: &Sim, pos: Vec3) -> bool {
+    let p = pos.floor().as_ivec3();
+    (1..=2).any(|dy| sim.world.at(p - IVec3::Y * dy).is_some_and(|b| b.is_leaves() || b.is_log()))
+}
+
+#[test]
+fn birds_fly_off_into_trees() {
+    for kind in [Kind::Grouse, Kind::Jay] {
+        let (mut sim, start) = forest();
+        sim.time = DAYTIME;
+        add_birds(&mut sim, kind, start, 1.5);
+        assert!(wait(&mut sim, 7));
+        let gone = |a: &&Animal| a.pos.distance(start) > 10.0 && a.airborne == 0.0 && in_tree(&sim, a.pos);
+        let gone = sim.animals.all.iter().filter(gone).count();
+        assert!(gone >= 6, "{kind:?} {gone}");
+    }
+}
+
+#[test]
+fn birds_sleep_in_trees() {
+    let (mut sim, start) = forest();
+    sim.time = NIGHT;
+    add_birds(&mut sim, Kind::Grouse, start, 9.0);
+    assert!(wait(&mut sim, 30));
+    let roosting = sim.animals.all.iter().filter(|a| a.asleep && in_tree(&sim, a.pos)).count();
+    assert!(roosting >= 6, "{roosting}");
+    // It stays there when it's loaded.
+    let loaded = Sim::load(&sim.save(), 4).unwrap();
+    assert!(loaded.animals.all.iter().zip(&sim.animals.all).all(|(a, b)| a.pos == b.pos && a.asleep == b.asleep));
+}
+
+#[test]
+fn birds_come_down_to_eat() {
+    let (mut sim, start) = forest();
+    sim.time = DAYTIME - 0.15 * DAY;
+    add_birds(&mut sim, Kind::Grouse, start, 12.0);
+    sim.animals.all.iter_mut().for_each(|a| a.food = 0.3);
+    assert!(wait(&mut sim, 90));
+    let fed = sim.animals.all.iter().filter(|a| a.food > 0.4).count();
+    assert!(fed >= 5, "{:?}", sim.animals.all.iter().map(|a| (a.food, a.pos - start)).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_grouse_can_be_speared() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    sim.inventory.add(Item::Spear, 1);
+    add(&mut sim, Kind::Grouse, feet, 0.0, -3.0);
+    sim.player.look(0.0, -0.45);
+    sim.tick(&Input { dig: true, ..Default::default() });
+    assert!(wait(&mut sim, 4));
+    assert!(sim.animals.all.is_empty());
+    assert_eq!(sim.drops.len(), 1);
 }
