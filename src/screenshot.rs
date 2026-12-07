@@ -46,8 +46,9 @@ pub struct Options {
     /// The inventory's recipe book, and where the cursor is, in pixels.
     book: Book,
     cursor: (f32, f32),
-    /// What they are, where, and which way they look, in degrees.
-    animals: Vec<(Kind, f32, f32, f32)>,
+    /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
+    /// ago they were hit.
+    animals: Vec<(Kind, [f32; 5])>,
 }
 
 impl Options {
@@ -71,9 +72,14 @@ impl Options {
                 "--snow" => options.snow = Some(value.parse().ok()?),
                 "--animals" => {
                     for animal in value.split(';') {
-                        let [kind, x, z, yaw] = animal.split(',').collect::<Vec<_>>()[..] else { return None };
-                        let place = (x.parse().ok()?, z.parse().ok()?, yaw.parse().ok()?);
-                        options.animals.push((Kind::named(kind)?, place.0, place.1, place.2));
+                        let (kind, rest) = animal.split_once(',')?;
+                        let numbers: Vec<f32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                        let numbers = match numbers[..] {
+                            [x, z, yaw] => [x, z, yaw, 1.0, 100.0],
+                            [x, z, yaw, health, since_hit] => [x, z, yaw, health, since_hit],
+                            _ => return None,
+                        };
+                        options.animals.push((Kind::named(kind)?, numbers));
                     }
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
@@ -195,7 +201,7 @@ pub fn take(options: &mut Options) {
         sim.vitals.warmth = warmth;
     }
     // Now, so that they're where they were put.
-    for &(kind, x, z, yaw) in &options.animals {
+    for &(kind, [x, z, yaw, health, since_hit]) in &options.animals {
         let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
         let near = sim.player.pos.y as i32;
         // The ground near the player's height, rather than the top of a tree.
@@ -206,6 +212,8 @@ pub fn take(options: &mut Options) {
         let y = ground.map_or(sim.player.pos.y, |y| y as f32 + sim.world.standing_height(cell_x, y, cell_z));
         let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
         animal.yaw = yaw.to_radians();
+        animal.health = health * kind.health();
+        (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
     }
     if let Some(up) = options.up {

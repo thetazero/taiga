@@ -127,7 +127,7 @@ struct BlockVertex {
     @location(4) @interpolate(perspective, centroid) level: vec2f,
     // How much falling snow hides it, 0 to 1. Too slow to find for each pixel.
     @location(5) @interpolate(perspective, centroid) veil: f32,
-    // Of smoke.
+    // Of smoke. Of animals, how much is red, 0 to 1.
     @location(6) @interpolate(flat) alpha: f32,
 }
 
@@ -209,6 +209,8 @@ fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32, veil: f32) -> vec3f {
 }
 
 const SUNLIGHT = vec3f(1.12, 1.06, 0.96);
+
+const BLOOD = vec3f(0.36, 0.012, 0.01);
 
 const FIRELIGHT = vec3f(1.2, 0.72, 0.34);
 // Enough to make out that there's something in the dark.
@@ -344,6 +346,9 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
     var rgb = color.rgb;
     if sheds && !fell {
         rgb = turned(rgb);
+    }
+    if hash(floor(in.uv * 16.0) + 3.5) < in.alpha {
+        rgb = mix(rgb, BLOOD, 0.8);
     }
     return Sampled(vec4f(shade(in, rgb * broken), 1.0), samples);
 }
