@@ -1,10 +1,12 @@
 mod common;
 
 use common::fetch;
-use glam::IVec3;
+use glam::{IVec3, Vec3};
+use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
-use taiga_sim::{Block, COALS, DAY, FADES, Input, Item, RECIPES, Sim, Weather};
+use taiga_sim::torches::Placed;
+use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, RECIPES, Sim, Weather};
 
 const EVENING: f32 = 18.0;
 
@@ -771,4 +773,80 @@ fn logs_point_away_from_what_they_are_placed_against() {
         fetch(&mut sim);
         assert_eq!(sim.inventory.count(Item::Block(upright)), 4, "it's the same item again");
     }
+}
+
+/// How warm a small closed cabin of planks is after two hours of a freezing night, once `fill` put something in its
+/// corner, with the player in it or not.
+fn cabin_with(inside: bool, fill: impl Fn(&mut Sim, IVec3)) -> f32 {
+    let mut sim = at_hour(23.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
+    if inside {
+        sim.player.pos = feet.as_vec3() + Vec3::new(1.5, 0.001, 1.5);
+    } else {
+        // On top of a pillar.
+        let top = feet + IVec3::new(12, 12, 0);
+        sim.world.set(top - IVec3::Y, Block::Stone);
+        open_above(&mut sim, top - IVec3::Y);
+        sim.player.pos = top.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    }
+    fill(&mut sim, feet);
+    for _ in 0..(2.0 / 24.0 * DAY * 60.0) as u32 {
+        sim.vitals = Default::default();
+        sim.tick(&Input::default());
+    }
+    assert!(sim.heat.outdoors < -8.0, "{}", sim.heat.outdoors);
+    sim.heat.room_temperature(feet).expect("something warm is in there")
+}
+
+fn animals(kind: Kind, count: usize) -> impl Fn(&mut Sim, IVec3) {
+    move |sim, feet| {
+        for _ in 0..count {
+            sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::new(1.5, 0.0, 1.5)));
+        }
+    }
+}
+
+fn torch(sim: &mut Sim, feet: IVec3) {
+    sim.world.set(feet, Block::LitTorch);
+    sim.torches.insert(feet, Placed { left: 240.0, lit: true });
+}
+
+#[test]
+fn torches_the_player_and_animals_give_heat() {
+    // Next to nothing, but the cabin is simulated.
+    let empty = cabin_with(false, animals(Kind::Rat, 1));
+    let [hare, deer, deers] = [(Kind::Hare, 1), (Kind::Deer, 1), (Kind::Deer, 4)]
+        .map(|(kind, count)| cabin_with(false, animals(kind, count)) - empty);
+    let player = cabin_with(true, |_, _| ()) - empty;
+    let torch = cabin_with(false, torch) - empty;
+    let held = cabin_with(true, |sim, _| {
+        sim.inventory.add(LIT_TORCH, 1);
+    }) - empty;
+    let fire = cabin_with(false, light_fire) - empty;
+    let numbers = format!(
+        "empty {empty}, hare +{hare}, player +{player}, deer +{deer}, 4 deer +{deers}, torch +{torch}, \
+         player with torch +{held}, fire +{fire}"
+    );
+    // Shown by `--nocapture`.
+    println!("{numbers}");
+    assert!(0.0 < hare && hare < player && 1.0 < player && player < deer && deer < deers, "{numbers}");
+    assert!(torch > deer && held > torch && fire > 3.0 * torch, "{numbers}");
+    // A pen keeps them warmer, but it's no match for a fire.
+    assert!(deers > 3.0 && deers < fire, "{numbers}");
+}
+
+#[test]
+fn unlit_torches_and_fish_give_no_heat() {
+    let rat = || animals(Kind::Rat, 1);
+    let empty = cabin_with(false, rat());
+    let unlit = cabin_with(false, |sim, feet| {
+        rat()(sim, feet);
+        sim.world.set(feet, Block::Torch);
+        sim.torches.insert(feet, Placed { left: 240.0, lit: false });
+    });
+    let fish = cabin_with(false, |sim, feet| {
+        rat()(sim, feet);
+        animals(Kind::Perch, 1)(sim, feet);
+    });
+    assert!((unlit - empty).abs() < 0.2 && (fish - empty).abs() < 0.2, "{empty} {unlit} {fish}");
 }
