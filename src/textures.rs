@@ -116,12 +116,12 @@ enum Layer {
 
 use Layer::*;
 
-/// After `LAYERS` come the rest of the pictures of planks.
-pub const LAYER_COUNT: u32 = LAYERS.len() as u32 + (BOARDS * BOARDS - 1) as u32;
+/// After `LAYERS` come the rest of the pictures of planks, then of clay.
+pub const LAYER_COUNT: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 2;
 
-/// Boards run on from block to block, so planks have a picture for each of this many blocks across and down, after
-/// which they repeat.
-const BOARDS: i32 = 4;
+/// The boards of planks and the cracks in clay run on from block to block, so those have a picture for each of this
+/// many blocks across and down, after which they repeat.
+const RUN: i32 = 4;
 
 /// In order.
 const LAYERS: [Layer; 104] = [
@@ -298,12 +298,17 @@ pub fn layer(block: Block, up: i32) -> u8 {
     layer as u8
 }
 
-/// The texture of planks that are so many blocks across and down a wall or floor.
-pub fn planks(across: i32, down: i32) -> u8 {
-    match down.rem_euclid(BOARDS) * BOARDS + across.rem_euclid(BOARDS) {
-        0 => Planks as u8,
-        i => LAYERS.len() as u8 + i as u8 - 1,
-    }
+/// The texture of a block that is so many blocks across and down a wall or floor, if it runs on from block to block.
+pub fn running(block: Block, across: i32, down: i32) -> Option<u8> {
+    let (first, rest) = match block {
+        Block::Planks => (Planks, LAYERS.len() as i32),
+        Block::Clay => (Clay, LAYERS.len() as i32 + RUN * RUN - 1),
+        _ => return None,
+    };
+    Some(match down.rem_euclid(RUN) * RUN + across.rem_euclid(RUN) {
+        0 => first as u8,
+        i => (rest + i - 1) as u8,
+    })
 }
 
 /// The top of low bushes.
@@ -508,11 +513,13 @@ type Image = Vec<[u8; 4]>;
 /// Every layer, each with its mip levels from largest to smallest.
 pub fn paint() -> Vec<Vec<Image>> {
     let size = SIZE as i32;
-    let planks = (1..BOARDS * BOARDS).map(|i| (Planks, i % BOARDS * size, i / BOARDS * size));
+    let running = [Planks, Clay]
+        .into_iter()
+        .flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
     LAYERS
         .iter()
         .map(|&layer| (layer, 0, 0))
-        .chain(planks)
+        .chain(running)
         .map(|(layer, left, top)| {
             let pixels = (0..size * size).map(|i| pixel(layer, left + i % size, top + i / size));
             let mut mips = vec![pixels.collect::<Image>()];
@@ -663,10 +670,10 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     covering.min_by_key(|&(is_tip, _)| is_tip).map(|(_, color)| color)
 }
 
-/// Rounded tufts, so many across: how far it is from the middle of one, 0 to 1 in the gaps, and a
+/// Rounded tufts, so many across so many blocks: how far it is from the middle of one, 0 to 1 in the gaps, and a
 /// random number for it. Seamless from block to block.
-fn tufts(seed: u32, x: i32, y: i32, across: i32) -> (f32, f32) {
-    let size = SIZE as f32 / across as f32;
+fn tufts(seed: u32, x: i32, y: i32, across: i32, blocks: i32) -> (f32, f32) {
+    let size = (SIZE as i32 * blocks) as f32 / across as f32;
     let (cell_x, cell_y) = ((x as f32 / size) as i32, (y as f32 / size) as i32);
     let mut nearest = (f32::MAX, 0.0);
     for (cx, cy) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cell_x + dx, cell_y + dy))) {
@@ -681,11 +688,11 @@ fn tufts(seed: u32, x: i32, y: i32, across: i32) -> (f32, f32) {
     (nearest.0.min(1.0), nearest.1)
 }
 
-/// Rough-sawn boards of all widths and lengths, over `BOARDS` blocks each way. Each block is whole boards high.
+/// Rough-sawn boards of all widths and lengths, over `RUN` blocks each way. Each block is whole boards high.
 fn boards(seed: u32, x: i32, y: i32) -> [u8; 3] {
-    const ACROSS: i32 = BOARDS * SIZE as i32;
+    const ACROSS: i32 = RUN * SIZE as i32;
     /// Where the boards of each block start, from its top, and where the last one ends.
-    const TOPS: [[i32; 4]; BOARDS as usize] = [[0, 5, 11, 16], [0, 6, 10, 16], [0, 4, 11, 16], [0, 6, 11, 16]];
+    const TOPS: [[i32; 4]; RUN as usize] = [[0, 5, 11, 16], [0, 6, 10, 16], [0, 4, 11, 16], [0, 6, 11, 16]];
     let (block, y_in_block) = (y / SIZE as i32, y % SIZE as i32);
     let tops = TOPS[block as usize];
     let i = (0..3).rev().find(|&i| tops[i] <= y_in_block).unwrap_or(0);
@@ -816,18 +823,18 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         }
         NeedlesSide => over_dirt(NeedlesTop),
         MossTop => {
-            let (gap, tuft) = tufts(seed, x, y, 3);
+            let (gap, tuft) = tufts(seed, x, y, 3, 1);
             shade(rough([64, 82, 52], 0.2), (1.06 - 0.26 * gap) * (0.94 + 0.12 * tuft))
         }
         LichenTop => {
             // With moss in between.
-            let (gap, tuft) = tufts(seed, x, y, 5);
+            let (gap, tuft) = tufts(seed, x, y, 5, 1);
             let color = if tuft * 0.3 + fine * 0.7 < 0.3 { [72, 88, 58] } else { [114, 126, 102] };
             shade(rough(color, 0.12), 1.08 - 0.25 * gap)
         }
         LichenSide => over_dirt(LichenTop),
         BogMossTop => {
-            let (gap, tuft) = tufts(seed, x, y, 3);
+            let (gap, tuft) = tufts(seed, x, y, 3, 1);
             let color = if tuft * 0.4 + fine * 0.6 < 0.3 { [104, 80, 56] } else { [96, 92, 54] };
             shade(rough(color, 0.2), 1.06 - 0.16 * gap)
         }
@@ -886,7 +893,13 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let wet = hash01(seed + 3, x / 4, y / 3);
             shade(rough([74, 58, 46], 0.1), 0.85 + 0.3 * wet)
         }
-        Clay => rough([134, 131, 126], 0.06),
+        Clay => {
+            // Smooth, with cracks from drying between flat pieces.
+            let piece = |x, y| tufts(seed, x, y, 6, RUN).1;
+            let here = piece(x, y);
+            let cracked = (piece(x + 1, y) != here || piece(x, y + 1) != here) && hash01(seed + 3, x / 4, y / 4) < 0.8;
+            shade(rough([140, 108, 86], 0.035), if cracked { 0.8 } else { 0.97 + 0.06 * here })
+        }
         RockSalt => {
             // In layers, with a few crystals that glint.
             let layers = hash01(seed + 3, 0, (y + (hash01(seed + 4, x / 4, 0) * 2.0) as i32) % 16 / 2);
