@@ -161,6 +161,21 @@ impl Kind {
         }
     }
 
+    /// The heat it gives off, per second. See `heat::PLAYER_HEAT`.
+    pub fn heat(self) -> f32 {
+        match self {
+            // It's as cold as the water.
+            Kind::Perch => 0.0,
+            Kind::Jay | Kind::Chipmunk => 0.3,
+            Kind::Rat => 0.6,
+            Kind::Grouse => 1.5,
+            Kind::Hare => 3.0,
+            Kind::Wolf => 20.0,
+            Kind::Deer => 40.0,
+            Kind::Bear => 65.0,
+        }
+    }
+
     /// A jay is too small to have any worth taking.
     fn meat(self) -> (Item, u32) {
         let (meat, count) = match self {

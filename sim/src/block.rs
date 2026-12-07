@@ -96,7 +96,7 @@ blocks! {
     BedHeadEast = "head of a bed to the east",
     BedHeadSouth = "head of a bed to the south",
     BedHeadWest = "head of a bed to the west",
-    /// For food. What's in it is in `Sim::crates`.
+    /// Holds one kind of anything. What's in it is in `Sim::crates`.
     Crate = "crate",
     /// Rawhide in a frame. Light gets through, but it can't be seen through.
     Window = "rawhide window",
@@ -439,8 +439,8 @@ impl Block {
         self.is_fence() || self == Block::OpenGate
     }
 
-    /// Whether food can be put in or on it.
-    pub fn holds_food(self) -> bool {
+    /// Whether things can be put in or on it.
+    pub fn holds_things(self) -> bool {
         matches!(self, Block::Crate | Block::Rack)
     }
 
@@ -514,7 +514,7 @@ impl Block {
     /// and racks open, mounds in the open, and ice is clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
         let thin = self.is_dug_out() || self.is_fence() || self.is_thin_log() || self.is_shed();
-        self.is_solid() && !thin && self.bed().is_none() && !self.holds_food() && !self.is_ice()
+        self.is_solid() && !thin && self.bed().is_none() && !self.holds_things() && !self.is_ice()
     }
 
     /// Whether it makes a difference to the light around if one becomes the other.

@@ -447,7 +447,7 @@ impl Inventory {
         true
     }
 
-    /// Take as much of a food, or of hides, as that, or all there is.
+    /// Take as much of something as that, or all there is.
     pub(crate) fn take_food(&mut self, item: Item, most: u32) -> Vec<Batch> {
         let count = self.count(item).min(most);
         let batches = match self.food.get(&item) {
@@ -534,10 +534,14 @@ impl Inventory {
         self.swap(self.selected, OFF_HAND);
     }
 
+    /// Forget how often the tool that's being used has been, because it's going elsewhere. Returns it.
+    pub(crate) fn take_wear(&mut self, tool: Item) -> u32 {
+        self.in_use(tool).map_or(0, |i| std::mem::take(&mut self.worn[i]))
+    }
+
     /// Take the tool or torch that's being used. Returns how often it has been.
     pub(crate) fn take_used(&mut self, tool: Item) -> Option<u32> {
-        let i = self.in_use(tool)?;
-        let uses = std::mem::take(&mut self.worn[i]);
+        let uses = self.take_wear(tool);
         self.take(tool, 1).then_some(uses)
     }
 

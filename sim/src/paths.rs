@@ -38,7 +38,7 @@ fn is_hard(block: Block) -> bool {
     block.is_log()
         || block.is_fence()
         || block.bed().is_some()
-        || block.holds_food()
+        || block.holds_things()
         || block.is_stairs()
         || block.is_ice()
         || matches!(block, Block::Stone | Block::RockSalt | Block::Planks | Block::Door | Block::DoorTop)

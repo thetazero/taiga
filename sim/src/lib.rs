@@ -63,6 +63,7 @@ pub use vitals::Vitals;
 pub use world::World;
 
 use glam::IVec3;
+use heat::Warm;
 use std::collections::HashMap;
 
 /// Simulation steps per second.
@@ -234,8 +235,9 @@ impl Sim {
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
             let weather = self.weather();
+            let warm: Vec<_> = self.warm().collect();
             let fires = self.fires.keys().copied();
-            self.heat.tick(&self.world, head, fires, &weather, HEAT_TICKS as f32 * TICK);
+            self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
             self.warm_water();
             for &fire in self.fires.keys() {
                 self.world.melt_near(fire, self.ticks / HEAT_TICKS);
@@ -364,6 +366,21 @@ impl Sim {
             }
             block != Block::Campfire
         });
+    }
+
+    /// What gives off heat, besides fires.
+    fn warm(&self) -> impl Iterator<Item = Warm> {
+        let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
+        let player = (head, heat::PLAYER_HEAT + heat::TORCH_HEAT * self.held_flame());
+        let torches = self.torches.iter().map(|(&p, t)| (p, heat::TORCH_HEAT * t.flame()));
+        let warm = std::iter::once(player).chain(torches);
+        let warm = warm.map(|(pos, heat)| Warm { pos, heat, in_burrow: false });
+        let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
+            let pos = (a.pos + glam::Vec3::Y * a.kind.size().1 / 2.0).floor().as_ivec3();
+            let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
+            Warm { pos, heat: a.kind.heat(), in_burrow }
+        });
+        warm.chain(animals).filter(|w| w.heat > 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.

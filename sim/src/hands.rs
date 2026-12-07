@@ -1,7 +1,7 @@
 //! What the player does with their hands: dig, till, pick, place, eat and tend fires.
 
 use crate::chunk::HEIGHT;
-use crate::food::{Batch, HANDFUL};
+use crate::food::{ARMFUL, Batch, HANDFUL};
 use crate::item::{Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
 use crate::noise::hash;
@@ -48,7 +48,7 @@ pub struct Hands {
     dig_held: bool,
     /// Seconds that a spear has been held ready to throw, if it is.
     aim: Option<f32>,
-    /// The crate or rack that food is being taken from, for as long as the button is held.
+    /// The crate or rack that things are being taken from, for as long as the button is held.
     taking_from: Option<IVec3>,
     /// Whether a birch was peeled, for as long as the button is held.
     peeled: bool,
@@ -341,12 +341,15 @@ impl Sim {
             (self.hands.digging, self.hands.progress) = (Some(pos), notch.map_or(0.0, |n| n.progress));
             self.hands.with = tool_in_hand;
         }
+        // A crate has to be emptied first.
+        let stays = buried == 0 && self.is_full_crate(pos);
         let time = match (with, fells) {
+            _ if stays => f32::INFINITY,
             (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
             (Some((_, time)), None) => time,
             (None, _) => by_hand,
         };
-        if time.is_infinite() {
+        if time.is_infinite() && !stays {
             self.hands.needs = tool.map(|t| t.0);
         }
         let sounds_like = if buried > 0 { Block::Snow1 } else { block };
@@ -425,11 +428,9 @@ impl Sim {
             pos.y -= 1;
             block = bottom;
         }
-        let mut given: Vec<_> =
+        let given: Vec<_> =
             drops(block, pos).into_iter().map(|(item, count)| (item, Batch { rot: 0.0, count })).collect();
-        if let Some(stored) = self.crates.remove(&pos) {
-            given.extend(stored.pile.batches().iter().map(|&batch| (stored.item, batch)));
-        }
+        self.spill(pos);
         // Over all of a door.
         let above = self.world.door_at(pos).map_or(pos, |other| pos.max(other)) + IVec3::Y;
         let left = match (block.snow(), block.snowy_grass()) {
@@ -475,7 +476,7 @@ impl Sim {
                 }
                 return;
             }
-            if block.holds_food() && self.world.buried(pos) < 8 {
+            if block.holds_things() && self.world.buried(pos) < 8 {
                 return self.use_stored(pos, block, pressed);
             }
             if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
@@ -585,18 +586,19 @@ impl Sim {
         true
     }
 
-    /// Put the food or hides in hand in a crate or on a rack, or else take some: more as long as the button is held.
+    /// Put what's in hand in a crate or on a rack, or else take some: more as long as the button is held.
     fn use_stored(&mut self, p: IVec3, block: Block, pressed: bool) {
         if pressed {
             self.hands.taking_from = None;
-            if self.store_food(p) {
+            if self.store(p) {
                 return self.block_noise(Sound::Place, block, p);
             }
             // What's taken may end up in hand, and shouldn't go back in.
             self.hands.taking_from = Some(p);
             self.hands.until_next_use = TAKE_MORE;
         }
-        if self.hands.taking_from == Some(p) && self.take_stored(p, HANDFUL) {
+        let part = self.crates.get(&p).filter(|_| !pressed).map_or(0, |s| s.pile.count() / ARMFUL);
+        if self.hands.taking_from == Some(p) && self.take_stored(p, HANDFUL.max(part)) {
             self.block_noise(Sound::Place, block, p);
         }
     }
@@ -685,7 +687,7 @@ impl Sim {
         let Some((target, at)) = self.target().and_then(|t| Some((t, self.world.at(t.pos)?))) else {
             return Vec::new();
         };
-        let opens = (at.toggled().is_some() || at.holds_food()) && self.world.buried(target.pos) < 8;
+        let opens = (at.toggled().is_some() || at.holds_things()) && self.world.buried(target.pos) < 8;
         // It's used instead.
         if opens || at.bed().is_some() || at.is_campfire() || at.torch().is_some() || at.is_litter() || at.is_picked() {
             return Vec::new();

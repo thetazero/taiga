@@ -3,27 +3,30 @@
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex};
 use crate::models::Model;
+use crate::spear;
 use glam::{Mat3, Quat, Vec3};
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::noise::hash01;
-use taiga_sim::{Drop, Sim};
+use taiga_sim::{Drop, Item, Sim};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 64.0;
 /// How big a block is, and a picture.
 pub const BLOCK: f32 = 0.28;
 const PICTURE: f32 = 0.5;
-/// How big a spear that flies or sticks in the ground is, and how deep it's in there.
-const SPEAR: f32 = 0.9;
+/// How deep a spear sticks in the ground.
 const STUCK: f32 = 0.15;
-/// How close a spear isn't drawn yet.
-const JUST_THROWN: f32 = 1.6;
+/// How close the tip of one that flies isn't drawn yet.
+const JUST_THROWN: f32 = spear::LENGTH + 0.5;
 
 /// Where they are, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     // One that was just thrown would be all that's seen.
-    let seen = |d: &&Drop| d.pos.distance(eye) < SEEN && !(d.flying && d.pos.distance(eye) < JUST_THROWN);
+    let seen = |d: &&Drop| {
+        let far = d.previous_pos.lerp(d.pos, t).distance(eye);
+        far < SEEN && !(d.flying && far < JUST_THROWN)
+    };
     for drop in sim.drops.iter().filter(seen) {
         paint_one(&mut out, sim, lights, drop, t);
     }
@@ -34,14 +37,22 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
     let pos = drop.previous_pos.lerp(drop.pos, t);
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
-    let model = Model::of(drop.item);
-    if let Some(way) = drop.points {
-        // Its tip is at the top right of the picture.
-        let turn = Quat::from_rotation_arc(Vec3::new(1.0, 1.0, 0.0).normalize(), way);
-        let tip = if drop.flying { pos } else { pos + way * STUCK };
-        model.paint(out, lit, |p| tip + turn * (p - Vec3::new(0.5, 0.5, 0.0)) * SPEAR);
+    if drop.item == Item::Spear {
+        let (way, tip) = match drop.points {
+            Some(way) if drop.flying => (way, pos),
+            Some(way) => (way, pos + way * STUCK),
+            // Lying flat.
+            None => {
+                let middle = pos + Vec3::Y * (spear::THICK + 0.01);
+                let way = way_to_lie(sim, middle, drop.yaw);
+                (way, middle + way * spear::LENGTH / 2.0)
+            }
+        };
+        let turn = Quat::from_rotation_arc(Vec3::Y, way);
+        spear::paint(out, lit, |p| tip + turn * p);
         return;
     }
+    let model = Model::of(drop.item);
     // A heap looks like one.
     let shown = match drop.batch.count {
         1 => 1,
@@ -68,4 +79,20 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
         };
         model.paint(out, lit, |p| base + turn * p * scale + Vec3::Y * (height + 0.005));
     }
+}
+
+/// Which way a spear lies, as close to `yaw` as it can so that it isn't hidden in a wall or a bank.
+fn way_to_lie(sim: &Sim, middle: Vec3, yaw: f32) -> Vec3 {
+    let hidden = |way: &Vec3| {
+        let is_hidden = |along: &f32| {
+            let p = middle + *way * *along * spear::LENGTH;
+            let cell = p.floor().as_ivec3();
+            p.y < cell.y as f32 + sim.world.standing_height(cell.x, cell.y, cell.z)
+        };
+        [-0.5, -0.35, -0.2, 0.2, 0.35, 0.5].iter().filter(|along| is_hidden(along)).count()
+    };
+    // The first of the best.
+    let turns = [0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0];
+    let ways = turns.map(|turn| Quat::from_rotation_y(yaw + turn * PI / 8.0) * Vec3::X);
+    ways.into_iter().min_by_key(hidden).unwrap_or(Vec3::X)
 }

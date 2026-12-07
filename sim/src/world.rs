@@ -54,6 +54,8 @@ pub struct World {
     pub(crate) notches: HashMap<IVec3, Notch>,
     /// Where something may not be held up anymore.
     pub(crate) disturbed: HashSet<ChunkPos>,
+    /// The weight of what's in crates and on racks, as of `Sim::weigh_stored`.
+    pub(crate) stored: HashMap<IVec3, f32>,
     /// What animals ate.
     pub(crate) forage: Forage,
 }
@@ -131,6 +133,7 @@ impl World {
             air_over_water: HashMap::new(),
             notches: HashMap::new(),
             disturbed: HashSet::new(),
+            stored: HashMap::new(),
             forage: Forage::default(),
         }
     }

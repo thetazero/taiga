@@ -254,7 +254,8 @@ fn held_torches_scare_wolves() {
             sim.world.set(feet + IVec3::new(x, -1, z), Block::Stone);
             (0..30).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Air));
         }
-        // Over the wolves and the player, so that no rain gets to it.
+        // Over the wolves and the player, so that no rain gets to it. Nothing holds it up.
+        sim.collapses = false;
         for (x, z) in (-20..=20).flat_map(|x| (-20..=20).map(move |z| (x, z))) {
             sim.world.set(feet + IVec3::new(x, 5, z), Block::Stone);
         }

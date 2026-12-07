@@ -197,7 +197,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [150, 0, 0, (pain * 110.0) as u8]);
     }
     vitals(&mut ui, sim);
-    air(&mut ui, sim);
+    time_and_air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     hotbar(&mut ui, sim, &layout, open, stored.is_none());
     if let Some((block, stored)) = stored {
@@ -402,10 +402,12 @@ fn weight(ui: &mut Painter, sim: &Sim, y: f32) {
     ui.rect(left + notch, y - 1.0, 1.0, 10.0, WHITE);
 }
 
-/// How warm the air around the player is, in the top right corner.
-fn air(ui: &mut Painter, sim: &Sim) {
+/// The time of day, and how warm the air around the player is, in the top right corner.
+fn time_and_air(ui: &mut Painter, sim: &Sim) {
+    // To ten minutes, which take a few seconds: single ones would flicker by.
+    let tens = (sim.hour() * 6.0) as u32 % (24 * 6);
     // A whole number, so that it's never -0.
-    let text = format!("{}°C", sim.heat.air().round() as i32);
+    let text = format!("{:02}:{}0  {}°C", tens / 6, tens % 6, sim.heat.air().round() as i32);
     let width = text.chars().count() as f32 * LETTER;
     let x = ui.size.x - width - 11.0;
     ui.rect(x - 5.0, 6.0, width + 10.0, 18.0, SHADE);
@@ -505,8 +507,9 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
 
 /// What's in a crate or on a rack, above the hotbar.
 fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
-    // Hides don't go bad.
-    let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { &[] };
+    // Tools wear, and only food goes bad.
+    let worn = stored.wear();
+    let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { worn.batches() };
     let becoming = stored.becoming().filter(|_| block == Block::Rack);
     let title = format!("{} {}", stored.pile.count(), stored.item.name());
     let left = 30.0;

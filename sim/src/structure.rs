@@ -2,7 +2,8 @@
 //! sideways multiplies the load, like a lever. It's the same for what was built, dug and generated.
 //!
 //! Blocks on top of each other are a run, which holds together. One that goes all the way down is grounded, and
-//! others hang on to the runs beside them. The closer those are to a grounded one, the more they hold.
+//! others hang on to the runs beside them. They share what they carry between all of those, like a net that sags: the
+//! stress is how far it does, so it's the most in the middle of a roof and at the tip of a beam.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::food::Batch;
@@ -19,9 +20,13 @@ pub(crate) const LAYER: f32 = 0.1;
 /// How much more a block carries on top of it than sideways.
 const UPRIGHT: f32 = 60.0;
 /// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
-pub const REACH: i32 = 9;
-/// Runs share what they carry between ways to the ground that differ by less than this, in blocks.
-const SHARES: f32 = 0.3;
+pub const REACH: i32 = 11;
+/// How often to have loads settle, at most. Only what's about to fall anyway takes that long.
+const SWEEPS: u32 = 300;
+/// How much farther than needed to go each time, to get there sooner.
+const HURRY: f32 = 1.6;
+/// They've settled when stresses change by less than this.
+const SETTLED: f32 = 3e-5;
 /// Ticks between looking at places where something changed.
 const CHECK_TICKS: u32 = 6;
 /// Seconds that something creaks before it falls: the first block, and those after it.
@@ -104,9 +109,6 @@ struct Run {
     links: Vec<Link>,
     /// How far it is to the ground, sideways.
     reach: f32,
-    /// What it carries, itself included, and that times how far off it is.
-    load: f32,
-    moment: f32,
     stress: f32,
 }
 
@@ -161,6 +163,7 @@ impl<'a> Frame<'a> {
         }
         frame.link();
         frame.find_ground();
+        frame.settle();
         frame.pass_loads();
         frame
     }
@@ -174,8 +177,7 @@ impl<'a> Frame<'a> {
         let mut add = |bottom: i32, top: i32, grounded: bool| {
             let reach = if grounded { 0.0 } else { f32::INFINITY };
             let links = Vec::new();
-            let (load, moment, stress) = (0.0, 0.0, 0.0);
-            runs.push(Run { x, z, bottom, top, grounded, links, reach, load, moment, stress });
+            runs.push(Run { x, z, bottom, top, grounded, links, reach, stress: 0.0 });
         };
         let Some(chunk) = self.world.chunk(ChunkPos::of_block(x, z)) else {
             // Whatever is there, it holds.
@@ -291,38 +293,94 @@ impl<'a> Frame<'a> {
         }
     }
 
-    /// Pass what each carries on to what holds it, from the farthest to the ground.
+    /// Find how far each run sags, with what it carries passed on to those beside it that sag less. Past a link, that's
+    /// by the load times the lever, for its strength.
+    fn settle(&mut self) {
+        let hangs = |run: &Run| !run.grounded && run.reach.is_finite();
+        let mut order: Vec<usize> = (0..self.runs.len()).filter(|&i| hangs(&self.runs[i])).collect();
+        order.sort_by(|&a, &b| self.runs[a].reach.total_cmp(&self.runs[b].reach));
+        // For each run, those beside it, with how stiffly they hold it and it holds them.
+        let mut beside: Vec<Vec<(usize, f32, f32)>> = vec![Vec::new(); self.runs.len()];
+        for &i in &order {
+            for link in self.runs[i].links.iter().filter(|l| self.runs[l.to].reach.is_finite()) {
+                let stiffness = link.strength / link.lever;
+                for (run, other, held, holds) in [(i, link.to, stiffness, 0.0), (link.to, i, 0.0, stiffness)] {
+                    // The ground stays where it is.
+                    let holds = if self.runs[other].grounded { held } else { holds };
+                    match beside[run].iter_mut().find(|b| b.0 == other) {
+                        Some(b) => (b.1, b.2) = (b.1 + held, b.2 + holds),
+                        None => beside[run].push((other, held, holds)),
+                    }
+                }
+            }
+        }
+        let weights: Vec<f32> = order.iter().map(|&i| self.weight(&self.runs[i])).collect();
+        // Each starts out with something lower to rest on.
+        let mut sag: Vec<f32> = self.runs.iter().map(|r| if hangs(r) { r.reach * 0.01 } else { 0.0 }).collect();
+        let mut unsettled = vec![true; self.runs.len()];
+        // Others might go back and forth if hurried.
+        let even: Vec<bool> = beside.iter().map(|b| b.iter().all(|b| b.1 == b.2)).collect();
+        for _ in 0..SWEEPS {
+            let mut done = true;
+            for (&i, &weight) in order.iter().zip(&weights) {
+                if !std::mem::take(&mut unsettled[i]) {
+                    continue;
+                }
+                let mut next = sag[i];
+                for _ in 0..4 {
+                    let (mut pull, mut stiffness) = (weight, 0.0);
+                    for &(other, held, holds) in &beside[i] {
+                        let k = if sag[other] < next { held } else { holds };
+                        pull += k * sag[other];
+                        stiffness += k;
+                    }
+                    let before = next;
+                    next = if stiffness > 0.0 {
+                        pull / stiffness
+                    } else {
+                        // All that could hold it sags more.
+                        let held = beside[i].iter().filter(|b| b.1 > 0.0).map(|b| sag[b.0] + weight / b.1);
+                        held.fold(f32::INFINITY, f32::min)
+                    };
+                    // What holds it may be what it held.
+                    if even[i] || (next - before).abs() < SETTLED {
+                        break;
+                    }
+                }
+                if even[i] {
+                    next = (sag[i] + HURRY * (next - sag[i])).max(0.0);
+                }
+                if (next - sag[i]).abs() > SETTLED * (1.0 + next) {
+                    done = false;
+                    unsettled[i] = even[i];
+                    beside[i].iter().for_each(|b| unsettled[b.0] = true);
+                }
+                sag[i] = next;
+            }
+            if done {
+                break;
+            }
+        }
+        for i in order {
+            self.runs[i].stress = sag[i];
+        }
+    }
+
+    /// Pass what hangs on to what holds it, down to the ground.
     fn pass_loads(&mut self) {
         self.holds = vec![Vec::new(); self.runs.len()];
         // What grounded runs carry, and how high up.
         let mut carried: Vec<(usize, i32, f32)> = Vec::new();
-        let mut order: Vec<usize> =
-            (0..self.runs.len()).filter(|&i| !self.runs[i].grounded && self.runs[i].reach.is_finite()).collect();
-        order.sort_by(|&a, &b| self.runs[b].reach.total_cmp(&self.runs[a].reach));
-        for i in order {
-            let run = &self.runs[i];
-            let load = run.load + self.weight(run);
-            let holds = |l: &&Link| {
-                let reach = self.runs[l.to].reach;
-                reach < run.reach - 0.001 && reach + l.lever <= run.reach + SHARES
-            };
-            let links: Vec<(usize, f32, f32)> =
-                run.links.iter().filter(holds).map(|l| (l.to, l.lever, l.strength)).collect();
-            let strength: f32 = links.iter().map(|l| l.2).sum();
-            let (bottom, moment) = (run.bottom, run.moment);
-            let mut all = 0.0;
-            for (to, lever, part) in links {
-                let share = part / strength;
-                let passed = share * (moment + load * lever);
-                all += passed;
-                self.holds[to].push(i);
-                self.runs[to].moment += passed;
-                self.runs[to].load += share * load;
-                if self.runs[to].grounded {
-                    carried.push((to, bottom, share * load));
+        for (i, run) in self.runs.iter().enumerate().filter(|(_, r)| !r.grounded && r.reach.is_finite()) {
+            for link in run.links.iter().filter(|l| self.runs[l.to].reach.is_finite()) {
+                let other = &self.runs[link.to];
+                if other.grounded {
+                    carried.push((link.to, run.bottom, run.stress * link.strength / link.lever));
+                }
+                if other.grounded || other.stress < run.stress {
+                    self.holds[link.to].push(i);
                 }
             }
-            (self.runs[i].load, self.runs[i].stress) = (load, all / strength);
         }
         carried.sort_unstable_by_key(|c| (c.0, -c.1));
         for parts in carried.chunk_by(|a, b| a.0 == b.0) {
@@ -333,7 +391,7 @@ impl<'a> Frame<'a> {
                     load += part.2;
                 }
                 let Some((weight, strength)) = self.at(run.cell(y)).bearing() else { continue };
-                load += weight;
+                load += weight + self.stored(run.cell(y));
                 if parts_left.len() < parts.len() {
                     let here = load / (strength * UPRIGHT);
                     self.upright.push((run.cell(y), here));
@@ -348,7 +406,12 @@ impl<'a> Frame<'a> {
         // Snow lies on stairs in the same cell.
         let on_top = run.top + i32::from(!self.at(run.cell(run.top)).is_stairs());
         let snow = self.world.snow_at(run.cell(on_top)).map_or(0.0, |(layers, _)| f32::from(layers) * LAYER);
-        self.cells(run).map(|(_, b)| b.weight()).sum::<f32>() + snow
+        self.cells(run).map(|(p, b)| b.weight() + self.stored(p)).sum::<f32>() + snow
+    }
+
+    /// The weight of what's in a crate or on a rack.
+    fn stored(&self, p: IVec3) -> f32 {
+        self.world.stored.get(&p).copied().unwrap_or(0.0)
     }
 
     /// Of a run, the block that doesn't hold up any others: of a thick ceiling, that's the lowest.
@@ -366,7 +429,10 @@ impl<'a> Frame<'a> {
             self.runs.iter().map(|run| if run.reach.is_finite() { run.stress } else { f32::INFINITY }).collect();
         let mut order: Vec<usize> = (0..self.runs.len()).filter(|&i| !self.holds[i].is_empty()).collect();
         // From the ground up.
-        order.sort_by(|&a, &b| self.runs[a].reach.total_cmp(&self.runs[b].reach));
+        order.sort_by(|&a, &b| {
+            let [a, b] = [a, b].map(|i| &self.runs[i]);
+            b.grounded.cmp(&a.grounded).then(a.stress.total_cmp(&b.stress))
+        });
         for i in order {
             for &held in &self.holds[i] {
                 most[held] = most[held].max(most[i]);
@@ -375,8 +441,8 @@ impl<'a> Frame<'a> {
         most
     }
 
-    /// The stress of each block in the chunk that's under any. What hangs is as bad off as what it rests on, because
-    /// it's what falls if that gives way, and what to prop up or shovel off to relieve it.
+    /// The stress of each block in the chunk that's under any. What hangs is at least as bad off as what it rests on,
+    /// because it's what falls if that gives way.
     fn stresses(&self) -> HashMap<IVec3, f32> {
         let here = |p: IVec3| ChunkPos::of_block(p.x, p.z) == self.pos;
         let mut out: HashMap<IVec3, f32> = self.upright.iter().copied().filter(|(p, _)| here(*p)).collect();
@@ -388,6 +454,18 @@ impl<'a> Frame<'a> {
             out.extend(self.cells(run).map(|(p, _)| p).chain(snow).map(|p| (p, most)));
         }
         out
+    }
+
+    /// A run, and everything that rests on it.
+    fn resting_on(&self, run: usize) -> Vec<usize> {
+        let mut resting = vec![run];
+        let mut seen = std::collections::HashSet::from([run]);
+        let mut next = 0;
+        while next < resting.len() {
+            resting.extend(self.holds[resting[next]].iter().filter(|&&i| seen.insert(i)));
+            next += 1;
+        }
+        resting
     }
 
     fn failing(&self) -> Failing {
@@ -409,18 +487,11 @@ impl<'a> Frame<'a> {
         if failing.stress > 1.0
             && let Some(worst) = worst
         {
-            // Everything that rests on it.
-            let mut resting = vec![worst];
-            let mut seen = std::collections::HashSet::from([worst]);
-            let mut next = 0;
-            while next < resting.len() {
-                resting.extend(self.holds[resting[next]].iter().filter(|&&i| seen.insert(i)));
-                next += 1;
-            }
-            let farthest = resting.into_iter().max_by(|&a, &b| {
+            let farthest = self.resting_on(worst).into_iter().max_by(|&a, &b| {
                 let [a_run, b_run] = [a, b].map(|i| &self.runs[i]);
-                // Of those as far, the lowest.
-                a_run.reach.total_cmp(&b_run.reach).then(b_run.bottom.cmp(&a_run.bottom)).then(a.cmp(&b))
+                // What sags the most is the farthest from support. Of those as far, the lowest.
+                let hangs = b_run.grounded.cmp(&a_run.grounded);
+                hangs.then(a_run.stress.total_cmp(&b_run.stress)).then(b_run.bottom.cmp(&a_run.bottom)).then(a.cmp(&b))
             });
             failing.next = farthest.map(|i| self.loosest(&self.runs[i]));
         }
@@ -440,14 +511,18 @@ impl World {
         Frame::new(self, pos).stresses()
     }
 
-    /// The most stress there would be in what these blocks rest on, if they were there. From 1 on, they'd fall.
+    /// The most stress there would be in these blocks, if they were there, and in what hangs on to them. From 1 on,
+    /// something would fall.
     pub fn stress_with(&self, added: &[(IVec3, Block)]) -> f32 {
         let Some((first, _)) = added.first() else { return 0.0 };
         let frame = Frame::with(self, ChunkPos::of_block(first.x, first.z), added);
         let rests_on = frame.rests_on();
         let of = |p: IVec3| {
             let mut column = frame.column(p.x, p.z);
-            column.find(|&i| (frame.runs[i].bottom..=frame.runs[i].top).contains(&p.y)).map_or(0.0, |i| rests_on[i])
+            let run = column.find(|&i| (frame.runs[i].bottom..=frame.runs[i].top).contains(&p.y));
+            let with =
+                run.map_or_else(Vec::new, |i| if frame.runs[i].grounded { vec![i] } else { frame.resting_on(i) });
+            with.into_iter().map(|i| rests_on[i]).fold(0.0, f32::max)
         };
         added.iter().map(|(p, _)| of(*p)).fold(0.0, f32::max)
     }
@@ -546,6 +621,7 @@ impl Sim {
             return false;
         }
         if self.ticks.is_multiple_of(CHECK_TICKS) {
+            self.weigh_stored();
             let here = ChunkPos::containing(self.player.pos);
             let nearest = |p: &&ChunkPos| (p.distance_squared(here), p.x, p.z);
             if let Some(pos) = self.world.disturbed.iter().min_by_key(nearest).copied() {
@@ -580,6 +656,15 @@ impl Sim {
             self.world.disturbed.insert(ChunkPos::of_block(creak.at.x, creak.at.z));
         }
         self.tick_falling_blocks()
+    }
+
+    /// What's put in crates weighs on what holds them.
+    fn weigh_stored(&mut self) {
+        let stored: HashMap<_, _> = self.crates.iter().map(|(&p, s)| (p, s.weight())).collect();
+        let before = std::mem::replace(&mut self.world.stored, stored);
+        let stored = &self.world.stored;
+        let changed = before.keys().chain(stored.keys()).filter(|p| before.get(p) != stored.get(p));
+        self.world.disturbed.extend(changed.map(|p| ChunkPos::of_block(p.x, p.z)));
     }
 
     /// Have what nothing holds up fall in and around a chunk, and creak what's overloaded.
