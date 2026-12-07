@@ -3,6 +3,7 @@
 use crate::light::Lights;
 use crate::mesh::Vertex;
 use glam::{IVec3, Vec3};
+use taiga_sim::heat::lets_air_by;
 use taiga_sim::noise::hash01;
 use taiga_sim::{Block, Sim, TICK};
 
@@ -68,7 +69,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
 /// The way that smoke from a fire goes, from one point to the next.
 fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     let middle = |p: IVec3| p.as_vec3() + 0.5;
-    let is_free = |p: IVec3| sim.world.at(p).is_some_and(|b| !b.is_solid());
+    let is_free = |p: IVec3| sim.world.at(p).is_some_and(lets_air_by);
     let mut path = vec![middle(fire)];
     let mut out = fire;
     if let Some(room) = sim.heat.room_at(fire) {

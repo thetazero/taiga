@@ -12,7 +12,7 @@ use glam::{IVec3, Vec3};
 const REACH: f32 = 5.0;
 /// Seconds between blocks placed while the button is held.
 const PLACE_INTERVAL: f32 = 0.14;
-/// Seconds the button is held before more is taken out of a crate, so that a click isn't.
+/// Seconds the button is held before more is taken out of a crate or off a rack, so that a click isn't.
 const TAKE_MORE: f32 = 0.4;
 /// Seconds between hits.
 const HIT_INTERVAL: f32 = 0.5;
@@ -40,7 +40,7 @@ pub struct Hands {
     /// Whether the button was down.
     pub(crate) use_held: bool,
     until_next_use: f32,
-    /// The crate that food is being taken out of, for as long as the button is held.
+    /// The crate or rack that food is being taken from, for as long as the button is held.
     taking_from: Option<IVec3>,
     until_next_hit: f32,
     until_dig_sound: f32,
@@ -89,7 +89,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
-        Block::Planks | Block::Crate => (1.0, Some((Item::Hatchet, 0.35))),
+        Block::Planks | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
@@ -400,8 +400,8 @@ impl Sim {
                 }
                 return;
             }
-            if block == Block::Crate {
-                return self.use_crate(pos, pressed);
+            if block.holds_food() && self.world.buried(pos) < 8 {
+                return self.use_stored(pos, block, pressed);
             }
             if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
                 if pressed {
@@ -410,7 +410,7 @@ impl Sim {
                 return;
             }
             if block == Block::LitCampfire
-                && let Some(meat @ (Item::RawMeat | Item::SaltedMeat)) = held
+                && let Some(meat @ (Item::RawMeat | Item::SmokedMeat | Item::SaltedMeat)) = held
             {
                 if pressed && self.inventory.take(meat, 1) {
                     self.inventory.add(Item::RoastMeat, 1);
@@ -474,19 +474,19 @@ impl Sim {
         }
     }
 
-    /// Put the food in hand in a crate, or else take some out: more as long as the button is held.
-    fn use_crate(&mut self, p: IVec3, pressed: bool) {
+    /// Put the food in hand in a crate or on a rack, or else take some: more as long as the button is held.
+    fn use_stored(&mut self, p: IVec3, block: Block, pressed: bool) {
         if pressed {
             self.hands.taking_from = None;
             if self.store_food(p) {
-                return self.block_noise(Sound::Place, Block::Crate, p);
+                return self.block_noise(Sound::Place, block, p);
             }
             // What's taken may end up in hand, and shouldn't go back in.
             self.hands.taking_from = Some(p);
             self.hands.until_next_use = TAKE_MORE;
         }
         if self.hands.taking_from == Some(p) && self.take_stored(p, HANDFUL) {
-            self.block_noise(Sound::Place, Block::Crate, p);
+            self.block_noise(Sound::Place, block, p);
         }
     }
 
