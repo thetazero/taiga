@@ -18,8 +18,10 @@ pub mod generate;
 pub mod grass;
 pub mod hands;
 pub mod heat;
+pub mod house;
 pub mod ice;
 pub mod item;
+pub mod land;
 pub mod litter;
 pub mod noise;
 mod paths;
@@ -44,7 +46,9 @@ pub use drops::Drop;
 pub use felled::{FallingTree, Notch};
 pub use hands::{Hands, Target};
 pub use heat::Heat;
+pub use house::{House, Spot};
 pub use item::{Cure, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat, OFF_HAND, RECIPES, Recipe, SLOTS, TORCH};
+pub use land::Land;
 pub use player::{Input, Player};
 pub use save::saved_day;
 pub use sleep::Sleep;
@@ -69,6 +73,7 @@ const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
 const HEAT_TICKS: u32 = 15;
 
+/// What's somewhere in the world, like fires and crates, has to be moved along with houses in `house.rs`.
 pub struct Sim {
     pub world: World,
     pub player: Player,

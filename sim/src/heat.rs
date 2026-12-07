@@ -582,6 +582,31 @@ impl Heat {
         })
     }
 
+    /// Bring along what another world's `heat` has in the sections that a place is in. `to` is where a cell goes, and
+    /// `outdoors` is how warm it is around there.
+    pub(crate) fn bring(
+        &mut self,
+        heat: &Heat,
+        is_near: impl Fn(IVec3) -> bool,
+        to: impl Fn(IVec3) -> IVec3,
+        outdoors: impl Fn(IVec3) -> f32,
+    ) {
+        for (&s, section) in heat.blocks.sections.iter().filter(|(s, _)| is_near(**s * SIZE + SIZE / 2)) {
+            for (c, &temperature) in cells(0, SIZE).zip(&section.temperatures) {
+                let p = to(s * SIZE + c);
+                let s = section_of(p);
+                if !(0..HEIGHT / SIZE).contains(&s.y) {
+                    continue;
+                }
+                let new = self.blocks.sections.entry(s).or_insert_with(|| Section {
+                    temperatures: cells(0, SIZE).map(|c| pack(outdoors(s * SIZE + c))).collect(),
+                    unused: 0,
+                });
+                new.temperatures[index(p)] = temperature;
+            }
+        }
+    }
+
     /// Put back a section that was saved. Returns whether it makes sense.
     pub(crate) fn restore(&mut self, s: IVec3, runs: &str) -> bool {
         let mut temperatures = Vec::with_capacity(CELLS);

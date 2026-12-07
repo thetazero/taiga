@@ -10,6 +10,7 @@ mod far;
 mod flakes;
 mod flames;
 mod hand;
+mod house;
 mod hud;
 mod light;
 mod menu;
@@ -32,7 +33,7 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--fell SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--hud play|inventory|pause|menu|load|settings] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--size WIDTH,HEIGHT] [--animals KIND,X,Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--fell SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--hud play|inventory|pause|menu|load|settings] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--size WIDTH,HEIGHT] [--animals KIND,X,Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
        (writes every sound to a file)";
@@ -49,10 +50,19 @@ fn main() {
         audio::write_all(folder).expect("couldn't write the sounds");
         return;
     }
+    if args[0] == "house"
+        && let Some(result) = house::run(&args[1..])
+    {
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     match screenshot::Options::parse(&args) {
         Some(mut options) => screenshot::take(&mut options),
         None => {
-            eprintln!("{USAGE}");
+            eprintln!("{USAGE}\n       {}", house::USAGE);
             std::process::exit(2);
         }
     }
