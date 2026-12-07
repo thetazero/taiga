@@ -114,7 +114,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 98] = [
+const LAYERS: [Layer; 99] = [
     Water,
     Stone,
     Gravel,
