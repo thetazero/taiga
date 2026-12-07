@@ -99,6 +99,7 @@ blocks! {
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
     BerryBush = "berry bush",
+    /// Without its berries, picked or in winter. It keeps its leaves.
     BareBush = "bare bush",
     Mushroom = "mushroom",
     /// Low, without any berries yet.

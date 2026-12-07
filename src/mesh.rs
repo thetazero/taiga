@@ -316,7 +316,7 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
         None => textures::layer(block, 0),
     };
-    if matches!(block, Block::Shrub | Block::BerryBush) {
+    if matches!(block, Block::Shrub | Block::BerryBush | Block::BareBush) {
         // From above, they'd be no more than a cross.
         for (y, size) in [(0.18, 1.0f32), (0.34, 0.75)] {
             for up in [1.0, -1.0] {
