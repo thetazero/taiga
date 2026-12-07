@@ -6,6 +6,7 @@ mod crates;
 mod drops;
 mod far;
 mod flakes;
+mod flames;
 mod hand;
 mod hud;
 mod light;
