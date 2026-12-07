@@ -1,6 +1,7 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
+use crate::chunk::SIZE;
 use crate::climate::YEAR;
 use crate::drops::Drop;
 use crate::food::{Batch, Hung, Stored};
@@ -109,6 +110,10 @@ impl Sim {
             // Where it never was, a year makes up for it.
             let time = self.world.snowed(*pos).unwrap_or(self.time - YEAR);
             line(format_args!("caught_up {} {} {time}", pos.x, pos.z));
+        }
+        for (pos, heats) in self.world.water_heat.iter().filter(|(pos, _)| self.world.changes.contains_key(pos)) {
+            let runs = heats.chunk_by(|a, b| a == b).map(|run| format!("{}*{}", run[0], run.len()));
+            line(format_args!("water {} {} {}", pos.x, pos.z, runs.collect::<Vec<_>>().join(" ")));
         }
         // After the blocks that it's around.
         for pos in self.world.changes.keys() {
@@ -289,6 +294,19 @@ impl Sim {
                     return None;
                 }
                 self.world.notches.insert(p, Notch { side, progress });
+            }
+            "water" => {
+                let [x, z, runs] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
+                let mut heats = Vec::new();
+                for run in runs.split(' ') {
+                    let (heat, count) = run.split_once('*')?;
+                    let heat = heat.parse().ok().filter(|h: &f32| h.is_finite())?;
+                    heats.extend(std::iter::repeat_n(heat, count.parse::<u16>().ok()?.into()));
+                }
+                if heats.len() != (SIZE * SIZE) as usize {
+                    return None;
+                }
+                self.world.water_heat.insert(ChunkPos::new(x.parse().ok()?, z.parse().ok()?), heats);
             }
             "buried" => {
                 let (p, layers) = place(rest)?;

@@ -1,9 +1,10 @@
-//! How much snow lies in the far view. It takes a while to work out, so that's done in the background.
+//! How much snow lies in the far view, and how thick the ice is. It takes a while to work out, so that's done in the background.
 
 use crate::far;
 use glam::{IVec2, Vec3};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::ice::{self, Water};
 use taiga_sim::snow::{MAX_COVER, Past};
 
 /// The shader gets it at this many blocks apart along x and z, for as far as you can see, and at four heights.
@@ -19,7 +20,8 @@ const INTERVAL: f64 = 10.0;
 pub struct Map {
     time: f64,
     corner: IVec2,
-    /// From 0 up to 255 for `MAX_COVER`, from the lowest height up.
+    /// Snow everywhere, then ice everywhere. Snow is from 0 up to 255 for `MAX_COVER`, from the lowest height up. Ice
+    /// is how thick it is on water of each of `far::DEPTHS`, up to 255 for a block, then the snow on it.
     pub places: Vec<[u8; 4]>,
 }
 
@@ -33,7 +35,15 @@ impl Map {
                 (past.cover(p) / MAX_COVER * 255.0).round() as u8
             })
         };
-        let places = (0..SIZE).flat_map(|z| (0..SIZE).map(move |x| (x, z))).map(|(x, z)| at(x, z)).collect();
+        let ice = |x: usize, z: usize| {
+            let (x, z) = (corner.x + x as i32, corner.y + z as i32);
+            let air = past.over_water(x as f32 * SPACING, z as f32 * SPACING);
+            let [a, b, c] = far::DEPTHS.map(|depth| air.over(Water::default(), depth));
+            let [i, j, k] = [a, b, c].map(|water| (ice::thickness(water.heat) * 255.0).round() as u8);
+            [i, j, k, (b.snow / MAX_COVER * 255.0).round() as u8]
+        };
+        let all = || (0..SIZE).flat_map(|z| (0..SIZE).map(move |x| (x, z)));
+        let places = all().map(|(x, z)| at(x, z)).chain(all().map(|(x, z)| ice(x, z))).collect();
         Self { time, corner, places }
     }
 

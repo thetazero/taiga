@@ -14,6 +14,7 @@ pub mod generate;
 pub mod grass;
 pub mod hands;
 pub mod heat;
+pub mod ice;
 pub mod item;
 pub mod litter;
 pub mod noise;
@@ -181,6 +182,7 @@ impl Sim {
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
         self.player.tick(&self.world, input);
         self.since_hurt += TICK;
+        self.fall_through_ice();
         let fell_to_death = self.land();
         self.hear_steps(falling, input.run);
         self.world.stream(ChunkPos::containing(self.player.pos));
@@ -198,6 +200,7 @@ impl Sim {
             let weather = self.weather();
             let fires = self.fires.keys().copied();
             self.heat.tick(&self.world, head, fires, &weather, HEAT_TICKS as f32 * TICK);
+            self.warm_water();
             for &fire in self.fires.keys() {
                 self.world.melt_near(fire, self.ticks / HEAT_TICKS);
             }

@@ -36,7 +36,7 @@ impl<'a> Cover<'a> {
             let Some(chunk) = self.sim.world.chunk(ChunkPos::of_block(x, z)) else { return 0 };
             let (x, z) = (x.rem_euclid(taiga_sim::chunk::SIZE), z.rem_euclid(taiga_sim::chunk::SIZE));
             let mut top = chunk.top(x, z);
-            while top + 1 < taiga_sim::chunk::HEIGHT && chunk.get(x, top + 1, z) == Block::Water {
+            while top + 1 < taiga_sim::chunk::HEIGHT && chunk.get(x, top + 1, z).is_water() {
                 top += 1;
             }
             top

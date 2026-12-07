@@ -99,7 +99,7 @@ impl Camera {
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
         let here = weather.at(sim.player.pos);
-        let in_water = sim.world.block(p.x, p.y, p.z) == Some(Block::Water);
+        let in_water = sim.world.block(p.x, p.y, p.z).is_some_and(Block::is_water);
         Self {
             eye,
             direction: sim.look_direction(),
@@ -320,8 +320,8 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let layout = bind_group_layout(&device);
-        let weather = map_texture(&device, WEATHER_SIZE);
-        let cover_texture = map_texture(&device, cover::SIZE);
+        let weather = map_texture(&device, WEATHER_SIZE, WEATHER_SIZE);
+        let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
         let bind_group = bind_group(&device, &queue, &layout, &globals, &weather, &cover_texture);
         let depth_layout = depth_layout(&device);
         let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
@@ -539,7 +539,7 @@ impl Renderer {
                 camera.clouds,
             ),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
-            cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], 0.0, 0.0),
+            cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], textures::THIN_ICE.into(), 0.0),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         write_map(&self.queue, &self.weather, bytemuck::cast_slice(&camera.weather.places));
@@ -840,11 +840,11 @@ fn write_map(queue: &wgpu::Queue, texture: &wgpu::Texture, places: &[u8]) {
 }
 
 /// Four values for each place around the player.
-fn map_texture(device: &wgpu::Device, size: usize) -> wgpu::Texture {
-    let size = size as u32;
+fn map_texture(device: &wgpu::Device, width: usize, height: usize) -> wgpu::Texture {
+    let (width, height) = (width as u32, height as u32);
     device.create_texture(&wgpu::TextureDescriptor {
         label: None,
-        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,

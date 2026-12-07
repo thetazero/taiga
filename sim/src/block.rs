@@ -27,6 +27,10 @@ macro_rules! blocks {
 
 blocks! {
     Water = "water",
+    /// Stages of water freezing over, in order. The first doesn't carry anything.
+    ThinIce = "thin ice",
+    Ice = "ice",
+    ThickIce = "thick ice",
     Stone = "stone",
     Gravel = "gravel",
     Dirt = "dirt",
@@ -206,7 +210,7 @@ impl Block {
 
     /// Whether the player collides with it.
     pub fn is_solid(self) -> bool {
-        !(matches!(self, Block::Air | Block::Water | Block::OpenGate)
+        !(matches!(self, Block::Air | Block::Water | Block::ThinIce | Block::OpenGate)
             || self.is_open_door()
             || self.is_campfire()
             || self.is_plant()
@@ -420,11 +424,11 @@ impl Block {
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, and crates
-    /// and racks open.
+    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, crates
+    /// and racks open, and ice is clear.
     pub fn blocks_light(self) -> bool {
         let thin = self.is_fence() || self.is_thin_log() || self.is_shed();
-        self.is_solid() && !thin && self.bed().is_none() && !self.holds_food()
+        self.is_solid() && !thin && self.bed().is_none() && !self.holds_food() && !self.is_ice()
     }
 
     /// Whether it makes a difference to the light around if one becomes the other.
@@ -436,7 +440,7 @@ impl Block {
 
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
-        self.blocks_light() && !self.is_leaves()
+        (self.blocks_light() && !self.is_leaves()) || self.is_ice()
     }
 }
 

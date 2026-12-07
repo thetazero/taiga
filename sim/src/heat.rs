@@ -36,8 +36,11 @@ const RAIN_CHILL: f32 = 6.0;
 /// Heat it takes to warm a block of air by a degree.
 const AIR_MASS: f32 = 5.0;
 /// How much the air at a face of a block keeps in, and each layer of snow lying there.
-const AIR_RESISTANCE: f32 = 0.25;
-const SNOW_RESISTANCE: f32 = 0.6;
+pub(crate) const AIR_RESISTANCE: f32 = 0.25;
+pub(crate) const SNOW_RESISTANCE: f32 = 0.6;
+/// Heat it takes to warm a block of water by a degree, and what passes through one of ice, as in `Material`.
+pub(crate) const WATER_MASS: f32 = 400.0;
+pub(crate) const ICE_CONDUCTIVITY: f32 = 2.2;
 /// The heat that a hole lets through per degree of difference. Each lets through that again for every other, as
 /// there's a draft.
 const HOLE: f32 = 4.0;
@@ -60,7 +63,8 @@ struct Material {
 /// `None` is air, or lets it by.
 fn material(block: Block) -> Option<Material> {
     let (conductivity, mass) = match block {
-        Block::Water => (0.6, 400.0),
+        _ if block.is_water() => (0.6, WATER_MASS),
+        _ if block.is_ice() => (ICE_CONDUCTIVITY, 200.0),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_food() => return None,
         _ if block.is_log() => (0.22, 100.0),
@@ -218,7 +222,14 @@ impl Blocks {
             let block = block.unwrap_or(Block::Stone);
             match material(block) {
                 Some(m) => {
-                    Cell { material: Some(m), resistance: m.resistance(), temperature: stored.unwrap_or(GROUND) }
+                    let temperature = stored.unwrap_or(GROUND);
+                    // Whether it's frozen is up to `ice.rs`.
+                    let temperature = match block {
+                        _ if block.is_water() => temperature.max(0.0),
+                        _ if block.is_ice() => temperature.min(0.0),
+                        _ => temperature,
+                    };
+                    Cell { material: Some(m), resistance: m.resistance(), temperature }
                 }
                 None => {
                     let snow = block.lying_snow().map_or(0.0, |(layers, _)| f32::from(layers));

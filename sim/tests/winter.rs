@@ -13,12 +13,7 @@ fn flat(time: f64) -> (Sim, IVec3) {
     let mut sim = Sim::new(7, 4);
     sim.animals.spawning = false;
     sim.time = time;
-    loop {
-        sim.world.stream(taiga_sim::ChunkPos::containing(sim.player.pos));
-        if sim.world.is_settled() {
-            break;
-        }
-    }
+    settle(&mut sim);
     let feet = sim.player.pos.floor().as_ivec3();
     for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
         for y in 0..24 {
@@ -27,6 +22,16 @@ fn flat(time: f64) -> (Sim, IVec3) {
         sim.world.set(feet + IVec3::new(x, -1, z), Block::Dirt);
     }
     (sim, feet)
+}
+
+/// Wait until everything is loaded.
+fn settle(sim: &mut Sim) {
+    loop {
+        sim.world.stream(taiga_sim::ChunkPos::containing(sim.player.pos));
+        if sim.world.is_settled() {
+            break;
+        }
+    }
 }
 
 fn run(sim: &mut Sim, seconds: f32) {
@@ -225,6 +230,8 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
     // Saving and loading changes nothing.
     let mut left = Sim::load(&left.save(), 4).unwrap();
     left.animals.spawning = false;
+    // However many ticks that would take.
+    settle(&mut left);
     for sim in [&mut stayed, &mut left] {
         run(sim, 50.0);
     }

@@ -30,7 +30,7 @@ struct Globals {
     season: vec4f,
     // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it rains or snows anywhere in it.
     weather_corner: vec4f,
-    // Where `cover` starts along x and z.
+    // Where `cover` starts along x and z, and the texture of thin ice in z.
     cover_corner: vec4f,
 }
 
@@ -40,7 +40,8 @@ struct Globals {
 // How cloudy it is, how thick snow or rain is, how hard it's storming, and how dark the clouds are, each 0 to 1.
 @group(0) @binding(3) var weather: texture_2d<f32>;
 @group(0) @binding(4) var weather_sampler: sampler;
-// How much snow lies on open ground, 0 to 1, at four heights.
+// How much snow lies on open ground, 0 to 1, at four heights; then, in the second half, how thick ice is on water of
+// three depths, and how much snow lies on it.
 @group(0) @binding(5) var cover: texture_2d<f32>;
 // What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
@@ -63,6 +64,13 @@ fn cover_at(pos: vec3f) -> f32 {
     let up = clamp((pos.y - 68.0) / 40.0, 0.0, 3.0);
     let low = u32(min(up, 2.0));
     return 16.0 * mix(heights[low], heights[low + 1u], up - f32(low));
+}
+
+// How thick the ice is on water of three depths, in blocks, and the layers of snow on it.
+fn ice_at(pos: vec2f) -> vec4f {
+    let size = vec2f(textureDimensions(cover));
+    let uv = ((pos - globals.cover_corner.xy) / 256.0 + 0.5 + vec2f(0.0, size.y / 2.0)) / size;
+    return textureSampleLevel(cover, weather_sampler, uv, 0.0) * vec4f(1.0, 1.0, 1.0, 16.0);
 }
 
 // How much falling snow or rain hides of what's this far, 0 to 1.
@@ -393,7 +401,7 @@ fn water_fragment(in: BlockVertex) -> Sampled {
     }
     var out = mirror_sky(shade(in, color.rgb), direction, in.level.x);
     // Not on the sides.
-    if abs(normal.y) > 0.5 {
+    if abs(normal.y) > 0.5 && in.layer != u32(globals.cover_corner.z) {
         out *= 1.0 + 0.08 * ripples(pos, max(footprint.x, footprint.y));
     }
     return Sampled(vec4f(out, mix(alpha, 0.98, glancing(direction))), samples);
@@ -587,7 +595,18 @@ fn far_fragment(in: FarVertex) -> Sampled {
     let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
     var color = mix(rgb, white, snowy) * SUNLIGHT * globals.daylight.rgb;
     if in.color.a < 0.5 {
-        color = mirror_sky(color, normalize(in.from_eye), 1.0);
+        // It freezes over in stages.
+        let ice = ice_at((globals.eye + in.from_eye).xz);
+        let thickness = ice[min(kind, 2u)];
+        let thin = smoothstep(0.015, 0.03, thickness);
+        let carries = smoothstep(0.2, 0.3, thickness);
+        rgb = mix(rgb, vec3f(0.12, 0.21, 0.26), thin);
+        rgb = mix(rgb, vec3f(0.16, 0.29, 0.38), carries);
+        rgb = mix(rgb, vec3f(0.38, 0.52, 0.61), smoothstep(0.55, 0.85, thickness));
+        let snow = carries * min(ice.w, 1.0);
+        rgb = mix(rgb, vec3f(0.82, 0.86, 0.92), snow);
+        let frozen = rgb * SUNLIGHT * globals.daylight.rgb;
+        color = mix(mirror_sky(frozen, normalize(in.from_eye), 1.0), frozen, carries);
     }
     return Sampled(vec4f(add_fog(color, in.from_eye, 1.0, in.veil), 1.0), samples);
 }
