@@ -17,6 +17,9 @@ const PLACE_INTERVAL: f32 = 0.14;
 const TAKE_MORE: f32 = 0.4;
 /// Seconds between hits.
 const HIT_INTERVAL: f32 = 0.5;
+/// Seconds that the button is held to throw a spear rather than stab, and after which the arm is raised.
+const AIM: f32 = 0.3;
+const RAISE: f32 = 0.1;
 /// Seconds between the sounds of digging, and the least from one to that of something breaking.
 const DIG_SOUND: f32 = 0.25;
 const BREAK_SOUND: f32 = 0.1;
@@ -41,6 +44,10 @@ pub struct Hands {
     /// Whether the button was down.
     pub(crate) use_held: bool,
     until_next_use: f32,
+    /// Whether the other button was down.
+    dig_held: bool,
+    /// Seconds that a spear has been held ready to throw, if it is.
+    aim: Option<f32>,
     /// The crate or rack that food is being taken from, for as long as the button is held.
     taking_from: Option<IVec3>,
     /// Whether a birch was peeled, for as long as the button is held.
@@ -62,6 +69,29 @@ impl Hands {
         self.swing.map_or(0.0, |time| (time - TICK * (1.0 - t)).max(0.0) / SWING)
     }
 
+    /// How far the arm is raised to throw, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn aim(&self, t: f32) -> f32 {
+        self.aim.map_or(0.0, |time| ((time - TICK * (1.0 - t) - RAISE) / (AIM - RAISE)).clamp(0.0, 1.0))
+    }
+
+    /// Don't throw after all.
+    pub fn lower(&mut self) {
+        self.aim = None;
+    }
+
+    /// With a spear in hand. Returns whether to stab, and whether to throw it.
+    fn aim_spear(&mut self, input: &Input) -> (bool, bool) {
+        if input.dig {
+            self.aim = match self.aim {
+                _ if !self.dig_held => Some(0.0),
+                aim => aim.map(|time| time + TICK),
+            };
+            return (false, false);
+        }
+        // Float sums fall a little short.
+        self.aim.take().map_or((false, false), |time| (time < AIM - TICK / 2.0, time >= AIM - TICK / 2.0))
+    }
+
     /// `again` is whether to start over once it's done.
     fn keep_swinging(&mut self, again: bool) {
         self.swing = match self.swing {
@@ -72,6 +102,7 @@ impl Hands {
 
     pub(crate) fn hold_still(&mut self) {
         self.swing = None;
+        self.lower();
     }
 }
 
@@ -222,9 +253,25 @@ impl Sim {
         let target = self.target();
         self.hands.until_next_hit -= TICK;
         self.hands.until_dig_sound -= TICK;
-        let animal = self.animal_in_reach().filter(|_| input.dig);
+        let has_spear = self.inventory.held() == Some(Item::Spear);
+        let (mut stab, mut throw) = (false, false);
+        if has_spear {
+            (stab, throw) = self.hands.aim_spear(input);
+        } else {
+            self.hands.lower();
+        }
+        if input.use_held {
+            self.hands.lower();
+        }
+        self.hands.dig_held = input.dig;
+        // A spear isn't dug with, as the button is held to throw it.
+        let dig = if has_spear { stab } else { input.dig };
+        let animal = self.animal_in_reach().filter(|_| dig);
         let strikes = animal.filter(|_| self.hands.until_next_hit <= 0.0);
-        self.hands.keep_swinging(if animal.is_some() { strikes.is_some() } else { input.dig });
+        self.hands.keep_swinging(if animal.is_some() { strikes.is_some() } else { dig || throw });
+        if throw {
+            self.throw_spear();
+        }
         if let Some(i) = strikes {
             self.hands.until_next_hit = HIT_INTERVAL;
             self.strike(i);
@@ -232,11 +279,11 @@ impl Sim {
         self.hands.needs = None;
         match target {
             _ if animal.is_some() => (self.hands.digging, self.hands.progress) = (None, 0.0),
-            Some(Target { pos, .. }) if input.dig && self.sticks_out(pos) => {
+            Some(Target { pos, .. }) if dig && self.sticks_out(pos) => {
                 (self.hands.digging, self.hands.progress) = (None, 0.0);
                 self.pick_up(pos);
             }
-            Some(target) if input.dig => self.dig(target),
+            Some(target) if dig && !has_spear => self.dig(target),
             _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
         }
 

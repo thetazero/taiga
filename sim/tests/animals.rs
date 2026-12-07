@@ -592,3 +592,110 @@ fn walls_and_fire_keep_bears_off() {
         assert_eq!(sim.vitals.health, 100.0);
     }
 }
+
+/// Hold the button for this many seconds, and let go.
+fn hold(sim: &mut Sim, seconds: f32) {
+    for _ in 0..=(seconds * 60.0) as u32 {
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    sim.tick(&Input::default());
+}
+
+#[test]
+fn a_thrown_spear_hurts_and_can_be_fetched() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    sim.inventory.add(Item::Spear, 1);
+    add(&mut sim, Kind::Wolf, feet, 0.0, -10.0);
+    sim.player.look(0.0, -0.05);
+    // Not before it's let go of.
+    for _ in 0..60 {
+        sim.animals.all[0].pos = feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5);
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    assert!(sim.drops.is_empty() && sim.inventory.count(Item::Spear) == 1);
+    sim.tick(&Input::default());
+    assert!(sim.drops[0].flying && sim.inventory.count(Item::Spear) == 0);
+    for _ in 0..60 {
+        if !sim.drops[0].flying {
+            break;
+        }
+        sim.animals.all[0].pos = feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5);
+        sim.tick(&Input::default());
+    }
+    assert_eq!(sim.animals.all[0].health, Kind::Wolf.health() - 30.0);
+    sim.animals.all.clear();
+    wait(&mut sim, 2);
+    assert_eq!(sim.drops.len(), 1);
+    sim.player.pos = sim.drops[0].pos;
+    sim.tick(&Input::default());
+    assert_eq!(sim.inventory.count(Item::Spear), 1);
+    assert!(sim.inventory.condition(Item::Spear) < Some(1.0));
+}
+
+#[test]
+fn a_quick_click_stabs() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    sim.inventory.add(Item::Spear, 1);
+    add(&mut sim, Kind::Bear, feet, 0.0, -2.0);
+    sim.player.look(0.0, -0.4);
+    hold(&mut sim, 0.1);
+    assert_eq!(sim.animals.all[0].health, Kind::Bear.health() - 20.0);
+    assert!(sim.drops.is_empty() && sim.inventory.count(Item::Spear) == 1);
+}
+
+#[test]
+fn a_thrown_spear_sticks_in_the_ground_but_not_in_walls() {
+    for wall in [false, true] {
+        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+        sim.inventory.add(Item::Spear, 2);
+        sim.inventory.wear(Item::Spear, 3);
+        if wall {
+            for (x, y) in (-2..=2).flat_map(|x| (0..8).map(move |y| (x, y))) {
+                sim.world.set(feet + IVec3::new(x, y, -5), Block::Planks);
+            }
+        }
+        sim.player.look(0.0, if wall { 0.3 } else { -0.2 });
+        hold(&mut sim, 0.5);
+        wait(&mut sim, 3);
+        // The one that was used is the one that's thrown.
+        assert!(sim.inventory.count(Item::Spear) == 1 && sim.inventory.condition(Item::Spear) == Some(1.0));
+        let spear = &sim.drops[0];
+        assert!(!spear.flying && spear.points.is_none() == wall);
+        assert!((spear.pos.y - feet.y as f32).abs() < 0.01, "{}", spear.pos.y);
+        assert!(!wall || spear.pos.z > feet.z as f32 - 4.0);
+        let loaded = Sim::load(&sim.save(), 3).unwrap();
+        assert_eq!(loaded.drops[0].points.is_some(), !wall);
+    }
+}
+
+#[test]
+fn a_spear_is_not_thrown_by_accident() {
+    let (mut sim, _) = flat(DAYTIME, Block::Dirt);
+    sim.inventory.add(Item::Spear, 1);
+    let dig = Input { dig: true, ..Default::default() };
+    // Taken in hand while digging, put away, lowered with the other button, or as the game is paused.
+    let cases: [fn(&mut Sim, u32); 4] = [
+        |sim, i| sim.inventory.select(usize::from(i < 10)),
+        |sim, i| sim.inventory.select(usize::from(i > 30)),
+        |sim, i| {
+            if i == 30 {
+                sim.tick(&Input { dig: true, use_held: true, ..Default::default() });
+            }
+        },
+        |sim, i| {
+            if i == 30 {
+                sim.hold_still();
+            }
+        },
+    ];
+    for case in cases {
+        sim.inventory.select(0);
+        sim.tick(&Input::default());
+        for i in 0..60 {
+            case(&mut sim, i);
+            sim.tick(&dig);
+        }
+        sim.tick(&Input::default());
+        assert_eq!(sim.inventory.count(Item::Spear), 1);
+    }
+}

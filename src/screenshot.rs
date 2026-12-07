@@ -44,6 +44,12 @@ pub struct Options {
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
+    /// Seconds that the button has been held, to throw a spear.
+    aim: Option<f32>,
+    /// How many seconds ago that was let go of.
+    throw: Option<f32>,
+    /// Degrees to turn by after that, to see it from the side, with `--at` and `--eye`.
+    turn: Option<(f32, f32)>,
     /// How many seconds ago the tree that's looked at was felled.
     fell: Option<f32>,
     /// How warm the player is, 0 to 100.
@@ -122,6 +128,9 @@ impl Options {
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
+                "--aim" => options.aim = Some(value.parse().ok()?),
+                "--turn" => options.turn = Some(pair(value)?),
+                "--throw" => options.throw = Some(value.parse().ok()?),
                 "--fell" => options.fell = Some(value.parse().ok()?),
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
@@ -190,7 +199,7 @@ pub fn take(options: &mut Options) {
     if let Some(hours) = options.grass {
         sim.world.grass_age = hours / 24.0 * DAY;
     }
-    if let Some((x, z)) = options.eye.map(|e| (e.x.floor(), e.z.floor())).or(options.at) {
+    if let Some((x, z)) = options.at.or(options.eye.map(|e| (e.x.floor(), e.z.floor()))) {
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));
     }
     if !options.animals.is_empty() || options.burrow.is_some() {
@@ -312,6 +321,20 @@ pub fn take(options: &mut Options) {
         animal.health = health * kind.health();
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
+    }
+    if let Some(seconds) = options.aim {
+        // One more, to press it.
+        for _ in 0..=(seconds / TICK) as u32 {
+            sim.tick(&Input { dig: true, ..Default::default() });
+        }
+    }
+    if let Some(seconds) = options.throw {
+        for _ in 0..=(seconds / TICK) as u32 {
+            sim.tick(&Input::default());
+        }
+    }
+    if let Some((yaw, pitch)) = options.turn {
+        sim.player.look(yaw.to_radians(), pitch.to_radians());
     }
     if let Some(up) = options.up {
         let (x, z) = (sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);

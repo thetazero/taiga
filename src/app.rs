@@ -224,6 +224,7 @@ impl App {
     }
 
     fn open_inventory(&mut self) {
+        self.sim.hands.lower();
         // Or they'd still be held down afterwards.
         self.keys.clear();
         self.buttons.clear();

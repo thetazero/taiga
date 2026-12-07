@@ -32,6 +32,8 @@ pub enum Sound {
     /// Something is about to break under its load.
     Creak(Material),
     Door,
+    /// A spear is thrown.
+    Throw,
     /// An animal is hit.
     Strike,
     /// The player is.

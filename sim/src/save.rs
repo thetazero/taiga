@@ -85,6 +85,9 @@ impl Sim {
             if d.worn > 0 {
                 line(format_args!("dropped_worn {}", d.worn));
             }
+            if let Some(way) = d.points.filter(|_| !d.flying) {
+                line(format_args!("dropped_points {} {} {}", way.x, way.y, way.z));
+            }
         }
         // What trees that are falling will give.
         for (item, p) in self.falling_trees.iter().flat_map(FallingTree::items) {
@@ -354,6 +357,10 @@ impl Sim {
                 let drop = self.drops.last_mut()?;
                 let durability = drop.item.durability()?;
                 drop.worn = rest.parse().ok().filter(|&n| n < durability)?;
+            }
+            "dropped_points" => {
+                let [x, y, z] = numbers(rest)?[..] else { return None };
+                self.drops.last_mut()?.points = Some(Vec3::new(x, y, z).try_normalize()?);
             }
             "selected" => self.inventory.select(rest.parse().ok()?),
             "fire" => {
