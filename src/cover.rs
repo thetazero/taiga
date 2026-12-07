@@ -12,7 +12,7 @@ const SPACING: f32 = 256.0;
 pub const SIZE: usize = 2 * REACH as usize + 2;
 const REACH: i32 = (far::DISTANCE / SPACING) as i32 + 1;
 const LOWEST: f32 = WATER_LEVEL as f32 + 20.0;
-const HEIGHTS: f32 = 30.0;
+const HEIGHTS: f32 = 40.0;
 /// After how many seconds it's worked out anew.
 const INTERVAL: f64 = 10.0;
 

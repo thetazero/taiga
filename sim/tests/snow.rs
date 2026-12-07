@@ -3,7 +3,8 @@ mod common;
 use common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, WINTER, YEAR};
-use taiga_sim::{Block, COALS, DAY, Input, Item, Sim, Weather};
+use taiga_sim::snow::Past;
+use taiga_sim::{Block, COALS, DAY, Input, Item, Sim, Weather, generate};
 
 /// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
 fn clear_year(sim: &Sim) -> f64 {
@@ -339,7 +340,8 @@ fn fires_melt_snow_near_them() {
         assert_eq!(at(&sim, x, z), 0, "{x} {z}");
     }
     assert!(at(&sim, 3, 0) > 0 && at(&sim, 3, 0) < at(&sim, 4, 0) && at(&sim, 4, 0) < far);
-    assert_eq!(at(&sim, 7, 0), far);
+    // It only settles.
+    assert!(at(&sim, 7, 0) + 2 >= far);
 
     // It doesn't pile up while the fire burns.
     snow(&mut sim, 2.0);
@@ -405,7 +407,7 @@ fn cover(sim: &Sim) -> f32 {
         .map(|i| IVec3::new(x + i % 16, 0, z + i / 16))
         .map(|column| {
             let snow = |y: i32| sim.world.snow_at(column + IVec3::Y * y).map(|s| u32::from(s.0));
-            (40..200).filter_map(snow).sum()
+            (40..256).filter_map(snow).sum()
         })
         .collect();
     depths.iter().sum::<u32>() as f32 / depths.len() as f32
@@ -479,4 +481,64 @@ fn snow_is_there_after_coming_back() {
     sim.player.pos = start + Vec3::Y * 60.0;
     settle(&mut sim);
     assert_eq!(cover(&sim), 0.0);
+}
+
+/// How much snow there is at a time of year doesn't grow over the years, and the world starts out like that.
+#[test]
+fn snow_is_steady_over_the_years() {
+    for seed in 0..4 {
+        for y in [60.0, 140.0, 220.0] {
+            let p = Vec3::new(0.0, y, 0.0);
+            let cover = |year: u32, day: f64| Past::new(seed, f64::from(year) * YEAR + day * DAY).cover(p);
+            let average = |years: std::ops::Range<u32>, day| {
+                years.clone().map(|year| cover(year, day)).sum::<f32>() / years.len() as f32
+            };
+            for day in [0.5, 10.0] {
+                let (first, late) = (average(0..10, day), average(100..110, day));
+                assert!((first - late).abs() < 4.0, "{seed} {y} {day}: {first} {late}");
+            }
+            let summer = average(0..10, 0.5);
+            assert!(if y < 100.0 { summer < 0.5 } else { y < 200.0 || summer > 3.0 }, "{seed} {y}: {summer}");
+        }
+    }
+}
+
+/// On a mountain, land that's loaded all along keeps the snow it starts with, or as much as land that's new.
+#[test]
+fn mountains_keep_their_snow() {
+    let columns = (0..200).flat_map(|x| (0..200).map(move |z| (x * 16, z * 16)));
+    let (x, z) = columns.max_by_key(|&(x, z)| generate::ground(1, x, z)).unwrap();
+    let on_top = |time: f64| {
+        let mut sim = fresh(time);
+        sim.player.pos = Vec3::new(x as f32 + 0.5, generate::ground(1, x, z) as f32 + 3.0, z as f32 + 0.5);
+        settle(&mut sim);
+        sim
+    };
+    let mut all_along = on_top(DAY);
+    assert!(cover(&all_along) > 2.0, "{}", cover(&all_along));
+    while all_along.time < 3.5 * DAY {
+        run(&mut all_along, 60);
+    }
+    let late = on_top(all_along.time);
+    let (a, b) = (cover(&all_along), cover(&late));
+    assert!((a - b).abs() < 0.5 + 0.2 * b, "{a} {b}");
+}
+
+/// However much snow there was, and however little, a year later it's the same.
+#[test]
+fn snow_converges() {
+    let after = |layers: f32| {
+        let (mut sim, middle) = flat();
+        sim.time = WINTER;
+        snow(&mut sim, layers);
+        let start = sim.player.pos;
+        sim.player.pos += Vec3::X * 400.0 + Vec3::Y * 60.0;
+        settle(&mut sim);
+        sim.time = YEAR + WINTER + 3.0 * DAY;
+        sim.player.pos = start + Vec3::Y * 60.0;
+        settle(&mut sim);
+        depth(&sim, middle + IVec3::new(8, 0, -8))
+    };
+    let (none, lots) = (after(0.0), after(14.0));
+    assert!(none.abs_diff(lots) <= 2 && none > 2, "{none} {lots}");
 }

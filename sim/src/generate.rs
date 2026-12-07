@@ -18,8 +18,8 @@ const STICKS: f32 = 0.05;
 
 /// Above this much over the water, steep ground is bare rock.
 const ROCKY: i32 = 14;
-/// Roughly how far over the water snow stays all year.
-const SNOW_LINE: f32 = 78.0;
+/// Roughly how far over the water it's too high for trees.
+const TREE_LINE: f32 = 78.0;
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -166,9 +166,7 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
         }
     } else if above_water > ROCKY && steepness(seed, x, z) + patch * 5.0 > 7.5 {
         (Block::Stone, Block::Stone)
-    } else if above_water as f32 + patch * 14.0 > SNOW_LINE {
-        (Block::Snow, Block::Snow)
-    } else if above_water as f32 + patch * 30.0 > SNOW_LINE - 10.0 {
+    } else if above_water as f32 + patch * 30.0 > TREE_LINE - 10.0 {
         (if patch > 0.2 { Block::Gravel } else { Block::Stone }, Block::Stone)
     } else {
         let forest = forest(seed, x, z, y);
@@ -194,7 +192,7 @@ pub fn top(seed: u32, x: i32, z: i32) -> (i32, Block) {
 
 /// How wooded a column is, roughly -1 (meadow) to 1 (dense). Thins out up a mountain.
 fn forest(seed: u32, x: i32, z: i32, y: i32) -> f32 {
-    let thinning = smoothstep(40.0, SNOW_LINE, (y - WATER_LEVEL) as f32);
+    let thinning = smoothstep(40.0, TREE_LINE, (y - WATER_LEVEL) as f32);
     fractal(seed ^ 0xF0, x as f32 / 70.0, z as f32 / 70.0, 2) + 0.28 - thinning * 0.6
 }
 
@@ -389,7 +387,7 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     }
     let y = ground(seed, x, z);
     let up = (y - WATER_LEVEL) as f32;
-    if up > SNOW_LINE - 5.0 {
+    if up > TREE_LINE - 5.0 {
         return None;
     }
     let forest = forest(seed, x, z, y);
@@ -444,7 +442,7 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     // Smaller towards where none grow.
     let height = match species {
         Species::Spruce | Species::Pine | Species::Larch => {
-            (height as f32 * (1.0 - 0.45 * smoothstep(SNOW_LINE - 35.0, SNOW_LINE - 5.0, up))) as i32
+            (height as f32 * (1.0 - 0.45 * smoothstep(TREE_LINE - 35.0, TREE_LINE - 5.0, up))) as i32
         }
         _ => height,
     };

@@ -1,7 +1,7 @@
 //! Snow: where it falls, and where it ends up. It falls and melts in the chunks that are loaded, by the
 //! weather there. Those that weren't loaded catch up once they are, because weather follows from the time.
 
-use crate::chunk::{ChunkPos, SIZE};
+use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::{Local, YEAR};
 use crate::noise::{hash, hash01, noise};
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
@@ -12,8 +12,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
 /// Layers that melt per second, per degree above freezing.
 const MELT_RATE: f32 = 0.04 * 24.0 / DAY as f32;
-/// The most that lies on open ground, in layers. Drifts get deeper.
-pub const MAX_COVER: f32 = 12.0;
+/// How much of the snow settles per second. The deeper it is, the more, so it only gets as deep as what falls
+/// makes up for.
+const SETTLE_RATE: f32 = 0.4 / DAY as f32;
+/// The most that lies on open ground, in layers. It hardly ever gets there. Drifts get deeper.
+pub const MAX_COVER: f32 = 16.0;
 /// Ticks between a chunk's turns to get snow, or for it to melt there. They're not all at once.
 const TURN: u32 = 30 * TICK_RATE as u32;
 /// Seconds between the times that past weather is looked at.
@@ -64,14 +67,21 @@ pub struct Past {
     step: f32,
 }
 
+/// What to do to snow: how much of it to keep, then how many layers to add, or melt if it's negative.
+#[derive(Clone, Copy)]
+struct Spell {
+    keep: f32,
+    change: f32,
+}
+
 impl Past {
-    /// The last year, or since the world began.
+    /// The last year, even if the world is younger. Hardly any older snow is left, however much there was.
     pub fn new(seed: u32, time: f64) -> Self {
-        Self::since(seed, 0.0, time)
+        Self::since(seed, time - YEAR, time)
     }
 
     fn since(seed: u32, from: f64, time: f64) -> Self {
-        let from = from.max(time - YEAR).max(0.0);
+        let from = from.max(time - YEAR);
         let steps = ((time - from) / PAST_STEP).ceil().max(0.0);
         let step = if steps > 0.0 { (time - from) / steps } else { 0.0 };
         let weather = (0..steps as u32).map(|i| Weather::new(seed, from + (f64::from(i) + 0.5) * step)).collect();
@@ -83,21 +93,31 @@ impl Past {
         self.weather.iter().map(move |w| rate(&w.at(p)) * self.step)
     }
 
-    /// Layers of snow on open ground by now, if there were none at first.
-    pub fn cover(&self, p: Vec3) -> f32 {
-        self.changes(p).fold(0.0, |cover, change| (cover + change).clamp(0.0, MAX_COVER))
+    /// How much of the snow doesn't settle in a step.
+    fn keep(&self) -> f32 {
+        1.0 - SETTLE_RATE * self.step
     }
 
-    /// What to do to snow that was there at first: how many layers to add, or melt if it's negative, in turn.
-    fn spells(&self, p: Vec3) -> Vec<f32> {
-        let mut spells: Vec<f32> = Vec::new();
-        for change in self.changes(p).filter(|&c| c != 0.0) {
-            match spells.last_mut().filter(|last| **last * change > 0.0) {
-                Some(last) => *last = (*last + change).clamp(-ALL_LAYERS, MAX_COVER),
-                None => spells.push(change),
+    /// Layers of snow on open ground by now, if there were none at first.
+    pub fn cover(&self, p: Vec3) -> f32 {
+        let keep = self.keep();
+        self.changes(p).fold(0.0, |cover, change| (cover * keep + change).clamp(0.0, MAX_COVER))
+    }
+
+    /// What to do, in turn, to snow that was there at first.
+    fn spells(&self, p: Vec3) -> Vec<Spell> {
+        let keep = self.keep();
+        let mut spells: Vec<Spell> = Vec::new();
+        for change in self.changes(p) {
+            match spells.last_mut().filter(|last| last.change * change >= 0.0) {
+                Some(last) => {
+                    last.keep *= keep;
+                    last.change = (last.change * keep + change).clamp(-ALL_LAYERS, MAX_COVER);
+                }
+                None => spells.push(Spell { keep, change }),
             }
             // It all melted, so nothing before that matters.
-            if spells.last() == Some(&-ALL_LAYERS) {
+            if spells.last().is_some_and(|last| last.change == -ALL_LAYERS) {
                 spells.drain(..spells.len() - 1);
             }
         }
@@ -252,8 +272,9 @@ impl World {
                 self.fall_behind(pos);
                 continue;
             }
-            let rate = rate(&weather.at(self.middle(pos)));
-            self.snow_on_chunk(pos, rate * TURN as f32 * TICK, tick / TURN);
+            let seconds = TURN as f32 * TICK;
+            let change = self.by_height(pos, |p| rate(&weather.at(p)) * seconds);
+            self.snow_on_chunk(pos, change, 1.0 - SETTLE_RATE * seconds, tick / TURN);
         }
     }
 
@@ -261,6 +282,21 @@ impl World {
     fn middle(&self, pos: ChunkPos) -> Vec3 {
         let (x, z) = (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2);
         IVec3::new(x, self.highest(x, z), z).as_vec3()
+    }
+
+    /// Something that depends on how high it is in a chunk. It's only worked out every few blocks of height.
+    fn by_height(&self, pos: ChunkPos, of: impl Fn(Vec3) -> f32) -> Box<dyn Fn(i32) -> f32> {
+        const EVERY: i32 = 8;
+        let (x, z) = (pos.x * SIZE, pos.z * SIZE);
+        let heights = (0..SIZE * SIZE).map(|i| self.highest(x + i % SIZE, z + i / SIZE));
+        let (low, high) = heights.fold((i32::MAX, 0), |(low, high), y| (low.min(y), high.max(y)));
+        let at = |i: i32| of(IVec3::new(x + SIZE / 2, low + i * EVERY, z + SIZE / 2).as_vec3());
+        let values: Vec<f32> = (0..=(high - low) / EVERY + 1).map(at).collect();
+        Box::new(move |y| {
+            let up = ((y - low) as f32 / EVERY as f32).clamp(0.0, (values.len() - 1) as f32);
+            let i = (up as usize).min(values.len() - 2);
+            values[i] + (values[i + 1] - values[i]) * (up - i as f32)
+        })
     }
 
     /// Whether a chunk has the snow it should have, give or take.
@@ -301,23 +337,31 @@ impl World {
         let past = Past::new(self.seed(), self.time);
         for &pos in chunks {
             self.caught_up.insert(pos);
-            let middle = self.middle(pos);
-            let spells = match self.snowed.remove(&pos) {
-                None => vec![past.cover(middle)],
-                // It isn't its turn yet.
-                Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => Vec::new(),
-                Some(from) => Past::since(self.seed(), from, self.time).spells(middle),
-            };
-            for spell in spells {
-                if spell < 0.0 {
-                    self.snow_on_chunk(pos, spell, 0);
-                    continue;
+            // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
+            // Roofs shed it and collapse layer by layer, but that's slow.
+            let step = if self.changes.contains_key(&pos) { 1.0 } else { 3.0 };
+            let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
+            match self.snowed.remove(&pos) {
+                None => {
+                    let cover = self.by_height(pos, |p| past.cover(p));
+                    let most = (0..HEIGHT).map(&cover).fold(0.0, f32::max);
+                    for i in 0..(most / step).ceil() as u32 {
+                        self.snow_on_chunk(pos, |y| part(cover(y), i), 1.0, i);
+                    }
                 }
-                // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
-                // Roofs shed it and collapse layer by layer, but that's slow.
-                let step = if self.changes.contains_key(&pos) { 1.0 } else { 3.0 };
-                for i in 0..(spell / step).ceil() as u32 {
-                    self.snow_on_chunk(pos, (spell - i as f32 * step).min(step), i);
+                // It isn't its turn yet.
+                Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
+                Some(from) => {
+                    let spells = Past::since(self.seed(), from, self.time).spells(self.middle(pos));
+                    // Turns that differ, so that it isn't always the same columns that get more.
+                    let mut turn = 0;
+                    for Spell { keep, change } in spells {
+                        for i in 0..(change / step).ceil().max(1.0) as u32 {
+                            let amount = if change < 0.0 { change } else { part(change, i) };
+                            self.snow_on_chunk(pos, |_| amount, if i == 0 { keep } else { 1.0 }, turn);
+                            turn += 1;
+                        }
+                    }
                 }
             }
         }
@@ -328,16 +372,16 @@ impl World {
         let steps = layers.abs().ceil() as u32;
         for pos in self.chunks.keys().copied().collect::<Vec<_>>() {
             for i in 0..steps {
-                self.snow_on_chunk(pos, layers / steps as f32, i);
+                self.snow_on_chunk(pos, |_| layers / steps as f32, 1.0, i);
             }
         }
     }
 
-    /// Add this many layers to a chunk, or melt them if it's negative. If it's only part of one, then only some
-    /// columns get it, and others on the next turn.
-    fn snow_on_chunk(&mut self, pos: ChunkPos, amount: f32, turn: u32) {
+    /// Keep some of a chunk's snow, and add layers that depend on the ground's height, or melt them if it's
+    /// negative. If it's only part of one, then only some columns get it, and others on the next turn.
+    fn snow_on_chunk(&mut self, pos: ChunkPos, change: impl Fn(i32) -> f32, keep: f32, turn: u32) {
         // It falls on the grass that's there.
-        if amount == 0.0 || !self.is_grown(pos) || !self.is_surrounded(pos) {
+        if !self.is_grown(pos) || !self.is_surrounded(pos) {
             return;
         }
         let touched = self.changes.contains_key(&pos);
@@ -347,13 +391,13 @@ impl World {
             }
         }
         let heights = Heights::new(self, pos);
+        let mut melts = false;
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
             for z in pos.z * SIZE..(pos.z + 1) * SIZE {
                 let top = IVec3::new(x, heights.at(IVec3::new(x, 0, z)), z);
                 // Patches, which move by the golden ratio so that every column gets as much.
                 let patch = noise(self.seed() ^ 0x1CE, x as f32 / 6.0, z as f32 / 6.0);
                 let share = (patch + turn as f32 * 0.618_034).rem_euclid(1.0);
-                let layers = |factor: f32| (amount.abs() * factor + share) as i32;
                 let under = self.under_snow(top);
                 let Some(block) = self.at(under) else { continue };
                 let branches = block.is_leaves() && !self.is_placed(under);
@@ -366,16 +410,24 @@ impl World {
                 {
                     ground.y -= 1;
                 }
+                let amount = change(ground.y);
+                // How many more layers there are on something: fewer, if it's negative.
+                let layers = |factor: f32, under: IVec3| {
+                    (amount * factor - (1.0 - keep) * self.snow_on(under) as f32 + share).floor() as i32
+                };
                 if amount < 0.0 {
-                    self.pile(top, -layers(1.0));
+                    melts = true;
+                    let on_top = layers(1.0, under).min(0);
+                    let below = layers(1.0, self.under_snow(ground)).min(0);
+                    self.pile(top, on_top);
                     if branches {
-                        self.pile(ground, -layers(1.0));
+                        self.pile(ground, below);
                     }
                     continue;
                 }
                 // Not deeper than it gets.
                 let room = |under: IVec3, most: f32| (most.ceil() as i32 - self.snow_on(under)).max(0);
-                let hardly = |under: IVec3| layers(0.35).min(room(under, ON_BRANCHES));
+                let hardly = |under: IVec3| layers(0.35, under).min(room(under, ON_BRANCHES));
                 if branches {
                     let on_top = hardly(under);
                     let floor = self.under_snow(ground);
@@ -383,7 +435,7 @@ impl World {
                     let below = if self.at(floor).is_some_and(Block::is_log) {
                         if factor > 0.0 { hardly(floor) } else { 0 }
                     } else {
-                        layers(factor).min(room(floor, MAX_COVER * factor))
+                        layers(factor, floor).min(room(floor, MAX_COVER * factor))
                     };
                     self.pile(top, on_top);
                     self.pile(ground, below);
@@ -393,12 +445,12 @@ impl World {
                     self.pile(top, on_top);
                 } else if block.is_solid() {
                     let (factor, most) = self.drift(under);
-                    let drifts = layers(factor).min(room(under, most));
+                    let drifts = layers(factor, under).min(room(under, most));
                     // A drift that's as high as it gets still keeps up with the snow around it.
                     let lower = AROUND.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
-                    let keeps_up = if lower { layers(1.0).min(room(under, MAX_COVER)) } else { 0 };
-                    let layers = drifts.max(keeps_up);
-                    if touched && self.is_placed(under) {
+                    let keeps_up = layers(1.0, under).min(room(under, MAX_COVER));
+                    let layers = if lower { drifts.max(keeps_up) } else { drifts };
+                    if layers > 0 && touched && self.is_placed(under) {
                         for _ in 0..layers {
                             let mut to = self.slide(under);
                             if to != under {
@@ -419,7 +471,7 @@ impl World {
         if touched {
             self.collapse_roofs(pos);
         }
-        if amount < 0.0 {
+        if melts {
             // There may be room for grass again.
             self.grown.insert(pos, f64::NEG_INFINITY);
         }
