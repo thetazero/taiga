@@ -2,7 +2,7 @@
 
 use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
 use crate::drops::Drop;
-use crate::food::{Batch, Stored};
+use crate::food::{Batch, Hung, Stored};
 use crate::item::Item;
 use crate::vitals::{BURNED, CHOKED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Crop, FallingTree, Notch, Player, Sim, World, day};
@@ -64,6 +64,10 @@ impl Sim {
             }
             if s.smoked > 0.0 {
                 line(format_args!("smoked {} {} {} {}", p.x, p.y, p.z, s.smoked));
+            }
+            if let Some(hung) = s.hung {
+                let covered = u8::from(hung == Hung::UnderRoof);
+                line(format_args!("hung {} {} {} {} {covered}", p.x, p.y, p.z, s.dried));
             }
         }
         for d in &self.drops {
@@ -219,6 +223,13 @@ impl Sim {
                 let (p, smoked) = place(rest)?;
                 let smoked = smoked.parse().ok().filter(|s| (0.0..=1.0).contains(s))?;
                 self.crates.get_mut(&p)?.smoked = smoked;
+            }
+            "hung" => {
+                let (p, rest) = place(rest)?;
+                let [dried, covered] = numbers(&rest)?[..] else { return None };
+                let stored = self.crates.get_mut(&p)?;
+                stored.dried = Some(dried).filter(|d| (0.0..=1.0).contains(d))?;
+                stored.hung = Some(if covered > 0.0 { Hung::UnderRoof } else { Hung::InTheOpen });
             }
             "dropped" => {
                 let [x, y, z, rot, count, name] = rest.splitn(6, ' ').collect::<Vec<_>>()[..] else { return None };

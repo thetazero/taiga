@@ -39,13 +39,13 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3) -> Vec<Vertex> {
 }
 
 /// What each thing that's seen of it is, of `most` when there are as many as it `holds`. Any that's bad shows, and how
-/// far along smoking it is.
+/// far along drying or smoking it is.
 fn shown(stored: &Stored, holds: u32, most: u32) -> Vec<Item> {
     let (count, rotten) = (stored.pile.count(), stored.pile.rotten());
     let shown = (count * most).div_ceil(holds).clamp(1, most);
-    let item = |i: u32| match stored.item.smoked() {
+    let item = |i: u32| match stored.becoming() {
         _ if i * count < rotten * shown => Item::Rotten,
-        Some(smoked) if (i as f32 + 0.5) < stored.smoked * shown as f32 => smoked,
+        Some((preserved, along)) if (i as f32 + 0.5) < along * shown as f32 => preserved,
         _ => stored.item,
     };
     (0..shown).map(item).collect()

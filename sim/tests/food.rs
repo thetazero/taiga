@@ -278,3 +278,87 @@ fn a_rack_holds_only_so_much_and_gives_it_back() {
     assert_eq!((count(Item::RawMeat), count(Item::Block(Block::Rack))), (RACK_HOLDS + 3, 1));
     assert!(sim.crates.is_empty());
 }
+
+/// A room with a rack of fresh food in it.
+fn rack(time: f64, item: Item) -> (Sim, IVec3) {
+    let (mut sim, feet) = room(time);
+    sim.world.set(feet + CRATE, Block::Rack);
+    sim.inventory.add(item, 5);
+    click(&mut sim, feet, 0);
+    (sim, feet)
+}
+
+/// A time in late summer from which it rains, or doesn't, for a while.
+fn when(rainy: bool) -> f64 {
+    let (sim, _) = room(0.0);
+    let rain = |time: f64| taiga_sim::Weather::new(sim.world.seed(), time).at(sim.player.pos).rain;
+    let fits = |time: f64| if rainy { rain(time) > 0.5 } else { rain(time) == 0.0 };
+    let summer = |time: f64| taiga_sim::climate::season(time) == taiga_sim::Season::LateSummer;
+    let mut times = (0..40_000).map(|i| f64::from(i) * 40.0);
+    times.find(|&t| summer(t) && (0..24).all(|i| fits(t + f64::from(i) * 10.0))).expect("there's such weather")
+}
+
+#[test]
+fn food_hung_under_a_roof_dries_slowly_in_any_weather() {
+    let kinds = [
+        (Item::RawMeat, Item::DriedMeat),
+        (Item::Mushroom, Item::DriedMushroom),
+        (Item::Berries, Item::DriedBerries),
+        (Item::Grain, Item::DriedGrain),
+    ];
+    for (time, (item, dried)) in [when(true), when(false), WINTER + DAY, when(true)].into_iter().zip(kinds) {
+        let (mut sim, feet) = rack(time, item);
+        wait(&mut sim, 0.25, None);
+        let stored = &sim.crates[&(feet + CRATE)];
+        assert!(stored.item == item && (0.4..0.6).contains(&stored.dried), "{stored:?}");
+        assert_eq!(Sim::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
+        wait(&mut sim, 0.27, None);
+        let stored = &sim.crates[&(feet + CRATE)];
+        assert_eq!((stored.item, stored.pile.rotten()), (dried, 0));
+        assert!(dried.keeps() > item.keeps().map(|k| k * 3.0));
+        assert_eq!(Item::named(dried.name()), Some(dried));
+    }
+}
+
+#[test]
+fn rain_ruins_only_food_hung_in_the_open() {
+    for (rainy, roof, ruined) in [(true, false, true), (true, true, false), (false, false, false)] {
+        let (mut sim, feet) = rack(when(rainy), Item::Grain);
+        let above = feet + CRATE + IVec3::Y;
+        // Nothing over it, unless there's a roof.
+        for y in above.y..255 {
+            sim.world.set(above.with_y(y), Block::Air);
+        }
+        if roof {
+            sim.world.set(above + IVec3::Y, Block::Planks);
+        }
+        wait(&mut sim, 0.25, None);
+        let stored = &sim.crates[&(feet + CRATE)];
+        let expected = if ruined { 5 } else { 0 };
+        assert_eq!(stored.pile.rotten(), expected, "rainy: {rainy}, roof: {roof}");
+        assert_eq!(stored.dried > 0.3, !ruined);
+    }
+}
+
+#[test]
+fn food_dries_while_the_player_is_away() {
+    let (mut sim, feet) = rack(WINTER + DAY, Item::RawMeat);
+    wait(&mut sim, 0.01, None);
+    sim.player = taiga_sim::Player::at(sim.world.prepare(feet.x + 500, feet.z));
+    wait(&mut sim, 0.6, None);
+    assert_eq!(sim.world.at(feet + CRATE), None);
+    assert_eq!(sim.crates[&(feet + CRATE)].item, Item::DriedMeat);
+}
+
+#[test]
+fn dried_grain_is_baked() {
+    let (mut sim, feet) = room(DAY / 2.0);
+    sim.world.set(feet + CRATE, Block::LitCampfire);
+    sim.fires.insert(feet + CRATE, 900.0);
+    sim.inventory.add(Item::DriedGrain, 3);
+    sim.inventory.select(0);
+    let to = ((feet + CRATE).as_vec3() + Vec3::new(0.5, 0.1, 0.5) - sim.player.eye(1.0)).normalize();
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flatbread)), (1, 1));
+}
