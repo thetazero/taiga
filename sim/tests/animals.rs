@@ -242,6 +242,33 @@ fn hunting_gives_meat_to_roast() {
 }
 
 #[test]
+fn rats_turn_up_also_in_winter() {
+    for hours in [12.0, 12.0 + 24.0 * 8.0] {
+        let mut sim = Sim::new(1, 4);
+        sim.time = hours / 24.0 * DAY;
+        wait(&mut sim, 90);
+        let rats = sim.animals.all.iter().filter(|a| a.kind == Kind::Rat).count();
+        assert!((1..=5).contains(&rats), "{rats} in {:?}", sim.season());
+        let loaded = Sim::load(&sim.save(), 4).unwrap();
+        assert_eq!(loaded.animals.all.iter().filter(|a| a.kind == Kind::Rat).count(), rats);
+    }
+}
+
+#[test]
+fn rats_run_from_the_player_and_die_at_a_blow() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    add(&mut sim, Kind::Rat, feet, 0.0, -1.5);
+    sim.player.pitch = -0.8;
+    sim.tick(&Input { dig: true, ..Default::default() });
+    wait(&mut sim, 3);
+    assert!(sim.animals.all.is_empty() && sim.drops.is_empty());
+
+    add(&mut sim, Kind::Rat, feet, 0.0, -1.5);
+    wait(&mut sim, 2);
+    assert!(sim.animals.all[0].pos.distance(sim.player.pos) > 4.0);
+}
+
+#[test]
 fn a_spear_only_works_in_hand() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     add(&mut sim, Kind::Deer, feet, 0.0, -2.0);
