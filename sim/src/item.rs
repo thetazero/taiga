@@ -224,7 +224,7 @@ impl Inventory {
     /// Use a tool this many times. If that wears it out, it's gone.
     pub fn wear(&mut self, tool: Item, uses: u32) {
         let Some(durability) = tool.durability() else { return };
-        let worn = self.worn.get(&tool).copied().unwrap_or(0) + uses;
+        let worn = self.uses(tool) + uses;
         if worn >= durability {
             self.worn.remove(&tool);
             self.take(tool, 1);
@@ -233,11 +233,26 @@ impl Inventory {
         }
     }
 
+    /// Add the wear of tools that were just picked up. If that and the wear of those already carried add up
+    /// to a whole tool, that's one tool less.
+    pub(crate) fn add_wear(&mut self, tool: Item, uses: u32) {
+        let Some(durability) = tool.durability() else { return };
+        let worn = self.uses(tool) + uses;
+        if worn >= durability {
+            self.take(tool, 1);
+        }
+        self.set_worn(tool, worn % durability);
+    }
+
     /// How much is left of the tool that's being used, 0 to 1, if the item is one.
     pub fn condition(&self, item: Item) -> Option<f32> {
         let durability = item.durability()?;
-        let worn = self.worn.get(&item).copied().unwrap_or(0);
-        Some(1.0 - worn as f32 / durability as f32)
+        Some(1.0 - self.uses(item) as f32 / durability as f32)
+    }
+
+    /// How often the tool that's being used has been.
+    pub(crate) fn uses(&self, tool: Item) -> u32 {
+        self.worn.get(&tool).copied().unwrap_or(0)
     }
 
     pub(crate) fn worn(&self) -> impl Iterator<Item = (self::Item, u32)> {

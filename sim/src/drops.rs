@@ -27,6 +27,8 @@ pub struct Drop {
     pub item: Item,
     /// How many, and how bad they've gone.
     pub batch: Batch,
+    /// How often it has been used, if it's a tool. Of several, only one has.
+    pub(crate) worn: u32,
     /// The middle of its bottom.
     pub pos: Vec3,
     /// Where it was a tick ago, for drawing in between.
@@ -65,7 +67,7 @@ impl Drop {
         // So that each is turned differently.
         let bits = pos.to_array().map(|c| c.to_bits() as i32);
         let yaw = hash01(0xD09 ^ bits[1] as u32, bits[0], bits[2]) * std::f32::consts::TAU;
-        Self { item, batch, pos, previous_pos: pos, yaw, velocity: Vec3::ZERO, age: 0.0, landed: false }
+        Self { item, batch, worn: 0, pos, previous_pos: pos, yaw, velocity: Vec3::ZERO, age: 0.0, landed: false }
     }
 
     /// Move for a tick.
@@ -129,6 +131,7 @@ impl Drop {
     fn goes_with(&self, other: &Drop) -> bool {
         self.item == other.item
             && self.batch.is_like(other.batch)
+            && self.worn + other.worn == 0
             && self.is_at_rest()
             && other.is_at_rest()
             && self.pos.distance(other.pos) < HEAP
@@ -150,6 +153,25 @@ impl Drop {
 impl Sim {
     /// Have an item come out of a point in the world.
     pub(crate) fn drop_item(&mut self, item: Item, batch: Batch, from: Vec3) {
+        self.drop_worn(item, batch, 0, from);
+    }
+
+    /// Drop all that the player carries where they are.
+    pub(crate) fn drop_inventory(&mut self) {
+        let mut carried = std::mem::take(&mut self.inventory);
+        let from = self.player.pos + Vec3::Y * 0.5;
+        for (item, count) in carried.slots().iter().flatten().copied().collect::<Vec<_>>() {
+            if item.keeps().is_some() {
+                for batch in carried.take_food(item, count) {
+                    self.drop_item(item, batch, from);
+                }
+            } else {
+                self.drop_worn(item, Batch { rot: 0.0, count }, carried.uses(item), from);
+            }
+        }
+    }
+
+    fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: Vec3) {
         if batch.count == 0 {
             return;
         }
@@ -157,6 +179,7 @@ impl Sim {
         let random = |salt: u32| hash01(0xD0 + salt, self.ticks as i32, n) * 2.0 - 1.0;
         let aside = Vec3::new(random(0), 0.0, random(1));
         let mut drop = Drop::at(item, batch, from + aside * 0.2);
+        drop.worn = worn;
         drop.velocity = aside * 0.8 + Vec3::Y * 2.0;
         self.drops.push(drop);
     }
@@ -174,6 +197,7 @@ impl Sim {
             let picked_up = drop.is_in_reach(player) && inventory.has_room_for(drop.item);
             if picked_up {
                 inventory.add_food(drop.item, drop.batch);
+                inventory.add_wear(drop.item, drop.worn);
             }
             !picked_up
         });

@@ -74,6 +74,9 @@ impl Sim {
         for d in &self.drops {
             let (p, b, name) = (d.pos, d.batch, d.item.name());
             line(format_args!("dropped {} {} {} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
+            if d.worn > 0 {
+                line(format_args!("dropped_worn {}", d.worn));
+            }
         }
         // What trees that are falling will give.
         for (item, p) in self.falling_trees.iter().flat_map(FallingTree::items) {
@@ -238,6 +241,12 @@ impl Sim {
                 let pos = Vec3::new(number(x)?, number(y)?, number(z)?);
                 let batch = Batch { rot: number(rot)?, count: count.parse().ok().filter(|&n| n > 0)? };
                 self.drops.push(Drop::at(Item::named(name)?, batch, pos));
+            }
+            // Of the last one dropped.
+            "dropped_worn" => {
+                let drop = self.drops.last_mut()?;
+                let durability = drop.item.durability()?;
+                drop.worn = rest.parse().ok().filter(|&n| n < durability)?;
             }
             "selected" => self.inventory.select(rest.parse().ok()?),
             "fire" => {
