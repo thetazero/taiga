@@ -28,6 +28,8 @@ pub struct Options {
     hour: Option<f32>,
     /// Seconds to let pass first.
     wait: Option<f32>,
+    /// Seconds of fuel that fires have left, as in `Sim::fires`.
+    fuel: Option<f32>,
     /// Layers of snow on the ground.
     snow: Option<f32>,
     /// Hours that grass has been growing.
@@ -69,6 +71,7 @@ impl Options {
                 "--save" => options.save = Some(value.clone()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--wait" => options.wait = Some(value.parse().ok()?),
+                "--fuel" => options.fuel = Some(value.parse().ok()?),
                 "--snow" => options.snow = Some(value.parse().ok()?),
                 "--animals" => {
                     for animal in value.split(';') {
@@ -171,6 +174,17 @@ pub fn take(options: &mut Options) {
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
         }
+        loop {
+            renderer.update(&sim);
+            if renderer.is_settled() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    if let Some(fuel) = options.fuel {
+        sim.fires.values_mut().for_each(|left| *left = fuel);
+        sim.tick(&Input::default());
         loop {
             renderer.update(&sim);
             if renderer.is_settled() {

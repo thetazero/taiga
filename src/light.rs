@@ -80,7 +80,9 @@ impl Light {
             let (chunk, x, z) = column(x, z);
             for y in 0..height {
                 let block = chunk.get(x, y, z);
-                if block.gives_light() {
+                if block.fire() > 0.0 {
+                    // Light is squared when it's drawn.
+                    light.fire[cells.len()] = (f32::from(FULL) * block.fire().sqrt()) as u8;
                     fires.push(cells.len());
                 }
                 cells.push(Cell::of(block));
@@ -96,10 +98,13 @@ impl Light {
             cells[at] = Cell::Opaque;
             cells[at + height as usize - 1] = Cell::Opaque;
         }
-        fires.retain(|&at| cells[at] == Cell::Clear);
-        for &at in &fires {
-            light.fire[at] = FULL;
-        }
+        fires.retain(|&at| {
+            let clear = cells[at] == Cell::Clear;
+            if !clear {
+                light.fire[at] = 0;
+            }
+            clear
+        });
         let dark = |at: usize| cells[at] != Cell::Opaque && light.sky[at] == 0;
         let sides = light.sides();
         let edges = (0..count)
@@ -194,7 +199,9 @@ impl Light {
 fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usize>) {
     // Where each level of light goes on from. The brightest go first, so each cell mostly goes once.
     let mut from: [Vec<usize>; FULL as usize + 1] = std::array::from_fn(|_| Vec::new());
-    from[FULL as usize] = sources;
+    for at in sources {
+        from[levels[at] as usize].push(at);
+    }
     for level in (STEP + 1..=FULL).rev() {
         for at in std::mem::take(&mut from[level as usize]) {
             if levels[at] != level {

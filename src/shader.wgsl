@@ -8,7 +8,7 @@ struct Globals {
     underwater: u32,
     // Where the far view ends.
     far_distance: f32,
-    // The texture that glows.
+    // The first of the two textures that glow.
     ember_layer: u32,
     // How much daylight there is where the eye is, 0 to 1.
     outdoors: f32,
@@ -228,7 +228,7 @@ fn normal_of(from_eye: vec3f) -> vec3f {
 }
 
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {
-    if in.layer == globals.ember_layer {
+    if in.layer == globals.ember_layer || in.layer == globals.ember_layer + 1u {
         // Each pixel glows brighter and dimmer by itself.
         let pixel = floor(in.uv * 16.0) + 0.5;
         let cycles = 20.0 + floor(hash(pixel) * 40.0);
@@ -396,9 +396,11 @@ struct FlameVertex {
     // The corner of the fire's block.
     @location(1) @interpolate(flat) block: vec3f,
     @location(2) @interpolate(flat) veil: f32,
+    // How high the flames are, 0 to 1.
+    @location(3) @interpolate(flat) high: f32,
 }
 
-// `corner` is which corner of the box it is: 0 or 1 along each axis.
+// `corner` is which corner of the box it is: 0 or 1 along each axis. In w, it's how high the flames are, 0 to 255.
 @vertex
 fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u) -> FlameVertex {
     var out: FlameVertex;
@@ -406,6 +408,7 @@ fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u) -> FlameV
     out.clip = globals.view_proj * vec4f(pos, 1.0);
     out.from_eye = pos - globals.eye;
     out.block = block;
+    out.high = f32(corner.w) / 255.0;
     out.veil = snow_veil(block - globals.eye);
     return out;
 }
@@ -432,14 +435,16 @@ fn billow3(p: vec3f, seed: vec3i) -> f32 {
 }
 
 // How hot a voxel is: 1 in the middle of the fire, and 0 where flames end.
-fn flame_heat(voxel: vec3f, seed: vec3i) -> f32 {
+fn flame_heat(voxel: vec3f, seed: vec3i, high: f32) -> f32 {
     let p = (voxel + 0.5) / 16.0 - vec3f(0.5, 0.0, 0.5);
     let time = globals.ripples_and_leaves.x;
     let turn = time * 6.2831853 / 64.0;
-    let up = p.y / 1.25;
+    // Low flames are small, and the last of them are faint.
+    let size = mix(0.4, 1.0, high);
+    let up = p.y / (1.25 * size);
     let phase = f32(seed.x % 7);
     let sway = vec2f(sin(turn * 61.0 - p.y * 4.0 + phase), sin(turn * 47.0 - p.y * 5.0 + phase * 2.0)) * 0.1 * up;
-    let cone = 1.12 - length(p.xz - sway) / 0.3 - up * 0.8 - up * up * 0.4;
+    let cone = 1.12 - length(p.xz - sway) / (0.3 * size) - up * 0.8 - up * up * 0.4 - pow(1.0 - high, 4.0);
     // Too far out for any flame.
     if cone < -0.7 {
         return 0.0;
@@ -486,7 +491,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
         }
         let exits = (voxel + max(way, vec3f(0.0)) - start) * inverse;
         let next = min(exits.x, min(exits.y, exits.z));
-        let heat = flame_heat(voxel, seed);
+        let heat = flame_heat(voxel, seed, in.high);
         if heat > 0.0 {
             // Even where only a corner is crossed, or voxels would be a blur.
             let length = max((min(next, end) - t) * scale, 0.8);

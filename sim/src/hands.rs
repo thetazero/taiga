@@ -94,7 +94,8 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
-        Block::BareBush | Block::Campfire | Block::LitCampfire => (0.6, None),
+        Block::BareBush => (0.6, None),
+        _ if block.is_campfire() => (0.6, None),
         _ if block.is_plant() => (0.05, None),
         _ => (0.8, Some((Item::Shovel, 0.25))),
     }
@@ -132,7 +133,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.bed().is_some() => vec![(Item::Block(Block::Bed), 1)],
         _ if block.is_door() => vec![(Item::Block(Block::Door), 1)],
         Block::OpenGate => vec![(Item::Block(Block::Gate), 1)],
-        Block::LitCampfire => vec![(Item::Block(Block::Campfire), 1)],
+        _ if block.is_campfire() => vec![(Item::Block(Block::Campfire), 1)],
         Block::BerryBush => vec![(Item::Berries, 3)],
         Block::BareBush => vec![(Item::Stick, 1)],
         Block::Mushroom => vec![(Item::Mushroom, 1)],
@@ -415,7 +416,7 @@ impl Sim {
                 }
                 return;
             }
-            if block == Block::LitCampfire
+            if block.fire() > 0.0
                 && let Some(meat @ (Item::RawMeat | Item::SmokedMeat | Item::SaltedMeat)) = held
             {
                 if pressed && self.inventory.take(meat, 1) {
@@ -423,7 +424,7 @@ impl Sim {
                 }
                 return;
             }
-            if block == Block::LitCampfire && held == Some(Item::Grain) {
+            if block.fire() > 0.0 && held == Some(Item::Grain) {
                 if pressed && self.inventory.take(Item::Grain, GRAIN_PER_BREAD) {
                     self.inventory.add(Item::Flatbread, 1);
                 }
@@ -433,11 +434,12 @@ impl Sim {
                 && let Some(item) = held
                 && let Some(fuel) = item.fuel()
             {
-                let left = self.fires.get(&pos).copied().unwrap_or(0.0);
+                let left = self.fires.get(&pos).map_or(0.0, |left| left.max(0.0));
                 if pressed && left + fuel <= MAX_FUEL && self.inventory.take(item, 1) {
                     self.fires.insert(pos, left + fuel);
-                    self.world.set(pos, Block::LitCampfire);
-                    self.block_noise(Sound::Place, Block::LitCampfire, pos);
+                    let block = Block::of_fire(left + fuel);
+                    self.world.set(pos, block);
+                    self.block_noise(Sound::Place, block, pos);
                 }
                 return;
             }

@@ -32,8 +32,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
     let mut puffs = Vec::new();
     for &fire in sim.fires.keys() {
-        if fire.as_vec3().distance(eye) < SEEN && sim.world.at(fire) == Some(Block::LitCampfire) {
-            rise(&path(sim, fire), fire, time, &mut puffs);
+        if fire.as_vec3().distance(eye) < SEEN && sim.world.at(fire).is_some_and(Block::has_flames) {
+            rise(&path(sim, fire), fire, time, sim.flames(fire), &mut puffs);
         }
     }
     for room in sim.heat.rooms() {
@@ -98,8 +98,8 @@ fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     path
 }
 
-/// The puffs along a path.
-fn rise(path: &[Vec3], fire: IVec3, time: f64, puffs: &mut Vec<Puff>) {
+/// The puffs along a path, which are as thick as `thick`, 0 to 1.
+fn rise(path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs: &mut Vec<Puff>) {
     let length: f32 = path.windows(2).map(|p| p[0].distance(p[1])).sum();
     let newest = (time / EVERY).floor();
     for i in 0.. {
@@ -121,7 +121,7 @@ fn rise(path: &[Vec3], fire: IVec3, time: f64, puffs: &mut Vec<Puff>) {
         let size = 0.1 + 0.05 * went;
         let spread = (0.25 + 0.06 * went).min(0.8);
         pos += Vec3::new(random(0), random(1), random(2)) * spread;
-        let alpha = 0.6 * ((went - UNSEEN) * 2.0).clamp(0.0, 1.0) * (1.0 - went / length).min(0.5) * 2.0;
+        let alpha = 0.6 * thick * ((went - UNSEEN) * 2.0).clamp(0.0, 1.0) * (1.0 - went / length).min(0.5) * 2.0;
         puffs.push(Puff { pos, size, alpha });
     }
 }

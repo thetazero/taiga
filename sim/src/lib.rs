@@ -52,6 +52,9 @@ pub const TICK: f32 = 1.0 / TICK_RATE;
 
 /// Length of a day, in seconds.
 pub const DAY: f64 = 16.0 * 60.0;
+/// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.
+pub const FADES: f32 = 30.0;
+pub const COALS: f32 = 60.0;
 /// The time of day the player starts.
 const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
@@ -69,7 +72,8 @@ pub struct Sim {
     pub heat: Heat,
     pub hands: Hands,
     pub animals: Animals,
-    /// Campfires that are burning, and for how many more seconds.
+    /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
+    /// and are out at `-COALS`.
     pub fires: HashMap<IVec3, f32>,
     /// Barley that was sown.
     pub crops: HashMap<IVec3, Crop>,
@@ -274,15 +278,22 @@ impl Sim {
         let world = &mut self.world;
         self.fires.retain(|&p, fuel| {
             // Put out by water.
-            if world.at(p).is_some_and(|b| b != Block::LitCampfire) {
+            if world.at(p).is_some_and(|b| b.fire() == 0.0) {
                 return false;
             }
+            let before = world.at(p).unwrap_or(Block::of_fire(*fuel));
             *fuel -= TICK;
-            if *fuel <= 0.0 {
-                world.set(p, Block::Campfire);
+            let block = Block::of_fire(*fuel);
+            if block != before {
+                world.set(p, block);
             }
-            *fuel > 0.0
+            block != Block::Campfire
         });
+    }
+
+    /// How high the flames of a fire are, 0 to 1. Coals have none.
+    pub fn flames(&self, fire: IVec3) -> f32 {
+        self.fires.get(&fire).map_or(0.0, |fuel| (fuel / FADES).clamp(0.0, 1.0))
     }
 
     /// After dying: start again with nothing, in the same world, at the same time.

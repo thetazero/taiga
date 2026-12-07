@@ -3,7 +3,7 @@ mod common;
 use common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, WINTER, YEAR};
-use taiga_sim::{Block, DAY, Input, Item, Sim, Weather};
+use taiga_sim::{Block, COALS, DAY, Input, Item, Sim, Weather};
 
 /// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
 fn clear_year(sim: &Sim) -> f64 {
@@ -345,7 +345,7 @@ fn fires_melt_snow_near_them() {
     run(&mut sim, 60 * 30);
     assert_eq!(at(&sim, 1, 0), 0);
     // It does once it's out.
-    sim.fires.insert(fire, 0.0);
+    sim.fires.insert(fire, -COALS);
     run(&mut sim, 2);
     snow(&mut sim, 3.0);
     assert!(at(&sim, 1, 0) >= 2 && at(&sim, 0, 2) >= 2);
@@ -386,7 +386,7 @@ fn what_a_fire_melted_is_saved() {
     snow(&mut sim, 6.0);
     light(&mut sim, fire);
     run(&mut sim, 60 * 60);
-    sim.fires.insert(fire, 0.0);
+    sim.fires.insert(fire, -COALS);
     run(&mut sim, 2);
     let around: Vec<_> = (-6..=6).flat_map(|x| (-6..=6).map(move |z| fire + IVec3::new(x, 0, z))).collect();
     let mut loaded = Sim::load(&sim.save(), 4).unwrap();

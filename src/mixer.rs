@@ -30,7 +30,8 @@ pub struct Scene {
     pub yaw: f32,
     /// 0 to 1, where a storm is 1.
     pub wind: f32,
-    pub fires: [Option<IVec3>; FIRES],
+    /// Where they are, and how loud, 0 to 1.
+    pub fires: [Option<(IVec3, f32)>; FIRES],
     pub silent: bool,
 }
 
@@ -75,8 +76,9 @@ impl Voice {
 
     /// Add it to a block of frames. Returns whether it goes on.
     fn mix(&mut self, scene: &Scene, rate: f32, out: &mut [[f32; 2]]) -> bool {
-        let burning = self.fire.is_none_or(|p| scene.fires.contains(&Some(p)));
-        let target = if burning { hear(scene, self.at, self.loudness) } else { [0.0; 2] };
+        let loud = self.fire.map(|p| scene.fires.iter().flatten().find(|f| f.0 == p).map(|f| f.1));
+        let burning = loud != Some(None);
+        let target = hear(scene, self.at, self.loudness).map(|gain| gain * loud.map_or(1.0, |l| l.unwrap_or(0.0)));
         // Fires start softly.
         let mut gains = self.gains.unwrap_or(if self.fire.is_some() { [0.0; 2] } else { target });
         let blend = 1.0 - (-60.0 / rate).exp();
@@ -201,7 +203,7 @@ impl Mixer {
             }
             Message::Scene(scene) => {
                 self.scene = scene;
-                for p in scene.fires.into_iter().flatten() {
+                for (p, _) in scene.fires.into_iter().flatten() {
                     if self.voices.iter().any(|v| v.fire == Some(p)) {
                         continue;
                     }
@@ -288,7 +290,7 @@ mod tests {
     #[test]
     fn fires_are_heard_until_they_go_out() {
         let mut fires = [None; FIRES];
-        fires[0] = Some(IVec3::new(3, 0, 0));
+        fires[0] = Some((IVec3::new(3, 0, 0), 1.0));
         let [left, right] = loudness(Scene { fires, ..SCENE });
         let [calm, _] = loudness(SCENE);
         assert!(right > left && left > calm, "{left} {right} {calm}");

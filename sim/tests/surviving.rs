@@ -4,7 +4,7 @@ use common::fetch;
 use glam::IVec3;
 use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
-use taiga_sim::{Block, DAY, Input, Item, RECIPES, Sim, Weather};
+use taiga_sim::{Block, COALS, DAY, FADES, Input, Item, RECIPES, Sim, Weather};
 
 const EVENING: f32 = 18.0;
 
@@ -280,10 +280,53 @@ fn fires_burn_out() {
     let mut sim = at_hour(12.0);
     let p = sim.player.pos.floor().as_ivec3() + IVec3::new(3, 0, 0);
     light_fire(&mut sim, p);
-    sim.fires.insert(p, 1.0);
-    wait(&mut sim, 0.1);
+    sim.fires.insert(p, FADES + 1.0);
+    sim.player.pos = p.as_vec3() + glam::Vec3::new(2.5, 0.0, 0.5);
+    let (mut seen, mut warmth, mut flames) = (vec![], vec![], 1.0);
+    for _ in 0..((FADES + COALS + 2.0) * 60.0) as u32 {
+        sim.tick(&Input::default());
+        assert!(sim.flames(p) <= flames);
+        flames = sim.flames(p);
+        let block = sim.world.at(p).unwrap();
+        if seen.last() != Some(&block) {
+            seen.push(block);
+            warmth.push(block.fire());
+            // Fading fires are saved.
+            assert_eq!(Sim::load(&sim.save(), 3).unwrap().fires, sim.fires);
+        }
+        assert_eq!(flames > 0.0, block.has_flames());
+    }
+    let fades = [Block::LitCampfire, Block::LowCampfire, Block::DyingCampfire, Block::Coals, Block::DyingCoals];
+    assert_eq!(seen[..5], fades);
+    assert_eq!(seen[5..], [Block::Campfire]);
+    assert!(warmth.is_sorted_by(|a, b| a > b));
     assert!(sim.fires.is_empty());
-    assert_eq!(sim.world.at(p), Some(Block::Campfire));
+}
+
+#[test]
+fn coals_warm_less_than_flames_and_catch_fire_again() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
+    let p = feet + IVec3::new(2, 0, 2);
+    light_fire(&mut sim, p);
+    wait(&mut sim, 0.1);
+    let lit = sim.heat.fire_warmth;
+    sim.fires.insert(p, -1.0);
+    for _ in 0..60 {
+        sim.tick(&Input::default());
+    }
+    let room = sim.heat.room().unwrap();
+    assert_eq!((sim.world.at(p), room.fires), (Some(Block::Coals), 0));
+    assert!(sim.heat.fire_warmth > 0.0 && sim.heat.fire_warmth < lit);
+
+    // What's put on them burns for as long as ever.
+    sim.inventory.add(Item::Block(Block::SpruceLog), 1);
+    let to = p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5) - sim.player.eye(1.0);
+    sim.player.yaw = to.x.atan2(-to.z);
+    sim.player.pitch = to.normalize().y.asin();
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert_eq!(sim.world.at(p), Some(Block::LitCampfire));
+    assert!(sim.fires[&p] > 159.0);
 }
 
 #[test]
@@ -420,7 +463,7 @@ fn tends_fires_and_opens_doors() {
     sim.world.set(fire, Block::Campfire);
     sim.inventory.add(Item::Stick, 1);
     sim.tick(&use_held);
-    assert_eq!(sim.world.at(fire), Some(Block::LitCampfire));
+    assert!(sim.world.at(fire).unwrap().has_flames());
     assert!(sim.fires.contains_key(&fire) && sim.inventory.count(Item::Stick) == 0);
 }
 

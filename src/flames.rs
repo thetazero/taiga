@@ -16,8 +16,9 @@ const SPARKS_SEEN: f32 = 32.0;
 const SPARKS: i32 = 9;
 const LAST: f64 = 1.6;
 
+/// Those that have flames.
 fn fires(sim: &Sim, eye: Vec3, seen: f32) -> impl Iterator<Item = IVec3> {
-    let burns = move |p: &IVec3| p.as_vec3().distance(eye) < seen && sim.world.at(*p) == Some(Block::LitCampfire);
+    let burns = move |p: &IVec3| p.as_vec3().distance(eye) < seen && sim.world.at(*p).is_some_and(Block::has_flames);
     sim.fires.keys().copied().filter(burns)
 }
 
@@ -28,10 +29,11 @@ pub fn paint(sim: &Sim, eye: Vec3) -> Vec<Vertex> {
     fires.sort_by_key(|p| Reverse((p.as_vec3().distance_squared(eye) * 16.0) as i32));
     let mut out = Vec::new();
     for fire in fires {
+        let high = (sim.flames(fire) * 255.0).ceil() as u8;
         for (face, right, up, _) in FACES {
             out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
                 let [x, y, z] = (face + right * r + up * u).to_array().map(|side| u8::from(side > 0));
-                Vertex { pos: fire.as_vec3().to_array(), tex: [x, y, z, 0], level: [0; 4] }
+                Vertex { pos: fire.as_vec3().to_array(), tex: [x, y, z, high], level: [0; 4] }
             }));
         }
     }
@@ -46,7 +48,7 @@ pub fn sparks(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
         let is_free = |y: &i32| sim.world.at(fire + IVec3::Y * *y).is_some_and(lets_air_by);
         // Not through the roof.
         let top = (1..4).take_while(is_free).count() as f32 + 0.95;
-        for i in 0..SPARKS {
+        for i in 0..(SPARKS as f32 * sim.flames(fire)).round() as i32 {
             let turns = time / LAST + f64::from(i) / f64::from(SPARKS);
             let age = turns.fract() as f32;
             let random = |n: u32| hash01(n, turns.floor() as i32 * SPARKS + i, fire.x * 31 + fire.z);
