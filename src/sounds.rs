@@ -318,6 +318,25 @@ fn door(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// Wood groans, and anything else crackles.
+fn creak(material: Material, random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.9);
+    if material == Material::Wood {
+        let pitch = random.between(28.0, 42.0);
+        let grain = [(260.0, 7.0), (540.0, 9.0), (1300.0, 8.0)];
+        let mut groan = rasp(random, 0.55, grain, 0.3, |t| pitch * (1.0 + 0.8 * t));
+        for (i, x) in groan.iter_mut().enumerate() {
+            *x *= envelope(i as f32 / RATE, 0.55, 0.12, 0.2);
+        }
+        add(&mut out, 0.0, &groan, 0.8);
+        add(&mut out, random.between(0.2, 0.5), &knock(random, 420.0, 0.02), 0.4);
+    } else {
+        add(&mut out, 0.0, &crunch(random, 0.5, 30, (300.0, 2500.0), 0.008), 0.7);
+        add(&mut out, 0.0, &thump(55.0, 0.06), 0.5);
+    }
+    out
+}
+
 fn tree_falls(random: &mut Random) -> Vec<f32> {
     // It hits the ground when the sim says a tree on level ground does.
     let mut out = silence(2.8);
@@ -379,7 +398,7 @@ pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![TreeFalls, Door, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp];
     for m in Material::ALL {
-        all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m)]);
+        all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m), Creak(m)]);
     }
     all
 }
@@ -394,6 +413,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Break(m) => touch(m, 1.5, random),
         Sound::Place(m) => touch(m, 0.9, random),
         Sound::PickUp(m) => pick_up(m, random),
+        Sound::Creak(m) => creak(m, random),
         Sound::TreeFalls => tree_falls(random),
         Sound::Door => door(random),
         Sound::Strike => strike(random),
@@ -419,6 +439,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Break(_) => (0.6, 32.0),
         Sound::Place(_) => (0.5, 32.0),
         Sound::PickUp(_) => (0.5, 16.0),
+        Sound::Creak(_) => (0.6, 32.0),
         Sound::TreeFalls => (0.95, 80.0),
         Sound::Door => (0.4, 32.0),
         Sound::Strike => (0.6, 32.0),

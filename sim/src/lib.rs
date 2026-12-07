@@ -33,6 +33,7 @@ pub mod shape;
 mod sleep;
 pub mod snow;
 pub mod sound;
+pub mod structure;
 pub mod torches;
 mod trees;
 pub mod vitals;
@@ -55,6 +56,7 @@ pub use player::{Input, Player};
 pub use save::saved_day;
 pub use sleep::Sleep;
 pub use sound::{Material, Noise, Sound};
+pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
 pub use world::World;
 
@@ -82,7 +84,7 @@ pub struct Sim {
     /// Seconds since midnight before the first day.
     pub time: f64,
     pub vitals: Vitals,
-    /// Seconds since the player was last bitten, or hurt by a fall or a fire.
+    /// Seconds since the player was last bitten, or hurt by a fall, a fire or what fell on them.
     pub since_hurt: f32,
     pub inventory: Inventory,
     pub heat: Heat,
@@ -101,6 +103,14 @@ pub struct Sim {
     pub drops: Vec<Drop>,
     /// Trees that were felled and aren't items yet.
     pub falling_trees: Vec<FallingTree>,
+    /// Blocks that nothing held up anymore, until they land.
+    pub falling_blocks: Vec<FallingBlock>,
+    /// What's overloaded.
+    pub creaks: Vec<Creak>,
+    /// Where and when something that was overloaded last broke off.
+    last_fall: Option<(IVec3, f64)>,
+    /// Whether things fall if they aren't held up well enough.
+    pub collapses: bool,
     /// How many winters the player got through.
     pub winters: u32,
     /// Whether they only just did. Time stands still until they `carry_on`.
@@ -150,6 +160,10 @@ impl Sim {
             crates: HashMap::new(),
             drops: Vec::new(),
             falling_trees: Vec::new(),
+            falling_blocks: Vec::new(),
+            creaks: Vec::new(),
+            last_fall: None,
+            collapses: true,
             winters: 0,
             won: false,
             death: None,
@@ -209,6 +223,7 @@ impl Sim {
         }
         self.tick_animals(input);
         self.tick_falling_trees();
+        let crushed = self.tick_structures();
         self.tick_drops();
         self.burn();
         self.tick_torches();
@@ -235,6 +250,8 @@ impl Sim {
         let running = input.run && input.walk != glam::Vec2::ZERO;
         self.death = if fell_to_death {
             Some(vitals::FELL)
+        } else if crushed {
+            Some(vitals::CRUSHED)
         } else if self.vitals.health <= 0.0 {
             Some(self.animals.bitten_by)
         } else {
@@ -272,6 +289,7 @@ impl Sim {
         self.hands.hold_still();
         self.drops.iter_mut().for_each(Drop::hold_still);
         self.falling_trees.iter_mut().for_each(FallingTree::hold_still);
+        self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
     }
 
     /// How hard it's snowing where the player is, 0 to 1.

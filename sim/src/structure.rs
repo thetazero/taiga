@@ -1,0 +1,611 @@
+//! What holds blocks up. Each has a weight, which passes to what holds it, down to the ground, and a strength. Reaching
+//! sideways multiplies the load, like a lever. It's the same for what was built, dug and generated.
+//!
+//! Blocks on top of each other are a run, which holds together. One that goes all the way down is grounded, and
+//! others hang on to the runs beside them. The closer those are to a grounded one, the more they hold.
+
+use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::food::Batch;
+use crate::item::Item;
+use crate::player::{self, GRAVITY};
+use crate::snow::STEEPEST;
+use crate::{Block, Sim, Sound, TICK, World};
+use glam::{IVec3, Vec3};
+
+/// The weight of a layer of snow. That of planks is 1.
+const LAYER: f32 = 0.1;
+/// How much more a block carries on top of it than sideways.
+const UPRIGHT: f32 = 60.0;
+/// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
+const REACH: i32 = 9;
+/// Runs share what they carry between ways to the ground that differ by less than this, in blocks.
+const SHARES: f32 = 0.3;
+/// Ticks between looking at places where something changed.
+const CHECK_TICKS: u32 = 6;
+/// Seconds that something creaks before it falls: the first block, and those after it.
+const WARNING: f32 = 3.0;
+const NEXT: f32 = 1.0;
+/// Seconds between creaks.
+const CREAK: f32 = 0.6;
+/// Those this close together are about the same thing, in blocks.
+const TOGETHER: f32 = 20.0;
+/// How much what falls hurts, for each of its weight and block per second.
+const HURTS: f32 = 1.0;
+/// Slow enough to fall less than a block each tick.
+const MAX_SPEED: f32 = 40.0;
+
+const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+
+impl Block {
+    /// Its weight and strength, if it holds and has to be held.
+    fn bearing(self) -> Option<(f32, f32)> {
+        use Block::*;
+        let stands = (self.is_solid() && self != Mound) || self.is_open_door() || self == OpenGate;
+        stands.then(|| match self {
+            Stone => (2.6, 100.0),
+            RockSalt => (2.2, 60.0),
+            Gravel => (1.8, 5.0),
+            Mud | Clay => (1.6, 15.0),
+            Planks => (1.0, 22.0),
+            Snow => (8.0 * LAYER, 3.0),
+            PackedSnow => (8.0 * LAYER, 8.0),
+            _ if self.is_stairs() => (1.0, 22.0),
+            _ if self.is_ice() => (0.9, 8.0),
+            _ if self.is_thin_log() => (0.4, 15.0),
+            _ if self.is_log() => (1.2, 40.0),
+            _ if self.is_leaves() => (0.05, 8.0),
+            _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
+            Window | Crate => (0.5, 10.0),
+            _ if self.is_door() || self.bed().is_some() => (0.5, 10.0),
+            // Dirt, and what grows on it.
+            _ => (1.6, 7.0),
+        })
+    }
+
+    fn weight(self) -> f32 {
+        self.bearing().map_or(0.0, |b| b.0)
+    }
+
+    /// How well it holds on to another that's beside it. Nothing else holds on to leaves and loose snow.
+    fn grip(self, other: Block) -> f32 {
+        let slips = |is: fn(Block) -> bool| is(other) && !is(self);
+        if slips(Block::is_leaves) || slips(|b| b == Block::Snow) { 0.0 } else { self.bearing().map_or(0.0, |b| b.1) }
+    }
+
+    /// What it lies there as after it fell, if not as an item.
+    fn rubble(self) -> Option<Self> {
+        use Block::*;
+        match self {
+            Grass | Needles | Moss | Lichen | Soil => Some(Dirt),
+            Dirt | Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
+            _ => None,
+        }
+    }
+}
+
+struct Link {
+    to: usize,
+    /// How far sideways it reaches, like a lever, in blocks.
+    lever: f32,
+    strength: f32,
+}
+
+/// Blocks on top of each other.
+struct Run {
+    x: i32,
+    z: i32,
+    /// The lowest and highest y.
+    bottom: i32,
+    top: i32,
+    grounded: bool,
+    /// What may hold it.
+    links: Vec<Link>,
+    /// How far it is to the ground, sideways.
+    reach: f32,
+    /// What it carries, itself included, and that times how far off it is.
+    load: f32,
+    moment: f32,
+    stress: f32,
+}
+
+impl Run {
+    fn cell(&self, y: i32) -> IVec3 {
+        IVec3::new(self.x, y, self.z)
+    }
+}
+
+/// The runs in a chunk and around it.
+struct Frame<'a> {
+    world: &'a World,
+    pos: ChunkPos,
+    runs: Vec<Run>,
+    /// Those in each column.
+    columns: Vec<std::ops::Range<usize>>,
+    /// The runs that each run holds up.
+    holds: Vec<Vec<usize>>,
+}
+
+/// What's about to come down.
+#[derive(Default, Debug)]
+pub struct Failing {
+    /// Nothing holds these up. The lowest of each column are first.
+    pub floating: Vec<IVec3>,
+    /// What breaks off next, because something is overloaded.
+    pub next: Option<IVec3>,
+    /// How much of what it could carry that does. From 1 on, it's overloaded.
+    pub stress: f32,
+}
+
+impl<'a> Frame<'a> {
+    const MARGIN: i32 = 2 * REACH;
+    const WIDTH: i32 = SIZE + 2 * Self::MARGIN;
+
+    fn new(world: &'a World, pos: ChunkPos) -> Self {
+        let mut frame = Self { world, pos, runs: Vec::new(), columns: Vec::new(), holds: Vec::new() };
+        let corner = frame.corner();
+        for (x, z) in (0..Self::WIDTH).flat_map(|x| (0..Self::WIDTH).map(move |z| (x, z))) {
+            let first = frame.runs.len();
+            frame.add_column(corner.x + x, corner.z + z);
+            frame.columns.push(first..frame.runs.len());
+        }
+        frame.link();
+        frame.find_ground();
+        frame.pass_loads();
+        frame
+    }
+
+    fn corner(&self) -> IVec3 {
+        IVec3::new(self.pos.x * SIZE - Self::MARGIN, 0, self.pos.z * SIZE - Self::MARGIN)
+    }
+
+    fn add_column(&mut self, x: i32, z: i32) {
+        let runs = &mut self.runs;
+        let mut add = |bottom: i32, top: i32, grounded: bool| {
+            let reach = if grounded { 0.0 } else { f32::INFINITY };
+            let links = Vec::new();
+            let (load, moment, stress) = (0.0, 0.0, 0.0);
+            runs.push(Run { x, z, bottom, top, grounded, links, reach, load, moment, stress });
+        };
+        let Some(chunk) = self.world.chunk(ChunkPos::of_block(x, z)) else {
+            // Whatever is there, it holds.
+            return add(0, HEIGHT - 1, true);
+        };
+        let column = chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let mut start = None;
+        for y in 0..=HEIGHT {
+            let block = column.get(y as usize).copied().unwrap_or(Block::Air);
+            // Plants deep in snow have more of it on top.
+            let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
+            match (start, block.bearing()) {
+                (None, Some(_)) => start = Some(y),
+                (Some(bottom), None) if !buried() => {
+                    // Ice floats.
+                    let floats = bottom > 0 && column[bottom as usize].is_ice() && {
+                        let below = column[bottom as usize - 1];
+                        below.is_water() || below.is_ice()
+                    };
+                    add(bottom, y - 1, bottom == 0 || floats);
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn column(&self, x: i32, z: i32) -> std::ops::Range<usize> {
+        let corner = self.corner();
+        let (x, z) = (x - corner.x, z - corner.z);
+        let inside = (0..Self::WIDTH).contains(&x) && (0..Self::WIDTH).contains(&z);
+        if inside { self.columns[(x * Self::WIDTH + z) as usize].clone() } else { 0..0 }
+    }
+
+    fn at(&self, p: IVec3) -> Block {
+        self.world.at(p).unwrap_or(Block::Stone)
+    }
+
+    fn cells(&self, run: &Run) -> impl Iterator<Item = (IVec3, Block)> {
+        (run.bottom..=run.top).map(|y| IVec3::new(run.x, y, run.z)).map(|p| (p, self.at(p)))
+    }
+
+    /// How well a run holds on to another beside it, from some y up.
+    fn grip(&self, run: &Run, other: &Run, from: i32) -> f32 {
+        // A tree doesn't hang on by its leaves.
+        let by_leaves = !self.cells(run).any(|(_, b)| b.is_log());
+        // And only snow hangs on by snow.
+        let by_snow = self.cells(run).all(|(_, b)| b == Block::Snow);
+        let pair = |y: i32, other_y: i32| {
+            let block = self.at(run.cell(y));
+            let slips = (block.is_leaves() && !by_leaves) || (block == Block::Snow && !by_snow);
+            if slips { 0.0 } else { block.grip(self.at(other.cell(other_y))) }
+        };
+        // By its sides, and by an edge if it's a bit higher or lower.
+        let mut holds = [0.0f32; 3];
+        for (held, up) in holds.iter_mut().zip([0, -1, 1]) {
+            let ys = run.bottom.max(other.bottom - up).max(from)..=run.top.min(other.top - up);
+            let mut grips = ys.map(|y| pair(y, y + up));
+            *held = if up == 0 { grips.sum() } else { grips.find(|&grip| grip > 0.0).unwrap_or(0.0) };
+        }
+        holds.into_iter().fold(0.0, f32::max)
+    }
+
+    fn link(&mut self) {
+        for i in 0..self.runs.len() {
+            let run = &self.runs[i];
+            if run.grounded {
+                continue;
+            }
+            let mut links = Vec::new();
+            for side in AROUND {
+                for to in self.column(run.x + side.x, run.z + side.z) {
+                    let other = &self.runs[to];
+                    if other.top + 1 < run.bottom || other.bottom > run.top + 1 {
+                        continue;
+                    }
+                    let strength = self.grip(run, other, 0);
+                    // Arches and steep roofs lean on what's lower.
+                    let lower = if other.grounded { run.bottom - other.top } else { run.bottom - other.bottom };
+                    let lever = 1.0 / (1 + lower.max(0)) as f32;
+                    if strength > 0.0 {
+                        links.push(Link { to, lever, strength });
+                    }
+                }
+            }
+            self.runs[i].links = links;
+        }
+    }
+
+    /// Find how far each run is from the ground.
+    fn find_ground(&mut self) {
+        // What each could hold up.
+        let mut above: Vec<Vec<(usize, f32)>> = vec![Vec::new(); self.runs.len()];
+        for (i, run) in self.runs.iter().enumerate() {
+            for link in &run.links {
+                above[link.to].push((i, link.lever));
+            }
+        }
+        let mut queue: std::collections::VecDeque<usize> =
+            (0..self.runs.len()).filter(|&i| self.runs[i].grounded && !above[i].is_empty()).collect();
+        while let Some(i) = queue.pop_front() {
+            for &(next, lever) in &above[i] {
+                let reach = self.runs[i].reach + lever;
+                if reach < self.runs[next].reach - 0.001 {
+                    self.runs[next].reach = reach;
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+
+    /// Pass what each carries on to what holds it, from the farthest to the ground.
+    fn pass_loads(&mut self) {
+        self.holds = vec![Vec::new(); self.runs.len()];
+        // What grounded runs carry, and how high up.
+        let mut carried: Vec<(usize, i32, f32)> = Vec::new();
+        let mut order: Vec<usize> =
+            (0..self.runs.len()).filter(|&i| !self.runs[i].grounded && self.runs[i].reach.is_finite()).collect();
+        order.sort_by(|&a, &b| self.runs[b].reach.total_cmp(&self.runs[a].reach));
+        for i in order {
+            let run = &self.runs[i];
+            let load = run.load + self.weight(run);
+            let holds = |l: &&Link| {
+                let reach = self.runs[l.to].reach;
+                reach < run.reach - 0.001 && reach + l.lever <= run.reach + SHARES
+            };
+            let links: Vec<(usize, f32, f32)> =
+                run.links.iter().filter(holds).map(|l| (l.to, l.lever, l.strength)).collect();
+            let strength: f32 = links.iter().map(|l| l.2).sum();
+            let (bottom, moment) = (run.bottom, run.moment);
+            let mut all = 0.0;
+            for (to, lever, part) in links {
+                let share = part / strength;
+                let passed = share * (moment + load * lever);
+                all += passed;
+                self.holds[to].push(i);
+                self.runs[to].moment += passed;
+                self.runs[to].load += share * load;
+                if self.runs[to].grounded {
+                    carried.push((to, bottom, share * load));
+                }
+            }
+            (self.runs[i].load, self.runs[i].stress) = (load, all / strength);
+        }
+        carried.sort_unstable_by_key(|c| (c.0, -c.1));
+        for parts in carried.chunk_by(|a, b| a.0 == b.0) {
+            let run = &self.runs[parts[0].0];
+            let (mut load, mut stress, mut parts_left) = (0.0, 0.0f32, parts.iter().peekable());
+            for y in (run.bottom..=run.top).rev() {
+                while let Some(part) = parts_left.next_if(|part| part.1 >= y) {
+                    load += part.2;
+                }
+                let Some((weight, strength)) = self.at(run.cell(y)).bearing() else { continue };
+                load += weight;
+                if parts_left.len() < parts.len() {
+                    stress = stress.max(load / (strength * UPRIGHT));
+                }
+            }
+            self.runs[parts[0].0].stress = stress;
+        }
+    }
+
+    fn weight(&self, run: &Run) -> f32 {
+        // Snow lies on stairs in the same cell.
+        let on_top = run.top + i32::from(!self.at(run.cell(run.top)).is_stairs());
+        let snow = self.world.snow_at(run.cell(on_top)).map_or(0.0, |(layers, _)| f32::from(layers) * LAYER);
+        self.cells(run).map(|(_, b)| b.weight()).sum::<f32>() + snow
+    }
+
+    /// Of a run, the block that doesn't hold up any others: of a thick ceiling, that's the lowest.
+    fn loosest(&self, run: &Run) -> IVec3 {
+        let cells: Vec<_> = self.cells(run).filter(|(_, b)| *b != Block::Snow).map(|(p, _)| p).collect();
+        let (Some(&low), Some(&high)) = (cells.first(), cells.last()) else { return run.cell(run.bottom) };
+        let rest = Run { bottom: low.y + 1, top: high.y, links: Vec::new(), ..*run };
+        let held = run.links.iter().any(|l| self.grip(&rest, &self.runs[l.to], low.y + 1) > 0.0);
+        if cells.len() > 1 && held { low } else { high }
+    }
+
+    fn failing(&self) -> Failing {
+        let corner = self.corner() + IVec3::splat(REACH);
+        let near = |r: &Run| {
+            let width = 0..Self::WIDTH - 2 * REACH;
+            width.contains(&(r.x - corner.x)) && width.contains(&(r.z - corner.z))
+        };
+        let mut failing = Failing::default();
+        let mut worst = None;
+        for (i, run) in self.runs.iter().enumerate().filter(|(_, r)| near(r)) {
+            if run.reach.is_infinite() {
+                failing.floating.extend(self.cells(run).map(|(p, _)| p));
+            } else if run.stress > failing.stress {
+                failing.stress = run.stress;
+                worst = Some(i);
+            }
+        }
+        if failing.stress > 1.0
+            && let Some(worst) = worst
+        {
+            // Everything that rests on it.
+            let mut resting = vec![worst];
+            let mut seen = std::collections::HashSet::from([worst]);
+            let mut next = 0;
+            while next < resting.len() {
+                resting.extend(self.holds[resting[next]].iter().filter(|&&i| seen.insert(i)));
+                next += 1;
+            }
+            let farthest = resting.into_iter().max_by(|&a, &b| {
+                let [a_run, b_run] = [a, b].map(|i| &self.runs[i]);
+                // Of those as far, the lowest.
+                a_run.reach.total_cmp(&b_run.reach).then(b_run.bottom.cmp(&a_run.bottom)).then(a.cmp(&b))
+            });
+            failing.next = farthest.map(|i| self.loosest(&self.runs[i]));
+        }
+        failing
+    }
+}
+
+impl World {
+    /// What's about to come down in and around a chunk.
+    pub fn failing(&self, pos: ChunkPos) -> Failing {
+        Frame::new(self, pos).failing()
+    }
+
+    /// Something changed, so others may fall.
+    pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
+        if before.and_then(Block::bearing) != after.bearing() {
+            self.disturbed.insert(ChunkPos::of_block(p.x, p.z));
+        }
+    }
+
+    /// Have the loose snow on top of a cell fall to whatever is below it.
+    fn drop_snow(&mut self, p: IVec3) {
+        let (mut above, mut layers) = (p + IVec3::Y, 0);
+        while let Some((n, _)) = self.snow_at(above).filter(|_| self.at(above) != Some(Block::PackedSnow)) {
+            layers += i32::from(n);
+            if self.at(above).is_some_and(Block::is_snow) {
+                self.set(above, Block::Air);
+            } else {
+                self.bury(above, 0);
+            }
+            above.y += 1;
+        }
+        self.pile_below(p, layers);
+    }
+
+    /// Add layers to whatever is below a cell. They spread, rather than make a tower.
+    fn pile_below(&mut self, p: IVec3, layers: i32) {
+        // In layers.
+        let height = |world: &Self, floor: IVec3| floor.y * 8 + world.snow_at(floor).map_or(8, |s| i32::from(s.0));
+        for _ in 0..layers {
+            let mut floor = self.floor_below(p);
+            for _ in 0..12 {
+                let over = floor + IVec3::Y;
+                let open =
+                    |side: &IVec3| [over, floor].map(|q| q + side).iter().any(|&q| self.at(q) == Some(Block::Air));
+                let around = AROUND.into_iter().filter(open).map(|side| self.floor_below(over + side + IVec3::Y));
+                let Some(next) = around.min_by_key(|&next| height(self, next)) else { break };
+                if height(self, next) > height(self, floor) - STEEPEST {
+                    break;
+                }
+                floor = next;
+            }
+            if self.at(floor).is_none() {
+                break;
+            }
+            self.pile(floor, 1);
+            self.log_change(floor + IVec3::Y, true);
+        }
+    }
+}
+
+/// Something creaks, as it's overloaded.
+pub struct Creak {
+    /// What will break off.
+    pub at: IVec3,
+    /// Seconds until it does.
+    left: f32,
+    until_heard: f32,
+}
+
+/// A block that's coming down.
+pub struct FallingBlock {
+    pub block: Block,
+    /// Its lowest corner.
+    pub pos: Vec3,
+    /// Where it was a tick ago, for drawing in between.
+    pub previous_pos: Vec3,
+    speed: f32,
+    /// What it gives if it doesn't stay a block.
+    pub(crate) gives: Vec<(Item, Batch)>,
+    has_hurt: bool,
+}
+
+impl FallingBlock {
+    pub(crate) fn hold_still(&mut self) {
+        self.previous_pos = self.pos;
+    }
+
+    pub(crate) fn middle(&self) -> Vec3 {
+        self.pos + 0.5
+    }
+
+    fn touches(&self, player: &player::Player) -> bool {
+        let half = player::WIDTH / 2.0;
+        let to = player.pos - self.pos;
+        let beside = |v: f32| (-half..1.0 + half).contains(&v);
+        beside(to.x) && beside(to.z) && (-player::HEIGHT..1.0).contains(&to.y)
+    }
+}
+
+impl Sim {
+    /// Returns whether something that fell killed the player.
+    pub(crate) fn tick_structures(&mut self) -> bool {
+        if !self.collapses {
+            return false;
+        }
+        if self.ticks.is_multiple_of(CHECK_TICKS) {
+            let here = ChunkPos::containing(self.player.pos);
+            let nearest = |p: &&ChunkPos| (p.distance_squared(here), p.x, p.z);
+            if let Some(pos) = self.world.disturbed.iter().min_by_key(nearest).copied() {
+                self.world.disturbed.remove(&pos);
+                if self.world.chunk(pos).is_some() {
+                    self.check(pos);
+                }
+            }
+        }
+        let mut heard = Vec::new();
+        for creak in &mut self.creaks {
+            creak.left -= TICK;
+            creak.until_heard -= TICK;
+            if creak.until_heard <= 0.0 {
+                creak.until_heard = CREAK;
+                heard.push(creak.at);
+            }
+        }
+        for at in heard {
+            let block = self.world.at(at).unwrap_or_default();
+            self.block_noise(Sound::Creak, block, at);
+        }
+        for creak in self.creaks.extract_if(.., |c| c.left <= 0.0).collect::<Vec<_>>() {
+            // It may have been propped up.
+            let failing = self.world.failing(ChunkPos::of_block(creak.at.x, creak.at.z));
+            if let Some(next) = failing.next {
+                self.last_fall = Some((next, self.time));
+            }
+            for p in failing.floating.into_iter().chain(failing.next) {
+                self.let_fall(p);
+            }
+            self.world.disturbed.insert(ChunkPos::of_block(creak.at.x, creak.at.z));
+        }
+        self.tick_falling_blocks()
+    }
+
+    /// Have what nothing holds up fall in and around a chunk, and creak what's overloaded.
+    fn check(&mut self, pos: ChunkPos) {
+        let failing = self.world.failing(pos);
+        for p in failing.floating {
+            self.let_fall(p);
+        }
+        let Some(next) = failing.next else { return };
+        let near = |p: IVec3| p.as_vec3().distance(next.as_vec3()) < TOGETHER;
+        if !self.creaks.iter().any(|c| near(c.at)) {
+            let going_on = self.last_fall.is_some_and(|(p, time)| near(p) && self.time - time < f64::from(2.0 * NEXT));
+            let left = if going_on { NEXT } else { WARNING };
+            self.creaks.push(Creak { at: next, left, until_heard: 0.0 });
+        }
+    }
+
+    /// Not one for each of many that fall together.
+    fn crash(&mut self, block: Block, p: IVec3) {
+        if self.noises.iter().filter(|n| matches!(n.sound, Sound::Break(_))).count() < 4 {
+            self.block_noise(Sound::Break, block, p);
+        }
+    }
+
+    fn let_fall(&mut self, p: IVec3) {
+        let Some(block) = self.world.at(p).filter(|b| b.bearing().is_some()) else { return };
+        if let Some(tree) = self.world.tree_at(p) {
+            self.fell(&tree);
+            return;
+        }
+        self.crash(block, p);
+        if let Some((layers, _)) = block.snow() {
+            self.world.set(p, Block::Air);
+            self.world.drop_snow(p);
+            self.world.pile_below(p, i32::from(layers));
+            return;
+        }
+        let mut snow = p;
+        snow.y = self.world.door_at(p).map_or(p.y, |other| p.y.max(other.y));
+        let gives = self.gather(p, block);
+        self.world.drop_snow(snow);
+        let pos = p.as_vec3();
+        self.falling_blocks.push(FallingBlock { block, pos, previous_pos: pos, speed: 0.0, gives, has_hurt: false });
+    }
+
+    fn tick_falling_blocks(&mut self) -> bool {
+        let mut killed = false;
+        let mut landed = Vec::new();
+        let (world, player) = (&self.world, &self.player);
+        for falling in &mut self.falling_blocks {
+            falling.hold_still();
+            falling.speed = (falling.speed + GRAVITY * TICK).min(MAX_SPEED);
+            falling.pos.y -= falling.speed * TICK;
+            if !falling.has_hurt && falling.touches(player) {
+                falling.has_hurt = true;
+                self.vitals.health = (self.vitals.health - falling.block.weight() * falling.speed * HURTS).max(0.0);
+                self.since_hurt = 0.0;
+                killed |= self.vitals.health <= 0.0;
+            }
+        }
+        let holds = |f: &mut FallingBlock| {
+            let cell = f.pos.floor().as_ivec3();
+            world.at(cell).is_none() || cell.y < 0 || world.holds_items(cell) > 0.5
+        };
+        // The lowest first, so that they pile up.
+        landed.extend(self.falling_blocks.extract_if(.., holds));
+        landed.sort_by(|a: &FallingBlock, b| a.pos.y.total_cmp(&b.pos.y));
+        for falling in landed {
+            self.land_block(falling);
+        }
+        killed
+    }
+
+    fn land_block(&mut self, falling: FallingBlock) {
+        let mut p = falling.pos.floor().as_ivec3();
+        // Out of others that just landed.
+        while p.y < HEIGHT - 1 && (p.y < 0 || self.world.at(p).is_some_and(|b| b.bearing().is_some())) {
+            p.y += 1;
+        }
+        let gives_way =
+            |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
+        let room = self.world.at(p).is_some_and(gives_way);
+        self.crash(falling.block, p);
+        match falling.block.rubble().filter(|&b| room && !self.is_occupied(p, b)) {
+            Some(rubble) => self.world.set(p, rubble),
+            None => {
+                let at = p.as_vec3() + 0.5;
+                for (item, batch) in falling.gives {
+                    self.drop_item(item, batch, at);
+                }
+            }
+        }
+    }
+}

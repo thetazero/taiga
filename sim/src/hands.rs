@@ -363,7 +363,7 @@ impl Sim {
     }
 
     /// Remove a block. Returns what it gives.
-    fn gather(&mut self, mut pos: IVec3, mut block: Block) -> Vec<(Item, Batch)> {
+    pub(crate) fn gather(&mut self, mut pos: IVec3, mut block: Block) -> Vec<(Item, Batch)> {
         // All of grass, whichever part was cut.
         if let Some(bottom) = self.under_grass_top(pos) {
             pos.y -= 1;
@@ -622,7 +622,7 @@ impl Sim {
     }
 
     /// Whether someone is where a block would be.
-    fn is_occupied(&self, pos: IVec3, block: Block) -> bool {
+    pub(crate) fn is_occupied(&self, pos: IVec3, block: Block) -> bool {
         // Fences are higher than their block.
         let cells = [Some(pos), block.is_fence().then_some(pos + IVec3::Y)];
         cells.into_iter().flatten().any(|p| self.player.overlaps(p) || self.animals.overlap(p))

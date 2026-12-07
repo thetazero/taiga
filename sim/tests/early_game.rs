@@ -15,6 +15,7 @@ const IDLE: Input = Input { walk: glam::Vec2::ZERO, jump: false, run: false, dig
 fn start() -> Sim {
     let mut sim = Sim::new(1, RADIUS);
     sim.animals.spawning = false;
+    sim.collapses = false;
     run(&mut sim, 1, &IDLE);
     while !sim.world.is_settled() {
         std::thread::sleep(std::time::Duration::from_millis(1));

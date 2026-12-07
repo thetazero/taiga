@@ -52,6 +52,8 @@ pub struct World {
     pub(crate) air_over_water: HashMap<IVec3, f32>,
     /// What's been cut out of trees that still stand.
     pub(crate) notches: HashMap<IVec3, Notch>,
+    /// Where something may not be held up anymore.
+    pub(crate) disturbed: HashSet<ChunkPos>,
     /// What animals ate.
     pub(crate) forage: Forage,
 }
@@ -128,6 +130,7 @@ impl World {
             water_heat: HashMap::new(),
             air_over_water: HashMap::new(),
             notches: HashMap::new(),
+            disturbed: HashSet::new(),
             forage: Forage::default(),
         }
     }
@@ -163,6 +166,7 @@ impl World {
             return;
         }
         self.notches.remove(&p);
+        self.disturb(p, self.at(p), block);
         let bed = self.bed_at(p).filter(|_| self.at(p) != Some(block));
         // One that's opened or closed is still there.
         let door = self.door_at(p).filter(|_| !block.is_door());

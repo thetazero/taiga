@@ -29,6 +29,7 @@ fn run(sim: &mut Sim, ticks: u32) {
 fn flat() -> (Sim, IVec3) {
     let mut sim = Sim::new(1, 4);
     sim.animals.spawning = false;
+    sim.collapses = false;
     let middle = sim.player.pos.floor().as_ivec3();
     for x in -12..=12 {
         for z in -12..=12 {
@@ -134,21 +135,6 @@ fn snow_lies_on_stairs() {
 }
 
 #[test]
-fn flat_roofs_collapse() {
-    let (mut sim, middle) = flat();
-    house(&mut sim, middle, Block::Planks);
-    let roof = middle + IVec3::Y * 3;
-    snow(&mut sim, 3.0);
-    assert_eq!(sim.world.at(roof), Some(Block::Planks));
-    assert!(sim.heat.room().unwrap().roof_strain > 0.6);
-    snow(&mut sim, 3.0);
-    assert!(!sim.world.at(roof).unwrap().is_solid());
-    assert!(depth(&sim, middle) > 0, "it falls in");
-    assert!(!sim.player.is_stuck(&sim.world));
-    assert_eq!(sim.world.at(roof + IVec3::X * 3), Some(Block::Planks), "held up by the wall");
-}
-
-#[test]
 fn steep_roofs_shed() {
     let (mut sim, middle) = flat();
     house(&mut sim, middle, Block::Air);
@@ -236,9 +222,10 @@ fn shovels_a_layer_at_a_time() {
 fn deep_snow_can_be_tunneled() {
     let (mut sim, middle) = flat();
     let wall = middle - IVec3::Z * 2;
-    for y in 0..4 {
-        sim.world.set(wall + IVec3::Y * y, Block::Snow);
+    for (x, y) in (-1..=1).flat_map(|x| (0..4).map(move |y| (x, y))) {
+        sim.world.set(wall + IVec3::new(x, y, 0), Block::Snow);
     }
+    sim.collapses = true;
     sim.inventory.add(Item::Shovel, 1);
     sim.player.pitch = 0.0;
     for _ in 0..60 {

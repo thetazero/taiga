@@ -6,6 +6,7 @@ mod cold;
 mod cover;
 mod crates;
 mod drops;
+mod falling;
 mod far;
 mod flakes;
 mod flames;

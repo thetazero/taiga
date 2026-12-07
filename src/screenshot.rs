@@ -34,6 +34,8 @@ pub struct Options {
     hour: Option<f32>,
     /// Seconds to let pass first.
     wait: Option<f32>,
+    /// Whether things only fall while waiting, and not while everything loads.
+    still: bool,
     /// Seconds of fuel that fires have left, as in `Sim::fires`.
     fuel: Option<f32>,
     /// Layers of snow on the ground.
@@ -96,6 +98,7 @@ impl Options {
                 }
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--wait" => options.wait = Some(value.parse().ok()?),
+                "--still" => options.still = value.parse().ok()?,
                 "--fuel" => options.fuel = Some(value.parse().ok()?),
                 "--snow" => options.snow = Some(value.parse().ok()?),
                 "--animals" => {
@@ -203,6 +206,8 @@ pub fn take(options: &mut Options) {
     }
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
 
+    sim.collapses = !options.still;
+
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
     let mut renderer = Renderer::new(device.clone(), queue.clone(), sim.world.seed(), FORMAT, width, height);
     loop {
@@ -234,6 +239,7 @@ pub fn take(options: &mut Options) {
         }
     }
     if let Some(seconds) = options.wait {
+        sim.collapses = true;
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
         }
