@@ -259,7 +259,10 @@ pub struct Room {
     pub holes: Vec<(IVec3, IVec3)>,
     /// How close the roof is to giving way under snow; it does at 1.
     pub roof_strain: f32,
+    /// Those with flames.
     pub fires: usize,
+    /// How many fires its heat comes from. Those that are fading count for less.
+    heated: f32,
     pub temperature: f32,
     /// How much smoke is in it, in blocks of air.
     smoke: f32,
@@ -298,7 +301,7 @@ impl Room {
     fn sweep(&mut self, world: &World, blocks: &Blocks, weather: &Weather) {
         let mass = AIR_MASS * self.cells.len() as f32;
         // Solved for the temperature afterwards, because air changes too fast to go by the one before.
-        let (mut heat, mut loss) = (mass * self.temperature + self.fires as f32 * FIRE_HEAT * SWEEP, mass);
+        let (mut heat, mut loss) = (mass * self.temperature + self.heated * FIRE_HEAT * SWEEP, mass);
         for &p in &self.cells {
             for side in SIDES {
                 let next = p + side;
@@ -342,7 +345,9 @@ fn survey(world: &World, start: IVec3) -> Option<Room> {
     let mut outdoors = HashSet::new();
     let (mut walls, mut open) = (0, 0);
     while let Some(p) = queue.pop_front() {
-        room.fires += usize::from(world.at(p) == Some(Block::LitCampfire));
+        let here = world.at(p)?;
+        room.fires += usize::from(here.has_flames());
+        room.heated += here.fire();
         for side in SIDES {
             let next = p + side;
             if material(world.at(next)?).is_some() {
@@ -425,7 +430,7 @@ impl Heat {
     /// The same, with what's only rising past from a fire below.
     pub(crate) fn smoke_passing(&self, world: &World, p: IVec3) -> f32 {
         let below = (1..=SMOKE_RISES).filter_map(|y| world.at(p - IVec3::Y * y));
-        let over_fire = below.take_while(|&b| lets_air_by(b)).any(|b| b == Block::LitCampfire);
+        let over_fire = below.take_while(|&b| lets_air_by(b)).any(Block::has_flames);
         self.smoke_at(p).max(if over_fire { RISING_SMOKE } else { 0.0 })
     }
 
@@ -500,14 +505,17 @@ impl Heat {
             self.blocks.sweep(world, &mut rooms, weather);
         }
         self.rooms = rooms;
-        // Only the nearest fire, or a ring of them would do instead of a house.
+        // Only the one that's felt the most, or a ring of them would do instead of a house.
         let here = self.room();
         let open = fires.filter(|f| {
             let in_here = here.is_some_and(|r| r.cells.contains(f));
             in_here || self.room_at(*f).is_none()
         });
-        let nearest = open.map(|f| f.as_vec3().distance(head.as_vec3() - glam::Vec3::Y)).fold(f32::MAX, f32::min);
-        self.fire_warmth = FIRE_WARMTH * (1.0 - nearest / FIRE_REACH).max(0.0);
+        let warmth = |f: IVec3| {
+            let distance = f.as_vec3().distance(head.as_vec3() - glam::Vec3::Y);
+            FIRE_WARMTH * world.at(f).map_or(0.0, Block::fire) * (1.0 - distance / FIRE_REACH)
+        };
+        self.fire_warmth = open.map(warmth).fold(0.0, f32::max);
     }
 
     /// Every simulated section, and the temperatures in it as runs of the same one, for saving.

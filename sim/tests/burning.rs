@@ -1,5 +1,5 @@
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, Input, Sim};
+use taiga_sim::{Block, COALS, Input, Sim};
 
 /// A player on flat, open ground, next to a campfire that's lit or not. Returns its cell.
 fn by_fire(lit: bool) -> (Sim, IVec3) {
@@ -54,9 +54,9 @@ fn a_fire_that_is_out_does_not_hurt() {
     let middle = fire.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
     stand(&mut sim, middle, 3);
     assert_eq!(sim.vitals.health, 100.0);
-    // One that goes out stops hurting.
+    // Coals hurt until they go out.
     let (mut sim, _) = by_fire(true);
-    sim.fires.insert(fire, 1.0);
+    sim.fires.insert(fire, 1.0 - COALS);
     stand(&mut sim, middle, 2);
     let health = sim.vitals.health;
     assert!(health < 95.0);

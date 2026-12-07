@@ -70,11 +70,11 @@ fn scene(sim: &Sim, silent: bool) -> Scene {
     let ears = sim.player.eye(1.0);
     let middle = |p: IVec3| p.as_vec3() + 0.5;
     let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, middle(p).distance(ears))).collect();
-    near.retain(|f| f.1 < FIRE_REACH);
+    near.retain(|f| f.1 < FIRE_REACH && sim.flames(f.0) > 0.0);
     near.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut fires = [None; FIRES];
     for (slot, (p, _)) in fires.iter_mut().zip(near) {
-        *slot = Some(p);
+        *slot = Some((p, sim.flames(p)));
     }
     let weather = sim.weather().at(sim.player.pos);
     let (wind, rain, under_roof) = (weather.wind, weather.rain, sim.is_under_roof());
@@ -151,7 +151,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
         save(&name, calm, seconds, vec![Play { samples, at: Vec3::NEG_Z, gain, reach, pitch: 1.0 }])?;
     }
     let mut fires = [None; FIRES];
-    fires[0] = Some(IVec3::new(0, -1, -2));
+    fires[0] = Some((IVec3::new(0, -1, -2), 1.0));
     save("scene-calm", calm, 10.0, vec![])?;
     save("scene-storm", Scene { wind: 1.0, ..calm }, 15.0, vec![])?;
     save("scene-rain", Scene { rain: 1.0, ..calm }, 10.0, vec![])?;

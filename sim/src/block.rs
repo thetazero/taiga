@@ -1,3 +1,4 @@
+use crate::{COALS, FADES};
 use glam::{IVec3, Vec3};
 
 /// Defines `Block`, with a name for each: what the player and save files call it.
@@ -98,6 +99,11 @@ blocks! {
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
+    /// What becomes of it as it runs out of fuel, in order.
+    LowCampfire = "low campfire",
+    DyingCampfire = "dying campfire",
+    Coals = "coals",
+    DyingCoals = "dying coals",
     BerryBush = "berry bush",
     BareBush = "bare bush",
     Mushroom = "mushroom",
@@ -359,7 +365,36 @@ impl Block {
     }
 
     pub fn is_campfire(self) -> bool {
-        matches!(self, Block::Campfire | Block::LitCampfire)
+        self == Block::Campfire || self.fire() > 0.0
+    }
+
+    /// The campfire that has this much left of what's in `Sim::fires`.
+    pub(crate) fn of_fire(fuel: f32) -> Self {
+        match fuel {
+            f if f > FADES => Block::LitCampfire,
+            f if f > FADES / 2.0 => Block::LowCampfire,
+            f if f > 0.0 => Block::DyingCampfire,
+            f if f > -COALS / 2.0 => Block::Coals,
+            f if f > -COALS => Block::DyingCoals,
+            _ => Block::Campfire,
+        }
+    }
+
+    /// How hot and bright a fire it is, 0 to 1. Coals count.
+    pub fn fire(self) -> f32 {
+        match self {
+            Block::LitCampfire => 1.0,
+            Block::LowCampfire => 0.8,
+            Block::DyingCampfire => 0.6,
+            Block::Coals => 0.35,
+            Block::DyingCoals => 0.15,
+            _ => 0.0,
+        }
+    }
+
+    /// Whether it's a fire that isn't just coals. Only those make smoke.
+    pub fn has_flames(self) -> bool {
+        matches!(self, Block::LitCampfire | Block::LowCampfire | Block::DyingCampfire)
     }
 
     /// Small things that lie or grow on the ground.
@@ -394,15 +429,11 @@ impl Block {
         self.is_solid() && !thin && self.bed().is_none() && !self.holds_food()
     }
 
-    pub fn gives_light(self) -> bool {
-        self == Block::LitCampfire
-    }
-
     /// Whether it makes a difference to the light around if one becomes the other.
     pub fn lit_differently(self, other: Self) -> bool {
         self.blocks_light() != other.blocks_light()
             || self.is_leaves() != other.is_leaves()
-            || self.gives_light() != other.gives_light()
+            || self.fire() != other.fire()
     }
 
     /// Whether it completely hides what's behind it.

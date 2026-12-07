@@ -167,54 +167,59 @@ fn the_taiga_has_everything() {
 /// Hold forward and jump by the banks of the rivers and lakes of real worlds, floating or standing on the bottom.
 #[test]
 fn gets_out_of_water() {
-    let surface = generate::WATER_LEVEL + 1;
     // The second with a block more on each bank.
-    for (seed, snow, raised) in [(1, 0.0, false), (1, 0.0, true), (1, 6.0, false), (2, 0.0, false), (3, 0.0, false)] {
-        let mut sim = Sim::new(seed, 4);
-        let is_water = |x, z| generate::ground(seed, x, z) < generate::WATER_LEVEL;
-        let (mut tried, mut failed) = (0, Vec::new());
-        for (cx, cz) in (-6..6).flat_map(|x| (-6..6).map(move |z| (x * 48, z * 48))) {
-            // The first bank in the area, in each direction.
-            for (turns, (dx, dz)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
-                let mut cells = (0..48).flat_map(|x| (0..48).map(move |z| (cx + x, cz + z)));
-                let Some((x, z)) = cells.find(|&(x, z)| is_water(x, z) && !is_water(x + dx, z + dz)) else { continue };
-                tried += 1;
-                sim.world.prepare(x, z);
-                if snow > 0.0 {
-                    sim.world.add_snow(-40.0);
-                    sim.world.add_snow(snow);
-                }
-                if raised {
-                    for (x, z) in (-1..=1).map(|side| (x + dx + side * dz, z + dz + side * dx)) {
-                        // Not over the water, where it could be in the way of the next one.
-                        if !is_water(x, z) {
-                            sim.world.set(IVec3::new(x, surface, z), Block::Dirt);
-                        }
-                    }
-                }
-                let bottom = generate::ground(seed, x, z) + 1;
-                for y in [surface as f32 - 0.6, bottom as f32] {
-                    sim.player = Player::at(Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5));
-                    sim.player.yaw = turns as f32 * std::f32::consts::FRAC_PI_2;
-                    let mut tick = |input| {
-                        sim.vitals.warmth = 100.0;
-                        sim.vitals.food = 100.0;
-                        sim.tick(&input);
-                        sim.player.on_ground && !sim.heat.in_water
-                    };
-                    if snow > 0.0 {
-                        // Let it settle.
-                        (0..30).for_each(|_| _ = tick(Input::default()));
-                    }
-                    if !(0..300).any(|_| tick(Input { walk: Vec2::Y, jump: true, ..Default::default() })) {
-                        failed.push((x, y, z, turns));
+    let cases = [(1, 0.0, false), (1, 0.0, true), (1, 6.0, false), (2, 0.0, false), (3, 0.0, false)];
+    // At once, because they take long.
+    let tests = cases.map(|case| std::thread::spawn(move || get_out_of_water(case)));
+    assert!(tests.map(|test| test.join()).iter().all(Result::is_ok));
+}
+
+fn get_out_of_water((seed, snow, raised): (u32, f32, bool)) {
+    let surface = generate::WATER_LEVEL + 1;
+    let mut sim = Sim::new(seed, 4);
+    let is_water = |x, z| generate::ground(seed, x, z) < generate::WATER_LEVEL;
+    let (mut tried, mut failed) = (0, Vec::new());
+    for (cx, cz) in (-6..6).flat_map(|x| (-6..6).map(move |z| (x * 48, z * 48))) {
+        // The first bank in the area, in each direction.
+        for (turns, (dx, dz)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
+            let mut cells = (0..48).flat_map(|x| (0..48).map(move |z| (cx + x, cz + z)));
+            let Some((x, z)) = cells.find(|&(x, z)| is_water(x, z) && !is_water(x + dx, z + dz)) else { continue };
+            tried += 1;
+            sim.world.prepare(x, z);
+            if snow > 0.0 {
+                sim.world.add_snow(-12.0);
+                sim.world.add_snow(snow);
+            }
+            if raised {
+                for (x, z) in (-1..=1).map(|side| (x + dx + side * dz, z + dz + side * dx)) {
+                    // Not over the water, where it could be in the way of the next one.
+                    if !is_water(x, z) {
+                        sim.world.set(IVec3::new(x, surface, z), Block::Dirt);
                     }
                 }
             }
+            let bottom = generate::ground(seed, x, z) + 1;
+            for y in [surface as f32 - 0.6, bottom as f32] {
+                sim.player = Player::at(Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5));
+                sim.player.yaw = turns as f32 * std::f32::consts::FRAC_PI_2;
+                let mut tick = |input| {
+                    sim.vitals.warmth = 100.0;
+                    sim.vitals.food = 100.0;
+                    sim.tick(&input);
+                    sim.player.on_ground && !sim.heat.in_water
+                };
+                if snow > 0.0 {
+                    // Let it settle.
+                    (0..30).for_each(|_| _ = tick(Input::default()));
+                }
+                if !(0..300).any(|_| tick(Input { walk: Vec2::Y, jump: true, ..Default::default() })) {
+                    failed.push((x, y, z, turns));
+                }
+            }
         }
-        assert!(tried > 20, "seed {seed}: only {tried} banks");
-        assert!(failed.is_empty(), "seed {seed}, snow {snow}, raised {raised}: stuck at {failed:?} of {tried}");
     }
+    assert!(tried > 20, "seed {seed}: only {tried} banks");
+    assert!(failed.is_empty(), "seed {seed}, snow {snow}, raised {raised}: stuck at {failed:?} of {tried}");
 }
 
 /// Dark pools are only in bogs: none is next to a river or lake, or on a slope.

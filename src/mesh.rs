@@ -196,7 +196,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
     }
     if block.is_campfire() {
-        return add_campfire(mesh, blocks, origin, p, block == Block::LitCampfire);
+        return add_campfire(mesh, blocks, origin, p, block);
     }
     if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
@@ -590,7 +590,7 @@ fn add_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bed: Bed) 
 }
 
 /// A ring of stones, with logs that lean together in it. The flames are drawn by `flames.rs`.
-fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, burns: bool) {
+fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     const STONES: u32 = 10;
     const LOGS: u32 = 6;
     let light = plain_light(blocks, p);
@@ -598,7 +598,11 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, burns
     let middle = at.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     let between = |seed: u32, from: f32, to: f32| from + (to - from) * hash01(seed, at.x, at.z);
     let (stone, bark) = (textures::layer(Block::Stone, 0), textures::layer(Block::SpruceLog, 0));
-    let ash = if burns { textures::EMBERS } else { textures::CHAR };
+    let ash = match block {
+        Block::Campfire => textures::CHAR,
+        Block::DyingCoals => textures::COALS,
+        _ => textures::EMBERS,
+    };
     for i in 0..STONES {
         let seed = 0xCA00 + i * 8;
         let turn = Mat3::from_rotation_y((i as f32 + between(seed, -0.15, 0.15)) / STONES as f32 * TAU);
@@ -623,16 +627,20 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, burns
         let turn = around * Mat3::from_rotation_z(between(seed + 1, 0.12, 0.25)) * Mat3::from_rotation_x(-0.72);
         let foot = around * Vec3::new(0.0, 0.03, 0.33);
         let (wide, long) = (between(seed + 2, 0.038, 0.052), between(seed + 3, 0.46, 0.58));
-        // The upper end is burnt.
-        let burnt = long * if burns { between(seed + 4, 0.35, 0.5) } else { 1.0 };
+        // The upper end is burnt. Even once it's out, or the wood would be whole again.
+        let burnt = long * between(seed + 4, 0.35, 0.5);
         let mut add = |from: f32, to: f32, wide: f32, layer: u8| {
             let (min, max) = (Vec3::new(-wide, from, -wide), Vec3::new(wide, to, wide));
             add_box(&mut mesh.solid, min, max, layer, light, |p| middle + foot + turn * p);
         };
         add(0.0, burnt, wide, bark);
-        if burns {
-            add(burnt, long, wide * 0.9, if i % 2 == 0 { textures::EMBERS } else { textures::CHAR });
-        }
+        let end = match block {
+            _ if i % 2 == 1 => textures::CHAR,
+            Block::Coals => textures::COALS,
+            _ if block.has_flames() => textures::EMBERS,
+            _ => textures::CHAR,
+        };
+        add(burnt, long, wide * 0.9, end);
     }
 }
 

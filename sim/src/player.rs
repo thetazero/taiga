@@ -95,7 +95,7 @@ impl Player {
         let lo = (body.min() + edge - Vec3::Y * 0.1).floor().as_ivec3();
         let hi = (body.max() - edge).floor().as_ivec3();
         let mut columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
-        columns.any(|(x, z)| (lo.y..=hi.y).any(|y| world.block(x, y, z) == Some(Block::LitCampfire)))
+        columns.any(|(x, z)| (lo.y..=hi.y).any(|y| world.block(x, y, z).is_some_and(|b| b.fire() > 0.0)))
     }
 
     /// The loose snow under the player's feet, and how many layers it is.

@@ -33,6 +33,7 @@ enum Layer {
     DoorIcon,
     Campfire,
     Embers,
+    Coals,
     Char,
     BerryBush,
     BareBush,
@@ -114,7 +115,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 99] = [
+const LAYERS: [Layer; 100] = [
     Water,
     Stone,
     Gravel,
@@ -140,6 +141,7 @@ const LAYERS: [Layer; 99] = [
     DoorIcon,
     Campfire,
     Embers,
+    Coals,
     Char,
     BerryBush,
     BareBush,
@@ -253,7 +255,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         _ if block.is_door() => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
-        Block::LitCampfire => Embers,
+        _ if block.is_campfire() => Embers,
         Block::BerryBush => BerryBush,
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
@@ -305,8 +307,9 @@ pub fn snowy_grass(above: Block) -> u8 {
     layer as u8
 }
 
-/// The texture that glows.
+/// The textures that glow, one after the other.
 pub const EMBERS: u8 = Embers as u8;
+pub const COALS: u8 = Coals as u8;
 /// Burnt wood.
 pub const CHAR: u8 = Char as u8;
 
@@ -687,6 +690,12 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             f if f < 0.34 => [236, 92, 18],
             f if f < 0.55 => [140, 36, 10],
             _ => rough([40, 22, 18], 0.3),
+        },
+        Coals => match fine {
+            f if f < 0.08 => [190, 62, 16],
+            f if f < 0.25 => [120, 28, 10],
+            f if f < 0.45 => [66, 20, 12],
+            _ => rough([34, 25, 23], 0.3),
         },
         Linen => rough([214, 204, 178], 0.05),
         Blanket => {
