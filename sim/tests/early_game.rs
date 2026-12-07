@@ -83,6 +83,40 @@ fn recipe(item: Item) -> &'static taiga_sim::item::Recipe {
     RECIPES.iter().find(|r| r.makes.0 == item).unwrap()
 }
 
+/// Look at what's in a cell, which may have gaps.
+fn look_into(sim: &mut Sim, p: IVec3) {
+    for i in 0..256 {
+        look_at(sim, p.as_vec3() + Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0);
+        if sim.target().is_some_and(|t| t.pos == p) {
+            return;
+        }
+    }
+    panic!("can't look at {:?}", sim.world.at(p));
+}
+
+#[test]
+fn knocks_down_plants_after_picking_up_rocks() {
+    let mut sim = start();
+    let middle = flat(&mut sim);
+    let row = [Block::TallGrass3, Block::Pebbles, Block::TallGrass3, Block::Sticks, Block::Shrub];
+    let cells: Vec<_> = (0..).zip(row).map(|(i, block)| (middle + IVec3::new(1, 0, i - 2), block)).collect();
+    for &(p, block) in &cells {
+        sim.world.set(p, block);
+    }
+    // Without ever letting go.
+    for &(p, block) in &cells {
+        look_into(&mut sim, p);
+        run(&mut sim, 10, &DIG);
+        assert_eq!(sim.world.at(p), Some(Block::Air), "{block:?}");
+    }
+    // But the ground stays.
+    let ground = middle + IVec3::X - IVec3::Y;
+    look_at(&mut sim, ground.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+    assert_eq!(sim.target().unwrap().pos, ground);
+    run(&mut sim, 120, &DIG);
+    assert_eq!(sim.world.at(ground), Some(Block::Dirt));
+}
+
 #[test]
 fn from_nothing_to_logs() {
     let mut sim = start();
@@ -92,15 +126,7 @@ fn from_nothing_to_logs() {
         for _ in 0..times {
             let p = middle + IVec3::X;
             sim.world.set(p, block);
-            look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, 0.02, 0.5));
-            // Litter has gaps, so sweep over it.
-            for i in 0..256 {
-                look_at(&mut sim, p.as_vec3() + Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0);
-                if sim.target().is_some_and(|t| t.pos == p) {
-                    break;
-                }
-            }
-            assert_eq!(sim.target().unwrap().pos, p, "{block:?}");
+            look_into(&mut sim, p);
             run(&mut sim, 10, &DIG);
             assert_ne!(sim.world.at(p), Some(block));
             run(&mut sim, 1, &IDLE);
