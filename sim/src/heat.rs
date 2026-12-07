@@ -51,8 +51,6 @@ const SWEEP: f32 = 1.0;
 /// How far around rooms blocks are simulated, at least, and for how many sweeps after there's no room.
 const MARGIN: i32 = 5;
 const KEPT: u32 = 1000;
-/// How deep into blocks thermal vision sees, in blocks. Any less, and even a bad wall would look like the air at it.
-const SEEN_DEPTH: f32 = 0.25;
 
 #[derive(Clone, Copy)]
 struct Material {
@@ -337,14 +335,6 @@ impl Room {
     }
 }
 
-/// What's in a cell, as thermal vision sees it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Seen {
-    pub temperature: f32,
-    /// How much of what's seen of it is as warm as the air at it instead, 0 to 1. The better it keeps heat in, the more.
-    pub like_air: f32,
-}
-
 const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y];
 
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
@@ -549,8 +539,8 @@ impl Heat {
         self.blocks.sections.keys().copied()
     }
 
-    /// What's in each cell of one of those, along x, then y, then z. `None` is outdoor air.
-    pub fn seen(&self, world: &World, s: IVec3) -> Option<Vec<Option<Seen>>> {
+    /// How warm what's in each cell of one of those is, along x, then y, then z. `None` is outdoor air.
+    pub fn seen(&self, world: &World, s: IVec3) -> Option<Vec<Option<f32>>> {
         let section = self.blocks.sections.get(&s)?;
         let chunk = world.chunk(ChunkPos::new(s.x, s.z))?;
         let origin = s * SIZE;
@@ -562,12 +552,10 @@ impl Heat {
         let see = |c: IVec3| {
             let p = origin + c;
             let block = chunk.get(c.x, p.y, c.z);
-            let Some(material) = material(block) else {
-                return indoors.get(&p).map(|&temperature| Seen { temperature, like_air: 1.0 });
-            };
-            let deeper = (0.5 - SEEN_DEPTH) / material.conductivity;
-            let like_air = deeper / (material.resistance() + AIR_RESISTANCE);
-            Some(Seen { temperature: unpack(section.temperatures[index(c)]), like_air })
+            if material(block).is_none() {
+                return indoors.get(&p).copied();
+            }
+            Some(unpack(section.temperatures[index(c)]))
         };
         // `cells` goes along y, then z, then x.
         Some(cells(0, SIZE).map(|c| see(IVec3::new(c.y, c.z, c.x))).collect())
