@@ -176,17 +176,29 @@ fn gets_out_of_water() {
 
 fn get_out_of_water((seed, snow, raised): (u32, f32, bool)) {
     let surface = generate::WATER_LEVEL + 1;
-    let mut sim = Sim::new(seed, 4);
+    // Nothing far from the banks matters.
+    let mut sim = Sim::new(seed, 2);
     let is_water = |x, z| generate::ground(seed, x, z) < generate::WATER_LEVEL;
     let (mut tried, mut failed) = (0, Vec::new());
     for (cx, cz) in (-6..6).flat_map(|x| (-6..6).map(move |z| (x * 48, z * 48))) {
+        // Which of the area is water, with a block around it.
+        let water: Vec<bool> =
+            (-1..49).flat_map(|x| (-1..49).map(move |z| (x, z))).map(|(x, z)| is_water(cx + x, cz + z)).collect();
+        let water_in_area = |x: i32, z: i32| water[((x + 1) * 50 + z + 1) as usize];
         // The first bank in the area, in each direction.
         for (turns, (dx, dz)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
-            let mut cells = (0..48).flat_map(|x| (0..48).map(move |z| (cx + x, cz + z)));
-            let Some((x, z)) = cells.find(|&(x, z)| is_water(x, z) && !is_water(x + dx, z + dz)) else { continue };
+            let mut cells = (0..48).flat_map(|x| (0..48).map(move |z| (x, z)));
+            let is_bank = |&(x, z): &(i32, i32)| water_in_area(x, z) && !water_in_area(x + dx, z + dz);
+            let Some((x, z)) = cells.find(is_bank).map(|(x, z)| (cx + x, cz + z)) else { continue };
             tried += 1;
             sim.world.prepare(x, z);
             if snow > 0.0 {
+                // It only falls on chunks that are surrounded by others, once grass has grown there.
+                sim.world.prepare(x + dx, z + dz);
+                let (here, bank) = (ChunkPos::of_block(x, z), ChunkPos::of_block(x + dx, z + dz));
+                while !sim.world.is_grown(here) || !sim.world.is_grown(bank) {
+                    sim.world.stream(here);
+                }
                 sim.world.add_snow(-12.0);
                 sim.world.add_snow(snow);
             }
