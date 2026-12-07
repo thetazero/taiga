@@ -13,6 +13,7 @@ pub mod crops;
 mod drops;
 pub mod ecology;
 pub mod felled;
+mod fish;
 pub mod food;
 pub mod forage;
 pub mod generate;

@@ -116,7 +116,10 @@ impl Sim {
             }
         }
         for ((x, z), area) in &ecology.areas {
-            line(format_args!("area {x} {z} {} {} {}", area.plants.eaten, area.trees.eaten, area.snow));
+            line(format_args!(
+                "area {x} {z} {} {} {} {}",
+                area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten
+            ));
         }
         if let Some(time) = ecology.time {
             line(format_args!("ecology {time}"));
@@ -277,8 +280,9 @@ impl Sim {
                 self.animals.burrows.last_mut()?.dug.push((p, Block::named(&name)?));
             }
             "area" => {
-                let [x, z, plants, trees, snow] = numbers(rest)?[..] else { return None };
-                self.animals.ecology.add_area((x as i32, z as i32), plants, trees, snow);
+                let numbers = numbers(rest)?;
+                let [x, z, plants, trees, snow, ref more @ ..] = numbers[..] else { return None };
+                self.animals.ecology.add_area((x as i32, z as i32), plants, trees, snow, more.first().copied());
             }
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "bitten" => {

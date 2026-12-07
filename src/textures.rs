@@ -126,6 +126,8 @@ enum Layer {
     LitTorchIcon,
     Plumage,
     Rust,
+    Scales,
+    Fin,
 }
 
 use Layer::*;
@@ -139,7 +141,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 118] = [
+const LAYERS: [Layer; 120] = [
     Water,
     Stone,
     Gravel,
@@ -258,6 +260,8 @@ const LAYERS: [Layer; 118] = [
     LitTorchIcon,
     Plumage,
     Rust,
+    Scales,
+    Fin,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -409,8 +413,8 @@ pub const STRAW: u8 = Straw as u8;
 pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin.
-pub const FUR: [u8; 10] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; and of fish.
+pub const FUR: [u8; 12] = [
     HareFur as u8,
     DeerFur as u8,
     WolfFur as u8,
@@ -421,6 +425,8 @@ pub const FUR: [u8; 10] = [
     Plumage as u8,
     Rust as u8,
     BearFur as u8,
+    Scales as u8,
+    Fin as u8,
 ];
 
 /// The picture of an item.
@@ -539,6 +545,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
 fn whole(meat: Meat) -> [&'static str; 8] {
     match meat {
         Meat::Game => ["", "   rrr  ", "  rRRrr ", " rRxRRr ", " rRRXrr ", "  rrrrc ", "      cc", ""],
+        Meat::Fish => ["", "", "  sSs  s", " sSSSssS", "sxSsSSs ", " SWWWSsS", "  WW   s", ""],
         // Small, with the tail still on.
         Meat::Rat => ["", "", "  rr    ", " rRRrr  ", " rRxRRr ", "  rrrr c", "     ccc", ""],
     }
@@ -547,6 +554,7 @@ fn whole(meat: Meat) -> [&'static str; 8] {
 /// Meat, in strips.
 fn strips(meat: Meat) -> [&'static str; 8] {
     match meat {
+        Meat::Fish => ["", "  nn   n", " nNNNnN ", "  nn   n", "  nn   n", " nNNNnN ", "  nn   n", ""],
         Meat::Rat => ["", "", "  nN  N ", " nN  nN ", " nN nN  ", "  nNn  c", "   n ccc", ""],
         _ => ["  nN nN ", "  nN nN ", " nNn nN ", " nN nNn ", " nN nN  ", " nNnnN  ", "  n nN  ", "     n  "],
     }
@@ -572,6 +580,14 @@ fn meat_letter(meat: Meat, cure: Cure, x: i32, y: i32) -> u8 {
     match (cure, letter) {
         (_, b' ') | (Cure::Dried, _) => letter,
         (Cure::Salted, _) if GRAINS.contains(&(x, y)) => b'W',
+        // Fish.
+        (Cure::Roast, b's') => b'm',
+        (Cure::Roast, b'S') => b'M',
+        (Cure::Roast, b'W') => b't',
+        (Cure::Smoked, b's') => b'h',
+        (Cure::Smoked, b'S') => b'H',
+        (Cure::Smoked, b'W') => b't',
+        (Cure::Raw | Cure::Salted | Cure::Roast | Cure::Smoked, b'x') if meat == Meat::Fish => b'k',
         (Cure::Roast, b'r') => b'm',
         (Cure::Roast, b'R') => b'M',
         (Cure::Roast, b'x' | b'X') => b'b',
@@ -1107,6 +1123,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Plumage => rough([112, 78, 54], 0.4),
         Rust => rough([156, 84, 50], 0.1),
         BearFur => rough([84, 58, 40], 0.16),
+        Scales => rough([112, 122, 62], 0.18),
+        Fin => rough([204, 84, 40], 0.1),
         _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]

@@ -19,6 +19,11 @@ const SKIN: u8 = FUR[6];
 const PLUMAGE: u8 = FUR[7];
 const RUST: u8 = FUR[8];
 const BEAR: u8 = FUR[9];
+const SCALES: u8 = FUR[10];
+const FIN: u8 = FUR[11];
+
+/// How far back the tail of a fish starts to bend, in sixteenths of a block.
+const BENDS: f32 = 1.5;
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
@@ -27,6 +32,9 @@ const BLOODY: f32 = 0.2;
 /// Seconds that a dying animal takes to fall over, and to shrink into its meat in the end.
 const FALLS: f32 = 0.5;
 const SHRINKS: f32 = 0.4;
+
+/// Which side of the body each leg is on, and which end.
+const LEGS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
 
 /// Part of an animal that looks along -z, in sixteenths of a block.
 struct Part {
@@ -166,6 +174,33 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (1.6, 0.45, 0.8, 0.0),
             DARK,
         ),
+        Kind::Perch => (
+            const {
+                &[
+                    part([-1.1, 1.2, -3.5], [1.1, 5.2, BENDS], SCALES),
+                    part([-0.9, 1.6, -5.2], [0.9, 4.4, -3.5], SCALES),
+                    part([-0.6, 1.9, -6.0], [0.6, 3.3, -5.2], SCALES),
+                    part([-0.9, 0.9, -3.4], [0.9, 1.5, BENDS], PALE),
+                    part([-1.0, 3.2, -4.9], [1.0, 3.9, -4.2], DARK),
+                    // Stripes.
+                    part([-1.15, 2.6, -2.6], [1.15, 5.25, -1.8], DARK),
+                    part([-1.15, 2.2, -0.7], [1.15, 5.25, 0.1], DARK),
+                    // Fins.
+                    part([-0.15, 5.2, -2.6], [0.15, 6.8, 0.8], DARK),
+                    part([-1.0, 0.2, -1.8], [-0.7, 1.2, -0.6], FIN),
+                    part([0.7, 0.2, -1.8], [1.0, 1.2, -0.6], FIN),
+                    // The tail.
+                    part([-0.8, 1.7, BENDS], [0.8, 4.6, 4.0], SCALES),
+                    part([-0.85, 2.2, 2.0], [0.85, 4.65, 2.7], DARK),
+                    part([-0.15, 0.8, 2.0], [0.15, 1.8, 3.4], FIN),
+                    part([-0.5, 2.3, 4.0], [0.5, 3.9, 5.2], SCALES),
+                    part([-0.15, 2.9, 5.2], [0.15, 5.0, 7.2], FIN),
+                    part([-0.15, 1.2, 5.2], [0.15, 3.3, 7.2], FIN),
+                ]
+            },
+            (0.0, 0.0, 0.0, 0.0),
+            SCALES,
+        ),
         Kind::Wolf => (
             const {
                 &[
@@ -250,6 +285,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Chipmunk => (1.7, 2.6),
         Kind::Grouse => (2.6, 4.0),
         Kind::Jay => (1.8, 2.6),
+        Kind::Perch => (1.1, 3.0),
         Kind::Deer => (4.0, 13.0),
         Kind::Wolf => (4.2, 9.0),
         Kind::Bear => (7.0, 13.5),
@@ -264,6 +300,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Chipmunk => 0.8,
         Kind::Grouse => 1.5,
         Kind::Jay => 1.0,
+        Kind::Perch => 0.0,
         Kind::Deer => 10.5,
         Kind::Wolf => 5.3,
         Kind::Bear => 7.0,
@@ -343,10 +380,15 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
     let lying = animal.asleep && !animal.is_dead();
     let lower = if lying { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
+    let bend = Vec3::Z * BENDS / 16.0;
+    // Even at rest, a bit.
+    let wags = animal.walked * 7.0 + sim.time as f32 * 2.0 + animal.pos.x;
+    let wag = Mat3::from_rotation_y(if animal.is_dead() { 0.0 } else { wags.sin() * 0.4 });
     for (i, part) in parts.iter().enumerate() {
         let place = if lying { asleep(animal.kind, i, part) } else { Some((part.min, part.max)) };
         let Some((min, max)) = place else { continue };
-        add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * p);
+        let wag = if animal.kind.swims() && min[2] >= BENDS { wag } else { Mat3::IDENTITY };
+        add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
     }
     if let Some(wing) = wing(animal.kind) {
         let beat = ((animal.airborne + TICK * t) * 26.0).sin() * 0.8 + 0.15;
@@ -373,7 +415,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let pace = animal.velocity.with_y(0.0).length();
     let swing = (pace * 0.2).min(0.8);
-    for (side, end) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+    // Fish have no legs.
+    let legs: &[_] = if animal.kind.swims() { &[] } else { &LEGS };
+    for &(side, end) in legs {
         // Birds have two, which they sit on and tuck in.
         if animal.kind.flies() && (end > 0.0 || lying || flying) {
             continue;
@@ -394,7 +438,10 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let size = ((DYING - dead_for) / SHRINKS).clamp(0.0, 1.0);
     for vertex in &mut out[start..] {
-        vertex.level[3] = thermal::BODY;
+        // Fish are as cold as the water.
+        if !animal.kind.swims() {
+            vertex.level[3] = thermal::BODY;
+        }
         vertex.level[2] = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
         if size < 1.0 {
             vertex.pos = ground.lerp(vertex.pos.into(), size).to_array();
