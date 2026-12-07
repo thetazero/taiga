@@ -400,6 +400,7 @@ fn digs_crafts_and_places() {
     fetch(&mut sim);
     assert_eq!(sim.inventory.count(Item::Block(Block::SpruceLog)), 1, "only the log, as it's no tree");
     sim.inventory.add(Item::Block(Block::SpruceLog), 4);
+    sim.inventory.add(Item::Stick, 2);
     sim.inventory.add(Item::Fiber, 20);
     sim.inventory.add(Item::Rock, 20);
     for (i, recipe) in RECIPES.iter().enumerate() {

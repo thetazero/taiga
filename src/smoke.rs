@@ -10,6 +10,8 @@ use taiga_sim::{Block, Sim, TICK};
 /// Seconds between puffs from a fire, and how fast they go, in blocks per second.
 const EVERY: f64 = 0.16;
 const SPEED: f32 = 1.3;
+/// How far they go before they're seen, which is above the flames, in blocks.
+const UNSEEN: f32 = 0.6;
 /// How far they go outdoors before they're gone, in blocks.
 const RISE: i32 = 12;
 /// How far off smoke is drawn, in blocks.
@@ -119,7 +121,7 @@ fn rise(path: &[Vec3], fire: IVec3, time: f64, puffs: &mut Vec<Puff>) {
         let size = 0.1 + 0.05 * went;
         let spread = (0.25 + 0.06 * went).min(0.8);
         pos += Vec3::new(random(0), random(1), random(2)) * spread;
-        let alpha = 0.6 * (went * 2.0).min(1.0) * (1.0 - went / length).min(0.5) * 2.0;
+        let alpha = 0.6 * ((went - UNSEEN) * 2.0).clamp(0.0, 1.0) * (1.0 - went / length).min(0.5) * 2.0;
         puffs.push(Puff { pos, size, alpha });
     }
 }

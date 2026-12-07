@@ -26,7 +26,7 @@ impl Model {
 
     fn new(item: Item) -> Self {
         let block = match item {
-            Item::Block(block) if block.is_solid() || block.is_snow() => Some(block),
+            Item::Block(block) if block.is_solid() || block.is_snow() || block.is_campfire() => Some(block),
             _ => None,
         };
         let mut faces = block.map_or_else(|| thick_picture(textures::icon(item)), block_faces);

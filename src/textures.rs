@@ -31,7 +31,8 @@ enum Layer {
     Planks,
     Door,
     Campfire,
-    Fire,
+    Embers,
+    Char,
     BerryBush,
     BareBush,
     Mushroom,
@@ -41,6 +42,7 @@ enum Layer {
     Hatchet,
     Pick,
     Shovel,
+    Hoe,
     PackedSnow,
     Spear,
     RawMeat,
@@ -111,7 +113,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 96] = [
+const LAYERS: [Layer; 98] = [
     Water,
     Stone,
     Gravel,
@@ -135,7 +137,8 @@ const LAYERS: [Layer; 96] = [
     Planks,
     Door,
     Campfire,
-    Fire,
+    Embers,
+    Char,
     BerryBush,
     BareBush,
     Mushroom,
@@ -145,6 +148,7 @@ const LAYERS: [Layer; 96] = [
     Hatchet,
     Pick,
     Shovel,
+    Hoe,
     PackedSnow,
     Spear,
     RawMeat,
@@ -247,7 +251,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Door | Block::OpenDoor => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
-        Block::LitCampfire => Fire,
+        Block::LitCampfire => Embers,
         Block::BerryBush => BerryBush,
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
@@ -300,7 +304,9 @@ pub fn snowy_grass(above: Block) -> u8 {
 }
 
 /// The texture that glows.
-pub const FIRE: u8 = Fire as u8;
+pub const EMBERS: u8 = Embers as u8;
+/// Burnt wood.
+pub const CHAR: u8 = Char as u8;
 
 /// Not a picture: the alpha of each pixel is how far along breaking a block is when it cracks.
 /// It's 1 where it never does.
@@ -311,7 +317,7 @@ pub fn crumbling(block: Block, above: Block) -> Option<u8> {
     if block.snowy_grass().is_some() {
         return Some(snowy_grass(above));
     }
-    let crumbles = block.is_leaves() || block.is_campfire() || (block.is_plant() && block != Block::Pebbles);
+    let crumbles = block.is_leaves() || (block.is_plant() && block != Block::Pebbles);
     crumbles.then(|| layer(block, 0))
 }
 
@@ -345,6 +351,7 @@ pub fn icon(item: Item) -> u8 {
         Item::Hatchet => Hatchet,
         Item::Pick => Pick,
         Item::Shovel => Shovel,
+        Item::Hoe => Hoe,
         Item::Spear => Spear,
         Item::RawMeat => RawMeat,
         Item::RoastMeat => RoastMeat,
@@ -373,7 +380,6 @@ pub fn is_filled(layer: u8, x: i32, y: i32) -> bool {
 fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
     Some(match layer {
         Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
-        Fire => ["    f   ", "   ff   ", "  fyf f ", " ffyff  ", " fyyyff ", " fywyyf ", " bywwybb", "sSbywbSs"],
         BerryBush => ["", "", "", "  g G   ", " gGrgGg ", "gGgGgrGg", "grGgGgrG", " GgbGbg "],
         Shrub => ["", "", "", "", "", " l   Ll ", "lLlLllLl", " llLlLl "],
         ThinBirchIcon => {
@@ -391,6 +397,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Hatchet => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        Hoe => ["  sSSb  ", " sS bB  ", " s bB   ", "   bB   ", "  bB    ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         GateIcon => ["", "b      b", "bBBBBBBb", "b  bb  b", "b  bb  b", "bBBBBBBb", "b      b", "b      b"],
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
@@ -434,9 +441,7 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'K' => [78, 70, 44],
         b'o' => [112, 128, 84],
         b'O' => [172, 184, 156],
-        b'f' => [242, 106, 24],
         b'y' => [255, 190, 50],
-        b'w' => [255, 244, 190],
         _ => return None,
     })
 }
@@ -675,6 +680,15 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
         }
         Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),
+        Char => rough([44, 38, 35], 0.3),
+        Embers => match fine {
+            // Sparks are this pixel.
+            _ if (x, y) == (0, 0) => [255, 140, 40],
+            f if f < 0.14 => [255, 176, 58],
+            f if f < 0.34 => [236, 92, 18],
+            f if f < 0.55 => [140, 36, 10],
+            _ => rough([40, 22, 18], 0.3),
+        },
         Linen => rough([214, 204, 178], 0.05),
         Blanket => {
             // Woven, with stripes both ways.

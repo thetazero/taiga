@@ -1,0 +1,374 @@
+//! The recipe book: what can be made, as icons in groups, above the inventory.
+
+use crate::hud::{
+    self, CELL, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, RED, SLOT, WHITE, YELLOW, is_in,
+};
+use glam::Vec2;
+use taiga_sim::{Block, Group, HOTBAR, Inventory, Item, RECIPES, Recipe, Sim};
+
+#[derive(Default)]
+pub struct Book {
+    pub group: Group,
+    /// If it's not empty, it's looked for in all groups.
+    pub search: String,
+    /// Whether keys go to the search bar.
+    typing: bool,
+    pub only_makeable: bool,
+    /// Which of `RECIPES` to show if it's only those that can be made.
+    makeable: Vec<usize>,
+    /// How many rows are scrolled past.
+    scrolled: usize,
+}
+
+/// Something to point at.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Spot {
+    Group(Group),
+    Search,
+    /// Whether to hide what can't be made.
+    Toggle,
+    /// One of `RECIPES`.
+    Recipe(usize),
+}
+
+const COLUMNS: usize = HOTBAR;
+/// The most rows there are, in a window with room for them.
+const MAX_ROWS: usize = 4;
+/// From the top of the panel to the tabs, and on to the recipes.
+const EDGE: f32 = 6.0;
+const HEADER: f32 = EDGE + SLOT + 4.0;
+/// What's drawn of a slot, without the gap.
+const BOX: f32 = SLOT - 2.0;
+/// The most letters that fit in the search bar, with the cursor after them.
+const MAX_SEARCH: usize = 16;
+const SEARCH: Vec2 = Vec2::new((MAX_SEARCH + 1) as f32 * LETTER + 8.0, 18.0);
+
+fn icon(group: Group) -> Item {
+    match group {
+        Group::Tools => Item::Hatchet,
+        Group::Building => Item::Block(Block::Planks),
+        Group::Home => Item::Block(Block::Crate),
+    }
+}
+
+/// Where the book is.
+struct Place {
+    /// The top left of the first tab.
+    corner: Vec2,
+    /// How many rows of recipes it has room for.
+    rows: usize,
+}
+
+impl Place {
+    fn new(layout: &Layout) -> Self {
+        // Right above the inventory.
+        let slots = layout.slot(HOTBAR);
+        let bottom = slots.y - hud::PANEL_TOP - 4.0;
+        // Leaving some for the names of tabs.
+        let room = (bottom - 14.0 - HEADER - 4.0) / SLOT;
+        let rows = (room.max(1.0) as usize).min(MAX_ROWS);
+        let top = bottom - 4.0 - rows as f32 * SLOT - HEADER;
+        let left = slots.x.min(layout.size.x - COLUMNS as f32 * SLOT - EDGE).max(EDGE);
+        Self { corner: Vec2::new(left, top + EDGE), rows }
+    }
+
+    /// The `i`th place for a recipe.
+    fn cell(&self, i: usize) -> Vec2 {
+        self.corner + Vec2::new((i % COLUMNS) as f32 * SLOT, HEADER - EDGE + (i / COLUMNS) as f32 * SLOT)
+    }
+
+    fn group(&self, group: Group) -> Vec2 {
+        self.corner + Vec2::new(group as usize as f32 * SLOT, 0.0)
+    }
+
+    fn toggle(&self) -> Vec2 {
+        self.corner + Vec2::new((COLUMNS - 1) as f32 * SLOT, 0.0)
+    }
+
+    fn search(&self) -> Vec2 {
+        // Left of the toggle.
+        self.toggle() + Vec2::new(-4.0 - SEARCH.x, (BOX - SEARCH.y) / 2.0)
+    }
+}
+
+impl Book {
+    /// Which of `RECIPES` to show.
+    fn listed(&self) -> Vec<usize> {
+        let search = self.search.trim().to_lowercase();
+        let is_listed = |&i: &usize| {
+            let Recipe { group, makes, .. } = &RECIPES[i];
+            let found = if search.is_empty() { *group == self.group } else { makes.0.name().contains(&search) };
+            found && (!self.only_makeable || self.makeable.contains(&i))
+        };
+        (0..RECIPES.len()).filter(is_listed).collect()
+    }
+
+    /// Notice what can be made now. Not while a recipe is pointed at, or making the last of it would put another
+    /// under the cursor.
+    pub fn update(&mut self, inventory: &Inventory, layout: &Layout, cursor: Vec2) {
+        if !matches!(self.at(layout, cursor), Some(Spot::Recipe(_))) {
+            self.makeable = (0..RECIPES.len()).filter(|&i| inventory.can_craft(&RECIPES[i])).collect();
+        }
+    }
+
+    /// The next time it's opened, it's in the same group, but isn't searching.
+    pub fn close(&mut self) {
+        *self = Self { group: self.group, only_makeable: self.only_makeable, ..Self::default() };
+    }
+
+    /// The first row that's shown, when this many recipes are listed.
+    fn first_row(&self, rows: usize, listed: usize) -> usize {
+        self.scrolled.min(listed.div_ceil(COLUMNS).saturating_sub(rows))
+    }
+
+    pub fn scroll(&mut self, layout: &Layout, by: i32) {
+        let (rows, listed) = (Place::new(layout).rows, self.listed().len());
+        self.scrolled = self.first_row(rows, listed).saturating_add_signed(by as isize);
+        self.scrolled = self.first_row(rows, listed);
+    }
+
+    /// The recipes that are in view, and where.
+    fn shown(&self, place: &Place) -> Vec<(usize, Vec2)> {
+        let listed = self.listed();
+        let first = self.first_row(place.rows, listed.len()) * COLUMNS;
+        let shown = listed.into_iter().skip(first).take(place.rows * COLUMNS);
+        shown.enumerate().map(|(i, recipe)| (recipe, place.cell(i))).collect()
+    }
+
+    /// What's at a pixel.
+    pub fn at(&self, layout: &Layout, pixel: Vec2) -> Option<Spot> {
+        let (place, p) = (Place::new(layout), pixel / layout.scale);
+        let on = |at, size| is_in(p, at, size);
+        let slot = Vec2::splat(SLOT);
+        if on(place.search(), SEARCH) {
+            Some(Spot::Search)
+        } else if on(place.toggle(), slot) {
+            Some(Spot::Toggle)
+        } else if let Some(group) = Group::ALL.into_iter().find(|&g| on(place.group(g), slot)) {
+            Some(Spot::Group(group))
+        } else {
+            self.shown(&place).into_iter().find(|&(_, at)| on(at, slot)).map(|(i, _)| Spot::Recipe(i))
+        }
+    }
+
+    /// Returns what to make, if it's a recipe that was clicked.
+    pub fn click(&mut self, layout: &Layout, pixel: Vec2) -> Option<&'static Recipe> {
+        let spot = self.at(layout, pixel);
+        self.typing = spot == Some(Spot::Search);
+        match spot? {
+            Spot::Group(group) => {
+                self.group = group;
+                self.search.clear();
+                self.scrolled = 0;
+            }
+            Spot::Toggle => {
+                self.only_makeable = !self.only_makeable;
+                self.scrolled = 0;
+            }
+            Spot::Search => {}
+            Spot::Recipe(i) => return Some(&RECIPES[i]),
+        }
+        None
+    }
+
+    pub fn is_typing(&self) -> bool {
+        self.typing
+    }
+
+    pub fn stop_typing(&mut self) {
+        self.typing = false;
+    }
+
+    /// Returns whether it's something that can be typed, rather than Escape, say.
+    pub fn type_in(&mut self, text: &str) -> bool {
+        if text.is_empty() || text.contains(char::is_control) {
+            return false;
+        }
+        let room = MAX_SEARCH.saturating_sub(self.search.chars().count());
+        self.search.extend(text.chars().take(room));
+        self.scrolled = 0;
+        true
+    }
+
+    pub fn erase(&mut self) {
+        self.search.pop();
+        self.scrolled = 0;
+    }
+
+    pub fn paint(&self, ui: &mut Painter, sim: &Sim, layout: &Layout, pointed_at: Option<Spot>) {
+        let place = Place::new(layout);
+        let size = Vec2::new(COLUMNS as f32 * SLOT + 10.0, HEADER + place.rows as f32 * SLOT + 4.0);
+        ui.boxed(place.corner - EDGE, size, None, PANEL);
+        let cell = |ui: &mut Painter, at: Vec2, spot, chosen| {
+            if chosen {
+                ui.rect(at.x - 1.0, at.y - 1.0, SLOT, SLOT, YELLOW);
+            }
+            let color = if pointed_at == Some(spot) { POINTED_AT } else { CELL };
+            ui.boxed(at, Vec2::splat(BOX), None, color);
+        };
+        for group in Group::ALL {
+            let at = place.group(group);
+            cell(ui, at, Spot::Group(group), self.search.trim().is_empty() && group == self.group);
+            ui.item(at + 3.0, 18.0, icon(group), [255; 3]);
+        }
+
+        let at = place.search();
+        ui.boxed(at, SEARCH, None, if pointed_at == Some(Spot::Search) { POINTED_AT } else { CELL });
+        let text = at + Vec2::new(4.0, 5.0);
+        if self.search.is_empty() && !self.typing {
+            ui.text(text.x, text.y, "Search", GRAY);
+        }
+        ui.text(text.x, text.y, &self.search, WHITE);
+        if self.typing {
+            let x = text.x + self.search.chars().count() as f32 * LETTER;
+            ui.rect(x, text.y - 1.0, 1.0, LETTER + 2.0, WHITE);
+        }
+
+        let at = place.toggle();
+        cell(ui, at, Spot::Toggle, self.only_makeable);
+        // A check mark.
+        let color = if self.only_makeable { GREEN } else { GRAY };
+        for (x, y) in [(5, 11), (7, 13), (9, 15), (11, 13), (13, 11), (15, 9), (17, 7)] {
+            ui.rect(at.x + x as f32, at.y + y as f32 - 2.0, 2.0, 4.0, color);
+        }
+
+        for (i, at) in self.shown(&place) {
+            let Recipe { makes: (item, count), .. } = RECIPES[i];
+            cell(ui, at, Spot::Recipe(i), false);
+            let can = sim.inventory.can_craft(&RECIPES[i]);
+            ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, [255; 3]);
+            if !can {
+                // Grayed out.
+                ui.boxed(at, Vec2::splat(BOX), None, [60, 64, 68, 190]);
+            }
+            if count > 1 {
+                hud::amount(ui, at + Vec2::new(0.0, 15.0), count, if can { WHITE } else { GRAY });
+            }
+        }
+        let listed = self.listed().len();
+        let all = listed.div_ceil(COLUMNS);
+        if all > place.rows {
+            // Where in the list this is.
+            let per_row = (place.rows as f32 * SLOT - 2.0) / all as f32;
+            let at = place.cell(0) + Vec2::new(COLUMNS as f32 * SLOT - 1.0, 0.0);
+            let y = at.y + self.first_row(place.rows, listed) as f32 * per_row;
+            ui.rect(at.x, y, 3.0, place.rows as f32 * per_row, GRAY);
+        }
+    }
+
+    /// What's pointed at, next to it.
+    pub fn describe(&self, ui: &mut Painter, sim: &Sim, layout: &Layout, spot: Spot, cursor: Vec2) {
+        let place = Place::new(layout);
+        let i = match spot {
+            Spot::Group(group) => return hud::label(ui, place.group(group), group.name()),
+            Spot::Toggle => return hud::label(ui, place.toggle(), "only what you can make"),
+            Spot::Search => return,
+            Spot::Recipe(i) => i,
+        };
+        let recipe = &RECIPES[i];
+        let name = |(item, count): (Item, u32)| format!("{count} {}", item.name());
+        let title = if recipe.makes.1 > 1 { name(recipe.makes) } else { recipe.makes.0.name().into() };
+        let needs: Vec<_> = recipe.needs.iter().map(|&(item, n)| (sim.inventory.serving(item), n)).collect();
+        let width =
+            needs.iter().map(|&n| name(n).len() as f32 * LETTER + 20.0).fold(title.len() as f32 * LETTER, f32::max);
+        let size = Vec2::new(width + 12.0, 22.0 + needs.len() as f32 * 17.0);
+        let at = cursor / layout.scale + Vec2::new(12.0, 4.0);
+        let at = at.min(ui.size - size - 2.0).max(Vec2::splat(2.0)).round();
+        ui.boxed(at - 1.0, size + 2.0, None, GRAY);
+        ui.boxed(at, size, None, [PANEL[0], PANEL[1], PANEL[2], 255]);
+        ui.text(at.x + 6.0, at.y + 6.0, &title, WHITE);
+        for (row, &(item, count)) in needs.iter().enumerate() {
+            let line = at + Vec2::new(6.0, 19.0 + row as f32 * 17.0);
+            ui.item(line, 14.0, item, [255; 3]);
+            let color = if sim.inventory.count(item) >= count { WHITE } else { RED };
+            ui.text(line.x + 20.0, line.y + 4.0, &name((item, count)), color);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taiga_sim::SLOTS;
+
+    const SIZES: [(u32, u32); 6] = [(1280, 720), (1600, 900), (560, 400), (3840, 2160), (420, 260), (800, 2000)];
+
+    fn pixel(layout: &Layout, p: Vec2) -> Vec2 {
+        (p + 5.0) * layout.scale
+    }
+
+    #[test]
+    fn the_cursor_finds_what_is_drawn() {
+        for size in SIZES {
+            let layout = Layout::new(size);
+            let place = Place::new(&layout);
+            let book = Book::default();
+            let at = |p| book.at(&layout, pixel(&layout, p));
+            assert_eq!(at(place.search()), Some(Spot::Search));
+            assert_eq!(at(place.toggle()), Some(Spot::Toggle));
+            for group in Group::ALL {
+                assert_eq!(at(place.group(group)), Some(Spot::Group(group)));
+            }
+            for (i, p) in book.shown(&place) {
+                assert_eq!(at(p), Some(Spot::Recipe(i)));
+            }
+            for i in 0..SLOTS {
+                assert_eq!(at(layout.slot(i)), None);
+            }
+            assert!((place.corner - EDGE).min_element() >= 0.0, "{size:?}");
+            for i in 0..place.rows * COLUMNS {
+                assert!(is_in(place.cell(i) + BOX, Vec2::ZERO, layout.size), "{size:?}");
+                assert_eq!(layout.slot_at(pixel(&layout, place.cell(i))), None, "{size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn any_number_of_recipes_can_be_scrolled_to() {
+        for size in SIZES {
+            let rows = Place::new(&Layout::new(size)).rows;
+            for listed in [0, 1, COLUMNS, 500] {
+                let book = Book { scrolled: usize::MAX, ..Book::default() };
+                let shown_to = (book.first_row(rows, listed) + rows) * COLUMNS;
+                assert!(shown_to >= listed && book.first_row(rows, listed) * COLUMNS <= listed);
+            }
+        }
+    }
+
+    #[test]
+    fn searches_every_group() {
+        let mut book = Book::default();
+        let names = |book: &Book| book.listed().iter().map(|&i| RECIPES[i].makes.0.name()).collect::<Vec<_>>();
+        for group in Group::ALL {
+            book.group = group;
+            assert!(!names(&book).is_empty() && book.listed().iter().all(|&i| RECIPES[i].group == group));
+            book.search.clear();
+            assert!(book.type_in("BE") && book.type_in("d"));
+            assert_eq!(names(&book), ["bed"]);
+            book.erase();
+            book.erase();
+            book.erase();
+        }
+        assert!(!book.type_in("\u{1b}"));
+    }
+
+    #[test]
+    fn hides_what_cannot_be_made_but_not_under_the_cursor() {
+        let layout = Layout::new((1280, 720));
+        let place = Place::new(&layout);
+        let mut inventory = Inventory::default();
+        inventory.add(Item::Stick, 3);
+        inventory.add(Item::Rock, 1);
+        let mut book = Book::default();
+        assert!(book.click(&layout, pixel(&layout, place.toggle())).is_none());
+        book.update(&inventory, &layout, Vec2::ZERO);
+        let on_spear = pixel(&layout, place.cell(0));
+        let spear = book.click(&layout, on_spear).expect("it can be made");
+        assert!(spear.makes.0 == Item::Spear && book.listed().len() == 1);
+        assert!(inventory.craft(spear));
+        book.update(&inventory, &layout, on_spear);
+        assert_eq!(book.listed().len(), 1);
+        book.update(&inventory, &layout, Vec2::ZERO);
+        assert!(book.listed().is_empty());
+    }
+}
