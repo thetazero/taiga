@@ -37,6 +37,7 @@ fn flat() -> (Sim, IVec3) {
             }
         }
     }
+    settle(&mut sim);
     run(&mut sim, 120);
     (sim, middle)
 }
@@ -394,4 +395,88 @@ fn what_a_fire_melted_is_saved() {
     for p in around {
         assert_eq!(loaded.world.at(p), sim.world.at(p), "{p}");
     }
+}
+
+/// Average layers on the ground of the chunk that the player is in, where nothing's above it.
+fn cover(sim: &Sim) -> f32 {
+    let p = sim.player.pos.floor().as_ivec3();
+    let (x, z) = (p.x.div_euclid(16) * 16, p.z.div_euclid(16) * 16);
+    let depths: Vec<u32> = (0..256)
+        .map(|i| IVec3::new(x + i % 16, 0, z + i / 16))
+        .map(|column| {
+            let snow = |y: i32| sim.world.snow_at(column + IVec3::Y * y).map(|s| u32::from(s.0));
+            (40..200).filter_map(snow).sum()
+        })
+        .collect();
+    depths.iter().sum::<u32>() as f32 / depths.len() as f32
+}
+
+fn settle(sim: &mut Sim) {
+    sim.tick(&Input::default());
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// A world that's loaded for the first time at some time, near where the player starts.
+fn fresh(time: f64) -> Sim {
+    let mut sim = Sim::new(1, 4);
+    sim.animals.spawning = false;
+    sim.time = time;
+    let mut sim = Sim::load(&sim.save(), 4).unwrap();
+    sim.animals.spawning = false;
+    settle(&mut sim);
+    sim
+}
+
+/// Land that's loaded late has about the snow of land that was loaded all along.
+#[test]
+fn land_catches_up_with_snow() {
+    let mut all_along = fresh(AUTUMN);
+    for days in [1.0, 2.5, 4.0] {
+        while all_along.time < AUTUMN + days * DAY {
+            run(&mut all_along, 60);
+        }
+        let late = fresh(all_along.time);
+        let (a, b) = (cover(&all_along), cover(&late));
+        assert!((a - b).abs() < 0.5 + 0.15 * a, "{days}: {a} {b}");
+    }
+    assert!(cover(&all_along) > 4.0);
+}
+
+#[test]
+fn snow_is_there_after_coming_back() {
+    let mut sim = fresh(WINTER);
+    let start = sim.player.pos;
+    let before = cover(&sim);
+    assert!(before > 2.0, "{before}");
+    // One block that was changed makes all of its chunk saved.
+    let placed = start.floor().as_ivec3() + IVec3::new(0, 6, 0);
+    for change in [false, true] {
+        if change {
+            sim.world.set(placed, Block::Planks);
+        }
+        sim.player.pos = start + Vec3::X * 400.0 + Vec3::Y * 60.0;
+        settle(&mut sim);
+        sim.vitals = Default::default();
+        sim.time += 2.0 * DAY;
+        sim.player.pos = start + Vec3::Y * 60.0;
+        sim.player.velocity = Vec3::ZERO;
+        settle(&mut sim);
+        let (now, fresh) = (cover(&sim), cover(&fresh(sim.time)));
+        assert!((now - fresh).abs() < 1.0, "{change}: {now} {fresh}");
+    }
+    // It isn't there twice after saving.
+    let mut loaded = Sim::load(&sim.save(), 4).unwrap();
+    settle(&mut loaded);
+    assert!((cover(&loaded) - cover(&sim)).abs() < 0.5);
+    // And melts.
+    sim.player.pos = start + Vec3::X * 400.0 + Vec3::Y * 60.0;
+    settle(&mut sim);
+    sim.time = YEAR + DAY;
+    let mut sim = Sim::load(&sim.save(), 4).unwrap();
+    sim.player.pos = start + Vec3::Y * 60.0;
+    settle(&mut sim);
+    assert_eq!(cover(&sim), 0.0);
 }

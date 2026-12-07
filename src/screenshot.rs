@@ -147,6 +147,12 @@ pub fn take(options: &mut Options) {
     };
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
+        // With the snow there is by then.
+        sim = Sim::load(&sim.save(), LOAD_RADIUS).expect("couldn't load what was just saved");
+        let p = sim.player.pos.floor();
+        if options.save.is_none() {
+            sim.player.pos = sim.world.prepare(p.x as i32, p.z as i32);
+        }
     }
     if let Some(hours) = options.grass {
         sim.world.grass_age = hours / 24.0 * DAY;

@@ -166,6 +166,7 @@ impl Sim {
         let health = self.vitals.health;
         let season = self.season();
         self.time += f64::from(TICK);
+        self.world.time = self.time;
         // Before the player moves, so that they're never left inside of it.
         let weather = self.weather();
         self.world.change_snow(&weather, self.ticks);

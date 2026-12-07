@@ -30,6 +30,12 @@ pub struct World {
     pub(crate) grown: HashMap<ChunkPos, f64>,
     /// What that was when grass was last cut somewhere, or a stage before snow last killed it. Kept like `buried`.
     pub(crate) cut_grass: HashMap<IVec3, f64>,
+    /// The `Sim`'s time, for snow.
+    pub(crate) time: f64,
+    /// When chunks that don't have the snow they should last had it. Kept like `buried`.
+    pub(crate) snowed: HashMap<ChunkPos, f64>,
+    /// Loaded chunks that have the snow they should.
+    pub(crate) caught_up: HashSet<ChunkPos>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
     /// What's been cut out of trees that still stand.
@@ -94,6 +100,9 @@ impl World {
             grass_age: 0.0,
             grown: HashMap::new(),
             cut_grass: HashMap::new(),
+            time: 0.0,
+            snowed: HashMap::new(),
+            caught_up: HashSet::new(),
             withered: HashSet::new(),
             notches: HashMap::new(),
         }
@@ -277,17 +286,26 @@ impl World {
                 let chunk = changed(chunk, self.changes.get(&pos));
                 self.chunks.insert(pos, Arc::new(chunk));
                 self.withered.remove(&pos);
+                self.fall_behind(pos);
+                if !self.changes.contains_key(&pos) {
+                    self.snowed.remove(&pos);
+                }
                 loaded.push(pos);
             }
         }
         self.flood_loaded(&loaded);
         self.grow_grass(center);
+        self.catch_up_near(center);
         if self.center != Some(center) {
             self.center = Some(center);
             self.chunks.retain(|pos, _| pos.distance_squared(center) <= keep);
             self.withered.retain(|pos| self.chunks.contains_key(pos));
+            for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
+                self.fall_behind(pos);
+            }
             self.grown.retain(|pos, _| self.chunks.contains_key(pos));
             self.buried.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
+            self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             let kept = |p: &IVec3| {
                 let pos = ChunkPos::of_block(p.x, p.z);
                 self.chunks.contains_key(&pos) || self.changes.contains_key(&pos)
@@ -304,9 +322,9 @@ impl World {
         }
     }
 
-    /// Whether everything within the load radius is loaded.
+    /// Whether everything within the load radius is loaded, and has its snow.
     pub fn is_settled(&self) -> bool {
-        self.wanted.is_empty() && self.pending.is_empty()
+        self.wanted.is_empty() && self.pending.is_empty() && self.behind().next().is_none()
     }
 
     /// Load the chunks around a column right now, and return where to stand in it.
@@ -319,6 +337,11 @@ impl World {
             self.chunks.insert(pos, Arc::new(chunk));
         }
         self.flood_loaded(&loaded);
+        for pos in loaded {
+            self.grow(pos);
+        }
+        let behind: Vec<_> = self.behind().collect();
+        self.catch_up(&behind);
         let top = self.chunks[&center].top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
         Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5)
     }
