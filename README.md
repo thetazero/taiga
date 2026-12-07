@@ -23,7 +23,7 @@ Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` 
 | Left mouse button | Dig, held down, hit an animal, or pick up rocks and sticks |
 | Right mouse button | Place, eat, pick, open a door, feed a fire, roast meat, bake grain or light a torch on one, sow grain, or peel a birch |
 | Scroll, or 1 to 0 | Choose what's in hand from the hotbar |
-| E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Click a recipe to make it. The check mark hides those you can't make |
+| E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Shift-click a thing to move it to or from the hotbar at once. Click a recipe to make it. The check mark hides those you can't make |
 | F | Swap what's in the two hands. In the inventory, put what's pointed at in the off-hand |
 | T | Thermal vision, on or off |
 | Esc | Pause, or go back to the main menu from there |

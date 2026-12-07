@@ -405,6 +405,17 @@ impl Inventory {
         self.slots.swap(a, b);
     }
 
+    /// Move what's in a slot to the hotbar, or from there to the rest: to the first empty slot. If the
+    /// hotbar is full, it trades places with what's in hand.
+    pub fn send_across(&mut self, from: usize) {
+        let to_hotbar = from >= HOTBAR;
+        let mut there = if to_hotbar { 0..HOTBAR } else { HOTBAR..SLOTS };
+        let empty = there.find(|&i| self.slots[i].is_none());
+        if let Some(to) = empty.or(to_hotbar.then_some(self.selected)) {
+            self.swap(from, to);
+        }
+    }
+
     pub fn selected(&self) -> usize {
         self.selected
     }
