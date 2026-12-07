@@ -71,10 +71,13 @@ blocks! {
     DeadLogX = "dead log along x",
     DeadLogZ = "dead log along z",
     Planks = "planks",
+    /// The bottom of a door. It's also the item.
     Door = "door",
+    DoorTop = "top of a door",
     /// Too high to jump over, for anything but a wolf.
     Fence = "fence",
     OpenDoor = "open door",
+    OpenDoorTop = "top of an open door",
     /// Like a fence until it's opened.
     Gate = "fence gate",
     OpenGate = "open fence gate",
@@ -90,6 +93,8 @@ blocks! {
     BedHeadWest = "head of a bed to the west",
     /// For food. What's in it is in `Sim::crates`.
     Crate = "crate",
+    /// To hang food on, for smoking. That's in `Sim::crates` too.
+    Rack = "rack",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
@@ -137,7 +142,7 @@ blocks! {
     SnowyGrass5 = "snowy grass in 5 snow layers",
     SnowyGrass6 = "snowy grass in 6 snow layers",
     SnowyGrass7 = "snowy grass in 7 snow layers",
-    /// Where barley was sown.
+    /// For sowing, and only made with a hoe.
     Soil = "tilled soil",
     /// Stages of growth, in order.
     Barley1 = "sprouting barley",
@@ -194,7 +199,8 @@ impl Block {
 
     /// Whether the player collides with it.
     pub fn is_solid(self) -> bool {
-        !(matches!(self, Block::Air | Block::Water | Block::OpenDoor | Block::OpenGate)
+        !(matches!(self, Block::Air | Block::Water | Block::OpenGate)
+            || self.is_open_door()
             || self.is_campfire()
             || self.is_plant()
             || self.is_thin_snow())
@@ -316,10 +322,25 @@ impl Block {
         Some(match self {
             Block::Door => Block::OpenDoor,
             Block::OpenDoor => Block::Door,
+            Block::DoorTop => Block::OpenDoorTop,
+            Block::OpenDoorTop => Block::DoorTop,
             Block::Gate => Block::OpenGate,
             Block::OpenGate => Block::Gate,
             _ => return None,
         })
+    }
+
+    /// Whether it's half of a door, open or closed.
+    pub fn is_door(self) -> bool {
+        matches!(self, Block::Door | Block::DoorTop) || self.is_open_door()
+    }
+
+    pub fn is_open_door(self) -> bool {
+        matches!(self, Block::OpenDoor | Block::OpenDoorTop)
+    }
+
+    pub fn is_door_top(self) -> bool {
+        matches!(self, Block::DoorTop | Block::OpenDoorTop)
     }
 
     /// Whether it's a fence, or closed off like one.
@@ -330,6 +351,11 @@ impl Block {
     /// Whether it's part of a fence, even if it's open.
     pub fn in_fence(self) -> bool {
         self.is_fence() || self == Block::OpenGate
+    }
+
+    /// Whether food can be put in or on it.
+    pub fn holds_food(self) -> bool {
+        matches!(self, Block::Crate | Block::Rack)
     }
 
     pub fn is_campfire(self) -> bool {
@@ -356,14 +382,16 @@ impl Block {
         self.in_fence()
             || self.is_thin_log()
             || self.bed().is_some()
-            || matches!(self, Block::OpenDoor | Block::Campfire)
+            || self.is_open_door()
+            || matches!(self, Block::Campfire | Block::Rack)
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, and crates open.
+    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, and crates
+    /// and racks open.
     pub fn blocks_light(self) -> bool {
         let thin = self.is_fence() || self.is_thin_log() || self.is_shed();
-        self.is_solid() && !thin && self.bed().is_none() && self != Block::Crate
+        self.is_solid() && !thin && self.bed().is_none() && !self.holds_food()
     }
 
     pub fn gives_light(self) -> bool {

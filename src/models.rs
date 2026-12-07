@@ -26,7 +26,7 @@ impl Model {
 
     fn new(item: Item) -> Self {
         let block = match item {
-            Item::Block(block) if block.is_solid() || block.is_snow() => Some(block),
+            Item::Block(block) if block.is_solid() || block.is_snow() || block.is_campfire() => Some(block),
             _ => None,
         };
         let mut faces = block.map_or_else(|| thick_picture(textures::icon(item)), block_faces);
@@ -58,6 +58,12 @@ fn block_faces(block: Block) -> Vec<Vertex> {
         // One post would hardly look like a fence.
         Block::Fence => mesh::alone(&[(IVec3::ZERO, block), (IVec3::X, block)]),
         Block::Bed => mesh::alone(&[(IVec3::ZERO, block), (IVec3::NEG_Z, Block::BedHead)]),
+        // Without its frame, which is as thick as a wall.
+        Block::Door => {
+            let faces = mesh::alone(&[(IVec3::ZERO, block), (IVec3::Y, Block::DoorTop)]);
+            let in_leaf = |face: &&[Vertex]| face.iter().all(|v| (v.pos[2] - 0.5).abs() < 0.2);
+            faces.chunks(4).filter(in_leaf).flatten().copied().collect()
+        }
         // Thick enough to be seen when it's lying around.
         Block::Snow1 => mesh::alone(&[(IVec3::ZERO, Block::Snow3)]),
         _ => mesh::alone(&[(IVec3::ZERO, block)]),

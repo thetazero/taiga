@@ -35,7 +35,7 @@ pub use crops::Crop;
 pub use drops::Drop;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
-pub use item::{HOTBAR, Inventory, Item, RECIPES, SLOTS};
+pub use item::{Group, HOTBAR, Inventory, Item, RECIPES, Recipe, SLOTS};
 pub use player::{Input, Player};
 pub use save::saved_day;
 pub use sleep::Sleep;
@@ -73,7 +73,7 @@ pub struct Sim {
     pub fires: HashMap<IVec3, f32>,
     /// Barley that was sown.
     pub crops: HashMap<IVec3, Crop>,
-    /// What's in the crates that aren't empty.
+    /// What's in the crates and on the racks that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,
     /// Items lying in the world.
     pub drops: Vec<Drop>,

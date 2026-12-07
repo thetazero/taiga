@@ -30,8 +30,10 @@ enum Layer {
     BirchLeaves,
     Planks,
     Door,
+    DoorIcon,
     Campfire,
-    Fire,
+    Embers,
+    Char,
     BerryBush,
     BareBush,
     Mushroom,
@@ -41,10 +43,13 @@ enum Layer {
     Hatchet,
     Pick,
     Shovel,
+    Hoe,
     PackedSnow,
     Spear,
     RawMeat,
     RoastMeat,
+    SmokedMeat,
+    SmokedMushroom,
     HareFur,
     DeerFur,
     WolfFur,
@@ -109,7 +114,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 94] = [
+const LAYERS: [Layer; 98] = [
     Water,
     Stone,
     Gravel,
@@ -132,8 +137,10 @@ const LAYERS: [Layer; 94] = [
     BirchLeaves,
     Planks,
     Door,
+    DoorIcon,
     Campfire,
-    Fire,
+    Embers,
+    Char,
     BerryBush,
     BareBush,
     Mushroom,
@@ -143,10 +150,13 @@ const LAYERS: [Layer; 94] = [
     Hatchet,
     Pick,
     Shovel,
+    Hoe,
     PackedSnow,
     Spear,
     RawMeat,
     RoastMeat,
+    SmokedMeat,
+    SmokedMushroom,
     HareFur,
     DeerFur,
     WolfFur,
@@ -239,11 +249,11 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::DeadLog => pick(DeadEnd, DeadBark, DeadEnd),
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
-        Block::Planks | Block::Fence | Block::Gate | Block::OpenGate | Block::Crate => Planks,
-        Block::Door | Block::OpenDoor => Door,
+        Block::Planks | Block::Fence | Block::Gate | Block::OpenGate | Block::Crate | Block::Rack => Planks,
+        _ if block.is_door() => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
-        Block::LitCampfire => Fire,
+        Block::LitCampfire => Embers,
         Block::BerryBush => BerryBush,
         Block::BareBush => BareBush,
         Block::Mushroom => Mushroom,
@@ -296,7 +306,9 @@ pub fn snowy_grass(above: Block) -> u8 {
 }
 
 /// The texture that glows.
-pub const FIRE: u8 = Fire as u8;
+pub const EMBERS: u8 = Embers as u8;
+/// Burnt wood.
+pub const CHAR: u8 = Char as u8;
 
 /// Not a picture: the alpha of each pixel is how far along breaking a block is when it cracks.
 /// It's 1 where it never does.
@@ -307,7 +319,7 @@ pub fn crumbling(block: Block, above: Block) -> Option<u8> {
     if block.snowy_grass().is_some() {
         return Some(snowy_grass(above));
     }
-    let crumbles = block.is_leaves() || block.is_campfire() || (block.is_plant() && block != Block::Pebbles);
+    let crumbles = block.is_leaves() || (block.is_plant() && block != Block::Pebbles);
     crumbles.then(|| layer(block, 0))
 }
 
@@ -328,6 +340,7 @@ pub fn icon(item: Item) -> u8 {
     let layer = match item {
         Item::Block(Block::Fence) => FenceIcon,
         Item::Block(Block::Gate) => GateIcon,
+        Item::Block(Block::Door) => DoorIcon,
         Item::Block(Block::Bed) => BedIcon,
         Item::Block(Block::ThinBirchLog) => ThinBirchIcon,
         Item::Block(Block::ThinSpruceLog) => ThinSpruceIcon,
@@ -341,9 +354,12 @@ pub fn icon(item: Item) -> u8 {
         Item::Hatchet => Hatchet,
         Item::Pick => Pick,
         Item::Shovel => Shovel,
+        Item::Hoe => Hoe,
         Item::Spear => Spear,
         Item::RawMeat => RawMeat,
         Item::RoastMeat => RoastMeat,
+        Item::SmokedMeat => SmokedMeat,
+        Item::SmokedMushroom => SmokedMushroom,
         Item::Grain => Grain,
         Item::Flatbread => Flatbread,
         Item::Salt => Salt,
@@ -367,7 +383,6 @@ pub fn is_filled(layer: u8, x: i32, y: i32) -> bool {
 fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
     Some(match layer {
         Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
-        Fire => ["    f   ", "   ff   ", "  fyf f ", " ffyff  ", " fyyyff ", " fywyyf ", " bywwybb", "sSbywbSs"],
         BerryBush => ["", "", "", "  g G   ", " gGrgGg ", "gGgGgrGg", "grGgGgrG", " GgbGbg "],
         Shrub => ["", "", "", "", "", " l   Ll ", "lLlLllLl", " llLlLl "],
         ThinBirchIcon => {
@@ -385,14 +400,18 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Hatchet => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        Hoe => ["  sSSb  ", " sS bB  ", " s bB   ", "   bB   ", "  bB    ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         GateIcon => ["", "b      b", "bBBBBBBb", "b  bb  b", "b  bb  b", "bBBBBBBb", "b      b", "b      b"],
+        DoorIcon => ["  bBbBb ", "  bbbbb ", "  bBbBb ", "  bBbBb ", "  bBbsb ", "  bBbBb ", "  bbbbb ", "  bBbBb "],
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
         BedIcon => ["", "b       ", "b       ", "bcc    b", "bccGgGgb", "bMMgGgGb", "bBBBBBBb", "b      b"],
         CrateIcon => ["", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB"],
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
+        SmokedMeat => ["", "   ddd  ", "  dDDdd ", " dDrDDd ", " dDDrdd ", "  ddddc ", "      cc", ""],
+        SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         Salt => ["", "", "", "   W    ", "  WpW   ", " WWWpWW ", "WpWWWWpW", " WWpWWW "],
         SaltedMeat => ["", "   rWr  ", "  WRRrW ", " rRWRRr ", " WRRWrr ", "  rWrrW ", "      cc", ""],
         SaltedMushroom => ["", "", "", "  mWm   ", " WMmmW  ", " mmWMm  ", "   c    ", "  WcW   "],
@@ -418,15 +437,15 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'm' => [124, 84, 56],
         b'M' => [148, 106, 74],
         b'c' => [226, 214, 190],
+        b'd' => [66, 34, 26],
+        b'D' => [98, 50, 34],
         b'W' => [240, 236, 232],
         b'p' => [224, 184, 168],
         b'k' => [54, 46, 34],
         b'K' => [78, 70, 44],
         b'o' => [112, 128, 84],
         b'O' => [172, 184, 156],
-        b'f' => [242, 106, 24],
         b'y' => [255, 190, 50],
-        b'w' => [255, 244, 190],
         _ => return None,
     })
 }
@@ -654,17 +673,21 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let board = hash01(seed + 3, 0, y / 4);
             shade(rough([168, 130, 86], 0.07), if seam { 0.68 } else { 0.92 + 0.14 * board })
         }
+        // Upright boards.
         Door => {
-            let handle = (12..14).contains(&x) && (7..10).contains(&y);
-            let brace = y == 2 || y == 3 || y == 12 || y == 13;
-            match () {
-                _ if handle => [50, 46, 44],
-                _ if x % 4 == 3 => rough([84, 60, 38], 0.06),
-                _ if brace => rough([104, 76, 48], 0.06),
-                _ => rough([134, 98, 62], 0.08),
-            }
+            let board = hash01(seed + 3, x / 4, 0);
+            shade(rough([140, 100, 62], 0.08), if x % 4 == 3 { 0.6 } else { 0.88 + 0.2 * board })
         }
         Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),
+        Char => rough([44, 38, 35], 0.3),
+        Embers => match fine {
+            // Sparks are this pixel.
+            _ if (x, y) == (0, 0) => [255, 140, 40],
+            f if f < 0.14 => [255, 176, 58],
+            f if f < 0.34 => [236, 92, 18],
+            f if f < 0.55 => [140, 36, 10],
+            _ => rough([40, 22, 18], 0.3),
+        },
         Linen => rough([214, 204, 178], 0.05),
         Blanket => {
             // Woven, with stripes both ways.

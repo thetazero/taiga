@@ -1,5 +1,6 @@
 //! Draws one frame to a file, without a window.
 
+use crate::book::Book;
 use crate::hud::{self, Open, Screen};
 use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
@@ -7,10 +8,10 @@ use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate;
-use taiga_sim::{Animal, DAY, Input, Item, Player, Sim, TICK};
+use taiga_sim::{Animal, DAY, Group, Input, Item, Player, Sim, TICK};
 
-const WIDTH: u32 = 1600;
-const HEIGHT: u32 = 900;
+/// In pixels.
+const SIZE: (u32, u32) = (1600, 900);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Default)]
@@ -40,6 +41,11 @@ pub struct Options {
     /// What the player has, starting with what they hold.
     carry: Vec<Item>,
     hud: Option<Screen>,
+    /// Of the picture, in pixels.
+    size: Option<(u32, u32)>,
+    /// The inventory's recipe book, and where the cursor is, in pixels.
+    book: Book,
+    cursor: (f32, f32),
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit.
     animals: Vec<(Kind, [f32; 5])>,
@@ -81,6 +87,16 @@ impl Options {
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
+                "--size" => {
+                    let (width, height) = pair(value)?;
+                    // The rows of 4-byte pixels must be a multiple of 256 bytes.
+                    options.size = Some((width as u32, height as u32)).filter(|s| s.0 % 64 == 0);
+                    options.size?;
+                }
+                "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
+                "--search" => options.book.search = value.clone(),
+                "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
+                "--cursor" => options.cursor = pair(value)?,
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
@@ -95,11 +111,16 @@ impl Options {
                 _ => return None,
             }
         }
+        if let Some(Screen::Inventory(open)) = &mut options.hud {
+            open.book = std::mem::take(&mut options.book);
+            open.cursor = options.cursor.into();
+        }
         (!options.file.is_empty()).then_some(options)
     }
 }
 
-pub fn take(options: &Options) {
+pub fn take(options: &mut Options) {
+    let (width, height) = options.size.unwrap_or(SIZE);
     let mut sim = match &options.save {
         Some(file) => {
             let save = std::fs::read_to_string(file).expect("couldn't read the save");
@@ -126,7 +147,7 @@ pub fn take(options: &Options) {
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
 
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
-    let mut renderer = Renderer::new(device.clone(), queue.clone(), sim.world.seed(), FORMAT, WIDTH, HEIGHT);
+    let mut renderer = Renderer::new(device.clone(), queue.clone(), sim.world.seed(), FORMAT, width, height);
     loop {
         sim.tick(&Input::default());
         renderer.update(&sim);
@@ -202,7 +223,7 @@ pub fn take(options: &Options) {
     }
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
 
-    let size = wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 };
+    let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size,
@@ -213,16 +234,18 @@ pub fn take(options: &Options) {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
+    if let Some(Screen::Inventory(open)) = &mut options.hud {
+        open.book.update(&sim.inventory, &hud::Layout::new((width, height)), open.cursor);
+    }
     let camera = Camera::of_player(&sim, renderer.lights(), 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));
     renderer.draw(&texture.create_view(&Default::default()), &camera, |size, view| {
         options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
     });
 
-    // 1600 pixels of 4 bytes is already a multiple of the 256 that rows are aligned to.
-    let bytes_per_row = WIDTH * 4;
+    let bytes_per_row = width * 4;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: u64::from(bytes_per_row * HEIGHT),
+        size: u64::from(bytes_per_row * height),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -239,7 +262,7 @@ pub fn take(options: &Options) {
     let pixels = buffer.get_mapped_range(..).expect("couldn't read the picture back");
 
     let file = std::fs::File::create(&options.file).expect("couldn't create the file");
-    let mut encoder = png::Encoder::new(file, WIDTH, HEIGHT);
+    let mut encoder = png::Encoder::new(file, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().expect("couldn't write the file");

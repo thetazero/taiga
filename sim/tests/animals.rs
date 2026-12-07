@@ -242,6 +242,28 @@ fn hunting_gives_meat_to_roast() {
 }
 
 #[test]
+fn a_spear_only_works_in_hand() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    add(&mut sim, Kind::Deer, feet, 0.0, -2.0);
+    sim.inventory.add(Item::Spear, 1);
+    let hit = |sim: &mut Sim| {
+        sim.animals.all[0].pos = feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5);
+        sim.player.pitch = -0.4;
+        let before = sim.animals.all[0].health;
+        sim.tick(&Input { dig: true, ..Default::default() });
+        for _ in 0..40 {
+            sim.tick(&Input::default());
+        }
+        before - sim.animals.all[0].health
+    };
+    sim.inventory.select(1);
+    let by_hand = hit(&mut sim);
+    assert!(by_hand > 0.0 && sim.inventory.condition(Item::Spear) == Some(1.0));
+    sim.inventory.select(0);
+    assert!(hit(&mut sim) > by_hand && sim.inventory.condition(Item::Spear) < Some(1.0));
+}
+
+#[test]
 fn prey_flees_but_tires() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     add(&mut sim, Kind::Deer, feet, 0.0, -7.0);

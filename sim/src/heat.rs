@@ -19,6 +19,9 @@ const FIRE_SMOKE: f32 = 0.5;
 const SMOKE_CLEARS: f32 = 1.0;
 /// Thicker smoke than this chokes, where 1 is the thickest.
 const CHOKING: f32 = 0.5;
+/// How thick the smoke that rises from a fire is, and how high it stays that thick, in blocks.
+const RISING_SMOKE: f32 = 0.5;
+const SMOKE_RISES: i32 = 4;
 /// What a fire gives off, per second.
 const FIRE_HEAT: f32 = 700.0;
 /// However many fires, no room gets warmer.
@@ -56,9 +59,9 @@ fn material(block: Block) -> Option<Material> {
     let (conductivity, mass) = match block {
         Block::Water => (0.6, 400.0),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
-        _ if block.bed().is_some() || block == Block::Crate => return None,
+        _ if block.bed().is_some() || block.holds_food() => return None,
         _ if block.is_log() => (0.22, 100.0),
-        Block::Planks | Block::Door => (0.35, 60.0),
+        Block::Planks | Block::Door | Block::DoorTop => (0.35, 60.0),
         Block::Clay => (0.5, 150.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
@@ -67,6 +70,11 @@ fn material(block: Block) -> Option<Material> {
         _ => (0.4, 150.0),
     };
     Some(Material { conductivity, mass })
+}
+
+/// Whether air and smoke get through a block.
+pub fn lets_air_by(block: Block) -> bool {
+    material(block).is_none()
 }
 
 /// The heat that passes between two things per degree of difference, from what each keeps in.
@@ -406,6 +414,13 @@ impl Heat {
     /// How thick the smoke in a cell is, 0 to 1.
     pub fn smoke_at(&self, p: IVec3) -> f32 {
         self.room_at(p).and_then(|r| r.smoke().get(&p.y).copied()).unwrap_or(0.0)
+    }
+
+    /// The same, with what's only rising past from a fire below.
+    pub(crate) fn smoke_passing(&self, world: &World, p: IVec3) -> f32 {
+        let below = (1..=SMOKE_RISES).filter_map(|y| world.at(p - IVec3::Y * y));
+        let over_fire = below.take_while(|&b| lets_air_by(b)).any(|b| b == Block::LitCampfire);
+        self.smoke_at(p).max(if over_fire { RISING_SMOKE } else { 0.0 })
     }
 
     /// Whether smoke there chokes.

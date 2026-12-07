@@ -16,9 +16,13 @@ pub enum Item {
     Hatchet,
     Pick,
     Shovel,
+    /// To till the ground with, for sowing.
+    Hoe,
     Spear,
     RawMeat,
     RoastMeat,
+    SmokedMeat,
+    SmokedMushroom,
     /// To sow, or to bake.
     Grain,
     Flatbread,
@@ -41,9 +45,12 @@ impl Item {
             Item::Hatchet => "hatchet",
             Item::Pick => "stone pick",
             Item::Shovel => "stone shovel",
+            Item::Hoe => "stone hoe",
             Item::Spear => "spear",
             Item::RawMeat => "raw meat",
             Item::RoastMeat => "roast meat",
+            Item::SmokedMeat => "smoked meat",
+            Item::SmokedMushroom => "smoked mushroom",
             Item::Grain => "barley grain",
             Item::Flatbread => "flatbread",
             Item::Salt => "salt",
@@ -64,9 +71,12 @@ impl Item {
             Item::Hatchet,
             Item::Pick,
             Item::Shovel,
+            Item::Hoe,
             Item::Spear,
             Item::RawMeat,
             Item::RoastMeat,
+            Item::SmokedMeat,
+            Item::SmokedMushroom,
             Item::Grain,
             Item::Flatbread,
             Item::Salt,
@@ -86,6 +96,7 @@ impl Item {
             Item::Hatchet => Some(90),
             Item::Pick => Some(40),
             Item::Shovel => Some(200),
+            Item::Hoe => Some(60),
             Item::Spear => Some(30),
             _ => None,
         }
@@ -95,8 +106,8 @@ impl Item {
     pub fn food(self) -> Option<f32> {
         match self {
             Item::Berries => Some(6.0),
-            Item::Mushroom | Item::SaltedMushroom => Some(9.0),
-            Item::RawMeat | Item::SaltedMeat => Some(8.0),
+            Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom => Some(9.0),
+            Item::RawMeat | Item::SmokedMeat | Item::SaltedMeat => Some(8.0),
             Item::RoastMeat => Some(25.0),
             Item::Flatbread => Some(15.0),
             _ => None,
@@ -192,9 +203,9 @@ impl Inventory {
         possible
     }
 
-    /// The best there is to hit with, if it's not bare hands.
+    /// What's in hand, if it's better to hit with than bare hands.
     pub(crate) fn weapon(&self) -> Option<Item> {
-        [Item::Spear, Item::Hatchet].into_iter().find(|&i| self.count(i) > 0)
+        self.held().filter(|i| matches!(i, Item::Spear | Item::Hatchet))
     }
 
     /// Use a tool this many times. If that wears it out, it's gone.
@@ -326,7 +337,29 @@ impl Inventory {
     }
 }
 
+/// What recipes are sorted into.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Group {
+    #[default]
+    Tools,
+    Building,
+    Home,
+}
+
+impl Group {
+    pub const ALL: [Self; 3] = [Group::Tools, Group::Building, Group::Home];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Tools => "tools",
+            Group::Building => "building",
+            Group::Home => "home",
+        }
+    }
+}
+
 pub struct Recipe {
+    pub group: Group,
     pub makes: (Item, u32),
     pub needs: &'static [(Item, u32)],
 }
@@ -334,18 +367,44 @@ pub struct Recipe {
 const PLANKS: Item = Item::Block(Block::Planks);
 
 pub const RECIPES: &[Recipe] = &[
-    Recipe { makes: (PLANKS, 4), needs: &[(Item::Block(Block::SpruceLog), 1)] },
-    Recipe { makes: (PLANKS, 2), needs: &[(Item::Block(Block::ThinBirchLog), 1)] },
-    Recipe { makes: (Item::Stick, 2), needs: &[(PLANKS, 1)] },
-    Recipe { makes: (Item::Hatchet, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)] },
-    Recipe { makes: (Item::Shovel, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)] },
-    Recipe { makes: (Item::Pick, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 4)] },
-    Recipe { makes: (Item::Block(Block::Campfire), 1), needs: &[(Item::Rock, 4), (Item::Stick, 3)] },
-    Recipe { makes: (Item::Block(Block::PackedSnow), 1), needs: &[(Item::Block(Block::Snow1), 8)] },
-    Recipe { makes: (Item::Block(Block::Door), 1), needs: &[(PLANKS, 3)] },
-    Recipe { makes: (Item::Spear, 1), needs: &[(Item::Stick, 3), (Item::Rock, 1)] },
-    Recipe { makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
-    Recipe { makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
-    Recipe { makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
-    Recipe { makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
+    Recipe { group: Group::Building, makes: (PLANKS, 4), needs: &[(Item::Block(Block::SpruceLog), 1)] },
+    Recipe { group: Group::Building, makes: (PLANKS, 2), needs: &[(Item::Block(Block::ThinBirchLog), 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(PLANKS, 1)] },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Hatchet, 1),
+        needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Shovel, 1),
+        needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Hoe, 1),
+        needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Pick, 1),
+        needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 4)],
+    },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::Campfire), 1),
+        needs: &[(Item::Rock, 4), (Item::Stick, 3)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::PackedSnow), 1),
+        needs: &[(Item::Block(Block::Snow1), 8)],
+    },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Door), 1), needs: &[(PLANKS, 3)] },
+    Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(Item::Stick, 3), (Item::Rock, 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Rack), 1), needs: &[(Item::Stick, 4), (Item::Fiber, 2)] },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
 ];
