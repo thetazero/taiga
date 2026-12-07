@@ -112,7 +112,12 @@ enum Layer {
 
 use Layer::*;
 
-pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
+/// After `LAYERS` come the rest of the pictures of planks.
+pub const LAYER_COUNT: u32 = LAYERS.len() as u32 + (BOARDS * BOARDS - 1) as u32;
+
+/// Boards run on from block to block, so planks have a picture for each of this many blocks across and down, after
+/// which they repeat.
+const BOARDS: i32 = 4;
 
 /// In order.
 const LAYERS: [Layer; 100] = [
@@ -283,6 +288,14 @@ pub fn layer(block: Block, up: i32) -> u8 {
         },
     };
     layer as u8
+}
+
+/// The texture of planks that are so many blocks across and down a wall or floor.
+pub fn planks(across: i32, down: i32) -> u8 {
+    match down.rem_euclid(BOARDS) * BOARDS + across.rem_euclid(BOARDS) {
+        0 => Planks as u8,
+        i => LAYERS.len() as u8 + i as u8 - 1,
+    }
 }
 
 /// The top of low bushes.
@@ -472,10 +485,14 @@ type Image = Vec<[u8; 4]>;
 
 /// Every layer, each with its mip levels from largest to smallest.
 pub fn paint() -> Vec<Vec<Image>> {
+    let size = SIZE as i32;
+    let planks = (1..BOARDS * BOARDS).map(|i| (Planks, i % BOARDS * size, i / BOARDS * size));
     LAYERS
         .iter()
-        .map(|&layer| {
-            let pixels = (0..SIZE * SIZE).map(|i| pixel(layer, (i % SIZE) as i32, (i / SIZE) as i32));
+        .map(|&layer| (layer, 0, 0))
+        .chain(planks)
+        .map(|(layer, left, top)| {
+            let pixels = (0..size * size).map(|i| pixel(layer, left + i % size, top + i / size));
             let mut mips = vec![pixels.collect::<Image>()];
             while mips.last().unwrap().len() > 1 {
                 mips.push(halve(mips.last().unwrap(), tall_grass(layer).is_some() || layer == LarchTwigs));
@@ -642,6 +659,54 @@ fn tufts(seed: u32, x: i32, y: i32, across: i32) -> (f32, f32) {
     (nearest.0.min(1.0), nearest.1)
 }
 
+/// Rough-sawn boards of all widths and lengths, over `BOARDS` blocks each way. Each block is whole boards high.
+fn boards(seed: u32, x: i32, y: i32) -> [u8; 3] {
+    const ACROSS: i32 = BOARDS * SIZE as i32;
+    /// Where the boards of each block start, from its top, and where the last one ends.
+    const TOPS: [[i32; 4]; BOARDS as usize] = [[0, 5, 11, 16], [0, 6, 10, 16], [0, 4, 11, 16], [0, 6, 11, 16]];
+    let (block, y_in_block) = (y / SIZE as i32, y % SIZE as i32);
+    let tops = TOPS[block as usize];
+    let i = (0..3).rev().find(|&i| tops[i] <= y_in_block).unwrap_or(0);
+    let row = block * 3 + i as i32;
+    let (down, high) = (y_in_block - tops[i], tops[i + 1] - tops[i]);
+
+    // Two boards to a row, the second of which goes on at the other side.
+    let random = |salt: u32, n: i32| hash01(seed + salt, row, n);
+    let first = (random(3, 0) * ACROSS as f32) as i32;
+    let length = 22 + (random(3, 1) * 20.0) as i32;
+    let from_first = (x - first).rem_euclid(ACROSS);
+    let (board, along) = if from_first < length { (0, from_first) } else { (1, from_first - length) };
+
+    // Fresher or grayer.
+    let gray = random(4, board);
+    let color: [f32; 3] =
+        std::array::from_fn(|c| [172.0, 128.0, 80.0][c] * (1.0 - gray) + [148.0, 122.0, 90.0][c] * gray);
+    let mut light = 0.89 + 0.2 * random(5, board) + 0.05 * (hash01(seed + 6, x, y) - 0.5);
+
+    // Grain in streaks, which bends around a knot.
+    let (knot_x, knot_y) = (5 + (random(7, board) * 12.0) as i32, 1 + (random(8, board) * (high - 3) as f32) as i32);
+    let (dx, dy) = (along - knot_x, down - knot_y);
+    let knotty = random(9, board) < 0.6;
+    let bend = if knotty && dx.abs() <= 2 && dy != 0 { dy.signum() } else { 0 };
+    let line = y + bend;
+    let streak = hash01(seed + 10, line, (along + (hash01(seed + 11, line, 0) * 9.0) as i32) / 9 + board * 16);
+    light *= if streak < 0.2 { 0.9 } else { 0.94 + 0.1 * streak };
+    if knotty && dy == 0 && (0..2).contains(&dx) {
+        light *= if dx == 0 { 0.58 } else { 0.7 };
+    }
+
+    // Edges are chipped, and gaps are wider in some places than others.
+    let edge = hash01(seed + 12, row, x / 3);
+    if along == 0 {
+        light *= 0.6;
+    } else if down == high - 1 {
+        light *= 0.6 + 0.26 * edge;
+    } else if down == 0 && hash01(seed + 13, row, x / 2) < 0.06 {
+        light *= 0.8;
+    }
+    color.map(|c| (c * light) as u8)
+}
+
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let seed = layer as u32 * 7919;
     let fine = hash01(seed, x, y);
@@ -678,11 +743,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     }
 
     let color = match layer {
-        Planks => {
-            let seam = y % 4 == 3 || x == [3, 11, 6, 14][y as usize / 4];
-            let board = hash01(seed + 3, 0, y / 4);
-            shade(rough([168, 130, 86], 0.07), if seam { 0.68 } else { 0.92 + 0.14 * board })
-        }
+        Planks => boards(seed, x, y),
         // Upright boards.
         Door => {
             let board = hash01(seed + 3, x / 4, 0);

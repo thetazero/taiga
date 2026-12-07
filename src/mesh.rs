@@ -258,7 +258,11 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             continue;
         }
         let axis = block.axis();
-        let layer = if dark { textures::DARK_WATER } else { textures::layer(block, out.dot(axis)) };
+        let layer = match block {
+            _ if dark => textures::DARK_WATER,
+            Block::Planks => textures::planks((origin + p).dot(right), -(origin + p).dot(up)),
+            _ => textures::layer(block, out.dot(axis)),
+        };
         // The bark of a log on its side runs across the face.
         let across = right.abs() == axis;
         let center = (origin + p).as_vec3() + 0.5;
