@@ -45,9 +45,6 @@ pub struct Hands {
     taking_from: Option<IVec3>,
     until_next_hit: f32,
     until_dig_sound: f32,
-    /// Whether the dig button picked something up since it was pressed. Until it's let go, it only knocks down
-    /// plants, so as not to dig up the ground under what was picked up.
-    picking_up: bool,
     /// Seconds since the arm began to swing, if it's swinging.
     swing: Option<f32>,
 }
@@ -223,15 +220,13 @@ impl Sim {
             self.strike(i);
         }
         self.hands.needs = None;
-        self.hands.picking_up &= input.dig;
         match target {
             _ if animal.is_some() => (self.hands.digging, self.hands.progress) = (None, 0.0),
             Some(Target { pos, .. }) if input.dig && self.sticks_out(pos) => {
                 (self.hands.digging, self.hands.progress) = (None, 0.0);
-                self.hands.picking_up = true;
                 self.pick_up(pos);
             }
-            Some(target) if input.dig && (!self.hands.picking_up || self.is_bare_plant(target.pos)) => self.dig(target),
+            Some(target) if input.dig => self.dig(target),
             _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
         }
 
@@ -243,11 +238,6 @@ impl Sim {
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
         }
-    }
-
-    /// Whether there's a plant here that isn't in snow that has to be dug first.
-    fn is_bare_plant(&self, pos: IVec3) -> bool {
-        self.world.at(pos).is_some_and(Block::is_plant) && self.world.buried(pos) == 0
     }
 
     /// Whether there are rocks or sticks here that snow doesn't cover.

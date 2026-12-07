@@ -107,7 +107,5 @@ fn rocks_and_sticks_are_picked_up_at_once() {
         sim.tick(&button);
         assert_eq!(sim.noises.iter().map(|n| n.sound).collect::<Vec<_>>(), [Sound::PickUp(material)]);
         assert_eq!((sim.world.at(p), sim.inventory.count(item), sim.drops.len()), (Some(Block::Air), 2, 0));
-        // Holding the button on doesn't dig up the ground.
-        assert_eq!(hear(&mut sim, button, 2.0), []);
     }
 }
