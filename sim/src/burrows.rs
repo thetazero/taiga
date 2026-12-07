@@ -21,9 +21,8 @@ const DIGS_SNOW: f32 = 0.8;
 /// Seconds that an animal tries to get to its burrow, and until it looks for one again if it can't.
 const LOST: f32 = 40.0;
 const GIVES_UP: f32 = 60.0;
-/// How many blocks the mound has, and how many have been dug for each.
-const MOUND: usize = 2;
-const PER_MOUND: usize = 2;
+/// How many blocks the heap by the entrance is, besides the dirt around it.
+const HEAPS: usize = 2;
 /// Ticks between chances that burrows cave in.
 const CAVE_IN_TICKS: u32 = 60;
 /// How often they do, in a day: those that are lived in, and others; and how much more often in heavy rain.
@@ -142,17 +141,33 @@ impl World {
         ways.min_by_key(Vec::len)
     }
 
-    /// Where the mound of a burrow goes: by its entrance.
-    fn mound(&self, way: &[IVec3]) -> Vec<IVec3> {
+    /// What goes where around the entrance of a burrow: a mound, and loose dirt around it.
+    fn mound(&self, way: &[IVec3]) -> Vec<(IVec3, Block)> {
         let [outside, first, ..] = way[..] else { return Vec::new() };
         let direction = (first - outside).with_y(0);
         let side = IVec3::new(-direction.z, 0, direction.x);
-        let free = |p: &IVec3| self.at(*p).is_some_and(|b| b == Block::Dirt || b.is_snow() || b.is_floodable());
-        let beside = [outside + side, outside + side - direction, outside - side];
-        let on_ground = beside.into_iter().map(|p| p.with_y(generate::ground(self.seed(), p.x, p.z) + 1));
-        // Not up the slope that it goes into.
-        let fits = |p: &IVec3| p.y <= outside.y && free(p) && self.at(*p - IVec3::Y).is_some_and(Block::is_solid);
-        on_ground.filter(fits).take(MOUND).collect()
+        let free = |p: IVec3, block: Block| {
+            self.at(p).is_some_and(|b| match block {
+                Block::Mound => b == Block::Air || b.is_snow() || b.is_plant() || b.is_dug_out(),
+                // It doesn't lie on snow.
+                _ => b == Block::Air || b.is_tall_grass() || b == block,
+            })
+        };
+        let (heap, loose) = (Block::Mound, Block::LooseDirt);
+        let around = [side, side - direction, side * 2, -direction, side - direction * 2, side * 2 - direction];
+        let mut mound = Vec::new();
+        for p in around.map(|to| outside + to) {
+            let p = p.with_y(generate::ground(self.seed(), p.x, p.z) + 1);
+            // The heap is level with the entrance, and not in front of it.
+            let heaps = mound.iter().filter(|m: &&(IVec3, Block)| m.1 == heap).count();
+            let is_heap = heaps < HEAPS && p.y == outside.y && p.xz() != (outside - direction).xz();
+            let block = if is_heap { heap } else { loose };
+            let level = (outside.y - 1..=outside.y).contains(&p.y);
+            if level && free(p, block) && self.at(p - IVec3::Y).is_some_and(Block::is_opaque) {
+                mound.push((p, block));
+            }
+        }
+        mound
     }
 
     /// Remove a block, and what lies or grows on it.
@@ -163,7 +178,7 @@ impl World {
 
     /// Remove the snow and plants from here up.
     fn clear_off(&mut self, mut p: IVec3) {
-        while self.at(p).is_some_and(|b| b.is_plant() || b.is_snow()) {
+        while self.at(p).is_some_and(|b| b.is_plant() || b.is_snow() || b.is_dug_out()) {
             self.bury(p, 0);
             self.set(p, Block::Air);
             p.y += 1;
@@ -174,11 +189,11 @@ impl World {
     fn fill_in(&mut self, p: IVec3, was: Block) {
         let here = self.at(p).unwrap_or_default();
         if was == Block::Air {
-            // Unless it's been taken, or built over.
-            if here != Block::Dirt || self.at(p + IVec3::Y).is_some_and(|b| b.is_solid() && !b.is_snow()) {
-                return;
+            // Unless it's been taken. Snow around it stays.
+            if here.is_dug_out() {
+                self.set(p, self.left_without(p));
             }
-            self.hollow_out(p);
+            return;
         } else if !here.is_solid() || here.is_snow() {
             self.bury(p, 0);
             self.set(p, was);
@@ -187,8 +202,7 @@ impl World {
         }
         // It's as if it had never been dug.
         let ground = generate::ground(self.seed(), p.x, p.z);
-        if was != Block::Air
-            && p.y <= ground
+        if p.y <= ground
             && let Some(changes) = self.changes.get_mut(&ChunkPos::of_block(p.x, p.z))
         {
             changes.remove(&p);
@@ -219,11 +233,13 @@ impl Sim {
             burrow.dug.push((p, block));
         }
         let holes = burrow.dug.iter().filter(|d| d.1 != Block::Air).count();
-        for p in self.world.mound(&burrow.way).into_iter().take(holes / PER_MOUND) {
-            if self.world.at(p) != Some(Block::Dirt) && !self.player.body().overlaps(p) {
+        // The more was dug, the more lies there.
+        for (p, block) in self.world.mound(&burrow.way).into_iter().take(holes) {
+            let there = self.world.at(p) == Some(block);
+            if !there && !(block.is_solid() && self.player.body().overlaps(p)) {
                 // What lay there doesn't end up on top.
                 self.world.clear_off(p);
-                self.world.set(p, Block::Dirt);
+                self.world.set(p, block);
                 if burrow.dug.iter().all(|d| d.0 != p) {
                     burrow.dug.push((p, Block::Air));
                 }

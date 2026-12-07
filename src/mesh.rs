@@ -261,8 +261,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Crate {
         return add_crate(mesh, blocks, origin, p);
     }
-    if block == Block::Rack || block.in_fence() {
-        return add_wood(mesh, blocks, origin, p, block, buried > 0);
+    if block == Block::Rack || block.in_fence() || block.is_dug_out() {
+        return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
     if block.is_thin_log() {
         return add_thin_log(mesh, blocks, origin, p, block);
@@ -544,13 +544,13 @@ fn add_chopped_log(mesh: &mut Mesh, blocks: &Padded, at: IVec3, p: IVec3, block:
     );
 }
 
-/// Fences, gates and racks, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
-fn add_wood(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
+/// Fences, gates, racks and mounds, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
+fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
-    let (wood, snow) = (textures::layer(Block::Fence, 0), textures::layer(Block::Snow, 0));
+    let (layer, snow) = (textures::layer(block, 0), textures::layer(Block::Snow, 0));
     for Part { min, max, capped } in shape::parts(block, origin + p, |to| blocks.get(p + to)) {
-        add_box(&mut mesh.solid, min, max, wood, light, |p| base + p);
+        add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
         if capped && snowy {
             let (min, max) = (min.with_y(max.y), max + Vec3::Y * shape::CAP);
             let wider = Vec3::new(0.01, 0.0, 0.01);
