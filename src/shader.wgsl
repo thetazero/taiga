@@ -340,7 +340,7 @@ fn add_smoke(color: vec3f, distance: f32) -> vec3f {
     let day = globals.outdoors * globals.outdoors * globals.daylight.rgb;
     let fire_here = fire_level(globals.breath.w, vec3f(0.0));
     let fire = fire_here * fire_here * SMOKE_FIRELIGHT;
-    return mix(color, SMOKE * (DARKNESS + day + fire), hidden);
+    return mix(color, SMOKE * (darkness(0.0) + day + fire), hidden);
 }
 
 // `sky_level` is how much daylight there is, 0 to 1. Where there's none, nor at the eye, there's nothing for haze to show.
@@ -367,6 +367,13 @@ const BLOOD = vec3f(0.36, 0.012, 0.01);
 const FIRELIGHT = vec3f(1.2, 0.72, 0.34);
 // Enough to make out that there's something in the dark.
 const DARKNESS = vec3f(0.02, 0.021, 0.025);
+// The same near the eye: enough to make out shapes, and climb out of a hole.
+const NEAR_DARKNESS = vec3f(0.07, 0.074, 0.085);
+
+// The light there is where none reaches.
+fn darkness(distance: f32) -> vec3f {
+    return mix(NEAR_DARKNESS, DARKNESS, smoothstep(3.0, 14.0, distance));
+}
 
 // How bright firelight is at the moment.
 fn flicker() -> f32 {
@@ -396,9 +403,11 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
     // Squared because the light values were chosen by eye, not linear.
     let fire = fire_level(in.level.y, in.from_eye);
     let level = vec2f(in.level.x * in.level.x, fire * fire);
-    let light = in.light * in.light * mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x)
+    let light = in.light * in.light * level.x * SUNLIGHT * globals.daylight.rgb
         + sqrt(in.light) * level.y * FIRELIGHT * flicker();
-    return add_fog(color * light, in.from_eye, in.level.x, in.veil);
+    // Not squared in the dark, or corners and ceilings would be black, and dark things like dirt are paler, to be seen.
+    let dark = in.light * (1.0 - max(level.x, level.y)) * darkness(length(in.from_eye)) * mix(color, vec3f(0.2), 0.3);
+    return add_fog(color * light + dark, in.from_eye, in.level.x, in.veil);
 }
 
 // Seen at a glancing angle, water hides what's under it and mirrors the sky.
@@ -721,7 +730,7 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let thick = clamp(1.15 - length((pixel + 0.5) / 4.0 - 1.0) - lump, 0.0, 1.0);
     let fire = fire_level(in.level.y, in.from_eye);
     let level = vec2f(in.level.x * in.level.x, fire * fire);
-    let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
+    let light = mix(darkness(length(in.from_eye)), SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
     return vec4f(add_fog(SMOKE * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
 }
 
@@ -729,7 +738,7 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
 fn rain_fragment(in: BlockVertex) -> @location(0) vec4f {
     let fire = fire_level(in.level.y, in.from_eye);
     let level = vec2f(in.level.x * in.level.x, fire * fire);
-    let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
+    let light = mix(darkness(length(in.from_eye)), SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
     return vec4f(add_fog(vec3f(0.62, 0.68, 0.75) * light, in.from_eye, in.level.x, in.veil), in.alpha);
 }
 
