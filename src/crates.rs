@@ -1,22 +1,22 @@
-//! The food in crates and on racks. In crates, it stands on top, where it's seen.
+//! The food in crates and on racks. In crates, it lies in a heap.
 
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_box};
+use crate::mesh::{FACES, Lit, Vertex, add_box};
 use crate::models::Model;
 use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
+use std::f32::consts::{FRAC_PI_2, TAU};
 use taiga_sim::food::{CRATE_HOLDS, RACK_HOLDS, Stored};
 use taiga_sim::noise::hash01;
 use taiga_sim::shape::{BAR, is_rack_along_x};
-use taiga_sim::{Block, Item, Sim};
+use taiga_sim::{Block, Cure, Item, Sim};
 
 /// How far away it's drawn, in blocks.
 const SEEN: f32 = 48.0;
-/// How high in a crate it stands.
-pub const BOTTOM: f32 = 0.86;
-/// How many pictures of it are in a full crate, along x and z, and how big each is.
-const ROW: u32 = 3;
-const SIZE: f32 = 0.36;
+/// The bottom of a crate, which isn't deep, so that what's in it can be seen from beside it.
+pub const BOTTOM: f32 = 0.78;
+/// How wide a crate is inside.
+const INSIDE: f32 = 0.78;
 /// How many things hang on a full rack, how big each is, and how high.
 const HANGING: u32 = 4;
 const HUNG_SIZE: f32 = 0.5;
@@ -38,22 +38,25 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3) -> Vec<Vertex> {
     out
 }
 
-/// What each thing that's seen of it is, of `most` when there are as many as it `holds`. Any that's bad shows, and how
-/// far along drying or smoking it is.
-fn shown(stored: &Stored, holds: u32, most: u32) -> Vec<Item> {
+/// How many of `most` things are seen, when that's how many are if there's as much as it `holds`.
+fn seen(stored: &Stored, holds: u32, most: u32) -> u32 {
+    (stored.pile.count() * most).div_ceil(holds).clamp(1, most)
+}
+
+/// What each of the things that are seen is. Any that's bad shows, and how far along drying or smoking it is.
+fn kinds(stored: &Stored, seen: u32) -> Vec<Item> {
     let (count, rotten) = (stored.pile.count(), stored.pile.rotten());
-    let shown = (count * most).div_ceil(holds).clamp(1, most);
     let item = |i: u32| match stored.becoming() {
-        _ if i * count < rotten * shown => Item::Rotten,
-        Some((preserved, along)) if (i as f32 + 0.5) < along * shown as f32 => preserved,
+        _ if i * count < rotten * seen => Item::Rotten,
+        Some((preserved, along)) if (i as f32 + 0.5) < along * seen as f32 => preserved,
         _ => stored.item,
     };
-    (0..shown).map(item).collect()
+    (0..seen).map(item).collect()
 }
 
 fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Lit) {
     let along = if along_x { Vec3::X } else { Vec3::Z };
-    for (i, item) in (0u32..).zip(shown(stored, RACK_HOLDS, HANGING)) {
+    for (i, item) in (0u32..).zip(kinds(stored, seen(stored, RACK_HOLDS, HANGING))) {
         let random = |seed| hash01(seed + i, p.x * 31 + p.y, p.z) - 0.5;
         // From the middle out.
         let place = [1.0, 2.0, 0.0, 3.0][i as usize] - 1.5;
@@ -67,21 +70,179 @@ fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Li
     }
 }
 
+/// Part of a picture of an item: the left, top, width and height, in its own pixels.
+type Patch = [u8; 4];
+
+/// How food lies in a crate.
+enum Lying {
+    /// Small things, each a box.
+    Loose {
+        /// How many fit side by side, and on top of each other.
+        row: u32,
+        high: u32,
+        /// How big each is, for its share of the room.
+        size: Vec3,
+        /// What they look like, in the picture of the item, in turn.
+        patches: &'static [Patch],
+    },
+    /// Its picture, flat and thick.
+    Flat {
+        /// How many lie side by side, and on top of each other.
+        row: u32,
+        high: u32,
+        /// How wide, long and thick the picture is.
+        size: Vec3,
+    },
+}
+
+impl Lying {
+    fn of(item: Item) -> Self {
+        match item {
+            // Some are leaves or stalks: the second, so that there's one even among a few.
+            Item::Berries | Item::DriedBerries => {
+                let patches =
+                    &[[1, 4, 1, 1], [4, 1, 1, 1], [3, 4, 1, 1], [1, 4, 1, 1], [2, 4, 1, 1], [1, 4, 1, 1], [1, 4, 1, 1]];
+                let size = if item == Item::Berries { 0.95 } else { 0.8 };
+                Lying::Loose { row: 7, high: 2, size: Vec3::new(size, 1.0, size), patches }
+            }
+            Item::Grain | Item::DriedGrain => {
+                Lying::Loose { row: 9, high: 3, size: Vec3::new(1.5, 1.0, 0.75), patches: &[[2, 2, 2, 1]] }
+            }
+            Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom => {
+                Lying::Flat { row: 2, high: 3, size: Vec3::new(0.54, 0.54, 0.08) }
+            }
+            Item::Hide | Item::Rawhide | Item::Leather => {
+                Lying::Flat { row: 1, high: 8, size: Vec3::new(0.74, 0.74, 0.028) }
+            }
+            Item::Flatbread => Lying::Flat { row: 2, high: 5, size: Vec3::new(0.4, 0.56, 0.05) },
+            Item::DriedMushroom => Lying::Flat { row: 2, high: 5, size: Vec3::new(0.46, 0.46, 0.04) },
+            Item::Meat(_, Cure::Dried) => Lying::Flat { row: 2, high: 5, size: Vec3::new(0.44, 0.44, 0.05) },
+            _ => Lying::Flat { row: 2, high: 3, size: Vec3::new(0.46, 0.46, 0.08) },
+        }
+    }
+}
+
+/// A box that looks like part of an item's picture on each side.
+fn add_piece(out: &mut Vec<Vertex>, item: Item, patch: Patch, half: Vec3, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let layer = textures::icon(item);
+    let texels = 16 / textures::SPRITE as u8;
+    let [left, top, width, height] = patch.map(|n| n * texels);
+    for (face, right, up, face_light) in FACES {
+        out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+            let uv = [if r > 0 { left + width } else { left }, if u < 0 { top + height } else { top }];
+            let pos = place(half * (face + right * r + up * u).as_vec3());
+            lit.times(face_light).vertex(pos, [uv[0], uv[1], layer])
+        }));
+    }
+}
+
 fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
-    let most = ROW * ROW;
-    for (i, item) in (0u32..).zip(shown(stored, CRATE_HOLDS, most)) {
-        let layer = textures::icon(item);
-        // From the middle out.
-        let place = (i + most / 2) % most;
-        let random = |seed| hash01(seed + i, p.x, p.z) - 0.5;
-        let at = Vec3::new((place % ROW) as f32 - 1.0, 0.0, (place / ROW) as f32 - 1.0) * 0.26;
-        let base = p.as_vec3() + Vec3::new(0.5, BOTTOM, 0.5) + at + Vec3::new(random(0x10), 0.0, random(0x20)) * 0.06;
-        let (sin, cos) = (random(0x30) * std::f32::consts::TAU).sin_cos();
-        let side = Vec3::new(cos, 0.0, sin) * SIZE / 2.0;
-        let across = side.cross(Vec3::Y);
-        for side in [side, -side, across, -across] {
-            let corners = [(-1.0, 0.0, 0, 16), (1.0, 0.0, 16, 16), (1.0, 1.0, 16, 0), (-1.0, 1.0, 0, 0)];
-            out.extend(corners.map(|(r, u, x, y)| lit.vertex(base + side * r + Vec3::Y * u * SIZE, [x, y, layer])));
+    let bottom = p.as_vec3() + Vec3::new(0.5, BOTTOM, 0.5);
+    // -0.5 to 0.5.
+    let random = |seed: u32, i: u32| hash01(seed + i, p.x * 31 + p.y, p.z) - 0.5;
+    // The middle of a place in a row of them, from the middle of the crate.
+    let across = |i: u32, row: u32| ((i as f32 + 0.5) / row as f32 - 0.5) * INSIDE;
+    let cell = |i: u32, row: u32| Vec3::new(across(i % row, row), 0.0, across(i / row, row));
+    match Lying::of(stored.item) {
+        Lying::Loose { row, high, size, patches } => {
+            let pitch = INSIDE / row as f32;
+            // How high it's heaped at each place.
+            let columns = heap(row, high, seen(stored, CRATE_HOLDS, row * row * high), |i| random(0x1000, i));
+            let kinds = kinds(stored, columns.len() as u32);
+            for (n, (&(i, layers), item)) in columns.iter().zip(kinds).enumerate() {
+                let height = (layers as f32 + random(0x2000, i) * 0.5) * pitch;
+                let patch = patches[n % patches.len()];
+                let turn = Mat3::from_rotation_y(random(0x4000, i) * TAU);
+                let jitter = Vec3::new(random(0x5000, i), 0.0, random(0x6000, i)) * pitch * 0.3;
+                let at = bottom + cell(i, row) + jitter + Vec3::Y * height / 2.0;
+                let half = Vec3::new(size.x * pitch, height, size.z * pitch) / 2.0;
+                // Darker deep down.
+                let lit = lit.times(0.75 + 0.2 * layers as f32 / high as f32 + random(0x7000, i) * 0.3);
+                add_piece(out, item, patch, half, lit, |v| at + turn * v);
+            }
+        }
+        Lying::Flat { row, high, size } => {
+            let each = row * row;
+            // The first few are all seen.
+            let shown = seen(stored, CRATE_HOLDS, each * high).max(stored.pile.count().min(each));
+            // Those on top of each other are alike, so that as many are bad as look it.
+            let kinds = kinds(stored, shown.min(each));
+            for i in 0..shown {
+                let item = kinds[(i % each) as usize];
+                let model = Model::of(item);
+                // Each is a bit higher than the last, so that they don't flicker where they overlap.
+                let height = (i / each) as f32 * size.z + (i % each) as f32 * 0.005 + size.z / 2.0 + 0.005;
+                // Two are in opposite corners. Not so far out that they'd stick through the sides.
+                let spot = if shown == 1 { Vec3::ZERO } else { cell(i * 3 % each, row) * 0.87 };
+                let at = bottom + spot + Vec3::Y * height;
+                // A lone stack stays in line with the crate.
+                let yaw = random(0x1000, i) * if row == 1 { 0.2 } else { TAU };
+                let turn = Mat3::from_rotation_y(yaw) * Mat3::from_rotation_x(-FRAC_PI_2);
+                // What's bad has a bigger picture than mushrooms.
+                let size = if item == Item::Rotten { size.min(Vec3::new(0.46, 0.46, 1.0)) } else { size };
+                let scale = Vec3::new(size.x, size.y, size.z / model.size.z);
+                let lit = lit.times(0.92 + random(0x2000, i) * 0.16);
+                // Mushrooms are at the bottom left of their pictures.
+                let is_mushroom = matches!(item, Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom);
+                let middle = if is_mushroom { Vec3::new(-0.06, -0.19, 0.0) } else { Vec3::ZERO };
+                model.paint(out, lit, |v| at + turn * ((v - middle) * scale));
+            }
+        }
+    }
+}
+
+/// Heap up this many things in a square, highest in the middle. Returns the places where there are any, from the middle
+/// out, and how many are on top of each other there. `uneven` is -0.5 to 0.5 for each place.
+fn heap(row: u32, high: u32, count: u32, uneven: impl Fn(u32) -> f32) -> Vec<(u32, u32)> {
+    let middle = (row as f32 - 1.0) / 2.0;
+    let slope = |i: u32| {
+        let distance = ((i % row) as f32 - middle).hypot((i / row) as f32 - middle);
+        // Not steep, so that a little of it covers more of the bottom.
+        distance / row as f32 * 2.5 + uneven(i)
+    };
+    let places: Vec<_> = (0..row * row).map(|i| (i, slope(i))).collect();
+    let mut spots: Vec<_> =
+        places.iter().flat_map(|&(i, slope)| (0..high).map(move |layer| (layer as f32 + slope, i))).collect();
+    spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut heights = vec![0; places.len()];
+    let mut columns = Vec::new();
+    for &(_, i) in spots.iter().take(count as usize) {
+        if heights[i as usize] == 0 {
+            columns.push(i);
+        }
+        heights[i as usize] += 1;
+    }
+    columns.into_iter().map(|i| (i, heights[i as usize])).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heaps_have_as_much_as_there_is() {
+        for count in [1, 5, 40, 147] {
+            let columns = heap(7, 3, count, |_| 0.0);
+            assert_eq!(columns.iter().map(|c| c.1).sum::<u32>(), count);
+            assert!(columns.iter().all(|c| c.0 < 49 && (1..=3).contains(&c.1)));
+        }
+    }
+
+    #[test]
+    fn pieces_are_where_pictures_have_something() {
+        for item in [Item::Berries, Item::DriedBerries, Item::Grain, Item::DriedGrain] {
+            let patches = match Lying::of(item) {
+                Lying::Loose { patches, .. } => patches,
+                Lying::Flat { .. } => panic!("{item:?} is flat"),
+            };
+            // What has gone bad has the same shape.
+            for (item, &[left, top, width, height]) in
+                [item, Item::Rotten].into_iter().flat_map(|item| patches.iter().map(move |patch| (item, patch)))
+            {
+                for (x, y) in (left..left + width).flat_map(|x| (top..top + height).map(move |y| (x, y))) {
+                    assert!(textures::is_filled(textures::icon(item), x.into(), y.into()), "{item:?} at {x}, {y}");
+                }
+            }
         }
     }
 }
