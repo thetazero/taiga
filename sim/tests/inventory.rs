@@ -57,3 +57,28 @@ fn saving_keeps_slots() {
         assert!(Sim::load(&save.replace("slot 25 3 stick", wrong), 1).is_err(), "{wrong}");
     }
 }
+
+#[test]
+fn things_are_sent_to_and_from_the_hotbar() {
+    let mut inventory = Inventory::default();
+    inventory.add(Item::Stick, 2);
+    inventory.add(Item::Rock, 3);
+    inventory.send_across(0);
+    assert_eq!((inventory.slots()[0], inventory.slots()[HOTBAR]), (None, Some((Item::Stick, 2))));
+    inventory.send_across(1);
+    assert_eq!(inventory.slots()[HOTBAR + 1], Some((Item::Rock, 3)));
+    inventory.send_across(HOTBAR + 1);
+    assert_eq!((inventory.slots()[0], inventory.slots()[HOTBAR + 1]), (Some((Item::Rock, 3)), None));
+
+    // In a full hotbar, it takes the place of what's in hand.
+    let blocks = [Block::Clay, Block::Dirt, Block::Stone, Block::Grass, Block::Mud, Block::Planks, Block::Moss];
+    let more = blocks.map(Item::Block).into_iter().chain(Item::meats());
+    for item in more.take(HOTBAR - 1) {
+        inventory.add(item, 1);
+    }
+    inventory.select(3);
+    let held = inventory.slots()[3];
+    assert!(held.is_some() && inventory.slots()[..HOTBAR].iter().all(Option::is_some));
+    inventory.send_across(HOTBAR);
+    assert_eq!((inventory.slots()[3], inventory.slots()[HOTBAR]), (Some((Item::Stick, 2)), held));
+}

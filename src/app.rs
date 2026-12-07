@@ -47,6 +47,7 @@ pub fn run() {
         screen: None,
         keys: HashSet::new(),
         buttons: HashSet::new(),
+        shift: false,
         mouse_captured: false,
         mode: hud::Screen::Menu(Menu::new(Page::Main)),
         book: Book::default(),
@@ -74,6 +75,8 @@ struct App {
     screen: Option<Screen>,
     keys: HashSet<KeyCode>,
     buttons: HashSet<MouseButton>,
+    /// Whether either shift key is down, also if it was pressed before the inventory was opened.
+    shift: bool,
     mode: hud::Screen,
     /// As it was left when the inventory was closed.
     book: Book,
@@ -288,6 +291,7 @@ impl App {
     }
 
     /// Things are moved by clicking on them and then on another slot, or by dragging them there.
+    /// Shift-clicking moves them at once, between the hotbar and the rest.
     fn click_inventory(&mut self, pressed: bool) {
         let layout = self.layout();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
@@ -302,6 +306,10 @@ impl App {
             }
             // Let go of where it was picked up: it's a click, not a drag.
             (Some(from), Some(_)) => Some(from),
+            (None, Some(i)) if pressed && self.shift && slots[i].is_some() => {
+                self.sim.inventory.send_across(i);
+                None
+            }
             (None, Some(i)) if pressed && slots[i].is_some() => Some(i),
             _ => None,
         };
@@ -495,6 +503,7 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.move_cursor(Vec2::new(position.x as f32, position.y as f32));
             }
+            WindowEvent::ModifiersChanged(modifiers) => self.shift = modifiers.state().shift_key(),
             WindowEvent::MouseInput { state, button, .. } => self.click(button, state.is_pressed(), event_loop),
             WindowEvent::MouseWheel { delta, .. } => {
                 let up = match delta {
