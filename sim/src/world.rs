@@ -16,6 +16,8 @@ pub struct World {
     requests: Sender<ChunkPos>,
     generated: Receiver<(ChunkPos, Chunk)>,
     center: Option<ChunkPos>,
+    /// These stay loaded however far away the player is.
+    pub(crate) kept: HashSet<ChunkPos>,
     /// Still to be asked for, farthest first.
     wanted: Vec<ChunkPos>,
     /// What isn't as it was generated, loaded or not.
@@ -93,6 +95,7 @@ impl World {
             requests,
             generated,
             center: None,
+            kept: HashSet::new(),
             wanted: Vec::new(),
             changes: HashMap::new(),
             log: Vec::new(),
@@ -282,7 +285,7 @@ impl World {
         let mut loaded = Vec::new();
         while let Ok((pos, chunk)) = self.generated.try_recv() {
             self.pending.remove(&pos);
-            if pos.distance_squared(center) <= keep {
+            if pos.distance_squared(center) <= keep || self.kept.contains(&pos) {
                 let chunk = changed(chunk, self.changes.get(&pos));
                 self.chunks.insert(pos, Arc::new(chunk));
                 self.withered.remove(&pos);
@@ -298,7 +301,7 @@ impl World {
         self.catch_up_near(center);
         if self.center != Some(center) {
             self.center = Some(center);
-            self.chunks.retain(|pos, _| pos.distance_squared(center) <= keep);
+            self.chunks.retain(|pos, _| pos.distance_squared(center) <= keep || self.kept.contains(pos));
             self.withered.retain(|pos| self.chunks.contains_key(pos));
             for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
                 self.fall_behind(pos);
@@ -312,6 +315,7 @@ impl World {
             };
             self.cut_grass.retain(|p, _| kept(p));
             self.wanted = center.within(self.load_radius);
+            self.wanted.extend(&self.kept);
             self.wanted.reverse();
         }
         while self.pending.len() < MAX_PENDING {

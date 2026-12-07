@@ -3,8 +3,9 @@
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Season, Weather};
-use crate::{Block, DAY, Heat, Sim, World};
+use crate::{Block, ChunkPos, DAY, Heat, Sim, World};
 use glam::{IVec3, Vec3};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// How long it takes to ripen, in seconds.
@@ -13,6 +14,8 @@ pub const RIPENS: f32 = 2.0 * DAY as f32;
 pub const FREEZES: f32 = 2.0 / 24.0 * DAY as f32;
 /// Below this, barley freezes.
 const FREEZING: f32 = 0.0;
+/// How far around crops in a heated room chunks stay loaded, in chunks: enough for the whole room.
+const KEPT: i32 = 3;
 /// How many chunks a tick lose their berries and mushrooms to winter.
 const CHUNKS_PER_TICK: usize = 8;
 
@@ -23,6 +26,11 @@ pub struct Crop {
     pub chill: f32,
     /// Whether it was in a heated room when it was last seen.
     pub indoors: bool,
+}
+
+/// The chunks that stay loaded for a crop in a heated room.
+fn kept_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
+    ChunkPos::of_block(p.x, p.z).within(KEPT).into_iter()
 }
 
 impl Block {
@@ -53,14 +61,14 @@ impl Crop {
     fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, dt: f32) {
         let loaded = world.at(p).is_some();
         let ground = weather.ground(p.as_vec3());
-        if loaded {
-            self.indoors = heat.room_temperature(p).is_some();
-        } else if self.indoors {
-            // Whether its fire still warms it isn't known, so it waits.
+        let room = heat.room_temperature(p);
+        if room.is_none() && self.indoors && !kept_around(p).all(|pos| world.chunk(pos).is_some()) {
+            // After loading a save, its room isn't all there yet.
             return;
         }
+        self.indoors = room.is_some();
         // The ground keeps it from getting colder than that in a room that's cold.
-        let temperature = heat.room_temperature(p).map_or(ground, |t| t.max(ground));
+        let temperature = room.map_or(ground, |t| t.max(ground));
         if temperature < FREEZING {
             self.chill += dt;
         } else if self.chill < FREEZES {
@@ -137,9 +145,17 @@ impl Sim {
             }
             true
         });
+        self.keep_crops_loaded();
         if self.season() != Season::Winter {
             self.world.withered.clear();
         }
+    }
+
+    /// Keep heated rooms with crops simulated while the player is away.
+    pub(crate) fn keep_crops_loaded(&mut self) {
+        let alive = self.crops.iter().filter(|(_, c)| c.indoors && c.chill < FREEZES);
+        let chunks: HashSet<_> = alive.map(|(p, _)| ChunkPos::of_block(p.x, p.z)).collect();
+        self.world.kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
     }
 
     /// Till the ground that's looked at, along with the grass that grows on it. Returns where that was, if
