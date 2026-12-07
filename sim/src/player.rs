@@ -79,6 +79,12 @@ impl Player {
         Vec3::new(sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch)
     }
 
+    /// Which of the four ways they look.
+    pub(crate) fn way(&self) -> IVec3 {
+        let look = self.look_direction();
+        if look.x.abs() > look.z.abs() { IVec3::X * look.x.signum() as i32 } else { IVec3::Z * look.z.signum() as i32 }
+    }
+
     /// Where the eyes are, `t` (0 to 1) of the way from the last tick to this one.
     pub fn eye(&self, t: f32) -> Vec3 {
         self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - self.rise)
@@ -102,7 +108,7 @@ impl Player {
     pub(crate) fn snow_underfoot(&self, world: &World) -> Option<(IVec3, u8)> {
         let feet = self.pos.floor().as_ivec3();
         let on = (self.pos - Vec3::Y * 0.1).floor().as_ivec3();
-        [feet, on].into_iter().find_map(|p| match world.snow_at(p)? {
+        [feet, on].into_iter().find_map(|p| match world.layers_at(p)? {
             (layers, false) => Some((p, layers)),
             _ => None,
         })
@@ -111,7 +117,7 @@ impl Player {
     /// How many layers of loose snow they'd land in here.
     pub(crate) fn snow_depth(&self, world: &World) -> u32 {
         let Some((top, _)) = self.snow_underfoot(world) else { return 0 };
-        let loose = |y| world.snow_at(top.with_y(y)).filter(|&(_, packed)| !packed);
+        let loose = |y| world.layers_at(top.with_y(y)).filter(|&(_, packed)| !packed);
         (0..=top.y).rev().map_while(loose).map(|(layers, _)| u32::from(layers)).sum()
     }
 

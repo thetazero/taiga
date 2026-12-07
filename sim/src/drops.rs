@@ -57,7 +57,11 @@ impl World {
     fn top_of_item_holder(&self, pos: Vec3) -> Option<f32> {
         let cell = pos.floor().as_ivec3();
         // Fences are higher than their block.
-        let tops = [cell, cell - IVec3::Y].map(|p| p.y as f32 + self.holds_items(p));
+        let height = |p: IVec3| match self.is_lower_step(p, pos) {
+            true => (f32::from(self.buried(p)) / 8.0).max(0.5),
+            false => self.holds_items(p),
+        };
+        let tops = [cell, cell - IVec3::Y].map(|p| p.y as f32 + height(p));
         tops.into_iter().find(|&top| top > pos.y)
     }
 }

@@ -107,6 +107,32 @@ fn drifts_against_walls() {
     assert!(at(7) > at(0) && at(7) < at(5));
 }
 
+/// It fills the lower step, then lies on top, melts from there, and none of it floats or gets through.
+#[test]
+fn snow_lies_on_stairs() {
+    let (mut sim, middle) = flat();
+    let (on_ground, in_air) = (middle + IVec3::new(6, 0, -6), middle + IVec3::new(-6, 3, 6));
+    for p in [on_ground, in_air] {
+        sim.world.set(p, Block::StairsEast);
+    }
+    // Something holds it up.
+    (0..=3).for_each(|y| sim.world.set((in_air + IVec3::X).with_y(middle.y + y), Block::Planks));
+    let mut most = 0;
+    for layers in [1.0, 1.0, 1.0, 1.0, 4.0, -2.0, -3.0, -40.0] {
+        snow(&mut sim, layers);
+        for p in [on_ground, in_air] {
+            let (buried, above) = (sim.world.buried(p), depth(&sim, p + IVec3::Y));
+            assert!(buried == 0 || (5..=8).contains(&buried), "{buried}");
+            assert!(above == 0 || buried == 8, "{above} float over {buried}");
+            assert!(layers < 0.0 || buried > 0);
+            assert_eq!(sim.world.at(p), Some(Block::StairsEast));
+            most = most.max(above);
+        }
+    }
+    assert!(most > 0);
+    assert_eq!([on_ground, in_air].map(|p| sim.world.buried(p)), [0, 0]);
+}
+
 #[test]
 fn flat_roofs_collapse() {
     let (mut sim, middle) = flat();

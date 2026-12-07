@@ -50,7 +50,7 @@ fn is_wet(weather: &Local) -> bool {
 impl World {
     /// Whether a torch can be on what's on a side of it.
     fn holds_torch(&self, p: IVec3, on: IVec3) -> bool {
-        let fits = |b: Block| if on.y < 0 { b.is_solid() } else { b.is_opaque() || b.is_leaves() };
+        let fits = |b: Block| if on.y < 0 { b.is_solid() && !b.is_stairs() } else { b.is_opaque() || b.is_leaves() };
         on.y <= 0 && self.at(p + on).is_some_and(fits)
     }
 }

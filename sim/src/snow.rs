@@ -140,6 +140,9 @@ impl Past {
     }
 }
 
+/// How high the lower step of stairs is, in layers: where those in their cell begin.
+const LOWER_STEP: u8 = 4;
+
 const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 /// How high each column reaches, in a chunk and `MARGIN` around it: the highest y that isn't air.
@@ -170,7 +173,8 @@ impl Heights {
 /// Whether snow falls through or past it, to the ground, where it may bury it.
 fn lets_snow_by(block: Block) -> bool {
     // Birches and larches are bare by the time there's much of it.
-    matches!(block, Block::Air | Block::Sticks) || block.is_shed() || block.is_tall_grass() || block.stands_in_snow()
+    (matches!(block, Block::Air | Block::Sticks) || block.is_shed() || block.is_tall_grass() || block.stands_in_snow())
+        && !block.is_stairs()
 }
 
 /// Ground under a roof, near enough to the open for snow to blow in.
@@ -183,7 +187,7 @@ struct Inside {
 }
 
 impl World {
-    /// Layers of snow around something that stands in it.
+    /// How many layers high the snow is around something that stands in it.
     pub fn buried(&self, p: IVec3) -> u8 {
         if !self.at(p).is_some_and(Block::stands_in_snow) {
             return 0;
@@ -197,8 +201,14 @@ impl World {
         self.buried.get(&pos).cloned().unwrap_or_default()
     }
 
-    /// Set how many layers lie around something.
+    /// Set how many layers high the snow is around something.
     pub(crate) fn bury(&mut self, p: IVec3, layers: u8) {
+        let layers = match layers {
+            // The first on stairs is on the lower step, and so is the last.
+            1..LOWER_STEP if self.is_stairs(p) => LOWER_STEP + 1,
+            LOWER_STEP if self.is_stairs(p) => 0,
+            layers => layers,
+        };
         let pos = ChunkPos::of_block(p.x, p.z);
         if layers > 0 {
             self.buried.entry(pos).or_default().insert(p, layers);
@@ -213,6 +223,21 @@ impl World {
         if buried > 0 { Some((buried, false)) } else { self.at(p)?.lying_snow() }
     }
 
+    fn is_stairs(&self, p: IVec3) -> bool {
+        self.at(p).is_some_and(Block::is_stairs)
+    }
+
+    /// The same, without counting the lower step of stairs.
+    pub(crate) fn layers_at(&self, p: IVec3) -> Option<(u8, bool)> {
+        let (layers, packed) = self.snow_at(p)?;
+        Some((if self.is_stairs(p) { layers.saturating_sub(LOWER_STEP) } else { layers }, packed))
+    }
+
+    /// The snow that's in a cell along with what it lies on, as on stairs, isn't on top of what's below.
+    fn covering(&self, p: IVec3) -> Option<(u8, bool)> {
+        self.snow_at(p).filter(|_| !self.is_stairs(p))
+    }
+
     fn set_layers(&mut self, p: IVec3, layers: u8, packed: bool) {
         if self.at(p).is_some_and(Block::stands_in_snow) {
             self.bury(p, layers);
@@ -223,7 +248,7 @@ impl World {
 
     /// What's left in a cell when what stands in it is taken away.
     pub(crate) fn left_without(&self, p: IVec3) -> Block {
-        Block::of_snow(self.buried(p), false)
+        Block::of_snow(self.layers_at(p).filter(|_| self.buried(p) > 0).map_or(0, |s| s.0), false)
     }
 
     /// Loose snow on top of something that can't carry it, like a door that was opened, falls past it.
@@ -233,10 +258,11 @@ impl World {
         let lying: Vec<_> = (under.y + 1..=top.y).map(|y| IVec3::new(x, y, z)).collect();
         // What's been built of snow stays.
         let loose = lying.iter().all(|&p| self.snow_at(p).is_some_and(|(_, packed)| !packed));
-        if lying.is_empty() || !loose || !self.at(under).is_some_and(Block::stands_in_snow) {
+        let full = self.is_stairs(under) && self.buried(under) == 8;
+        if lying.is_empty() || !loose || full || !self.at(under).is_some_and(Block::stands_in_snow) {
             return;
         }
-        let layers = self.snow_on(under);
+        let layers = self.snow_above(under);
         for p in lying {
             self.set_layers(p, 0, false);
         }
@@ -258,7 +284,7 @@ impl World {
     /// What the snow in a column lies on, if `top` is the top of the snow.
     fn under_snow(&self, mut top: IVec3) -> IVec3 {
         for _ in 0..6 {
-            if self.snow_at(top).is_none() {
+            if self.covering(top).is_none() {
                 break;
             }
             top.y -= 1;
@@ -268,7 +294,13 @@ impl World {
 
     /// Layers of snow lying on a block.
     pub(crate) fn snow_on(&self, p: IVec3) -> i32 {
-        (1..8).map_while(|dy| self.snow_at(p + IVec3::Y * dy)).map(|(layers, _)| i32::from(layers)).sum()
+        let on_step = self.layers_at(p).filter(|_| self.is_stairs(p)).map_or(0, |s| s.0);
+        i32::from(on_step) + self.snow_above(p)
+    }
+
+    /// Those that are in the cells above it.
+    fn snow_above(&self, p: IVec3) -> i32 {
+        (1..8).map_while(|dy| self.covering(p + IVec3::Y * dy)).map(|(layers, _)| i32::from(layers)).sum()
     }
 
     /// Whether the player put this block here.
@@ -643,7 +675,7 @@ impl World {
             let block = self.at(p)?;
             door |= block.is_door() && !block.is_open_door();
             let built = block == Block::PackedSnow;
-            if !(lets_snow_by(block) || block.is_door() || (self.snow_at(p).is_some() && !built)) {
+            if !(lets_snow_by(block) || block.is_door() || (self.covering(p).is_some() && !built)) {
                 break;
             }
             p.y -= 1;
@@ -657,7 +689,7 @@ impl World {
         let mut melts = false;
         for &Inside { floor, share, shut } in insides {
             let lying = self.snow_on(floor);
-            let top = floor + IVec3::Y * ((lying + 7) / 8);
+            let top = floor + IVec3::Y * ((self.snow_above(floor) + 7) / 8);
             let amount = change(floor);
             let patch = hash01(self.seed() ^ 0x1CF, floor.x, floor.z) + turn as f32 * 0.618_034;
             let share = if amount < 0.0 { 1.0 } else { share };
@@ -790,6 +822,7 @@ impl World {
                         self.set_snow(top + IVec3::Y, Block::Air);
                     }
                 }
+                None if block.is_stairs() => self.bury(top, 1),
                 snow => {
                     top.y += 1;
                     let carries = block.is_solid() || snow.is_some();
@@ -819,7 +852,7 @@ impl World {
         let mut tops = HashSet::new();
         while let Some((p, distance)) = queue.pop_front() {
             let top = if self.snow_at(p).is_some() { p } else { p - IVec3::Y };
-            if self.snow_at(top + IVec3::Y).is_none() {
+            if self.covering(top + IVec3::Y).is_none() {
                 tops.insert(top);
             }
             if distance == FIRE_PATH {
@@ -827,7 +860,7 @@ impl World {
             }
             for next in AROUND.into_iter().chain([IVec3::Y, IVec3::NEG_Y]).map(|side| p + side) {
                 let near = next.as_vec3().distance(fire.as_vec3()) <= FIRE_MELTS + 1.0;
-                let open = |b: Block| !b.is_opaque();
+                let open = |b: Block| !b.is_opaque() && !b.is_stairs();
                 if near && self.at(next).is_some_and(open) && seen.insert(next) {
                     queue.push_back((next, distance + 1));
                 }
@@ -861,7 +894,7 @@ impl World {
         }
         let strength = match self.at(p) {
             Some(b) if b.is_log() => 1.5,
-            Some(Block::Planks | Block::Stone) => 1.0,
+            Some(b) if matches!(b, Block::Planks | Block::Stone) || b.is_stairs() => 1.0,
             _ => 0.7,
         };
         // How far it is along the roof to something that holds it up.
@@ -893,7 +926,7 @@ impl World {
         for p in failing {
             let load = self.snow_on(p);
             let mut above = p + IVec3::Y;
-            while self.snow_at(above).is_some() {
+            while self.covering(above).is_some() {
                 if self.at(above).is_some_and(Block::is_snow) {
                     self.set(above, Block::Air);
                 } else {

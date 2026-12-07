@@ -179,6 +179,11 @@ blocks! {
     LitTorchEast = "lit torch on a wall to the east",
     LitTorchSouth = "lit torch on a wall to the south",
     LitTorchWest = "lit torch on a wall to the west",
+    /// By which way they go up: in the order of `WAYS`. The first is also the item.
+    Stairs = "stairs",
+    StairsEast = "stairs up to the east",
+    StairsSouth = "stairs up to the south",
+    StairsWest = "stairs up to the west",
 }
 
 /// Logs: upright, along x and along z.
@@ -250,6 +255,22 @@ impl Block {
         let first = if is_head { Block::BedHead } else { Block::Bed };
         let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
         Self::ALL[first as usize + i]
+    }
+
+    /// Which way they go up, if it's stairs.
+    pub fn stairs(self) -> Option<IVec3> {
+        let i = (self as usize).checked_sub(Block::Stairs as usize)?;
+        WAYS.get(i).copied()
+    }
+
+    /// Stairs that go up that way.
+    pub fn of_stairs(way: IVec3) -> Self {
+        let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
+        Self::ALL[Block::Stairs as usize + i]
+    }
+
+    pub fn is_stairs(self) -> bool {
+        self.stairs().is_some()
     }
 
     pub fn named(name: &str) -> Option<Self> {
@@ -469,10 +490,11 @@ impl Block {
         matches!(self, Block::Pebbles | Block::Sticks)
     }
 
-    /// Whether snow falls past it and lies around it, in the same cell. Sticks it buries for good.
+    /// Whether snow lies around it, in the same cell. It also falls past it, but for stairs. Sticks it buries for good.
     pub fn stands_in_snow(self) -> bool {
         let grass = self.is_tall_grass() || self.snowy_grass().is_some();
         self.in_fence()
+            || self.is_stairs()
             || self.is_thin_log()
             || self.bed().is_some()
             || self.is_open_door()
@@ -494,12 +516,13 @@ impl Block {
         self.blocks_light() != other.blocks_light()
             || self.is_leaves() != other.is_leaves()
             || (self == Block::Window) != (other == Block::Window)
+            || self.is_stairs() != other.is_stairs()
             || self.glow() != other.glow()
     }
 
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
-        (self.blocks_light() && !self.is_leaves()) || self.is_ice()
+        (self.blocks_light() && !self.is_leaves() && !self.is_stairs()) || self.is_ice()
     }
 }
 

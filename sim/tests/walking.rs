@@ -2,7 +2,7 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::chunk::SIZE;
 use taiga_sim::noise::hash01;
 use taiga_sim::snow::Past;
-use taiga_sim::{Block, ChunkPos, DAY, Input, Player, Sim, generate};
+use taiga_sim::{Block, ChunkPos, DAY, Input, Item, Player, Sim, generate};
 
 fn settled(seed: u32) -> Sim {
     let mut sim = Sim::new(seed, 4);
@@ -48,6 +48,56 @@ fn walks_the_way_they_look() {
         }
         let moved = sim.player.pos - start;
         assert!(moved.dot(look) > 0.2, "yaw {yaw} moved {moved}");
+    }
+}
+
+/// Build stairs block by block, all four ways, and walk up and down them without jumping, also in snow.
+#[test]
+fn walks_up_and_down_stairs() {
+    for turns in 0..4 {
+        let mut sim = settled(1);
+        sim.animals.spawning = false;
+        let feet = sim.player.pos.floor().as_ivec3();
+        for (x, z) in (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z))) {
+            for y in -3..12 {
+                sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
+            }
+        }
+        let way = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X][turns];
+        let stairs = Item::Block(Block::Stairs);
+        sim.inventory = Default::default();
+        sim.inventory.add(stairs, 5);
+        for i in 1..=5 {
+            let p = feet + way * i + IVec3::Y * (i - 1);
+            (1..i).for_each(|down| sim.world.set(p - IVec3::Y * down, Block::Planks));
+            // From two blocks in front of it, looking down at what it's put on.
+            let below = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+            sim.player = Player::at(below - way.as_vec3() * 2.0 + Vec3::Y * 1.0);
+            let to = below - sim.player.eye(1.0);
+            sim.player.yaw = to.x.atan2(-to.z);
+            sim.player.pitch = (to.y / to.with_y(0.0).length()).atan();
+            sim.tick(&Input { use_held: true, ..Default::default() });
+            sim.tick(&Input::default());
+            assert_eq!(sim.world.at(p), Some(Block::of_stairs(way)), "{turns} {i}");
+        }
+        assert_eq!(sim.inventory.count(stairs), 0);
+        for snow in [0.0, 1.0, 3.0] {
+            sim.world.add_snow(snow);
+            sim.player = Player::at(feet.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+            sim.player.yaw = turns as f32 * std::f32::consts::FRAC_PI_2;
+            (0..60).for_each(|_| sim.tick(&Input::default()));
+            let mut walk = |forward: f32, until: &dyn Fn(f32) -> bool| {
+                (0..600).any(|_| {
+                    sim.vitals = Default::default();
+                    sim.tick(&Input { walk: Vec2::Y * forward, ..Default::default() });
+                    assert!(!sim.player.is_stuck(&sim.world));
+                    until(sim.player.pos.y - feet.y as f32)
+                })
+            };
+            assert!(walk(0.5, &|y| y > 4.95), "up, {turns}, {snow} snow");
+            assert!(walk(-0.5, &|y| y < 1.0), "down, {turns}, {snow} snow");
+            assert_eq!(sim.vitals.health, 100.0);
+        }
     }
 }
 

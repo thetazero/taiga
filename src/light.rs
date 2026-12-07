@@ -28,6 +28,8 @@ enum Cell {
     Leaves,
     /// Light gets through, but less of it.
     Window,
+    /// Light gets onto them from above, but not through.
+    Stairs,
     Opaque,
 }
 
@@ -36,6 +38,7 @@ impl Cell {
         match block {
             Block::Window => Cell::Window,
             _ if block.is_leaves() => Cell::Leaves,
+            _ if block.is_stairs() => Cell::Stairs,
             _ if block.blocks_light() => Cell::Opaque,
             _ => Cell::Clear,
         }
@@ -149,7 +152,7 @@ impl Light {
                     let cell = cells[self.index(x, y, z)];
                     clear[x as usize] |= u64::from(cell == Cell::Clear) << z;
                     // Leaves don't count here, or it would be dark between trees.
-                    not_opaque[x as usize] |= u64::from(cell != Cell::Opaque) << z;
+                    not_opaque[x as usize] |= u64::from(!matches!(cell, Cell::Opaque | Cell::Stairs)) << z;
                 }
             }
             let mut any = [0; WIDTH as usize];
@@ -210,7 +213,7 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
     }
     for level in (STEP + 1..=FULL).rev() {
         for at in std::mem::take(&mut from[level as usize]) {
-            if levels[at] != level {
+            if levels[at] != level || cells[at] == Cell::Stairs {
                 continue;
             }
             let mut reach = |to: usize, loss: u8| {
@@ -226,6 +229,8 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
                 match cells[step(side)] {
                     Cell::Clear if clear || cells[at] == Cell::Window => reach(step(side), STEP),
                     Cell::Leaves => reach(step(side), LEAVES),
+                    // Down.
+                    Cell::Stairs if side == -1 => reach(step(side), 1),
                     // Not out of leaves, which can be a wall.
                     Cell::Window if cells[at] != Cell::Leaves => reach(step(side), WINDOW),
                     _ => {}
