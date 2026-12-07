@@ -13,6 +13,8 @@ const DEER: u8 = FUR[1];
 const WOLF: u8 = FUR[2];
 const PALE: u8 = FUR[3];
 const DARK: u8 = FUR[4];
+const RAT: u8 = FUR[5];
+const SKIN: u8 = FUR[6];
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
@@ -49,6 +51,26 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             },
             (2.5, 1.5, 1.5, 2.5),
             HARE,
+        ),
+        Kind::Rat => (
+            const {
+                &[
+                    part([-1.6, 0.8, -2.0], [1.6, 3.6, 3.0], RAT),
+                    // The rump.
+                    part([-1.9, 0.7, 0.0], [1.9, 4.0, 2.7], RAT),
+                    part([-1.2, 1.2, -4.0], [1.2, 3.3, -1.8], RAT),
+                    part([-0.7, 1.3, -5.2], [0.7, 2.5, -4.0], RAT),
+                    part([-0.35, 1.9, -5.5], [0.35, 2.5, -5.1], SKIN),
+                    part([-1.35, 2.4, -3.7], [1.35, 3.0, -3.2], DARK),
+                    part([-1.9, 2.9, -2.7], [-0.6, 4.3, -2.3], SKIN),
+                    part([0.6, 2.9, -2.7], [1.9, 4.3, -2.3], SKIN),
+                    // The tail.
+                    part([-0.4, 1.0, 3.0], [0.4, 1.8, 5.5], SKIN),
+                    part([-0.3, 0.6, 5.5], [0.3, 1.2, 8.5], SKIN),
+                ]
+            },
+            (1.2, 0.8, 1.2, 1.5),
+            SKIN,
         ),
         Kind::Deer => (
             const {
@@ -110,6 +132,7 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
 fn trunk(kind: Kind) -> (f32, f32) {
     match kind {
         Kind::Hare => (2.5, 4.5),
+        Kind::Rat => (1.9, 2.3),
         Kind::Deer => (4.0, 13.0),
         Kind::Wolf => (4.2, 9.0),
     }
@@ -131,6 +154,10 @@ fn redness(animal: &Animal) -> f32 {
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
     let start = out.len();
     let mut pos = animal.previous_pos.lerp(animal.pos, t);
+    // Snow would hide it, and it's light enough to stay on top.
+    if animal.kind == Kind::Rat {
+        pos.y = on_snow(sim, pos);
+    }
     let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
     // It tips over faster and faster.
     let fallen = (dead_for / FALLS).min(1.0).powi(2);

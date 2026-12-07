@@ -421,10 +421,10 @@ impl Sim {
                 return;
             }
             if block.fire() > 0.0
-                && let Some(meat @ (Item::RawMeat | Item::SmokedMeat | Item::DriedMeat | Item::SaltedMeat)) = held
+                && let Some((meat, roast)) = held.and_then(|meat| Some((meat, meat.roasted()?)))
             {
                 if pressed && self.inventory.take(meat, 1) {
-                    self.inventory.add(Item::RoastMeat, 1);
+                    self.inventory.add(roast, 1);
                 }
                 return;
             }

@@ -1,4 +1,4 @@
-//! Animals: deer and hares to hunt, and wolves that hunt the player.
+//! Animals: deer and hares to hunt, rats, and wolves that hunt the player.
 
 use crate::body::{Body, GAP, STEP};
 use crate::climate::Season;
@@ -34,6 +34,12 @@ const SNOW_PREY: usize = 4;
 /// The same for all of winter, when food is scarce.
 const WINTER_PREY_INTERVAL: f32 = 400.0;
 const WINTER_PREY: usize = 1;
+/// Seconds between rats turning up, and how many there are around the player.
+const RAT_INTERVAL: f32 = 30.0;
+const RATS: usize = 5;
+/// The same in winter, or they'd be an easy meal.
+const WINTER_RAT_INTERVAL: f32 = 300.0;
+const WINTER_RATS: usize = 2;
 /// How far off prey smells crops, and about how long it takes to eat one, in seconds.
 const SMELLS_CROPS: f32 = 10.0;
 const EATS_CROP: f32 = 4.0;
@@ -56,16 +62,18 @@ pub const DYING: f32 = 2.0;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
     Hare,
+    Rat,
     Deer,
     Wolf,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Hare, Kind::Deer, Kind::Wolf];
+    pub const ALL: [Kind; 4] = [Kind::Hare, Kind::Rat, Kind::Deer, Kind::Wolf];
 
     pub fn name(self) -> &'static str {
         match self {
             Kind::Hare => "hare",
+            Kind::Rat => "rat",
             Kind::Deer => "deer",
             Kind::Wolf => "wolf",
         }
@@ -79,6 +87,8 @@ impl Kind {
     pub fn size(self) -> (f32, f32) {
         match self {
             Kind::Hare => (0.4, 0.5),
+            // Taller than it looks, so that it can be hit, also on top of snow.
+            Kind::Rat => (0.4, 0.5),
             Kind::Deer => (0.8, 1.5),
             Kind::Wolf => (0.6, 0.9),
         }
@@ -87,16 +97,18 @@ impl Kind {
     pub fn health(self) -> f32 {
         match self {
             Kind::Hare => 8.0,
+            Kind::Rat => 4.0,
             Kind::Deer => 45.0,
             Kind::Wolf => 50.0,
         }
     }
 
-    fn meat(self) -> u32 {
+    fn meat(self) -> (Item, u32) {
         match self {
-            Kind::Hare => 1,
-            Kind::Deer => 4,
-            Kind::Wolf => 2,
+            Kind::Hare => (Item::RawMeat, 1),
+            Kind::Rat => (Item::RatMeat, 1),
+            Kind::Deer => (Item::RawMeat, 4),
+            Kind::Wolf => (Item::RawMeat, 2),
         }
     }
 
@@ -104,6 +116,7 @@ impl Kind {
     fn speed(self) -> f32 {
         match self {
             Kind::Hare => 8.5,
+            Kind::Rat => 6.5,
             Kind::Deer => 8.0,
             Kind::Wolf => 7.6,
         }
@@ -118,6 +131,7 @@ impl Kind {
     fn slowed(self) -> f32 {
         match self {
             Kind::Hare => 0.02,
+            Kind::Rat => 0.02,
             Kind::Deer => 0.06,
             Kind::Wolf => 0.035,
         }
@@ -331,6 +345,7 @@ pub struct Animals {
     /// When the next pack may come.
     pub(crate) next_pack: f64,
     until_prey: f32,
+    until_rat: f32,
     random: Random,
     /// For sounds, so that they change nothing else.
     voices: Random,
@@ -347,6 +362,7 @@ impl Default for Animals {
             spawning: true,
             next_pack: 0.0,
             until_prey: 0.0,
+            until_rat: 0.0,
             random: Random(0),
             voices: Random(0),
             paths: Paths::default(),
@@ -431,8 +447,8 @@ impl Sim {
                 // It slides to a stop.
                 animal.step(&self.world, Vec3::ZERO, false);
                 if animal.dead_for >= DYING {
-                    let batch = Batch { rot: 0.0, count: animal.kind.meat() };
-                    self.drop_item(Item::RawMeat, batch, animal.pos + Vec3::Y * 0.2);
+                    let (meat, count) = animal.kind.meat();
+                    self.drop_item(meat, Batch { rot: 0.0, count }, animal.pos + Vec3::Y * 0.2);
                 }
             } else if animal.kind == Kind::Wolf {
                 let walked = animal.walked;
@@ -462,7 +478,11 @@ impl Sim {
         let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0);
         let random = &mut self.animals.random;
         let player = self.player.pos;
-        let noise = if animal.kind == Kind::Hare { noise * 0.7 } else { noise };
+        let noise = match animal.kind {
+            Kind::Hare => noise * 0.7,
+            Kind::Rat => noise * 0.4,
+            _ => noise,
+        };
         let wolf = wolves.iter().copied().find(|w| w.distance(animal.pos) < 9.0);
         if wolf.is_some() || player.distance(animal.pos) < noise {
             animal.fear = animal.fear.max(3.0);
@@ -658,17 +678,24 @@ impl Sim {
                 self.animals.next_pack = self.time + PACK_INTERVAL;
             }
         }
+        let winter = self.season() == Season::Winter;
+        self.animals.until_rat -= TICK;
+        if self.animals.until_rat <= 0.0 {
+            let (most, interval) = if winter { (WINTER_RATS, WINTER_RAT_INTERVAL) } else { (RATS, RAT_INTERVAL) };
+            let turned_up =
+                self.animals.count(|k| k == Kind::Rat) >= most || self.spawn_group(Kind::Rat, 1, (10.0, 32.0));
+            self.animals.until_rat = if turned_up { interval } else { 1.0 };
+        }
         self.animals.until_prey -= TICK;
         if self.animals.until_prey > 0.0 {
             return;
         }
-        let winter = self.season() == Season::Winter;
         let (most, interval) = match () {
             _ if winter => (WINTER_PREY, WINTER_PREY_INTERVAL),
             _ if self.player.snow_depth(&self.world) > 4 => (SNOW_PREY, PREY_INTERVAL),
             _ => (PREY, PREY_INTERVAL),
         };
-        let count = self.animals.count(|k| k != Kind::Wolf);
+        let count = self.animals.count(|k| matches!(k, Kind::Hare | Kind::Deer));
         // Wherever the player arrives, some are there already.
         self.animals.until_prey = if count < most / 2 { 1.0 } else { interval };
         if count < most {
