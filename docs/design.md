@@ -11,7 +11,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - Exploring is risky and hard while encumbered, with resources in different places, so infrastructure pays off.
 - Mechanics reward building: crops, furnaces that need space, storage that is a place.
 - No grindy chores, like beacons to refuel. Tools do wear out.
-- Show, don't tell: no explanatory text on screen. Cold is shown without words.
+- Show, don't tell: no explanatory text on screen. Cold is shown on the view itself, besides the warmth bar.
 
 ## Mechanics
 

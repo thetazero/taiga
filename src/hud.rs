@@ -53,6 +53,7 @@ pub const WHITE: Color = [240, 240, 235, 255];
 pub const GRAY: Color = [150, 150, 150, 255];
 pub const YELLOW: Color = [255, 214, 110, 255];
 pub const RED: Color = [240, 90, 75, 255];
+pub const ORANGE: Color = [240, 160, 70, 255];
 pub const GREEN: Color = [130, 190, 90, 255];
 pub const SHADE: Color = [10, 14, 18, 165];
 
@@ -365,9 +366,9 @@ fn edge(ui: &mut Painter, a: Vec3, b: Vec3, view_proj: &Mat4) {
 
 fn vitals(ui: &mut Painter, sim: &Sim) {
     let v = sim.vitals;
-    let bars = [("Health", v.health, RED), ("Food", v.food, GREEN)];
-    let top = ui.size.y - 33.0;
-    ui.rect(6.0, top - 5.0, 136.0, 32.0, SHADE);
+    let bars = [("Health", v.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
+    let top = ui.size.y - 46.0;
+    ui.rect(6.0, top - 5.0, 136.0, 45.0, SHADE);
     for (i, (name, value, color)) in bars.into_iter().enumerate() {
         let y = top + i as f32 * 13.0;
         ui.text(11.0, y, name, if value < 25.0 { RED } else { WHITE });

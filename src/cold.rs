@@ -1,10 +1,12 @@
 //! How the player sees that they're cold: frost grows in from the edges of the screen. Their breath shows
-//! while they're getting colder, and the edges glow while they warm up.
+//! while they're getting colder, and the edges glow faintly while they warm up from being properly cold.
 
 use taiga_sim::{DAY, Sim, TICK, vitals};
 
 /// The player has no frost on them while they're warmer than this.
 const FROSTLESS: f32 = 92.0;
+/// Warming up shows only while they're colder than this, so that a little rain doesn't make the screen glow.
+const CHILLED: f32 = 70.0;
 /// Seconds from one breath, or heartbeat, to the next.
 const BREATH: f64 = 3.2;
 const HEARTBEAT: f64 = 1.2;
@@ -35,8 +37,7 @@ impl Cold {
             frost: ((FROSTLESS - warmth) / FROSTLESS).max(0.0) + throb,
             breath: (-rate / 0.12).clamp(0.0, 1.0),
             breath_phase: phase(BREATH),
-            // Fades out as they get as warm as can be.
-            glow: (rate / 0.15).clamp(0.0, 1.0) * ((100.0 - warmth) / 10.0).clamp(0.0, 1.0),
+            glow: (rate / 0.15).clamp(0.0, 1.0) * ((CHILLED - warmth) / 30.0).clamp(0.0, 1.0),
         }
     }
 }
@@ -56,6 +57,13 @@ mod tests {
     fn frost_grows_with_the_cold() {
         let frost: Vec<_> = [90.0, 60.0, 30.0, 1.0, 0.0].map(|w| Cold::new(w, -5.0, 0.0).frost).into();
         assert!(frost[0] > 0.0 && frost.is_sorted_by(|a, b| a < b), "{frost:?}");
+    }
+
+    #[test]
+    fn warming_up_from_a_slight_chill_does_not_glow() {
+        for warmth in [75.0, 90.0, 99.0] {
+            assert_eq!(Cold::new(warmth, COMFORTABLE + 10.0, 1.0).glow, 0.0);
+        }
     }
 
     #[test]
