@@ -34,6 +34,7 @@ pub mod shape;
 mod sleep;
 pub mod snow;
 pub mod sound;
+mod spear;
 pub mod structure;
 pub mod torches;
 mod trees;

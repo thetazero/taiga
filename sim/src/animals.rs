@@ -597,6 +597,15 @@ impl Animals {
         }
     }
 
+    /// The first that's between two points: where it is in `all`.
+    pub(crate) fn hit_between(&self, from: Vec3, to: Vec3) -> Option<usize> {
+        let direction = (to - from).normalize_or_zero();
+        let alive = self.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
+        let hits = alive.filter_map(|(i, a)| Some((i, a.body().hit(from, direction)?)));
+        let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        (distance <= from.distance(to)).then_some(i)
+    }
+
     pub(crate) fn overlap(&self, cell: IVec3) -> bool {
         self.living().any(|a| a.body().overlaps(cell))
     }
@@ -1103,7 +1112,12 @@ impl Sim {
         if let Some(weapon) = weapon {
             self.inventory.wear(weapon, 1);
         }
-        let away = self.player.look_direction().with_y(0.0).normalize_or_zero();
+        self.hurt(i, damage, self.player.look_direction());
+    }
+
+    /// Hurt an animal with something that comes from this direction.
+    pub(crate) fn hurt(&mut self, i: usize, damage: f32, direction: Vec3) {
+        let away = direction.with_y(0.0).normalize_or_zero();
         let animal = &mut self.animals.all[i];
         animal.health -= damage;
         animal.since_hit = 0.0;

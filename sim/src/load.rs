@@ -51,6 +51,16 @@ impl Inventory {
     pub(crate) fn load(&self) -> f32 {
         (self.weight() - LIGHT).max(0.0)
     }
+
+    /// How much is carried of what can be without noticing, 0 to 1.
+    pub fn unnoticed(&self) -> f32 {
+        (self.weight() / LIGHT).min(1.0)
+    }
+
+    /// How much of the player's speed the rest takes, 0 to 1.
+    pub fn slows(&self) -> f32 {
+        1.0 - speed(self.load())
+    }
 }
 
 /// What's left of the player's speed with a load, 0 to 1.

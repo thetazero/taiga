@@ -319,6 +319,11 @@ impl Inventory {
         }
     }
 
+    /// Take the tool that's being used. Returns how often it has been.
+    pub(crate) fn take_tool(&mut self, tool: Item) -> Option<u32> {
+        self.take(tool, 1).then(|| self.worn.remove(&tool).unwrap_or(0))
+    }
+
     /// Add the wear of tools that were just picked up. If that and the wear of those already carried add up
     /// to a whole tool, that's one tool less.
     pub(crate) fn add_wear(&mut self, tool: Item, uses: u32) {

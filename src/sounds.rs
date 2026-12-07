@@ -396,7 +396,7 @@ fn normalize(sound: &mut [f32]) {
 
 pub fn all() -> Vec<Sound> {
     use Sound::*;
-    let mut all = vec![TreeFalls, Door, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp];
+    let mut all = vec![TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp];
     for m in Material::ALL {
         all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m), Creak(m)]);
     }
@@ -416,6 +416,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Creak(m) => creak(m, random),
         Sound::TreeFalls => tree_falls(random),
         Sound::Door => door(random),
+        Sound::Throw => swish(random, 0.16, 900.0),
         Sound::Strike => strike(random),
         Sound::Bite => bite(random),
         Sound::Howl => howl(random),
@@ -442,6 +443,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Creak(_) => (0.6, 32.0),
         Sound::TreeFalls => (0.95, 80.0),
         Sound::Door => (0.4, 32.0),
+        Sound::Throw => (0.4, 32.0),
         Sound::Strike => (0.6, 32.0),
         Sound::Bite => (0.9, 32.0),
         Sound::Howl => (0.8, 130.0),

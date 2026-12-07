@@ -374,14 +374,32 @@ fn edge(ui: &mut Painter, a: Vec3, b: Vec3, view_proj: &Mat4) {
 fn vitals(ui: &mut Painter, sim: &Sim) {
     let v = sim.vitals;
     let bars = [("Health", v.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
-    let top = ui.size.y - 46.0;
-    ui.rect(6.0, top - 5.0, 136.0, 45.0, SHADE);
+    let top = ui.size.y - 59.0;
+    ui.rect(6.0, top - 5.0, 136.0, 58.0, SHADE);
     for (i, (name, value, color)) in bars.into_iter().enumerate() {
         let y = top + i as f32 * 13.0;
         ui.text(11.0, y, name, if value < 25.0 { RED } else { WHITE });
         ui.rect(66.0, y, 70.0, 8.0, [0, 0, 0, 160]);
         ui.rect(66.0, y, (70.0 * value / 100.0).ceil(), 8.0, color);
     }
+    weight(ui, sim, top + bars.len() as f32 * 13.0);
+}
+
+/// How much the player carries. Left of a notch is what they don't notice. Right of it is the speed they lose, so it's
+/// never quite full.
+fn weight(ui: &mut Painter, sim: &Sim, y: f32) {
+    let (left, notch, width) = (66.0, 20.0, 70.0);
+    let slows = sim.inventory.slows();
+    let color = match slows {
+        s if s >= 0.5 => RED,
+        s if s > 0.0 => YELLOW,
+        _ => GRAY,
+    };
+    ui.text(11.0, y, "Weight", if slows >= 0.5 { RED } else { WHITE });
+    ui.rect(left, y, width, 8.0, [0, 0, 0, 160]);
+    let filled = notch * sim.inventory.unnoticed() + (width - notch) * slows;
+    ui.rect(left, y, filled.ceil().min(width), 8.0, color);
+    ui.rect(left + notch, y - 1.0, 1.0, 10.0, WHITE);
 }
 
 /// How warm the air around the player is, in the top right corner.
