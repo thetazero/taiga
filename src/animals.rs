@@ -18,9 +18,9 @@ const DARK: u8 = FUR[4];
 const FLASH: f32 = 0.3;
 /// How much of it is bloody when it's nearly dead, 0 to 1.
 const BLOODY: f32 = 0.2;
-/// Seconds that a dying animal takes to fall over, and to crumble in the end.
+/// Seconds that a dying animal takes to fall over, and to shrink into its meat in the end.
 const FALLS: f32 = 0.5;
-const CRUMBLES: f32 = 0.4;
+const SHRINKS: f32 = 0.4;
 
 /// Part of an animal that looks along -z, in sixteenths of a block.
 struct Part {
@@ -143,7 +143,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
     // In the cell that its feet are in, even if they've sunk a bit.
     let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
-    pos += aside + Vec3::Y * ((on_snow(sim, pos) - pos.y) * fallen + roll.sin() * half / 16.0);
+    let ground = pos.with_y(on_snow(sim, pos));
+    pos += aside + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half / 16.0);
     let turn = turn * Mat3::from_rotation_z(roll * side);
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
@@ -159,9 +160,11 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let (min, max) = ([-thick / 2.0, -length, -thick / 2.0], [thick / 2.0, 0.5, thick / 2.0]);
         add_box(out, scale(min), scale(max), fur, light, |p| pos + turn * (hip + swung * p));
     }
-    let crumbled = ((dead_for - (DYING - CRUMBLES)) / CRUMBLES).clamp(0.0, 1.0);
+    let size = ((DYING - dead_for) / SHRINKS).clamp(0.0, 1.0);
     for vertex in &mut out[start..] {
         vertex.level[2] = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
-        vertex.level[3] = (crumbled * 255.0) as u8;
+        if size < 1.0 {
+            vertex.pos = ground.lerp(vertex.pos.into(), size).to_array();
+        }
     }
 }

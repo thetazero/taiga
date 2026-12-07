@@ -129,8 +129,6 @@ struct BlockVertex {
     @location(5) @interpolate(perspective, centroid) veil: f32,
     // Of smoke. Of animals, how much is red, 0 to 1.
     @location(6) @interpolate(flat) alpha: f32,
-    // How much of a dead animal has crumbled, 0 to 1.
-    @location(7) @interpolate(flat) crumbled: f32,
 }
 
 @vertex
@@ -144,7 +142,6 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     out.level = level.xy;
     out.veil = snow_veil(out.from_eye);
     out.alpha = level.z;
-    out.crumbled = level.w;
     return out;
 }
 
@@ -333,16 +330,14 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
     let color = textureSample(textures, texture_sampler, in.uv, select(in.layer, larch + 1u, fell));
     let broken = break_apart(in, normal);
     let samples = near_samples(in.clip, in.from_eye, 0.0);
-    let pixel = floor(in.uv * 16.0);
-    let crumbled = hash(pixel + 7.5) < in.crumbled;
-    if color.a < 0.5 || broken == 0.0 || crumbled || samples == 0u {
+    if color.a < 0.5 || broken == 0.0 || samples == 0u {
         discard;
     }
     var rgb = color.rgb;
     if sheds && !fell {
         rgb = turned(rgb);
     }
-    if hash(pixel + 3.5) < in.alpha {
+    if hash(floor(in.uv * 16.0) + 3.5) < in.alpha {
         rgb = mix(rgb, BLOOD, 0.8);
     }
     return Sampled(vec4f(shade(in, rgb * broken), 1.0), samples);
