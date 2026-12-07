@@ -23,6 +23,7 @@ mod render;
 mod screenshot;
 mod smoke;
 mod sounds;
+mod spear;
 mod stress;
 mod textures;
 mod thermal;

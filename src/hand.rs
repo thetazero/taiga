@@ -3,6 +3,7 @@
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box, torch_boxes};
 use crate::models::Model;
+use crate::spear;
 use crate::textures::FUR;
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
@@ -17,6 +18,12 @@ const ELBOW: Vec3 = Vec3::new(1.0, -1.1, -0.2);
 /// How far the hand is raised to throw something, and which way that points then.
 const RAISED: Vec3 = Vec3::new(0.0, 0.36, 0.12);
 const READY: Vec3 = Vec3::new(-0.3, 0.05, -1.0);
+
+/// Which way a spear points, at rest and as it stabs, how far that goes, and how far behind its tip it's held.
+const SPEAR: Vec3 = Vec3::new(-0.3, 0.6, -0.75);
+const STAB: Vec3 = Vec3::new(-0.45, 0.2, -1.0);
+const STAB_REACH: f32 = 0.4;
+const SPEAR_GRIP: f32 = 1.15;
 
 /// How far up its stick a torch is held, and how much smaller it's drawn.
 const GRIP: f32 = 0.14;
@@ -82,6 +89,9 @@ fn swung(swing: f32) -> (Vec3, Mat3) {
 /// The right arm, and what's in its hand. `aim` is how far it's raised to throw that, 0 to 1.
 fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, lit: Lit, swing: f32, aim: f32) {
     let (hand, turn) = swung(swing);
+    // A spear goes straight ahead.
+    let stab = if held == Some(Item::Spear) { (swing.sqrt() * PI).sin() } else { 0.0 };
+    let hand = if held == Some(Item::Spear) { HAND + STAB.normalize() * STAB_REACH * stab } else { hand };
     let hand = hand + RAISED * aim;
     let start = out.len();
     let arm = Mat3::from_quat(Quat::from_rotation_arc(Vec3::NEG_Z, (hand - ELBOW).normalize()));
@@ -104,6 +114,10 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, lit: Lit, swing: f32, ai
     if let Some(TORCH | LIT_TORCH) = held {
         let pose = turn * torch_pose() * TORCH_SCALE;
         torch_boxes(out, held == Some(LIT_TORCH), lit, |p| hand + pose * (p - Vec3::Y * GRIP));
+    } else if held == Some(Item::Spear) {
+        let way = SPEAR.normalize().lerp(STAB.normalize(), stab).lerp(READY.normalize(), aim);
+        let pose = Quat::from_rotation_arc(Vec3::Y, way.normalize());
+        spear::paint(out, lit, |p| hand + pose * (p + Vec3::Y * SPEAR_GRIP));
     } else if let Some(item) = held {
         let model = Model::of(item);
         let is_long = item.durability().is_some() || item == Item::Stick;
@@ -117,10 +131,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, lit: Lit, swing: f32, ai
             _ if is_long => {
                 let flip = Mat3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0).normalize(), PI);
                 let pose = rotate_y(118.0) * Mat3::from_rotation_z(0.25) * flip;
-                // To throw it, nearer to its middle, with the tip to the front.
-                let ready = Quat::from_rotation_arc(Vec3::new(1.0, 1.0, 0.0).normalize(), READY.normalize());
-                let pose = Mat3::from_quat(Quat::from_mat3(&pose).slerp(ready, aim));
-                (pose, 0.62, pose * Vec3::new(0.32, 0.32, 0.0) * 0.62 * (1.0 - 0.5 * aim))
+                (pose, 0.62, pose * Vec3::new(0.32, 0.32, 0.0) * 0.62)
             }
             _ => (rotate_y(-20.0), 0.3, Vec3::new(-0.03, 0.15, -0.03)),
         };
