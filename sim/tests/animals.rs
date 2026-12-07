@@ -296,6 +296,7 @@ fn hunting_gives_meat_to_roast() {
     assert!(sim.animals.all.is_empty());
     fetch(&mut sim);
     assert_eq!(sim.inventory.count(RAW_MEAT), 4);
+    assert_eq!(sim.inventory.count(Item::Hide), 2);
 
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);

@@ -1,5 +1,6 @@
 //! Food goes bad, faster the warmer it is, and not at all while it's frozen. Crates are for leaving it
 //! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
+//! Hides hang there too.
 
 use crate::{Block, Cure, DAY, Heat, Item, Sim};
 use glam::IVec3;
@@ -48,22 +49,29 @@ impl Item {
         Some(days * DAY as f32)
     }
 
-    /// What it becomes in smoke, if that preserves it.
+    /// Whether it can be put in a crate or on a rack: food, and hides, which don't go bad.
+    pub(crate) fn is_storable(self) -> bool {
+        self.keeps().is_some() || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
+    }
+
+    /// What it becomes in smoke, if that changes it.
     pub fn smoked(self) -> Option<Self> {
         match self {
             Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Smoked)),
             Item::Mushroom => Some(Item::SmokedMushroom),
+            Item::Rawhide => Some(Item::Leather),
             _ => None,
         }
     }
 
-    /// What it becomes when it's hung up for long enough, if that preserves it.
+    /// What it becomes when it's hung up for long enough, if that changes it.
     pub fn dried(self) -> Option<Self> {
         match self {
             Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Dried)),
             Item::Mushroom => Some(Item::DriedMushroom),
             Item::Berries => Some(Item::DriedBerries),
             Item::Grain => Some(Item::DriedGrain),
+            Item::Hide => Some(Item::Rawhide),
             _ => None,
         }
     }
@@ -196,7 +204,7 @@ impl Pile {
     }
 }
 
-/// What's in a crate or on a rack: one kind of food.
+/// What's in a crate or on a rack: one kind of food or hide.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Stored {
     pub item: Item,
@@ -285,7 +293,12 @@ impl Sim {
                 stored.hung = (block == Block::Rack).then_some(hung);
             }
             match stored.hung {
-                Some(Hung::InTheOpen) if local.rain > 0.0 => stored.pile.rain_on(local.rain, dt),
+                Some(Hung::InTheOpen) if local.rain > 0.0 => {
+                    // Hides only stay wet.
+                    if stored.item.keeps().is_some() {
+                        stored.pile.rain_on(local.rain, dt);
+                    }
+                }
                 Some(_) => stored.dry(dt),
                 None => {}
             }
@@ -311,10 +324,10 @@ impl Sim {
         true
     }
 
-    /// Put the food in hand in a crate or on a rack. Returns whether that's what it's for, even if it's full.
+    /// Put the food or hides in hand in a crate or on a rack. Returns whether that's what it's for, even if it's full.
     pub(crate) fn store_food(&mut self, p: IVec3) -> bool {
         let there = self.crates.get(&p);
-        let fits = |item: &Item| item.keeps().is_some() && there.is_none_or(|s| s.item == *item);
+        let fits = |item: &Item| item.is_storable() && there.is_none_or(|s| s.item == *item);
         let Some(item) = self.inventory.held().filter(fits) else { return false };
         let most = if self.world.at(p) == Some(Block::Rack) { RACK_HOLDS } else { CRATE_HOLDS };
         let room = most.saturating_sub(there.map_or(0, |s| s.pile.count()));

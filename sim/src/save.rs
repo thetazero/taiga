@@ -194,7 +194,7 @@ impl Sim {
         let batch = |s: &str| {
             let [rot, count, name] = s.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
             let rot = rot.parse().ok().filter(|r| (0.0..=1.0).contains(r))?;
-            let item = Item::named(name).filter(|i| i.keeps().is_some())?;
+            let item = Item::named(name).filter(|i| i.is_storable())?;
             Some((Batch { rot, count: count.parse().ok().filter(|&n| n > 0)? }, item))
         };
         match kind {

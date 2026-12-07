@@ -30,6 +30,11 @@ pub enum Item {
     Flatbread,
     Salt,
     SaltedMushroom,
+    /// Of animals. Hung up, it dries to rawhide.
+    Hide,
+    /// Lets light through. In smoke, it becomes leather.
+    Rawhide,
+    Leather,
     /// Any food that has gone bad.
     Rotten,
 }
@@ -57,6 +62,9 @@ impl Item {
             Item::Flatbread => "flatbread",
             Item::Salt => "salt",
             Item::SaltedMushroom => "salted mushroom",
+            Item::Hide => "hide",
+            Item::Rawhide => "rawhide",
+            Item::Leather => "leather",
             Item::Rotten => "rotten food",
         }
     }
@@ -87,6 +95,9 @@ impl Item {
             Item::Flatbread,
             Item::Salt,
             Item::SaltedMushroom,
+            Item::Hide,
+            Item::Rawhide,
+            Item::Leather,
             Item::Rotten,
         ];
         // What saves used to call it.
@@ -330,10 +341,14 @@ impl Inventory {
         true
     }
 
-    /// Take as much of a food as that, or all there is.
+    /// Take as much of a food, or of hides, as that, or all there is.
     pub(crate) fn take_food(&mut self, item: Item, most: u32) -> Vec<Batch> {
         let count = self.count(item).min(most);
-        let batches = self.food.get(&item).map(|pile| pile.clone().take(count)).unwrap_or_default();
+        let batches = match self.food.get(&item) {
+            Some(pile) => pile.clone().take(count),
+            None if count > 0 => vec![Batch { rot: 0.0, count }],
+            None => Vec::new(),
+        };
         self.take(item, count);
         batches
     }
@@ -485,6 +500,11 @@ pub const RECIPES: &[Recipe] = &[
         needs: &[(Item::Block(Block::Snow1), 8)],
     },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Door), 1), needs: &[(PLANKS, 3)] },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::Window), 1),
+        needs: &[(Item::Rawhide, 1), (Item::Stick, 4)],
+    },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(Item::Stick, 3), (Item::Rock, 1)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
