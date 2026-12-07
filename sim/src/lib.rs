@@ -8,6 +8,7 @@ pub mod chunk;
 pub mod climate;
 pub mod crops;
 mod drops;
+pub mod felled;
 pub mod food;
 pub mod generate;
 pub mod grass;
@@ -33,6 +34,7 @@ pub use chunk::{Chunk, ChunkPos};
 pub use climate::{Season, Weather};
 pub use crops::Crop;
 pub use drops::Drop;
+pub use felled::{FallingTree, Notch};
 pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use item::{HOTBAR, Inventory, Item, RECIPES, SLOTS};
@@ -77,6 +79,8 @@ pub struct Sim {
     pub crates: HashMap<IVec3, food::Stored>,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
+    /// Trees that were felled and aren't items yet.
+    pub falling_trees: Vec<FallingTree>,
     /// How many winters the player got through.
     pub winters: u32,
     /// Whether they only just did. Time stands still until they `carry_on`.
@@ -121,6 +125,7 @@ impl Sim {
             crops: HashMap::new(),
             crates: HashMap::new(),
             drops: Vec::new(),
+            falling_trees: Vec::new(),
             winters: 0,
             won: false,
             death: None,
@@ -176,6 +181,7 @@ impl Sim {
             self.use_hands(input);
         }
         self.tick_animals(input);
+        self.tick_falling_trees();
         self.tick_drops();
         self.burn();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
@@ -231,6 +237,7 @@ impl Sim {
         self.animals.hold_still();
         self.hands.hold_still();
         self.drops.iter_mut().for_each(Drop::hold_still);
+        self.falling_trees.iter_mut().for_each(FallingTree::hold_still);
     }
 
     /// How hard it's snowing where the player is, 0 to 1.

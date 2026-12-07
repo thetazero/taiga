@@ -18,6 +18,7 @@ mod screenshot;
 mod smoke;
 mod sounds;
 mod textures;
+mod trees;
 mod worlds;
 
 const SEED: u32 = 1;
@@ -26,7 +27,7 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--hud play|inventory|pause|menu|load|settings] [--animals KIND,X,Z,YAW;...]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--fell SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--hud play|inventory|pause|menu|load|settings] [--animals KIND,X,Z,YAW;...]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
        (writes every sound to a file)";
