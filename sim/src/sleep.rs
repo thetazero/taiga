@@ -86,8 +86,8 @@ impl Sim {
         }
     }
 
-    /// Put a bed here, with its head away from the player. Returns whether there's room.
-    pub(crate) fn place_bed(&mut self, foot: IVec3) -> bool {
+    /// A bed here, its foot first, with its head away from the player, if there's room.
+    pub(crate) fn placed_bed(&self, foot: IVec3) -> Vec<(IVec3, Block)> {
         let way = self.player.way();
         let head = foot + way;
         let fits = [foot, head].into_iter().all(|p| {
@@ -95,12 +95,7 @@ impl Sim {
             let someone = self.player.overlaps(p) || self.animals.overlap(p);
             self.world.at(p).is_some_and(room) && self.world.at(p - IVec3::Y).is_some_and(Block::is_solid) && !someone
         });
-        if fits {
-            self.world.set(foot, Block::of_bed(false, way));
-            self.world.set(head, Block::of_bed(true, way));
-            self.bed = Some(head);
-        }
-        fits
+        if fits { vec![(foot, Block::of_bed(false, way)), (head, Block::of_bed(true, way))] } else { Vec::new() }
     }
 
     /// Where to stand by the player's bed, which is loaded if need be. If it's gone, by the nearest other one.

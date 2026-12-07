@@ -27,6 +27,7 @@ Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` 
 | F | Swap what's in the two hands. In the inventory, put what's pointed at in the off-hand |
 | Q | Throw one of what's in hand, or with Ctrl, all of it |
 | T | Thermal vision, on or off |
+| G | Stress view, on or off: gray blocks carry nothing, then they're green, yellow, and red when about to fall |
 | Esc | Pause, or go back to the main menu from there |
 | F11 | Full screen |
 

@@ -152,6 +152,15 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     }
 }
 
+impl Block {
+    /// Whether it's a plant that's picked by hand.
+    fn is_picked(self) -> bool {
+        let only_dug =
+            self.is_tall_grass() || self.snowy_grass().is_some() || (self.is_crop() && self != Block::RipeBarley);
+        self.is_plant() && self != Block::BareBush && !only_dug
+    }
+}
+
 /// A ray passing through a cell.
 pub(crate) struct Step {
     pub pos: IVec3,
@@ -436,10 +445,7 @@ impl Sim {
             if block.is_litter() && pressed {
                 return self.pick_up(pos);
             }
-            let only_dug = block.is_tall_grass()
-                || block.snowy_grass().is_some()
-                || (block.is_crop() && block != Block::RipeBarley);
-            if pressed && block.is_plant() && block != Block::BareBush && !only_dug {
+            if pressed && block.is_picked() {
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.gather(pos, block) {
@@ -548,7 +554,8 @@ impl Sim {
         }
     }
 
-    fn place(&mut self, block: Block, mut target: Target) {
+    /// Where something is placed, if not just at what's looked at.
+    fn place_at(&self, mut target: Target) -> Target {
         // In place of grass, on the ground it grows on.
         if self.world.at(target.pos).is_some_and(Block::is_tall_grass) {
             target.pos.y -= i32::from(self.under_grass_top(target.pos).is_some());
@@ -560,65 +567,96 @@ impl Sim {
             target.pos.y -= i32::from(on_snow);
             target.front = target.pos;
         }
+        target
+    }
+
+    fn place(&mut self, block: Block, target: Target) {
         if block == Block::Snow1 {
-            return self.place_layer(target);
+            return self.place_layer(self.place_at(target));
         }
+        let blocks = self.placed(block, target);
+        let Some(&(pos, placed)) = blocks.first() else { return };
+        if self.inventory.take(Item::Block(block), 1) {
+            for &(p, block) in &blocks {
+                self.world.set(p, block);
+            }
+            if block == Block::Bed {
+                self.bed = blocks.last().map(|b| b.0);
+            }
+            self.block_noise(Sound::Place, placed, pos);
+        }
+    }
+
+    /// The blocks there would be if one is placed, if it can be.
+    fn placed(&self, block: Block, target: Target) -> Vec<(IVec3, Block)> {
+        let target = self.place_at(target);
         let gives_way = |b: Block| b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
         let replaces = self.world.at(target.pos).is_some_and(gives_way);
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| b == Block::Air || b.is_water() || gives_way(b);
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
-            return;
+            return Vec::new();
         }
         if block == Block::Bed {
-            if self.inventory.count(Item::Block(block)) > 0 && self.place_bed(pos) {
-                self.inventory.take(Item::Block(block), 1);
-                self.block_noise(Sound::Place, block, pos);
-            }
-            return;
+            return self.placed_bed(pos);
         }
         if block == Block::Door {
-            if self.inventory.count(Item::Block(block)) > 0 && self.place_door(pos) {
-                self.inventory.take(Item::Block(block), 1);
-                self.block_noise(Sound::Place, block, pos);
-            }
-            return;
+            return self.placed_door(pos);
         }
         if block.is_solid() && self.is_occupied(pos, block) {
-            return;
+            return Vec::new();
         }
         if block.is_campfire() {
             let below = self.world.at(pos - IVec3::Y);
             if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(|b| b.is_solid() && !b.is_stairs())
             {
-                return;
+                return Vec::new();
             }
         }
-        if self.inventory.take(Item::Block(block), 1) {
-            // Logs point away from what they're placed against, and stand on what they replace.
-            let block = match block {
-                // They go up away from the player.
-                Block::Stairs => Block::of_stairs(self.player.way()),
-                _ if replaces => block,
-                _ => block.turned(target.front - target.pos),
-            };
-            self.world.set(pos, block);
-            self.block_noise(Sound::Place, block, pos);
-        }
+        // Logs point away from what they're placed against, and stand on what they replace.
+        let block = match block {
+            // They go up away from the player.
+            Block::Stairs => Block::of_stairs(self.player.way()),
+            _ if replaces => block,
+            _ => block.turned(target.front - target.pos),
+        };
+        vec![(pos, block)]
     }
 
-    /// Put a door here, up from this cell or else from the one below. Returns whether there's room.
-    fn place_door(&mut self, pos: IVec3) -> bool {
+    /// A door here, up from this cell or else from the one below, if there's room.
+    fn placed_door(&self, pos: IVec3) -> Vec<(IVec3, Block)> {
         let fits = |p: IVec3| {
             let room = |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow();
             (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, Block::Door)
         };
         let bottom = [pos, pos - IVec3::Y].into_iter().find(|&p| fits(p) && fits(p + IVec3::Y));
-        if let Some(bottom) = bottom {
-            self.world.set(bottom, Block::Door);
-            self.world.set(bottom + IVec3::Y, Block::DoorTop);
+        bottom.map_or_else(Vec::new, |p| vec![(p, Block::Door), (p + IVec3::Y, Block::DoorTop)])
+    }
+
+    /// What the player is about to place: the blocks that would hold, or have to be held.
+    pub fn placing(&self) -> Vec<(IVec3, Block)> {
+        let Some((target, at)) = self.target().and_then(|t| Some((t, self.world.at(t.pos)?))) else {
+            return Vec::new();
+        };
+        let opens = (at.toggled().is_some() || at.holds_food()) && self.world.buried(target.pos) < 8;
+        // It's used instead.
+        if opens || at.bed().is_some() || at.is_campfire() || at.torch().is_some() || at.is_litter() || at.is_picked() {
+            return Vec::new();
         }
-        bottom.is_some()
+        let held = self.inventory.held();
+        let used = |item: Item| {
+            let eaten = item.food().is_some() || matches!(item, Item::Rotten | Item::Salt);
+            eaten || item == Item::Hoe || item.is_grain() || matches!(item, Item::Block(_))
+        };
+        let Some(Item::Block(block)) = held.filter(|&item| used(item)).or_else(|| self.inventory.off_hand()) else {
+            return Vec::new();
+        };
+        if matches!(Item::Block(block), TORCH | LIT_TORCH) || block == Block::Snow1 {
+            return Vec::new();
+        }
+        let mut blocks = self.placed(block, target);
+        blocks.retain(|b| b.1.bearing().is_some());
+        blocks
     }
 
     /// Whether someone is where a block would be.

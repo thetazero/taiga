@@ -32,7 +32,8 @@ struct Globals {
     weather_corner: vec4f,
     // Where `cover` starts along x and z, and the texture of thin ice in z.
     cover_corner: vec4f,
-    // The section that thermal vision is around in xyz, and whether it's on.
+    // The section that thermal vision or the stress view is around in xyz; in w, 1 if it's the first that's on, and 2
+    // if it's the second.
     thermal: vec4i,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
@@ -51,6 +52,8 @@ struct Globals {
 @group(0) @binding(5) var cover: texture_2d<f32>;
 // How warm cells are, in two bytes, and how much what's seen of them is like the air at it instead. Alpha is 0 outdoors.
 @group(0) @binding(6) var warmth: texture_3d<f32>;
+// How close blocks are to falling. 1 is about to.
+@group(0) @binding(7) var stresses: texture_3d<f32>;
 // What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
 
@@ -146,7 +149,44 @@ fn sky(direction: vec3f) -> vec3f {
 }
 
 fn is_thermal() -> bool {
-    return globals.thermal.w != 0;
+    return globals.thermal.w == 1;
+}
+
+fn is_stress() -> bool {
+    return globals.thermal.w == 2;
+}
+
+// What blocks look like in the stress view: gray, green, yellow, then red.
+fn stress_color(stress: f32) -> vec3f {
+    var color = mix(vec3f(0.6, 0.61, 0.63), vec3f(0.2, 0.75, 0.25), smoothstep(0.06, 0.3, stress));
+    color = mix(color, vec3f(0.98, 0.85, 0.1), smoothstep(0.35, 0.65, stress));
+    color = mix(color, vec3f(0.93, 0.1, 0.06), smoothstep(0.8, 1.0, stress));
+    return pow(color, vec3f(2.2));
+}
+
+// The stress of what has a surface there.
+fn surface_stress(pos: vec3f, normal: vec3f) -> f32 {
+    let cell = vec3i(floor(pos - normal * 0.02));
+    let chunk = (cell.xz >> vec2u(4u)) - globals.thermal.xz;
+    if any(chunk < vec2i(-4)) || any(chunk >= vec2i(4)) || cell.y < 0 || cell.y > 255 {
+        return 0.0;
+    }
+    return textureLoad(stresses, vec3i(cell.x & 127, cell.y, cell.z & 127), 0).r;
+}
+
+fn stress_sky(direction: vec3f) -> vec3f {
+    return pow(mix(vec3f(0.72, 0.74, 0.77), vec3f(0.45, 0.48, 0.53), pow(clamp(direction.y, 0.0, 1.0), 0.6)), vec3f(2.2));
+}
+
+// Like `thermal_look`.
+fn stress_look(stress: f32, detail: f32, from_eye: vec3f, veil: f32) -> vec3f {
+    let color = stress_color(stress) * mix(0.3, 1.05, detail);
+    if globals.underwater != 0u {
+        return mix(color, stress_color(0.0) * 0.3, 1.0 - exp(-length(from_eye) * 0.16));
+    }
+    let distance = length(from_eye.xz) / globals.far_distance;
+    let fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
+    return mix(color, stress_sky(normalize(from_eye)), max(fog, veil));
 }
 
 // What a temperature looks like in thermal vision.
@@ -472,6 +512,11 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
     if is_thermal() {
         return Sampled(vec4f(thermal_block(in, globals.eye + in.from_eye, normal, rgb * broken), 1.0), samples);
     }
+    if is_stress() {
+        let stress = surface_stress(globals.eye + in.from_eye, normal);
+        let detail = in.light * mix(0.45, 1.1, brightness(rgb * broken));
+        return Sampled(vec4f(stress_look(stress, detail, in.from_eye, in.veil), 1.0), samples);
+    }
     return Sampled(vec4f(shade(in, rgb * broken), 1.0), samples);
 }
 
@@ -485,7 +530,21 @@ fn held_fragment(in: BlockVertex) -> @location(0) vec4f {
         // It's as warm as the air where the eye is.
         return vec4f(thermal_block(in, globals.eye, vec3f(0.0), color.rgb), 1.0);
     }
+    if is_stress() {
+        return vec4f(stress_look(0.0, in.light * mix(0.45, 1.1, brightness(color.rgb)), in.from_eye, 0.0), 1.0);
+    }
     return vec4f(shade(in, color.rgb), 1.0);
+}
+
+// A block that's about to be placed, in the stress view.
+@fragment
+fn ghost_fragment(in: BlockVertex) -> @location(0) vec4f {
+    let color = textureSample(textures, texture_sampler, in.uv, in.layer);
+    if color.a < 0.5 {
+        discard;
+    }
+    let detail = in.light * mix(0.6, 1.1, brightness(color.rgb));
+    return vec4f(stress_look(in.heat, detail, in.from_eye, 0.0), 0.75);
 }
 
 @fragment
@@ -503,6 +562,9 @@ fn water_fragment(in: BlockVertex) -> Sampled {
         let found = surface_temperature(globals.eye + in.from_eye, normal);
         let temperature = select(max(found, 0.0), min(found, 0.0), in.layer == u32(globals.cover_corner.z));
         return Sampled(vec4f(thermal_look(temperature, in.light * 0.8, in.from_eye, in.veil), 1.0), samples);
+    }
+    if is_stress() {
+        return Sampled(vec4f(stress_look(0.0, in.light * 0.4, in.from_eye, in.veil), 0.8), samples);
     }
     let direction = normalize(in.from_eye);
     var alpha = color.a;
@@ -645,6 +707,9 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     if is_thermal() {
         return vec4f(thermal_color(60.0), alpha * (1.0 - in.veil));
     }
+    if is_stress() {
+        return vec4f(stress_color(0.0) * 1.3, alpha * 0.5 * (1.0 - in.veil));
+    }
     return vec4f(add_smoke(color / alpha * 1.1, length(in.from_eye)), alpha * (1.0 - in.veil));
 }
 
@@ -737,6 +802,10 @@ fn far_fragment(in: FarVertex) -> Sampled {
         let detail = mix(0.6, 1.0, brightness(mix(rgb, white, snowy)));
         return Sampled(vec4f(thermal_look(temperature, detail, in.from_eye, in.veil), 1.0), samples);
     }
+    if is_stress() {
+        let detail = mix(0.45, 1.0, brightness(mix(rgb, white, snowy)));
+        return Sampled(vec4f(stress_look(0.0, detail, in.from_eye, in.veil), 1.0), samples);
+    }
     return Sampled(vec4f(add_fog(color, in.from_eye, 1.0, in.veil), 1.0), samples);
 }
 
@@ -760,6 +829,9 @@ fn sky_fragment(in: SkyVertex) -> @location(0) vec4f {
     if is_thermal() {
         let direction = normalize(in.direction.xyz / in.direction.w);
         return vec4f(thermal_sky(direction), 1.0);
+    }
+    if is_stress() {
+        return vec4f(stress_sky(normalize(in.direction.xyz / in.direction.w)), 1.0);
     }
     return vec4f(add_smoke(sky(normalize(in.direction.xyz / in.direction.w)), 1000.0), 1.0);
 }
@@ -828,7 +900,7 @@ fn frost_time(p: vec2f, inward: f32) -> f32 {
 // The breath, as how much it hides: a puff that starts below the middle, then rises, spreads and fades.
 fn breath(p: vec2f) -> f32 {
     let age = globals.breath.y / 0.7;
-    if age > 1.0 || globals.underwater != 0u || is_thermal() {
+    if age > 1.0 || globals.underwater != 0u || globals.thermal.w != 0 {
         return 0.0;
     }
     let puff = p - vec2f(0.03 * age, 0.3 - 0.16 * age);
