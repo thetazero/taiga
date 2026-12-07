@@ -1,5 +1,5 @@
 //! Food goes bad, faster the warmer it is, and not at all while it's frozen. Crates are for leaving it
-//! somewhere cold, and racks for hanging it in smoke, which preserves it.
+//! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
 
 use crate::{Block, DAY, Heat, Item, Sim};
 use glam::IVec3;
@@ -15,6 +15,10 @@ pub const RACK_HOLDS: u32 = 10;
 pub const HANDFUL: u32 = 5;
 /// Seconds it takes to smoke food, in the thickest smoke.
 const SMOKING: f32 = 160.0;
+/// Seconds it takes to dry food. However warm it is: frozen food dries too.
+const DRYING: f32 = DAY as f32 / 2.0;
+/// Seconds in which the hardest rain ruins food.
+const RUINING: f32 = 60.0;
 /// Food that's this close to as bad, out of 1, counts as the same.
 const ALIKE: f32 = 0.05;
 /// A fire this near may be in the same room, in blocks.
@@ -34,6 +38,9 @@ impl Item {
             Item::Flatbread => 3.0,
             Item::Grain => 6.0,
             Item::SmokedMeat | Item::SmokedMushroom => 8.0,
+            Item::DriedMeat | Item::DriedMushroom | Item::DriedBerries => 8.0,
+            // Longer than a year.
+            Item::DriedGrain => 20.0,
             // Longer than a winter.
             Item::SaltedMeat | Item::SaltedMushroom => 10.0,
             _ => return None,
@@ -48,6 +55,22 @@ impl Item {
             Item::Mushroom => Some(Item::SmokedMushroom),
             _ => None,
         }
+    }
+
+    /// What it becomes when it's hung up for long enough, if that preserves it.
+    pub fn dried(self) -> Option<Self> {
+        match self {
+            Item::RawMeat => Some(Item::DriedMeat),
+            Item::Mushroom => Some(Item::DriedMushroom),
+            Item::Berries => Some(Item::DriedBerries),
+            Item::Grain => Some(Item::DriedGrain),
+            _ => None,
+        }
+    }
+
+    /// Whether it can be sown and baked.
+    pub fn is_grain(self) -> bool {
+        matches!(self, Item::Grain | Item::DriedGrain)
     }
 
     /// What it becomes when it's salted, if it can be.
@@ -155,6 +178,13 @@ impl Pile {
             batch.spoil(item, temperature, dt);
         }
     }
+
+    /// Let it be rained on for a while, this hard.
+    fn rain_on(&mut self, rain: f32, dt: f32) {
+        for batch in &mut self.0 {
+            batch.rot = (batch.rot + rain * dt / RUINING).min(1.0);
+        }
+    }
 }
 
 /// What's in a crate or on a rack: one kind of food.
@@ -166,17 +196,29 @@ pub struct Stored {
     pub room: Option<f32>,
     /// How far along smoking it is, 0 to 1.
     pub smoked: f32,
+    /// How far along drying it is, 0 to 1.
+    pub dried: f32,
+    /// How it hung when last seen, if it's on a rack.
+    pub(crate) hung: Option<Hung>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Hung {
+    UnderRoof,
+    InTheOpen,
 }
 
 impl Stored {
     pub(crate) fn new(item: Item) -> Self {
-        Self { item, pile: Pile::default(), room: None, smoked: 0.0 }
+        Self { item, pile: Pile::default(), room: None, smoked: 0.0, dried: 0.0, hung: None }
     }
 
-    /// What's added hasn't been in the smoke yet.
+    /// What's added hasn't been drying or in the smoke yet.
     fn add(&mut self, batch: Batch) {
         let before = self.pile.count() as f32;
-        self.smoked *= before / (before + batch.count as f32);
+        let share = before / (before + batch.count as f32);
+        self.smoked *= share;
+        self.dried *= share;
         self.pile.add(batch);
     }
 
@@ -185,8 +227,24 @@ impl Stored {
         let Some(smoked) = self.item.smoked() else { return };
         self.smoked += thickness * dt / SMOKING;
         if self.smoked >= 1.0 {
-            (self.item, self.smoked) = (smoked, 0.0);
+            (self.item, self.smoked, self.dried) = (smoked, 0.0, 0.0);
         }
+    }
+
+    /// Leave it hanging for a while. It's no fresher for it.
+    fn dry(&mut self, dt: f32) {
+        let Some(dried) = self.item.dried() else { return };
+        self.dried += dt / DRYING;
+        if self.dried >= 1.0 {
+            (self.item, self.smoked, self.dried) = (dried, 0.0, 0.0);
+        }
+    }
+
+    /// What it's becoming, and how far along that is, 0 to 1.
+    pub fn becoming(&self) -> Option<(Item, f32)> {
+        let smoked = self.item.smoked().map(|item| (item, self.smoked));
+        let dried = self.item.dried().map(|item| (item, self.dried));
+        smoked.into_iter().chain(dried).max_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     fn temperature(&mut self, p: IVec3, loaded: bool, heat: &Heat, fires: &HashMap<IVec3, f32>, outdoors: f32) -> f32 {
@@ -207,10 +265,20 @@ impl Sim {
         let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
         self.crates.retain(|&p, stored| {
             let block = world.at(p);
-            let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.as_vec3()));
+            let local = weather.at(p.as_vec3());
+            let temperature = stored.temperature(p, block.is_some(), heat, fires, local.temperature);
             stored.pile.spoil(stored.item, temperature, dt);
             if block == Some(Block::Rack) {
                 stored.smoke(heat.smoke_passing(world, p), dt);
+            }
+            if let Some(block) = block {
+                let hung = if world.sees_sky(p) { Hung::InTheOpen } else { Hung::UnderRoof };
+                stored.hung = (block == Block::Rack).then_some(hung);
+            }
+            match stored.hung {
+                Some(Hung::InTheOpen) if local.rain > 0.0 => stored.pile.rain_on(local.rain, dt),
+                Some(_) => stored.dry(dt),
+                None => {}
             }
             block.is_none_or(Block::holds_food)
         });

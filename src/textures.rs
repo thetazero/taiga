@@ -107,6 +107,10 @@ enum Layer {
     Salt,
     SaltedMeat,
     SaltedMushroom,
+    DriedMeat,
+    DriedMushroom,
+    DriedBerries,
+    DriedGrain,
     Cracks,
 }
 
@@ -115,7 +119,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 100] = [
+const LAYERS: [Layer; 104] = [
     Water,
     Stone,
     Gravel,
@@ -215,6 +219,10 @@ const LAYERS: [Layer; 100] = [
     Salt,
     SaltedMeat,
     SaltedMushroom,
+    DriedMeat,
+    DriedMushroom,
+    DriedBerries,
+    DriedGrain,
     Cracks,
 ];
 
@@ -363,6 +371,10 @@ pub fn icon(item: Item) -> u8 {
         Item::RoastMeat => RoastMeat,
         Item::SmokedMeat => SmokedMeat,
         Item::SmokedMushroom => SmokedMushroom,
+        Item::DriedMeat => DriedMeat,
+        Item::DriedMushroom => DriedMushroom,
+        Item::DriedBerries => DriedBerries,
+        Item::DriedGrain => DriedGrain,
         Item::Grain => Grain,
         Item::Flatbread => Flatbread,
         Item::Salt => Salt,
@@ -422,6 +434,11 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
         SmokedMeat => ["", "   ddd  ", "  dDDdd ", " dDrDDd ", " dDDrdd ", "  ddddc ", "      cc", ""],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
+        // Strips, slices and wrinkled berries.
+        DriedMeat => ["  nN nN ", "  nN nN ", " nNn nN ", " nN nNn ", " nN nN  ", " nNnnN  ", "  n nN  ", "     n  "],
+        DriedMushroom => ["", "  ccc   ", " cMMMc  ", "  ccc   ", "   cccc ", "  cMMMMc", "   cccc ", "    c   "],
+        DriedBerries => ["", "    b   ", "   b    ", "  vv v  ", " vVv vV ", "  v vVv ", "  Vv v  ", "   v    "],
+        DriedGrain => ["", "   t    ", "  tB t  ", "  B tB  ", " t  B t ", " Bt  tB ", "  B  B  ", ""],
         Salt => ["", "", "", "   W    ", "  WpW   ", " WWWpWW ", "WpWWWWpW", " WWpWWW "],
         SaltedMeat => ["", "   rWr  ", "  WRRrW ", " rRWRRr ", " WRRWrr ", "  rWrrW ", "      cc", ""],
         SaltedMushroom => ["", "", "", "  mWm   ", " WMmmW  ", " mmWMm  ", "   c    ", "  WcW   "],
@@ -449,6 +466,11 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'c' => [226, 214, 190],
         b'd' => [66, 34, 26],
         b'D' => [98, 50, 34],
+        b'n' => [92, 36, 28],
+        b'N' => [122, 56, 40],
+        b't' => [204, 168, 104],
+        b'v' => [70, 22, 40],
+        b'V' => [112, 44, 62],
         b'W' => [240, 236, 232],
         b'p' => [224, 184, 168],
         b'k' => [54, 46, 34],

@@ -23,6 +23,11 @@ pub enum Item {
     RoastMeat,
     SmokedMeat,
     SmokedMushroom,
+    DriedMeat,
+    DriedMushroom,
+    DriedBerries,
+    /// To sow or bake too.
+    DriedGrain,
     /// To sow, or to bake.
     Grain,
     Flatbread,
@@ -51,6 +56,10 @@ impl Item {
             Item::RoastMeat => "roast meat",
             Item::SmokedMeat => "smoked meat",
             Item::SmokedMushroom => "smoked mushroom",
+            Item::DriedMeat => "dried meat",
+            Item::DriedMushroom => "dried mushroom",
+            Item::DriedBerries => "dried berries",
+            Item::DriedGrain => "dried grain",
             Item::Grain => "barley grain",
             Item::Flatbread => "flatbread",
             Item::Salt => "salt",
@@ -77,6 +86,10 @@ impl Item {
             Item::RoastMeat,
             Item::SmokedMeat,
             Item::SmokedMushroom,
+            Item::DriedMeat,
+            Item::DriedMushroom,
+            Item::DriedBerries,
+            Item::DriedGrain,
             Item::Grain,
             Item::Flatbread,
             Item::Salt,
@@ -105,9 +118,9 @@ impl Item {
     /// How much hunger it stills, out of 100.
     pub fn food(self) -> Option<f32> {
         match self {
-            Item::Berries => Some(6.0),
-            Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom => Some(9.0),
-            Item::RawMeat | Item::SmokedMeat | Item::SaltedMeat => Some(8.0),
+            Item::Berries | Item::DriedBerries => Some(6.0),
+            Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(9.0),
+            Item::RawMeat | Item::SmokedMeat | Item::DriedMeat | Item::SaltedMeat => Some(8.0),
             Item::RoastMeat => Some(25.0),
             Item::Flatbread => Some(15.0),
             _ => None,

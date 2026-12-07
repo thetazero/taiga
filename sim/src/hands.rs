@@ -424,15 +424,17 @@ impl Sim {
                 return;
             }
             if block.fire() > 0.0
-                && let Some(meat @ (Item::RawMeat | Item::SmokedMeat | Item::SaltedMeat)) = held
+                && let Some(meat @ (Item::RawMeat | Item::SmokedMeat | Item::DriedMeat | Item::SaltedMeat)) = held
             {
                 if pressed && self.inventory.take(meat, 1) {
                     self.inventory.add(Item::RoastMeat, 1);
                 }
                 return;
             }
-            if block.fire() > 0.0 && held == Some(Item::Grain) {
-                if pressed && self.inventory.take(Item::Grain, GRAIN_PER_BREAD) {
+            if block.fire() > 0.0
+                && let Some(grain) = held.filter(|i| i.is_grain())
+            {
+                if pressed && self.inventory.take(grain, GRAIN_PER_BREAD) {
                     self.inventory.add(Item::Flatbread, 1);
                 }
                 return;
@@ -485,9 +487,11 @@ impl Sim {
                 self.inventory.wear(Item::Hoe, 1);
                 self.block_noise(Sound::Dig, Block::Soil, ground);
             }
-        } else if let (Item::Grain, Some(target)) = (item, target) {
+        } else if item.is_grain()
+            && let Some(target) = target
+        {
             if self.sow(target.pos) {
-                self.inventory.take(Item::Grain, 1);
+                self.inventory.take(item, 1);
                 self.block_noise(Sound::Place, Block::Soil, target.pos);
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
