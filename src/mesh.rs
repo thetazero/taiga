@@ -2,8 +2,9 @@
 
 use crate::light::{ChunkLight, Level, Light};
 use crate::{crates, textures};
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Mat3, Vec3};
 use std::collections::HashMap;
+use std::f32::consts::TAU;
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG};
 use taiga_sim::chunk::{HEIGHT, SIZE};
@@ -179,7 +180,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if buried > 0 {
         add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
     }
-    if block.is_plant() || block.is_campfire() {
+    if block.is_campfire() {
+        return add_campfire(mesh, blocks, origin, p, block == Block::LitCampfire);
+    }
+    if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
             add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
         }
@@ -484,6 +488,53 @@ fn add_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bed: Bed) 
         add(wood, (0.02, 0.09), (0.0, 0.66), 0.48);
         add(wood, (0.09, 1.0), (0.14, 0.3), 0.46);
         add(textures::BLANKET, (0.09, 1.0), (0.26, top), 0.47);
+    }
+}
+
+/// A ring of stones, with logs that lean together in it. The flames are drawn by `flames.rs`.
+fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, burns: bool) {
+    const STONES: u32 = 10;
+    const LOGS: u32 = 6;
+    let light = plain_light(blocks, p);
+    let at = origin + p;
+    let middle = at.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    let between = |seed: u32, from: f32, to: f32| from + (to - from) * hash01(seed, at.x, at.z);
+    let (stone, bark) = (textures::layer(Block::Stone, 0), textures::layer(Block::SpruceLog, 0));
+    let ash = if burns { textures::EMBERS } else { textures::CHAR };
+    for i in 0..STONES {
+        let seed = 0xCA00 + i * 8;
+        let turn = Mat3::from_rotation_y((i as f32 + between(seed, -0.15, 0.15)) / STONES as f32 * TAU);
+        let half =
+            Vec3::new(between(seed + 1, 0.075, 0.11), between(seed + 2, 0.06, 0.1), between(seed + 3, 0.06, 0.08));
+        let tilt = turn * Mat3::from_rotation_y(between(seed + 4, -0.25, 0.25));
+        let place = turn * Vec3::new(0.0, half.y - 0.01, 0.385);
+        let shade = light.times(between(seed + 5, 0.5, 0.8));
+        add_box(&mut mesh.solid, -half, half, stone, shade, |p| middle + place + tilt * p);
+    }
+    let mut bed = |wide: f32, high: f32, turn: f32| {
+        let turn = Mat3::from_rotation_y(turn);
+        let (min, max) = (Vec3::new(-wide, 0.0, -wide), Vec3::new(wide, high, wide));
+        add_box(&mut mesh.solid, min, max, ash, light, |p| middle + turn * p);
+    };
+    bed(0.27, 0.03, 0.4);
+    bed(0.16, 0.08, 1.1);
+    for i in 0..LOGS {
+        let seed = 0xCB00 + i * 8;
+        let around = Mat3::from_rotation_y((i as f32 + between(seed, -0.2, 0.2)) / LOGS as f32 * TAU);
+        // They pass each other at the top.
+        let turn = around * Mat3::from_rotation_z(between(seed + 1, 0.12, 0.25)) * Mat3::from_rotation_x(-0.72);
+        let foot = around * Vec3::new(0.0, 0.03, 0.33);
+        let (wide, long) = (between(seed + 2, 0.038, 0.052), between(seed + 3, 0.46, 0.58));
+        // The upper end is burnt.
+        let burnt = long * if burns { between(seed + 4, 0.35, 0.5) } else { 1.0 };
+        let mut add = |from: f32, to: f32, wide: f32, layer: u8| {
+            let (min, max) = (Vec3::new(-wide, from, -wide), Vec3::new(wide, to, wide));
+            add_box(&mut mesh.solid, min, max, layer, light, |p| middle + foot + turn * p);
+        };
+        add(0.0, burnt, wide, bark);
+        if burns {
+            add(burnt, long, wide * 0.9, if i % 2 == 0 { textures::EMBERS } else { textures::CHAR });
+        }
     }
 }
 
