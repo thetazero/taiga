@@ -232,6 +232,9 @@ fn winters_are_harsh() {
         let all: Vec<_> = times.map(|(seed, t)| is(Weather::new(seed, t).at(here))).collect();
         all.iter().filter(|&&is| is).count() as f32 / all.len() as f32
     };
+    // Outside of winter, it rains at times instead.
+    let rainy = [(0.0, 2.5 * DAY), (13.0 * DAY, YEAR)].map(|(from, to)| share(from, to, |w| w.rain > 0.1));
+    assert!(rainy.iter().all(|r| (0.1..0.5).contains(r)), "{rainy:?}");
     let stormy = |from, to| share(from, to, |w| w.storm > 0.5);
     let (winter, snowy) = (stormy(WINTER, SPRING), share(WINTER, SPRING, |w| w.snowfall > 0.1));
     assert!((0.1..0.4).contains(&winter) && (0.3..0.6).contains(&snowy), "{winter} {snowy}");

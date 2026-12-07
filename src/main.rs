@@ -13,6 +13,7 @@ mod menu;
 mod mesh;
 mod mixer;
 mod models;
+mod rain;
 mod render;
 mod screenshot;
 mod smoke;

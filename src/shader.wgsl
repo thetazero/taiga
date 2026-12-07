@@ -12,7 +12,7 @@ struct Globals {
     fire_layer: u32,
     // How much daylight there is where the eye is, 0 to 1.
     outdoors: f32,
-    // The color of daylight now, and how hard it's snowing.
+    // The color of daylight now, and how thick the snow or rain in the air is.
     daylight: vec4f,
     // How far along ripples are, in seconds, in x; how much of their leaves birches and larches have dropped in y,
     // and the texture that does in z, with bare twigs after it; how far up and down is seen, as a tangent, in w.
@@ -28,14 +28,14 @@ struct Globals {
     breath: vec4f,
     // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether the eye is indoors in z; how cloudy it is here in w.
     season: vec4f,
-    // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it snows anywhere in it.
+    // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it rains or snows anywhere in it.
     weather_corner: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var texture_sampler: sampler;
-// How cloudy it is, how hard it's snowing and storming, and how dark the clouds are, each 0 to 1.
+// How cloudy it is, how thick snow or rain is, how hard it's storming, and how dark the clouds are, each 0 to 1.
 @group(0) @binding(3) var weather: texture_2d<f32>;
 @group(0) @binding(4) var weather_sampler: sampler;
 // What's behind the water, and where the hand is.
@@ -52,7 +52,7 @@ fn weather_at(pos: vec2f) -> vec4f {
     return textureSampleLevel(weather, weather_sampler, uv, 0.0);
 }
 
-// How much falling snow hides of what's this far, 0 to 1.
+// How much falling snow or rain hides of what's this far, 0 to 1.
 fn snow_veil(from_eye: vec3f) -> f32 {
     if globals.weather_corner.w == 0.0 {
         return 0.0;
@@ -380,6 +380,13 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let level = in.level * in.level;
     let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
     return vec4f(add_fog(SMOKE * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
+}
+
+@fragment
+fn rain_fragment(in: BlockVertex) -> @location(0) vec4f {
+    let level = in.level * in.level;
+    let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
+    return vec4f(add_fog(vec3f(0.62, 0.68, 0.75) * light, in.from_eye, in.level.x, in.veil), in.alpha);
 }
 
 struct FarVertex {

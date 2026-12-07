@@ -191,6 +191,7 @@ impl Sim {
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.heat.in_water = self.player.in_water(&self.world);
+        self.heat.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
         let smoke = self.heat.chokes(self.player.pos.floor().as_ivec3() + IVec3::Y);
         let running = input.run && input.walk != glam::Vec2::ZERO;
         self.death = if fell_to_death {
@@ -236,6 +237,19 @@ impl Sim {
     /// How hard it's snowing where the player is, 0 to 1.
     pub fn snowfall(&self) -> f32 {
         self.weather().at(self.player.pos).snowfall
+    }
+
+    /// How hard it's raining where the player is, 0 to 1, even if it doesn't reach them.
+    pub fn rain(&self) -> f32 {
+        self.weather().at(self.player.pos).rain
+    }
+
+    /// Whether something over the player's head keeps rain off them. Trees do too.
+    pub fn is_under_roof(&self) -> bool {
+        let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
+        let within = |v: i32| v.rem_euclid(chunk::SIZE);
+        let chunk = self.world.chunk(ChunkPos::of_block(head.x, head.z));
+        chunk.is_some_and(|c| c.top(within(head.x), within(head.z)) > head.y)
     }
 
     /// Hurt the player if they just landed too hard. Returns whether that killed them.
