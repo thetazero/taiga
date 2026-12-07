@@ -4,6 +4,7 @@
 pub mod animals;
 pub mod block;
 mod body;
+pub mod burrows;
 pub mod chunk;
 pub mod climate;
 pub mod crops;

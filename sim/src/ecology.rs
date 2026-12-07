@@ -2,7 +2,7 @@
 //! they're away. Far from the player that's simulated simply, in long steps.
 
 use crate::animals::{Kind, Random};
-use crate::climate::YEAR;
+use crate::climate::{Season, WINTER, YEAR, season};
 use crate::forage;
 use crate::generate::{self, TREE_CELL, WATER_LEVEL};
 use crate::snow::{Past, settled};
@@ -55,6 +55,15 @@ const LEAVES: f32 = 0.1;
 /// How much of its health a fed animal heals in a day.
 const HEALS: f32 = 0.5;
 
+/// Animals that hibernate do if they're at least this fat as winter starts, which takes this many days. How many of
+/// them are that fat on land that's new; how much of what they'd need otherwise they use up; and with how little food
+/// left they get up early.
+const FAT: f32 = 0.7;
+const TURNS_IN: f64 = 1.0;
+const USUALLY_FAT: f32 = 0.4;
+const DORMANT: f32 = 0.1;
+const EMPTY: f32 = 0.12;
+
 /// How land usually is on a day of the year: how many hares, rats, deer and wolves there are in the richest area, how
 /// many of its trees have their bark, and how well fed they are.
 const USUAL: [(f32, [f32; 4], f32, f32); 5] = [
@@ -84,6 +93,11 @@ impl Kind {
             Kind::Deer => 2.5,
             Kind::Wolf => 0.0,
         }
+    }
+
+    /// Whether it sleeps through winter, if it's fat enough.
+    pub(crate) fn hibernates(self) -> bool {
+        self == Kind::Hare
     }
 
     /// How many layers of snow keep it from all food on the ground.
@@ -159,8 +173,17 @@ pub struct Roamer {
     /// How well fed it is, 0 to 1. At 0 it starves.
     pub food: f32,
     pub health: f32,
+    /// Whether it's asleep until spring.
+    pub hibernating: bool,
     /// If it's near the player, where it moves and hunts by itself: which of those it is.
     pub(crate) near: Option<usize>,
+}
+
+impl Roamer {
+    /// Whether wolves can hunt it. Those that hibernate are under ground.
+    fn is_prey(&self) -> bool {
+        self.kind.is_game() && !self.hibernating
+    }
 }
 
 type AreaPos = (i32, i32);
@@ -341,8 +364,11 @@ impl Ecology {
                     let within = Vec2::new(self.random.next(), self.random.next());
                     let at = (Vec2::new(pos.0 as f32, pos.1 as f32) + within) * AREA;
                     for _ in 0..group as u32 {
+                        let winter = kind.hibernates() && season(time) == Season::Winter;
+                        let hibernating = winter && self.random.next() < USUALLY_FAT;
+                        let food = if hibernating { FAT } else { food };
                         let food = (food + self.random.between(-0.2, 0.2)).clamp(0.1, 1.0);
-                        self.arrive(kind, at, food);
+                        self.arrive(kind, at, food, hibernating);
                     }
                 }
             }
@@ -353,9 +379,9 @@ impl Ecology {
         generate::ground(self.seed, p.x.floor() as i32, p.y.floor() as i32) >= WATER_LEVEL
     }
 
-    fn arrive(&mut self, kind: Kind, pos: Vec2, food: f32) {
+    fn arrive(&mut self, kind: Kind, pos: Vec2, food: f32, hibernating: bool) {
         if self.is_land(pos) {
-            self.roamers.push(Roamer { kind, pos, food, health: kind.health(), near: None });
+            self.roamers.push(Roamer { kind, pos, food, health: kind.health(), hibernating, near: None });
         }
     }
 
@@ -371,6 +397,7 @@ impl Ecology {
         }
         // The strong eat first, so that when there's too little, it's enough for some.
         self.roamers.sort_by(|a, b| b.food.total_cmp(&a.food));
+        self.hibernate(time);
         self.graze();
         self.hunt();
         // Those near the player are seen to starve.
@@ -382,12 +409,21 @@ impl Ecology {
         }
     }
 
+    fn hibernate(&mut self, time: f64) {
+        let winter = season(time) == Season::Winter;
+        let starts = winter && time.rem_euclid(YEAR) < WINTER + TURNS_IN * DAY;
+        for r in self.roamers.iter_mut().filter(|r| r.kind.hibernates()) {
+            r.hibernating = if r.hibernating { winter && r.food > EMPTY } else { starts && r.food >= FAT };
+        }
+    }
+
     fn graze(&mut self) {
         for r in &mut self.roamers {
-            let mut change = -1.0;
+            let mut change = if r.hibernating { -DORMANT } else { -1.0 };
             // Those near the player go and eat by themselves.
             if r.kind != Kind::Wolf
                 && r.near.is_none()
+                && !r.hibernating
                 && let Some(area) = self.areas.get_mut(&area_of(r.pos))
             {
                 let needs = r.kind.grazes() * DAYS;
@@ -412,7 +448,7 @@ impl Ecology {
     /// Wolves that aren't near the player catch what isn't either.
     fn hunt(&mut self) {
         let mut prey: HashMap<AreaPos, Vec<usize>> = HashMap::new();
-        for (i, r) in self.roamers.iter().enumerate().filter(|(_, r)| r.near.is_none() && r.kind.is_game()) {
+        for (i, r) in self.roamers.iter().enumerate().filter(|(_, r)| r.near.is_none() && r.is_prey()) {
             prey.entry(area_of(r.pos)).or_default().push(i);
         }
         let mut caught = vec![false; self.roamers.len()];
@@ -463,7 +499,7 @@ impl Ecology {
 
     fn wander(&mut self, player: Vec2, hunted: bool) {
         let mut prey: HashMap<AreaPos, f32> = HashMap::new();
-        for r in self.roamers.iter().filter(|r| r.kind.is_game()) {
+        for r in self.roamers.iter().filter(|r| r.is_prey()) {
             *prey.entry(area_of(r.pos)).or_default() += r.kind.feeds();
         }
         // No more than a pack goes for the player.
@@ -472,8 +508,8 @@ impl Ecology {
         let mut packs: Vec<(Vec2, usize)> = Vec::new();
         let mut left = vec![false; self.roamers.len()];
         for (i, gone) in left.iter_mut().enumerate() {
-            let Roamer { kind, pos, food, near, .. } = self.roamers[i];
-            if near.is_some() {
+            let Roamer { kind, pos, food, hibernating, near, .. } = self.roamers[i];
+            if near.is_some() || hibernating {
                 continue;
             }
             let mut to = None;
@@ -546,7 +582,7 @@ impl Ecology {
             }
         }
         for (kind, at) in coming {
-            self.arrive(kind, at, food);
+            self.arrive(kind, at, food, false);
         }
     }
 }
@@ -606,7 +642,8 @@ mod tests {
     fn hungry_wolves_come_for_the_player() {
         let mut e = Ecology::new(1);
         e.advance(Vec2::ZERO, 0.0, false);
-        let wolf = Roamer { kind: Kind::Wolf, pos: Vec2::ZERO, food: 0.4, health: 50.0, near: None };
+        let wolf =
+            Roamer { kind: Kind::Wolf, pos: Vec2::ZERO, food: 0.4, health: 50.0, hibernating: false, near: None };
         e.roamers = (0..8)
             .map(|i| Vec2::from_angle(i as f32) * 250.0)
             .filter(|&p| e.is_land(p))

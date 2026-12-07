@@ -1,0 +1,202 @@
+use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::animals::Kind;
+use taiga_sim::burrows::Burrow;
+use taiga_sim::climate::{SPRING, WINTER};
+use taiga_sim::ecology::Ecology;
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+
+const NOON: f64 = 12.0 / 24.0 * DAY;
+const NIGHT: f64 = 23.5 / 24.0 * DAY;
+
+fn new(time: f64) -> Sim {
+    let mut sim = Sim::new(1, 3);
+    sim.animals.spawning = false;
+    sim.time = time;
+    wait(&mut sim, 1);
+    sim
+}
+
+fn wait(sim: &mut Sim, seconds: u32) {
+    for _ in 0..seconds * 60 {
+        (sim.vitals.food, sim.vitals.warmth, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.tick(&Input::default());
+    }
+}
+
+/// Add an animal on the ground, where it doesn't hear the player.
+fn add(sim: &mut Sim, kind: Kind) {
+    let (x, z) = (sim.player.pos.x + 14.0, sim.player.pos.z);
+    let y = taiga_sim::generate::ground(sim.world.seed(), x.floor() as i32, z.floor() as i32);
+    sim.animals.all.push(Animal::at(kind, Vec3::new(x, y as f32 + 1.5, z)));
+}
+
+fn burrow(sim: &Sim) -> &Burrow {
+    assert_eq!(sim.animals.burrows.len(), 1);
+    &sim.animals.burrows[0]
+}
+
+fn is_open(sim: &Sim, p: IVec3) -> bool {
+    !sim.world.at(p).unwrap().is_solid()
+}
+
+#[test]
+fn animals_sleep_at_their_hours() {
+    for (kind, time, asleep) in
+        [(Kind::Deer, NIGHT, true), (Kind::Deer, NOON, false), (Kind::Wolf, NOON, true), (Kind::Wolf, NIGHT, false)]
+    {
+        let mut sim = new(time);
+        add(&mut sim, kind);
+        let animal = &mut sim.animals.all[0];
+        animal.food = 0.95;
+        // Wolves keep their distance.
+        animal.pos.x += 22.0;
+        animal.previous_pos = animal.pos;
+        wait(&mut sim, 5);
+        assert_eq!(sim.animals.all[0].asleep, asleep, "{kind:?} {time}");
+    }
+}
+
+#[test]
+fn a_burrow_is_dug_slept_in_left_and_dug_out_again() {
+    let mut sim = new(NIGHT);
+    add(&mut sim, Kind::Hare);
+    for _ in 0..90 {
+        if sim.animals.all[0].asleep {
+            break;
+        }
+        wait(&mut sim, 1);
+    }
+    let hare = &sim.animals.all[0];
+    assert!(hare.asleep);
+    let way = burrow(&sim).way.clone();
+    assert!(way.iter().all(|&p| is_open(&sim, p)));
+    let bed = *way.last().unwrap();
+    assert_eq!((hare.pos + Vec3::Y * 0.1).floor().as_ivec3(), bed);
+    assert!(sim.world.at(bed + IVec3::Y).unwrap().is_solid(), "it's under ground");
+    let mounds = burrow(&sim).dug.iter().filter(|d| d.1 == Block::Air).count();
+    assert!(mounds > 0);
+
+    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    assert_eq!(burrow(&loaded).way, way);
+    assert_eq!(burrow(&loaded).dug, burrow(&sim).dug);
+
+    let dug = burrow(&sim).dug.clone();
+    sim.cave_in(0);
+    for &(p, was) in &dug {
+        let buried_alive = p == bed;
+        assert!(buried_alive || sim.world.at(p).unwrap().is_solid() == was.is_solid(), "{p} {was:?}");
+    }
+    // It digs itself out in the morning.
+    sim.time = DAY + 8.0 / 24.0 * DAY;
+    wait(&mut sim, 60);
+    let hare = &sim.animals.all[0];
+    let out = way.iter().skip(1).all(|p| (hare.pos + Vec3::Y * 0.1).floor().as_ivec3() != *p);
+    assert!(!hare.asleep && out, "{} {bed}", hare.pos);
+
+    // Once it's out, nothing is left after another.
+    sim.animals.all.clear();
+    sim.cave_in(0);
+    for (p, was) in dug {
+        assert_eq!(sim.world.at(p).unwrap().is_solid(), was.is_solid());
+        if was.is_solid() {
+            assert_eq!(sim.world.at(p), Some(was));
+            assert!(sim.world.changes().all(|c| c.0 != p), "as if it had never been dug");
+        }
+    }
+}
+
+#[test]
+fn a_family_shares_its_burrow() {
+    let mut sim = new(NIGHT);
+    for _ in 0..3 {
+        add(&mut sim, Kind::Hare);
+    }
+    wait(&mut sim, 120);
+    burrow(&sim);
+    assert!(sim.animals.all.iter().all(|a| a.asleep));
+}
+
+#[test]
+fn empty_burrows_go_away_and_holes_of_the_player_stay() {
+    let mut sim = new(NOON);
+    let feet = sim.player.pos.floor().as_ivec3() + IVec3::new(-12, 0, 0);
+    let y = taiga_sim::generate::ground(sim.world.seed(), feet.x, feet.z);
+    let hole = feet.with_y(y);
+    sim.world.set(hole, Block::Air);
+    let near = sim.player.pos + Vec3::X * 14.0;
+    sim.settle(Kind::Hare, near).unwrap();
+    let dug = burrow(&sim).dug.clone();
+    for _ in 0..40 {
+        if sim.animals.burrows.is_empty() {
+            break;
+        }
+        wait(&mut sim, 240);
+    }
+    assert!(sim.animals.burrows.is_empty());
+    assert!(dug.iter().all(|&(p, was)| was == Block::Air || !is_open(&sim, p)));
+    assert!(is_open(&sim, hole));
+}
+
+#[test]
+fn hares_hibernate_if_they_are_fat() {
+    let mut e = Ecology::new(1);
+    e.advance(Vec2::ZERO, WINTER - 100.0, false);
+    let mut fat = false;
+    for hare in e.roamers.iter_mut().filter(|r| r.kind == Kind::Hare) {
+        fat = !fat;
+        hare.food = if fat { 0.95 } else { 0.4 };
+    }
+    e.advance(Vec2::ZERO, WINTER + 100.0, false);
+    let sleeping = |e: &Ecology| e.roamers.iter().filter(|r| r.hibernating).count();
+    let before = sleeping(&e);
+    assert!(before > 5 && e.roamers.iter().all(|r| r.hibernating == (r.kind == Kind::Hare && r.food > 0.7)));
+    e.advance(Vec2::ZERO, SPRING - 100.0, false);
+    assert!(sleeping(&e) >= before, "they live on their fat");
+    e.advance(Vec2::ZERO, SPRING + 100.0, false);
+    assert_eq!(sleeping(&e), 0);
+}
+
+#[test]
+fn hibernating_animals_sleep_by_day() {
+    let mut sim = new(NOON);
+    add(&mut sim, Kind::Hare);
+    sim.animals.all[0].hibernating = true;
+    wait(&mut sim, 90);
+    assert!(sim.animals.all[0].asleep);
+    burrow(&sim);
+    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    assert!(loaded.animals.all[0].hibernating);
+}
+
+#[test]
+fn rats_tunnel_into_a_pantry_unless_its_floor_is_hard() {
+    for (floor, gets_in) in [(Block::Dirt, true), (Block::Planks, false), (Block::Stone, false)] {
+        let mut sim = new(NIGHT);
+        let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
+        for (x, z) in (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
+            for y in -4..10 {
+                let wall = i32::max(x.abs(), z.abs()) == 2 && (0..3).contains(&y);
+                let inside = i32::max(x.abs(), z.abs()) <= 2;
+                let block = match y {
+                    _ if wall || (y == 3 && inside) => Block::Planks,
+                    -1 if inside => floor,
+                    ..0 => Block::Dirt,
+                    _ => Block::Air,
+                };
+                sim.world.set(middle + IVec3::new(x, y, z), block);
+            }
+        }
+        let meat = Item::Meat(Meat::Game, Cure::Raw);
+        sim.world.set(middle, Block::Crate);
+        let stored = format!("stored {} {} {} - 0 5 {}\nend", middle.x, middle.y, middle.z, meat.name());
+        let mut sim = Sim::load(&sim.save().replace("\nend", &format!("\n{stored}")), 3).unwrap();
+        sim.animals.spawning = false;
+        let pos = middle.as_vec3() + Vec3::new(6.5, 0.0, 0.5);
+        sim.animals.all.push(Animal::at(Kind::Rat, pos));
+        wait(&mut sim, 60);
+        let rat = sim.animals.all[0].pos - middle.as_vec3();
+        let inside = (-1.0..2.0).contains(&rat.x) && (-1.0..2.0).contains(&rat.z) && rat.y > -1.1;
+        assert_eq!(inside, gets_in, "{floor:?} {rat}");
+        assert!(floor == Block::Dirt || (0..3).all(|x| sim.world.at(middle + IVec3::new(x, -1, 0)) == Some(floor)));
+    }
+}

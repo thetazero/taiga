@@ -138,6 +138,35 @@ fn trunk(kind: Kind) -> (f32, f32) {
     }
 }
 
+/// Sixteenths of a block that it's lower when it lies down.
+fn lies(kind: Kind) -> f32 {
+    match kind {
+        Kind::Hare => 1.8,
+        Kind::Rat => 0.6,
+        Kind::Deer => 10.5,
+        Kind::Wolf => 5.3,
+    }
+}
+
+/// Where a part of `shape` is while it's asleep, besides being lower, if it's seen: the head is down, and the eyes
+/// are closed.
+fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
+    let ([x, y, z], [x2, y2, z2]) = (part.min, part.max);
+    let down = |by: f32| Some(([x, y - by, z], [x2, y2 - by, z2]));
+    match (kind, i) {
+        (Kind::Hare | Kind::Deer, 4) | (Kind::Rat, 5) | (Kind::Wolf, 7 | 8) => None,
+        (Kind::Hare, 1) => down(2.3),
+        // The ears are laid back.
+        (Kind::Hare, 2 | 3) => Some(([x, 5.7, -4.0], [x2, 6.9, 0.5])),
+        (Kind::Rat, 2..=7) => down(0.5),
+        (Kind::Deer, 1) => down(6.0),
+        (Kind::Deer, 2..=12) => down(10.5),
+        (Kind::Wolf, 2..=8) => down(4.0),
+        (Kind::Wolf, 9 | 10) => down(2.4),
+        _ => down(0.0),
+    }
+}
+
 /// The top of the snow at a point, or the point if it's higher: the dead lie on snow that the living sink into.
 fn on_snow(sim: &Sim, pos: Vec3) -> f32 {
     let cell = pos.floor();
@@ -155,7 +184,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let start = out.len();
     let mut pos = animal.previous_pos.lerp(animal.pos, t);
     // Snow would hide it, and it's light enough to stay on top.
-    if animal.kind == Kind::Rat {
+    if animal.kind == Kind::Rat || animal.asleep {
         pos.y = on_snow(sim, pos);
     }
     let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
@@ -175,12 +204,24 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let turn = turn * Mat3::from_rotation_z(roll * side);
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
-    for part in parts {
-        add_box(out, scale(part.min), scale(part.max), part.layer, light, |p| pos + turn * p);
+    let lying = animal.asleep && !animal.is_dead();
+    let lower = if lying { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
+    for (i, part) in parts.iter().enumerate() {
+        let place = if lying { asleep(animal.kind, i, part) } else { Some((part.min, part.max)) };
+        let Some((min, max)) = place else { continue };
+        add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * p);
     }
     let pace = animal.velocity.with_y(0.0).length();
     let swing = (pace * 0.2).min(0.8);
     for (side, end) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        if lying {
+            // Folded, along its side.
+            let (x, z) = (side * (half - thick * 0.2), end * along - 0.25 * length);
+            let min = [x - thick / 2.0, 0.0, z - 0.3 * length];
+            let max = [x + thick / 2.0, thick, z + 0.3 * length];
+            add_box(out, scale(min), scale(max), fur, light, |p| pos + turn * p);
+            continue;
+        }
         let angle = (animal.walked * 3.5 + if side == end { 0.0 } else { std::f32::consts::PI }).sin() * swing;
         let hip = Vec3::new(side * aside, length, end * along) / 16.0;
         let swung = Mat3::from_rotation_x(angle);
