@@ -1,6 +1,6 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
-use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
+use crate::animals::{Animal, KILLED_BY_BEAR, KILLED_BY_WOLVES, Kind};
 use crate::burrows::Burrow;
 use crate::chunk::SIZE;
 use crate::climate::YEAR;
@@ -220,7 +220,7 @@ impl Sim {
             }
             "dead" => {
                 self.vitals.health = 0.0;
-                let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, KILLED_BY_WOLVES];
+                let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, KILLED_BY_WOLVES, KILLED_BY_BEAR];
                 self.death = deaths.into_iter().find(|&d| d == rest);
                 self.death?;
             }

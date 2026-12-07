@@ -36,7 +36,22 @@ const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 impl Kind {
     pub(crate) fn burrows(self) -> bool {
-        matches!(self, Kind::Hare | Kind::Rat | Kind::Chipmunk)
+        matches!(self, Kind::Hare | Kind::Rat | Kind::Chipmunk | Kind::Bear)
+    }
+
+    /// Bears only dig a den for the winter.
+    pub(crate) fn sleeps_in_burrow(self, hibernating: bool) -> bool {
+        self.burrows() && (self != Kind::Bear || hibernating)
+    }
+
+    /// How many blocks high its burrow is.
+    fn headroom(self) -> i32 {
+        if self == Kind::Bear { 2 } else { 1 }
+    }
+
+    /// How many share a burrow.
+    fn family(self) -> usize {
+        if self == Kind::Bear { 1 } else { FAMILY }
     }
 }
 
@@ -73,11 +88,16 @@ impl Burrow {
     }
 }
 
-/// What has to be clear to get from one cell of a way to the next.
-fn passage(from: IVec3, to: IVec3) -> [IVec3; 2] {
+/// What has to be clear to get from one cell of a way to the next, from the top.
+fn passage(kind: Kind, from: IVec3, to: IVec3) -> Vec<IVec3> {
     let (high, low) = if from.y > to.y { (from, to) } else { (to, from) };
-    let over = low.with_y(high.y);
-    if from.y == to.y { [to; 2] } else { [over, to] }
+    // The lower one, up to where the head is in the higher one, and that.
+    let column = |p: IVec3, bottom: i32| (bottom..high.y + kind.headroom()).rev().map(move |y| p.with_y(y));
+    if to.y > from.y {
+        column(low, low.y + 1).chain(column(high, high.y)).collect()
+    } else {
+        column(to, to.y).collect()
+    }
 }
 
 fn cell(pos: Vec3) -> IVec3 {
@@ -106,21 +126,23 @@ impl World {
     }
 
     /// The way that a burrow dug from a column could go.
-    fn plan_burrow(&self, start: IVec3, direction: IVec3) -> Option<Vec<IVec3>> {
+    fn plan_burrow(&self, kind: Kind, start: IVec3, direction: IVec3) -> Option<Vec<IVec3>> {
         let mut y = self.open_ground(start)? + 1;
         let mut way = vec![start.with_y(y)];
         let mut covered = 0;
         for i in 1..=LONGEST {
             let p = start + direction * i;
             let ground = self.open_ground(p)?;
-            if ground > y {
+            if ground >= y + kind.headroom() {
                 covered += 1;
             } else {
                 y -= 1;
             }
             let p = p.with_y(y);
             let solid = ground >= y && y > WATER_LEVEL && self.at(p - IVec3::Y)?.is_solid();
-            if !solid || !self.at(p)?.is_diggable() {
+            let soft = |y: i32| y > ground || self.at(p.with_y(y)).is_some_and(Block::is_diggable);
+            // Also over where it goes down.
+            if !solid || !(y..=y + kind.headroom()).all(soft) {
                 return None;
             }
             way.push(p);
@@ -132,11 +154,11 @@ impl World {
     }
 
     /// The shortest of some ways near a point, which tends to go into a slope.
-    fn place_for_burrow(&self, near: Vec3, random: &mut Random) -> Option<Vec<IVec3>> {
+    fn place_for_burrow(&self, kind: Kind, near: Vec3, random: &mut Random) -> Option<Vec<IVec3>> {
         let ways = (0..PLACES).filter_map(|_| {
             let offset = Vec3::new(random.between(-NEARBY, NEARBY), 0.0, random.between(-NEARBY, NEARBY));
             let direction = AROUND[(random.next() * 4.0) as usize % 4];
-            self.plan_burrow((near + offset).floor().as_ivec3(), direction)
+            self.plan_burrow(kind, (near + offset).floor().as_ivec3(), direction)
         });
         ways.min_by_key(Vec::len)
     }
@@ -286,14 +308,14 @@ impl Sim {
     /// A burrow for an animal here: one that's there already, or else a new one. Returns where it is.
     fn find_burrow(&mut self, kind: Kind, pos: Vec3) -> Option<IVec3> {
         let animals = &mut self.animals;
-        let room = |b: &&mut Burrow| b.kind == kind && b.residents < FAMILY && b.is_near(pos, FINDS);
+        let room = |b: &&mut Burrow| b.kind == kind && b.residents < kind.family() && b.is_near(pos, FINDS);
         let distance = |b: &Burrow| b.way[0].as_vec3().distance(pos);
         let there = animals.burrows.iter_mut().filter(room).min_by(|a, b| distance(a).total_cmp(&distance(b)));
         if let Some(burrow) = there {
             burrow.residents += 1;
             return Some(burrow.way[0]);
         }
-        let way = self.world.place_for_burrow(pos, &mut animals.random)?;
+        let way = self.world.place_for_burrow(kind, pos, &mut animals.random)?;
         let start = way[0];
         animals.burrows.push(Burrow { residents: 1, ..Burrow::new(kind, way) });
         Some(start)
@@ -310,7 +332,7 @@ impl Sim {
         let way = self.animals.burrows[i].way.clone();
         // Not if something was built in there.
         let free = |p: IVec3| self.world.at(p).is_some_and(|b| b.is_diggable() || b.is_snow() || b.is_floodable());
-        let passages: Vec<_> = way.windows(2).flat_map(|w| passage(w[0], w[1])).collect();
+        let passages: Vec<_> = way.windows(2).flat_map(|w| passage(kind, w[0], w[1])).collect();
         if !passages.iter().all(|&p| free(p)) {
             return None;
         }
@@ -325,7 +347,11 @@ impl Sim {
     /// What an animal does that wants to sleep: how it moves.
     pub(crate) fn turn_in(&mut self, animal: &mut Animal) -> Vec3 {
         animal.until_home -= TICK;
-        let looks = animal.kind.burrows() && animal.home.is_none() && animal.until_home <= 0.0;
+        let burrows = animal.kind.sleeps_in_burrow(animal.hibernating);
+        if !burrows {
+            animal.home = None;
+        }
+        let looks = burrows && animal.home.is_none() && animal.until_home <= 0.0;
         if looks && (!animal.asleep || animal.hibernating) {
             (animal.until_home, animal.lost) = (GIVES_UP, 0.0);
             animal.home = self.find_burrow(animal.kind, animal.pos);
@@ -355,8 +381,13 @@ impl Sim {
         let Some(&next) = way.get(at + 1) else {
             // Next to the others.
             let angle = animal.habit * 40.0;
-            let to = toward(animal, way[at]) + Vec3::new(angle.cos(), 0.0, angle.sin()) * 0.2;
+            let apart = if animal.kind.family() > 1 { 0.2 } else { 0.0 };
+            let to = toward(animal, way[at]) + Vec3::new(angle.cos(), 0.0, angle.sin()) * apart;
             animal.asleep = animal.asleep || to.length() < 0.1;
+            if animal.asleep && animal.kind == Kind::Bear && at > 0 {
+                // It's too long to lie any other way than with its head toward the entrance.
+                animal.turn_to(toward(animal, way[at - 1]));
+            }
             return if animal.asleep { Vec3::ZERO } else { to.clamp_length_max(0.25) * 4.0 };
         };
         animal.asleep = false;
@@ -378,7 +409,7 @@ impl Sim {
     }
 
     fn go_through(&mut self, animal: &mut Animal, burrow: usize, from: IVec3, to: IVec3, speed: f32) -> Vec3 {
-        for p in passage(from, to) {
+        for p in passage(animal.kind, from, to) {
             match self.dig_through(animal, burrow, p) {
                 Dug::Through => {}
                 Dug::NotYet => return Vec3::ZERO,
