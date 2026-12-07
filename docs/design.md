@@ -21,6 +21,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Holes:** a room can have holes. A hole is a very bad wall: a small one makes a room a bit colder, and a missing wall makes it nearly as cold as outside.
 - **Smoke:** fires make it, and it's seen. It rises: it goes up and out if it can, and otherwise stays in and chokes you. There's no chimney block or check.
 - **Food:** all of it goes bad when it's warm, grain included, and keeps while it's frozen. Drying, smoking and salting preserve it. Drying is slow; it works under a roof in any weather, and rain ruins food hung in the open.
+- **Hides:** hunting gives hide, which dries to rawhide. That makes windows, which let light in but lose heat, or is smoked to leather.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
 - **Dying:** you respawn by your bed. What you carried drops where you died.
 - **Animals:** real populations, simulated simply from afar. They eat, breed, starve and wander, also while you're away. Hunting can empty an area until animals wander in from elsewhere. They eat real plants (grass, moss, lichen, berry shrubs, mushrooms), and in winter, when snow buries those, the twigs and bark of real trees, which are visibly stripped. Far away, plants are only counted, but what was eaten is missing when you get there.

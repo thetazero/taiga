@@ -15,6 +15,8 @@ const STEP: u8 = 3;
 const DIAGONAL: u8 = 4;
 /// The same, inside of leaves.
 const LEAVES: u8 = 9;
+/// The same, into a window.
+const WINDOW: u8 = 4;
 
 const WIDTH: i32 = 3 * SIZE;
 const ALL: u64 = (1 << WIDTH) - 1;
@@ -24,12 +26,15 @@ enum Cell {
     Clear,
     /// Light gets in, but not through: they can be a wall.
     Leaves,
+    /// Light gets through, but less of it.
+    Window,
     Opaque,
 }
 
 impl Cell {
     fn of(block: Block) -> Self {
         match block {
+            Block::Window => Cell::Window,
             _ if block.is_leaves() => Cell::Leaves,
             _ if block.blocks_light() => Cell::Opaque,
             _ => Cell::Clear,
@@ -218,10 +223,12 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
             let step = |side: isize| at.wrapping_add_signed(side);
             let clear = sides.map(|side| cells[step(side)] == Cell::Clear && cells[at] == Cell::Clear);
             for (side, clear) in sides.into_iter().zip(clear) {
-                if clear {
-                    reach(step(side), STEP);
-                } else if cells[step(side)] == Cell::Leaves {
-                    reach(step(side), LEAVES);
+                match cells[step(side)] {
+                    Cell::Clear if clear || cells[at] == Cell::Window => reach(step(side), STEP),
+                    Cell::Leaves => reach(step(side), LEAVES),
+                    // Not out of leaves, which can be a wall.
+                    Cell::Window if cells[at] != Cell::Leaves => reach(step(side), WINDOW),
+                    _ => {}
                 }
             }
             // Around no corners, and not through where two walls meet.
@@ -316,6 +323,33 @@ mod tests {
         let inside: Vec<_> = (4..10).map(|x| open.get(above_ground(x, 1, 7)).sky).collect();
         assert!(inside.is_sorted_by(|a, b| a > b) && inside[5] > 0.0, "{inside:?}");
         assert_eq!(door(Block::Door).get(above_ground(5, 1, 7)).sky, 0.0);
+    }
+
+    #[test]
+    fn windows_let_some_light_in_and_out() {
+        let inside = |block| {
+            let light = light(move |c| {
+                room(c, Block::Planks);
+                c.set(4, GROUND + 2, 7, block);
+            });
+            light.get(above_ground(7, 2, 7)).sky
+        };
+        assert!(inside(Block::Window) > 0.4);
+        assert!(inside(Block::Window) < inside(Block::Air));
+
+        let lit = light(|c| {
+            room(c, Block::Planks);
+            c.set(7, GROUND + 1, 7, Block::LitCampfire);
+            c.set(4, GROUND + 2, 7, Block::Window);
+        });
+        assert!(lit.get(above_ground(3, 2, 7)).fire > 0.4);
+        // Not through a wall of leaves behind one.
+        let covered = light(|c| {
+            room(c, Block::Planks);
+            c.set(4, GROUND + 2, 7, Block::Window);
+            c.set(3, GROUND + 2, 7, Block::SpruceLeaves);
+        });
+        assert_eq!(covered.get(above_ground(5, 2, 7)).sky, 0.0);
     }
 
     #[test]
