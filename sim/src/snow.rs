@@ -1,6 +1,7 @@
 //! Snow: where it falls, and where it ends up. It falls and melts in the chunks that are loaded, by the
 //! weather there. Those that weren't loaded catch up once they are, because weather follows from the time.
 
+use crate::caves::{self, BlownIn};
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::{Local, YEAR};
 use crate::generate::WATER_LEVEL;
@@ -156,6 +157,18 @@ impl Heights {
 fn lets_snow_by(block: Block) -> bool {
     // Birches and larches are bare by the time there's much of it.
     matches!(block, Block::Air | Block::Sticks) || block.is_shed() || block.is_tall_grass() || block.stands_in_snow()
+}
+
+/// The columns in and right around the mouths of caves, where there's no roof.
+fn cave_mouths(seed: u32, pos: ChunkPos) -> HashSet<(i32, i32)> {
+    let around = || (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx, dz)));
+    let mut mouths = HashSet::new();
+    for cave in caves::near(seed, pos.x * SIZE, pos.z * SIZE, SIZE) {
+        for (&(x, z), _) in cave.hollows.iter().filter(|(_, h)| h.open) {
+            mouths.extend(around().map(|(dx, dz)| (x + dx, z + dz)));
+        }
+    }
+    mouths
 }
 
 impl World {
@@ -400,6 +413,7 @@ impl World {
             }
         }
         let heights = Heights::new(self, pos);
+        let mouths = cave_mouths(self.seed(), pos);
         let mut melts = false;
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
             for z in pos.z * SIZE..(pos.z + 1) * SIZE {
@@ -453,7 +467,9 @@ impl World {
                     let on_top = hardly(under);
                     self.pile(top, on_top);
                 } else if block.is_solid() {
-                    let (factor, most) = self.drift(under);
+                    // Drifts would close caves.
+                    let at_mouth = mouths.contains(&(x, z));
+                    let (factor, most) = if at_mouth { (1.0, MAX_COVER) } else { self.drift(under) };
                     let drifts = layers(factor, under).min(room(under, most));
                     // A drift that's as high as it gets still keeps up with the snow around it.
                     let lower = AROUND.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
@@ -477,6 +493,7 @@ impl World {
                 }
             }
         }
+        melts |= self.snow_in_caves(pos, change, keep, turn);
         if touched {
             self.collapse_roofs(pos);
         }
@@ -486,6 +503,40 @@ impl World {
         }
         // One for all of it: the middle, as chunks around it needn't be drawn anew.
         self.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), false);
+    }
+
+    /// Snow that blows into the mouths of caves, as in `snow_on_chunk`. Returns whether any may have melted.
+    fn snow_in_caves(&mut self, pos: ChunkPos, change: impl Fn(IVec3) -> f32, keep: f32, turn: u32) -> bool {
+        let mut melts = false;
+        for cave in caves::near(self.seed(), pos.x * SIZE, pos.z * SIZE, SIZE) {
+            for BlownIn { way, share } in &cave.blown_in {
+                let Some(&floor) = way.last().filter(|p| ChunkPos::of_block(p.x, p.z) == pos) else { continue };
+                let lying = self.snow_on(floor);
+                let top = floor + IVec3::Y * ((lying + 7) / 8);
+                // Once its roof is gone, it's like any other ground.
+                if self.highest(floor.x, floor.z) <= top.y || !self.at(floor).is_some_and(Block::is_solid) {
+                    continue;
+                }
+                let amount = change(floor);
+                let patch = hash01(self.seed() ^ 0x1CF, floor.x, floor.z) + turn as f32 * 0.618_034;
+                let share = if amount < 0.0 { 1.0 } else { *share };
+                let layers = (amount * share - (1.0 - keep) * lying as f32 + patch.rem_euclid(1.0)).floor() as i32;
+                if amount < 0.0 {
+                    melts = true;
+                    self.pile(top, layers.min(0));
+                    continue;
+                }
+                // Not past a door, or anything else that was put in the way.
+                let shut = |p: &IVec3| {
+                    let at_head = self.at(*p + IVec3::Y * 2);
+                    at_head.is_none_or(|b| b.is_solid() && !b.is_snow())
+                };
+                if !way.iter().any(shut) {
+                    self.pile(top, layers.min((MAX_COVER * share).ceil() as i32 - lying).max(0));
+                }
+            }
+        }
+        melts
     }
 
     /// How much more snow gets to a block than to open ground, with walls around it, and how deep that gets,

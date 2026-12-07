@@ -1,0 +1,283 @@
+//! Caves: a few rooms in a rocky hillside, with a mouth to walk in by.
+
+use crate::Block;
+use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
+use crate::noise::{hash, hash01, noise};
+use glam::{IVec3, Vec2};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+
+/// Caves are kept apart by having at most one per square cell this wide.
+const CELL: i32 = 128;
+/// How far one reaches from its mouth, at most.
+const REACH: i32 = 44;
+/// How many places in a cell are looked at for one.
+const TRIES: u32 = 96;
+/// How much the hillside must rise over six blocks.
+const STEEP: f32 = 6.0;
+/// How far in the mouth's roof may be missing or thin, and how thick it is farther in.
+const MOUTH: f32 = 5.5;
+const ROOF: i32 = 2;
+/// How far from the mouth the player must be able to walk, so that it's not up on a cliff.
+const WAY_OUT: i32 = 14;
+/// How much of the snow blows in, 1, 2 and 3 blocks from the open.
+const BLOWN_IN: [f32; 3] = [0.7, 0.45, 0.2];
+
+const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+/// What's hollow in a column.
+#[derive(Clone, Copy, Debug)]
+pub struct Hollow {
+    /// The lowest and highest y of it.
+    pub floor: i32,
+    pub ceiling: i32,
+    /// Whether there's no roof.
+    pub open: bool,
+}
+
+/// Ground under a roof that snow blows onto.
+pub(crate) struct BlownIn {
+    /// It, and before that, what's between it and the open.
+    pub way: Vec<IVec3>,
+    /// How much of the snow gets there.
+    pub share: f32,
+}
+
+pub struct Cave {
+    /// Where to stand in front of it.
+    pub mouth: IVec3,
+    /// By x and z.
+    pub hollows: HashMap<(i32, i32), Hollow>,
+    pub(crate) blown_in: Vec<BlownIn>,
+}
+
+/// Part of a cave: between two points, which are the same for a room.
+struct Part {
+    ends: [Vec2; 2],
+    floors: [i32; 2],
+    radius: f32,
+    height: f32,
+}
+
+impl Part {
+    /// What's hollow in a column, if the part gets there.
+    fn hollow(&self, seed: u32, x: i32, z: i32) -> Option<(i32, i32)> {
+        let p = Vec2::new(x as f32, z as f32);
+        let [a, b] = self.ends;
+        let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
+        let is_room = a == b;
+        let ragged = noise(seed ^ 0xCA5, p.x / 3.0, p.y / 3.0) * if is_room { 1.0 } else { 0.3 };
+        let out = p.distance(a.lerp(b, along)) / (self.radius + ragged);
+        if out >= 1.0 {
+            return None;
+        }
+        let floor = (self.floors[0] as f32 + (self.floors[1] - self.floors[0]) as f32 * along).round() as i32;
+        let height = if is_room { (self.height * (1.0 - out * out).sqrt()).round().max(2.0) } else { self.height };
+        Some((floor, floor + height as i32 - 1))
+    }
+}
+
+/// The caves that may reach into a square, given its lowest corner and its width.
+pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
+    const MOST_KEPT: usize = 1024;
+    type Found = HashMap<(u32, i32, i32), Option<Rc<Cave>>>;
+    thread_local! {
+        static FOUND: RefCell<Found> = RefCell::default();
+    }
+    let cells = |v: i32| (v - REACH).div_euclid(CELL)..=(v + width + REACH).div_euclid(CELL);
+    let mut caves = Vec::new();
+    FOUND.with_borrow_mut(|found| {
+        if found.len() > MOST_KEPT {
+            found.clear();
+        }
+        for (cx, cz) in cells(x).flat_map(|cx| cells(z).map(move |cz| (cx, cz))) {
+            caves.extend(found.entry((seed, cx, cz)).or_insert_with(|| find(seed, cx, cz).map(Rc::new)).clone());
+        }
+    });
+    caves
+}
+
+/// The cave in a cell, if there is one.
+fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
+    (0..TRIES).find_map(|i| {
+        let h = hash(seed ^ 0xCA7E ^ (i << 16), cell_x, cell_z);
+        // Away from those in the cells around it.
+        let width = (CELL - REACH) as u32;
+        cave_at(seed, cell_x * CELL + (h % width) as i32, cell_z * CELL + (h / 1024 % width) as i32)
+    })
+}
+
+/// A cave with its mouth here, if there's a good place for one.
+fn cave_at(seed: u32, x: i32, z: i32) -> Option<Cave> {
+    let y = ground(seed, x, z);
+    if y - WATER_LEVEL <= ROCKY {
+        return None;
+    }
+    // Into the hill, from its foot.
+    let rise = |dx: i32, dz: i32| (ground(seed, x + dx, z + dz) - ground(seed, x - dx, z - dz)) as f32;
+    let slope = Vec2::new(rise(3, 0), rise(0, 3));
+    if slope.length() < STEEP {
+        return None;
+    }
+    let inward = slope.normalize();
+    let mouth = Vec2::new(x as f32, z as f32);
+    let ahead = |distance: f32| {
+        let p = (mouth + inward * distance).round().as_ivec2();
+        ground(seed, p.x, p.y) - y
+    };
+    if ahead(MOUTH) < 5 || ahead(10.0) < 8 {
+        return None;
+    }
+    // With a ledge in front of it, or gentler ground.
+    if ahead(-3.0) < -3 || ahead(-6.0) < -7 {
+        return None;
+    }
+
+    let floor = y + 1;
+    let parts = parts(seed, mouth, inward, floor);
+    let hollows = hollows(seed, &parts, mouth)?;
+    let mouth_at = IVec3::new(x, floor, z);
+    if trees_near(seed, mouth, inward) || !has_way_out(seed, mouth_at, &hollows) {
+        return None;
+    }
+    let blown_in = blown_in(&hollows);
+    Some(Cave { mouth: mouth_at, hollows, blown_in })
+}
+
+fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {
+    let random = |salt: u32| hash01(seed ^ 0xCA0 ^ (salt << 12), mouth.x as i32, mouth.y as i32);
+    let room = |middle: Vec2, floor: i32, size: f32| Part {
+        ends: [middle; 2],
+        floors: [floor; 2],
+        radius: 3.0 + size * 1.5,
+        height: 3.5 + size * 2.0,
+    };
+    let tunnel = |ends: [Vec2; 2], floors: [i32; 2], radius: f32, height: f32| Part { ends, floors, radius, height };
+    let turned = |angle: f32| Vec2::from_angle(angle).rotate(inward);
+    let step = |salt: u32| (random(salt) * 3.0) as i32 - 1;
+
+    // A hall, a room to one side of it, and maybe one more, to the other side or farther in.
+    let hall = mouth + turned(random(1) * 0.6 - 0.3) * (10.0 + random(2) * 3.0);
+    let side = if random(3) < 0.5 { 1.0 } else { -1.0 };
+    let second = hall + turned(side * (0.5 + random(4) * 0.5)) * (10.0 + random(5) * 2.0);
+    let second_floor = floor + step(6);
+    let mut parts = vec![
+        // High enough to get in over the snow.
+        tunnel([mouth, hall], [floor; 2], 2.2, 4.0),
+        room(hall, floor, random(7)),
+        tunnel([hall, second], [floor, second_floor], 1.4, 3.0),
+        room(second, second_floor, random(8)),
+    ];
+    let (from, from_floor, turn) = match random(9) {
+        r if r < 0.35 => (hall, floor, -side * (0.7 + random(10) * 0.4)),
+        r if r < 0.7 => (second, second_floor, side * (random(10) * 0.6 - 0.5)),
+        _ => return parts,
+    };
+    let third = from + turned(turn) * (9.0 + random(11) * 2.0);
+    let third_floor = from_floor + step(12);
+    parts.push(tunnel([from, third], [from_floor, third_floor], 1.4, 3.0));
+    parts.push(room(third, third_floor, random(13) * 0.6));
+    parts
+}
+
+/// What's hollow, if the hill is high enough for it.
+fn hollows(seed: u32, parts: &[Part], mouth: Vec2) -> Option<HashMap<(i32, i32), Hollow>> {
+    let mut hollows: HashMap<(i32, i32), Hollow> = HashMap::new();
+    for part in parts {
+        let reach = Vec2::splat(part.radius + 1.0);
+        let low = (part.ends[0].min(part.ends[1]) - reach).floor().as_ivec2();
+        let high = (part.ends[0].max(part.ends[1]) + reach).ceil().as_ivec2();
+        for (x, z) in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z))) {
+            if let Some((floor, ceiling)) = part.hollow(seed, x, z) {
+                let hollow = hollows.entry((x, z)).or_insert(Hollow { floor, ceiling, open: false });
+                hollow.floor = hollow.floor.min(floor);
+                hollow.ceiling = hollow.ceiling.max(ceiling);
+            }
+        }
+    }
+    for (&(x, z), hollow) in &mut hollows {
+        let top = ground(seed, x, z);
+        let at_mouth = mouth.distance(Vec2::new(x as f32, z as f32)) < MOUTH;
+        hollow.open = top <= hollow.ceiling;
+        let fine = if at_mouth {
+            !hollow.open || top < hollow.floor || generate::top(seed, x, z).1 == Block::Stone
+        } else {
+            let walled = || AROUND.iter().all(|(dx, dz)| ground(seed, x + dx, z + dz) >= hollow.ceiling);
+            top >= hollow.ceiling + ROOF && walled()
+        };
+        if !fine {
+            return None;
+        }
+    }
+    // A hole in the ground isn't a mouth.
+    let roofed_rock = hollows.iter().any(|(&(x, z), h)| {
+        let near = mouth.distance(Vec2::new(x as f32, z as f32)) < MOUTH;
+        near && !h.open && generate::top(seed, x, z).1 == Block::Stone
+    });
+    roofed_rock.then_some(hollows)
+}
+
+/// Whether trees would be in the mouth, or their branches.
+fn trees_near(seed: u32, mouth: Vec2, inward: Vec2) -> bool {
+    let cells = |v: f32| (v as i32 - 8).div_euclid(TREE_CELL)..=(v as i32 + 8).div_euclid(TREE_CELL);
+    cells(mouth.x).flat_map(|x| cells(mouth.y).map(move |z| (x, z))).any(|(cell_x, cell_z)| {
+        generate::tree(seed, cell_x, cell_z).is_some_and(|tree| {
+            let to = Vec2::new(tree.x as f32, tree.z as f32) - mouth;
+            let along = to.dot(inward).clamp(-2.0, 4.0);
+            to.distance(inward * along) < 5.0
+        })
+    })
+}
+
+/// Whether one can walk away from the mouth, and back.
+fn has_way_out(seed: u32, mouth: IVec3, hollows: &HashMap<(i32, i32), Hollow>) -> bool {
+    let mut seen = HashSet::from([(mouth.x, mouth.z)]);
+    let mut queue = VecDeque::from([(mouth.x, mouth.z, mouth.y - 1)]);
+    while let Some((x, z, y)) = queue.pop_front() {
+        if (x - mouth.x).abs().max((z - mouth.z).abs()) >= WAY_OUT {
+            return true;
+        }
+        for (x, z) in AROUND.map(|(dx, dz)| (x + dx, z + dz)) {
+            let next = match hollows.get(&(x, z)) {
+                Some(hollow) if hollow.open => ground(seed, x, z).min(hollow.floor - 1),
+                Some(_) => continue,
+                None => ground(seed, x, z),
+            };
+            if (next - y).abs() <= 1 && seen.insert((x, z)) {
+                queue.push_back((x, z, next));
+            }
+        }
+    }
+    false
+}
+
+fn blown_in(hollows: &HashMap<(i32, i32), Hollow>) -> Vec<BlownIn> {
+    let mut seen: HashSet<_> = hollows.iter().filter(|(_, h)| h.open).map(|(&at, _)| at).collect();
+    // In order, so that it's the same every time.
+    let mut edge: Vec<_> = seen.iter().map(|&at| (at, Vec::new())).collect();
+    edge.sort_unstable_by_key(|e| e.0);
+    let mut all = Vec::new();
+    for share in BLOWN_IN {
+        let mut next = Vec::new();
+        for ((x, z), way) in edge {
+            for at in AROUND.map(|(dx, dz)| (x + dx, z + dz)) {
+                let Some(hollow) = hollows.get(&at).filter(|_| seen.insert(at)) else { continue };
+                let mut way = way.clone();
+                way.push(IVec3::new(at.0, hollow.floor - 1, at.1));
+                all.push(BlownIn { way: way.clone(), share });
+                next.push((at, way));
+            }
+        }
+        edge = next;
+    }
+    all
+}
+
+/// What the floor of a cave is made of, and what lies on it.
+pub(crate) fn floor(seed: u32, x: i32, z: i32) -> (Block, Option<Block>) {
+    let gravel = noise(seed ^ 0xCAF, x as f32 / 5.0, z as f32 / 5.0) > 0.15;
+    let chance = if gravel { 0.1 } else { 0.03 };
+    let pebbles = hash01(seed ^ 0xCAB, x, z) < chance;
+    (if gravel { Block::Gravel } else { Block::Stone }, pebbles.then_some(Block::Pebbles))
+}

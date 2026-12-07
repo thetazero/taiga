@@ -254,7 +254,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         && (0..p.y).rev().map(|y| blocks.get(p.with_y(y))).find(|&b| b != Block::Water) == Some(Block::Peat);
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
-        if front.is_opaque() || (is_water && front.is_water()) {
+        let may_melt = front.is_snow() && is_in_next_chunk(p + out);
+        if (front.is_opaque() && !may_melt) || (is_water && front.is_water()) {
             continue;
         }
         let axis = block.axis();
@@ -275,7 +276,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
                 }
                 Lit { shade: face_light, level: blocks.light.get(p + out) }
             } else {
-                corner_light(blocks, p + out, out, right * r, up * u).times(face_light)
+                // As it'll be lit once that has melted.
+                let lit = if may_melt { p + out + IVec3::Y } else { p + out };
+                corner_light(blocks, lit, out, right * r, up * u).times(face_light)
             };
             let [a, b] = [pixels(r > 0), pixels(u < 0)];
             lit.vertex(pos, if across { [b, a, layer] } else { [a, b, layer] })
@@ -298,6 +301,11 @@ fn pixels(last: bool) -> u8 {
     if last { GRID as u8 } else { 0 }
 }
 
+/// Whether a cell isn't in the chunk that's drawn. Snow there may change without this one being drawn anew.
+fn is_in_next_chunk(p: IVec3) -> bool {
+    !(0..SIZE).contains(&p.x) || !(0..SIZE).contains(&p.z)
+}
+
 /// Snow that's a number of layers high.
 fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let height = block.height();
@@ -306,13 +314,16 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
     for (out, right, up, face_light) in FACES {
         let next = p + out;
         let front = blocks.get(next);
-        // Snow in the next chunk may change without this one being drawn anew.
-        let in_chunk = (0..SIZE).contains(&next.x) && (0..SIZE).contains(&next.z);
-        let hidden = front.is_opaque() || (in_chunk && front.is_thin_snow() && front.height() >= height);
+        let may_melt = (front.is_snow() || front.is_thin_snow()) && is_in_next_chunk(next);
+        let hidden = !may_melt && (front.is_opaque() || (front.is_thin_snow() && front.height() >= height));
         if out == IVec3::NEG_Y || (out != IVec3::Y && hidden) {
             continue;
         }
-        let lit = if out == IVec3::Y && height < 1.0 { p } else { next };
+        let lit = match () {
+            _ if out == IVec3::Y && height < 1.0 => p,
+            _ if may_melt && front.is_opaque() => next + IVec3::Y,
+            _ => next,
+        };
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             corner_light(blocks, lit, out, right * r, up * u).times(face_light).vertex(
                 center + half * (out + right * r + up * u).as_vec3(),
