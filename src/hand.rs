@@ -1,39 +1,88 @@
-//! The player's arm, and what's in their hand.
+//! The player's arms, and what's in their hands.
 
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_box};
+use crate::mesh::{Lit, Vertex, add_box, torch_boxes};
 use crate::models::Model;
 use crate::textures::FUR;
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
-use taiga_sim::{Item, Sim};
+use taiga_sim::shape::TORCH_TIP;
+use taiga_sim::{Item, LIT_TORCH, Sim, TORCH};
 
 /// Where the hand and the elbow are, as seen from the eye: right, up and back, in blocks.
 const HAND: Vec3 = Vec3::new(0.64, -0.47, -0.95);
 const ELBOW: Vec3 = Vec3::new(1.0, -1.1, -0.2);
 
+/// How far up its stick a torch is held, and how much smaller it's drawn.
+const GRIP: f32 = 0.14;
+const TORCH_SCALE: f32 = 0.7;
+
 /// `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    if sim.sleep.is_some() || sim.death.is_some() {
+    if !are_seen(sim) {
         return out;
     }
     let eye = sim.eye(t);
     let shade = if sim.world.sees_sky(eye.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(eye) };
+    if sim.inventory.off_hand().is_some() {
+        paint_arm(&mut out, sim.inventory.off_hand(), lit, 0.0);
+        // It's a mirror image, so the corners of faces go around the other way.
+        for face in out.chunks_exact_mut(4) {
+            face.reverse();
+            face.iter_mut().for_each(|vertex| vertex.pos[0] *= -1.0);
+        }
+    }
+    paint_arm(&mut out, sim.inventory.held(), lit, sim.hands.swing(t));
+    out
+}
 
+fn are_seen(sim: &Sim) -> bool {
+    sim.sleep.is_none() && sim.death.is_none()
+}
+
+/// The tips of the burning torches in the player's hands, as seen from the eye.
+pub fn torch_tips(sim: &Sim, t: f32) -> Vec<Vec3> {
+    let tip = |swing: f32| {
+        let (hand, turn) = swung(swing);
+        hand + turn * torch_pose() * Vec3::Y * (TORCH_TIP - GRIP) * TORCH_SCALE
+    };
+    let mut tips = Vec::new();
+    if are_seen(sim) {
+        if sim.inventory.off_hand() == Some(LIT_TORCH) {
+            tips.push(tip(0.0) * Vec3::new(-1.0, 1.0, 1.0));
+        }
+        if sim.inventory.held() == Some(LIT_TORCH) {
+            tips.push(tip(sim.hands.swing(t)));
+        }
+    }
+    tips
+}
+
+/// Leaning forward and in.
+fn torch_pose() -> Mat3 {
+    rotate_x(-12.0) * Mat3::from_rotation_z(0.15)
+}
+
+/// Where the hand is, and how it's turned, this far into a swing.
+fn swung(swing: f32) -> (Vec3, Mat3) {
     // It strikes fast, and is slow to come back.
-    let swing = sim.hands.swing(t);
     let fast = swing.sqrt();
     let struck = (fast * PI).sin();
     let hand = HAND + Vec3::new(-0.26 * struck, 0.14 * (fast * TAU).sin(), -0.1 * (swing * PI).sin());
-    let turn = rotate_y(22.0 * struck) * rotate_x(-65.0 * struck);
+    (hand, rotate_y(22.0 * struck) * rotate_x(-65.0 * struck))
+}
 
+/// The right arm, and what's in its hand.
+fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, lit: Lit, swing: f32) {
+    let (hand, turn) = swung(swing);
+    let start = out.len();
     let arm = Mat3::from_quat(Quat::from_rotation_arc(Vec3::NEG_Z, (hand - ELBOW).normalize()));
     let mut add = |wide: f32, from: f32, to: f32, layer: u8| {
         let (min, max) = (Vec3::new(-wide, -wide, from), Vec3::new(wide, wide, to));
-        add_box(&mut out, min, max, layer, lit, |p| hand + arm * p);
+        add_box(out, min, max, layer, lit, |p| hand + arm * p);
     };
     // A mitten, and a sleeve with a fur cuff.
     add(0.068, -0.06, 0.1, FUR[0]);
@@ -41,13 +90,16 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     add(0.078, 0.15, 1.2, FUR[1]);
     // The thumb.
     let (min, max) = (Vec3::new(-0.1, -0.01, -0.04), Vec3::new(-0.06, 0.05, 0.06));
-    add_box(&mut out, min, max, FUR[0], lit, |p| hand + arm * p);
+    add_box(out, min, max, FUR[0], lit, |p| hand + arm * p);
 
-    for vertex in &mut out {
+    for vertex in &mut out[start..] {
         vertex.level[3] = thermal::MITTEN;
     }
 
-    if let Some(item) = sim.inventory.held() {
+    if let Some(TORCH | LIT_TORCH) = held {
+        let pose = turn * torch_pose() * TORCH_SCALE;
+        torch_boxes(out, held == Some(LIT_TORCH), lit, |p| hand + pose * (p - Vec3::Y * GRIP));
+    } else if let Some(item) = held {
         let model = Model::of(item);
         let is_long = item.durability().is_some() || item == Item::Stick;
         let (pose, scale, at) = match () {
@@ -64,9 +116,8 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
             }
             _ => (rotate_y(-20.0), 0.3, Vec3::new(-0.03, 0.15, -0.03)),
         };
-        model.paint(&mut out, lit, |p| hand + turn * (at + pose * p * scale));
+        model.paint(out, lit, |p| hand + turn * (at + pose * p * scale));
     }
-    out
 }
 
 fn rotate_x(degrees: f32) -> Mat3 {

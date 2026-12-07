@@ -159,6 +159,7 @@ impl Sim {
     /// Drop all that the player carries where they are.
     pub(crate) fn drop_inventory(&mut self) {
         let mut carried = std::mem::take(&mut self.inventory);
+        carried.douse_torches();
         let from = self.player.pos + Vec3::Y * 0.5;
         for (item, count) in carried.slots().iter().flatten().copied().collect::<Vec<_>>() {
             if item.keeps().is_some() {
@@ -171,7 +172,7 @@ impl Sim {
         }
     }
 
-    fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: Vec3) {
+    pub(crate) fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: Vec3) {
         if batch.count == 0 {
             return;
         }

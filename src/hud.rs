@@ -8,7 +8,7 @@ use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
-use taiga_sim::{Block, HOTBAR, Item, SLOTS, Sim};
+use taiga_sim::{Block, HOTBAR, Item, OFF_HAND, SLOTS, Sim};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -227,7 +227,7 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
         if let Some(litter) = Litter::at(&sim.world, target.pos) {
             outline_litter(ui, eye, litter, view_proj);
         }
-        let is_boxy = |b: Block| !b.is_campfire() && (!b.is_plant() || b.is_litter());
+        let is_boxy = |b: Block| !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter());
         let is_chopped = sim.world.notch(target.pos).is_some();
         if is_chopped || !sim.world.at(target.pos).is_some_and(is_boxy) {
             outline_drawn(ui, eye, &mesh::of_block(&sim.world, target.pos), view_proj);
@@ -398,11 +398,15 @@ impl Layout {
         Self { scale, size: Vec2::new(window.0 as f32, window.1 as f32) / scale }
     }
 
-    /// The top left of a slot: the hotbar at the bottom of the screen, and the rest in rows above it.
+    /// The top left of a slot: the off-hand and the hotbar at the bottom of the screen, and the rest in rows above it.
     pub fn slot(&self, i: usize) -> Vec2 {
-        // In the middle, but clear of the vitals.
-        let left = ((self.size.x - HOTBAR as f32 * SLOT) / 2.0).round().max(150.0);
+        // In the middle, but clear of the vitals, with the off-hand in between.
+        let off_hand = SLOT + 8.0;
+        let left = ((self.size.x - HOTBAR as f32 * SLOT) / 2.0).round().max(150.0 + off_hand);
         let hotbar = self.size.y - SLOT - 6.0;
+        if i == OFF_HAND {
+            return Vec2::new(left - off_hand, hotbar);
+        }
         let top = match i / HOTBAR {
             0 => hotbar,
             row => hotbar - 22.0 - (SLOTS / HOTBAR - row) as f32 * SLOT,
@@ -412,7 +416,7 @@ impl Layout {
 
     /// The slot at a pixel.
     pub fn slot_at(&self, pixel: Vec2) -> Option<usize> {
-        (0..SLOTS).find(|&i| is_in(pixel / self.scale, self.slot(i), Vec2::splat(SLOT)))
+        (0..=OFF_HAND).find(|&i| is_in(pixel / self.scale, self.slot(i), Vec2::splat(SLOT)))
     }
 }
 
@@ -495,6 +499,9 @@ fn hotbar(ui: &mut Painter, sim: &Sim, layout: &Layout, open: Option<&Open>) {
     for i in 0..HOTBAR {
         slot(ui, sim, layout, i, open);
     }
+    if open.is_some() || sim.inventory.off_hand().is_some() {
+        slot(ui, sim, layout, OFF_HAND, open);
+    }
     if let (Some(item), None) = (sim.inventory.held(), open) {
         label(ui, layout.slot(sim.inventory.selected()), item.name());
     }
@@ -535,7 +542,7 @@ mod tests {
         for size in [(1280, 720), (1600, 900), (560, 400), (3840, 2160)] {
             let layout = Layout::new(size);
             let pixel = |p: Vec2| (p + 5.0) * layout.scale;
-            for i in 0..SLOTS {
+            for i in 0..=OFF_HAND {
                 assert_eq!(layout.slot_at(pixel(layout.slot(i))), Some(i));
                 assert!(is_in(layout.slot(i) + SLOT, Vec2::ZERO, layout.size), "{size:?}");
             }

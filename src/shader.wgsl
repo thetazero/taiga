@@ -36,6 +36,8 @@ struct Globals {
     thermal: vec4i,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
+    // How bright the torch in the player's hand is, 0 to 1, in x.
+    torch: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -298,7 +300,8 @@ fn add_smoke(color: vec3f, distance: f32) -> vec3f {
     // It doesn't go on past the walls.
     let hidden = globals.breath.z * (1.0 - exp(-min(distance, 6.0) * 0.4));
     let day = globals.outdoors * globals.outdoors * globals.daylight.rgb;
-    let fire = globals.breath.w * globals.breath.w * SMOKE_FIRELIGHT;
+    let fire_here = fire_level(globals.breath.w, vec3f(0.0));
+    let fire = fire_here * fire_here * SMOKE_FIRELIGHT;
     return mix(color, SMOKE * (DARKNESS + day + fire), hidden);
 }
 
@@ -338,6 +341,12 @@ fn normal_of(from_eye: vec3f) -> vec3f {
     return select(n, -n, dot(n, from_eye) > 0.0);
 }
 
+// How much firelight reaches something, 0 to 1, with that of a torch in the player's hand. It's so near the eye that
+// whatever is seen is lit by it.
+fn fire_level(level: f32, from_eye: vec3f) -> f32 {
+    return max(level, sqrt(globals.torch.x) * 0.9 * max(1.0 - length(from_eye) / 12.0, 0.0));
+}
+
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {
     if in.layer == globals.ember_layer || in.layer == globals.ember_layer + 1u {
         // Each pixel glows brighter and dimmer by itself.
@@ -347,7 +356,8 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
         return add_smoke(color * (1.0 + 0.35 * glow), length(in.from_eye));
     }
     // Squared because the light values were chosen by eye, not linear.
-    let level = in.level * in.level;
+    let fire = fire_level(in.level.y, in.from_eye);
+    let level = vec2f(in.level.x * in.level.x, fire * fire);
     let light = in.light * in.light * mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x)
         + sqrt(in.light) * level.y * FIRELIGHT * flicker();
     return add_fog(color * light, in.from_eye, in.level.x, in.veil);
@@ -522,13 +532,16 @@ struct FlameVertex {
     @location(2) @interpolate(flat) veil: f32,
     // How high the flames are, 0 to 1.
     @location(3) @interpolate(flat) high: f32,
+    // How big they are, next to a campfire's, and whether they're in the player's hand.
+    @location(4) @interpolate(flat) size_and_held: vec2f,
 }
 
 // `corner` is which corner of the box it is: 0 or 1 along each axis. In w, it's how high the flames are, 0 to 255.
 @vertex
-fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u) -> FlameVertex {
+fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u, @location(2) size_and_held: vec4f) -> FlameVertex {
     var out: FlameVertex;
-    let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0;
+    let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0 * size_and_held.x;
+    out.size_and_held = size_and_held.xy;
     out.clip = globals.view_proj * vec4f(pos, 1.0);
     out.from_eye = pos - globals.eye;
     out.block = block;
@@ -591,8 +604,9 @@ fn flame_color(heat: f32) -> vec3f {
 @fragment
 fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     // In voxels, all along.
-    let start = (globals.eye - in.block) * 16.0;
-    let ray = in.from_eye * 16.0;
+    let voxels = 16.0 / in.size_and_held.x;
+    let start = (globals.eye - in.block) * voxels;
+    let ray = in.from_eye * voxels;
     let inverse = 1.0 / select(ray, vec3f(1e-5), abs(ray) < vec3f(1e-5));
     let sides = min((FLAMES_FROM - start) * inverse, (FLAMES_TO - start) * inverse);
     var t = max(max(sides.x, max(sides.y, sides.z)), 0.0);
@@ -601,7 +615,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     for (var i = 0; i < 4; i++) {
         depth = min(depth, textureLoad(depths, vec2i(in.clip.xy), i));
     }
-    let end = min(in.clip.z / max(depth, 1e-7), 1.0);
+    let end = select(min(in.clip.z / max(depth, 1e-7), 1.0), 1.0, in.size_and_held.y > 0.5);
 
     let seed = vec3i(i32(in.block.x) * 37 & 1023, 0, i32(in.block.z) * 37 & 1023);
     let way = sign(inverse);
@@ -642,14 +656,16 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let pixel = floor(in.uv * 8.0);
     let lump = hash(pixel + 0.5) * 0.35;
     let thick = clamp(1.15 - length((pixel + 0.5) / 4.0 - 1.0) - lump, 0.0, 1.0);
-    let level = in.level * in.level;
+    let fire = fire_level(in.level.y, in.from_eye);
+    let level = vec2f(in.level.x * in.level.x, fire * fire);
     let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
     return vec4f(add_fog(SMOKE * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
 }
 
 @fragment
 fn rain_fragment(in: BlockVertex) -> @location(0) vec4f {
-    let level = in.level * in.level;
+    let fire = fire_level(in.level.y, in.from_eye);
+    let level = vec2f(in.level.x * in.level.x, fire * fire);
     let light = mix(DARKNESS, SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
     return vec4f(add_fog(vec3f(0.62, 0.68, 0.75) * light, in.from_eye, in.level.x, in.veil), in.alpha);
 }
