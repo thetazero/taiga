@@ -32,7 +32,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3) -> Vec<Vertex> {
             hang(&mut out, stored, p, along_x, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.
-            fill(&mut out, stored, p, Lit { shade, level: lights.at(above.as_vec3() + 0.5) });
+            let lit = Lit { shade, level: lights.at(above.as_vec3() + 0.5) };
+            fill(&mut out, stored, p, lit, |v| p.as_vec3() + v);
         }
     }
     out
@@ -171,8 +172,9 @@ fn add_piece(out: &mut Vec<Vertex>, item: Item, patch: Patch, half: Vec3, lit: L
     }
 }
 
-fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
-    let bottom = p.as_vec3() + Vec3::new(0.5, BOTTOM, 0.5);
+/// From the corner of the crate; `place` puts it in the world. `p` is what makes it look different from others.
+pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let bottom = Vec3::new(0.5, BOTTOM, 0.5);
     // -0.5 to 0.5.
     let random = |seed: u32, i: u32| hash01(seed + i, p.x * 31 + p.y, p.z) - 0.5;
     // The middle of a place in a row of them, from the middle of the crate.
@@ -193,7 +195,7 @@ fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
                 let half = Vec3::new(size.x * pitch, height, size.z * pitch) / 2.0;
                 // Darker deep down.
                 let lit = lit.times(0.75 + 0.2 * layers as f32 / high as f32 + random(0x7000, i) * 0.3);
-                add_piece(out, item, patch, half, lit, |v| at + turn * v);
+                add_piece(out, item, patch, half, lit, |v| place(at + turn * v));
             }
         }
         Lying::Flat { row, high, size } => {
@@ -221,7 +223,7 @@ fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
                 // Mushrooms are at the bottom left of their pictures.
                 let is_mushroom = matches!(item, Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom);
                 let middle = if is_mushroom { Vec3::new(-0.06, -0.19, 0.0) } else { Vec3::ZERO };
-                model.paint(out, lit, |v| at + turn * ((v - middle) * scale));
+                model.paint(out, lit, |v| place(at + turn * ((v - middle) * scale)));
             }
         }
         Lying::Stacked { row, high, deep, size } => {
@@ -237,7 +239,7 @@ fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
                 let turn = Mat3::from_rotation_y(random(0x1000, i) * if deep == 1 { 0.04 } else { 0.3 });
                 let lit = lit.times(0.92 + random(0x2000, i) * 0.16);
                 let scale = size / (lay * model.size).abs();
-                model.paint(out, lit, |v| at + turn * (lay * v * scale));
+                model.paint(out, lit, |v| place(at + turn * (lay * v * scale)));
             }
         }
     }

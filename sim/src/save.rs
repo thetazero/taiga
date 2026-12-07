@@ -8,9 +8,10 @@ use crate::drops::Drop;
 use crate::ecology::Roamer;
 use crate::food::{Batch, Hung, Stored};
 use crate::item::Item;
+use crate::sleds::Loaded;
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, FELL, FROZE, STARVED};
-use crate::{Block, ChunkPos, Crop, FallingTree, Land, Notch, Player, Sim, World, day};
+use crate::{Block, ChunkPos, Crop, FallingTree, Land, Notch, Player, Sim, Sled, World, day};
 use glam::{IVec3, Vec2, Vec3};
 use std::fmt::Write;
 use std::sync::Arc;
@@ -83,6 +84,22 @@ impl Sim {
             if let Some(hung) = s.hung {
                 let covered = u8::from(hung == Hung::UnderRoof);
                 line(format_args!("hung {} {} {} {} {covered}", p.x, p.y, p.z, s.dried));
+            }
+        }
+        for s in &self.sleds {
+            let p = s.pos;
+            line(format_args!("sled {} {} {} {} {}", p.x, p.y, p.z, s.yaw, u8::from(s.pulled)));
+            for (i, loaded) in s.crates.iter().enumerate() {
+                let Some(loaded) = loaded else { continue };
+                line(format_args!("sled_crate {i}"));
+                let Some(stored) = &loaded.stored else { continue };
+                let room = stored.room.map_or("-".into(), |t| t.to_string());
+                for b in stored.pile.batches() {
+                    line(format_args!("sled_stored {i} {room} {} {} {}", b.rot, b.count, stored.item.name()));
+                }
+                for worn in &stored.worn {
+                    line(format_args!("sled_worn {i} {worn}"));
+                }
             }
         }
         for d in &self.drops {
@@ -363,6 +380,34 @@ impl Sim {
                 let stored = self.crates.get_mut(&p)?;
                 stored.dried = Some(dried).filter(|d| (0.0..=1.0).contains(d))?;
                 stored.hung = Some(if covered > 0.0 { Hung::UnderRoof } else { Hung::InTheOpen });
+            }
+            "sled" => {
+                let [x, y, z, yaw, pulled] = numbers(rest)?[..] else { return None };
+                let sled = Sled::at(Vec3::new(x, y, z), yaw);
+                self.sleds.push(Sled { pulled: pulled > 0.0, ..sled });
+            }
+            // Of the last sled.
+            "sled_crate" => {
+                let i: usize = rest.parse().ok()?;
+                *self.sleds.last_mut()?.crates.get_mut(i)? = Some(Loaded::default());
+            }
+            "sled_stored" => {
+                let [i, room, rest] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
+                let room = if room == "-" { None } else { Some(numbers(room)?[0]) };
+                let (batch, item) = batch(rest)?;
+                let loaded = self.sleds.last_mut()?.crates.get_mut(i.parse::<usize>().ok()?)?.as_mut()?;
+                let stored = loaded.stored.get_or_insert_with(|| Stored { room, ..Stored::new(item) });
+                if stored.item != item {
+                    return None;
+                }
+                stored.pile.add(batch);
+            }
+            "sled_worn" => {
+                let (i, worn) = rest.split_once(' ')?;
+                let loaded = self.sleds.last_mut()?.crates.get_mut(i.parse::<usize>().ok()?)?.as_mut()?;
+                let stored = loaded.stored.as_mut()?;
+                let durability = stored.item.durability()?;
+                stored.worn.push(worn.parse().ok().filter(|&n| n < durability)?);
             }
             "dropped" => {
                 let [x, y, z, rot, count, name] = rest.splitn(6, ' ').collect::<Vec<_>>()[..] else { return None };

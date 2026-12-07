@@ -389,7 +389,7 @@ fn vitals(ui: &mut Painter, sim: &Sim) {
 /// never quite full.
 fn weight(ui: &mut Painter, sim: &Sim, y: f32) {
     let (left, notch, width) = (66.0, 20.0, 70.0);
-    let slows = sim.inventory.slows();
+    let slows = sim.slows();
     let color = match slows {
         s if s >= 0.5 => RED,
         s if s > 0.0 => YELLOW,

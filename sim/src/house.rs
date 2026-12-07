@@ -6,7 +6,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::Weather;
 use crate::generate::{self, TREE_CELL, WATER_LEVEL};
 use crate::land::generate_on;
-use crate::{Block, Drop, Player, Sim, World};
+use crate::{Block, Drop, Player, Sim, Sled, World};
 use glam::{IVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -561,6 +561,10 @@ impl House {
             let mut new = Drop::at(drop.item, drop.batch, self.to_place(spot, drop.pos));
             new.worn = drop.worn;
             sim.drops.push(new);
+        }
+        for sled in old.sleds.iter().filter(|s| here(&s.cell())) {
+            let yaw = sled.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
+            sim.sleds.push(Sled { crates: sled.crates.clone(), ..Sled::at(self.to_place(spot, sled.pos), yaw) });
         }
         let near = |p: IVec3| {
             let around = (self.min.0 - SIZE..=self.max.0 + SIZE, self.min.1 - SIZE..=self.max.1 + SIZE);

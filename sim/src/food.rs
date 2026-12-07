@@ -2,6 +2,7 @@
 //! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
 //! Hides hang there too.
 
+use crate::sleds::SledPart;
 use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Sim, TORCH};
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
@@ -222,6 +223,15 @@ pub struct Stored {
     pub worn: Vec<u32>,
 }
 
+/// What things are stored in.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Holder {
+    /// A crate or a rack.
+    Block(IVec3),
+    /// Which crate on which sled.
+    Sled(usize, usize),
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Hung {
     UnderRoof,
@@ -353,6 +363,14 @@ impl Sim {
             }
             block.is_none_or(Block::holds_things)
         });
+        for sled in &mut self.sleds {
+            let p = sled.cell();
+            for stored in sled.crates.iter_mut().flatten().filter_map(|l| l.stored.as_mut()) {
+                let outdoors = weather.at(p.as_vec3()).temperature;
+                let temperature = stored.temperature(p, world.at(p).is_some(), heat, fires, outdoors);
+                stored.pile.spoil(stored.item, temperature, dt);
+            }
+        }
         for drop in &mut self.drops {
             let room = heat.room_temperature(drop.pos.floor().as_ivec3());
             drop.spoil(room.unwrap_or(weather.outdoors(drop.pos)), dt);
@@ -373,16 +391,52 @@ impl Sim {
         true
     }
 
+    fn stored_in(&self, holder: Holder) -> Option<&Stored> {
+        match holder {
+            Holder::Block(p) => self.crates.get(&p),
+            Holder::Sled(i, n) => self.sleds.get(i)?.crates[n].as_ref()?.stored.as_ref(),
+        }
+    }
+
+    /// How much is in there.
+    pub(crate) fn count_in(&self, holder: Holder) -> u32 {
+        self.stored_in(holder).map_or(0, |s| s.pile.count())
+    }
+
+    /// Take everything out, to put it back with `put_stored`.
+    fn take_all(&mut self, holder: Holder) -> Option<Stored> {
+        match holder {
+            Holder::Block(p) => self.crates.remove(&p),
+            Holder::Sled(i, n) => self.sleds.get_mut(i)?.crates[n].as_mut()?.stored.take(),
+        }
+    }
+
+    fn put_stored(&mut self, holder: Holder, stored: Stored) {
+        if stored.pile.count() == 0 {
+            return;
+        }
+        match holder {
+            Holder::Block(p) => {
+                self.crates.insert(p, stored);
+            }
+            Holder::Sled(i, n) => {
+                if let Some(loaded) = &mut self.sleds[i].crates[n] {
+                    loaded.stored = Some(stored);
+                }
+            }
+        }
+    }
+
     /// Put what's in hand in a crate or on a rack: of tools, only that one. Returns whether it's for that, even if it's full.
-    pub(crate) fn store(&mut self, p: IVec3) -> bool {
+    pub(crate) fn store(&mut self, holder: Holder) -> bool {
         let Some(held) = self.inventory.held() else { return false };
         // It goes out.
         let item = if held == LIT_TORCH { TORCH } else { held };
-        let on_rack = self.world.at(p) == Some(Block::Rack);
-        if (on_rack && !item.can_hang()) || self.crates.get(&p).is_some_and(|s| s.item != item) {
+        let on_rack = matches!(holder, Holder::Block(p) if self.world.at(p) == Some(Block::Rack));
+        if (on_rack && !item.can_hang()) || self.stored_in(holder).is_some_and(|s| s.item != item) {
             return false;
         }
-        let stored = self.crates.entry(p).or_insert_with(|| Stored::new(item));
+        let mut stored = self.take_all(holder).unwrap_or_else(|| Stored::new(item));
         let room = if on_rack { RACK_HOLDS.saturating_sub(stored.pile.count()) } else { stored.room() };
         if room > 0 {
             let worn = self.inventory.take_wear(held);
@@ -391,6 +445,7 @@ impl Sim {
             }
             stored.add_wear(worn);
         }
+        self.put_stored(holder, stored);
         true
     }
 
@@ -399,30 +454,30 @@ impl Sim {
         if self.animal_in_reach().is_some() {
             return None;
         }
+        if let Some((i, SledPart::Crate(n))) = self.sled_in_reach() {
+            return Some((Block::Crate, self.stored_in(Holder::Sled(i, n))?));
+        }
         let p = self.target()?.pos;
         let block = self.world.at(p).filter(|b| b.holds_things() && self.world.buried(p) < 8)?;
         Some((block, self.crates.get(&p)?))
     }
 
     /// Remove a piece of what's in a crate or on a rack, the oldest.
-    pub(crate) fn lose_stored(&mut self, p: IVec3) {
-        let Some(stored) = self.crates.get_mut(&p) else { return };
-        stored.pile.take(1);
-        if stored.pile.count() == 0 {
-            self.crates.remove(&p);
+    pub(crate) fn lose_stored(&mut self, holder: Holder) {
+        if let Some(mut stored) = self.take_all(holder) {
+            stored.pile.take(1);
+            self.put_stored(holder, stored);
         }
     }
 
     /// Take this much out of a crate or off a rack, and all that's gone bad. Tools are taken one by one. Returns whether there was any.
-    pub(crate) fn take_stored(&mut self, p: IVec3, count: u32) -> bool {
-        let Some(stored) = self.crates.get_mut(&p) else { return false };
+    pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
+        let Some(mut stored) = self.take_all(holder) else { return false };
         let count = if stored.item.is_tool() { 1 } else { count };
         // The bad food is the oldest, so it comes out first.
         let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
         let (item, worn) = (stored.item, stored.take_wear());
-        if stored.pile.count() == 0 {
-            self.crates.remove(&p);
-        }
+        self.put_stored(holder, stored);
         for batch in taken {
             let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { Item::Rotten } else { item };
             if !self.inventory.pick_up(becomes, batch, worn) {
