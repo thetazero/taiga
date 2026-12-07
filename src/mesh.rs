@@ -653,7 +653,7 @@ fn add_crate(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let (boards, posts) = (textures::layer(Block::Planks, 0), textures::layer(Block::SpruceLog, 0));
     // Not quite at the edge, where the sides of snow are.
     let (a, b, thick) = (0.03, 0.97, 0.08);
-    add([a + 0.01, 0.7, a + 0.01], [b - 0.01, crates::BOTTOM, b - 0.01], boards, 0.75);
+    add([a + 0.01, 0.5, a + 0.01], [b - 0.01, crates::BOTTOM, b - 0.01], boards, 0.75);
     for (from, to) in [(a, a + thick), (b - thick, b)] {
         add([from, 0.0, a], [to, 0.97, b], boards, 1.0);
         add([a + thick, 0.0, from], [b - thick, 0.97, to], boards, 1.0);
