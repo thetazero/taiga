@@ -197,6 +197,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [150, 0, 0, (pain * 110.0) as u8]);
     }
     vitals(&mut ui, sim);
+    air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     hotbar(&mut ui, sim, &layout, open, stored.is_none());
     if let Some((block, stored)) = stored {
@@ -381,6 +382,16 @@ fn vitals(ui: &mut Painter, sim: &Sim) {
         ui.rect(66.0, y, 70.0, 8.0, [0, 0, 0, 160]);
         ui.rect(66.0, y, (70.0 * value / 100.0).ceil(), 8.0, color);
     }
+}
+
+/// How warm the air around the player is, in the top right corner.
+fn air(ui: &mut Painter, sim: &Sim) {
+    // A whole number, so that it's never -0.
+    let text = format!("{}°C", sim.heat.air().round() as i32);
+    let width = text.chars().count() as f32 * LETTER;
+    let x = ui.size.x - width - 11.0;
+    ui.rect(x - 5.0, 6.0, width + 10.0, 18.0, SHADE);
+    ui.text(x, 11.0, &text, WHITE);
 }
 
 /// A slot and the gap after it.
