@@ -143,7 +143,9 @@ impl World {
         let (in_x, in_z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
         let stops = |y: i32| {
             let block = chunk.get(in_x, y, in_z);
-            !lets_snow_by(block) || (block.stands_in_snow() && self.buried(IVec3::new(x, y, z)) > 0)
+            // Mostly it's air, and this is called a lot.
+            block != Block::Air
+                && (!lets_snow_by(block) || (block.stands_in_snow() && self.buried(IVec3::new(x, y, z)) > 0))
         };
         (0..HEIGHT).rev().find(|&y| stops(y)).unwrap_or(0)
     }
