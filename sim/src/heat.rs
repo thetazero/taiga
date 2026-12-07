@@ -22,8 +22,10 @@ const CHOKING: f32 = 0.5;
 /// How thick the smoke that rises from a fire is, and how high it stays that thick, in blocks.
 const RISING_SMOKE: f32 = 0.5;
 const SMOKE_RISES: i32 = 4;
-/// What a fire gives off, per second.
+/// The heat that a fire gives off, per second, and a torch, and the player. Animals are in `Kind::heat`.
 const FIRE_HEAT: f32 = 700.0;
+pub(crate) const TORCH_HEAT: f32 = 50.0;
+pub(crate) const PLAYER_HEAT: f32 = 20.0;
 /// However many fires, no room gets warmer.
 const MAX_ROOM_TEMPERATURE: f32 = 24.0;
 /// How far an open fire can be felt, in blocks, and how much warmer it is right next to it.
@@ -273,8 +275,8 @@ pub struct Room {
     pub holes: Vec<(IVec3, IVec3)>,
     /// Those with flames.
     pub fires: usize,
-    /// How many fires its heat comes from. Those that are fading count for less.
-    heated: f32,
+    /// What fires, torches, the player and animals in it give off, per second.
+    heat: f32,
     pub temperature: f32,
     /// How much smoke is in it, in blocks of air.
     smoke: f32,
@@ -309,11 +311,11 @@ impl Room {
         self.smoke = (self.smoke + made).min(most.max(self.smoke - SMOKE_CLEARS * dt));
     }
 
-    /// Heat the air, by fires and by what's around it. The blocks around get the opposite of that in their sweep.
+    /// Heat the air, by what gives off heat in it and by what's around it. The blocks around get the opposite of that in their sweep.
     fn sweep(&mut self, world: &World, blocks: &Blocks, weather: &Weather) {
         let mass = AIR_MASS * self.cells.len() as f32;
         // Solved for the temperature afterwards, because air changes too fast to go by the one before.
-        let (mut heat, mut loss) = (mass * self.temperature + self.heated * FIRE_HEAT * SWEEP, mass);
+        let (mut heat, mut loss) = (mass * self.temperature + self.heat * SWEEP, mass);
         for &p in &self.cells {
             for side in SIDES {
                 let next = p + side;
@@ -359,7 +361,7 @@ fn survey(world: &World, start: IVec3) -> Option<Room> {
     while let Some(p) = queue.pop_front() {
         let here = world.at(p)?;
         room.fires += usize::from(here.has_flames());
-        room.heated += here.fire();
+        room.heat += FIRE_HEAT * here.fire();
         for side in SIDES {
             let next = p + side;
             if material(world.at(next)?).is_some() {
@@ -383,9 +385,18 @@ fn survey(world: &World, start: IVec3) -> Option<Room> {
     (open as f32 <= MAX_OPEN * (open + walls) as f32).then_some(room)
 }
 
+/// What gives off heat, besides fires.
+pub(crate) struct Warm {
+    pub pos: IVec3,
+    /// How much, per second.
+    pub heat: f32,
+    /// Burrows aren't simulated just because something lives there: there are too many.
+    pub in_burrow: bool,
+}
+
 /// How warm it is where the player is, and why.
 pub struct Heat {
-    /// Those with the player or a fire in them, and those still warm from that.
+    /// Those with the player, or anything else that gives off heat, in them, and those still warm from that.
     rooms: Vec<Room>,
     blocks: Blocks,
     /// The player's, in `rooms`.
@@ -472,6 +483,7 @@ impl Heat {
         world: &World,
         head: IVec3,
         fires: impl Iterator<Item = IVec3> + Clone,
+        warm: &[Warm],
         weather: &Weather,
         dt: f32,
     ) {
@@ -497,6 +509,17 @@ impl Heat {
         self.place = find(head, &mut rooms);
         for start in fires.clone().filter(|&f| world.at(f).is_some()).chain(left) {
             find(start, &mut rooms);
+        }
+        let (in_burrows, elsewhere): (Vec<&Warm>, Vec<_>) = warm.iter().partition(|w| w.in_burrow);
+        for w in elsewhere.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
+            if let Some(i) = find(w.pos, &mut rooms) {
+                rooms[i].heat += w.heat;
+            }
+        }
+        for w in in_burrows {
+            if let Some(room) = rooms.iter_mut().find(|r| r.cells.contains(&w.pos)) {
+                room.heat += w.heat;
+            }
         }
         self.blocks.cover(world, &rooms, weather);
         for room in &mut rooms {
