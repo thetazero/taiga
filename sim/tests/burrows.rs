@@ -173,7 +173,7 @@ fn hibernating_animals_sleep_by_day() {
 }
 
 #[test]
-fn rats_tunnel_into_a_pantry_unless_its_floor_is_hard() {
+fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
     for (floor, gets_in) in [(Block::Dirt, true), (Block::Planks, false), (Block::Stone, false)] {
         let mut sim = new(NIGHT);
         let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
@@ -198,9 +198,42 @@ fn rats_tunnel_into_a_pantry_unless_its_floor_is_hard() {
         let pos = middle.as_vec3() + Vec3::new(6.5, 0.0, 0.5);
         sim.animals.all.push(Animal::at(Kind::Rat, pos));
         wait(&mut sim, 60);
-        let rat = sim.animals.all[0].pos - middle.as_vec3();
-        let inside = (-1.0..2.0).contains(&rat.x) && (-1.0..2.0).contains(&rat.z) && rat.y > -1.1;
-        assert_eq!(inside, gets_in, "{floor:?} {rat}");
+        let left = sim.crates.get(&middle).map_or(0, |s| s.pile.count());
+        assert_eq!(left < 5, gets_in, "{floor:?} {left}");
         assert!(floor == Block::Dirt || (0..3).all(|x| sim.world.at(middle + IVec3::new(x, -1, 0)) == Some(floor)));
+    }
+}
+
+#[test]
+fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
+    for (item, food, eats) in [
+        (Item::Meat(Meat::Game, Cure::Dried), 0.45, true),
+        (Item::Grain, 0.45, true),
+        (Item::Grain, 1.0, false),
+        (Item::Hide, 0.45, false),
+    ] {
+        let mut sim = new(NIGHT);
+        let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
+        for (x, z) in (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
+            for y in -4..10 {
+                // Planks all around the crate, which is nearer.
+                let pantry = IVec3::new(x - 3, y - 1, z).abs().max_element() <= 1;
+                let block = if y < 0 { Block::Dirt } else { Block::Air };
+                sim.world.set(middle + IVec3::new(x, y, z), if pantry { Block::Planks } else { block });
+            }
+        }
+        let (store, lies) = (middle + IVec3::new(3, 1, 0), middle.as_vec3() + Vec3::new(-2.9, 0.1, 0.9));
+        sim.world.set(store, Block::Crate);
+        let stored = format!("stored {} {} {} - 0 5 {}", store.x, store.y, store.z, Item::Grain.name());
+        let dropped = format!("dropped {} {} {} 0 3 {}", lies.x, lies.y, lies.z, item.name());
+        let mut sim = Sim::load(&sim.save().replace("\nend", &format!("\n{stored}\n{dropped}\nend")), 3).unwrap();
+        sim.animals.spawning = false;
+        let mut rat = Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(6.5, 0.0, 0.5));
+        rat.food = food;
+        sim.animals.all.push(rat);
+        wait(&mut sim, 60);
+        let left: u32 = sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum();
+        assert_eq!(left < 3, eats, "{item:?} {food} {left}");
+        assert_eq!(sim.crates[&store].pile.count(), 5);
     }
 }

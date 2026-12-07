@@ -12,7 +12,7 @@ use crate::item::{Cure, Item, Meat};
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
-use crate::{Block, ChunkPos, Material, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Drop, Material, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -77,9 +77,13 @@ const ASLEEP_HEARS: f32 = 0.5;
 const BURROW_HEARS: f32 = 0.25;
 /// How near wolves scare prey, in blocks.
 pub(crate) const FEARS_WOLF: f32 = 9.0;
-/// How far off rats smell food that's stored, in blocks, and ticks between looking for a way to it.
-const SMELLS_STORES: f32 = 20.0;
+/// How far off rats smell food that's stored or lies around, in blocks, and ticks between looking for a way to it.
+const SMELLS_FOOD: f32 = 20.0;
 const RAID_TICKS: u32 = 180;
+/// About how long one takes to eat a piece, in seconds, how full that makes it, and from how far off it eats.
+const EATS_FOOD: f32 = 6.0;
+const FOOD_FEEDS: f32 = 0.1;
+const FOOD_REACH: f32 = 0.8;
 /// Seconds from an animal's death until only its meat is left.
 pub const DYING: f32 = 2.0;
 
@@ -685,7 +689,7 @@ impl Sim {
         let speed = if animal.fear > 0.0 { animal.kind.speed() } else { 1.5 };
         let leaving = self.turn_out(animal, speed);
         let idle = animal.fear <= 0.0 && crop.is_none() && leaving.is_none();
-        let raid = if idle && animal.kind == Kind::Rat { self.raid(animal) } else { None };
+        let raid = if idle && animal.kind == Kind::Rat && animal.food < FULL { self.raid(animal) } else { None };
         let random = &mut self.animals.random;
         let meal = if idle && raid.is_none() { animal.meal(&self.world) } else { None };
         let wanted = if let Some(wanted) = leaving.or(raid) {
@@ -732,36 +736,51 @@ impl Sim {
         animal.step(&self.world, wanted, true);
     }
 
-    /// Find the ways of rats to the stored food that's nearest to one.
+    /// Find the ways of rats to the food that's nearest to each.
     fn plan_raids(&mut self) {
-        let rats = self.animals.living().filter(|a| a.kind == Kind::Rat && !a.asleep);
+        let rats = self.animals.living().filter(|a| a.kind == Kind::Rat && !a.asleep && a.food < FULL);
         let rats: Vec<_> = rats.map(|a| a.pos).collect();
-        let distance = |p: &IVec3| {
-            let from = p.as_vec3() + 0.5;
-            rats.iter().map(|r| r.distance(from)).fold(f32::MAX, f32::min)
-        };
-        let stores = self.crates.keys().map(|p| (*p, distance(p))).filter(|s| s.1 < SMELLS_STORES);
-        self.animals.raids = match stores.min_by(|a, b| a.1.total_cmp(&b.1)) {
-            Some((store, _)) => {
-                let near = |r: &Vec3| r.distance(store.as_vec3()) < SMELLS_STORES;
-                let rats: Vec<_> = rats.into_iter().filter(near).collect();
-                Paths::to_food(&self.world, store, &rats)
-            }
-            None => Paths::default(),
-        };
+        let smelled = |from: Vec3| rats.iter().any(|r| r.distance(from) < SMELLS_FOOD);
+        let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
+        let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
+        let food: HashSet<_> = stores.chain(lying).filter(|p| smelled(p.as_vec3() + 0.5)).collect();
+        let near = |r: &Vec3| food.iter().any(|p| r.distance(p.as_vec3() + 0.5) < SMELLS_FOOD);
+        let rats: Vec<_> = rats.iter().copied().filter(near).collect();
+        self.animals.raids = if food.is_empty() { Paths::default() } else { Paths::to_food(&self.world, &food, &rats) };
     }
 
-    /// Get to food that's stored, if there's a way: how a rat moves. It digs through ground.
+    /// Get to food and eat it, if there's a way: how a rat moves. It digs through ground.
     fn raid(&mut self, rat: &mut Animal) -> Option<Vec3> {
         // Over an edge, it goes on to where it was going.
         rat.next = match self.animals.raids.next(rat.pos) {
             Some(next) => Some((next, 0.0)),
             None => rat.next.map(|(next, time)| (next, time + TICK)).filter(|n| n.1 < 1.5),
         };
-        let next = rat.next?.0;
-        let to = (next.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - rat.pos).with_y(0.0);
-        if self.crates.contains_key(&next) {
+        let next = rat.next.map(|n| n.0);
+        let here = (rat.pos + Vec3::Y * 0.1).floor().as_ivec3();
+        let in_reach = |d: &Drop| d.is_food() && (d.cell() == here || Some(d.cell()) == next);
+        if let Some(i) = self.drops.iter().position(in_reach) {
+            let to = (self.drops[i].pos - rat.pos).with_y(0.0);
+            if to.length() > FOOD_REACH {
+                return Some(to.normalize_or_zero() * 2.0);
+            }
             rat.turn_to(to);
+            if self.finishes_piece(rat) {
+                self.drops[i].batch.count -= 1;
+                if self.drops[i].batch.count == 0 {
+                    self.drops.remove(i);
+                }
+            }
+            return Some(Vec3::ZERO);
+        }
+        let next = next?;
+        let to = (next.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - rat.pos).with_y(0.0);
+        if self.crates.get(&next).is_some_and(|s| s.item.keeps().is_some()) {
+            rat.turn_to(to);
+            if self.finishes_piece(rat) {
+                self.lose_stored(next);
+                self.block_noise(Sound::Dig, Block::Crate, next);
+            }
             return Some(Vec3::ZERO);
         }
         let blocked = self.world.at(next).is_some_and(Block::is_solid) || self.world.buried(next) == 8;
@@ -769,6 +788,15 @@ impl Sim {
             return Some(Vec3::ZERO);
         }
         Some(to.normalize_or_zero() * 2.0)
+    }
+
+    /// Whether a rat that's eating is done with a piece of food, which then feeds it.
+    fn finishes_piece(&mut self, rat: &mut Animal) -> bool {
+        let done = self.animals.random.next() < TICK / EATS_FOOD;
+        if done {
+            rat.food = (rat.food + FOOD_FEEDS).min(1.0);
+        }
+        done
     }
 
     /// Returns which prey it bit, if it did.
