@@ -1,4 +1,4 @@
-//! Puts together what's heard: sounds from where they are, and the wind.
+//! Puts together what's heard: sounds from where they are, the wind and the rain.
 
 use crate::sounds::{Filter, RATE, Random};
 use glam::{IVec3, Vec3};
@@ -30,6 +30,9 @@ pub struct Scene {
     pub yaw: f32,
     /// 0 to 1, where a storm is 1.
     pub wind: f32,
+    /// 0 to 1, and whether it's heard from under a roof.
+    pub rain: f32,
+    pub under_roof: bool,
     pub fires: [Option<IVec3>; FIRES],
     pub silent: bool,
 }
@@ -165,6 +168,41 @@ impl Wind {
     }
 }
 
+struct Rain {
+    random: Random,
+    /// They follow what the scene says, so that nothing changes at once.
+    strength: f32,
+    muffled: f32,
+    /// For each ear.
+    filters: [Filter; 2],
+}
+
+impl Rain {
+    fn new() -> Self {
+        Self { random: Random::new(0x4A17), strength: 0.0, muffled: 0.0, filters: Default::default() }
+    }
+
+    fn mix(&mut self, scene: &Scene, rate: f32, out: &mut [[f32; 2]]) {
+        let towards = 1.0 - (-(out.len() as f32) / rate / 0.5).exp();
+        self.strength += (scene.rain - self.strength) * towards;
+        self.muffled += (f32::from(u8::from(scene.under_roof)) - self.muffled) * towards;
+        if self.strength < 0.001 {
+            return;
+        }
+        // A roof only lets the low part of it through.
+        for filter in &mut self.filters {
+            filter.tune(rate, 2600.0 - 1900.0 * self.muffled, 0.6);
+        }
+        let gain = 0.16 * self.strength;
+        for frame in out {
+            for (x, filter) in frame.iter_mut().zip(&mut self.filters) {
+                let [low, band, high] = filter.split(self.random.next());
+                *x += (low * 0.6 + band * 0.5 + high * 0.35 * (1.0 - self.muffled)) * gain;
+            }
+        }
+    }
+}
+
 pub struct Mixer {
     /// Frames per second.
     rate: f32,
@@ -172,6 +210,7 @@ pub struct Mixer {
     fire: Arc<[f32]>,
     voices: Vec<Voice>,
     wind: Wind,
+    rain: Rain,
     /// How loud all of it is.
     volume: f32,
     block: [[f32; 2]; BLOCK],
@@ -183,7 +222,17 @@ impl Mixer {
     pub fn new(rate: f32, fire: Arc<[f32]>) -> Self {
         let scene = Scene { silent: true, ..Scene::default() };
         let voices = Vec::with_capacity(VOICES + FIRES);
-        Self { rate, scene, fire, voices, wind: Wind::new(), volume: 0.0, block: [[0.0; 2]; BLOCK], given: BLOCK }
+        Self {
+            rate,
+            scene,
+            fire,
+            voices,
+            wind: Wind::new(),
+            rain: Rain::new(),
+            volume: 0.0,
+            block: [[0.0; 2]; BLOCK],
+            given: BLOCK,
+        }
     }
 
     pub fn tell(&mut self, message: Message) {
@@ -233,9 +282,10 @@ impl Mixer {
         if self.given == BLOCK {
             self.given = 0;
             self.block = [[0.0; 2]; BLOCK];
-            let Self { scene, rate, block, voices, wind, .. } = self;
+            let Self { scene, rate, block, voices, wind, rain, .. } = self;
             voices.retain_mut(|voice| voice.mix(scene, *rate, block));
             wind.mix(scene, *rate, block);
+            rain.mix(scene, *rate, block);
         }
         let volume = if self.scene.silent { 0.0 } else { 1.0 };
         self.volume += (volume - self.volume) * (12.0 / self.rate);
@@ -249,7 +299,15 @@ impl Mixer {
 mod tests {
     use super::*;
 
-    const SCENE: Scene = Scene { ears: Vec3::ZERO, yaw: 0.0, wind: 0.0, fires: [None; FIRES], silent: false };
+    const SCENE: Scene = Scene {
+        ears: Vec3::ZERO,
+        yaw: 0.0,
+        wind: 0.0,
+        rain: 0.0,
+        under_roof: false,
+        fires: [None; FIRES],
+        silent: false,
+    };
 
     /// How loud each ear hears a scene, once it has settled.
     fn loudness(scene: Scene) -> [f32; 2] {
@@ -283,6 +341,14 @@ mod tests {
         let (calm, storm) = (wind(0.0), wind(1.0));
         assert!(calm > 0.001);
         assert!(storm > 5.0 * calm, "{storm} {calm}");
+    }
+
+    #[test]
+    fn roofs_muffle_rain() {
+        let [dry, _] = loudness(SCENE);
+        let [out, _] = loudness(Scene { rain: 1.0, ..SCENE });
+        let [under, _] = loudness(Scene { rain: 1.0, under_roof: true, ..SCENE });
+        assert!(out > 1.5 * under && under > 1.2 * dry, "{out} {under} {dry}");
     }
 
     #[test]

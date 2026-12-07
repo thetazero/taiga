@@ -7,6 +7,7 @@ use crate::flames;
 use crate::hud;
 use crate::light::{self, Lights};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
+use crate::rain;
 use crate::smoke;
 use crate::textures;
 use crate::{animals, crates, drops, hand, trees};
@@ -29,6 +30,8 @@ const WEATHER_SPACING: f32 = 256.0;
 /// How much darker it gets under clouds, and in a storm besides.
 const CLOUDS_DARKEN: f32 = 0.2;
 const STORM_DARKENS: f32 = 0.2;
+/// How much of what snow would hide, rain does.
+const RAIN_VEIL: f32 = 0.4;
 /// Seconds until the ripples on water repeat. The shader knows this too.
 const RIPPLE_PERIOD: f64 = 64.0;
 const MESH_THREADS: usize = 4;
@@ -59,8 +62,8 @@ pub struct Camera {
     pub daylight: Vec3,
     /// How much daylight there is where the eye is, 0 to 1.
     pub outdoors: f32,
-    /// How hard it's snowing, 0 to 1.
-    pub snowfall: f32,
+    /// How thick the snow or rain in the air is, 0 to 1.
+    pub veil: f32,
     /// How overcast it is, 0 to 1.
     pub clouds: f32,
     pub indoors: bool,
@@ -75,6 +78,7 @@ pub struct Camera {
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
     pub flames: Vec<Vertex>,
+    pub rain: Vec<Vertex>,
     pub smoke: Vec<Vertex>,
     /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
     pub in_smoke: f32,
@@ -102,7 +106,7 @@ impl Camera {
             daylight: daylight(sim.hour(), climate::winteriness(sim.time))
                 * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm),
             outdoors: lights.at(eye).sky,
-            snowfall: here.snowfall,
+            veil: veil(&here),
             clouds: here.clouds,
             indoors: sim.heat.room().is_some(),
             weather: WeatherMap::around(&weather, eye, sim.time + f64::from(t * TICK)),
@@ -112,6 +116,7 @@ impl Camera {
             cold: Cold::of_player(sim, t),
             flakes: flakes::paint(sim, lights, eye, t),
             flames: flames::paint(sim, eye),
+            rain: rain::paint(sim, lights, eye, t),
             smoke: smoke::paint(sim, lights, eye, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
@@ -140,12 +145,17 @@ impl Camera {
     }
 }
 
+/// How thick the snow or rain in the air is, 0 to 1.
+fn veil(weather: &climate::Local) -> f32 {
+    weather.snowfall + RAIN_VEIL * weather.rain
+}
+
 /// The weather around the eye.
 pub struct WeatherMap {
     corner: Vec3,
     /// How far clouds have drifted, in blocks.
     drift: f32,
-    /// How cloudy it is, how hard it's snowing and storming, and how dark the clouds are, each 0 to 1.
+    /// How cloudy it is, how thick snow or rain is, how hard it's storming, and how dark the clouds are, each 0 to 1.
     places: [[[u8; 4]; WEATHER_SIZE]; WEATHER_SIZE],
 }
 
@@ -157,7 +167,7 @@ impl WeatherMap {
             let p = corner + Vec3::new(x as f32, 0.0, z as f32) * WEATHER_SPACING;
             let there = weather.at(p.with_y(eye.y));
             let dark = smoothstep(0.0, 1.0, there.precipitation);
-            [there.clouds, there.snowfall, there.storm, dark].map(|v| (v * 255.0).round() as u8)
+            [there.clouds, veil(&there), there.storm, dark].map(|v| (v * 255.0).round() as u8)
         };
         let places = std::array::from_fn(|z| std::array::from_fn(|x| at(x, z)));
         Self { corner, drift: (time * climate::DRIFT) as f32, places }
@@ -205,7 +215,7 @@ struct Globals {
     breath: Vec4,
     /// How much leaves have turned, the texture that does, whether the eye is indoors, and clouds.
     season: Vec4,
-    /// Where the weather starts along x and z, how far clouds have drifted, and whether it snows anywhere in it.
+    /// Where the weather starts along x and z, how far clouds have drifted, and whether it rains or snows anywhere in it.
     weather_corner: Vec4,
 }
 
@@ -262,6 +272,7 @@ pub struct Renderer {
     held_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     flame_pipeline: wgpu::RenderPipeline,
+    rain_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     far_pipeline: wgpu::RenderPipeline,
@@ -325,6 +336,7 @@ impl Renderer {
             held_pipeline: pipelines.make(Kind::Held),
             water_pipeline: pipelines.make(Kind::Water),
             flame_pipeline: pipelines.make(Kind::Flame),
+            rain_pipeline: pipelines.make(Kind::Rain),
             smoke_pipeline: pipelines.make(Kind::Smoke),
             sky_pipeline: pipelines.make(Kind::Sky),
             far_pipeline: pipelines.make(Kind::Far),
@@ -490,7 +502,7 @@ impl Renderer {
             far_distance: far::DISTANCE,
             ember_layer: textures::EMBERS.into(),
             outdoors: camera.outdoors,
-            daylight: camera.daylight.extend(camera.snowfall),
+            daylight: camera.daylight.extend(camera.veil),
             ripples_and_leaves: Vec4::new(
                 camera.ripple_time,
                 camera.bareness,
@@ -525,6 +537,7 @@ impl Renderer {
 
         let flakes = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flakes);
         let flames = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flames);
+        let rain = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.rain);
         let smoke = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.smoke);
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
@@ -607,6 +620,8 @@ impl Renderer {
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
+            pass.set_pipeline(&self.rain_pipeline);
+            draw(&mut pass, &rain);
             pass.set_pipeline(&self.flame_pipeline);
             draw(&mut pass, &flames);
             pass.set_pipeline(&self.smoke_pipeline);
@@ -880,6 +895,7 @@ enum Kind {
     Held,
     Water,
     Flame,
+    Rain,
     Smoke,
     Sky,
     Far,
@@ -920,6 +936,7 @@ impl<'a> Pipelines<'a> {
             Kind::Held => ("held_vertex", "held_fragment"),
             Kind::Water => ("block_vertex", "water_fragment"),
             Kind::Flame => ("flame_vertex", "flame_fragment"),
+            Kind::Rain => ("block_vertex", "rain_fragment"),
             Kind::Smoke => ("block_vertex", "smoke_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
             Kind::Sky => ("sky_vertex", "sky_fragment"),
@@ -981,7 +998,7 @@ impl<'a> Pipelines<'a> {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.format,
-                    blend: (on_top || matches!(kind, Kind::Water | Kind::Flame | Kind::Smoke))
+                    blend: (on_top || matches!(kind, Kind::Water | Kind::Flame | Kind::Rain | Kind::Smoke))
                         .then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
