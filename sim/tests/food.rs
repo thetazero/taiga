@@ -22,6 +22,7 @@ const CRATE: IVec3 = IVec3::new(2, 0, 1);
 fn room(time: f64) -> (Sim, IVec3) {
     let mut sim = Sim::new(1, 2);
     sim.animals.spawning = false;
+    sim.collapses = false;
     sim.time = time;
     let feet = sim.player.pos.floor().as_ivec3();
     for (x, y, z) in (-1..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-1..=3).map(move |z| (x, y, z)))) {

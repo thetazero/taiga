@@ -12,6 +12,7 @@ fn at_hour(hour: f32) -> Sim {
     let mut sim = Sim::new(1, 3);
     // Wolves have their own tests.
     sim.animals.spawning = false;
+    sim.collapses = false;
     sim.time = clear_year(&sim) + f64::from(hour) / 24.0 * DAY;
     sim
 }
@@ -82,6 +83,7 @@ fn wait(sim: &mut Sim, hours: f32) {
 fn in_rain() -> Sim {
     let mut sim = Sim::new(1, 3);
     sim.animals.spawning = false;
+    sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
     open_above(&mut sim, feet);
     let rain = |t: f64| Weather::new(1, t).at(sim.player.pos).rain;

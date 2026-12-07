@@ -12,6 +12,7 @@ const NOON: f64 = DAY / 2.0;
 fn flat(time: f64) -> (Sim, IVec3) {
     let mut sim = Sim::new(7, 4);
     sim.animals.spawning = false;
+    sim.collapses = false;
     sim.time = time;
     settle(&mut sim);
     let feet = sim.player.pos.floor().as_ivec3();

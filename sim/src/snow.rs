@@ -48,11 +48,8 @@ const BLOWS_IN: i32 = 4;
 const UNDER_ROOFS: [f32; 3] = [0.7, 0.45, 0.2];
 /// How far from an opening that goes in at least that far there are no drifts, as wind blows in and out.
 const WINDSWEPT: i32 = 3;
-/// Layers that a plank roof carries one block from what holds it up.
-const ROOF_STRENGTH: f32 = 12.0;
 /// The most layers by which snow that slid off a roof is higher than that next to it.
-const STEEPEST: i32 = 5;
-const MAX_SPAN: i32 = 6;
+pub(crate) const STEEPEST: i32 = 5;
 
 /// How far a fire melts snow, in blocks; within how far it melts all of it; and how many more layers
 /// it leaves with each block from there.
@@ -419,7 +416,7 @@ impl World {
             self.caught_up.insert(pos);
             let before = (self.chunks[&pos].clone(), self.buried_in(pos));
             // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
-            // Roofs shed it and collapse layer by layer, but that's slow.
+            // Roofs shed it layer by layer, but that's slow.
             let step = if self.changes.contains_key(&pos) { 1.0 } else { 3.0 };
             let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
             let from = self.snowed.remove(&pos);
@@ -554,7 +551,8 @@ impl World {
         }
         melts |= self.snow_inside(&insides, change, keep, turn);
         if touched {
-            self.collapse_roofs(pos);
+            // It's heavy.
+            self.disturbed.insert(pos);
         }
         if melts {
             // There may be room for grass again.
@@ -885,61 +883,12 @@ impl World {
         }
     }
 
-    /// How close a block is to giving way under snow; it does at 1.
-    pub fn roof_strain(&self, p: IVec3) -> f32 {
-        let load = self.snow_on(p);
-        let held_up = |p: IVec3| self.at(p - IVec3::Y).is_none_or(Block::is_solid);
-        if load == 0 || held_up(p) || !self.is_placed(p) {
-            return 0.0;
+    /// What's below a cell, past what snow falls past.
+    pub(crate) fn floor_below(&self, p: IVec3) -> IVec3 {
+        let mut floor = p - IVec3::Y;
+        while floor.y > 0 && self.snow_at(floor).is_none() && self.at(floor).is_some_and(lets_snow_by) {
+            floor.y -= 1;
         }
-        let strength = match self.at(p) {
-            Some(b) if b.is_log() => 1.5,
-            Some(b) if matches!(b, Block::Planks | Block::Stone) || b.is_stairs() => 1.0,
-            _ => 0.7,
-        };
-        // How far it is along the roof to something that holds it up.
-        let mut seen = HashSet::from([p]);
-        let mut queue = VecDeque::from([(p, 0)]);
-        let mut span = MAX_SPAN;
-        while let Some((q, distance)) = queue.pop_front() {
-            if distance >= MAX_SPAN {
-                break;
-            }
-            if held_up(q) {
-                span = distance;
-                break;
-            }
-            for next in AROUND.map(|side| q + side) {
-                if self.at(next).is_some_and(|b| b.is_solid() && !b.is_snow()) && seen.insert(next) {
-                    queue.push_back((next, distance + 1));
-                }
-            }
-        }
-        (load * span) as f32 / (ROOF_STRENGTH * strength)
-    }
-
-    fn collapse_roofs(&mut self, pos: ChunkPos) {
-        let inside = |p: &&IVec3| ChunkPos::of_block(p.x, p.z) == pos;
-        let placed: Vec<_> = self.changes[&pos].keys().filter(inside).copied().collect();
-        // Decided before any fall, so that the order makes no difference.
-        let failing: Vec<_> = placed.into_iter().filter(|&p| self.roof_strain(p) >= 1.0).collect();
-        for p in failing {
-            let load = self.snow_on(p);
-            let mut above = p + IVec3::Y;
-            while self.covering(above).is_some() {
-                if self.at(above).is_some_and(Block::is_snow) {
-                    self.set(above, Block::Air);
-                } else {
-                    self.bury(above, 0);
-                }
-                above.y += 1;
-            }
-            self.set(p, Block::Air);
-            let mut floor = p - IVec3::Y;
-            while floor.y > 0 && self.snow_at(floor).is_none() && self.at(floor).is_some_and(lets_snow_by) {
-                floor.y -= 1;
-            }
-            self.pile(floor, load);
-        }
+        floor
     }
 }

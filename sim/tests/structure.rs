@@ -1,0 +1,238 @@
+use glam::{IVec3, Vec3};
+use taiga_sim::{Block, ChunkPos, Input, Sim, caves};
+
+fn run(sim: &mut Sim, seconds: u32) {
+    for _ in 0..seconds * 60 {
+        sim.vitals.warmth = 100.0;
+        sim.vitals.food = 100.0;
+        sim.tick(&Input::default());
+    }
+}
+
+fn settle(sim: &mut Sim) {
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// Flat, open ground, deep enough to dig in. Returns the middle, above ground.
+fn flat(ground: Block) -> (Sim, IVec3) {
+    let mut sim = Sim::new(1, 4);
+    sim.animals.spawning = false;
+    let middle = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
+        for y in -12..30 {
+            sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { ground } else { Block::Air });
+        }
+    }
+    settle(&mut sim);
+    // Out of the way.
+    sim.player.pos = middle.as_vec3() + Vec3::new(20.5, 0.1, 20.5);
+    run(&mut sim, 5);
+    (sim, middle)
+}
+
+/// Walls 3 high, with this much air between them along x and z, and a roof.
+fn house(sim: &mut Sim, middle: IVec3, (wide, long): (i32, i32), block: Block) {
+    for (x, z) in (-1..=wide).flat_map(|x| (-1..=long).map(move |z| (x, z))) {
+        let wall = x == -1 || z == -1 || x == wide || z == long;
+        for y in 0..=3 {
+            if wall || y == 3 {
+                sim.world.set(middle + IVec3::new(x - wide / 2, y, z - long / 2), block);
+            }
+        }
+    }
+}
+
+/// How many blocks of a kind there are around somewhere.
+fn count(sim: &Sim, middle: IVec3, block: Block, ys: std::ops::Range<i32>) -> usize {
+    let cells = (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z)));
+    let mut cells = cells.flat_map(|(x, z)| ys.clone().map(move |y| IVec3::new(x, y, z)));
+    cells.by_ref().filter(|p| sim.world.at(middle + p) == Some(block)).count()
+}
+
+fn failing(sim: &Sim, p: IVec3) -> taiga_sim::structure::Failing {
+    sim.world.failing(ChunkPos::of_block(p.x, p.z))
+}
+
+#[test]
+fn small_houses_hold_any_snow() {
+    for block in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay, Block::SpruceLeaves] {
+        let (mut sim, middle) = flat(Block::Dirt);
+        house(&mut sim, middle, (5, 9), block);
+        sim.world.add_snow(16.0);
+        let failing = failing(&sim, middle);
+        assert!(failing.next.is_none() && failing.floating.is_empty(), "{block:?} {failing:?}");
+    }
+}
+
+#[test]
+fn snow_opens_a_hole_in_a_wide_roof() {
+    let (mut sim, middle) = flat(Block::Dirt);
+    house(&mut sim, middle, (9, 9), Block::Planks);
+    run(&mut sim, 5);
+    let before = count(&sim, middle, Block::Planks, 0..4);
+    sim.world.add_snow(14.0);
+    run(&mut sim, 2);
+    assert!(!sim.creaks.is_empty(), "there's a warning");
+    assert_eq!(count(&sim, middle, Block::Planks, 0..4), before);
+    run(&mut sim, 60);
+    assert!(sim.creaks.is_empty(), "the rest holds");
+    let roof = middle + IVec3::Y * 3;
+    assert!(!sim.world.at(roof).unwrap().is_solid());
+    assert!(sim.world.snow_at(middle).is_some(), "snow falls in");
+    let lost = before - count(&sim, middle, Block::Planks, 0..4);
+    assert!((1..40).contains(&lost), "{lost}");
+    for i in -4..=4 {
+        for p in [IVec3::new(i, 0, 4), IVec3::new(4, 0, i), IVec3::new(i, 0, -4), IVec3::new(-4, 0, i)] {
+            assert_eq!(sim.world.at(roof + p), Some(Block::Planks), "by the wall");
+        }
+    }
+}
+
+#[test]
+fn long_beams_lose_their_tip() {
+    let (mut sim, middle) = flat(Block::Dirt);
+    for y in 0..4 {
+        sim.world.set(middle + IVec3::Y * y, Block::Planks);
+    }
+    let beam = |x: i32| middle + IVec3::new(x, 3, 0);
+    for x in 1..=9 {
+        sim.world.set(beam(x), Block::Planks);
+    }
+    run(&mut sim, 2);
+    assert_eq!(sim.world.at(beam(9)), Some(Block::Planks));
+    // The first after a warning, and then one a second.
+    run(&mut sim, 2);
+    assert_eq!(sim.world.at(beam(9)), Some(Block::Air));
+    assert_eq!(sim.world.at(beam(8)), Some(Block::Planks));
+    run(&mut sim, 12);
+    let left = (1..=9).take_while(|&x| sim.world.at(beam(x)) == Some(Block::Planks)).count();
+    assert_eq!(left, 6);
+    assert!((1..=9).all(|x| (sim.world.at(beam(x)) == Some(Block::Planks)) == (x <= left as i32)));
+    assert!(sim.drops.len() + sim.inventory.slots().iter().flatten().count() > 0, "they can be picked up");
+    // A prop makes it longer.
+    for y in 0..3 {
+        sim.world.set(middle + IVec3::new(6, y, 0), Block::Planks);
+    }
+    for x in 7..=10 {
+        sim.world.set(beam(x), Block::Planks);
+    }
+    run(&mut sim, 8);
+    assert_eq!(sim.world.at(beam(10)), Some(Block::Planks));
+}
+
+#[test]
+fn what_nothing_holds_falls_at_once() {
+    let (mut sim, middle) = flat(Block::Dirt);
+    for y in 0..4 {
+        sim.world.set(middle + IVec3::Y * y, Block::Planks);
+    }
+    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        sim.world.set(middle + IVec3::new(x, 4, z), Block::Stone);
+    }
+    run(&mut sim, 5);
+    assert_eq!(count(&sim, middle, Block::Stone, 4..5), 25);
+    sim.world.set(middle + IVec3::Y * 2, Block::Air);
+    run(&mut sim, 3);
+    assert_eq!(count(&sim, middle, Block::Stone, 3..6), 0);
+    assert_eq!(count(&sim, middle, Block::Stone, 0..3), 25, "it lies there");
+    assert!(sim.falling_blocks.is_empty());
+}
+
+#[test]
+fn falling_blocks_hurt() {
+    let (mut sim, middle) = flat(Block::Dirt);
+    sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
+    run(&mut sim, 1);
+    sim.world.set(middle + IVec3::Y * 8, Block::Stone);
+    run(&mut sim, 3);
+    assert!(sim.vitals.health < 80.0, "{}", sim.vitals.health);
+    assert!(!sim.player.is_stuck(&sim.world));
+    for _ in 0..4 {
+        sim.world.set(middle + IVec3::Y * 12, Block::Stone);
+        run(&mut sim, 3);
+    }
+    assert_eq!(sim.death, Some("You were crushed."));
+}
+
+/// Dig a room under ground, and see how much comes down. Its roof is 6 thick.
+fn dig(ground: Block, wide: i32, long: i32, prop: bool) -> usize {
+    let (mut sim, middle) = flat(ground);
+    let floor = middle - IVec3::Y * 9;
+    for (x, z) in (0..wide).flat_map(|x| (0..long).map(move |z| (x - wide / 2, z - long / 2))) {
+        for y in 0..3 {
+            let prop = prop && x.rem_euclid(3) == 0 && z.rem_euclid(3) == 0;
+            sim.world.set(floor + IVec3::new(x, y, z), if prop { Block::SpruceLog } else { Block::Air });
+        }
+    }
+    let before = count(&sim, floor, ground, -3..12);
+    let room = count(&sim, floor, Block::Air, 3..9);
+    run(&mut sim, 200);
+    assert_eq!(count(&sim, floor, ground, -3..12), before, "it's still there, but lower");
+    assert!(sim.creaks.is_empty(), "{ground:?} {wide} {long}");
+    count(&sim, floor, Block::Air, 3..9) - room
+}
+
+#[test]
+fn wide_mines_need_props() {
+    for ground in [Block::Dirt, Block::Stone] {
+        assert_eq!(dig(ground, 3, 20, false), 0, "narrow tunnels are safe");
+    }
+    assert!(dig(Block::Dirt, 9, 9, false) > 0);
+    assert_eq!(dig(Block::Dirt, 9, 9, true), 0);
+    assert_eq!(dig(Block::Stone, 9, 9, false), 0);
+    assert!(dig(Block::Stone, 19, 19, false) > 0);
+}
+
+#[test]
+fn trees_fall_when_dug_out() {
+    let mut sim = Sim::new(1, 4);
+    settle(&mut sim);
+    let near = sim.player.pos.floor().as_ivec3();
+    let mut trunks = (-40..40).flat_map(|x| (-40..40).map(move |z| (x, z))).filter_map(|(x, z)| {
+        let p = (near.y - 8..near.y + 8).map(|y| IVec3::new(near.x + x, y, near.z + z));
+        p.into_iter().find(|&p| {
+            let log = |p| sim.world.at(p).is_some_and(|b| b.is_log() && b.axis() == IVec3::Y);
+            log(p) && (1..6).all(|y| log(p + IVec3::Y * y)) && sim.world.at(p - IVec3::Y) == Some(Block::Moss)
+        })
+    });
+    let foot = trunks.next().expect("there are trees");
+    drop(trunks);
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        sim.world.set(foot + IVec3::new(x, -1, z), Block::Air);
+        if (x, z) != (0, 0) {
+            sim.world.set(foot + IVec3::new(x, 0, z), Block::Air);
+        }
+    }
+    for _ in 0..30 {
+        sim.tick(&Input::default());
+    }
+    assert_eq!(sim.falling_trees.len(), 1);
+    assert_eq!(sim.world.at(foot), Some(Block::Air));
+}
+
+/// All of it, with as much snow as there ever is.
+#[test]
+fn new_worlds_stand() {
+    for seed in 1..6 {
+        let mut places: Vec<_> = caves::near(seed, -700, -700, 1400).iter().map(|c| (c.mouth.x, c.mouth.z)).collect();
+        places.sort_unstable();
+        places.truncate(8);
+        places.extend([(0, 0), (300, 200), (-400, 500)]);
+        let mut sim = Sim::new(seed, 3);
+        for (x, z) in places {
+            for snow in [0.0, 16.0] {
+                sim.world.prepare(x, z);
+                sim.world.add_snow(snow);
+                let center = ChunkPos::of_block(x, z);
+                for (dx, dz) in [(0, 0), (-1, 1), (1, -1), (1, 1), (-1, -1)] {
+                    let failing = sim.world.failing(ChunkPos::new(center.x + dx, center.z + dz));
+                    let stands = failing.next.is_none() && failing.floating.is_empty();
+                    assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
+                }
+            }
+        }
+    }
+}

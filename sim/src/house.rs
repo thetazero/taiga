@@ -522,18 +522,12 @@ impl House {
         for (x, z) in chunks {
             sim.world.prepare(x * SIZE + SIZE / 2, z * SIZE + SIZE / 2);
         }
-        // Under which roofs may have collapsed that the player kept clear.
-        let collapsed = |p: &[i32; 3], block: Block| !block.is_wild() && sim.world.at((*p).into()) != Some(block);
-        let collapsed: HashSet<Xz> =
-            house.iter().filter(|(p, b)| collapsed(p, **b)).map(|(p, _)| (p[0], p[2])).collect();
-        for (x, z) in collapsed {
-            for p in (0..HEIGHT).map(|y| IVec3::new(x, y, z)) {
-                let block = house.get(&p.to_array()).copied();
-                if let Some(block) =
-                    block.filter(|&b| sim.world.at(p) != Some(b) && !sim.world.at(p).is_some_and(Block::is_water))
-                {
-                    sim.world.set(p, block);
-                } else if block.is_none() && sim.world.snow_at(p).is_some() {
+        // But not so much that it's too heavy for a roof that the player kept clear.
+        let built: BTreeSet<Xz> = house.iter().filter(|(_, b)| !b.is_wild()).map(|(p, _)| (p[0], p[2])).collect();
+        let chunks: BTreeSet<Xz> = built.iter().map(|(x, z)| (x.div_euclid(SIZE), z.div_euclid(SIZE))).collect();
+        if chunks.into_iter().any(|(x, z)| sim.world.failing(ChunkPos::new(x, z)).next.is_some()) {
+            for p in built.into_iter().flat_map(|(x, z)| (0..HEIGHT).map(move |y| IVec3::new(x, y, z))) {
+                if !house.contains_key(&p.to_array()) && sim.world.snow_at(p).is_some() {
                     sim.world.set(p, Block::Air);
                 }
             }

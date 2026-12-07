@@ -271,8 +271,6 @@ pub struct Room {
     pub cells: HashSet<IVec3>,
     /// Where it's open to the outdoors: cells of it, and a side of each that is.
     pub holes: Vec<(IVec3, IVec3)>,
-    /// How close the roof is to giving way under snow; it does at 1.
-    pub roof_strain: f32,
     /// Those with flames.
     pub fires: usize,
     /// How many fires its heat comes from. Those that are fading count for less.
@@ -366,9 +364,6 @@ fn survey(world: &World, start: IVec3) -> Option<Room> {
             let next = p + side;
             if material(world.at(next)?).is_some() {
                 walls += 1;
-                if side == IVec3::Y {
-                    room.roof_strain = room.roof_strain.max(world.roof_strain(next));
-                }
             } else if room.cells.contains(&next) {
             } else if outdoors.contains(&next) || !is_indoors(world, next) {
                 outdoors.insert(next);

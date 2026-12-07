@@ -9,6 +9,7 @@ use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Sim, Sound};
 fn flat(ground: Block) -> (Sim, IVec3) {
     let mut sim = Sim::new(1, 3);
     sim.animals.spawning = false;
+    sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
     for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
         for y in -2..8 {

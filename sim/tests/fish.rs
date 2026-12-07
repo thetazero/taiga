@@ -19,6 +19,7 @@ fn lake(time: f64) -> (Sim, IVec3) {
         .expect("there's a lake");
     let mut sim = Sim::new(1, 3);
     sim.animals.spawning = false;
+    sim.collapses = false;
     sim.time = time;
     sim.world.prepare(x, z);
     let feet = IVec3::new(x, WATER_LEVEL + 1, z);

@@ -90,6 +90,11 @@ impl Sim {
         for (item, p) in self.falling_trees.iter().flat_map(FallingTree::items) {
             line(format_args!("dropped {} {} {} 0 1 {}", p.x, p.y, p.z, item.name()));
         }
+        // And blocks that are.
+        for (f, (item, b)) in self.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f, g))) {
+            let p = f.middle();
+            line(format_args!("dropped {} {} {} {} {} {}", p.x, p.y, p.z, b.rot, b.count, item.name()));
+        }
         for (s, temperatures) in self.heat.saved() {
             line(format_args!("heat {} {} {} {temperatures}", s.x, s.y, s.z));
         }

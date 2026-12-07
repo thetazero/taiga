@@ -7,6 +7,7 @@ pub(crate) const FROZE: &str = "You froze to death.";
 pub(crate) const BURNED: &str = "You burned to death.";
 pub(crate) const CHOKED: &str = "You choked on smoke.";
 pub(crate) const FELL: &str = "You fell to your death.";
+pub(crate) const CRUSHED: &str = "You were crushed.";
 pub(crate) const STARVED: &str = "You starved.";
 
 /// How much health standing in a fire takes, per second.
