@@ -34,6 +34,8 @@ pub struct Options {
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
+    /// How many seconds ago the tree that's looked at was felled.
+    fell: Option<f32>,
     /// How warm the player is, 0 to 100.
     warmth: Option<f32>,
     /// How long the player has slept in the bed they look at, in seconds.
@@ -84,6 +86,7 @@ impl Options {
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
+                "--fell" => options.fell = Some(value.parse().ok()?),
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
@@ -116,6 +119,17 @@ impl Options {
             open.cursor = options.cursor.into();
         }
         (!options.file.is_empty()).then_some(options)
+    }
+}
+
+/// Wait until everything is drawn as it is now.
+fn settle(renderer: &mut Renderer, sim: &Sim) {
+    loop {
+        renderer.update(sim);
+        if renderer.is_settled() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -171,20 +185,25 @@ pub fn take(options: &mut Options) {
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
         }
-        loop {
-            renderer.update(&sim);
-            if renderer.is_settled() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        settle(&mut renderer, &sim);
     }
     if let Some(progress) = options.dig {
         while sim.hands.progress < progress {
             sim.tick(&Input { dig: true, ..Default::default() });
             assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
         }
-        renderer.update(&sim);
+        // Cutting into a tree changes it.
+        settle(&mut renderer, &sim);
+    }
+    if let Some(seconds) = options.fell {
+        while sim.falling_trees.is_empty() {
+            sim.tick(&Input { dig: true, ..Default::default() });
+            assert!(sim.hands.progress > 0.0 || !sim.falling_trees.is_empty(), "there's no tree to fell");
+        }
+        for _ in 0..(seconds / TICK) as u32 {
+            sim.tick(&Input::default());
+        }
+        settle(&mut renderer, &sim);
     }
     if let Some(seconds) = options.asleep {
         sim.tick(&Input { use_held: true, ..Default::default() });

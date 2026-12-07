@@ -11,7 +11,7 @@ use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::noise::hash01;
-use taiga_sim::{Block, Chunk, ChunkPos, World};
+use taiga_sim::{Block, Chunk, ChunkPos, Notch, World};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -54,6 +54,8 @@ pub struct Neighborhood {
     chunks: [Arc<Chunk>; 9],
     /// Layers of snow around what stands in it.
     buried: HashMap<IVec3, u8>,
+    /// What's been cut out of trees.
+    notches: HashMap<IVec3, Notch>,
 }
 
 impl Neighborhood {
@@ -68,7 +70,12 @@ impl Neighborhood {
                 chunks.push(world.chunk(ChunkPos::new(pos.x + dx, pos.z + dz))?.clone());
             }
         }
-        Some(Self { pos, chunks: chunks.try_into().ok()?, buried: world.buried_in(pos) })
+        Some(Self {
+            pos,
+            chunks: chunks.try_into().ok()?,
+            buried: world.buried_in(pos),
+            notches: world.notches_in(pos),
+        })
     }
 
     pub fn mesh(&self) -> Mesh {
@@ -85,6 +92,13 @@ impl Neighborhood {
                     if block != Block::Air {
                         let at = IVec3::new(self.pos.x * SIZE, 0, self.pos.z * SIZE) + p;
                         let buried = if block.stands_in_snow() { self.buried.get(&at).copied() } else { None };
+                        if let Some(&notch) = self.notches.get(&at).filter(|_| block.is_log()) {
+                            add_chopped_log(&mut mesh, &blocks, at, p, block, notch);
+                            if let Some(layers) = buried.filter(|&n| n > 0) {
+                                add_layers(&mut mesh, &blocks, at - p, p, Block::of_snow(layers, false));
+                            }
+                            continue;
+                        }
                         add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
                     }
                 }
@@ -106,7 +120,8 @@ pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
     let air = Arc::new(Chunk::default());
     let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
     chunks[4] = Arc::new(chunk);
-    let mut faces = Neighborhood { pos: ChunkPos::new(0, 0), chunks, buried: HashMap::new() }.mesh().solid;
+    let mut faces =
+        Neighborhood { pos: ChunkPos::new(0, 0), chunks, buried: HashMap::new(), notches: HashMap::new() }.mesh().solid;
     for vertex in &mut faces {
         vertex.pos = (Vec3::from(vertex.pos) - middle.as_vec3()).to_array();
     }
@@ -407,6 +422,89 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
             light.times(face_light).vertex(center + half * (out + right * r + up * u).as_vec3(), texture)
         }));
     }
+}
+
+/// How deep a notch is in each row of pixels from the bottom up, in pixels. It never reaches the first or last.
+fn notch_depths(notch: Notch, wide: f32) -> [u8; GRID as usize] {
+    let size = f32::from(notch.size()) / f32::from(Notch::SIZES);
+    let (deepest, half_height) = ((size * 0.75 * wide).max(1.0), 2.0 + 4.5 * size);
+    std::array::from_fn(|row| {
+        let off = (row as f32 + 0.5 - GRID as f32 / 2.0).abs() / half_height;
+        (deepest * (1.0 - off).max(0.0)).round() as u8
+    })
+}
+
+/// An upright log with a notch, from its cell's corner. `lit` is how a face that looks some way is lit at a point.
+pub fn notched_log(block: Block, notch: Notch, lit: impl Fn(IVec3, Vec3) -> Lit) -> Vec<Vertex> {
+    let mut faces = Vec::new();
+    let wide = if block.is_thin_log() { THIN_LOG } else { 1.0 };
+    let depths = notch_depths(notch, wide * GRID as f32);
+    let (bark, wood) = (textures::layer(block, 0), textures::layer(block, 1));
+    let grid = GRID as f32;
+    let side = notch.side;
+    let mut quad = |(out, right, up, face_light): (IVec3, IVec3, IVec3, f32), min: Vec3, max: Vec3, cut: f32| {
+        // What's cut is lit from the side that it's open to, and darker farther in.
+        let (layer, from) = if cut > 0.0 { (wood, side) } else { (bark, out) };
+        let layer = if out.y != 0 { wood } else { layer };
+        let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
+        faces.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+            let pos = center + half * (out + right * r + up * u).as_vec3();
+            let pixel = |along: IVec3| ((pos - 0.5).dot(along.as_vec3()) + 0.5) * grid;
+            let texture = [pixel(right).round() as u8, (grid - pixel(up)).round() as u8, layer];
+            lit(from, pos).times(face_light * (1.0 - 0.25 * cut)).vertex(pos, texture)
+        }));
+    };
+    let mut from = 0;
+    while from < depths.len() {
+        let depth = depths[from];
+        // Rows that are as deep are one.
+        let to = (from..depths.len()).find(|&row| depths[row] != depth).unwrap_or(depths.len());
+        // What's left of it there, if this many pixels are gone.
+        let part = |depth: u8| {
+            let half = Vec3::new(wide, 0.0, wide) / 2.0;
+            let (mut min, mut max) = (Vec3::splat(0.5) - half, Vec3::splat(0.5) + half);
+            (min.y, max.y) = (from as f32 / grid, to as f32 / grid);
+            let gone = side.as_vec3() * f32::from(depth) / grid;
+            (min - gone.min(Vec3::ZERO), max - gone.max(Vec3::ZERO))
+        };
+        let (min, max) = part(depth);
+        for face in FACES {
+            let cut = f32::from(depth) / grid;
+            match face.0.y {
+                0 => quad(face, min, max, if face.0 == side { cut } else { 0.0 }),
+                // The rest of its top and bottom only shows where the next rows are deeper, or there are none.
+                1 => quad(face, min, max, if to < depths.len() { cut.max(0.01) } else { 0.0 }),
+                _ => quad(face, min, max, if from > 0 { cut.max(0.01) } else { 0.0 }),
+            }
+        }
+        from = to;
+    }
+    faces
+}
+
+/// A block of a tree that's being chopped.
+fn add_chopped_log(mesh: &mut Mesh, blocks: &Padded, at: IVec3, p: IVec3, block: Block, notch: Notch) {
+    let faces = notched_log(block, notch, |out, pos| {
+        if block.is_thin_log() {
+            return plain_light(blocks, p);
+        }
+        // In between the corners of the block's face.
+        let Some((_, right, up, _)) = FACES.into_iter().find(|f| f.0 == out) else { return plain_light(blocks, p) };
+        let along = |dir: IVec3| (pos - 0.5).dot(dir.as_vec3()) + 0.5;
+        let mut sum = Lit { shade: 0.0, level: Level { sky: 0.0, fire: 0.0 } };
+        for (r, u) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+            let share = |dir: IVec3, sign: i32| if sign > 0 { along(dir) } else { 1.0 - along(dir) };
+            let share = share(right, r) * share(up, u);
+            let corner = corner_light(blocks, p + out, out, right * r, up * u);
+            sum.shade += corner.shade * share;
+            sum.level.sky += corner.level.sky * share;
+            sum.level.fire += corner.level.fire * share;
+        }
+        sum
+    });
+    mesh.solid.extend(
+        faces.into_iter().map(|vertex| Vertex { pos: (at.as_vec3() + Vec3::from(vertex.pos)).to_array(), ..vertex }),
+    );
 }
 
 /// A post, and rails to what's next to it, with some snow on top if it's `snowy`. No top is level with

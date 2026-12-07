@@ -9,7 +9,7 @@ use crate::light::{self, Lights};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::smoke;
 use crate::textures;
-use crate::{animals, crates, drops, hand};
+use crate::{animals, crates, drops, hand, trees};
 use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -80,7 +80,7 @@ pub struct Camera {
     pub in_smoke: f32,
     pub firelight: f32,
     pub animals: Vec<Vertex>,
-    /// What's in crates, and lying around, and sparks.
+    /// What's in crates, and lying around, and sparks, and trees that are falling.
     pub items: Vec<Vertex>,
     /// The player's arm, and what's in their hand, as seen from the eye.
     pub hand: Vec<Vertex>,
@@ -116,8 +116,13 @@ impl Camera {
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
             animals: animals::paint(sim, lights, t),
-            items: [crates::paint(sim, lights, eye), drops::paint(sim, lights, eye, t), flames::sparks(sim, eye, t)]
-                .concat(),
+            items: [
+                crates::paint(sim, lights, eye),
+                drops::paint(sim, lights, eye, t),
+                flames::sparks(sim, eye, t),
+                trees::paint(sim, lights, t),
+            ]
+            .concat(),
             hand: if playing { hand::paint(sim, lights, t) } else { Vec::new() },
         }
     }
@@ -228,6 +233,10 @@ struct Breaking {
 impl Breaking {
     fn of(sim: &Sim) -> Option<Self> {
         let (pos, progress) = sim.hands.digging()?;
+        // Trees have a notch instead.
+        if sim.world.notch(pos).is_some() {
+            return None;
+        }
         let block = sim.world.at(pos)?;
         let above = sim.world.at(pos + IVec3::Y).unwrap_or(Block::Air);
         Some(Self { pos, block, crumbling: textures::crumbling(block, above), progress })
