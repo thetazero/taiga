@@ -81,8 +81,8 @@ impl Drop {
         }
         self.come_out(world);
         let cell = self.pos.floor().as_ivec3();
-        if world.at(cell) == Some(Block::Water) {
-            let deep = world.at(cell + IVec3::Y) == Some(Block::Water);
+        if world.at(cell).is_some_and(Block::is_water) {
+            let deep = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
             let up = if deep { RISES } else { (cell.y as f32 + FLOATS - self.pos.y) * 4.0 };
             self.velocity = (self.velocity * 0.9).with_y(up.clamp(-RISES, RISES));
         } else {

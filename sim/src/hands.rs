@@ -85,6 +85,8 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
     match block {
         // Meant to be hopeless by hand.
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
+        Block::Ice => (3.0, Some((Item::Pick, 0.8))),
+        Block::ThickIce => (8.0, Some((Item::Pick, 2.0))),
         Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
@@ -102,7 +104,8 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
 
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
-        Block::Air | Block::Water => vec![],
+        Block::Air => vec![],
+        _ if block.is_water() || block.is_ice() => vec![],
         // Wild barley is some of the grass that's going to seed.
         Block::TallGrass5 | Block::TallGrassTop5 => {
             vec![(Item::Grain, u32::from(hash(0xBA, p.x, p.z).is_multiple_of(2))), (Item::Fiber, 2)]
@@ -371,6 +374,10 @@ impl Sim {
             _ if block == Block::BerryBush => Block::BareBush,
             _ => self.world.left_without(pos),
         };
+        if block.is_ice() {
+            self.world.break_ice(pos);
+            return given;
+        }
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves.
@@ -522,7 +529,7 @@ impl Sim {
         }
         let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| matches!(b, Block::Air | Block::Water) || b.is_plant() || b.is_thin_snow();
+        let room = |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow();
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return;
         }
@@ -545,7 +552,7 @@ impl Sim {
         }
         if block.is_campfire() {
             let below = self.world.at(pos - IVec3::Y);
-            if self.world.at(pos) == Some(Block::Water) || !below.is_some_and(Block::is_solid) {
+            if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(Block::is_solid) {
                 return;
             }
         }
@@ -560,7 +567,7 @@ impl Sim {
     /// Put a door here, up from this cell or else from the one below. Returns whether there's room.
     fn place_door(&mut self, pos: IVec3) -> bool {
         let fits = |p: IVec3| {
-            let room = |b: Block| matches!(b, Block::Air | Block::Water) || b.is_plant() || b.is_thin_snow();
+            let room = |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow();
             (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, Block::Door)
         };
         let bottom = [pos, pos - IVec3::Y].into_iter().find(|&p| fits(p) && fits(p + IVec3::Y));

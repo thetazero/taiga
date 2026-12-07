@@ -40,6 +40,10 @@ pub struct World {
     pub(crate) caught_up: HashSet<ChunkPos>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
+    /// The heat of the columns of water in chunks, if there are any. Kept like `buried`.
+    pub(crate) water_heat: HashMap<ChunkPos, Vec<f32>>,
+    /// How warm the air is in rooms, in the cells where there may be water below.
+    pub(crate) air_over_water: HashMap<IVec3, f32>,
     /// What's been cut out of trees that still stand.
     pub(crate) notches: HashMap<IVec3, Notch>,
 }
@@ -107,6 +111,8 @@ impl World {
             snowed: HashMap::new(),
             caught_up: HashSet::new(),
             withered: HashSet::new(),
+            water_heat: HashMap::new(),
+            air_over_water: HashMap::new(),
             notches: HashMap::new(),
         }
     }
@@ -309,6 +315,7 @@ impl World {
             self.grown.retain(|pos, _| self.chunks.contains_key(pos));
             self.buried.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
+            self.water_heat.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             let kept = |p: &IVec3| {
                 let pos = ChunkPos::of_block(p.x, p.z);
                 self.chunks.contains_key(&pos) || self.changes.contains_key(&pos)

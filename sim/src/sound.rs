@@ -66,6 +66,7 @@ impl Material {
         Some(match block {
             Block::Air => return None,
             Block::Water => Material::Water,
+            Block::ThinIce | Block::Ice | Block::ThickIce => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
             Block::Stone | Block::RockSalt | Block::Gravel | Block::Pebbles => Material::Stone,
             Block::Planks | Block::Fence | Block::Sticks => Material::Wood,
@@ -81,7 +82,7 @@ impl Material {
     pub(crate) fn underfoot(world: &World, pos: Vec3) -> Option<Self> {
         let feet = pos.floor().as_ivec3();
         let on = (pos - Vec3::Y * 0.1).floor().as_ivec3();
-        if world.at(feet) == Some(Block::Water) {
+        if world.at(feet).is_some_and(Block::is_water) {
             return Some(Material::Water);
         }
         if world.snow_at(feet).is_some() {

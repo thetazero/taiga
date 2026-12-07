@@ -28,12 +28,13 @@ pub(crate) fn chew_time(world: &World, p: IVec3) -> Option<f32> {
     }
 }
 
-/// Stone, or anything made of wood.
+/// Stone, ice, or anything made of wood.
 fn is_hard(block: Block) -> bool {
     block.is_log()
         || block.is_fence()
         || block.bed().is_some()
         || block.holds_food()
+        || block.is_ice()
         || matches!(block, Block::Stone | Block::RockSalt | Block::Planks | Block::Door | Block::DoorTop)
 }
 
@@ -57,11 +58,11 @@ impl Paths {
         // What it costs to be in a cell, besides getting there.
         let cost = |p: IVec3| match world.at(p)? {
             _ if fires.iter().any(|f| f.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) < FEARS_FIRE) => None,
-            Block::Water => Some(30),
+            b if b.is_water() => Some(30),
             _ if !solid(p) => Some(0),
             _ => chew_time(world, p).map(|t| (t * CHEWING) as u32),
         };
-        let stands = |p: IVec3| solid(p - IVec3::Y) || world.at(p) == Some(Block::Water);
+        let stands = |p: IVec3| solid(p - IVec3::Y) || world.at(p).is_some_and(Block::is_water);
         let is_free = |p: IVec3| !solid(p);
 
         let mut goal = (player + Vec3::Y * 0.1).floor().as_ivec3();

@@ -86,7 +86,7 @@ impl Player {
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
         let p = (self.pos + Vec3::Y * 0.4).floor().as_ivec3();
-        world.block(p.x, p.y, p.z) == Some(Block::Water)
+        world.at(p).is_some_and(Block::is_water)
     }
 
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
@@ -185,7 +185,7 @@ impl Player {
     /// something they can climb out onto is in the way.
     fn bank(&self, world: &World, direction: Vec3) -> Option<f32> {
         let head = (self.pos + Vec3::Y * EYE_HEIGHT).floor().as_ivec3();
-        if world.at(head) == Some(Block::Water) {
+        if world.at(head).is_some_and(Block::is_water) {
             return None;
         }
         let up = self.free_distance(world, 1, CLIMB_OUT);

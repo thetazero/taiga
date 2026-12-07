@@ -112,6 +112,9 @@ enum Layer {
     DriedBerries,
     DriedGrain,
     Cracks,
+    ThinIce,
+    Ice,
+    ThickIce,
 }
 
 use Layer::*;
@@ -124,7 +127,7 @@ pub const LAYER_COUNT: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 2;
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 104] = [
+const LAYERS: [Layer; 107] = [
     Water,
     Stone,
     Gravel,
@@ -229,6 +232,9 @@ const LAYERS: [Layer; 104] = [
     DriedBerries,
     DriedGrain,
     Cracks,
+    ThinIce,
+    Ice,
+    ThickIce,
 ];
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side. Along the block's
@@ -241,6 +247,9 @@ pub fn layer(block: Block, up: i32) -> u8 {
     };
     let layer = match block.upright() {
         Block::Air | Block::Water => Water,
+        Block::ThinIce => ThinIce,
+        Block::Ice => Ice,
+        Block::ThickIce => ThickIce,
         Block::Stone => Stone,
         Block::Gravel => Gravel,
         Block::Dirt => Dirt,
@@ -317,7 +326,10 @@ pub const SHRUB_TOP: u8 = ShrubTop as u8;
 /// Water over peat.
 pub const DARK_WATER: u8 = DarkWater as u8;
 
-/// The overall color of that.
+/// Ice that's too thin to carry anything, which doesn't ripple like water.
+pub const THIN_ICE: u8 = ThinIce as u8;
+
+/// The overall color of water over peat.
 pub fn dark_water() -> [u8; 3] {
     let [r, g, b, _] = pixel(DarkWater, 0, 0);
     [r, g, b]
@@ -852,6 +864,20 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         }
         Peat => rough([52, 40, 30], 0.15),
         DarkWater => return [24, 24, 20, 215],
+        ThinIce => {
+            // Needles of ice, growing together.
+            let needle = hash01(seed + 3, (x + y) / 5, x - y) < 0.2 || hash01(seed + 4, x - 2 * y, (x + y) / 4) < 0.15;
+            let [r, g, b] = rough(if needle { [108, 135, 147] } else { [92, 120, 134] }, 0.03);
+            return [r, g, b, if needle { 205 } else { 190 }];
+        }
+        Ice => {
+            let streak = hash01(seed + 3, (x + y) / 6, (x - y).div_euclid(2));
+            shade(rough([112, 146, 166], 0.04), if streak < 0.14 { 1.06 } else { 1.0 })
+        }
+        ThickIce => {
+            let streak = hash01(seed + 3, (x + y) / 6, (x - y).div_euclid(2));
+            shade(rough([168, 192, 206], 0.05), if streak < 0.14 { 1.04 } else { 1.0 })
+        }
         PineBark => {
             let plate = hash01(seed + 3, x / 3, (y + x / 3 * 5) / 5);
             let seam = x % 3 == 0 && fine < 0.7;

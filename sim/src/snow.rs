@@ -3,6 +3,7 @@
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::{Local, YEAR};
+use crate::generate::WATER_LEVEL;
 use crate::noise::{hash, hash01, noise};
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
@@ -55,16 +56,16 @@ const FIRE_PATH: i32 = 9;
 const FIRE_TURNS: u32 = 16;
 
 /// Layers of snow that fall per second on open ground, or melt if it's negative.
-fn rate(here: &Local) -> f32 {
+pub(crate) fn rate(here: &Local) -> f32 {
     here.snowfall * SNOW_RATE - here.temperature.max(0.0) * MELT_RATE
 }
 
 /// The weather up to some time, for as long as it still matters to snow.
 pub struct Past {
     /// Oldest first.
-    weather: Vec<Weather>,
+    pub(crate) weather: Vec<Weather>,
     /// Seconds between them.
-    step: f32,
+    pub(crate) step: f32,
 }
 
 /// What to do to snow: how much of it to keep, then how many layers to add, or melt if it's negative.
@@ -80,7 +81,7 @@ impl Past {
         Self::since(seed, time - YEAR, time)
     }
 
-    fn since(seed: u32, from: f64, time: f64) -> Self {
+    pub(crate) fn since(seed: u32, from: f64, time: f64) -> Self {
         let from = from.max(time - YEAR);
         let steps = ((time - from) / PAST_STEP).ceil().max(0.0);
         let step = if steps > 0.0 { (time - from) / steps } else { 0.0 };
@@ -94,7 +95,7 @@ impl Past {
     }
 
     /// How much of the snow doesn't settle in a step.
-    fn keep(&self) -> f32 {
+    pub(crate) fn keep(&self) -> f32 {
         1.0 - SETTLE_RATE * self.step
     }
 
@@ -242,7 +243,7 @@ impl World {
     }
 
     /// Layers of snow lying on a block.
-    fn snow_on(&self, p: IVec3) -> i32 {
+    pub(crate) fn snow_on(&self, p: IVec3) -> i32 {
         (1..8).map_while(|dy| self.snow_at(p + IVec3::Y * dy)).map(|(layers, _)| i32::from(layers)).sum()
     }
 
@@ -273,8 +274,11 @@ impl World {
                 continue;
             }
             let seconds = TURN as f32 * TICK;
+            let over_water =
+                Vec3::new((pos.x * SIZE + SIZE / 2) as f32, WATER_LEVEL as f32, (pos.z * SIZE + SIZE / 2) as f32);
+            self.change_ice(pos, weather.outdoors(over_water), seconds);
             let change = self.by_height(pos, |p| rate(&weather.at(p)) * seconds);
-            self.snow_on_chunk(pos, change, 1.0 - SETTLE_RATE * seconds, tick / TURN);
+            self.snow_on_chunk(pos, |p| change(p.y), 1.0 - SETTLE_RATE * seconds, tick / TURN);
         }
     }
 
@@ -341,12 +345,17 @@ impl World {
             // Roofs shed it and collapse layer by layer, but that's slow.
             let step = if self.changes.contains_key(&pos) { 1.0 } else { 3.0 };
             let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
-            match self.snowed.remove(&pos) {
+            let from = self.snowed.remove(&pos);
+            // First, so that snow falls on it.
+            self.catch_up_ice(pos, &past, from);
+            match from {
                 None => {
                     let cover = self.by_height(pos, |p| past.cover(p));
                     let most = (0..HEIGHT).map(&cover).fold(0.0, f32::max);
+                    let on_ice = self.snow_on_ice(pos, &past);
+                    let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover(p.y));
                     for i in 0..(most / step).ceil() as u32 {
-                        self.snow_on_chunk(pos, |y| part(cover(y), i), 1.0, i);
+                        self.snow_on_chunk(pos, |p| part(all(p), i), 1.0, i);
                     }
                 }
                 // It isn't its turn yet.
@@ -377,9 +386,9 @@ impl World {
         }
     }
 
-    /// Keep some of a chunk's snow, and add layers that depend on the ground's height, or melt them if it's
+    /// Keep some of a chunk's snow, and add layers that depend on the ground they're on, or melt them if it's
     /// negative. If it's only part of one, then only some columns get it, and others on the next turn.
-    fn snow_on_chunk(&mut self, pos: ChunkPos, change: impl Fn(i32) -> f32, keep: f32, turn: u32) {
+    fn snow_on_chunk(&mut self, pos: ChunkPos, change: impl Fn(IVec3) -> f32, keep: f32, turn: u32) {
         // It falls on the grass that's there.
         if !self.is_grown(pos) || !self.is_surrounded(pos) {
             return;
@@ -410,7 +419,7 @@ impl World {
                 {
                     ground.y -= 1;
                 }
-                let amount = change(ground.y);
+                let amount = change(ground);
                 // How many more layers there are on something: fewer, if it's negative.
                 let layers = |factor: f32, under: IVec3| {
                     (amount * factor - (1.0 - keep) * self.snow_on(under) as f32 + share).floor() as i32

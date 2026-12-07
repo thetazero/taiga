@@ -93,7 +93,7 @@ pub fn in_snow(mut parts: Vec<Part>, layers: u8) -> Vec<Part> {
 /// it's said here that they don't, and a test compares that with how they're drawn.
 pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     match block {
-        Block::Air | Block::Water => vec![],
+        Block::Air | Block::Water | Block::ThinIce => vec![],
         _ if block.is_litter() => vec![],
         Block::Fence => fence(next),
         Block::Gate | Block::OpenGate => gate(block == Block::OpenGate, next),

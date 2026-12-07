@@ -215,7 +215,7 @@ pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
 
 fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block, buried: u8) {
     let origin = IVec3::new(chunk.x * SIZE, 0, chunk.z * SIZE);
-    let is_water = block == Block::Water;
+    let is_water = block.is_water();
     if block.is_thin_snow() {
         return add_layers(mesh, blocks, origin, p, block);
     }
@@ -250,11 +250,11 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.is_thin_log() {
         return add_thin_log(mesh, blocks, origin, p, block);
     }
-    let dark =
-        is_water && (0..p.y).rev().map(|y| blocks.get(p.with_y(y))).find(|&b| b != Block::Water) == Some(Block::Peat);
+    let dark = block == Block::Water
+        && (0..p.y).rev().map(|y| blocks.get(p.with_y(y))).find(|&b| b != Block::Water) == Some(Block::Peat);
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
-        if front.is_opaque() || (is_water && front == Block::Water) {
+        if front.is_opaque() || (is_water && front.is_water()) {
             continue;
         }
         let axis = block.axis();
@@ -806,7 +806,7 @@ mod tests {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         for &block in Block::ALL {
-            if matches!(block, Block::Air | Block::Water) || block.is_litter() {
+            if block == Block::Air || block.is_water() || block.is_litter() {
                 continue;
             }
             check(block, &[], 0);

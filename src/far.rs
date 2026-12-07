@@ -22,6 +22,8 @@ const FINEST: i32 = TREE_CELL;
 const COARSEST_LEVEL: u32 = 3;
 /// A tile nearer than this many times its width is split into four finer ones.
 const SPLIT: f32 = 1.5;
+/// Deep water freezes later: these are told apart, in blocks.
+pub const DEPTHS: [i32; 3] = [1, 4, 8];
 const THREADS: usize = 4;
 /// Few enough that the nearest tiles still come first when the player moves.
 const MAX_PENDING: usize = 8;
@@ -32,7 +34,7 @@ const UPLOADS_PER_FRAME: usize = 2;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    /// sRGB, and 0 for water, or for land, from 128 up to 255 for the more snow stays on it.
+    /// sRGB, and for water, which of `DEPTHS` it's like, or for land, from 128 up to 255 for the more snow stays on it.
     /// Some of the values for trees also say that they turn in autumn: see the shader.
     pub color: [u8; 4],
 }
@@ -250,11 +252,16 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
             }
             let (y, block) = generate::top(seed, x, z);
             if y < WATER_LEVEL {
-                let color = match (block, textures::dark_water()) {
+                let [r, g, b, _] = match (block, textures::dark_water()) {
                     (Block::Peat, [r, g, b]) => [r, g, b, 0],
                     _ => color(Block::Water),
                 };
-                Cell { top: WATER_LEVEL as f32 + 0.875, color }
+                let depth = match WATER_LEVEL - y {
+                    ..=2 => 0,
+                    3..=5 => 1,
+                    _ => 2,
+                };
+                Cell { top: WATER_LEVEL as f32 + 0.875, color: [r, g, b, depth] }
             } else {
                 Cell { top: (y + 1) as f32, color: color(block) }
             }
@@ -360,7 +367,7 @@ fn add_face(out: &mut Vec<Vertex>, face: usize, min: Vec3, max: Vec3, color: [u8
     let (dir, right, up, light) = FACES[face];
     let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
     let mut color = shaded(color, light);
-    if dir != IVec3::Y && color[3] > 0 {
+    if dir != IVec3::Y && color[3] >= 128 {
         // Snow hardly stays on the sides of trees; those of the ground are only steps in a slope.
         color[3] = match color[3] {
             255 => 220,

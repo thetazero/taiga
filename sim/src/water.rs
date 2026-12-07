@@ -13,7 +13,7 @@ const WAYS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3:
 impl Block {
     /// Whether it's dry, but water could get in.
     pub(crate) fn is_floodable(self) -> bool {
-        self != Block::Water && !self.is_solid()
+        !self.is_water() && !self.is_solid()
     }
 }
 
@@ -31,7 +31,7 @@ impl World {
                 }
                 space.push(p);
                 for p in WAYS.map(|way| p + way) {
-                    wet |= self.at(p) == Some(Block::Water);
+                    wet |= self.at(p).is_some_and(Block::is_water);
                     next.push(p);
                 }
             }

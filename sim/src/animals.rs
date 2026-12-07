@@ -203,7 +203,7 @@ impl Animal {
             return;
         }
         self.climb_out(world);
-        let swimming = world.at(cell) == Some(Block::Water);
+        let swimming = world.at(cell).is_some_and(Block::is_water);
         let layers = [self.pos, self.pos - Vec3::Y * 0.1]
             .iter()
             .find_map(|p| world.snow_at(p.floor().as_ivec3()).filter(|s| !s.1))
@@ -282,7 +282,7 @@ impl Animal {
     fn wander(&mut self, world: &World, speed: f32, random: &mut Random) -> Vec3 {
         let ahead = |heading: f32| Vec3::new(heading.sin(), 0.0, -heading.cos());
         let next = (self.pos + ahead(self.heading) * 1.2).floor().as_ivec3();
-        let wet = (-1..=0).any(|dy| world.at(next + IVec3::Y * dy) == Some(Block::Water));
+        let wet = (-1..=0).any(|dy| world.at(next + IVec3::Y * dy).is_some_and(Block::is_water));
         self.until_turn -= TICK;
         if self.until_turn <= 0.0 || ((self.blocked && self.on_ground) || wet) && self.until_turn < 2.0 {
             self.heading += if self.until_turn <= 0.0 { random.between(-1.5, 1.5) } else { random.between(1.0, 2.5) };
@@ -713,7 +713,7 @@ impl World {
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         self.chunk(ChunkPos::of_block(x, z))?;
         let ground = generate::ground(self.seed(), x, z);
-        let free = |y: i32| self.block(x, y, z).is_some_and(|b| !b.is_solid() && b != Block::Water);
+        let free = |y: i32| self.block(x, y, z).is_some_and(|b| !b.is_solid() && !b.is_water());
         let y = (ground + 1..ground + 8).find(|&y| free(y) && free(y + 1))?;
         let on = self.block(x, y - 1, z)?;
         let natural = on.is_solid() && !on.is_leaves() && !on.is_log() && !self.is_placed(IVec3::new(x, y - 1, z));
