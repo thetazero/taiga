@@ -57,7 +57,10 @@ fn never_passes_through_blocks() {
     for seed in 0..8 {
         let mut sim = Sim::new(seed, 4);
         // Some of them deep in snow.
-        sim.world.snow_cover = [0.0, 6.0][seed as usize % 2];
+        for _ in 0..300 {
+            sim.tick(&Input::default());
+        }
+        sim.world.add_snow([0.0, 6.0][seed as usize % 2]);
         let start = sim.player.pos;
         let mut farthest = 0.0f32;
         for i in 0..60 * 120 {
@@ -176,8 +179,11 @@ fn gets_out_of_water() {
                 let mut cells = (0..48).flat_map(|x| (0..48).map(move |z| (cx + x, cz + z)));
                 let Some((x, z)) = cells.find(|&(x, z)| is_water(x, z) && !is_water(x + dx, z + dz)) else { continue };
                 tried += 1;
-                sim.world.snow_cover = snow;
                 sim.world.prepare(x, z);
+                if snow > 0.0 {
+                    sim.world.add_snow(-40.0);
+                    sim.world.add_snow(snow);
+                }
                 if raised {
                     for (x, z) in (-1..=1).map(|side| (x + dx + side * dz, z + dz + side * dx)) {
                         // Not over the water, where it could be in the way of the next one.

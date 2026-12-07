@@ -87,3 +87,27 @@ fn wolves_and_fights() {
     assert!(count(Sound::Growl) > 0 && count(Sound::Paw(Material::Earth)) > 3);
     assert_eq!(count(Sound::Strike), count(Sound::Yelp));
 }
+
+#[test]
+fn rocks_and_sticks_are_picked_up_at_once() {
+    let taken = [(Block::Pebbles, Item::Rock, Material::Stone), (Block::Sticks, Item::Stick, Material::Wood)];
+    let buttons = [Input { dig: true, ..Input::default() }, Input { use_held: true, ..Input::default() }];
+    for ((block, item, material), button) in taken.into_iter().flat_map(|t| buttons.map(|b| (t, b))) {
+        let (mut sim, feet) = flat(Block::Dirt);
+        let p = feet + IVec3::NEG_Z;
+        sim.world.set(p, block);
+        // There are gaps between the pieces.
+        let aim = (0..256).any(|i| {
+            let to = p.as_vec3() + Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0;
+            let to = (to - sim.player.eye(1.0)).normalize();
+            (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+            sim.target().is_some_and(|t| t.pos == p)
+        });
+        assert!(aim, "{block:?}");
+        sim.tick(&button);
+        assert_eq!(sim.noises.iter().map(|n| n.sound).collect::<Vec<_>>(), [Sound::PickUp(material)]);
+        assert_eq!((sim.world.at(p), sim.inventory.count(item), sim.drops.len()), (Some(Block::Air), 2, 0));
+        // Holding the button on doesn't dig up the ground.
+        assert_eq!(hear(&mut sim, button, 2.0), []);
+    }
+}

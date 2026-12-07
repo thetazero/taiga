@@ -55,7 +55,7 @@ impl Crop {
 
     fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, dt: f32) {
         let loaded = world.at(p).is_some();
-        let ground = weather.ground(p.y as f32);
+        let ground = weather.ground(p.as_vec3());
         if loaded {
             self.indoors = heat.room_temperature(p).is_some();
         } else if self.indoors {

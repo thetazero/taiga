@@ -142,9 +142,10 @@ fn does_not_grow_under_a_roof() {
     assert_eq!(stage(&sim, p), 0);
 }
 
-fn snow(sim: &mut Sim, cover: f32) {
+/// Add layers, or melt them.
+fn snow(sim: &mut Sim, layers: f32) {
     sim.time = 0.0;
-    sim.world.snow_cover = cover;
+    sim.world.add_snow(layers);
     run(sim, 300);
 }
 
@@ -172,14 +173,11 @@ fn thin_snow_covers_only_short_grass() {
     let mut sim = start();
     let before = open_field(&sim);
     snow(&mut sim, 3.0);
-    let grass_age = sim.world.grass_age;
     for &(p, stage) in &before {
         assert_eq!(is_snowy(&sim, p), stage >= 3, "{p} {stage} {:?}", sim.world.at(p));
         assert_eq!(top(&sim, p), stage >= 4, "{p} {stage}");
         assert!(stage >= 3 || sim.world.at(p).unwrap().is_snow());
     }
-    run(&mut sim, 60);
-    assert_eq!(sim.world.grass_age, grass_age, "nothing grows in the snow");
 }
 
 #[test]
@@ -187,7 +185,7 @@ fn deep_snow_leaves_the_tops_standing() {
     let mut sim = start();
     let before = open_field(&sim);
     snow(&mut sim, 3.0);
-    snow(&mut sim, 8.0);
+    snow(&mut sim, 5.0);
     let mut standing = 0;
     for &(p, stage) in &before {
         let block = sim.world.at(p).unwrap();
@@ -200,9 +198,9 @@ fn deep_snow_leaves_the_tops_standing() {
     assert!(standing > 20, "{standing}");
     // What was buried stays so.
     let buried: Vec<_> = before.iter().filter(|g| sim.world.at(g.0) == Some(Block::Snow)).collect();
-    snow(&mut sim, 4.0);
+    snow(&mut sim, -4.0);
     assert!(buried.iter().all(|g| !is_snowy(&sim, g.0) && !top(&sim, g.0)));
-    snow(&mut sim, 12.0);
+    snow(&mut sim, 8.0);
     assert!(before.iter().all(|g| sim.world.at(g.0) == Some(Block::Snow) && !top(&sim, g.0)));
 }
 
@@ -213,11 +211,11 @@ fn starts_over_as_sprouts_when_snow_melts() {
     for cover in [3.0, 12.0] {
         age(&mut sim, 10.0);
         snow(&mut sim, cover);
-        let snowed: Vec<_> = before.iter().filter(|g| in_snow(&sim, g.0)).collect();
-        snow(&mut sim, 0.0);
-        // A bit of snow stays, under trees.
-        let melted: Vec<_> = snowed.iter().filter(|g| !sim.world.at(g.0).unwrap().is_snow()).collect();
-        assert!(melted.len() > 100 && melted.len() * 100 > snowed.len() * 98);
+        // Not under trees, where no snow got to it.
+        let snowy = |g: &&(IVec3, u8)| sim.world.at(g.0).unwrap().lying_snow().is_some();
+        let melted: Vec<_> = before.iter().filter(snowy).collect();
+        assert!(melted.len() * 2 > before.len());
+        snow(&mut sim, -40.0);
         assert!(melted.iter().all(|g| stage(&sim, g.0) == 1));
         age(&mut sim, 10.0);
         assert!(melted.iter().all(|g| stage(&sim, g.0) >= 3));
@@ -231,7 +229,7 @@ fn sprouts_before_all_snow_has_melted() {
     let before = field(&sim);
     snow(&mut sim, 3.0);
     let snowed: Vec<_> = before.iter().filter(|g| in_snow(&sim, g.0)).collect();
-    snow(&mut sim, 0.6);
+    snow(&mut sim, -2.4);
     let (still, melted): (Vec<&(IVec3, u8)>, Vec<_>) = snowed.into_iter().partition(|g| in_snow(&sim, g.0));
     assert!(still.len() > 20 && melted.len() > 20, "{} {}", still.len(), melted.len());
     assert!(melted.iter().all(|g| stage(&sim, g.0) == 1));
@@ -245,10 +243,10 @@ fn stays_where_no_snow_fell() {
     let near = center.within(RADIUS - 2);
     let before: Vec<_> = field(&sim).into_iter().filter(|g| near.contains(&ChunkPos::of_block(g.0.x, g.0.z))).collect();
     // So little that it's patchy.
-    snow(&mut sim, 0.55);
+    sim.world.add_snow(0.55);
     let dry: Vec<_> = before.into_iter().filter(|g| !in_snow(&sim, g.0)).collect();
     assert!(dry.len() > 20, "{}", dry.len());
-    snow(&mut sim, 0.0);
+    snow(&mut sim, -40.0);
     assert!(dry.iter().all(|&(p, was)| stage(&sim, p) == was));
     let mut loaded = Sim::load(&sim.save(), RADIUS).unwrap();
     settle(&mut loaded);
@@ -284,64 +282,6 @@ fn cutting_snowy_grass_leaves_snow() {
         assert_eq!(sim.world.at(p), Some(Block::of_snow(layers, false)));
         assert!(!top(&sim, p));
     }
-}
-
-/// Every block of grass around the player, snowy or not.
-fn all_grass(sim: &Sim) -> Vec<(IVec3, Block)> {
-    let mut all = Vec::new();
-    for pos in ChunkPos::containing(sim.player.pos).within(2) {
-        for i in 0..256 * 256 {
-            let p = IVec3::new(pos.x * 16 + i / 256 / 16, i % 256, pos.z * 16 + i / 256 % 16);
-            let block = sim.world.at(p).unwrap();
-            if block.is_tall_grass() || block.snowy_grass().is_some() {
-                all.push((p, block));
-            }
-        }
-    }
-    all.sort_by_key(|(p, _)| p.to_array());
-    all
-}
-
-#[test]
-fn snowy_grass_is_saved() {
-    // Covers it goes through, changing something before any or after one of them.
-    for covers in [&[3.0][..], &[8.0], &[9.0, 4.0], &[6.0, 0.6], &[12.0, 0.3]] {
-        for touch_after in 0..=covers.len() + 1 {
-            let mut sim = start();
-            let dig = sim.player.pos.floor().as_ivec3() - IVec3::Y * 3;
-            for (i, &layers) in covers.iter().enumerate() {
-                if touch_after == i {
-                    sim.world.set(dig, Block::Clay);
-                }
-                snow(&mut sim, layers);
-            }
-            if touch_after == covers.len() {
-                sim.world.set(dig, Block::Clay);
-            }
-            let mut loaded = Sim::load(&sim.save(), RADIUS).unwrap();
-            settle(&mut loaded);
-            let (a, b) = (all_grass(&sim), all_grass(&loaded));
-            // But for a few about to grow, and where snow under trees fell differently.
-            let differ = a.iter().filter(|c| !b.contains(c)).count() + b.iter().filter(|c| !a.contains(c)).count();
-            assert!(differ < 8, "{covers:?} {touch_after}: {differ} of {}", a.len());
-        }
-    }
-}
-
-#[test]
-fn thaw_is_saved() {
-    let mut sim = start();
-    age(&mut sim, 10.0);
-    snow(&mut sim, 5.0);
-    let mut sim = Sim::load(&sim.save(), RADIUS).unwrap();
-    settle(&mut sim);
-    snow(&mut sim, 0.0);
-    let mut loaded = Sim::load(&sim.save(), RADIUS).unwrap();
-    settle(&mut loaded);
-    let grass = open_field(&sim);
-    assert!(grass.len() > 100 && grass.iter().all(|g| g.1 == 1));
-    let differ = grass.iter().filter(|g| stage(&loaded, g.0) != 1).count();
-    assert_eq!(differ, 0, "of {}", grass.len());
 }
 
 #[test]

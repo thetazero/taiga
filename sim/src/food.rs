@@ -29,9 +29,20 @@ impl Item {
             Item::Berries | Item::RoastMeat => 2.0,
             Item::Flatbread => 3.0,
             Item::Grain => 6.0,
+            // Longer than a winter.
+            Item::SaltedMeat | Item::SaltedMushroom => 10.0,
             _ => return None,
         };
         Some(days * DAY as f32)
+    }
+
+    /// What it becomes when it's salted, if it can be.
+    fn salted(self) -> Option<Self> {
+        match self {
+            Item::RawMeat => Some(Item::SaltedMeat),
+            Item::Mushroom => Some(Item::SaltedMushroom),
+            _ => None,
+        }
     }
 }
 
@@ -160,14 +171,28 @@ impl Sim {
         let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
         self.crates.retain(|&p, stored| {
             let block = world.at(p);
-            let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.y as f32));
+            let temperature = stored.temperature(p, block.is_some(), heat, fires, weather.outdoors(p.as_vec3()));
             stored.pile.spoil(stored.item, temperature, dt);
             block.is_none_or(|b| b == crate::Block::Crate)
         });
         for drop in &mut self.drops {
             let room = heat.room_temperature(drop.pos.floor().as_ivec3());
-            drop.spoil(room.unwrap_or(weather.outdoors(drop.pos.y)), dt);
+            drop.spoil(room.unwrap_or(weather.outdoors(drop.pos)), dt);
         }
+    }
+
+    /// Salt a piece of the food that's carried: the first kind that can be, and the oldest of it.
+    /// What has already gone bad of it stays. Returns whether there was any.
+    pub(crate) fn salt_food(&mut self) -> bool {
+        let mut carried = self.inventory.slots().iter().flatten();
+        let Some((item, salted)) = carried.find_map(|&(item, _)| Some((item, item.salted()?))) else { return false };
+        if !self.inventory.has_room_for(salted) || !self.inventory.take(Item::Salt, 1) {
+            return false;
+        }
+        for batch in self.inventory.take_food(item, 1) {
+            self.inventory.add_food(salted, batch);
+        }
+        true
     }
 
     /// Put the food in hand in a crate. Returns whether that's what it's for, even if it's full.

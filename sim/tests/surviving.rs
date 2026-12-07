@@ -2,8 +2,9 @@ mod common;
 
 use common::fetch;
 use glam::IVec3;
+use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
-use taiga_sim::{Block, DAY, Input, Item, RECIPES, Sim};
+use taiga_sim::{Block, DAY, Input, Item, RECIPES, Sim, Weather};
 
 const EVENING: f32 = 18.0;
 
@@ -11,8 +12,19 @@ fn at_hour(hour: f32) -> Sim {
     let mut sim = Sim::new(1, 3);
     // Wolves have their own tests.
     sim.animals.spawning = false;
-    sim.time = f64::from(hour) / 24.0 * DAY;
+    sim.time = clear_year(&sim) + f64::from(hour) / 24.0 * DAY;
     sim
+}
+
+/// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
+fn clear_year(sim: &Sim) -> f64 {
+    let clear = |start: f64| {
+        (18..34).all(|h| {
+            let weather = Weather::new(sim.world.seed(), start + f64::from(h) / 24.0 * DAY);
+            weather.at(sim.player.pos).clouds == 0.0
+        })
+    };
+    (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
 }
 
 /// Around the player, 3 by 3 by 2 blocks of air inside.

@@ -19,6 +19,8 @@ const HIT_INTERVAL: f32 = 0.5;
 /// Seconds between the sounds of digging, and the least from one to that of something breaking.
 const DIG_SOUND: f32 = 0.25;
 const BREAK_SOUND: f32 = 0.1;
+/// Seconds that a swing of the arm takes: one to each sound of digging.
+const SWING: f32 = DIG_SOUND;
 /// Seconds to chop through a tree, per block of its height.
 const FELL_TIME: f32 = 0.3;
 /// How much grain a flatbread takes.
@@ -42,12 +44,33 @@ pub struct Hands {
     taking_from: Option<IVec3>,
     until_next_hit: f32,
     until_dig_sound: f32,
+    /// Whether the dig button picked something up since it was pressed. Until it's let go, it doesn't dig.
+    picking_up: bool,
+    /// Seconds since the arm began to swing, if it's swinging.
+    swing: Option<f32>,
 }
 
 impl Hands {
     /// What's being dug, and how far along that is, 0 to 1.
     pub fn digging(&self) -> Option<(IVec3, f32)> {
         self.digging.map(|pos| (pos, self.progress))
+    }
+
+    /// How far along the swing of the arm is, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn swing(&self, t: f32) -> f32 {
+        self.swing.map_or(0.0, |time| (time - TICK * (1.0 - t)).max(0.0) / SWING)
+    }
+
+    /// `again` is whether to start over once it's done.
+    fn keep_swinging(&mut self, again: bool) {
+        self.swing = match self.swing {
+            Some(time) if time + TICK < SWING => Some(time + TICK),
+            _ => again.then_some(0.0),
+        };
+    }
+
+    pub(crate) fn hold_still(&mut self) {
+        self.swing = None;
     }
 }
 
@@ -63,6 +86,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
     match block {
         // Meant to be hopeless by hand.
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
+        Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         Block::Planks | Block::Crate => (1.0, Some((Item::Hatchet, 0.35))),
@@ -95,6 +119,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen => vec![(Item::Block(Block::Dirt), 1)],
         Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
+        Block::RockSalt => vec![(Item::Salt, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
@@ -206,16 +231,22 @@ impl Sim {
         self.hands.until_next_hit -= TICK;
         self.hands.until_dig_sound -= TICK;
         let animal = self.animal_in_reach().filter(|_| input.dig);
-        if let Some(i) = animal
-            && self.hands.until_next_hit <= 0.0
-        {
+        let strikes = animal.filter(|_| self.hands.until_next_hit <= 0.0);
+        self.hands.keep_swinging(if animal.is_some() { strikes.is_some() } else { input.dig });
+        if let Some(i) = strikes {
             self.hands.until_next_hit = HIT_INTERVAL;
             self.strike(i);
         }
         self.hands.needs = None;
+        self.hands.picking_up &= input.dig;
         match target {
             _ if animal.is_some() => (self.hands.digging, self.hands.progress) = (None, 0.0),
-            Some(Target { pos, .. }) if input.dig => self.dig(pos),
+            Some(Target { pos, .. }) if input.dig && self.sticks_out(pos) => {
+                (self.hands.digging, self.hands.progress) = (None, 0.0);
+                self.hands.picking_up = true;
+                self.pick_up(pos);
+            }
+            Some(Target { pos, .. }) if input.dig && !self.hands.picking_up => self.dig(pos),
             _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
         }
 
@@ -226,6 +257,24 @@ impl Sim {
             self.hands.until_next_use = PLACE_INTERVAL;
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
+        }
+    }
+
+    /// Whether there are rocks or sticks here that snow doesn't cover.
+    fn sticks_out(&self, pos: IVec3) -> bool {
+        // Rocks are higher than a layer of snow, but not than two.
+        self.world.at(pos).is_some_and(Block::is_litter) && self.world.buried(pos) <= 1
+    }
+
+    /// Take rocks or sticks off the ground, unless there's no room for them.
+    fn pick_up(&mut self, pos: IVec3) {
+        let Some(block) = self.world.at(pos) else { return };
+        if !drops(block, pos).iter().all(|&(item, _)| self.inventory.has_room_for(item)) {
+            return;
+        }
+        self.block_noise(Sound::PickUp, block, pos);
+        for (item, batch) in self.gather(pos, block) {
+            self.inventory.add_food(item, batch);
         }
     }
 
@@ -360,8 +409,10 @@ impl Sim {
                 }
                 return;
             }
-            if block == Block::LitCampfire && held == Some(Item::RawMeat) {
-                if pressed && self.inventory.take(Item::RawMeat, 1) {
+            if block == Block::LitCampfire
+                && let Some(meat @ (Item::RawMeat | Item::SaltedMeat)) = held
+            {
+                if pressed && self.inventory.take(meat, 1) {
                     self.inventory.add(Item::RoastMeat, 1);
                 }
                 return;
@@ -384,6 +435,9 @@ impl Sim {
                 }
                 return;
             }
+            if block.is_litter() && pressed {
+                return self.pick_up(pos);
+            }
             let only_dug = block.is_tall_grass()
                 || block.snowy_grass().is_some()
                 || (block.is_crop() && block != Block::RipeBarley);
@@ -405,6 +459,10 @@ impl Sim {
             // It's thrown away.
             if pressed {
                 self.inventory.take(item, self.inventory.count(item));
+            }
+        } else if item == Item::Salt {
+            if self.salt_food() {
+                self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
             }
         } else if let (Item::Grain, Some(target)) = (item, target) {
             if self.sow(target.pos) {

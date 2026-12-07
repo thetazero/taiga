@@ -147,7 +147,6 @@ impl Sim {
         self.noises.clear();
         if self.death.is_some() || self.won {
             self.hold_still();
-            self.world.settle_snow(ChunkPos::containing(self.player.pos));
             self.world.stream(ChunkPos::containing(self.player.pos));
             return;
         }
@@ -156,13 +155,15 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         // Before the player moves, so that they're never left inside of it.
-        let cold = self.weather().outdoors(0.0);
-        self.world.change_snow(self.snowfall(), cold, TICK);
-        self.world.age_grass(TICK);
+        let weather = self.weather();
+        self.world.change_snow(&weather, self.ticks);
+        // Nothing grows in the cold.
+        if weather.typical().temperature > 0.0 {
+            self.world.grass_age += f64::from(TICK);
+        }
         if season == Season::Winter {
             self.world.wither();
         }
-        self.world.settle_snow(ChunkPos::containing(self.player.pos));
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
         self.player.tick(&self.world, input);
         self.since_hurt += TICK;
@@ -219,21 +220,22 @@ impl Sim {
         Weather::new(self.world.seed(), self.time)
     }
 
-    /// How hard it's storming, 0 to 1.
+    /// How hard it's storming where the player is, 0 to 1.
     pub fn storm(&self) -> f32 {
-        climate::storm(self.world.seed(), self.time)
+        self.weather().at(self.player.pos).storm
     }
 
     /// For drawing while time stands still.
     pub fn hold_still(&mut self) {
         self.player.previous_pos = self.player.pos;
         self.animals.hold_still();
+        self.hands.hold_still();
         self.drops.iter_mut().for_each(Drop::hold_still);
     }
 
-    /// How hard it's snowing, 0 to 1.
+    /// How hard it's snowing where the player is, 0 to 1.
     pub fn snowfall(&self) -> f32 {
-        climate::snowfall(self.world.seed(), self.time)
+        self.weather().at(self.player.pos).snowfall
     }
 
     /// Hurt the player if they just landed too hard. Returns whether that killed them.

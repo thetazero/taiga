@@ -1,7 +1,6 @@
 use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{self, WATER_LEVEL};
-use crate::snow::Winter;
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -23,20 +22,13 @@ pub struct World {
     pub(crate) changes: HashMap<ChunkPos, HashMap<IVec3, Block>>,
     /// Everywhere a block was changed, oldest first.
     log: Vec<Change>,
-    /// How much snow lies on open, level ground, in layers.
-    pub snow_cover: f32,
-    /// The most that was since there last was none.
-    pub(crate) deepest_snow: f32,
-    /// The cover that chunks have caught up with. Kept for loaded ones, and those in `changes`.
-    pub(crate) snowed: HashMap<ChunkPos, f32>,
-    /// Layers of loose snow around things that stand in it. Kept like `snowed`.
+    /// Layers of loose snow around things that stand in it. Kept for loaded chunks, and those in `changes`.
     pub(crate) buried: HashMap<ChunkPos, HashMap<IVec3, u8>>,
     /// For how long grass has been growing, in seconds.
     pub grass_age: f64,
-    pub(crate) last_winter: Option<Winter>,
     /// What that was when loaded chunks last caught up with it.
     pub(crate) grown: HashMap<ChunkPos, f64>,
-    /// What that was when grass was last cut somewhere, or a stage before snow last killed it. Kept like `snowed`.
+    /// What that was when grass was last cut somewhere, or a stage before snow last killed it. Kept like `buried`.
     pub(crate) cut_grass: HashMap<IVec3, f64>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
@@ -96,12 +88,8 @@ impl World {
             wanted: Vec::new(),
             changes: HashMap::new(),
             log: Vec::new(),
-            snow_cover: 0.0,
-            deepest_snow: 0.0,
-            snowed: HashMap::new(),
             buried: HashMap::new(),
             grass_age: 0.0,
-            last_winter: None,
             grown: HashMap::new(),
             cut_grass: HashMap::new(),
             withered: HashSet::new(),
@@ -174,8 +162,8 @@ impl World {
         (self.at(other)?.bed()?.to_other == -bed.to_other).then_some(other)
     }
 
-    /// Like `set`, for falling snow and sticks: it only counts as a change where there are others, because
-    /// elsewhere it would fall the same again. Doesn't go in the log.
+    /// Like `set`, for falling snow and sticks: it only counts as a change where there are others, so
+    /// elsewhere it's gone once it's far away. Doesn't go in the log.
     pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
         self.bury(p, 0);
         let is_snow = |b: Block| b.lying_snow().is_some();
@@ -208,20 +196,14 @@ impl World {
     /// All the snow in a chunk, if any has fallen on it, and what it did to the grass.
     fn snow_in(&self, pos: ChunkPos) -> HashMap<IVec3, Block> {
         let mut snow = HashMap::new();
-        if let Some(chunk) = self.chunks.get(&pos)
-            && self.snowed.get(&pos).is_some_and(|&cover| cover > 0.0)
-        {
+        if let Some(chunk) = self.chunks.get(&pos) {
             for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
                 for y in 0..HEIGHT {
                     let block = chunk.get(x, y, z);
                     let below = if y > 0 { chunk.get(x, y - 1, z) } else { Block::Stone };
                     let grass_top = block.is_grass_top() && !below.is_tall_grass();
-                    let p = IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z);
                     if block.lying_snow().is_some() || grass_top {
-                        snow.insert(p, block);
-                    } else if below == Block::Grass && (block == Block::Air || block.is_tall_grass()) {
-                        // It may have melted. Grass grows again by itself.
-                        snow.insert(p, Block::Air);
+                        snow.insert(IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z), block);
                     }
                 }
             }
@@ -289,11 +271,11 @@ impl World {
             self.withered.retain(|pos| self.chunks.contains_key(pos));
             self.grown.retain(|pos, _| self.chunks.contains_key(pos));
             self.buried.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
-            self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
-            self.cut_grass.retain(|p, _| {
+            let kept = |p: &IVec3| {
                 let pos = ChunkPos::of_block(p.x, p.z);
                 self.chunks.contains_key(&pos) || self.changes.contains_key(&pos)
-            });
+            };
+            self.cut_grass.retain(|p, _| kept(p));
             self.wanted = center.within(self.load_radius);
             self.wanted.reverse();
         }
@@ -344,12 +326,6 @@ impl World {
                 top.y -= 1;
             }
             if top.y == ground {
-                // The snow that should be there comes first, so that it doesn't bury whoever starts.
-                if self.has_snow() {
-                    let center = ChunkPos::of_block(x, z);
-                    self.grow_grass(center);
-                    self.settle_snow(center);
-                }
                 return self.prepare(x, z);
             }
         }

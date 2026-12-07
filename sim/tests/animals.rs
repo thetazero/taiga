@@ -277,17 +277,22 @@ fn escapes(fence: Block, snow: f32) -> bool {
             sim.world.set(pen + IVec3::new(x, 0, z), fence);
         }
     }
-    for _ in 0..600 {
-        sim.world.snow_cover = snow;
+    sim.tick(&Input::default());
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    for _ in 0..60 {
         sim.tick(&Input::default());
     }
+    sim.world.add_snow(snow);
+    sim.tick(&Input::default());
     let y = (0..8).find(|y| !sim.world.at(pen + IVec3::Y * *y).unwrap().is_solid()).unwrap();
     add(&mut sim, Kind::Deer, pen + IVec3::Y * y, 0.0, 0.0);
     // Next to the pen.
     sim.player.pos = pen.as_vec3() + Vec3::new(0.5, 4.0, 5.0);
     let mut out = false;
     for _ in 0..600 {
-        sim.world.snow_cover = snow;
         sim.tick(&Input::default());
         let from = (sim.animals.all.first().expect("it's near").pos - pen.as_vec3() - 0.5).with_y(0.0).abs();
         out |= from.max_element() > 3.6;

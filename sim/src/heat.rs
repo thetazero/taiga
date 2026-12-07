@@ -63,7 +63,7 @@ fn material(block: Block) -> Option<Material> {
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
         _ if block.is_leaves() => (1.1, 20.0),
-        Block::Stone => (0.8, 250.0),
+        Block::Stone | Block::RockSalt => (0.8, 250.0),
         _ => (0.4, 150.0),
     };
     Some(Material { conductivity, mass })
@@ -161,7 +161,7 @@ impl Blocks {
                     let p = s * SIZE + c;
                     let air = world.at(p).is_none_or(|b| material(b).is_none());
                     let cold = air || SIDES.iter().any(|&side| outdoors(p + side));
-                    pack(if cold { weather.outdoors(p.y as f32) } else { GROUND })
+                    pack(if cold { weather.outdoors(p.as_vec3()) } else { GROUND })
                 };
                 let temperatures = cells(0, SIZE).map(start).collect();
                 self.sections.insert(s, Section { temperatures, unused: 0 });
@@ -196,7 +196,7 @@ impl Blocks {
         let chunk = world.chunk(ChunkPos::new(s.x, s.z)).expect("it's loaded");
         let section = &self.sections[&s];
         let inside = |c: IVec3| c.cmpge(IVec3::ZERO).all() && c.cmplt(IVec3::splat(SIZE)).all();
-        let outdoors: Vec<_> = (-1..=SIZE).map(|y| weather.outdoors((origin.y + y) as f32)).collect();
+        let outdoors: Vec<_> = (-1..=SIZE).map(|y| weather.outdoors((origin + IVec3::Y * y).as_vec3())).collect();
         let see = |c: IVec3| {
             let p = origin + c;
             let (block, stored) = if inside(c) {
@@ -301,7 +301,7 @@ impl Room {
         }
         let draft = HOLE * self.holes.len() as f32;
         for &(p, side) in &self.holes {
-            heat += draft * SWEEP * weather.outdoors((p + side).y as f32);
+            heat += draft * SWEEP * weather.outdoors((p + side).as_vec3());
             loss += draft * SWEEP;
         }
         self.temperature = (heat / loss).min(MAX_ROOM_TEMPERATURE.max(self.temperature));
@@ -440,7 +440,7 @@ impl Heat {
         weather: &Weather,
         dt: f32,
     ) {
-        self.outdoors = weather.outdoors(head.y as f32);
+        self.outdoors = weather.outdoors(head.as_vec3());
         // Those that were left may still be warm.
         let left: Vec<_> = self
             .rooms
@@ -463,7 +463,7 @@ impl Heat {
         self.blocks.cover(world, &rooms, weather);
         for room in &mut rooms {
             // The air that was already in a room keeps its temperature; the rest came from outside.
-            let air = |&p: &IVec3| self.blocks.at(p).unwrap_or_else(|| weather.outdoors(p.y as f32));
+            let air = |&p: &IVec3| self.blocks.at(p).unwrap_or_else(|| weather.outdoors(p.as_vec3()));
             room.temperature = room.cells.iter().map(air).sum::<f32>() / room.cells.len() as f32;
             // So does its smoke.
             let kept = |old: &Room| {
