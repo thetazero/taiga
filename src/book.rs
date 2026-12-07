@@ -272,10 +272,7 @@ impl Book {
         let width =
             needs.iter().map(|&n| name(n).len() as f32 * LETTER + 20.0).fold(title.len() as f32 * LETTER, f32::max);
         let size = Vec2::new(width + 12.0, 22.0 + needs.len() as f32 * 17.0);
-        let at = cursor / layout.scale + Vec2::new(12.0, 4.0);
-        let at = at.min(ui.size - size - 2.0).max(Vec2::splat(2.0)).round();
-        ui.boxed(at - 1.0, size + 2.0, None, GRAY);
-        ui.boxed(at, size, None, [PANEL[0], PANEL[1], PANEL[2], 255]);
+        let at = hud::tip(ui, layout, cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, &title, WHITE);
         for (row, &(item, count)) in needs.iter().enumerate() {
             let line = at + Vec2::new(6.0, 19.0 + row as f32 * 17.0);

@@ -460,6 +460,16 @@ pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
     ui.text(x, slot.y - 13.0, name, WHITE);
 }
 
+/// A box by the cursor, hiding what's behind it, for what's said of what's pointed at. Returns its top left.
+pub fn tip(ui: &mut Painter, layout: &Layout, cursor: Vec2, size: Vec2) -> Vec2 {
+    let at = cursor / layout.scale + Vec2::new(12.0, 4.0);
+    let at = at.min(ui.size - size - 2.0).max(Vec2::splat(2.0)).round();
+    let [r, g, b, _] = PANEL;
+    ui.boxed(at - 1.0, size + 2.0, None, GRAY);
+    ui.boxed(at, size, None, [r, g, b, 255]);
+    at
+}
+
 fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Open>) {
     let at = layout.slot(i);
     let selected = i == sim.inventory.selected();
@@ -508,7 +518,9 @@ fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = slots[i]
     {
-        label(ui, layout.slot(i), item.name());
+        let size = Vec2::new(item.name().len() as f32 * LETTER + 12.0, 20.0);
+        let at = tip(ui, layout, open.cursor, size);
+        ui.text(at.x + 6.0, at.y + 6.0, item.name(), WHITE);
     } else if let Some(spot) = pointed_at {
         open.book.describe(ui, sim, layout, spot, open.cursor);
     }
