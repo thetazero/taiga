@@ -137,8 +137,7 @@ pub fn plant_height(block: Block) -> f32 {
 fn plant(block: Block, at: IVec3, above: Block) -> Part {
     // How far from its middle, and how high, its picture is filled, of 8 and 16 pixels.
     let (wide, high) = match block {
-        Block::BerryBush => (8.0, 10.0),
-        Block::BareBush => (6.0, 8.0),
+        Block::BerryBush | Block::BareBush => (8.0, 10.0),
         Block::Mushroom => (6.0, 10.0),
         Block::Shrub => (8.0, 6.0),
         Block::Sedge => (7.0, 12.0),
@@ -155,7 +154,7 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
     };
     let wide = match block {
         // The flat pictures that are seen from above.
-        Block::Shrub | Block::BerryBush => 0.5,
+        Block::Shrub | Block::BerryBush | Block::BareBush => 0.5,
         _ => CROSS * wide / 8.0,
     };
     let high = plant_height(block) * high / 16.0;
