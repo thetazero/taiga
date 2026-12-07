@@ -54,6 +54,9 @@ impl Block {
         if let Some(bed) = self.bed() {
             return Block::of_bed(bed.is_head, spin(bed.way, turns));
         }
+        if let Some(way) = self.stairs() {
+            return Block::of_stairs(spin(way, turns));
+        }
         let torch = self.torch().and_then(|t| Torch { on: spin(t.on, turns), ..t }.block());
         torch.unwrap_or_else(|| self.turned(spin(self.axis(), turns)))
     }

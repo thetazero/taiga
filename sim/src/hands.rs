@@ -91,7 +91,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::ThickIce => (8.0, Some((Item::Pick, 2.0))),
         Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
-        _ if block.bed().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
+        _ if block.bed().is_some() || block.is_stairs() => (1.0, Some((Item::Hatchet, 0.35))),
         Block::Planks | Block::Window | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
@@ -140,6 +140,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         _ if block.bed().is_some() => vec![(Item::Block(Block::Bed), 1)],
         _ if block.is_door() => vec![(Item::Block(Block::Door), 1)],
+        _ if block.is_stairs() => vec![(Item::Block(Block::Stairs), 1)],
         Block::OpenGate => vec![(Item::Block(Block::Gate), 1)],
         _ if block.is_campfire() => vec![(Item::Block(Block::Campfire), 1)],
         Block::BerryBush => vec![(Item::Berries, 3)],
@@ -588,13 +589,19 @@ impl Sim {
         }
         if block.is_campfire() {
             let below = self.world.at(pos - IVec3::Y);
-            if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(Block::is_solid) {
+            if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(|b| b.is_solid() && !b.is_stairs())
+            {
                 return;
             }
         }
         if self.inventory.take(Item::Block(block), 1) {
             // Logs point away from what they're placed against, and stand on what they replace.
-            let block = if replaces { block } else { block.turned(target.front - target.pos) };
+            let block = match block {
+                // They go up away from the player.
+                Block::Stairs => Block::of_stairs(self.player.way()),
+                _ if replaces => block,
+                _ => block.turned(target.front - target.pos),
+            };
             self.world.set(pos, block);
             self.block_noise(Sound::Place, block, pos);
         }
@@ -630,7 +637,8 @@ impl Sim {
         let around = [target.pos, target.front].into_iter().find(|&p| {
             let room = self.world.at(p).is_some_and(Block::stands_in_snow) && self.world.buried(p) < 8;
             let ground = p - IVec3::Y;
-            room && (self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
+            let stairs = self.world.at(p).is_some_and(Block::is_stairs);
+            room && (stairs || self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
         });
         if let Some(p) = around
             && let Some(block) = self.world.at(p)

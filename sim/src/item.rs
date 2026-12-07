@@ -587,6 +587,7 @@ pub const RECIPES: &[Recipe] = &[
         makes: (Item::Block(Block::PackedSnow), 1),
         needs: &[(Item::Block(Block::Snow1), 8)],
     },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Stairs), 4), needs: &[(PLANKS, 3)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Door), 1), needs: &[(PLANKS, 3)] },
     Recipe {
         group: Group::Building,

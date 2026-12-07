@@ -167,10 +167,12 @@ impl World {
         // One that's opened or closed is still there.
         let door = self.door_at(p).filter(|_| !block.is_door());
         // Snow that was there lies around what's put in it.
-        let snow = self.at(p).filter(|b| b.is_thin_snow() && block.stands_in_snow()).and_then(Block::snow);
+        let around = block.stands_in_snow() && !block.is_stairs();
+        let snow = self.at(p).filter(|b| b.is_thin_snow() && around).and_then(Block::snow);
+        let new_stairs = block.is_stairs() && self.at(p) != Some(block);
         if let Some((layers, _)) = snow {
             self.bury(p, layers);
-        } else if !block.stands_in_snow() {
+        } else if !block.stands_in_snow() || new_stairs {
             self.bury(p, 0);
         }
         let pos = ChunkPos::of_block(p.x, p.z);

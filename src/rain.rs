@@ -3,7 +3,7 @@
 use crate::flakes::{Cover, falling};
 use crate::light::{Level, Lights};
 use crate::mesh::Vertex;
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use taiga_sim::noise::hash01;
 use taiga_sim::{Sim, TICK};
 
@@ -61,6 +61,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         let height = match block {
             _ if block.is_leaves() => continue,
             _ if block.is_water() => 0.875,
+            _ if sim.world.is_lower_step(IVec3::new(cell_x, y, cell_z), Vec3::new(x, y as f32, z)) => 0.5,
             _ => sim.world.standing_height(cell_x, y, cell_z),
         };
         let age = turns.fract() as f32;

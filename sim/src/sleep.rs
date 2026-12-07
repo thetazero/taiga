@@ -88,12 +88,7 @@ impl Sim {
 
     /// Put a bed here, with its head away from the player. Returns whether there's room.
     pub(crate) fn place_bed(&mut self, foot: IVec3) -> bool {
-        let look = self.player.look_direction();
-        let way = if look.x.abs() > look.z.abs() {
-            IVec3::X * look.x.signum() as i32
-        } else {
-            IVec3::Z * look.z.signum() as i32
-        };
+        let way = self.player.way();
         let head = foot + way;
         let fits = [foot, head].into_iter().all(|p| {
             let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();
