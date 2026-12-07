@@ -33,7 +33,9 @@ pub struct Hands {
     digging: Option<IVec3>,
     /// How far along that is, 0 to 1.
     pub progress: f32,
-    /// The tool that what's being dug can't be dug without, if it's missing.
+    /// The tool it's being dug with, if that helps.
+    with: Option<Item>,
+    /// The tool that what's being dug can't be dug without, if it's not in hand.
     pub needs: Option<Item>,
     /// Whether the button was down.
     pub(crate) use_held: bool,
@@ -46,8 +48,6 @@ pub struct Hands {
     picking_up: bool,
     /// Seconds since the arm began to swing, if it's swinging.
     swing: Option<f32>,
-    /// The tool it swings, if what's dug or hit calls for one.
-    tool: Option<Item>,
 }
 
 impl Hands {
@@ -67,13 +67,10 @@ impl Hands {
             Some(time) if time + TICK < SWING => Some(time + TICK),
             _ => again.then_some(0.0),
         };
-        if self.swing.is_none() {
-            self.tool = None;
-        }
     }
 
     pub(crate) fn hold_still(&mut self) {
-        (self.swing, self.tool) = (None, None);
+        self.swing = None;
     }
 }
 
@@ -179,12 +176,6 @@ pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<It
 }
 
 impl Sim {
-    /// What's seen in the player's hand: what's selected, or the tool that they're using instead.
-    pub fn in_hand(&self) -> Option<Item> {
-        let tool = self.hands.tool.filter(|&tool| self.inventory.count(tool) > 0);
-        tool.or_else(|| self.inventory.held())
-    }
-
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
@@ -243,7 +234,6 @@ impl Sim {
         let strikes = animal.filter(|_| self.hands.until_next_hit <= 0.0);
         self.hands.keep_swinging(if animal.is_some() { strikes.is_some() } else { input.dig });
         if let Some(i) = strikes {
-            self.hands.tool = self.inventory.weapon();
             self.hands.until_next_hit = HIT_INTERVAL;
             self.strike(i);
         }
@@ -290,16 +280,18 @@ impl Sim {
 
     fn dig(&mut self, pos: IVec3) {
         let Some(block) = self.world.at(pos) else { return };
-        if self.hands.digging != Some(pos) {
-            (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
-        }
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
         let (by_hand, tool) = dig_time(if buried > 0 { Block::Snow1 } else { block });
         let tree = self.world.tree_at(pos);
         let fells = tree.as_ref().filter(|_| buried == 0);
-        let with = tool.filter(|t| self.inventory.count(t.0) > 0);
-        self.hands.tool = with.map(|t| t.0);
+        let with = tool.filter(|t| self.inventory.held() == Some(t.0));
+        // Changing tools starts over, or else the last blow with another would save the wear.
+        let tool_in_hand = with.map(|t| t.0);
+        if self.hands.digging != Some(pos) || self.hands.with != tool_in_hand {
+            (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
+            self.hands.with = tool_in_hand;
+        }
         let time = match (with, fells) {
             (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
             (Some((_, time)), None) => time,

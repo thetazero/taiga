@@ -129,6 +129,8 @@ fn a_birch_in_snow_is_still_a_tree() {
     let buried = sim.world.buried(base);
 
     sim.inventory.add(Item::Hatchet, 1);
+    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Hatchet));
+    sim.inventory.select(slot.unwrap());
     look_at(&mut sim, (base + IVec3::Y).as_vec3() + 0.5);
     run(&mut sim, 60 * 6, &DIG);
     fetch(&mut sim);

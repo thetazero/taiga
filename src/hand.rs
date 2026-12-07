@@ -42,7 +42,7 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let (min, max) = (Vec3::new(-0.1, -0.01, -0.04), Vec3::new(-0.06, 0.05, 0.06));
     add_box(&mut out, min, max, FUR[0], lit, |p| hand + arm * p);
 
-    if let Some(item) = sim.in_hand() {
+    if let Some(item) = sim.inventory.held() {
         let model = Model::of(item);
         let is_long = item.durability().is_some() || item == Item::Stick;
         let (pose, scale, at) = match () {

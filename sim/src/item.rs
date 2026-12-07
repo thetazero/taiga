@@ -198,9 +198,9 @@ impl Inventory {
         possible
     }
 
-    /// The best there is to hit with, if it's not bare hands.
+    /// What's in hand, if it's better to hit with than bare hands.
     pub(crate) fn weapon(&self) -> Option<Item> {
-        [Item::Spear, Item::Hatchet].into_iter().find(|&i| self.count(i) > 0)
+        self.held().filter(|i| matches!(i, Item::Spear | Item::Hatchet))
     }
 
     /// Use a tool this many times. If that wears it out, it's gone.
