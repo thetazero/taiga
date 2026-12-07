@@ -135,3 +135,16 @@ fn what_is_thrown_stays_there() {
     walk(&mut sim, Vec2::Y, 2.5);
     assert_eq!(sim.inventory.count(LOG), 3);
 }
+
+#[test]
+fn how_weighed_down_matches_how_slow() {
+    let walked = |sim: &mut Sim| walk(sim, Vec2::Y, 3.0);
+    let none = walked(&mut flat(0, None));
+    for logs in [4, WALLS, LOTS] {
+        let mut sim = flat(logs, None);
+        let (unnoticed, slows) = (sim.inventory.unnoticed(), sim.inventory.slows());
+        assert!(unnoticed == 1.0 || slows == 0.0);
+        let left = walked(&mut sim) / none;
+        assert!((left - (1.0 - slows)).abs() < 0.05, "{left} left, but it slows by {slows}");
+    }
+}
