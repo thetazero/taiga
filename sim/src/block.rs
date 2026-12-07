@@ -139,7 +139,7 @@ blocks! {
     SnowyGrass5 = "snowy grass in 5 snow layers",
     SnowyGrass6 = "snowy grass in 6 snow layers",
     SnowyGrass7 = "snowy grass in 7 snow layers",
-    /// Where barley was sown.
+    /// For sowing, and only made with a hoe.
     Soil = "tilled soil",
     /// Stages of growth, in order.
     Barley1 = "sprouting barley",

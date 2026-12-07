@@ -16,6 +16,8 @@ pub enum Item {
     Hatchet,
     Pick,
     Shovel,
+    /// To till the ground with, for sowing.
+    Hoe,
     Spear,
     RawMeat,
     RoastMeat,
@@ -43,6 +45,7 @@ impl Item {
             Item::Hatchet => "hatchet",
             Item::Pick => "stone pick",
             Item::Shovel => "stone shovel",
+            Item::Hoe => "stone hoe",
             Item::Spear => "spear",
             Item::RawMeat => "raw meat",
             Item::RoastMeat => "roast meat",
@@ -68,6 +71,7 @@ impl Item {
             Item::Hatchet,
             Item::Pick,
             Item::Shovel,
+            Item::Hoe,
             Item::Spear,
             Item::RawMeat,
             Item::RoastMeat,
@@ -92,6 +96,7 @@ impl Item {
             Item::Hatchet => Some(90),
             Item::Pick => Some(40),
             Item::Shovel => Some(200),
+            Item::Hoe => Some(60),
             Item::Spear => Some(30),
             _ => None,
         }
@@ -373,6 +378,11 @@ pub const RECIPES: &[Recipe] = &[
     Recipe {
         group: Group::Tools,
         makes: (Item::Shovel, 1),
+        needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Hoe, 1),
         needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)],
     },
     Recipe {

@@ -4,7 +4,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, SPRING, WINTER, YEAR};
 use taiga_sim::crops::{FREEZES, RIPENS};
-use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Season, Sim, Weather};
+use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, RECIPES, Season, Sim, Weather};
 
 const NOON: f64 = DAY / 2.0;
 
@@ -82,11 +82,59 @@ fn house(sim: &mut Sim, feet: IVec3, roof: Block, floor: Block) -> IVec3 {
 }
 
 #[test]
+fn a_hoe_tills_the_ground() {
+    let (mut sim, feet) = flat(NOON);
+    let recipe = RECIPES.iter().find(|r| r.makes.0 == Item::Hoe).unwrap();
+    for &(item, count) in recipe.needs {
+        sim.inventory.add(item, count);
+    }
+    assert!(sim.inventory.craft(recipe));
+    hold(&mut sim, Item::Hoe);
+    let p = feet + IVec3::X * 2;
+    let ground = p - IVec3::Y;
+    look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+    // Neither stone nor what's under snow.
+    sim.world.set(ground, Block::Stone);
+    click(&mut sim);
+    assert_eq!(sim.world.at(ground), Some(Block::Stone));
+    sim.world.set(ground, Block::Dirt);
+    sim.world.set(p, Block::Snow1);
+    click(&mut sim);
+    assert_eq!(sim.world.at(ground), Some(Block::Dirt));
+    sim.world.set(p, Block::Air);
+    assert_eq!(sim.inventory.condition(Item::Hoe), Some(1.0));
+
+    // Holding the button wears it only once.
+    for _ in 0..30 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
+    sim.tick(&Input::default());
+    assert_eq!(sim.world.at(ground), Some(Block::Soil));
+    let uses = Item::Hoe.durability().unwrap() as f32;
+    assert_eq!(sim.inventory.condition(Item::Hoe), Some(1.0 - 1.0 / uses));
+
+    // Grass comes out, and leaves its fiber.
+    sim.world.set(ground, Block::Grass);
+    sim.world.set(p, Block::TallGrass4);
+    sim.world.set(p + IVec3::Y, Block::TallGrassTop4);
+    click(&mut sim);
+    assert_eq!([-1, 0, 1].map(|y| sim.world.at(p + IVec3::Y * y).unwrap()), [Block::Soil, Block::Air, Block::Air]);
+    assert!(sim.drops.iter().any(|d| d.item == Item::Fiber));
+}
+
+#[test]
 fn barley_is_sown_ripens_and_is_baked() {
     let (mut sim, feet) = flat(NOON);
     sim.inventory.add(Item::Grain, 1);
     let p = feet + IVec3::X * 2;
     look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+    click(&mut sim);
+    assert_eq!(sim.world.at(p), Some(Block::Air), "it isn't tilled");
+    assert_eq!(sim.inventory.count(Item::Grain), 1);
+    sim.inventory.add(Item::Hoe, 1);
+    hold(&mut sim, Item::Hoe);
+    click(&mut sim);
+    hold(&mut sim, Item::Grain);
     click(&mut sim);
     assert_eq!(sim.world.at(p), Some(Block::Barley1));
     assert_eq!(sim.inventory.count(Item::Grain), 0);
