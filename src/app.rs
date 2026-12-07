@@ -192,6 +192,9 @@ impl App {
             Action::Leave => match self.save() {
                 Ok(()) => {
                     self.file = None;
+                    if let Some(screen) = &mut self.screen {
+                        screen.renderer.thermal.on = false;
+                    }
                     self.show(Page::Main, None);
                 }
                 Err(error) => self.show(Page::Paused, Some(error)),
@@ -458,6 +461,11 @@ impl App {
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
             KeyCode::Enter if self.sim.won => self.sim.carry_on(),
+            KeyCode::KeyT => {
+                if let Some(Screen { renderer, .. }) = &mut self.screen {
+                    renderer.thermal.on = !renderer.thermal.on;
+                }
+            }
             KeyCode::KeyE if self.sim.death.is_none() && !self.sim.won && self.sim.sleep.is_none() => {
                 self.open_inventory();
             }

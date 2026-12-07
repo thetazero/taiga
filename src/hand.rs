@@ -4,6 +4,7 @@ use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::models::Model;
 use crate::textures::FUR;
+use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 use taiga_sim::{Item, Sim};
@@ -41,6 +42,10 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     // The thumb.
     let (min, max) = (Vec3::new(-0.1, -0.01, -0.04), Vec3::new(-0.06, 0.05, 0.06));
     add_box(&mut out, min, max, FUR[0], lit, |p| hand + arm * p);
+
+    for vertex in &mut out {
+        vertex.level[3] = thermal::MITTEN;
+    }
 
     if let Some(item) = sim.inventory.held() {
         let model = Model::of(item);
