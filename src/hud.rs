@@ -308,9 +308,9 @@ fn vitals(ui: &mut Painter, sim: &Sim) {
 
 /// A slot and the gap after it.
 const SLOT: f32 = 26.0;
-const RECIPE: Vec2 = Vec2::new(392.0, 14.0);
+const RECIPE: Vec2 = Vec2::new(392.0, 13.0);
 /// From one recipe to the next.
-const RECIPE_ROW: f32 = 14.0;
+const RECIPE_ROW: f32 = 13.0;
 const PANEL: Color = [14, 18, 22, 252];
 
 /// Where things are, in a window of some size.
@@ -459,10 +459,10 @@ fn crafting(ui: &mut Painter, sim: &Sim, layout: &Layout, selected: usize) {
         if i == selected {
             ui.boxed(at, RECIPE, None, [70, 80, 60, 255]);
         }
-        ui.item(at + Vec2::new(7.0, 0.5), 14.0, recipe.makes.0, [255; 3]);
-        ui.text(at.x + 30.0, at.y + 4.0, &amount(recipe.makes), color);
+        ui.item(at + Vec2::new(8.0, 0.5), 12.0, recipe.makes.0, [255; 3]);
+        ui.text(at.x + 30.0, at.y + 3.0, &amount(recipe.makes), color);
         let needs: Vec<_> = recipe.needs.iter().map(|&(item, n)| amount((sim.inventory.serving(item), n))).collect();
-        ui.text(at.x + 150.0, at.y + 4.0, &format!("from {}", needs.join(", ")), color);
+        ui.text(at.x + 150.0, at.y + 3.0, &format!("from {}", needs.join(", ")), color);
     }
 }
 

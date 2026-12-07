@@ -1,4 +1,4 @@
-//! What the player does with their hands: dig, pick, place, eat and tend fires.
+//! What the player does with their hands: dig, till, pick, place, eat and tend fires.
 
 use crate::chunk::HEIGHT;
 use crate::food::{Batch, HANDFUL};
@@ -330,9 +330,7 @@ impl Sim {
                 }
             } else {
                 self.sound_broken(block, pos);
-                for (item, batch) in self.gather(pos, block) {
-                    self.drop_item(item, batch, pos.as_vec3() + 0.5);
-                }
+                self.break_block(pos, block);
             }
             if let Some((tool, _)) = with {
                 self.inventory.wear(tool, uses);
@@ -345,6 +343,13 @@ impl Sim {
         if self.hands.until_dig_sound <= DIG_SOUND - BREAK_SOUND {
             self.hands.until_dig_sound = DIG_SOUND;
             self.block_noise(Sound::Break, block, pos);
+        }
+    }
+
+    /// Remove a block, and leave what it gives lying there.
+    pub(crate) fn break_block(&mut self, pos: IVec3, block: Block) {
+        for (item, batch) in self.gather(pos, block) {
+            self.drop_item(item, batch, pos.as_vec3() + 0.5);
         }
     }
 
@@ -463,6 +468,12 @@ impl Sim {
         } else if item == Item::Salt {
             if self.salt_food() {
                 self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
+            }
+        } else if let (Item::Hoe, Some(target)) = (item, target) {
+            if let Some(ground) = self.till(target.pos) {
+                self.hands.swing = Some(0.0);
+                self.inventory.wear(Item::Hoe, 1);
+                self.block_noise(Sound::Dig, Block::Soil, ground);
             }
         } else if let (Item::Grain, Some(target)) = (item, target) {
             if self.sow(target.pos) {

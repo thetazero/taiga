@@ -1,4 +1,4 @@
-//! Barley: sown on open ground, it ripens in two days, unless it freezes or is eaten. The ground freezes
+//! Barley: sown on tilled soil, it ripens in two days, unless it freezes or is eaten. The ground freezes
 //! at the end of autumn; from then on it only grows in a heated room, under a roof of leaves for light.
 
 use crate::chunk::{HEIGHT, SIZE};
@@ -31,12 +31,9 @@ impl Block {
         (Block::Barley1 as u8..=Block::FrozenBarley as u8).contains(&(self as u8))
     }
 
-    /// Whether barley can be sown on it.
-    fn is_fertile(self) -> bool {
-        matches!(
-            self,
-            Block::Grass | Block::Dirt | Block::Needles | Block::Moss | Block::Lichen | Block::Mud | Block::Soil
-        )
+    /// Whether it can be tilled.
+    fn is_tillable(self) -> bool {
+        matches!(self, Block::Grass | Block::Dirt | Block::Needles | Block::Moss | Block::Lichen | Block::Mud)
     }
 }
 
@@ -145,18 +142,31 @@ impl Sim {
         }
     }
 
-    /// Sow barley on the ground that's looked at. Returns whether that was possible.
-    pub(crate) fn sow(&mut self, mut ground: IVec3) -> bool {
-        // Through the grass that grows on it.
+    /// Till the ground that's looked at, along with the grass that grows on it. Returns where that was, if
+    /// it was possible.
+    pub(crate) fn till(&mut self, mut ground: IVec3) -> Option<IVec3> {
         while self.world.at(ground).is_some_and(Block::is_tall_grass) {
             ground.y -= 1;
         }
         let p = ground + IVec3::Y;
-        let free = self.world.at(p).is_some_and(|b| b == Block::Air || b.is_tall_grass());
-        if !free || p.y >= HEIGHT || !self.world.at(ground).is_some_and(Block::is_fertile) {
-            return false;
+        let above = self.world.at(p)?;
+        if !(above == Block::Air || above.is_tall_grass()) || !self.world.at(ground)?.is_tillable() {
+            return None;
+        }
+        if above.is_tall_grass() {
+            self.break_block(p, above);
         }
         self.world.set(ground, Block::Soil);
+        Some(ground)
+    }
+
+    /// Sow barley on the tilled soil that's looked at. Returns whether that was possible.
+    pub(crate) fn sow(&mut self, ground: IVec3) -> bool {
+        let p = ground + IVec3::Y;
+        let free = self.world.at(p) == Some(Block::Air) && p.y < HEIGHT;
+        if !free || self.world.at(ground) != Some(Block::Soil) {
+            return false;
+        }
         self.world.set(p, Block::Barley1);
         self.crops.insert(p, Crop::default());
         true

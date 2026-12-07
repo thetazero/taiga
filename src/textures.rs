@@ -41,6 +41,7 @@ enum Layer {
     Hatchet,
     Pick,
     Shovel,
+    Hoe,
     PackedSnow,
     Spear,
     RawMeat,
@@ -111,7 +112,7 @@ use Layer::*;
 pub const LAYER_COUNT: u32 = LAYERS.len() as u32;
 
 /// In order.
-const LAYERS: [Layer; 96] = [
+const LAYERS: [Layer; 97] = [
     Water,
     Stone,
     Gravel,
@@ -145,6 +146,7 @@ const LAYERS: [Layer; 96] = [
     Hatchet,
     Pick,
     Shovel,
+    Hoe,
     PackedSnow,
     Spear,
     RawMeat,
@@ -345,6 +347,7 @@ pub fn icon(item: Item) -> u8 {
         Item::Hatchet => Hatchet,
         Item::Pick => Pick,
         Item::Shovel => Shovel,
+        Item::Hoe => Hoe,
         Item::Spear => Spear,
         Item::RawMeat => RawMeat,
         Item::RoastMeat => RoastMeat,
@@ -391,6 +394,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Hatchet => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        Hoe => ["  sSSb  ", " sS bB  ", " s bB   ", "   bB   ", "  bB    ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         GateIcon => ["", "b      b", "bBBBBBBb", "b  bb  b", "b  bb  b", "bBBBBBBb", "b      b", "b      b"],
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
