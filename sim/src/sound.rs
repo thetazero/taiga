@@ -37,6 +37,10 @@ pub enum Sound {
     Howl,
     Growl,
     Yelp,
+    /// A bird takes off.
+    Wings,
+    /// It calls.
+    Chirp,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -123,6 +123,8 @@ enum Layer {
     Bark,
     TorchIcon,
     LitTorchIcon,
+    Plumage,
+    Rust,
 }
 
 use Layer::*;
@@ -136,7 +138,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 115] = [
+const LAYERS: [Layer; 117] = [
     Water,
     Stone,
     Gravel,
@@ -252,6 +254,8 @@ const LAYERS: [Layer; 115] = [
     Bark,
     TorchIcon,
     LitTorchIcon,
+    Plumage,
+    Rust,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -404,8 +408,17 @@ pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
 /// Of hares, deer and wolves, pale and dark, and of rats, and their skin.
-pub const FUR: [u8; 7] =
-    [HareFur as u8, DeerFur as u8, WolfFur as u8, PaleFur as u8, DarkFur as u8, RatFur as u8, RatSkin as u8];
+pub const FUR: [u8; 9] = [
+    HareFur as u8,
+    DeerFur as u8,
+    WolfFur as u8,
+    PaleFur as u8,
+    DarkFur as u8,
+    RatFur as u8,
+    RatSkin as u8,
+    Plumage as u8,
+    Rust as u8,
+];
 
 /// The picture of an item.
 pub fn icon(item: Item) -> u8 {
@@ -1088,6 +1101,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         DarkFur => rough([44, 38, 36], 0.12),
         RatFur => rough([92, 76, 62], 0.14),
         RatSkin => rough([186, 136, 124], 0.06),
+        Plumage => rough([112, 78, 54], 0.4),
+        Rust => rough([156, 84, 50], 0.1),
         _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]

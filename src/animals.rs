@@ -16,6 +16,8 @@ const PALE: u8 = FUR[3];
 const DARK: u8 = FUR[4];
 const RAT: u8 = FUR[5];
 const SKIN: u8 = FUR[6];
+const PLUMAGE: u8 = FUR[7];
+const RUST: u8 = FUR[8];
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
@@ -124,6 +126,45 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (1.4, 0.9, 1.2, 1.7),
             DEER,
         ),
+        Kind::Grouse => (
+            const {
+                &[
+                    part([-2.3, 1.8, -3.2], [2.3, 6.0, 3.4], PLUMAGE),
+                    part([-1.7, 2.6, -4.2], [1.7, 6.4, -2.6], PLUMAGE),
+                    part([-1.8, 1.5, -2.4], [1.8, 2.0, 2.6], PALE),
+                    part([-1.1, 5.6, -4.4], [1.1, 8.4, -2.6], PLUMAGE),
+                    part([-1.2, 7.6, -5.2], [1.2, 9.6, -2.8], PLUMAGE),
+                    part([-0.4, 7.9, -6.4], [0.4, 8.6, -5.2], DARK),
+                    part([-1.3, 8.3, -4.7], [1.3, 8.9, -4.1], DARK),
+                    // Red over its eyes.
+                    part([-1.35, 8.95, -4.9], [1.35, 9.4, -3.8], RUST),
+                    // The tail.
+                    part([-1.8, 3.6, 3.2], [1.8, 5.2, 5.4], PLUMAGE),
+                    part([-2.3, 3.7, 5.4], [2.3, 4.9, 7.0], DARK),
+                    part([-2.3, 3.7, 7.0], [2.3, 4.9, 7.5], PALE),
+                ]
+            },
+            (2.2, 0.7, 1.1, 0.0),
+            PALE,
+        ),
+        Kind::Jay => (
+            const {
+                &[
+                    part([-1.5, 1.3, -2.2], [1.5, 4.0, 2.0], WOLF),
+                    part([-1.2, 1.0, -1.6], [1.2, 1.4, 1.8], RUST),
+                    part([-1.2, 3.2, -3.4], [1.2, 5.5, -1.0], WOLF),
+                    part([-1.25, 4.7, -3.2], [1.25, 5.6, -0.9], DARK),
+                    part([-0.35, 3.8, -4.4], [0.35, 4.5, -3.4], DARK),
+                    part([-1.3, 4.2, -3.0], [1.3, 4.7, -2.5], DARK),
+                    // The tail.
+                    part([-0.9, 2.4, 2.0], [0.9, 3.2, 5.6], WOLF),
+                    part([-1.2, 2.5, 2.0], [-0.9, 3.1, 5.2], RUST),
+                    part([0.9, 2.5, 2.0], [1.2, 3.1, 5.2], RUST),
+                ]
+            },
+            (1.6, 0.45, 0.8, 0.0),
+            DARK,
+        ),
         Kind::Wolf => (
             const {
                 &[
@@ -148,6 +189,26 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
     }
 }
 
+/// A wing: how long and thick it is, from where to where along the body, how high, and what it's like.
+struct Wing {
+    span: f32,
+    thick: f32,
+    along: (f32, f32),
+    height: f32,
+    layer: u8,
+    tip: u8,
+}
+
+fn wing(kind: Kind) -> Option<Wing> {
+    match kind {
+        Kind::Grouse => {
+            Some(Wing { span: 8.0, thick: 0.6, along: (-2.6, 2.4), height: 5.6, layer: PLUMAGE, tip: DARK })
+        }
+        Kind::Jay => Some(Wing { span: 5.5, thick: 0.5, along: (-1.6, 1.6), height: 3.8, layer: WOLF, tip: RUST }),
+        _ => None,
+    }
+}
+
 /// Where the animals are, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
@@ -163,6 +224,8 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Hare => (2.5, 4.5),
         Kind::Rat => (1.9, 2.3),
         Kind::Chipmunk => (1.7, 2.6),
+        Kind::Grouse => (2.6, 4.0),
+        Kind::Jay => (1.8, 2.6),
         Kind::Deer => (4.0, 13.0),
         Kind::Wolf => (4.2, 9.0),
     }
@@ -174,6 +237,8 @@ fn lies(kind: Kind) -> f32 {
         Kind::Hare => 1.8,
         Kind::Rat => 0.6,
         Kind::Chipmunk => 0.8,
+        Kind::Grouse => 1.5,
+        Kind::Jay => 1.0,
         Kind::Deer => 10.5,
         Kind::Wolf => 5.3,
     }
@@ -185,7 +250,12 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
     let ([x, y, z], [x2, y2, z2]) = (part.min, part.max);
     let down = |by: f32| Some(([x, y - by, z], [x2, y2 - by, z2]));
     match (kind, i) {
-        (Kind::Hare | Kind::Deer, 4) | (Kind::Rat, 5) | (Kind::Chipmunk, 10) | (Kind::Wolf, 7 | 8) => None,
+        (Kind::Hare | Kind::Deer, 4)
+        | (Kind::Rat, 5)
+        | (Kind::Chipmunk, 10)
+        | (Kind::Grouse, 6)
+        | (Kind::Jay, 5)
+        | (Kind::Wolf, 7 | 8) => None,
         (Kind::Hare, 1) => down(2.3),
         // The ears are laid back.
         (Kind::Hare, 2 | 3) => Some(([x, 5.7, -4.0], [x2, 6.9, 0.5])),
@@ -194,6 +264,8 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         // The tail is laid down.
         (Kind::Chipmunk, 15) => Some(([x, 1.6, 4.6], [x2, 3.3, 9.0])),
         (Kind::Chipmunk, 16) => Some(([x, 1.8, 9.0], [x2, 3.1, 9.8])),
+        (Kind::Grouse, 3..=7) => down(2.0),
+        (Kind::Jay, 2..=4) => down(0.8),
         (Kind::Deer, 1) => down(6.0),
         (Kind::Deer, 2..=12) => down(10.5),
         (Kind::Wolf, 2..=8) => down(4.0),
@@ -219,7 +291,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let start = out.len();
     let mut pos = animal.previous_pos.lerp(animal.pos, t);
     // Snow would hide it, and it's light enough to stay on top.
-    if matches!(animal.kind, Kind::Rat | Kind::Chipmunk) || animal.asleep {
+    let flying = animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead();
+    let stays_on_top = matches!(animal.kind, Kind::Rat | Kind::Chipmunk) || animal.kind.flies();
+    if (stays_on_top || animal.asleep) && !flying {
         pos.y = on_snow(sim, pos);
     }
     let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
@@ -246,9 +320,36 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let Some((min, max)) = place else { continue };
         add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * p);
     }
+    if let Some(wing) = wing(animal.kind) {
+        let beat = ((animal.airborne + TICK * t) * 26.0).sin() * 0.8 + 0.15;
+        for side in [-1.0, 1.0] {
+            let shoulder = Vec3::new(side * (half - 0.4), wing.height, 0.0) / 16.0;
+            // Out to the side, or folded.
+            let mut add = |(x, x2): (f32, f32), (y, y2): (f32, f32), (z, z2): (f32, f32), layer, angle: f32| {
+                let (min, max) = ([x.min(x2), y, z], [x.max(x2), y2, z2]);
+                let turned = Mat3::from_rotation_z(angle);
+                add_box(out, scale(min), scale(max), layer, light, |p| pos - lower + turn * (shoulder + turned * p));
+            };
+            let (from, to) = wing.along;
+            if flying {
+                let (inner, thick) = (wing.span * 0.65, (0.0, wing.thick));
+                add((0.0, side * inner), thick, (from, to), wing.layer, side * beat);
+                add((side * inner, side * wing.span), thick, (from + 0.6, to + 0.4), wing.tip, side * beat);
+            } else {
+                let tall = (-wing.height * 0.5, 0.0);
+                add((0.0, side * (0.4 + wing.thick)), tall, (from, to), wing.layer, 0.0);
+                let low = (tall.0 + 0.5, tall.0 * 0.3);
+                add((0.0, side * (0.35 + wing.thick)), low, (to, to + 1.4), wing.tip, 0.0);
+            }
+        }
+    }
     let pace = animal.velocity.with_y(0.0).length();
     let swing = (pace * 0.2).min(0.8);
     for (side, end) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        // Birds have two, which they sit on and tuck in.
+        if animal.kind.flies() && (end > 0.0 || lying || flying) {
+            continue;
+        }
         if lying {
             // Folded, along its side.
             let (x, z) = (side * (half - thick * 0.2), end * along - 0.25 * length);
