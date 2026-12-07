@@ -4,7 +4,7 @@ use crate::animals::{Animal, KILLED_BY_WOLVES, Kind};
 use crate::drops::Drop;
 use crate::food::{Batch, Stored};
 use crate::item::Item;
-use crate::vitals::{CHOKED, FELL, FROZE, STARVED};
+use crate::vitals::{BURNED, CHOKED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Crop, Player, Sim, World, day};
 use glam::{IVec3, Vec3};
 use std::fmt::Write;
@@ -147,7 +147,8 @@ impl Sim {
             }
             "dead" => {
                 self.vitals.health = 0.0;
-                self.death = [FROZE, CHOKED, STARVED, FELL, KILLED_BY_WOLVES].into_iter().find(|&d| d == rest);
+                let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, KILLED_BY_WOLVES];
+                self.death = deaths.into_iter().find(|&d| d == rest);
                 self.death?;
             }
             "pack" => self.animals.next_pack = rest.parse().ok()?,
