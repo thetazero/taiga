@@ -18,6 +18,9 @@ const SINK_SPEED: f32 = 1.5;
 /// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it.
 const CLIMB_OUT: f32 = 1.9;
 
+/// How far into a fire's cell they can be without being burned.
+const FIRE_EDGE: f32 = 0.2;
+
 /// What the player is trying to do this tick.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Input {
@@ -84,6 +87,15 @@ impl Player {
     pub(crate) fn in_water(&self, world: &World) -> bool {
         let p = (self.pos + Vec3::Y * 0.4).floor().as_ivec3();
         world.block(p.x, p.y, p.z) == Some(Block::Water)
+    }
+
+    /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
+    pub(crate) fn in_fire(&self, world: &World) -> bool {
+        let (body, edge) = (self.body(), Vec3::new(FIRE_EDGE, 0.0, FIRE_EDGE));
+        let lo = (body.min() + edge - Vec3::Y * 0.1).floor().as_ivec3();
+        let hi = (body.max() - edge).floor().as_ivec3();
+        let mut columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+        columns.any(|(x, z)| (lo.y..=hi.y).any(|y| world.block(x, y, z) == Some(Block::LitCampfire)))
     }
 
     /// The loose snow under the player's feet, and how many layers it is.

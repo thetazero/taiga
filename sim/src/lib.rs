@@ -63,7 +63,7 @@ pub struct Sim {
     /// Seconds since midnight before the first day.
     pub time: f64,
     pub vitals: Vitals,
-    /// Seconds since the player was last bitten, or hurt by a fall.
+    /// Seconds since the player was last bitten, or hurt by a fall or a fire.
     pub since_hurt: f32,
     pub inventory: Inventory,
     pub heat: Heat,
@@ -193,13 +193,17 @@ impl Sim {
         self.heat.in_water = self.player.in_water(&self.world);
         self.heat.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
         let smoke = self.heat.chokes(self.player.pos.floor().as_ivec3() + IVec3::Y);
+        let burning = self.player.in_fire(&self.world);
+        if burning {
+            self.since_hurt = 0.0;
+        }
         let running = input.run && input.walk != glam::Vec2::ZERO;
         self.death = if fell_to_death {
             Some(vitals::FELL)
         } else if self.vitals.health <= 0.0 {
             Some(animals::KILLED_BY_WOLVES)
         } else {
-            self.vitals.tick(self.heat.felt(), smoke, running)
+            self.vitals.tick(self.heat.felt(), burning, smoke, running)
         };
         if self.death.is_none() && season == Season::Winter && self.season() == Season::Spring {
             self.winters += 1;

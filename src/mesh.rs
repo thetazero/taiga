@@ -193,8 +193,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         }
         return add_cross(mesh, blocks, origin, p, block);
     }
-    if block == Block::OpenDoor {
-        return add_open_door(mesh, blocks, origin, p);
+    if block.is_door() {
+        return add_door(mesh, blocks, origin, p, block);
     }
     if let Some(bed) = block.bed() {
         return add_bed(mesh, blocks, origin, p, bed);
@@ -605,21 +605,95 @@ pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, lit: Lit,
     }
 }
 
-/// A thin panel, swung out of the way.
-fn add_open_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
-    // The wall it's in runs along x if that's where its neighbors are.
-    let along_x = blocks.get(p + IVec3::X).is_solid() || blocks.get(p - IVec3::X).is_solid();
-    let half = if along_x { Vec3::new(0.06, 0.5, 0.5) } else { Vec3::new(0.5, 0.5, 0.06) };
-    // Not quite at the edge, where the sides of snow are.
-    let center = (origin + p).as_vec3() + half + (Vec3::ONE - half * 2.0).with_y(0.0) * 0.01;
-    let light = plain_light(blocks, p);
-    for (out, right, up, face_light) in FACES {
-        mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
-            light.times(face_light).vertex(
-                center + half * (out + right * r + up * u).as_vec3(),
-                [pixels(r > 0), pixels(u < 0), textures::layer(Block::OpenDoor, 0)],
-            )
-        }));
+/// Half of a door in its frame: boards held together by ledges, with a latch. An open one is swung
+/// against a side of the frame.
+fn add_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let open = block.is_open_door();
+    // Doors of one block each, from before they were two high, look like one if they're stacked.
+    let below = blocks.get(p - IVec3::Y);
+    let above = blocks.get(p + IVec3::Y);
+    let is_top = block.is_door_top() || (below.is_door() && !below.is_door_top() && !above.is_door_top());
+    let has_top = !is_top && above.is_door();
+    let cells = match () {
+        _ if is_top => [p, p - IVec3::Y],
+        _ if has_top => [p, p + IVec3::Y],
+        _ => [p, p],
+    };
+    // The wall it's in runs along x if that's where most of it is. Snow comes and goes.
+    let is_wall = |side: IVec3| {
+        let walls = cells.iter().filter(|&&c| {
+            let next = blocks.get(c + side);
+            next.is_door() || (next.is_opaque() && !next.is_snow())
+        });
+        walls.count()
+    };
+    let along_x = is_wall(IVec3::X) + is_wall(IVec3::NEG_X) >= is_wall(IVec3::Z) + is_wall(IVec3::NEG_Z);
+    let (along, out) = if along_x { (IVec3::X, IVec3::Z) } else { (IVec3::Z, IVec3::X) };
+    // Of two doors side by side, each hangs on its own side.
+    let mirrored = blocks.get(p - along).is_door() && !blocks.get(p + along).is_door();
+    let base = (origin + p).as_vec3();
+    // From the hinges to the latch, up, and through the wall.
+    let place = |v: Vec3| {
+        let a = if mirrored { 1.0 - v.x } else { v.x };
+        base + along.as_vec3() * a + Vec3::Y * v.y + out.as_vec3() * v.z
+    };
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, lit: Lit| {
+        let (a, b) = (place(min.into()), place(max.into()));
+        add_box(&mut mesh.solid, a.min(b), a.max(b), layer, lit, |p| p);
+    };
+    // There's no light in a closed door, so each half of its thickness is lit from that side.
+    let light = |at: IVec3, front: bool| match open {
+        true => plain_light(blocks, at),
+        false => plain_light(blocks, if front { at + out } else { at - out }),
+    };
+    let (boards, iron) = (textures::layer(block, 0), textures::CHAR);
+    let wood = textures::layer(Block::Planks, 0);
+
+    let (bottom, top) = (if is_top { 0.0 } else { 0.03 }, if has_top { 1.0 } else { 0.91 });
+    // An open one isn't quite at the edge, where the sides of snow are.
+    let edge = if open { 0.01 } else { 0.0 };
+    for front in [false, true] {
+        let (from, to) = if front { (0.5, 1.0 - edge) } else { (edge, 0.5) };
+        let lit = light(p, front).times(0.62);
+        add([0.0, 0.0, from], [0.08, 1.0, to], boards, lit);
+        add([0.92, 0.0, from], [1.0, 1.0, to], boards, lit);
+        if !has_top {
+            add([0.08, top, from], [0.92, 1.0, to], boards, lit);
+        }
+        if !is_top {
+            add([0.08, 0.0, from], [0.92, bottom, to], boards, lit);
+        }
+    }
+
+    // The leaf, as if it were closed: how far from the hinges, up, and out from the middle of the boards.
+    const THICK: f32 = 0.05;
+    let leaf = |v: Vec3| {
+        if open { Vec3::new(0.16 + v.z, v.y, 0.08 + v.x) } else { Vec3::new(0.08 + v.x, v.y, 0.5 + v.z) }
+    };
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, lit: Lit| {
+        add(leaf(min.into()).to_array(), leaf(max.into()).to_array(), layer, lit);
+    };
+    for front in [false, true] {
+        let lit = light(p, front);
+        // Out from the middle, on this side.
+        let z = |from: f32, to: f32| if front { (from, to) } else { (-to, -from) };
+        let (a, b) = z(0.0, THICK);
+        add([0.0, bottom, a], [0.84, top, b], boards, lit);
+        let (a, b) = z(THICK, THICK + 0.03);
+        let ledge = if is_top { (0.62, 0.76) } else { (0.16, 0.3) };
+        add([0.04, ledge.0, a], [0.8, ledge.1, b], wood, lit.times(0.75));
+        // A strap from the hinge.
+        let (c, d) = z(THICK + 0.03, THICK + 0.045);
+        let middle = (ledge.0 + ledge.1) / 2.0;
+        add([0.0, middle - 0.03, c], [0.36, middle + 0.03, d], iron, lit);
+        // The latch is at the height of a hand.
+        if !is_top {
+            let y = if has_top { 0.86 } else { 0.5 };
+            let (c, d) = z(THICK, THICK + 0.02);
+            add([0.69, y, c], [0.77, y + 0.13, d], iron, lit);
+            let (c, d) = z(THICK + 0.02, THICK + 0.07);
+            add([0.705, y + 0.03, c], [0.755, y + 0.1, d], iron, lit);
+        }
     }
 }
 
