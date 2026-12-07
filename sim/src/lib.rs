@@ -11,6 +11,7 @@ mod drops;
 pub mod ecology;
 pub mod felled;
 pub mod food;
+pub mod forage;
 pub mod generate;
 pub mod grass;
 pub mod hands;

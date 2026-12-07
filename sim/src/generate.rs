@@ -267,7 +267,7 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
 }
 
 /// What grows or lies in a column, given the top of the ground, and whether that's on a slope.
-fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool) -> Option<Block> {
+pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool) -> Option<Block> {
     let chance = hash01(seed ^ 0xF00D, x, z);
     let wooded = matches!(ground, Block::Needles | Block::Moss | Block::Lichen);
     // Berries grow in patches.

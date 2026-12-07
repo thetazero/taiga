@@ -23,7 +23,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Food:** all of it goes bad when it's warm, grain included, and keeps while it's frozen. Drying, smoking and salting preserve it. Drying is slow; it works under a roof in any weather, and rain ruins food hung in the open.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
 - **Dying:** you respawn by your bed. What you carried drops where you died.
-- **Animals:** real populations, simulated simply from afar. They eat, breed, starve and wander, also while you're away. Hunting can empty an area until animals wander in from elsewhere. In winter, snow buries their food.
+- **Animals:** real populations, simulated simply from afar. They eat, breed, starve and wander, also while you're away. Hunting can empty an area until animals wander in from elsewhere. They eat real plants (grass, moss, lichen, berry shrubs, mushrooms), and in winter, when snow buries those, the twigs and bark of real trees, which are visibly stripped. Far away, plants are only counted, but what was eaten is missing when you get there.
 - **Wolves:** hunt deer and hares, and come for you when they're hungry. They can't chew stone or wood, and a lit fire scares them anywhere.
 - **Far view:** faraway land is drawn but not simulated.
 - **Land:** moss, pale lichen and low berry shrubs under the trees; bright grass only in clearings and by water. Spruces are narrow spires, pines grow on dry, rocky ground, and larches turn gold and drop their needles. Birches and stunted bog trees have a thin log. There are bogs and dead wood.

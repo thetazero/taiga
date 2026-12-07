@@ -100,10 +100,18 @@ impl Sim {
             line(format_args!("roamer {} {} {} {} {}", r.kind.name(), r.pos.x, r.pos.y, r.food, r.health));
         }
         for ((x, z), area) in &ecology.areas {
-            line(format_args!("area {x} {z} {} {}", area.forage, area.snow));
+            line(format_args!("area {x} {z} {} {} {}", area.plants.eaten, area.trees.eaten, area.snow));
         }
         if let Some(time) = ecology.time {
             line(format_args!("ecology {time}"));
+        }
+        for (p, (is_tree, age)) in &self.world.forage.bitten {
+            line(format_args!("bitten {} {} {} {} {age}", p.x, p.y, p.z, u8::from(*is_tree)));
+        }
+        for (_, taken) in self.world.forage.taken.iter().filter(|(pos, _)| self.world.changes.contains_key(pos)) {
+            for p in taken {
+                line(format_args!("eaten {} {} {} -", p.x, p.y, p.z));
+            }
         }
         line(format_args!("grass {}", self.world.grass_age));
         let changed = |p: &IVec3| self.world.changes.contains_key(&ChunkPos::of_block(p.x, p.z));
@@ -152,6 +160,7 @@ impl Sim {
         }
         sim.world.time = sim.time;
         sim.keep_crops_loaded();
+        sim.world.forage.shares = sim.animals.ecology.eaten();
         // Older versions didn't save this.
         for pos in sim.world.changes.keys() {
             sim.world.snowed.entry(*pos).or_insert(sim.time);
@@ -218,10 +227,20 @@ impl Sim {
                 self.animals.ecology.roamers.push(roamer);
             }
             "area" => {
-                let [x, z, forage, snow] = numbers(rest)?[..] else { return None };
-                self.animals.ecology.add_area((x as i32, z as i32), forage, snow);
+                let [x, z, plants, trees, snow] = numbers(rest)?[..] else { return None };
+                self.animals.ecology.add_area((x as i32, z as i32), plants, trees, snow);
             }
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
+            "bitten" => {
+                let (p, rest) = place(rest)?;
+                let (is_tree, age) = rest.split_once(' ')?;
+                let age = age.parse().ok().filter(|a: &f64| a.is_finite())?;
+                self.world.forage.bitten.insert(p, (is_tree == "1", age));
+            }
+            "eaten" => {
+                let (p, _) = place(rest)?;
+                self.world.forage.taken.entry(ChunkPos::of_block(p.x, p.z)).or_default().insert(p);
+            }
             "slot" => {
                 let (slot, rest) = rest.split_once(' ')?;
                 let (count, name) = rest.split_once(' ')?;

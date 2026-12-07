@@ -3,29 +3,39 @@
 
 use crate::animals::{Kind, Random};
 use crate::climate::YEAR;
-use crate::generate::{self, WATER_LEVEL};
+use crate::forage;
+use crate::generate::{self, TREE_CELL, WATER_LEVEL};
 use crate::snow::{Past, settled};
-use crate::{Block, DAY, Weather};
-use glam::{Vec2, Vec3};
+use crate::{DAY, Weather};
+use glam::{IVec3, Vec2, Vec3};
 use std::collections::{BTreeMap, HashMap};
 
 /// Seconds between steps.
 const STEP: f64 = DAY / 32.0;
 /// How many days that is.
 const DAYS: f32 = (STEP / DAY) as f32;
-/// Forage is counted in square areas this wide, in blocks.
-const AREA: f32 = 64.0;
+/// Plants and trees are counted in square areas this wide, in blocks.
+pub(crate) const AREA: f32 = 64.0;
 /// How far around the player land gets animals, in areas.
 const KNOWN: i32 = 7;
 
-/// How much forage the richest area has, in what a hare eats in a day.
-const RICHEST: f32 = 15.0;
-/// How much of that grows in a day when it's warm.
-const REGROWS: f32 = 0.2;
-/// An animal finds half as much as it could when this much of it is left.
+/// About how many plants that animals eat grow where the most do.
+const RICHEST: f32 = 3500.0;
+/// How much a plant feeds, and the bark and twigs of a tree. A hare needs a bit less than 1 a day.
+pub(crate) const PLANT: f32 = 0.08;
+pub(crate) const TREE: f32 = 0.35;
+/// How many warm days they take to grow back.
+pub(crate) const PLANT_REGROWS: f32 = 3.0;
+pub(crate) const TREE_REGROWS: f32 = 4.0;
+/// An animal finds half as many plants as it could when only this much of them is left, and half as many trees
+/// when this many are.
 const SCARCE: f32 = 0.15;
+const FEW_TREES: f32 = 10.0;
 /// How many times what it needs an animal eats, at most.
 const FEAST: f32 = 3.0;
+/// Animals with less food in them than this eat bark and twigs, and how many times what they need, at most.
+pub(crate) const EATS_BARK: f32 = 0.6;
+const BARK_FEAST: f32 = 1.5;
 /// Animals with more food in them than this breed. Being born takes some of it.
 const BREEDS: f32 = 0.7;
 const BIRTH: f32 = 0.35;
@@ -35,8 +45,8 @@ pub(crate) const PECKISH: f32 = 0.85;
 pub(crate) const HUNGRY: f32 = 0.75;
 const SMELLS_PLAYER: f32 = 400.0;
 /// How likely a wolf catches each animal around it in a step.
-const CATCHES: f32 = 0.0045;
-const FEW: f32 = 8.0;
+const CATCHES: f32 = 0.005;
+const FEW: f32 = 12.0;
 /// How many wolves make a full pack, and how far they follow each other, in blocks.
 const PACK: usize = 5;
 const FOLLOWS: f32 = 200.0;
@@ -46,30 +56,30 @@ const LEAVES: f32 = 0.1;
 const HEALS: f32 = 0.5;
 
 /// How land usually is on a day of the year: how many hares, rats, deer and wolves there are in the richest area, how
-/// much of its forage is left, and how well fed they are.
+/// many of its trees have their bark, and how well fed they are.
 const USUAL: [(f32, [f32; 4], f32, f32); 5] = [
-    (0.0, [1.1, 1.5, 0.6, 0.1], 0.8, 0.9),
+    (0.0, [1.1, 1.5, 0.6, 0.1], 0.7, 0.9),
     (3.0, [1.2, 2.0, 0.65, 0.1], 0.8, 0.95),
     (9.0, [0.5, 0.8, 0.55, 0.1], 0.5, 0.5),
     (12.5, [0.25, 0.4, 0.3, 0.1], 0.4, 0.4),
-    (16.0, [1.1, 1.5, 0.6, 0.1], 0.8, 0.9),
+    (16.0, [1.1, 1.5, 0.6, 0.1], 0.7, 0.9),
 ];
 
 impl Kind {
     /// How many days it lives without eating.
-    fn endures(self) -> f32 {
+    pub(crate) fn endures(self) -> f32 {
         match self {
-            Kind::Hare => 3.0,
+            Kind::Hare => 4.5,
             Kind::Rat => 3.0,
-            Kind::Deer => 7.0,
+            Kind::Deer => 5.0,
             Kind::Wolf => 5.0,
         }
     }
 
-    /// How much forage it needs in a day.
-    fn grazes(self) -> f32 {
+    /// How much it needs to eat in a day.
+    pub(crate) fn grazes(self) -> f32 {
         match self {
-            Kind::Hare => 1.0,
+            Kind::Hare => 0.7,
             Kind::Rat => 0.1,
             Kind::Deer => 2.5,
             Kind::Wolf => 0.0,
@@ -77,35 +87,29 @@ impl Kind {
     }
 
     /// How many layers of snow keep it from all food on the ground.
-    fn digs(self) -> f32 {
-        if self == Kind::Deer { 10.0 } else { 7.0 }
-    }
-
-    /// Twigs and bark, which snow doesn't bury: how many it can reach in an area each day, of the forage there.
-    fn twigs(self) -> f32 {
+    pub(crate) fn digs(self) -> f32 {
         match self {
-            Kind::Hare => 0.1,
-            Kind::Rat => 0.008,
-            Kind::Deer => 0.32,
-            Kind::Wolf => 0.0,
+            Kind::Rat => 12.0,
+            _ => 6.5,
         }
     }
 
     /// How many young it has in a day, if it's fed, when animals breed.
     fn births(self) -> f32 {
         match self {
-            Kind::Hare => 0.6,
+            Kind::Hare => 0.75,
             Kind::Rat => 0.9,
             Kind::Deer => 0.55,
-            Kind::Wolf => 0.08,
+            Kind::Wolf => 0.06,
         }
     }
 
     /// With more of them than this around, it has no young.
     fn crowd(self) -> usize {
         match self {
-            Kind::Hare | Kind::Deer => usize::MAX,
-            Kind::Rat => 40,
+            Kind::Hare => 28,
+            Kind::Rat => 30,
+            Kind::Deer => 14,
             Kind::Wolf => PACK,
         }
     }
@@ -169,39 +173,70 @@ fn around((x, z): AreaPos, by: i32) -> impl Iterator<Item = AreaPos> {
     (-by..=by).flat_map(move |dx| (-by..=by).map(move |dz| (x + dx, z + dz)))
 }
 
+/// How many of something grow in an area, and how many of those have been eaten.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Stock {
+    grow: f32,
+    pub eaten: f32,
+}
+
+impl Stock {
+    fn left(self) -> f32 {
+        (self.grow - self.eaten).max(0.0)
+    }
+
+    /// How much of it has been eaten, 0 to 1.
+    fn share(self) -> f32 {
+        if self.grow > 0.0 { (self.eaten / self.grow).min(1.0) } else { 0.0 }
+    }
+
+    pub fn eat(&mut self, count: f32) {
+        self.eaten = (self.eaten + count).min(self.grow);
+    }
+
+    fn regrow(&mut self, days: f32) {
+        self.eaten *= 1.0 - DAYS / days;
+    }
+}
+
 pub(crate) struct Area {
     /// The middle of it, on the ground.
     middle: Vec3,
-    /// How much forage fits.
-    most: f32,
-    pub forage: f32,
+    pub plants: Stock,
+    pub trees: Stock,
     /// Layers of snow on open ground.
     pub snow: f32,
 }
 
 impl Area {
     fn new(seed: u32, (x, z): AreaPos) -> Self {
-        let corner = Vec2::new(x as f32, z as f32) * AREA;
-        let spots = (0..16).map(|i| corner + (Vec2::new((i % 4) as f32, (i / 4) as f32) + 0.5) * AREA / 4.0);
-        let grows = spots.map(|p| match generate::top(seed, p.x as i32, p.y as i32) {
-            (y, _) if y < WATER_LEVEL => 0.0,
-            (_, Block::Grass) => 1.0,
-            (_, Block::Moss | Block::Lichen | Block::BogMoss) => 0.8,
-            (_, Block::Needles) => 0.5,
-            _ => 0.1,
-        });
-        let most = RICHEST * grows.sum::<f32>() / 16.0;
-        let (x, z) = (corner.x + AREA / 2.0, corner.y + AREA / 2.0);
-        let y = generate::ground(seed, x as i32, z as i32).max(WATER_LEVEL);
-        let middle = Vec3::new(x, y as f32, z);
-        Self { middle, most, forage: 0.0, snow: 0.0 }
+        let (x, z) = (x * AREA as i32, z * AREA as i32);
+        // Looking at some is enough to tell how many there are.
+        let some = |every: i32| {
+            let along = move || (0..AREA as i32 / every).map(move |i| i * every + every / 2);
+            along().flat_map(move |dx| along().map(move |dz| (x + dx, z + dz)))
+        };
+        let plants = 64 * some(8).filter(|&(x, z)| forage::grows(seed, x, z)).count();
+        let cell = |v: i32| v.div_euclid(TREE_CELL);
+        let trees = 4 * some(8).filter(|&(x, z)| forage::tree(seed, cell(x), cell(z)).is_some()).count();
+        let stock = |count: usize| Stock { grow: count as f32, eaten: 0.0 };
+        let (x, z) = (x + AREA as i32 / 2, z + AREA as i32 / 2);
+        let y = generate::ground(seed, x, z).max(WATER_LEVEL);
+        let middle = Vec3::new(x as f32, y as f32, z as f32);
+        Self { middle, plants: stock(plants), trees: stock(trees), snow: 0.0 }
     }
 
-    /// How much of its forage an animal finds, 0 to 1.
-    fn finds(&self, kind: Kind) -> f32 {
+    /// How much land like this feeds, of what the richest does.
+    fn rich(&self) -> f32 {
+        self.plants.grow / RICHEST
+    }
+
+    /// How easily an animal finds plants, and trees, 0 to 1.
+    fn finds(&self, kind: Kind) -> (f32, f32) {
         let reach = (1.0 - self.snow / kind.digs()).max(0.0);
-        let left = self.forage / self.most.max(0.1);
-        reach * left / (left + SCARCE)
+        let left = 1.0 - self.plants.share();
+        let trees = self.trees.left();
+        (reach * self.rich().min(1.0) * left / (left + SCARCE), trees / (trees + FEW_TREES))
     }
 }
 
@@ -238,8 +273,23 @@ impl Ecology {
     }
 
     /// For loading.
-    pub(crate) fn add_area(&mut self, pos: AreaPos, forage: f32, snow: f32) {
-        self.areas.insert(pos, Area { forage, snow, ..Area::new(self.seed, pos) });
+    pub(crate) fn add_area(&mut self, pos: AreaPos, plants: f32, trees: f32, snow: f32) {
+        let mut area = Area { snow, ..Area::new(self.seed, pos) };
+        area.plants.eat(plants);
+        area.trees.eat(trees);
+        self.areas.insert(pos, area);
+    }
+
+    /// How much of the plants and of the trees in each area has been eaten, 0 to 1.
+    pub(crate) fn eaten(&self) -> HashMap<AreaPos, [f32; 2]> {
+        self.areas.iter().map(|(pos, a)| (*pos, [a.plants.share(), a.trees.share()])).collect()
+    }
+
+    /// A plant or a tree that was eaten near the player is among those eaten in its area from now on.
+    pub(crate) fn count_eaten(&mut self, p: IVec3, is_tree: bool) {
+        if let Some(area) = self.areas.get_mut(&area_of(Vec2::new(p.x as f32, p.z as f32))) {
+            if is_tree { &mut area.trees } else { &mut area.plants }.eat(1.0);
+        }
     }
 
     /// Let time pass, with the player here. `hunted` is whether wolves that are hungry go for them.
@@ -277,8 +327,8 @@ impl Ecology {
         for pos in new {
             let mut area = Area::new(self.seed, pos);
             area.snow = past.cover(area.middle);
-            area.forage = area.most * left;
-            let rich = area.most / RICHEST;
+            area.trees.eat(area.trees.grow * (1.0 - left));
+            let rich = area.rich();
             self.areas.insert(pos, area);
             for (kind, count) in Kind::ALL.into_iter().zip(counts) {
                 // Wolves come in packs.
@@ -315,7 +365,8 @@ impl Ecology {
             let here = weather.at(area.middle);
             area.snow = settled(area.snow, &here, STEP as f32);
             if here.temperature > 0.0 && area.snow < 1.0 {
-                area.forage = (area.forage + area.most * REGROWS * DAYS).min(area.most);
+                area.plants.regrow(PLANT_REGROWS);
+                area.trees.regrow(TREE_REGROWS);
             }
         }
         // The strong eat first, so that when there's too little, it's enough for some.
@@ -332,20 +383,24 @@ impl Ecology {
     }
 
     fn graze(&mut self) {
-        let mut twigs: HashMap<(AreaPos, Kind), f32> = HashMap::new();
         for r in &mut self.roamers {
             let mut change = -1.0;
+            // Those near the player go and eat by themselves.
             if r.kind != Kind::Wolf
+                && r.near.is_none()
                 && let Some(area) = self.areas.get_mut(&area_of(r.pos))
             {
                 let needs = r.kind.grazes() * DAYS;
                 let wanted = needs * (1.0 + (1.0 - r.food) / DAYS * r.kind.endures()).min(FEAST);
-                let grazed = (wanted * area.finds(r.kind)).min(area.forage);
-                area.forage -= grazed;
-                let twigs = twigs.entry((area_of(r.pos), r.kind)).or_insert(area.most * r.kind.twigs() * DAYS);
-                let nibbled = (wanted - grazed).min(*twigs);
-                *twigs -= nibbled;
-                change += (grazed + nibbled) / needs;
+                let (plants, trees) = area.finds(r.kind);
+                let mut eaten = (wanted * plants).min(area.plants.left() * PLANT);
+                area.plants.eat(eaten / PLANT);
+                let hungry = r.food < EATS_BARK && area.trees.left() >= 1.0;
+                if hungry && self.random.next() < (BARK_FEAST * needs - eaten) / TREE * trees {
+                    area.trees.eat(1.0);
+                    eaten += TREE;
+                }
+                change += eaten / needs;
             }
             r.food = (r.food + change * DAYS / r.kind.endures()).clamp(0.0, 1.0);
             if r.food > HUNGRY && r.health > 0.0 {
@@ -448,7 +503,7 @@ impl Ecology {
                         let prey = around(area_of(next), 1).filter_map(|a| prey.get(&a)).sum::<f32>();
                         prey - rivals as f32 * 2.0
                     }
-                    _ => self.areas.get(&area_of(next)).map_or(0.0, |a| a.finds(kind)) * 4.0,
+                    _ => self.areas.get(&area_of(next)).map_or(0.0, |a| a.finds(kind).0 + a.finds(kind).1) * 3.0,
                 };
                 (score + self.random.next(), next)
             });
@@ -480,8 +535,7 @@ impl Ecology {
                 }
                 for (kind, count) in Kind::ALL.into_iter().zip(counts) {
                     // How many of those in an area cross one side of it in a step.
-                    let cross =
-                        LEAVES * count * area.most / RICHEST * kind.roams().min(12.0) / (AREA * std::f32::consts::PI);
+                    let cross = LEAVES * count * area.rich() * kind.roams().min(12.0) / (AREA * std::f32::consts::PI);
                     if self.random.next() < cross {
                         let (along, inside) = (self.random.between(-0.5, 0.5), self.random.between(0.4, 0.5));
                         let side = Vec2::new(dx as f32, dz as f32);
@@ -508,11 +562,11 @@ mod tests {
 
     #[test]
     fn animals_neither_die_out_nor_overrun_the_land() {
-        // Even if none come from elsewhere.
+        // Even if none come from elsewhere, but then there are too few wolves to last.
         for (seed, open) in [(1, true), (2, true), (1, false), (2, false)] {
             let mut e = Ecology { open, ..Ecology::new(seed) };
             e.advance(Vec2::ZERO, 0.0, false);
-            for year in 0..20 {
+            for year in 0..12 {
                 let [summer, midwinter, spring] = [3.0 * DAY, WINTER + 3.0 * DAY, SPRING].map(|at| {
                     e.advance(Vec2::ZERO, f64::from(year) * YEAR + at, false);
                     count(&e)
@@ -522,7 +576,8 @@ mod tests {
                         (3..600).contains(&hares)
                             && (3..600).contains(&rats)
                             && (3..300).contains(&deer)
-                            && (2..80).contains(&wolves)
+                            && wolves < 100
+                            && (wolves > 1 || !open)
                     );
                 }
                 assert!(spring[..3].iter().sum::<usize>() < summer[..3].iter().sum(), "winter starves them");

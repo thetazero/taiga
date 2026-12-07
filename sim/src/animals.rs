@@ -2,7 +2,7 @@
 //! `ecology` has those farther away.
 
 use crate::body::{Body, GAP, STEP};
-use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, feast};
+use crate::ecology::{EATS_BARK as HUNGRY_FOR_BARK, Ecology, HUNGRY, PECKISH, PLANT, Roamer, TREE, feast};
 use crate::food::Batch;
 use crate::generate;
 use crate::hands::march;
@@ -38,6 +38,8 @@ const COMES: f32 = 80.0;
 const TURNS_UP: f32 = 24.0;
 /// Ticks between looking for those that came close.
 const COMES_TICKS: u32 = 30;
+/// Ticks between bringing what they ate elsewhere up to date, in a few chunks.
+const FORAGE_TICKS: u32 = 8;
 /// How well fed animals are if nothing else is known.
 const FED: f32 = 0.45;
 /// How far off prey smells crops, and about how long it takes to eat one, in seconds.
@@ -45,6 +47,14 @@ const SMELLS_CROPS: f32 = 10.0;
 const EATS_CROP: f32 = 4.0;
 /// How full that makes it.
 const CROP_FEEDS: f32 = 0.1;
+/// The same for a plant and for the bark of a tree.
+const EATS_PLANT: f32 = 2.5;
+const EATS_BARK: f32 = 8.0;
+/// With this much food in it, an animal doesn't eat.
+const FULL: f32 = 0.97;
+/// Seconds that it tries to get to something to eat, and after it ate, until it looks for more.
+const MEAL: f32 = 20.0;
+const LOOKS: f32 = 1.5;
 /// Seconds that prey can run before it tires.
 const STAMINA: f32 = 6.0;
 /// A wolf this close to the player growls; farther off, it howls.
@@ -171,6 +181,10 @@ pub struct Animal {
     /// Seconds that it keeps running away, or for a wolf, backs off.
     fear: f32,
     stamina: f32,
+    /// What it's about to eat, and whether that's a tree.
+    meal: Option<(IVec3, bool)>,
+    /// Seconds until it looks for something else to eat.
+    until_meal: f32,
     /// Where a wolf goes next on its way to the player, and for how many seconds it has.
     next: Option<(IVec3, f32)>,
     /// Seconds until a wolf howls or growls.
@@ -198,6 +212,8 @@ impl Animal {
             until_turn: 0.0,
             fear: 0.0,
             stamina: STAMINA,
+            meal: None,
+            until_meal: 0.0,
             next: None,
             until_voice: 0.0,
         }
@@ -304,6 +320,25 @@ impl Animal {
         let pi = std::f32::consts::PI;
         let turn = (to - self.yaw + pi).rem_euclid(2.0 * pi) - pi;
         self.yaw += turn * (1.0 - (-10.0 * TICK).exp());
+    }
+
+    /// What it goes to eat, if anything.
+    fn meal(&mut self, world: &World) -> Option<(IVec3, bool)> {
+        self.until_meal -= TICK;
+        // Also if it can't get there.
+        if self.until_meal <= 0.0 || (self.meal.is_none() && self.until_meal < MEAL - LOOKS) {
+            let was = self.meal.take();
+            self.until_meal = MEAL;
+            if self.food < FULL {
+                let deepest = (self.kind.digs() / 2.0) as u8;
+                self.meal = world.forage_near(self.pos, deepest, self.food < HUNGRY_FOR_BARK);
+            }
+            // It gives up on it for a while.
+            if was.is_some() && was == self.meal {
+                self.meal = None;
+            }
+        }
+        self.meal
     }
 
     /// Go the way it's heading, turning where it can't go on or at water.
@@ -521,6 +556,7 @@ impl Sim {
             animal.fear = animal.fear.max(3.0);
         }
         animal.fear -= TICK;
+        let meal = if animal.fear <= 0.0 && crop.is_none() { animal.meal(&self.world) } else { None };
         let wanted = if animal.fear > 0.0 {
             animal.stamina = (animal.stamina - TICK).max(0.0);
             let speed = if animal.stamina > 0.0 { animal.kind.speed() } else { 4.6 };
@@ -534,6 +570,22 @@ impl Sim {
                 if random.next() < TICK / EATS_CROP {
                     self.world.set(crop, self.world.left_without(crop));
                     animal.food = (animal.food + CROP_FEEDS).min(1.0);
+                }
+                Vec3::ZERO
+            }
+        } else if let Some((p, is_tree)) = meal {
+            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
+            let to = (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
+            let (reach, time, feeds) = if is_tree { (1.4, EATS_BARK, TREE) } else { (0.8, EATS_PLANT, PLANT) };
+            if to.length() > reach {
+                to.normalize_or_zero() * 1.2
+            } else {
+                animal.turn_to(to);
+                if random.next() < TICK / time {
+                    self.world.eat(p, is_tree);
+                    let needs = animal.kind.grazes() * animal.kind.endures();
+                    animal.food = (animal.food + feeds / needs).min(1.0);
+                    animal.meal = None;
                 }
                 Vec3::ZERO
             }
@@ -754,13 +806,20 @@ impl Sim {
             let living: Vec<usize> = (0..all.len()).filter(|&i| !all[i].is_dead()).collect();
             let near = living.iter().map(|&i| Roamer { near: Some(i), ..all[i].roamer() });
             ecology.roamers.extend(near);
+            for (p, is_tree) in self.world.forage.left_behind.drain(..) {
+                ecology.count_eaten(p, is_tree);
+            }
             ecology.advance(player, self.time, hunted);
+            self.world.forage.shares = ecology.eaten();
             ecology.roamers.retain(|r| {
                 let Some(i) = r.near else { return true };
                 all[i].food = r.food;
                 all[i].health = if r.food > 0.0 { r.health } else { 0.0 };
                 false
             });
+        }
+        if self.ticks.is_multiple_of(FORAGE_TICKS) {
+            self.world.tick_forage();
         }
         self.animals.until_comes = self.animals.until_comes.saturating_sub(1);
         if self.animals.until_comes > 0 {

@@ -3,7 +3,7 @@
 use crate::light::{ChunkLight, Level, Light};
 use crate::{crates, textures};
 use glam::{IVec3, Mat3, Vec3};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG};
 use taiga_sim::chunk::{HEIGHT, SIZE};
@@ -55,6 +55,8 @@ pub struct Neighborhood {
     buried: HashMap<IVec3, u8>,
     /// What's been cut out of trees.
     notches: HashMap<IVec3, Notch>,
+    /// Logs whose bark animals ate.
+    stripped: HashSet<IVec3>,
 }
 
 impl Neighborhood {
@@ -74,6 +76,7 @@ impl Neighborhood {
             chunks: chunks.try_into().ok()?,
             buried: world.buried_in(pos),
             notches: world.notches_in(pos),
+            stripped: world.stripped_in(pos),
         })
     }
 
@@ -90,15 +93,22 @@ impl Neighborhood {
                     let block = blocks.get(p);
                     if block != Block::Air {
                         let at = IVec3::new(self.pos.x * SIZE, 0, self.pos.z * SIZE) + p;
+                        let start = mesh.solid.len();
                         let buried = if block.stands_in_snow() { self.buried.get(&at).copied() } else { None };
                         if let Some(&notch) = self.notches.get(&at).filter(|_| block.is_log()) {
                             add_chopped_log(&mut mesh, &blocks, at, p, block, notch);
                             if let Some(layers) = buried.filter(|&n| n > 0) {
                                 add_layers(&mut mesh, &blocks, at - p, p, Block::of_snow(layers, false));
                             }
-                            continue;
+                        } else {
+                            add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
                         }
-                        add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
+                        if block.is_log() && self.stripped.contains(&at) {
+                            let bark = textures::layer(block, 0);
+                            for vertex in mesh.solid[start..].iter_mut().filter(|v| v.tex[2] == bark) {
+                                vertex.tex[2] = textures::stripped(block);
+                            }
+                        }
                     }
                 }
             }
@@ -119,8 +129,15 @@ pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
     let air = Arc::new(Chunk::default());
     let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
     chunks[4] = Arc::new(chunk);
-    let mut faces =
-        Neighborhood { pos: ChunkPos::new(0, 0), chunks, buried: HashMap::new(), notches: HashMap::new() }.mesh().solid;
+    let mut faces = Neighborhood {
+        pos: ChunkPos::new(0, 0),
+        chunks,
+        buried: HashMap::new(),
+        notches: HashMap::new(),
+        stripped: HashSet::new(),
+    }
+    .mesh()
+    .solid;
     for vertex in &mut faces {
         vertex.pos = (Vec3::from(vertex.pos) - middle.as_vec3()).to_array();
     }
@@ -751,7 +768,13 @@ mod tests {
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
         let pos = ChunkPos::new(0, 0);
-        let blocks = Padded::new(&Neighborhood { pos, chunks, buried: HashMap::new(), notches: HashMap::new() });
+        let blocks = Padded::new(&Neighborhood {
+            pos,
+            chunks,
+            buried: HashMap::new(),
+            notches: HashMap::new(),
+            stripped: HashSet::new(),
+        });
         let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
         add_block(&mut mesh, &blocks, pos, P, block, buried);
         let mut points = Vec::new();
