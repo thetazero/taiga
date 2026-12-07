@@ -37,8 +37,12 @@ pub struct Drop {
     pub previous_pos: Vec3,
     /// Which way it's turned, in radians.
     pub yaw: f32,
-    velocity: Vec3,
-    age: f32,
+    /// Which way its tip points, if it's a spear that's flying or stuck in the ground.
+    pub points: Option<Vec3>,
+    /// Whether it was thrown and hasn't hit anything yet.
+    pub flying: bool,
+    pub(crate) velocity: Vec3,
+    pub(crate) age: f32,
     /// Whether it came to rest this tick.
     landed: bool,
 }
@@ -56,7 +60,7 @@ impl World {
     }
 
     /// The top of what a point is inside of, if it is.
-    fn top_of_item_holder(&self, pos: Vec3) -> Option<f32> {
+    pub(crate) fn top_of_item_holder(&self, pos: Vec3) -> Option<f32> {
         let cell = pos.floor().as_ivec3();
         // Fences are higher than their block.
         let height = |p: IVec3| match self.is_lower_step(p, pos) {
@@ -73,7 +77,19 @@ impl Drop {
         // So that each is turned differently.
         let bits = pos.to_array().map(|c| c.to_bits() as i32);
         let yaw = hash01(0xD09 ^ bits[1] as u32, bits[0], bits[2]) * std::f32::consts::TAU;
-        Self { item, batch, worn: 0, pos, previous_pos: pos, yaw, velocity: Vec3::ZERO, age: 0.0, landed: false }
+        Self {
+            item,
+            batch,
+            worn: 0,
+            pos,
+            previous_pos: pos,
+            yaw,
+            points: None,
+            flying: false,
+            velocity: Vec3::ZERO,
+            age: 0.0,
+            landed: false,
+        }
     }
 
     /// Move for a tick.
@@ -88,6 +104,7 @@ impl Drop {
         self.come_out(world);
         let cell = self.pos.floor().as_ivec3();
         if world.at(cell).is_some_and(Block::is_water) {
+            self.points = None;
             let deep = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
             let up = if deep { RISES } else { (cell.y as f32 + FLOATS - self.pos.y) * 4.0 };
             self.velocity = (self.velocity * 0.9).with_y(up.clamp(-RISES, RISES));
@@ -139,7 +156,7 @@ impl Drop {
 
     fn is_in_reach(&self, player: &Player) -> bool {
         let to = self.pos - player.pos;
-        self.age >= SETTLES && to.with_y(0.0).length() <= REACH && (-REACH..=HEIGHT).contains(&to.y)
+        !self.flying && self.age >= SETTLES && to.with_y(0.0).length() <= REACH && (-REACH..=HEIGHT).contains(&to.y)
     }
 
     /// Whether another can be in one heap with it.
@@ -147,6 +164,8 @@ impl Drop {
         self.item == other.item
             && self.batch.is_like(other.batch)
             && self.worn + other.worn == 0
+            && self.points.is_none()
+            && other.points.is_none()
             && self.is_at_rest()
             && other.is_at_rest()
             && self.pos.distance(other.pos) < HEAP
@@ -228,7 +247,8 @@ impl Sim {
     }
 
     pub(crate) fn tick_drops(&mut self) {
-        for drop in &mut self.drops {
+        self.tick_spears();
+        for drop in self.drops.iter_mut().filter(|d| !d.flying) {
             let was_at_rest = drop.is_at_rest();
             drop.step(&self.world);
             // Only what just landed can be new to a heap.

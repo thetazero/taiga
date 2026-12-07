@@ -14,6 +14,10 @@ use taiga_sim::{Item, LIT_TORCH, Sim, TORCH};
 const HAND: Vec3 = Vec3::new(0.64, -0.47, -0.95);
 const ELBOW: Vec3 = Vec3::new(1.0, -1.1, -0.2);
 
+/// How far the hand is raised to throw something, and which way that points then.
+const RAISED: Vec3 = Vec3::new(0.0, 0.36, 0.12);
+const READY: Vec3 = Vec3::new(-0.3, 0.05, -1.0);
+
 /// How far up its stick a torch is held, and how much smaller it's drawn.
 const GRIP: f32 = 0.14;
 const TORCH_SCALE: f32 = 0.7;
@@ -28,14 +32,14 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let shade = if sim.world.sees_sky(eye.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(eye) };
     if sim.inventory.off_hand().is_some() {
-        paint_arm(&mut out, sim.inventory.off_hand(), lit, 0.0);
+        paint_arm(&mut out, sim.inventory.off_hand(), lit, 0.0, 0.0);
         // It's a mirror image, so the corners of faces go around the other way.
         for face in out.chunks_exact_mut(4) {
             face.reverse();
             face.iter_mut().for_each(|vertex| vertex.pos[0] *= -1.0);
         }
     }
-    paint_arm(&mut out, sim.inventory.held(), lit, sim.hands.swing(t));
+    paint_arm(&mut out, sim.inventory.held(), lit, sim.hands.swing(t), sim.hands.aim(t));
     out
 }
 
@@ -75,9 +79,10 @@ fn swung(swing: f32) -> (Vec3, Mat3) {
     (hand, rotate_y(22.0 * struck) * rotate_x(-65.0 * struck))
 }
 
-/// The right arm, and what's in its hand.
-fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, lit: Lit, swing: f32) {
+/// The right arm, and what's in its hand. `aim` is how far it's raised to throw that, 0 to 1.
+fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, lit: Lit, swing: f32, aim: f32) {
     let (hand, turn) = swung(swing);
+    let hand = hand + RAISED * aim;
     let start = out.len();
     let arm = Mat3::from_quat(Quat::from_rotation_arc(Vec3::NEG_Z, (hand - ELBOW).normalize()));
     let mut add = |wide: f32, from: f32, to: f32, layer: u8| {
@@ -112,7 +117,10 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, lit: Lit, swing: f32) {
             _ if is_long => {
                 let flip = Mat3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0).normalize(), PI);
                 let pose = rotate_y(118.0) * Mat3::from_rotation_z(0.25) * flip;
-                (pose, 0.62, pose * Vec3::new(0.32, 0.32, 0.0) * 0.62)
+                // To throw it, nearer to its middle, with the tip to the front.
+                let ready = Quat::from_rotation_arc(Vec3::new(1.0, 1.0, 0.0).normalize(), READY.normalize());
+                let pose = Mat3::from_quat(Quat::from_mat3(&pose).slerp(ready, aim));
+                (pose, 0.62, pose * Vec3::new(0.32, 0.32, 0.0) * 0.62 * (1.0 - 0.5 * aim))
             }
             _ => (rotate_y(-20.0), 0.3, Vec3::new(-0.03, 0.15, -0.03)),
         };

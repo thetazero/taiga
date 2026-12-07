@@ -3,7 +3,7 @@
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex};
 use crate::models::Model;
-use glam::{Mat3, Vec3};
+use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::FRAC_PI_2;
 use taiga_sim::noise::hash01;
 use taiga_sim::{Drop, Sim};
@@ -13,11 +13,18 @@ const SEEN: f32 = 64.0;
 /// How big a block is, and a picture.
 pub const BLOCK: f32 = 0.28;
 const PICTURE: f32 = 0.5;
+/// How big a spear that flies or sticks in the ground is, and how deep it's in there.
+const SPEAR: f32 = 0.9;
+const STUCK: f32 = 0.15;
+/// How close a spear isn't drawn yet.
+const JUST_THROWN: f32 = 1.6;
 
 /// Where they are, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for drop in sim.drops.iter().filter(|d| d.pos.distance(eye) < SEEN) {
+    // One that was just thrown would be all that's seen.
+    let seen = |d: &&Drop| d.pos.distance(eye) < SEEN && !(d.flying && d.pos.distance(eye) < JUST_THROWN);
+    for drop in sim.drops.iter().filter(seen) {
         paint_one(&mut out, sim, lights, drop, t);
     }
     out
@@ -28,6 +35,13 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
     let model = Model::of(drop.item);
+    if let Some(way) = drop.points {
+        // Its tip is at the top right of the picture.
+        let turn = Quat::from_rotation_arc(Vec3::new(1.0, 1.0, 0.0).normalize(), way);
+        let tip = if drop.flying { pos } else { pos + way * STUCK };
+        model.paint(out, lit, |p| tip + turn * (p - Vec3::new(0.5, 0.5, 0.0)) * SPEAR);
+        return;
+    }
     // A heap looks like one.
     let shown = match drop.batch.count {
         1 => 1,

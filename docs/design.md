@@ -31,6 +31,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Burrows:** real holes. Only some kinds of animal dig, and a family reuses its burrow. The dug dirt is a mound by the entrance, which is how you spot one. Burrows cave in now and then, more so in rain, which leaves the ground as it was; animals that still live there dig it out again. Holes that the player dug don't cave in like that. Rats eat food that you stored or dropped. They tunnel through dirt into a pantry, but not through planks or stone.
 - **Wolves:** hunt deer and hares, and come for you when they're hungry. They can't chew stone or wood, and a lit fire scares them anywhere.
 - **Torches:** birch bark peeled off a birch, which is stripped for days, and a stick. Lit at a campfire or another torch, they last about 4 minutes, held or on a wall, and rain and snow put them out. They scare wolves, which aren't meant to be the truly scary thing.
+- **Spear:** a quick click stabs. Holding the button down and letting go throws it.
 - **Off-hand:** holds anything, while the main hand is used.
 - **Far view:** faraway land is drawn but not simulated.
 - **Land:** moss, pale lichen and low berry shrubs under the trees; bright grass only in clearings and by water. Spruces are narrow spires, pines grow on dry, rocky ground, and larches turn gold and drop their needles. Birches and stunted bog trees have a thin log. There are bogs and dead wood.
