@@ -22,6 +22,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Smoke:** fires make it, and it's seen. It rises: it goes up and out if it can, and otherwise stays in and chokes you. There's no chimney block or check.
 - **Food:** all of it goes bad when it's warm, grain included, and keeps while it's frozen. Drying, smoking and salting preserve it.
 - **Falling:** hurts more the farther it is, and kills. Water breaks a fall, and deep snow softens it.
+- **Dying:** you respawn by your bed.
 - **Wolves:** can't chew stone or wood, and a lit fire scares them anywhere.
 - **Far view:** faraway land is drawn but not simulated.
 - **Land:** moss, pale lichen and low berry shrubs under the trees; bright grass only in clearings and by water. Spruces are narrow spires, pines grow on dry, rocky ground, and larches turn gold and drop their needles. Birches and stunted bog trees have a thin log. There are bogs and dead wood.
