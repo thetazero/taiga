@@ -49,6 +49,8 @@ enum Layer {
     Spear,
     RawMeat,
     RoastMeat,
+    RatMeat,
+    RoastRat,
     SmokedMeat,
     SmokedMushroom,
     HareFur,
@@ -56,6 +58,8 @@ enum Layer {
     WolfFur,
     PaleFur,
     DarkFur,
+    RatFur,
+    RatSkin,
     FenceIcon,
     GateIcon,
     BedIcon,
@@ -124,7 +128,7 @@ pub const LAYER_COUNT: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 2;
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 104] = [
+const LAYERS: [Layer; 108] = [
     Water,
     Stone,
     Gravel,
@@ -166,6 +170,8 @@ const LAYERS: [Layer; 104] = [
     Spear,
     RawMeat,
     RoastMeat,
+    RatMeat,
+    RoastRat,
     SmokedMeat,
     SmokedMushroom,
     HareFur,
@@ -173,6 +179,8 @@ const LAYERS: [Layer; 104] = [
     WolfFur,
     PaleFur,
     DarkFur,
+    RatFur,
+    RatSkin,
     FenceIcon,
     GateIcon,
     BedIcon,
@@ -361,8 +369,9 @@ pub const STRAW: u8 = Straw as u8;
 pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
-/// Of hares, deer and wolves, and pale and dark.
-pub const FUR: [u8; 5] = [HareFur as u8, DeerFur as u8, WolfFur as u8, PaleFur as u8, DarkFur as u8];
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin.
+pub const FUR: [u8; 7] =
+    [HareFur as u8, DeerFur as u8, WolfFur as u8, PaleFur as u8, DarkFur as u8, RatFur as u8, RatSkin as u8];
 
 /// The picture of an item.
 pub fn icon(item: Item) -> u8 {
@@ -387,6 +396,8 @@ pub fn icon(item: Item) -> u8 {
         Item::Spear => Spear,
         Item::RawMeat => RawMeat,
         Item::RoastMeat => RoastMeat,
+        Item::RatMeat => RatMeat,
+        Item::RoastRat => RoastRat,
         Item::SmokedMeat => SmokedMeat,
         Item::SmokedMushroom => SmokedMushroom,
         Item::DriedMeat => DriedMeat,
@@ -450,6 +461,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         RawMeat => ["", "   rrr  ", "  rRRrr ", " rRcRRr ", " rRRRrr ", "  rrrrc ", "      cc", ""],
         RoastMeat => ["", "   mmm  ", "  mMMmm ", " mMbMMm ", " mMMbmm ", "  mmmmc ", "      cc", ""],
+        // Small, with the tail still on.
+        RatMeat => ["", "", "  rr    ", " rRRrr  ", " rRcRRr ", "  rrrr c", "     ccc", ""],
+        RoastRat => ["", "", "  mm    ", " mMMmm  ", " mMbMMm ", "  mmmm c", "     ccc", ""],
         SmokedMeat => ["", "   ddd  ", "  dDDdd ", " dDrDDd ", " dDDrdd ", "  ddddc ", "      cc", ""],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         // Strips, slices and wrinkled berries.
@@ -934,6 +948,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         WolfFur => rough([98, 98, 102], 0.16),
         PaleFur => rough([206, 198, 184], 0.06),
         DarkFur => rough([44, 38, 36], 0.12),
+        RatFur => rough([92, 76, 62], 0.14),
+        RatSkin => rough([186, 136, 124], 0.06),
         _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]
