@@ -65,11 +65,11 @@ impl Thermal {
     }
 }
 
-/// The temperature in two bytes, in steps of 1/256 of a degree from -128, then how much like the air it looks.
-fn texel(seen: Option<taiga_sim::heat::Seen>) -> [u8; 4] {
-    let Some(seen) = seen else { return [0; 4] };
-    let [high, low] = (((seen.temperature + 128.0) * 256.0) as u16).to_be_bytes();
-    [high, low, (seen.like_air * 255.0) as u8, 255]
+/// The temperature in two bytes, in steps of 1/256 of a degree from -128, then whether there is one.
+fn texel(temperature: Option<f32>) -> [u8; 4] {
+    let Some(temperature) = temperature else { return [0; 4] };
+    let [high, low] = (((temperature + 128.0) * 256.0) as u16).to_be_bytes();
+    [high, low, 0, 255]
 }
 
 fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, place: IVec3, cells: &[[u8; 4]]) {
@@ -100,12 +100,11 @@ pub fn texture(device: &wgpu::Device) -> wgpu::Texture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taiga_sim::heat::Seen;
 
     #[test]
     fn temperatures_survive_packing() {
         for temperature in [-40.0, -0.5, 0.0, 23.75] {
-            let [high, low, ..] = texel(Some(Seen { temperature, like_air: 1.0 }));
+            let [high, low, ..] = texel(Some(temperature));
             let unpacked = f32::from(u16::from_be_bytes([high, low])) / 256.0 - 128.0;
             assert!((unpacked - temperature).abs() < 0.01);
         }

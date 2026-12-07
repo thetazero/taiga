@@ -175,24 +175,22 @@ fn outdoor_temperature(y: f32) -> f32 {
     return globals.outdoor_heat.x - 0.06 * (max(y - base, 0.0) - max(globals.eye.y - base, 0.0));
 }
 
-// The temperature in a cell, and how much what's seen of it is like the air at it instead.
-fn warmth_in(pos: vec3f) -> vec2f {
+// The temperature of what's in a cell.
+fn temperature_in(pos: vec3f) -> f32 {
     let cell = vec3i(floor(pos));
     let section = (cell >> vec3u(4u)) - globals.thermal.xyz;
     if all(section >= vec3i(-4)) && all(section < vec3i(4)) {
         let stored = textureLoad(warmth, cell & vec3i(127), 0);
         if stored.a > 0.5 {
-            return vec2f(dot(stored.rg, vec2f(255.0, 255.0 / 256.0)) - 128.0, stored.b);
+            return dot(stored.rg, vec2f(255.0, 255.0 / 256.0)) - 128.0;
         }
     }
-    return vec2f(outdoor_temperature(pos.y), 1.0);
+    return outdoor_temperature(pos.y);
 }
 
-// The temperature of a surface.
+// The temperature of what has a surface there: its own, however warm the air at it is.
 fn surface_temperature(pos: vec3f, normal: vec3f) -> f32 {
-    let inside = warmth_in(pos - normal * 0.02);
-    let air = warmth_in(pos + normal * 0.6);
-    return mix(inside.x, air.x, inside.y * step(inside.y, 0.99));
+    return temperature_in(pos - normal * 0.02);
 }
 
 fn thermal_sky(direction: vec3f) -> vec3f {

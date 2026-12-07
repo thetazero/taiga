@@ -176,26 +176,51 @@ fn a_fire_warms_a_hole() {
     }
 }
 
+/// How warm what's in a cell looks in thermal vision.
+fn seen(sim: &Sim, p: IVec3) -> Option<f32> {
+    let (s, c) = (p.div_euclid(IVec3::splat(16)), p.rem_euclid(IVec3::splat(16)));
+    sim.heat.seen(&sim.world, s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
+}
+
 #[test]
 fn thermal_vision_sees_a_warm_house() {
-    let mut like_air = Vec::new();
-    for wall in [Block::SpruceLog, Block::SpruceLeaves] {
-        let mut sim = at_hour(23.0);
-        let feet = build(&mut sim, CABIN, wall, Block::Dirt);
-        light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
-        wait(&mut sim, 3.0);
-        let seen = |p: IVec3| {
-            let (s, c) = (p.div_euclid(IVec3::splat(16)), p.rem_euclid(IVec3::splat(16)));
-            sim.heat.seen(&sim.world, s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
-        };
-        let (air, beside) = (seen(feet).unwrap(), seen(feet - IVec3::X).unwrap());
-        assert_eq!(Some(air.temperature), sim.heat.room_temperature(feet));
-        assert!(beside.temperature < air.temperature && beside.temperature > sim.heat.outdoors, "{beside:?}");
-        assert_eq!(seen(feet + IVec3::Y * 8), None);
-        like_air.push(beside.like_air);
+    let mut sim = at_hour(23.0);
+    let feet = build(&mut sim, CABIN, Block::SpruceLog, Block::Dirt);
+    light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+    wait(&mut sim, 3.0);
+    let (air, wall) = (seen(&sim, feet).unwrap(), seen(&sim, feet - IVec3::X).unwrap());
+    assert_eq!(Some(air), sim.heat.room_temperature(feet));
+    assert!(wall < air && wall > sim.heat.outdoors, "{wall}");
+    assert_eq!(seen(&sim, feet + IVec3::Y * 8), None);
+}
+
+#[test]
+fn walls_do_not_look_cold_as_soon_as_a_door_opens() {
+    let mut sim = at_hour(23.0);
+    let feet = build(&mut sim, CABIN, Block::SpruceLog, Block::Dirt);
+    let door = feet + IVec3::new(1, 0, -1);
+    for (y, block) in [Block::Door, Block::DoorTop].into_iter().enumerate() {
+        sim.world.set(door + IVec3::Y * y as i32, block);
     }
-    // Leaves keep less heat in.
-    assert!(like_air[0] > like_air[1], "{like_air:?}");
+    for (x, y) in [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)] {
+        for z in -12..-1 {
+            sim.world.set(feet + IVec3::new(x, y, z), Block::Air);
+        }
+    }
+    let fire = feet + IVec3::new(2, 0, 2);
+    light_vented_fire(&mut sim, fire);
+    wait(&mut sim, 3.0);
+    sim.world.set(fire, Block::Campfire);
+    let look = |sim: &Sim| (seen(sim, feet).unwrap(), seen(sim, feet - IVec3::X).unwrap());
+    let before = look(&sim);
+    for (y, block) in [Block::OpenDoor, Block::OpenDoorTop].into_iter().enumerate() {
+        sim.world.set(door + IVec3::Y * y as i32, block);
+    }
+    for _ in 0..5 * 60 {
+        sim.tick(&Input::default());
+    }
+    let after = look(&sim);
+    assert!(before.0 - after.0 > 5.0 && before.1 - after.1 < 1.0, "{before:?} {after:?}");
 }
 
 #[test]
