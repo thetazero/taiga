@@ -221,6 +221,12 @@ fn hunting_gives_meat_to_roast() {
             sim.tick(&Input::default());
         }
     }
+    // It lies there for a moment, and can't be hit any more.
+    assert!(sim.animals.all[0].is_dead() && sim.drops.is_empty());
+    assert!(sim.animal_in_reach().is_none());
+    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    assert!(loaded.animals.all[0].is_dead());
+    wait(&mut sim, 2);
     assert!(sim.animals.all.is_empty());
     fetch(&mut sim);
     assert_eq!(sim.inventory.count(Item::RawMeat), 4);

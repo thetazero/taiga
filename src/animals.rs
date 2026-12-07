@@ -4,14 +4,23 @@ use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::FUR;
 use glam::{Mat3, Vec3};
-use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Sim};
+use std::f32::consts::FRAC_PI_2;
+use taiga_sim::animals::{DYING, Kind};
+use taiga_sim::{Animal, Sim, TICK};
 
 const HARE: u8 = FUR[0];
 const DEER: u8 = FUR[1];
 const WOLF: u8 = FUR[2];
 const PALE: u8 = FUR[3];
 const DARK: u8 = FUR[4];
+
+/// Seconds that all of an animal is red after a hit, fading.
+const FLASH: f32 = 0.3;
+/// How much of it is bloody when it's nearly dead, 0 to 1.
+const BLOODY: f32 = 0.2;
+/// Seconds that a dying animal takes to fall over, and to shrink into its meat in the end.
+const FALLS: f32 = 0.5;
+const SHRINKS: f32 = 0.4;
 
 /// Part of an animal that looks along -z, in sixteenths of a block.
 struct Part {
@@ -97,15 +106,46 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     out
 }
 
-fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
-    let pos = animal.previous_pos.lerp(animal.pos, t);
-    let turn = Mat3::from_rotation_y(-animal.yaw);
-    let mut shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
-    if animal.since_hit < 0.2 {
-        shade *= 0.6;
+/// Sixteenths of a block from the middle of its body to its side, and from its feet up to its middle.
+fn trunk(kind: Kind) -> (f32, f32) {
+    match kind {
+        Kind::Hare => (2.5, 4.5),
+        Kind::Deer => (4.0, 13.0),
+        Kind::Wolf => (4.2, 9.0),
     }
+}
+
+/// The top of the snow at a point, or the point if it's higher: the dead lie on snow that the living sink into.
+fn on_snow(sim: &Sim, pos: Vec3) -> f32 {
+    let cell = pos.floor();
+    let layers = sim.world.snow_at(cell.as_ivec3()).map_or(0, |s| s.0);
+    pos.y.max(cell.y + f32::from(layers) / 8.0)
+}
+
+/// How much of an animal is red, 0 to 1.
+fn redness(animal: &Animal) -> f32 {
+    let hurt = (1.0 - animal.health / animal.kind.health()).clamp(0.0, 1.0);
+    (hurt * BLOODY).max(1.0 - animal.since_hit / FLASH)
+}
+
+fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
+    let start = out.len();
+    let mut pos = animal.previous_pos.lerp(animal.pos, t);
+    let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
+    // It tips over faster and faster.
+    let fallen = (dead_for / FALLS).min(1.0).powi(2);
+    let side = if animal.yaw.sin() > 0.0 { 1.0 } else { -1.0 };
+    let roll = fallen * FRAC_PI_2;
+    let (half, middle) = trunk(animal.kind);
+    let turn = Mat3::from_rotation_y(-animal.yaw);
+    // Onto its side, with its middle staying over where it stood.
+    let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
+    let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
     // In the cell that its feet are in, even if they've sunk a bit.
     let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
+    let ground = pos.with_y(on_snow(sim, pos));
+    pos += aside + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half / 16.0);
+    let turn = turn * Mat3::from_rotation_z(roll * side);
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
     for part in parts {
@@ -119,5 +159,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let swung = Mat3::from_rotation_x(angle);
         let (min, max) = ([-thick / 2.0, -length, -thick / 2.0], [thick / 2.0, 0.5, thick / 2.0]);
         add_box(out, scale(min), scale(max), fur, light, |p| pos + turn * (hip + swung * p));
+    }
+    let size = ((DYING - dead_for) / SHRINKS).clamp(0.0, 1.0);
+    for vertex in &mut out[start..] {
+        vertex.level[2] = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
+        if size < 1.0 {
+            vertex.pos = ground.lerp(vertex.pos.into(), size).to_array();
+        }
     }
 }

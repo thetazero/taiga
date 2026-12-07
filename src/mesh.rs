@@ -19,7 +19,7 @@ pub struct Vertex {
     pub pos: [f32; 3],
     /// Texture u and v (0 to 16), texture layer, brightness (0 to 255).
     pub tex: [u8; 4],
-    /// Daylight and firelight (0 to 255).
+    /// Daylight and firelight, and how much of an animal is red (0 to 255). Smoke's third is alpha.
     pub level: [u8; 4],
 }
 
