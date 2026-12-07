@@ -324,9 +324,7 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
     for (out, right, up, face_light) in FACES {
         let next = p + out;
         let front = blocks.get(next);
-        // Snow in the next chunk may change without this one being drawn anew.
-        let in_chunk = (0..SIZE).contains(&next.x) && (0..SIZE).contains(&next.z);
-        let hidden = front.is_opaque() || (in_chunk && front.is_thin_snow() && front.height() >= height);
+        let hidden = front.is_opaque() || (front.is_thin_snow() && front.height() >= height);
         if out == IVec3::NEG_Y || (out != IVec3::Y && hidden) {
             continue;
         }

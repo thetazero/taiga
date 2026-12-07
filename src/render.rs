@@ -484,6 +484,11 @@ impl Renderer {
             if self.chunks.contains_key(&pos) || self.meshing.contains(&pos) {
                 continue;
             }
+            // It would be drawn anew once those around it get their snow.
+            let mut around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+            if !around.all(|pos| world.is_snowed_if_ever(pos)) {
+                continue;
+            }
             if let Some(neighborhood) = Neighborhood::of(world, pos) {
                 self.meshing.insert(pos);
                 self.mesh_requests.send((pos, neighborhood)).expect("the mesh threads outlive the renderer");
