@@ -235,7 +235,7 @@ impl Sim {
         self.death = if fell_to_death {
             Some(vitals::FELL)
         } else if self.vitals.health <= 0.0 {
-            Some(animals::KILLED_BY_WOLVES)
+            Some(self.animals.bitten_by)
         } else {
             self.vitals.tick(self.heat.felt(), burning, smoke, running)
         };

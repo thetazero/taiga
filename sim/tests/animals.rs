@@ -542,3 +542,36 @@ fn a_grouse_can_be_speared() {
     assert!(sim.animals.all.is_empty());
     assert_eq!(sim.drops.len(), 1);
 }
+
+#[test]
+fn bears_go_for_who_comes_close() {
+    for (distance, alive) in [(4.0, false), (9.0, true)] {
+        let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+        add(&mut sim, Kind::Bear, feet, 0.0, distance);
+        assert_eq!(wait(&mut sim, 20), alive, "{distance}");
+        if !alive {
+            assert_eq!(sim.death, Some("A bear killed you."));
+            assert_eq!(Sim::load(&sim.save(), 3).unwrap().death, sim.death);
+        }
+    }
+}
+
+#[test]
+fn walls_and_fire_keep_bears_off() {
+    for fire in [false, true] {
+        let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+        if fire {
+            light(&mut sim, feet + IVec3::new(1, 0, 1));
+        } else {
+            for p in (-1..=1).flat_map(|x| (-1..=1).flat_map(move |z| (0..3).map(move |y| IVec3::new(x, y, z)))) {
+                if p.with_y(0) != IVec3::ZERO || p.y == 2 {
+                    sim.world.set(feet + p, Block::Planks);
+                }
+            }
+        }
+        add(&mut sim, Kind::Bear, feet, 0.0, 4.0);
+        sim.animals.all[0].since_hit = 0.0;
+        assert!(wait(&mut sim, 30), "fire: {fire}");
+        assert_eq!(sim.vitals.health, 100.0);
+    }
+}

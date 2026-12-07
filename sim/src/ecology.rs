@@ -54,6 +54,8 @@ const FOLLOWS: f32 = 200.0;
 const LEAVES: f32 = 0.1;
 /// How much of its health a fed animal heals in a day.
 const HEALS: f32 = 0.5;
+/// How likely a bear dies of old age in a day. Little else kills them, unlike other animals.
+const OLD_AGE: f32 = 0.025;
 
 /// Animals that hibernate do if they're at least this fat as winter starts, which takes this many days. How many of
 /// them are that fat on land that's new; how much of what they'd need otherwise they use up; and with how little food
@@ -71,11 +73,11 @@ const KINDS: usize = Kind::ALL.len();
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, how many of
 /// its trees have their bark, and how well fed they are.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
-    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1], 0.7, 0.9),
-    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3], 0.8, 0.95),
-    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8], 0.5, 0.5),
-    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5], 0.4, 0.4),
-    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1], 0.7, 0.9),
+    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1], 0.7, 0.9),
+    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1], 0.8, 0.95),
+    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1], 0.5, 0.5),
+    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1], 0.4, 0.4),
+    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1], 0.7, 0.9),
 ];
 
 impl Kind {
@@ -87,6 +89,7 @@ impl Kind {
             Kind::Rat | Kind::Chipmunk => 3.0,
             Kind::Deer => 5.0,
             Kind::Wolf => 5.0,
+            Kind::Bear => 6.0,
         }
     }
 
@@ -98,12 +101,13 @@ impl Kind {
             Kind::Rat | Kind::Chipmunk | Kind::Jay => 0.1,
             Kind::Deer => 2.5,
             Kind::Wolf => 0.0,
+            Kind::Bear => 1.5,
         }
     }
 
     /// Whether it sleeps through winter, if it's fat enough.
     pub(crate) fn hibernates(self) -> bool {
-        self == Kind::Chipmunk
+        matches!(self, Kind::Chipmunk | Kind::Bear)
     }
 
     /// How many layers of snow keep it from all food on the ground.
@@ -125,6 +129,7 @@ impl Kind {
             Kind::Grouse | Kind::Jay => 0.7,
             Kind::Deer => 0.55,
             Kind::Wolf => 0.06,
+            Kind::Bear => 0.1,
         }
     }
 
@@ -138,6 +143,7 @@ impl Kind {
             Kind::Jay => 16,
             Kind::Deer => 14,
             Kind::Wolf => PACK,
+            Kind::Bear => 4,
         }
     }
 
@@ -150,6 +156,7 @@ impl Kind {
             Kind::Jay => 12.0,
             Kind::Deer => 12.0,
             Kind::Wolf => 40.0,
+            Kind::Bear => 14.0,
         }
     }
 
@@ -165,6 +172,7 @@ impl Kind {
             Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => 0.0,
             Kind::Deer => 1.3,
             Kind::Wolf => 0.0,
+            Kind::Bear => 0.0,
         }
     }
 }
@@ -417,6 +425,8 @@ impl Ecology {
         self.hunt();
         // Those near the player are seen to starve.
         self.roamers.retain(|r| r.near.is_some() || r.food > 0.0);
+        let random = &mut self.random;
+        self.roamers.retain(|r| r.kind != Kind::Bear || r.near.is_some() || random.next() >= OLD_AGE * DAYS);
         self.breed(time);
         self.wander(player, hunted);
         if self.open {
@@ -622,7 +632,7 @@ mod tests {
 
     #[test]
     fn animals_neither_die_out_nor_overrun_the_land() {
-        // Even if none come from elsewhere, but then there are too few wolves to last.
+        // Even if none come from elsewhere, but then there are too few wolves and bears to last.
         for (seed, open) in [(1, true), (2, true), (1, false), (2, false)] {
             let mut e = Ecology { open, ..Ecology::new(seed) };
             e.advance(Vec2::ZERO, 0.0, false);
@@ -631,7 +641,7 @@ mod tests {
                     e.advance(Vec2::ZERO, f64::from(year) * YEAR + at, false);
                     count(&e)
                 });
-                for [hares, rats, deer, wolves, chipmunks, grouse, jays] in [summer, midwinter, spring] {
+                for [hares, rats, deer, wolves, chipmunks, grouse, jays, bears] in [summer, midwinter, spring] {
                     assert!(
                         (3..600).contains(&hares)
                             && (3..600).contains(&rats)
@@ -640,6 +650,8 @@ mod tests {
                             && (3..600).contains(&grouse)
                             && (3..600).contains(&jays)
                             && wolves < 100
+                            && bears < 60
+                            && (bears > 1 || !open)
                             && (wolves > 1 || !open)
                     );
                 }
