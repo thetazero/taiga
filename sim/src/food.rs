@@ -1,7 +1,7 @@
 //! Food goes bad, faster the warmer it is, and not at all while it's frozen. Crates are for leaving it
 //! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
 
-use crate::{Block, DAY, Heat, Item, Sim};
+use crate::{Block, Cure, DAY, Heat, Item, Sim};
 use glam::IVec3;
 use std::collections::HashMap;
 
@@ -33,16 +33,16 @@ impl Item {
     /// How long it keeps where it's warm, in seconds, if it's food.
     pub fn keeps(self) -> Option<f32> {
         let days = match self {
-            Item::RawMeat | Item::RatMeat | Item::Mushroom => 1.0,
-            Item::Berries | Item::RoastMeat | Item::RoastRat => 2.0,
+            Item::Meat(_, Cure::Raw) | Item::Mushroom => 1.0,
+            Item::Berries | Item::Meat(_, Cure::Roast) => 2.0,
             Item::Flatbread => 3.0,
             Item::Grain => 6.0,
-            Item::SmokedMeat | Item::SmokedMushroom => 8.0,
-            Item::DriedMeat | Item::DriedMushroom | Item::DriedBerries => 8.0,
+            Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 8.0,
+            Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries => 8.0,
             // Longer than a year.
             Item::DriedGrain => 20.0,
             // Longer than a winter.
-            Item::SaltedMeat | Item::SaltedMushroom => 10.0,
+            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom => 10.0,
             _ => return None,
         };
         Some(days * DAY as f32)
@@ -51,7 +51,7 @@ impl Item {
     /// What it becomes in smoke, if that preserves it.
     pub fn smoked(self) -> Option<Self> {
         match self {
-            Item::RawMeat => Some(Item::SmokedMeat),
+            Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Smoked)),
             Item::Mushroom => Some(Item::SmokedMushroom),
             _ => None,
         }
@@ -60,7 +60,7 @@ impl Item {
     /// What it becomes when it's hung up for long enough, if that preserves it.
     pub fn dried(self) -> Option<Self> {
         match self {
-            Item::RawMeat => Some(Item::DriedMeat),
+            Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Dried)),
             Item::Mushroom => Some(Item::DriedMushroom),
             Item::Berries => Some(Item::DriedBerries),
             Item::Grain => Some(Item::DriedGrain),
@@ -71,8 +71,8 @@ impl Item {
     /// What it becomes over a fire, if it's meat.
     pub(crate) fn roasted(self) -> Option<Self> {
         match self {
-            Item::RawMeat | Item::SmokedMeat | Item::DriedMeat | Item::SaltedMeat => Some(Item::RoastMeat),
-            Item::RatMeat => Some(Item::RoastRat),
+            Item::Meat(_, Cure::Roast) => None,
+            Item::Meat(meat, _) => Some(Item::Meat(meat, Cure::Roast)),
             _ => None,
         }
     }
@@ -85,7 +85,7 @@ impl Item {
     /// What it becomes when it's salted, if it can be.
     fn salted(self) -> Option<Self> {
         match self {
-            Item::RawMeat => Some(Item::SaltedMeat),
+            Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Salted)),
             Item::Mushroom => Some(Item::SaltedMushroom),
             _ => None,
         }
