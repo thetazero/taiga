@@ -122,6 +122,15 @@ impl Drop {
         self.pos.distance(self.previous_pos) < 0.001
     }
 
+    /// Whether it's food that has come to rest.
+    pub(crate) fn is_food(&self) -> bool {
+        self.item.keeps().is_some() && self.is_at_rest()
+    }
+
+    pub(crate) fn cell(&self) -> IVec3 {
+        self.pos.floor().as_ivec3()
+    }
+
     fn is_in_reach(&self, player: &Player) -> bool {
         let to = self.pos - player.pos;
         self.age >= SETTLES && to.with_y(0.0).length() <= REACH && (-REACH..=HEIGHT).contains(&to.y)

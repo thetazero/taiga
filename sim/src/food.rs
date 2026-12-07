@@ -339,6 +339,15 @@ impl Sim {
         true
     }
 
+    /// Remove a piece of what's in a crate or on a rack, the oldest.
+    pub(crate) fn lose_stored(&mut self, p: IVec3) {
+        let Some(stored) = self.crates.get_mut(&p) else { return };
+        stored.pile.take(1);
+        if stored.pile.count() == 0 {
+            self.crates.remove(&p);
+        }
+    }
+
     /// Take this much food out of a crate or off a rack, and all that's gone bad. Returns whether there was any.
     pub(crate) fn take_stored(&mut self, p: IVec3, count: u32) -> bool {
         let Some(stored) = self.crates.get_mut(&p) else { return false };

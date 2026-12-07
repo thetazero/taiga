@@ -3,7 +3,7 @@
 use crate::{Block, World, generate};
 use glam::{IVec3, Vec3};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 /// How many cells to look at, at most.
 const MOST: usize = 2000;
@@ -80,25 +80,25 @@ impl Paths {
                 goal.y -= 1;
             }
         }
-        Self::search(world, goal, wolves, cost, (UP, DOWN), true)
+        Self::search(world, &HashSet::from([goal]), wolves, cost, (UP, DOWN), true)
     }
 
-    /// To food that's in this cell, through ground but nothing harder.
-    pub fn to_food(world: &World, goal: IVec3, rats: &[Vec3]) -> Self {
+    /// To whichever food is nearest, in any of these cells, through ground but nothing harder.
+    pub fn to_food(world: &World, food: &HashSet<IVec3>, rats: &[Vec3]) -> Self {
         let cost = |p: IVec3| match world.at(p)? {
-            _ if p == goal => Some(0),
+            _ if food.contains(&p) => Some(0),
             b if b.is_water() => None,
             b if b.is_solid() || is_solid(world, p) => (b.is_diggable() || b.is_snow()).then_some(RAT_DIGS),
             _ => Some(0),
         };
-        Self::search(world, goal, rats, cost, (RAT_UP, RAT_DOWN), false)
+        Self::search(world, food, rats, cost, (RAT_UP, RAT_DOWN), false)
     }
 
-    /// `cost` is what it costs to be in a cell, besides getting there. `by_column` is whether they also get at the
-    /// goal from right below or above.
+    /// `cost` is what it costs to be in a cell, besides getting there. `by_column` is whether they also get at
+    /// goals from right below or above.
     fn search(
         world: &World,
-        goal: IVec3,
+        goals: &HashSet<IVec3>,
         from: &[Vec3],
         cost: impl Fn(IVec3) -> Option<u32>,
         (up, down): (i32, i32),
@@ -109,8 +109,8 @@ impl Paths {
         let stands = |p: IVec3| solid(p - IVec3::Y) || world.at(p).is_some_and(Block::is_water);
         let mut missing: Vec<_> = from.iter().map(|w| (*w + Vec3::Y * 0.1).floor().as_ivec3()).collect();
         let mut next = HashMap::new();
-        let mut best = HashMap::from([(goal, 0)]);
-        let mut queue = BinaryHeap::from([(Reverse(0), goal.to_array())]);
+        let mut best = goals.iter().map(|g| (*g, 0)).collect::<HashMap<_, _>>();
+        let mut queue = goals.iter().map(|g| (Reverse(0), g.to_array())).collect::<BinaryHeap<_>>();
         let mut looked = 0;
         while let Some((Reverse(so_far), cell)) = queue.pop() {
             let to = IVec3::from_array(cell);
@@ -148,7 +148,7 @@ impl Paths {
             }
             // Bring down what they stand on, or dig down to them.
             for from in [to - IVec3::Y, to + IVec3::Y] {
-                let in_column = by_column && (to.x, to.z) == (goal.x, goal.z);
+                let in_column = by_column && goals.iter().any(|g| (to.x, to.z) == (g.x, g.z));
                 let in_a_jump = (1..=UP).any(|down| solid(from - IVec3::Y * down));
                 let ways = from.y > to.y || solid(from) || in_a_jump;
                 if in_column && ways && cost(from).is_some() {
