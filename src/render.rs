@@ -10,6 +10,7 @@ use crate::light::{self, Lights};
 use crate::map::{self, Cartographer};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::rain;
+use crate::sky::{self, Sky};
 use crate::sleds;
 use crate::smoke;
 use crate::stress::{self, Stress};
@@ -63,7 +64,8 @@ pub struct Camera {
     pub eye: Vec3,
     pub direction: Vec3,
     pub underwater: bool,
-    /// The color of daylight.
+    pub sky: Sky,
+    /// The color of daylight, or at night, of what there is instead.
     pub daylight: Vec3,
     /// How much daylight there is where the eye is, 0 to 1.
     pub outdoors: f32,
@@ -107,13 +109,14 @@ impl Camera {
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
         let here = weather.at(sim.player.pos);
+        let sky = Sky::at(sim.time + f64::from(t * TICK), here.clouds);
         let in_water = sim.world.block(p.x, p.y, p.z).is_some_and(Block::is_water);
         Self {
             eye,
             direction: sim.look_direction(),
             underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
-            daylight: daylight(sim.hour(), climate::winteriness(sim.time))
-                * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm),
+            daylight: sky.light * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm),
+            sky,
             outdoors: lights.at(eye).sky,
             veil: veil(&here),
             clouds: here.clouds,
@@ -192,18 +195,6 @@ struct View {
     unproject: Mat4,
 }
 
-/// The color of daylight at a time of day. `winter`, 0 to 1, is how short days are.
-fn daylight(hour: f32, winter: f32) -> Vec3 {
-    // How high the sun is: up from about 5:30 to 20:30, or in winter, 8:30 to 17:30.
-    let sun = ((hour - 13.0) / 24.0 * std::f32::consts::TAU).cos() + 0.38 - 0.76 * winter;
-    let ramp = |from: f32, to: f32| {
-        let t = ((sun - from) / (to - from)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let (night, dusk, day) = (Vec3::new(0.04, 0.055, 0.095), Vec3::new(0.5, 0.3, 0.24), Vec3::ONE);
-    night.lerp(dusk, ramp(-0.22, 0.06)).lerp(day, ramp(0.0, 0.4))
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Globals {
@@ -238,6 +229,17 @@ struct Globals {
     outdoor_heat: Vec4,
     /// How bright the torch in the player's hand is.
     torch: Vec4,
+    /// Which way the sun is, and how strong a sunrise or sunset is.
+    sun: Vec4,
+    /// Which way the moon is, and how well stars are seen.
+    moon: Vec4,
+    /// The axis that stars turn around, and how far they have.
+    pole: Vec4,
+    /// The color of a clear sky, low and high, and which way the sun is along x and z.
+    horizon: Vec4,
+    zenith: Vec4,
+    /// The color of a sunrise or sunset.
+    glow: Vec4,
 }
 
 #[derive(Default)]
@@ -601,6 +603,12 @@ impl Renderer {
             },
             outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
             torch: Vec4::new(camera.torch, 0.0, 0.0, 0.0),
+            sun: camera.sky.sun.extend(camera.sky.glow_strength),
+            moon: camera.sky.moon.extend(camera.sky.stars),
+            pole: sky::pole().extend(camera.sky.turn),
+            horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
+            zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
+            glow: camera.sky.glow.extend(0.0),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         write_map(&self.queue, &self.weather, bytemuck::cast_slice(&camera.weather.places));
