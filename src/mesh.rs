@@ -650,8 +650,13 @@ pub fn torch_boxes(out: &mut Vec<Vertex>, lit: bool, light: Lit, place: impl Fn(
 fn add_crate(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
+    crate_boxes(&mut mesh.solid, light, |p| base + p);
+}
+
+/// The same, from the corner of its cell.
+pub fn crate_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Vec3) {
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, shade: f32| {
-        add_box(&mut mesh.solid, Vec3::from(min), Vec3::from(max), layer, light.times(shade), |p| base + p);
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(shade), &place);
     };
     let (boards, posts) = (textures::layer(Block::Planks, 0), textures::layer(Block::SpruceLog, 0));
     // Not quite at the edge, where the sides of snow are.

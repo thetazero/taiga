@@ -31,6 +31,7 @@ mod paths;
 pub mod player;
 mod save;
 pub mod shape;
+pub mod sleds;
 mod sleep;
 pub mod snow;
 pub mod sound;
@@ -56,6 +57,7 @@ pub use item::{Cure, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat, OFF_HAND, 
 pub use land::Land;
 pub use player::{Input, Player};
 pub use save::saved_day;
+pub use sleds::Sled;
 pub use sleep::Sleep;
 pub use sound::{Material, Noise, Sound};
 pub use structure::{Creak, FallingBlock};
@@ -102,6 +104,7 @@ pub struct Sim {
     pub crops: HashMap<IVec3, Crop>,
     /// What's in the crates and on the racks that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,
+    pub sleds: Vec<Sled>,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
     /// Trees that were felled and aren't items yet.
@@ -161,6 +164,7 @@ impl Sim {
             torches: HashMap::new(),
             crops: HashMap::new(),
             crates: HashMap::new(),
+            sleds: Vec::new(),
             drops: Vec::new(),
             falling_trees: Vec::new(),
             falling_blocks: Vec::new(),
@@ -215,6 +219,7 @@ impl Sim {
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
         self.player.load = self.inventory.load();
         self.player.tick(&self.world, input);
+        self.tick_sleds();
         self.since_hurt += TICK;
         self.fall_through_ice();
         self.strain_ice();
@@ -255,7 +260,7 @@ impl Sim {
         }
         let exertion = match input.walk {
             glam::Vec2::ZERO => 0.0,
-            _ => load::effort(self.player.load) + if input.run { 0.8 } else { 0.0 },
+            _ => load::effort(self.player.load + self.player.pull) + if input.run { 0.8 } else { 0.0 },
         };
         self.death = if fell_to_death {
             Some(vitals::FELL)
@@ -296,6 +301,7 @@ impl Sim {
         self.player.previous_pos = self.player.pos;
         self.animals.hold_still();
         self.hands.hold_still();
+        self.sleds.iter_mut().for_each(Sled::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
         self.falling_trees.iter_mut().for_each(FallingTree::hold_still);
         self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
@@ -397,6 +403,7 @@ impl Sim {
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
         self.hands = Hands::default();
+        self.sleds.iter_mut().for_each(|sled| sled.pulled = false);
         self.death = None;
         self.sleep = None;
         self.treading = None;

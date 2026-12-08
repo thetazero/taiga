@@ -1,0 +1,203 @@
+//! Sleds carry crates with what's in them, easily on snow.
+
+use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::food::CRATE_HOLDS;
+use taiga_sim::sleds::CRATES;
+use taiga_sim::{Block, Input, Item, Player, Sim};
+
+const LOG: Item = Item::Block(Block::SpruceLog);
+const CRATE: Item = Item::Block(Block::Crate);
+
+/// On flat, open ground, looking along -z.
+fn flat(snow: Option<Block>) -> (Sim, IVec3) {
+    let mut sim = Sim::new(1, 4);
+    sim.animals.spawning = false;
+    sim.collapses = false;
+    let middle = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-12..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+        for y in -4..12 {
+            let block = match y {
+                0 => snow.unwrap_or(Block::Air),
+                y if y < 0 => Block::Dirt,
+                _ => Block::Air,
+            };
+            sim.world.set(middle + IVec3::new(x, y, z), block);
+        }
+    }
+    sim.player = Player::at(middle.as_vec3() + Vec3::new(0.5, 1.0, 8.5));
+    walk(&mut sim, Vec2::ZERO, 1.0);
+    (sim, middle)
+}
+
+fn walk(sim: &mut Sim, walk: Vec2, seconds: f32) -> f32 {
+    let start = sim.player.pos;
+    for _ in 0..(seconds * 60.0) as u32 {
+        sim.vitals.warmth = 100.0;
+        sim.tick(&Input { walk, ..Default::default() });
+    }
+    (sim.player.pos - start).with_y(0.0).length()
+}
+
+fn look_at(sim: &mut Sim, p: Vec3) {
+    let to = (p - sim.player.eye(1.0)).normalize();
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+}
+
+fn hold(sim: &mut Sim, item: Option<Item>) {
+    let slot = sim.inventory.slots().iter().position(|s| s.map(|s| s.0) == item).expect("there's such a slot");
+    sim.inventory.select(slot);
+}
+
+fn press(sim: &mut Sim) {
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.tick(&Input::default());
+}
+
+fn dig(sim: &mut Sim, ticks: u32) {
+    for _ in 0..ticks {
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    sim.tick(&Input::default());
+}
+
+/// Put a sled two blocks ahead.
+fn place(sim: &mut Sim) {
+    sim.inventory.add(Item::Sled, 1);
+    hold(sim, Some(Item::Sled));
+    let ahead = sim.player.pos + Vec3::new(0.0, -0.2, -2.0);
+    look_at(sim, ahead);
+    press(sim);
+    walk(sim, Vec2::ZERO, 0.5);
+    assert_eq!((sim.sleds.len(), sim.inventory.count(Item::Sled)), (1, 0));
+}
+
+fn look_at_frame(sim: &mut Sim) {
+    let p = sim.sleds[0].drawn(1.0).0 + Vec3::Y * 0.15;
+    look_at(sim, p);
+}
+
+/// Put crates full of logs on it, and take its rope.
+fn load(sim: &mut Sim) -> u32 {
+    sim.inventory.add(CRATE, CRATES as u32);
+    sim.inventory.add(LOG, 1000);
+    for _ in 0..CRATES {
+        hold(sim, Some(CRATE));
+        look_at_frame(sim);
+        press(sim);
+    }
+    assert_eq!(sim.inventory.count(CRATE), 0);
+    hold(sim, Some(LOG));
+    for i in 0..CRATES {
+        let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * taiga_sim::Sled::crate_at(i);
+        look_at(sim, at + Vec3::Y * 0.6);
+        press(sim);
+    }
+    let left = sim.inventory.count(LOG);
+    sim.inventory.take(LOG, left);
+    1000 - left
+}
+
+fn take_rope(sim: &mut Sim) {
+    // Where the frame sticks out at the side.
+    let side = taiga_sim::Sled::turn(sim.sleds[0].yaw) * Vec3::new(0.0, 0.2, 0.71);
+    let at = sim.sleds[0].drawn(1.0).0 + side;
+    look_at(sim, at);
+    press(sim);
+}
+
+#[test]
+fn loaded_sleds_are_easier_than_carrying_but_not_in_summer() {
+    let pulled = |snow| {
+        let (mut sim, _) = flat(snow);
+        place(&mut sim);
+        let logs = load(&mut sim);
+        assert!(logs as f32 * LOG.weight() > 3.8 * CRATE_HOLDS, "{logs}");
+        take_rope(&mut sim);
+        assert!(sim.sleds[0].pulled);
+        // Away from it.
+        (sim.player.yaw, sim.player.pitch) = (std::f32::consts::FRAC_PI_2, 0.0);
+        let start = sim.sleds[0].pos;
+        let far = walk(&mut sim, Vec2::Y, 4.0);
+        assert!(sim.sleds[0].pulled && sim.sleds[0].pos.distance(start) > 0.3);
+        (far, logs)
+    };
+    let carried = |snow, logs| {
+        let (mut sim, _) = flat(snow);
+        sim.inventory.add(LOG, logs);
+        sim.player.yaw = std::f32::consts::FRAC_PI_2;
+        walk(&mut sim, Vec2::Y, 4.0)
+    };
+    for snow in [Block::of_snow(3, true), Block::of_snow(3, false)] {
+        let (far, logs) = pulled(Some(snow));
+        let with_all = carried(Some(snow), logs);
+        assert!(far > 1.5 * with_all, "{far} and {with_all} on {snow:?}");
+    }
+    let (far, logs) = pulled(None);
+    assert!(far < carried(None, logs));
+}
+
+#[test]
+fn full_crates_are_loaded_and_unloaded() {
+    let (mut sim, middle) = flat(Some(Block::of_snow(2, true)));
+    place(&mut sim);
+    let p = middle + IVec3::new(2, 0, 7);
+    sim.world.set(p, Block::Crate);
+    sim.inventory.add(LOG, 9);
+    hold(&mut sim, Some(LOG));
+    look_at(&mut sim, p.as_vec3() + 0.5);
+    press(&mut sim);
+    assert_eq!(sim.crates[&p].pile.count(), 9);
+    dig(&mut sim, 120);
+    assert_eq!((sim.world.at(p), sim.crates.len()), (Some(Block::Air), 0));
+    let on_sled = |sim: &Sim| sim.sleds[0].crates.iter().flatten().filter_map(|l| l.stored.clone()).collect::<Vec<_>>();
+    assert_eq!(on_sled(&sim)[0].pile.count(), 9);
+
+    // It's all saved.
+    let loaded = Sim::load(&sim.save(), 4).expect("it loads");
+    assert_eq!(on_sled(&loaded), on_sled(&sim));
+    assert!((loaded.sleds[0].pos - sim.sleds[0].pos).length() < 0.01);
+
+    // The sled can't be taken with it.
+    take_rope(&mut sim);
+    take_rope(&mut sim);
+    dig(&mut sim, 120);
+    assert_eq!(sim.sleds.len(), 1);
+    let i = sim.sleds[0].crates.iter().position(Option::is_some).expect("there's one");
+    let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * taiga_sim::Sled::crate_at(i);
+    look_at(&mut sim, at + Vec3::Y * 0.5);
+    dig(&mut sim, 300);
+    let (&p, stored) = sim.crates.iter().next().expect("it's on the ground");
+    assert_eq!((sim.world.at(p), stored.pile.count()), (Some(Block::Crate), 9));
+    assert!(sim.drops.is_empty() && on_sled(&sim).is_empty());
+
+    look_at_frame(&mut sim);
+    dig(&mut sim, 60);
+    walk(&mut sim, Vec2::ZERO, 1.0);
+    assert!(sim.sleds.is_empty());
+    let dropped = sim.drops.iter().filter(|d| d.item == Item::Sled).count() as u32;
+    assert_eq!(dropped + sim.inventory.count(Item::Sled), 1);
+}
+
+#[test]
+fn sleds_stay_where_they_are_left_and_get_up_hills() {
+    let (mut sim, middle) = flat(Some(Block::of_snow(3, true)));
+    for x in -12..=12 {
+        for z in -20..=0 {
+            sim.world.set(middle + IVec3::new(x, 0, z), Block::Dirt);
+        }
+    }
+    place(&mut sim);
+    let start = sim.sleds[0].pos;
+    walk(&mut sim, Vec2::ZERO, 2.0);
+    assert!(sim.sleds[0].pos.distance(start) < 0.01);
+    take_rope(&mut sim);
+    // Around it, up the step.
+    (sim.player.yaw, sim.player.pitch) = (0.6, 0.0);
+    for _ in 0..240 {
+        sim.vitals.warmth = 100.0;
+        sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
+    }
+    let sled = &sim.sleds[0];
+    assert!(sled.pulled && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
+    assert!(sled.pos.z < middle.z as f32);
+}
