@@ -50,7 +50,7 @@ impl Inventory {
 
     /// How much of that is too much to not notice.
     pub(crate) fn load(&self) -> f32 {
-        (self.weight() - LIGHT).max(0.0)
+        too_heavy(self.weight())
     }
 
     /// How much is carried of what can be without noticing, 0 to 1.
@@ -69,6 +69,11 @@ impl Sim {
     pub fn slows(&self) -> f32 {
         1.0 - speed(self.inventory.load() + self.player.pull)
     }
+}
+
+/// How much of a weight is too much to not notice.
+pub(crate) fn too_heavy(weight: f32) -> f32 {
+    (weight - LIGHT).max(0.0)
 }
 
 /// What's left of the player's speed with a load, 0 to 1.

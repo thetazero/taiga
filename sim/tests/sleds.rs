@@ -2,8 +2,9 @@
 
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::CRATE_HOLDS;
+use taiga_sim::generate::{WATER_LEVEL, ground};
 use taiga_sim::sleds::CRATES;
-use taiga_sim::{Block, Input, Item, Player, Sim};
+use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -200,4 +201,67 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
     let sled = &sim.sleds[0];
     assert!(sled.pulled && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
     assert!(sled.pos.z < middle.z as f32);
+}
+
+/// On a lake on a day, with a sled and nothing else by them.
+fn on_ice(day: f64) -> (Sim, IVec3) {
+    let wet = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3;
+    let mut columns = (-400..400).step_by(3).flat_map(|z| (-400..400).step_by(3).map(move |x| (x, z)));
+    let all = |x: i32, z: i32| (-4..=4).all(|dx| (-4..=4).all(|dz| wet(x + dx, z + dz)));
+    // Away from the edges of a chunk, since only that one is prepared.
+    let inner = |n: i32| (5..11).contains(&n.rem_euclid(16));
+    let (x, z) = columns.find(|&(x, z)| inner(x) && inner(z) && all(x, z)).expect("water");
+    let p = IVec3::new(x, WATER_LEVEL, z);
+    let mut sim = Sim::new(1, 3);
+    sim.time = day * DAY;
+    sim.player.pos = p.as_vec3() + Vec3::new(0.5, 1.01, 0.5);
+    let mut sim = Sim::load(&sim.save(), 3).unwrap();
+    sim.animals.spawning = false;
+    sim.world.prepare(x, z);
+    (sim, p)
+}
+
+#[test]
+fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
+    let days = (0..100).map(|i| 3.0 + f64::from(i) * 0.03);
+    let is_thin = |day: &f64| {
+        let (sim, p) = on_ice(*day);
+        (-1..=1).all(|x| (-3..=1).all(|z| sim.world.at(p + IVec3::new(x, 0, z)) == Some(Block::Ice)))
+    };
+    let thin = days.into_iter().find(is_thin).expect("ice");
+    let holes = |sim: &Sim, p: IVec3| {
+        let around = (-1..=1).flat_map(|x| (-3..=1).map(move |z| p + IVec3::new(x, 0, z)));
+        around.filter(|&q| sim.world.at(q).is_some_and(Block::is_water)).count()
+    };
+
+    let (mut sim, p) = on_ice(thin);
+    place(&mut sim);
+    assert_eq!(holes(&sim, p), 0, "it's empty");
+    let (mut thick, q) = on_ice(8.0);
+    place(&mut thick);
+    load(&mut thick);
+    walk(&mut thick, Vec2::ZERO, 2.0);
+    assert_eq!(holes(&thick, q), 0, "it's thick");
+
+    // Not by hand, as the player would fall in with all of it.
+    sim.sleds[0].crates = thick.sleds[0].crates.clone();
+    walk(&mut sim, Vec2::ZERO, 2.0);
+    assert!(holes(&sim, p) > 0);
+    let sled = &sim.sleds[0];
+    assert_eq!(sled.crates, thick.sleds[0].crates, "nothing is lost");
+    let top = p.y as f32 + 1.0;
+    assert!(sled.pos.y < top && sled.pos.y > top - 0.5, "it floats: {} of {top}", sled.pos.y);
+
+    // It comes out where the ice holds it.
+    for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+        let at = p + IVec3::new(x, 0, z);
+        if sim.world.at(at) == Some(Block::Ice) {
+            sim.world.set(at, Block::Planks);
+        }
+    }
+    take_rope(&mut sim);
+    assert!(sim.sleds[0].pulled);
+    (sim.player.yaw, sim.player.pitch) = (std::f32::consts::PI, 0.0);
+    walk(&mut sim, Vec2::Y, 2.0);
+    assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y >= top, "{} of {top}", sim.sleds[0].pos.y);
 }
