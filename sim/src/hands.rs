@@ -161,7 +161,6 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::LooseDirt => vec![],
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen => vec![(Item::Block(Block::Dirt), 1)],
-        Block::Gravel => vec![(Item::Block(Block::Gravel), 1), (Item::Rock, 1)],
         Block::RockSalt => vec![(Item::Salt, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.

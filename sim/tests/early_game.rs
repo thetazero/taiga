@@ -85,13 +85,16 @@ fn recipe(item: Item) -> &'static taiga_sim::item::Recipe {
 }
 
 #[test]
-fn stone_breaks_into_rocks_for_good() {
-    let stone = Item::Block(Block::Stone);
-    let mut inventory = Inventory::default();
-    inventory.add(stone, 1);
-    assert!(inventory.craft(recipe(Item::Rock)));
-    assert_eq!((inventory.count(stone), inventory.count(Item::Rock)), (0, 4));
-    assert!(RECIPES.iter().all(|r| r.makes.0 != stone));
+fn stone_and_gravel_break_into_rocks_for_good() {
+    for (block, rocks) in [(Block::Stone, 4), (Block::Gravel, 1)] {
+        let block = Item::Block(block);
+        let recipe = RECIPES.iter().find(|r| r.makes.0 == Item::Rock && r.needs == [(block, 1)]).unwrap();
+        let mut inventory = Inventory::default();
+        inventory.add(block, 1);
+        assert!(inventory.craft(recipe));
+        assert_eq!((inventory.count(block), inventory.count(Item::Rock)), (0, rocks));
+        assert!(RECIPES.iter().all(|r| r.makes.0 != block));
+    }
 }
 
 /// Look at what's in a cell, which may have gaps.

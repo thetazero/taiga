@@ -545,7 +545,9 @@ fn digs_crafts_and_places() {
         sim.tick(&dig);
     }
     fetch(&mut sim);
-    assert_eq!((sim.world.at(feet - IVec3::Y), sim.inventory.count(Item::Rock)), (Some(Block::Air), 1));
+    let gravel = Item::Block(Block::Gravel);
+    assert_eq!((sim.world.at(feet - IVec3::Y), sim.inventory.count(gravel)), (Some(Block::Air), 1));
+    assert_eq!(sim.inventory.count(Item::Rock), 0, "or placing and digging it again would give endless rocks");
 
     (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
     for _ in 0..60 * 4 {
