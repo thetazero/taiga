@@ -10,6 +10,7 @@ use crate::light::{self, Lights};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::rain;
 use crate::sky::{self, Sky};
+use crate::sleds;
 use crate::smoke;
 use crate::stress::{self, Stress};
 use crate::textures;
@@ -136,6 +137,7 @@ impl Camera {
             items: [
                 crates::paint(sim, lights, eye),
                 drops::paint(sim, lights, eye, t),
+                sleds::paint(sim, lights, eye, t),
                 flames::sparks(sim, eye, t),
                 trees::paint(sim, lights, t),
                 falling::paint(sim, lights, eye, t),

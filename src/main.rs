@@ -22,6 +22,7 @@ mod rain;
 mod render;
 mod screenshot;
 mod sky;
+mod sleds;
 mod smoke;
 mod sounds;
 mod spear;

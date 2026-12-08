@@ -5,14 +5,14 @@ use crate::birds::{Flight, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, STEP};
 use crate::burrows::Burrow;
 use crate::ecology::{EATS_BARK as HUNGRY_FOR_BARK, Ecology, HUNGRY, PECKISH, PLANT, Roamer, TREE, feast};
-use crate::food::Batch;
+use crate::food::{Batch, Holder};
 use crate::generate;
 use crate::hands::march;
 use crate::item::{Cure, Item, Meat};
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
-use crate::{Block, ChunkPos, Drop, Material, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Drop, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -824,7 +824,8 @@ impl Sim {
         let smelled = |from: Vec3| rats.iter().any(|r| r.distance(from) < SMELLS_FOOD);
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
-        let food: HashSet<_> = stores.chain(lying).filter(|p| smelled(p.as_vec3() + 0.5)).collect();
+        let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
+        let food: HashSet<_> = stores.chain(lying).chain(sleds).filter(|p| smelled(p.as_vec3() + 0.5)).collect();
         let near = |r: &Vec3| food.iter().any(|p| r.distance(p.as_vec3() + 0.5) < SMELLS_FOOD);
         let rats: Vec<_> = rats.iter().copied().filter(near).collect();
         self.animals.raids = if food.is_empty() { Paths::default() } else { Paths::to_food(&self.world, &food, &rats) };
@@ -854,12 +855,22 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
+        let in_reach = |p: IVec3| p == here || Some(p) == next;
+        let on_sled = |(i, s): (usize, &Sled)| Some((Holder::Sled(i, s.food()?), s.pos)).filter(|_| in_reach(s.cell()));
+        if let Some((holder, at)) = self.sleds.iter().enumerate().find_map(on_sled) {
+            rat.turn_to((at - rat.pos).with_y(0.0));
+            if self.finishes_piece(rat) {
+                self.lose_stored(holder);
+                self.block_noise(Sound::Dig, Block::Crate, here);
+            }
+            return Some(Vec3::ZERO);
+        }
         let next = next?;
         let to = (next.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - rat.pos).with_y(0.0);
         if self.crates.get(&next).is_some_and(|s| s.item.keeps().is_some()) {
             rat.turn_to(to);
             if self.finishes_piece(rat) {
-                self.lose_stored(next);
+                self.lose_stored(Holder::Block(next));
                 self.block_noise(Sound::Dig, Block::Crate, next);
             }
             return Some(Vec3::ZERO);

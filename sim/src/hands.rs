@@ -1,11 +1,12 @@
 //! What the player does with their hands: dig, till, pick, place, eat and tend fires.
 
 use crate::chunk::HEIGHT;
-use crate::food::{ARMFUL, Batch, HANDFUL};
+use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
 use crate::item::{Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
 use crate::noise::hash;
 use crate::shape::Part;
+use crate::sleds::SledPart;
 use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 
@@ -49,7 +50,9 @@ pub struct Hands {
     /// Seconds that a spear has been held ready to throw, if it is.
     aim: Option<f32>,
     /// The crate or rack that things are being taken from, for as long as the button is held.
-    taking_from: Option<IVec3>,
+    taking_from: Option<Holder>,
+    /// Whether a crate was put on a sled or taken off it, or a sled taken, for as long as the button is held.
+    lifted: bool,
     /// Whether a birch was peeled, for as long as the button is held.
     peeled: bool,
     until_next_hit: f32,
@@ -225,6 +228,17 @@ pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<It
 impl Sim {
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
+        let target = self.target_block();
+        target.filter(|_| self.sled_before(target, REACH).is_none())
+    }
+
+    /// The sled that they're looking at, and what of it.
+    pub fn sled_in_reach(&self) -> Option<(usize, SledPart)> {
+        self.sled_before(self.target_block(), REACH)
+    }
+
+    /// The same as `target`, through sleds.
+    fn target_block(&self) -> Option<Target> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
         for Step { mut front, pos } in march(eye, dir, REACH) {
             let block = self.world.at(pos)?;
@@ -273,6 +287,7 @@ impl Sim {
             self.hands.lower();
         }
         self.hands.dig_held = input.dig;
+        self.hands.lifted &= input.dig;
         // A spear isn't dug with, as the button is held to throw it.
         let dig = if has_spear { stab } else { input.dig };
         let animal = self.animal_in_reach().filter(|_| dig);
@@ -286,8 +301,14 @@ impl Sim {
             self.strike(i);
         }
         self.hands.needs = None;
+        let sled = self.sled_in_reach().filter(|_| dig && !has_spear);
         match target {
-            _ if animal.is_some() => (self.hands.digging, self.hands.progress) = (None, 0.0),
+            _ if animal.is_some() || self.hands.lifted => (self.hands.digging, self.hands.progress) = (None, 0.0),
+            _ if sled.is_some() => {
+                if let Some((i, part)) = sled {
+                    self.dig_sled(i, part);
+                }
+            }
             Some(Target { pos, .. }) if dig && self.sticks_out(pos) => {
                 (self.hands.digging, self.hands.progress) = (None, 0.0);
                 self.pick_up(pos);
@@ -324,6 +345,17 @@ impl Sim {
         }
     }
 
+    fn dig_sled(&mut self, i: usize, part: SledPart) {
+        if self.hands.digging.take().is_some() {
+            self.hands.progress = 0.0;
+        }
+        self.hands.progress += TICK / self.unloading_time(i, part);
+        if self.hands.progress >= 1.0 {
+            self.hands.progress = 0.0;
+            self.hands.lifted = self.unload(i, part);
+        }
+    }
+
     fn dig(&mut self, target: Target) {
         let pos = target.pos;
         let Some(block) = self.world.at(pos) else { return };
@@ -341,8 +373,10 @@ impl Sim {
             (self.hands.digging, self.hands.progress) = (Some(pos), notch.map_or(0.0, |n| n.progress));
             self.hands.with = tool_in_hand;
         }
-        // A crate has to be emptied first.
-        let stays = buried == 0 && self.is_full_crate(pos);
+        // A full crate is put on a sled, or has to be emptied first.
+        let is_full = buried == 0 && self.is_full_crate(pos);
+        let sled = self.sled_for(pos).filter(|_| is_full);
+        let stays = is_full && sled.is_none();
         let time = match (with, fells) {
             _ if stays => f32::INFINITY,
             (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
@@ -368,6 +402,9 @@ impl Sim {
             let mut uses = 1;
             if let Some(tree) = fells {
                 uses = self.fell(tree);
+            } else if let Some(sled) = sled {
+                self.load_sled(sled, pos);
+                self.hands.lifted = true;
             } else if buried > 0 {
                 self.sound_broken(sounds_like, pos);
                 let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
@@ -466,6 +503,9 @@ impl Sim {
     /// `pressed` is whether the button was only just pressed, rather than held.
     fn use_held(&mut self, target: Option<Target>, pressed: bool) {
         let held = self.inventory.held();
+        if let Some((i, part)) = self.sled_in_reach() {
+            return self.use_sled(i, part, pressed);
+        }
         if let Some(Target { pos, .. }) = target
             && let Some(block) = self.world.at(pos)
         {
@@ -477,7 +517,7 @@ impl Sim {
                 return;
             }
             if block.holds_things() && self.world.buried(pos) < 8 {
-                return self.use_stored(pos, block, pressed);
+                return self.use_stored(Holder::Block(pos), block, pos, pressed);
             }
             if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
                 if pressed {
@@ -578,6 +618,10 @@ impl Sim {
             if pressed {
                 self.place_torch(item, target);
             }
+        } else if let (Item::Sled, Some(target)) = (item, target) {
+            if pressed {
+                self.place_sled(target);
+            }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             self.place(block, target);
         } else {
@@ -587,18 +631,18 @@ impl Sim {
     }
 
     /// Put what's in hand in a crate or on a rack, or else take some: more as long as the button is held.
-    fn use_stored(&mut self, p: IVec3, block: Block, pressed: bool) {
+    pub(crate) fn use_stored(&mut self, holder: Holder, block: Block, p: IVec3, pressed: bool) {
         if pressed {
             self.hands.taking_from = None;
-            if self.store(p) {
+            if self.store(holder) {
                 return self.block_noise(Sound::Place, block, p);
             }
             // What's taken may end up in hand, and shouldn't go back in.
-            self.hands.taking_from = Some(p);
+            self.hands.taking_from = Some(holder);
             self.hands.until_next_use = TAKE_MORE;
         }
-        let part = self.crates.get(&p).filter(|_| !pressed).map_or(0, |s| s.pile.count() / ARMFUL);
-        if self.hands.taking_from == Some(p) && self.take_stored(p, HANDFUL.max(part)) {
+        let part = if pressed { 0 } else { self.count_in(holder) / ARMFUL };
+        if self.hands.taking_from == Some(holder) && self.take_stored(holder, HANDFUL.max(part)) {
             self.block_noise(Sound::Place, block, p);
         }
     }
@@ -695,7 +739,7 @@ impl Sim {
         let held = self.inventory.held();
         let used = |item: Item| {
             let eaten = item.food().is_some() || matches!(item, Item::Rotten | Item::Salt);
-            eaten || item == Item::Hoe || item.is_grain() || matches!(item, Item::Block(_))
+            eaten || matches!(item, Item::Hoe | Item::Sled) || item.is_grain() || matches!(item, Item::Block(_))
         };
         let Some(Item::Block(block)) = held.filter(|&item| used(item)).or_else(|| self.inventory.off_hand()) else {
             return Vec::new();
@@ -712,7 +756,9 @@ impl Sim {
     pub(crate) fn is_occupied(&self, pos: IVec3, block: Block) -> bool {
         // Fences are higher than their block.
         let cells = [Some(pos), block.is_fence().then_some(pos + IVec3::Y)];
-        cells.into_iter().flatten().any(|p| self.player.overlaps(p) || self.animals.overlap(p))
+        cells.into_iter().flatten().any(|p| {
+            self.player.overlaps(p) || self.animals.overlap(p) || self.sleds.iter().any(|s| s.body().overlaps(p))
+        })
     }
 
     fn carries_snow(&self, p: IVec3) -> bool {
