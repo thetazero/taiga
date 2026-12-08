@@ -656,6 +656,7 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { group: Group::Building, makes: (PLANKS, 4), needs: &[(Item::Block(Block::SpruceLog), 1)] },
     Recipe { group: Group::Building, makes: (PLANKS, 2), needs: &[(Item::Block(Block::ThinBirchLog), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(PLANKS, 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(Item::Block(Block::Stone), 1)] },
     Recipe {
         group: Group::Tools,
         makes: (Item::Hatchet, 1),
