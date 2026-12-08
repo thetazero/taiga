@@ -3,6 +3,7 @@
 use crate::audio::Audio;
 use crate::book::Book;
 use crate::hud;
+use crate::map::Map;
 use crate::menu::{Action, Menu, Page};
 use crate::render::{Camera, Renderer};
 use crate::worlds;
@@ -224,18 +225,28 @@ impl App {
         self.set_mode(hud::Screen::Playing);
     }
 
-    fn open_inventory(&mut self) {
+    /// Stop what the player is doing, for what's opened over it. Returns where the cursor is now: in the middle.
+    fn let_go(&mut self) -> Vec2 {
         self.sim.hands.lower();
         // Or they'd still be held down afterwards.
         self.keys.clear();
         self.buttons.clear();
-        let mut open = hud::Open { book: std::mem::take(&mut self.book), ..Default::default() };
-        if let Some(Screen { window, config, .. }) = &self.screen {
-            open.cursor = Vec2::new(config.width as f32, config.height as f32) / 2.0;
-            // Where the system can't do this, the cursor is wherever it was left.
-            let _ = window.set_cursor_position(PhysicalPosition::new(open.cursor.x, open.cursor.y));
-        }
-        self.set_mode(hud::Screen::Inventory(open));
+        let Some(Screen { window, config, .. }) = &self.screen else { return Vec2::ZERO };
+        let cursor = Vec2::new(config.width as f32, config.height as f32) / 2.0;
+        // Where the system can't do this, the cursor is wherever it was left.
+        let _ = window.set_cursor_position(PhysicalPosition::new(cursor.x, cursor.y));
+        cursor
+    }
+
+    fn open_inventory(&mut self) {
+        let cursor = self.let_go();
+        let book = std::mem::take(&mut self.book);
+        self.set_mode(hud::Screen::Inventory(hud::Open { book, cursor, ..Default::default() }));
+    }
+
+    fn open_map(&mut self) {
+        let cursor = self.let_go();
+        self.set_mode(hud::Screen::Map(Map::new(self.sim.player.pos, cursor)));
     }
 
     fn layout(&self) -> Option<hud::Layout> {
@@ -253,13 +264,18 @@ impl App {
         })
     }
 
-    /// Down the recipes, or right along the hotbar.
+    /// Down the recipes, right along the hotbar, or out of the map.
     fn scroll(&mut self, by: i32) {
         let layout = self.layout();
         match &mut self.mode {
             hud::Screen::Inventory(open) => {
                 if let Some(layout) = layout {
                     open.book.scroll(&layout, by);
+                }
+            }
+            hud::Screen::Map(map) => {
+                if let Some(layout) = layout {
+                    map.zoom(&layout, by);
                 }
             }
             hud::Screen::Menu(menu) => menu.scroll(by),
@@ -290,8 +306,15 @@ impl App {
     fn move_cursor(&mut self, to: Vec2) {
         self.cursor = to;
         self.point();
-        if let hud::Screen::Inventory(open) = &mut self.mode {
-            open.cursor = to;
+        let layout = self.layout();
+        match &mut self.mode {
+            hud::Screen::Inventory(open) => open.cursor = to,
+            hud::Screen::Map(map) => {
+                if let Some(layout) = layout {
+                    map.move_cursor(&layout, to);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -323,6 +346,16 @@ impl App {
             && let Some(recipe) = open.book.click(&layout, open.cursor)
         {
             self.sim.inventory.craft(recipe);
+        }
+    }
+
+    fn click_map(&mut self, pressed: bool) {
+        let layout = self.layout();
+        let (hud::Screen::Map(map), Some(layout)) = (&mut self.mode, layout) else { return };
+        if pressed {
+            map.press();
+        } else if map.release() {
+            map.mark(&layout, &mut self.sim);
         }
     }
 
@@ -359,6 +392,7 @@ impl App {
         match &self.mode {
             hud::Screen::Menu(menu) if on_button => self.act(menu.selected(), event_loop),
             hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(pressed),
+            hud::Screen::Map(_) if button == MouseButton::Left => self.click_map(pressed),
             hud::Screen::Playing if pressed => {
                 self.buttons.insert(button);
             }
@@ -384,7 +418,8 @@ impl App {
 
     fn frame(&mut self) {
         let in_menu = matches!(self.mode, hud::Screen::Menu(_));
-        if (self.sim.death.is_some() || self.sim.won) && matches!(self.mode, hud::Screen::Inventory(_)) {
+        let is_open = matches!(self.mode, hud::Screen::Inventory(_) | hud::Screen::Map(_));
+        if (self.sim.death.is_some() || self.sim.won) && is_open {
             self.play();
         }
         let now = Instant::now();
@@ -426,6 +461,9 @@ impl App {
             open.book.update(&self.sim.inventory, &layout, open.cursor);
         }
         if let Some(screen) = &mut self.screen {
+            if let hud::Screen::Map(map) = &mut self.mode {
+                screen.renderer.update_map(map, self.sim.time);
+            }
             screen.draw(&self.sim, &self.mode, self.unsimulated / TICK);
             screen.window.request_redraw();
         }
@@ -479,7 +517,13 @@ impl App {
             KeyCode::Digit0,
         ];
         let open = matches!(self.mode, hud::Screen::Inventory(_));
+        let on_map = matches!(self.mode, hud::Screen::Map(_));
+        let can_open = self.sim.death.is_none() && !self.sim.won && self.sim.sleep.is_none();
         match key {
+            KeyCode::Escape | KeyCode::KeyM if on_map => self.play(),
+            // The rest would be unseen.
+            _ if on_map => {}
+            KeyCode::KeyM if !open && can_open => self.open_map(),
             KeyCode::Escape | KeyCode::KeyE if open => self.play(),
             KeyCode::Escape => self.pause(),
             KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
@@ -496,9 +540,7 @@ impl App {
                     renderer.thermal.on = false;
                 }
             }
-            KeyCode::KeyE if self.sim.death.is_none() && !self.sim.won && self.sim.sleep.is_none() => {
-                self.open_inventory();
-            }
+            KeyCode::KeyE if can_open => self.open_inventory(),
             KeyCode::KeyF => self.swap_hands(),
             KeyCode::KeyQ if !open => self.sim.throw(self.keys.contains(&KeyCode::ControlLeft)),
             _ if digits.contains(&key) => {

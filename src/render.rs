@@ -7,6 +7,7 @@ use crate::flakes;
 use crate::flames;
 use crate::hud;
 use crate::light::{self, Lights};
+use crate::map::{self, Cartographer};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::rain;
 use crate::sleds;
@@ -290,6 +291,8 @@ pub struct Renderer {
     pub thermal: Thermal,
     stress_texture: wgpu::Texture,
     pub stress: Stress,
+    map_texture: wgpu::Texture,
+    cartographer: Cartographer,
     bind_group: wgpu::BindGroup,
     /// For water to know how far behind it things are, and for outlines to know what hides them.
     depth_layout: wgpu::BindGroupLayout,
@@ -346,7 +349,8 @@ impl Renderer {
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
         let thermal_texture = thermal::texture(&device);
         let stress_texture = stress::texture(&device);
-        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture];
+        let map_texture = map_texture(&device, map::WIDTH, map::HEIGHT);
+        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture];
         let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
         let depth_layout = depth_layout(&device);
         let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
@@ -367,6 +371,8 @@ impl Renderer {
             thermal: Thermal::default(),
             stress_texture,
             stress: Stress::default(),
+            map_texture,
+            cartographer: Cartographer::new(seed),
             bind_group,
             depth_layout,
             depth_bind_group,
@@ -406,6 +412,7 @@ impl Renderer {
         self.lights.0.clear();
         self.far = Far::new(seed);
         self.cover = Cover::new(seed);
+        self.cartographer = Cartographer::new(seed);
         self.near_distance = 0.0;
         self.near_settled = false;
         self.meshing.clear();
@@ -525,6 +532,16 @@ impl Renderer {
         if !lingers {
             self.breaking = Breaking::of(sim);
         }
+    }
+
+    /// Draw the land that the open map shows, unless that's done already. Doesn't block. Returns whether it's all there.
+    pub fn update_map(&mut self, map: &mut map::Map, time: f64) -> bool {
+        let seen = map.seen(&hud::Layout::new(self.size));
+        if let Some(pixels) = self.cartographer.update(seen, time) {
+            write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
+        }
+        map.drawn = self.cartographer.drawn();
+        self.cartographer.is_settled()
     }
 
     /// Whether every chunk that can be drawn, will be.
@@ -901,6 +918,14 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                     multisampled: false,
                 },
             ),
+            entry(
+                8,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
         ],
     })
 }
@@ -931,7 +956,7 @@ fn bind_group(
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
-    [weather, cover, thermal, stress]: [&wgpu::Texture; 4],
+    [weather, cover, thermal, stress, map]: [&wgpu::Texture; 5],
 ) -> wgpu::BindGroup {
     let layers = textures::paint();
     let mip_count = layers[0].len() as u32;
@@ -994,6 +1019,10 @@ fn bind_group(
             wgpu::BindGroupEntry {
                 binding: 7,
                 resource: wgpu::BindingResource::TextureView(&stress.create_view(&Default::default())),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: wgpu::BindingResource::TextureView(&map.create_view(&Default::default())),
             },
         ],
     })

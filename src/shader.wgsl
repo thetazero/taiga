@@ -54,6 +54,8 @@ struct Globals {
 @group(0) @binding(6) var warmth: texture_3d<f32>;
 // How close blocks are to falling. 1 is about to.
 @group(0) @binding(7) var stresses: texture_3d<f32>;
+// The land on the map.
+@group(0) @binding(8) var map: texture_2d<f32>;
 // What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
 
@@ -870,6 +872,11 @@ fn hud_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) col
 fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
     if in.textured == 1u {
         return in.color * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0);
+    }
+    if in.textured == 3u {
+        let size = vec2f(textureDimensions(map));
+        let texel = clamp(in.uv * size, vec2f(0.0), size - 1.0);
+        return vec4f(pow(textureLoad(map, vec2u(texel), 0).rgb, vec3f(2.2)), 1.0);
     }
     // An outline, behind something. What it's around is just as near.
     if in.textured == 2u && textureLoad(depths, vec2i(in.clip.xy), 0) > in.depth * 1.01 {

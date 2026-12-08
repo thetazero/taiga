@@ -1,7 +1,7 @@
 //! How much snow lies in the far view, and how thick the ice is. It takes a while to work out, so that's done in the background.
 
 use crate::far;
-use glam::{IVec2, Vec3};
+use glam::{IVec2, Vec2, Vec3, Vec4};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::{self, Water};
@@ -9,7 +9,7 @@ use taiga_sim::snow::{MAX_COVER, Past};
 
 /// The shader gets it at this many blocks apart along x and z, for as far as you can see, and at four heights.
 /// It knows these too.
-const SPACING: f32 = 256.0;
+pub const SPACING: f32 = 256.0;
 pub const SIZE: usize = 2 * REACH as usize + 2;
 const REACH: i32 = (far::DISTANCE / SPACING) as i32 + 1;
 const LOWEST: f32 = WATER_LEVEL as f32 + 20.0;
@@ -26,7 +26,7 @@ pub struct Map {
 }
 
 impl Map {
-    fn new(seed: u32, time: f64, corner: IVec2) -> Self {
+    pub fn new(seed: u32, time: f64, corner: IVec2) -> Self {
         let past = Past::new(seed, time);
         let at = |x: usize, z: usize| {
             std::array::from_fn(|i| {
@@ -45,6 +45,28 @@ impl Map {
         let all = || (0..SIZE).flat_map(|z| (0..SIZE).map(move |x| (x, z)));
         let places = all().map(|(x, z)| at(x, z)).chain(all().map(|(x, z)| ice(x, z))).collect();
         Self { time, corner, places }
+    }
+
+    /// Between the four places around one, as the shader does it. `from` is 0 for snow, or `SIZE` for ice.
+    fn mixed(&self, p: Vec2, from: usize) -> Vec4 {
+        let p = (p / SPACING - self.corner.as_vec2()).clamp(Vec2::ZERO, Vec2::splat(SIZE as f32 - 1.001));
+        let (x, z, part) = (p.x as usize, p.y as usize, p.fract());
+        let at = |x: usize, z: usize| Vec4::from(self.places[(from + z) * SIZE + x].map(f32::from)) / 255.0;
+        let row = |z: usize| at(x, z).lerp(at(x + 1, z), part.x);
+        row(z).lerp(row(z + 1), part.y)
+    }
+
+    /// Layers of snow on open ground.
+    pub fn snow(&self, p: Vec3) -> f32 {
+        let heights = self.mixed(Vec2::new(p.x, p.z), 0);
+        let up = ((p.y - LOWEST) / HEIGHTS).clamp(0.0, 3.0);
+        let low = up.min(2.0) as usize;
+        MAX_COVER * (heights[low] + (heights[low + 1] - heights[low]) * (up - low as f32))
+    }
+
+    /// How thick the ice is on water like each of `far::DEPTHS`, in blocks, and the layers of snow on it.
+    pub fn ice(&self, p: Vec2) -> Vec4 {
+        self.mixed(p, SIZE) * Vec4::new(1.0, 1.0, 1.0, MAX_COVER)
     }
 
     /// In blocks, along x and z.

@@ -3,6 +3,7 @@
 use crate::book::Book;
 use crate::cold::Cold;
 use crate::hud::{self, Open, Screen};
+use crate::map::Map;
 use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::stress::Stress;
@@ -71,6 +72,8 @@ pub struct Options {
     /// The inventory's recipe book, and where the cursor is, in pixels.
     book: Book,
     cursor: (f32, f32),
+    /// How many steps the map is zoomed out.
+    zoom_out: u32,
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit.
     animals: Vec<(Kind, [f32; 5])>,
@@ -150,11 +153,13 @@ impl Options {
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
                 "--stress" => options.stress = value.parse().ok()?,
                 "--thermal" => options.thermal = value.parse().ok()?,
+                "--zoom-out" => options.zoom_out = value.parse().ok()?,
                 "--cursor" => options.cursor = pair(value)?,
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
                         "inventory" => Screen::Inventory(Open::default()),
+                        "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
                         "pause" => Screen::Menu(Menu::new(Page::Paused)),
                         "menu" => Screen::Menu(Menu::new(Page::Main)),
                         "load" => Screen::Menu(Menu::new(Page::Load)),
@@ -368,6 +373,15 @@ pub fn take(options: &mut Options) {
     });
     if let Some(Screen::Inventory(open)) = &mut options.hud {
         open.book.update(&sim.inventory, &hud::Layout::new((width, height)), open.cursor);
+    }
+    if let Some(Screen::Map(map)) = &mut options.hud {
+        *map = Map::new(sim.player.pos, options.cursor.into());
+        for _ in 0..options.zoom_out {
+            map.zoom_out();
+        }
+        while !renderer.update_map(map, sim.time) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
     let mut camera =
         Camera::of_player(&sim, renderer.lights(), 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));

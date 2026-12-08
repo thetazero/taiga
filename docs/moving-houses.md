@@ -47,7 +47,7 @@ taiga house move --save SAVE [--land land.txt] --from X,Z,X,Z [--seed SEED] --at
 - `--at` is where the middle of `--from` goes, and `--turns` how many quarter turns to the right.
 - It's put level with most of the ground there. `--up` is for when that isn't right: how much higher than in the old world.
 - The ground is raised or lowered to meet it, and trees in the way are gone.
-- It brings the blocks, what's in crates and on racks, the bed, fires, torches, crops, items lying there and how warm it is, and the player, with their inventory, health and the date. Snow is as it should be in the new world, but never indoors. Animals, and things built or dropped elsewhere, stay behind.
+- It brings the blocks, what's in crates and on racks, the bed, fires, torches, crops, items lying there and how warm it is, and the player, with their inventory, health and the date. Snow is as it should be in the new world, but never indoors. Animals, marks on the map, and things built or dropped elsewhere, stay behind.
 - `NEW` mustn't exist yet.
 
 To bring another house along, do it again with `--into NEW` instead of `--seed`, and another `--out`. Then the player and the date are already there.

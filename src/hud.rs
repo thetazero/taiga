@@ -1,6 +1,7 @@
 //! What's drawn over the world: how the player is doing, what they carry, and the inventory.
 
 use crate::book::Book;
+use crate::map::{self, Map};
 use crate::menu::{Menu, Page};
 use crate::mesh::{self, FACES};
 use crate::models::Model;
@@ -23,6 +24,7 @@ pub struct Vertex {
 
 /// The shader knows this too.
 const OUTLINE: u8 = 2;
+const MAP: u8 = 3;
 
 /// What the player has open.
 pub enum Screen {
@@ -30,6 +32,7 @@ pub enum Screen {
     /// Time stands still.
     Menu(Menu),
     Inventory(Open),
+    Map(Map),
 }
 
 impl Screen {
@@ -80,7 +83,7 @@ impl Painter {
     }
 
     /// Corners in order around it.
-    fn quad(&mut self, corners: [Vec2; 4], layer: Option<u8>, color: Color) {
+    pub fn quad(&mut self, corners: [Vec2; 4], layer: Option<u8>, color: Color) {
         let uvs = [[0, 16], [16, 16], [16, 0], [0, 0]];
         self.out.extend((0..4).map(|i| {
             let p = corners[i] / self.size * 2.0 - 1.0;
@@ -92,6 +95,13 @@ impl Painter {
     pub fn boxed(&mut self, at: Vec2, size: Vec2, layer: Option<u8>, color: Color) {
         let (a, b) = (at, at + size);
         self.quad([Vec2::new(a.x, b.y), b, Vec2::new(b.x, a.y), a], layer, color);
+    }
+
+    /// The land on the map, which the renderer has.
+    pub fn land(&mut self, at: Vec2, size: Vec2) {
+        self.boxed(at, size, Some(0), WHITE);
+        let first = self.out.len() - 4;
+        self.out[first..].iter_mut().for_each(|vertex| vertex.tex[3] = MAP);
     }
 
     /// An item, seen at an angle, in a square.
@@ -191,6 +201,9 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
     } else if is_aiming {
         aim(&mut ui, sim, view_proj);
     }
+    if let Screen::Map(map) = screen {
+        map::paint(&mut ui, sim, &layout, map);
+    }
     // A flash of red where a wolf bit.
     let pain = (1.0 - sim.since_hurt / 0.5).max(0.0);
     if pain > 0.0 && sim.death.is_none() {
@@ -199,7 +212,9 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
     vitals(&mut ui, sim);
     time_and_air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
-    hotbar(&mut ui, sim, &layout, open, stored.is_none());
+    if !matches!(screen, Screen::Map(_)) {
+        hotbar(&mut ui, sim, &layout, open, stored.is_none());
+    }
     if let Some((block, stored)) = stored {
         describe_stored(&mut ui, &layout, block, stored);
     }
@@ -216,7 +231,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         ui.centered(middle, "Enter: keep playing", GRAY);
     }
     match screen {
-        Screen::Playing => {}
+        Screen::Playing | Screen::Map(_) => {}
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, &layout, open),
     }

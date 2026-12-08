@@ -64,7 +64,7 @@ pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
 pub use world::World;
 
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::collections::HashMap;
 
@@ -131,6 +131,9 @@ pub struct Sim {
     pub sleep: Option<Sleep>,
     /// The head of the bed the player last placed or used.
     bed: Option<IVec3>,
+    /// What the player marked on the map, and where they died, along x and z.
+    pub waypoints: Vec<IVec2>,
+    pub deaths: Vec<IVec2>,
     /// The loose snow under the player's feet.
     treading: Option<IVec3>,
     ticks: u32,
@@ -178,6 +181,8 @@ impl Sim {
             stride: 0.0,
             sleep: None,
             bed: None,
+            waypoints: Vec::new(),
+            deaths: Vec::new(),
             treading: None,
             ticks: 0,
         }
@@ -271,6 +276,10 @@ impl Sim {
         } else {
             self.vitals.tick(self.heat.felt(), burning, smoke, exertion)
         };
+        if self.death.is_some() {
+            let p = self.player.pos.floor().as_ivec3();
+            self.deaths.push(IVec2::new(p.x, p.z));
+        }
         if self.death.is_none() && season == Season::Winter && self.season() == Season::Spring {
             self.winters += 1;
             self.won = true;
