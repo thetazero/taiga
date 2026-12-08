@@ -3,6 +3,7 @@
 use crate::body::{Body, GAP};
 use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
+use crate::load::too_heavy;
 use crate::player::GRAVITY;
 use crate::shape::Part;
 use crate::{Block, Player, Sim, Sound, TICK, Target, World};
@@ -110,6 +111,11 @@ impl Sled {
     pub fn weight(&self) -> f32 {
         let weight = |l: &Loaded| Item::Block(Block::Crate).weight() + l.stored.as_ref().map_or(0.0, Stored::weight);
         Item::Sled.weight() + self.crates.iter().flatten().map(weight).sum::<f32>()
+    }
+
+    /// How much of that strains ice: as much as if the player carried it.
+    pub(crate) fn load(&self) -> f32 {
+        too_heavy(self.weight())
     }
 
     pub(crate) fn cell(&self) -> IVec3 {
