@@ -3,7 +3,7 @@
 //! much heat goes into it. Only blocks around rooms are simulated, as nothing warms the others.
 
 use crate::chunk::{HEIGHT, SIZE};
-use crate::{Block, ChunkPos, Weather, World};
+use crate::{Block, ChunkPos, Sim, Weather, World};
 use glam::IVec3;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -553,6 +553,16 @@ impl Heat {
         self.fire_warmth = open.map(warmth).fold(0.0, f32::max);
     }
 
+    /// Make what was just put in a cell as cold as outdoors, or as what was there if that's colder: the room's air, or a
+    /// block that was dug out since the last sweep.
+    fn chill(&mut self, p: IVec3, outdoors: f32) {
+        let room = self.room_temperature(p).unwrap_or(outdoors);
+        if let Some(section) = self.blocks.sections.get_mut(&section_of(p)) {
+            let temperature = &mut section.temperatures[index(p)];
+            *temperature = pack(unpack(*temperature).min(room).min(outdoors));
+        }
+    }
+
     /// The cubes of `SIZE` where blocks are simulated.
     pub fn sections(&self) -> impl Iterator<Item = IVec3> {
         self.blocks.sections.keys().copied()
@@ -627,5 +637,15 @@ impl Heat {
             self.blocks.sections.insert(s, Section { temperatures, unused: 0 });
         }
         fits
+    }
+}
+
+impl Sim {
+    /// For a block that was just placed, or fell there. It's cold, or else digging out and placing blocks would warm a
+    /// room for free.
+    pub(crate) fn chill(&mut self, p: IVec3) {
+        if self.world.at(p).is_some_and(|b| !lets_air_by(b)) {
+            self.heat.chill(p, self.weather().outdoors(p.as_vec3()));
+        }
     }
 }

@@ -672,6 +672,7 @@ impl Sim {
         if self.inventory.take(Item::Block(block), 1) {
             for &(p, block) in &blocks {
                 self.world.set(p, block);
+                self.chill(p);
             }
             if block == Block::Bed {
                 self.bed = blocks.last().map(|b| b.0);
@@ -807,6 +808,7 @@ impl Sim {
         let in_the_way = self.player.overlaps(pos) && self.player.pos.y < pos.y as f32 + block.standing_height();
         if (0..HEIGHT).contains(&pos.y) && !in_the_way && self.inventory.take(Item::Block(Block::Snow1), 1) {
             self.world.set(pos, block);
+            self.chill(pos);
             self.block_noise(Sound::Place, block, pos);
         }
     }

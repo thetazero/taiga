@@ -273,6 +273,58 @@ fn walls_hold_heat() {
     assert!(aired > sim.heat.outdoors + 5.0, "{aired}");
 }
 
+/// Or else that would warm it for free.
+#[test]
+fn digging_out_and_placing_blocks_does_not_warm_a_room() {
+    for wall in [Block::SpruceLog, Block::Clay, Block::Stone] {
+        // Ticks between digging a block out and placing it, if that's done at all.
+        let warmth = |pause: Option<u32>| {
+            let mut sim = at_hour(23.0);
+            let feet = build(&mut sim, CABIN, wall, Block::Dirt);
+            for p in (-2..5).flat_map(|x| (0..2).flat_map(move |y| (-2..5).map(move |z| IVec3::new(x, y, z)))) {
+                if p.x == -2 || p.x == 4 || p.z == -2 || p.z == 4 {
+                    sim.world.set(feet + p, wall);
+                }
+            }
+            sim.player.pos = feet.as_vec3() + Vec3::new(1.5, 0.001, 1.5);
+            let fire = feet + IVec3::new(2, 0, 2);
+            light_vented_fire(&mut sim, fire);
+            wait(&mut sim, 0.2);
+            let placed = Item::Block(wall);
+            sim.inventory.add(placed, 1);
+            hold(&mut sim, placed);
+            for i in 0..40 {
+                (sim.player.yaw, sim.player.pitch) = (i as f32 * std::f32::consts::FRAC_PI_2, 0.0);
+                let p = sim.target().expect("it's a wall").pos;
+                if pause.is_some() {
+                    sim.world.set(p, Block::Air);
+                }
+                for _ in 0..pause.unwrap_or(0) {
+                    sim.tick(&Input::default());
+                }
+                sim.tick(&Input { use_held: pause.is_some(), ..Default::default() });
+                if pause.is_some() {
+                    assert_eq!(sim.world.at(p).map(|b| b.is_solid()), Some(true));
+                    sim.inventory.add(placed, 1);
+                }
+                for _ in 0..119 - pause.unwrap_or(0) {
+                    sim.tick(&Input::default());
+                }
+            }
+            // While it burns, such a small room is as warm as any gets.
+            sim.world.set(fire, Block::Campfire);
+            sim.fires.clear();
+            wait(&mut sim, 0.1);
+            sim.heat.room_temperature(feet).expect("it's a room")
+        };
+        let alone = warmth(None);
+        for pause in [0, 5, 70] {
+            let dug = warmth(Some(pause));
+            assert!(dug <= alone, "{wall:?} after {pause} ticks: {dug}, or {alone} if left alone");
+        }
+    }
+}
+
 #[test]
 fn a_fire_in_a_closed_room_chokes() {
     for size in [IVec3::new(2, 2, 1), CABIN, IVec3::new(6, 3, 6)] {
