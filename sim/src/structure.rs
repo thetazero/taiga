@@ -749,7 +749,10 @@ impl Sim {
         let room = self.world.at(p).is_some_and(gives_way);
         self.crash(falling.block, p);
         match falling.block.rubble().filter(|&b| room && !self.is_occupied(p, b)) {
-            Some(rubble) => self.world.set(p, rubble),
+            Some(rubble) => {
+                self.world.set(p, rubble);
+                self.chill(p);
+            }
             None => {
                 let at = p.as_vec3() + 0.5;
                 for (item, batch) in falling.gives {
