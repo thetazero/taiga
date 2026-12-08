@@ -216,9 +216,23 @@ struct Cell {
 }
 
 /// The color of a block from far away.
-fn color(block: Block) -> [u8; 4] {
+pub fn color(block: Block) -> [u8; 4] {
     let [r, g, b] = textures::average(block, 1);
     [r, g, b, if block == Block::Water { 0 } else { 255 }]
+}
+
+/// The color of water over this bottom, and which of `DEPTHS` it's like.
+pub fn water(bottom: i32, block: Block) -> [u8; 4] {
+    let [r, g, b, _] = match (block, textures::dark_water()) {
+        (Block::Peat, [r, g, b]) => [r, g, b, 0],
+        _ => color(Block::Water),
+    };
+    let depth = match WATER_LEVEL - bottom {
+        ..=2 => 0,
+        3..=5 => 1,
+        _ => 2,
+    };
+    [r, g, b, depth]
 }
 
 fn color_of_side(block: Block) -> [u8; 4] {
@@ -252,16 +266,7 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
             }
             let (y, block) = generate::top(seed, x, z);
             if y < WATER_LEVEL {
-                let [r, g, b, _] = match (block, textures::dark_water()) {
-                    (Block::Peat, [r, g, b]) => [r, g, b, 0],
-                    _ => color(Block::Water),
-                };
-                let depth = match WATER_LEVEL - y {
-                    ..=2 => 0,
-                    3..=5 => 1,
-                    _ => 2,
-                };
-                Cell { top: WATER_LEVEL as f32 + 0.875, color: [r, g, b, depth] }
+                Cell { top: WATER_LEVEL as f32 + 0.875, color: water(y, block) }
             } else {
                 Cell { top: (y + 1) as f32, color: color(block) }
             }
@@ -352,10 +357,10 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
 }
 
 /// Trees that are shorter than this don't show from very far away.
-const FULL_GROWN: i32 = 8;
+pub const FULL_GROWN: i32 = 8;
 
 /// The color of a tree's leaves, if it has any.
-fn leaves(species: Species) -> Option<[u8; 4]> {
+pub fn leaves(species: Species) -> Option<[u8; 4]> {
     // Up close, leaves shade each other.
     let [r, g, b, _] = shaded(color(species.leaves()?), 0.85);
     let kind = if matches!(species, Species::Birch | Species::Larch) { 200 } else { 205 };

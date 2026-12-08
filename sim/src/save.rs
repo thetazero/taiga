@@ -10,9 +10,9 @@ use crate::food::{Batch, Hung, Stored};
 use crate::item::Item;
 use crate::sleds::Loaded;
 use crate::torches::Placed;
-use crate::vitals::{BURNED, CHOKED, FELL, FROZE, STARVED};
+use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Crop, FallingTree, Land, Notch, Player, Sim, Sled, World, day};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -40,6 +40,11 @@ impl Sim {
         }
         if let Some(p) = self.bed {
             line(format_args!("bed {} {} {}", p.x, p.y, p.z));
+        }
+        for (kind, marks) in [("waypoint", &self.waypoints), ("died", &self.deaths)] {
+            for p in marks {
+                line(format_args!("{kind} {} {}", p.x, p.y));
+            }
         }
         line(format_args!("vitals {} {} {}", v.health, v.warmth, v.food));
         if let Some(death) = self.death {
@@ -271,9 +276,14 @@ impl Sim {
                 let [x, y, z] = parts?[..] else { return None };
                 self.bed = Some(IVec3::new(x, y, z));
             }
+            "waypoint" | "died" => {
+                let (x, z) = rest.split_once(' ')?;
+                let marks = if kind == "died" { &mut self.deaths } else { &mut self.waypoints };
+                marks.push(IVec2::new(x.parse().ok()?, z.parse().ok()?));
+            }
             "dead" => {
                 self.vitals.health = 0.0;
-                let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, KILLED_BY_WOLVES, KILLED_BY_BEAR];
+                let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR];
                 self.death = deaths.into_iter().find(|&d| d == rest);
                 self.death?;
             }

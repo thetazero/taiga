@@ -14,6 +14,7 @@ mod hand;
 mod house;
 mod hud;
 mod light;
+mod map;
 mod menu;
 mod mesh;
 mod mixer;
@@ -37,7 +38,7 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--fell SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--hud play|inventory|pause|menu|load|settings] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--size WIDTH,HEIGHT] [--animals KIND,X,Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--fell SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--hud play|inventory|map|pause|menu|load|settings] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--size WIDTH,HEIGHT] [--animals KIND,X,Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
        (writes every sound to a file)";

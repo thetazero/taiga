@@ -98,8 +98,8 @@ impl Sim {
         if fits { vec![(foot, Block::of_bed(false, way)), (head, Block::of_bed(true, way))] } else { Vec::new() }
     }
 
-    /// Where to stand by the player's bed, which is loaded if need be. If it's gone, by the nearest other one.
-    pub(crate) fn by_bed(&mut self) -> Option<Vec3> {
+    /// The head of the player's bed. If it's gone, of the nearest other one.
+    pub fn bed(&self) -> Option<IVec3> {
         // It may be too far away to be loaded.
         let is_head = |p: &IVec3| {
             let changes = self.world.changes.get(&ChunkPos::of_block(p.x, p.z));
@@ -108,7 +108,12 @@ impl Sim {
         let here = self.player.pos.floor().as_ivec3().as_i64vec3();
         let others = self.world.changes().map(|(p, _)| p).filter(is_head);
         let nearest = || others.min_by_key(|p| p.as_i64vec3().distance_squared(here));
-        let head = self.bed.filter(is_head).or_else(nearest)?;
+        self.bed.filter(is_head).or_else(nearest)
+    }
+
+    /// Where to stand by the player's bed, which is loaded if need be.
+    pub(crate) fn by_bed(&mut self) -> Option<Vec3> {
+        let head = self.bed()?;
         let top = self.world.prepare(head.x, head.z);
         let foot = self.world.bed_at(head).unwrap_or(head);
 
