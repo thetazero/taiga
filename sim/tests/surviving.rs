@@ -196,6 +196,9 @@ fn thermal_vision_sees_a_warm_house() {
     assert_eq!(Some(air), sim.heat.room_temperature(feet));
     assert!(wall < air && wall > sim.heat.outdoors, "{wall}");
     assert_eq!(seen(&sim, feet + IVec3::Y * 8), None);
+    for p in [feet, feet - IVec3::X, feet - IVec3::Y, feet + IVec3::Y * 8] {
+        assert_eq!(sim.heat.seen_at(&sim.world, p), seen(&sim, p), "{p}");
+    }
 }
 
 #[test]

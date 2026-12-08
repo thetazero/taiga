@@ -1,5 +1,6 @@
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, Input, Sim};
+use taiga_sim::animals::Kind;
+use taiga_sim::{Animal, Block, Input, Sim};
 
 /// Next to a block on flat ground, with room around it. Returns where it is.
 fn start(block: Block) -> (Sim, IVec3) {
@@ -50,4 +51,24 @@ fn what_is_thin_is_only_pointed_at_where_it_is() {
         sim.world.set(p - IVec3::Z, block);
         assert_eq!(aim(&mut sim, p, Vec3::new(0.0, 0.6, 0.2)), Some(p), "{block:?}");
     }
+}
+
+#[test]
+fn looking_goes_farther_than_reach_and_stops_at_water_and_animals() {
+    let (mut sim, p) = start(Block::Air);
+    let feet = p - IVec3::X * 2;
+    for x in 1..12 {
+        sim.world.set(feet + IVec3::new(x, 1, 0), Block::Air);
+    }
+    let wall = feet + IVec3::new(12, 1, 0);
+    sim.world.set(wall, Block::Planks);
+    assert_eq!(aim(&mut sim, wall, Vec3::Y * 0.6), None);
+    assert_eq!(sim.looked_at(48.0), Some(wall));
+    assert_eq!(sim.looked_at(8.0), None);
+    let water = feet + IVec3::new(6, 1, 0);
+    sim.world.set(water, Block::Water);
+    assert_eq!(sim.looked_at(48.0), Some(water));
+    let bear = Animal::at(Kind::Bear, feet.as_vec3() + Vec3::new(3.5, 0.5, 0.5));
+    sim.animals.all.push(bear);
+    assert_eq!(sim.looked_at(48.0), None);
 }

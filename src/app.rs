@@ -127,7 +127,8 @@ impl Screen {
         };
         let view = frame.texture.create_view(&Default::default());
         let camera = Camera::of_player(sim, self.renderer.lights(), t, mode.is_in_world());
-        self.renderer.draw(&view, &camera, |size, view| hud::paint(sim, mode, size, view));
+        let thermal = self.renderer.thermal.on;
+        self.renderer.draw(&view, &camera, |size, view| hud::paint(sim, mode, size, view, thermal));
         self.window.pre_present_notify();
         self.renderer.queue().present(frame);
     }
