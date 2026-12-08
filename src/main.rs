@@ -21,6 +21,7 @@ mod models;
 mod rain;
 mod render;
 mod screenshot;
+mod sky;
 mod smoke;
 mod sounds;
 mod spear;

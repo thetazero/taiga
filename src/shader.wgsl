@@ -39,6 +39,17 @@ struct Globals {
     outdoor_heat: vec4f,
     // How bright the torch in the player's hand is, 0 to 1, in x.
     torch: vec4f,
+    // Which way the sun is, and how strong a sunrise or sunset is, 0 to 1.
+    sun: vec4f,
+    // Which way the moon is, and how well stars are seen, 0 to 1.
+    moon: vec4f,
+    // The axis that stars turn around, and how far they have, in radians.
+    pole: vec4f,
+    // The color of a clear sky, low and high. In w, which way the sun is along x, then along z.
+    horizon: vec4f,
+    zenith: vec4f,
+    // The color of a sunrise or sunset.
+    glow: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -117,15 +128,104 @@ fn billow(p: vec2f) -> f32 {
     return mix(a, b, f.y);
 }
 
+// How much a direction is on the sun's side, 0 to 1, whatever its height.
+fn sunward(direction: vec3f) -> f32 {
+    let along = dot(direction.xz, vec2f(globals.horizon.w, globals.zenith.w));
+    return clamp(0.5 + 0.5 * along / max(length(direction.xz), 0.001), 0.0, 1.0);
+}
+
 // The sky with no clouds, in a haze that's as gray as it is cloudy here.
 fn haze(direction: vec3f) -> vec3f {
     if globals.underwater != 0u {
         return WATER_FOG * globals.daylight.rgb;
     }
-    let horizon = vec3f(0.62, 0.73, 0.82);
-    let zenith = vec3f(0.17, 0.36, 0.66);
-    let clear = mix(horizon, zenith, pow(clamp(direction.y, 0.0, 1.0), 0.6));
-    return mix(clear, vec3f(0.56, 0.61, 0.67), globals.season.w * 0.8) * globals.daylight.rgb;
+    let up = clamp(direction.y, 0.0, 1.0);
+    let strength = globals.sun.w;
+    var color = mix(globals.horizon.rgb, globals.zenith.rgb, pow(up, 0.6));
+    if strength > 0.0 {
+        // Orange low on the sun's side, with rose above it, and a faint band of rose on the other side.
+        // Less on land that's looked down at, or it'd be brown.
+        let side = sunward(direction) * (1.0 - up * up) * exp(2.5 * min(direction.y, 0.0));
+        let rose = vec3f(0.62, 0.27, 0.31) * mix(0.55, 1.0, globals.glow.r);
+        let band = (1.0 - side) * 0.3 * smoothstep(0.02, 0.14, up) * (1.0 - smoothstep(0.14, 0.4, up));
+        color = mix(color, rose, strength * max(0.75 * side * side * exp(-3.5 * up), band));
+        color = mix(color, globals.glow.rgb, strength * pow(side, 3.0) * exp(-5.0 * up));
+    }
+    let near = max(dot(direction, globals.sun.xyz), 0.0);
+    let halo = 0.22 * pow(near, 24.0) + 0.4 * pow(near, 300.0);
+    let risen = smoothstep(-0.1, 0.05, globals.sun.y);
+    color += halo * risen * mix(vec3f(1.0, 0.92, 0.75), globals.glow.rgb, strength);
+    // Some of a sunset gets in under the clouds.
+    let gray = globals.season.w * mix(0.8, 0.55, strength * exp(-6.0 * up));
+    return mix(color, vec3f(0.56, 0.61, 0.67) * globals.daylight.rgb, gray);
+}
+
+// Where a direction is on a disk in the sky, in its radiuses right and up from the middle, in steps like textures.
+fn on_disk(direction: vec3f, middle: vec3f, radius: f32) -> vec2f {
+    let ahead = dot(direction, middle);
+    if ahead < 0.9 {
+        return vec2f(9.0);
+    }
+    let right = normalize(cross(middle, vec3f(0.0, 1.0, 0.0)));
+    let at = vec2f(dot(direction, right), dot(direction, cross(right, middle))) / (ahead * radius);
+    return (floor(at * 8.0) + 0.5) / 8.0;
+}
+
+const SUN_RADIUS = 0.05;
+const MOON_RADIUS = 0.05;
+
+// How bright a star there is, 0 to 1.
+fn star(direction: vec3f) -> f32 {
+    // As it was before the sky turned.
+    let axis = globals.pole.xyz;
+    let c = cos(globals.pole.w);
+    let d = direction * c + cross(axis, direction) * sin(globals.pole.w) + axis * dot(axis, direction) * (1.0 - c);
+    // On the sides of a cube.
+    let size = abs(d);
+    var at = vec3f(d.yz / size.x, select(0.0, 1.0, d.x > 0.0));
+    if size.y >= size.x && size.y >= size.z {
+        at = vec3f(d.xz / size.y, select(2.0, 3.0, d.y > 0.0));
+    } else if size.z >= size.x {
+        at = vec3f(d.xy / size.z, select(4.0, 5.0, d.z > 0.0));
+    }
+    let p = (at.xy + 1.0) * 32.0;
+    let cell = vec3i(vec2i(floor(p)), i32(at.z) * 7 + 3).xzy;
+    let chance = hash3(cell);
+    if chance > 0.13 {
+        return 0.0;
+    }
+    let middle = 0.2 + 0.6 * vec2f(hash3(cell + vec3i(101, 0, 0)), hash3(cell + vec3i(0, 0, 101)));
+    let bright = pow(hash3(cell + vec3i(211, 0, 57)), 3.0);
+    let off = abs(fract(p) - middle);
+    return select(0.0, mix(0.3, 1.0, bright), max(off.x, off.y) < mix(0.045, 0.075, bright));
+}
+
+// The sun, the moon and the stars.
+fn add_lights(sky: vec3f, direction: vec3f) -> vec3f {
+    var color = sky;
+    // Haze and clouds dim them.
+    let clear = 1.0 - 0.85 * globals.season.w;
+    let moon = on_disk(direction, globals.moon.xyz, MOON_RADIUS);
+    let off_moon = dot(moon, moon);
+    if globals.moon.w > 0.0 && off_moon > 1.0 {
+        color += globals.moon.w * star(direction) * smoothstep(0.0, 0.25, direction.y) * vec3f(0.8, 0.88, 1.0);
+    }
+    if off_moon <= 1.0 {
+        let right = normalize(cross(globals.moon.xyz, vec3f(0.0, 1.0, 0.0)));
+        let normal = moon.x * right + moon.y * cross(right, globals.moon.xyz) - sqrt(1.0 - off_moon) * globals.moon.xyz;
+        let lit = smoothstep(-0.05, 0.15, dot(normal, globals.sun.xyz));
+        let seas = billow(moon * 3.1 + 43.0);
+        let face = vec3f(0.82, 0.86, 0.92) * select(1.0, 0.68, seas > 0.56) * (0.94 + 0.1 * hash(moon * 8.0 + 20.5));
+        // Pale by day.
+        let shows = clear * mix(1.0, 0.35, smoothstep(-0.1, 0.1, globals.sun.y));
+        color = mix(color, max(face, color), lit * shows * smoothstep(-0.02, 0.1, direction.y));
+    }
+    let sun = on_disk(direction, globals.sun.xyz, SUN_RADIUS);
+    if dot(sun, sun) <= 1.0 {
+        let white = mix(vec3f(1.3, 1.2, 0.95), vec3f(1.4, 0.85, 0.4), globals.sun.w);
+        color = mix(color, white, clear);
+    }
+    return color;
 }
 
 fn sky(direction: vec3f) -> vec3f {
@@ -133,6 +233,7 @@ fn sky(direction: vec3f) -> vec3f {
     if globals.underwater != 0u {
         return color;
     }
+    color = add_lights(color, direction);
     let reach = min((CLOUDS_Y - globals.eye.y) / max(direction.y, 0.001), CLOUDS_FAR);
     let seen = direction * reach;
     let distance = length(seen.xz);
@@ -141,10 +242,17 @@ fn sky(direction: vec3f) -> vec3f {
     let square = floor((pos - vec2f(globals.weather_corner.z, 0.0)) / 24.0);
     let there = weather_at(pos);
     let shape = 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
-    let cloud = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w) * (0.92 + 0.16 * shape);
+    var cloud = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w) * (0.92 + 0.16 * shape);
+    cloud *= globals.daylight.rgb;
+    // A low sun lights them from below: the most on its side, and where they're thin.
+    let thin = 1.0 - smoothstep(0.0, 0.35, there.x * 1.05 - shape);
+    let side = sunward(direction) * (1.0 - 0.5 * clamp(direction.y, 0.0, 1.0));
+    let under = mix(vec3f(0.5, 0.24, 0.3), vec3f(1.0, 0.4, 0.2), side * side) * mix(0.4, 1.0, globals.glow.r);
+    let lit = globals.sun.w * mix(0.2, 0.9, side) * mix(0.45, 1.0, thin) * (1.0 - 0.7 * there.w);
+    cloud = mix(cloud, under, lit);
     // Scattered at first, then closed.
     let covered = step(shape, there.x * 1.05) * (1.0 - smoothstep(0.6, 1.0, distance / CLOUDS_FAR));
-    color = mix(color, cloud * globals.daylight.rgb, covered * 0.9);
+    color = mix(color, cloud, covered * 0.9);
     return mix(color, snow_color(), snow_veil(seen));
 }
 
