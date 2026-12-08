@@ -156,7 +156,15 @@ impl Item {
             Item::Block(block) if block.is_thin_log() => Some(80.0),
             Item::Block(Block::Planks) => Some(40.0),
             Item::Stick => Some(20.0),
-            _ => None,
+            // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire.
+            Item::Block(Block::Campfire) => None,
+            _ if self.durability().is_some() => None,
+            // As long as the wood that it's made of.
+            _ => {
+                let recipe = RECIPES.iter().find(|r| r.makes.0 == self)?;
+                let wood: f32 = recipe.needs.iter().filter_map(|&(item, n)| Some(item.fuel()? * n as f32)).sum();
+                (wood > 0.0).then_some(wood / recipe.makes.1 as f32)
+            }
         }
     }
 }

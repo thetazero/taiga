@@ -573,6 +573,42 @@ fn tends_fires_and_opens_doors() {
     assert!(sim.fires.contains_key(&fire) && sim.inventory.count(Item::Stick) == 0);
 }
 
+/// Whatever's made of wood burns as long as that wood would.
+#[test]
+fn anything_made_of_wood_burns() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
+    wait(&mut sim, 0.1);
+    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    sim.player.pitch = -0.2;
+    let fire = feet + IVec3::new(2, 1, 0);
+    let [plank, stick] = [Item::Block(Block::Planks), Item::Stick].map(|i| i.fuel().unwrap());
+    let blocks = [
+        (Block::Door, 3.0 * plank),
+        (Block::Bed, 3.0 * plank),
+        (Block::Stairs, 0.75 * plank),
+        (Block::Fence, 0.5 * plank + stick),
+        (Block::Gate, 2.0 * plank + 2.0 * stick),
+        (Block::Crate, 4.0 * plank + 2.0 * stick),
+        (Block::Rack, 4.0 * stick),
+        (Block::Window, 4.0 * stick),
+    ];
+    let things = blocks.map(|(block, fuel)| (Item::Block(block), fuel)).into_iter();
+    for (item, fuel) in things.chain([(Item::Sled, 4.0 * plank + 6.0 * stick)]) {
+        sim.world.set(fire, Block::Campfire);
+        sim.fires.clear();
+        sim.inventory.add(item, 1);
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        let burns = sim.fires.get(&fire).copied().unwrap_or(0.0);
+        assert!((burns - fuel).abs() < 0.1, "{item:?} burns for {burns}, not {fuel}");
+        assert_eq!(sim.inventory.count(item), 0);
+        sim.tick(&Input::default());
+    }
+    for item in [Item::Hatchet, Item::Spear, LIT_TORCH, Item::Block(Block::PackedSnow), Item::Block(Block::Campfire)] {
+        assert_eq!(item.fuel(), None, "{item:?}");
+    }
+}
+
 #[test]
 fn doors_are_two_blocks_high() {
     let mut sim = at_hour(12.0);
