@@ -580,6 +580,15 @@ impl Heat {
         Some(cells(0, SIZE).map(|c| see(IVec3::new(c.y, c.z, c.x))).collect())
     }
 
+    /// The same for one cell. `None` is also where blocks aren't simulated, which look as cold as outdoor air.
+    pub fn seen_at(&self, world: &World, p: IVec3) -> Option<f32> {
+        let temperatures = &self.blocks.sections.get(&section_of(p))?.temperatures;
+        if material(world.at(p)?).is_none() {
+            return self.room_temperature(p);
+        }
+        Some(unpack(temperatures[index(p)]))
+    }
+
     /// Every simulated section, and the temperatures in it as runs of the same one, for saving.
     pub(crate) fn saved(&self) -> impl Iterator<Item = (IVec3, String)> {
         self.blocks.sections.iter().map(|(&s, section)| {

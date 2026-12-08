@@ -6,6 +6,7 @@ use crate::menu::{Menu, Page};
 use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::textures;
+use crate::thermal;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
@@ -183,7 +184,8 @@ impl Painter {
     }
 }
 
-pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> Vec<Vertex> {
+/// `thermal` is whether thermal vision is on.
+pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, thermal: bool) -> Vec<Vertex> {
     let layout = Layout::new(size);
     let mut ui = Painter::new(size);
     if let Screen::Menu(menu) = screen
@@ -200,6 +202,9 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4) -> 
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
     } else if is_aiming {
         aim(&mut ui, sim, view_proj);
+        if thermal && let Some(text) = thermal::looked_at(sim) {
+            temperature(&mut ui, &text);
+        }
     }
     if let Screen::Map(map) = screen {
         map::paint(&mut ui, sim, &layout, map);
@@ -267,6 +272,13 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
         let at = middle + Vec2::new(-7.0, 10.0);
         ui.boxed(at, Vec2::splat(16.0), Some(textures::icon(tool)), [255, 255, 255, 150]);
     }
+}
+
+/// How warm what the crosshair is on is, beside it.
+fn temperature(ui: &mut Painter, text: &str) {
+    let at = (ui.size / 2.0).floor() + Vec2::new(14.0, -4.0);
+    ui.boxed(at - 4.0, Vec2::new(text.chars().count() as f32 * LETTER + 8.0, LETTER + 8.0), None, SHADE);
+    ui.text(at.x, at.y, text, WHITE);
 }
 
 /// The edges of a part of a block that face the eye.

@@ -2,8 +2,8 @@
 
 use glam::IVec3;
 use std::collections::{HashMap, HashSet};
-use taiga_sim::Sim;
 use taiga_sim::chunk::SIZE;
+use taiga_sim::{Block, Sim};
 
 /// How many sections around the player it sees, along each axis. Past them, things are as cold as outdoors.
 /// The shader knows this too.
@@ -14,6 +14,12 @@ const PER_FRAME: usize = 2;
 /// How warm animals look, and the player's mittens, of 255.
 pub const BODY: u8 = 255;
 pub const MITTEN: u8 = 100;
+
+/// How warm fire looks. The shader knows this too.
+const FIRE: f32 = 60.0;
+
+/// How far away the temperature of what's looked at is told, in blocks. The texture reaches this far on every side.
+const TOLD: f32 = ((SECTIONS / 2 - 1) * SIZE) as f32;
 
 #[derive(Default)]
 pub struct Thermal {
@@ -63,6 +69,24 @@ impl Thermal {
         }
         self.next = (self.next + PER_FRAME) % near.len().max(1);
     }
+}
+
+/// How warm the block that's looked at is, as its color shows.
+pub fn looked_at(sim: &Sim) -> Option<String> {
+    let p = sim.looked_at(TOLD)?;
+    let block = sim.world.at(p)?;
+    if block.glow() > 0.0 {
+        return Some(format!("{FIRE}°C+"));
+    }
+    let outdoors = || sim.weather().outdoors(p.as_vec3() + 0.5);
+    let found = sim.heat.seen_at(&sim.world, p).unwrap_or_else(outdoors);
+    let temperature = match block {
+        Block::ThinIce => found.min(0.0),
+        Block::Water => found.max(0.0),
+        _ => found,
+    };
+    // A whole number, so that it's never -0.
+    Some(format!("{}°C", temperature.round() as i32))
 }
 
 /// The temperature in two bytes, in steps of 1/256 of a degree from -128, then whether there is one.

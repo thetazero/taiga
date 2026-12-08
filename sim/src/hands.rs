@@ -239,18 +239,39 @@ impl Sim {
 
     /// The same as `target`, through sleds.
     fn target_block(&self) -> Option<Target> {
+        self.look(REACH, false)
+    }
+
+    /// The cell of the block the player is looking at, however far up to this, unless an animal or a sled is in front of
+    /// it.
+    pub fn looked_at(&self, reach: f32) -> Option<IVec3> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
-        for Step { mut front, pos } in march(eye, dir, REACH) {
+        let in_water = self.world.at(eye.floor().as_ivec3()).is_some_and(Block::is_water);
+        let target = self.look(reach, !in_water)?;
+        let pos = target.pos;
+        let distance = eye.distance(pos.as_vec3() + 0.5);
+        let is_behind_animal = self.animals.all.iter().any(|a| a.body().hit(eye, dir).is_some_and(|at| at < distance));
+        let is_behind_sled = self.sled_before(Some(target), distance).is_some();
+        (!is_behind_animal && !is_behind_sled).then_some(pos)
+    }
+
+    /// What the player is looking at. `water` is whether that can be water, rather than what's in it.
+    fn look(&self, reach: f32, water: bool) -> Option<Target> {
+        let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
+        for Step { mut front, pos } in march(eye, dir, reach) {
             let block = self.world.at(pos)?;
+            if water && block.is_water() {
+                return Some(Target { pos, front });
+            }
             // Sticks on snow that's less than a block.
             let above = pos + IVec3::Y;
             if block.is_thin_snow()
                 && self.world.at(above) == Some(Block::Sticks)
-                && Litter::at(&self.world, above).is_some_and(|l| l.is_hit(eye, dir, REACH))
+                && Litter::at(&self.world, above).is_some_and(|l| l.is_hit(eye, dir, reach))
             {
                 return Some(Target { pos: above, front: above });
             }
-            let mut hit = block.is_litter() && Litter::at(&self.world, pos).is_some_and(|l| l.is_hit(eye, dir, REACH));
+            let mut hit = block.is_litter() && Litter::at(&self.world, pos).is_some_and(|l| l.is_hit(eye, dir, reach));
             let shape = self.world.aimed_at(pos);
             if shape.contains(&Part::CELL.moved(pos.as_vec3())) {
                 hit = true;
@@ -258,7 +279,7 @@ impl Sim {
                 && let Some((at, axis)) =
                     shape.iter().filter_map(|part| part.hit(eye, dir)).min_by(|a, b| a.0.total_cmp(&b.0))
             {
-                hit = at <= REACH;
+                hit = at <= reach;
                 // The side that it's hit on.
                 if let Some(axis) = axis {
                     front = pos;

@@ -390,7 +390,7 @@ pub fn take(options: &mut Options) {
         camera.cold = Cold::default();
     }
     renderer.draw(&texture.create_view(&Default::default()), &camera, |size, view| {
-        options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view))
+        options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view, options.thermal))
     });
 
     let bytes_per_row = width * 4;
