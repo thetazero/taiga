@@ -15,8 +15,9 @@ use crate::saplings::{Growing, Stage};
 use crate::sleds::Loaded;
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
+use crate::young::Life;
 use crate::{Block, ChunkPos, Crop, FallingTree, Land, Notch, Player, Sim, Sled, World, day};
-use glam::{IVec2, IVec3, Vec2, Vec3};
+use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -174,12 +175,18 @@ impl Sim {
             let (p, name) = (a.pos, a.kind.name());
             let (hibernating, asleep) = (u8::from(a.hibernating), u8::from(a.asleep));
             let (yaw, health, food) = (a.yaw, a.health, a.food);
-            line(format_args!("animal {name} {} {} {} {yaw} {health} {food} {hibernating} {asleep}", p.x, p.y, p.z));
+            let Life { age, id, mother } = a.life;
+            line(format_args!(
+                "animal {name} {} {} {} {yaw} {health} {food} {hibernating} {asleep} {age} {id} {mother}",
+                p.x, p.y, p.z
+            ));
         }
         let ecology = &self.animals.ecology;
         for r in &ecology.roamers {
             let (name, hibernating) = (r.kind.name(), u8::from(r.hibernating));
-            line(format_args!("roamer {name} {} {} {} {} {hibernating}", r.pos.x, r.pos.y, r.food, r.health));
+            let (Vec2 { x, y: z }, food, health) = (r.pos, r.food, r.health);
+            let Life { age, id, mother } = r.life;
+            line(format_args!("roamer {name} {x} {z} {food} {health} {hibernating} {age} {id} {mother}"));
         }
         for b in &self.animals.burrows {
             let way: String = b.way.iter().map(|p| format!(" {} {} {}", p.x, p.y, p.z)).collect();
@@ -189,8 +196,9 @@ impl Sim {
             }
         }
         for ((x, z), area) in &ecology.areas {
+            let tidbits = area.tidbits.map(|t| t.eaten.to_string()).join(" ");
             line(format_args!(
-                "area {x} {z} {} {} {} {} {} {}",
+                "area {x} {z} {} {} {} {} {} {} {tidbits}",
                 area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore, area.berries.eaten
             ));
         }
@@ -252,6 +260,9 @@ impl Sim {
                 line(format_args!("fill {} {} {} {fill}", p.x, p.y, p.z));
             }
         }
+        for p in &self.world.courses.altered {
+            line(format_args!("altered {} {}", p.x, p.y));
+        }
         // So that a file that was cut short is noticed.
         line(format_args!("end"));
         out
@@ -303,6 +314,12 @@ impl Sim {
         sim.world.survey(usize::MAX);
         sim.world.unsurveyed.extend(later);
         sim.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
+        for kind in [Kind::Owl, Kind::Eagle] {
+            let near = sim.animals.all.iter().any(|a| a.kind == kind);
+            if !near && sim.animals.ecology.roamers.iter().all(|r| r.kind != kind) {
+                sim.animals.ecology.add_raptors(kind);
+            }
+        }
         sim.show_lodges(false);
         sim.world.forage.shares = sim.animals.ecology.eaten();
         // Older versions didn't save this.
@@ -312,6 +329,15 @@ impl Sim {
         let p = sim.player.pos;
         sim.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
         Ok((sim, unclear))
+    }
+
+    /// How old an animal is, and whose young. In older versions, all were grown.
+    fn load_life(&mut self, kind: Kind, at: Vec2, saved: Option<&[f32]>) -> Life {
+        let Some(&[age, id, mother]) = saved else { return Life::grown(kind, at) };
+        let life = Life { age, id: id as u32, mother: mother as u32 };
+        let last = &mut self.animals.ecology.last_id;
+        *last = life.id.max(life.mother).max(*last);
+        life
     }
 
     fn load_line(&mut self, line: &str, ended: &mut bool) -> Option<()> {
@@ -352,6 +378,10 @@ impl Sim {
                 let marks = if kind == "died" { &mut self.deaths } else { &mut self.waypoints };
                 marks.push(IVec2::new(x.parse().ok()?, z.parse().ok()?));
             }
+            "altered" => {
+                let (x, z) = rest.split_once(' ')?;
+                self.world.courses.alter(IVec2::new(x.parse().ok()?, z.parse().ok()?), self.time);
+            }
             "dead" => {
                 self.vitals.health = 0.0;
                 let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR];
@@ -368,6 +398,7 @@ impl Sim {
                 animal.hibernating = more.get(1).is_some_and(|&h| h > 0.0);
                 animal.asleep = more.get(2).is_some_and(|&a| a > 0.0);
                 animal.food = more.first().copied().unwrap_or(animal.food);
+                animal.life = self.load_life(animal.kind, pos.xz(), more.get(3..));
                 (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (pos, pos, yaw, health);
                 self.animals.all.push(animal);
             }
@@ -378,7 +409,8 @@ impl Sim {
                 // Older versions didn't save this.
                 let hibernating = more.first().is_some_and(|&h| h > 0.0);
                 let (kind, pos) = (Kind::named(name)?, Vec2::new(x, z));
-                let roamer = Roamer { kind, pos, food, health, hibernating, near: None };
+                let life = self.load_life(kind, pos, more.get(1..));
+                let roamer = Roamer { kind, pos, food, health, hibernating, life, near: None };
                 self.animals.ecology.roamers.push(roamer);
             }
             "burrow" => {

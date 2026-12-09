@@ -23,8 +23,7 @@ pub struct Sleep {
 impl Sim {
     /// Whether the sun is down.
     pub fn is_night(&self) -> bool {
-        let winter = climate::winteriness(self.time);
-        !(6.0 + 2.5 * winter..20.0 - 2.5 * winter).contains(&self.hour())
+        climate::is_night(self.time)
     }
 
     /// Where the player's eyes are, `t` (0 to 1) of the way from the last tick to this one.
