@@ -110,10 +110,11 @@ pub enum Kind {
     Bear,
     Perch,
     Beaver,
+    Songbird,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Hare,
         Kind::Rat,
         Kind::Deer,
@@ -124,6 +125,7 @@ impl Kind {
         Kind::Bear,
         Kind::Perch,
         Kind::Beaver,
+        Kind::Songbird,
     ];
 
     pub fn name(self) -> &'static str {
@@ -138,6 +140,7 @@ impl Kind {
             Kind::Bear => "bear",
             Kind::Perch => "perch",
             Kind::Beaver => "beaver",
+            Kind::Songbird => "songbird",
         }
     }
 
@@ -152,6 +155,7 @@ impl Kind {
             Kind::Grouse => (0.4, 0.6),
             // Taller than they look, so that they can be hit, also on top of snow.
             Kind::Rat | Kind::Chipmunk | Kind::Jay => (0.4, 0.5),
+            Kind::Songbird => (0.3, 0.4),
             Kind::Beaver => (0.5, 0.8),
             Kind::Perch => (0.4, 0.4),
             Kind::Deer => (0.8, 1.5),
@@ -165,6 +169,7 @@ impl Kind {
             Kind::Hare => 8.0,
             Kind::Grouse => 6.0,
             Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Perch => 4.0,
+            Kind::Songbird => 2.0,
             Kind::Beaver => 18.0,
             Kind::Deer => 45.0,
             Kind::Wolf => 50.0,
@@ -177,6 +182,7 @@ impl Kind {
         match self {
             // It's as cold as the water.
             Kind::Perch => 0.0,
+            Kind::Songbird => 0.1,
             Kind::Jay | Kind::Chipmunk => 0.3,
             Kind::Rat => 0.6,
             Kind::Grouse => 1.5,
@@ -188,11 +194,11 @@ impl Kind {
         }
     }
 
-    /// Given how well fed it is: a fat bear has a lot more. A jay is too small to have any worth taking.
+    /// Given how well fed it is: a fat bear has a lot more. Jays and songbirds are too small to have any worth taking.
     fn meat(self, food: f32) -> (Item, u32) {
         let (meat, count) = match self {
             Kind::Hare | Kind::Grouse => (Meat::Game, 1),
-            Kind::Jay => (Meat::Game, 0),
+            Kind::Jay | Kind::Songbird => (Meat::Game, 0),
             Kind::Rat => (Meat::Rat, 1),
             Kind::Chipmunk => (Meat::Chipmunk, 1),
             Kind::Perch => (Meat::Fish, 1),
@@ -206,7 +212,8 @@ impl Kind {
     /// Its skin, and how many it gives: fur, of those that have the thickest.
     fn skin(self) -> (Item, u32) {
         match self {
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => (Item::Hide, 0),
+            Kind::Rat | Kind::Chipmunk | Kind::Perch => (Item::Hide, 0),
+            Kind::Grouse | Kind::Jay | Kind::Songbird => (Item::Hide, 0),
             Kind::Hare | Kind::Wolf => (Item::Hide, 1),
             Kind::Deer => (Item::Hide, 2),
             Kind::Beaver => (Item::Fur, 1),
@@ -234,6 +241,7 @@ impl Kind {
             Kind::Wolf => 7.6,
             Kind::Grouse => 11.0,
             Kind::Jay => 9.0,
+            Kind::Songbird => 8.0,
             // So it can be run from, but not in snow.
             Kind::Bear => 6.8,
             Kind::Perch => 4.5,
@@ -261,7 +269,7 @@ impl Kind {
         match self {
             Kind::Hare | Kind::Jay | Kind::Beaver => 0.7,
             // Grouse sit tight.
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse => 0.4,
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Songbird => 0.4,
             // Who wades in with a spear gets close enough.
             Kind::Perch => 0.3,
             Kind::Deer | Kind::Wolf | Kind::Bear => 1.0,
@@ -272,7 +280,7 @@ impl Kind {
     fn slowed(self) -> f32 {
         match self {
             Kind::Hare => 0.02,
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => 0.02,
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Perch => 0.02,
             Kind::Deer => 0.06,
             Kind::Beaver => 0.04,
             Kind::Wolf => 0.035,
@@ -810,7 +818,9 @@ impl Sim {
     }
 
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
-        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0);
+        // What songbirds eat can't be seen.
+        let eats_plants = animal.kind != Kind::Songbird;
+        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0 && eats_plants);
         let player = self.player.pos;
         let hears = animal.hears();
         let noise = hears * noise * animal.kind.wary();
@@ -839,7 +849,7 @@ impl Sim {
             Kind::Bear => bear_appetite(self.time).min(FULL),
             _ => FULL,
         };
-        let meal = if idle && raid.is_none() { animal.meal(&self.world, full) } else { None };
+        let meal = if idle && raid.is_none() && eats_plants { animal.meal(&self.world, full) } else { None };
         let wanted = if let Some(wanted) = leaving.or(raid) {
             wanted
         } else if animal.fear > 0.0 {

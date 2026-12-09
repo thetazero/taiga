@@ -45,6 +45,8 @@ pub enum Sound {
     Wings,
     /// It calls.
     Chirp,
+    /// A songbird sings.
+    Song,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -303,6 +303,10 @@ impl Sim {
         sim.world.survey(usize::MAX);
         sim.world.unsurveyed.extend(later);
         sim.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
+        let roamers = sim.animals.ecology.roamers.iter().map(|r| r.kind);
+        if !sim.animals.all.iter().map(|a| a.kind).chain(roamers).any(|kind| kind == Kind::Songbird) {
+            sim.animals.ecology.add_songbirds();
+        }
         sim.show_lodges(false);
         sim.world.forage.shares = sim.animals.ecology.eaten();
         // Older versions didn't save this.
