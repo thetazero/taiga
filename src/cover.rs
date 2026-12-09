@@ -7,11 +7,11 @@ use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::{self, Water};
 use taiga_sim::snow::{MAX_COVER, Past};
 
-/// The shader gets it at this many blocks apart along x and z, for as far as you can see, and at four heights.
+/// The shader gets it at this many blocks apart along x and z, for as far as you can ever see, and at four heights.
 /// It knows these too.
 pub const SPACING: f32 = 256.0;
 pub const SIZE: usize = 2 * REACH as usize + 2;
-const REACH: i32 = (far::DISTANCE / SPACING) as i32 + 1;
+const REACH: i32 = (far::MAX_DISTANCE / SPACING) as i32 + 1;
 const LOWEST: f32 = WATER_LEVEL as f32 + 20.0;
 const HEIGHTS: f32 = 40.0;
 /// After how many seconds it's worked out anew.

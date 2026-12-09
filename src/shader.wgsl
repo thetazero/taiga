@@ -15,12 +15,12 @@ struct Globals {
     // The color of daylight now, and how thick the snow or rain in the air is.
     daylight: vec4f,
     // How far along ripples are, in seconds, in x; how much of their leaves birches and larches have dropped in y,
-    // and the texture that does in z, with bare twigs after it; how far up and down is seen, as a tangent, in w.
+    // and the texture that does in z, with bare twigs after it; how far up and down hands are seen, as a tangent, in w.
     ripples_and_leaves: vec4f,
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
     // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255; in z,
-    // the first of the three springs.
+    // the first of the three springs; in w, the first of the two saplings that shed their leaves.
     breaking_layers: vec4u,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
     cold: vec4f,
@@ -33,8 +33,8 @@ struct Globals {
     weather_corner: vec4f,
     // Where `cover` starts along x and z, and the texture of thin ice in z.
     cover_corner: vec4f,
-    // The section that thermal vision or the stress view is around in xyz; in w, 1 if it's the first that's on, and 2
-    // if it's the second.
+    // The section that thermal vision or the stress view is around in xyz; in w, 1 if it's the first that's on, 2
+    // if it's the second, and 3 if it's the flow view.
     thermal: vec4i,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
@@ -68,6 +68,8 @@ struct Globals {
 @group(0) @binding(7) var stresses: texture_3d<f32>;
 // The land on the map.
 @group(0) @binding(8) var map: texture_2d<f32>;
+// How fast water goes along x and z in each column, how white it is, and the y of the topmost block of it, or 0.
+@group(0) @binding(9) var flows: texture_2d<f32>;
 // What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
 
@@ -263,8 +265,71 @@ fn is_thermal() -> bool {
     return globals.thermal.w == 1;
 }
 
+// Also in the flow view, which looks the same, but for water.
 fn is_stress() -> bool {
-    return globals.thermal.w == 2;
+    return globals.thermal.w >= 2;
+}
+
+fn is_flow() -> bool {
+    return globals.thermal.w == 3;
+}
+
+// The water in a column: how fast it goes along x and z, in blocks per second, how white it is, 0 to 1, and the y of the
+// topmost block of it, or 0.
+fn flow_in(column: vec2i) -> vec4f {
+    let found = textureLoad(flows, column & vec2i(255), 0);
+    let velocity = (found.xy * 255.0 - 128.0) / 127.0 * 4.0;
+    // Those farther off are of other water.
+    let near = all(abs(vec2f(column) - globals.eye.xz) < vec2f(127.0));
+    return select(vec4f(0.0), vec4f(velocity, found.z, found.w * 255.0), near && found.w > 0.0);
+}
+
+// In between columns.
+fn flow_at(pos: vec2f) -> vec3f {
+    let corner = floor(pos - 0.5);
+    let part = pos - 0.5 - corner;
+    let c = vec2i(corner);
+    let low = mix(flow_in(c), flow_in(c + vec2i(1, 0)), part.x);
+    let high = mix(flow_in(c + vec2i(0, 1)), flow_in(c + vec2i(1, 1)), part.x);
+    return mix(low, high, part.y).xyz;
+}
+
+// What water looks like in the flow view: blue if it's still, then green, yellow and red. Arrows go along with it.
+fn flow_color(pos: vec2f) -> vec3f {
+    let cell = floor(pos);
+    let velocity = flow_in(vec2i(cell)).xy;
+    let speed = length(velocity);
+    var color = mix(vec3f(0.12, 0.25, 0.7), vec3f(0.1, 0.62, 0.75), smoothstep(0.03, 0.4, speed));
+    color = mix(color, vec3f(0.2, 0.75, 0.25), smoothstep(0.4, 0.9, speed));
+    color = mix(color, vec3f(0.98, 0.85, 0.1), smoothstep(0.9, 1.6, speed));
+    color = mix(color, vec3f(0.93, 0.1, 0.06), smoothstep(1.6, 2.8, speed));
+    if speed > 0.04 {
+        let way = velocity / speed;
+        let off = pos - cell - 0.5;
+        // Along the arrow, and across it.
+        let at = vec2f(dot(off, way), abs(off.x * way.y - off.y * way.x));
+        let shaft = at.x > -0.36 && at.x < 0.1 && at.y < 0.055;
+        let head = at.x >= 0.05 && at.y < (0.38 - at.x) * 0.75;
+        color = select(color, vec3f(1.0), shaft || head);
+    }
+    return pow(color, vec3f(2.2));
+}
+
+// Foam that goes along with the water, 0 to 1.
+fn foam(pos: vec2f, flow: vec3f) -> f32 {
+    let time = globals.ripples_and_leaves.x;
+    var found = 0.0;
+    // It can't go on forever, or it'd be torn apart: one of two starts over while the other is seen.
+    for (var i = 0; i < 2; i++) {
+        let age = fract(time / 2.0 + f32(i) * 0.5);
+        let turn = floor(time / 2.0 + f32(i) * 0.5) % 32.0;
+        let start = pos - flow.xy * (age - 0.5) * 2.0;
+        // In pixels, like textures.
+        let pixel = floor(start * 8.0);
+        let speck = 0.6 * hash(floor(pixel / 2.0) + 17.0 * f32(i) + turn + 0.5) + 0.4 * hash(pixel + 5.5 + turn);
+        found += step(1.0 - 0.5 * flow.z, speck) * (1.0 - abs(age * 2.0 - 1.0));
+    }
+    return found;
 }
 
 // What blocks look like in the stress view: gray, green, yellow, then red.
@@ -277,6 +342,9 @@ fn stress_color(stress: f32) -> vec3f {
 
 // The stress of what has a surface there.
 fn surface_stress(pos: vec3f, normal: vec3f) -> f32 {
+    if is_flow() {
+        return 0.0;
+    }
     let cell = vec3i(floor(pos - normal * 0.02));
     let chunk = (cell.xz >> vec2u(4u)) - globals.thermal.xz;
     if any(chunk < vec2i(-4)) || any(chunk >= vec2i(4)) || cell.y < 0 || cell.y > 255 {
@@ -567,6 +635,20 @@ fn ripples(pos: vec2f, pixel: f32) -> f32 {
     return shade * (1.0 - smoothstep(0.3, 1.2, pixel));
 }
 
+// The same, going along with the water.
+fn moving_ripples(pos: vec2f, velocity: vec2f, pixel: f32) -> f32 {
+    if dot(velocity, velocity) < 0.0004 {
+        return ripples(pos, pixel);
+    }
+    var found = 0.0;
+    for (var i = 0; i < 2; i++) {
+        let age = fract(globals.ripples_and_leaves.x / 4.0 + f32(i) * 0.5);
+        let start = pos - velocity * (age - 0.5) * 4.0 + f32(i) * 7.3;
+        found += ripples(start, pixel) * (1.0 - abs(age * 2.0 - 1.0));
+    }
+    return found * (1.0 + min(length(velocity), 1.5));
+}
+
 // How far what's behind the water is from its surface, along the line of sight.
 fn water_thickness(clip: vec4f, from_eye: vec3f) -> f32 {
     // The farthest sample: where something stands in front of the water, others are of that.
@@ -637,6 +719,13 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
         discard;
     }
     var rgb = color.rgb;
+    if in.layer - globals.breaking_layers.w < 2u && rgb.g > rgb.r {
+        // All but the twigs.
+        if hash(floor(in.uv * 8.0) + 0.5) < globals.ripples_and_leaves.y {
+            discard;
+        }
+        rgb = turned(rgb);
+    }
     if sheds && !fell {
         rgb = turned(rgb);
     }
@@ -649,6 +738,14 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
     }
     if is_thermal() {
         return Sampled(vec4f(thermal_block(in, globals.eye + in.from_eye, normal, rgb * broken), 1.0), samples);
+    }
+    if is_flow() && normal.y > 0.5 {
+        // Over water that's frozen, also if snow lies on that.
+        let pos = globals.eye + in.from_eye;
+        let top = flow_in(vec2i(floor(pos.xz))).w;
+        if top > 0.0 && pos.y > top + 0.05 && pos.y < top + 2.05 {
+            return Sampled(vec4f(flow_color(pos.xz) * mix(0.5, 1.0, in.light), 1.0), samples);
+        }
     }
     if is_stress() {
         let stress = surface_stress(globals.eye + in.from_eye, normal);
@@ -701,6 +798,10 @@ fn water_fragment(in: BlockVertex) -> Sampled {
         let temperature = select(max(found, 0.0), min(found, 0.0), in.layer == u32(globals.cover_corner.z));
         return Sampled(vec4f(thermal_look(temperature, in.light * 0.8, in.from_eye, in.veil), 1.0), samples);
     }
+    if is_flow() {
+        let inside = pos - normal.xz * 0.05;
+        return Sampled(vec4f(flow_color(inside) * mix(0.4, 1.0, in.light), 0.9), samples);
+    }
     if is_stress() {
         return Sampled(vec4f(stress_look(0.0, in.light * 0.4, in.from_eye, in.veil), 0.8), samples);
     }
@@ -713,7 +814,23 @@ fn water_fragment(in: BlockVertex) -> Sampled {
     var out = mirror_sky(shade(in, color.rgb), direction, in.level.x);
     // Not on the sides.
     if abs(normal.y) > 0.5 && in.layer != u32(globals.cover_corner.z) {
-        out *= 1.0 + 0.08 * ripples(pos, max(footprint.x, footprint.y));
+        let flow = flow_at(pos);
+        let pixel = max(footprint.x, footprint.y);
+        out *= 1.0 + 0.08 * moving_ripples(pos, flow.xy, pixel);
+        let white = foam(pos, flow) * (1.0 - smoothstep(0.2, 0.8, pixel)) + flow.z * 0.4 * smoothstep(0.2, 0.8, pixel);
+        out = mix(out, shade(in, vec3f(0.5, 0.6, 0.65)), white * 0.7);
+        alpha = mix(alpha, 1.0, white * 0.6);
+    } else if abs(normal.y) <= 0.5 {
+        // It falls.
+        let side = round(normal.xz);
+        let flow = flow_at(pos - side * 0.3);
+        let across = dot(pos, vec2f(-side.y, side.x));
+        let down = (globals.eye + in.from_eye).y + globals.ripples_and_leaves.x * 4.0;
+        let streak = 0.65 * hash(vec2f(floor(across * 8.0), floor(down * 1.5) % 256.0) + 0.5)
+            + 0.35 * hash(vec2f(floor(across * 8.0), floor(down * 8.0) % 512.0) + 3.5);
+        let white = step(1.0 - 0.55 * flow.z, streak) * step(0.02, flow.z);
+        out = mix(out, shade(in, vec3f(0.5, 0.6, 0.65)), white * 0.8);
+        alpha = mix(alpha, 1.0, white * 0.7);
     }
     return Sampled(vec4f(out, mix(alpha, 0.98, glancing(direction))), samples);
 }

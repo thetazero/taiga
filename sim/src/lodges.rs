@@ -77,10 +77,10 @@ pub struct Lodge {
 /// How much farther they'd go for a tree they like best.
 fn dislikes(species: Species) -> f32 {
     match species {
-        Species::Birch => 0.0,
-        Species::Larch => 8.0,
+        Species::Birch | Species::YoungBirch => 0.0,
+        Species::Larch | Species::YoungLarch => 8.0,
         Species::YoungSpruce | Species::BogSpruce => 18.0,
-        Species::Spruce | Species::Pine => 30.0,
+        Species::Spruce | Species::Pine | Species::YoungPine => 30.0,
         Species::Dead => f32::INFINITY,
     }
 }
@@ -457,12 +457,23 @@ impl World {
         }
     }
 
+    /// Whether beavers felled a tree that was generated.
+    pub(crate) fn beavers_felled(&self, tree: &Tree) -> bool {
+        let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+        self.beavers_work.get(&ChunkPos::of_block(p.x, p.z)).and_then(|w| w.get(&p)) == Some(&Block::Stump)
+    }
+
     /// Beavers change a block, whether it's loaded or not. That doesn't count as something the player did.
     fn rework(&mut self, p: IVec3, block: Block) {
         let pos = ChunkPos::of_block(p.x, p.z);
         self.beavers_work.entry(pos).or_default().insert(p, block);
         if self.land.has(pos) {
             self.unsurveyed.insert(pos);
+        }
+        // Trees that grew after they felled others stay.
+        let grown = self.grown_blocks.get(&pos).is_some_and(|b| b.contains_key(&p));
+        if grown && matches!(block, Block::Air | Block::Stump) {
+            return;
         }
         if let Some(changes) = self.changes.get_mut(&pos) {
             if let Some(change) = changes.get_mut(&p) {
@@ -489,10 +500,11 @@ impl World {
             above.y += 1;
         }
         self.log_change(p, here.lit_differently(block));
+        self.touch_water(p, Some(here), block);
     }
 
     /// Put a lodge, its pile and its stumps into the world, or change them.
-    fn show_lodge(&mut self, lodge: &Lodge, felled: &HashSet<(i32, i32)>, is_new: bool) {
+    fn show_lodge(&mut self, lodge: &Lodge, felled: &HashSet<(i32, i32)>, is_new: bool, now: bool) {
         let land = self.land.clone();
         if is_new {
             for (p, block) in lodge.blocks(&land) {
@@ -508,13 +520,22 @@ impl World {
         }
         for tree in &lodge.felled {
             let base = land.grown_tree(tree.x.div_euclid(TREE_CELL), tree.y.div_euclid(TREE_CELL));
-            let Some(tree) = base.filter(|t| (t.x, t.z) == (tree.x, tree.y)) else { continue };
+            let base = base.filter(|t| (t.x, t.z) == (tree.x, tree.y));
+            // It may have grown since, or only then.
+            let grown = self.grown_tree_in(tree.x, tree.y).filter(|_| now);
+            let Some(tree) = grown.or(base) else { continue };
             let p = IVec3::new(tree.x, tree.y + 1, tree.z);
             let pos = ChunkPos::of_block(p.x, p.z);
             if self.beavers_work.get(&pos).is_some_and(|w| w.contains_key(&p)) {
                 continue;
             }
-            for (p, block) in without_tree(&land, &tree, felled) {
+            let mut cells: HashMap<_, _> = base.iter().flat_map(|t| without_tree(&land, t, felled)).collect();
+            if grown.is_some() {
+                self.forget_tree(tree.x, tree.z);
+                cells.extend(self.without_grown(&tree));
+                cells.insert(p, Block::Stump);
+            }
+            for (p, block) in cells {
                 self.rework(p, block);
             }
         }
@@ -525,12 +546,12 @@ impl Sim {
     /// Before beavers do anything where nobody sees it: what they leave alone.
     pub(crate) fn note_what_was_built(&mut self) {
         let made = |b: Block| b.is_solid() && !b.is_snow() && !b.is_ice() && b != Block::Stump && b != Block::Branches;
-        let built = self.world.changes().filter(|&(_, b)| made(b));
+        let built = self.world.changes().filter(|&(p, b)| made(b) && !self.world.has_grown(p, b));
         self.animals.ecology.lodges.built = built.map(|(p, _)| (p.x, p.z)).collect();
     }
 
-    /// Put what beavers did into the world.
-    pub(crate) fn show_lodges(&mut self) {
+    /// Put what beavers did into the world. `now` is whether they just did it, rather than before trees grew back.
+    pub(crate) fn show_lodges(&mut self, now: bool) {
         let lodges = &mut self.animals.ecology.lodges;
         let dirty = std::mem::take(&mut lodges.dirty);
         if dirty.is_empty() {
@@ -542,7 +563,7 @@ impl Sim {
             let top = lodge.middle + IVec3::Y * 2;
             let work = self.world.beavers_work.get(&ChunkPos::of_block(top.x, top.z));
             let is_new = !work.is_some_and(|w| w.contains_key(&top));
-            self.world.show_lodge(lodge, &felled, is_new);
+            self.world.show_lodge(lodge, &felled, is_new, now);
         }
     }
 
@@ -566,7 +587,7 @@ impl Sim {
                 self.check_pile(i);
             }
         }
-        self.show_lodges();
+        self.show_lodges(true);
     }
 
     /// Whether nothing is in the way into a lodge.

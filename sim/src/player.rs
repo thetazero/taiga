@@ -15,8 +15,9 @@ const JUMP_SPEED: f32 = 8.6;
 const MAX_FALL_SPEED: f32 = 50.0;
 const SWIM_UP_SPEED: f32 = 5.0;
 const SINK_SPEED: f32 = 1.5;
-/// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it.
-const CLIMB_OUT: f32 = 1.9;
+/// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it, even where
+/// the water is low.
+const CLIMB_OUT: f32 = 2.5;
 
 /// How far into a fire's cell they can be without being burned.
 const FIRE_EDGE: f32 = 0.2;
@@ -53,6 +54,8 @@ pub struct Player {
     pub(crate) fell: f32,
     /// How far the eyes still have to rise after a step up, so that it's smooth.
     pub(crate) rise: f32,
+    /// Whether they sit in a boat, which moves them.
+    pub seated: bool,
 }
 
 impl Player {
@@ -70,6 +73,7 @@ impl Player {
             pull: 0.0,
             fell: 0.0,
             rise: 0.0,
+            seated: false,
         }
     }
 
@@ -97,8 +101,7 @@ impl Player {
     }
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
-        let p = (self.pos + Vec3::Y * 0.4).floor().as_ivec3();
-        world.at(p).is_some_and(Block::is_water)
+        !self.seated && world.is_in_water(self.pos + Vec3::Y * 0.4)
     }
 
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
@@ -129,6 +132,9 @@ impl Player {
 
     pub fn tick(&mut self, world: &World, input: &Input) {
         self.previous_pos = self.pos;
+        if self.seated {
+            return;
+        }
         self.rise *= (-14.0 * TICK).exp();
         self.climb_out_of_snow(world);
         let swimming = self.in_water(world);
@@ -153,24 +159,29 @@ impl Player {
             4.0
         };
         let blend = 1.0 - (-grip * TICK).exp();
-        let target = direction * speed;
+        // Wading counts too.
+        let current = world.current(self.pos + Vec3::Y * 0.15);
+        let target = direction * speed + current * if swimming { 1.0 } else { 0.6 };
         self.velocity.x += (target.x - self.velocity.x) * blend;
         self.velocity.z += (target.z - self.velocity.z) * blend;
 
         if swimming {
             let target = if input.jump { SWIM_UP_SPEED } else { -SINK_SPEED };
             self.velocity.y += (target - self.velocity.y) * (1.0 - (-8.0 * TICK).exp());
-            if input.jump
-                && let Some(rise) = self.bank(world, direction)
-            {
-                // Just enough to clear it.
-                self.velocity.y = (2.0 * GRAVITY * (rise + 0.1)).sqrt();
-            }
         } else {
             if input.jump && self.on_ground {
                 self.velocity.y = JUMP_SPEED;
             }
             self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-MAX_FALL_SPEED);
+        }
+        // Also where it's too shallow to swim.
+        let wades = || self.on_ground && world.is_in_water(self.pos + Vec3::Y * 0.02);
+        if input.jump
+            && (swimming || wades())
+            && let Some(rise) = self.bank(world, direction)
+        {
+            // Just enough to clear it.
+            self.velocity.y = (2.0 * GRAVITY * (rise + 0.1)).sqrt();
         }
 
         let wanted = self.velocity * TICK;

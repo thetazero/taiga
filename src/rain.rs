@@ -60,7 +60,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         let Some(block) = sim.world.block(cell_x, y, cell_z) else { continue };
         let height = match block {
             _ if block.is_leaves() => continue,
-            _ if block.is_water() => 0.875,
+            _ if block.is_water() => sim.world.fill(IVec3::new(cell_x, y, cell_z)),
             _ if sim.world.is_lower_step(IVec3::new(cell_x, y, cell_z), Vec3::new(x, y as f32, z)) => 0.5,
             _ => sim.world.standing_height(cell_x, y, cell_z),
         };

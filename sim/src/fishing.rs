@@ -15,8 +15,8 @@ const LOB: f32 = 1.0;
 /// How far out it gets, and how far away from it the player can go until it comes out, in blocks.
 const CASTS: f32 = 20.0;
 const LENGTH: f32 = 24.0;
-/// How high in its block the surface of water is.
-const SURFACE: f32 = 0.875;
+/// How far under its middle a current carries the float, in blocks.
+const DRAFT: f32 = 0.1;
 /// How far under the float the bait hangs, and how far over the bottom at least.
 const HANGS: f32 = 1.2;
 const OVER_BOTTOM: f32 = 0.4;
@@ -89,7 +89,7 @@ impl Line {
         let cell = self.pos.floor().as_ivec3();
         let wet = |y: &i32| world.at(cell.with_y(*y)).is_some_and(Block::is_water);
         let bottom = (0..=cell.y).rev().take_while(wet).last()? as f32;
-        let y = (cell.y as f32 + SURFACE - HANGS).max(bottom + OVER_BOTTOM);
+        let y = (cell.y as f32 + world.fill(cell) - HANGS).max(bottom + OVER_BOTTOM);
         Some((item, self.pos.with_y(y)))
     }
 
@@ -124,9 +124,16 @@ impl Line {
         }
         if block.is_water() {
             let deep = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
-            let up = if deep { 1.0 } else { cell.y as f32 + SURFACE - self.pos.y };
+            let up = if deep { 1.0 } else { cell.y as f32 + world.fill(cell) - self.pos.y };
             self.pos.y += up * (8.0 * TICK);
-            self.velocity = Vec3::ZERO;
+            self.velocity = world.current(self.pos - Vec3::Y * DRAFT);
+            for axis in [0, 2] {
+                let mut to = self.pos;
+                to[axis] += self.velocity[axis] * TICK;
+                if world.top_of_item_holder(to).is_none() {
+                    self.pos = to;
+                }
+            }
             return !std::mem::replace(&mut self.floats, true);
         }
         self.floats = false;

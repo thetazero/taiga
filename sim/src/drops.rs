@@ -18,8 +18,8 @@ const STAYS: f32 = 1.5;
 const HEAP: f32 = 0.6;
 /// How far up something that got stuck looks for a way out, in blocks.
 const WAY_UP: i32 = 16;
-/// How high in its cell something floats, and how fast it comes up.
-const FLOATS: f32 = 0.85;
+/// How far below the surface something floats, and how fast it comes up.
+const UNDER: f32 = 0.025;
 const RISES: f32 = 1.5;
 /// Slow enough to fall less than a block each tick.
 const MAX_SPEED: f32 = 40.0;
@@ -106,8 +106,9 @@ impl Drop {
         if world.at(cell).is_some_and(Block::is_water) {
             self.points = None;
             let deep = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
-            let up = if deep { RISES } else { (cell.y as f32 + FLOATS - self.pos.y) * 4.0 };
-            self.velocity = (self.velocity * 0.9).with_y(up.clamp(-RISES, RISES));
+            let up = if deep { RISES } else { (cell.y as f32 + world.fill(cell) - UNDER - self.pos.y) * 4.0 };
+            self.velocity += (world.current(self.pos) - self.velocity) * 0.1;
+            self.velocity = self.velocity.with_y(up.clamp(-RISES, RISES));
         } else {
             self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-MAX_SPEED);
         }
