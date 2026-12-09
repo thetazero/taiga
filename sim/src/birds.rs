@@ -3,7 +3,6 @@
 use crate::animals::{Animal, FEARS_WOLF, Kind, RESTLESS, Random};
 use crate::body::GAP;
 use crate::chunk::SIZE;
-use crate::generate;
 use crate::{ChunkPos, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
@@ -51,7 +50,7 @@ impl World {
 
     fn is_aloft(&self, pos: Vec3) -> bool {
         let p = pos.floor().as_ivec3();
-        p.y > generate::ground(self.seed(), p.x, p.z) + ALOFT
+        self.ground(p.x, p.z).is_none_or(|y| p.y > y + ALOFT)
     }
 
     /// Where to sit on the tree in a column, if there's one.
@@ -61,7 +60,7 @@ impl World {
         // Under snow.
         let on = (0..=top).rev().find(|&y| self.block(x, y, z).is_some_and(|b| !b.is_snow()))?;
         let is_tree = self.block(x, on, z).is_some_and(|b| b.is_leaves() || b.is_log());
-        let tall = on >= generate::ground(self.seed(), x, z) + ALOFT;
+        let tall = on >= self.ground(x, z)? + ALOFT;
         let y = top as f32 + 1.0 + self.standing_height(x, top + 1, z);
         (is_tree && tall && !self.is_placed(IVec3::new(x, on, z))).then(|| Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5))
     }

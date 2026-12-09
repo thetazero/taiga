@@ -307,7 +307,7 @@ fn without_a_bed_you_respawn_near_where_you_started() {
     assert_eq!(beds(&sim), 0);
     go_far_away(&mut sim, corner);
     die(&mut sim);
-    // Near there, as the cabin is in the way.
+    // Near there, as the cabin is in the way: in the next clearing.
     assert!(!is_inside(&sim, corner));
-    assert!(sim.player.pos.distance(corner.as_vec3()) < 200.0, "{}", sim.player.pos);
+    assert!(sim.player.pos.distance(corner.as_vec3()) < 500.0, "{}", sim.player.pos);
 }

@@ -1,5 +1,6 @@
 //! What the player does with their hands: dig, till, pick, place, eat and tend fires.
 
+use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
 use crate::item::{Item, LIT_TORCH, TORCH};
@@ -11,7 +12,7 @@ use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 
 /// How far the player can reach, in blocks.
-const REACH: f32 = 5.0;
+pub(crate) const REACH: f32 = 5.0;
 /// Seconds between blocks placed while the button is held.
 const PLACE_INTERVAL: f32 = 0.14;
 /// Seconds the button is held before more is taken out of a crate or off a rack, so that a click isn't.
@@ -237,7 +238,7 @@ impl Sim {
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let target = self.target_block();
-        target.filter(|_| self.sled_before(target, REACH).is_none())
+        target.filter(|_| self.sled_before(target, REACH).is_none() && self.boat_before(target, REACH).is_none())
     }
 
     /// The sled that they're looking at, and what of it.
@@ -246,7 +247,7 @@ impl Sim {
     }
 
     /// The same as `target`, through sleds.
-    fn target_block(&self) -> Option<Target> {
+    pub(crate) fn target_block(&self) -> Option<Target> {
         self.look(REACH, false)
     }
 
@@ -260,7 +261,8 @@ impl Sim {
         let distance = eye.distance(pos.as_vec3() + 0.5);
         let is_behind_animal = self.animals.all.iter().any(|a| a.body().hit(eye, dir).is_some_and(|at| at < distance));
         let is_behind_sled = self.sled_before(Some(target), distance).is_some();
-        (!is_behind_animal && !is_behind_sled).then_some(pos)
+        let is_behind_boat = self.boat_before(Some(target), distance).is_some();
+        (!is_behind_animal && !is_behind_sled && !is_behind_boat).then_some(pos)
     }
 
     /// What the player is looking at. `water` is whether that can be water, rather than what's in it.
@@ -331,11 +333,17 @@ impl Sim {
         }
         self.hands.needs = None;
         let sled = self.sled_in_reach().filter(|_| dig && !has_spear);
+        let boat = self.boat_in_reach().filter(|_| dig && !has_spear);
         match target {
             _ if animal.is_some() || self.hands.lifted => (self.hands.digging, self.hands.progress) = (None, 0.0),
             _ if sled.is_some() => {
                 if let Some((i, part)) = sled {
                     self.dig_sled(i, part);
+                }
+            }
+            _ if boat.is_some() => {
+                if let Some((i, part)) = boat {
+                    self.dig_boat(i, part);
                 }
             }
             Some(Target { pos, .. }) if dig && self.sticks_out(pos) => {
@@ -385,6 +393,17 @@ impl Sim {
         }
     }
 
+    fn dig_boat(&mut self, i: usize, part: BoatPart) {
+        if self.hands.digging.take().is_some() {
+            self.hands.progress = 0.0;
+        }
+        self.hands.progress += TICK / self.dismantling_time(i, part);
+        if self.hands.progress >= 1.0 {
+            self.hands.progress = 0.0;
+            self.hands.lifted = self.dismantle(i, part);
+        }
+    }
+
     fn dig(&mut self, target: Target) {
         let pos = target.pos;
         let Some(block) = self.world.at(pos) else { return };
@@ -402,10 +421,11 @@ impl Sim {
             (self.hands.digging, self.hands.progress) = (Some(pos), notch.map_or(0.0, |n| n.progress));
             self.hands.with = tool_in_hand;
         }
-        // A full crate is put on a sled, or has to be emptied first.
+        // A full crate is put on a sled or in a boat, or has to be emptied first.
         let is_full = buried == 0 && self.is_full_crate(pos);
         let sled = self.sled_for(pos).filter(|_| is_full);
-        let stays = is_full && sled.is_none();
+        let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
+        let stays = is_full && sled.is_none() && boat.is_none();
         let time = match (with, fells) {
             _ if stays => f32::INFINITY,
             (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
@@ -433,6 +453,9 @@ impl Sim {
                 uses = self.fell(tree);
             } else if let Some(sled) = sled {
                 self.load_sled(sled, pos);
+                self.hands.lifted = true;
+            } else if let Some(room) = boat {
+                self.load_boat(room, pos);
                 self.hands.lifted = true;
             } else if buried > 0 {
                 self.sound_broken(sounds_like, pos);
@@ -534,6 +557,9 @@ impl Sim {
         let held = self.inventory.held();
         if let Some((i, part)) = self.sled_in_reach() {
             return self.use_sled(i, part, pressed);
+        }
+        if let Some((i, part)) = self.boat_in_reach() {
+            return self.use_boat(i, part, pressed);
         }
         if let Some(Target { pos, .. }) = target
             && let Some(block) = self.world.at(pos)
@@ -654,6 +680,10 @@ impl Sim {
         } else if let (Item::Sled, Some(target)) = (item, target) {
             if pressed {
                 self.place_sled(target);
+            }
+        } else if let (Item::Keel, Some(target)) = (item, target) {
+            if pressed {
+                self.lay_keel(target);
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             // Or else it would be planted again right after it's pulled up.
@@ -782,7 +812,10 @@ impl Sim {
         let held = self.inventory.held();
         let used = |item: Item| {
             let eaten = item.food().is_some() || matches!(item, Item::Rotten | Item::Salt);
-            eaten || matches!(item, Item::Hoe | Item::Sled) || item.is_grain() || matches!(item, Item::Block(_))
+            eaten
+                || matches!(item, Item::Hoe | Item::Sled | Item::Keel)
+                || item.is_grain()
+                || matches!(item, Item::Block(_))
         };
         let Some(Item::Block(block)) = held.filter(|&item| used(item)).or_else(|| self.inventory.off_hand()) else {
             return Vec::new();
@@ -800,7 +833,9 @@ impl Sim {
         // Fences are higher than their block.
         let cells = [Some(pos), block.is_fence().then_some(pos + IVec3::Y)];
         cells.into_iter().flatten().any(|p| {
-            self.player.overlaps(p) || self.animals.overlap(p) || self.sleds.iter().any(|s| s.body().overlaps(p))
+            let sled = self.sleds.iter().any(|s| s.body().overlaps(p));
+            let boat = self.boats.iter().any(|b| b.overlaps(p));
+            self.player.overlaps(p) || self.animals.overlap(p) || sled || boat
         })
     }
 

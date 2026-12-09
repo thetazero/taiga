@@ -8,7 +8,6 @@ use crate::climate::{Season, season};
 use crate::ecology::{BERRIES, EATS_BARK as HUNGRY_FOR_BARK, Ecology, HUNGRY, PECKISH, PLANT, Roamer, TREE};
 use crate::ecology::{bear_appetite, bear_hunts, bear_is_desperate, feast};
 use crate::food::{Batch, Holder};
-use crate::generate;
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
@@ -16,9 +15,10 @@ use crate::lodges::Den;
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
-use crate::{Block, ChunkPos, Drop, Material, Sim, Sled, Sound, TICK, World};
+use crate::{Block, Boat, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
 pub const KILLED_BY_BEAR: &str = "A bear killed you.";
@@ -634,11 +634,11 @@ pub struct Animals {
 }
 
 impl Animals {
-    pub(crate) fn new(seed: u32) -> Self {
+    pub(crate) fn new(land: Arc<Land>) -> Self {
         Self {
             all: Vec::new(),
             spawning: true,
-            ecology: Ecology::new(seed),
+            ecology: Ecology::on(land),
             burrows: Vec::new(),
             random: Random(0),
             voices: Random(0),
@@ -898,7 +898,9 @@ impl Sim {
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
         let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
-        let food: HashSet<_> = stores.chain(lying).chain(sleds).filter(|p| smelled(p.as_vec3() + 0.5)).collect();
+        let boats = self.boats.iter().filter_map(|b| Some(b.room_cell(b.food()?)));
+        let food: HashSet<_> =
+            stores.chain(lying).chain(sleds).chain(boats).filter(|p| smelled(p.as_vec3() + 0.5)).collect();
         let near = |r: &Vec3| food.iter().any(|p| r.distance(p.as_vec3() + 0.5) < SMELLS_FOOD);
         let rats: Vec<_> = rats.iter().copied().filter(near).collect();
         self.animals.raids = if food.is_empty() { Paths::default() } else { Paths::to_food(&self.world, &food, &rats) };
@@ -930,7 +932,12 @@ impl Sim {
         }
         let in_reach = |p: IVec3| p == here || Some(p) == next;
         let on_sled = |(i, s): (usize, &Sled)| Some((Holder::Sled(i, s.food()?), s.pos)).filter(|_| in_reach(s.cell()));
-        if let Some((holder, at)) = self.sleds.iter().enumerate().find_map(on_sled) {
+        let in_boat = |(i, b): (usize, &Boat)| {
+            let (s, n) = b.food()?;
+            Some((Holder::Boat(i, s, n), b.place(b.room_at(s, n)))).filter(|_| in_reach(b.room_cell((s, n))))
+        };
+        let on_sled = self.sleds.iter().enumerate().find_map(on_sled);
+        if let Some((holder, at)) = on_sled.or_else(|| self.boats.iter().enumerate().find_map(in_boat)) {
             rat.turn_to((at - rat.pos).with_y(0.0));
             if self.finishes_piece(rat) {
                 self.lose_stored(holder);
@@ -1362,12 +1369,13 @@ impl World {
     /// Somewhere natural for an animal to be, in a column.
     pub(crate) fn place_to_stand(&self, at: Vec3) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
-        self.chunk(ChunkPos::of_block(x, z))?;
-        let ground = generate::ground(self.seed(), x, z);
+        let ground = self.ground(x, z)?;
         let free = |y: i32| self.block(x, y, z).is_some_and(|b| !b.is_solid() && !b.is_water());
         let y = (ground + 1..ground + 8).find(|&y| free(y) && free(y + 1))?;
         let on = self.block(x, y - 1, z)?;
-        let natural = on.is_solid() && !on.is_leaves() && !on.is_log() && !self.is_placed(IVec3::new(x, y - 1, z));
+        let under = IVec3::new(x, y - 1, z);
+        let built = self.is_placed(under) && !self.is_ground(under);
+        let natural = on.is_solid() && !on.is_leaves() && !on.is_log() && !built;
         let height = self.standing_height(x, y, z);
         natural.then(|| Vec3::new(x as f32 + 0.5, y as f32 + height, z as f32 + 0.5))
     }

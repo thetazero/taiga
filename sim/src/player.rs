@@ -53,6 +53,8 @@ pub struct Player {
     pub(crate) fell: f32,
     /// How far the eyes still have to rise after a step up, so that it's smooth.
     pub(crate) rise: f32,
+    /// Whether they sit in a boat, which moves them.
+    pub seated: bool,
 }
 
 impl Player {
@@ -70,6 +72,7 @@ impl Player {
             pull: 0.0,
             fell: 0.0,
             rise: 0.0,
+            seated: false,
         }
     }
 
@@ -98,7 +101,7 @@ impl Player {
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
         let p = (self.pos + Vec3::Y * 0.4).floor().as_ivec3();
-        world.at(p).is_some_and(Block::is_water)
+        !self.seated && world.at(p).is_some_and(Block::is_water)
     }
 
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
@@ -129,6 +132,9 @@ impl Player {
 
     pub fn tick(&mut self, world: &World, input: &Input) {
         self.previous_pos = self.pos;
+        if self.seated {
+            return;
+        }
         self.rise *= (-14.0 * TICK).exp();
         self.climb_out_of_snow(world);
         let swimming = self.in_water(world);

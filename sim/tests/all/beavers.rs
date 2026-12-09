@@ -10,7 +10,7 @@ fn shore() -> (Sim, Vec3) {
     let dry = |x: i32, z: i32| (WATER_LEVEL..WATER_LEVEL + 2).contains(&ground(1, x, z));
     let mut places = (-60..60).flat_map(|x| (-60..60).map(move |z| (x * 8, z * 8)));
     let (x, z) = places
-        .find(|&(x, z)| (0..4).all(|i| dry(x - i, z)) && (8..20).all(|i| deep(x + i, z)))
+        .find(|&(x, z)| (0..4).all(|i| dry(x - i, z)) && (8..20).all(|i| (-8..=8).all(|side| deep(x + i, z + side))))
         .expect("there's a shore");
     let mut sim = Sim::new(1, 3);
     sim.animals.spawning = false;
@@ -135,7 +135,10 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
     sim.time = day * DAY;
     sim.tick(&Input::default());
     let lodges = &sim.animals.ecology.lodges.all;
-    let i = (0..lodges.len()).min_by_key(|&i| lodges[i].middle.length_squared()).expect("there are some");
+    // At a lake: ponds have all kinds of banks.
+    let at_lake = |i: &usize| lodges[*i].middle.y <= WATER_LEVEL + 1;
+    let i =
+        (0..lodges.len()).filter(at_lake).min_by_key(|&i| lodges[i].middle.length_squared()).expect("there are some");
     let l = &lodges[i];
     let (x, z) = (l.middle.x - l.out.x * far as i32, l.middle.z - l.out.z * far as i32);
     sim.player.pos = sim.world.prepare(x, z);

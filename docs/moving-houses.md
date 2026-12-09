@@ -1,10 +1,12 @@
 # Moving a house to another world
 
-A save is a seed and what the player changed, so when world generation changes, the land moves under their house. The game doesn't adapt old worlds. Instead, Claude moves the house, and the player, to a new world by hand when asked to. None of this opens a window, and none of it changes the old save: work on a copy anyway, outside of `saves/`.
+A world keeps the land that was generated in it, in a `.land` file next to its save. Worlds from before that have none: they're a seed and what the player changed, so when world generation changes, the land moves under their house. The game doesn't adapt those. Instead, Claude moves the house, and the player, to a new world by hand when asked to. None of this opens a window, and none of it changes the old save: work on a copy anyway, outside of `saves/`.
 
 `taiga` below is `cargo run --release --`.
 
 ## 1. Get the land that the world was played on
+
+If there's a `.land` file next to the save, that's used, and there's nothing to do. Copy both. But if the save is from before there were any, and was opened since, that file has land of then: leave it out of the copy.
 
 World generation is what's in `sim/src/generate.rs`, `rivers.rs`, `noise.rs` and `caves.rs`. If it has changed since the save was last played (look at when the file was changed, and at `git log` for those files), generate its land with the last version it was played on:
 
@@ -12,7 +14,7 @@ World generation is what's in `sim/src/generate.rs`, `rivers.rs`, `noise.rs` and
 tools/old-land.sh COMMIT SAVE land.txt
 ```
 
-Give every command below `--land land.txt`. Without it, they take the save to be on the land of today.
+Give every command below `--land land.txt`. Without it or a `.land` file, they take the save to be on the land of today.
 
 ## 2. Look
 
@@ -28,7 +30,7 @@ Then take screenshots, from several sides and inside:
 taiga --screenshot out.png --save SAVE [--land land.txt] --eye X,Y,Z --look YAW,PITCH
 ```
 
-`--eye` can be anywhere, also in the air or indoors. A yaw of 0 looks along -z, 90 along +x, and a pitch of -20 a bit down. From above and far enough away, branches are less in the way. Land farther away than about 100 blocks is always that of today. `--hour` changes the date too, so leave it out.
+`--eye` can be anywhere, also in the air or indoors. A yaw of 0 looks along -z, 90 along +x, and a pitch of -20 a bit down. From above and far enough away, branches are less in the way. Land that isn't in either file is that of today. `--hour` changes the date too, so leave it out.
 
 ## 3. Find a spot
 
@@ -52,4 +54,4 @@ taiga house move --save SAVE [--land land.txt] --from X,Z,X,Z [--seed SEED] --at
 
 To bring another house along, do it again with `--into NEW` instead of `--seed`, and another `--out`. Then the player and the date are already there.
 
-Take the same screenshots of the new world, compare them, and try another spot if it doesn't look right. Then put the new save in `saves/`, under a name that isn't taken.
+Take the same screenshots of the new world, compare them, and try another spot if it doesn't look right. Then put the new save and its `.land` file in `saves/`, under a name that isn't taken.

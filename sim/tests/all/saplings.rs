@@ -49,7 +49,7 @@ fn planted() -> (Sim, Vec<(Block, IVec3)>) {
     let mut sim = start();
     let p = sim.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 16);
-    let places = [(-8, -8), (8, -8), (-8, 8), (8, 8)].map(|(x, z)| ground(&sim, x, z));
+    let places = [(-8, -8), (8, -8), (8, 0), (8, 8)].map(|(x, z)| ground(&sim, x, z));
     let all: Vec<_> = SAPLINGS.into_iter().zip(places).collect();
     for &(sapling, ground) in &all {
         assert!(sim.grow_at(ground, sapling, Stage::Sapling));
@@ -222,8 +222,8 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
     let mut sim = start();
     let p = sim.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 16);
+    let g = ground(&sim, 6, 0);
     for (sapling, stage) in SAPLINGS.into_iter().flat_map(|s| [(s, Stage::Young), (s, Stage::Full)]) {
-        let g = ground(&sim, 6, 0);
         sim.player.pos = (g + IVec3::new(-8, 1, 0)).as_vec3();
         sim.drops.clear();
         tick(&mut sim, 1, &Input::default());
@@ -252,4 +252,23 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
         let count = sim.drops.iter().filter(|d| d.item == Item::Block(log)).map(|d| d.batch.count).sum::<u32>();
         assert!(count + sim.inventory.count(Item::Block(log)) >= 2, "{sapling:?} {stage:?}");
     }
+}
+
+#[test]
+fn grown_trees_are_seen_from_afar() {
+    let mut sim = start();
+    let p = sim.player.pos.floor().as_ivec3();
+    sim.clear_trees(p.x, p.z, 16);
+    let g = ground(&sim, 8, 8);
+    let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
+    let tree = |sim: &Sim| sim.world.land.tree(cell(g.x), cell(g.z)).map(|t| (t.x, t.z, t.species));
+    assert!(sim.grow_at(g, Block::BirchSapling, Stage::Full));
+    settle(&mut sim);
+    let birch = Some((g.x, g.z, generate::Species::Birch));
+    assert_eq!(tree(&sim), birch);
+    let mut sim = later(&sim, 0.0);
+    assert_eq!(tree(&sim), birch);
+    sim.clear_trees(p.x, p.z, 16);
+    settle(&mut sim);
+    assert_eq!(tree(&sim), None);
 }
