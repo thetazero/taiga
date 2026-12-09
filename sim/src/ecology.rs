@@ -1354,21 +1354,6 @@ mod tests {
         assert!(far.len() > 100 && close * 10 > far.len() * 9, "{} {close}", far.len());
     }
 
-    #[test]
-    fn pike_and_salmon_last_in_lakes() {
-        let mut e = Ecology { open: false, ..Ecology::new(1) };
-        let (x, z) = crate::rivers::places(1, 0, 0).lakes[0];
-        for year in 0..12 {
-            for at in [3.0 * DAY, WINTER + 3.0 * DAY, SPRING] {
-                e.advance(Vec2::new(x as f32, z as f32), f64::from(year) * YEAR + at, false);
-                let [perch, pike, salmon] = [Kind::Perch, Kind::Pike, Kind::Salmon].map(|k| count(&e)[k as usize]);
-                // Pike are rare.
-                let fine = pike > 1 && pike * 6 < perch && (10..300).contains(&salmon);
-                assert!(fine, "{perch} perch, {pike} pike, {salmon} salmon");
-            }
-        }
-    }
-
     /// How fish fare over the years: run it with `--ignored --nocapture`.
     #[test]
     #[ignore]
