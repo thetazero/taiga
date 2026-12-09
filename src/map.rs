@@ -5,7 +5,7 @@ use crate::far;
 use crate::hud::{Color, Layout, Painter, RED, WHITE, YELLOW};
 use glam::{IVec2, Vec2, Vec3};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use taiga_sim::generate::{self, TREE_CELL, WATER_LEVEL};
+use taiga_sim::generate::{self, TREE_CELL};
 use taiga_sim::{Block, Item, Sim, climate};
 
 /// Of the picture of the land, in pixels.
@@ -333,11 +333,12 @@ fn draw_rows(seed: u32, area: Drawn, time: f64, snow: &cover::Map, first: i32, p
             // Salt is for finding.
             let top = if top == Block::RockSalt { Block::Moss } else { top };
             let north = std::mem::replace(&mut heights[x], y);
-            let color = if y < WATER_LEVEL {
-                water_color(far::water(y, top), p, snow)
+            let level = generate::level(seed, p.x, p.y);
+            let color = if y < level {
+                water_color(far::water(level - y, top), p, snow)
             } else {
                 // Lit from the north.
-                let slope = (y - north.max(WATER_LEVEL - 1)) as f32 / texel as f32;
+                let slope = (y - north.max(level.min(y) - 1)) as f32 / texel as f32;
                 let layers = snow.snow(Vec3::new(p.x as f32, y as f32, p.y as f32));
                 rgb(far::color(top)).lerp(SNOW, layers.min(1.0)) * (1.0 + slope * 0.12).clamp(0.75, 1.15)
             };

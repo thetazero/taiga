@@ -77,6 +77,7 @@ impl Material {
             Block::ThinIce | Block::Ice | Block::ThickIce => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
             Block::Stone | Block::RockSalt | Block::Gravel | Block::Pebbles => Material::Stone,
+            _ if block.is_spring() => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack => Material::Wood,

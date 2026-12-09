@@ -1,4 +1,5 @@
 use crate::Block;
+use crate::generate::WATER_LEVEL;
 use glam::Vec3;
 
 /// Width of a chunk along x and z, in blocks.
@@ -44,11 +45,16 @@ impl ChunkPos {
 #[derive(Clone)]
 pub struct Chunk {
     blocks: Box<[Block]>,
+    /// As `generate::level`.
+    levels: Box<[u8]>,
 }
 
 impl Default for Chunk {
     fn default() -> Self {
-        Self { blocks: vec![Block::Air; (SIZE * SIZE * HEIGHT) as usize].into() }
+        Self {
+            blocks: vec![Block::Air; (SIZE * SIZE * HEIGHT) as usize].into(),
+            levels: vec![WATER_LEVEL as u8; (SIZE * SIZE) as usize].into(),
+        }
     }
 }
 
@@ -61,6 +67,20 @@ impl Chunk {
     /// Coordinates are relative to the chunk.
     pub fn get(&self, x: i32, y: i32, z: i32) -> Block {
         self.blocks[Self::index(x, y, z)]
+    }
+
+    /// The y of the highest block of the water in a column as it was generated, or of water close by.
+    pub fn level(&self, x: i32, z: i32) -> i32 {
+        self.levels[(x * SIZE + z) as usize].into()
+    }
+
+    pub(crate) fn set_level(&mut self, x: i32, z: i32, y: i32) {
+        self.levels[(x * SIZE + z) as usize] = y as u8;
+    }
+
+    /// The highest there is.
+    pub(crate) fn highest_level(&self) -> i32 {
+        self.levels.iter().copied().max().map_or(WATER_LEVEL, i32::from)
     }
 
     /// All the blocks in a column, from the bottom up.

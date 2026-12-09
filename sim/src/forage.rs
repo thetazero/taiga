@@ -2,7 +2,7 @@
 
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::ecology::{AREA, PLANT_REGROWS, TREE_REGROWS};
-use crate::generate::{self, Species, TREE_CELL, Tree, WATER_LEVEL};
+use crate::generate::{self, Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::hash01;
 use crate::{Block, DAY, World, grass};
@@ -25,7 +25,7 @@ impl Block {
 pub(crate) fn grows(seed: u32, x: i32, z: i32) -> bool {
     let (y, ground) = generate::top(seed, x, z);
     let plant = || generate::plant(seed, x, z, (ground, y), false);
-    y >= WATER_LEVEL
+    !generate::is_wet(seed, x, z)
         && (ground.is_grazed()
             || (ground == Block::Grass && grass::grows(seed, x, z))
             || plant().is_some_and(Block::is_browsed))

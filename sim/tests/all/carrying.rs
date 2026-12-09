@@ -1,5 +1,5 @@
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::generate::{WATER_LEVEL, ground};
+use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
@@ -93,7 +93,7 @@ fn sinks_deeper_into_loose_snow() {
 
 #[test]
 fn falls_through_ice_that_carries_them_without_it() {
-    let wet = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3;
+    let wet = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3 && level(1, x, z) == WATER_LEVEL;
     let mut columns = (-400..400).step_by(3).flat_map(|z| (-400..400).step_by(3).map(move |x| (x, z)));
     let all = |x: i32, z: i32| (-2..=2).all(|dx| (-2..=2).all(|dz| wet(x + dx, z + dz)));
     let (x, z) = columns.find(|&(x, z)| all(x, z)).expect("water");

@@ -146,6 +146,10 @@ enum Layer {
     FurCoatIcon,
     FurTrousersIcon,
     FurBootsIcon,
+    SmallSpring,
+    Spring,
+    LargeSpring,
+    WetStone,
 }
 
 use Layer::*;
@@ -159,7 +163,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 138] = [
+const LAYERS: [Layer; 142] = [
     Water,
     Stone,
     Gravel,
@@ -298,6 +302,10 @@ const LAYERS: [Layer; 138] = [
     FurCoatIcon,
     FurTrousersIcon,
     FurBootsIcon,
+    SmallSpring,
+    Spring,
+    LargeSpring,
+    WetStone,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -340,6 +348,9 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Branches => Branches,
         Block::Stump => Gnawed,
         Block::RockSalt => RockSalt,
+        Block::SmallSpring => pick(SmallSpring, WetStone, Stone),
+        Block::Spring => pick(Spring, WetStone, Stone),
+        Block::LargeSpring => pick(LargeSpring, WetStone, Stone),
         Block::Snow => Snow,
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
         Block::SpruceLeaves => SpruceLeaves,
@@ -405,6 +416,9 @@ pub const SHRUB_TOP: u8 = ShrubTop as u8;
 
 /// Water over peat.
 pub const DARK_WATER: u8 = DarkWater as u8;
+
+/// The first of the three springs.
+pub const SPRING: u8 = SmallSpring as u8;
 
 /// Ice that's too thin to carry anything, which doesn't ripple like water.
 pub const THIN_ICE: u8 = ThinIce as u8;
@@ -1161,6 +1175,26 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let here = piece(x, y);
             let cracked = (piece(x + 1, y) != here || piece(x, y + 1) != here) && hash01(seed + 3, x / 4, y / 4) < 0.8;
             shade(rough([140, 108, 86], 0.035), if cracked { 0.8 } else { 0.97 + 0.06 * here })
+        }
+        WetStone => {
+            let [r, g, b, _] = pixel(Stone, x, y);
+            // Water runs down it.
+            let runs = hash01(seed + 3, x, (y + x * 5) / 6) < 0.3;
+            if runs { rough([96, 132, 150], 0.08) } else { shade([r, g, b], 0.55) }
+        }
+        SmallSpring | Spring | LargeSpring => {
+            // A pool in wet stone, as big as how much comes out, whose water the shader makes bubble.
+            let from_middle = (x as f32 - 7.5).hypot(y as f32 - 7.5) + 1.4 * (coarse - 0.5);
+            let radius = [3.4, 5.6, 8.2][layer as usize - SmallSpring as usize];
+            match from_middle - radius {
+                d if d > 1.0 => {
+                    let [r, g, b, _] = pixel(Stone, x, y);
+                    shade([r, g, b], 0.6)
+                }
+                d if d > 0.0 => rough([44, 56, 62], 0.1),
+                // So blue that the shader knows it's water.
+                _ => [64, 118, 142],
+            }
         }
         RockSalt => {
             // In layers, with a few crystals that glint.

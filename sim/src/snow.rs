@@ -3,7 +3,6 @@
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{Local, YEAR};
-use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash, hash01, noise};
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
@@ -337,8 +336,11 @@ impl World {
                 continue;
             }
             let seconds = TURN as f32 * TICK;
-            let over_water =
-                Vec3::new((pos.x * SIZE + SIZE / 2) as f32, WATER_LEVEL as f32, (pos.z * SIZE + SIZE / 2) as f32);
+            let over_water = Vec3::new(
+                (pos.x * SIZE + SIZE / 2) as f32,
+                self.chunks[&pos].highest_level() as f32,
+                (pos.z * SIZE + SIZE / 2) as f32,
+            );
             self.change_ice(pos, weather.outdoors(over_water), seconds);
             let change = self.by_height(pos, |p| rate(&weather.at(p)) * seconds);
             self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
@@ -513,13 +515,18 @@ impl World {
                     let on_top = hardly(under);
                     let floor = self.under_snow(ground);
                     let factor = self.blown_in(ground, &heights);
-                    let below = if self.at(floor).is_some_and(Block::is_log) {
+                    let wet = [floor, floor + IVec3::Y].iter().any(|&p| self.at(p).is_some_and(Block::is_water));
+                    let below = if wet {
+                        0
+                    } else if self.at(floor).is_some_and(Block::is_log) {
                         if factor > 0.0 { hardly(floor) } else { 0 }
                     } else {
                         layers(factor, floor).min(room(floor, MAX_COVER * factor))
                     };
                     self.pile(top, on_top);
                     self.pile(ground, below);
+                } else if block.is_spring() {
+                    // It melts.
                 } else if block == Block::RockSalt || (block.is_log() && !self.is_placed(under)) {
                     // Hardly any stays on salt, dead trees and fallen logs.
                     let on_top = hardly(under);

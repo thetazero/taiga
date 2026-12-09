@@ -124,6 +124,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::Ice => (3.0, Some((Item::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Item::Pick, 2.0))),
         Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
+        _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() || block.is_stairs() => (1.0, Some((Item::Hatchet, 0.35))),
         Block::Planks | Block::Window | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),

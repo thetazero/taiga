@@ -32,6 +32,7 @@ pub mod lodges;
 pub mod noise;
 mod paths;
 pub mod player;
+pub mod rivers;
 mod save;
 pub mod shape;
 pub mod sleds;

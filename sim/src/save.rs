@@ -124,6 +124,10 @@ impl Sim {
         }
         // And blocks that are.
         for (f, (item, b)) in self.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f, g))) {
+            // Leaves may give no sticks.
+            if b.count == 0 {
+                continue;
+            }
             let p = f.middle();
             line(format_args!("dropped {} {} {} {} {} {}", p.x, p.y, p.z, b.rot, b.count, item.name()));
         }

@@ -82,11 +82,15 @@ const GENERATOR_THREADS: usize = 3;
 /// Few enough that the nearest chunks still come first when the player moves.
 const MAX_PENDING: usize = 24;
 
-/// Whether most of the ground around a column is grass.
+/// Whether it's flat around a column, without trees, and most of it is grass.
 fn is_clearing(seed: u32, x: i32, z: i32) -> bool {
     let is_grass = |dx: i32, dz: i32| generate::top(seed, x + dx, z + dz).1 == Block::Grass;
     let around = (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx * 5, dz * 5)));
-    is_grass(0, 0) && around.filter(|&(dx, dz)| is_grass(dx, dz)).count() > 14
+    let y = generate::ground(seed, x, z);
+    let flat = (-4..=4).all(|dx| (-4..=4).all(|dz| (generate::ground(seed, x + dx, z + dz) - y).abs() <= 1));
+    let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
+    let open = || (-3..=3).all(|dx| (-3..=3).all(|dz| generate::tree(seed, cell(x) + dx, cell(z) + dz).is_none()));
+    flat && is_grass(0, 0) && open() && around.filter(|&(dx, dz)| is_grass(dx, dz)).count() > 14
 }
 
 impl World {
@@ -160,6 +164,12 @@ impl World {
             return Some(Block::Air);
         }
         Some(chunk.get(x.rem_euclid(SIZE), y, z.rem_euclid(SIZE)))
+    }
+
+    /// The y of the highest block of the water in a column as it was generated, or of water close by.
+    pub(crate) fn level(&self, x: i32, z: i32) -> i32 {
+        let chunk = self.chunks.get(&ChunkPos::of_block(x, z));
+        chunk.map_or(WATER_LEVEL, |c| c.level(x.rem_euclid(SIZE), z.rem_euclid(SIZE)))
     }
 
     pub fn at(&self, p: IVec3) -> Option<Block> {
@@ -402,16 +412,18 @@ impl World {
 
     /// Find somewhere to start: dry, open ground near the origin.
     pub(crate) fn prepare_spawn(&mut self) -> Vec3 {
-        for i in 0..4000 {
+        for i in 0..10000 {
             // A spiral outwards.
             let (angle, r) = (i as f32 * 2.4, (i as f32).sqrt() * 8.0);
             let (x, z) = ((angle.cos() * r) as i32, (angle.sin() * r) as i32);
             let ground = generate::ground(self.seed, x, z);
-            if !(WATER_LEVEL + 2..WATER_LEVEL + 10).contains(&ground) {
+            let level = generate::level(self.seed, x, z);
+            // Not up in the hills, if there's a clearing by a lake.
+            if !(level + 2..WATER_LEVEL + if i < 6000 { 12 } else { 30 }).contains(&ground) {
                 continue;
             }
             // In a clearing, if there is one, where there's grass to start with.
-            if i <= 2000 && !is_clearing(self.seed, x, z) {
+            if i <= 8000 && !is_clearing(self.seed, x, z) {
                 continue;
             }
             let spawn = self.prepare(x, z).floor();

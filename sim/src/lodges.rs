@@ -8,7 +8,7 @@ use crate::animals::{Animal, Kind};
 use crate::body::GAP;
 use crate::chunk::{Chunk, SIZE};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
-use crate::generate::{self, Species, TREE_CELL, Tree, WATER_LEVEL};
+use crate::generate::{self, Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::hash01;
 use crate::{Block, ChunkPos, DAY, Sim, Sound, TICK, World};
@@ -74,11 +74,6 @@ pub struct Lodge {
     stack: Vec<IVec3>,
 }
 
-/// The y of the highest block of the water in or by a column. All that's about lodges goes by this.
-fn level(_seed: u32, _x: i32, _z: i32) -> i32 {
-    WATER_LEVEL
-}
-
 /// How much farther they'd go for a tree they like best.
 fn dislikes(species: Species) -> f32 {
     match species {
@@ -102,7 +97,7 @@ fn trees_around(seed: u32, middle: IVec3) -> (Vec<IVec3>, usize) {
         if far > FELLS as f32 || far + dislikes > BOTHERS || up > 8 {
             continue;
         }
-        let wet = |dx: i32, dz: i32| generate::ground(seed, p.x + dx, p.z + dz) < level(seed, p.x + dx, p.z + dz);
+        let wet = |dx: i32, dz: i32| generate::is_wet(seed, p.x + dx, p.z + dz);
         let by_water = (1..=3).any(|i| {
             let d = FROM_WATER * i / 3;
             [(d, 0), (-d, 0), (0, d), (0, -d), (d, d), (-d, -d), (d, -d), (-d, d)].iter().any(|d| wet(d.0, d.1))
@@ -137,8 +132,11 @@ impl Lodge {
 
     /// One in a column, if it's a good place.
     fn at(seed: u32, x: i32, z: i32) -> Option<Self> {
-        let middle = IVec3::new(x, level(seed, x, z) + 1, z);
-        let depth = |p: IVec3| middle.y - 1 - generate::ground(seed, p.x, p.z);
+        let level = generate::level(seed, x, z);
+        let middle = IVec3::new(x, level + 1, z);
+        // Where a river steps down or up isn't good.
+        let uneven = |p: IVec3| generate::is_wet(seed, p.x, p.z) && generate::level(seed, p.x, p.z) != level;
+        let depth = |p: IVec3| if uneven(p) { -1 } else { level - generate::ground(seed, p.x, p.z) };
         if !(2..=4).contains(&depth(middle)) {
             return None;
         }
@@ -229,7 +227,11 @@ impl Lodge {
         let (out, side) = (self.out.as_vec3(), Vec3::new(-self.out.z as f32, 0.0, self.out.x as f32));
         let middle = self.middle.as_vec3() + Vec3::new(0.5, GAP, 0.5);
         let outside = middle + out * OUTSIDE as f32;
-        let end = if to_pile { outside - Vec3::Y * 2.9 + side * 0.9 } else { outside + Vec3::Y * -0.46 };
+        let end = if to_pile {
+            outside - Vec3::Y * 2.9 + side * 0.9 + out * (habit - 0.5) * 1.6
+        } else {
+            outside + Vec3::Y * -0.46
+        };
         [
             middle - out * 0.65 + side * (habit - 0.5) * 2.0,
             middle + out,
@@ -607,11 +609,11 @@ impl Sim {
             den.to_pile = wants_pile;
         }
         let target = match () {
-            _ if den.to_pile && (wants_pile || den.far > end - 0.05 && den.wait > -EATS) => end,
+            _ if den.to_pile && wants_pile => end,
             _ if leaves && !den.to_pile => end,
             _ => 0.0,
         };
-        if den.to_pile && den.far >= end - 0.05 && den.wait < -EATS && !scared {
+        if den.to_pile && den.far >= end - 0.05 && den.wait < -EATS - end / SWIMS && !scared {
             // It's been long enough. It goes back.
             den.wait = RESTS.0 + (RESTS.1 - RESTS.0) * hash01(self.ticks, animal.pos.x as i32, 0);
         }
@@ -704,6 +706,16 @@ impl Sim {
             return Some(Vec3::ZERO);
         }
         let speed = if flees { animal.kind.speed() } else { 2.0 };
+        // Around the lodge, if that's in the way.
+        let (out, from) = (lodge.out.as_vec3(), (animal.pos.xz() - lodge.xz()).extend(0.0).xzy());
+        let side = Vec3::new(-out.z, 0.0, out.x);
+        let (ahead, aside) = (from.dot(out), from.dot(side));
+        let around = side * 6.5_f32.copysign(aside);
+        let to = match () {
+            _ if ahead > 4.0 || from.length() > 16.0 => to,
+            _ if aside.abs() < 5.5 && ahead > -6.0 => out * ahead + around - from,
+            _ => out * 5.0 + around - from,
+        };
         Some(animal.walk_around(to, speed))
     }
 

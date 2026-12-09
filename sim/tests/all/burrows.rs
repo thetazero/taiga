@@ -48,8 +48,8 @@ fn animals_sleep_at_their_hours() {
         add(&mut sim, kind);
         let animal = &mut sim.animals.all[0];
         animal.food = 0.95;
-        // Wolves keep their distance.
-        animal.pos.x += 22.0;
+        // Wolves keep their distance. Not into the water on the other side.
+        animal.pos.x -= 14.0 + 36.0;
         animal.previous_pos = animal.pos;
         wait(&mut sim, 5);
         assert_eq!(sim.animals.all[0].asleep, asleep, "{kind:?} {time}");

@@ -7,6 +7,7 @@ use crate::climate::Weather;
 use crate::generate::{self, TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::land::generate_on;
+use crate::rivers;
 use crate::{Block, Drop, Player, Sim, Sled, World};
 use glam::{IVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,7 +34,7 @@ type Xz = (i32, i32);
 impl Block {
     fn is_ground(self) -> bool {
         use Block::*;
-        matches!(self, Stone | Gravel | Clay | RockSalt | Soil) || self.is_soft_ground()
+        matches!(self, Stone | Gravel | Clay | RockSalt | Soil) || self.is_spring() || self.is_soft_ground()
     }
 
     /// What animals and time turn into each other.
@@ -101,6 +102,11 @@ impl<'a> View<'a> {
     /// The y of the highest ground in a column, as it was generated.
     fn ground(&mut self, (x, z): Xz) -> i32 {
         (0..HEIGHT).rev().find(|&y| self.land(IVec3::new(x, y, z)).is_ground()).unwrap_or(0)
+    }
+
+    /// Whether there's water on ground this high, as it was generated.
+    fn is_wet(&mut self, (x, z): Xz, ground: i32) -> bool {
+        self.land(IVec3::new(x, ground + 1, z)).is_water()
     }
 
     /// Whether the player put this here, rather than an animal, the weather or time.
@@ -192,6 +198,8 @@ pub struct House {
     columns: BTreeMap<Xz, Column>,
     /// The ground here and around it, as it was generated.
     ground: BTreeMap<Xz, i32>,
+    /// Where that was under water.
+    wet: HashSet<Xz>,
     /// How many trees there are around it, in as much land as could have one.
     wooded: f32,
 }
@@ -203,6 +211,7 @@ impl House {
         let mut view = View::new(&sim.world);
         let burrowed = burrowed(sim);
         let ground: BTreeMap<_, _> = square(min, max, AROUND).map(|c| (c, view.ground(c))).collect();
+        let wet = ground.iter().filter(|&(&c, &y)| view.is_wet(c, y)).map(|(&c, _)| c).collect();
         let trees = ground.iter().filter(|&(&(x, z), &y)| {
             let mut log = |up| view.land(IVec3::new(x, y + up, z)).is_log();
             log(1) && log(2)
@@ -266,7 +275,7 @@ impl House {
         for c in square(min, max, 0).filter(|c| !outside.contains(c)) {
             columns.entry(c).or_insert(Column { ground: ground[&c], cells: BTreeMap::new() });
         }
-        Self { min, max, columns, ground, wooded }
+        Self { min, max, columns, ground, wet, wooded }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -319,8 +328,11 @@ impl House {
         let reach = radius + size + AROUND + 1;
         let width = 2 * reach + 1;
         let corner = (near.0 - reach, near.1 - reach);
-        let grounds: Vec<i32> =
-            (0..width * width).map(|i| generate::ground(seed, corner.0 + i % width, corner.1 + i / width)).collect();
+        // How high it is, and whether that's under water.
+        let grounds: Vec<(i32, bool)> = (0..width * width)
+            .map(|i| (corner.0 + i % width, corner.1 + i / width))
+            .map(|(x, z)| (generate::ground(seed, x, z), generate::is_wet(seed, x, z)))
+            .collect();
         let ground = |(x, z): Xz| grounds[((z - corner.1) * width + x - corner.0) as usize];
         // Cells that trees grow in.
         let cell = |c: Xz| (c.0.div_euclid(TREE_CELL), c.1.div_euclid(TREE_CELL));
@@ -330,12 +342,21 @@ impl House {
         let mut view = View::new(world);
         let taken: HashSet<Xz> =
             world.changes().filter(|&(p, b)| view.is_made(p, b)).map(|(p, _)| (p.x, p.z)).collect();
+        let springs = rivers::places(seed, near.0, near.1).springs;
 
         let every = |n: usize| n.div_ceil(SAMPLES).max(1);
-        let house: Vec<_> =
-            self.columns.iter().step_by(every(self.columns.len())).map(|(c, l)| (*c, l.ground)).collect();
-        let around: Vec<_> = self.ground.iter().step_by(every(self.ground.len())).map(|(c, y)| (*c, *y)).collect();
-        let is_wet = |y: i32| y < WATER_LEVEL;
+        let house: Vec<_> = self
+            .columns
+            .iter()
+            .step_by(every(self.columns.len()))
+            .map(|(c, l)| (*c, (l.ground, self.wet.contains(c))))
+            .collect();
+        let around: Vec<_> = self
+            .ground
+            .iter()
+            .step_by(every(self.ground.len()))
+            .map(|(c, y)| (*c, (*y, self.wet.contains(c))))
+            .collect();
         let lowest = self.columns.values().filter_map(|c| c.cells.keys().next()).min().copied().unwrap_or(HEIGHT);
 
         let mut spots = Vec::new();
@@ -343,7 +364,7 @@ impl House {
         for (x, z) in square((-steps, -steps), (steps, steps), 0).map(|(x, z)| (x * STEP, z * STEP)) {
             let far = (x as f32).hypot(z as f32);
             let at = (near.0 + x, near.1 + z);
-            if far > radius as f32 || ground(at) < WATER_LEVEL - 2 {
+            if far > radius as f32 || ground(at).0 < generate::level(seed, at.0, at.1) - 2 {
                 continue;
             }
             let half = (size / 2 + AROUND) / TREE_CELL;
@@ -351,21 +372,26 @@ impl House {
             let wooded = cells.filter(|c| trees.contains(c)).count() as f32 / (2 * half + 1).pow(2) as f32;
             for turns in 0..4 {
                 let mut spot = Spot { at, turns, wooded, ..Spot::default() };
-                if house.iter().any(|&(c, _)| taken.contains(&self.to(&spot, c))) {
+                let has_spring = springs.iter().any(|s| {
+                    let (dx, dz) = ((s.x - at.0).abs(), (s.z - at.1).abs());
+                    dx.max(dz) <= size / 2 + 2
+                });
+                if has_spring || house.iter().any(|&(c, _)| taken.contains(&self.to(&spot, c))) {
                     continue;
                 }
                 let under: Vec<_> = house.iter().map(|&(c, was)| (ground(self.to(&spot, c)), was)).collect();
                 let beside: Vec<_> = around.iter().map(|&(c, was)| (ground(self.to(&spot, c)), was)).collect();
-                let mut ups: Vec<_> = under.iter().map(|(is, was)| is - was).collect();
+                let mut ups: Vec<_> = under.iter().map(|(is, was)| is.0 - was.0).collect();
                 ups.sort_unstable();
                 spot.up = ups[ups.len() / 2];
-                let share = |of: &[(i32, i32)], f: &dyn Fn(i32, i32) -> f32| {
+                type Ground = (i32, bool);
+                let share = |of: &[(Ground, Ground)], f: &dyn Fn(Ground, Ground) -> f32| {
                     of.iter().map(|&(is, was)| f(is, was)).sum::<f32>() / of.len() as f32
                 };
-                let off = |is: i32, was: i32| (is - was - spot.up).abs().min(8) as f32;
-                let wet = |is: i32, was: i32| f32::from(u8::from(is_wet(is) != is_wet(was)));
+                let off = |is: Ground, was: Ground| (is.0 - was.0 - spot.up).abs().min(8) as f32;
+                let wet = |is: Ground, was: Ground| f32::from(u8::from(is.1 != was.1));
                 let uneven = share(&under, &off);
-                let floods = lowest > WATER_LEVEL && lowest + spot.up <= WATER_LEVEL;
+                let floods = lowest > WATER_LEVEL && lowest + spot.up <= generate::level(seed, at.0, at.1);
                 spot.cost = 4.0 * uneven
                     + share(&beside, &off)
                     + 20.0 * share(&under, &wet)
@@ -374,7 +400,7 @@ impl House {
                     + if floods { 5.0 } else { 0.0 }
                     + far / 1000.0;
                 spot.uneven = uneven;
-                spot.water = share(&beside, &|is, _| f32::from(u8::from(is_wet(is))));
+                spot.water = share(&beside, &|is, _| f32::from(u8::from(is.1)));
                 spots.push(spot);
             }
         }
@@ -403,8 +429,7 @@ impl House {
 
     /// How much of the land around it is under water, and how wooded it is.
     pub fn surroundings(&self) -> (f32, f32) {
-        let wet = self.ground.values().filter(|&&y| y < WATER_LEVEL).count();
-        (wet as f32 / self.ground.len() as f32, self.wooded)
+        (self.wet.len() as f32 / self.ground.len() as f32, self.wooded)
     }
 
     /// What to change about land before the house is put on it: make the ground fit, and remove trees in the way.
@@ -412,8 +437,7 @@ impl House {
         let mut view = View::new(world);
         let house: HashMap<Xz, i32> =
             self.columns.iter().map(|(&c, column)| (self.to(spot, c), column.ground + spot.up)).collect();
-        let wet_before: HashSet<Xz> =
-            self.ground.iter().filter(|&(_, &y)| y < WATER_LEVEL).map(|(&c, _)| self.to(spot, c)).collect();
+        let wet_before: HashSet<Xz> = self.wet.iter().map(|&c| self.to(spot, c)).collect();
         // The lowest and the highest that the ground may be: level next to the house, then a block up or down for each
         // block away from it.
         let mut bounds: HashMap<Xz, (i32, i32)> = HashMap::default();
@@ -428,10 +452,15 @@ impl House {
         let mut regraded = HashSet::default();
         for (&(x, z), &(low, high)) in &bounds {
             let is = view.ground((x, z));
+            let wet = view.is_wet((x, z), is);
+            // Springs stay.
+            if view.land(IVec3::new(x, is, z)).is_spring() {
+                continue;
+            }
             let becomes = match house.get(&(x, z)) {
                 Some(&y) => y,
                 // By the water, as it was.
-                None if is < WATER_LEVEL && wet_before.contains(&(x, z)) => is,
+                None if wet && wet_before.contains(&(x, z)) => is,
                 None if low > high => (low + high) / 2,
                 None => is.clamp(low, high),
             };
@@ -441,7 +470,7 @@ impl House {
                 let (top, under) = (view.land(at(is)), view.land(at(is - 1)));
                 let under = if under.is_ground() { under } else { Block::Dirt };
                 // What's on the bottom of a lake isn't what's on land.
-                let top = if is < WATER_LEVEL && becomes >= WATER_LEVEL { Block::Dirt } else { top };
+                let top = if wet && becomes >= generate::level(world.seed(), x, z) { Block::Dirt } else { top };
                 for y in is..becomes {
                     edits.insert(at(y), under);
                 }

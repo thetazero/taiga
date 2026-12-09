@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use taiga_sim::block::THIN_LOG;
 use taiga_sim::chunk::HEIGHT;
-use taiga_sim::generate::{self, Species, TREE_CELL, WATER_LEVEL};
+use taiga_sim::generate::{self, Species, TREE_CELL};
 use taiga_sim::{Block, ChunkPos};
 
 /// How far you can see, in blocks.
@@ -221,13 +221,13 @@ pub fn color(block: Block) -> [u8; 4] {
     [r, g, b, if block == Block::Water { 0 } else { 255 }]
 }
 
-/// The color of water over this bottom, and which of `DEPTHS` it's like.
-pub fn water(bottom: i32, block: Block) -> [u8; 4] {
+/// The color of water this deep over a bottom, and which of `DEPTHS` it's like.
+pub fn water(deep: i32, block: Block) -> [u8; 4] {
     let [r, g, b, _] = match (block, textures::dark_water()) {
         (Block::Peat, [r, g, b]) => [r, g, b, 0],
         _ => color(Block::Water),
     };
-    let depth = match WATER_LEVEL - bottom {
+    let depth = match deep {
         ..=2 => 0,
         3..=5 => 1,
         _ => 2,
@@ -265,8 +265,9 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
                 return Cell { top: (tree.y + 1) as f32 + tree.height as f32 * 0.75, color };
             }
             let (y, block) = generate::top(seed, x, z);
-            if y < WATER_LEVEL {
-                Cell { top: WATER_LEVEL as f32 + 0.875, color: water(y, block) }
+            let level = generate::level(seed, x, z);
+            if y < level {
+                Cell { top: level as f32 + 0.875, color: water(level - y, block) }
             } else {
                 Cell { top: (y + 1) as f32, color: color(block) }
             }

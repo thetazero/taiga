@@ -1,12 +1,12 @@
 use crate::common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::generate::{WATER_LEVEL, ground};
+use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Vec3) {
-    let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3;
+    let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3 && level(1, x, z) == WATER_LEVEL;
     let dry = |x: i32, z: i32| (WATER_LEVEL..WATER_LEVEL + 2).contains(&ground(1, x, z));
     let mut places = (-60..60).flat_map(|x| (-60..60).map(move |z| (x * 8, z * 8)));
     let (x, z) = places
@@ -198,16 +198,18 @@ fn beavers_stay_in_their_lodge_in_winter() {
     for _ in 0..20 * 60 {
         tick(&mut sim);
     }
-    let mut left = false;
+    let (mut left, mut back) = (false, false);
     for _ in 0..300 * 60 {
         sim.time = 9.5 * DAY;
         tick(&mut sim);
         let pos = sim.animals.all[0].pos;
         left |= pos.y < middle.y - 1.0;
+        back |= left && pos.y > middle.y - 0.1;
         // In the room, or under the ice.
         assert!(pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1, "{pos} {middle}");
     }
     assert!(left, "it never went to eat");
+    assert!(back, "it never went back");
 }
 
 #[test]
@@ -247,4 +249,21 @@ fn beavers_fell_trees_in_autumn() {
     let t = l.felled.get(before).expect("it felled one");
     assert!(fell && l.pile > 1.0);
     assert_eq!(sim.world.at(IVec3::new(t.x, ground(1, t.x, t.y) + 1, t.y)), Some(Block::Stump));
+}
+
+#[test]
+fn beavers_get_around_their_lodge() {
+    for (back, aside) in [(-5, 0), (-3, 4), (-3, -4), (0, 5)] {
+        let (mut sim, i) = lodge(9.5, 30.0);
+        let l = &sim.animals.ecology.lodges.all[i];
+        let (middle, side) = (l.middle.as_vec3(), IVec3::new(-l.out.z, 0, l.out.x));
+        let p = l.middle + l.out * back + side * aside;
+        let y = (0..8).find(|y| !sim.world.at(p + IVec3::Y * *y).unwrap().is_solid()).unwrap();
+        sim.animals.all[0] = Animal::at(Kind::Beaver, (p + IVec3::Y * y).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
+        for _ in 0..50 * 60 {
+            tick(&mut sim);
+        }
+        let pos = sim.animals.all[0].pos;
+        assert!(pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1, "{back} {aside}: {pos} {middle}");
+    }
 }

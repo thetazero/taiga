@@ -2,7 +2,7 @@
 //! again.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::generate::{self, WATER_LEVEL};
+use crate::generate::{self};
 use crate::{Block, ChunkPos, DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -122,7 +122,7 @@ impl World {
         let on = self.at(top + IVec3::Y)?;
         let natural = (0..8).all(|dy| !self.is_placed(top + IVec3::Y * dy));
         let open = (!on.is_solid() || on.is_snow()) && !on.is_water() && !on.is_campfire();
-        (y > WATER_LEVEL && natural && open && self.at(top)?.is_diggable()).then_some(y)
+        (y > self.level(p.x, p.z) && natural && open && self.at(top)?.is_diggable()).then_some(y)
     }
 
     /// The way that a burrow dug from a column could go.
@@ -139,7 +139,7 @@ impl World {
                 y -= 1;
             }
             let p = p.with_y(y);
-            let solid = ground >= y && y > WATER_LEVEL && self.at(p - IVec3::Y)?.is_solid();
+            let solid = ground >= y && y > self.level(p.x, p.z) && self.at(p - IVec3::Y)?.is_solid();
             let soft = |y: i32| y > ground || self.at(p.with_y(y)).is_some_and(Block::is_diggable);
             // Also over where it goes down.
             if !solid || !(y..=y + kind.headroom()).all(soft) {
