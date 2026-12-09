@@ -1,21 +1,25 @@
 //! Plays what there is to hear in the sim, if there's something to play it on.
 
-use crate::mixer::{FIRES, Message, Mixer, Play, Scene};
-use crate::sounds::{Library, RATE, Random, loudness};
+use crate::mixer::{FIRES, Message, Mixer, Play, Scene, WATERS};
+use crate::sounds::{Library, RATE, Random, VARIANTS, loudness};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use glam::{IVec3, Vec3};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use taiga_sim::Sim;
+use taiga_sim::{Sim, Sound};
 
 /// How many messages may wait. If nothing plays them anymore, more are dropped.
 const MESSAGES: usize = 256;
 /// Fires farther than this aren't heard.
 const FIRE_REACH: f32 = 16.0;
+/// Ticks between looking for running water.
+const WATER_TICKS: u32 = 20;
 
 pub struct Audio {
     library: Library,
     random: Random,
+    waters: [Option<(IVec3, f32)>; WATERS],
+    until_water: u32,
     /// Nothing if there's nothing to play it on.
     output: Option<(cpal::Stream, SyncSender<Message>)>,
 }
@@ -24,7 +28,7 @@ impl Audio {
     pub fn new() -> Self {
         let library = Library::new();
         let output = open(&library).inspect_err(|error| eprintln!("No sound: {error}")).ok();
-        Self { library, random: Random::new(1), output }
+        Self { library, random: Random::new(1), waters: [None; WATERS], until_water: 0, output }
     }
 
     fn tell(&self, message: Message) {
@@ -36,6 +40,10 @@ impl Audio {
 
     /// After each tick: play what made a sound.
     pub fn play(&mut self, sim: &Sim) {
+        self.until_water = self.until_water.checked_sub(1).unwrap_or(WATER_TICKS);
+        if self.until_water == 0 {
+            self.waters = nearest(sim.world.running_water(sim.player.pos), sim.player.eye(1.0));
+        }
         for message in noises(sim, &self.library, &mut self.random) {
             self.tell(Message::Play(message));
         }
@@ -43,7 +51,7 @@ impl Audio {
 
     /// Each frame.
     pub fn update(&self, sim: &Sim, volume: f32) {
-        self.tell(Message::Scene(scene(sim, volume)));
+        self.tell(Message::Scene(Scene { waters: self.waters, ..scene(sim, volume) }));
     }
 }
 
@@ -66,19 +74,23 @@ fn noises(sim: &Sim, library: &Library, random: &mut Random) -> Vec<Play> {
     plays
 }
 
+fn distance(p: IVec3, ears: Vec3) -> f32 {
+    (p.as_vec3() + 0.5).distance(ears)
+}
+
+fn nearest<const N: usize>(mut all: Vec<(IVec3, f32)>, ears: Vec3) -> [Option<(IVec3, f32)>; N] {
+    all.sort_by(|a, b| distance(a.0, ears).total_cmp(&distance(b.0, ears)));
+    std::array::from_fn(|i| all.get(i).copied())
+}
+
 fn scene(sim: &Sim, volume: f32) -> Scene {
     let ears = sim.player.eye(1.0);
-    let middle = |p: IVec3| p.as_vec3() + 0.5;
-    let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, middle(p).distance(ears))).collect();
-    near.retain(|f| f.1 < FIRE_REACH && sim.flames(f.0) > 0.0);
-    near.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let mut fires = [None; FIRES];
-    for (slot, (p, _)) in fires.iter_mut().zip(near) {
-        *slot = Some((p, sim.flames(p)));
-    }
+    let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, sim.flames(p))).collect();
+    near.retain(|f| distance(f.0, ears) < FIRE_REACH && f.1 > 0.0);
+    let fires = nearest(near, ears);
     let weather = sim.weather().at(sim.player.pos);
     let (wind, rain, under_roof) = (weather.wind, weather.rain, sim.is_under_roof());
-    Scene { ears, yaw: sim.player.yaw, wind, rain, under_roof, fires, volume }
+    Scene { ears, yaw: sim.player.yaw, wind, rain, under_roof, fires, volume, ..Scene::default() }
 }
 
 fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String> {
@@ -87,7 +99,7 @@ fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String
     let (sender, receiver) = sync_channel(MESSAGES);
     let format = config.sample_format();
     let config: StreamConfig = config.into();
-    let mixer = Mixer::new(config.sample_rate as f32, library.fire.clone());
+    let mixer = Mixer::new(config.sample_rate as f32, library.fire.clone(), library.water.clone());
     let stream = match format {
         SampleFormat::F32 => start::<f32>(&device, config, mixer, receiver),
         SampleFormat::F64 => start::<f64>(&device, config, mixer, receiver),
@@ -134,7 +146,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     let library = Library::new();
     let save = |name: &str, scene: Scene, seconds: f32, plays: Vec<Play>| {
-        let mut mixer = Mixer::new(RATE, library.fire.clone());
+        let mut mixer = Mixer::new(RATE, library.fire.clone(), library.water.clone());
         mixer.tell(Message::Scene(scene));
         // Let the wind settle.
         (0..RATE as usize * 4).for_each(|_| _ = mixer.frame());
@@ -145,13 +157,21 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     let calm = Scene { volume: 1.0, ..Scene::default() };
     for sound in crate::sounds::all() {
         let (gain, reach) = loudness(sound);
-        let samples = library.get(sound, 0);
-        let seconds = samples.len() as f32 / RATE + 0.1;
         let name = format!("{sound:?}").to_lowercase().replace('(', "-").replace(')', "");
-        save(&name, calm, seconds, vec![Play { samples, at: Vec3::NEG_Z, gain, reach, pitch: 1.0 }])?;
+        // Songs differ the most.
+        let variants = if sound == Sound::Song { VARIANTS } else { 1 };
+        for i in 0..variants {
+            let samples = library.get(sound, i);
+            let seconds = samples.len() as f32 / RATE + 0.1;
+            let name = if i > 0 { format!("{name}-{}", i + 1) } else { name.clone() };
+            save(&name, calm, seconds, vec![Play { samples, at: Vec3::NEG_Z, gain, reach, pitch: 1.0 }])?;
+        }
     }
     let mut fires = [None; FIRES];
     fires[0] = Some((IVec3::new(0, -1, -2), 1.0));
+    let mut waters = [None; WATERS];
+    waters[0] = Some((IVec3::new(0, -1, -2), 1.0));
+    save("scene-water", Scene { waters, ..calm }, 12.0, vec![])?;
     save("scene-calm", calm, 10.0, vec![])?;
     save("scene-storm", Scene { wind: 1.0, ..calm }, 15.0, vec![])?;
     save("scene-rain", Scene { rain: 1.0, ..calm }, 10.0, vec![])?;
@@ -186,7 +206,13 @@ mod tests {
     #[test]
     fn it_works_without_a_device() {
         let sim = Sim::new(1, 2);
-        let mut audio = Audio { library: Library::new(), random: Random::new(1), output: None };
+        let mut audio = Audio {
+            library: Library::new(),
+            random: Random::new(1),
+            waters: [None; WATERS],
+            until_water: 0,
+            output: None,
+        };
         audio.play(&sim);
         audio.update(&sim, 1.0);
     }

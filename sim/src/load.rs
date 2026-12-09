@@ -32,6 +32,7 @@ impl Item {
             Item::Hatchet | Item::Shovel | Item::Hoe => 0.7,
             Item::Pick => 1.3,
             Item::Spear => 0.5,
+            Item::FishingRod => 0.15,
             Item::Sled => 5.0,
             Item::Keel | Item::Seat => 0.5,
             Item::Ribs => 0.2,

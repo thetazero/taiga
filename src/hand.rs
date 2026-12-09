@@ -1,5 +1,6 @@
 //! The player's arms, and what's in their hands.
 
+use crate::fishing;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box, torch_boxes};
 use crate::models::Model;
@@ -24,6 +25,9 @@ const SPEAR: Vec3 = Vec3::new(-0.3, 0.6, -0.75);
 const STAB: Vec3 = Vec3::new(-0.45, 0.2, -1.0);
 const STAB_REACH: f32 = 0.4;
 const SPEAR_GRIP: f32 = 1.15;
+
+/// Which way a fishing rod points.
+const ROD: Vec3 = Vec3::new(-0.3, 0.55, -0.8);
 
 /// How far up its stick a torch is held, and how much smaller it's drawn.
 const GRIP: f32 = 0.14;
@@ -78,6 +82,16 @@ pub fn torch_tips(sim: &Sim, t: f32) -> Vec<Vec3> {
     tips
 }
 
+/// The tip of the fishing rod in the player's hand, as seen from the eye.
+pub fn rod_tip(sim: &Sim, t: f32) -> Vec3 {
+    let (hand, turn) = swung(sim.hands.swing(t));
+    hand + turn * rod_pose() * Vec3::Y * fishing::TIP
+}
+
+fn rod_pose() -> Mat3 {
+    Mat3::from_quat(Quat::from_rotation_arc(Vec3::Y, ROD.normalize()))
+}
+
 /// Leaning forward and in.
 fn torch_pose() -> Mat3 {
     rotate_x(-12.0) * Mat3::from_rotation_z(0.15)
@@ -124,6 +138,9 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
         let way = SPEAR.normalize().lerp(STAB.normalize(), stab).lerp(READY.normalize(), aim);
         let pose = Quat::from_rotation_arc(Vec3::Y, way.normalize());
         spear::paint(out, lit, |p| hand + pose * (p + Vec3::Y * SPEAR_GRIP));
+    } else if held == Some(Item::FishingRod) {
+        let pose = turn * rod_pose();
+        fishing::paint_rod(out, lit, |p| hand + pose * p);
     } else if let Some(item) = held {
         let model = Model::of(item);
         let is_long = (item.durability().is_some() && item.worn_in().is_none()) || item == Item::Stick;

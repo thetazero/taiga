@@ -10,6 +10,7 @@ mod drops;
 mod falling;
 mod far;
 mod figure;
+mod fishing;
 mod flakes;
 mod flames;
 mod flow;

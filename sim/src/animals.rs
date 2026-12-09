@@ -1,13 +1,14 @@
 //! Animals near the player: deer and hares to hunt, rats, chipmunks, birds, fish, beavers, wolves that hunt deer, hares and
-//! the player, and bears that hunt deer and don't like company. `ecology` has those farther away.
+//! the player, owls and eagles, and bears that hunt deer and don't like company. `ecology` has those farther away.
 
-use crate::birds::{Flight, UNTIL_FLIGHT};
+use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, STEP};
 use crate::burrows::Burrow;
 use crate::climate::{Season, season};
 use crate::ecology::{BERRIES, EATS_BARK as HUNGRY_FOR_BARK, Ecology, HUNGRY, PECKISH, PLANT, Roamer, TREE};
-use crate::ecology::{bear_appetite, bear_hunts, bear_is_desperate, feast};
+use crate::ecology::{appetite, bear_hunts, bear_is_desperate, feast};
 use crate::food::{Batch, Holder};
+use crate::geese::Flock;
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
@@ -15,6 +16,7 @@ use crate::lodges::Den;
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
+use crate::young::Life;
 use crate::{Block, Boat, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::VecDeque;
@@ -62,9 +64,6 @@ const CROP_FEEDS: f32 = 0.1;
 /// The same for a plant and for the bark of a tree.
 const EATS_PLANT: f32 = 2.5;
 const EATS_BARK: f32 = 8.0;
-/// With this much food in it, an animal doesn't eat.
-const FULL: f32 = 0.97;
-const BEAVER_FULL: f32 = 0.85;
 /// Seconds that it tries to get to something to eat, and after it ate, until it looks for more.
 const MEAL: f32 = 20.0;
 const LOOKS: f32 = 1.5;
@@ -75,6 +74,10 @@ const GROWLS: f32 = 18.0;
 /// Seconds between growls of a wolf, and between howls: the least and the most.
 const GROWL_INTERVAL: (f32, f32) = (2.5, 6.0);
 const HOWL_INTERVAL: (f32, f32) = (12.0, 30.0);
+/// About how many seconds pass between huffs of a bear, grunts of a deer, and its calls in autumn.
+const HUFFS: f32 = 15.0;
+const GRUNTS: f32 = 40.0;
+const BELLOWS: f32 = 45.0;
 /// How far a wolf gets with a step that's heard, in blocks.
 const WOLF_STRIDE: f32 = 1.5;
 /// Seconds between the sounds of a wolf gnawing.
@@ -110,10 +113,14 @@ pub enum Kind {
     Bear,
     Perch,
     Beaver,
+    Owl,
+    Eagle,
+    Songbird,
+    Goose,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Hare,
         Kind::Rat,
         Kind::Deer,
@@ -124,6 +131,10 @@ impl Kind {
         Kind::Bear,
         Kind::Perch,
         Kind::Beaver,
+        Kind::Owl,
+        Kind::Eagle,
+        Kind::Songbird,
+        Kind::Goose,
     ];
 
     pub fn name(self) -> &'static str {
@@ -138,6 +149,10 @@ impl Kind {
             Kind::Bear => "bear",
             Kind::Perch => "perch",
             Kind::Beaver => "beaver",
+            Kind::Owl => "owl",
+            Kind::Eagle => "eagle",
+            Kind::Songbird => "songbird",
+            Kind::Goose => "goose",
         }
     }
 
@@ -152,7 +167,11 @@ impl Kind {
             Kind::Grouse => (0.4, 0.6),
             // Taller than they look, so that they can be hit, also on top of snow.
             Kind::Rat | Kind::Chipmunk | Kind::Jay => (0.4, 0.5),
+            Kind::Songbird => (0.3, 0.4),
             Kind::Beaver => (0.5, 0.8),
+            Kind::Owl => (0.5, 0.8),
+            Kind::Eagle => (0.6, 0.9),
+            Kind::Goose => (0.6, 0.9),
             Kind::Perch => (0.4, 0.4),
             Kind::Deer => (0.8, 1.5),
             Kind::Wolf => (0.6, 0.9),
@@ -164,8 +183,12 @@ impl Kind {
         match self {
             Kind::Hare => 8.0,
             Kind::Grouse => 6.0,
+            Kind::Owl => 10.0,
+            Kind::Eagle => 14.0,
             Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Perch => 4.0,
+            Kind::Songbird => 2.0,
             Kind::Beaver => 18.0,
+            Kind::Goose => 10.0,
             Kind::Deer => 45.0,
             Kind::Wolf => 50.0,
             Kind::Bear => 120.0,
@@ -177,10 +200,12 @@ impl Kind {
         match self {
             // It's as cold as the water.
             Kind::Perch => 0.0,
+            Kind::Songbird => 0.1,
             Kind::Jay | Kind::Chipmunk => 0.3,
             Kind::Rat => 0.6,
             Kind::Grouse => 1.5,
-            Kind::Hare => 3.0,
+            Kind::Owl => 2.0,
+            Kind::Hare | Kind::Eagle | Kind::Goose => 3.0,
             Kind::Beaver => 10.0,
             Kind::Wolf => 20.0,
             Kind::Deer => 40.0,
@@ -188,16 +213,16 @@ impl Kind {
         }
     }
 
-    /// Given how well fed it is: a fat bear has a lot more. A jay is too small to have any worth taking.
+    /// Given how fat it is: a fat bear has a lot more. Jays and songbirds are too small to have any worth taking.
     fn meat(self, food: f32) -> (Item, u32) {
         let (meat, count) = match self {
-            Kind::Hare | Kind::Grouse => (Meat::Game, 1),
-            Kind::Jay => (Meat::Game, 0),
+            Kind::Hare | Kind::Grouse | Kind::Owl | Kind::Eagle => (Meat::Game, 1),
+            Kind::Jay | Kind::Songbird => (Meat::Game, 0),
             Kind::Rat => (Meat::Rat, 1),
             Kind::Chipmunk => (Meat::Chipmunk, 1),
             Kind::Perch => (Meat::Fish, 1),
-            Kind::Deer => (Meat::Game, 4),
-            Kind::Wolf | Kind::Beaver => (Meat::Game, 2),
+            Kind::Deer => (Meat::Game, 3 + (food * 2.0).round() as u32),
+            Kind::Wolf | Kind::Beaver | Kind::Goose => (Meat::Game, 2),
             Kind::Bear => (Meat::Game, 3 + (food * 7.0).round() as u32),
         };
         (Item::Meat(meat, Cure::Raw), count)
@@ -207,6 +232,7 @@ impl Kind {
     fn skin(self) -> (Item, u32) {
         match self {
             Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => (Item::Hide, 0),
+            Kind::Owl | Kind::Eagle | Kind::Songbird | Kind::Goose => (Item::Hide, 0),
             Kind::Hare | Kind::Wolf => (Item::Hide, 1),
             Kind::Deer => (Item::Hide, 2),
             Kind::Beaver => (Item::Fur, 1),
@@ -220,7 +246,7 @@ impl Kind {
     }
 
     /// Whether it fights back.
-    fn fights(self) -> bool {
+    pub(crate) fn fights(self) -> bool {
         matches!(self, Kind::Wolf | Kind::Bear)
     }
 
@@ -234,6 +260,11 @@ impl Kind {
             Kind::Wolf => 7.6,
             Kind::Grouse => 11.0,
             Kind::Jay => 9.0,
+            // Faster than what they hunt.
+            Kind::Owl => 11.0,
+            Kind::Eagle => 13.0,
+            Kind::Songbird => 8.0,
+            Kind::Goose => 12.0,
             // So it can be run from, but not in snow.
             Kind::Bear => 6.8,
             Kind::Perch => 4.5,
@@ -251,7 +282,7 @@ impl Kind {
     pub(crate) fn sleeps(self, hour: f32, habit: f32) -> bool {
         let hour = hour - habit * 1.5;
         match self {
-            Kind::Rat | Kind::Wolf => (7.0..17.0).contains(&hour),
+            Kind::Rat | Kind::Wolf | Kind::Owl => (7.0..17.0).contains(&hour),
             _ => !(5.0..21.0).contains(&hour),
         }
     }
@@ -259,12 +290,12 @@ impl Kind {
     /// How far off it notices the player, of what a deer does.
     pub(crate) fn wary(self) -> f32 {
         match self {
-            Kind::Hare | Kind::Jay | Kind::Beaver => 0.7,
+            Kind::Hare | Kind::Jay | Kind::Beaver | Kind::Owl | Kind::Goose => 0.7,
             // Grouse sit tight.
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse => 0.4,
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Songbird => 0.4,
             // Who wades in with a spear gets close enough.
             Kind::Perch => 0.3,
-            Kind::Deer | Kind::Wolf | Kind::Bear => 1.0,
+            Kind::Deer | Kind::Wolf | Kind::Bear | Kind::Eagle => 1.0,
         }
     }
 
@@ -273,6 +304,7 @@ impl Kind {
         match self {
             Kind::Hare => 0.02,
             Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => 0.02,
+            Kind::Owl | Kind::Eagle | Kind::Songbird | Kind::Goose => 0.02,
             Kind::Deer => 0.06,
             Kind::Beaver => 0.04,
             Kind::Wolf => 0.035,
@@ -302,6 +334,11 @@ pub struct Animal {
     pub asleep: bool,
     /// Whether it's asleep until spring, unless it's woken.
     pub hibernating: bool,
+    pub life: Life,
+    /// Where its mother is, if she's near too.
+    pub(crate) mother_at: Option<Vec3>,
+    /// And her burrow.
+    pub(crate) mother_home: Option<IVec3>,
     /// The start of its burrow. If it's asleep and has one, it's in there.
     pub(crate) home: Option<IVec3>,
     /// Seconds until it looks for a burrow, and that it's been on the way to it.
@@ -318,7 +355,9 @@ pub struct Animal {
     /// Seconds that it's been in the air, and until a bird flies somewhere else.
     pub airborne: f32,
     pub(crate) until_flight: f32,
-    /// Whether wolves killed it, and left nothing.
+    /// Seconds until a jay screams again if it sees a wolf or a bear, and if it sees the player.
+    pub(crate) until_scream: [f32; 2],
+    /// Whether a predator killed it, and left nothing.
     eaten: bool,
     on_ground: bool,
     /// Whether something was in its way last tick.
@@ -329,13 +368,17 @@ pub struct Animal {
     pub(crate) until_turn: f32,
     /// Seconds that it keeps running away, or for a wolf, backs off.
     pub(crate) fear: f32,
+    /// Whether a fish is biting at the bait of a fishing rod.
+    pub(crate) bites: bool,
+    /// What a jay's scream warned it of, while it runs from that.
+    pub(crate) warned_of: Option<Vec3>,
     /// Seconds that a bear keeps going for the player.
     anger: f32,
     stamina: f32,
     /// What it's about to eat, and whether that's a tree.
     meal: Option<(IVec3, bool)>,
     /// Seconds until it looks for something else to eat.
-    until_meal: f32,
+    pub(crate) until_meal: f32,
     /// Where a wolf goes next on its way to the player, or a rat to food, and for how many seconds it has.
     next: Option<(IVec3, f32)>,
     /// Where a beaver is in its lodge, if it is.
@@ -345,8 +388,10 @@ pub struct Animal {
     pub(crate) felling: Option<(IVec3, f32)>,
     pub(crate) gnawed: f32,
     pub(crate) until_fell: f32,
-    /// Seconds until a wolf howls or growls.
+    /// Seconds until a wolf howls or growls, or a bird calls.
     pub(crate) until_voice: f32,
+    /// Whether it has been heard since it was scared.
+    alarmed: bool,
 }
 
 impl Animal {
@@ -365,6 +410,9 @@ impl Animal {
             food: FED,
             asleep: false,
             hibernating: false,
+            life: Life::default(),
+            mother_at: None,
+            mother_home: None,
             home: None,
             until_home: 0.0,
             lost: 0.0,
@@ -374,12 +422,15 @@ impl Animal {
             flight: None,
             airborne: 0.0,
             until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            until_scream: [0.0; 2],
             eaten: false,
             on_ground: false,
             blocked: false,
             heading: 0.0,
             until_turn: 0.0,
             fear: 0.0,
+            bites: false,
+            warned_of: None,
             anger: 0.0,
             stamina: STAMINA,
             meal: None,
@@ -389,19 +440,36 @@ impl Animal {
             felling: None,
             gnawed: 0.0,
             until_fell: 0.0,
-            until_voice: 0.0,
+            // Birds don't all call at once.
+            until_voice: if kind.flies() {
+                UNTIL_CALL * hash01(0xCA11, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32)
+            } else {
+                0.0
+            },
+            alarmed: false,
         }
     }
 
-    /// What it's like from afar.
-    fn roamer(&self) -> Roamer {
-        let (pos, hibernating) = (self.pos.xz(), self.hibernating);
-        Roamer { kind: self.kind, pos, food: self.food, health: self.health, hibernating, near: None }
+    /// What's left of it when it's dead: its meat, and its skin. The young give little.
+    pub(crate) fn gives(&self) -> [(Item, u32); 2] {
+        let ((meat, meats), (skin, skins)) = (self.kind.meat(self.food), self.kind.skin());
+        if !self.is_young() {
+            return [(meat, meats), (skin, skins)];
+        }
+        // Of what's small anyway, there's only some on those that are half grown.
+        let some = meats > 1 || (meats == 1 && self.life.grown_up() > 0.5);
+        [(meat, if some { meats.div_ceil(4) } else { 0 }), (skin, skins / 4)]
     }
 
-    /// Whether wolves hunt it. Those in burrows are safe.
+    /// What it's like from afar.
+    pub(crate) fn roamer(&self) -> Roamer {
+        let (pos, hibernating) = (self.pos.xz(), self.hibernating);
+        Roamer { kind: self.kind, pos, food: self.food, health: self.health, hibernating, life: self.life, near: None }
+    }
+
+    /// Whether predators hunt it. Those in burrows are safe.
     fn is_prey(&self) -> bool {
-        self.kind.is_game() && !(self.asleep && self.home.is_some()) && self.den.is_none()
+        self.kind.is_hunted() && !(self.asleep && self.home.is_some()) && self.den.is_none()
     }
 
     pub fn is_dead(&self) -> bool {
@@ -409,7 +477,7 @@ impl Animal {
     }
 
     pub(crate) fn body(&self) -> Body {
-        let (width, height) = self.kind.size();
+        let (width, height) = self.size();
         Body { pos: self.pos, width, height, sinks: 0 }
     }
 
@@ -422,8 +490,8 @@ impl Animal {
         }
     }
 
-    fn middle(&self) -> Vec3 {
-        self.pos + Vec3::Y * self.kind.size().1 / 2.0
+    pub(crate) fn middle(&self) -> Vec3 {
+        self.pos + Vec3::Y * self.size().1 / 2.0
     }
 
     /// Move for a tick, with the horizontal velocity it wants.
@@ -441,7 +509,7 @@ impl Animal {
             .iter()
             .find_map(|p| world.snow_at(p.floor().as_ivec3()).filter(|s| !s.1))
             .map_or(0.0, |s| f32::from(s.0));
-        let floats = swimming && self.kind == Kind::Beaver && !self.is_dead();
+        let floats = swimming && matches!(self.kind, Kind::Beaver | Kind::Goose) && !self.is_dead();
         let slow = if floats {
             1.0
         } else if swimming {
@@ -531,7 +599,8 @@ impl Animal {
             self.until_meal = MEAL;
             if self.food < full {
                 let deepest = (self.kind.digs() / 2.0) as u8;
-                let forage = || world.forage_near(self.pos, deepest, self.food < HUNGRY_FOR_BARK);
+                let forage =
+                    || world.forage_near(self.pos, deepest, self.kind.eats_bark() && self.food < HUNGRY_FOR_BARK);
                 let bark = || world.bark_near(self.pos).filter(|m| world.is_by_water(*m)).map(|p| (p, true));
                 let found = match self.kind {
                     Kind::Bear => world.forage_for_bear(self.pos, deepest),
@@ -619,9 +688,13 @@ pub struct Animals {
     /// Those far from the player.
     pub ecology: Ecology,
     pub burrows: Vec<Burrow>,
+    /// Geese that fly high up.
+    pub flocks: Vec<Flock>,
     pub(crate) random: Random,
     /// For sounds, so that they change nothing else.
     pub(crate) voices: Random,
+    /// The screams of jays in this tick.
+    pub(crate) alarms: Vec<Alarm>,
     paths: Paths,
     until_paths: u32,
     /// The ways of rats to food.
@@ -640,8 +713,10 @@ impl Animals {
             spawning: true,
             ecology: Ecology::on(land),
             burrows: Vec::new(),
+            flocks: Vec::new(),
             random: Random(0),
             voices: Random(0),
+            alarms: Vec::new(),
             paths: Paths::default(),
             until_paths: 0,
             raids: Paths::default(),
@@ -660,6 +735,7 @@ impl Animals {
         for animal in &mut self.all {
             animal.previous_pos = animal.pos;
         }
+        self.flocks.iter_mut().for_each(Flock::hold_still);
     }
 
     /// The first that's between two points: where it is in `all`.
@@ -677,7 +753,7 @@ impl Animals {
 }
 
 /// Whether nothing solid is between two points.
-fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
+pub(crate) fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
     let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
     !march(from, direction, distance).any(|s| world.at(s.pos).is_none_or(Block::is_solid))
 }
@@ -707,6 +783,7 @@ impl Sim {
         if self.animals.spawning {
             self.tick_populations();
         }
+        self.tick_flocks();
         self.tick_burrows();
         if self.ticks.is_multiple_of(RAID_TICKS) {
             self.plan_raids();
@@ -715,7 +792,7 @@ impl Sim {
         let hunting = self.wolves_hunt();
         if self.animals.until_paths == 0 {
             self.animals.until_paths = PATH_TICKS;
-            let near = |a: &&Animal| a.kind.fights() && !a.asleep && a.pos.distance(player) < 24.0;
+            let near = |a: &&Animal| a.fights() && !a.asleep && a.pos.distance(player) < 24.0;
             let hunters: Vec<_> = self.animals.living().filter(near).map(|a| a.pos).collect();
             let fires: Vec<_> = self.burning().collect();
             self.animals.paths =
@@ -729,53 +806,84 @@ impl Sim {
             _ if input.run => 14.0,
             _ => 9.0,
         };
-        let wolves: Vec<_> = self.animals.living().filter(|a| a.kind == Kind::Wolf).map(|a| a.pos).collect();
-        let bears = self.animals.living().filter(|a| a.kind == Kind::Bear && !a.asleep).map(|a| a.pos);
+        let wolves: Vec<_> =
+            self.animals.living().filter(|a| a.kind == Kind::Wolf && a.fights()).map(|a| a.pos).collect();
+        let bears = self.animals.living().filter(|a| a.kind == Kind::Bear && a.fights() && !a.asleep).map(|a| a.pos);
         let feared: Vec<_> = wolves.iter().copied().chain(bears).collect();
+        let hunters = self.animals.living().filter(|a| a.fights() && !a.asleep);
+        let hunters: Vec<_> = hunters.map(Animal::middle).collect();
         let living = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && a.is_prey());
         // Nor are those in the water in reach.
         let swims = |a: &Animal| self.world.at((a.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
         let prey: Vec<_> =
             living.filter(|(_, a)| !(a.kind.has_lodge() && swims(a))).map(|(i, a)| (i, a.middle())).collect();
         let fish: Vec<_> = self.animals.living().filter(|a| a.kind.swims()).map(|a| a.pos).collect();
-        let kinds: Vec<_> = self.animals.all.iter().map(|a| a.kind).collect();
+        let geese: Vec<_> = self.animals.living().filter(|a| a.kind == Kind::Goose).map(|a| a.pos).collect();
+        let prey_of = |hunter: Kind| -> Vec<_> {
+            let hunted = prey.iter().copied().filter(|p| self.animals.all[p.0].kind.is_hunted_by(hunter));
+            hunted.filter(|p| !self.animals.all[p.0].kind.swims() || self.world.is_in_shallows(p.1)).collect()
+        };
+        let [game, deer, for_owls, for_eagles] = [Kind::Wolf, Kind::Bear, Kind::Owl, Kind::Eagle].map(prey_of);
+        // Owls aren't heard coming.
+        let eagles = self.animals.living().filter(|a| a.kind == Kind::Eagle && a.airborne > 0.0).map(|a| a.pos);
+        let feared_by_small: Vec<_> = feared.iter().copied().chain(eagles).collect();
+        let mothers: HashMap<_, _> =
+            self.animals.living().filter(|a| a.life.id > 0).map(|a| (a.life.id, (a.pos, a.home))).collect();
         let mut bitten = Vec::new();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
+            let mother = mothers.get(&animal.life.mother);
+            animal.mother_at = mother.map(|m| m.0);
+            animal.mother_home = mother.and_then(|m| m.1);
             if animal.is_dead() {
                 animal.dead_for += TICK;
                 // It slides to a stop.
                 animal.step(&self.world, Vec3::ZERO, false);
                 if animal.dead_for >= DYING && !animal.eaten {
-                    for (item, count) in [animal.kind.meat(animal.food), animal.kind.skin()] {
+                    for (item, count) in animal.gives() {
                         self.drop_item(item, Batch { rot: 0.0, count }, animal.pos + Vec3::Y * 0.2);
                     }
                 }
-            } else if animal.kind.fights() {
+            } else if animal.fights() {
                 let walked = animal.walked;
                 if animal.kind == Kind::Bear {
-                    let deer: Vec<_> = prey.iter().copied().filter(|p| kinds[p.0].is_hunted_by(Kind::Bear)).collect();
-                    bitten.extend(self.tick_bear(animal, hunting, noise, &deer).map(|i| (i, Kind::Bear)));
+                    bitten.extend(self.tick_bear(animal, hunting, noise, &deer).map(|i| (i, Kind::Bear, animal.life)));
                 } else {
-                    let bites = self.tick_wolf(animal, hunting, noise, &wolves, &prey);
-                    bitten.extend(bites.map(|i| (i, Kind::Wolf)));
+                    let bites = self.tick_wolf(animal, hunting, noise, &wolves, &game);
+                    bitten.extend(bites.map(|i| (i, Kind::Wolf, animal.life)));
                 }
                 if (walked / WOLF_STRIDE).floor() != (animal.walked / WOLF_STRIDE).floor()
                     && let Some(material) = Material::underfoot(&self.world, animal.pos)
                 {
                     self.make_noise(Sound::Paw(material), animal.pos);
                 }
+            } else if animal.kind == Kind::Goose {
+                self.tick_goose(animal, noise, &feared, &geese);
+            } else if animal.kind.is_raptor() {
+                let prey = if animal.kind == Kind::Owl { &for_owls } else { &for_eagles };
+                let struck = self.tick_raptor(animal, noise, &feared, prey);
+                bitten.extend(struck.map(|i| (i, animal.kind, animal.life)));
             } else if animal.kind.flies() {
+                if animal.kind == Kind::Jay {
+                    self.keep_watch(animal, &hunters);
+                }
                 self.tick_bird(animal, noise, &feared);
             } else if animal.kind.has_lodge() {
                 self.tick_beaver(animal, noise, &feared);
             } else if animal.kind.swims() {
                 self.tick_fish(animal, noise, &fish);
+            } else if animal.kind.fights() {
+                // The young of wolves and bears don't fear those.
+                self.tick_prey(animal, noise, &[]);
             } else {
-                self.tick_prey(animal, noise, &feared);
+                let small = animal.kind.is_hunted_by(Kind::Eagle);
+                self.tick_prey(animal, noise, if small { &feared_by_small } else { &feared });
             }
         }
-        for (i, hunter) in bitten {
+        for alarm in std::mem::take(&mut self.animals.alarms) {
+            all.iter_mut().for_each(|a| a.hear_alarm(&self.world, &alarm));
+        }
+        for (i, hunter, life) in bitten {
             let prey = &mut all[i];
             if prey.is_dead() {
                 continue;
@@ -783,14 +891,22 @@ impl Sim {
             prey.health -= if hunter == Kind::Bear { BEAR_PREY_BITE } else { PREY_BITE };
             prey.since_hit = 0.0;
             prey.eaten = prey.is_dead();
-            let (kind, pos, killed) = (prey.kind, prey.middle(), prey.eaten);
+            let (caught, pos, killed) = ((prey.kind, prey.life), prey.middle(), prey.eaten);
             self.make_noise(Sound::Bite, pos);
             if killed {
-                let pack = |a: &&mut Animal| a.kind == hunter && !a.is_dead() && a.pos.distance(pos) < SHARES;
+                let pack = |a: &&mut Animal| {
+                    let close = a.pos.distance(pos) < SHARES;
+                    // Birds of prey take it to their young, and share with no others.
+                    let shares = match hunter.is_raptor() {
+                        true => close && a.life == life || life.id > 0 && a.is_young() && a.life.mother == life.id,
+                        false => close,
+                    };
+                    a.kind == hunter && !a.is_dead() && shares
+                };
                 let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
                 // Those who need it most first.
                 pack.sort_by(|a, b| a.food.total_cmp(&b.food));
-                feast(hunter, kind, pack.into_iter().map(|a| &mut a.food));
+                feast(hunter, caught, pack.into_iter().map(|a| &mut a.food));
             }
         }
         let far = &mut self.animals.ecology.roamers;
@@ -810,15 +926,25 @@ impl Sim {
     }
 
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
-        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0);
+        // What songbirds eat can't be seen.
+        let eats_plants = !matches!(animal.kind, Kind::Wolf | Kind::Songbird);
+        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0 && eats_plants);
         let player = self.player.pos;
         let hears = animal.hears();
         let noise = hears * noise * animal.kind.wary();
         let wolf = wolves.iter().copied().find(|w| w.distance(animal.pos) < FEARS_WOLF * hears);
-        if wolf.is_some() || player.distance(animal.pos) < noise {
+        let heard = player.distance(animal.pos) < noise;
+        if wolf.is_some() || heard {
             animal.fear = animal.fear.max(3.0);
         }
+        if animal.kind == Kind::Deer {
+            self.alarm(animal, Sound::Bark, true);
+        }
         animal.fear -= TICK;
+        // It runs from the player once it notices them itself.
+        if heard || animal.fear <= 0.0 {
+            animal.warned_of = None;
+        }
         let tired = animal.food > RESTLESS && animal.kind.sleeps(self.hour(), animal.habit);
         if animal.fear <= 0.0 && (tired || animal.hibernating) {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
@@ -826,30 +952,35 @@ impl Sim {
             return animal.step(&self.world, wanted, true);
         }
         animal.asleep = false;
-        let speed = if animal.fear > 0.0 { animal.kind.speed() } else { 1.5 };
+        if animal.kind == Kind::Deer && animal.fear <= 0.0 {
+            let autumn = season(self.time) == Season::Autumn;
+            let (sound, every) = if autumn { (Sound::Bellow, BELLOWS) } else { (Sound::Grunt, GRUNTS) };
+            self.speak_idly(animal, sound, every);
+        }
+        let speed = if animal.fear > 0.0 { animal.speed() } else { 1.5 };
         let leaving = self.turn_out(animal, speed);
-        let idle = animal.fear <= 0.0 && crop.is_none() && leaving.is_none();
-        let raid = if idle && animal.kind == Kind::Rat && animal.food < FULL { self.raid(animal) } else { None };
+        let follows = if animal.fear <= 0.0 && leaving.is_none() { animal.follow() } else { None };
+        let idle = animal.fear <= 0.0 && crop.is_none() && leaving.is_none() && follows.is_none();
+        let raid = if idle && animal.kind == Kind::Rat && animal.food < appetite(Kind::Rat, self.time) {
+            self.raid(animal)
+        } else {
+            None
+        };
         let random = &mut self.animals.random;
         let full = match animal.kind {
-            // They don't eat all the time, so that they get to swim.
-            Kind::Beaver => BEAVER_FULL,
             // In winter, nothing that it eats is left.
             Kind::Bear if season(self.time) == Season::Winter => 0.0,
-            Kind::Bear => bear_appetite(self.time).min(FULL),
-            _ => FULL,
+            Kind::Wolf | Kind::Songbird => 0.0,
+            kind => appetite(kind, self.time),
         };
         let meal = if idle && raid.is_none() { animal.meal(&self.world, full) } else { None };
-        let wanted = if let Some(wanted) = leaving.or(raid) {
+        let wanted = if let Some(wanted) = leaving.or(raid).or(follows) {
             wanted
         } else if animal.fear > 0.0 {
             animal.stamina = (animal.stamina - TICK).max(0.0);
-            let speed = if animal.stamina > 0.0 && !animal.kind.flies() {
-                animal.kind.speed()
-            } else {
-                animal.kind.speed().min(4.6)
-            };
-            animal.flee(&self.world, wolf.unwrap_or(player), speed, random)
+            let speed =
+                if animal.stamina > 0.0 && !animal.kind.flies() { animal.speed() } else { animal.speed().min(4.6) };
+            animal.flee(&self.world, wolf.or(animal.warned_of).unwrap_or(player), speed, random)
         } else if let Some(crop) = crop {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             let to = crop.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos;
@@ -892,7 +1023,8 @@ impl Sim {
 
     /// Find the ways of rats to the food that's nearest to each.
     fn plan_raids(&mut self) {
-        let rats = self.animals.living().filter(|a| a.kind == Kind::Rat && !a.asleep && a.food < FULL);
+        let rats =
+            self.animals.living().filter(|a| a.kind == Kind::Rat && !a.asleep && a.food < appetite(a.kind, self.time));
         let rats: Vec<_> = rats.map(|a| a.pos).collect();
         let smelled = |from: Vec3| rats.iter().any(|r| r.distance(from) < SMELLS_FOOD);
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
@@ -984,7 +1116,7 @@ impl Sim {
         let player = self.player.pos;
         let to = (player - wolf.pos).with_y(0.0);
         let distance = to.length();
-        let speed = wolf.kind.speed();
+        let speed = wolf.speed();
         wolf.fear -= TICK;
         let fire = self.burning().min_by(|a, b| a.distance(wolf.pos).total_cmp(&b.distance(wolf.pos)));
         if let Some(fire) = fire.filter(|f| f.distance(wolf.pos) < FEARS_FIRE) {
@@ -1040,7 +1172,7 @@ impl Sim {
     fn tick_bear(&mut self, bear: &mut Animal, hunting: bool, noise: f32, deer: &[(usize, Vec3)]) -> Option<usize> {
         let player = self.player.pos;
         let distance = bear.pos.distance(player);
-        let speed = bear.kind.speed();
+        let speed = bear.speed();
         let hurt = bear.since_hit < HURT_ANGRY;
         bear.fear -= TICK;
         bear.anger -= TICK;
@@ -1100,6 +1232,9 @@ impl Sim {
                 return None;
             }
         }
+        if !bear.asleep && !bear.hibernating {
+            self.speak_idly(bear, Sound::Huff, HUFFS);
+        }
         // Otherwise it lives like prey that fears nothing.
         bear.fear = 0.0;
         self.tick_prey(bear, 0.0, &[]);
@@ -1111,7 +1246,7 @@ impl Sim {
         let player = self.player.pos;
         let to = (player - wolf.pos).with_y(0.0);
         let distance = to.length();
-        let speed = wolf.kind.speed();
+        let speed = wolf.speed();
         self.speak(wolf, distance);
         if wolf.fear <= 0.0 && self.bite(wolf) {
             wolf.fear = BACK_OFF;
@@ -1174,7 +1309,7 @@ impl Sim {
     /// Run after prey whose middle is here. Returns whether it got to bite it.
     fn chase(&mut self, wolf: &mut Animal, prey: Vec3) -> bool {
         let to = prey - wolf.middle();
-        let wanted = wolf.walk_around(to, wolf.kind.speed());
+        let wanted = wolf.walk_around(to, wolf.speed());
         wolf.step(&self.world, wanted, true);
         let bites = wolf.fear <= 0.0 && to.length() < PREY_REACH && is_clear(&self.world, wolf.middle(), prey);
         if bites {
@@ -1189,10 +1324,29 @@ impl Sim {
         if wolf.until_voice > 0.0 {
             return;
         }
-        let near = distance < GROWLS || wolf.kind == Kind::Bear;
-        let (sound, (least, most)) = if near { (Sound::Growl, GROWL_INTERVAL) } else { (Sound::Howl, HOWL_INTERVAL) };
+        let (sound, (least, most)) = match wolf.kind {
+            Kind::Bear => (Sound::BearGrowl, GROWL_INTERVAL),
+            _ if distance < GROWLS => (Sound::Growl, GROWL_INTERVAL),
+            _ => (Sound::Howl, HOWL_INTERVAL),
+        };
         wolf.until_voice = self.animals.voices.between(least, most);
         self.make_noise(sound, wolf.middle());
+    }
+
+    /// Now and then, apart from when it would speak to the player.
+    fn speak_idly(&mut self, animal: &Animal, sound: Sound, every: f32) {
+        if self.animals.voices.next() < TICK / every {
+            self.make_noise(sound, animal.middle());
+        }
+    }
+
+    /// Once each time it's scared, as soon as it can.
+    pub(crate) fn alarm(&mut self, animal: &mut Animal, sound: Sound, can: bool) {
+        if animal.fear > 0.0 && can && !animal.alarmed {
+            self.make_noise(sound, animal.middle());
+            animal.alarmed = true;
+        }
+        animal.alarmed &= animal.fear > 0.0;
     }
 
     /// Bite the player, if they're in reach. Returns whether they were.
@@ -1262,7 +1416,9 @@ impl Sim {
         animal.since_hit = 0.0;
         let push = if animal.kind == Kind::Bear { 0.4 } else { 1.0 };
         animal.velocity += (away * 5.0 + Vec3::Y * 3.0) * push;
+        animal.warned_of = None;
         animal.fear = match animal.kind {
+            _ if animal.is_young() => 6.0,
             Kind::Wolf => 0.4,
             Kind::Bear => animal.fear,
             _ => 6.0,
@@ -1271,7 +1427,7 @@ impl Sim {
         self.make_noise(Sound::Strike, at);
         match kind {
             Kind::Wolf => self.make_noise(Sound::Yelp, at),
-            Kind::Bear => self.make_noise(Sound::Growl, at),
+            Kind::Bear => self.make_noise(Sound::BearGrowl, at),
             _ => {}
         }
     }
@@ -1297,7 +1453,8 @@ impl Sim {
                 let Some(i) = r.near else { return true };
                 all[i].food = r.food;
                 all[i].hibernating = r.hibernating;
-                all[i].health = if r.food > 0.0 { r.health } else { 0.0 };
+                all[i].life = r.life;
+                all[i].health = if r.is_done() { 0.0 } else { r.health };
                 false
             });
         }
@@ -1313,19 +1470,24 @@ impl Sim {
         }
         self.animals.until_comes = COMES_TICKS;
         let mut far = std::mem::take(&mut self.animals.ecology.roamers);
-        far.retain(|r| !self.comes(r, player));
+        // The young come after their mothers.
+        let mothers: HashSet<u32> = far.iter().map(|r| r.life.id).filter(|&id| id > 0).collect();
+        far.retain(|r| (r.life.is_young() && mothers.contains(&r.life.mother)) || !self.comes(r, player));
         self.animals.ecology.roamers = far;
     }
 
     /// Put an animal where it is, if it's close to the player, and there's room. Returns whether it was.
     fn comes(&mut self, r: &Roamer, player: Vec2) -> bool {
-        if r.pos.distance(player) > COMES {
+        let mother = self.animals.living().find(|a| r.life.is_young() && a.life.id > 0 && a.life.id == r.life.mother);
+        let mother = mother.map(|m| (m.pos.xz(), m.home));
+        let from = mother.map_or(r.pos, |m| m.0);
+        if from.distance(player) > COMES {
             return false;
         }
         let random = &mut self.animals.random;
         let offset = Vec2::new(random.between(-5.0, 5.0), random.between(-5.0, 5.0));
         let heading = random.between(0.0, std::f32::consts::TAU);
-        let at = r.pos + offset;
+        let at = from + offset;
         let distance = at.distance(player);
         if !(TURNS_UP..GONE).contains(&distance) {
             return false;
@@ -1333,27 +1495,47 @@ impl Sim {
         let place = match r.kind.swims() {
             true => self.world.place_to_swim(at, &mut self.animals.random),
             false => self.world.place_to_stand(Vec3::new(at.x, 0.0, at.y)).or_else(|| match r.kind {
-                Kind::Beaver => self.world.place_to_float(at),
+                Kind::Beaver | Kind::Goose => self.world.place_to_float(at),
                 _ => None,
             }),
         };
         let Some(pos) = place else { return false };
-        let mut perch = || self.world.landing(pos, None, true, &mut self.animals.random);
-        let pos = if r.kind.flies() { perch().unwrap_or(pos) } else { pos };
+        let random = &mut self.animals.random;
+        let pos = match r.kind {
+            // Only where there are old trees.
+            Kind::Owl => match self.world.roost(Kind::Owl, pos, random) {
+                Some(roost) => roost,
+                None => return false,
+            },
+            Kind::Goose => pos,
+            kind if kind.flies() => self.world.landing(pos, None, true, random).unwrap_or(pos),
+            _ => pos,
+        };
         let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);
         // Bears warn right away.
         let until_voice = if r.kind == Kind::Bear { 0.0 } else { until_voice };
-        let Roamer { kind, food, health, hibernating, .. } = *r;
+        let Roamer { kind, food, health, hibernating, life, .. } = *r;
         let mut animal =
-            Animal { heading, yaw: heading, until_voice, food, health, hibernating, ..Animal::at(kind, pos) };
+            Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..Animal::at(kind, pos) };
         // It's been in its burrow for a while.
         let tired = kind.sleeps(self.hour(), animal.habit) && food > RESTLESS;
         if kind.sleeps_in_burrow(hibernating)
             && (hibernating || tired)
-            && let Some((home, bed)) = self.settle(kind, pos)
+            && let Some((home, bed)) = match mother.and_then(|m| m.1).filter(|_| animal.shares_den()) {
+                Some(home) => self.place_in(home),
+                None => self.settle(kind, pos),
+            }
         {
             let bed = bed + Vec3::Y * GAP;
             (animal.home, animal.pos, animal.previous_pos, animal.asleep) = (Some(home), bed, bed, true);
+        }
+        if kind.flies()
+            && tired
+            && self.sleeps_in_snow(&animal)
+            && let Some(top) = self.world.snow_bed_near(pos, self.player.pos, &mut self.animals.random)
+        {
+            animal.dive(top);
+            animal.previous_pos = animal.pos;
         }
         if kind.has_lodge()
             && let Some((den, bed)) = self.in_lodge(&animal)

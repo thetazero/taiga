@@ -1,5 +1,7 @@
 //! What can be heard. The sim only says what made a sound and where; the game plays it.
 
+use crate::generate::WATER_LEVEL;
+use crate::rivers::running;
 use crate::{Block, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 
@@ -34,6 +36,10 @@ pub enum Sound {
     Door,
     /// A spear is thrown.
     Throw,
+    /// The float of a fishing line falls into water, or comes out.
+    Plop,
+    /// A fish pulls it down.
+    Dip,
     /// An animal is hit.
     Strike,
     /// The player is.
@@ -41,10 +47,30 @@ pub enum Sound {
     Howl,
     Growl,
     Yelp,
+    /// A bear's, before it goes for the player and while it does.
+    BearGrowl,
+    /// A bear breathes out hard, while it goes about its day.
+    Huff,
+    /// A deer is scared.
+    Bark,
+    Grunt,
+    /// A deer calls in autumn.
+    Bellow,
+    /// A beaver that's scared slaps the water with its tail.
+    Slap,
     /// A bird takes off.
     Wings,
-    /// It calls.
-    Chirp,
+    JayCall,
+    GrouseCall,
+    /// A jay saw something dangerous.
+    JayScream,
+    /// An owl calls, and an eagle.
+    Hoot,
+    Scream,
+    /// A songbird sings.
+    Song,
+    /// A goose does.
+    Honk,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -104,6 +130,47 @@ impl Material {
             .into_iter()
             .find(|&p| world.at(p).is_some_and(Block::is_solid) || world.snow_at(p).is_some())?;
         Self::of(world.at(ground)?)
+    }
+}
+
+/// Width of the squares that running water is heard from, in blocks, and how many of them away.
+const SQUARE: i32 = 8;
+const SQUARES: i32 = 3;
+/// With this many places in a square where it goes down, it's as loud as it gets.
+const LOUD_WATER: f32 = 8.0;
+/// How loud a block of a river that's level is, of one where it goes down.
+const LEVEL_WATER: f32 = 0.06;
+
+impl World {
+    /// Where water can be heard running around a point: at springs and in rivers, unless they're frozen. With how loud
+    /// it is, 0 to 1. Each is for all that's close to it.
+    pub fn running_water(&self, around: Vec3) -> Vec<(IVec3, f32)> {
+        let (x, z) = (around.x.floor() as i32, around.z.floor() as i32);
+        let squares = |at: i32| (at.div_euclid(SQUARE) - SQUARES)..=(at.div_euclid(SQUARE) + SQUARES);
+        squares(x).flat_map(|x| squares(z).map(move |z| (x, z))).filter_map(|(x, z)| self.runs_in(x, z)).collect()
+    }
+
+    fn runs_in(&self, x: i32, z: i32) -> Option<(IVec3, f32)> {
+        let start = IVec3::new(x, 0, z) * SQUARE;
+        let top = |p: IVec3| p.with_y(self.level(p.x, p.z));
+        let columns = (0..SQUARE * SQUARE).map(|i| top(start + IVec3::new(i / SQUARE, 0, i % SQUARE)));
+        // Lakes lie still.
+        let is_wet = |p: &IVec3| p.y > WATER_LEVEL && self.at(*p).is_some_and(|b| b.is_water() || b.is_spring());
+        let wet: Vec<_> = columns.filter(is_wet).collect();
+        let is_lower = |p: IVec3, way: IVec3| {
+            let there = top(p + way);
+            there.y < p.y && self.at(there).is_some_and(Block::is_water)
+        };
+        let ways = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let is_loud =
+            |p: &IVec3| self.at(*p).is_some_and(Block::is_spring) || ways.into_iter().any(|way| is_lower(*p, way));
+        let loud: Vec<_> = wet.iter().copied().filter(is_loud).collect();
+        let level = running(self.seed(), &wet);
+        let from_middle = |p: &IVec3| (*p - start - SQUARE / 2).with_y(0).length_squared();
+        let nearest = |all: &[IVec3]| all.iter().copied().min_by_key(from_middle);
+        let at = nearest(&loud).or(nearest(&level))?;
+        let strength = (loud.len() as f32 + level.len() as f32 * LEVEL_WATER) / LOUD_WATER;
+        Some((at, strength.sqrt().clamp(0.2, 1.0)))
     }
 }
 

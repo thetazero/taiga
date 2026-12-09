@@ -690,6 +690,8 @@ impl Sim {
             animal.felling = None;
             return;
         }
+        let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
+        self.alarm(animal, Sound::Slap, swims);
         let home = self.animals.ecology.lodges.home(animal.pos.xz());
         animal.until_home -= TICK;
         if let Some(i) = home
@@ -737,7 +739,7 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        let speed = if flees { animal.kind.speed() } else { 2.0 };
+        let speed = if flees { animal.speed() } else { 2.0 };
         // Around the lodge, if that's in the way.
         let (out, from) = (lodge.out.as_vec3(), (animal.pos.xz() - lodge.xz()).extend(0.0).xzy());
         let side = Vec3::new(-out.z, 0.0, out.x);
@@ -754,7 +756,8 @@ impl Sim {
     /// Fell a tree for the pile, if it should: how it moves.
     fn fell_for(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
         animal.until_fell -= TICK;
-        let fears = animal.fear > 0.0 || animal.kind.sleeps(self.hour(), animal.habit);
+        // The young don't.
+        let fears = animal.is_young() || animal.fear > 0.0 || animal.kind.sleeps(self.hour(), animal.habit);
         let lodges = &self.animals.ecology.lodges;
         let lodge = &lodges.all[i];
         if fears || !lodge.lacks_branches(self.time) {

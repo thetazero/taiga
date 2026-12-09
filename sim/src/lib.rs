@@ -11,13 +11,16 @@ pub mod burrows;
 pub mod caves;
 pub mod chunk;
 pub mod climate;
+mod courses;
 pub mod crops;
 mod drops;
 pub mod ecology;
 pub mod felled;
 mod fish;
+pub mod fishing;
 pub mod food;
 pub mod forage;
+mod geese;
 pub mod generate;
 pub mod grass;
 pub mod hands;
@@ -34,6 +37,7 @@ pub mod lodges;
 pub mod noise;
 mod paths;
 pub mod player;
+mod raptors;
 pub mod rivers;
 pub mod saplings;
 mod save;
@@ -49,6 +53,7 @@ mod trees;
 pub mod vitals;
 pub mod water;
 pub mod world;
+pub mod young;
 
 pub use animals::{Animal, Animals};
 pub use block::Block;
@@ -58,6 +63,7 @@ pub use climate::{Season, Weather};
 pub use crops::Crop;
 pub use drops::Drop;
 pub use felled::{FallingTree, Notch};
+pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
@@ -117,6 +123,8 @@ pub struct Sim {
     /// What's in the crates and on the racks that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,
     pub sleds: Vec<Sled>,
+    /// The line of the fishing rod, while it's cast.
+    pub line: Option<Line>,
     pub boats: Vec<Boat>,
     /// How far along a stroke of the paddle is, 0 to 1.
     paddled: f32,
@@ -185,6 +193,7 @@ impl Sim {
             crops: HashMap::default(),
             crates: HashMap::default(),
             sleds: Vec::new(),
+            line: None,
             boats: Vec::new(),
             paddled: 0.0,
             drops: Vec::new(),
@@ -261,6 +270,7 @@ impl Sim {
         if self.sleep.is_none() {
             self.use_hands(input);
         }
+        self.tick_fishing();
         self.tick_animals(input);
         self.tick_falling_trees();
         let crushed = self.tick_structures();
@@ -345,6 +355,7 @@ impl Sim {
         self.animals.hold_still();
         self.hands.hold_still();
         self.sleds.iter_mut().for_each(Sled::hold_still);
+        self.line.iter_mut().for_each(Line::hold_still);
         self.boats.iter_mut().for_each(Boat::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
         self.falling_trees.iter_mut().for_each(FallingTree::hold_still);
@@ -426,9 +437,9 @@ impl Sim {
         let warm = std::iter::once(player).chain(torches);
         let warm = warm.map(|(pos, heat)| Warm { pos, heat, in_burrow: false });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
-            let pos = (a.pos + glam::Vec3::Y * a.kind.size().1 / 2.0).floor().as_ivec3();
+            let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
-            Warm { pos, heat: a.kind.heat(), in_burrow }
+            Warm { pos, heat: a.kind.heat() * a.life.size(), in_burrow }
         });
         warm.chain(animals).filter(|w| w.heat > 0.0)
     }
@@ -441,6 +452,7 @@ impl Sim {
     /// After dying: drop everything there, and start again in the same world, at the same time, by the bed if
     /// there is one.
     pub fn respawn(&mut self) {
+        self.take_in_line();
         self.drop_inventory();
         let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn());
         self.player = Player::at(pos);

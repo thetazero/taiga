@@ -2,8 +2,10 @@
 //!
 //! Most of it is by a river that runs north down a gentle slope, near the start.
 
-use glam::{IVec3, Vec3};
-use taiga_sim::{Block, DAY, Input, Item, Sim};
+use glam::{IVec3, Vec2, Vec3};
+use std::f32::consts::{FRAC_PI_2, PI};
+use taiga_sim::boats::{Dragged, Fitting, Hull, Section};
+use taiga_sim::{Block, Boat, DAY, Input, Item, Sim};
 
 const SEED: u32 = 1;
 
@@ -136,6 +138,20 @@ fn rivers_carry_things() {
     assert!(drop.z < from.z - 0.7, "{drop}");
 }
 
+#[test]
+fn rivers_carry_fishing_floats_on_their_surface() {
+    let mut sim = by_river(-280, -215, 1.5);
+    let from = Vec3::new(-284.5, 54.2, -220.5);
+    sim.inventory.add(Item::FishingRod, 1);
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.line.as_mut().expect("it's cast").pos = from;
+    run(&mut sim, 5.0);
+    let float = sim.line.as_ref().expect("it's still out").pos;
+    assert!(float.z < from.z - 0.7, "{float}");
+    let surface = level(&sim, float.x.floor() as i32, float.z.floor() as i32);
+    assert!((float.y - surface).abs() < 0.1, "{float}, {surface}");
+}
+
 /// It flows on under the ice.
 #[test]
 fn rivers_flow_in_winter() {
@@ -165,4 +181,59 @@ fn stays_as_it_is(mut sim: Sim) {
     let after: std::collections::HashSet<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let same = before.iter().filter(|s| after.contains(s)).count();
     assert!(same * 100 > before.len() * 98, "{same} of {}", before.len());
+}
+
+/// Put a boat in the middle of the river.
+fn launch(sim: &mut Sim, x: i32, z: i32, yaw: f32, is_rowed: bool) {
+    let mut boat = Boat::at(Vec3::new(x as f32 + 0.5, level(sim, x, z), z as f32 + 0.5), yaw);
+    let section = Section { width: 1, hull: Some(Hull::Wood), ..Section::default() };
+    boat.sections = vec![section; 4];
+    boat.sections[2].room[0] = Some(Fitting::Seat);
+    boat.rower = is_rowed.then_some((2, 0));
+    sim.player.seated = is_rowed;
+    sim.boats = vec![boat];
+}
+
+/// Around bends and down ledges, whichever way they're turned.
+#[test]
+fn rivers_carry_boats() {
+    let mut sim = by_river(-280, -215, 1.5);
+    for yaw in [0.0, 1.0, FRAC_PI_2, PI] {
+        launch(&mut sim, -285, -221, yaw, false);
+        run(&mut sim, 40.0);
+        let boat = &sim.boats[0];
+        assert!(boat.pos.z < -240.0 && boat.pos.y < 53.0, "turned by {yaw}, it's at {}", boat.pos);
+    }
+}
+
+#[test]
+fn boats_are_held_by_whoever_drags_them() {
+    let mut sim = by_river(-280, -215, 1.5);
+    launch(&mut sim, -285, -221, 0.0, false);
+    sim.boats[0].dragged = Some(Dragged::ByStern);
+    for _ in 0..60 * 20 {
+        sim.vitals.warmth = 100.0;
+        (sim.player.pos, sim.player.velocity) = (Vec3::new(-284.5, 57.0, -218.5), Vec3::ZERO);
+        sim.tick(&Input::default());
+    }
+    let boat = &sim.boats[0];
+    assert!(boat.dragged.is_some() && boat.pos.z > -223.0, "it's at {}", boat.pos);
+}
+
+#[test]
+fn paddling_is_faster_downstream() {
+    let mut sim = by_river(-280, -215, 1.5);
+    // It's level here, and runs this way.
+    let (x, z, yaw) = (-292, -235, 5.55f32);
+    let mut rowed = |yaw: f32| {
+        launch(&mut sim, x, z, yaw, true);
+        let start = sim.boats[0].pos;
+        for _ in 0..120 {
+            sim.vitals.warmth = 100.0;
+            sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
+        }
+        (sim.boats[0].pos - start).dot(Vec3::new(yaw.sin(), 0.0, -yaw.cos()))
+    };
+    let (down, up) = (rowed(yaw), rowed(yaw + PI));
+    assert!(up > 0.5 && down > up + 1.0, "{down} downstream, {up} upstream");
 }
