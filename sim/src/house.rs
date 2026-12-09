@@ -8,7 +8,7 @@ use crate::generate::{self, TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::land::generate_on;
 use crate::rivers;
-use crate::{Block, Drop, Player, Sim, Sled, World};
+use crate::{Block, Boat, Drop, Player, Sim, Sled, World};
 use glam::{IVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -596,6 +596,11 @@ impl House {
         for sled in old.sleds.iter().filter(|s| here(&s.cell())) {
             let yaw = sled.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
             sim.sleds.push(Sled { crates: sled.crates.clone(), ..Sled::at(self.to_place(spot, sled.pos), yaw) });
+        }
+        for boat in old.boats.iter().filter(|b| here(&b.pos.floor().as_ivec3())) {
+            let yaw = boat.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
+            let new = Boat::at(self.to_place(spot, boat.pos), yaw);
+            sim.boats.push(Boat { sections: boat.sections.clone(), ..new });
         }
         let near = |p: IVec3| {
             let around = (self.min.0 - SIZE..=self.max.0 + SIZE, self.min.1 - SIZE..=self.max.1 + SIZE);

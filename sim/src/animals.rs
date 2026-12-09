@@ -16,7 +16,7 @@ use crate::lodges::Den;
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
-use crate::{Block, ChunkPos, Drop, Material, Sim, Sled, Sound, TICK, World};
+use crate::{Block, Boat, ChunkPos, Drop, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::VecDeque;
 
@@ -898,7 +898,9 @@ impl Sim {
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
         let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
-        let food: HashSet<_> = stores.chain(lying).chain(sleds).filter(|p| smelled(p.as_vec3() + 0.5)).collect();
+        let boats = self.boats.iter().filter_map(|b| Some(b.room_cell(b.food()?)));
+        let food: HashSet<_> =
+            stores.chain(lying).chain(sleds).chain(boats).filter(|p| smelled(p.as_vec3() + 0.5)).collect();
         let near = |r: &Vec3| food.iter().any(|p| r.distance(p.as_vec3() + 0.5) < SMELLS_FOOD);
         let rats: Vec<_> = rats.iter().copied().filter(near).collect();
         self.animals.raids = if food.is_empty() { Paths::default() } else { Paths::to_food(&self.world, &food, &rats) };
@@ -930,7 +932,12 @@ impl Sim {
         }
         let in_reach = |p: IVec3| p == here || Some(p) == next;
         let on_sled = |(i, s): (usize, &Sled)| Some((Holder::Sled(i, s.food()?), s.pos)).filter(|_| in_reach(s.cell()));
-        if let Some((holder, at)) = self.sleds.iter().enumerate().find_map(on_sled) {
+        let in_boat = |(i, b): (usize, &Boat)| {
+            let (s, n) = b.food()?;
+            Some((Holder::Boat(i, s, n), b.place(b.room_at(s, n)))).filter(|_| in_reach(b.room_cell((s, n))))
+        };
+        let on_sled = self.sleds.iter().enumerate().find_map(on_sled);
+        if let Some((holder, at)) = on_sled.or_else(|| self.boats.iter().enumerate().find_map(in_boat)) {
             rat.turn_to((at - rat.pos).with_y(0.0));
             if self.finishes_piece(rat) {
                 self.lose_stored(holder);

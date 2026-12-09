@@ -2,6 +2,7 @@
 //! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
 //! Hides hang there too.
 
+use crate::boats::BoatPart;
 use crate::hash::HashMap;
 use crate::sleds::SledPart;
 use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Sim, TORCH};
@@ -230,6 +231,8 @@ pub(crate) enum Holder {
     Block(IVec3),
     /// Which crate on which sled.
     Sled(usize, usize),
+    /// Which boat, which section of it, and which crate there.
+    Boat(usize, usize, usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -371,6 +374,14 @@ impl Sim {
                 stored.pile.spoil(stored.item, temperature, dt);
             }
         }
+        for boat in &mut self.boats {
+            let p = (boat.pos + Vec3::Y * 0.1).floor().as_ivec3();
+            let outdoors = weather.at(p.as_vec3()).temperature;
+            for stored in boat.stored_mut() {
+                let temperature = stored.temperature(p, world.at(p).is_some(), heat, fires, outdoors);
+                stored.pile.spoil(stored.item, temperature, dt);
+            }
+        }
         for drop in &mut self.drops {
             let room = heat.room_temperature(drop.pos.floor().as_ivec3());
             drop.spoil(room.unwrap_or(weather.outdoors(drop.pos)), dt);
@@ -395,6 +406,7 @@ impl Sim {
         match holder {
             Holder::Block(p) => self.crates.get(&p),
             Holder::Sled(i, n) => self.sleds.get(i)?.crates[n].as_ref()?.stored.as_ref(),
+            Holder::Boat(i, s, n) => self.boats.get(i)?.loaded(s, n)?.stored.as_ref(),
         }
     }
 
@@ -408,6 +420,7 @@ impl Sim {
         match holder {
             Holder::Block(p) => self.crates.remove(&p),
             Holder::Sled(i, n) => self.sleds.get_mut(i)?.crates[n].as_mut()?.stored.take(),
+            Holder::Boat(i, s, n) => self.boats.get_mut(i)?.loaded_mut(s, n)?.stored.take(),
         }
     }
 
@@ -421,6 +434,11 @@ impl Sim {
             }
             Holder::Sled(i, n) => {
                 if let Some(loaded) = &mut self.sleds[i].crates[n] {
+                    loaded.stored = Some(stored);
+                }
+            }
+            Holder::Boat(i, s, n) => {
+                if let Some(loaded) = self.boats[i].loaded_mut(s, n) {
                     loaded.stored = Some(stored);
                 }
             }
@@ -457,6 +475,9 @@ impl Sim {
         if let Some((i, SledPart::Crate(n))) = self.sled_in_reach() {
             return Some((Block::Crate, self.stored_in(Holder::Sled(i, n))?));
         }
+        if let Some((i, BoatPart::Fitting(s, n))) = self.boat_in_reach() {
+            return Some((Block::Crate, self.stored_in(Holder::Boat(i, s, n))?));
+        }
         let p = self.target()?.pos;
         let block = self.world.at(p).filter(|b| b.holds_things() && self.world.buried(p) < 8)?;
         Some((block, self.crates.get(&p)?))
@@ -489,8 +510,13 @@ impl Sim {
 
     /// Have all that's in a crate or on a rack fall out of it.
     pub(crate) fn spill(&mut self, p: IVec3) {
-        let Some(mut stored) = self.crates.remove(&p) else { return };
-        let from = p.as_vec3() + 0.5;
+        if let Some(stored) = self.crates.remove(&p) {
+            self.spill_stored(stored, p.as_vec3() + 0.5);
+        }
+    }
+
+    /// The same, for what was in one.
+    pub(crate) fn spill_stored(&mut self, mut stored: Stored, from: Vec3) {
         for batch in stored.pile.batches().to_vec() {
             // Tools each by themselves, as worn as they are.
             let (times, count) = if stored.item.is_single() { (batch.count, 1) } else { (1, batch.count) };
