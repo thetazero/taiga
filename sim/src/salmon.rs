@@ -52,8 +52,13 @@ pub(crate) fn set_off_at(time: f64) -> bool {
 }
 
 /// Whether one is up a river, if it's in water: higher than the big lakes.
-pub(crate) fn is_up(land: &Land, p: Vec2) -> bool {
+fn is_up(land: &Land, p: Vec2) -> bool {
     land.level(p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL
+}
+
+/// Whether those on land get at a kind of animal here: at salmon, only while they run, up a river.
+pub(crate) fn in_reach(land: &Land, kind: Kind, p: Vec2, time: f64) -> bool {
+    kind != Kind::Salmon || run_at(time) && is_up(land, p)
 }
 
 /// How far a point is from a river.

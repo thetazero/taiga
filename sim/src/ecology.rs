@@ -80,13 +80,9 @@ const FEW_BERRIES: f32 = 20.0;
 const CRAVES: f32 = 0.1;
 /// How fat bears usually are on a day of the year. That's their food: it lasts them through winter.
 const BEAR_FAT: [(f32, f32); 5] = [(0.0, 0.75), (3.0, 0.97), (6.0, 0.97), (12.33, 0.42), (16.0, 0.75)];
-/// While salmon run, bears with less than this in them fish, and come to rivers from this far away, in blocks.
-const FISHES: f32 = 0.99;
+/// While salmon run, hungry bears come to rivers from this far away, in blocks, and how likely one heads there in a step.
 const COMES_TO_FISH: f32 = 300.0;
-/// How likely one heads there in a step.
 const HEADS_TO_FISH: f32 = 0.75;
-/// How likely one catches a salmon in a step, far from the player, if there are many.
-const CATCHES_SALMON: f32 = 0.4;
 /// How far off a bear knows a cave to hibernate in, in blocks.
 pub(crate) const KNOWS_CAVE: f32 = 100.0;
 
@@ -177,11 +173,6 @@ pub(crate) fn appetite(kind: Kind, time: f64) -> f32 {
 /// Whether a grown predator that's awake would hunt now.
 pub(crate) fn would_hunt(kind: Kind, food: f32, time: f64) -> bool {
     kind.is_out(time) && if kind == Kind::Bear { food < bear_appetite(time) - CRAVES } else { food < PECKISH }
-}
-
-/// Whether a bear that's awake would catch salmon now. It eats more of those than of anything else.
-pub(crate) fn would_fish(food: f32, time: f64) -> bool {
-    salmon::run_at(time) && food < FISHES
 }
 
 /// How fat a bear that's awake wants to be. In winter, that's as fat as it can.
@@ -725,7 +716,6 @@ impl Ecology {
         self.roamers.sort_by(|a, b| b.food.total_cmp(&a.food));
         self.hibernate(time);
         self.graze(time);
-        self.fish(time);
         self.hunt(time);
         self.grow();
         // Those near the player are seen to die.
@@ -838,54 +828,6 @@ impl Ecology {
         }
     }
 
-    /// Which salmon are up the rivers, while they run.
-    fn running(&self, time: f64) -> Vec<usize> {
-        let runs = |r: &Roamer| r.kind == Kind::Salmon && salmon::is_up(&self.land, r.pos);
-        if salmon::run_at(time) {
-            (0..self.roamers.len()).filter(|&i| runs(&self.roamers[i])).collect()
-        } else {
-            vec![]
-        }
-    }
-
-    /// Bears that aren't near the player catch salmon that aren't either.
-    fn fish(&mut self, time: f64) {
-        let mut salmon = self.running(time);
-        salmon.retain(|&i| self.roamers[i].near.is_none());
-        let mut caught = vec![false; self.roamers.len()];
-        for i in 0..self.roamers.len() {
-            let Roamer { kind, pos, food, near, life, .. } = self.roamers[i];
-            let idle = near.is_some() || food <= 0.0 || life.is_young();
-            if kind != Kind::Bear || idle || !would_fish(food, time) {
-                continue;
-            }
-            let here: Vec<_> =
-                salmon.iter().copied().filter(|&s| !caught[s] && self.roamers[s].pos.distance(pos) < AREA).collect();
-            let many = here.len() as f32;
-            if self.random.next() >= CATCHES_SALMON * many / (many + FEW) {
-                continue;
-            }
-            let pick = here[(self.random.next() * many) as usize];
-            caught[pick] = true;
-            let prey = (Kind::Salmon, self.roamers[pick].life);
-            self.share(kind, pos, life, prey);
-        }
-        let mut caught = caught.into_iter();
-        self.roamers.retain(|_| !caught.next().unwrap_or(false));
-    }
-
-    /// Let a predator, and those it shares with, eat what it caught.
-    fn share(&mut self, hunter: Kind, pos: Vec2, life: Life, prey: (Kind, Life)) {
-        let fed = |r: &&mut Roamer| {
-            let here = !r.hibernating && r.near.is_none() && r.pos.distance(pos) < AREA;
-            r.kind == hunter && here && hunter.shares(&life, &r.life)
-        };
-        // Those who need it most first.
-        let mut pack: Vec<_> = self.roamers.iter_mut().filter(fed).collect();
-        pack.sort_by(|a, b| a.food.total_cmp(&b.food));
-        feast(hunter, prey, pack.into_iter().map(|r| &mut r.food));
-    }
-
     /// Predators that aren't near the player catch what isn't either.
     fn hunt(&mut self, time: f64) {
         let winter = season(time) == Season::Winter;
@@ -910,9 +852,10 @@ impl Ecology {
             let here = around(area_of(pos), 1).flat_map(|a| prey.get(&a).into_iter().flatten().copied());
             // Those under the ice are safe from birds.
             let safe = |kind: Kind| winter && kind.swims() && !hunter.swims();
-            // For those, there's `fish`.
-            let hunted = |kind: Kind| kind.is_hunted_by(hunter) && kind != Kind::Salmon && !safe(kind);
-            let here: Vec<_> = here.filter(|&p| !caught[p] && hunted(self.roamers[p].kind)).collect();
+            let hunted = |r: &Roamer| {
+                r.kind.is_hunted_by(hunter) && !safe(r.kind) && salmon::in_reach(&self.land, r.kind, r.pos, time)
+            };
+            let here: Vec<_> = here.filter(|&p| !caught[p] && hunted(&self.roamers[p])).collect();
             // Few are hard to find.
             let many = here.len() as f32;
             let random = &mut self.random;
@@ -926,7 +869,14 @@ impl Ecology {
             }
             caught[pick] = true;
             let prey = (self.roamers[pick].kind, self.roamers[pick].life);
-            self.share(hunter, pos, life, prey);
+            let fed = |r: &&mut Roamer| {
+                let here = !r.hibernating && r.near.is_none() && r.pos.distance(pos) < AREA;
+                r.kind == hunter && here && hunter.shares(&life, &r.life)
+            };
+            // Those who need it most first.
+            let mut pack: Vec<_> = self.roamers.iter_mut().filter(fed).collect();
+            pack.sort_by(|a, b| a.food.total_cmp(&b.food));
+            feast(hunter, prey, pack.into_iter().map(|r| &mut r.food));
         }
         let mut caught = caught.into_iter();
         self.roamers.retain(|_| !caught.next().unwrap_or(false));
@@ -971,7 +921,8 @@ impl Ecology {
             self.roamers.iter().filter(|r| r.kind == Kind::Wolf && !r.life.is_young() && r.near.is_some()).count();
         // Nor more than one bear.
         let mut bear_after_player = self.roamers.iter().any(|r| r.near.is_some() && r.is_desperate(time));
-        let salmon: Vec<_> = self.running(time).into_iter().map(|i| self.roamers[i].pos).collect();
+        let runs = |r: &&Roamer| r.kind == Kind::Salmon && salmon::in_reach(&self.land, r.kind, r.pos, time);
+        let salmon: Vec<_> = self.roamers.iter().filter(runs).map(|r| r.pos).collect();
         // Where each pack's leader is, and how many follow.
         let mut packs: Vec<(Vec2, usize)> = Vec::new();
         let mothers = self.mothers();
@@ -1024,8 +975,9 @@ impl Ecology {
                 bear_after_player = true;
                 to = Some(player);
             }
+            let fishes = kind == Kind::Bear && to.is_none() && !salmon.is_empty() && would_hunt(kind, food, time);
             // Not always, so that it gets around lakes.
-            if kind == Kind::Bear && to.is_none() && !salmon.is_empty() && self.random.next() < HEADS_TO_FISH {
+            if fishes && self.random.next() < HEADS_TO_FISH {
                 let nearest = salmon.iter().copied().min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)));
                 to = nearest.filter(|s| s.distance(pos) < COMES_TO_FISH);
             }
@@ -1328,25 +1280,28 @@ mod tests {
     }
 
     #[test]
-    fn bears_far_away_come_to_rivers_for_the_salmon_run_and_fish() {
-        for (day, runs) in [(4.0, true), (2.0, false)] {
+    fn hungry_bears_far_away_come_to_rivers_for_the_salmon_run_and_fish() {
+        for (day, food, comes) in [(4.0, 0.5, true), (4.0, 0.95, false), (2.0, 0.5, false)] {
             let mut e = Ecology::on(made::land(1));
             let z = -40;
             let river = Vec2::new(made::river_x(z) as f32 + 0.5, z as f32 + 0.5);
             let start = day * DAY;
             e.advance(river, start, false);
-            bear(&mut e, 0.5);
+            bear(&mut e, food);
             e.roamers[0].pos = river + Vec2::X * 130.0;
             let salmon = Roamer { kind: Kind::Salmon, pos: river, food: 0.9, ..e.roamers[0].clone() };
-            e.roamers.extend(vec![salmon; 30]);
+            e.roamers.extend(vec![salmon; 60]);
             let mut closest = f32::MAX;
-            for step in 1..=32 {
+            for step in 1..=64 {
+                // However much else it eats.
+                e.roamers.iter_mut().filter(|r| r.kind == Kind::Bear).for_each(|r| r.food = food);
                 e.advance(river, start + STEP * f64::from(step), false);
                 let bear = e.roamers.iter().find(|r| r.kind == Kind::Bear).unwrap();
                 closest = closest.min(bear.pos.distance(river));
             }
-            let left = count(&e)[Kind::Salmon as usize];
-            assert_eq!((closest < 25.0, left < 30), (runs, runs), "day {day}: {closest} {left}");
+            let caught = count(&e)[Kind::Salmon as usize] < 60;
+            assert_eq!(caught, comes, "day {day}, food {food}: {closest}");
+            assert!(closest < 25.0 || !comes, "{closest}");
         }
     }
 }
