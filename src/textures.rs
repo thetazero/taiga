@@ -128,6 +128,8 @@ enum Layer {
     Rust,
     Scales,
     Fin,
+    PikeScales,
+    SalmonScales,
     Sled,
     BeaverFur,
     BeaverTail,
@@ -180,7 +182,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 159] = [
+const LAYERS: [Layer; 161] = [
     Water,
     Stone,
     Gravel,
@@ -301,6 +303,8 @@ const LAYERS: [Layer; 159] = [
     Rust,
     Scales,
     Fin,
+    PikeScales,
+    SalmonScales,
     Sled,
     BeaverFur,
     BeaverTail,
@@ -507,8 +511,8 @@ pub const STRAW: u8 = Straw as u8;
 pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of fish; of beavers; and of owls and eagles, and their beaks; and of songbirds.
-pub const FUR: [u8; 19] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; and of pike and salmon.
+pub const FUR: [u8; 21] = [
     HareFur as u8,
     DeerFur as u8,
     WolfFur as u8,
@@ -528,6 +532,8 @@ pub const FUR: [u8; 19] = [
     Beak as u8,
     Yellow as u8,
     Olive as u8,
+    PikeScales as u8,
+    SalmonScales as u8,
 ];
 
 /// What the player wears, of leather, of fur and underneath, and their skin.
@@ -1363,6 +1369,10 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         }
         Scales => rough([112, 122, 62], 0.18),
         Fin => rough([204, 84, 40], 0.1),
+        // With pale spots.
+        PikeScales if hash01(seed + 9, x, y) < 0.16 => rough([158, 160, 96], 0.1),
+        PikeScales => rough([76, 88, 50], 0.14),
+        SalmonScales => rough([158, 168, 176], 0.12),
         _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]

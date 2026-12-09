@@ -132,11 +132,11 @@ const KINDS: usize = Kind::ALL.len();
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, fish in one
 /// that's all water, or beavers in one with the most shore, songbirds in one that's all woods, how many of its trees have their bark, and how well fed they are.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
-    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0], 0.7, 0.9),
-    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 3.4, 6.0], 0.8, 0.95),
-    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 2.5, 6.0], 0.5, 0.5),
-    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 1.1, 6.0], 0.4, 0.4),
-    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0], 0.7, 0.9),
+    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0, 0.5, 3.0], 0.7, 0.9),
+    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 3.4, 6.0, 0.5, 3.3], 0.8, 0.95),
+    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 2.5, 6.0, 0.5, 2.7], 0.5, 0.5),
+    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 1.1, 6.0, 0.5, 2.3], 0.4, 0.4),
+    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0, 0.5, 3.0], 0.7, 0.9),
 ];
 
 impl Kind {
@@ -150,6 +150,9 @@ impl Kind {
             Kind::Eagle => 6.0,
             // Fat, as there's less to eat by water.
             Kind::Beaver => 8.0,
+            Kind::Salmon => 6.0,
+            // It mostly lurks.
+            Kind::Pike => 8.0,
             Kind::Bear => 6.0,
         }
     }
@@ -159,11 +162,11 @@ impl Kind {
         match self {
             Kind::Hare => 0.7,
             Kind::Grouse => 0.15,
-            Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Songbird | Kind::Perch => 0.1,
+            Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Songbird | Kind::Perch | Kind::Salmon => 0.1,
             Kind::Beaver => 0.5,
             Kind::Deer => 2.5,
             // Geese find enough as long as they're here.
-            Kind::Wolf | Kind::Owl | Kind::Eagle | Kind::Goose => 0.0,
+            Kind::Wolf | Kind::Owl | Kind::Eagle | Kind::Goose | Kind::Pike => 0.0,
             Kind::Bear => 1.5,
         }
     }
@@ -190,10 +193,10 @@ impl Kind {
             Kind::Rat => 0.9,
             Kind::Chipmunk => 0.8,
             Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Perch => 0.7,
-            Kind::Beaver => 0.5,
+            Kind::Beaver | Kind::Salmon => 0.5,
             Kind::Deer => 0.4,
             Kind::Goose => 0.25,
-            Kind::Wolf | Kind::Eagle => 0.15,
+            Kind::Wolf | Kind::Eagle | Kind::Pike => 0.15,
             Kind::Owl => 0.2,
             Kind::Bear => 0.12,
         }
@@ -204,9 +207,9 @@ impl Kind {
         match self {
             Kind::Hare => 8.0,
             Kind::Rat | Kind::Chipmunk => 5.0,
-            Kind::Grouse => 10.0,
+            Kind::Grouse | Kind::Salmon => 10.0,
             Kind::Jay | Kind::Songbird => 12.0,
-            Kind::Perch | Kind::Beaver => 8.0,
+            Kind::Perch | Kind::Pike | Kind::Beaver => 8.0,
             Kind::Deer => 12.0,
             // So that flocks stay together.
             Kind::Goose => 3.0,
@@ -223,6 +226,7 @@ impl Kind {
             Kind::Bear => self == Kind::Deer,
             Kind::Owl => matches!(self, Kind::Rat | Kind::Chipmunk | Kind::Hare),
             Kind::Eagle => matches!(self, Kind::Hare | Kind::Chipmunk | Kind::Grouse | Kind::Perch),
+            Kind::Pike => self == Kind::Perch,
             _ => false,
         }
     }
@@ -243,8 +247,9 @@ impl Kind {
             Kind::Rat | Kind::Chipmunk if hunter.is_raptor() => 0.12,
             Kind::Hare | Kind::Grouse | Kind::Perch if hunter.is_raptor() => 0.4,
             Kind::Hare => 0.35,
-            Kind::Rat | Kind::Chipmunk | Kind::Perch => 0.0,
+            Kind::Rat | Kind::Chipmunk | Kind::Pike | Kind::Salmon => 0.0,
             Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Goose => 0.0,
+            Kind::Perch => 0.6,
             Kind::Deer => 1.3,
             Kind::Beaver => 0.6,
             Kind::Wolf | Kind::Bear | Kind::Owl | Kind::Eagle => 0.0,
@@ -359,9 +364,9 @@ impl Roamer {
         self.food <= 0.0 || self.life.is_over(self.kind)
     }
 
-    /// Whether wolves can hunt it. Those that hibernate are under ground.
-    fn is_prey(&self) -> bool {
-        self.kind.is_game() && !self.hibernating
+    /// Whether a predator of some kind can hunt it. Those that hibernate are under ground.
+    fn is_prey_of(&self, hunter: Kind) -> bool {
+        self.kind.is_hunted_by(hunter) && !self.hibernating
     }
 }
 
@@ -414,6 +419,9 @@ pub(crate) struct Area {
     pub tidbits: [Stock; TIDBITS],
     /// How much shore there is, for beavers: 1 where it's the most.
     pub shore: f32,
+    /// How much of it is in a lake, and in a big one, 0 to 1.
+    lake: f32,
+    big_lake: f32,
     /// How many old trees there are, for owls.
     old: f32,
     /// Layers of snow on open ground.
@@ -437,6 +445,9 @@ impl Area {
         let cell = |v: i32| v.div_euclid(TREE_CELL);
         let trees = 4 * some(8).filter(|&(x, z)| forage::tree(land, cell(x), cell(z)).is_some()).count();
         let water = 64 * some(8).filter(|&(x, z)| fish::is_deep(land, x, z)).count();
+        let share = |count: usize| count as f32 * 64.0 / (AREA * AREA);
+        let lake = share(some(8).filter(|&(x, z)| fish::is_in_lake(land, x, z)).count());
+        let big_lake = share(some(8).filter(|&(x, z)| fish::is_in_big_lake(land, x, z)).count());
         let old =
             some(4).filter(|&(x, z)| land.tree(cell(x), cell(z)).is_some_and(|t| raptors::is_old(&t))).count() as f32;
         let shore = beavers::shore(land, x, z, AREA as i32);
@@ -446,7 +457,7 @@ impl Area {
         let middle = Vec3::new(x as f32, y as f32, z as f32);
         let (plants, trees, water) = (stock(plants), stock(trees), stock(water));
         let tidbits = [Stock::default(); TIDBITS];
-        let mut area = Self { middle, plants, trees, berries, water, tidbits, shore, old, snow: 0.0 };
+        let mut area = Self { middle, plants, trees, berries, water, tidbits, shore, lake, big_lake, old, snow: 0.0 };
         for kind in Kind::ALL {
             if let Some((i, most)) = kind.tidbits() {
                 area.tidbits[i].grow = most * area.suits(kind);
@@ -479,6 +490,8 @@ impl Area {
             Kind::Beaver => self.shore,
             Kind::Owl => (self.old / MANY_OLD).min(1.0),
             Kind::Songbird => (self.trees.grow / WOODS).min(1.0),
+            Kind::Pike => self.lake,
+            Kind::Salmon => self.big_lake,
             _ if kind.swims() || kind.floats() => self.water.grow / (AREA * AREA),
             _ => self.rich(),
         }
@@ -539,15 +552,19 @@ fn lives_at(land: &Land, kind: Kind, p: Vec2) -> bool {
     let (x, z) = (p.x.floor() as i32, p.y.floor() as i32);
     match kind {
         Kind::Beaver => beavers::is_shore(land, x, z),
+        Kind::Pike => fish::is_in_lake(land, x, z),
+        Kind::Salmon => fish::is_in_big_lake(land, x, z),
         _ if kind.swims() || kind.floats() => fish::is_deep(land, x, z),
         _ => !land.is_wet(x, z),
     }
 }
 
-/// Those in and by water have their own, and so do birds of prey and songbirds, so that they change nothing for other animals.
+/// Fish and those by water have their own, and so do birds of prey and songbirds, so that they change nothing for other
+/// animals.
 struct Dice {
     land: Random,
     water: Random,
+    fish: Random,
     raptors: Random,
     songbirds: Random,
 }
@@ -557,6 +574,7 @@ impl Dice {
         match kind {
             Kind::Songbird => &mut self.songbirds,
             _ if kind.is_raptor() => &mut self.raptors,
+            _ if kind.swims() => &mut self.fish,
             _ if kind.needs_water() => &mut self.water,
             _ => &mut self.land,
         }
@@ -576,7 +594,7 @@ pub struct Ecology {
     new: HashSet<AreaPos>,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
-    /// Land from before there were fish, beavers, owls, eagles or songbirds, which gets them.
+    /// Land from before there were some kinds of animal, which gets them.
     lacking: Vec<(Kind, AreaPos)>,
     /// The same for geese, all over: whether it has had them.
     pub(crate) had_geese: bool,
@@ -598,6 +616,7 @@ impl Ecology {
         let random = Dice {
             land: Random(start),
             water: Random(!start),
+            fish: Random(!start ^ 0xF15),
             raptors: Random(start ^ 0x0A31),
             songbirds: Random(start ^ 0x50_4E_47),
         };
@@ -637,8 +656,8 @@ impl Ecology {
         self.areas.insert(pos, area);
     }
 
-    /// For loading: a world from before there were owls, eagles or songbirds gets them.
-    pub(crate) fn add_birds(&mut self, kind: Kind) {
+    /// For loading: a world from before there was a kind of animal gets it.
+    pub(crate) fn add_kind(&mut self, kind: Kind) {
         self.lacking.extend(self.areas.keys().map(|&pos| (kind, pos)));
     }
 
@@ -750,7 +769,7 @@ impl Ecology {
         self.roamers[i].pos = bed.unwrap_or(pos);
     }
 
-    /// Give land its fish, beavers, owls, eagles, songbirds and geese that was known before there were any.
+    /// Give land its animals of some kinds that was known before there were any.
     fn add_lacking(&mut self, time: f64) {
         let (counts, _, food) = usual(time);
         if !std::mem::replace(&mut self.had_geese, true) {
@@ -981,8 +1000,8 @@ impl Ecology {
         for (i, r) in
             self.roamers.iter().enumerate().filter(|(_, r)| r.near.is_none() && r.kind.is_hunted() && !r.hibernating)
         {
-            // They're in their lodges, or under the ice.
-            if winter && r.kind.needs_water() {
+            // They're in their lodges.
+            if winter && r.kind == Kind::Beaver {
                 continue;
             }
             prey.entry(area_of(r.pos)).or_default().push(i);
@@ -991,7 +1010,7 @@ impl Ecology {
         for i in 0..self.roamers.len() {
             let Roamer { kind: hunter, pos, food, near, hibernating, life, .. } = self.roamers[i];
             let (hunts, catches) = match hunter {
-                Kind::Wolf => (food <= PECKISH, CATCHES),
+                Kind::Wolf | Kind::Pike => (food <= PECKISH, CATCHES),
                 Kind::Bear => (!hibernating && bear_hunts(food, time), CATCHES * BEAR_CATCHES),
                 Kind::Owl => (food <= PECKISH && raptors::is_out(hunter, time), OWL_CATCHES),
                 Kind::Eagle => (food <= PECKISH && raptors::is_out(hunter, time), CATCHES),
@@ -1001,7 +1020,10 @@ impl Ecology {
                 continue;
             }
             let here = around(area_of(pos), 1).flat_map(|a| prey.get(&a).into_iter().flatten().copied());
-            let here: Vec<_> = here.filter(|&p| !caught[p] && self.roamers[p].kind.is_hunted_by(hunter)).collect();
+            // Those under the ice are safe from birds.
+            let safe = |kind: Kind| winter && kind.swims() && !hunter.swims();
+            let hunted = |kind: Kind| kind.is_hunted_by(hunter) && !safe(kind);
+            let here: Vec<_> = here.filter(|&p| !caught[p] && hunted(self.roamers[p].kind)).collect();
             // Few are hard to find.
             let many = here.len() as f32;
             let random = self.random.of(hunter);
@@ -1055,10 +1077,14 @@ impl Ecology {
 
     fn wander(&mut self, player: Vec2, time: f64, hunted: bool) {
         let winter = season(time) == Season::Winter;
-        let mut prey: HashMap<AreaPos, f32> = HashMap::default();
-        for r in self.roamers.iter().filter(|r| r.is_prey()) {
-            *prey.entry(area_of(r.pos)).or_default() += r.kind.feeds(Kind::Wolf);
-        }
+        let prey_of = |hunter: Kind| {
+            let mut prey: HashMap<AreaPos, f32> = HashMap::default();
+            for r in self.roamers.iter().filter(|r| r.is_prey_of(hunter)) {
+                *prey.entry(area_of(r.pos)).or_default() += r.kind.feeds(hunter);
+            }
+            prey
+        };
+        let (game, perch) = (prey_of(Kind::Wolf), prey_of(Kind::Pike));
         // No more than a pack goes for the player.
         let mut after_player =
             self.roamers.iter().filter(|r| r.kind == Kind::Wolf && !r.life.is_young() && r.near.is_some()).count();
@@ -1118,9 +1144,10 @@ impl Ecology {
                 let score = match kind {
                     Kind::Wolf => {
                         let rivals = packs.iter().filter(|p| p.0.distance(next) < FOLLOWS).count();
-                        let prey = around(area_of(next), 1).filter_map(|a| prey.get(&a)).sum::<f32>();
+                        let prey = around(area_of(next), 1).filter_map(|a| game.get(&a)).sum::<f32>();
                         prey - rivals as f32 * 2.0
                     }
+                    Kind::Pike => perch.get(&area_of(next)).copied().unwrap_or(0.0),
                     Kind::Bear => self.areas.get(&area_of(next)).map_or(0.0, |a| {
                         let berries = a.berries_left();
                         (a.finds(kind).0 + berries / (berries + FEW_BERRIES)) * 3.0
@@ -1208,12 +1235,15 @@ mod tests {
         let mut e = Ecology::new(seed);
         e.advance(Vec2::ZERO, 0.0, false);
         const PREDATORS: [Kind; 4] = [Kind::Wolf, Kind::Bear, Kind::Owl, Kind::Eagle];
+        // There may be none around.
+        let lives_in_lakes = |kind| matches!(kind, Kind::Pike | Kind::Salmon);
         let mut predators = [0; 4];
         for year in 0..12 {
             for at in [3.0 * DAY, WINTER + 3.0 * DAY, SPRING] {
                 e.advance(Vec2::ZERO, f64::from(year) * YEAR + at, false);
                 let counts = count(&e);
-                for kind in Kind::ALL.into_iter().filter(|&k| !k.fights() && !k.is_raptor() && k != Kind::Goose) {
+                let lasts = |k: &Kind| !k.fights() && !k.is_raptor() && *k != Kind::Goose && !lives_in_lakes(*k);
+                for kind in Kind::ALL.into_iter().filter(lasts) {
                     assert!((3..2000).contains(&counts[kind as usize]), "{kind:?} {counts:?}");
                 }
                 for (sum, kind) in predators.iter_mut().zip(PREDATORS) {
@@ -1322,6 +1352,39 @@ mod tests {
         // Those in or by water may have moved away at once.
         let close = far.iter().filter(|&&d| d < 50.0).count();
         assert!(far.len() > 100 && close * 10 > far.len() * 9, "{} {close}", far.len());
+    }
+
+    #[test]
+    fn pike_and_salmon_last_in_lakes() {
+        let mut e = Ecology { open: false, ..Ecology::new(1) };
+        let (x, z) = crate::rivers::places(1, 0, 0).lakes[0];
+        for year in 0..12 {
+            for at in [3.0 * DAY, WINTER + 3.0 * DAY, SPRING] {
+                e.advance(Vec2::new(x as f32, z as f32), f64::from(year) * YEAR + at, false);
+                let [perch, pike, salmon] = [Kind::Perch, Kind::Pike, Kind::Salmon].map(|k| count(&e)[k as usize]);
+                // Pike are rare.
+                let fine = pike > 1 && pike * 6 < perch && (10..300).contains(&salmon);
+                assert!(fine, "{perch} perch, {pike} pike, {salmon} salmon");
+            }
+        }
+    }
+
+    /// How fish fare over the years: run it with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn report_fish() {
+        for seed in 1..=6 {
+            let mut e = Ecology { open: false, ..Ecology::new(seed) };
+            let (x, z) = crate::rivers::places(seed, 0, 0).lakes[0];
+            let lake = Vec2::new(x as f32, z as f32);
+            println!("seed {seed}: year day perch pike salmon food_of_pike");
+            for step in 0..=12 * 4 {
+                e.advance(lake, f64::from(step) * 4.0 * DAY + DAY / 2.0, false);
+                let [perch, pike, salmon] = [Kind::Perch, Kind::Pike, Kind::Salmon].map(|k| count(&e)[k as usize]);
+                let food = e.roamers.iter().filter(|r| r.kind == Kind::Pike).map(|r| r.food).sum::<f32>();
+                println!("{} {} {perch} {pike} {salmon} {:.2}", step / 4 + 1, step % 4 * 4, food / pike as f32);
+            }
+        }
     }
 
     /// How beavers fare over the years: run it with `--ignored --nocapture`.
