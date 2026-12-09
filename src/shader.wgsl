@@ -20,7 +20,7 @@ struct Globals {
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
     // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255; in z,
-    // the first of the three springs.
+    // the first of the three springs; in w, the first of the two saplings that shed their leaves.
     breaking_layers: vec4u,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
     cold: vec4f,
@@ -637,6 +637,13 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
         discard;
     }
     var rgb = color.rgb;
+    if in.layer - globals.breaking_layers.w < 2u && rgb.g > rgb.r {
+        // All but the twigs.
+        if hash(floor(in.uv * 8.0) + 0.5) < globals.ripples_and_leaves.y {
+            discard;
+        }
+        rgb = turned(rgb);
+    }
     if sheds && !fell {
         rgb = turned(rgb);
     }

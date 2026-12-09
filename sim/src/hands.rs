@@ -686,7 +686,10 @@ impl Sim {
                 self.lay_keel(target);
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
-            self.place(block, target);
+            // Or else it would be planted again right after it's pulled up.
+            if pressed || !block.is_sapling() {
+                self.place(block, target);
+            }
         } else {
             return false;
         }
@@ -737,6 +740,9 @@ impl Sim {
                 self.world.set(p, block);
                 self.chill(p);
             }
+            if block.is_sapling() {
+                self.world.plant(pos, block);
+            }
             if block == Block::Bed {
                 self.bed = blocks.last().map(|b| b.0);
             }
@@ -769,6 +775,9 @@ impl Sim {
             {
                 return Vec::new();
             }
+        }
+        if block.is_sapling() && (self.world.at(pos).is_some_and(Block::is_water) || !self.world.can_root(pos)) {
+            return Vec::new();
         }
         // Logs point away from what they're placed against, and stand on what they replace.
         let block = match block {

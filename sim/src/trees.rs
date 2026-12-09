@@ -1,7 +1,7 @@
 //! What trees give: sticks that fall from them, and logs when they're felled.
 
 use crate::chunk::HEIGHT;
-use crate::generate::{TREE_CELL, Tree};
+use crate::generate::Tree;
 use crate::noise::{hash, hash01};
 use crate::{Block, DAY, Sim, Sound, TICK, Weather, World};
 use glam::{IVec3, Vec3};
@@ -70,12 +70,11 @@ impl World {
         if !self.at(p)?.is_log() || self.is_placed(p) {
             return None;
         }
-        let tree = self.land.grown_tree(p.x.div_euclid(TREE_CELL), p.z.div_euclid(TREE_CELL))?;
-        ((tree.x, tree.z) == (p.x, p.z)).then_some(tree)
+        self.tree_in(p.x, p.z).filter(|t| p.y > t.y)
     }
 
     /// Whether any of a tree's trunk is left.
-    fn stands(&self, tree: &Tree) -> bool {
+    pub(crate) fn stands(&self, tree: &Tree) -> bool {
         (1..=tree.height).any(|y| self.tree_at(IVec3::new(tree.x, tree.y + y, tree.z)).is_some())
     }
 }
@@ -118,8 +117,7 @@ impl Sim {
         let trunk = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
         let logs: Vec<_> =
             trunk.filter(|&p| self.world.at(p).is_some_and(Block::is_log) && !self.world.is_placed(p)).collect();
-        // Not those of the trees around it.
-        let mut leaves = self.world.land.leaves(tree, |other| self.world.stands(other));
+        let mut leaves = self.world.leaves_of(tree);
         leaves.retain(|&p| self.world.at(p).is_some_and(Block::is_leaves) && !self.world.is_placed(p));
         let notches = logs.iter().filter_map(|&p| Some((p, self.world.notch(p)?))).collect();
         let mut fallen = Vec::new();
@@ -133,6 +131,7 @@ impl Sim {
                 self.world.set(above, Block::Air);
             }
         }
+        self.world.forget_tree(tree.x, tree.z);
         self.topple(fallen, notches, away, gives);
         logs.len() as u32
     }

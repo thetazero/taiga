@@ -367,6 +367,11 @@ fn mesh(land: &Land, tile: TilePos) -> Vec<Vertex> {
                     tier(1.0, 0.0, height * 0.6, leaves);
                     tier(0.5, height * 0.6, height + 1.0, leaves);
                 }
+                Species::YoungBirch | Species::YoungPine | Species::YoungLarch => {
+                    tier(THIN_LOG / 2.0, 0.0, height - 2.0, bark);
+                    tier(1.0, height - 2.0, height, leaves);
+                    tier(0.5, height, height + 1.0, leaves);
+                }
                 Species::Larch => {
                     tier(0.5, 0.0, 5.0, bark);
                     tier(1.3, 5.0, height * 0.6, leaves);
@@ -392,7 +397,11 @@ pub const FULL_GROWN: i32 = 8;
 pub fn leaves(species: Species) -> Option<[u8; 4]> {
     // Up close, leaves shade each other.
     let [r, g, b, _] = shaded(color(species.leaves()?), 0.85);
-    let kind = if matches!(species, Species::Birch | Species::Larch) { 200 } else { 205 };
+    let kind = if matches!(species, Species::Birch | Species::YoungBirch | Species::Larch | Species::YoungLarch) {
+        200
+    } else {
+        205
+    };
     Some([r, g, b, kind])
 }
 

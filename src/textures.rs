@@ -150,6 +150,12 @@ enum Layer {
     Spring,
     LargeSpring,
     WetStone,
+    SpruceSapling,
+    PineSapling,
+    BirchSapling,
+    LarchSapling,
+    ThinPineIcon,
+    ThinLarchIcon,
     KeelIcon,
     RibsIcon,
     HidePanelIcon,
@@ -168,7 +174,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 147] = [
+const LAYERS: [Layer; 153] = [
     Water,
     Stone,
     Gravel,
@@ -311,6 +317,12 @@ const LAYERS: [Layer; 147] = [
     Spring,
     LargeSpring,
     WetStone,
+    SpruceSapling,
+    PineSapling,
+    BirchSapling,
+    LarchSapling,
+    ThinPineIcon,
+    ThinLarchIcon,
     KeelIcon,
     RibsIcon,
     HidePanelIcon,
@@ -322,8 +334,8 @@ const LAYERS: [Layer; 147] = [
 pub fn stripped(log: Block) -> u8 {
     let layer = match log.upright() {
         Block::BirchLog | Block::ThinBirchLog => StrippedBirch,
-        Block::PineLog => StrippedPine,
-        Block::LarchLog => StrippedLarch,
+        Block::PineLog | Block::ThinPineLog => StrippedPine,
+        Block::LarchLog | Block::ThinLarchLog => StrippedLarch,
         _ => StrippedSpruce,
     };
     layer as u8
@@ -365,9 +377,9 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
         Block::SpruceLeaves => SpruceLeaves,
         Block::ThinSpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
-        Block::PineLog => pick(PineEnd, PineBark, PineEnd),
+        Block::PineLog | Block::ThinPineLog => pick(PineEnd, PineBark, PineEnd),
         Block::PineLeaves => PineLeaves,
-        Block::LarchLog => pick(LarchEnd, LarchBark, LarchEnd),
+        Block::LarchLog | Block::ThinLarchLog => pick(LarchEnd, LarchBark, LarchEnd),
         Block::LarchLeaves => LarchLeaves,
         Block::DeadLog => pick(DeadEnd, DeadBark, DeadEnd),
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
@@ -384,6 +396,10 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Mushroom => Mushroom,
         Block::Shrub => Shrub,
         Block::Sedge => Sedge,
+        Block::SpruceSapling => SpruceSapling,
+        Block::BirchSapling => BirchSapling,
+        Block::PineSapling => PineSapling,
+        Block::LarchSapling => LarchSapling,
         Block::Pebbles => Pebbles,
         Block::Sticks => Twig,
         Block::TallGrass1 => TallGrass1,
@@ -471,6 +487,8 @@ pub fn crumbling(block: Block, above: Block) -> Option<u8> {
 /// The textures that turn yellow in autumn. They then give way to the one after the second.
 pub const TURNING: u8 = BirchLeaves as u8;
 pub const FALLING: u8 = LarchLeaves as u8;
+/// The first of the two saplings that do so too.
+pub const SHEDDING: u8 = BirchSapling as u8;
 
 /// What beds are made of.
 pub const STRAW: u8 = Straw as u8;
@@ -510,6 +528,8 @@ pub fn icon(item: Item) -> u8 {
         Item::Block(Block::Bed) => BedIcon,
         Item::Block(Block::ThinBirchLog) => ThinBirchIcon,
         Item::Block(Block::ThinSpruceLog) => ThinSpruceIcon,
+        Item::Block(Block::ThinPineLog) => ThinPineIcon,
+        Item::Block(Block::ThinLarchLog) => ThinLarchIcon,
         Item::Block(Block::Crate) => CrateIcon,
         Item::Block(Block::Torch) => TorchIcon,
         Item::Block(Block::LitTorch) => LitTorchIcon,
@@ -589,6 +609,23 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         }
         ThinSpruceIcon => {
             ["  bBbb  ", "  bBbb  ", "  bbBb  ", "  Bbbb  ", "  Bbbb  ", "  bbBb  ", "  bBbb  ", "  bBbb  "]
+        }
+        // Snow can hide these from the bottom up too.
+        SpruceSapling => {
+            ["   q    ", "   q    ", "  qQq   ", "  QqQ   ", " qQqQq  ", " QqQqQ  ", "qQqQqQq ", "   b    "]
+        }
+        BirchSapling => {
+            ["  uU    ", " UuuU   ", " uBUuU  ", "UuBuBu  ", " UuBUuU ", "  uBu   ", "   B    ", "   B    "]
+        }
+        PineSapling => ["   P    ", " P P P  ", " PPbPP  ", "  PbP   ", "PP b PP ", " PPbPP  ", "   b    ", "   b    "],
+        LarchSapling => {
+            ["   z    ", "   z    ", "  zZz   ", "   z    ", " zZbZz  ", "   b    ", "zZzbzZz ", "   b    "]
+        }
+        ThinPineIcon => {
+            ["  hHhh  ", "  hHhh  ", "  hhHh  ", "  Hhhh  ", "  Hhhh  ", "  hhHh  ", "  hHhh  ", "  hHhh  "]
+        }
+        ThinLarchIcon => {
+            ["  bBhb  ", "  hBbb  ", "  bhBb  ", "  Bbbh  ", "  Bhbb  ", "  bbBh  ", "  hBbb  ", "  bBhb  "]
         }
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
@@ -745,6 +782,14 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'o' => [112, 128, 84],
         b'O' => [172, 184, 156],
         b'y' => [255, 190, 50],
+        // The needles and leaves of saplings.
+        b'q' => [40, 66, 46],
+        b'Q' => [56, 88, 58],
+        b'u' => [98, 124, 60],
+        b'U' => [124, 148, 76],
+        b'P' => [78, 108, 72],
+        b'z' => [112, 136, 70],
+        b'Z' => [134, 156, 84],
         _ => return None,
     })
 }
