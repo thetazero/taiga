@@ -41,9 +41,9 @@ const SHUNS: f32 = 10.0;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Flight {
-    to: Vec3,
+    pub to: Vec3,
     /// Seconds since it took off.
-    time: f32,
+    pub time: f32,
 }
 
 impl Flight {
@@ -54,13 +54,13 @@ impl Flight {
 
 impl Kind {
     pub fn flies(self) -> bool {
-        matches!(self, Kind::Grouse | Kind::Jay | Kind::Goose)
+        matches!(self, Kind::Grouse | Kind::Jay | Kind::Goose) || self.is_raptor()
     }
 }
 
 impl World {
     /// Whether a bird can't fly through a cell. It gets through the leaves of trees.
-    fn stops_birds(&self, p: IVec3) -> bool {
+    pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
         self.at(p).is_none_or(|b| b.is_solid() && (!b.is_leaves() || self.is_placed(p)))
     }
 
@@ -70,7 +70,7 @@ impl World {
     }
 
     /// Where to sit on the tree in a column, if there's one.
-    fn treetop(&self, at: Vec2) -> Option<Vec3> {
+    pub(crate) fn treetop(&self, at: Vec2) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
         let top = self.chunk(ChunkPos::of_block(x, z))?.top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
         // Under snow.
@@ -155,15 +155,26 @@ impl Animal {
 
     /// Fly for a tick.
     pub(crate) fn fly(&mut self, world: &World, flight: Flight) {
-        self.previous_pos = self.pos;
-        self.since_hit += TICK;
-        self.airborne += TICK;
         let to = flight.to - self.pos;
         let far = to.with_y(0.0).length();
         // In an arc.
-        let aim = to + Vec3::Y * (far * 0.35).min(4.0);
+        let aim = to + Vec3::Y * (far * 0.35).min(if self.kind == Kind::Eagle { 10.0 } else { 4.0 });
         let speed = self.speed().min(1.5 + to.length() * 1.5);
-        let wanted = aim.normalize_or_zero() * speed;
+        self.glide(world, aim.normalize_or_zero() * speed);
+        self.flight = Some(Flight { time: flight.time + TICK, ..flight });
+        if to.length() < 0.4 {
+            (self.pos, self.velocity) = (flight.to + Vec3::Y * GAP, Vec3::ZERO);
+            (self.flight, self.airborne) = (None, 0.0);
+        } else if flight.time > LONGEST {
+            self.flight = None;
+        }
+    }
+
+    /// Move through the air for a tick, with the velocity it wants.
+    pub(crate) fn glide(&mut self, world: &World, wanted: Vec3) {
+        self.previous_pos = self.pos;
+        self.since_hit += TICK;
+        self.airborne += TICK;
         self.velocity += (wanted - self.velocity) * (1.0 - (-5.0 * TICK).exp());
         for axis in [1, 0, 2] {
             let mut body = self.body();
@@ -183,21 +194,18 @@ impl Animal {
         if self.velocity.with_y(0.0).length() > 0.5 {
             self.turn_to(self.velocity);
         }
-        self.flight = Some(Flight { time: flight.time + TICK, ..flight });
-        if to.length() < 0.4 {
-            (self.pos, self.velocity) = (flight.to + Vec3::Y * GAP, Vec3::ZERO);
-            (self.flight, self.airborne) = (None, 0.0);
-        } else if flight.time > LONGEST {
-            self.flight = None;
-        }
     }
 }
 
 impl Sim {
     /// Set off to somewhere, if there's anywhere to go. Returns whether there is.
-    fn take_off(&mut self, bird: &mut Animal, from: Option<Vec3>, in_tree: bool) -> bool {
+    pub(crate) fn take_off(&mut self, bird: &mut Animal, from: Option<Vec3>, in_tree: bool) -> bool {
         let random = &mut self.animals.random;
-        let mut to = self.world.landing(bird.pos, from, in_tree, random);
+        let roost =
+            if from.is_none() && bird.kind.is_raptor() { self.world.roost(bird.kind, bird.pos, random) } else { None };
+        // An owl with no old trees around goes elsewhere.
+        let from = from.or_else(|| (roost.is_none() && bird.kind == Kind::Owl).then_some(self.player.pos));
+        let mut to = roost.or_else(|| self.world.landing(bird.pos, from, in_tree, random));
         if from.is_some() {
             to = to.or_else(|| self.world.landing(bird.pos, from, !in_tree, random));
         }
@@ -211,7 +219,12 @@ impl Sim {
     /// Fly to near a chick's mother, if there's a place. Returns whether there is.
     fn fly_after(&mut self, bird: &mut Animal, mother: Vec3) -> bool {
         let in_tree = self.world.is_aloft(mother);
-        let Some(to) = self.world.landing(mother, None, in_tree, &mut self.animals.random) else { return false };
+        let random = &mut self.animals.random;
+        let to = match bird.kind {
+            Kind::Owl => self.world.roost(bird.kind, mother, random),
+            _ => self.world.landing(mother, None, in_tree, random),
+        };
+        let Some(to) = to else { return false };
         // Wherever that is, it doesn't follow at once again.
         if to.distance(mother) >= bird.pos.distance(mother) {
             return false;
@@ -234,7 +247,10 @@ impl Sim {
         bird.climb_out(&self.world);
         bird.velocity.y = 3.0;
         let at = bird.pos;
-        self.make_noise(Sound::Wings, at);
+        // Owls are silent.
+        if bird.kind != Kind::Owl {
+            self.make_noise(Sound::Wings, at);
+        }
     }
 
     /// Whether a bird that's tired would sleep under the snow now.
@@ -274,6 +290,9 @@ impl Sim {
         // Whatever it sat on is gone.
         if bird.airborne > 0.3 {
             bird.asleep = false;
+            if bird.kind.is_raptor() && self.take_off(bird, None, true) {
+                return;
+            }
             return bird.step(&self.world, Vec3::ZERO, false);
         }
         let aloft = self.world.is_aloft(bird.pos);
@@ -320,14 +339,18 @@ impl Sim {
             return;
         }
         bird.until_flight -= TICK;
+        let raptor = bird.kind.is_raptor();
+        if raptor && !aloft {
+            bird.until_flight = bird.until_flight.min(2.0);
+        }
         if bird.until_flight <= 0.0 {
-            let in_tree = !aloft || bird.food > CONTENT;
+            let in_tree = !aloft || raptor || bird.food > CONTENT;
             if self.take_off(bird, None, in_tree) {
                 return;
             }
             bird.until_flight = SITS.0;
         }
-        if aloft {
+        if aloft || raptor {
             bird.asleep = false;
             bird.step(&self.world, Vec3::ZERO, false);
         } else {
@@ -338,9 +361,15 @@ impl Sim {
     /// Now and then.
     fn call(&mut self, bird: &mut Animal) {
         bird.until_voice -= TICK;
-        if bird.kind == Kind::Jay && bird.until_voice <= 0.0 {
+        let sound = match bird.kind {
+            Kind::Jay => Sound::Chirp,
+            Kind::Owl if self.is_night() => Sound::Hoot,
+            Kind::Eagle => Sound::Scream,
+            _ => return,
+        };
+        if bird.until_voice <= 0.0 {
             bird.until_voice = self.animals.voices.between(CALLS.0, CALLS.1);
-            self.make_noise(Sound::Chirp, bird.pos);
+            self.make_noise(sound, bird.pos);
         }
     }
 }
