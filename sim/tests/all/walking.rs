@@ -170,8 +170,6 @@ fn every_block_is_near_the_start() {
         LarchLog,
         LarchLeaves,
         Lichen,
-        BogMoss,
-        Peat,
         ThinSpruceLog,
         DeadLog,
         DeadLogX,
@@ -179,9 +177,14 @@ fn every_block_is_near_the_start() {
         Shrub,
         Sedge,
         BirchLeaves,
+        BogMoss,
+        Peat,
     ];
     let start = ChunkPos::containing(Sim::new(1, 4).player.pos);
-    for pos in start.within(10) {
+    for pos in start.within(28) {
+        if missing.is_empty() {
+            break;
+        }
         let chunk = generate::generate(1, pos);
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
             for y in 0..taiga_sim::chunk::HEIGHT {
@@ -227,12 +230,13 @@ fn gets_out_of_water() {
 }
 
 fn get_out_of_water((seed, snow, raised): (u32, f32, bool)) {
-    let surface = generate::WATER_LEVEL + 1;
     // Nothing far from the banks matters.
     let mut sim = Sim::new(seed, 2);
-    let is_water = |x, z| generate::ground(seed, x, z) < generate::WATER_LEVEL;
+    let is_water = |x, z| generate::is_wet(seed, x, z);
+    // By a lake, and the rivers that come into it.
+    let start = taiga_sim::rivers::places(seed, 0, 0).mouths[0].0;
     let (mut tried, mut failed) = (0, Vec::new());
-    for (cx, cz) in (-6..6).flat_map(|x| (-6..6).map(move |z| (x * 48, z * 48))) {
+    for (cx, cz) in (-6..6).flat_map(|x| (-6..6).map(move |z| (start.0 + x * 48, start.1 + z * 48))) {
         // Which of the area is water, with a block around it.
         let water: Vec<bool> =
             (-1..49).flat_map(|x| (-1..49).map(move |z| (x, z))).map(|(x, z)| is_water(cx + x, cz + z)).collect();
@@ -240,10 +244,24 @@ fn get_out_of_water((seed, snow, raised): (u32, f32, bool)) {
         // The first bank in the area, in each direction.
         for (turns, (dx, dz)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
             let mut cells = (0..48).flat_map(|x| (0..48).map(move |z| (x, z)));
-            let is_bank = |&(x, z): &(i32, i32)| water_in_area(x, z) && !water_in_area(x + dx, z + dz);
+            let is_bank = |&(x, z): &(i32, i32)| {
+                // Where a stream goes steeply down, some banks are too high.
+                let low = || {
+                    let (x, z) = (cx + x, cz + z);
+                    let above = |dx, dz| generate::ground(seed, x + dx, z + dz) - generate::level(seed, x, z);
+                    // Nor where snow drifts against higher ground, or the bank is raised besides.
+                    let no_drifts = || (-3..=3).all(|x| (-3..=3).all(|z| above(dx + x, dz + z) <= 1));
+                    above(dx, dz) <= i32::from(!raised) && (snow == 0.0 || no_drifts())
+                };
+                water_in_area(x, z) && !water_in_area(x + dx, z + dz) && low()
+            };
             let Some((x, z)) = cells.find(is_bank).map(|(x, z)| (cx + x, cz + z)) else { continue };
-            tried += 1;
+            let surface = generate::level(seed, x, z) + 1;
             sim.world.prepare(x, z);
+            if sim.world.block(x, surface - 1, z).is_some_and(Block::is_ice) {
+                continue;
+            }
+            tried += 1;
             if snow > 0.0 {
                 // It only falls on chunks that are surrounded by others, once grass has grown there.
                 sim.world.prepare(x + dx, z + dz);

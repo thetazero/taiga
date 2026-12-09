@@ -37,7 +37,7 @@ impl Map {
         };
         let ice = |x: usize, z: usize| {
             let (x, z) = (corner.x + x as i32, corner.y + z as i32);
-            let air = past.over_water(x as f32 * SPACING, z as f32 * SPACING);
+            let air = past.over_water(Vec3::new(x as f32 * SPACING, WATER_LEVEL as f32, z as f32 * SPACING));
             let [a, b, c] = far::DEPTHS.map(|depth| air.over(Water::default(), depth));
             let [i, j, k] = [a, b, c].map(|water| (ice::thickness(water.heat) * 255.0).round() as u8);
             [i, j, k, (b.snow / MAX_COVER * 255.0).round() as u8]

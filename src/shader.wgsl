@@ -19,7 +19,8 @@ struct Globals {
     ripples_and_leaves: vec4f,
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
-    // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255.
+    // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255; in z,
+    // the first of the three springs.
     breaking_layers: vec4u,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
     cold: vec4f,
@@ -604,6 +605,20 @@ fn break_apart(in: BlockVertex, normal: vec3f) -> f32 {
     return 1.0;
 }
 
+// A pixel of a spring's water: bubbles come up, more of them the bigger it is, the most in the middle.
+fn bubbling(rgb: vec3f, pixel: vec2f, tier: f32) -> vec3f {
+    let time = globals.ripples_and_leaves.x;
+    let cell = floor(pixel / 2.0);
+    let cycles = 32.0 + floor(hash(cell + 11.5) * 40.0);
+    let part = time * cycles / 64.0 + hash(cell.yx + 5.5);
+    let born = hash(cell + 0.5 + 3.0 * (floor(part) % 16.0));
+    let middle = 1.0 - length(pixel - 7.5) / (4.0 + 3.0 * tier);
+    // Each is there for a moment, then bursts.
+    let bubble = born < 0.35 + 0.15 * tier + 0.3 * middle && fract(part) < 0.6;
+    let ring = fract(part) > 0.4 && hash(pixel + 0.5) < 0.5;
+    return select(rgb * (0.85 + 0.3 * hash(pixel + floor(part))), vec3f(0.44, 0.58, 0.64), bubble && !ring);
+}
+
 // Leaves turn yellow.
 fn turned(rgb: vec3f) -> vec3f {
     return mix(rgb, dot(rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(2.5, 1.45, 0.25), globals.season.x);
@@ -624,6 +639,10 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
     var rgb = color.rgb;
     if sheds && !fell {
         rgb = turned(rgb);
+    }
+    let spring = in.layer - globals.breaking_layers.z;
+    if spring < 3u && rgb.b > rgb.r * 1.6 {
+        rgb = bubbling(rgb, floor(in.uv * 16.0), f32(spring));
     }
     if hash(floor(in.uv * 16.0) + 3.5) < in.alpha {
         rgb = mix(rgb, BLOOD, 0.8);

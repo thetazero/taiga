@@ -1,12 +1,12 @@
 use crate::common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::generate::{WATER_LEVEL, ground};
+use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Vec3) {
-    let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3;
+    let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3 && level(1, x, z) == WATER_LEVEL;
     let dry = |x: i32, z: i32| (WATER_LEVEL..WATER_LEVEL + 2).contains(&ground(1, x, z));
     let mut places = (-60..60).flat_map(|x| (-60..60).map(move |z| (x * 8, z * 8)));
     let (x, z) = places

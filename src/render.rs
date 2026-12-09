@@ -114,7 +114,8 @@ impl Camera {
         Self {
             eye,
             direction: sim.look_direction(),
-            underwater: in_water && eye.y < WATER_LEVEL as f32 + 0.875,
+            underwater: in_water
+                && (eye.y.fract() < 0.875 || sim.world.at(p + glam::IVec3::Y).is_some_and(Block::is_water)),
             daylight: sky.light * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm),
             sky,
             outdoors: lights.at(eye).sky,
@@ -585,7 +586,7 @@ impl Renderer {
                 (FIELD_OF_VIEW / 2.0).to_radians().tan(),
             ),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
-            breaking_layers: [textures::CRACKS.into(), crumbling.into(), 0, 0],
+            breaking_layers: [textures::CRACKS.into(), crumbling.into(), textures::SPRING.into(), 0],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
             season: Vec4::new(

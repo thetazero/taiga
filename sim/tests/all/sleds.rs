@@ -2,7 +2,7 @@
 
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::CRATE_HOLDS;
-use taiga_sim::generate::{WATER_LEVEL, ground};
+use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::sleds::CRATES;
 use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
 
@@ -205,7 +205,7 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
 
 /// On a lake on a day, with a sled and nothing else by them.
 fn on_ice(day: f64) -> (Sim, IVec3) {
-    let wet = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3;
+    let wet = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3 && level(1, x, z) == WATER_LEVEL;
     let mut columns = (-400..400).step_by(3).flat_map(|z| (-400..400).step_by(3).map(move |x| (x, z)));
     let all = |x: i32, z: i32| (-4..=4).all(|dx| (-4..=4).all(|dz| wet(x + dx, z + dz)));
     // Away from the edges of a chunk, since only that one is prepared.

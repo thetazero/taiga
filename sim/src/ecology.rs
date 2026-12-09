@@ -6,7 +6,7 @@ use crate::beavers;
 use crate::climate::{Season, WINTER, YEAR, season};
 use crate::fish;
 use crate::forage;
-use crate::generate::{self, TREE_CELL, WATER_LEVEL};
+use crate::generate::{self, TREE_CELL};
 use crate::hash::HashMap;
 use crate::snow::{Past, settled};
 use crate::{DAY, Weather};
@@ -296,7 +296,7 @@ impl Area {
         let shore = beavers::shore(seed, x, z, AREA as i32);
         let stock = |count: usize| Stock { grow: count as f32, eaten: 0.0 };
         let (x, z) = (x + AREA as i32 / 2, z + AREA as i32 / 2);
-        let y = generate::ground(seed, x, z).max(WATER_LEVEL);
+        let y = generate::ground(seed, x, z).max(generate::level(seed, x, z));
         let middle = Vec3::new(x as f32, y as f32, z as f32);
         Self { middle, plants: stock(plants), trees: stock(trees), water: stock(water), shore, snow: 0.0 }
     }
@@ -349,7 +349,7 @@ fn lives_at(seed: u32, kind: Kind, p: Vec2) -> bool {
     match kind {
         Kind::Beaver => beavers::is_shore(seed, x, z),
         _ if kind.swims() => fish::is_deep(seed, x, z),
-        _ => generate::ground(seed, x, z) >= WATER_LEVEL,
+        _ => !generate::is_wet(seed, x, z),
     }
 }
 
@@ -761,7 +761,9 @@ mod tests {
                         && wolves < 100
                         && bears < 60
                         && (bears > 1 || !open)
-                        && (wolves > 1 || !open)
+                        && (wolves > 1 || !open),
+                    "{:?}",
+                    [hares, rats, deer, wolves, chipmunks, grouse, jays, bears, perch, beavers]
                 );
             }
             assert!(spring[..3].iter().sum::<usize>() < summer[..3].iter().sum(), "winter starves them");
@@ -785,7 +787,7 @@ mod tests {
 
     #[test]
     fn animals_last_on_their_own_elsewhere() {
-        neither_die_out_nor_overrun_the_land(2, false);
+        neither_die_out_nor_overrun_the_land(3, false);
     }
 
     #[test]

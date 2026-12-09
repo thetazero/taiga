@@ -5,9 +5,11 @@ use crate::Block;
 use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::noise::{fractal, hash, hash01, noise, smoothstep};
+use crate::rivers::{self, Basin, Tier};
 use glam::IVec3;
+use std::cell::RefCell;
 
-/// The y of the highest water block.
+/// The y of the highest water block of big lakes. Rivers and ponds are higher: see `level`.
 pub const WATER_LEVEL: i32 = 48;
 /// Trees are kept apart by standing at most one per square cell this wide.
 pub const TREE_CELL: i32 = 4;
@@ -28,7 +30,57 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 
 /// The y of the highest ground block in a column.
 pub fn ground(seed: u32, x: i32, z: i32) -> i32 {
-    height(seed, x, z) as i32 + salt(seed, x, z)
+    column(seed, x, z).height as i32 + salt(seed, x, z)
+}
+
+/// The y of the highest block of the water in a column, or close by. Where the ground is as high, it's dry.
+pub fn level(seed: u32, x: i32, z: i32) -> i32 {
+    column(seed, x, z).level
+}
+
+/// Whether there's water in a column.
+pub fn is_wet(seed: u32, x: i32, z: i32) -> bool {
+    let column = column(seed, x, z);
+    (column.height as i32) < column.level
+}
+
+#[derive(Clone, Copy)]
+struct Column {
+    height: f32,
+    /// As `level`.
+    level: i32,
+    /// Whether it's in a river or pond, or by one.
+    by_river: bool,
+    spring: Option<Tier>,
+}
+
+fn column(seed: u32, x: i32, z: i32) -> Column {
+    type Known = Vec<Option<((u32, i32, i32), Column)>>;
+    /// How many columns each thread remembers. A power of 2.
+    const COLUMNS: usize = 1 << 14;
+    thread_local! {
+        static KNOWN: RefCell<Known> = RefCell::new(vec![None; COLUMNS]);
+    }
+    let (key, index) = ((seed, x, z), hash(seed ^ 0xC01, x, z) as usize % COLUMNS);
+    if let Some((_, column)) = KNOWN.with_borrow(|known| known[index].filter(|k| k.0 == key)) {
+        return column;
+    }
+    let (fx, fz) = (x as f32, z as f32);
+    let shore = Shore::new(seed, fx, fz);
+    let shaped = rivers::shape(seed, x, z, lie_by(seed, fx, fz, &shore), shore.basin, shore.from < 0.0);
+    let mut height = shaped.height;
+    if shaped.away > ISLAND_REACH {
+        height = height.max(island(seed, fx, fz, &shore));
+    }
+    let height = height.clamp(8.0, HEIGHT as f32 - 24.0);
+    let level = shaped.level.unwrap_or(WATER_LEVEL).max(WATER_LEVEL);
+    let column = Column { height, level, by_river: shaped.away < 3.0, spring: shaped.spring };
+    KNOWN.with_borrow_mut(|known| known[index] = Some((key, column)));
+    column
+}
+
+fn height(seed: u32, x: i32, z: i32) -> f32 {
+    column(seed, x, z).height
 }
 
 /// Outcrops of rock salt are kept apart by having at most one per square cell this wide.
@@ -52,26 +104,64 @@ fn salt(seed: u32, x: i32, z: i32) -> i32 {
     }
     // Neither in water or bogs, nor up on mountains.
     let up = height(seed, middle_x, middle_z) as i32 - WATER_LEVEL;
-    if !(4..40).contains(&up) || height(seed, x, z) as i32 - WATER_LEVEL < 3 {
+    if !(4..40).contains(&up) || height(seed, x, z) as i32 - level(seed, x, z).max(WATER_LEVEL) < 3 {
         return 0;
     }
     // Sheer, so that snow doesn't hide it.
     if distance < 1.5 { 3 + (ragged * 2.0) as i32 } else { 2 + (ragged * 2.0) as i32 }
 }
 
-fn height(seed: u32, x: i32, z: i32) -> f32 {
-    let (x, z) = (x as f32, z as f32);
-    // All relative to the water.
-    let mut height = 9.0 + fractal(seed, x / 130.0, z / 130.0, 4) * 14.0;
+/// How far it is to the big lake in the middle of a basin.
+struct Shore {
+    basin: Basin,
+    /// From the shore, less than 0 in the lake. About 500 blocks are 1.
+    from: f32,
+    /// From the shore, 0, up to the edge of the basin, 1.
+    up: f32,
+}
 
-    // With ridges along them.
-    let range = range(seed, x, z);
+impl Shore {
+    fn new(seed: u32, x: f32, z: f32) -> Self {
+        let basin = rivers::basin(seed, x, z);
+        let size = hash01(seed ^ 0x1AC, basin.id.0, basin.id.1);
+        let edge = mix(LAKES.0, LAKES.1, size) + 0.19 * fractal(seed ^ 0x1A, x / 190.0, z / 190.0, 4);
+        let edge = edge.max(0.1);
+        let from = basin.out - edge;
+        Self { basin, from, up: (from / (1.0 - edge)).clamp(0.0, 1.0) }
+    }
+}
+
+/// How far lakes reach, of the way to the edge of their basin: from the smallest to the biggest.
+const LAKES: (f32, f32) = (0.23, 0.37);
+/// How many have islands.
+const WITH_ISLANDS: f32 = 0.65;
+/// Islands keep this far from rivers, in blocks.
+const ISLAND_REACH: f32 = 20.0;
+
+/// The height of the land, before rivers.
+pub(crate) fn lie(seed: u32, x: f32, z: f32) -> f32 {
+    lie_by(seed, x, z, &Shore::new(seed, x, z))
+}
+
+fn lie_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
+    // All relative to the lakes.
+    if shore.from < 0.0 {
+        return WATER_LEVEL as f32 - 0.1 - 11.0 * smoothstep(0.0, -0.12, shore.from);
+    }
+    let up = shore.up;
+    let hills = fractal(seed, x / 130.0, z / 130.0, 4) * 13.0 * smoothstep(0.0, 0.2, up);
+    let mut height = 0.5 + 3.5 * smoothstep(0.0, 0.05, shore.from) + 32.0 * up + hills;
+
+    // Ranges, with ridges along them.
+    let range = range(seed, x, z) * smoothstep(0.02, 0.25, up);
     if range > 0.0 {
         let ridge = 1.0 - (fractal(seed ^ 0x52, x / 480.0, z / 480.0, 4).abs() * 2.2).min(1.0);
         height += range * (25.0 + 150.0 * ridge * ridge);
     }
+    // Only lakes are as low as lakes.
+    height = height.max(0.5 + 0.1 * height.max(0.0));
 
-    let bog = bog(seed, x, z);
+    let bog = bog(seed, x, z, shore);
     if bog > 0.0 {
         // Pools in the middle of it, and away from those, so that they're easy to get out of, hummocks.
         let wet = noise(seed ^ 0xB07, x / 17.0, z / 17.0);
@@ -80,15 +170,18 @@ fn height(seed: u32, x: i32, z: i32) -> f32 {
         let flat = mix(0.6 + 1.2 * hummock, -3.5, pool);
         height = mix(height, flat, bog);
     }
+    WATER_LEVEL as f32 + height
+}
 
-    let lake = smoothstep(0.22, 0.42, lake(seed, x, z)) * (1.0 - range);
-    height = mix(height, -10.0, lake);
-
-    // Rivers run level with the lakes, so they cut valleys through the ranges.
-    let valley = 32.0 + 150.0 * range;
-    height = mix(-5.0, height, smoothstep(0.0, valley, river_distance(seed, x, z)));
-
-    (WATER_LEVEL as f32 + height).clamp(8.0, HEIGHT as f32 - 24.0)
+/// How high an island is, if there's one.
+fn island(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
+    let room = smoothstep(-0.04, -0.09, shore.from);
+    if room == 0.0 || hash01(seed ^ 0x153, shore.basin.id.0, shore.basin.id.1) > WITH_ISLANDS {
+        return 0.0;
+    }
+    let shape = noise(seed ^ 0x151, x / 95.0, z / 95.0) + 0.15 * fractal(seed ^ 0x152, x / 25.0, z / 25.0, 2);
+    let island = smoothstep(0.28, 0.75, shape) * room;
+    WATER_LEVEL as f32 - 11.0 + 24.0 * island
 }
 
 /// Ranges of mountains, 0 (lowland) to 1 (the middle of one).
@@ -96,22 +189,16 @@ fn range(seed: u32, x: f32, z: f32) -> f32 {
     smoothstep(0.02, 0.42, fractal(seed ^ 0x51, x / 1000.0, z / 1000.0, 2))
 }
 
-/// How much of a lake there'd be in lowland: there is one from 0.22.
-fn lake(seed: u32, x: f32, z: f32) -> f32 {
-    fractal(seed ^ 0x1A, x / 380.0, z / 380.0, 2)
-}
-
-/// How boggy it is, 0 to 1: in lowland that's hardly hilly, away from rivers and lakes.
-fn bog(seed: u32, x: f32, z: f32) -> f32 {
-    let mut bog = smoothstep(0.0, 0.22, fractal(seed ^ 0xB06, x / 260.0, z / 260.0, 2));
+/// How boggy it is, 0 to 1: in lowland that's hardly hilly, away from lakes, but not far up from them.
+fn bog(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
+    let mut bog = smoothstep(0.62, 0.4, shore.up) * smoothstep(0.02, 0.1, shore.from);
     if bog > 0.0 {
-        bog *= smoothstep(0.1, 0.0, range(seed, x, z));
-        bog *= smoothstep(0.2, 0.05, lake(seed, x, z));
-        // The hills there'd be.
-        bog *= smoothstep(0.45, 0.15, noise(seed, x / 130.0, z / 130.0));
+        bog *= smoothstep(-0.1, 0.1, fractal(seed ^ 0xB06, x / 260.0, z / 260.0, 2));
     }
     if bog > 0.0 {
-        bog *= smoothstep(40.0, 90.0, river_distance(seed, x, z));
+        bog *= smoothstep(0.15, 0.0, range(seed, x, z));
+        // The hills there'd be.
+        bog *= smoothstep(0.5, 0.25, noise(seed, x / 130.0, z / 130.0));
     }
     bog
 }
@@ -119,18 +206,6 @@ fn bog(seed: u32, x: f32, z: f32) -> f32 {
 /// From how boggy on it's a bog, and from where on that has pools. In between, it keeps them from other water.
 const BOG: f32 = 0.9;
 const POOLS: f32 = 0.96;
-
-/// About how far it is to the middle of the nearest river, for those nearby.
-fn river_distance(seed: u32, x: f32, z: f32) -> f32 {
-    // Bend space, so that rivers wind.
-    let bend = |salt| fractal(seed ^ salt, x / 120.0, z / 120.0, 2) * 30.0;
-    let (x, z) = (x + bend(0x2B), z + bend(0x2C));
-    // A river follows a contour of smooth noise; how fast the noise changes tells how far that is.
-    let level = |x: f32, z: f32| noise(seed ^ 0x21, x / 700.0, z / 700.0) - 0.12;
-    let here = level(x, z);
-    let slope = (level(x + 4.0, z) - here).hypot(level(x, z + 4.0) - here) / 4.0;
-    here.abs() / slope.max(0.001)
-}
 
 /// How much the ground rises over four blocks.
 fn steepness(seed: u32, x: i32, z: i32) -> f32 {
@@ -146,12 +221,19 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
     }
     let (fx, fz) = (x as f32, z as f32);
     let patch = fractal(seed ^ 0xA7, fx / 24.0, fz / 24.0, 2);
-    let above_water = y - WATER_LEVEL;
-    let bog = if above_water <= 1 { bog(seed, fx, fz) } else { 0.0 };
+    let column = column(seed, x, z);
+    if let Some(spring) = column.spring {
+        return (spring.block(), Block::Stone);
+    }
+    let up = y - WATER_LEVEL;
+    let above_water = y - column.level;
+    let bog = if up <= 1 { bog(seed, fx, fz, &Shore::new(seed, fx, fz)) } else { 0.0 };
     let boggy = bog > if above_water < 0 { POOLS } else { BOG };
-    if boggy {
+    if boggy && !column.by_river {
         return if above_water < 0 { (Block::Peat, Block::Peat) } else { (Block::BogMoss, Block::Peat) };
     }
+    // Streams wash mud away.
+    let patch = if column.level > WATER_LEVEL && above_water <= 1 { patch - 0.1 } else { patch };
     if above_water < 0 {
         match patch {
             p if p > 0.1 => (Block::Clay, Block::Clay),
@@ -165,19 +247,19 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> (Block, Block) {
             p if p < -0.3 => (Block::Gravel, Block::Gravel),
             _ => (Block::Mud, Block::Dirt),
         }
-    } else if above_water > ROCKY && steepness(seed, x, z) + patch * 5.0 > 7.5 {
+    } else if up > ROCKY && steepness(seed, x, z) + patch * 5.0 > 7.5 {
         (Block::Stone, Block::Stone)
-    } else if above_water as f32 + patch * 30.0 > TREE_LINE - 10.0 {
+    } else if up as f32 + patch * 30.0 > TREE_LINE - 10.0 {
         (if patch > 0.2 { Block::Gravel } else { Block::Stone }, Block::Stone)
     } else {
         let forest = forest(seed, x, z, y);
         // Drier higher up.
-        let dry = fractal(seed ^ 0xD7, fx / 60.0, fz / 60.0, 2) + above_water as f32 / 200.0;
+        let dry = fractal(seed ^ 0xD7, fx / 60.0, fz / 60.0, 2) + up as f32 / 200.0;
         // They blend into each other.
         let blend = hash01(seed ^ 0xB1E, x, z) - 0.5;
         let top = match () {
             _ if forest + patch * 0.15 + blend * 0.1 < 0.04 => Block::Grass,
-            _ if above_water > 3 && dry + patch * 0.3 + blend * 0.12 > 0.34 => Block::Lichen,
+            _ if up > 3 && dry + patch * 0.3 + blend * 0.12 > 0.34 => Block::Lichen,
             _ if patch + blend * 0.12 < -0.22 => Block::Needles,
             _ => Block::Moss,
         };
@@ -214,7 +296,9 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 };
                 chunk.set(x, y, z, block);
             }
-            for y in top + 1..=WATER_LEVEL {
+            let level = level(seed, ox + x, oz + z);
+            chunk.set_level(x, z, level);
+            for y in top + 1..=level {
                 chunk.set(x, y, z, Block::Water);
             }
         }
@@ -296,7 +380,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
     let wooded = matches!(ground, Block::Needles | Block::Moss | Block::Lichen);
     // Berries grow in patches.
     let berries = || noise(seed ^ 0xBE, x as f32 / 22.0, z as f32 / 22.0) > 0.3;
-    let on_shore = (0..=2).contains(&(y - WATER_LEVEL));
+    let on_shore = (0..=2).contains(&(y - level(seed, x, z)));
     let sedge = || {
         let thick = noise(seed ^ 0x5ED6, x as f32 / 8.0, z as f32 / 8.0);
         match ground {
@@ -383,7 +467,7 @@ pub struct Tree {
 /// Whether something here would be in the way of getting out of the water.
 fn by_water(seed: u32, x: i32, z: i32) -> bool {
     let near = || -2..=2;
-    near().any(|dx| near().any(|dz| ground(seed, x + dx, z + dz) < WATER_LEVEL))
+    near().any(|dx| near().any(|dz| is_wet(seed, x + dx, z + dz)))
 }
 
 /// The tree in a tree cell, if there is one.
@@ -424,6 +508,10 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
         _ => 0.0,
     };
     if chance >= density {
+        return None;
+    }
+    // Springs are for finding.
+    if !rivers::springs_near(seed, x, z, 5).is_empty() {
         return None;
     }
     if surface == Block::BogMoss && by_water(seed, x, z) {
@@ -487,7 +575,12 @@ impl Tree {
                 let reach = -TREE_REACH..=TREE_REACH;
                 for (dx, dz) in reach.clone().flat_map(|dx| reach.clone().map(move |dz| (dx, dz))) {
                     let d = dx * dx + dz * dz;
-                    let gone = d > 1 && hash01(seed ^ y as u32, x + dx, z + dz) < missing;
+                    let gone =
+                        |dx: i32, dz: i32| dx * dx + dz * dz > 1 && hash01(seed ^ y as u32, x + dx, z + dz) < missing;
+                    // Those on the corners have to be next to others.
+                    let inward = (dx - dx.signum(), dz - dz.signum());
+                    let alone = d == 5 && gone(inward.0, dz) && gone(dx, inward.1);
+                    let gone = gone(dx, dz) || alone;
                     if d <= squared && !gone {
                         put(x + dx, y, z + dz, leaves);
                     }
@@ -505,7 +598,8 @@ impl Tree {
                         1 | 2 => &[2, 2, 4],
                         _ => &[2, 4, 5],
                     };
-                    let crown = height - skirt;
+                    // Small ones have branches too.
+                    let crown = (height - skirt).max(tip + 1);
                     for down in -1..crown {
                         let squared = match down {
                             ..=0 => 0,
