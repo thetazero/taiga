@@ -190,7 +190,8 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
     place(&mut sim);
     let start = sim.sleds[0].pos;
     walk(&mut sim, Vec2::ZERO, 2.0);
-    assert!(sim.sleds[0].pos.distance(start) < 0.01);
+    // The snow under it may melt.
+    assert!((sim.sleds[0].pos - start).with_y(0.0).length() < 0.01);
     take_rope(&mut sim);
     // Around it, up the step.
     (sim.player.yaw, sim.player.pitch) = (0.6, 0.0);

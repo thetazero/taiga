@@ -50,6 +50,8 @@ pub struct Options {
     aim: Option<f32>,
     /// How many seconds ago that was let go of.
     throw: Option<f32>,
+    /// How many seconds ago a fishing rod was cast.
+    cast: Option<f32>,
     /// Degrees to turn by after that, to see it from the side, with `--at` and `--eye`.
     turn: Option<(f32, f32)>,
     /// How many seconds ago the tree that's looked at was felled.
@@ -104,6 +106,8 @@ pub struct Options {
     animals_on_top: bool,
     /// How far over the ground those are in the air, if they are.
     animals_up: Option<f32>,
+    /// How fast those rise, if they're leaping out of the water.
+    animals_leap: Option<f32>,
     /// Where a flock of geese is that flies south.
     flock: Option<glam::Vec3>,
     /// Dig a burrow for this kind near here, with one of them in it.
@@ -171,6 +175,7 @@ impl Options {
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
                 "--animals-up" => options.animals_up = Some(value.parse().ok()?),
+                "--animals-leap" => options.animals_leap = Some(value.parse().ok()?),
                 "--animals-asleep" => options.animals_asleep = value.parse().ok()?,
                 "--burrow" => {
                     let (kind, at) = value.split_once(',')?;
@@ -181,6 +186,7 @@ impl Options {
                 "--aim" => options.aim = Some(value.parse().ok()?),
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
+                "--cast" => options.cast = Some(value.parse().ok()?),
                 "--fell" => options.fell = Some(value.parse().ok()?),
                 "--clear" => {
                     let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
@@ -473,6 +479,10 @@ pub fn take(options: &mut Options) {
             animal.previous_pos = animal.pos;
         }
         animal.yaw = yaw.to_radians();
+        if let Some(rises) = options.animals_leap {
+            animal.leap = Some(0.5);
+            animal.velocity = glam::Vec3::new(animal.yaw.sin() * 3.0, rises, -animal.yaw.cos() * 3.0);
+        }
         if *young {
             animal.life.age = options.animals_age.unwrap_or(1.0);
         }
@@ -490,6 +500,14 @@ pub fn take(options: &mut Options) {
         for _ in 0..=(seconds / TICK) as u32 {
             sim.tick(&Input::default());
         }
+    }
+    if let Some(seconds) = options.cast {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        for _ in 0..(seconds / TICK) as u32 {
+            sim.tick(&Input::default());
+        }
+        let line = sim.line.as_ref().expect("there's no rod, or it was pulled out");
+        println!("the float is at {}, {}", line.pos, if line.bitten.is_some() { "bitten" } else { "not bitten" });
     }
     if let Some((yaw, pitch)) = options.turn {
         sim.player.look(yaw.to_radians(), pitch.to_radians());

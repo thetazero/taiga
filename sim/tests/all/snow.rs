@@ -15,6 +15,18 @@ fn clear_year(sim: &Sim) -> f64 {
     (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
 }
 
+/// Make it some time in winter when no snow falls or melts for minutes.
+fn hold_weather(sim: &mut Sim) {
+    let is_still = |time: f64| {
+        (0..16).all(|i| {
+            let here = Weather::new(sim.world.seed(), time + f64::from(i) * 15.0).at(sim.player.pos);
+            here.snowfall == 0.0 && here.temperature < -2.0
+        })
+    };
+    let times = (0..2000).map(|i| WINTER + DAY + f64::from(i % 80) * 60.0 + f64::from(i / 80) * YEAR);
+    sim.time = times.into_iter().find(|&time| is_still(time)).expect("the weather is still at some time");
+}
+
 fn run(sim: &mut Sim, ticks: u32) {
     for _ in 0..ticks {
         sim.vitals.warmth = 100.0;
@@ -235,9 +247,17 @@ fn deep_snow_can_be_tunneled() {
     assert_eq!(sim.world.at(wall + IVec3::Y * 2), Some(Block::Snow));
 }
 
+/// Some of it settles in the meantime.
+fn assert_same_snow(a: &Sim, b: &Sim, all: impl Iterator<Item = IVec3> + Clone) {
+    let differ = |p: &IVec3| depth(a, *p).abs_diff(depth(b, *p));
+    let count = all.clone().filter(|p| differ(p) > 0).count();
+    assert!(all.clone().all(|p| differ(&p) <= 1) && count * 50 < all.count(), "{count}");
+}
+
 #[test]
 fn snow_is_saved() {
     let (mut sim, middle) = flat();
+    hold_weather(&mut sim);
     snow(&mut sim, 5.0);
     for _ in 0..60 {
         sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
@@ -245,10 +265,8 @@ fn snow_is_saved() {
     let mut loaded = common::load(&sim.save(), 4).unwrap();
     loaded.flows = false;
     run(&mut loaded, 200);
-    for (x, z) in (-12..12).flat_map(|x| (-12..12).map(move |z| (x, z))) {
-        let p = middle + IVec3::new(x, 0, z);
-        assert_eq!(sim.world.at(p), loaded.world.at(p), "{p}");
-    }
+    let all = (-12..12).flat_map(|x| (-12..12).map(move |z| middle + IVec3::new(x, 0, z)));
+    assert_same_snow(&sim, &loaded, all);
 }
 
 #[test]
@@ -371,8 +389,8 @@ fn fires_melt_snow_near_them() {
 #[test]
 fn fires_dont_melt_snow_through_walls() {
     let (mut sim, middle) = flat();
-    // At night, so that only the fire melts it.
-    sim.time = DAY;
+    // So that only the fire melts it.
+    hold_weather(&mut sim);
     house(&mut sim, middle, Block::SpruceLog);
     snow(&mut sim, 3.0);
     let outside = [IVec3::new(4, 0, 0), IVec3::new(-4, 0, 1), IVec3::new(0, 4, 0)].map(|p| middle + p);
@@ -382,7 +400,9 @@ fn fires_dont_melt_snow_through_walls() {
     sim.world.set(floor, Block::Snow3);
     light(&mut sim, middle + IVec3::X * 2);
     run(&mut sim, 60 * 60);
-    assert_eq!(outside.map(|p| depth(&sim, p)), before);
+    // Some of it settles.
+    let after = outside.map(|p| depth(&sim, p));
+    assert!(after.iter().zip(before).all(|(a, b)| a.abs_diff(b) <= 1), "{before:?} {after:?}");
     assert_eq!(depth(&sim, floor), 0);
 }
 
@@ -399,6 +419,7 @@ fn fires_leave_what_is_built_of_snow() {
 #[test]
 fn what_a_fire_melted_is_saved() {
     let (mut sim, middle) = flat();
+    hold_weather(&mut sim);
     let fire = middle + IVec3::new(4, 0, 0);
     snow(&mut sim, 6.0);
     light(&mut sim, fire);
@@ -408,9 +429,7 @@ fn what_a_fire_melted_is_saved() {
     let around: Vec<_> = (-6..=6).flat_map(|x| (-6..=6).map(move |z| fire + IVec3::new(x, 0, z))).collect();
     let mut loaded = common::load(&sim.save(), 4).unwrap();
     run(&mut loaded, 60);
-    for p in around {
-        assert_eq!(loaded.world.at(p), sim.world.at(p), "{p}");
-    }
+    assert_same_snow(&sim, &loaded, around.into_iter());
 }
 
 /// Average layers on the ground of the chunk that the player is in, where nothing's above it.

@@ -63,7 +63,9 @@ impl Sim {
         for (i, uses) in self.inventory.worn().iter().enumerate().filter(|(_, uses)| **uses > 0) {
             line(format_args!("worn_slot {i} {uses}"));
         }
-        for (item, b) in self.inventory.spilled() {
+        // What's on a fishing line too.
+        let on_line = self.line.as_ref().and_then(|line| line.on.as_ref());
+        for (item, b) in self.inventory.spilled().iter().chain(on_line) {
             line(format_args!("dropped {} {} {} {} {} {}", p.pos.x, p.pos.y, p.pos.z, b.rot, b.count, item.name()));
         }
         for (item, b) in self.inventory.old_food() {
@@ -325,10 +327,10 @@ impl Sim {
         sim.world.survey(usize::MAX);
         sim.world.unsurveyed.extend(later);
         sim.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
-        for kind in [Kind::Owl, Kind::Eagle, Kind::Songbird] {
+        for kind in [Kind::Owl, Kind::Eagle, Kind::Songbird, Kind::Pike, Kind::Salmon] {
             let near = sim.animals.all.iter().any(|a| a.kind == kind);
             if !near && sim.animals.ecology.roamers.iter().all(|r| r.kind != kind) {
-                sim.animals.ecology.add_birds(kind);
+                sim.animals.ecology.add_kind(kind);
             }
         }
         sim.show_lodges(false);

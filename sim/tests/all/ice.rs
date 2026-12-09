@@ -15,7 +15,7 @@ fn shallows() -> IVec3 {
 /// Over some water, on a day.
 fn on_day(day: f64, p: IVec3) -> Sim {
     let mut sim = common::new(3);
-    sim.time = day * DAY;
+    sim.time = (common::icy_year() + day) * DAY;
     sim.animals.spawning = false;
     go(&mut sim, p);
     reload(&sim, p)
@@ -84,14 +84,16 @@ fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
     sim.world.set(p + IVec3::Y, Block::Planks);
     sim.player.pos.y += 1.0;
     let mut stages = vec![at(&sim, beside)];
-    while sim.time < 7.5 * DAY {
+    let start = sim.time;
+    while sim.time < start + 6.0 * DAY && *stages.last().unwrap() != Block::Ice {
         run(&mut sim, 30.0);
         if stages.last() != Some(&at(&sim, beside)) {
             stages.push(at(&sim, beside));
         }
     }
     assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
-    assert_eq!(at(&on_day(7.5, p), beside), Block::Ice);
+    let later = 4.0 + (sim.time - start) / DAY + 0.2;
+    assert!(at(&on_day(later, p), beside).is_ice());
 }
 
 #[test]

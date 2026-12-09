@@ -315,6 +315,12 @@ fn rats_turn_up_also_in_winter() {
     for hours in [12.0, 12.0 + 24.0 * 8.0] {
         let mut sim = common::new(4);
         sim.time = hours / 24.0 * DAY;
+        sim.tick(&Input::default());
+        // Some that live farther off come near.
+        let near = sim.player.pos.xz();
+        for rat in sim.animals.ecology.roamers.iter_mut().filter(|r| r.kind == Kind::Rat).take(3) {
+            rat.pos = near + Vec2::X * 40.0;
+        }
         wait(&mut sim, 90);
         let rats = sim.animals.all.iter().filter(|a| a.kind == Kind::Rat).count();
         assert!((1..=12).contains(&rats), "{rats} in {:?}", sim.season());
@@ -563,6 +569,7 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
     let (mut sim, start) = forest();
     sim.time = 8.0 * DAY + NIGHT;
     let mut sim = on_cold_night(&sim);
+    sim.world.add_snow(8.0);
     add_grouse(&mut sim, start);
     assert!(under_snow(&sim) >= 6, "{}", under_snow(&sim));
     // They stay there, also when it's loaded.
@@ -888,15 +895,16 @@ fn a_spear_is_not_thrown_by_accident() {
 fn bears_hunt_deer_until_they_are_fat() {
     for (food, hunts) in [(0.3, true), (0.95, false)] {
         let (mut sim, feet) = flat(DAYTIME, Block::Stone);
-        // Out of sight, on a pillar.
-        sim.player.pos.y += 20.0;
-        add(&mut sim, Kind::Bear, feet, 0.0, 10.0);
-        add(&mut sim, Kind::Deer, feet, 0.0, 4.0);
+        // Out of sight, on a pillar, and farther from the bear than the deer is.
+        let pillar = IVec3::new(13, 0, 13);
+        sim.player.pos += (pillar + IVec3::Y * 20).as_vec3();
+        add(&mut sim, Kind::Bear, feet, -3.0, 0.0);
+        add(&mut sim, Kind::Deer, feet, 3.0, 0.0);
         sim.animals.all[0].food = food;
-        for p in (-14..=14).flat_map(|i| [(i, -14), (i, 14), (-14, i), (14, i)]) {
+        for p in (-5..=5).flat_map(|i| [(i, -5), (i, 5), (-5, i), (5, i)]) {
             (0..4).for_each(|y| sim.world.set(feet + IVec3::new(p.0, y, p.1), Block::Stone));
         }
-        (0..20).for_each(|y| sim.world.set(feet + IVec3::Y * y, Block::Stone));
+        (0..20).for_each(|y| sim.world.set(feet + pillar + IVec3::Y * y, Block::Stone));
         assert!(wait(&mut sim, 60));
         let deer = sim.animals.all.iter().any(|a| a.kind == Kind::Deer);
         assert_eq!(!deer, hunts, "{food}");

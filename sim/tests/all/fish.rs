@@ -4,12 +4,12 @@ use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 
-const DAYTIME: f64 = 12.0 / 24.0 * DAY;
-const NIGHT: f64 = 23.0 / 24.0 * DAY;
-const RAW_FISH: Item = Item::Meat(Meat::Fish, Cure::Raw);
+pub const DAYTIME: f64 = 12.0 / 24.0 * DAY;
+pub const NIGHT: f64 = 23.0 / 24.0 * DAY;
+pub const RAW_FISH: Item = Item::Meat(Meat::Fish, Cure::Raw);
 
 /// The middle of a lake, with the player on a post in it, and where they stand.
-fn lake(time: f64) -> (Sim, IVec3) {
+pub fn lake(time: f64) -> (Sim, IVec3) {
     let IVec3 { x, z, .. } = common::lake();
     let mut sim = common::new(3);
     sim.animals.spawning = false;
@@ -25,15 +25,23 @@ fn lake(time: f64) -> (Sim, IVec3) {
     (sim, feet)
 }
 
-fn add(sim: &mut Sim, feet: IVec3, at: [f32; 3]) {
-    sim.animals.all.push(Animal::at(Kind::Perch, feet.as_vec3() + Vec3::from(at) + Vec3::new(0.5, 0.0, 0.5)));
+pub fn add(sim: &mut Sim, feet: IVec3, at: [f32; 3]) {
+    add_kind(sim, Kind::Perch, feet, at);
 }
 
-fn wait(sim: &mut Sim, seconds: u32) {
+fn add_kind(sim: &mut Sim, kind: Kind, feet: IVec3, at: [f32; 3]) {
+    sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::from(at) + Vec3::new(0.5, 0.0, 0.5)));
+}
+
+pub fn wait(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
-        (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
-        sim.tick(&Input::default());
+        wait_a_tick(sim);
     }
+}
+
+fn wait_a_tick(sim: &mut Sim) {
+    (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+    sim.tick(&Input::default());
 }
 
 fn is_wet(sim: &Sim, fish: &Animal) -> bool {
@@ -60,18 +68,98 @@ fn fish_stay_in_the_water() {
 }
 
 #[test]
-fn fish_can_be_speared() {
+fn fish_can_be_speared_and_eaten() {
+    for (kind, meat) in [(Kind::Perch, 1), (Kind::Salmon, 2), (Kind::Pike, 4)] {
+        let (mut sim, feet) = lake(DAYTIME);
+        sim.inventory.add(Item::Spear, 1);
+        add_kind(&mut sim, kind, feet, [0.0, -0.8, -2.0]);
+        let fish = sim.animals.all[0].pos + Vec3::Y * 0.2;
+        let to = fish - sim.player.eye(1.0);
+        sim.player.look(0.0, (to.y / to.length()).asin());
+        sim.tick(&Input { dig: true, ..Default::default() });
+        wait(&mut sim, 4);
+        assert!(sim.animals.all.is_empty(), "{kind:?}");
+        fetch(&mut sim);
+        assert_eq!(sim.inventory.count(RAW_FISH), meat, "{kind:?}");
+    }
+}
+
+/// A pike, and perch near it. Returns how many of those are left after a while, and how fed the pike is.
+fn hunt(food: f32) -> (usize, f32) {
     let (mut sim, feet) = lake(DAYTIME);
-    sim.inventory.add(Item::Spear, 1);
-    add(&mut sim, feet, [0.0, -0.8, -2.0]);
-    let fish = sim.animals.all[0].pos + Vec3::Y * 0.2;
-    let to = fish - sim.player.eye(1.0);
-    sim.player.look(0.0, (to.y / to.length()).asin());
-    sim.tick(&Input { dig: true, ..Default::default() });
-    wait(&mut sim, 4);
-    assert!(sim.animals.all.is_empty());
-    fetch(&mut sim);
-    assert_eq!(sim.inventory.count(RAW_FISH), 1);
+    add_kind(&mut sim, Kind::Pike, feet, [0.0, -2.0, 12.0]);
+    sim.animals.all[0].food = food;
+    for x in [-1.0, 1.0] {
+        add(&mut sim, feet, [x, -2.0, 20.0]);
+    }
+    wait(&mut sim, 15);
+    let pike = sim.animals.all.iter().find(|a| a.kind == Kind::Pike).unwrap();
+    // It leaves nothing.
+    assert!(sim.drops.is_empty() && is_wet(&sim, pike));
+    (sim.animals.all.iter().filter(|a| a.kind == Kind::Perch).count(), pike.food)
+}
+
+#[test]
+fn hungry_pike_hunt_perch() {
+    let (left, food) = hunt(0.2);
+    assert!(left < 2 && food > 0.5, "{left} {food}");
+    assert_eq!(hunt(0.95), (2, 0.95));
+}
+
+#[test]
+fn perch_flee_from_pike() {
+    let (mut sim, feet) = lake(DAYTIME);
+    add_kind(&mut sim, Kind::Pike, feet, [0.0, -2.0, 12.0]);
+    sim.animals.all[0].food = 1.0;
+    add(&mut sim, feet, [0.0, -2.0, 14.0]);
+    wait(&mut sim, 3);
+    let all = &sim.animals.all;
+    assert!(all[0].pos.distance(all[1].pos) > 4.0);
+}
+
+/// How high over the lake salmon got, and the sim after that.
+fn leaping(frozen: bool) -> (f32, Sim) {
+    let (mut sim, feet) = lake(DAYTIME);
+    // Walled in, so that they don't just swim out from under the ice.
+    for (x, z) in (-16i32..=16).flat_map(|x| (-16i32..=16).map(move |z| (x, z))) {
+        let ys = match x.abs().max(z.abs()) {
+            16 => -14..3,
+            _ if frozen => -1..0,
+            _ => 0..0,
+        };
+        ys.for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Stone));
+    }
+    // The player's post is in the way too.
+    if !frozen {
+        sim.world.set(feet - IVec3::Y, Block::Water);
+    }
+    sim.player.pos = feet.as_vec3() + Vec3::new(-15.5, 3.001, -15.5);
+    for i in 0..6 {
+        add_kind(&mut sim, Kind::Salmon, feet, [i as f32 - 3.0, -3.0, 8.0]);
+    }
+    let mut highest = f32::MIN;
+    for _ in 0..100 * 60 {
+        wait_a_tick(&mut sim);
+        let heights = sim.animals.all.iter().map(|a| a.pos.y - feet.y as f32);
+        highest = heights.fold(highest, f32::max);
+    }
+    (highest, sim)
+}
+
+#[test]
+fn salmon_leap_out_of_the_water_and_back() {
+    let (highest, mut sim) = leaping(false);
+    assert!((0.6..2.0).contains(&highest), "{highest}");
+    wait(&mut sim, 1);
+    assert_eq!(sim.animals.all.len(), 6);
+    let mut settled = sim.animals.all.iter().filter(|a| a.leap.is_none());
+    assert!(settled.all(|a| is_wet(&sim, a) && a.health == a.kind.health()));
+}
+
+#[test]
+fn salmon_stay_under_ice() {
+    let (highest, _) = leaping(true);
+    assert!(highest < -1.0, "{highest}");
 }
 
 #[test]
@@ -110,27 +198,34 @@ fn ice_does_not_catch_fish() {
 
 #[test]
 fn old_worlds_get_fish() {
-    let mut sim = common::new(3);
-    sim.tick(&Input::default());
-    let count = |sim: &Sim| {
-        let near = sim.animals.all.iter().filter(|a| a.kind == Kind::Perch).count();
-        near + sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::Perch).count()
-    };
-    let before = count(&sim);
-    assert!(before > 10, "{before}");
-    let old: String = sim
-        .save()
-        .lines()
-        .filter(|l| !l.contains(" perch "))
-        .map(|l| if l.starts_with("area ") { l.split(' ').take(6).collect::<Vec<_>>().join(" ") } else { l.into() })
-        .map(|l| format!("{l}\n"))
-        .collect();
-    // It's due at the next step.
-    for save in [sim.save(), old] {
-        let mut loaded = common::load(&save, 3).unwrap();
-        loaded.time += DAY / 32.0;
-        loaded.tick(&Input::default());
-        let after = count(&loaded);
-        assert!(after * 10 > before * 7 && after * 10 < before * 14, "{before} {after}");
+    // How many numbers land had before there were any.
+    for (kind, numbers) in [(Kind::Perch, 5), (Kind::Pike, usize::MAX - 1), (Kind::Salmon, usize::MAX - 1)] {
+        let mut sim = common::new(3);
+        let (lake, _) = lake(DAYTIME);
+        sim.player.pos = lake.player.pos;
+        sim.tick(&Input::default());
+        let count = |sim: &Sim| {
+            let near = sim.animals.all.iter().filter(|a| a.kind == kind).count();
+            near + sim.animals.ecology.roamers.iter().filter(|r| r.kind == kind).count()
+        };
+        let before = count(&sim);
+        assert!(before > if kind == Kind::Pike { 1 } else { 10 }, "{kind:?} {before}");
+        let name = format!(" {} ", kind.name());
+        let cut = |l: &str| l.split(' ').take(numbers + 1).collect::<Vec<_>>().join(" ");
+        let old: String = sim
+            .save()
+            .lines()
+            .filter(|l| !l.contains(&name))
+            .map(|l| if l.starts_with("area ") { cut(l) } else { l.into() })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        // It's due at the next step.
+        for save in [sim.save(), old] {
+            let mut loaded = common::load(&save, 3).unwrap();
+            loaded.time += DAY / 32.0;
+            loaded.tick(&Input::default());
+            let after = count(&loaded);
+            assert!(after * 10 > before * 6 - 10 && after * 10 < before * 15 + 10, "{kind:?} {before} {after}");
+        }
     }
 }

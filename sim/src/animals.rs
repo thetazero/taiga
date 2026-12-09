@@ -1,5 +1,6 @@
 //! Animals near the player: deer and hares to hunt, rats, chipmunks, birds, fish, beavers, wolves that hunt deer, hares and
-//! the player, owls and eagles, and bears that hunt deer and don't like company. `ecology` has those farther away.
+//! the player, owls and eagles, pike that hunt perch, and bears that hunt deer and don't like company. `ecology` has those
+//! farther away.
 
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, STEP};
@@ -7,6 +8,7 @@ use crate::burrows::Burrow;
 use crate::climate::{Season, season};
 use crate::ecology::{BERRIES, EATS_BARK as HUNGRY_FOR_BARK, Ecology, HUNGRY, PECKISH, PLANT, Roamer, TREE};
 use crate::ecology::{appetite, bear_hunts, bear_is_desperate, feast};
+use crate::fish;
 use crate::food::{Batch, Holder};
 use crate::geese::Flock;
 use crate::hands::march;
@@ -28,7 +30,7 @@ pub const KILLED_BY_BEAR: &str = "A bear killed you.";
 /// How long a wolf or bear backs off after a bite, in seconds.
 const BACK_OFF: f32 = 1.3;
 /// How far it bites prey, from middle to middle.
-const PREY_REACH: f32 = 1.5;
+pub(crate) const PREY_REACH: f32 = 1.5;
 /// Below this much health, a wolf gives up, and a bear.
 const WOLF_GIVES_UP: f32 = 18.0;
 const BEAR_GIVES_UP: f32 = 25.0;
@@ -40,7 +42,7 @@ const ANGRY: f32 = 5.0;
 const HURT_ANGRY: f32 = 20.0;
 /// How far a wolf sees prey, and the player by day, in blocks; how much health it bites off prey; and within how far
 /// of it the pack eats what it kills.
-const SEES_PREY: f32 = 26.0;
+pub(crate) const SEES_PREY: f32 = 26.0;
 const SHUNS_PLAYER: f32 = 30.0;
 const PREY_BITE: f32 = 16.0;
 const BEAR_PREY_BITE: f32 = 25.0;
@@ -117,10 +119,12 @@ pub enum Kind {
     Eagle,
     Songbird,
     Goose,
+    Pike,
+    Salmon,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 16] = [
         Kind::Hare,
         Kind::Rat,
         Kind::Deer,
@@ -135,6 +139,8 @@ impl Kind {
         Kind::Eagle,
         Kind::Songbird,
         Kind::Goose,
+        Kind::Pike,
+        Kind::Salmon,
     ];
 
     pub fn name(self) -> &'static str {
@@ -153,6 +159,8 @@ impl Kind {
             Kind::Eagle => "eagle",
             Kind::Songbird => "songbird",
             Kind::Goose => "goose",
+            Kind::Pike => "pike",
+            Kind::Salmon => "salmon",
         }
     }
 
@@ -173,6 +181,8 @@ impl Kind {
             Kind::Eagle => (0.6, 0.9),
             Kind::Goose => (0.6, 0.9),
             Kind::Perch => (0.4, 0.4),
+            Kind::Salmon => (0.5, 0.4),
+            Kind::Pike => (0.8, 0.5),
             Kind::Deer => (0.8, 1.5),
             Kind::Wolf => (0.6, 0.9),
             Kind::Bear => (0.9, 1.4),
@@ -187,8 +197,8 @@ impl Kind {
             Kind::Eagle => 14.0,
             Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Perch => 4.0,
             Kind::Songbird => 2.0,
-            Kind::Beaver => 18.0,
-            Kind::Goose => 10.0,
+            Kind::Goose | Kind::Salmon => 10.0,
+            Kind::Beaver | Kind::Pike => 18.0,
             Kind::Deer => 45.0,
             Kind::Wolf => 50.0,
             Kind::Bear => 120.0,
@@ -198,8 +208,8 @@ impl Kind {
     /// The heat it gives off, per second. See `heat::PLAYER_HEAT`.
     pub fn heat(self) -> f32 {
         match self {
-            // It's as cold as the water.
-            Kind::Perch => 0.0,
+            // They're as cold as the water.
+            Kind::Perch | Kind::Pike | Kind::Salmon => 0.0,
             Kind::Songbird => 0.1,
             Kind::Jay | Kind::Chipmunk => 0.3,
             Kind::Rat => 0.6,
@@ -221,6 +231,8 @@ impl Kind {
             Kind::Rat => (Meat::Rat, 1),
             Kind::Chipmunk => (Meat::Chipmunk, 1),
             Kind::Perch => (Meat::Fish, 1),
+            Kind::Salmon => (Meat::Fish, 2),
+            Kind::Pike => (Meat::Fish, 4),
             Kind::Deer => (Meat::Game, 3 + (food * 2.0).round() as u32),
             Kind::Wolf | Kind::Beaver | Kind::Goose => (Meat::Game, 2),
             Kind::Bear => (Meat::Game, 3 + (food * 7.0).round() as u32),
@@ -231,7 +243,8 @@ impl Kind {
     /// Its skin, and how many it gives: fur, of those that have the thickest.
     fn skin(self) -> (Item, u32) {
         match self {
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => (Item::Hide, 0),
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => (Item::Hide, 0),
+            Kind::Perch | Kind::Pike | Kind::Salmon => (Item::Hide, 0),
             Kind::Owl | Kind::Eagle | Kind::Songbird | Kind::Goose => (Item::Hide, 0),
             Kind::Hare | Kind::Wolf => (Item::Hide, 1),
             Kind::Deer => (Item::Hide, 2),
@@ -268,6 +281,9 @@ impl Kind {
             // So it can be run from, but not in snow.
             Kind::Bear => 6.8,
             Kind::Perch => 4.5,
+            Kind::Salmon => 5.5,
+            // So it catches perch.
+            Kind::Pike => 6.0,
             // Slow on land: it gets away in water.
             Kind::Beaver => 4.5,
         }
@@ -294,7 +310,7 @@ impl Kind {
             // Grouse sit tight.
             Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Songbird => 0.4,
             // Who wades in with a spear gets close enough.
-            Kind::Perch => 0.3,
+            Kind::Perch | Kind::Pike | Kind::Salmon => 0.3,
             Kind::Deer | Kind::Wolf | Kind::Bear | Kind::Eagle => 1.0,
         }
     }
@@ -303,7 +319,8 @@ impl Kind {
     fn slowed(self) -> f32 {
         match self {
             Kind::Hare => 0.02,
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => 0.02,
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => 0.02,
+            Kind::Perch | Kind::Pike | Kind::Salmon => 0.02,
             Kind::Owl | Kind::Eagle | Kind::Songbird | Kind::Goose => 0.02,
             Kind::Deer => 0.06,
             Kind::Beaver => 0.04,
@@ -355,6 +372,9 @@ pub struct Animal {
     /// Seconds that it's been in the air, and until a bird flies somewhere else.
     pub airborne: f32,
     pub(crate) until_flight: f32,
+    /// How long a salmon has been leaping out of the water, in seconds, if it is, and how long until it does.
+    pub leap: Option<f32>,
+    pub(crate) until_leap: f32,
     /// Seconds until a jay screams again if it sees a wolf or a bear, and if it sees the player.
     pub(crate) until_scream: [f32; 2],
     /// Whether a predator killed it, and left nothing.
@@ -368,6 +388,8 @@ pub struct Animal {
     pub(crate) until_turn: f32,
     /// Seconds that it keeps running away, or for a wolf, backs off.
     pub(crate) fear: f32,
+    /// Whether a fish is biting at the bait of a fishing rod.
+    pub(crate) bites: bool,
     /// What a jay's scream warned it of, while it runs from that.
     pub(crate) warned_of: Option<Vec3>,
     /// Seconds that a bear keeps going for the player.
@@ -420,6 +442,8 @@ impl Animal {
             flight: None,
             airborne: 0.0,
             until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            leap: None,
+            until_leap: fish::LEAPS.1 * hash01(0x1EA9, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
             until_scream: [0.0; 2],
             eaten: false,
             on_ground: false,
@@ -427,6 +451,7 @@ impl Animal {
             heading: 0.0,
             until_turn: 0.0,
             fear: 0.0,
+            bites: false,
             warned_of: None,
             anger: 0.0,
             stamina: STAMINA,
@@ -448,7 +473,7 @@ impl Animal {
     }
 
     /// What's left of it when it's dead: its meat, and its skin. The young give little.
-    fn gives(&self) -> [(Item, u32); 2] {
+    pub(crate) fn gives(&self) -> [(Item, u32); 2] {
         let ((meat, meats), (skin, skins)) = (self.kind.meat(self.food), self.kind.skin());
         if !self.is_young() {
             return [(meat, meats), (skin, skins)];
@@ -750,7 +775,7 @@ impl Animals {
 }
 
 /// Whether nothing solid is between two points.
-fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
+pub(crate) fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
     let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
     !march(from, direction, distance).any(|s| world.at(s.pos).is_none_or(Block::is_solid))
 }
@@ -814,13 +839,18 @@ impl Sim {
         let swims = |a: &Animal| self.world.at((a.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
         let prey: Vec<_> =
             living.filter(|(_, a)| !(a.kind.has_lodge() && swims(a))).map(|(i, a)| (i, a.middle())).collect();
-        let fish: Vec<_> = self.animals.living().filter(|a| a.kind.swims()).map(|a| a.pos).collect();
+        let fish = self.animals.living().filter(|a| a.kind.swims());
+        let fish: Vec<_> = fish.map(|a| (a.kind, a.pos, !a.asleep && !a.is_young())).collect();
         let geese: Vec<_> = self.animals.living().filter(|a| a.kind == Kind::Goose).map(|a| a.pos).collect();
         let prey_of = |hunter: Kind| -> Vec<_> {
             let hunted = prey.iter().copied().filter(|p| self.animals.all[p.0].kind.is_hunted_by(hunter));
-            hunted.filter(|p| !self.animals.all[p.0].kind.swims() || self.world.is_in_shallows(p.1)).collect()
+            let in_reach = |p: &(usize, Vec3)| {
+                hunter.swims() || !self.animals.all[p.0].kind.swims() || self.world.is_in_shallows(p.1)
+            };
+            hunted.filter(in_reach).collect()
         };
-        let [game, deer, for_owls, for_eagles] = [Kind::Wolf, Kind::Bear, Kind::Owl, Kind::Eagle].map(prey_of);
+        let [game, deer, for_owls, for_eagles, for_pike] =
+            [Kind::Wolf, Kind::Bear, Kind::Owl, Kind::Eagle, Kind::Pike].map(prey_of);
         // Owls aren't heard coming.
         let eagles = self.animals.living().filter(|a| a.kind == Kind::Eagle && a.airborne > 0.0).map(|a| a.pos);
         let feared_by_small: Vec<_> = feared.iter().copied().chain(eagles).collect();
@@ -868,7 +898,8 @@ impl Sim {
             } else if animal.kind.has_lodge() {
                 self.tick_beaver(animal, noise, &feared);
             } else if animal.kind.swims() {
-                self.tick_fish(animal, noise, &fish);
+                let bites = self.tick_fish(animal, noise, &fish, &for_pike);
+                bitten.extend(bites.map(|i| (i, animal.kind, animal.life)));
             } else if animal.kind.fights() {
                 // The young of wolves and bears don't fear those.
                 self.tick_prey(animal, noise, &[]);
@@ -1156,12 +1187,12 @@ impl Sim {
     }
 
     /// The nearest prey to a predator, if it's nearer than the player.
-    fn prey_for(&self, hunter: &Animal, prey: &[(usize, Vec3)]) -> Option<(usize, Vec3)> {
+    pub(crate) fn prey_for(&self, hunter: &Animal, prey: &[(usize, Vec3)]) -> Option<(usize, Vec3)> {
         let from = hunter.middle();
         let player = (self.player.pos - hunter.pos).with_y(0.0).length();
         let nearest = prey.iter().min_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from)))?;
-        // Those by a fire are safe too.
-        let safe = self.burning().any(|f| f.distance(nearest.1) < FEARS_FIRE);
+        // Those by a fire are safe too, but for those under water.
+        let safe = !hunter.kind.swims() && self.burning().any(|f| f.distance(nearest.1) < FEARS_FIRE);
         (nearest.1.distance(from) < player.min(SEES_PREY) && !safe).then_some(*nearest)
     }
 
