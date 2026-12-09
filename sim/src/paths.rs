@@ -1,7 +1,7 @@
 //! How wolves get to the player, and rats to food: around things, over them, or through them.
 
 use crate::hash::{HashMap, HashSet};
-use crate::{Block, World, generate};
+use crate::{Block, World};
 use glam::{IVec3, Vec3};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -30,7 +30,7 @@ pub(crate) fn chew_time(world: &World, p: IVec3) -> Option<f32> {
         b if !b.is_solid() || is_hard(b) => None,
         b if b.is_leaves() || b.is_snow() => Some(1.5),
         // Not the ground under a wall.
-        _ => (p.y > generate::ground(world.seed(), p.x, p.z) || !holds_up_hard(world, p)).then_some(4.0),
+        _ => (!world.is_ground(p) || !holds_up_hard(world, p)).then_some(4.0),
     }
 }
 

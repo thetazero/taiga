@@ -25,6 +25,7 @@ pub mod heat;
 pub mod house;
 pub mod ice;
 pub mod item;
+mod lakes;
 pub mod land;
 pub mod litter;
 mod load;
@@ -159,7 +160,7 @@ impl Sim {
     }
 
     fn empty(world: World, player: Player) -> Self {
-        let animals = Animals::new(world.seed());
+        let animals = Animals::new(world.land.clone());
         Self {
             world,
             player,

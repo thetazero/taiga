@@ -11,7 +11,6 @@ use crate::stress::Stress;
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
-use taiga_sim::generate;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::{Animal, DAY, Group, Input, Item, Player, Sim, TICK};
 
@@ -211,7 +210,7 @@ pub fn take(options: &mut Options) {
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
         // With the snow there is by then.
-        let reloaded = Sim::load_old(&sim.save(), LOAD_RADIUS, sim.world.land.clone());
+        let reloaded = Sim::load_old(&sim.save(), LOAD_RADIUS, Some(sim.world.land.clone()));
         (sim, _) = reloaded.expect("couldn't load what was just saved");
         let p = sim.player.pos.floor();
         if options.save.is_none() {
@@ -244,7 +243,7 @@ pub fn take(options: &mut Options) {
     sim.collapses = !options.still;
 
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
-    let mut renderer = Renderer::new(device.clone(), queue.clone(), sim.world.seed(), FORMAT, width, height);
+    let mut renderer = Renderer::new(device.clone(), queue.clone(), &sim.world.land, FORMAT, width, height);
     renderer.settings = options.settings;
     loop {
         sim.tick(&Input::default());
@@ -335,7 +334,7 @@ pub fn take(options: &mut Options) {
             height(y) > 0.0 && height(y + 1) == 0.0
         });
         // Under ice too.
-        let ground = if kind.swims() { Some(generate::ground(sim.world.seed(), cell_x, cell_z)) } else { ground };
+        let ground = if kind.swims() { Some(sim.world.land.ground(cell_x, cell_z)) } else { ground };
         let y = ground.map_or(sim.player.pos.y, |y| y as f32 + sim.world.standing_height(cell_x, y, cell_z));
         let y = if options.animals_on_top { sim.world.prepare(cell_x, cell_z).y } else { y };
         let floats = sim.world.place_to_float(glam::Vec2::new(x, z)).filter(|_| kind == Kind::Beaver);
@@ -369,7 +368,7 @@ pub fn take(options: &mut Options) {
     }
     if let Some(up) = options.up {
         let (x, z) = (sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
-        sim.player.pos.y = generate::ground(sim.world.seed(), x, z) as f32 + 1.0 + up;
+        sim.player.pos.y = sim.world.land.ground(x, z) as f32 + 1.0 + up;
         sim.player.previous_pos = sim.player.pos;
     }
     if let Some(eye) = options.eye {
