@@ -11,6 +11,7 @@ pub mod burrows;
 pub mod caves;
 pub mod chunk;
 pub mod climate;
+mod courses;
 pub mod crops;
 mod drops;
 pub mod ecology;
