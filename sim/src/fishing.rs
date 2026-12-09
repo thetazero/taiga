@@ -95,7 +95,9 @@ impl Line {
 
     /// Have a fish that isn't scared go for the bait, or bite. Returns which way it swims then.
     pub(crate) fn tempt(&mut self, world: &World, fish: &mut Animal, middle: Vec3) -> Option<Vec3> {
-        let (_, at) = self.bait(world).filter(|(item, _)| fish.kind.takes(*item))?;
+        // Those too small to have any meat leave it alone.
+        let big = fish.gives()[0].1 > 0;
+        let (_, at) = self.bait(world).filter(|(item, _)| big && fish.kind.takes(*item))?;
         let to = at - middle;
         if fish.bites {
             return Some(to * 3.0);
@@ -187,7 +189,7 @@ impl Sim {
             && let Some(i) = self.animals.all.iter().position(|a| a.bites && !a.is_dead())
         {
             let fish = self.animals.all.remove(i);
-            let (item, count) = fish.kind.meat(fish.food);
+            let [(item, count), _] = fish.gives();
             line.on = Some((item, Batch { rot: 0.0, count }));
             line.caught = true;
         }
