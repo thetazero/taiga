@@ -4,12 +4,12 @@ use taiga_sim::animals::Kind;
 use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 
-const DAYTIME: f64 = 12.0 / 24.0 * DAY;
-const NIGHT: f64 = 23.0 / 24.0 * DAY;
-const RAW_FISH: Item = Item::Meat(Meat::Fish, Cure::Raw);
+pub const DAYTIME: f64 = 12.0 / 24.0 * DAY;
+pub const NIGHT: f64 = 23.0 / 24.0 * DAY;
+pub const RAW_FISH: Item = Item::Meat(Meat::Fish, Cure::Raw);
 
 /// The middle of a lake, with the player on a post in it, and where they stand.
-fn lake(time: f64) -> (Sim, IVec3) {
+pub fn lake(time: f64) -> (Sim, IVec3) {
     let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 4 && level(1, x, z) == WATER_LEVEL;
     let mut middles = (-40..40).flat_map(|x| (-40..40).map(move |z| (x * 12, z * 12)));
     let (x, z) = middles
@@ -29,7 +29,7 @@ fn lake(time: f64) -> (Sim, IVec3) {
     (sim, feet)
 }
 
-fn add(sim: &mut Sim, feet: IVec3, at: [f32; 3]) {
+pub fn add(sim: &mut Sim, feet: IVec3, at: [f32; 3]) {
     add_kind(sim, Kind::Perch, feet, at);
 }
 
@@ -37,7 +37,7 @@ fn add_kind(sim: &mut Sim, kind: Kind, feet: IVec3, at: [f32; 3]) {
     sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::from(at) + Vec3::new(0.5, 0.0, 0.5)));
 }
 
-fn wait(sim: &mut Sim, seconds: u32) {
+pub fn wait(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
         wait_a_tick(sim);
     }

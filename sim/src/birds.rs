@@ -79,9 +79,15 @@ pub(crate) struct Flight {
     pub time: f32,
 }
 
+impl Flight {
+    pub(crate) fn to(to: Vec3) -> Self {
+        Self { to, time: 0.0 }
+    }
+}
+
 impl Kind {
     pub fn flies(self) -> bool {
-        matches!(self, Kind::Grouse | Kind::Jay | Kind::Songbird) || self.is_raptor()
+        matches!(self, Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Goose) || self.is_raptor()
     }
 }
 
@@ -201,7 +207,7 @@ impl Animal {
     }
 
     /// Fly for a tick.
-    fn fly(&mut self, world: &World, flight: Flight) {
+    pub(crate) fn fly(&mut self, world: &World, flight: Flight) {
         let to = flight.to - self.pos;
         let far = to.with_y(0.0).length();
         // In an arc.
@@ -287,7 +293,7 @@ impl Sim {
         if self.world.is_under_snow(bird) {
             self.make_noise(Sound::Break(Material::Snow), bird.pos);
         }
-        bird.flight = Some(Flight { to, time: 0.0 });
+        bird.flight = Some(Flight::to(to));
         bird.until_flight = stays * if bird.kind == Kind::Songbird { FIDGETS } else { 1.0 };
         (bird.asleep, bird.fear, bird.warned_of) = (false, 0.0, None);
         // Of snow that fell on it.

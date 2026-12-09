@@ -59,7 +59,7 @@ pub struct Hands {
     until_next_hit: f32,
     until_dig_sound: f32,
     /// Seconds since the arm began to swing, if it's swinging.
-    swing: Option<f32>,
+    pub(crate) swing: Option<f32>,
 }
 
 impl Hands {
@@ -304,6 +304,17 @@ impl Sim {
     }
 
     pub(crate) fn use_hands(&mut self, input: &Input) {
+        // Any click pulls out a fishing line, and does nothing else.
+        if self.line.is_some() {
+            let pressed = (input.dig && !self.hands.dig_held) || (input.use_held && !self.hands.use_held);
+            (self.hands.dig_held, self.hands.use_held) = (input.dig, input.use_held);
+            (self.hands.digging, self.hands.progress, self.hands.needs) = (None, 0.0, None);
+            self.hands.keep_swinging(false);
+            if pressed {
+                self.pull_line();
+            }
+            return;
+        }
         let target = self.target();
         self.hands.until_next_hit -= TICK;
         self.hands.until_dig_sound -= TICK;
@@ -598,6 +609,12 @@ impl Sim {
             }
         }
         // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
+        if held == Some(Item::FishingRod) {
+            if pressed {
+                self.cast();
+            }
+            return;
+        }
         if held.is_some_and(|item| self.use_item(item, target, pressed)) {
             return;
         }
@@ -813,7 +830,7 @@ impl Sim {
         let used = |item: Item| {
             let eaten = item.food().is_some() || matches!(item, Item::Rotten | Item::Salt);
             eaten
-                || matches!(item, Item::Hoe | Item::Sled | Item::Keel)
+                || matches!(item, Item::Hoe | Item::Sled | Item::Keel | Item::FishingRod)
                 || item.is_grain()
                 || matches!(item, Item::Block(_))
         };

@@ -2,7 +2,7 @@ use crate::common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::{WATER_LEVEL, ground, level};
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Stage};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound, Stage};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Vec3) {
@@ -60,10 +60,17 @@ fn beavers_flee_into_the_water() {
     let (mut sim, feet) = shore();
     sim.player.pos = feet - Vec3::X * 2.5;
     sim.player.pos.y += 0.5;
+    let mut slaps = 0;
     for _ in 0..8 * 60 {
         tick(&mut sim);
+        for noise in sim.noises.iter().filter(|n| n.sound == Sound::Slap) {
+            slaps += 1;
+            assert!(noise.at.distance(sim.animals.all[0].pos) < 1.5);
+        }
     }
     assert!(swims(&sim), "{} {feet}", sim.animals.all[0].pos);
+    // Not all the time that it flees.
+    assert!((1..=2).contains(&slaps), "{slaps}");
 }
 
 #[test]

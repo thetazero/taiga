@@ -243,3 +243,32 @@ fn ponds_fill_holes() {
     assert_eq!(sim.world.at(p), Some(Block::Water));
     assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
 }
+
+#[test]
+fn springs_and_rivers_are_heard_but_not_ponds() {
+    let (sim, spring) = by_spring(Tier::Large, 0.5);
+    let heard = sim.world.running_water(spring.as_vec3());
+    assert!(heard.iter().any(|(p, _)| p.distance_squared(spring) < 64), "{heard:?}");
+    assert!(heard.iter().all(|(p, loud)| p.y > WATER_LEVEL && (0.0..=1.0).contains(loud)));
+    // All along the river that comes from it.
+    let is_river = |p: &IVec3| p.y > WATER_LEVEL && sim.world.at(*p) == Some(Block::Water);
+    let from = *places(1, 0, 0).springs.iter().find(|s| s.tier == Tier::Large).unwrap();
+    let (_, wet) = follow(1, &from);
+    let river: Vec<_> = wet.iter().map(|&(x, z)| IVec3::new(x, level(1, x, z), z)).filter(is_river).collect();
+    let near: Vec<_> = river.into_iter().filter(|p| p.distance_squared(spring) < 24 * 24).collect();
+    let hears = |p: &&IVec3| heard.iter().any(|(h, _)| h.distance_squared(**p) < 12 * 12);
+    let count = near.iter().filter(hears).count();
+    assert!(near.len() > 20 && count * 10 > near.len() * 8, "{count} of {}", near.len());
+
+    let mut sim = Sim::new(1, 3);
+    let ponds = places(1, 0, 0).ponds;
+    let is_big = |&&(x, z): &&(i32, i32)| {
+        let mut around = (-9..=9).flat_map(|dx| (-9..=9).map(move |dz| (x + dx, z + dz)));
+        around.all(|(x, z)| is_wet(1, x, z))
+    };
+    let &(x, z) = ponds.iter().find(is_big).expect("there's a big pond");
+    sim.world.prepare(x, z);
+    let middle = IVec3::new(x, level(1, x, z), z);
+    let heard = sim.world.running_water(middle.as_vec3());
+    assert!(heard.iter().all(|(p, _)| p.distance_squared(middle) > 6 * 6), "{middle} {heard:?}");
+}

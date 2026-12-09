@@ -31,6 +31,11 @@ const OLIVE: u8 = FUR[18];
 const PIKE: u8 = FUR[19];
 const SALMON: u8 = FUR[20];
 
+/// How much higher than where it is a goose on the water is drawn, in sixteenths of a block.
+const AFLOAT: f32 = 0.5;
+/// How deep a grown one's feet then are. Goslings are as deep for their size.
+const DRAFT: f32 = 4.9;
+
 /// How far back a beaver's tail starts, in sixteenths of a block.
 const TAIL: f32 = 8.5;
 
@@ -208,6 +213,25 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             },
             (1.1, 0.35, 0.55, 0.0),
             DARK,
+        ),
+        Kind::Goose => (
+            const {
+                &[
+                    part([-3.2, 3.2, -5.0], [3.2, 8.8, 5.0], RAT),
+                    part([-2.6, 3.8, -6.4], [2.6, 9.2, -4.0], PALE),
+                    part([-2.6, 2.7, -4.0], [2.6, 3.4, 6.0], PALE),
+                    // The neck and the head.
+                    part([-1.1, 7.5, -7.0], [1.1, 14.5, -4.8], DARK),
+                    part([-1.4, 13.5, -8.2], [1.4, 16.4, -4.6], DARK),
+                    part([-0.8, 13.7, -10.2], [0.8, 14.9, -8.2], RUST),
+                    part([-1.5, 13.4, -6.8], [1.5, 15.0, -5.4], PALE),
+                    // The tail.
+                    part([-2.4, 4.6, 5.0], [2.4, 8.0, 7.0], PALE),
+                    part([-2.2, 6.4, 6.0], [2.2, 7.6, 9.0], DARK),
+                ]
+            },
+            (3.4, 1.0, 1.5, 0.0),
+            RUST,
         ),
         Kind::Perch => (
             const {
@@ -440,6 +464,9 @@ fn wing(kind: Kind) -> Option<Wing> {
         Kind::Songbird => {
             Some(Wing { span: 3.8, thick: 0.35, along: (-1.0, 1.1), height: 2.9, layer: OLIVE, tip: DARK, beats: 26.0 })
         }
+        Kind::Goose => {
+            Some(Wing { span: 17.0, thick: 0.8, along: (-3.8, 3.2), height: 8.2, layer: RAT, tip: DARK, beats: 12.0 })
+        }
         _ => None,
     }
 }
@@ -447,7 +474,8 @@ fn wing(kind: Kind) -> Option<Wing> {
 /// Where the animals are, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for animal in sim.animals.all.iter().filter(|a| !sim.world.is_under_snow(a)) {
+    let flying = sim.animals.flocks.iter().flat_map(|f| &f.geese);
+    for animal in sim.animals.all.iter().filter(|a| !sim.world.is_under_snow(a)).chain(flying) {
         paint_one(&mut out, sim, lights, animal, t);
     }
     out
@@ -462,6 +490,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Grouse => (2.6, 4.0),
         Kind::Jay => (1.8, 2.6),
         Kind::Songbird => (1.3, 1.9),
+        Kind::Goose => (3.3, 6.0),
         Kind::Perch => (1.1, 3.0),
         Kind::Pike => (2.1, 3.9),
         Kind::Salmon => (1.4, 3.2),
@@ -483,6 +512,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Grouse => 1.5,
         Kind::Jay => 1.0,
         Kind::Songbird => 0.7,
+        Kind::Goose => 2.6,
         Kind::Perch | Kind::Pike | Kind::Salmon => 0.0,
         Kind::Deer => 10.5,
         Kind::Wolf => 5.3,
@@ -520,6 +550,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Grouse, 3..=7) => down(2.0),
         (Kind::Jay, 2..=4) => down(0.8),
         (Kind::Songbird, 2..=4) => down(0.5),
+        (Kind::Goose, 3..=6) => down(4.5),
         (Kind::Deer, 1) => down(6.0),
         (Kind::Deer, 2..=12) => down(10.5),
         (Kind::Wolf, 2..=8) => down(4.0),
@@ -529,6 +560,17 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Eagle, 2..=5) => down(1.6),
         (Kind::Beaver, 3..=9) => down(1.2),
         _ => down(0.0),
+    }
+}
+
+/// Where a part of `shape` is in flight: a goose stretches out its neck.
+fn in_flight(kind: Kind, i: usize, part: &Part) -> ([f32; 3], [f32; 3]) {
+    match (kind, i) {
+        (Kind::Goose, 3) => ([-1.1, 6.6, -12.0], [1.1, 8.6, -5.0]),
+        (Kind::Goose, 4) => ([-1.4, 6.4, -15.2], [1.4, 9.2, -11.6]),
+        (Kind::Goose, 5) => ([-0.8, 6.7, -17.2], [0.8, 7.9, -15.2]),
+        (Kind::Goose, 6) => ([-1.5, 6.3, -13.8], [1.5, 8.0, -12.4]),
+        _ => (part.min, part.max),
     }
 }
 
@@ -570,6 +612,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Beaver => 3..=9,
         Kind::Owl => 2..=11,
         Kind::Eagle => 2..=6,
+        Kind::Goose => 4..=6,
     }
 }
 
@@ -591,7 +634,7 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
         let trunk = match kind {
             Kind::Hare | Kind::Deer => i == 0,
             Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle | Kind::Songbird => i <= 1,
-            Kind::Beaver | Kind::Grouse => i <= 2,
+            Kind::Beaver | Kind::Grouse | Kind::Goose => i <= 2,
             Kind::Chipmunk => i <= 6,
             Kind::Wolf => matches!(i, 0 | 1 | 11),
             Kind::Pike => matches!(i, 0 | 1 | 6..=9),
@@ -640,6 +683,10 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     if (stays_on_top || animal.asleep) && !flying {
         pos.y = on_snow(sim, pos);
     }
+    let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
+    if floats {
+        pos.y += (AFLOAT + DRAFT * (1.0 - animal.life.size())) / 16.0;
+    }
     let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
     // It tips over faster and faster.
     let fallen = (dead_for / FALLS).min(1.0).powi(2);
@@ -676,7 +723,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     };
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
     let lying = animal.asleep && !animal.is_dead();
-    let lower = if lying { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
+    let lower = if lying && !floats { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
     let bends = match animal.kind {
         Kind::Pike => PIKE_BENDS,
         Kind::Salmon => SALMON_BENDS,
@@ -694,9 +741,19 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let head = head(animal.kind);
     let big_head = 1.0 + (YOUNG_HEAD - 1.0) * if animal.is_young() { (1.0 - size) / 0.55 } else { 0.0 };
     for (i, part) in parts.iter().enumerate().filter(|(i, _)| shown(i)) {
-        let place = if lying { asleep(animal.kind, i, part) } else { Some((part.min, part.max)) };
+        let place = match lying {
+            true => asleep(animal.kind, i, part),
+            false if flying => Some(in_flight(animal.kind, i, part)),
+            false => Some((part.min, part.max)),
+        };
         let Some(place) = place else { continue };
-        let place = if head.contains(&i) && !lying { enlarge(&parts[*head.start()], place, big_head) } else { place };
+        // A goose's is elsewhere in flight.
+        let stretched = flying && animal.kind == Kind::Goose;
+        let place = if head.contains(&i) && !lying && !stretched {
+            enlarge(&parts[*head.start()], place, big_head)
+        } else {
+            place
+        };
         let (min, max) = fatten(animal.kind, i, place, fat);
         let (bend, wag) = match animal.kind {
             Kind::Beaver if min[2] >= TAIL => (tail, flap),
@@ -706,7 +763,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
     }
     if let Some(wing) = wing(animal.kind) {
-        let beat = ((animal.airborne + TICK * t) * wing.beats).sin() * 0.8 + 0.15;
+        let reach = if animal.kind == Kind::Goose { 0.55 } else { 0.8 };
+        let beat = ((animal.airborne + TICK * t) * wing.beats).sin() * reach + 0.15;
         for side in [-1.0, 1.0] {
             let shoulder = Vec3::new(side * (half - 0.4), wing.height, 0.0) / 16.0;
             // Out to the side, or folded.
@@ -736,7 +794,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let legs: &[_] = if animal.kind.swims() { &[] } else { &LEGS };
     for &(side, end) in legs {
         // Birds have two, which they sit on and tuck in.
-        if animal.kind.flies() && (end > 0.0 || lying || flying) {
+        if animal.kind.flies() && (end > 0.0 || lying || flying || floats) {
             continue;
         }
         if lying {

@@ -138,6 +138,20 @@ fn rivers_carry_things() {
     assert!(drop.z < from.z - 0.7, "{drop}");
 }
 
+#[test]
+fn rivers_carry_fishing_floats_on_their_surface() {
+    let mut sim = by_river(-280, -215, 1.5);
+    let from = Vec3::new(-284.5, 54.2, -220.5);
+    sim.inventory.add(Item::FishingRod, 1);
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.line.as_mut().expect("it's cast").pos = from;
+    run(&mut sim, 5.0);
+    let float = sim.line.as_ref().expect("it's still out").pos;
+    assert!(float.z < from.z - 0.7, "{float}");
+    let surface = level(&sim, float.x.floor() as i32, float.z.floor() as i32);
+    assert!((float.y - surface).abs() < 0.1, "{float}, {surface}");
+}
+
 /// It flows on under the ice.
 #[test]
 fn rivers_flow_in_winter() {

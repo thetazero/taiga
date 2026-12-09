@@ -28,7 +28,7 @@ impl Kind {
             Kind::Rat => 4.0,
             Kind::Hare | Kind::Chipmunk | Kind::Grouse | Kind::Songbird => 6.0,
             Kind::Jay | Kind::Perch | Kind::Salmon => 8.0,
-            Kind::Wolf | Kind::Beaver | Kind::Deer | Kind::Owl | Kind::Pike => 12.0,
+            Kind::Wolf | Kind::Beaver | Kind::Deer | Kind::Owl | Kind::Goose | Kind::Pike => 12.0,
             Kind::Eagle => 20.0,
             Kind::Bear => 25.0,
         }

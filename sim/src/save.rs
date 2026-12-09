@@ -63,7 +63,9 @@ impl Sim {
         for (i, uses) in self.inventory.worn().iter().enumerate().filter(|(_, uses)| **uses > 0) {
             line(format_args!("worn_slot {i} {uses}"));
         }
-        for (item, b) in self.inventory.spilled() {
+        // What's on a fishing line too.
+        let on_line = self.line.as_ref().and_then(|line| line.on.as_ref());
+        for (item, b) in self.inventory.spilled().iter().chain(on_line) {
             line(format_args!("dropped {} {} {} {} {} {}", p.pos.x, p.pos.y, p.pos.z, b.rot, b.count, item.name()));
         }
         for (item, b) in self.inventory.old_food() {
@@ -188,6 +190,15 @@ impl Sim {
             let Life { age, id, mother } = r.life;
             line(format_args!("roamer {name} {x} {z} {food} {health} {hibernating} {age} {id} {mother}"));
         }
+        // Those on their way are there.
+        for flock in &self.animals.flocks {
+            for (at, g) in flock.lands().into_iter().flat_map(|at| flock.geese.iter().map(move |g| (at, g))) {
+                let (name, Life { age, id, mother }) = (g.kind.name(), g.life);
+                let (x, z, food, health) = (at.x, at.y, g.food, g.health);
+                line(format_args!("roamer {name} {x} {z} {food} {health} 0 {age} {id} {mother}"));
+            }
+        }
+        line(format_args!("geese"));
         for b in &self.animals.burrows {
             let way: String = b.way.iter().map(|p| format!(" {} {} {}", p.x, p.y, p.z)).collect();
             line(format_args!("burrow {}{way}", b.kind.name()));
@@ -294,6 +305,8 @@ impl Sim {
         }
         let land = land.unwrap_or_else(|| Arc::new(Land::new(seed)));
         let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(Vec3::ZERO));
+        // Older versions had none.
+        sim.animals.ecology.had_geese = false;
         let mut ended = false;
         let mut unclear = Vec::new();
         for line in lines {
@@ -450,6 +463,7 @@ impl Sim {
                 let tree = IVec2::new(x.parse().ok()?, z.parse().ok()?);
                 self.animals.ecology.lodges.all.last_mut()?.felled.push(tree);
             }
+            "geese" => self.animals.ecology.had_geese = true,
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "bitten" => {
                 let (p, rest) = place(rest)?;

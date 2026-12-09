@@ -5,7 +5,7 @@ use crate::animals::{Animal, Kind, PREY_REACH, RESTLESS, Random, SEES_PREY, is_c
 use crate::ecology::PECKISH;
 use crate::generate::WATER_LEVEL;
 use crate::player::GRAVITY;
-use crate::{Block, Land, Material, Sim, Sound, TICK, World};
+use crate::{Block, Land, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
 /// The least blocks of water over the ground where they live.
@@ -21,6 +21,8 @@ const TURNS: (f32, f32) = (2.0, 6.0);
 const RESTS: f32 = 0.15;
 /// How high in the topmost block of water they get.
 const SURFACE: f32 = 0.35;
+/// Seconds that a noise scares it for.
+const STARTLED: f32 = 3.0;
 /// Seconds that it lives out of water.
 const GASPS: f32 = 15.0;
 /// How near a pike scares perch, in blocks.
@@ -188,7 +190,8 @@ impl Sim {
         };
         if let Some(time) = fish.leap {
             if fish.leap(world, time) {
-                self.make_noise(Sound::Break(Material::Water), fish.pos);
+                // Other splashes scare fish.
+                self.make_noise(Sound::Plop, fish.pos);
             }
             return None;
         }
@@ -210,16 +213,30 @@ impl Sim {
         if away.length() < noise * fish.hears() * fish.kind.wary() {
             fish.fear = fish.fear.max(1.5);
         }
+        let hears = fish.hears();
         let hunters = others.iter().filter(|o| fish.kind.is_hunted_by(o.0) && o.2).map(|o| fish.pos - o.1);
         let nearest = hunters.min_by(|a, b| a.length().total_cmp(&b.length()));
-        if let Some(from_hunter) = nearest.filter(|a| a.length() < FEARS_PIKE * fish.hears()) {
+        if let Some(from_hunter) = nearest.filter(|a| a.length() < FEARS_PIKE * hears) {
             fish.fear = fish.fear.max(1.5);
             away = from_hunter;
+        }
+        if self.noises.iter().any(|n| n.at.distance(middle) < n.sound.scares_fish() * hears) {
+            fish.fear = fish.fear.max(STARTLED);
         }
         fish.fear -= TICK;
         let scared = fish.fear > 0.0;
         let hunts = fish.kind == Kind::Pike && !fish.is_young() && fish.food < PECKISH;
         fish.asleep = !scared && !hunts && fish.food > RESTLESS && fish.kind.sleeps(self.hour(), fish.habit);
+
+        // Until the bait is gone, or it's scared.
+        fish.bites &= !scared && self.line.as_ref().is_some_and(|line| line.bitten.is_some());
+        let line = self.line.as_mut().filter(|_| !scared && !fish.asleep);
+        if let Some(wanted) = line.and_then(|line| line.tempt(world, fish, middle)) {
+            fish.swim(world, wanted);
+            // Once it's done, it goes on the way it came.
+            fish.heading = fish.yaw;
+            return None;
+        }
 
         let cell = middle.floor().as_ivec3();
         let wet = |y: &i32| world.at(cell.with_y(*y)).is_some_and(Block::is_water);

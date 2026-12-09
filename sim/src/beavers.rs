@@ -1,6 +1,6 @@
 //! Beavers: they live at lakes and rivers, go in and out of the water, and flee into it.
 
-use crate::animals::{Animal, Random};
+use crate::animals::{Animal, Kind, Random};
 use crate::fish;
 use crate::{Block, Land, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
@@ -75,7 +75,7 @@ impl World {
         ways().any(|way| [0.25, 0.5, 1.0].iter().any(|far| self.is_lake(p + ahead(way) * EATS * far)))
     }
 
-    /// Somewhere for a beaver to swim, in a column.
+    /// Somewhere for a beaver or a goose to swim, in a column.
     pub fn place_to_float(&self, at: Vec2) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
         let p = IVec3::new(x, self.water_top(x, z), z);
@@ -115,7 +115,9 @@ impl Animal {
             let near = |far: f32| ways().any(|way| world.is_lake(self.pos + ahead(way) * far) != here);
             // Where it's far from the shore, it goes back there.
             let strayed = !LOOKS[..3].iter().any(|&far| near(far));
-            let to_water = if strayed { !here } else { random.next() < 0.5 };
+            // Geese are mostly on the water.
+            let wet = if self.kind == Kind::Goose { 0.85 } else { 0.5 };
+            let to_water = if strayed { !here || self.kind == Kind::Goose } else { random.next() < wet };
             let score = |way: f32| {
                 let there = LOOKS.iter().filter(|&&far| world.is_lake(self.pos + ahead(way) * far) == to_water);
                 there.count() as f32 + 0.5 * ahead(way).dot(ahead(self.heading))
