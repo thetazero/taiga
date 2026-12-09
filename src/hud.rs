@@ -477,9 +477,9 @@ impl Layout {
             return Vec2::new(left - off_hand, hotbar);
         }
         if i >= CLOTHES_FROM {
-            // The lowest is in line with the lowest row.
+            // Clear of the vitals too.
             let up = (ALL_SLOTS - i) as f32 * SLOT;
-            return Vec2::new(left - off_hand - 4.0, hotbar - 22.0 - up);
+            return Vec2::new(left - off_hand - 4.0, hotbar - 40.0 - up);
         }
         let top = match i / HOTBAR {
             0 => hotbar,
@@ -684,7 +684,9 @@ fn clothes(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
     let corner = first - Vec2::new(FIGURE.x, 0.0);
     ui.boxed(corner - Vec2::new(0.0, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 10.0), None, PANEL);
     let turn = Mat3::from_rotation_x(0.15) * Mat3::from_rotation_y(-0.4);
-    ui.solid(&figure::faces(&sim.inventory), corner + FIGURE / 2.0, turn, 50.0, [255; 3]);
+    for faces in [figure::faces(&sim.inventory), figure::eyes()] {
+        ui.solid(&faces, corner + FIGURE / 2.0, turn, 50.0, [255; 3]);
+    }
     for i in CLOTHES_FROM..ALL_SLOTS {
         slot(ui, sim, layout, i, Some(open));
     }

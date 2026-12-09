@@ -1166,7 +1166,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Plumage => rough([112, 78, 54], 0.4),
         Rust => rough([156, 84, 50], 0.1),
         BearFur => rough([84, 58, 40], 0.16),
-        Tanned => rough([160, 96, 48], 0.07),
+        Tanned => rough([138, 88, 50], 0.07),
         Cloth => rough([112, 112, 104], 0.08),
         Face => rough([206, 160, 128], 0.04),
         BeaverFur => rough([88, 62, 43], 0.18),

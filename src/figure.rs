@@ -9,12 +9,14 @@ use taiga_sim::{Inventory, Item};
 /// How high the middle is, in blocks.
 const MIDDLE: f32 = 0.92;
 
-/// Four vertices per face, around the middle, facing z.
+/// Four vertices per face, around the middle, facing z. Boxes don't overlap, so that they can be sorted by depth.
 pub fn faces(inventory: &Inventory) -> Vec<Vertex> {
     let (mitten, cuff, dark) = (FUR[0], FUR[3], FUR[4]);
     let mut out = Vec::new();
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u8| {
-        let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
+        // So that pieces of the same leather can be told apart.
+        let shade = if layer == TANNED && max[1] < 0.8 { 0.75 } else { 1.0 };
+        let lit = Lit { shade, level: Level::OUTDOORS };
         add_box(&mut out, min.into(), max.into(), layer, lit, |p| p - Vec3::Y * MIDDLE);
     };
     // Both sides of something, from how far out to how far out.
@@ -39,26 +41,37 @@ pub fn faces(inventory: &Inventory) -> Vec<Vertex> {
     pair([0.3 + wide, 0.46 + wide], [0.7, 0.8], [-0.08, 0.08], mitten);
     pair([0.29 + wide, 0.47 + wide], [0.8, 0.85], [-0.1, 0.1], cuff);
     pair([0.29 + wide, 0.46 + wide * 2.0], [0.85, 1.35], [-0.09 - wide, 0.09 + wide], sleeve);
-    // The eyes.
-    pair([0.06, 0.11], [1.56, 1.61], [0.2, 0.205], dark);
 
     if coat {
-        add([-0.31, 0.6, -0.18], [0.31, 1.37, 0.18], TANNED);
+        add([-0.31, 0.6, -0.18], [0.31, 0.82, 0.18], TANNED);
         // A belt.
-        add([-0.315, 0.82, -0.185], [0.315, 0.88, 0.185], dark);
+        add([-0.31, 0.82, -0.18], [0.31, 0.89, 0.18], dark);
+        add([-0.31, 0.89, -0.18], [0.31, 1.37, 0.18], TANNED);
     } else {
         add([-0.28, 0.76, -0.14], [0.28, 1.35, 0.14], CLOTH);
     }
-    add([-0.2, 1.38, -0.2], [0.2, 1.7, 0.2], FACE);
-    if wears(Item::LeatherHat) {
-        add([-0.24, 1.66, -0.24], [0.24, 1.88, 0.24], TANNED);
-        add([-0.245, 1.66, -0.245], [0.245, 1.72, 0.245], cuff);
+    let hat = wears(Item::LeatherHat);
+    add([-0.2, 1.38, -0.2], [0.2, if hat { 1.66 } else { 1.7 }, 0.2], FACE);
+    if hat {
+        add([-0.24, 1.66, -0.24], [0.24, 1.72, 0.24], cuff);
+        add([-0.24, 1.72, -0.24], [0.24, 1.88, 0.24], TANNED);
         // Over the ears.
         add([0.2, 1.44, -0.12], [0.24, 1.66, 0.1], TANNED);
         add([-0.24, 1.44, -0.12], [-0.2, 1.66, 0.1], TANNED);
     } else {
         // Hair.
         add([-0.21, 1.7, -0.21], [0.21, 1.79, 0.21], dark);
+    }
+    out
+}
+
+/// The eyes, which go on top of all that.
+pub fn eyes() -> Vec<Vertex> {
+    let mut out = Vec::new();
+    let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
+    for x in [-0.11, 0.06] {
+        let (min, max) = (Vec3::new(x, 1.55, 0.2), Vec3::new(x + 0.05, 1.6, 0.2));
+        add_box(&mut out, min, max, FUR[4], lit, |p| p - Vec3::Y * MIDDLE);
     }
     out
 }
