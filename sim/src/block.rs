@@ -1,5 +1,9 @@
 use crate::{COALS, FADES};
 use glam::{IVec3, Vec3};
+use std::sync::LazyLock;
+
+/// As many as a `u8` has values, so that looking one up is quick.
+pub(crate) type Table<T> = [T; 256];
 
 /// Defines `Block`, with a name for each: what the player and save files call it.
 macro_rules! blocks {
@@ -278,7 +282,19 @@ impl Block {
     }
 
     /// Whether the player collides with it.
+    #[inline]
     pub fn is_solid(self) -> bool {
+        // It's asked all the time.
+        static SOLID: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(Block::find_solid));
+        SOLID[self as usize]
+    }
+
+    /// Something about each block, by its number.
+    pub(crate) fn table<T: Copy>(about: fn(Block) -> T) -> Table<T> {
+        std::array::from_fn(|i| about(Self::ALL.get(i).copied().unwrap_or_default()))
+    }
+
+    fn find_solid(self) -> bool {
         !(matches!(self, Block::Air | Block::Water | Block::ThinIce | Block::OpenGate | Block::LooseDirt)
             || self.is_open_door()
             || self.is_campfire()

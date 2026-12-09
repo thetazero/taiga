@@ -1,9 +1,10 @@
 //! How wolves get to the player, and rats to food: around things, over them, or through them.
 
+use crate::hash::{HashMap, HashSet};
 use crate::{Block, World, generate};
 use glam::{IVec3, Vec3};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::BinaryHeap;
 
 /// How many cells to look at, at most.
 const MOST: usize = 2000;
@@ -85,7 +86,7 @@ impl Paths {
                 goal.y -= 1;
             }
         }
-        Self::search(world, &HashSet::from([goal]), wolves, cost, (UP, DOWN), true)
+        Self::search(world, &HashSet::from_iter([goal]), wolves, cost, (UP, DOWN), true)
     }
 
     /// To whichever food is nearest, in any of these cells, through ground but nothing harder.
@@ -118,7 +119,7 @@ impl Paths {
             if world.at(p).is_some_and(Block::is_stairs) { p + IVec3::Y } else { p }
         };
         let mut missing: Vec<_> = from.iter().map(cell).collect();
-        let mut next = HashMap::new();
+        let mut next = HashMap::default();
         let mut best = goals.iter().map(|g| (*g, 0)).collect::<HashMap<_, _>>();
         let mut queue = goals.iter().map(|g| (Reverse(0), g.to_array())).collect::<BinaryHeap<_>>();
         let mut looked = 0;

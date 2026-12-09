@@ -3,9 +3,9 @@
 
 use crate::chunk::ChunkPos;
 use crate::generate::WATER_LEVEL;
+use crate::hash::HashSet;
 use crate::{Block, World};
 use glam::IVec3;
-use std::collections::HashSet;
 
 /// Ways that water goes. Up too: it rises to its level at the far end of a tunnel.
 const WAYS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
@@ -20,7 +20,7 @@ impl Block {
 impl World {
     /// Flood the spaces that these cells are part of, if they're open to water.
     pub(crate) fn flood(&mut self, cells: impl IntoIterator<Item = IVec3>) {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         for start in cells {
             let mut space = Vec::new();
             let mut wet = false;

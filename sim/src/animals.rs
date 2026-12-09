@@ -8,13 +8,14 @@ use crate::ecology::{EATS_BARK as HUNGRY_FOR_BARK, Ecology, HUNGRY, PECKISH, PLA
 use crate::food::{Batch, Holder};
 use crate::generate;
 use crate::hands::march;
+use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
 use crate::{Block, ChunkPos, Drop, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 
 pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
 pub const KILLED_BY_BEAR: &str = "A bear killed you.";
@@ -597,7 +598,7 @@ impl Animals {
             raids: Paths::default(),
             until_comes: 0,
             bitten_by: KILLED_BY_WOLVES,
-            chewed: HashMap::new(),
+            chewed: HashMap::default(),
         }
     }
 
@@ -1276,7 +1277,7 @@ impl World {
         if !self.is_placed(start) {
             return;
         }
-        let mut seen = HashSet::from([start]);
+        let mut seen = HashSet::from_iter([start]);
         let mut queue = VecDeque::from([start]);
         while let Some(p) = queue.pop_front() {
             for next in SIDES.map(|side| p + side) {

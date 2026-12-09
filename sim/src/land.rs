@@ -1,8 +1,9 @@
 //! Land as an older version of the game generated it, from a file that `tools/old-land.sh` wrote.
 
 use crate::chunk::{Chunk, ChunkPos, SIZE};
+use crate::hash::HashMap;
 use crate::{Block, generate};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 pub struct Land {
     pub seed: u32,
@@ -17,7 +18,7 @@ impl Land {
     pub fn parse(text: &str) -> Option<Self> {
         let mut lines = text.lines();
         let seed = lines.next()?.strip_prefix("land ")?.parse().ok()?;
-        let mut land = Self { seed, chunks: HashMap::new(), unknown: BTreeSet::new() };
+        let mut land = Self { seed, chunks: HashMap::default(), unknown: BTreeSet::new() };
         while let Some(line) = lines.next() {
             let (x, z) = line.strip_prefix("chunk ")?.split_once(' ')?;
             let mut chunk = Chunk::default();

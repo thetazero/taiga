@@ -8,12 +8,12 @@
 use crate::body::Body;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
+use crate::hash::HashMap;
 use crate::heat::{AIR_RESISTANCE, ICE_CONDUCTIVITY, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
 use crate::noise::noise;
 use crate::snow::{MAX_COVER, Past, rate};
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Only this many blocks of water mix.
@@ -169,7 +169,7 @@ impl World {
     pub(crate) fn snow_on_ice(&self, pos: ChunkPos, past: &Past) -> HashMap<IVec3, f32> {
         let ice: Vec<_> = surface(pos).filter(|&p| self.at(p).is_some_and(Block::is_ice)).collect();
         if ice.is_empty() {
-            return HashMap::new();
+            return HashMap::default();
         }
         let air = past.over_water((pos.x * SIZE + SIZE / 2) as f32, (pos.z * SIZE + SIZE / 2) as f32);
         let by_depth: Vec<_> = (1..=DEEPEST).map(|depth| air.over(Water::default(), depth).snow).collect();

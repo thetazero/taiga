@@ -1,8 +1,6 @@
 //! From nothing to logs: sticks, fiber, and a hatchet that wears out.
 
-mod common;
-
-use common::fetch;
+use crate::common::fetch;
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, RECIPES, Sim};

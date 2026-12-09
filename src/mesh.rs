@@ -3,11 +3,11 @@
 use crate::light::{ChunkLight, Level, Light};
 use crate::{crates, textures};
 use glam::{IVec3, Mat3, Vec3};
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::hash::{HashMap, HashSet};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::{self, CROSS, Hung, Part};
 use taiga_sim::{Block, Chunk, ChunkPos, Notch, World};
@@ -133,9 +133,9 @@ pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
     let mut faces = Neighborhood {
         pos: ChunkPos::new(0, 0),
         chunks,
-        buried: HashMap::new(),
-        notches: HashMap::new(),
-        stripped: HashSet::new(),
+        buried: HashMap::default(),
+        notches: HashMap::default(),
+        stripped: HashSet::default(),
     }
     .mesh()
     .solid;
@@ -858,9 +858,9 @@ mod tests {
         let blocks = Padded::new(&Neighborhood {
             pos,
             chunks,
-            buried: HashMap::new(),
-            notches: HashMap::new(),
-            stripped: HashSet::new(),
+            buried: HashMap::default(),
+            notches: HashMap::default(),
+            stripped: HashSet::default(),
         });
         let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
         add_block(&mut mesh, &blocks, pos, P, block, buried);

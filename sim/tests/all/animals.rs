@@ -1,6 +1,4 @@
-mod common;
-
-use common::fetch;
+use crate::common::fetch;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate;

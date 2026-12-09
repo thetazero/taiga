@@ -2,10 +2,10 @@
 
 use crate::chunk::HEIGHT;
 use crate::generate::{self, TREE_CELL, Tree};
+use crate::hash::HashSet;
 use crate::noise::{hash, hash01};
 use crate::{Block, DAY, Sim, Sound, TICK, Weather, World};
 use glam::IVec3;
-use std::collections::HashSet;
 
 /// How far from the player sticks fall, in blocks along x and z.
 const FALL_REACH: i32 = 48;
@@ -77,7 +77,7 @@ impl World {
 
     /// Everywhere that a tree has leaves.
     fn leaves_of(&self, tree: &Tree) -> HashSet<IVec3> {
-        let mut leaves = HashSet::new();
+        let mut leaves = HashSet::default();
         tree.put(self.seed(), &mut |x, y, z, block| {
             if block.is_leaves() {
                 leaves.insert(IVec3::new(x, y, z));
