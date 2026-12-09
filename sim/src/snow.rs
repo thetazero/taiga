@@ -4,10 +4,11 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{Local, YEAR};
 use crate::generate::WATER_LEVEL;
+use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash, hash01, noise};
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 
 /// Layers per second, when it snows as hard as it can.
 const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
@@ -629,8 +630,8 @@ impl World {
         let mut edge: Vec<_> = starts.map(|&(floor, share)| Step { floor, from: floor, share, shut: false }).collect();
         // In order, so that it's the same every time.
         edge.sort_unstable_by_key(|s| (s.floor.x, s.floor.z));
-        let mut seen = HashSet::new();
-        let (mut insides, mut windswept) = (Vec::new(), HashSet::new());
+        let mut seen = HashSet::default();
+        let (mut insides, mut windswept) = (Vec::new(), HashSet::default());
         for (i, share) in UNDER_ROOFS.into_iter().enumerate() {
             let mut next = Vec::new();
             for step in edge {
@@ -845,9 +846,9 @@ impl World {
     /// A fire melts some of the snow near it, where its heat gets through the air. Snow only melts from the
     /// top, so a closed snow cave stays. Columns take turns.
     pub(crate) fn melt_near(&mut self, fire: IVec3, turn: u32) {
-        let mut seen = HashSet::from([fire]);
+        let mut seen = HashSet::from_iter([fire]);
         let mut queue = VecDeque::from([(fire, 0)]);
-        let mut tops = HashSet::new();
+        let mut tops = HashSet::default();
         while let Some((p, distance)) = queue.pop_front() {
             let top = if self.snow_at(p).is_some() { p } else { p - IVec3::Y };
             if self.covering(top + IVec3::Y).is_none() {

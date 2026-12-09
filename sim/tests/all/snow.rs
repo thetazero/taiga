@@ -1,6 +1,4 @@
-mod common;
-
-use common::fetch;
+use crate::common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, WINTER, YEAR};
 use taiga_sim::snow::Past;

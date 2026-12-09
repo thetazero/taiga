@@ -1,8 +1,6 @@
 //! Trunks that don't fill their cell, and dead wood.
 
-mod common;
-
-use common::fetch;
+use crate::common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::generate::{self, Species, TREE_CELL, Tree};
 use taiga_sim::{Block, Input, Inventory, Item, RECIPES, Sim};

@@ -2,8 +2,8 @@
 
 use crate::mesh::{self, Vertex};
 use glam::{IVec3, Vec3};
-use std::collections::{HashMap, HashSet};
 use taiga_sim::chunk::{ChunkPos, HEIGHT, SIZE};
+use taiga_sim::hash::{HashMap, HashSet};
 use taiga_sim::structure::REACH;
 use taiga_sim::{Block, Sim};
 
@@ -43,7 +43,7 @@ impl Stress {
         if !self.on {
             // It's all out of date when it's next turned on.
             for (place, _) in self.held.drain() {
-                write(queue, texture, place, &HashMap::new());
+                write(queue, texture, place, &HashMap::default());
             }
             self.stale.clear();
             self.ghost.clear();
@@ -67,7 +67,7 @@ impl Stress {
         self.held.retain(|&place, pos| {
             let keep = near.contains(pos);
             if !keep {
-                write(queue, texture, place, &HashMap::new());
+                write(queue, texture, place, &HashMap::default());
             }
             keep
         });

@@ -3,10 +3,10 @@
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::ecology::{AREA, PLANT_REGROWS, TREE_REGROWS};
 use crate::generate::{self, Species, TREE_CELL, Tree, WATER_LEVEL};
+use crate::hash::{HashMap, HashSet};
 use crate::noise::hash01;
 use crate::{Block, DAY, World, grass};
 use glam::{IVec3, Vec3};
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 impl Block {
@@ -146,7 +146,7 @@ impl World {
         let taken = self.forage.taken.entry(pos).or_default();
         // To be looked up while the rest is changed.
         let before = std::mem::take(taken);
-        let mut taken = HashSet::new();
+        let mut taken = HashSet::default();
         for growth in &plants {
             let Growth { p, block, .. } = *growth;
             if self.forage.is_eaten(growth, false) || before.contains(&p) {

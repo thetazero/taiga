@@ -5,15 +5,17 @@
 //! others hang on to the runs beside them. They share what they carry between all of those, like a net that sags: the
 //! stress is how far it does, so it's the most in the middle of a roof and at the tip of a beam.
 
+use crate::block::Table;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::food::Batch;
+use crate::hash::HashMap;
 use crate::item::Item;
 use crate::player::{self, GRAVITY};
 use crate::snow::STEEPEST;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// The weight of a layer of snow. That of planks is 1.
 pub(crate) const LAYER: f32 = 0.1;
@@ -45,7 +47,14 @@ const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 impl Block {
     /// Its weight and strength, if it holds and has to be held.
+    #[inline]
     pub(crate) fn bearing(self) -> Option<(f32, f32)> {
+        // It's asked all the time.
+        static BEARINGS: LazyLock<Table<Option<(f32, f32)>>> = LazyLock::new(|| Block::table(Block::find_bearing));
+        BEARINGS[self as usize]
+    }
+
+    fn find_bearing(self) -> Option<(f32, f32)> {
         use Block::*;
         let stands = (self.is_solid() && self != Mound) || self.is_open_door() || self == OpenGate;
         stands.then(|| match self {
@@ -459,7 +468,7 @@ impl<'a> Frame<'a> {
     /// A run, and everything that rests on it.
     fn resting_on(&self, run: usize) -> Vec<usize> {
         let mut resting = vec![run];
-        let mut seen = std::collections::HashSet::from([run]);
+        let mut seen = crate::hash::HashSet::from_iter([run]);
         let mut next = 0;
         while next < resting.len() {
             resting.extend(self.holds[resting[next]].iter().filter(|&&i| seen.insert(i)));

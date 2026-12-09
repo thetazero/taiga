@@ -1,10 +1,10 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::forage::Forage;
 use crate::generate::{self, WATER_LEVEL};
+use crate::hash::{HashMap, HashSet};
 use crate::land::{Land, generate_on};
 use crate::{Block, Notch};
 use glam::{IVec3, Vec3};
-use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -111,29 +111,29 @@ impl World {
             seed,
             land,
             load_radius,
-            chunks: HashMap::new(),
-            pending: HashSet::new(),
+            chunks: HashMap::default(),
+            pending: HashSet::default(),
             requests,
             generated,
             center: None,
-            kept: HashSet::new(),
+            kept: HashSet::default(),
             wanted: Vec::new(),
-            changes: HashMap::new(),
+            changes: HashMap::default(),
             log: Vec::new(),
-            buried: HashMap::new(),
+            buried: HashMap::default(),
             grass_age: 0.0,
-            grown: HashMap::new(),
-            cut_grass: HashMap::new(),
+            grown: HashMap::default(),
+            cut_grass: HashMap::default(),
             time: 0.0,
-            snowed: HashMap::new(),
-            caught_up: HashSet::new(),
-            before_snow: HashMap::new(),
-            withered: HashSet::new(),
-            water_heat: HashMap::new(),
-            air_over_water: HashMap::new(),
-            notches: HashMap::new(),
-            disturbed: HashSet::new(),
-            stored: HashMap::new(),
+            snowed: HashMap::default(),
+            caught_up: HashSet::default(),
+            before_snow: HashMap::default(),
+            withered: HashSet::default(),
+            water_heat: HashMap::default(),
+            air_over_water: HashMap::default(),
+            notches: HashMap::default(),
+            disturbed: HashSet::default(),
+            stored: HashMap::default(),
             forage: Forage::default(),
         }
     }
@@ -254,7 +254,7 @@ impl World {
 
     /// All the snow in a chunk, if any has fallen on it, and what it did to the grass.
     fn snow_in(&self, pos: ChunkPos) -> HashMap<IVec3, Block> {
-        let mut snow = HashMap::new();
+        let mut snow = HashMap::default();
         if let Some(chunk) = self.chunks.get(&pos) {
             for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
                 for y in 0..HEIGHT {

@@ -7,10 +7,11 @@ use crate::climate::{Season, WINTER, YEAR, season};
 use crate::fish;
 use crate::forage;
 use crate::generate::{self, TREE_CELL, WATER_LEVEL};
+use crate::hash::HashMap;
 use crate::snow::{Past, settled};
 use crate::{DAY, Weather};
 use glam::{IVec3, Vec2, Vec3};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 /// Seconds between steps.
 const STEP: f64 = DAY / 32.0;
@@ -579,7 +580,7 @@ impl Ecology {
 
     /// Wolves that aren't near the player catch what isn't either.
     fn hunt(&mut self) {
-        let mut prey: HashMap<AreaPos, Vec<usize>> = HashMap::new();
+        let mut prey: HashMap<AreaPos, Vec<usize>> = HashMap::default();
         for (i, r) in self.roamers.iter().enumerate().filter(|(_, r)| r.near.is_none() && r.is_prey()) {
             prey.entry(area_of(r.pos)).or_default().push(i);
         }
@@ -610,7 +611,7 @@ impl Ecology {
     }
 
     fn breed(&mut self, time: f64) {
-        let mut counts: HashMap<(AreaPos, Kind), usize> = HashMap::new();
+        let mut counts: HashMap<(AreaPos, Kind), usize> = HashMap::default();
         for r in &self.roamers {
             *counts.entry((area_of(r.pos), r.kind)).or_default() += 1;
         }
@@ -630,7 +631,7 @@ impl Ecology {
     }
 
     fn wander(&mut self, player: Vec2, hunted: bool) {
-        let mut prey: HashMap<AreaPos, f32> = HashMap::new();
+        let mut prey: HashMap<AreaPos, f32> = HashMap::default();
         for r in self.roamers.iter().filter(|r| r.is_prey()) {
             *prey.entry(area_of(r.pos)).or_default() += r.kind.feeds();
         }
@@ -736,38 +737,55 @@ mod tests {
         Kind::ALL.map(|k| e.roamers.iter().filter(|r| r.kind == k).count())
     }
 
-    #[test]
-    fn animals_neither_die_out_nor_overrun_the_land() {
-        // Even if none come from elsewhere, but then there are too few wolves and bears to last.
-        for (seed, open) in [(1, true), (2, true), (1, false), (2, false)] {
-            let mut e = Ecology { open, ..Ecology::new(seed) };
-            e.advance(Vec2::ZERO, 0.0, false);
-            for year in 0..12 {
-                let [summer, midwinter, spring] = [3.0 * DAY, WINTER + 3.0 * DAY, SPRING].map(|at| {
-                    e.advance(Vec2::ZERO, f64::from(year) * YEAR + at, false);
-                    count(&e)
-                });
-                for [hares, rats, deer, wolves, chipmunks, grouse, jays, bears, perch, beavers] in
-                    [summer, midwinter, spring]
-                {
-                    assert!(
-                        (3..600).contains(&hares)
-                            && (3..600).contains(&rats)
-                            && (3..300).contains(&deer)
-                            && (3..600).contains(&chipmunks)
-                            && (3..600).contains(&grouse)
-                            && (3..600).contains(&jays)
-                            && (10..1000).contains(&perch)
-                            && (3..200).contains(&beavers)
-                            && wolves < 100
-                            && bears < 60
-                            && (bears > 1 || !open)
-                            && (wolves > 1 || !open)
-                    );
-                }
-                assert!(spring[..3].iter().sum::<usize>() < summer[..3].iter().sum(), "winter starves them");
+    /// `open` is whether some come from elsewhere. If not, there are too few wolves and bears to last.
+    fn neither_die_out_nor_overrun_the_land(seed: u32, open: bool) {
+        let mut e = Ecology { open, ..Ecology::new(seed) };
+        e.advance(Vec2::ZERO, 0.0, false);
+        for year in 0..12 {
+            let [summer, midwinter, spring] = [3.0 * DAY, WINTER + 3.0 * DAY, SPRING].map(|at| {
+                e.advance(Vec2::ZERO, f64::from(year) * YEAR + at, false);
+                count(&e)
+            });
+            for [hares, rats, deer, wolves, chipmunks, grouse, jays, bears, perch, beavers] in
+                [summer, midwinter, spring]
+            {
+                assert!(
+                    (3..600).contains(&hares)
+                        && (3..600).contains(&rats)
+                        && (3..300).contains(&deer)
+                        && (3..600).contains(&chipmunks)
+                        && (3..600).contains(&grouse)
+                        && (3..600).contains(&jays)
+                        && (10..1000).contains(&perch)
+                        && (3..200).contains(&beavers)
+                        && wolves < 100
+                        && bears < 60
+                        && (bears > 1 || !open)
+                        && (wolves > 1 || !open)
+                );
             }
+            assert!(spring[..3].iter().sum::<usize>() < summer[..3].iter().sum(), "winter starves them");
         }
+    }
+
+    #[test]
+    fn animals_last_on_open_land() {
+        neither_die_out_nor_overrun_the_land(1, true);
+    }
+
+    #[test]
+    fn animals_last_on_other_open_land() {
+        neither_die_out_nor_overrun_the_land(2, true);
+    }
+
+    #[test]
+    fn animals_last_on_their_own() {
+        neither_die_out_nor_overrun_the_land(1, false);
+    }
+
+    #[test]
+    fn animals_last_on_their_own_elsewhere() {
+        neither_die_out_nor_overrun_the_land(2, false);
     }
 
     #[test]
