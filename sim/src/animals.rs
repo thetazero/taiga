@@ -409,7 +409,9 @@ pub struct Animal {
     pub(crate) until_scream: [f32; 2],
     /// Whether a predator killed it, and left nothing.
     eaten: bool,
-    on_ground: bool,
+    pub(crate) on_ground: bool,
+    /// The loose snow that a beaver is on.
+    pub(crate) treading: Option<IVec3>,
     /// Whether something was in its way last tick.
     pub(crate) blocked: bool,
     /// Where it's going, if it isn't after or away from something.
@@ -485,6 +487,7 @@ impl Animal {
             until_scream: [0.0; 2],
             eaten: false,
             on_ground: false,
+            treading: None,
             blocked: false,
             heading: 0.0,
             until_turn: 0.0,
@@ -954,6 +957,7 @@ impl Sim {
                 self.tick_bird(animal, noise, &feared);
             } else if animal.kind.has_lodge() {
                 self.tick_beaver(animal, noise, &feared);
+                self.push_through_snow(animal);
             } else if animal.kind.swims() {
                 let bites = self.tick_fish(animal, noise, &fish, &for_pike);
                 bitten.extend(bites.map(|i| (i, animal.kind, animal.life)));

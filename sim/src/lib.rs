@@ -414,10 +414,8 @@ impl Sim {
         let on = on.map(|(p, _)| p);
         if let Some(p) = self.treading
             && self.treading != on
-            && let Some((layers, false)) = self.world.at(p).and_then(Block::snow)
-            && !self.world.at(p + IVec3::Y).is_some_and(Block::is_snow)
         {
-            self.world.set(p, Block::of_snow(block::trodden(layers, load::sinks(self.player.load)), true));
+            self.world.pack_snow(p, load::sinks(self.player.load));
         }
         self.treading = on;
     }
