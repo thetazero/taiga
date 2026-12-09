@@ -41,12 +41,18 @@ fn look_at(sim: &mut Sim, p: Vec3) {
 fn near(sim: &Sim, species: Species) -> Tree {
     let cell = |v: f32| (v as i32).div_euclid(TREE_CELL);
     let (x, z) = (cell(sim.player.pos.x), cell(sim.player.pos.z));
-    let mut cells: Vec<_> = (-60..60).flat_map(|dx| (-60..60).map(move |dz| (dx, dz))).collect();
+    let mut cells: Vec<_> = (-120..120).flat_map(|dx| (-120..120).map(move |dz| (dx, dz))).collect();
     cells.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
     cells
         .into_iter()
         .filter_map(|(dx, dz)| generate::tree(sim.world.seed(), x + dx, z + dz))
-        .find(|t| t.species == species)
+        .find(|t| {
+            // Where nothing falls into water, or down a slope.
+            let flat = |x, z| (generate::ground(sim.world.seed(), t.x + x, t.z + z) - t.y).abs() <= 2;
+            let wet = |x, z| generate::is_wet(sim.world.seed(), t.x + x, t.z + z);
+            let dry = || (-12..=12).all(|x| (-12..=12).all(|z| !wet(x, z) && flat(x, z)));
+            t.species == species && (species != Species::Birch || dry())
+        })
         .unwrap()
 }
 

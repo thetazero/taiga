@@ -1,7 +1,7 @@
 use crate::common::fetch;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::generate::{WATER_LEVEL, ground};
+use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 
 const DAYTIME: f64 = 12.0 / 24.0 * DAY;
@@ -10,7 +10,7 @@ const RAW_FISH: Item = Item::Meat(Meat::Fish, Cure::Raw);
 
 /// The middle of a lake, with the player on a post in it, and where they stand.
 fn lake(time: f64) -> (Sim, IVec3) {
-    let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 4;
+    let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 4 && level(1, x, z) == WATER_LEVEL;
     let mut middles = (-40..40).flat_map(|x| (-40..40).map(move |z| (x * 12, z * 12)));
     let (x, z) = middles
         .find(|&(x, z)| (-2..=2).all(|dx| (-2..=2).all(|dz| deep(x + dx * 6, z + dz * 6))))

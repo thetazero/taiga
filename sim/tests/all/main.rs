@@ -18,6 +18,7 @@ mod grass;
 mod ice;
 mod inventory;
 mod map;
+mod rivers;
 mod sleds;
 mod sleeping;
 mod snow;

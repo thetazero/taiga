@@ -6,7 +6,7 @@ A save is a seed and what the player changed, so when world generation changes, 
 
 ## 1. Get the land that the world was played on
 
-World generation is what's in `sim/src/generate.rs`, `noise.rs` and `caves.rs`. If it has changed since the save was last played (look at when the file was changed, and at `git log` for those files), generate its land with the last version it was played on:
+World generation is what's in `sim/src/generate.rs`, `rivers.rs`, `noise.rs` and `caves.rs`. If it has changed since the save was last played (look at when the file was changed, and at `git log` for those files), generate its land with the last version it was played on:
 
 ```
 tools/old-land.sh COMMIT SAVE land.txt

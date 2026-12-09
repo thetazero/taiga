@@ -51,6 +51,10 @@ blocks! {
     Clay = "clay",
     /// Sticks out of the ground here and there.
     RockSalt = "rock salt",
+    /// Where water comes out of the ground, by how much. They can't be broken.
+    SmallSpring = "small spring",
+    Spring = "spring",
+    LargeSpring = "large spring",
     Snow = "snow",
     SpruceLog = "spruce log",
     SpruceLeaves = "spruce leaves",
@@ -301,6 +305,10 @@ impl Block {
             || self.torch().is_some()
             || self.is_plant()
             || self.is_thin_snow())
+    }
+
+    pub fn is_spring(self) -> bool {
+        matches!(self, Block::SmallSpring | Block::Spring | Block::LargeSpring)
     }
 
     /// How many layers of snow it is, 1 to 8, and whether they're packed.

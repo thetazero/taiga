@@ -1,7 +1,7 @@
 //! Fish: perch, which live in water that's deep enough not to freeze to the bottom, and swim there in schools.
 
 use crate::animals::{Animal, Kind, RESTLESS, Random};
-use crate::generate::{self, WATER_LEVEL};
+use crate::generate::{self};
 use crate::{Block, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
@@ -29,7 +29,7 @@ impl Kind {
 
 /// Whether fish can live in a column.
 pub(crate) fn is_deep(seed: u32, x: i32, z: i32) -> bool {
-    generate::ground(seed, x, z) <= WATER_LEVEL - DEPTH
+    generate::ground(seed, x, z) <= generate::level(seed, x, z) - DEPTH
 }
 
 impl World {
@@ -41,9 +41,10 @@ impl World {
     pub(crate) fn place_to_swim(&self, at: Vec2, random: &mut Random) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
         let bottom = generate::ground(self.seed(), x, z) + 1;
-        let y = bottom + (random.next() * (WATER_LEVEL - bottom) as f32) as i32;
+        let level = self.level(x, z);
+        let y = bottom + (random.next() * (level - bottom) as f32) as i32;
         let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.3, z as f32 + 0.5);
-        (bottom < WATER_LEVEL && self.is_wet(pos)).then_some(pos)
+        (bottom < level && self.is_wet(pos)).then_some(pos)
     }
 }
 
@@ -116,9 +117,10 @@ impl Sim {
 
         let cell = middle.floor().as_ivec3();
         let wet = |y: &i32| world.at(cell.with_y(*y)).is_some_and(Block::is_water);
+        let level = world.level(cell.x, cell.z);
         let bottom = (0..cell.y).rev().take_while(wet).last().unwrap_or(cell.y) as f32;
-        let top = (cell.y + 1..=WATER_LEVEL).take_while(wet).last().unwrap_or(cell.y);
-        let room = if top == WATER_LEVEL { SURFACE } else { 0.5 };
+        let top = (cell.y + 1..=level).take_while(wet).last().unwrap_or(cell.y);
+        let room = if top == level { SURFACE } else { 0.5 };
         let (lowest, highest) = (bottom + RESTS, (top as f32 + room).max(bottom + RESTS));
         if fish.asleep {
             let wanted = Vec3::Y * (lowest - fish.pos.y).clamp(-0.4, 0.4);

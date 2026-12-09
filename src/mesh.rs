@@ -6,7 +6,6 @@ use glam::{IVec3, Mat3, Vec3};
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
-use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::hash::{HashMap, HashSet};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::{self, CROSS, Hung, Part};
@@ -89,7 +88,7 @@ impl Neighborhood {
                 let top = blocks.tops[Padded::column(IVec3::new(x, 0, z)) as usize];
                 // Small things stand on top of the highest solid block; grass is two blocks high, and
                 // snow can be deeper than what stands in it.
-                for y in 0..=(top + 3).clamp(WATER_LEVEL, HEIGHT - 1) {
+                for y in 0..=(top + 3).max(self.chunks[4].level(x, z)).min(HEIGHT - 1) {
                     let p = IVec3::new(x, y, z);
                     let block = blocks.get(p);
                     if block != Block::Air {
@@ -233,6 +232,12 @@ pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
     (IVec3::NEG_Z, IVec3::NEG_X, IVec3::Y, 0.84),
 ];
 
+/// Whether there's air over water.
+fn is_surface(blocks: &Padded, p: IVec3) -> bool {
+    let above = blocks.get(p + IVec3::Y);
+    blocks.get(p).is_water() && !above.is_water() && !above.is_ice()
+}
+
 fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block, buried: u8) {
     let origin = IVec3::new(chunk.x * SIZE, 0, chunk.z * SIZE);
     let is_water = block.is_water();
@@ -280,7 +285,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         && (0..p.y).rev().map(|y| blocks.get(p.with_y(y))).find(|&b| b != Block::Water) == Some(Block::Peat);
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
-        if front.is_opaque() || (is_water && front.is_water()) {
+        // Where it's a step down to other water, that's a bit lower than its block.
+        let steps = is_water && out.y == 0 && is_surface(blocks, p + out) && !is_surface(blocks, p);
+        if front.is_opaque() || (is_water && front.is_water() && !steps) {
             continue;
         }
         let axis = block.axis();
@@ -296,8 +303,11 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
             let lit = if is_water {
                 // The surface is a bit below the top of the block. Below it, water fills whole blocks.
-                if pos.y > center.y && p.y == WATER_LEVEL {
+                if pos.y > center.y && is_surface(blocks, p) {
                     pos -= Vec3::Y * 0.125;
+                }
+                if pos.y < center.y && steps {
+                    pos += Vec3::Y * 0.875;
                 }
                 Lit { shade: face_light, level: blocks.light.get(p + out) }
             } else {
