@@ -235,8 +235,7 @@ fn add_lights(sky: vec3f, direction: vec3f) -> vec3f {
     return color;
 }
 
-// Northern lights are curtains around the eye, in blocks: so many of them go all the way around.
-const AURORA_BLOCKS = 560.0;
+// Northern lights are curtains around the eye.
 const AURORA_CURTAINS = 3;
 
 fn aurora(direction: vec3f) -> vec3f {
@@ -244,16 +243,14 @@ fn aurora(direction: vec3f) -> vec3f {
         return vec3f(0.0);
     }
     let t = globals.aurora.y;
-    let size = 6.2831853 / AURORA_BLOCKS;
     // From north.
-    let block = floor(vec2f(atan2(direction.x, -direction.z), atan2(direction.y, length(direction.xz))) / size);
-    let around = (block.x + 0.5) * size;
-    let rise = tan((block.y + 0.5) * size);
+    let around = atan2(direction.x, -direction.z);
+    let rise = direction.y / max(length(direction.xz), 0.0001);
     let north = smoothstep(-0.5, 0.6, cos(around));
     if north <= 0.0 {
         return vec3f(0.0);
     }
-    let speck = hash(vec2f(block.x + 900.5, 7.5));
+    let speck = billow(vec2f(around * 45.0 + 900.0, 7.5));
     // How far away they are, next to how high up they start.
     var away = vec3f(1.15, 2.1, 3.9);
     var color = vec3f(0.0);
