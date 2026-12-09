@@ -129,6 +129,8 @@ enum Layer {
     Scales,
     Fin,
     Sled,
+    BeaverFur,
+    BeaverTail,
 }
 
 use Layer::*;
@@ -142,7 +144,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 121] = [
+const LAYERS: [Layer; 123] = [
     Water,
     Stone,
     Gravel,
@@ -264,6 +266,8 @@ const LAYERS: [Layer; 121] = [
     Scales,
     Fin,
     Sled,
+    BeaverFur,
+    BeaverTail,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -416,8 +420,8 @@ pub const STRAW: u8 = Straw as u8;
 pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; and of fish.
-pub const FUR: [u8; 12] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of fish; and of beavers.
+pub const FUR: [u8; 14] = [
     HareFur as u8,
     DeerFur as u8,
     WolfFur as u8,
@@ -430,6 +434,8 @@ pub const FUR: [u8; 12] = [
     BearFur as u8,
     Scales as u8,
     Fin as u8,
+    BeaverFur as u8,
+    BeaverTail as u8,
 ];
 
 /// The picture of an item.
@@ -1131,6 +1137,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Plumage => rough([112, 78, 54], 0.4),
         Rust => rough([156, 84, 50], 0.1),
         BearFur => rough([84, 58, 40], 0.16),
+        BeaverFur => rough([88, 62, 43], 0.18),
+        // Scaly.
+        BeaverTail => {
+            rough(if (x + y) % 3 == 0 || (x - y).rem_euclid(3) == 0 { [44, 38, 36] } else { [70, 62, 58] }, 0.08)
+        }
         Scales => rough([112, 122, 62], 0.18),
         Fin => rough([204, 84, 40], 0.1),
         _ => unreachable!("it's a sprite"),

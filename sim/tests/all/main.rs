@@ -2,6 +2,7 @@
 
 mod aiming;
 mod animals;
+mod beavers;
 mod burning;
 mod burrows;
 mod carrying;

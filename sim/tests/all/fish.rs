@@ -126,7 +126,7 @@ fn old_worlds_get_fish() {
         .save()
         .lines()
         .filter(|l| !l.contains(" perch "))
-        .map(|l| if l.starts_with("area ") { l.rsplit_once(' ').unwrap().0 } else { l })
+        .map(|l| if l.starts_with("area ") { l.split(' ').take(6).collect::<Vec<_>>().join(" ") } else { l.into() })
         .map(|l| format!("{l}\n"))
         .collect();
     // It's due at the next step.
