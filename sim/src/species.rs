@@ -3,6 +3,7 @@
 
 use crate::animals::Kind;
 use crate::climate;
+use crate::forage::Plant;
 use crate::young::Life;
 
 pub mod report;
@@ -10,12 +11,10 @@ pub mod report;
 /// What something eats.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Food {
-    /// Grass, moss, lichen, shrubs, berry bushes and mushrooms.
-    Plants,
-    /// Plants without moss and lichen, which keep it going but don't make it fat.
+    /// See `Plant`.
     Greens,
-    /// The berries of bushes, which make it fat.
     Berries,
+    Moss,
     /// The bark and twigs of trees, if it's less well fed than this.
     Bark {
         below: f32,
@@ -51,7 +50,19 @@ impl Food {
 
     /// Whether an animal goes and eats it itself when it's near the player, and it isn't an animal.
     fn is_foraged(self) -> bool {
-        matches!(self, Food::Plants | Food::Greens | Food::Berries | Food::Bark { .. })
+        self.plant().is_some() || matches!(self, Food::Bark { .. })
+    }
+
+    pub(crate) fn plant(self) -> Option<Plant> {
+        Plant::ALL.into_iter().find(|p| Food::of(*p) == self)
+    }
+
+    pub(crate) fn of(plant: Plant) -> Self {
+        match plant {
+            Plant::Greens => Food::Greens,
+            Plant::Berries => Food::Berries,
+            Plant::Moss => Food::Moss,
+        }
     }
 }
 
@@ -105,6 +116,8 @@ pub struct Species {
     pub(crate) digs: f32,
     /// Whether it finds nothing but animals in winter.
     pub(crate) fasts: bool,
+    /// Whether greens and moss only keep it going, and don't make it fat.
+    pub lean: bool,
     pub hunts: Option<Hunt>,
     pub young: Young,
     /// How many years it gets to live, at most.
@@ -126,6 +139,7 @@ const USUAL: Species = Species {
     full: 0.97,
     digs: 6.5,
     fasts: false,
+    lean: false,
     hunts: None,
     young: BORN,
     lives: 6.0,
@@ -144,7 +158,7 @@ const fn quick(kind: Kind, feeds: f32, escapes: f32) -> Food {
 }
 
 const HARE: Species = Species {
-    eats: &[Food::Plants, Food::Bark { below: 0.6 }, Food::Crops],
+    eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
     needs: 0.7,
     endures: 4.5,
     young: Young { a_day: 0.75, ..BORN },
@@ -152,7 +166,7 @@ const HARE: Species = Species {
 };
 
 const RAT: Species = Species {
-    eats: &[Food::Stores, Food::Plants, Food::Crops, Food::Tidbits],
+    eats: &[Food::Stores, Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     needs: 0.1,
     endures: 3.0,
     digs: 12.0,
@@ -162,7 +176,7 @@ const RAT: Species = Species {
 };
 
 const DEER: Species = Species {
-    eats: &[Food::Plants, Food::Bark { below: 0.6 }, Food::Crops],
+    eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
     needs: 2.5,
     endures: 5.0,
     young: Young { a_day: 0.4, ..BORN },
@@ -181,7 +195,7 @@ const WOLF: Species = Species {
 };
 
 const CHIPMUNK: Species = Species {
-    eats: &[Food::Plants, Food::Crops, Food::Tidbits],
+    eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     needs: 0.1,
     endures: 3.0,
     young: Young { a_day: 0.8, ..BORN },
@@ -191,14 +205,14 @@ const CHIPMUNK: Species = Species {
 };
 
 const GROUSE: Species = Species {
-    eats: &[Food::Plants, Food::Crops, Food::Tidbits],
+    eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     needs: 0.15,
     young: Young { a_day: 0.7, ..HATCHED },
     ..USUAL
 };
 
 const JAY: Species = Species {
-    eats: &[Food::Plants, Food::Crops, Food::Tidbits],
+    eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     needs: 0.1,
     // It hid some in trees.
     digs: 10.0,
@@ -213,6 +227,7 @@ const BEAR: Species = Species {
     needs: 1.5,
     endures: 6.0,
     fasts: true,
+    lean: true,
     hunts: Some(Hunt { catches: 0.002, hours: Hours::All, pack: false }),
     young: Young { a_day: 0.12, fat: 0.6, costs: 0.1, ..BORN },
     lives: 25.0,
@@ -230,7 +245,7 @@ const PERCH: Species = Species {
 };
 
 const BEAVER: Species = Species {
-    eats: &[Food::Branches, Food::Bark { below: 0.8 }, Food::Plants, Food::Crops],
+    eats: &[Food::Branches, Food::Bark { below: 0.8 }, Food::Greens, Food::Crops],
     needs: 0.5,
     // Fat, as there's less to eat by water.
     endures: 8.0,
@@ -340,10 +355,22 @@ impl Kind {
         self.species().eats.iter().any(|f| matches!(f, Food::Bark { below } if food < *below))
     }
 
-    /// Whether it likes bark better than plants.
+    /// What it likes best that it goes and eats itself.
+    fn favorite(self) -> Option<Food> {
+        self.species().eats.iter().copied().find(|f| f.is_foraged())
+    }
+
     pub(crate) fn prefers_bark(self) -> bool {
-        let first = self.species().eats.iter().find(|f| f.is_foraged());
-        matches!(first, Some(Food::Bark { .. }))
+        matches!(self.favorite(), Some(Food::Bark { .. }))
+    }
+
+    pub(crate) fn prefers_berries(self) -> bool {
+        self.favorite() == Some(Food::Berries)
+    }
+
+    /// Whether it can get fat on some food, and not just live on it.
+    pub(crate) fn fattens_on(self, food: Food) -> bool {
+        !(self.species().lean && matches!(food, Food::Greens | Food::Moss))
     }
 
     /// If it hunts another kind: how full that makes it, and how likely that gets away.

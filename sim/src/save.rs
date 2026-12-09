@@ -208,10 +208,12 @@ impl Sim {
         }
         for ((x, z), area) in &ecology.areas {
             let tidbits = area.tidbits.eaten;
+            let [greens, berries, moss] = area.plants;
             line(format_args!(
                 "area {x} {z} {} {} {} {} {} {} {tidbits}",
-                area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore, area.berries.eaten
+                greens.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore, berries.eaten
             ));
+            line(format_args!("moss {x} {z} {}", moss.eaten));
         }
         for l in &ecology.lodges.all {
             let (p, out) = (l.middle, l.out);
@@ -442,6 +444,10 @@ impl Sim {
                 let numbers = numbers(rest)?;
                 let [x, z, plants, trees, snow, ref more @ ..] = numbers[..] else { return None };
                 self.animals.ecology.add_area((x as i32, z as i32), plants, trees, snow, more);
+            }
+            "moss" => {
+                let [x, z, eaten] = numbers(rest)?[..] else { return None };
+                self.animals.ecology.add_moss((x as i32, z as i32), eaten);
             }
             "lodge" => {
                 let [x, y, z, out_x, out_z, pile] = numbers(rest)?[..] else { return None };

@@ -8,6 +8,7 @@ const HEAD: [&str; 6] = ["Animal", "Eats", "Eaten by", "Young", "Lives, at most"
 
 const NOTES: &str = "
 * marks food that isn't really in the world.
+Greens are grass, shrubs, sedge and mushrooms.
 Only near you do animals eat crops, stored food and bait, or go for you. Bait feeds nobody.
 
 Faked for all of them:
@@ -19,9 +20,9 @@ Faked for all of them:
 impl Food {
     fn name(self) -> &'static str {
         match self {
-            Food::Plants => "plants",
-            Food::Greens => "plants but moss and lichen",
+            Food::Greens => "greens",
             Food::Berries => "berries",
+            Food::Moss => "moss and lichen",
             Food::Bark { .. } => "bark and twigs",
             Food::Branches => "stored branches",
             Food::Crops => "crops",
@@ -49,6 +50,9 @@ fn eats(species: &Species) -> String {
         Some(Hours::Day) => all += " (by day)",
         Some(Hours::Night) => all += " (at night)",
         _ => {}
+    }
+    if species.lean {
+        all += "; greens don't make it fat";
     }
     if species.hibernates.is_some() {
         all += "; hibernates";

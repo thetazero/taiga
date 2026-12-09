@@ -6,10 +6,11 @@ use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, STEP};
 use crate::burrows::Burrow;
 use crate::climate::{Season, season};
-use crate::ecology::{BERRIES, Ecology, HUNGRY, PECKISH, PLANT, Roamer, TREE};
+use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, TREE};
 use crate::ecology::{appetite, bear_is_desperate, feast, would_hunt};
 use crate::fish;
 use crate::food::{Batch, Holder};
+use crate::forage::Plant;
 use crate::geese::Flock;
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
@@ -403,7 +404,7 @@ pub struct Animal {
     stamina: f32,
     /// What it's about to eat, and whether that's a tree.
     meal: Option<(IVec3, bool)>,
-    /// How much more of `Food::Greens` it ate than it has used up since.
+    /// How much more of what doesn't make it fat it ate than it has used up since.
     pub(crate) grazed: f32,
     /// Seconds until it looks for something else to eat.
     pub(crate) until_meal: f32,
@@ -631,10 +632,15 @@ impl Animal {
             if self.food < full {
                 let deepest = (self.kind.species().digs / 2.0) as u8;
                 let wants_bark = self.kind.wants_bark(self.food);
-                let forage = || world.forage_near(self.pos, deepest, wants_bark);
+                let wants = |plant: Plant| {
+                    let food = Food::of(plant);
+                    self.kind.eats(food) && (self.grazed <= 0.0 || self.kind.fattens_on(food))
+                };
+                let forage = || world.forage_near(self.pos, deepest, wants, wants_bark);
+                let berries = || world.berries_near(self.pos, deepest).map(|p| (p, false));
                 let bark = || world.bark_near(self.pos).filter(|m| world.is_by_water(*m)).map(|p| (p, true));
                 let found = match self.kind {
-                    kind if kind.eats(Food::Greens) => world.forage_for_bear(self.pos, deepest, self.grazed <= 0.0),
+                    kind if kind.prefers_berries() => berries().or_else(forage),
                     kind if kind.prefers_bark() && wants_bark => bark().or_else(forage),
                     _ => forage(),
                 };
@@ -1029,17 +1035,17 @@ impl Sim {
         } else if let Some((p, is_tree)) = meal {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             let to = (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
-            let (reach, time, feeds) = if is_tree { (1.4, EATS_BARK, TREE) } else { (0.8, EATS_PLANT, PLANT) };
+            let (reach, time) = if is_tree { (1.4, EATS_BARK) } else { (0.8, EATS_PLANT) };
             if to.length() > reach {
                 to.normalize_or_zero() * 1.2
             } else {
                 animal.turn_to(to);
                 if random.next() < TICK / time {
-                    let berries = animal.kind.eats(Food::Berries) && self.world.at(p) == Some(Block::BerryBush);
-                    let feeds = if berries { BERRIES } else { feeds };
+                    let plant = self.world.plant_at(p);
+                    let feeds = if is_tree { TREE } else { plant.feeds() };
                     self.world.eat(p, is_tree);
                     let needs = animal.kind.species().needs * animal.kind.species().endures;
-                    if animal.kind.eats(Food::Greens) && !berries {
+                    if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
                     }
                     animal.food = (animal.food + feeds / needs).min(1.0);
@@ -1479,8 +1485,8 @@ impl Sim {
             let living: Vec<usize> = (0..all.len()).filter(|&i| !all[i].is_dead()).collect();
             let near = living.iter().map(|&i| Roamer { near: Some(i), ..all[i].roamer() });
             ecology.roamers.extend(near);
-            for (p, is_tree) in self.world.forage.left_behind.drain(..) {
-                ecology.count_eaten(p, is_tree);
+            for (p, plant) in self.world.forage.left_behind.drain(..) {
+                ecology.count_eaten(p, plant);
             }
             self.note_what_was_built();
             let Animals { all, ecology, .. } = &mut self.animals;
