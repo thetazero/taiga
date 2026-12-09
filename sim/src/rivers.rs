@@ -1,25 +1,24 @@
 //! Rivers: springs in the hills, streams and rivers from them down to a big lake, and ponds in hollows on the way.
 //!
-//! Land is divided into basins, each with a big lake in the middle and higher ground around it. All of the water in a
-//! basin goes to its lake, so each is worked out by itself, on a coarse grid: water is let up from the lake over the
+//! Land is divided into basins, each with a big lake and higher ground around it. All of the water in a basin goes to
+//! its lake, so each is worked out by itself, on a coarse grid: water is let up from the lake over the
 //! lowest edges, which tells the way down from anywhere, and the level that hollows fill to.
 
 use crate::Block;
 use crate::generate::{self, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
-use crate::noise::{fractal, hash, hash01, noise};
+use crate::lakes::{self, Basin, basin};
+use crate::noise::{hash, hash01, noise};
 use glam::Vec2;
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// About how far apart big lakes are, in blocks.
-const BASIN: f32 = 1150.0;
 /// Width of the cells of the grid, in blocks.
 const CELL: i32 = 8;
-/// Rivers keep this far inside of their basin, as in `Basin::out`.
-const INSIDE: f32 = 0.92;
+/// Rivers keep this far inside of their basin, as in `Basin::inside`.
+const INSIDE: f32 = 26.0;
 /// There's a spring for every so many cells of land.
 const PER_SPRING: usize = 520;
 /// How far above lakes springs are, in blocks.
@@ -33,50 +32,17 @@ const JOINS: i32 = 2;
 const BELOW: f32 = 1.2;
 /// How deep a hollow fills at most: if it's deeper, the stream cut through its edge.
 const DEEPEST_POND: f32 = 4.0;
+const DEEPEST_LAKE: f32 = 8.0;
 /// How many cells a pond has at least, and at most.
 const POND: std::ops::RangeInclusive<usize> = 3..=120;
+/// And a hollow that's meant to be a lake. It can come out a bit bigger than meant.
+const LAKE: std::ops::RangeInclusive<usize> = 3..=(lakes::BIG as usize * 3 / 2 / (CELL * CELL) as usize);
 /// How far out of the water land is shaped by it, in blocks.
 const REACH: f32 = 28.0;
 /// Width of the squares that reaches are looked up by, in blocks.
 const SQUARE: i32 = 32;
 
 type Cell = (i32, i32);
-
-/// The basin that a column is in.
-#[derive(Clone, Copy)]
-pub(crate) struct Basin {
-    pub id: (i32, i32),
-    /// How far it is from the middle: 0 is there, and 1 is at the edge.
-    pub out: f32,
-}
-
-fn warp(seed: u32, p: Vec2) -> Vec2 {
-    let bend = |salt| fractal(seed ^ salt, p.x / 420.0, p.y / 420.0, 3) * 130.0;
-    Vec2::new(bend(0x2B), bend(0x2C))
-}
-
-/// The middle of a basin, before land is warped.
-fn middle(seed: u32, (x, z): (i32, i32)) -> Vec2 {
-    let off = |salt| 0.3 + 0.4 * hash01(seed ^ salt, x, z);
-    (Vec2::new(x as f32, z as f32) + Vec2::new(off(0x1A4E), off(0x1A4F))) * BASIN
-}
-
-pub(crate) fn basin(seed: u32, x: f32, z: f32) -> Basin {
-    let p = Vec2::new(x, z);
-    let p = p + warp(seed, p);
-    let (x, z) = ((p.x / BASIN).floor() as i32, (p.y / BASIN).floor() as i32);
-    let (mut nearest, mut id, mut second) = (f32::INFINITY, (x, z), f32::INFINITY);
-    for other in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx, z + dz))) {
-        let distance = p.distance(middle(seed, other));
-        if distance < nearest {
-            second = nearest;
-            (nearest, id) = (distance, other);
-        } else {
-            second = second.min(distance);
-        }
-    }
-    Basin { id, out: nearest / second }
-}
 
 /// How much water a spring gives, and the block that it is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -133,6 +99,8 @@ struct Reach {
     levels: [f32; 2],
     /// Half of how wide it is.
     half: [f32; 2],
+    /// How much water goes from the first end to the second, in parts. A pond's doesn't.
+    flow: u32,
 }
 
 impl Reach {
@@ -227,7 +195,8 @@ struct Wet {
 impl Rivers {
     fn new(seed: u32, id: (i32, i32)) -> Self {
         let grounds = Self::find_ways(seed, id);
-        let (springs, mut wet) = Self::place_springs(seed, &grounds);
+        let lakes = Self::find_lakes(seed, id, &grounds);
+        let (springs, mut wet) = Self::place_springs(seed, &lakes, &grounds);
         // From up in the hills down.
         let mut order: Vec<Cell> = wet.keys().copied().collect();
         order.sort_by_key(|c| (Reverse(wet[c].order), *c));
@@ -237,17 +206,13 @@ impl Rivers {
                 wet.get_mut(&down).expect("rivers go all the way down").flow += flow;
             }
         }
-        let ponds = Self::fill(&grounds, &order, &mut wet);
+        let ponds = Self::fill(&grounds, &lakes, &order, &mut wet);
         Self::lay(seed, &grounds, &springs, &wet, &order, &ponds)
     }
 
     /// Let water up from the lake, over the lowest edges.
     fn find_ways(seed: u32, id: (i32, i32)) -> HashMap<Cell, Ground> {
-        let aim = middle(seed, id);
-        let mut start = aim;
-        for _ in 0..8 {
-            start = aim - warp(seed, start);
-        }
+        let start = lakes::middle(seed, id);
         let start = ((start.x as i32).div_euclid(CELL), (start.y as i32).div_euclid(CELL));
         let lake = WATER_LEVEL as f32;
         let mut grounds: HashMap<Cell, Ground> = HashMap::default();
@@ -265,7 +230,7 @@ impl Rivers {
                 }
                 let p = corner(other);
                 let basin = basin(seed, p.x, p.y);
-                if basin.id != id || basin.out > INSIDE {
+                if basin.id != id || basin.inside < INSIDE {
                     continue;
                 }
                 // Those in between are where it goes last.
@@ -274,13 +239,18 @@ impl Rivers {
                 count += 1;
                 let down = (height > lake || fills > lake).then_some(cell);
                 grounds.insert(other, Ground { height, fills, down, order: 0 });
-                next.push(Reverse((key(fills), count, other)));
+                // Where it's flat, at random, so that rivers don't go straight.
+                next.push(Reverse((key(fills), hash(seed ^ 0xF1A7, other.0, other.1), other)));
             }
         }
         grounds
     }
 
-    fn place_springs(seed: u32, grounds: &HashMap<Cell, Ground>) -> (Vec<(Cell, Tier)>, HashMap<Cell, Wet>) {
+    fn place_springs(
+        seed: u32,
+        lakes: &[(Cell, f32)],
+        grounds: &HashMap<Cell, Ground>,
+    ) -> (Vec<(Cell, Tier)>, HashMap<Cell, Wet>) {
         let lake = WATER_LEVEL as f32;
         let land = grounds.values().filter(|g| g.fills > lake).count();
         let good = |(_, g): &(&Cell, &Ground)| HILLS.contains(&(g.height - lake)) && g.fills - g.height < 0.01;
@@ -288,18 +258,38 @@ impl Rivers {
         places.sort_by_key(|&(x, z)| (hash(seed ^ 0x5B21, x, z), x, z));
         let count = land / PER_SPRING;
         let (mut springs, mut wet) = (Vec::<(Cell, Tier)>::new(), HashMap::<Cell, Wet>::default());
-        for place in places {
-            if springs.len() >= count {
+        let mut filled = HashSet::default();
+        // First for hollows that are meant to be lakes, then anywhere.
+        let for_lakes = Self::springs_for_lakes(lakes, grounds, &places);
+        let mut others = 0;
+        for (place, lake) in for_lakes.into_iter().chain(places.into_iter().map(|p| (p, None))) {
+            // It's got water by now.
+            if lake.is_some_and(|(middle, _)| wet.contains_key(&middle) || filled.contains(&middle)) {
+                continue;
+            }
+            if lake.is_none() && springs.len() >= count {
                 break;
             }
             let near = |&(c, _): &(Cell, Tier)| (c.0 - place.0).abs().max((c.1 - place.1).abs()) < SPRINGS_APART;
             if springs.iter().any(near) || around(place, FROM_RIVERS).any(|c| wet.contains_key(&c)) {
                 continue;
             }
-            let tier = match springs.len() {
-                i if i * 8 < count => Tier::Large,
-                i if i * 5 < count * 2 => Tier::Medium,
-                _ => Tier::Small,
+            // Nor may its water come right by another.
+            let way = std::iter::successors(Some(place), |c| grounds[c].down.filter(|_| !wet.contains_key(c)));
+            let by_spring = |c: Cell| springs.iter().any(|&(s, _)| (s.0 - c.0).abs().max((s.1 - c.1).abs()) <= JOINS);
+            if way.into_iter().any(by_spring) {
+                continue;
+            }
+            let tier = if let Some((middle, tier)) = lake {
+                filled.insert(middle);
+                tier
+            } else {
+                others += 1;
+                match others - 1 {
+                    i if i * 8 < count => Tier::Large,
+                    i if i * 5 < count * 2 => Tier::Medium,
+                    _ => Tier::Small,
+                }
             };
             springs.push((place, tier));
             let (mut cell, mut gives) = (place, tier.gives());
@@ -325,12 +315,74 @@ impl Rivers {
         (springs, wet)
     }
 
+    /// The hollows that are meant to be lakes: the cells in their middles, and their areas.
+    fn find_lakes(seed: u32, id: (i32, i32), grounds: &HashMap<Cell, Ground>) -> Vec<(Cell, f32)> {
+        let (mut low, mut high) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+        for &cell in grounds.keys() {
+            (low, high) = (low.min(corner(cell)), high.max(corner(cell)));
+        }
+        let cell = |p: Vec2| ((p.x.floor() as i32).div_euclid(CELL), (p.y.floor() as i32).div_euclid(CELL));
+        let mut lakes: Vec<_> = lakes::middles(seed, id, low, high).into_iter().map(|(p, a)| (cell(p), a)).collect();
+        lakes.sort_by(|a, b| b.1.total_cmp(&a.1));
+        lakes
+    }
+
+    /// Places for a spring for each of those, with the middle of it.
+    fn springs_for_lakes(
+        lakes: &[(Cell, f32)],
+        grounds: &HashMap<Cell, Ground>,
+        places: &[Cell],
+    ) -> Vec<(Cell, Option<(Cell, Tier)>)> {
+        let mut of: HashMap<Cell, usize> = lakes.iter().enumerate().map(|(i, l)| (l.0, i)).collect();
+        // Which of them water from anywhere comes to first. All of a hollow is the same.
+        for (i, lake) in lakes.iter().enumerate() {
+            let start = lake.0;
+            let Some(fills) = grounds.get(&start).filter(|g| g.fills - g.height > 0.01).map(|g| g.fills) else {
+                continue;
+            };
+            let mut next = vec![start];
+            while let Some(c) = next.pop() {
+                for c in around(c, 1) {
+                    if grounds.get(&c).is_some_and(|g| g.fills == fills && g.fills - g.height > 0.01)
+                        && of.insert(c, i) != Some(i)
+                    {
+                        next.push(c);
+                    }
+                }
+            }
+        }
+        let inside = of.clone();
+        let mut order: Vec<_> = grounds.iter().map(|(c, g)| (g.order, *c)).collect();
+        order.sort_unstable();
+        for (_, c) in order {
+            if let Some(&i) = grounds[&c].down.and_then(|down| of.get(&down)) {
+                of.entry(c).or_insert(i);
+            }
+        }
+        let mut found = vec![Vec::new(); lakes.len()];
+        for &place in places.iter().filter(|p| !inside.contains_key(p)) {
+            if let Some(&i) = of.get(&place) {
+                found[i].push(place);
+            }
+        }
+        let tier = |area: f32| if area > lakes::BIG / 3.0 { Tier::Medium } else { Tier::Small };
+        let all = lakes.iter().zip(found);
+        all.flat_map(|(lake, places)| places.into_iter().map(|p| (p, Some((lake.0, tier(lake.1)))))).collect()
+    }
+
     /// Find the level of water everywhere, and the cells of ponds, with the level of each.
-    fn fill(grounds: &HashMap<Cell, Ground>, order: &[Cell], wet: &mut HashMap<Cell, Wet>) -> Vec<Vec<Cell>> {
+    fn fill(
+        grounds: &HashMap<Cell, Ground>,
+        lakes: &[(Cell, f32)],
+        order: &[Cell],
+        wet: &mut HashMap<Cell, Wet>,
+    ) -> Vec<Vec<Cell>> {
         let lake = WATER_LEVEL as f32;
+        let meant: HashSet<Cell> = lakes.iter().map(|l| l.0).collect();
         // Hollows that rivers go through.
         let mut hollow_of: HashMap<Cell, usize> = HashMap::default();
         let mut hollows: Vec<(Vec<Cell>, f32)> = Vec::new();
+        let is_lake = |cells: &[Cell]| cells.iter().any(|c| meant.contains(c));
         let in_hollow = |c: &Cell| grounds.get(c).is_some_and(|g| g.fills - g.height > 0.01);
         for &cell in order.iter().filter(|c| in_hollow(c)) {
             if hollow_of.contains_key(&cell) {
@@ -346,7 +398,8 @@ impl Rivers {
                 }
             }
             let bottom = cells.iter().map(|c| grounds[c].height).fold(f32::INFINITY, f32::min);
-            hollows.push((cells, (fills - 0.3).min(bottom + DEEPEST_POND)));
+            let deepest = if is_lake(&cells) { DEEPEST_LAKE } else { DEEPEST_POND };
+            hollows.push((cells, (fills - 0.3).min(bottom + deepest)));
         }
         loop {
             for cell in order {
@@ -384,7 +437,8 @@ impl Rivers {
                     next.extend(around(c, 1));
                 }
             }
-            if POND.contains(&pond.len()) && *level >= lake + 1.0 {
+            let sizes = if is_lake(cells) { LAKE } else { POND };
+            if sizes.contains(&pond.len()) && *level >= lake + 1.0 {
                 ponds.push(cells.iter().copied().filter(|c| pond.contains(c)).collect());
             }
             // The stream still goes through, along the bottom.
@@ -429,7 +483,7 @@ impl Rivers {
             let Wet { down, flow, level, .. } = wet[&cell];
             let at = place(cell);
             if let Some(tier) = springy.get(&cell) {
-                reaches.push(Reach { ends: [at; 2], levels: [level; 2], half: [tier.pool(); 2] });
+                reaches.push(Reach { ends: [at; 2], levels: [level; 2], half: [tier.pool(); 2], flow: 0 });
                 let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
                 rivers.springs.insert((x, z), Spring { x, y: level.floor() as i32, z, tier: *tier });
             }
@@ -439,7 +493,7 @@ impl Rivers {
             };
             // As wide as below where others come in.
             let half = [half(flow), half(flow)];
-            reaches.push(Reach { ends: [at, place(down)], levels: [level, wet[&down].level], half });
+            reaches.push(Reach { ends: [at, place(down)], levels: [level, wet[&down].level], half, flow });
         }
         for pond in ponds {
             let wet_cell = pond.iter().find(|c| wet.contains_key(c)).expect("a river goes through it");
@@ -453,7 +507,7 @@ impl Rivers {
                 // Also in between.
                 for to in [(1, 0), (0, 1), (1, 1), (1, -1), (0, 0)].map(|(x, z)| (cell.0 + x, cell.1 + z)) {
                     if pond.contains(&to) {
-                        reaches.push(Reach { ends: [at, corner(to)], levels: [level; 2], half: [4.6; 2] });
+                        reaches.push(Reach { ends: [at, corner(to)], levels: [level; 2], half: [4.6; 2], flow: 0 });
                     }
                 }
             }
@@ -469,6 +523,18 @@ impl Rivers {
                 }
             }
         }
+        // Lower water can come right by one.
+        let levels: Vec<_> = rivers
+            .springs
+            .keys()
+            .map(|&(x, z)| {
+                let reaches = &rivers.squares[&(x.div_euclid(SQUARE), z.div_euclid(SQUARE))];
+                ((x, z), self::wet(&rivers, reaches, seed, (x, z), 0.0, false).height as i32)
+            })
+            .collect();
+        for (at, level) in levels {
+            rivers.springs.get_mut(&at).expect("it's there").y = level;
+        }
         rivers
     }
 }
@@ -480,16 +546,39 @@ fn slopes(away: f32) -> (f32, f32) {
 }
 
 /// Make a bed and banks of land that's this high.
-pub(crate) fn shape(seed: u32, x: i32, z: i32, height: f32, basin: Basin, lake: bool) -> Shaped {
+///
+/// `is_lake` is whether a column is in the lake.
+pub(crate) fn shape(
+    seed: u32,
+    x: i32,
+    z: i32,
+    height: f32,
+    basin: Basin,
+    is_lake: impl Fn(i32, i32) -> bool,
+) -> Shaped {
+    let lake = is_lake(x, z);
     let dry = Shaped { height, level: None, away: f32::INFINITY, spring: None };
     let rivers = rivers(seed, basin.id);
     let Some(reaches) = rivers.squares.get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE))) else { return dry };
     let here = wet(&rivers, reaches, seed, (x, z), height, lake);
-    if here.spring.is_some() || here.away < 0.0 || here.away > 2.5 {
+    if here.spring.is_some() || here.away > 2.5 {
         return here;
     }
+    const SIDES: [Cell; 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    if here.away < 0.0 {
+        // Where it's a step down, there's a sill, which keeps the water above it in.
+        let Some(level) = here.level else { return here };
+        let is_lower = |(dx, dz): Cell| {
+            let (x, z) = (x + dx, z + dz);
+            let there = wet(&rivers, reaches, seed, (x, z), height, false);
+            (there.away < 0.0 && there.level.is_some_and(|l| l < level))
+                || (level > WATER_LEVEL && level < WATER_LEVEL + 5 && is_lake(x, z))
+        };
+        let sill = SIDES.into_iter().any(is_lower);
+        return Shaped { height: if sill { here.height.max(level as f32 - 0.9) } else { here.height }, ..here };
+    }
     // Water never stands higher than a bank.
-    let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().filter_map(|(dx, dz)| {
+    let beside = SIDES.into_iter().filter_map(|(dx, dz)| {
         let there = wet(&rivers, reaches, seed, (x + dx, z + dz), height, lake);
         there.level.filter(|_| there.away < 0.0)
     });
@@ -537,7 +626,7 @@ fn wet(rivers: &Rivers, reaches: &[Reach], seed: u32, (x, z): Cell, height: f32,
         }
         let deep = (1.2 - away * 0.6).min(1.2 + wide * 0.4).min(4.2);
         // Hollows can be deeper.
-        let height = (level - deep).min(height.max(level - 5.0));
+        let height = (level - deep).min(height.max(level - 9.0));
         return Shaped { height, level: Some(level as i32), away, spring: None };
     }
     let mut lowest = if lake { 0.0 } else { level + 0.1 + slopes(away).1 };
@@ -557,6 +646,35 @@ pub(crate) fn springs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Spring> {
     rivers.springs.values().filter(near).copied().collect()
 }
 
+/// Part of a river.
+pub(crate) struct Run {
+    pub from: Vec2,
+    pub to: Vec2,
+    /// In parts.
+    pub flow: u32,
+}
+
+/// The rivers within so many blocks of a column, and some that are farther.
+pub(crate) fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
+    let mut runs = Vec::new();
+    let squares = |v: i32| (v - far).div_euclid(SQUARE)..=(v + far).div_euclid(SQUARE);
+    let squares: Vec<Cell> = squares(x).flat_map(|sx| squares(z).map(move |sz| (sx, sz))).collect();
+    let middle = |v: i32| (v * SQUARE + SQUARE / 2) as f32;
+    let ids: HashSet<_> = squares.iter().map(|&(sx, sz)| basin(seed, middle(sx), middle(sz)).id).collect();
+    for id in ids {
+        let rivers = rivers(seed, id);
+        let mut seen = HashSet::default();
+        for reach in squares.iter().filter_map(|s| rivers.squares.get(s)).flatten().filter(|r| r.flow > 0) {
+            let [from, to] = reach.ends;
+            // It's in all the squares that it's close to.
+            if seen.insert([from.x, from.y, to.x, to.y].map(f32::to_bits)) {
+                runs.push(Run { from, to, flow: reach.flow });
+            }
+        }
+    }
+    runs
+}
+
 /// What's in the basins around a column, for pictures and tests.
 #[derive(Default, Debug)]
 pub struct Places {
@@ -571,18 +689,13 @@ pub struct Places {
 
 pub fn places(seed: u32, x: i32, z: i32) -> Places {
     let mut places = Places::default();
-    let id = basin(seed, x as f32, z as f32).id;
-    for id in around(id, 1) {
+    for id in lakes::basins(seed, x, z) {
         let rivers = rivers(seed, id);
         places.springs.extend(rivers.springs.values());
         // Not the ones that a lake reaches into.
         places.ponds.extend(rivers.ponds.iter().filter(|p| generate::level(seed, p.0, p.1) > generate::WATER_LEVEL));
         places.mouths.extend(&rivers.mouths);
-        let aim = middle(seed, id);
-        let mut at = aim;
-        for _ in 0..8 {
-            at = aim - warp(seed, at);
-        }
+        let at = lakes::middle(seed, id);
         places.lakes.push((at.x as i32, at.y as i32));
     }
     let near = |&(a, b): &(i32, i32)| ((a - x) as i64).pow(2) + ((b - z) as i64).pow(2);

@@ -1,15 +1,18 @@
 //! Draws the simulation. Only ever reads it.
 
+use crate::boats;
 use crate::cold::Cold;
 use crate::cover::{self, Cover};
 use crate::far::{self, Far};
 use crate::flakes;
 use crate::flames;
+use crate::flow::{self, Flow};
 use crate::hud;
 use crate::light::{self, Lights};
 use crate::map::{self, Cartographer};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::rain;
+use crate::settings::Settings;
 use crate::sky::{self, Sky};
 use crate::sleds;
 use crate::smoke;
@@ -24,10 +27,11 @@ use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::noise::smoothstep;
-use taiga_sim::{Block, ChunkPos, Sim, TICK, climate};
+use taiga_sim::{Block, ChunkPos, Land, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
-const FIELD_OF_VIEW: f32 = 70.0;
+/// How the player's hands are seen, in degrees, whatever the field of view is.
+const HANDS_FIELD_OF_VIEW: f32 = 70.0;
 const SAMPLES: u32 = 4;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The shader gets the weather at this many places along x and z, this many blocks apart. It knows these too.
@@ -97,6 +101,8 @@ pub struct Camera {
     pub animals: Vec<Vertex>,
     /// What's in crates, and lying around, and sparks, and trees that are falling.
     pub items: Vec<Vertex>,
+    /// What keeps water from being seen inside of boats.
+    pub lids: Vec<Vertex>,
     /// The player's arms, and what's in their hands, as seen from the eye.
     pub hand: Vec<Vertex>,
 }
@@ -110,12 +116,10 @@ impl Camera {
         let weather = sim.weather();
         let here = weather.at(sim.player.pos);
         let sky = Sky::at(sim.world.seed(), sim.time + f64::from(t * TICK), here.clouds);
-        let in_water = sim.world.block(p.x, p.y, p.z).is_some_and(Block::is_water);
         Self {
             eye,
             direction: sim.look_direction(),
-            underwater: in_water
-                && (eye.y.fract() < 0.875 || sim.world.at(p + glam::IVec3::Y).is_some_and(Block::is_water)),
+            underwater: sim.world.is_in_water(eye),
             daylight: sky.light * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm),
             sky,
             outdoors: lights.at(eye).sky,
@@ -140,20 +144,22 @@ impl Camera {
                 crates::paint(sim, lights, eye),
                 drops::paint(sim, lights, eye, t),
                 sleds::paint(sim, lights, eye, t),
+                boats::paint(sim, lights, eye, t),
                 flames::sparks(sim, eye, t),
                 trees::paint(sim, lights, t),
                 falling::paint(sim, lights, eye, t),
             ]
             .concat(),
+            lids: boats::lids(sim, eye, t),
             hand: if playing { hand::paint(sim, lights, t) } else { Vec::new() },
         }
     }
 
     /// From the world to the screen.
-    fn view(&self, aspect: f32) -> View {
+    fn view(&self, field_of_view: f32, aspect: f32) -> View {
         // Depth is 1 up close and 0 infinitely far, which keeps it precise in the distance.
         let projection =
-            glam::camera::rh::proj::directx::perspective_infinite_reverse(FIELD_OF_VIEW.to_radians(), aspect, 0.05);
+            glam::camera::rh::proj::directx::perspective_infinite_reverse(field_of_view.to_radians(), aspect, 0.05);
         let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.direction, Vec3::Y);
         View {
             view_proj: projection * turn * Mat4::from_translation(-self.eye),
@@ -208,7 +214,7 @@ struct Globals {
     ember_layer: u32,
     outdoors: f32,
     daylight: Vec4,
-    /// Ripple time, and how bare trees are, the texture that is, and how far up and down is seen.
+    /// Ripple time, and how bare trees are, the texture that is, and how far up and down hands are seen.
     ripples_and_leaves: Vec4,
     /// The block that's being broken, and how far along that is.
     breaking: Vec4,
@@ -224,7 +230,7 @@ struct Globals {
     weather_corner: Vec4,
     /// Where the far view's snow starts along x and z.
     cover_corner: Vec4,
-    /// The section that thermal vision or the stress view is around, and 1 or 2 if one of them is on.
+    /// The section that thermal vision or the stress view is around, and 1 or 2 if one of them is on, or 3 for the flow view.
     thermal: [i32; 4],
     /// The temperature outdoors, and the height above which it gets colder.
     outdoor_heat: Vec4,
@@ -296,6 +302,8 @@ pub struct Renderer {
     pub thermal: Thermal,
     stress_texture: wgpu::Texture,
     pub stress: Stress,
+    flow_texture: wgpu::Texture,
+    pub flow: Flow,
     map_texture: wgpu::Texture,
     cartographer: Cartographer,
     bind_group: wgpu::BindGroup,
@@ -305,6 +313,7 @@ pub struct Renderer {
     solid_pipeline: wgpu::RenderPipeline,
     held_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
+    lid_pipeline: wgpu::RenderPipeline,
     flame_pipeline: wgpu::RenderPipeline,
     rain_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
@@ -319,6 +328,7 @@ pub struct Renderer {
     index_faces: u32,
     chunks: HashMap<ChunkPos, ChunkBuffers>,
     lights: Lights,
+    pub settings: Settings,
     far: Far<Option<Faces>>,
     cover: Cover,
     /// Where chunks give way to the far view, in blocks from the eye.
@@ -338,7 +348,7 @@ impl Renderer {
     pub fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
-        seed: u32,
+        land: &Arc<Land>,
         format: wgpu::TextureFormat,
         width: u32,
         height: u32,
@@ -354,8 +364,9 @@ impl Renderer {
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
         let thermal_texture = thermal::texture(&device);
         let stress_texture = stress::texture(&device);
+        let flow_texture = map_texture(&device, flow::SIZE, flow::SIZE);
         let map_texture = map_texture(&device, map::WIDTH, map::HEIGHT);
-        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture];
+        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture, &flow_texture];
         let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
         let depth_layout = depth_layout(&device);
         let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
@@ -376,14 +387,17 @@ impl Renderer {
             thermal: Thermal::default(),
             stress_texture,
             stress: Stress::default(),
+            flow_texture,
+            flow: Flow::default(),
             map_texture,
-            cartographer: Cartographer::new(seed),
+            cartographer: Cartographer::new(land.clone()),
             bind_group,
             depth_layout,
             depth_bind_group,
             solid_pipeline: pipelines.make(Kind::Solid),
             held_pipeline: pipelines.make(Kind::Held),
             water_pipeline: pipelines.make(Kind::Water),
+            lid_pipeline: pipelines.make(Kind::Lid),
             flame_pipeline: pipelines.make(Kind::Flame),
             rain_pipeline: pipelines.make(Kind::Rain),
             smoke_pipeline: pipelines.make(Kind::Smoke),
@@ -396,8 +410,9 @@ impl Renderer {
             index_faces,
             chunks: HashMap::new(),
             lights: Lights::default(),
-            far: Far::new(seed),
-            cover: Cover::new(seed),
+            settings: Settings::default(),
+            far: Far::new(land.clone()),
+            cover: Cover::new(land.seed),
             near_distance: 0.0,
             near_settled: false,
             meshing: HashSet::new(),
@@ -412,12 +427,12 @@ impl Renderer {
     }
 
     /// Draw a different world from now on.
-    pub fn change_world(&mut self, seed: u32) {
+    pub fn change_world(&mut self, land: &Arc<Land>) {
         self.chunks.clear();
         self.lights.0.clear();
-        self.far = Far::new(seed);
-        self.cover = Cover::new(seed);
-        self.cartographer = Cartographer::new(seed);
+        self.far = Far::new(land.clone());
+        self.cover = Cover::new(land.seed);
+        self.cartographer = Cartographer::new(land.clone());
         self.near_distance = 0.0;
         self.near_settled = false;
         self.meshing.clear();
@@ -426,6 +441,20 @@ impl Renderer {
         self.breaking = None;
         // Meshes of the old world that are still being made go nowhere.
         (self.mesh_requests, self.meshes) = start_meshing();
+    }
+
+    /// Turn off thermal vision, the stress view and the flow view.
+    pub fn see_plainly(&mut self) {
+        (self.thermal.on, self.stress.on, self.flow.on) = (false, false, false);
+    }
+
+    /// What's told about what's looked at, if anything is.
+    pub fn told(&self) -> Option<fn(&Sim) -> Option<String>> {
+        match () {
+            _ if self.thermal.on => Some(thermal::looked_at),
+            _ if self.flow.on => Some(flow::looked_at),
+            _ => None,
+        }
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -469,8 +498,11 @@ impl Renderer {
         }
         self.thermal.update(&self.queue, &self.thermal_texture, sim);
         self.stress.update(&self.queue, &self.stress_texture, sim);
+        if let Some(columns) = self.flow.update(sim) {
+            write_map(&self.queue, &self.flow_texture, bytemuck::cast_slice(&columns));
+        }
         let Self { device, indices, index_faces, .. } = self;
-        self.far.update(here, |vertices| upload(device, indices, index_faces, vertices));
+        self.far.update(here, self.settings.view_distance(), |vertices| upload(device, indices, index_faces, vertices));
 
         let nearby = here.within(world.load_radius());
         // Chunks are shown up to the first one missing. The outermost never get
@@ -567,7 +599,7 @@ impl Renderer {
         hud: impl FnOnce((u32, u32), &Mat4) -> Vec<hud::Vertex>,
     ) {
         let aspect = self.size.0 as f32 / self.size.1 as f32;
-        let View { view_proj, unproject } = camera.view(aspect);
+        let View { view_proj, unproject } = camera.view(self.settings.field_of_view(), aspect);
         let breaking = self.breaking.as_ref();
         let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
         let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w[1] > 0)));
@@ -577,7 +609,7 @@ impl Renderer {
             eye: camera.eye,
             near_distance: self.near_distance,
             underwater: camera.underwater.into(),
-            far_distance: far::DISTANCE,
+            far_distance: self.settings.view_distance(),
             ember_layer: textures::EMBERS.into(),
             outdoors: camera.outdoors,
             daylight: camera.daylight.extend(camera.veil),
@@ -585,10 +617,15 @@ impl Renderer {
                 camera.ripple_time,
                 camera.bareness,
                 f32::from(textures::FALLING),
-                (FIELD_OF_VIEW / 2.0).to_radians().tan(),
+                (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan(),
             ),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
-            breaking_layers: [textures::CRACKS.into(), crumbling.into(), textures::SPRING.into(), 0],
+            breaking_layers: [
+                textures::CRACKS.into(),
+                crumbling.into(),
+                textures::SPRING.into(),
+                textures::SHEDDING.into(),
+            ],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
             season: Vec4::new(
@@ -599,7 +636,9 @@ impl Renderer {
             ),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
             cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], textures::THIN_ICE.into(), 0.0),
-            thermal: if self.stress.on {
+            thermal: if self.flow.on {
+                [0, 0, 0, 3]
+            } else if self.stress.on {
                 self.stress.center.extend(2).to_array()
             } else {
                 self.thermal.center.extend(self.thermal.on.into()).to_array()
@@ -626,6 +665,7 @@ impl Renderer {
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
         let items = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.items);
+        let lids = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.lids);
         let ghost = upload(&self.device, &mut self.indices, &mut self.index_faces, &self.stress.ghost);
         let hand = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.hand);
 
@@ -674,7 +714,7 @@ impl Renderer {
             draw(&mut pass, &animals);
             draw(&mut pass, &items);
             // It would hide what's warm, or under stress.
-            let plain = !self.thermal.on && !self.stress.on;
+            let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
             if plain {
                 draw(&mut pass, &flakes);
             }
@@ -684,6 +724,8 @@ impl Renderer {
             }
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
+            pass.set_pipeline(&self.lid_pipeline);
+            draw(&mut pass, &lids);
         }
         {
             // Water has a pass of its own, which can read the depth of what's behind it.
@@ -709,7 +751,7 @@ impl Renderer {
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
-            let plain = !self.thermal.on && !self.stress.on;
+            let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
             pass.set_pipeline(&self.rain_pipeline);
             if plain {
                 draw(&mut pass, &rain);
@@ -931,6 +973,14 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
             ),
             entry(
+                9,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            entry(
                 8,
                 wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -968,7 +1018,7 @@ fn bind_group(
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
-    [weather, cover, thermal, stress, map]: [&wgpu::Texture; 5],
+    [weather, cover, thermal, stress, map, flow]: [&wgpu::Texture; 6],
 ) -> wgpu::BindGroup {
     let layers = textures::paint();
     let mip_count = layers[0].len() as u32;
@@ -1036,6 +1086,10 @@ fn bind_group(
                 binding: 8,
                 resource: wgpu::BindingResource::TextureView(&map.create_view(&Default::default())),
             },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: wgpu::BindingResource::TextureView(&flow.create_view(&Default::default())),
+            },
         ],
     })
 }
@@ -1045,6 +1099,8 @@ enum Kind {
     Solid,
     Held,
     Water,
+    /// Not seen, but hides the water behind it.
+    Lid,
     Flame,
     Rain,
     Smoke,
@@ -1084,7 +1140,7 @@ impl<'a> Pipelines<'a> {
 
     fn make(&self, kind: Kind) -> wgpu::RenderPipeline {
         let (vertex, fragment) = match kind {
-            Kind::Solid => ("block_vertex", "solid_fragment"),
+            Kind::Solid | Kind::Lid => ("block_vertex", "solid_fragment"),
             Kind::Held => ("held_vertex", "held_fragment"),
             Kind::Water => ("block_vertex", "water_fragment"),
             Kind::Flame => ("flame_vertex", "flame_fragment"),
@@ -1136,7 +1192,7 @@ impl<'a> Pipelines<'a> {
             },
             depth_stencil: (!on_top).then(|| wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(opaque),
+                depth_write_enabled: Some(opaque || kind == Kind::Lid),
                 depth_compare: Some(match kind {
                     // What's in front of the far sides may still be behind some of the flames.
                     Kind::Flame => wgpu::CompareFunction::Always,
@@ -1155,7 +1211,7 @@ impl<'a> Pipelines<'a> {
                     blend: (on_top
                         || matches!(kind, Kind::Water | Kind::Flame | Kind::Rain | Kind::Smoke | Kind::Ghost))
                     .then_some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask: if kind == Kind::Lid { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
                 })],
             }),
             multiview_mask: None,

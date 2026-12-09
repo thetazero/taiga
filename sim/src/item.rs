@@ -23,6 +23,12 @@ pub enum Item {
     Spear,
     /// Put down, it's a `Sled`.
     Sled,
+    /// What a `Boat` is built of. Ribs each make it a block wider.
+    Keel,
+    Ribs,
+    HidePanel,
+    WoodPanel,
+    Seat,
     Meat(Meat, Cure),
     SmokedMushroom,
     DriedMushroom,
@@ -69,6 +75,11 @@ impl Item {
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
             Item::Sled => "sled",
+            Item::Keel => "keel",
+            Item::Ribs => "ribs",
+            Item::HidePanel => "hide panel",
+            Item::WoodPanel => "wood panel",
+            Item::Seat => "seat",
             Item::Meat(meat, cure) => meat.name(cure),
             Item::SmokedMushroom => "smoked mushroom",
             Item::DriedMushroom => "dried mushroom",
@@ -114,6 +125,11 @@ impl Item {
             Item::Hoe,
             Item::Spear,
             Item::Sled,
+            Item::Keel,
+            Item::Ribs,
+            Item::HidePanel,
+            Item::WoodPanel,
+            Item::Seat,
             Item::SmokedMushroom,
             Item::DriedMushroom,
             Item::DriedBerries,
@@ -751,10 +767,11 @@ pub enum Group {
     Building,
     Home,
     Clothes,
+    Boats,
 }
 
 impl Group {
-    pub const ALL: [Self; 4] = [Group::Tools, Group::Building, Group::Home, Group::Clothes];
+    pub const ALL: [Self; 5] = [Group::Tools, Group::Building, Group::Home, Group::Clothes, Group::Boats];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -762,6 +779,7 @@ impl Group {
             Group::Building => "building",
             Group::Home => "home",
             Group::Clothes => "clothes",
+            Group::Boats => "boats",
         }
     }
 }
@@ -833,4 +851,9 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { group: Group::Clothes, makes: (Item::FurCoat, 1), needs: &[(Item::Fur, 3)] },
     Recipe { group: Group::Clothes, makes: (Item::FurTrousers, 1), needs: &[(Item::Fur, 2)] },
     Recipe { group: Group::Clothes, makes: (Item::FurBoots, 1), needs: &[(Item::Fur, 1)] },
+    Recipe { group: Group::Boats, makes: (Item::Keel, 2), needs: &[(Item::Block(Block::SpruceLog), 1)] },
+    Recipe { group: Group::Boats, makes: (Item::Ribs, 1), needs: &[(Item::Stick, 3), (Item::Fiber, 1)] },
+    Recipe { group: Group::Boats, makes: (Item::HidePanel, 2), needs: &[(Item::Hide, 1), (Item::Fiber, 2)] },
+    Recipe { group: Group::Boats, makes: (Item::WoodPanel, 1), needs: &[(PLANKS, 1), (Item::Fiber, 1)] },
+    Recipe { group: Group::Boats, makes: (Item::Seat, 1), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
 ];

@@ -11,7 +11,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::HashMap;
 use crate::heat::{AIR_RESISTANCE, ICE_CONDUCTIVITY, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
 use crate::noise::noise;
-use crate::rivers::{self, Spring};
+use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
@@ -118,7 +118,7 @@ impl World {
     fn surface(&self, pos: ChunkPos) -> impl Iterator<Item = IVec3> + use<> {
         let chunk = self.chunks.get(&pos).cloned();
         (0..SIZE * SIZE).map(|i| (i / SIZE, i % SIZE)).map(move |(x, z)| {
-            let y = chunk.as_ref().map_or(WATER_LEVEL, |c| c.level(x, z));
+            let y = chunk.as_ref().map_or(WATER_LEVEL, |c| c.water_top(x, z));
             IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z)
         })
     }
@@ -194,7 +194,9 @@ impl World {
     fn change_water(&mut self, pos: ChunkPos, becomes: impl Fn(&World, IVec3, i32, Water) -> Water) {
         let mut heats = self.water_heat.remove(&pos).unwrap_or_default();
         let mut any = false;
-        let springs = rivers::springs_near(self.seed(), pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2, SIZE);
+        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+        let around: Vec<_> = around.filter_map(|pos| self.land.survey(pos)).collect();
+        let springs: Vec<_> = around.iter().flat_map(|s| &s.springs).collect();
         for p in self.surface(pos) {
             let Some(depth) = self.open_water(p) else {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
@@ -210,9 +212,10 @@ impl World {
             let heat = &mut heats[index(p.x, p.z)];
             *heat = becomes(self, p, depth, Water { heat: *heat, snow: self.snow_on(p) as f32 }).heat;
             // What has just come out of the ground doesn't freeze.
-            let from_spring = |s: &Spring| {
+            let from_spring = |(s, block): &&(IVec3, Block)| {
                 let away = ((s.x - p.x) as f32).hypot((s.z - p.z) as f32);
-                away < s.tier.pool() + 2.0 && self.at(IVec3::new(s.x, s.y, s.z)).is_some_and(Block::is_spring)
+                let tier = Tier::ALL.into_iter().find(|t| t.block() == *block);
+                tier.is_some_and(|t| away < t.pool() + 2.0) && self.at(*s) == Some(*block)
             };
             if springs.iter().any(from_spring) {
                 *heat = heat.max(UNFROZEN);
@@ -226,7 +229,7 @@ impl World {
     }
 
     /// Put ice on water, or take it away.
-    fn freeze(&mut self, p: IVec3, block: Block) {
+    pub(crate) fn freeze(&mut self, p: IVec3, block: Block) {
         let pos = ChunkPos::of_block(p.x, p.z);
         let before = self.at(p);
         if before != Some(block)
@@ -238,14 +241,11 @@ impl World {
         }
         if !block.is_ice() {
             self.drop_into_water(p);
-            if before.is_some_and(Block::is_ice) {
-                self.flood([IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(|side| p + side));
-            }
         }
     }
 
     /// What lies on water falls in, but for what's been built of snow.
-    fn drop_into_water(&mut self, p: IVec3) {
+    pub(crate) fn drop_into_water(&mut self, p: IVec3) {
         let above = p + IVec3::Y;
         let mut lying = above;
         while self.snow_at(lying).is_some_and(|snow| snow != (8, true)) {
@@ -275,7 +275,7 @@ impl World {
 fn surface_under(world: &World, body: &Body) -> Vec<IVec3> {
     let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
     let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
-    columns.map(|(x, z)| IVec3::new(x, world.level(x, z), z)).collect()
+    columns.map(|(x, z)| IVec3::new(x, world.water_top(x, z), z)).collect()
 }
 
 impl Sim {
@@ -283,7 +283,7 @@ impl Sim {
     pub(crate) fn fall_through_ice(&mut self) {
         let moves = |s: &&Sled| s.falling > 1.0 || (s.pos - s.previous_pos).with_y(0.0) != Vec3::ZERO;
         let sleds = self.sleds.iter().filter(moves).map(Sled::body);
-        let bodies: Vec<_> = sleds.chain([self.player.body()]).collect();
+        let bodies: Vec<_> = sleds.chain((!self.player.seated).then(|| self.player.body())).collect();
         for body in bodies {
             let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
             for p in surface_under(&self.world, &body) {
@@ -344,7 +344,7 @@ impl Sim {
         let rooms = self.heat.rooms().iter();
         let over = rooms.flat_map(|r| r.cells.iter().map(|&p| (p, r.temperature)));
         let world = &self.world;
-        let over = over.filter(|(p, _)| p.y == world.level(p.x, p.z) + 1).collect();
+        let over = over.filter(|(p, _)| world.at(p - IVec3::Y).is_some_and(Block::is_wet)).collect();
         self.world.air_over_water = over;
     }
 }

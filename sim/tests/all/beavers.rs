@@ -2,7 +2,7 @@ use crate::common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::{WATER_LEVEL, ground, level};
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Stage};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Vec3) {
@@ -10,7 +10,7 @@ fn shore() -> (Sim, Vec3) {
     let dry = |x: i32, z: i32| (WATER_LEVEL..WATER_LEVEL + 2).contains(&ground(1, x, z));
     let mut places = (-60..60).flat_map(|x| (-60..60).map(move |z| (x * 8, z * 8)));
     let (x, z) = places
-        .find(|&(x, z)| (0..4).all(|i| dry(x - i, z)) && (8..20).all(|i| deep(x + i, z)))
+        .find(|&(x, z)| (0..4).all(|i| dry(x - i, z)) && (8..20).all(|i| (-8..=8).all(|side| deep(x + i, z + side))))
         .expect("there's a shore");
     let mut sim = Sim::new(1, 3);
     sim.animals.spawning = false;
@@ -135,7 +135,10 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
     sim.time = day * DAY;
     sim.tick(&Input::default());
     let lodges = &sim.animals.ecology.lodges.all;
-    let i = (0..lodges.len()).min_by_key(|&i| lodges[i].middle.length_squared()).expect("there are some");
+    // At a lake: ponds have all kinds of banks.
+    let at_lake = |i: &usize| lodges[*i].middle.y <= WATER_LEVEL + 1;
+    let i =
+        (0..lodges.len()).filter(at_lake).min_by_key(|&i| lodges[i].middle.length_squared()).expect("there are some");
     let l = &lodges[i];
     let (x, z) = (l.middle.x - l.out.x * far as i32, l.middle.z - l.out.z * far as i32);
     sim.player.pos = sim.world.prepare(x, z);
@@ -266,4 +269,27 @@ fn beavers_get_around_their_lodge() {
         let pos = sim.animals.all[0].pos;
         assert!(pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1, "{back} {aside}: {pos} {middle}");
     }
+}
+
+#[test]
+fn trees_grow_back_where_beavers_felled_them() {
+    let (mut sim, i) = lodge(0.5, 45.0);
+    let felled = sim.animals.ecology.lodges.all[i].felled.clone();
+    let beside = felled.iter().flat_map(|t| [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| (t.x + x, t.y + z)));
+    let g = beside
+        .map(|(x, z)| IVec3::new(x, ground(1, x, z), z))
+        .find(|g| sim.grow_at(*g, Block::BirchSapling, Stage::Full))
+        .expect("one has room");
+    let tree = |sim: &Sim| -> Vec<_> {
+        let cells = (-2..=2).flat_map(|x| (-2..=2).flat_map(move |z| (1..14).map(move |y| g + IVec3::new(x, y, z))));
+        cells.filter(|p| sim.world.at(*p).is_some_and(|b| b.is_log() || b.is_leaves())).collect()
+    };
+    let before = tree(&sim);
+    assert!(before.len() > 8, "{before:?}");
+    let mut loaded = Sim::load(&sim.save(), 5).unwrap();
+    tick(&mut loaded);
+    while !loaded.world.is_settled() {
+        tick(&mut loaded);
+    }
+    assert_eq!(tree(&loaded), before);
 }

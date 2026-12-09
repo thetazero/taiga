@@ -1,0 +1,637 @@
+//! Trees that grow: saplings that sprout near full-grown trees or are planted, young trees, and full ones. Only the
+//! trees themselves are saved. Their blocks are put on the land as it was generated, and what was changed comes after.
+
+use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::climate::{AUTUMN, SPRING, YEAR};
+use crate::generate::{Species, TREE_CELL, Tree};
+use crate::hash::{HashMap, HashSet};
+use crate::noise::{hash, hash01};
+use crate::{Block, DAY, Land, Sim, World};
+use glam::{IVec3, Vec3};
+use std::sync::Arc;
+
+/// Trees grow this many seconds of a year: in spring and summer.
+const SEASON: f64 = AUTUMN + YEAR - SPRING;
+/// They're brought up to date each time they could have grown for this long, in seconds.
+const STEP: f64 = DAY / 2.0;
+/// How many places in a chunk a seed falls on in that time. Few of them sprout.
+const SEEDS: i32 = 4;
+/// How far from a full-grown tree its seeds fall, in blocks.
+const SEED_REACH: i32 = 8;
+/// Saplings don't sprout this close to other trees, and full-grown trees don't grow this close to each other.
+const SPROUT_APART: i32 = 3;
+const APART: i32 = 2;
+/// How far around a tree others shade it, in blocks, squared.
+const SHADED_FROM: i32 = 9;
+/// How much light there has to be for a sapling to sprout; below and above which trees grow the least and the most;
+/// and how much the least is.
+const SPROUTS: f32 = 0.6;
+const DARK: f32 = 0.45;
+const BRIGHT: f32 = 0.75;
+const SLOWEST: f32 = 0.04;
+/// Trees don't get bigger while someone is this close, in blocks.
+const IN_THE_WAY: f32 = 4.5;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug)]
+pub enum Stage {
+    Sapling,
+    Young,
+    Full,
+}
+
+/// A tree that wasn't generated.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Growing {
+    /// The ground it stands on.
+    pub ground: IVec3,
+    /// What it'll be when it's full-grown.
+    pub species: Species,
+    pub stage: Stage,
+    /// For how long it has grown, in seconds, as if it always had enough light.
+    pub age: f64,
+}
+
+/// For how long trees have been growing by then, in seconds.
+fn growing_time(time: f64) -> f64 {
+    let in_year = time.rem_euclid(YEAR);
+    (time / YEAR).floor() * SEASON + in_year.min(AUTUMN) + (in_year - SPRING).max(0.0)
+}
+
+/// How many `STEP`s that is.
+fn steps(time: f64) -> i64 {
+    (growing_time(time) / STEP) as i64
+}
+
+impl Block {
+    pub fn is_sapling(self) -> bool {
+        use Block::*;
+        matches!(self, SpruceSapling | BirchSapling | PineSapling | LarchSapling)
+    }
+
+    /// Whether trees grow on it.
+    fn is_soil(self) -> bool {
+        use Block::*;
+        matches!(self, Grass | Dirt | Needles | Moss | Lichen | BogMoss | Peat | Soil)
+    }
+
+    /// Whether there may be roots in it, under soil.
+    fn has_roots(self) -> bool {
+        self.is_soil() || matches!(self, Block::Stone | Block::Gravel | Block::Mud | Block::Clay)
+    }
+
+    /// Whether it makes way for a sapling that sprouts.
+    fn is_overgrown(self) -> bool {
+        self.gives_way() || self.is_thin_snow() || matches!(self, Block::Shrub | Block::Sedge)
+    }
+
+    /// Whether it makes way for leaves.
+    fn gives_way(self) -> bool {
+        self == Block::Air || self.is_tall_grass()
+    }
+}
+
+impl Species {
+    /// Those that grow from saplings, with what they're called in saves.
+    const GROWN: [(Species, &'static str); 5] = [
+        (Species::Spruce, "spruce"),
+        (Species::Birch, "birch"),
+        (Species::Pine, "pine"),
+        (Species::Larch, "larch"),
+        (Species::BogSpruce, "bog"),
+    ];
+
+    pub(crate) fn grown_name(self) -> &'static str {
+        Self::GROWN.iter().find(|g| g.0 == self).map_or("spruce", |g| g.1)
+    }
+
+    pub(crate) fn grown_named(name: &str) -> Option<Self> {
+        Self::GROWN.iter().find(|g| g.1 == name).map(|g| g.0)
+    }
+
+    /// What a full-grown one's seeds become. The rest have none.
+    pub fn sapling(self) -> Option<Block> {
+        Some(match self {
+            Species::Spruce | Species::BogSpruce => Block::SpruceSapling,
+            Species::Birch => Block::BirchSapling,
+            Species::Pine => Block::PineSapling,
+            Species::Larch => Block::LarchSapling,
+            _ => return None,
+        })
+    }
+
+    /// What a sapling becomes on that ground.
+    fn of_sapling(sapling: Block, ground: Block) -> Option<Self> {
+        Some(match sapling {
+            Block::SpruceSapling if matches!(ground, Block::BogMoss | Block::Peat) => Species::BogSpruce,
+            Block::SpruceSapling => Species::Spruce,
+            Block::BirchSapling => Species::Birch,
+            Block::PineSapling => Species::Pine,
+            Block::LarchSapling => Species::Larch,
+            _ => return None,
+        })
+    }
+
+    /// How many years it takes to become a young tree, and then again to be full-grown.
+    fn years(self) -> f64 {
+        match self {
+            Species::Birch => 0.75,
+            Species::Spruce | Species::BogSpruce => 1.2,
+            _ => 1.0,
+        }
+    }
+}
+
+impl Growing {
+    /// Where it comes out of the ground.
+    fn foot(&self) -> IVec3 {
+        self.ground + IVec3::Y
+    }
+
+    fn column(&self) -> (i32, i32) {
+        (self.ground.x, self.ground.z)
+    }
+
+    /// The tree that it is, unless it's a sapling.
+    fn tree(&self, land: &Land) -> Option<Tree> {
+        let IVec3 { x, y, z } = self.ground;
+        let size = (hash(land.seed ^ 0x9120, x, z) % 256) as i32;
+        let (species, height) = match (self.stage, self.species) {
+            (Stage::Sapling, _) => return None,
+            (Stage::Full, species) => (species, species.height(size, y).max(4)),
+            (Stage::Young, Species::Spruce) => {
+                (Species::YoungSpruce, self.generated(land).map_or(4 + size % 3, |t| t.height))
+            }
+            (Stage::Young, Species::Birch) => (Species::YoungBirch, 4 + size % 3),
+            (Stage::Young, Species::Pine) => (Species::YoungPine, 4 + size % 3),
+            (Stage::Young, Species::Larch) => (Species::YoungLarch, 5 + size % 2),
+            (Stage::Young, species) => (species, 3),
+        };
+        Some(Tree { x, y, z, height, species })
+    }
+
+    /// The same, if it's still as it was generated.
+    fn generated(&self, land: &Land) -> Option<Tree> {
+        let IVec3 { x, y, z } = self.ground;
+        let is_young = (self.stage, self.species) == (Stage::Young, Species::Spruce);
+        is_young.then(|| generated_in(land, x, z))?.filter(|t| t.species == Species::YoungSpruce && t.y == y)
+    }
+
+    /// All of its blocks.
+    fn blocks(&self, land: &Land) -> HashMap<IVec3, Block> {
+        if let Some(tree) = self.generated(land) {
+            return generated_blocks(land, &tree, |_| true);
+        }
+        match self.tree(land) {
+            Some(tree) => blocks_of(land.seed, &tree),
+            None => self.species.sapling().into_iter().map(|block| (self.foot(), block)).collect(),
+        }
+    }
+
+    /// How old it is when it gets to a stage, in seconds. Each grows at its own pace.
+    fn age_at(&self, seed: u32, stage: Stage) -> f64 {
+        let pace = 0.9 + 0.2 * f64::from(hash01(seed ^ 0x9121, self.ground.x, self.ground.z));
+        f64::from(stage as u8) * self.species.years() * SEASON * pace
+    }
+}
+
+fn blocks_of(seed: u32, tree: &Tree) -> HashMap<IVec3, Block> {
+    let mut blocks = HashMap::default();
+    tree.put(seed, &mut |x, y, z, block| {
+        let old = blocks.entry(IVec3::new(x, y, z)).or_insert(block);
+        if old.is_leaves() {
+            *old = block;
+        }
+    });
+    blocks
+}
+
+/// The blocks of a tree that was generated, perhaps by an older version. Not those that are more likely another's that
+/// stands.
+fn generated_blocks(land: &Land, tree: &Tree, stands: impl Fn(&Tree) -> bool) -> HashMap<IVec3, Block> {
+    let trunk = (1..=tree.height).map(|y| (IVec3::new(tree.x, tree.y + y, tree.z), tree.species.log()));
+    let mut blocks: HashMap<_, _> = trunk.collect();
+    if let Some(block) = tree.species.leaves() {
+        blocks.extend(land.leaves(tree, stands).into_iter().map(|p| (p, block)));
+    }
+    blocks
+}
+
+/// The tree that was generated in a column.
+fn generated_in(land: &Land, x: i32, z: i32) -> Option<Tree> {
+    let tree = land.grown_tree(x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))?;
+    ((tree.x, tree.z) == (x, z)).then_some(tree)
+}
+
+/// The trees that were generated in tree cells up to so far from that of a column.
+fn generated_near(land: &Land, x: i32, z: i32, cells: i32) -> impl Iterator<Item = Tree> {
+    let (cx, cz) = (x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL));
+    let around = (-cells..=cells).flat_map(move |dx| (-cells..=cells).map(move |dz| (cx + dx, cz + dz)));
+    around.filter_map(move |(x, z)| land.grown_tree(x, z))
+}
+
+fn around(pos: ChunkPos) -> impl Iterator<Item = ChunkPos> {
+    (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)))
+}
+
+fn square(reach: i32) -> impl Iterator<Item = (i32, i32)> {
+    (-reach..=reach).flat_map(move |x| (-reach..=reach).map(move |z| (x, z)))
+}
+
+impl World {
+    fn growing_in(&self, x: i32, z: i32) -> Option<&Growing> {
+        self.growing.get(&ChunkPos::of_block(x, z))?.iter().find(|g| g.column() == (x, z))
+    }
+
+    /// All the trees that aren't as they were generated.
+    pub(crate) fn growing(&self) -> impl Iterator<Item = &Growing> {
+        self.growing.values().flatten()
+    }
+
+    /// The tree in a column, if it isn't as it was generated and more than a sapling.
+    pub(crate) fn grown_tree_in(&self, x: i32, z: i32) -> Option<Tree> {
+        self.growing_in(x, z)?.tree(&self.land)
+    }
+
+    /// The tree in a column, as long as it's there.
+    pub(crate) fn tree_in(&self, x: i32, z: i32) -> Option<Tree> {
+        match self.growing_in(x, z) {
+            Some(growing) => growing.tree(&self.land),
+            None => generated_in(&self.land, x, z),
+        }
+    }
+
+    /// The trees around a column that still stand, but for the one in it.
+    pub(crate) fn trees_around(&self, x: i32, z: i32, reach: i32) -> Vec<Tree> {
+        let near = |t: &Tree| (t.x - x).abs().max((t.z - z).abs()) <= reach && (t.x, t.z) != (x, z);
+        let grown = around(ChunkPos::of_block(x, z)).filter_map(|pos| self.growing.get(&pos)).flatten();
+        let generated = generated_near(&self.land, x, z, reach / TREE_CELL + 1);
+        let generated = generated.filter(|t| self.growing_in(t.x, t.z).is_none());
+        grown.filter_map(|g| g.tree(&self.land)).chain(generated).filter(|t| near(t) && self.stands(t)).collect()
+    }
+
+    /// Whether a block is part of a tree that grew, even though it's among the changes.
+    pub(crate) fn has_grown(&self, p: IVec3, block: Block) -> bool {
+        (block.is_log() || block.is_leaves())
+            && self.grown_blocks.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|b| b.get(&p) == Some(&block))
+    }
+
+    /// The trees in a chunk that grew.
+    pub(crate) fn grown_trees(&self, pos: ChunkPos) -> Vec<Tree> {
+        self.growing.get(&pos).into_iter().flatten().filter_map(|g| g.tree(&self.land)).collect()
+    }
+
+    /// Where a tree has leaves, but for those of the trees around it.
+    pub(crate) fn leaves_of(&self, tree: &Tree) -> HashSet<IVec3> {
+        let blocks = match self.growing_in(tree.x, tree.z) {
+            Some(growing) => growing.blocks(&self.land),
+            None => generated_blocks(&self.land, tree, |other| self.stands(other)),
+        };
+        let others = self.trees_around(tree.x, tree.z, 2 * TREE_CELL);
+        let others: HashSet<_> = others.iter().flat_map(|t| blocks_of(self.seed(), t).into_keys()).collect();
+        blocks.into_iter().filter(|(p, b)| b.is_leaves() && !others.contains(p)).map(|(p, _)| p).collect()
+    }
+
+    /// What's different where beavers felled a tree that grew, loaded or not.
+    pub(crate) fn without_grown(&self, tree: &Tree) -> Vec<(IVec3, Block)> {
+        let seed = self.seed();
+        let others = generated_near(&self.land, tree.x, tree.z, 2);
+        let others = others.filter(|t| (t.x, t.z) != (tree.x, tree.z) && !self.beavers_felled(t));
+        let others: HashSet<_> = others.flat_map(|t| blocks_of(seed, &t).into_keys()).collect();
+        blocks_of(seed, tree).into_keys().filter(|p| !others.contains(p)).map(|p| (p, Block::Air)).collect()
+    }
+
+    fn note_grown(&mut self, growing: &Growing) {
+        for (p, block) in growing.blocks(&self.land) {
+            self.grown_blocks.entry(ChunkPos::of_block(p.x, p.z)).or_default().insert(p, block);
+        }
+    }
+
+    pub(crate) fn add_growing(&mut self, growing: Growing) {
+        let (x, z) = growing.column();
+        self.forget_tree(x, z);
+        self.note_grown(&growing);
+        if growing.stage != Stage::Sapling {
+            self.unsurveyed.insert(ChunkPos::of_block(x, z));
+        }
+        self.growing.entry(ChunkPos::of_block(x, z)).or_default().push(growing);
+    }
+
+    /// It's gone.
+    pub(crate) fn forget_tree(&mut self, x: i32, z: i32) {
+        let Some(growing) = self.growing_in(x, z).copied() else { return };
+        let pos = ChunkPos::of_block(x, z);
+        if growing.stage != Stage::Sapling {
+            self.unsurveyed.insert(pos);
+        }
+        if let Some(all) = self.growing.get_mut(&pos) {
+            all.retain(|g| g.column() != (x, z));
+            if all.is_empty() {
+                self.growing.remove(&pos);
+            }
+        }
+        for p in growing.blocks(&self.land).into_keys() {
+            if let Some(blocks) = self.grown_blocks.get_mut(&ChunkPos::of_block(p.x, p.z)) {
+                blocks.remove(&p);
+            }
+        }
+    }
+
+    /// Put trees that grew in a chunk that was just generated.
+    pub(crate) fn grown_in(&mut self, pos: ChunkPos, chunk: &mut Chunk) {
+        // Moved along with a house.
+        let planted = self.changes.get(&pos).into_iter().flatten().filter(|(_, b)| b.is_sapling());
+        let planted: Vec<_> = planted.map(|(p, b)| (*p, *b)).collect();
+        for (p, block) in planted {
+            if self.growing_in(p.x, p.z).is_none() {
+                let ground = p - IVec3::Y;
+                let on = chunk.get(p.x.rem_euclid(SIZE), ground.y.max(0), p.z.rem_euclid(SIZE));
+                let species = Species::of_sapling(block, on).expect("it's a sapling");
+                self.add_growing(Growing { ground, species, stage: Stage::Sapling, age: 0.0 });
+            }
+        }
+        let inside = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == pos && (0..HEIGHT).contains(&p.y);
+        let within = |v: i32| v.rem_euclid(SIZE);
+        let near: Vec<_> = around(pos).filter_map(|pos| self.growing.get(&pos)).flatten().copied().collect();
+        // Those that were generated in their place.
+        for growing in &near {
+            let (x, z) = growing.column();
+            let Some(old) = generated_in(&self.land, x, z) else { continue };
+            let blocks = generated_blocks(&self.land, &old, |t| !self.beavers_felled(t));
+            for (p, block) in blocks.into_iter().filter(|(p, _)| inside(p)) {
+                if chunk.get(within(p.x), p.y, within(p.z)) == block {
+                    chunk.set(within(p.x), p.y, within(p.z), Block::Air);
+                }
+            }
+        }
+        for growing in &near {
+            for (p, block) in growing.blocks(&self.land).into_iter().filter(|(p, _)| inside(p)) {
+                let old = chunk.get(within(p.x), p.y, within(p.z));
+                // As `generate` does, but these were there first, if anything is.
+                let gives_way = old == Block::Air || (!block.is_leaves() && (old.is_leaves() || old.is_plant()));
+                if gives_way {
+                    chunk.set(within(p.x), p.y, within(p.z), block);
+                }
+            }
+        }
+        for tree in self.grown_trees(pos) {
+            self.forage_on(&tree);
+        }
+    }
+
+    /// Let a chunk's trees catch up with how long they could have been growing.
+    pub(crate) fn tend(&mut self, pos: ChunkPos) {
+        let now = steps(self.time);
+        // Where nothing ever was, it starts now.
+        let from = *self.tended.entry(pos).or_insert(now);
+        for step in from + 1..=now {
+            self.sprout(pos, step);
+            self.notice_young(pos);
+            for growing in self.growing.get(&pos).cloned().unwrap_or_default() {
+                self.grow_tree(growing);
+            }
+        }
+        self.tended.insert(pos, now);
+    }
+
+    /// Let one of the chunks that are due catch up.
+    pub(crate) fn tend_some(&mut self) {
+        let now = steps(self.time);
+        let due = |(pos, at): &(&ChunkPos, &i64)| **at < now && self.is_snowed(**pos) && self.is_surrounded(**pos);
+        if let Some((&pos, _)) = self.tended.iter().find(due) {
+            self.tend(pos);
+        }
+    }
+
+    /// How much light gets to what's that high in a column, 0 to 1: how much of what's around has nothing over it.
+    fn daylight(&self, p: IVec3) -> f32 {
+        let is_open = |x: i32, z: i32, roof: bool| {
+            let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return true };
+            let above = &chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE))[p.y.clamp(0, HEIGHT) as usize..];
+            !above.iter().any(|b| *b != Block::Air && b.is_solid() && !(roof && (b.is_leaves() || b.is_snow())))
+        };
+        // Not in a house.
+        if !is_open(p.x, p.z, true) {
+            return 0.0;
+        }
+        let columns = || square(3).filter(|(x, z)| x * x + z * z <= SHADED_FROM);
+        let open = columns().filter(|(x, z)| is_open(p.x + x, p.z + z, false)).count();
+        open as f32 / columns().count() as f32
+    }
+
+    /// Seeds fall from full-grown trees.
+    fn sprout(&mut self, pos: ChunkPos, step: i64) {
+        let seed = self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1);
+        for i in 0..SEEDS {
+            let random = |salt: u32| hash(seed ^ salt, pos.x * 8 + i, pos.z) as i32 & 0xFFFF;
+            let (x, z) = (pos.x * SIZE + random(0x5EED) % SIZE, pos.z * SIZE + random(0x5EEE) % SIZE);
+            let Some(chunk) = self.chunk(pos) else { return };
+            let column = chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+            let is_over = |b: &Block| b.is_overgrown() || b.is_leaves();
+            let Some(y) = column.iter().rposition(|b| !is_over(b)) else { continue };
+            let foot = IVec3::new(x, y as i32 + 1, z);
+            if !self.can_root(foot) || !self.at(foot).is_some_and(Block::is_overgrown) {
+                continue;
+            }
+            if self.daylight(foot + IVec3::Y * 2) < SPROUTS {
+                continue;
+            }
+            let crowded = square(SPROUT_APART).any(|(dx, dz)| {
+                (-1..=2).any(|dy| {
+                    let p = foot + IVec3::new(dx, dy, dz);
+                    self.at(p).is_some_and(|b| b.is_sapling() || (b.is_log() && self.tree_at(p).is_some()))
+                })
+            });
+            if crowded {
+                continue;
+            }
+            let mut saplings = Vec::new();
+            for tree in self.trees_around(x, z, SEED_REACH) {
+                // Young ones of some kinds look like full ones.
+                let grown = self.growing_in(tree.x, tree.z).is_none_or(|g| g.stage == Stage::Full);
+                saplings.extend(tree.species.sapling().filter(|_| grown));
+            }
+            if saplings.is_empty() {
+                continue;
+            }
+            let sapling = saplings[random(0x5EEF) as usize % saplings.len()];
+            self.grow_block(foot, sapling);
+            self.plant(foot, sapling);
+        }
+    }
+
+    /// Whether a tree could grow from here.
+    pub(crate) fn can_root(&self, foot: IVec3) -> bool {
+        let below = |by: i32| self.at(foot - IVec3::Y * by);
+        below(1).is_some_and(Block::is_soil) && below(2).is_some_and(Block::has_roots)
+    }
+
+    /// A sapling was put here.
+    pub(crate) fn plant(&mut self, foot: IVec3, sapling: Block) {
+        let ground = foot - IVec3::Y;
+        if let Some(species) = self.at(ground).and_then(|on| Species::of_sapling(sapling, on)) {
+            self.add_growing(Growing { ground, species, stage: Stage::Sapling, age: 0.0 });
+            self.tended.entry(ChunkPos::of_block(foot.x, foot.z)).or_insert(steps(self.time));
+        }
+    }
+
+    /// Young trees that were generated grow too, once they have the light.
+    fn notice_young(&mut self, pos: ChunkPos) {
+        for tree in self.land.generated_trees(pos).into_iter().filter(|t| t.species == Species::YoungSpruce) {
+            let ground = IVec3::new(tree.x, tree.y, tree.z);
+            let lit = || self.daylight(ground + IVec3::Y * (tree.height + 3)) > DARK;
+            if self.growing_in(tree.x, tree.z).is_none() && self.stands(&tree) && lit() {
+                let mut growing = Growing { ground, species: Species::Spruce, stage: Stage::Young, age: 0.0 };
+                growing.age = growing.age_at(self.seed(), Stage::Young);
+                self.add_growing(growing);
+            }
+        }
+    }
+
+    /// Let a tree grow for a `STEP`.
+    fn grow_tree(&mut self, mut growing: Growing) {
+        let seed = self.seed();
+        let (x, z) = growing.column();
+        let before = growing.tree(&self.land);
+        let is_there = match &before {
+            Some(tree) => self.stands(tree),
+            None => self.at(growing.foot()) == growing.species.sapling(),
+        };
+        if !is_there {
+            return self.forget_tree(x, z);
+        }
+        if growing.stage == Stage::Full {
+            return;
+        }
+        let top = before.as_ref().map_or(2, |t| t.height + 2);
+        let light = self.daylight(growing.foot() + IVec3::Y * top);
+        growing.age += STEP * f64::from(SLOWEST + (1.0 - SLOWEST) * ((light - DARK) / (BRIGHT - DARK)).clamp(0.0, 1.0));
+        let next = if growing.stage == Stage::Sapling { Stage::Young } else { Stage::Full };
+        let grown = Growing { stage: next, ..growing };
+        let grows = growing.age >= growing.age_at(seed, next) && self.has_room(&growing, &grown);
+        if grows {
+            self.become_tree(&growing, grown);
+        } else if let Some(all) = self.growing.get_mut(&ChunkPos::of_block(x, z)) {
+            all.iter_mut().filter(|g| g.column() == (x, z)).for_each(|g| g.age = growing.age);
+        }
+    }
+
+    fn has_room(&self, from: &Growing, to: &Growing) -> bool {
+        let Some(tree) = to.tree(&self.land) else { return false };
+        let middle = to.foot().as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        let in_the_way = |p: &Vec3| {
+            let d = *p - middle;
+            d.with_y(0.0).length() < IN_THE_WAY && (-3.0..tree.height as f32 + 3.0).contains(&d.y)
+        };
+        if self.bodies.iter().any(in_the_way) {
+            return false;
+        }
+        let own = from.blocks(&self.land);
+        let free = |(p, block): (&IVec3, &Block)| {
+            let Some(old) = self.at(*p) else { return false };
+            let soft = old.is_plant() || old.is_thin_snow() || (old.is_leaves() && !self.is_placed(*p));
+            p.y < HEIGHT && (!block.is_log() || old == Block::Air || soft || own.contains_key(p))
+        };
+        let full = |t: &Tree| t.species.sapling().is_some() && t.height > 3;
+        let crowded = || to.stage == Stage::Full && self.trees_around(tree.x, tree.z, APART).iter().any(full);
+        to.blocks(&self.land).iter().all(free) && !crowded()
+    }
+
+    fn become_tree(&mut self, from: &Growing, to: Growing) {
+        let seed = self.seed();
+        let (x, z) = to.column();
+        let (old, new) = (from.blocks(&self.land), to.blocks(&self.land));
+        // Not the leaves of those around it.
+        let others: HashSet<_> =
+            self.trees_around(x, z, 2 * TREE_CELL).iter().flat_map(|t| blocks_of(seed, t).into_keys()).collect();
+        let is_own = |world: &World, p: &IVec3, block: &Block| {
+            world.at(*p) == Some(*block) && !world.is_placed(*p) && !others.contains(p)
+        };
+        let own: Vec<_> = old.iter().filter(|(p, b)| is_own(self, p, b)).map(|(p, _)| *p).collect();
+        self.add_growing(to);
+        for &p in own.iter().filter(|p| !new.contains_key(p)) {
+            self.grow_block(p, self.left_without(p));
+            let above = p + IVec3::Y;
+            if self.at(above).is_some_and(Block::is_snow) {
+                self.grow_block(above, Block::Air);
+            }
+        }
+        for (&p, &block) in &new {
+            let Some(here) = self.at(p) else { continue };
+            if own.contains(&p) || here.gives_way() || block.is_log() {
+                self.grow_block(p, block);
+            }
+        }
+        if let Some(tree) = to.tree(&self.land) {
+            self.forage_on(&tree);
+        }
+    }
+
+    /// Change a block because a tree grew. It's only saved where something else was changed before.
+    fn grow_block(&mut self, p: IVec3, block: Block) {
+        let Some(old) = self.at(p) else { return };
+        self.notches.remove(&p);
+        match old.snow() {
+            Some((layers, _)) if old.is_thin_snow() && block.stands_in_snow() => self.bury(p, layers),
+            _ if !block.stands_in_snow() => self.bury(p, 0),
+            _ => {}
+        }
+        let pos = ChunkPos::of_block(p.x, p.z);
+        if let Some(saved) = self.changes.get_mut(&pos).and_then(|c| c.get_mut(&p)) {
+            *saved = block;
+        }
+        if let Some(chunk) = self.chunks.get_mut(&pos) {
+            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+        }
+        self.log_change(p, old.lit_differently(block));
+        self.drop_grass_top(p);
+        self.lower_sticks(p);
+    }
+}
+
+impl Sim {
+    pub(crate) fn tick_trees(&mut self) {
+        let animals = self.animals.all.iter().map(|a| a.pos);
+        self.world.bodies.clear();
+        self.world
+            .bodies
+            .extend(std::iter::once(self.player.pos).chain(animals).chain(self.sleds.iter().map(|s| s.pos)));
+        self.world.tend_some();
+    }
+
+    /// Take away all the trees within so many blocks, for screenshots and tests.
+    pub fn clear_trees(&mut self, x: i32, z: i32, reach: i32) {
+        self.world.prepare(x, z);
+        let now = steps(self.time);
+        for pos in ChunkPos::of_block(x, z).within(2) {
+            self.world.tended.entry(pos).or_insert(now);
+        }
+        let mut trees = self.world.trees_around(x, z, reach);
+        trees.extend(self.world.tree_in(x, z).filter(|t| self.world.stands(t)));
+        for tree in trees.iter().filter(|t| (t.x - x).pow(2) + (t.z - z).pow(2) <= reach * reach) {
+            self.fell(tree);
+        }
+        self.falling_trees.clear();
+        self.noises.clear();
+    }
+
+    /// Have a tree of that kind grow here at once, for screenshots and tests. Returns whether it has room.
+    pub fn grow_at(&mut self, ground: IVec3, sapling: Block, stage: Stage) -> bool {
+        let world = &mut self.world;
+        world.grow_block(ground + IVec3::Y, sapling);
+        world.plant(ground + IVec3::Y, sapling);
+        for next in [Stage::Young, Stage::Full].into_iter().filter(|s| *s <= stage) {
+            let Some(from) = world.growing_in(ground.x, ground.z).copied() else { return false };
+            let to = Growing { stage: next, age: from.age_at(world.seed(), next), ..from };
+            if !world.has_room(&from, &to) {
+                return false;
+            }
+            world.become_tree(&from, to);
+        }
+        true
+    }
+
+    /// The stage of the tree that grew in a column, if one did.
+    pub fn stage_at(&self, x: i32, z: i32) -> Option<Stage> {
+        self.world.growing_in(x, z).map(|g| g.stage)
+    }
+}

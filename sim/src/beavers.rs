@@ -2,8 +2,7 @@
 
 use crate::animals::{Animal, Random};
 use crate::fish;
-use crate::generate::{self};
-use crate::{Block, TICK, World};
+use crate::{Block, Land, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -34,13 +33,13 @@ fn ways() -> impl Iterator<Item = f32> {
 }
 
 /// Whether they live in a column: by water that's deep enough not to freeze to the bottom.
-pub(crate) fn is_shore(seed: u32, x: i32, z: i32) -> bool {
+pub(crate) fn is_shore(land: &Land, x: i32, z: i32) -> bool {
     let around = ways().step_by(2).flat_map(|way| [SHORE / 2.0, SHORE].map(|far| (ahead(way) * far).as_ivec3()));
     let (mut wet, mut dry) = (false, false);
     for p in around.chain([IVec3::ZERO]) {
         let (x, z) = (x + p.x, z + p.z);
-        wet |= fish::is_deep(seed, x, z);
-        dry |= !generate::is_wet(seed, x, z);
+        wet |= fish::is_deep(land, x, z);
+        dry |= !land.is_wet(x, z);
         if wet && dry {
             return true;
         }
@@ -49,10 +48,10 @@ pub(crate) fn is_shore(seed: u32, x: i32, z: i32) -> bool {
 }
 
 /// How much shore there is in a square this wide: 1 if it's a lot.
-pub(crate) fn shore(seed: u32, x: i32, z: i32, width: i32) -> f32 {
+pub(crate) fn shore(land: &Land, x: i32, z: i32, width: i32) -> f32 {
     let count = width / EVERY;
     let wet: Vec<bool> = (0..count * count)
-        .map(|i| fish::is_deep(seed, x + i / count * EVERY + EVERY / 2, z + i % count * EVERY + EVERY / 2))
+        .map(|i| fish::is_deep(land, x + i / count * EVERY + EVERY / 2, z + i % count * EVERY + EVERY / 2))
         .collect();
     let at = |x: i32, z: i32| wet[(x * count + z) as usize];
     let differ = |x: i32, z: i32| {
@@ -66,7 +65,7 @@ impl World {
     /// Whether there's a lake or river in a column, also if it's frozen.
     fn is_lake(&self, p: Vec3) -> bool {
         let p = p.floor().as_ivec3();
-        let top = p.with_y(self.level(p.x, p.z));
+        let top = p.with_y(self.water_top(p.x, p.z));
         self.at(top).is_some_and(|b| b.is_water() || b.is_ice())
     }
 
@@ -79,7 +78,7 @@ impl World {
     /// Somewhere for a beaver to swim, in a column.
     pub fn place_to_float(&self, at: Vec2) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
-        let p = IVec3::new(x, self.level(x, z), z);
+        let p = IVec3::new(x, self.water_top(x, z), z);
         let wet = self.at(p).is_some_and(Block::is_water);
         wet.then(|| p.as_vec3() + Vec3::new(0.5, FLOATS, 0.5))
     }
@@ -89,7 +88,7 @@ impl Animal {
     /// How fast it goes up in water, where it's in this cell.
     pub(crate) fn float(&self, world: &World, cell: IVec3) -> f32 {
         let under = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
-        let level = if under { f32::INFINITY } else { cell.y as f32 + FLOATS };
+        let level = if under { f32::INFINITY } else { cell.y as f32 + world.fill(cell) - crate::water::FULL + FLOATS };
         ((level - self.pos.y) * 5.0).clamp(-1.5, 1.5)
     }
 

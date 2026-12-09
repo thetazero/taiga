@@ -57,6 +57,8 @@ fn walks_up_and_down_stairs() {
     for turns in 0..4 {
         let mut sim = settled(1);
         sim.animals.spawning = false;
+        // It may be dug into a river.
+        sim.flows = false;
         let feet = sim.player.pos.floor().as_ivec3();
         for (x, z) in (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z))) {
             for y in -3..12 {
@@ -251,7 +253,11 @@ fn get_out_of_water((seed, snow, raised): (u32, f32, bool)) {
                     let above = |dx, dz| generate::ground(seed, x + dx, z + dz) - generate::level(seed, x, z);
                     // Nor where snow drifts against higher ground, or the bank is raised besides.
                     let no_drifts = || (-3..=3).all(|x| (-3..=3).all(|z| above(dx + x, dz + z) <= 1));
-                    above(dx, dz) <= i32::from(!raised) && (snow == 0.0 || no_drifts())
+                    // Nor behind a tree.
+                    let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
+                    let tree = generate::tree(seed, cell(x + dx), cell(z + dz));
+                    let in_the_way = tree.is_some_and(|t| (t.x, t.z) == (x + dx, z + dz));
+                    !in_the_way && above(dx, dz) <= i32::from(!raised) && (snow == 0.0 || no_drifts())
                 };
                 water_in_area(x, z) && !water_in_area(x + dx, z + dz) && low()
             };

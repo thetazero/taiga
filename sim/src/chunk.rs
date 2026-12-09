@@ -45,8 +45,10 @@ impl ChunkPos {
 #[derive(Clone)]
 pub struct Chunk {
     blocks: Box<[Block]>,
-    /// As `generate::level`.
+    /// As `level`.
     levels: Box<[u8]>,
+    /// The columns of big lakes, as they were generated: a bit for each z, by x.
+    lakes: [u16; SIZE as usize],
 }
 
 impl Default for Chunk {
@@ -54,11 +56,24 @@ impl Default for Chunk {
         Self {
             blocks: vec![Block::Air; (SIZE * SIZE * HEIGHT) as usize].into(),
             levels: vec![WATER_LEVEL as u8; (SIZE * SIZE) as usize].into(),
+            lakes: [0; SIZE as usize],
         }
     }
 }
 
 impl Chunk {
+    pub(crate) fn new(blocks: Box<[Block]>, levels: Box<[u8]>) -> Self {
+        Self { blocks, levels, lakes: [0; SIZE as usize] }
+    }
+
+    pub(crate) fn blocks(&self) -> &[Block] {
+        &self.blocks
+    }
+
+    pub(crate) fn levels(&self) -> &[u8] {
+        &self.levels
+    }
+
     fn index(x: i32, y: i32, z: i32) -> usize {
         debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
         ((x * SIZE + z) * HEIGHT + y) as usize
@@ -69,13 +84,33 @@ impl Chunk {
         self.blocks[Self::index(x, y, z)]
     }
 
-    /// The y of the highest block of the water in a column as it was generated, or of water close by.
+    /// The y of the highest block of the water in a column, frozen or not. If there's none, of what there was, or of
+    /// water close by.
     pub fn level(&self, x: i32, z: i32) -> i32 {
         self.levels[(x * SIZE + z) as usize].into()
     }
 
     pub(crate) fn set_level(&mut self, x: i32, z: i32, y: i32) {
         self.levels[(x * SIZE + z) as usize] = y as u8;
+    }
+
+    /// Note which columns are of big lakes.
+    pub(crate) fn find_lakes(&mut self) {
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            if self.level(x, z) == WATER_LEVEL && self.get(x, WATER_LEVEL, z) == Block::Water {
+                self.lakes[x as usize] |= 1 << z;
+            }
+        }
+    }
+
+    pub(crate) fn is_lake(&self, x: i32, z: i32) -> bool {
+        self.lakes[x as usize] >> z & 1 == 1
+    }
+
+    /// The y of the topmost water in a column, frozen or not, or where there'd be some as generated.
+    pub fn water_top(&self, x: i32, z: i32) -> i32 {
+        let top = self.column(x, z).iter().rposition(|b| b.is_wet());
+        top.map_or_else(|| self.level(x, z), |y| y as i32)
     }
 
     /// The highest there is.
@@ -90,7 +125,20 @@ impl Chunk {
     }
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, block: Block) {
-        self.blocks[Self::index(x, y, z)] = block;
+        let i = Self::index(x, y, z);
+        let before = std::mem::replace(&mut self.blocks[i], block);
+        let is_wet = |b: Block| b.is_water() || b.is_ice();
+        if is_wet(block) != is_wet(before) {
+            let level = self.level(x, z);
+            if is_wet(block) && (y > level || !is_wet(self.get(x, level, z))) {
+                self.set_level(x, z, y);
+            } else if is_wet(before)
+                && y == level
+                && let Some(y) = (0..y).rev().find(|&y| is_wet(self.get(x, y, z)))
+            {
+                self.set_level(x, z, y);
+            }
+        }
     }
 
     /// The y of the highest block in a column that isn't air or water.
