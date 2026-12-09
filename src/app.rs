@@ -320,7 +320,7 @@ impl App {
     }
 
     /// Things are moved by clicking on them and then on another slot, or by dragging them there.
-    /// Shift-clicking moves them at once, between the hotbar and the rest.
+    /// Shift-clicking moves them at once, between the hotbar and the rest, or puts clothes on or takes them off.
     fn click_inventory(&mut self, pressed: bool) {
         let layout = self.layout();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };

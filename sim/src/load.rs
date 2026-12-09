@@ -35,6 +35,10 @@ impl Item {
             Item::Sled => 5.0,
             Item::Hide | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
             Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
+            // As much as the leather that it's made of.
+            Item::LeatherHat | Item::LeatherBoots => 0.05,
+            Item::LeatherTrousers => 0.1,
+            Item::LeatherCoat => 0.15,
             Item::Stick => 0.05,
             Item::Berries | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
             Item::DriedMushroom | Item::DriedBerries | Item::DriedGrain | Item::Fiber | Item::BirchBark => 0.01,

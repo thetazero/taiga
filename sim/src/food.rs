@@ -261,7 +261,7 @@ impl Stored {
     fn add_wear(&mut self, uses: u32) {
         let Some(durability) = self.item.durability() else { return };
         let mut worn = uses;
-        if !self.item.is_tool() {
+        if !self.item.is_single() {
             worn += self.take_wear();
             if worn >= durability {
                 worn -= durability;
@@ -286,7 +286,7 @@ impl Stored {
         for &uses in &self.worn {
             pile.add(Batch { rot: uses as f32 / durability as f32, count: 1 });
         }
-        if self.item.is_tool() {
+        if self.item.is_single() {
             pile.add(Batch { rot: 0.0, count: self.pile.count().saturating_sub(self.worn.len() as u32) });
         }
         pile
@@ -440,7 +440,7 @@ impl Sim {
         let room = if on_rack { RACK_HOLDS.saturating_sub(stored.pile.count()) } else { stored.room() };
         if room > 0 {
             let worn = self.inventory.take_wear(held);
-            for batch in self.inventory.take_food(held, if held.is_tool() { 1 } else { room }) {
+            for batch in self.inventory.take_food(held, if held.is_single() { 1 } else { room }) {
                 stored.add(batch);
             }
             stored.add_wear(worn);
@@ -473,7 +473,7 @@ impl Sim {
     /// Take this much out of a crate or off a rack, and all that's gone bad. Tools are taken one by one. Returns whether there was any.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
         let Some(mut stored) = self.take_all(holder) else { return false };
-        let count = if stored.item.is_tool() { 1 } else { count };
+        let count = if stored.item.is_single() { 1 } else { count };
         // The bad food is the oldest, so it comes out first.
         let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
         let (item, worn) = (stored.item, stored.take_wear());
@@ -493,7 +493,7 @@ impl Sim {
         let from = p.as_vec3() + 0.5;
         for batch in stored.pile.batches().to_vec() {
             // Tools each by themselves, as worn as they are.
-            let (times, count) = if stored.item.is_tool() { (batch.count, 1) } else { (1, batch.count) };
+            let (times, count) = if stored.item.is_single() { (batch.count, 1) } else { (1, batch.count) };
             for _ in 0..times {
                 let worn = stored.take_wear();
                 self.drop_worn(stored.item, Batch { count, ..batch }, worn, from);
