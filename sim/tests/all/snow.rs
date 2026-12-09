@@ -28,6 +28,8 @@ fn flat() -> (Sim, IVec3) {
     let mut sim = Sim::new(1, 4);
     sim.animals.spawning = false;
     sim.collapses = false;
+    // It may be dug into a river.
+    sim.flows = false;
     let middle = sim.player.pos.floor().as_ivec3();
     for x in -12..=12 {
         for z in -12..=12 {
@@ -241,6 +243,7 @@ fn snow_is_saved() {
         sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
     }
     let mut loaded = Sim::load(&sim.save(), 4).unwrap();
+    loaded.flows = false;
     run(&mut loaded, 200);
     for (x, z) in (-12..12).flat_map(|x| (-12..12).map(move |z| (x, z))) {
         let p = middle + IVec3::new(x, 0, z);

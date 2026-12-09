@@ -500,6 +500,7 @@ impl World {
             above.y += 1;
         }
         self.log_change(p, here.lit_differently(block));
+        self.touch_water(p, Some(here), block);
     }
 
     /// Put a lodge, its pile and its stumps into the world, or change them.

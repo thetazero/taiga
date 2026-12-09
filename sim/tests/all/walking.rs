@@ -57,6 +57,8 @@ fn walks_up_and_down_stairs() {
     for turns in 0..4 {
         let mut sim = settled(1);
         sim.animals.spawning = false;
+        // It may be dug into a river.
+        sim.flows = false;
         let feet = sim.player.pos.floor().as_ivec3();
         for (x, z) in (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z))) {
             for y in -3..12 {

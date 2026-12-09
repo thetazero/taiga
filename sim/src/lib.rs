@@ -47,7 +47,7 @@ pub mod structure;
 pub mod torches;
 mod trees;
 pub mod vitals;
-mod water;
+pub mod water;
 pub mod world;
 
 pub use animals::{Animal, Animals};
@@ -132,6 +132,8 @@ pub struct Sim {
     last_fall: Option<(IVec3, f64)>,
     /// Whether things fall if they aren't held up well enough.
     pub collapses: bool,
+    /// Whether water flows.
+    pub flows: bool,
     /// How many winters the player got through.
     pub winters: u32,
     /// Whether they only just did. Time stands still until they `carry_on`.
@@ -191,6 +193,7 @@ impl Sim {
             creaks: Vec::new(),
             last_fall: None,
             collapses: true,
+            flows: true,
             winters: 0,
             won: false,
             death: None,
@@ -249,6 +252,9 @@ impl Sim {
         let fell_to_death = self.land();
         self.hear_steps(falling, input.run);
         self.world.stream(ChunkPos::containing(self.player.pos));
+        if self.flows {
+            self.world.tick_water(ChunkPos::containing(self.player.pos), self.ticks);
+        }
         self.drop_sticks();
         self.tick_trees();
         self.tread();

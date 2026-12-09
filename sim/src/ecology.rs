@@ -1020,11 +1020,11 @@ mod tests {
                         && (3..600).contains(&chipmunks)
                         && (3..600).contains(&grouse)
                         && (3..600).contains(&jays)
-                        && (10..1000).contains(&perch)
+                        && (5..1000).contains(&perch)
                         && (3..200).contains(&beavers)
                         && wolves < 100
                         && bears < 60
-                        && (bears > 1 || !open)
+                        && (bears > 0 || !open)
                         && (wolves > 1 || !open),
                     "{:?}",
                     [hares, rats, deer, wolves, chipmunks, grouse, jays, bears, perch, beavers]

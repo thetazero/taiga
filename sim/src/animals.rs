@@ -436,7 +436,7 @@ impl Animal {
             return;
         }
         self.climb_out(world);
-        let swimming = world.at(cell).is_some_and(Block::is_water);
+        let swimming = world.is_in_water(self.pos + Vec3::Y * 0.3);
         let layers = [self.pos, self.pos - Vec3::Y * 0.1]
             .iter()
             .find_map(|p| world.snow_at(p.floor().as_ivec3()).filter(|s| !s.1))
@@ -450,7 +450,7 @@ impl Animal {
             1.0 - self.kind.slowed() * layers
         };
         let blend = 1.0 - (-TICK * if self.on_ground { 12.0 } else { 6.0 }).exp();
-        let change = (wanted * slow - self.velocity) * blend;
+        let change = (wanted * slow + world.current(self.pos + Vec3::Y * 0.15) - self.velocity) * blend;
         self.velocity += change.with_y(0.0);
         if self.blocked && may_jump && (self.on_ground || swimming) {
             self.velocity.y = self.kind.jump_speed();

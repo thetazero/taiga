@@ -39,7 +39,7 @@ impl World {
     /// Somewhere for a fish to be, in a column.
     pub(crate) fn place_to_swim(&self, at: Vec2, random: &mut Random) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
-        let level = self.level(x, z);
+        let level = self.water_top(x, z);
         let wet = |y: &i32| self.block(x, *y, z).is_some_and(Block::is_water);
         // Under the ice.
         let bottom = (0..=level).rev().skip_while(|y| !wet(y)).take_while(wet).last()?;
@@ -118,7 +118,7 @@ impl Sim {
 
         let cell = middle.floor().as_ivec3();
         let wet = |y: &i32| world.at(cell.with_y(*y)).is_some_and(Block::is_water);
-        let level = world.level(cell.x, cell.z);
+        let level = world.water_top(cell.x, cell.z);
         let bottom = (0..cell.y).rev().take_while(wet).last().unwrap_or(cell.y) as f32;
         let top = (cell.y + 1..=level).take_while(wet).last().unwrap_or(cell.y);
         let room = if top == level { SURFACE } else { 0.5 };

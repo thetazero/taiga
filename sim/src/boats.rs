@@ -61,8 +61,6 @@ const STROKE: f32 = 1.3;
 const TAKES: f32 = 0.5;
 /// How far it can be from a crate that's loaded into it, and from where one is unloaded.
 const LOADS_FROM: f32 = 4.0;
-/// How far the top of water is above the bottom of its block.
-const SURFACE: f32 = 0.875;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hull {
@@ -346,7 +344,7 @@ impl Boat {
             let p = (self.pos + turn * Vec3::Z * self.along(i) + Vec3::Y * 0.05).floor().as_ivec3();
             let start = [p, p - IVec3::Y].into_iter().find(|&p| is_water(p))?;
             let top = (start.y..).take_while(|&y| is_water(start.with_y(y))).last()?;
-            Some(top as f32 + SURFACE)
+            Some(top as f32 + world.fill(start.with_y(top)))
         };
         let tops: Vec<f32> = (0..self.len()).filter_map(top).collect();
         let highest = tops.iter().copied().max_by(f32::total_cmp)?;
