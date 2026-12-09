@@ -15,7 +15,7 @@ struct Globals {
     // The color of daylight now, and how thick the snow or rain in the air is.
     daylight: vec4f,
     // How far along ripples are, in seconds, in x; how much of their leaves birches and larches have dropped in y,
-    // and the texture that does in z, with bare twigs after it; how far up and down is seen, as a tangent, in w.
+    // and the texture that does in z, with bare twigs after it; how far up and down hands are seen, as a tangent, in w.
     ripples_and_leaves: vec4f,
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,

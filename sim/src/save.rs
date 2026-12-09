@@ -1,6 +1,7 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
 use crate::animals::{Animal, KILLED_BY_BEAR, KILLED_BY_WOLVES, Kind};
+use crate::boats::{Boat, Dragged, Fitting, Hull, Section, WIDEST};
 use crate::burrows::Burrow;
 use crate::chunk::SIZE;
 use crate::climate::YEAR;
@@ -106,6 +107,35 @@ impl Sim {
                 for worn in &stored.worn {
                     line(format_args!("sled_worn {i} {worn}"));
                 }
+            }
+        }
+        for b in &self.boats {
+            let (p, dragged) = (b.pos, b.dragged.map_or(0, |d| if d == Dragged::ByBow { 1 } else { 2 }));
+            line(format_args!("boat {} {} {} {} {dragged} {}", p.x, p.y, p.z, b.yaw, b.water));
+            for s in &b.sections {
+                line(format_args!("boat_section {} {}", s.width, s.hull.map_or("-", Hull::name)));
+                for (n, fitting) in s.room.iter().enumerate() {
+                    let loaded = match fitting {
+                        None => continue,
+                        Some(Fitting::Seat) => {
+                            line(format_args!("boat_seat {n}"));
+                            continue;
+                        }
+                        Some(Fitting::Crate(loaded)) => loaded,
+                    };
+                    line(format_args!("boat_crate {n}"));
+                    let Some(stored) = &loaded.stored else { continue };
+                    let room = stored.room.map_or("-".into(), |t| t.to_string());
+                    for b in stored.pile.batches() {
+                        line(format_args!("boat_stored {n} {room} {} {} {}", b.rot, b.count, stored.item.name()));
+                    }
+                    for worn in &stored.worn {
+                        line(format_args!("boat_worn {n} {worn}"));
+                    }
+                }
+            }
+            if let Some((s, n)) = b.rower {
+                line(format_args!("boat_rower {s} {n}"));
             }
         }
         for d in &self.drops {
@@ -469,6 +499,58 @@ impl Sim {
                 let stored = loaded.stored.as_mut()?;
                 let durability = stored.item.durability()?;
                 stored.worn.push(worn.parse().ok().filter(|&n| n < durability)?);
+            }
+            "boat" => {
+                let [x, y, z, yaw, dragged, water] = numbers(rest)?[..] else { return None };
+                let dragged = match dragged as u8 {
+                    0 => None,
+                    1 => Some(Dragged::ByBow),
+                    _ => Some(Dragged::ByStern),
+                };
+                self.boats.push(Boat { dragged, water, ..Boat::at(Vec3::new(x, y, z), yaw) });
+            }
+            // Of the last boat.
+            "boat_section" => {
+                let (width, hull) = rest.split_once(' ')?;
+                let width = width.parse().ok().filter(|&w| w <= WIDEST)?;
+                let hull = if hull == "-" { None } else { Some(Hull::ALL.into_iter().find(|h| h.name() == hull)?) };
+                self.boats.last_mut()?.sections.push(Section { width, hull, ..Section::default() });
+            }
+            // In its last section.
+            "boat_seat" | "boat_crate" => {
+                let n: usize = rest.parse().ok()?;
+                let fitting = if kind == "boat_seat" { Fitting::Seat } else { Fitting::Crate(Loaded::default()) };
+                *self.boats.last_mut()?.sections.last_mut()?.room.get_mut(n)? = Some(fitting);
+            }
+            "boat_stored" => {
+                let [n, room, rest] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
+                let room = if room == "-" { None } else { Some(numbers(room)?[0]) };
+                let (batch, item) = batch(rest)?;
+                let boat = self.boats.last_mut()?;
+                let loaded = boat.loaded_mut(boat.len().checked_sub(1)?, n.parse().ok()?)?;
+                let stored = loaded.stored.get_or_insert_with(|| Stored { room, ..Stored::new(item) });
+                if stored.item != item {
+                    return None;
+                }
+                stored.pile.add(batch);
+            }
+            "boat_worn" => {
+                let (n, worn) = rest.split_once(' ')?;
+                let boat = self.boats.last_mut()?;
+                let loaded = boat.loaded_mut(boat.len().checked_sub(1)?, n.parse().ok()?)?;
+                let stored = loaded.stored.as_mut()?;
+                let durability = stored.item.durability()?;
+                stored.worn.push(worn.parse().ok().filter(|&n| n < durability)?);
+            }
+            "boat_rower" => {
+                let (s, n) = rest.split_once(' ')?;
+                let seat: (usize, usize) = (s.parse().ok()?, n.parse().ok()?);
+                let boat = self.boats.last_mut()?;
+                if boat.sections.get(seat.0)?.room.get(seat.1)? != &Some(Fitting::Seat) {
+                    return None;
+                }
+                boat.rower = Some(seat);
+                self.player.seated = true;
             }
             "dropped" => {
                 let [x, y, z, rot, count, name] = rest.splitn(6, ' ').collect::<Vec<_>>()[..] else { return None };

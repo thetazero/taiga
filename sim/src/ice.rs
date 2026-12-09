@@ -286,7 +286,7 @@ impl Sim {
     pub(crate) fn fall_through_ice(&mut self) {
         let moves = |s: &&Sled| s.falling > 1.0 || (s.pos - s.previous_pos).with_y(0.0) != Vec3::ZERO;
         let sleds = self.sleds.iter().filter(moves).map(Sled::body);
-        let bodies: Vec<_> = sleds.chain([self.player.body()]).collect();
+        let bodies: Vec<_> = sleds.chain((!self.player.seated).then(|| self.player.body())).collect();
         for body in bodies {
             let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
             for p in surface_under(&self.world, &body) {

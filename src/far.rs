@@ -12,8 +12,8 @@ use taiga_sim::chunk::HEIGHT;
 use taiga_sim::generate::{Species, TREE_CELL};
 use taiga_sim::{Block, ChunkPos, Land};
 
-/// How far you can see, in blocks.
-pub const DISTANCE: f32 = 4096.0;
+/// How far you can see at most, in blocks.
+pub const MAX_DISTANCE: f32 = 4096.0;
 /// Cells along the side of a tile.
 const CELLS: i32 = 64;
 /// Width of the cells of the finest tiles, in blocks: as wide as a tree's, so each can show its tree.
@@ -83,14 +83,14 @@ impl TilePos {
         self.level > 0 && self.distance(from) < SPLIT * self.width() as f32
     }
 
-    /// The tiles that cover everything in sight.
-    fn roots(from: Vec2) -> Vec<Self> {
+    /// The tiles that cover everything within this distance.
+    fn roots(from: Vec2, distance: f32) -> Vec<Self> {
         let level = COARSEST_LEVEL;
         let width = (CELLS * (FINEST << level)) as f32;
-        let range = |v: f32| ((v - DISTANCE) / width).floor() as i32..=((v + DISTANCE) / width).floor() as i32;
+        let range = |v: f32| ((v - distance) / width).floor() as i32..=((v + distance) / width).floor() as i32;
         range(from.x)
             .flat_map(|x| range(from.y).map(move |z| Self { level, x, z }))
-            .filter(|tile| tile.distance(from) < DISTANCE)
+            .filter(|tile| tile.distance(from) < distance)
             .collect()
     }
 
@@ -114,6 +114,8 @@ pub struct Far<T> {
     requests: Sender<TilePos>,
     made: Receiver<(TilePos, Vec<Vertex>)>,
     center: Option<ChunkPos>,
+    /// How far there are any, in blocks.
+    distance: f32,
     /// What there should be, nearest first.
     wanted: Vec<TilePos>,
     /// What there is to draw for now: covers everything once, as finely as it can.
@@ -145,19 +147,21 @@ impl<T> Far<T> {
             requests,
             made,
             center: None,
+            distance: MAX_DISTANCE,
             wanted: Vec::new(),
             shown: Vec::new(),
         }
     }
 
-    /// Catch up with where the player is. Doesn't block.
-    pub fn update(&mut self, center: ChunkPos, mut upload: impl FnMut(&[Vertex]) -> T) {
+    /// Catch up with where the player is, and how far they see. Doesn't block.
+    pub fn update(&mut self, center: ChunkPos, distance: f32, mut upload: impl FnMut(&[Vertex]) -> T) {
         let from = Vec2::new(center.x as f32 + 0.5, center.z as f32 + 0.5) * taiga_sim::chunk::SIZE as f32;
-        let mut changed = self.center != Some(center);
+        let mut changed = self.center != Some(center) || self.distance != distance;
         if changed {
             self.center = Some(center);
+            self.distance = distance;
             self.wanted.clear();
-            for root in TilePos::roots(from) {
+            for root in TilePos::roots(from, distance) {
                 root.add_wanted(from, &mut self.wanted);
             }
             self.wanted.sort_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
@@ -186,9 +190,11 @@ impl<T> Far<T> {
         }
         if changed {
             let mut shown = Vec::new();
-            for root in TilePos::roots(from) {
+            for root in TilePos::roots(from, distance) {
                 self.show(root, from, &mut shown);
             }
+            // Those are big: much of one can be out of sight.
+            shown.retain(|tile| tile.distance(from) < distance);
             self.shown = shown;
             let keep: HashSet<_> = self.wanted.iter().chain(&self.shown).copied().collect();
             self.tiles.retain(|pos, _| keep.contains(pos));
@@ -422,14 +428,14 @@ mod tests {
             let center = ChunkPos::new(step * 7, step * 3);
             let from = Vec2::new(center.x as f32 + 0.5, center.z as f32 + 0.5) * 16.0;
             let mut wanted = Vec::new();
-            TilePos::roots(from).iter().for_each(|root| root.add_wanted(from, &mut wanted));
+            TilePos::roots(from, MAX_DISTANCE).iter().for_each(|root| root.add_wanted(from, &mut wanted));
             // Only some of what's wanted gets made before moving on.
             for (i, &tile) in wanted.iter().enumerate() {
                 if step == 0 || (i as i32 + step) % 3 == 0 {
                     far.tiles.insert(tile, ());
                 }
             }
-            for root in TilePos::roots(from) {
+            for root in TilePos::roots(from, MAX_DISTANCE) {
                 let mut shown = Vec::new();
                 let covered = far.show(root, from, &mut shown);
                 let total: i64 = shown.iter().map(area).sum();
