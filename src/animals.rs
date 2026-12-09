@@ -301,7 +301,7 @@ fn wing(kind: Kind) -> Option<Wing> {
 /// Where the animals are, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for animal in &sim.animals.all {
+    for animal in sim.animals.all.iter().filter(|a| !sim.world.is_under_snow(a)) {
         paint_one(&mut out, sim, lights, animal, t);
     }
     out

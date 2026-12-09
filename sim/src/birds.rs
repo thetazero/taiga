@@ -1,9 +1,10 @@
-//! Birds: they fly up into trees, to sleep and from whatever scares them, and come down to eat.
+//! Birds: they fly up into trees, to sleep and from whatever scares them, and come down to eat. On cold nights,
+//! grouse sleep under the snow.
 
 use crate::animals::{Animal, FEARS_WOLF, Kind, RESTLESS, Random};
 use crate::body::GAP;
 use crate::chunk::SIZE;
-use crate::{ChunkPos, Sim, Sound, TICK, World};
+use crate::{ChunkPos, Material, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
 /// How far it flies, in blocks: the least and the most, and the same if it's scared.
@@ -30,6 +31,13 @@ const CONTENT: f32 = 0.9;
 const LEFT_BEHIND: f32 = 12.0;
 /// Seconds between the calls of a bird.
 const CALLS: (f32, f32) = (10.0, 45.0);
+/// Grouse sleep under the snow when it's colder than this, in °C.
+const COLD: f32 = -5.0;
+/// How far under the top of the snow they are, in blocks: it has to be that deep.
+const UNDER: f32 = 0.75;
+/// How near the player and wolves make them burst out, in blocks, and how near the player they don't go to sleep.
+const BURSTS: f32 = 4.0;
+const SHUNS: f32 = 10.0;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Flight {
@@ -67,6 +75,56 @@ impl World {
         (is_tree && tall && !self.is_placed(IVec3::new(x, on, z))).then(|| Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5))
     }
 
+    /// The top of the loose snow in a column, if it's deep enough for a grouse to sleep in.
+    fn snow_bed(&self, at: Vec2) -> Option<Vec3> {
+        let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
+        let mut p = IVec3::new(x, self.ground(x, z)? + 1, z);
+        let mut depth = 0;
+        loop {
+            let soft = self.at(p).is_some_and(|b| b.lying_snow().is_some() || b.is_plant());
+            let layers = match self.snow_at(p) {
+                Some((_, true)) => return None,
+                Some((layers, false)) if soft => layers,
+                _ => 0,
+            };
+            depth += layers;
+            if layers < 8 {
+                break;
+            }
+            p.y += 1;
+        }
+        let deep = f32::from(depth) / 8.0;
+        let top = (p.y - i32::from(depth / 8)) as f32 + deep;
+        let free = !self.stops_birds(p) && !self.stops_birds(p + IVec3::Y);
+        (deep >= UNDER && free).then(|| Vec3::new(x as f32 + 0.5, top, z as f32 + 0.5))
+    }
+
+    /// The same, near a bird, and away from the player.
+    pub(crate) fn snow_bed_near(&self, pos: Vec3, player: Vec3, random: &mut Random) -> Option<Vec3> {
+        (0..PLACES).find_map(|_| {
+            let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
+            let at = Vec2::new(pos.x, pos.z) + way * random.between(0.0, FLIES.1);
+            self.snow_bed(at).filter(|bed| bed.distance(player) > SHUNS)
+        })
+    }
+
+    /// Whether an animal sleeps under the snow, out of sight.
+    pub fn is_under_snow(&self, animal: &Animal) -> bool {
+        if animal.kind != Kind::Grouse || !animal.asleep || animal.is_dead() {
+            return false;
+        }
+        let feet = animal.pos.floor().as_ivec3();
+        let mut top = feet.y as f32;
+        for y in feet.y..=feet.y + 1 {
+            let layers = self.snow_at(feet.with_y(y)).map_or(0, |s| s.0);
+            top += f32::from(layers) / 8.0;
+            if layers < 8 {
+                break;
+            }
+        }
+        top > animal.pos.y + animal.size().1
+    }
+
     /// Somewhere for a bird to go, in a tree or on the ground, and away from something if need be.
     pub(crate) fn landing(&self, pos: Vec3, from: Option<Vec3>, in_tree: bool, random: &mut Random) -> Option<Vec3> {
         let (least, most) = if from.is_some() { FLEES } else { FLIES };
@@ -82,6 +140,13 @@ impl World {
 }
 
 impl Animal {
+    /// Go to sleep under the snow, whose top this is.
+    pub(crate) fn dive(&mut self, top: Vec3) {
+        self.previous_pos = self.pos;
+        self.pos = top - Vec3::Y * (UNDER - GAP);
+        (self.velocity, self.airborne, self.asleep) = (Vec3::ZERO, 0.0, true);
+    }
+
     /// Fly for a tick.
     fn fly(&mut self, world: &World, flight: Flight) {
         self.previous_pos = self.pos;
@@ -131,7 +196,9 @@ impl Sim {
             to = to.or_else(|| self.world.landing(bird.pos, from, !in_tree, random));
         }
         let Some(to) = to else { return false };
-        self.fly_to(bird, to, in_tree);
+        let (least, most) = if in_tree { SITS } else { FEEDS };
+        let stays = random.between(least, most);
+        self.fly_to(bird, to, stays);
         true
     }
 
@@ -143,21 +210,54 @@ impl Sim {
         if to.distance(mother) >= bird.pos.distance(mother) {
             return false;
         }
-        self.fly_to(bird, to, in_tree);
+        let (least, most) = if in_tree { SITS } else { FEEDS };
+        let stays = self.animals.random.between(least, most);
+        self.fly_to(bird, to, stays);
         true
     }
 
-    fn fly_to(&mut self, bird: &mut Animal, to: Vec3, in_tree: bool) {
-        let random = &mut self.animals.random;
+    /// Set off to a point, and stay there for some seconds.
+    fn fly_to(&mut self, bird: &mut Animal, to: Vec3, stays: f32) {
+        if self.world.is_under_snow(bird) {
+            self.make_noise(Sound::Break(Material::Snow), bird.pos);
+        }
         bird.flight = Some(Flight { to, time: 0.0 });
-        let (least, most) = if in_tree { SITS } else { FEEDS };
-        bird.until_flight = random.between(least, most);
+        bird.until_flight = stays;
         (bird.asleep, bird.fear) = (false, 0.0);
         // Of snow that fell on it.
         bird.climb_out(&self.world);
         bird.velocity.y = 3.0;
         let at = bird.pos;
         self.make_noise(Sound::Wings, at);
+    }
+
+    /// Whether a bird that's tired would sleep under the snow now.
+    pub(crate) fn sleeps_in_snow(&self, bird: &Animal) -> bool {
+        bird.kind == Kind::Grouse && self.weather().outdoors(bird.pos) < COLD
+    }
+
+    /// Go to sleep under the snow, if it's cold, and deep enough somewhere near. Returns whether it's busy with that.
+    fn turn_in_under_snow(&mut self, bird: &mut Animal, aloft: bool) -> bool {
+        if bird.asleep || !self.sleeps_in_snow(bird) {
+            return false;
+        }
+        let here = Vec2::new(bird.pos.x, bird.pos.z);
+        if !aloft && let Some(top) = self.world.snow_bed(here).filter(|bed| bed.distance(bird.pos) < 1.0) {
+            bird.dive(top);
+            self.make_noise(Sound::Dig(Material::Snow), top);
+            return true;
+        }
+        // If it was just scared, it sits in a tree for a while.
+        bird.until_flight -= TICK;
+        if aloft && bird.until_flight > 0.0 {
+            bird.step(&self.world, Vec3::ZERO, false);
+            return true;
+        }
+        let Some(to) = self.world.snow_bed_near(bird.pos, self.player.pos, &mut self.animals.random) else {
+            return false;
+        };
+        self.fly_to(bird, to, SITS.0);
+        true
     }
 
     /// `noise` is how far off birds that are awake hear the player.
@@ -172,9 +272,14 @@ impl Sim {
         }
         let aloft = self.world.is_aloft(bird.pos);
         let hears = bird.hears();
-        let wolf = wolves.iter().copied().find(|w| !aloft && w.distance(bird.pos) < FEARS_WOLF * hears);
+        let under_snow = self.world.is_under_snow(bird);
+        let (fears_wolf, fears_player) = match under_snow {
+            true => (BURSTS, BURSTS),
+            false => (FEARS_WOLF * hears, noise * hears * bird.kind.wary()),
+        };
+        let wolf = wolves.iter().copied().find(|w| !aloft && w.distance(bird.pos) < fears_wolf);
         let player = self.player.pos;
-        let heard = bird.fear > 0.0 || player.distance(bird.pos) < noise * hears * bird.kind.wary();
+        let heard = bird.fear > 0.0 || player.distance(bird.pos) < fears_player;
         if let Some(from) = wolf.or(heard.then_some(player))
             && self.take_off(bird, Some(from), true)
         {
@@ -182,6 +287,19 @@ impl Sim {
         }
         let tired = bird.food > RESTLESS && bird.kind.sleeps(self.hour(), bird.habit);
         if tired {
+            let scared = wolf.is_some() || heard;
+            if under_snow && !scared {
+                // Without getting out of it.
+                bird.previous_pos = bird.pos;
+                bird.since_hit += TICK;
+                return;
+            }
+            if under_snow {
+                // It has nowhere to fly, so it runs.
+                (bird.asleep, bird.fear) = (false, 3.0);
+            } else if !scared && self.turn_in_under_snow(bird, aloft) {
+                return;
+            }
             if !aloft && !bird.asleep && self.take_off(bird, None, true) {
                 return;
             }
