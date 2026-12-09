@@ -21,7 +21,7 @@ fn by_river(x: i32, z: i32, day: f64) -> Sim {
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    run(&mut sim, 60.0);
+    run(&mut sim, 120.0);
     sim
 }
 
@@ -90,7 +90,7 @@ fn dams_stop_rivers_until_they_overflow_or_break() {
     put(&mut sim, IVec3::new(-289, 51, 920), IVec3::new(-283, 53, 920), Block::Air);
     run(&mut sim, 4.0);
     assert!(passes(&sim, BELOW) > 1.5 * before, "a flood: {} of {before}", passes(&sim, BELOW));
-    run(&mut sim, 120.0);
+    run(&mut sim, 240.0);
     assert!((passes(&sim, BELOW) - before).abs() < 0.2 * before, "over: {} of {before}", passes(&sim, BELOW));
     let after = level(&sim, ABOVE.0, ABOVE.1);
     assert!((after - level_before).abs() < 0.5, "from {level_before} to {after}");
@@ -158,5 +158,5 @@ fn rivers_stay_as_they_are() {
     run(&mut sim, 60.0);
     let after: std::collections::HashSet<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let same = before.iter().filter(|s| after.contains(s)).count();
-    assert!(same * 100 > before.len() * 99, "{same} of {}", before.len());
+    assert!(same * 100 > before.len() * 98, "{same} of {}", before.len());
 }

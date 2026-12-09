@@ -356,6 +356,19 @@ impl Flow {
 /// How much of what's evened out over time is that of the last step.
 const EVENS: f32 = 0.08;
 
+/// What's in any of these ranges, each once.
+fn merged(mut ranges: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f32, f32)> = Vec::new();
+    for (from, to) in ranges {
+        match merged.last_mut().filter(|last| last.1 >= from) {
+            Some(last) => last.1 = last.1.max(to),
+            None => merged.push((from, to)),
+        }
+    }
+    merged
+}
+
 impl World {
     /// Note that a block was changed.
     pub(crate) fn touch_water(&mut self, p: IVec3, before: Option<Block>, after: Block) {
@@ -497,12 +510,19 @@ impl World {
                     for side in SIDES.map(|s| column + s) {
                         if self.is_open_to_lake(side) {
                             self.add_column(flow, side);
+                            self.add_column(flow, column);
                         }
                     }
                 } else if chunk.column(x, z).iter().any(|b| b.is_wet())
                     || (SIDES.iter().any(|&s| self.in_big_lake(column + s)) && self.is_open_to_lake(column))
                 {
                     self.add_column(flow, column);
+                    // Even into a dry one.
+                    for side in SIDES.map(|s| column + s) {
+                        if self.in_big_lake(side) {
+                            self.add_column(flow, side);
+                        }
+                    }
                 }
             }
         }
@@ -520,7 +540,9 @@ impl World {
         }
         let open = |p: IVec3| self.at(p).is_some_and(Block::lets_water_by);
         (0..=WATER_LEVEL).rev().map(|y| IVec3::new(column.x, y, column.y)).filter(|&p| open(p)).any(|p| {
-            SIDES.iter().any(|s| self.in_big_lake(column + *s) && self.at(p + IVec3::new(s.x, 0, s.y)).is_some_and(Block::is_wet))
+            SIDES.iter().any(|s| {
+                self.in_big_lake(column + *s) && self.at(p + IVec3::new(s.x, 0, s.y)).is_some_and(Block::is_wet)
+            })
         })
     }
 
@@ -703,6 +725,7 @@ impl World {
             .map(|pool| (pool.floor as f32, pool.level().min(pool.ceiling as f32)))
             .chain(poured.then_some((p.y as f32, p.y as f32 + FULL)).filter(|_| known))
             .collect();
+        let was = merged(was);
         let lost = self.make_column(flow, column, known.then_some(&was));
         let here = flow.pools_in(column).to_vec();
         for &i in &here {

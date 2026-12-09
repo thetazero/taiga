@@ -165,9 +165,17 @@ fn ponds_fill_holes() {
     for side in [IVec3::X, IVec3::Z, IVec3::NEG_Z] {
         sim.world.set(p + side, Block::Dirt);
     }
-    sim.world.set(p - IVec3::X, Block::Water);
+    sim.player.pos = sim.world.prepare(p.x, p.z);
+    let flow = |sim: &mut Sim| {
+        for _ in 0..60 * 12 {
+            (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+            sim.tick(&Input::default());
+        }
+    };
+    flow(&mut sim);
     sim.world.set(p, Block::Air);
-    assert_eq!(sim.world.at(p), Some(Block::Water));
     sim.world.set(p + IVec3::Y, Block::Air);
+    flow(&mut sim);
+    assert_eq!(sim.world.at(p), Some(Block::Water));
     assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
 }

@@ -102,7 +102,9 @@ fn dry_holes_in_a_save_flood() {
     let save = sim.save();
     let dry = save.replace(&hole("water"), &hole("air"));
     assert_ne!(save, dry);
-    assert_eq!(at(&Sim::load(&dry, 3).unwrap(), p), Block::Water);
+    let mut sim = Sim::load(&dry, 3).unwrap();
+    flow(&mut sim);
+    assert_eq!(at(&sim, p), Block::Water);
 }
 
 /// Where the hole is in one chunk and the water in the next, which isn't loaded at first.
@@ -116,9 +118,10 @@ fn water_goes_on_into_chunks_as_they_load() {
     // Only as far as the hole's chunk.
     sim.world.prepare(p.x + 2 * SIZE, p.z);
     assert_eq!(sim.world.at(p - IVec3::X), None);
-    dig(&mut sim, p);
+    sim.world.set(p, Block::Air);
     assert_eq!(at(&sim, p), Block::Air);
-    sim.world.prepare(p.x, p.z);
+    sim.player.pos = sim.world.prepare(p.x, p.z);
+    flow(&mut sim);
     assert_eq!(at(&sim, p), Block::Water);
 }
 
@@ -129,6 +132,7 @@ fn doors_hold_water_until_opened() {
     dig(&mut sim, p + IVec3::X);
     assert_eq!(at(&sim, p + IVec3::X), Block::Air);
     sim.world.set(p, Block::OpenDoor);
+    flow(&mut sim);
     assert_eq!(at(&sim, p), Block::OpenDoor);
     assert_eq!(at(&sim, p + IVec3::X), Block::Water);
 }

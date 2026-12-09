@@ -356,9 +356,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
                     // Not in the side of what it runs over, which would flicker.
                     pos += out.as_vec3() * 0.004;
                 }
-                if is_bottom
-                    && let Some(down) = into
-                {
+                if is_bottom && let Some(down) = into {
                     pos.y -= down as f32 - water_height(blocks, p + out - IVec3::Y * down, right * r - out);
                 }
                 Lit { shade: face_light, level: blocks.light.get(p + out) }
