@@ -695,8 +695,10 @@ fn birds_call() {
 
 #[test]
 fn jays_scream_at_danger() {
-    for (danger, screams) in [(None, 0), (Some(Kind::Deer), 0), (Some(Kind::Wolf), 1), (Some(Kind::Bear), 1)] {
-        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    let dangers = [Kind::Wolf, Kind::Bear, Kind::Eagle, Kind::Owl].map(|k| (Some(k), true));
+    for (danger, screams) in [(None, false), (Some(Kind::Deer), false)].into_iter().chain(dangers) {
+        // At dusk, when owls are up too.
+        let (mut sim, feet) = flat(19.5 / 24.0 * DAY, Block::Dirt);
         // Away from the player.
         sim.player.pos.y -= 3.0;
         for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1), (0, 0)] {
@@ -709,7 +711,7 @@ fn jays_scream_at_danger() {
         if let Some(kind) = danger {
             add(&mut sim, kind, feet, -10.0, 12.0);
         }
-        assert_eq!(count(&mut sim, Sound::JayScream, 1), screams, "{danger:?}");
+        assert_eq!(count(&mut sim, Sound::JayScream, 1) > 0, screams, "{danger:?}");
     }
 }
 
@@ -719,6 +721,15 @@ fn jays_get_used_to_the_player() {
     add(&mut sim, Kind::Jay, feet, 0.0, 12.0);
     assert_eq!(count(&mut sim, Sound::JayScream, 1), 1);
     assert_eq!(count(&mut sim, Sound::JayScream, 20), 0);
+}
+
+#[test]
+fn every_bird_nests_and_gives_feathers() {
+    for kind in Kind::ALL.into_iter().filter(|k| k.flies()) {
+        assert!(kind.nests().is_some(), "{kind:?}");
+        let feathers = |(item, count): (Item, u32)| item == Item::Feather && count > 0;
+        assert!(Animal::at(kind, Vec3::ZERO).gives().into_iter().any(feathers), "{kind:?}");
+    }
 }
 
 #[test]

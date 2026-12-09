@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
+use taiga_sim::nests::Nest;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Player, Sim, Sound};
 
 const NOON: f64 = 0.5 * DAY;
@@ -84,6 +85,29 @@ fn geese_fly_from_the_player_to_other_water() {
         goose.pos.distance(start) > 12.0 && is_afloat(&sim, goose)
     });
     assert!(landed, "{start} {}", sim.animals.all[0].pos);
+}
+
+#[test]
+fn geese_flee_from_what_jays_warn_of() {
+    let (mut sim, middle) = pond();
+    add(&mut sim, middle.xz() + Vec2::X * 14.0);
+    let start = sim.animals.all[0].pos;
+    // Farther than the goose notices it itself.
+    let wolf = middle + Vec3::X * 32.0;
+    sim.animals.all.push(Animal::at(Kind::Wolf, wolf));
+    sim.animals.all.push(Animal::at(Kind::Jay, middle + Vec3::X * 33.0 + Vec3::Z * 6.0));
+    tick(&mut sim, 180);
+    assert!(geese(&sim).next().unwrap().pos.distance(wolf) > start.distance(wolf) + 3.0);
+}
+
+#[test]
+fn geese_nest_ashore() {
+    let (mut sim, middle) = pond();
+    sim.animals.ecology.nests = vec![Nest::new(Kind::Goose, 900_000, middle.xz() + Vec2::X * 20.0)];
+    tick(&mut sim, 600);
+    let place = sim.animals.ecology.nests[0].place.expect("there's a place for it");
+    assert!(sim.world.at(place).is_some_and(Block::is_nest));
+    assert!(!sim.world.at(place - IVec3::Y).is_some_and(Block::is_water));
 }
 
 #[test]

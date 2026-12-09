@@ -405,8 +405,8 @@ pub struct Animal {
     pub(crate) leap_speed: Option<Vec2>,
     /// Whether it's on its way up or down a river.
     pub(crate) travels: bool,
-    /// Seconds until a jay screams again if it sees a wolf or a bear, and if it sees the player.
-    pub(crate) until_scream: [f32; 2],
+    /// Seconds until a jay screams again if it sees a predator, the player, and an owl or eagle that sits.
+    pub(crate) until_scream: [f32; 3],
     /// Whether a predator killed it, and left nothing.
     eaten: bool,
     on_ground: bool,
@@ -482,7 +482,7 @@ impl Animal {
             until_leap: fish::LEAPS.1 * hash01(0x1EA9, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
             leap_speed: None,
             travels: false,
-            until_scream: [0.0; 2],
+            until_scream: [0.0; 3],
             eaten: false,
             on_ground: false,
             blocked: false,
@@ -512,7 +512,7 @@ impl Animal {
     }
 
     /// What's left of it when it's dead: its meat, its skin and its feathers. The young give little.
-    pub(crate) fn gives(&self) -> [(Item, u32); 3] {
+    pub fn gives(&self) -> [(Item, u32); 3] {
         let ((meat, meats), (skin, skins)) = (self.kind.meat(self.food), self.kind.skin());
         let (feather, feathers) = self.kind.feathers();
         if !self.is_young() {
@@ -878,8 +878,11 @@ impl Sim {
             self.animals.living().filter(|a| a.kind == Kind::Wolf && a.fights()).map(|a| a.pos).collect();
         let bears = self.animals.living().filter(|a| a.kind == Kind::Bear && a.fights() && !a.asleep).map(|a| a.pos);
         let feared: Vec<_> = wolves.iter().copied().chain(bears).collect();
-        let hunters = self.animals.living().filter(|a| a.fights() && !a.asleep);
+        let raptors = self.animals.living().filter(|a| a.kind.is_raptor() && !a.asleep && !a.is_young());
+        let (flying, sitting): (Vec<_>, Vec<_>) = raptors.partition(|a| a.airborne > 0.0);
+        let hunters = self.animals.living().filter(|a| a.fights() && !a.asleep).chain(flying);
         let hunters: Vec<_> = hunters.map(Animal::middle).collect();
+        let sitting: Vec<_> = sitting.into_iter().map(Animal::middle).collect();
         let living = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && a.is_prey());
         // Nor are those in the water in reach.
         let swims = |a: &Animal| self.world.at((a.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
@@ -946,7 +949,7 @@ impl Sim {
                 bitten.extend(struck.map(|i| (i, animal.kind, animal.life)));
             } else if animal.kind.flies() {
                 if animal.kind == Kind::Jay {
-                    self.keep_watch(animal, &hunters);
+                    self.keep_watch(animal, &hunters, &sitting);
                 }
                 self.tick_bird(animal, noise, &feared);
             } else if animal.kind.has_lodge() {

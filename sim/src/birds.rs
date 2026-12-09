@@ -42,10 +42,10 @@ const SEES: f32 = 20.0;
 const ALARMS: f32 = 30.0;
 /// Seconds that it alarms them for.
 const ALARMED: f32 = 5.0;
-/// Seconds between the screams of a jay while it sees a wolf or a bear.
+/// Seconds between the screams of a jay while it sees a wolf, a bear, or an owl or eagle in the air.
 const SCREAMS: (f32, f32) = (8.0, 15.0);
-/// It screams once at the player, and again only if it hasn't seen them for this many seconds.
-const USED_TO_PLAYER: f32 = 120.0;
+/// It screams once at the player, or an owl or eagle that sits, and again only if it hasn't seen any for this many seconds.
+const USED_TO: f32 = 120.0;
 /// Grouse sleep under the snow when it's colder than this, in °C.
 const COLD: f32 = -5.0;
 /// How far under the top of the snow they are, in blocks: it has to be that deep.
@@ -462,20 +462,22 @@ impl Sim {
         }
     }
 
-    /// A jay screams if it sees one of `hunters`, or the player.
-    pub(crate) fn keep_watch(&mut self, jay: &mut Animal, hunters: &[Vec3]) {
+    /// A jay screams if it sees one of `hunters`, the player, or one of `sitting`, which are birds of prey.
+    pub(crate) fn keep_watch(&mut self, jay: &mut Animal, hunters: &[Vec3], sitting: &[Vec3]) {
         jay.until_scream = jay.until_scream.map(|t| t - TICK);
         if jay.asleep {
             return;
         }
         let eye = jay.middle();
         let mut danger = None;
-        let player = self.player.eye(1.0);
-        if self.world.bird_sees(eye, player) {
-            if jay.until_scream[1] <= 0.0 {
-                danger = Some(player);
+        let player = [self.player.eye(1.0)];
+        for (i, calm) in [(2, sitting), (1, &player[..])] {
+            if let Some(seen) = calm.iter().copied().find(|c| self.world.bird_sees(eye, *c)) {
+                if jay.until_scream[i] <= 0.0 {
+                    danger = Some(seen);
+                }
+                jay.until_scream[i] = USED_TO;
             }
-            jay.until_scream[1] = USED_TO_PLAYER;
         }
         if jay.until_scream[0] <= 0.0
             && let Some(hunter) = hunters.iter().copied().find(|h| self.world.bird_sees(eye, *h))
