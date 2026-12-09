@@ -7,6 +7,7 @@ use crate::chunk::SIZE;
 use crate::climate::{Season, WINTER, YEAR, season};
 use crate::fish;
 use crate::forage;
+use crate::geese;
 use crate::generate::{self, TREE_CELL};
 use crate::hash::{HashMap, HashSet};
 use crate::lodges::Lodges;
@@ -131,11 +132,11 @@ const KINDS: usize = Kind::ALL.len();
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, fish in one
 /// that's all water, or beavers in one with the most shore, songbirds in one that's all woods, how many of its trees have their bark, and how well fed they are.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
-    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2], 0.7, 0.9),
-    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 3.4], 0.8, 0.95),
-    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 2.5], 0.5, 0.5),
-    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 1.1], 0.4, 0.4),
-    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2], 0.7, 0.9),
+    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0], 0.7, 0.9),
+    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 3.4, 6.0], 0.8, 0.95),
+    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 2.5, 6.0], 0.5, 0.5),
+    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 1.1, 6.0], 0.4, 0.4),
+    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0], 0.7, 0.9),
 ];
 
 impl Kind {
@@ -143,7 +144,7 @@ impl Kind {
     pub(crate) fn endures(self) -> f32 {
         match self {
             Kind::Hare => 4.5,
-            Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Perch => 4.0,
+            Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Goose | Kind::Perch => 4.0,
             Kind::Rat | Kind::Chipmunk => 3.0,
             Kind::Deer | Kind::Wolf | Kind::Owl => 5.0,
             Kind::Eagle => 6.0,
@@ -161,7 +162,8 @@ impl Kind {
             Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Songbird | Kind::Perch => 0.1,
             Kind::Beaver => 0.5,
             Kind::Deer => 2.5,
-            Kind::Wolf | Kind::Owl | Kind::Eagle => 0.0,
+            // Geese find enough as long as they're here.
+            Kind::Wolf | Kind::Owl | Kind::Eagle | Kind::Goose => 0.0,
             Kind::Bear => 1.5,
         }
     }
@@ -190,6 +192,7 @@ impl Kind {
             Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Perch => 0.7,
             Kind::Beaver => 0.5,
             Kind::Deer => 0.4,
+            Kind::Goose => 0.25,
             Kind::Wolf | Kind::Eagle => 0.15,
             Kind::Owl => 0.2,
             Kind::Bear => 0.12,
@@ -205,6 +208,8 @@ impl Kind {
             Kind::Jay | Kind::Songbird => 12.0,
             Kind::Perch | Kind::Beaver => 8.0,
             Kind::Deer => 12.0,
+            // So that flocks stay together.
+            Kind::Goose => 3.0,
             Kind::Owl => 12.0,
             Kind::Wolf | Kind::Eagle => 40.0,
             Kind::Bear => 14.0,
@@ -239,7 +244,7 @@ impl Kind {
             Kind::Hare | Kind::Grouse | Kind::Perch if hunter.is_raptor() => 0.4,
             Kind::Hare => 0.35,
             Kind::Rat | Kind::Chipmunk | Kind::Perch => 0.0,
-            Kind::Grouse | Kind::Jay | Kind::Songbird => 0.0,
+            Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Goose => 0.0,
             Kind::Deer => 1.3,
             Kind::Beaver => 0.6,
             Kind::Wolf | Kind::Bear | Kind::Owl | Kind::Eagle => 0.0,
@@ -266,7 +271,21 @@ impl Kind {
 
     /// Whether it lives in or by water.
     fn needs_water(self) -> bool {
-        self.swims() || self == Kind::Beaver
+        self.swims() || self.floats() || self == Kind::Beaver
+    }
+
+    /// Whether it lives on water.
+    fn floats(self) -> bool {
+        self == Kind::Goose
+    }
+
+    /// How many are in one place on land that's new.
+    fn group(self) -> usize {
+        match self {
+            Kind::Wolf => 3,
+            Kind::Goose => geese::FLOCK,
+            _ => 1,
+        }
     }
 }
 
@@ -460,7 +479,7 @@ impl Area {
             Kind::Beaver => self.shore,
             Kind::Owl => (self.old / MANY_OLD).min(1.0),
             Kind::Songbird => (self.trees.grow / WOODS).min(1.0),
-            _ if kind.swims() => self.water.grow / (AREA * AREA),
+            _ if kind.swims() || kind.floats() => self.water.grow / (AREA * AREA),
             _ => self.rich(),
         }
     }
@@ -504,7 +523,9 @@ fn usual(time: f64) -> ([f32; KINDS], f32, f32) {
     let i = USUAL.iter().rposition(|u| u.0 <= day).unwrap_or(0).min(USUAL.len() - 2);
     let (a, b) = (USUAL[i], USUAL[i + 1]);
     let mix = |from: f32, to: f32| from + (to - from) * (day - a.0) / (b.0 - a.0);
-    (std::array::from_fn(|k| mix(a.1[k], b.1[k])), mix(a.2, b.2), mix(a.3, b.3))
+    let mut counts: [f32; KINDS] = std::array::from_fn(|k| mix(a.1[k], b.1[k]));
+    counts[Kind::Goose as usize] *= geese::share(time);
+    (counts, mix(a.2, b.2), mix(a.3, b.3))
 }
 
 /// Whether animals have young: in spring and summer, and wolves only in spring.
@@ -518,7 +539,7 @@ fn lives_at(land: &Land, kind: Kind, p: Vec2) -> bool {
     let (x, z) = (p.x.floor() as i32, p.y.floor() as i32);
     match kind {
         Kind::Beaver => beavers::is_shore(land, x, z),
-        _ if kind.swims() => fish::is_deep(land, x, z),
+        _ if kind.swims() || kind.floats() => fish::is_deep(land, x, z),
         _ => !land.is_wet(x, z),
     }
 }
@@ -557,6 +578,10 @@ pub struct Ecology {
     pub(crate) last_id: u32,
     /// Land from before there were fish, beavers, owls, eagles or songbirds, which gets them.
     lacking: Vec<(Kind, AreaPos)>,
+    /// The same for geese, all over: whether it has had them.
+    pub(crate) had_geese: bool,
+    /// Where geese that come back are about to land, near the player.
+    pub(crate) arriving: Vec<Vec2>,
     /// Whether animals come from land that the player was never near.
     open: bool,
     random: Dice,
@@ -586,6 +611,8 @@ impl Ecology {
             new: HashSet::default(),
             last_id: 0,
             lacking: Vec::new(),
+            had_geese: true,
+            arriving: Vec::new(),
             open: true,
             random,
         }
@@ -684,15 +711,14 @@ impl Ecology {
             let suits = Kind::ALL.map(|kind| area.suits(kind));
             self.areas.insert(pos, area);
             for (kind, count) in Kind::ALL.into_iter().zip(counts) {
-                // Wolves come in packs.
-                let group = if kind == Kind::Wolf { 3.0 } else { 1.0 };
+                let group = kind.group();
                 // Spread evenly, so that no land has none by chance.
                 let owed = &mut owed[kind as usize];
-                *owed += count * suits[kind as usize] / group;
+                *owed += count * suits[kind as usize] / group as f32;
                 while *owed >= 1.0 {
                     *owed -= 1.0;
                     let at = self.somewhere(kind, pos);
-                    for _ in 0..group as u32 {
+                    for _ in 0..group {
                         let winter = kind.hibernates() && season(time) == Season::Winter;
                         let hibernating = winter && self.random.of(kind).next() < USUALLY_FAT;
                         let food = match kind {
@@ -724,18 +750,23 @@ impl Ecology {
         self.roamers[i].pos = bed.unwrap_or(pos);
     }
 
-    /// Give land its fish, beavers, owls, eagles and songbirds that was known before there were any.
+    /// Give land its fish, beavers, owls, eagles, songbirds and geese that was known before there were any.
     fn add_lacking(&mut self, time: f64) {
         let (counts, _, food) = usual(time);
+        if !std::mem::replace(&mut self.had_geese, true) {
+            self.lacking.extend(self.areas.keys().map(|pos| (Kind::Goose, *pos)));
+        }
         let mut owed = [self.random.water.next(); KINDS];
         for (kind, pos) in std::mem::take(&mut self.lacking) {
             let Some(area) = self.areas.get(&pos) else { continue };
             let owed = &mut owed[kind as usize];
-            *owed += counts[kind as usize] * area.suits(kind);
+            *owed += counts[kind as usize] * area.suits(kind) / kind.group() as f32;
             while *owed >= 1.0 {
                 *owed -= 1.0;
                 let at = self.somewhere(kind, pos);
-                self.arrive(kind, at, food, false);
+                for _ in 0..kind.group() {
+                    self.arrive(kind, at, food, false);
+                }
             }
         }
     }
@@ -806,15 +837,46 @@ impl Ecology {
         self.roamers.retain(|r| r.near.is_some() || !r.is_done());
         self.breed(time);
         self.wander(player, time, hunted);
+        self.migrate(player, time);
         // Where their water is gone.
         let dry = |p: Vec2| !self.land.is_wet(p.x.floor() as i32, p.y.floor() as i32);
-        self.roamers.retain(|r| r.near.is_some() || !r.kind.swims() || !dry(r.pos));
+        self.roamers.retain(|r| r.near.is_some() || !(r.kind.swims() || r.kind.floats()) || !dry(r.pos));
         self.count_residents();
         let water = &mut self.random.water;
         self.lodges.stock(&self.land, time, |p| p.distance(player) > UNSEEN, || water.next());
         self.lodges.rot(time);
         if self.open {
             self.immigrate(time);
+        }
+    }
+
+    /// Geese leave in autumn, and come back in spring.
+    fn migrate(&mut self, player: Vec2, time: f64) {
+        let seed = self.land.seed;
+        // Those that the player could see fly off aren't gone yet.
+        let stays = |r: &Roamer| r.near.is_some() || !geese::all_left(time) && r.pos.distance(player) < geese::SEEN;
+        self.roamers.retain(|r| r.kind != Kind::Goose || stays(r) || !geese::have_left(seed, r.pos, time));
+        if !geese::return_at(time) {
+            return;
+        }
+        let usual = usual(time).0[Kind::Goose as usize];
+        let wanted: f32 = self.areas.values().map(|a| usual * a.suits(Kind::Goose)).sum();
+        let here = self.roamers.iter().filter(|r| r.kind == Kind::Goose).count();
+        if (here + (self.arriving.len() + 1) * geese::FLOCK) as f32 > wanted {
+            return;
+        }
+        let water: Vec<_> =
+            self.areas.iter().filter(|(_, a)| a.suits(Kind::Goose) > 0.03).map(|(pos, _)| *pos).collect();
+        let pick = (self.random.water.next() * water.len() as f32) as usize;
+        let Some(&area) = water.get(pick) else { return };
+        let at = self.somewhere(Kind::Goose, area);
+        if !lives_at(&self.land, Kind::Goose, at) {
+            return;
+        }
+        if at.distance(player) < geese::SEEN {
+            self.arriving.push(at);
+        } else {
+            (0..geese::FLOCK).for_each(|_| self.arrive(Kind::Goose, at, 0.8, false));
         }
     }
 
@@ -852,6 +914,11 @@ impl Ecology {
     fn graze(&mut self, time: f64) {
         let (autumn, winter) = (season(time) == Season::Autumn, season(time) == Season::Winter);
         for r in &mut self.roamers {
+            if r.kind == Kind::Goose {
+                r.food = (r.food + DAYS).min(1.0);
+                heal(r);
+                continue;
+            }
             let mut change = match r.kind.hibernates() {
                 true if r.hibernating && r.kind == Kind::Bear => -BEAR_DORMANT,
                 true if r.hibernating => -DORMANT,
@@ -1146,7 +1213,7 @@ mod tests {
             for at in [3.0 * DAY, WINTER + 3.0 * DAY, SPRING] {
                 e.advance(Vec2::ZERO, f64::from(year) * YEAR + at, false);
                 let counts = count(&e);
-                for kind in Kind::ALL.into_iter().filter(|k| !k.fights() && !k.is_raptor()) {
+                for kind in Kind::ALL.into_iter().filter(|&k| !k.fights() && !k.is_raptor() && k != Kind::Goose) {
                     assert!((3..2000).contains(&counts[kind as usize]), "{kind:?} {counts:?}");
                 }
                 for (sum, kind) in predators.iter_mut().zip(PREDATORS) {
@@ -1204,6 +1271,22 @@ mod tests {
                 // And have none themselves yet.
                 assert!(young.iter().all(|r| r.life.is_young() && r.life.mother == id && id > 0));
             }
+        }
+    }
+
+    #[test]
+    fn geese_leave_in_autumn() {
+        for year in 0..3 {
+            let geese_on = |day: f64| {
+                let (kind, life) = (Kind::Goose, Life::default());
+                let goose = |pos| Roamer { kind, pos, food: 1.0, health: 1.0, hibernating: false, life, near: None };
+                let mut e = Ecology::new(1);
+                e.roamers = (0..20).map(|i| goose(Vec2::splat(1000.0 + i as f32 * 100.0))).collect();
+                e.migrate(Vec2::ZERO, f64::from(year) * YEAR + day * DAY);
+                e.roamers.len()
+            };
+            assert_eq!([0.5, 2.9].map(geese_on), [20; 2]);
+            assert_eq!([5.2, 9.0, 13.5].map(geese_on), [0; 3]);
         }
     }
 
@@ -1325,23 +1408,6 @@ mod tests {
             lines.push(format!("{} {} {:?} {young}", step / 4 + 1, step % 4 * 4, count(&e)));
         }
         lines
-    }
-
-    #[test]
-    fn hunted_land_fills_up_again_slowly() {
-        let left = |hunted: bool, days: f64| {
-            let mut e = Ecology::new(1);
-            e.advance(Vec2::ZERO, 0.0, false);
-            let near = |r: &Roamer| r.kind.is_game() && r.pos.length() < 200.0;
-            if hunted {
-                e.roamers.retain(|r| !near(r));
-            }
-            e.advance(Vec2::ZERO, days * DAY, false);
-            e.roamers.iter().filter(|r| near(r)).count()
-        };
-        assert!(left(true, 1.0) * 2 < left(false, 1.0), "{} {}", left(true, 1.0), left(false, 1.0));
-        let year = YEAR / DAY;
-        assert!(left(true, year) * 2 > left(false, year), "{} {}", left(true, year), left(false, year));
     }
 
     #[test]

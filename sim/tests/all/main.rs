@@ -18,6 +18,7 @@ mod far_water;
 mod fish;
 mod flowing;
 mod food;
+mod geese;
 mod grass;
 mod ice;
 mod inventory;

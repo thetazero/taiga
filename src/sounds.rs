@@ -391,6 +391,24 @@ fn song(variant: usize, random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// Two notes, the second higher.
+fn honk(random: &mut Random) -> Vec<f32> {
+    let (length, low) = (random.between(0.3, 0.42), random.between(330.0, 400.0));
+    let (breaks, high) = (length * random.between(0.25, 0.4), low * random.between(1.35, 1.6));
+    let dry = voice(random, length, 0.5, |t| {
+        let up = ((t - breaks) / 0.02).clamp(0.0, 1.0);
+        (low + (high - low) * up - 120.0 * (t - breaks).max(0.0), envelope(t, length, 0.02, 0.1) * (0.6 + 0.4 * up))
+    });
+    // Through its nose.
+    let mut nose = Filter::new(RATE, 1150.0, 2.5);
+    let dry: Vec<f32> = dry.into_iter().map(|x| (x * 2.5).tanh()).map(|x| x * 0.4 + nose.split(x)[1]).collect();
+    let mut out = silence(length + 0.6);
+    for (delay, gain) in [(0.0, 1.0), (0.17, 0.12), (0.34, 0.07)] {
+        add(&mut out, delay, &dry, gain);
+    }
+    out
+}
+
 /// Deep: one, a pause, and a few quick ones.
 fn hoot(random: &mut Random) -> Vec<f32> {
     let mut out = silence(3.2);
@@ -531,7 +549,7 @@ pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
         TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream,
-        Song,
+        Song, Honk,
     ];
     for m in Material::ALL {
         all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m), Creak(m)]);
@@ -565,6 +583,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Hoot => hoot(random),
         Sound::Scream => scream(random),
         Sound::Song => song(variant, random),
+        Sound::Honk => honk(random),
     };
     normalize(&mut out);
     out
@@ -597,6 +616,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Hoot => (0.6, 140.0),
         Sound::Scream => (0.5, 160.0),
         Sound::Song => (0.3, 80.0),
+        Sound::Honk => (0.6, 240.0),
     }
 }
 

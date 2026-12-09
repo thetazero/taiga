@@ -19,6 +19,7 @@ pub mod felled;
 mod fish;
 pub mod food;
 pub mod forage;
+mod geese;
 pub mod generate;
 pub mod grass;
 pub mod hands;

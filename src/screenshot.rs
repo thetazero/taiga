@@ -104,6 +104,8 @@ pub struct Options {
     animals_on_top: bool,
     /// How far over the ground those are in the air, if they are.
     animals_up: Option<f32>,
+    /// Where a flock of geese is that flies south.
+    flock: Option<glam::Vec3>,
     /// Dig a burrow for this kind near here, with one of them in it.
     burrow: Option<(Kind, (f32, f32))>,
 }
@@ -140,6 +142,10 @@ impl Options {
                 "--eye" => {
                     let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
                     options.eye = Some(<[f32; 3]>::try_from(numbers).ok()?.into());
+                }
+                "--flock" => {
+                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                    options.flock = Some(<[f32; 3]>::try_from(numbers).ok()?.into());
                 }
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--wait" => options.wait = Some(value.parse().ok()?),
@@ -439,6 +445,9 @@ pub fn take(options: &mut Options) {
     if let Some(warmth) = options.warmth {
         sim.vitals.warmth = warmth;
     }
+    if let Some(at) = options.flock {
+        sim.add_flock(at, 11, true, None);
+    }
     // Now, so that they're where they were put.
     for (&(kind, [x, z, yaw, health, since_hit]), young) in options.animals.iter().zip(&options.young) {
         let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
@@ -452,7 +461,8 @@ pub fn take(options: &mut Options) {
         let ground = if kind.swims() { Some(sim.world.land.ground(cell_x, cell_z)) } else { ground };
         let y = ground.map_or(sim.player.pos.y, |y| y as f32 + sim.world.standing_height(cell_x, y, cell_z));
         let y = if options.animals_on_top { sim.world.prepare(cell_x, cell_z).y } else { y };
-        let floats = sim.world.place_to_float(glam::Vec2::new(x, z)).filter(|_| kind == Kind::Beaver);
+        let floats =
+            sim.world.place_to_float(glam::Vec2::new(x, z)).filter(|_| matches!(kind, Kind::Beaver | Kind::Goose));
         let y = floats.map_or(y, |p| p.y);
         let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
         animal.asleep = options.animals_asleep;
