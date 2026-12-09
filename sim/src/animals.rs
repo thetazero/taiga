@@ -8,7 +8,6 @@ use crate::climate::{Season, season};
 use crate::ecology::{BERRIES, EATS_BARK as HUNGRY_FOR_BARK, Ecology, HUNGRY, PECKISH, PLANT, Roamer, TREE};
 use crate::ecology::{bear_appetite, bear_hunts, bear_is_desperate, feast};
 use crate::food::{Batch, Holder};
-use crate::generate;
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
@@ -16,9 +15,10 @@ use crate::lodges::Den;
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
-use crate::{Block, Boat, ChunkPos, Drop, Material, Sim, Sled, Sound, TICK, World};
+use crate::{Block, Boat, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
 pub const KILLED_BY_BEAR: &str = "A bear killed you.";
@@ -634,11 +634,11 @@ pub struct Animals {
 }
 
 impl Animals {
-    pub(crate) fn new(seed: u32) -> Self {
+    pub(crate) fn new(land: Arc<Land>) -> Self {
         Self {
             all: Vec::new(),
             spawning: true,
-            ecology: Ecology::new(seed),
+            ecology: Ecology::on(land),
             burrows: Vec::new(),
             random: Random(0),
             voices: Random(0),
@@ -1369,12 +1369,13 @@ impl World {
     /// Somewhere natural for an animal to be, in a column.
     pub(crate) fn place_to_stand(&self, at: Vec3) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
-        self.chunk(ChunkPos::of_block(x, z))?;
-        let ground = generate::ground(self.seed(), x, z);
+        let ground = self.ground(x, z)?;
         let free = |y: i32| self.block(x, y, z).is_some_and(|b| !b.is_solid() && !b.is_water());
         let y = (ground + 1..ground + 8).find(|&y| free(y) && free(y + 1))?;
         let on = self.block(x, y - 1, z)?;
-        let natural = on.is_solid() && !on.is_leaves() && !on.is_log() && !self.is_placed(IVec3::new(x, y - 1, z));
+        let under = IVec3::new(x, y - 1, z);
+        let built = self.is_placed(under) && !self.is_ground(under);
+        let natural = on.is_solid() && !on.is_leaves() && !on.is_log() && !built;
         let height = self.standing_height(x, y, z);
         natural.then(|| Vec3::new(x as f32 + 0.5, y as f32 + height, z as f32 + 0.5))
     }

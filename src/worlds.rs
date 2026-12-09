@@ -1,11 +1,13 @@
-//! The saved worlds: a file each, named after the world.
+//! The saved worlds: a file each, named after the world, and another with its land.
 
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
-use taiga_sim::Sim;
+use taiga_sim::{Land, Sim};
 
 pub const FOLDER: &str = "saves";
+const LAND: &str = "land";
 
 pub struct Saved {
     pub path: PathBuf,
@@ -46,11 +48,37 @@ pub fn unused(folder: &Path) -> PathBuf {
 
 pub fn load(path: &Path, load_radius: i32) -> Result<Sim, String> {
     let save = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    Sim::load(&save, load_radius)
+    let land = land(path)?.filter(|land| save.lines().any(|l| l == format!("seed {}", land.seed)));
+    Sim::load_on(&save, load_radius, land)
+}
+
+/// The land of a saved world, if it has any yet.
+pub fn land(path: &Path) -> Result<Option<Arc<Land>>, String> {
+    match std::fs::read(path.with_extension(LAND)) {
+        Ok(file) => Ok(Some(Arc::new(Land::load(&file).map_err(|error| format!("the land: {error}"))?))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Land that's been generated stays as it is, so it's only added to.
+fn save_land(path: &Path, land: &Land) -> io::Result<()> {
+    let path = path.with_extension(LAND);
+    let (new, anew, written) = land.to_write(path.metadata().ok().map(|m| m.len()));
+    if anew {
+        let unfinished = path.with_extension("unfinished-land");
+        std::fs::write(&unfinished, new)?;
+        std::fs::rename(unfinished, path)?;
+    } else {
+        std::fs::OpenOptions::new().append(true).open(path)?.write_all(&new)?;
+    }
+    land.wrote(written);
+    Ok(())
 }
 
 pub fn save(path: &Path, sim: &Sim) -> io::Result<()> {
     std::fs::create_dir_all(path.parent().expect("it's in a folder"))?;
+    save_land(path, &sim.world.land)?;
     // All or nothing, whatever happens meanwhile.
     let unfinished = path.with_extension("unfinished");
     std::fs::write(&unfinished, sim.save())?;
@@ -75,6 +103,14 @@ mod tests {
         let mut seeds: Vec<_> = worlds.iter().map(|w| (load(&w.path, 2).unwrap().world.seed(), w.day)).collect();
         seeds.sort();
         assert_eq!(seeds, [(1, Some(1)), (7, Some(1))]);
+
+        // Their land is kept, and added to.
+        let mut sim = load(&path, 2).unwrap();
+        let far = taiga_sim::ChunkPos::new(50, 50);
+        assert!(!sim.world.land.has(far));
+        sim.world.prepare(50 * 16, 50 * 16);
+        save(&path, &sim).unwrap();
+        assert!(load(&path, 2).unwrap().world.land.has(far));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }
