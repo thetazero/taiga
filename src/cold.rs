@@ -37,7 +37,7 @@ impl Cold {
             frost: ((FROSTLESS - warmth) / FROSTLESS).max(0.0) + throb,
             breath: (-rate / 0.12).clamp(0.0, 1.0),
             breath_phase: phase(BREATH),
-            glow: (rate / 0.15).clamp(0.0, 1.0) * ((CHILLED - warmth) / 30.0).clamp(0.0, 1.0),
+            glow: (rate / 0.06).clamp(0.0, 1.0) * ((CHILLED - warmth) / 30.0).clamp(0.0, 1.0),
         }
     }
 }

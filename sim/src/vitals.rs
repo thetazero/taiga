@@ -3,6 +3,13 @@ use crate::TICK;
 /// The player warms up when it feels warmer than this, and gets colder when it doesn't.
 pub const COMFORTABLE: f32 = 6.0;
 
+/// How warm a body is, in °C.
+const BODY: f32 = 37.0;
+/// How much warmth a body loses for each °C that the air is colder than it, per second.
+const HEAT_LOSS: f32 = 0.04;
+/// How much warmth a body makes, per second: what it loses when it's just comfortable.
+const BODY_HEAT: f32 = HEAT_LOSS * (BODY - COMFORTABLE);
+
 pub(crate) const FROZE: &str = "You froze to death.";
 pub(crate) const BURNED: &str = "You burned to death.";
 pub(crate) const CHOKED: &str = "You choked on smoke.";
@@ -38,10 +45,9 @@ impl Default for Vitals {
     }
 }
 
-/// How fast warmth changes, per second.
+/// How fast warmth changes, per second: the heat a body makes, less what it loses to air that feels like `felt`.
 pub fn warming(felt: f32) -> f32 {
-    let over = felt - COMFORTABLE;
-    if over >= 0.0 { (over * 0.1).min(1.5) } else { over * 0.04 }
+    BODY_HEAT - HEAT_LOSS * (BODY - felt)
 }
 
 impl Vitals {
@@ -73,5 +79,18 @@ impl Vitals {
             self.health = (self.health + 0.5 * TICK).min(100.0);
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warmth_comes_and_goes_at_one_rate() {
+        for (felt, seconds) in [(-30.0, -70.0), (-15.0, -120.0), (0.0, -420.0), (12.0, 420.0), (24.0, 140.0)] {
+            let takes = 100.0 / warming(felt);
+            assert!((takes / seconds - 1.0).abs() < 0.02, "{felt}: {takes}");
+        }
     }
 }
