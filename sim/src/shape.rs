@@ -378,10 +378,8 @@ pub struct Hung {
 
 impl Hung {
     pub fn new(block: Block, next: impl Fn(IVec3) -> Block) -> Self {
-        // Doors of one block each, from before they were two high, look like one if they're stacked.
-        let (below, above) = (next(IVec3::NEG_Y), next(IVec3::Y));
-        let is_top = block.is_door_top() || (below.is_door() && !below.is_door_top() && !above.is_door_top());
-        let has_top = !is_top && above.is_door();
+        let is_top = block.is_door_top();
+        let has_top = !is_top && next(IVec3::Y).is_door_top();
         let other = match () {
             _ if is_top => IVec3::NEG_Y,
             _ if has_top => IVec3::Y,

@@ -132,7 +132,9 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
     }
     let in_nest = |p2: &Vec3| p2.distance(p.as_vec3() + Vec3::new(0.5, 0.1, 0.5)) < 0.5;
     assert_eq!(hers(&sim).iter().filter(|p| in_nest(p)).count(), 2, "{:?}", hers(&sim));
-    assert_eq!(sim.world.at(p), Some(Block::Nest));
+    // She may have laid another since.
+    let time = sim.time;
+    assert!(sim.animals.ecology.nests.iter().all(|n| n.eggs.iter().all(|laid| time - laid < HATCHES)));
     sim.animals.spawning = false;
     wait(&mut sim, 20);
     assert!(hers(&sim).iter().all(in_nest));

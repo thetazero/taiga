@@ -167,8 +167,6 @@ impl Item {
             Item::Feather,
             Item::Rotten,
         ];
-        // What saves used to call it.
-        let name = if name == "stone axe" { "hatchet" } else { name };
         items
             .into_iter()
             .chain(Item::meats())
@@ -446,27 +444,15 @@ impl Inventory {
         std::mem::take(&mut self.spilled)
     }
 
-    /// Put what there was no slot for where there's one now.
-    pub(crate) fn gather_spilled(&mut self) {
-        for (item, batch) in self.take_spilled() {
-            self.add_food(item, batch);
-        }
-    }
-
     pub(crate) fn has_room_for(&self, item: Item) -> bool {
         (!item.is_single() && self.find(item).is_some()) || self.empty().is_some()
     }
 
-    /// Put an item in an empty slot. Returns whether that was possible. Tools used to stack; all but one are spilled.
+    /// Put an item in an empty slot. Returns whether that was possible.
     pub(crate) fn put(&mut self, slot: usize, item: Item, count: u32) -> bool {
-        let fits = fits_in(slot, item) && (item.is_single() || self.find(item).is_none());
+        let fits = fits_in(slot, item) && if item.is_single() { count == 1 } else { self.find(item).is_none() };
         let possible = count > 0 && fits && self.slots.get(slot) == Some(&None);
-        if possible && item.is_single() {
-            self.slots[slot] = Some((item, 1));
-            if count > 1 {
-                self.spilled.push((item, Batch { rot: 0.0, count: count - 1 }));
-            }
-        } else if possible {
+        if possible {
             self.slots[slot] = Some((item, count));
             if item.keeps().is_some() {
                 self.food.entry(item).or_default().add(Batch { rot: 0.0, count });
@@ -522,7 +508,7 @@ impl Inventory {
         &self.worn
     }
 
-    pub(crate) fn set_worn(&mut self, item: Item, uses: u32) {
+    fn set_worn(&mut self, item: Item, uses: u32) {
         if let Some(i) = self.in_use(item) {
             self.set_worn_in(i, uses);
         }

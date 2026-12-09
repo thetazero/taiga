@@ -328,7 +328,7 @@ fn drifts_are_no_higher_than_fences() {
 }
 
 #[test]
-fn snow_on_a_fence_from_an_old_save_falls() {
+fn snow_on_a_fence_falls() {
     let (mut sim, middle) = flat();
     let p = middle + IVec3::new(6, 0, 6);
     sim.world.set(p, Block::Fence);

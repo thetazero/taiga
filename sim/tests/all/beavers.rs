@@ -112,33 +112,6 @@ fn beavers_can_be_hunted() {
     assert_eq!(sim.inventory.count(Item::Fur), 1);
 }
 
-#[test]
-fn old_worlds_get_beavers() {
-    let mut sim = common::new(3);
-    sim.tick(&Input::default());
-    let count = |sim: &Sim| {
-        let near = sim.animals.all.iter().filter(|a| a.kind == Kind::Beaver).count();
-        near + sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::Beaver).count()
-    };
-    let before = count(&sim);
-    assert!(before > 5, "{before}");
-    let old: String = sim
-        .save()
-        .lines()
-        .filter(|l| !l.contains(" beaver "))
-        .map(|l| if l.starts_with("area ") { l.split(' ').take(7).collect::<Vec<_>>().join(" ") } else { l.into() })
-        .map(|l| format!("{l}\n"))
-        .collect();
-    // It's due at the next step.
-    for save in [sim.save(), old] {
-        let mut loaded = common::load(&save, 3).unwrap();
-        loaded.time += DAY / 32.0;
-        loaded.tick(&Input::default());
-        let after = count(&loaded);
-        assert!(after * 10 > before * 6 && after * 10 < before * 15, "{before} {after}");
-    }
-}
-
 /// A lodge on a day of the year, with the player some blocks from it along x, and no animals but a beaver
 /// that's just come up in front of it.
 fn lodge(day: f64, far: f32) -> (Sim, usize) {
