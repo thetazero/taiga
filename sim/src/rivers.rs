@@ -9,7 +9,7 @@ use crate::generate::{self, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::lakes::{self, Basin, basin};
 use crate::noise::{hash, hash01, noise};
-use glam::Vec2;
+use glam::{IVec3, Vec2};
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -99,6 +99,8 @@ struct Reach {
     levels: [f32; 2],
     /// Half of how wide it is.
     half: [f32; 2],
+    /// Whether it's of a pond.
+    still: bool,
 }
 
 impl Reach {
@@ -481,7 +483,7 @@ impl Rivers {
             let Wet { down, flow, level, .. } = wet[&cell];
             let at = place(cell);
             if let Some(tier) = springy.get(&cell) {
-                reaches.push(Reach { ends: [at; 2], levels: [level; 2], half: [tier.pool(); 2] });
+                reaches.push(Reach { ends: [at; 2], levels: [level; 2], half: [tier.pool(); 2], still: false });
                 let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
                 rivers.springs.insert((x, z), Spring { x, y: level.floor() as i32, z, tier: *tier });
             }
@@ -491,7 +493,7 @@ impl Rivers {
             };
             // As wide as below where others come in.
             let half = [half(flow), half(flow)];
-            reaches.push(Reach { ends: [at, place(down)], levels: [level, wet[&down].level], half });
+            reaches.push(Reach { ends: [at, place(down)], levels: [level, wet[&down].level], half, still: false });
         }
         for pond in ponds {
             let wet_cell = pond.iter().find(|c| wet.contains_key(c)).expect("a river goes through it");
@@ -505,7 +507,7 @@ impl Rivers {
                 // Also in between.
                 for to in [(1, 0), (0, 1), (1, 1), (1, -1), (0, 0)].map(|(x, z)| (cell.0 + x, cell.1 + z)) {
                     if pond.contains(&to) {
-                        reaches.push(Reach { ends: [at, corner(to)], levels: [level; 2], half: [4.6; 2] });
+                        reaches.push(Reach { ends: [at, corner(to)], levels: [level; 2], half: [4.6; 2], still: true });
                     }
                 }
             }
@@ -612,6 +614,19 @@ fn wet(rivers: &Rivers, reaches: &[Reach], seed: u32, (x, z): Cell, height: f32,
     let height = height.min(highest).max(lowest);
     let level = Some(level as i32).filter(|&l| away < 5.0 && height >= l as f32);
     Shaped { height, level, away, spring: None }
+}
+
+/// Which of these columns of water, all close together, are of a river and not a pond.
+pub(crate) fn running(seed: u32, columns: &[IVec3]) -> Vec<IVec3> {
+    let Some(first) = columns.first() else { return Vec::new() };
+    let rivers = rivers(seed, basin(seed, first.x as f32, first.z as f32).id);
+    let runs = |p: &IVec3| {
+        let reaches = rivers.squares.get(&(p.x.div_euclid(SQUARE), p.z.div_euclid(SQUARE)));
+        let middle = Vec2::new(p.x as f32, p.z as f32) + 0.5;
+        let mut here = reaches.into_iter().flatten().filter(|r| r.at(middle).0 < 1.0).peekable();
+        here.peek().is_some() && here.all(|r| !r.still)
+    };
+    columns.iter().copied().filter(runs).collect()
 }
 
 /// The springs within so many blocks of a column. Not those of other basins: none is close to the edge of its own.

@@ -669,6 +669,8 @@ impl Sim {
             animal.felling = None;
             return;
         }
+        let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
+        self.alarm(animal, Sound::Slap, swims);
         let home = self.animals.ecology.lodges.home(animal.pos.xz());
         animal.until_home -= TICK;
         if let Some(i) = home
