@@ -301,3 +301,26 @@ fn fish_look_for_deeper_water_when_it_drains() {
     assert!(left >= 4, "{left}");
     assert_eq!(left, sim.animals.all.len());
 }
+
+#[test]
+fn hungry_bears_catch_salmon_while_they_run() {
+    for (day, food, catches) in [(4.5, 0.5, true), (4.5, 0.96, false), (2.5, 0.5, false)] {
+        let mut sim = by_river(day);
+        let (x, z) = (river_x(-52), -52);
+        // Out of their way.
+        let player = sim.player.pos + Vec3::new(0.0, 40.0, 30.0);
+        for dz in -4..4 {
+            let top = level(&sim, x, z + dz);
+            sim.animals.all.push(Animal::at(Kind::Salmon, Vec3::new(x as f32 + 0.5, top - 0.7, (z + dz) as f32 + 0.5)));
+        }
+        let mut bear = Animal::at(Kind::Bear, sim.world.prepare(x + 15, z));
+        bear.food = food;
+        sim.animals.all.push(bear);
+        for _ in 0..60 * 60 {
+            (sim.player.pos, sim.player.velocity) = (player, Vec3::ZERO);
+            run(&mut sim, 1.0 / 60.0);
+        }
+        let left = sim.animals.all.iter().filter(|a| a.kind == Kind::Salmon).count();
+        assert_eq!(left < 8, catches, "day {day}, food {food}: {left}");
+    }
+}

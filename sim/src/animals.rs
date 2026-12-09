@@ -19,6 +19,7 @@ use crate::lodges::Den;
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
+use crate::salmon;
 use crate::species::Food;
 use crate::young::Life;
 use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
@@ -866,11 +867,14 @@ impl Sim {
         let prey_of = |hunter: Kind| -> Vec<_> {
             let hunted = prey.iter().copied().filter(|p| self.animals.all[p.0].kind.is_hunted_by(hunter));
             let in_reach = |p: &(usize, Vec3)| {
-                hunter.swims() || !self.animals.all[p.0].kind.swims() || self.world.is_in_shallows(p.1)
+                let kind = self.animals.all[p.0].kind;
+                let in_shallows = || self.world.is_in_shallows(p.1);
+                let runs = || salmon::in_reach(&self.world.land, kind, p.1.xz(), self.time);
+                hunter.swims() || !kind.swims() || in_shallows() && runs()
             };
             hunted.filter(in_reach).collect()
         };
-        let [game, deer, for_owls, for_eagles, for_pike] =
+        let [game, for_bears, for_owls, for_eagles, for_pike] =
             [Kind::Wolf, Kind::Bear, Kind::Owl, Kind::Eagle, Kind::Pike].map(prey_of);
         // Owls aren't heard coming.
         let eagles = self.animals.living().filter(|a| a.kind == Kind::Eagle && a.airborne > 0.0).map(|a| a.pos);
@@ -895,7 +899,9 @@ impl Sim {
             } else if animal.fights() {
                 let walked = animal.walked;
                 if animal.kind == Kind::Bear {
-                    bitten.extend(self.tick_bear(animal, hunting, noise, &deer).map(|i| (i, Kind::Bear, animal.life)));
+                    bitten.extend(
+                        self.tick_bear(animal, hunting, noise, &for_bears).map(|i| (i, Kind::Bear, animal.life)),
+                    );
                 } else {
                     let bites = self.tick_wolf(animal, hunting, noise, &wolves, &game);
                     bitten.extend(bites.map(|i| (i, Kind::Wolf, animal.life)));
@@ -1217,7 +1223,7 @@ impl Sim {
     }
 
     /// Returns which prey it bit, if it did.
-    fn tick_bear(&mut self, bear: &mut Animal, hunting: bool, noise: f32, deer: &[(usize, Vec3)]) -> Option<usize> {
+    fn tick_bear(&mut self, bear: &mut Animal, hunting: bool, noise: f32, game: &[(usize, Vec3)]) -> Option<usize> {
         let player = self.player.pos;
         let distance = bear.pos.distance(player);
         let speed = bear.speed();
@@ -1259,7 +1265,7 @@ impl Sim {
             }
             let tired = bear.food > RESTLESS && bear.kind.sleeps(self.hour(), bear.habit);
             let hungry = !bear.hibernating && !gives_up && would_hunt(bear.kind, bear.food, self.time);
-            let prey = if hungry && (desperate || !tired && !sees) { self.prey_for(bear, deer) } else { None };
+            let prey = if hungry && (desperate || !tired && !sees) { self.prey_for(bear, game) } else { None };
             if desperate || prey.is_some() {
                 // It may have woken up in its den.
                 if distance > BEAR_WARNS

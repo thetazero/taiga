@@ -80,6 +80,9 @@ const FEW_BERRIES: f32 = 20.0;
 const CRAVES: f32 = 0.1;
 /// How fat bears usually are on a day of the year. That's their food: it lasts them through winter.
 const BEAR_FAT: [(f32, f32); 5] = [(0.0, 0.75), (3.0, 0.97), (6.0, 0.97), (12.33, 0.42), (16.0, 0.75)];
+/// While salmon run, hungry bears come to rivers from this far away, in blocks, and how likely one heads there in a step.
+const COMES_TO_FISH: f32 = 300.0;
+const HEADS_TO_FISH: f32 = 0.75;
 /// How far off a bear knows a cave to hibernate in, in blocks.
 pub(crate) const KNOWS_CAVE: f32 = 100.0;
 
@@ -854,8 +857,10 @@ impl Ecology {
             let here = around(area_of(pos), 1).flat_map(|a| prey.get(&a).into_iter().flatten().copied());
             // Those under the ice are safe from birds.
             let safe = |kind: Kind| winter && kind.swims() && !hunter.swims();
-            let hunted = |kind: Kind| kind.is_hunted_by(hunter) && !safe(kind);
-            let here: Vec<_> = here.filter(|&p| !caught[p] && hunted(self.roamers[p].kind)).collect();
+            let hunted = |r: &Roamer| {
+                r.kind.is_hunted_by(hunter) && !safe(r.kind) && salmon::in_reach(&self.land, r.kind, r.pos, time)
+            };
+            let here: Vec<_> = here.filter(|&p| !caught[p] && hunted(&self.roamers[p])).collect();
             // Few are hard to find.
             let many = here.len() as f32;
             let random = &mut self.random;
@@ -921,6 +926,8 @@ impl Ecology {
             self.roamers.iter().filter(|r| r.kind == Kind::Wolf && !r.life.is_young() && r.near.is_some()).count();
         // Nor more than one bear.
         let mut bear_after_player = self.roamers.iter().any(|r| r.near.is_some() && r.is_desperate(time));
+        let runs = |r: &&Roamer| r.kind == Kind::Salmon && salmon::in_reach(&self.land, r.kind, r.pos, time);
+        let salmon: Vec<_> = self.roamers.iter().filter(runs).map(|r| r.pos).collect();
         // Where each pack's leader is, and how many follow.
         let mut packs: Vec<(Vec2, usize)> = Vec::new();
         let mothers = self.mothers();
@@ -972,6 +979,12 @@ impl Ecology {
             if comes && self.roamers[i].is_desperate(time) {
                 bear_after_player = true;
                 to = Some(player);
+            }
+            let fishes = kind == Kind::Bear && to.is_none() && !salmon.is_empty() && would_hunt(kind, food, time);
+            // Not always, so that it gets around lakes.
+            if fishes && self.random.next() < HEADS_TO_FISH {
+                let nearest = salmon.iter().copied().min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)));
+                to = nearest.filter(|s| s.distance(pos) < COMES_TO_FISH);
             }
             // Where its water is gone, it looks for other.
             let lost = kind == Kind::Beaver && !lives_at(&self.land, kind, pos);
@@ -1271,5 +1284,31 @@ mod tests {
             e.hunt(0.0);
         }
         assert!(e.roamers.len() < 60, "{}", e.roamers.len());
+    }
+
+    #[test]
+    fn hungry_bears_far_away_come_to_rivers_for_the_salmon_run_and_fish() {
+        for (day, food, comes) in [(4.0, 0.5, true), (4.0, 0.95, false), (2.0, 0.5, false)] {
+            let mut e = Ecology::on(made::land(1));
+            let z = -40;
+            let river = Vec2::new(made::river_x(z) as f32 + 0.5, z as f32 + 0.5);
+            let start = day * DAY;
+            e.advance(river, start, false);
+            bear(&mut e, food);
+            e.roamers[0].pos = river + Vec2::X * 130.0;
+            let salmon = Roamer { kind: Kind::Salmon, pos: river, food: 0.9, ..e.roamers[0].clone() };
+            e.roamers.extend(vec![salmon; 60]);
+            let mut closest = f32::MAX;
+            for step in 1..=64 {
+                // However much else it eats.
+                e.roamers.iter_mut().filter(|r| r.kind == Kind::Bear).for_each(|r| r.food = food);
+                e.advance(river, start + STEP * f64::from(step), false);
+                let bear = e.roamers.iter().find(|r| r.kind == Kind::Bear).unwrap();
+                closest = closest.min(bear.pos.distance(river));
+            }
+            let caught = count(&e)[Kind::Salmon as usize] < 60;
+            assert_eq!(caught, comes, "day {day}, food {food}: {closest}");
+            assert!(closest < 25.0 || !comes, "{closest}");
+        }
     }
 }
