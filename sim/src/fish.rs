@@ -21,6 +21,17 @@ const TURNS: (f32, f32) = (2.0, 6.0);
 const RESTS: f32 = 0.15;
 /// How high in the topmost block of water they get.
 const SURFACE: f32 = 0.35;
+/// How far under the surface its back stays, in blocks, where there's room.
+const UNDER: f32 = 0.05;
+/// In water that's less deep than this, it looks for deeper water, how much deeper that has to be, and how far off it
+/// finds it, in blocks.
+const SHALLOW: f32 = 1.0;
+const DEEPER: f32 = 0.2;
+const FINDS_DEEPER: i32 = 5;
+/// How fast it wriggles to water over land, in blocks per second.
+const WRIGGLES: f32 = 1.0;
+/// How strong a current it holds out against, of how fast it cruises.
+const HOLDS: f32 = 2.0;
 /// Seconds that a noise scares it for.
 const STARTLED: f32 = 3.0;
 /// Seconds that it lives out of water.
@@ -91,6 +102,29 @@ impl World {
         self.at(pos.floor().as_ivec3()).is_some_and(Block::is_water)
     }
 
+    /// How deep the water is at a cell and under it, also if it has to fall there.
+    fn depth_from(&self, p: IVec3) -> f32 {
+        let cells = (0..=p.y).rev().map(|y| p.with_y(y));
+        let open = cells.map_while(|p| self.at(p).filter(|b| !b.is_solid()).map(|b| (p, b)));
+        open.filter(|(_, b)| b.is_water()).map(|(p, _)| self.fill(p)).sum()
+    }
+
+    /// Which way there's deeper water near a cell, if there is.
+    fn way_deeper(&self, from: IVec3) -> Option<Vec3> {
+        let here = self.depth_from(from);
+        let ways = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|way| *way != IVec3::ZERO);
+        let found = ways.flat_map(|way| {
+            let along = (1..=FINDS_DEEPER).map(move |far| (far, from + way * far));
+            let open = along.take_while(|(_, p)| self.at(*p).is_some_and(|b| !b.is_solid()));
+            // The nearer the better.
+            open.filter_map(move |(far, p)| {
+                let depth = self.depth_from(p);
+                (depth > here + DEEPER).then(|| (depth.min(SHALLOW) - 0.1 * far as f32, way))
+            })
+        });
+        found.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, way)| way.as_vec3().normalize())
+    }
+
     /// Somewhere for a fish to be, in a column.
     pub(crate) fn place_to_swim(&self, at: Vec2, random: &mut Random) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
@@ -117,7 +151,12 @@ impl Animal {
     fn swim(&mut self, world: &World, wanted: Vec3) -> bool {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
-        self.velocity += (wanted - self.velocity) * (1.0 - (-4.0 * TICK).exp());
+        // It swims against the current, unless that's too strong.
+        let current = world.current(self.middle());
+        let strength = wanted.length().max(self.kind.cruises() * HOLDS);
+        let through = (wanted - current).clamp_length_max(strength);
+        self.velocity += (current + through - self.velocity) * (1.0 - (-4.0 * TICK).exp());
+        self.walked += (self.velocity - current).length() * TICK;
         let mut blocked = false;
         // If it's partly in something, like ice that just formed, it gets out of that.
         let stuck = !self.is_all_wet(world, self.pos);
@@ -125,16 +164,17 @@ impl Animal {
             let mut to = self.pos;
             to[axis] += self.velocity[axis] * TICK;
             let middle = to + Vec3::Y * self.size().1 / 2.0;
-            if self.is_all_wet(world, to) || (stuck && world.is_wet(middle)) {
+            let sinks = axis == 1 && self.velocity.y < 0.0;
+            let covered = sinks || world.is_in_water(middle);
+            if covered && (self.is_all_wet(world, to) || (stuck && world.is_wet(middle))) {
                 self.pos = to;
             } else {
                 self.velocity[axis] = 0.0;
                 blocked |= axis != 1;
             }
         }
-        self.walked += self.pos.distance(self.previous_pos);
-        if wanted.with_y(0.0).length() > 0.1 {
-            self.turn_to(wanted);
+        if through.with_y(0.0).length() > 0.1 {
+            self.turn_to(through);
         }
         blocked
     }
@@ -195,16 +235,23 @@ impl Sim {
             }
             return None;
         }
-        if !block.is_water() {
+        let cell = middle.floor().as_ivec3();
+        if !world.is_in_water(middle) {
             // Under the ice that formed around it, if there's water.
             let under = fish.pos.with_y(middle.y.floor() - fish.size().1 - 0.05);
-            if fish.is_all_wet(world, under) {
+            if block.is_solid() && fish.is_all_wet(world, under) {
                 fish.pos = under;
                 fish.previous_pos = under;
             } else {
                 fish.asleep = false;
-                fish.health -= fish.life.health(fish.kind) * TICK / GASPS;
-                fish.step(world, Vec3::ZERO, false);
+                let way = if world.depth_from(cell) < fish.size().1 / 2.0 {
+                    fish.health -= fish.life.health(fish.kind) * TICK / GASPS;
+                    world.way_deeper(cell).unwrap_or(Vec3::ZERO)
+                } else {
+                    // There's water right under it, so it's falling in, or hangs on an edge.
+                    (cell.as_vec3() + 0.5 - middle).with_y(0.0).clamp_length_max(1.0)
+                };
+                fish.step(world, way * WRIGGLES, false);
                 return None;
             }
         }
@@ -238,13 +285,26 @@ impl Sim {
             return None;
         }
 
-        let cell = middle.floor().as_ivec3();
         let wet = |y: &i32| world.at(cell.with_y(*y)).is_some_and(Block::is_water);
         let level = world.water_top(cell.x, cell.z);
         let bottom = (0..cell.y).rev().take_while(wet).last().unwrap_or(cell.y) as f32;
         let top = (cell.y + 1..=level).take_while(wet).last().unwrap_or(cell.y);
-        let room = if top == level { SURFACE } else { 0.5 };
-        let (lowest, highest) = (bottom + RESTS, (top as f32 + room).max(bottom + RESTS));
+        let fill = world.fill(cell.with_y(top));
+        let room = if top == level { SURFACE } else { 0.5 }.min(fill - fish.size().1 - UNDER);
+        let highest = (top as f32 + room).max(bottom + 0.01);
+        let lowest = (bottom + RESTS).min(highest);
+        // As when the water falls.
+        let shallow = top as f32 + fill - bottom < SHALLOW;
+        if shallow
+            && !scared
+            && let Some(way) = world.way_deeper(cell)
+        {
+            fish.heading = way.x.atan2(-way.z);
+            fish.until_turn = 0.5;
+            let wanted = way * fish.kind.cruises() + Vec3::Y * (highest - fish.pos.y).clamp(-0.5, 0.5);
+            fish.swim(world, wanted);
+            return None;
+        }
         if fish.asleep {
             let wanted = Vec3::Y * (lowest - fish.pos.y).clamp(-0.4, 0.4);
             fish.swim(world, wanted);
