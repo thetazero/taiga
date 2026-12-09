@@ -79,6 +79,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_ice() => (ICE_CONDUCTIVITY, 200.0),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
+        Block::Stump | Block::Branches => return None,
         _ if block.is_log() || block.is_stairs() => (0.22, 100.0),
         Block::Planks | Block::Door | Block::DoorTop => (0.22, 100.0),
         // Nearly twice what planks let through, with the air at its faces.

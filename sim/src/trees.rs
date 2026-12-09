@@ -5,7 +5,7 @@ use crate::generate::{self, TREE_CELL, Tree};
 use crate::hash::HashSet;
 use crate::noise::{hash, hash01};
 use crate::{Block, DAY, Sim, Sound, TICK, Weather, World};
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
 /// How far from the player sticks fall, in blocks along x and z.
 const FALL_REACH: i32 = 48;
@@ -118,8 +118,14 @@ impl Sim {
         }
     }
 
-    /// Have a whole tree fall. Returns how many logs it has.
+    /// Have a whole tree fall away from the player. Returns how many logs it has.
     pub(crate) fn fell(&mut self, tree: &Tree) -> u32 {
+        let away = IVec3::new(tree.x, 0, tree.z).as_vec3() + 0.5 - self.player.pos;
+        self.fell_toward(tree, away, true)
+    }
+
+    /// Have it fall that way. `gives` is whether it leaves logs and sticks, which beavers take.
+    pub(crate) fn fell_toward(&mut self, tree: &Tree, away: Vec3, gives: bool) -> u32 {
         self.make_noise(Sound::TreeFalls, IVec3::new(tree.x, tree.y + 2, tree.z).as_vec3() + 0.5);
         let trunk = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
         let logs: Vec<_> =
@@ -148,7 +154,7 @@ impl Sim {
                 self.world.set(above, Block::Air);
             }
         }
-        self.topple(fallen, notches);
+        self.topple(fallen, notches, away, gives);
         logs.len() as u32
     }
 }

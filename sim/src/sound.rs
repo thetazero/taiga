@@ -79,6 +79,7 @@ impl Material {
             Block::Stone | Block::RockSalt | Block::Gravel | Block::Pebbles => Material::Stone,
             _ if block.is_spring() => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
+            Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack => Material::Wood,
             _ if block.is_door() || block.is_log() || block.is_campfire() || block.bed().is_some() => Material::Wood,
             _ if block.torch().is_some() || block.is_stairs() => Material::Wood,

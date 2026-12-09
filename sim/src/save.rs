@@ -8,6 +8,7 @@ use crate::drops::Drop;
 use crate::ecology::Roamer;
 use crate::food::{Batch, Hung, Stored};
 use crate::item::Item;
+use crate::lodges::Lodge;
 use crate::sleds::Loaded;
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
@@ -161,6 +162,13 @@ impl Sim {
                 area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore, area.berries.eaten
             ));
         }
+        for l in &ecology.lodges.all {
+            let (p, out) = (l.middle, l.out);
+            line(format_args!("lodge {} {} {} {} {} {}", p.x, p.y, p.z, out.x, out.z, l.pile));
+            for tree in &l.felled {
+                line(format_args!("felled {} {}", tree.x, tree.y));
+            }
+        }
         if let Some(time) = ecology.time {
             line(format_args!("ecology {time}"));
         }
@@ -237,6 +245,7 @@ impl Sim {
         sim.inventory.gather_spilled();
         sim.world.time = sim.time;
         sim.keep_crops_loaded();
+        sim.show_lodges();
         sim.world.forage.shares = sim.animals.ecology.eaten();
         // Older versions didn't save this.
         for pos in sim.world.changes.keys() {
@@ -330,6 +339,26 @@ impl Sim {
                 let numbers = numbers(rest)?;
                 let [x, z, plants, trees, snow, ref more @ ..] = numbers[..] else { return None };
                 self.animals.ecology.add_area((x as i32, z as i32), plants, trees, snow, more);
+            }
+            "lodge" => {
+                let [x, y, z, out_x, out_z, pile] = numbers(rest)?[..] else { return None };
+                let (middle, out) =
+                    (IVec3::new(x as i32, y as i32, z as i32), IVec3::new(out_x as i32, 0, out_z as i32));
+                if out.length_squared() != 1 {
+                    return None;
+                }
+                let mut lodge = Lodge::new(self.world.seed(), middle, out);
+                lodge.pile = pile;
+                let lodges = &mut self.animals.ecology.lodges;
+                lodges.all.push(lodge);
+                lodges.dirty.insert(middle);
+                lodges.known = true;
+            }
+            // Of the last lodge.
+            "felled" => {
+                let (x, z) = rest.split_once(' ')?;
+                let tree = IVec2::new(x.parse().ok()?, z.parse().ok()?);
+                self.animals.ecology.lodges.all.last_mut()?.felled.push(tree);
             }
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "bitten" => {

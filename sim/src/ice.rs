@@ -132,6 +132,10 @@ impl World {
     /// How deep the water in a column is, frozen or not, if it's open to the air. Snow doesn't matter.
     fn open_water(&self, p: IVec3) -> Option<i32> {
         self.at(p).filter(|b| b.is_water() || b.is_ice())?;
+        // Beavers keep the water in their lodge open.
+        if (2..=3).any(|y| self.at(p + IVec3::Y * y) == Some(Block::Lodge)) {
+            return None;
+        }
         self.at(p + IVec3::Y).filter(|&b| lets_air_by(b) || b.is_snow())?;
         let below = (1..DEEPEST).take_while(|&y| self.at(p - IVec3::Y * y) == Some(Block::Water));
         Some(1 + below.count() as i32)

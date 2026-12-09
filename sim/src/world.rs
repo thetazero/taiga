@@ -56,6 +56,8 @@ pub struct World {
     pub(crate) disturbed: HashSet<ChunkPos>,
     /// The weight of what's in crates and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: HashMap<IVec3, f32>,
+    /// What isn't as it was generated because of beavers, loaded or not. It's under what's in `changes`.
+    pub(crate) beavers_work: HashMap<ChunkPos, HashMap<IVec3, Block>>,
     /// What animals ate.
     pub(crate) forage: Forage,
 }
@@ -138,6 +140,7 @@ impl World {
             notches: HashMap::default(),
             disturbed: HashSet::default(),
             stored: HashMap::default(),
+            beavers_work: HashMap::default(),
             forage: Forage::default(),
         }
     }
@@ -334,6 +337,7 @@ impl World {
             if pos.distance_squared(center) <= keep || self.kept.contains(&pos) {
                 let mut chunk = chunk;
                 self.forage_in(pos, &mut chunk);
+                self.add_beavers_work(pos, &mut chunk);
                 let chunk = changed(chunk, self.changes.get(&pos));
                 self.chunks.insert(pos, Arc::new(chunk));
                 self.withered.remove(&pos);
@@ -392,6 +396,7 @@ impl World {
         for &pos in &loaded {
             let mut chunk = generate_on(self.land.as_deref(), self.seed, pos);
             self.forage_in(pos, &mut chunk);
+            self.add_beavers_work(pos, &mut chunk);
             let chunk = changed(chunk, self.changes.get(&pos));
             self.chunks.insert(pos, Arc::new(chunk));
         }
