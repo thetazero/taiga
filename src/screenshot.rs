@@ -50,6 +50,8 @@ pub struct Options {
     aim: Option<f32>,
     /// How many seconds ago that was let go of.
     throw: Option<f32>,
+    /// How many seconds ago a fishing rod was cast.
+    cast: Option<f32>,
     /// Degrees to turn by after that, to see it from the side, with `--at` and `--eye`.
     turn: Option<(f32, f32)>,
     /// How many seconds ago the tree that's looked at was felled.
@@ -181,6 +183,7 @@ impl Options {
                 "--aim" => options.aim = Some(value.parse().ok()?),
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
+                "--cast" => options.cast = Some(value.parse().ok()?),
                 "--fell" => options.fell = Some(value.parse().ok()?),
                 "--clear" => {
                     let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
@@ -490,6 +493,14 @@ pub fn take(options: &mut Options) {
         for _ in 0..=(seconds / TICK) as u32 {
             sim.tick(&Input::default());
         }
+    }
+    if let Some(seconds) = options.cast {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        for _ in 0..(seconds / TICK) as u32 {
+            sim.tick(&Input::default());
+        }
+        let line = sim.line.as_ref().expect("there's no rod, or it was pulled out");
+        println!("the float is at {}, {}", line.pos, if line.bitten.is_some() { "bitten" } else { "not bitten" });
     }
     if let Some((yaw, pitch)) = options.turn {
         sim.player.look(yaw.to_radians(), pitch.to_radians());

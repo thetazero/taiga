@@ -19,7 +19,7 @@ use crate::smoke;
 use crate::stress::{self, Stress};
 use crate::textures;
 use crate::thermal::{self, Thermal};
-use crate::{animals, crates, drops, falling, hand, trees};
+use crate::{animals, crates, drops, falling, fishing, hand, trees};
 use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -144,6 +144,7 @@ impl Camera {
                 crates::paint(sim, lights, eye),
                 drops::paint(sim, lights, eye, t),
                 sleds::paint(sim, lights, eye, t),
+                if playing { fishing::paint(sim, lights, eye, t) } else { Vec::new() },
                 boats::paint(sim, lights, eye, t),
                 flames::sparks(sim, eye, t),
                 trees::paint(sim, lights, t),

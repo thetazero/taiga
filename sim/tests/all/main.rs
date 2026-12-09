@@ -16,6 +16,7 @@ mod early_game;
 mod falling;
 mod far_water;
 mod fish;
+mod fishing;
 mod flowing;
 mod food;
 mod geese;

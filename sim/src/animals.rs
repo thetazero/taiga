@@ -368,6 +368,8 @@ pub struct Animal {
     pub(crate) until_turn: f32,
     /// Seconds that it keeps running away, or for a wolf, backs off.
     pub(crate) fear: f32,
+    /// Whether a fish is biting at the bait of a fishing rod.
+    pub(crate) bites: bool,
     /// What a jay's scream warned it of, while it runs from that.
     pub(crate) warned_of: Option<Vec3>,
     /// Seconds that a bear keeps going for the player.
@@ -427,6 +429,7 @@ impl Animal {
             heading: 0.0,
             until_turn: 0.0,
             fear: 0.0,
+            bites: false,
             warned_of: None,
             anger: 0.0,
             stamina: STAMINA,
@@ -448,7 +451,7 @@ impl Animal {
     }
 
     /// What's left of it when it's dead: its meat, and its skin. The young give little.
-    fn gives(&self) -> [(Item, u32); 2] {
+    pub(crate) fn gives(&self) -> [(Item, u32); 2] {
         let ((meat, meats), (skin, skins)) = (self.kind.meat(self.food), self.kind.skin());
         if !self.is_young() {
             return [(meat, meats), (skin, skins)];
@@ -750,7 +753,7 @@ impl Animals {
 }
 
 /// Whether nothing solid is between two points.
-fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
+pub(crate) fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
     let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
     !march(from, direction, distance).any(|s| world.at(s.pos).is_none_or(Block::is_solid))
 }

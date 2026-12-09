@@ -17,6 +17,8 @@ const TURNS: (f32, f32) = (2.0, 6.0);
 const RESTS: f32 = 0.15;
 /// How high in the topmost block of water they get.
 const SURFACE: f32 = 0.35;
+/// Seconds that a noise scares it for.
+const STARTLED: f32 = 3.0;
 /// Seconds that it lives out of water.
 const GASPS: f32 = 15.0;
 
@@ -112,9 +114,23 @@ impl Sim {
         if away.length() < noise * fish.hears() * fish.kind.wary() {
             fish.fear = fish.fear.max(1.5);
         }
+        let hears = fish.hears();
+        if self.noises.iter().any(|n| n.at.distance(middle) < n.sound.scares_fish() * hears) {
+            fish.fear = fish.fear.max(STARTLED);
+        }
         fish.fear -= TICK;
         let scared = fish.fear > 0.0;
         fish.asleep = !scared && fish.food > RESTLESS && fish.kind.sleeps(self.hour(), fish.habit);
+
+        // Until the bait is gone, or it's scared.
+        fish.bites &= !scared && self.line.as_ref().is_some_and(|line| line.bitten.is_some());
+        let line = self.line.as_mut().filter(|_| !scared && !fish.asleep);
+        if let Some(wanted) = line.and_then(|line| line.tempt(world, fish, middle)) {
+            fish.swim(world, wanted);
+            // Once it's done, it goes on the way it came.
+            fish.heading = fish.yaw;
+            return;
+        }
 
         let cell = middle.floor().as_ivec3();
         let wet = |y: &i32| world.at(cell.with_y(*y)).is_some_and(Block::is_water);
