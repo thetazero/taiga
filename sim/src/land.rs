@@ -339,6 +339,12 @@ impl Land {
 
     /// A chunk as it was generated. If it wasn't yet, it is now, and stays like that.
     pub(crate) fn make(&self, pos: ChunkPos) -> Chunk {
+        let mut chunk = self.make_blocks(pos);
+        chunk.find_lakes();
+        chunk
+    }
+
+    fn make_blocks(&self, pos: ChunkPos) -> Chunk {
         if let Some(chunk) = self.kept_chunk(pos) {
             // It's quicker here than where it's needed.
             if !self.kept.read().unwrap().surveys.contains_key(&pos) {

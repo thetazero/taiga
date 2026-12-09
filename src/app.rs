@@ -135,8 +135,8 @@ impl Screen {
         };
         let view = frame.texture.create_view(&Default::default());
         let camera = Camera::of_player(sim, self.renderer.lights(), t, mode.is_in_world());
-        let thermal = self.renderer.thermal.on;
-        self.renderer.draw(&view, &camera, |size, view| hud::paint(sim, mode, size, view, thermal));
+        let told = self.renderer.told();
+        self.renderer.draw(&view, &camera, |size, view| hud::paint(sim, mode, size, view, told));
         self.window.pre_present_notify();
         self.renderer.queue().present(frame);
     }
@@ -232,8 +232,7 @@ impl App {
                 Ok(()) => {
                     self.file = None;
                     if let Some(screen) = &mut self.screen {
-                        screen.renderer.thermal.on = false;
-                        screen.renderer.stress.on = false;
+                        screen.renderer.see_plainly();
                     }
                     self.show(Page::Main, None);
                 }
@@ -588,14 +587,23 @@ impl App {
             KeyCode::Enter if self.sim.won => self.sim.carry_on(),
             KeyCode::KeyT => {
                 if let Some(Screen { renderer, .. }) = &mut self.screen {
-                    renderer.thermal.on = !renderer.thermal.on;
-                    renderer.stress.on = false;
+                    let on = !renderer.thermal.on;
+                    renderer.see_plainly();
+                    renderer.thermal.on = on;
                 }
             }
             KeyCode::KeyG => {
                 if let Some(Screen { renderer, .. }) = &mut self.screen {
-                    renderer.stress.on = !renderer.stress.on;
-                    renderer.thermal.on = false;
+                    let on = !renderer.stress.on;
+                    renderer.see_plainly();
+                    renderer.stress.on = on;
+                }
+            }
+            KeyCode::KeyR => {
+                if let Some(Screen { renderer, .. }) = &mut self.screen {
+                    let on = !renderer.flow.on;
+                    renderer.see_plainly();
+                    renderer.flow.on = on;
                 }
             }
             KeyCode::KeyE if can_open => self.open_inventory(),

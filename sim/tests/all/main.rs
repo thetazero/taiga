@@ -15,6 +15,7 @@ mod drops;
 mod early_game;
 mod falling;
 mod fish;
+mod flowing;
 mod food;
 mod grass;
 mod ice;

@@ -65,7 +65,7 @@ impl World {
     /// Whether there's a lake or river in a column, also if it's frozen.
     fn is_lake(&self, p: Vec3) -> bool {
         let p = p.floor().as_ivec3();
-        let top = p.with_y(self.level(p.x, p.z));
+        let top = p.with_y(self.water_top(p.x, p.z));
         self.at(top).is_some_and(|b| b.is_water() || b.is_ice())
     }
 
@@ -78,7 +78,7 @@ impl World {
     /// Somewhere for a beaver to swim, in a column.
     pub fn place_to_float(&self, at: Vec2) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
-        let p = IVec3::new(x, self.level(x, z), z);
+        let p = IVec3::new(x, self.water_top(x, z), z);
         let wet = self.at(p).is_some_and(Block::is_water);
         wet.then(|| p.as_vec3() + Vec3::new(0.5, FLOATS, 0.5))
     }
@@ -88,7 +88,7 @@ impl Animal {
     /// How fast it goes up in water, where it's in this cell.
     pub(crate) fn float(&self, world: &World, cell: IVec3) -> f32 {
         let under = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
-        let level = if under { f32::INFINITY } else { cell.y as f32 + FLOATS };
+        let level = if under { f32::INFINITY } else { cell.y as f32 + world.fill(cell) - crate::water::FULL + FLOATS };
         ((level - self.pos.y) * 5.0).clamp(-1.5, 1.5)
     }
 
