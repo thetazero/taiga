@@ -11,7 +11,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::HashMap;
 use crate::heat::{AIR_RESISTANCE, ICE_CONDUCTIVITY, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
 use crate::noise::noise;
-use crate::rivers::{self, Spring};
+use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
@@ -194,7 +194,9 @@ impl World {
     fn change_water(&mut self, pos: ChunkPos, becomes: impl Fn(&World, IVec3, i32, Water) -> Water) {
         let mut heats = self.water_heat.remove(&pos).unwrap_or_default();
         let mut any = false;
-        let springs = rivers::springs_near(self.seed(), pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2, SIZE);
+        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+        let around: Vec<_> = around.filter_map(|pos| self.land.survey(pos)).collect();
+        let springs: Vec<_> = around.iter().flat_map(|s| &s.springs).collect();
         for p in self.surface(pos) {
             let Some(depth) = self.open_water(p) else {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
@@ -210,9 +212,10 @@ impl World {
             let heat = &mut heats[index(p.x, p.z)];
             *heat = becomes(self, p, depth, Water { heat: *heat, snow: self.snow_on(p) as f32 }).heat;
             // What has just come out of the ground doesn't freeze.
-            let from_spring = |s: &Spring| {
+            let from_spring = |(s, block): &&(IVec3, Block)| {
                 let away = ((s.x - p.x) as f32).hypot((s.z - p.z) as f32);
-                away < s.tier.pool() + 2.0 && self.at(IVec3::new(s.x, s.y, s.z)).is_some_and(Block::is_spring)
+                let tier = Tier::ALL.into_iter().find(|t| t.block() == *block);
+                tier.is_some_and(|t| away < t.pool() + 2.0) && self.at(*s) == Some(*block)
             };
             if springs.iter().any(from_spring) {
                 *heat = heat.max(UNFROZEN);
