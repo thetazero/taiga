@@ -28,6 +28,7 @@ impl Food {
             Food::Crops => "crops",
             Food::Stores => "your stored food",
             Food::Bait => "bait",
+            Food::MeatBait => "bait that's meat",
             Food::Tidbits => "seeds and insects",
             Food::Morsels => "small things in water",
             Food::Plenty => "always fed",

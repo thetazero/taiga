@@ -373,7 +373,7 @@ impl Area {
             // Elsewhere.
             Food::Branches | Food::Prey { .. } => 0.0,
             // Only near the player.
-            Food::Crops | Food::Stores | Food::Bait | Food::Player => 0.0,
+            Food::Crops | Food::Stores | Food::Bait | Food::MeatBait | Food::Player => 0.0,
         }
     }
 
