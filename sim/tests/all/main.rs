@@ -21,6 +21,7 @@ mod ice;
 mod inventory;
 mod map;
 mod rivers;
+mod saplings;
 mod sleds;
 mod sleeping;
 mod snow;

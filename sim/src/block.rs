@@ -73,6 +73,12 @@ blocks! {
     LarchLog = "larch log",
     LarchLeaves = "larch leaves",
     DeadLog = "dead log",
+    ThinPineLog = "thin pine log",
+    ThinLarchLog = "thin larch log",
+    ThinPineLogX = "thin pine log along x",
+    ThinPineLogZ = "thin pine log along z",
+    ThinLarchLogX = "thin larch log along x",
+    ThinLarchLogZ = "thin larch log along z",
     ThinBirchLogX = "thin birch log along x",
     ThinBirchLogZ = "thin birch log along z",
     ThinSpruceLogX = "thin spruce log along x",
@@ -126,6 +132,10 @@ blocks! {
     Shrub = "low shrub",
     /// The rusty grass of bogs.
     Sedge = "sedge",
+    SpruceSapling = "spruce sapling",
+    BirchSapling = "birch sapling",
+    PineSapling = "pine sapling",
+    LarchSapling = "larch sapling",
     /// Loose stones lying on the ground.
     Pebbles = "pebbles",
     /// Fallen from trees. On snow that's less than a block, they're in the cell above, but lie on it.
@@ -201,7 +211,7 @@ blocks! {
 }
 
 /// Logs: upright, along x and along z.
-const LOGS: [[Block; 3]; 7] = [
+const LOGS: [[Block; 3]; 9] = [
     [Block::SpruceLog, Block::SpruceLogX, Block::SpruceLogZ],
     [Block::BirchLog, Block::BirchLogX, Block::BirchLogZ],
     [Block::PineLog, Block::PineLogX, Block::PineLogZ],
@@ -209,6 +219,8 @@ const LOGS: [[Block; 3]; 7] = [
     [Block::DeadLog, Block::DeadLogX, Block::DeadLogZ],
     [Block::ThinBirchLog, Block::ThinBirchLogX, Block::ThinBirchLogZ],
     [Block::ThinSpruceLog, Block::ThinSpruceLogX, Block::ThinSpruceLogZ],
+    [Block::ThinPineLog, Block::ThinPineLogX, Block::ThinPineLogZ],
+    [Block::ThinLarchLog, Block::ThinLarchLogX, Block::ThinLarchLogZ],
 ];
 
 /// How wide a thin log is.
@@ -404,7 +416,8 @@ impl Block {
     }
 
     pub fn is_thin_log(self) -> bool {
-        matches!(self.upright(), Block::ThinBirchLog | Block::ThinSpruceLog)
+        use Block::*;
+        matches!(self.upright(), ThinBirchLog | ThinSpruceLog | ThinPineLog | ThinLarchLog)
     }
 
     /// How far its sides are from those of its cell.
@@ -511,6 +524,7 @@ impl Block {
     pub fn is_plant(self) -> bool {
         matches!(self, Block::BerryBush | Block::BareBush | Block::Shrub | Block::Sedge)
             || matches!(self, Block::Mushroom | Block::Pebbles | Block::Sticks)
+            || self.is_sapling()
             || self.is_tall_grass()
             || self.snowy_grass().is_some()
             || self.is_crop()

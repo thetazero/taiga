@@ -35,6 +35,7 @@ pub mod noise;
 mod paths;
 pub mod player;
 pub mod rivers;
+pub mod saplings;
 mod save;
 pub mod shape;
 pub mod sleds;
@@ -66,6 +67,7 @@ pub use item::{
 };
 pub use land::Land;
 pub use player::{Input, Player};
+pub use saplings::Stage;
 pub use save::saved_day;
 pub use sleds::Sled;
 pub use sleep::Sleep;
@@ -248,6 +250,7 @@ impl Sim {
         self.hear_steps(falling, input.run);
         self.world.stream(ChunkPos::containing(self.player.pos));
         self.drop_sticks();
+        self.tick_trees();
         self.tread();
         if self.sleep.is_none() {
             self.use_hands(input);

@@ -2,7 +2,7 @@ use crate::common::fetch;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::{WATER_LEVEL, ground, level};
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Stage};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Vec3) {
@@ -269,4 +269,27 @@ fn beavers_get_around_their_lodge() {
         let pos = sim.animals.all[0].pos;
         assert!(pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1, "{back} {aside}: {pos} {middle}");
     }
+}
+
+#[test]
+fn trees_grow_back_where_beavers_felled_them() {
+    let (mut sim, i) = lodge(0.5, 45.0);
+    let felled = sim.animals.ecology.lodges.all[i].felled.clone();
+    let beside = felled.iter().flat_map(|t| [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| (t.x + x, t.y + z)));
+    let g = beside
+        .map(|(x, z)| IVec3::new(x, ground(1, x, z), z))
+        .find(|g| sim.grow_at(*g, Block::BirchSapling, Stage::Full))
+        .expect("one has room");
+    let tree = |sim: &Sim| -> Vec<_> {
+        let cells = (-2..=2).flat_map(|x| (-2..=2).flat_map(move |z| (1..14).map(move |y| g + IVec3::new(x, y, z))));
+        cells.filter(|p| sim.world.at(*p).is_some_and(|b| b.is_log() || b.is_leaves())).collect()
+    };
+    let before = tree(&sim);
+    assert!(before.len() > 8, "{before:?}");
+    let mut loaded = Sim::load(&sim.save(), 5).unwrap();
+    tick(&mut loaded);
+    while !loaded.world.is_settled() {
+        tick(&mut loaded);
+    }
+    assert_eq!(tree(&loaded), before);
 }
