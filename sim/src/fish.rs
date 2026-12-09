@@ -6,7 +6,7 @@ use crate::ecology::PECKISH;
 use crate::generate::WATER_LEVEL;
 use crate::player::GRAVITY;
 use crate::{Block, Land, Sim, Sound, TICK, World};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The least blocks of water over the ground where they live.
 const DEPTH: i32 = 2;
@@ -25,6 +25,8 @@ const SURFACE: f32 = 0.35;
 const STARTLED: f32 = 3.0;
 /// Seconds that it lives out of water.
 const GASPS: f32 = 15.0;
+/// How fast it gets back to a river then, in blocks per second.
+const FLOPS: f32 = 1.0;
 /// How near a pike scares perch, in blocks.
 const FEARS_PIKE: f32 = 5.0;
 /// Seconds between leaps of a salmon: the least and the most.
@@ -145,11 +147,16 @@ impl Animal {
         self.since_hit += TICK;
         let was_wet = world.is_wet(self.middle());
         if was_wet {
-            let wanted = ahead(self.heading) * LEAP.0 + Vec3::Y * LEAP.1;
+            let speed = self.leap_speed.unwrap_or(Vec2::from(LEAP));
+            let wanted = ahead(self.heading) * speed.x + Vec3::Y * speed.y;
             self.velocity += (wanted - self.velocity) * (1.0 - (-12.0 * TICK).exp());
         } else {
             self.airborne += TICK;
             self.velocity.y -= GRAVITY * TICK;
+            if let Some(speed) = self.leap_speed {
+                // Over the edge, once it's that high.
+                self.velocity = (ahead(self.heading) * speed.x).with_y(self.velocity.y);
+            }
         }
         let mut blocked = false;
         for axis in [1, 0, 2] {
@@ -158,8 +165,11 @@ impl Animal {
             self.pos[axis] += free;
             if free != moving {
                 self.velocity[axis] = 0.0;
-                // It may just slide down something.
-                blocked |= was_wet || axis == 1 && moving < 0.0;
+                // It may just slide down something, or over the edge of a fall.
+                blocked |= match self.leap_speed {
+                    Some(_) => axis == 1 && (was_wet || time > LEAP_FAILS),
+                    None => was_wet || axis == 1 && moving < 0.0,
+                };
             }
         }
         self.walked += self.pos.distance(self.previous_pos);
@@ -167,6 +177,7 @@ impl Animal {
         let wet = world.is_wet(self.middle());
         let done = blocked || wet && (!was_wet || time > LEAP_FAILS);
         self.leap = Some(time + TICK).filter(|_| !done);
+        self.leap_speed = self.leap_speed.filter(|_| !done);
         wet != was_wet
     }
 }
@@ -204,7 +215,9 @@ impl Sim {
             } else {
                 fish.asleep = false;
                 fish.health -= fish.life.health(fish.kind) * TICK / GASPS;
-                fish.step(world, Vec3::ZERO, false);
+                // One that leapt onto a bank flops back.
+                let to = self.salmon_way(fish).map(|to| (to - fish.pos.xz()).normalize_or_zero() * FLOPS);
+                fish.step(world, to.map_or(Vec3::ZERO, |to| Vec3::new(to.x, 0.0, to.y)), false);
                 return None;
             }
         }
@@ -272,8 +285,18 @@ impl Sim {
                 }
             }
         }
-        let random = &mut self.animals.random;
         fish.until_turn -= TICK;
+        let way = if scared || fish.until_turn > 0.0 { None } else { self.salmon_way(fish) };
+        if let Some(to) = way
+            && top == level
+            && self.leap_fall(fish, to)
+        {
+            return None;
+        }
+        let random = &mut self.animals.random;
+        if fish.until_turn <= 0.0 {
+            fish.travels = way.is_some();
+        }
         if scared && fish.until_turn <= 0.0 {
             fish.heading = away.x.atan2(-away.z) + random.between(-0.4, 0.4);
             fish.until_turn = 0.3;
@@ -283,6 +306,10 @@ impl Sim {
             let to = to - fish.pos;
             fish.heading = to.x.atan2(-to.z) + random.between(-0.4, 0.4);
             fish.until_turn = random.between(0.5, 1.5);
+        } else if let Some(to) = way {
+            let to = to - fish.pos.xz();
+            fish.heading = to.x.atan2(-to.y) + random.between(-0.15, 0.15);
+            fish.until_turn = 0.4;
         } else if fish.until_turn <= 0.0 {
             let distance = |p: &Vec3| p.distance(fish.pos);
             let school = others.iter().filter(|o| o.0 == fish.kind && fish.kind != Kind::Pike).map(|o| o.1);
@@ -300,6 +327,8 @@ impl Sim {
         }
         // Each changes how deep it swims, slowly.
         let depth = 0.5 + 0.5 * (self.time as f32 * 0.05 + fish.habit * 40.0).sin();
+        // On its way along a river, it gets over what's shallow.
+        let depth = if fish.travels { 1.0 } else { depth };
         let level = lowest + (highest - lowest) * depth;
         let speed = if scared { fish.speed() } else { fish.kind.cruises() };
         let wanted = ahead(fish.heading) * speed + Vec3::Y * (level - fish.pos.y).clamp(-0.5, 0.5) * speed.min(2.0);
