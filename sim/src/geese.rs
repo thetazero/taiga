@@ -220,6 +220,7 @@ impl Sim {
         let near = others.iter().filter(|p| (0.01..KEEPS_TO).contains(&distance(p)));
         let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));
         let wanted = match nearest {
+            _ if goose.strayed_from().is_some() => goose.follow().unwrap_or_default(),
             Some(to) if distance(to) > CLOSE => goose.walk_around(*to - goose.pos, SWIMS),
             _ => {
                 let wanted = goose.wander_by_water(&self.world, SWIMS, random);
@@ -340,7 +341,7 @@ impl Sim {
         for r in self.animals.ecology.roamers.extract_if(.., far) {
             let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.y.floor() as i32);
             let mut goose = Animal::at(Kind::Goose, Vec3::new(r.pos.x, level as f32 + 1.0, r.pos.y));
-            (goose.food, goose.health) = (r.food, r.health);
+            (goose.food, goose.health, goose.life) = (r.food, r.health, r.life);
             flocks.entry(square(r.pos)).or_default().push(goose);
         }
         for geese in flocks.into_values() {

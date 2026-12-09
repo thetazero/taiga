@@ -150,3 +150,18 @@ fn worlds_from_before_there_were_geese_get_them() {
     tick(&mut sim, 60 * 60);
     assert!(sim.animals.ecology.roamers.iter().any(|r| r.kind == Kind::Goose));
 }
+
+#[test]
+fn goslings_swim_after_their_mother() {
+    let (mut sim, at) = lake(NOON);
+    add(&mut sim, at);
+    add(&mut sim, at + Vec2::X * 14.0);
+    sim.animals.all[0].life.id = 7;
+    (sim.animals.all[1].life.age, sim.animals.all[1].life.mother) = (1.0, 7);
+    let apart = |sim: &Sim| sim.animals.all[0].pos.distance(sim.animals.all[1].pos);
+    tick(&mut sim, 60 * 15);
+    for _ in 0..20 {
+        tick(&mut sim, 60);
+        assert!(apart(&sim) < 5.5, "{}", apart(&sim));
+    }
+}
