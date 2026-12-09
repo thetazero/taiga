@@ -217,14 +217,19 @@ impl Sim {
     }
 
     pub fn load(save: &str, load_radius: i32) -> Result<Self, String> {
-        let (sim, unclear) = Self::load_old(save, load_radius, None)?;
+        Self::load_on(save, load_radius, None)
+    }
+
+    /// The same, with the world's land. Without it, the land is generated anew.
+    pub fn load_on(save: &str, load_radius: i32, land: Option<Arc<Land>>) -> Result<Self, String> {
+        let (sim, unclear) = Self::load_old(save, load_radius, land)?;
         match unclear.first() {
             Some(line) => Err(format!("can't make sense of \"{line}\"")),
             None => Ok(sim),
         }
     }
 
-    /// Load a save of an older version of the game, with the land that had. Also returns what's in it that doesn't
+    /// The same for a save of an older version of the game. Also returns what's in it that doesn't
     /// make sense to this one, and is left out.
     pub fn load_old(save: &str, load_radius: i32, land: Option<Arc<Land>>) -> Result<(Self, Vec<String>), String> {
         let mut lines = save.lines();
@@ -235,7 +240,8 @@ impl Sim {
         if land.as_ref().is_some_and(|l| l.seed != seed) {
             return Err("the land has another seed".into());
         }
-        let mut sim = Self::empty(World::on_land(seed, load_radius, land), Player::at(Vec3::ZERO));
+        let land = land.unwrap_or_else(|| Arc::new(Land::new(seed)));
+        let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(Vec3::ZERO));
         let mut ended = false;
         let mut unclear = Vec::new();
         for line in lines {
@@ -250,6 +256,12 @@ impl Sim {
         sim.inventory.gather_spilled();
         sim.world.time = sim.time;
         sim.keep_crops_loaded();
+        // First what's been generated. The rest takes longer.
+        let land = sim.world.land.clone();
+        let later = sim.world.unsurveyed.extract_if(|pos| !land.has(*pos)).collect::<Vec<_>>();
+        sim.world.survey(usize::MAX);
+        sim.world.unsurveyed.extend(later);
+        sim.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
         sim.show_lodges();
         sim.world.forage.shares = sim.animals.ecology.eaten();
         // Older versions didn't save this.
@@ -352,7 +364,7 @@ impl Sim {
                 if out.length_squared() != 1 {
                     return None;
                 }
-                let mut lodge = Lodge::new(self.world.seed(), middle, out);
+                let mut lodge = Lodge::new(middle, out);
                 lodge.pile = pile;
                 let lodges = &mut self.animals.ecology.lodges;
                 lodges.all.push(lodge);

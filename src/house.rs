@@ -69,7 +69,7 @@ pub fn open(save: &str, land: Option<&str>) -> Result<Sim, String> {
             }
             Some(Arc::new(land))
         }
-        None => None,
+        None => worlds::land(Path::new(save))?,
     };
     let (sim, unclear) = Sim::load_old(&read(save)?, LOAD_RADIUS, land)?;
     if !unclear.is_empty() {

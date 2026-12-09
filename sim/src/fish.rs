@@ -1,8 +1,7 @@
 //! Fish: perch, which live in water that's deep enough not to freeze to the bottom, and swim there in schools.
 
 use crate::animals::{Animal, Kind, RESTLESS, Random};
-use crate::generate::{self};
-use crate::{Block, Sim, TICK, World};
+use crate::{Block, Land, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
 /// The least blocks of water over the ground where they live.
@@ -28,8 +27,8 @@ impl Kind {
 }
 
 /// Whether fish can live in a column.
-pub(crate) fn is_deep(seed: u32, x: i32, z: i32) -> bool {
-    generate::ground(seed, x, z) <= generate::level(seed, x, z) - DEPTH
+pub(crate) fn is_deep(land: &Land, x: i32, z: i32) -> bool {
+    land.ground(x, z) <= land.level(x, z) - DEPTH
 }
 
 impl World {
@@ -40,8 +39,10 @@ impl World {
     /// Somewhere for a fish to be, in a column.
     pub(crate) fn place_to_swim(&self, at: Vec2, random: &mut Random) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
-        let bottom = generate::ground(self.seed(), x, z) + 1;
         let level = self.water_top(x, z);
+        let wet = |y: &i32| self.block(x, *y, z).is_some_and(Block::is_water);
+        // Under the ice.
+        let bottom = (0..=level).rev().skip_while(|y| !wet(y)).take_while(wet).last()?;
         let y = bottom + (random.next() * (level - bottom) as f32) as i32;
         let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.3, z as f32 + 0.5);
         (bottom < level && self.is_wet(pos)).then_some(pos)

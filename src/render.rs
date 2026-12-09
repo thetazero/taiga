@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::noise::smoothstep;
-use taiga_sim::{Block, ChunkPos, Sim, TICK, climate};
+use taiga_sim::{Block, ChunkPos, Land, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
 const FIELD_OF_VIEW: f32 = 70.0;
@@ -337,7 +337,7 @@ impl Renderer {
     pub fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
-        seed: u32,
+        land: &Arc<Land>,
         format: wgpu::TextureFormat,
         width: u32,
         height: u32,
@@ -379,7 +379,7 @@ impl Renderer {
             flow_texture,
             flow: Flow::default(),
             map_texture,
-            cartographer: Cartographer::new(seed),
+            cartographer: Cartographer::new(land.clone()),
             bind_group,
             depth_layout,
             depth_bind_group,
@@ -398,8 +398,8 @@ impl Renderer {
             index_faces,
             chunks: HashMap::new(),
             lights: Lights::default(),
-            far: Far::new(seed),
-            cover: Cover::new(seed),
+            far: Far::new(land.clone()),
+            cover: Cover::new(land.seed),
             near_distance: 0.0,
             near_settled: false,
             meshing: HashSet::new(),
@@ -414,12 +414,12 @@ impl Renderer {
     }
 
     /// Draw a different world from now on.
-    pub fn change_world(&mut self, seed: u32) {
+    pub fn change_world(&mut self, land: &Arc<Land>) {
         self.chunks.clear();
         self.lights.0.clear();
-        self.far = Far::new(seed);
-        self.cover = Cover::new(seed);
-        self.cartographer = Cartographer::new(seed);
+        self.far = Far::new(land.clone());
+        self.cover = Cover::new(land.seed);
+        self.cartographer = Cartographer::new(land.clone());
         self.near_distance = 0.0;
         self.near_settled = false;
         self.meshing.clear();

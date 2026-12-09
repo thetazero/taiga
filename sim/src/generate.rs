@@ -4,8 +4,9 @@
 use crate::Block;
 use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::lakes::{self, Basin};
 use crate::noise::{fractal, hash, hash01, noise, smoothstep};
-use crate::rivers::{self, Basin, Tier};
+use crate::rivers::{self, Tier};
 use glam::IVec3;
 use std::cell::RefCell;
 
@@ -113,7 +114,7 @@ fn salt(seed: u32, x: i32, z: i32) -> i32 {
     if distance < 1.5 { 3 + (ragged * 2.0) as i32 } else { 2 + (ragged * 2.0) as i32 }
 }
 
-/// How far it is to the big lake in the middle of a basin.
+/// How far it is to the big lake of a basin.
 struct Shore {
     basin: Basin,
     /// From the shore, less than 0 in the lake. About 500 blocks are 1.
@@ -124,17 +125,14 @@ struct Shore {
 
 impl Shore {
     fn new(seed: u32, x: f32, z: f32) -> Self {
-        let basin = rivers::basin(seed, x, z);
-        let size = hash01(seed ^ 0x1AC, basin.id.0, basin.id.1);
-        let edge = mix(LAKES.0, LAKES.1, size) + 0.19 * fractal(seed ^ 0x1A, x / 190.0, z / 190.0, 4);
-        let edge = edge.max(0.1);
-        let from = basin.out - edge;
-        Self { basin, from, up: (from / (1.0 - edge)).clamp(0.0, 1.0) }
+        let basin = lakes::basin(seed, x, z);
+        let land = basin.shore.max(0.0);
+        Self { basin, from: basin.shore / 500.0, up: (land / (land + basin.inside).max(1.0)).powf(LOWLAND) }
     }
 }
 
-/// How far lakes reach, of the way to the edge of their basin: from the smallest to the biggest.
-const LAKES: (f32, f32) = (0.23, 0.37);
+/// How much of the land by lakes is low. At 1, it rises evenly.
+const LOWLAND: f32 = 1.5;
 /// How many have islands.
 const WITH_ISLANDS: f32 = 0.65;
 /// Islands keep this far from rivers, in blocks.
@@ -146,9 +144,19 @@ pub(crate) fn lie(seed: u32, x: f32, z: f32) -> f32 {
 }
 
 fn lie_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
+    let height = smooth_by(seed, x, z, shore);
+    if shore.from < 0.0 { height } else { lakes::shape(seed, x, z, height) }
+}
+
+/// The same, without the hollows of smaller lakes.
+pub(crate) fn lie_without_hollows(seed: u32, x: f32, z: f32) -> f32 {
+    smooth_by(seed, x, z, &Shore::new(seed, x, z))
+}
+
+fn smooth_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     // All relative to the lakes.
     if shore.from < 0.0 {
-        return WATER_LEVEL as f32 - 0.1 - 11.0 * smoothstep(0.0, -0.12, shore.from);
+        return WATER_LEVEL as f32 - 0.1 - shore.basin.deep * smoothstep(0.0, -shore.basin.deepens, shore.basin.shore);
     }
     let up = shore.up;
     let hills = fractal(seed, x / 130.0, z / 130.0, 4) * 13.0 * smoothstep(0.0, 0.2, up);
@@ -183,7 +191,7 @@ fn island(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     }
     let shape = noise(seed ^ 0x151, x / 95.0, z / 95.0) + 0.15 * fractal(seed ^ 0x152, x / 25.0, z / 25.0, 2);
     let island = smoothstep(0.28, 0.75, shape) * room;
-    WATER_LEVEL as f32 - 11.0 + 24.0 * island
+    WATER_LEVEL as f32 - shore.basin.deep + (13.0 + shore.basin.deep) * island
 }
 
 /// Ranges of mountains, 0 (lowland) to 1 (the middle of one).
@@ -464,6 +472,7 @@ impl Species {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Tree {
     pub x: i32,
     /// The ground it stands on.

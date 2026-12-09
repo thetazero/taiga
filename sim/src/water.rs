@@ -14,6 +14,7 @@
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
+use crate::rivers::Tier;
 use crate::{Block, TICK, World, rivers};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 
@@ -25,12 +26,16 @@ const STEP: f32 = STEP_TICKS as f32 * TICK;
 /// Steps between changing blocks, and between looking for chunks that have come near.
 const SHOW_STEPS: u32 = 4;
 const LOOK_STEPS: u32 = 10;
+/// And between looking at it from afar.
+const SURVEY_STEPS: u32 = 200;
 /// How many blocks of water a second a part is: what a small spring gives.
 pub const PART: f32 = 0.5;
 /// How fast it speeds up, in blocks per second squared, and what holds it back: the more, the shallower it is.
 const GRAVITY: f32 = 9.0;
 const DRAG: f32 = 0.03;
-const THICK: f32 = 0.1;
+const THICK: f32 = 0.01;
+/// More that does where it goes up on its own momentum, so that it doesn't slosh for long.
+const SLOSH: f32 = 2.0;
 /// Past this, deep water doesn't move any faster for being deeper, in blocks.
 const DEEP: f32 = 6.0;
 /// How much higher water that fills a space to the ceiling stands, for each block more that's pressed into it.
@@ -157,6 +162,8 @@ pub(crate) struct Flow {
     pub touched: Vec<(IVec3, bool)>,
     /// Whether it's the water itself that's changing blocks.
     busy: bool,
+    /// Chunks where it has, which `Land` is yet to be told about.
+    unsurveyed: HashSet<ChunkPos>,
 }
 
 /// The water in a cell.
@@ -185,6 +192,14 @@ fn chunk_of(column: IVec2) -> ChunkPos {
 }
 
 impl Flow {
+    /// If it's the water that's changing a chunk, leave it for later to look at that from afar.
+    pub(crate) fn put_off_survey(&mut self, pos: ChunkPos) -> bool {
+        if self.busy {
+            self.unsurveyed.insert(pos);
+        }
+        self.busy
+    }
+
     fn pools_in(&self, column: IVec2) -> &[u32] {
         self.columns.get(&column).map_or(&[], |pools| pools)
     }
@@ -299,7 +314,8 @@ impl Flow {
                 link.speed = 0.0;
                 continue;
             }
-            let speed = speed / (1.0 + STEP * (THICK + DRAG * speed.abs() / depth));
+            let thick = if speed * (levels[0] - levels[1]) < 0.0 { SLOSH } else { THICK };
+            let speed = speed / (1.0 + STEP * (thick + DRAG * speed.abs() / depth));
             let depth = depth.min(DEEP);
             // As fast as waves go, like water that runs over an edge.
             let most = (GRAVITY * depth).sqrt();
@@ -475,6 +491,10 @@ impl World {
                 self.show(&mut flow.pools[i]);
             }
         }
+        flow.unsurveyed.extend(&self.flow.unsurveyed);
+        if flow.steps.is_multiple_of(SURVEY_STEPS) {
+            self.unsurveyed.extend(flow.unsurveyed.drain());
+        }
         self.flow = flow;
     }
 
@@ -550,28 +570,34 @@ impl World {
     fn find_sources(&self, flow: &mut Flow) {
         flow.sources.clear();
         flow.crossings.clear();
-        let Some(center) = flow.center.filter(|_| self.land.is_none()) else { return };
+        let Some(center) = flow.center else { return };
         let middle = |v: i32| v * SIZE + SIZE / 2;
         let (x, z) = (middle(center.x), middle(center.z));
         let is_near = |p: Vec2| flow.near.contains(&ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32));
-        let found = rivers::near(self.seed(), x, z, (NEAR + 1) * SIZE);
-        for spring in found.springs {
-            if is_near(Vec2::new(spring.x as f32, spring.z as f32)) {
-                let gives = spring.tier.gives() as f32 * PART;
-                flow.sources.push(Source::Spring(IVec3::new(spring.x, spring.y, spring.z), gives));
+        for (p, block) in flow.near.iter().filter_map(|&pos| self.land.survey(pos)).flat_map(|s| s.springs.clone()) {
+            if let Some(tier) = Tier::ALL.into_iter().find(|t| t.block() == block) {
+                flow.sources.push(Source::Spring(p, tier.gives() as f32 * PART));
             }
         }
-        for run in found.runs {
+        for run in rivers::runs_near(self.seed(), x, z, (NEAR + 1) * SIZE) {
             match (is_near(run.from), is_near(run.to)) {
                 (false, true) => {
-                    let at = IVec3::new(run.to.x.floor() as i32, run.level, run.to.y.floor() as i32);
-                    flow.sources.push(Source::River(at, run.flow as f32 * PART));
+                    let (x, z) = (run.to.x.floor() as i32, run.to.y.floor() as i32);
+                    // Land that an older version made may not have this river.
+                    if self.land.is_wet(x, z) {
+                        let at = IVec3::new(x, self.land.level(x, z), z);
+                        flow.sources.push(Source::River(at, run.flow as f32 * PART));
+                    }
                     flow.crossings.push((run.from, true));
                 }
                 (true, false) => flow.crossings.push((run.to, false)),
                 _ => {}
             }
         }
+        // In the same order each time.
+        flow.sources.sort_by_key(|s| match s {
+            Source::Spring(p, _) | Source::River(p, _) => (p.x, p.z),
+        });
     }
 
     fn spring(&mut self, flow: &mut Flow) {
@@ -700,7 +726,10 @@ impl World {
     /// Whether a river comes in by a column that's past the edge.
     fn comes_in(&self, flow: &Flow, column: IVec2) -> bool {
         let at = column.as_vec2();
-        let nearest = flow.crossings.iter().min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)));
+        // Where one only just leaves and comes back, it has to be able to leave.
+        let order =
+            |a: &&(Vec2, bool), b: &&(Vec2, bool)| a.0.distance(at).total_cmp(&b.0.distance(at)).then(a.1.cmp(&b.1));
+        let nearest = flow.crossings.iter().min_by(order);
         nearest.is_some_and(|&(p, comes_in)| comes_in && p.distance(at) < 24.0)
     }
 

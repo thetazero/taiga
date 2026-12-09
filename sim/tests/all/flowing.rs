@@ -1,6 +1,6 @@
 //! Water that flows.
 //!
-//! All of it is where a river falls into a stream in a valley, and they go on to the north together.
+//! All of it is by a river that runs north down a gentle slope, near the start.
 
 use glam::{IVec3, Vec3};
 use taiga_sim::{Block, DAY, Input, Item, Sim};
@@ -54,7 +54,7 @@ fn level(sim: &Sim, x: i32, z: i32) -> f32 {
 
 /// How much water goes north across a row of columns, in blocks a second.
 fn passes(sim: &Sim, z: i32) -> f32 {
-    let row = sim.world.surfaces().filter(|s| s.z == z && (-300..-270).contains(&s.x));
+    let row = sim.world.surfaces().filter(|s| s.z == z && (-310..-260).contains(&s.x));
     row.map(|s| {
         let wet = |y: &i32| at(sim, IVec3::new(s.x, *y, z)).is_water();
         let deep = (0..s.y).rev().take_while(wet).count() as f32;
@@ -63,31 +63,31 @@ fn passes(sim: &Sim, z: i32) -> f32 {
     .sum()
 }
 
-/// The river north of where they meet, dammed here.
-const DAM: (IVec3, IVec3) = (IVec3::new(-294, 45, 920), IVec3::new(-277, 53, 920));
-const ABOVE: (i32, i32) = (-285, 923);
-const BELOW: i32 = 910;
+/// Where it's dammed.
+const DAM: (IVec3, IVec3) = (IVec3::new(-305, 50, -222), IVec3::new(-265, 57, -222));
+const ABOVE: (i32, i32) = (-285, -221);
+const BELOW: i32 = -226;
 
 #[test]
 fn dams_stop_rivers_until_they_overflow_or_break() {
-    let mut sim = by_river(-270, 936, 1.5);
+    let mut sim = by_river(-280, -215, 1.5);
     let (before, level_before) = (passes(&sim, BELOW), level(&sim, ABOVE.0, ABOVE.1));
     assert!(before > 5.0, "{before}");
     put(&mut sim, DAM.0, DAM.1, Block::Stone);
-    run(&mut sim, 20.0);
+    run(&mut sim, 10.0);
     assert!(passes(&sim, BELOW).abs() < 0.1 * before, "dry: {} of {before}", passes(&sim, BELOW));
     let filling = level(&sim, ABOVE.0, ABOVE.1);
     assert!(filling > level_before + 0.2, "from {level_before} to {filling}");
     run(&mut sim, 180.0);
     let full = level(&sim, ABOVE.0, ABOVE.1);
-    assert!(full > 54.0 && full < 55.0, "over the top of it: {full}");
+    assert!(full > 58.0 && full < 59.0, "over the top of it: {full}");
     assert!((passes(&sim, BELOW) - before).abs() < 0.2 * before, "back: {} of {before}", passes(&sim, BELOW));
     // What's flooded, and how full it is, is saved.
     let loaded = Sim::load(&sim.save(), 9).unwrap();
     let top = IVec3::new(ABOVE.0, full as i32, ABOVE.1);
     assert_eq!(at_after_loading(loaded, top), (Block::Water, sim.world.fill(top)));
 
-    put(&mut sim, IVec3::new(-289, 51, 920), IVec3::new(-283, 53, 920), Block::Air);
+    put(&mut sim, IVec3::new(-288, 53, -222), IVec3::new(-283, 57, -222), Block::Air);
     run(&mut sim, 4.0);
     assert!(passes(&sim, BELOW) > 1.5 * before, "a flood: {} of {before}", passes(&sim, BELOW));
     run(&mut sim, 240.0);
@@ -101,29 +101,30 @@ fn at_after_loading(mut sim: Sim, p: IVec3) -> (Block, f32) {
     (at(&sim, p), sim.world.fill(p))
 }
 
-/// From above the falls, down the hillside to the stream.
+/// Out of one side, and back in farther down.
 #[test]
 fn rivers_take_canals() {
-    let mut sim = by_river(-290, 950, 1.5);
+    let mut sim = by_river(-280, -215, 1.5);
     let falls = |sim: &Sim| {
-        let row = sim.world.surfaces().filter(|s| s.z == 936 && (-302..-292).contains(&s.x));
+        let row = sim.world.surfaces().filter(|s| s.z == -219 && (-292..-280).contains(&s.x));
         row.map(|s| sim.world.flowing(IVec3::new(s.x, s.y, s.z)).map_or(0.0, |f| f.amount)).sum::<f32>()
     };
     let before = falls(&sim);
-    let canal = IVec3::new(-297, 60, 948);
+    let canal = IVec3::new(-296, 54, -225);
     assert!(!at(&sim, canal).is_water());
-    put(&mut sim, IVec3::new(-307, 60, 947), IVec3::new(-294, 64, 949), Block::Air);
+    put(&mut sim, IVec3::new(-297, 54, -214), IVec3::new(-289, 64, -212), Block::Air);
+    put(&mut sim, IVec3::new(-297, 54, -240), IVec3::new(-295, 64, -212), Block::Air);
     run(&mut sim, 60.0);
     assert!(at(&sim, canal).is_water());
-    assert!(sim.world.flowing(canal).unwrap().velocity.x > 0.5);
+    assert!(sim.world.flowing(canal).unwrap().velocity.z < -0.5);
     assert!(falls(&sim) < 0.5 * before, "{} of {before}", falls(&sim));
 }
 
 #[test]
 fn rivers_carry_things() {
-    let mut sim = by_river(-285, 936, 1.5);
+    let mut sim = by_river(-280, -215, 1.5);
     // Where it's deep, in the middle.
-    let from = Vec3::new(-284.5, 52.2, 915.5);
+    let from = Vec3::new(-284.5, 54.2, -220.5);
     assert!(at(&sim, from.floor().as_ivec3()).is_water());
     (sim.player.pos, sim.player.velocity) = (from, Vec3::ZERO);
     sim.inventory.add(Item::Stick, 1);
@@ -138,7 +139,7 @@ fn rivers_carry_things() {
 /// It flows on under the ice.
 #[test]
 fn rivers_flow_in_winter() {
-    let sim = by_river(-270, 936, 9.0);
+    let sim = by_river(-280, -215, 9.0);
     let ice = sim.world.surfaces().filter(|s| at(&sim, IVec3::new(s.x, s.y, s.z)).is_ice());
     let flowing = ice.filter(|s| s.velocity.length() > 0.2);
     assert!(flowing.count() > 30);
@@ -147,7 +148,7 @@ fn rivers_flow_in_winter() {
 /// Rivers are generated about as they flow, so nothing floods or dries up until something is changed.
 #[test]
 fn rivers_stay_as_they_are() {
-    let mut sim = by_river(-270, 936, 1.5);
+    let mut sim = by_river(-280, -215, 1.5);
     let before: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let generated = |&&(x, y, z): &&(i32, i32, i32)| {
         let usual = taiga_sim::generate::level(SEED, x, z);

@@ -45,7 +45,7 @@ impl ChunkPos {
 #[derive(Clone)]
 pub struct Chunk {
     blocks: Box<[Block]>,
-    /// As `generate::level`.
+    /// As `level`.
     levels: Box<[u8]>,
     /// The columns of big lakes, as they were generated: a bit for each z, by x.
     lakes: [u16; SIZE as usize],
@@ -62,6 +62,18 @@ impl Default for Chunk {
 }
 
 impl Chunk {
+    pub(crate) fn new(blocks: Box<[Block]>, levels: Box<[u8]>) -> Self {
+        Self { blocks, levels, lakes: [0; SIZE as usize] }
+    }
+
+    pub(crate) fn blocks(&self) -> &[Block] {
+        &self.blocks
+    }
+
+    pub(crate) fn levels(&self) -> &[u8] {
+        &self.levels
+    }
+
     fn index(x: i32, y: i32, z: i32) -> usize {
         debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
         ((x * SIZE + z) * HEIGHT + y) as usize
@@ -72,7 +84,8 @@ impl Chunk {
         self.blocks[Self::index(x, y, z)]
     }
 
-    /// The y of the highest block of the water in a column as it was generated, or of water close by.
+    /// The y of the highest block of the water in a column, frozen or not. If there's none, of what there was, or of
+    /// water close by.
     pub fn level(&self, x: i32, z: i32) -> i32 {
         self.levels[(x * SIZE + z) as usize].into()
     }
@@ -112,7 +125,20 @@ impl Chunk {
     }
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, block: Block) {
-        self.blocks[Self::index(x, y, z)] = block;
+        let i = Self::index(x, y, z);
+        let before = std::mem::replace(&mut self.blocks[i], block);
+        let is_wet = |b: Block| b.is_water() || b.is_ice();
+        if is_wet(block) != is_wet(before) {
+            let level = self.level(x, z);
+            if is_wet(block) && (y > level || !is_wet(self.get(x, level, z))) {
+                self.set_level(x, z, y);
+            } else if is_wet(before)
+                && y == level
+                && let Some(y) = (0..y).rev().find(|&y| is_wet(self.get(x, y, z)))
+            {
+                self.set_level(x, z, y);
+            }
+        }
     }
 
     /// The y of the highest block in a column that isn't air or water.

@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use taiga_sim::{ChunkPos, HOTBAR, Input, OFF_HAND, Sim, TICK};
+use taiga_sim::{ChunkPos, HOTBAR, Input, Land, OFF_HAND, Sim, TICK};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -91,7 +91,7 @@ struct App {
 }
 
 impl Screen {
-    fn open(event_loop: &ActiveEventLoop, seed: u32) -> Self {
+    fn open(event_loop: &ActiveEventLoop, land: &Arc<Land>) -> Self {
         let attributes = Window::default_attributes().with_title("taiga").with_inner_size(LogicalSize::new(1280, 720));
         let window = Arc::new(event_loop.create_window(attributes).expect("couldn't open a window"));
         let display = Box::new(event_loop.owned_display_handle());
@@ -106,7 +106,7 @@ impl Screen {
         config.format = formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(config.format);
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
-        let renderer = Renderer::new(device, queue, seed, config.format, config.width, config.height);
+        let renderer = Renderer::new(device, queue, land, config.format, config.width, config.height);
         Self { window, surface, config, renderer }
     }
 
@@ -216,7 +216,7 @@ impl App {
         self.unsimulated = 0.0;
         self.last_frame = Instant::now();
         if let Some(screen) = &mut self.screen {
-            screen.renderer.change_world(self.sim.world.seed());
+            screen.renderer.change_world(&self.sim.world.land);
         }
         self.play();
     }
@@ -566,7 +566,7 @@ impl App {
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.screen.is_none() {
-            self.screen = Some(Screen::open(event_loop, self.sim.world.seed()));
+            self.screen = Some(Screen::open(event_loop, &self.sim.world.land));
             self.capture_mouse(false);
             self.last_frame = Instant::now();
         }
