@@ -55,6 +55,8 @@ pub const FULL: f32 = 0.875;
 const USUAL: f32 = 0.5;
 /// From how fast on it's white, and where it's all white, in blocks per second.
 const WHITE: (f32, f32) = (1.1, 2.6);
+/// How far around where a river ends its water leaves, in blocks.
+const END: i32 = 4;
 /// A pool that isn't one.
 const NONE: u32 = u32::MAX;
 
@@ -83,7 +85,7 @@ pub(crate) enum Kind {
     Free,
     /// It's a big lake.
     Lake,
-    /// It's past what's near, where water only leaves to.
+    /// It's past what's near, or where a river ends: water only leaves to it.
     Edge,
 }
 
@@ -160,6 +162,8 @@ pub(crate) struct Flow {
     sources: Vec<Source>,
     /// Where rivers are just past what's near, and whether they come in.
     crossings: Vec<(Vec2, bool)>,
+    /// Columns where rivers end, at land of an older version that doesn't have them.
+    ends: HashSet<IVec2>,
     steps: u32,
     /// Where something was changed that may let water by, or hold it, and whether water was put there.
     pub touched: Vec<(IVec3, bool)>,
@@ -578,6 +582,12 @@ impl World {
                 }
             }
         }
+        // Those that were near before what's past them.
+        let is_end = |c: &IVec2| flow.pools_in(*c).iter().any(|&i| flow.pools[i as usize].kind != Kind::Edge);
+        for column in flow.ends.iter().copied().filter(is_end).collect::<Vec<_>>() {
+            flow.remove(column);
+            self.make_column(flow, column, None);
+        }
     }
 
     fn in_big_lake(&self, column: IVec2) -> bool {
@@ -602,6 +612,7 @@ impl World {
     pub(crate) fn find_sources(&self, flow: &mut Flow) {
         flow.sources.clear();
         flow.crossings.clear();
+        flow.ends.clear();
         let Some(center) = flow.center else { return };
         let middle = |v: i32| v * SIZE + SIZE / 2;
         let (x, z) = (middle(center.x), middle(center.z));
@@ -613,12 +624,22 @@ impl World {
         }
         for run in self.land.terrain.runs_near(x, z, (NEAR + 1) * SIZE) {
             let flows = self.courses.flow(run.from, run.to).unwrap_or(run.flow as f32);
+            let [from, to] = [run.from, run.to].map(|p| p.floor().as_ivec2());
+            let has = [from, to].map(|c| self.land.has_river(c.x, c.y));
             match (is_near(run.from), is_near(run.to)) {
+                // It goes on past land that doesn't have it.
+                (true, true) if has == [false, true] && flows > 0.0 => {
+                    flow.sources.push(Source::River(IVec3::new(to.x, self.land.level(to.x, to.y), to.y), flows * PART));
+                }
+                (true, true) if has == [true, false] => {
+                    let around = (-END..=END).flat_map(|x| (-END..=END).map(move |z| IVec2::new(x, z)));
+                    let round = around.filter(|d| d.length_squared() <= END * END).map(|d| from + d);
+                    flow.ends.extend(round.filter(|c| self.land.is_wet(c.x, c.y)));
+                }
+                _ if has == [false, false] => {}
                 (false, true) if flows > 0.0 => {
-                    let (x, z) = (run.to.x.floor() as i32, run.to.y.floor() as i32);
-                    // Land that an older version made may not have this river.
-                    if self.land.is_wet(x, z) {
-                        let at = IVec3::new(x, self.land.level(x, z), z);
+                    if has[1] && self.land.is_wet(to.x, to.y) {
+                        let at = IVec3::new(to.x, self.land.level(to.x, to.y), to.y);
                         flow.sources.push(Source::River(at, flows * PART));
                     }
                     flow.crossings.push((run.from, true));
@@ -724,7 +745,7 @@ impl World {
             let cells = (floor..y).filter(wet).count() as i32;
             let top = (floor..y).rev().find(wet);
             let kind = match () {
-                _ if !is_near => Kind::Edge,
+                _ if !is_near || flow.ends.contains(&column) => Kind::Edge,
                 _ if chunk.is_lake(x, z) && top.is_some_and(|y| y <= WATER_LEVEL) => Kind::Lake,
                 _ => Kind::Free,
             };

@@ -39,6 +39,8 @@ struct Kept {
     /// The ways into caves.
     dens: Vec<Vec<IVec3>>,
     surveys: HashMap<ChunkPos, Arc<Survey>>,
+    /// Whether rivers are where this version would make them, by column.
+    rivers: HashMap<(i32, i32), bool>,
     /// Chunks that no longer look like they did from afar, oldest first.
     edits: Vec<ChunkPos>,
 }
@@ -437,6 +439,21 @@ impl Land {
         self.column(x, z).map_or_else(|| self.terrain.is_wet(x, z), |c| c.y < c.level)
     }
 
+    /// Whether a column, in the middle of a river as this version makes them, was generated with that river. Land that
+    /// an older version made may not have it.
+    pub(crate) fn has_river(&self, x: i32, z: i32) -> bool {
+        if let Some(&has) = self.kept.read().unwrap().rivers.get(&(x, z)) {
+            return has;
+        }
+        let Some(chunk) = self.kept_chunk(ChunkPos::of_block(x, z)) else { return true };
+        let (in_x, in_z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let wet = chunk.column(in_x, in_z).iter().rposition(|b| b.is_wet());
+        let level = self.terrain.level(x, z);
+        let has = !self.terrain.is_wet(x, z) || wet.is_some_and(|y| (y as i32 - level).abs() <= 1);
+        self.kept.write().unwrap().rivers.insert((x, z), has);
+        has
+    }
+
     fn tree_if(&self, cell_x: i32, cell_z: i32, stands: bool) -> Option<Tree> {
         let cell = |v: i32| v.div_euclid(TREE_CELL);
         match self.survey(ChunkPos::of_block(cell_x * TREE_CELL, cell_z * TREE_CELL)) {
@@ -681,5 +698,37 @@ mod tests {
             sim.world.set(ground + IVec3::new(x, 4, 0), Block::Planks);
         }
         assert!(chew_time(&sim.world, ground + IVec3::Y * 2).is_some());
+    }
+
+    #[test]
+    fn rivers_end_at_land_without_them_and_go_on_past_it() {
+        let land = made::land(1);
+        // As a version that had a ridge across the valley would have.
+        let old = -64..-48;
+        let mut ridge = Chunk::default();
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            (0..made::GROUND + 30).for_each(|y| ridge.set(x, y, z, Block::Stone));
+        }
+        (4..20).for_each(|x| land.store(ChunkPos::new(x, old.start / SIZE), &ridge, Vec::new()));
+        let mut sim = Sim::on_land(land.clone(), 9);
+        sim.time = 1.5 * crate::DAY;
+        sim.animals.spawning = false;
+        sim.animals.all.clear();
+        sim.player.pos = sim.world.prepare(made::RIVER + 20, -30);
+        while !sim.world.is_settled() {
+            sim.tick(&crate::Input::default());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        for _ in 0..120 * 60 {
+            (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+            sim.tick(&crate::Input::default());
+        }
+        let wet: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
+        let floods = wet.iter().filter(|(_, y, z)| *z >= old.end && *y > made::river_level(*z) + 1).count();
+        assert!(floods < 20, "{floods} of {}", wet.len());
+        let z = old.start - 30;
+        let runs = wet.iter().filter(|w| w.2 == z).filter_map(|&(x, y, z)| sim.world.flowing(IVec3::new(x, y, z)));
+        let runs: f32 = runs.map(|f| f.amount).sum();
+        assert!(runs > 5.0, "{runs}");
     }
 }

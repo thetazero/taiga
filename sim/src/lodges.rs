@@ -11,7 +11,7 @@ use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::hash01;
-use crate::{Block, ChunkPos, DAY, Land, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, DAY, Land, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::sync::Arc;
 
@@ -66,6 +66,8 @@ pub struct Lodge {
     pub pile: f32,
     /// The columns of the trees they felled.
     pub felled: Vec<IVec2>,
+    /// Whether its water is gone, so that nobody lives here.
+    pub(crate) dry: bool,
     /// How many live here.
     pub(crate) residents: usize,
     /// Those they might fell, best first: the bottoms of their trunks.
@@ -119,7 +121,16 @@ fn stands(land: &Land, p: IVec3) -> bool {
 
 impl Lodge {
     pub(crate) fn new(middle: IVec3, out: IVec3) -> Self {
-        Self { middle, out, pile: 0.0, felled: Vec::new(), residents: 0, trees: Vec::new(), stack: Vec::new() }
+        Self {
+            middle,
+            out,
+            pile: 0.0,
+            felled: Vec::new(),
+            dry: false,
+            residents: 0,
+            trees: Vec::new(),
+            stack: Vec::new(),
+        }
     }
 
     /// Find out what's around it.
@@ -139,7 +150,15 @@ impl Lodge {
         }
         stack.truncate(BIGGEST_PILE);
         self.stack = stack;
+        self.look_at_water(land);
         (self.trees, _) = trees_around(land, middle);
+    }
+
+    /// Find out whether there's still water to come and go by.
+    fn look_at_water(&mut self, land: &Land) {
+        let way_in = self.surface();
+        let level = land.level(way_in.x, way_in.z);
+        self.dry = !fish::is_deep(land, way_in.x, way_in.z) || level < self.middle.y - 2;
     }
 
     /// One in a column, if it's a good place.
@@ -294,7 +313,7 @@ pub struct Lodges {
     pub all: Vec<Lodge>,
     /// Columns where the player built something.
     pub(crate) built: HashSet<(i32, i32)>,
-    /// Places where there's no room for one, in steps of `LOOKS`.
+    /// Squares, 16 blocks wide, with no place for one near them.
     barren: HashSet<(i32, i32)>,
     /// Whether the world has had them before, so that new ones don't turn up in sight.
     pub(crate) known: bool,
@@ -310,7 +329,7 @@ impl Lodges {
 
     /// The lodge where a beaver here lives.
     pub(crate) fn home(&self, pos: Vec2) -> Option<usize> {
-        let near = (0..self.all.len()).filter(|&i| self.all[i].is_home(pos));
+        let near = (0..self.all.len()).filter(|&i| !self.all[i].dry && self.all[i].is_home(pos));
         near.min_by(|&a, &b| self.all[a].xz().distance(pos).total_cmp(&self.all[b].xz().distance(pos)))
     }
 
@@ -327,7 +346,7 @@ impl Lodges {
         places.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
         let found = places.into_iter().map(|(dx, dz)| (x + dx, z + dz)).find_map(|(x, z)| {
             let at = Vec2::new(x as f32, z as f32);
-            let apart = self.all.iter().all(|l| l.xz().distance(at) > APART);
+            let apart = self.all.iter().all(|l| l.dry || l.xz().distance(at) > APART);
             let lodge = apart.then(|| Lodge::at(land, x, z)).flatten()?;
             (!self.is_built_near(lodge.middle, SHUNS)).then_some(lodge)
         });
@@ -335,6 +354,16 @@ impl Lodges {
             self.barren.insert(cell);
         }
         found
+    }
+
+    /// Land has changed in a chunk: there may be a place for one now, or not anymore.
+    pub(crate) fn notice_edit(&mut self, land: &Land, pos: ChunkPos) {
+        let middle = IVec2::new(pos.x, pos.z) * SIZE + SIZE / 2;
+        let reach = (LOOKS + FELLS + FROM_WATER + 2 * SIZE) as f32;
+        self.barren.retain(|&(x, z)| (IVec2::new(x, z) * 16 + 8 - middle).as_vec2().length() > reach);
+        for lodge in self.all.iter_mut().filter(|l| l.xz().distance(middle.as_vec2()) < 2.0 * SIZE as f32) {
+            lodge.look_at_water(land);
+        }
     }
 
     /// Beavers without a lodge build one, if there's a place. `old` is whether it's as if they'd long lived there.
@@ -610,7 +639,7 @@ impl Sim {
         let lodges = &self.animals.ecology.lodges.all;
         // It may have been loaded there.
         if animal.den.is_none()
-            && let Some(lodge) = lodges.iter().find(|l| l.middle.as_vec3().distance(animal.pos) < 8.0)
+            && let Some(lodge) = lodges.iter().find(|l| !l.dry && l.middle.as_vec3().distance(animal.pos) < 8.0)
         {
             let way = lodge.way(animal.habit, false);
             let inside = length(&way[..4]) as i32 * 4;
@@ -622,7 +651,7 @@ impl Sim {
             animal.den = far.map(|far| Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
         }
         let Some(mut den) = animal.den else { return false };
-        let Some(lodge) = lodges.iter().find(|l| l.middle == den.lodge).filter(|l| self.is_open(l)) else {
+        let Some(lodge) = lodges.iter().find(|l| l.middle == den.lodge && !l.dry).filter(|l| self.is_open(l)) else {
             animal.den = None;
             return false;
         };
@@ -817,5 +846,40 @@ impl Kind {
     /// Whether it spends the winter in a lodge.
     pub(crate) fn has_lodge(self) -> bool {
         self == Kind::Beaver
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    #[test]
+    fn beavers_live_where_there_is_water_now() {
+        let mut sim = made::sim(1, 2);
+        let land = sim.world.land.clone();
+        let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
+        let mut lodges = Lodges::default();
+        lodges.found(&land, 1.5 * DAY, &[(lake, false)], Vec2::ZERO);
+        let pos = lodges.all[0].xz();
+        assert!(lodges.home(pos).is_some());
+
+        let known = land.edits(0).len();
+        let fill = |sim: &mut Sim, lodges: &mut Lodges, block: Block| {
+            let middle = pos.floor().as_ivec2();
+            for (x, z) in (-60..=60).flat_map(|x| (-60..=60).map(move |z| (middle.x + x, middle.y + z))) {
+                if land.terrain.is_wet(x, z) {
+                    sim.world.set(IVec3::new(x, land.terrain.level(x, z), z), block);
+                }
+            }
+            sim.world.survey(usize::MAX);
+            land.edits(known).into_iter().for_each(|edit| lodges.notice_edit(&land, edit));
+        };
+        fill(&mut sim, &mut lodges, Block::Dirt);
+        assert!(lodges.home(pos).is_none() && lodges.place(&land, pos).is_none());
+        fill(&mut sim, &mut lodges, Block::Water);
+        assert!(lodges.home(pos).is_some());
+        lodges.all.clear();
+        assert!(lodges.place(&land, pos).is_some());
     }
 }

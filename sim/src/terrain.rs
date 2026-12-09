@@ -5,7 +5,6 @@ use crate::chunk::{Chunk, ChunkPos};
 use crate::generate::{self, Tree};
 use crate::rivers::{self, Run, Spring, Stretch};
 use crate::{Block, lakes};
-use glam::IVec3;
 use std::rc::Rc;
 
 pub(crate) trait Terrain: Send + Sync {
@@ -28,8 +27,6 @@ pub(crate) trait Terrain: Send + Sync {
     fn springs(&self, x: i32, z: i32) -> Vec<Spring>;
     /// The rivers within so many blocks of a column, and some that are farther.
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run>;
-    /// Which of these columns of water, all close together, are of a river and not a pond.
-    fn running(&self, columns: &[IVec3]) -> Vec<IVec3>;
     /// The id of the basin that a column is in.
     fn basin(&self, x: i32, z: i32) -> (i32, i32);
     /// All the rivers of a basin, from the springs down.
@@ -84,10 +81,6 @@ impl Terrain for Generated {
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
         rivers::runs_near(self.0, x, z, far)
-    }
-
-    fn running(&self, columns: &[IVec3]) -> Vec<IVec3> {
-        rivers::running(self.0, columns)
     }
 
     fn basin(&self, x: i32, z: i32) -> (i32, i32) {
