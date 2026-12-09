@@ -32,7 +32,7 @@ const KNOWN: i32 = 7;
 /// About how many plants that animals eat grow where the most do.
 const RICHEST: f32 = 3500.0;
 /// With this many of one kind of plant in an area, animals find them as easily as they can.
-const MANY: f32 = 1750.0;
+const MANY: f32 = 500.0;
 /// How much the bark and twigs of a tree feed, and how many warm days they take to grow back.
 pub(crate) const TREE: f32 = 0.35;
 pub(crate) const TREE_REGROWS: f32 = 4.0;
