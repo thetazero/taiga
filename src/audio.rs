@@ -50,8 +50,8 @@ impl Audio {
     }
 
     /// Each frame.
-    pub fn update(&self, sim: &Sim, silent: bool) {
-        self.tell(Message::Scene(Scene { waters: self.waters, ..scene(sim, silent) }));
+    pub fn update(&self, sim: &Sim, volume: f32) {
+        self.tell(Message::Scene(Scene { waters: self.waters, ..scene(sim, volume) }));
     }
 }
 
@@ -83,14 +83,14 @@ fn nearest<const N: usize>(mut all: Vec<(IVec3, f32)>, ears: Vec3) -> [Option<(I
     std::array::from_fn(|i| all.get(i).copied())
 }
 
-fn scene(sim: &Sim, silent: bool) -> Scene {
+fn scene(sim: &Sim, volume: f32) -> Scene {
     let ears = sim.player.eye(1.0);
     let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, sim.flames(p))).collect();
     near.retain(|f| distance(f.0, ears) < FIRE_REACH && f.1 > 0.0);
     let fires = nearest(near, ears);
     let weather = sim.weather().at(sim.player.pos);
     let (wind, rain, under_roof) = (weather.wind, weather.rain, sim.is_under_roof());
-    Scene { ears, yaw: sim.player.yaw, wind, rain, under_roof, fires, silent, ..Scene::default() }
+    Scene { ears, yaw: sim.player.yaw, wind, rain, under_roof, fires, volume, ..Scene::default() }
 }
 
 fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String> {
@@ -154,7 +154,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
         let frames: Vec<_> = (0..(seconds * RATE) as usize).map(|_| mixer.frame()).collect();
         std::fs::write(format!("{folder}/{name}.wav"), wav(&frames))
     };
-    let calm = Scene::default();
+    let calm = Scene { volume: 1.0, ..Scene::default() };
     for sound in crate::sounds::all() {
         let (gain, reach) = loudness(sound);
         let samples = library.get(sound, 0);
@@ -209,6 +209,6 @@ mod tests {
             output: None,
         };
         audio.play(&sim);
-        audio.update(&sim, false);
+        audio.update(&sim, 1.0);
     }
 }

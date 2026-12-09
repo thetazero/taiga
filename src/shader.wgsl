@@ -15,12 +15,12 @@ struct Globals {
     // The color of daylight now, and how thick the snow or rain in the air is.
     daylight: vec4f,
     // How far along ripples are, in seconds, in x; how much of their leaves birches and larches have dropped in y,
-    // and the texture that does in z, with bare twigs after it; how far up and down is seen, as a tangent, in w.
+    // and the texture that does in z, with bare twigs after it; how far up and down hands are seen, as a tangent, in w.
     ripples_and_leaves: vec4f,
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
     // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255; in z,
-    // the first of the three springs.
+    // the first of the three springs; in w, the first of the two saplings that shed their leaves.
     breaking_layers: vec4u,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
     cold: vec4f,
@@ -637,6 +637,13 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
         discard;
     }
     var rgb = color.rgb;
+    if in.layer - globals.breaking_layers.w < 2u && rgb.g > rgb.r {
+        // All but the twigs.
+        if hash(floor(in.uv * 8.0) + 0.5) < globals.ripples_and_leaves.y {
+            discard;
+        }
+        rgb = turned(rgb);
+    }
     if sheds && !fell {
         rgb = turned(rgb);
     }

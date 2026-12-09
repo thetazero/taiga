@@ -58,6 +58,8 @@ pub(crate) struct Survey {
     columns: Vec<Column>,
     /// The trees that grew there, and whether they still stand.
     trees: Vec<(Tree, bool)>,
+    /// Those that have grown since.
+    grown: Vec<Tree>,
     /// Where springs were.
     pub springs: Vec<(IVec3, Block)>,
 }
@@ -96,11 +98,11 @@ impl Survey {
             let height = above.iter().take_while(|&&b| b == species.log()).count() as i32 + tip;
             trees.push((Tree { x: p.x, y: p.y, z: p.z, height, species }, true));
         }
-        Self { columns, trees, springs }
+        Self { columns, trees, grown: Vec::new(), springs }
     }
 
     /// Of the same chunk after it changed.
-    fn changed(&self, chunk: &Chunk, is_placed: impl Fn(i32, i32, i32) -> bool) -> Self {
+    fn changed(&self, chunk: &Chunk, grown: Vec<Tree>, is_placed: impl Fn(i32, i32, i32) -> bool) -> Self {
         let mut columns = Self::columns(chunk, is_placed);
         for (now, was) in columns.iter_mut().zip(&self.columns) {
             now.lowest = now.lowest.min(was.lowest);
@@ -110,7 +112,7 @@ impl Survey {
             (t.y + 1..=t.y + t.height).any(|y| column.get(y as usize) == Some(&t.species.log()))
         };
         let trees = self.trees.iter().map(|(t, _)| (*t, stands(t))).collect();
-        Self { columns, trees, springs: self.springs.clone() }
+        Self { columns, trees, grown, springs: self.springs.clone() }
     }
 
     fn column(&self, x: i32, z: i32) -> Column {
@@ -369,10 +371,16 @@ impl Land {
         Some(self.add_survey(pos, &self.kept_chunk(pos)?))
     }
 
-    /// A chunk has changed, and is like this now.
-    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, is_placed: impl Fn(i32, i32, i32) -> bool) {
+    /// A chunk has changed, and is like this now, with these trees that grew.
+    pub(crate) fn resurvey(
+        &self,
+        pos: ChunkPos,
+        chunk: &Chunk,
+        grown: Vec<Tree>,
+        is_placed: impl Fn(i32, i32, i32) -> bool,
+    ) {
         let Some(before) = self.survey(pos) else { return };
-        let now = before.changed(chunk, is_placed);
+        let now = before.changed(chunk, grown, is_placed);
         if now != *before {
             let kept = &mut *self.kept.write().unwrap();
             kept.surveys.insert(pos, Arc::new(now));
@@ -417,7 +425,8 @@ impl Land {
         let cell = |v: i32| v.div_euclid(TREE_CELL);
         match self.survey(ChunkPos::of_block(cell_x * TREE_CELL, cell_z * TREE_CELL)) {
             Some(survey) => {
-                let mut trees = survey.trees.iter().filter(|t| t.1 || !stands).map(|t| t.0);
+                let grown = survey.grown.iter().filter(|_| stands).copied();
+                let mut trees = grown.chain(survey.trees.iter().filter(|t| t.1 || !stands).map(|t| t.0));
                 trees.find(|t| (cell(t.x), cell(t.z)) == (cell_x, cell_z))
             }
             None => generate::tree(self.seed, cell_x, cell_z),
@@ -429,9 +438,14 @@ impl Land {
         self.tree_if(cell_x, cell_z, true)
     }
 
-    /// The same, also if it was felled.
+    /// The one that was generated there, also if it was felled.
     pub(crate) fn grown_tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {
         self.tree_if(cell_x, cell_z, false)
+    }
+
+    /// All the trees that were generated in a chunk, if it's been made.
+    pub(crate) fn generated_trees(&self, pos: ChunkPos) -> Vec<Tree> {
+        self.survey(pos).map_or_else(Vec::new, |s| s.trees.iter().map(|t| t.0).collect())
     }
 
     /// Where a tree had leaves when it was generated, but for those that are more likely another tree's that stands.

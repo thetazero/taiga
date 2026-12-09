@@ -3,6 +3,7 @@
 mod aiming;
 mod animals;
 mod beavers;
+mod boats;
 mod burning;
 mod burrows;
 mod carrying;
@@ -20,6 +21,7 @@ mod ice;
 mod inventory;
 mod map;
 mod rivers;
+mod saplings;
 mod sleds;
 mod sleeping;
 mod snow;

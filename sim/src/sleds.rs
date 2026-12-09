@@ -44,6 +44,12 @@ pub struct Loaded {
     pub stored: Option<Stored>,
 }
 
+impl Loaded {
+    pub(crate) fn weight(&self) -> f32 {
+        Item::Block(Block::Crate).weight() + self.stored.as_ref().map_or(0.0, Stored::weight)
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Sled {
     /// The middle of its bottom.
@@ -109,8 +115,7 @@ impl Sled {
     }
 
     pub fn weight(&self) -> f32 {
-        let weight = |l: &Loaded| Item::Block(Block::Crate).weight() + l.stored.as_ref().map_or(0.0, Stored::weight);
-        Item::Sled.weight() + self.crates.iter().flatten().map(weight).sum::<f32>()
+        Item::Sled.weight() + self.crates.iter().flatten().map(Loaded::weight).sum::<f32>()
     }
 
     /// How much of that strains ice: as much as if the player carried it.
@@ -264,7 +269,7 @@ impl Sled {
 }
 
 /// The same angle, from -PI to PI.
-fn angle(a: f32) -> f32 {
+pub(crate) fn angle(a: f32) -> f32 {
     use std::f32::consts::{PI, TAU};
     (a + PI).rem_euclid(TAU) - PI
 }
@@ -314,6 +319,7 @@ impl Sim {
             SledPart::Crate(n) => self.use_stored(Holder::Sled(i, n), Block::Crate, self.sleds[i].cell(), pressed),
             SledPart::Frame if pressed => {
                 let pulled = !self.sleds[i].pulled;
+                self.boats.iter_mut().for_each(|boat| boat.dragged = None);
                 for (j, sled) in self.sleds.iter_mut().enumerate() {
                     sled.pulled = pulled && i == j;
                 }
@@ -362,17 +368,18 @@ impl Sim {
         let middle = sled.cell();
         let around = (-2..=2).flat_map(|x| (-1..=1).flat_map(move |y| (-2..=2).map(move |z| IVec3::new(x, y, z))));
         let far = |p: &IVec3, from: Vec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(from);
-        let is_free = |p: &IVec3| {
-            let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();
-            let ground = *p - IVec3::Y;
-            self.world.at(*p).is_some_and(room)
-                && self.world.buried(*p) < 8
-                && self.world.at(ground).is_some_and(|b| b.is_solid() && !b.is_thin_snow() && !b.is_stairs())
-                && !self.is_occupied(*p, Block::Crate)
-                && far(p, sled.pos.with_y(p.y as f32)) > 1.2
-        };
+        let is_free = |p: &IVec3| self.takes_crate(*p) && far(p, sled.pos.with_y(p.y as f32)) > 1.2;
         let spots = around.map(|d| middle + d).filter(is_free);
         spots.min_by(|a, b| far(a, self.player.pos).total_cmp(&far(b, self.player.pos)))
+    }
+
+    /// Whether there's room for a crate here, on the ground.
+    pub(crate) fn takes_crate(&self, p: IVec3) -> bool {
+        let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();
+        self.world.at(p).is_some_and(room)
+            && self.world.buried(p) < 8
+            && self.world.at(p - IVec3::Y).is_some_and(|b| b.is_solid() && !b.is_thin_snow() && !b.is_stairs())
+            && !self.is_occupied(p, Block::Crate)
     }
 
     /// The nearest sled that a crate could be loaded onto.
