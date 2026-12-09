@@ -1,7 +1,10 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
+use taiga_sim::climate::YEAR;
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::snow::Past;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound, Stage};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
@@ -243,12 +246,19 @@ fn beavers_sleep_in_their_lodge_and_come_out() {
 
 #[test]
 fn beavers_fell_trees_in_autumn() {
-    let (mut sim, i) = lodge(4.5, 45.0);
+    // In a year when no snow is in their way: they can't jump out of the water onto a block of it.
+    let is_bare = |day: &f64| {
+        let (shore, time) = (common::lake().as_vec3(), day * DAY);
+        let here = Weather::new(common::seed(), time).at(shore);
+        here.snowfall == 0.0 && Past::new(common::seed(), time).cover(shore) < 5.0
+    };
+    let day = (0..40).map(|year| 4.5 + f64::from(year) * YEAR / DAY).find(is_bare).expect("there is one");
+    let (mut sim, i) = lodge(day, 45.0);
     let before = sim.animals.ecology.lodges.all[i].felled.len();
     sim.animals.ecology.lodges.all[i].pile = 0.0;
     let mut fell = false;
     for _ in 0..600 * 60 {
-        sim.time = 4.5 * DAY;
+        sim.time = day * DAY;
         sim.animals.all[0].food = 0.9;
         tick(&mut sim);
         fell |= !sim.falling_trees.is_empty();

@@ -7,6 +7,7 @@ mod cold;
 mod cover;
 mod crates;
 mod drops;
+mod ecology;
 mod falling;
 mod far;
 mod figure;
@@ -49,7 +50,9 @@ usage: taiga
        taiga --sounds FOLDER
        (writes every sound to a file)
        taiga heat
-       (prints a report on how heat behaves)";
+       (prints a report on how heat behaves)
+       taiga ecology FILE.svg
+       (prints what every animal eats and how it has young, and draws what eats what, which takes Graphviz)";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -65,6 +68,16 @@ fn main() {
     }
     if args == ["heat"] {
         print!("{}", taiga_sim::heat::report::report());
+        return;
+    }
+    if let [command, file] = &args[..]
+        && command == "ecology"
+    {
+        print!("{}", taiga_sim::species::report::table());
+        if let Err(error) = ecology::draw(file) {
+            eprintln!("couldn't draw {file}: {error}");
+            std::process::exit(1);
+        }
         return;
     }
     if args[0] == "house"

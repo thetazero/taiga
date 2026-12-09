@@ -209,13 +209,20 @@ fn made_of_bark_peeled_off_birches() {
         sim.tick(&Input::default());
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+    // See which bark animals ate.
+    sim.animals.spawning = true;
+    sim.animals.ecology.roamers.clear();
+    wait(&mut sim, 20.0);
+    sim.animals.spawning = false;
+    sim.animals.all.clear();
     let cells = (-10..10).flat_map(|x| (-10..10).map(move |z| (x, z)));
     let p = sim.player.pos.floor().as_ivec3() / TREE_CELL;
     let trees = cells.filter_map(|(x, z)| sim.world.land.tree(p.x + x, p.z + z));
     let birch = trees.into_iter().find(|t| {
         let trunk = IVec3::new(t.x, t.y + 2, t.z);
+        let is_eaten = sim.world.stripped_in(taiga_sim::ChunkPos::of_block(t.x, t.z)).contains(&(trunk - IVec3::Y));
         let free = (0..2).all(|y| sim.world.at(trunk + IVec3::new(0, y, 2)) == Some(Block::Air));
-        matches!(t.species, Species::Birch) && sim.world.at(trunk) == Some(Block::ThinBirchLog) && free
+        matches!(t.species, Species::Birch) && sim.world.at(trunk) == Some(Block::ThinBirchLog) && free && !is_eaten
     });
     let birch = birch.expect("there's one");
     let bottom = IVec3::new(birch.x, birch.y + 1, birch.z);
@@ -240,7 +247,6 @@ fn made_of_bark_peeled_off_birches() {
 
     // It grows back after days.
     sim.animals.spawning = true;
-    // Unless animals eat it again.
     sim.animals.ecology.roamers.clear();
     let mut is_grown = |days: f64| {
         sim.world.grass_age = days * DAY;

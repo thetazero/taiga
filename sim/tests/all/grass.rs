@@ -138,6 +138,8 @@ fn growth_is_saved() {
 #[test]
 fn does_not_grow_under_a_roof() {
     let mut sim = start();
+    // Nothing holds the roof up.
+    sim.collapses = false;
     let p = tallest(&sim);
     sim.world.set(p + IVec3::Y * 4, Block::SpruceLeaves);
     age(&mut sim, 0.1);

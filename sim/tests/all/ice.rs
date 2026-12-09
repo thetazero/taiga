@@ -92,7 +92,7 @@ fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
         }
     }
     assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
-    let later = 4.0 + (sim.time - start) / DAY + 0.5;
+    let later = 4.0 + (sim.time - start) / DAY + 1.0;
     assert!(at(&on_day(later, p), beside).is_ice());
 }
 
@@ -139,6 +139,9 @@ fn a_hole_is_still_there_after_loading_and_freezes_over() {
     let p = common::shallows();
     let mut sim = on_day(WINTER, p);
     let hole = p + IVec3::X * 2;
+    for p in [p + IVec3::X, hole] {
+        (1..4).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
+    }
     // Dug by hand.
     go(&mut sim, p + IVec3::X);
     sim.player.look(90f32.to_radians(), -1.0);

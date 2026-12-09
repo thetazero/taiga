@@ -5,9 +5,10 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
+use taiga_sim::animals::Kind;
 use taiga_sim::boats::{Dragged, Fitting, Hull, Section};
 use taiga_sim::made::river_x;
-use taiga_sim::{Block, Boat, DAY, Input, Item, Sim};
+use taiga_sim::{Animal, Block, Boat, DAY, Input, Item, Sim};
 
 /// By the river, on a day.
 fn by_river(day: f64) -> Sim {
@@ -221,4 +222,70 @@ fn paddling_is_faster_downstream() {
     };
     let (down, up) = (rowed(yaw), rowed(yaw + PI));
     assert!(up > 0.5 && down > up + 1.0, "{down} downstream, {up} upstream");
+}
+
+/// Perch in the middle of the river.
+fn add_perch(sim: &mut Sim) {
+    for z in [-52, -54, -56, -58, -60, -62] {
+        let pos = Vec3::new(river_x(z) as f32 + 0.5, level(sim, river_x(z), z) - 1.5, z as f32 + 0.5);
+        sim.animals.all.push(Animal::at(Kind::Perch, pos));
+    }
+}
+
+fn is_covered(sim: &Sim, fish: &Animal) -> bool {
+    sim.world.is_in_water(fish.pos + Vec3::Y * 0.2)
+}
+
+#[test]
+fn fish_hold_out_against_currents() {
+    for day in [1.5, 1.96] {
+        let mut sim = by_river(day);
+        add_perch(&mut sim);
+        let start: Vec<_> = sim.animals.all.iter().map(|a| a.pos).collect();
+        for _ in 0..60 {
+            run(&mut sim, 1.0);
+            assert_eq!(sim.animals.all.len(), start.len());
+            assert!(sim.animals.all.iter().all(|a| is_covered(&sim, a) && a.health == a.kind.health()));
+        }
+        let asleep = day == 1.96;
+        for (fish, start) in sim.animals.all.iter().zip(start) {
+            assert_eq!(fish.asleep, asleep);
+            let far = fish.pos.distance(start);
+            assert!(far < if asleep { 2.0 } else { 40.0 }, "{far}");
+            // Those that sleep face upstream, which is south.
+            assert!(!asleep || fish.yaw.cos() < -0.5, "{}", fish.yaw);
+            assert!(fish.walked > 10.0);
+        }
+    }
+}
+
+#[test]
+fn floods_carry_fish() {
+    let mut sim = by_river(1.5);
+    add_perch(&mut sim);
+    put(&mut sim, IVec3::new(175, 50, DAM), IVec3::new(225, TOP, DAM), Block::Stone);
+    // It rises.
+    run(&mut sim, 180.0);
+    assert!(sim.animals.all.len() >= 5);
+    assert!(sim.animals.all.iter().all(|a| is_covered(&sim, a)));
+    let x = river_x(DAM);
+    put(&mut sim, IVec3::new(x - 3, 51, DAM), IVec3::new(x + 3, TOP, DAM), Block::Air);
+    // And falls.
+    run(&mut sim, 120.0);
+    assert!(sim.animals.all.len() >= 5, "{}", sim.animals.all.len());
+    assert!(sim.animals.all.iter().all(|a| is_covered(&sim, a)));
+}
+
+#[test]
+fn fish_look_for_deeper_water_when_it_drains() {
+    let mut sim = by_river(1.5);
+    add_perch(&mut sim);
+    // A pit in the bed, and nothing comes down the river anymore.
+    let pit = IVec3::new(river_x(-57), 47, -57);
+    put(&mut sim, pit - IVec3::new(2, 0, 4), pit + IVec3::new(2, 3, 4), Block::Air);
+    put(&mut sim, IVec3::new(175, 45, -48), IVec3::new(225, 64, -48), Block::Stone);
+    run(&mut sim, 240.0);
+    let left = sim.animals.all.iter().filter(|a| is_covered(&sim, a)).count();
+    assert!(left >= 4, "{left}");
+    assert_eq!(left, sim.animals.all.len());
 }

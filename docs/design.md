@@ -42,7 +42,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Songbirds:** small birds of the woods. They sing by day, and much less in winter.
 - **Geese:** live on open water in the warm part of the year. In autumn they fly off south in flocks, which shows that winter is close, and in spring they come back.
 - **Wolves:** hunt deer, hares and beavers, and come for you when they're hungry. They can't chew stone or wood, and a lit fire scares them anywhere.
-- **Owls and eagles:** predators like any other. Owls hunt rats, chipmunks and hares at night, and live in old trees, so leaving some standing near a house keeps rats down. Eagles hunt by day, fish too.
+- **Owls and eagles:** predators like any other. Owls hunt rats, chipmunks and hares at night, and live in old trees, so leaving some standing near a house keeps rats down. Eagles hunt by day, fish too. Both hunt grouse, jays and songbirds.
 - **Torches:** birch bark peeled off a birch, which is stripped for days, and a stick. Lit at a campfire or another torch, they last about 4 minutes, held or on a wall, and rain and snow put them out. They scare wolves, which aren't meant to be the truly scary thing.
 - **Spear:** a quick click stabs. Holding the button down and letting go throws it.
 - **Fishing rod:** made of sticks and fiber, with berries or any meat as bait. There's no random timer: a real fish has to see the bait, swim to it and bite, and noise scares fish off. The float dips then, and a click pulls the fish out; too late, and the bait is gone. Ice fishing needs nothing special.

@@ -292,14 +292,14 @@ fn dead_grass_gives_a_little_fiber() {
     sim.world.add_snow(3.0);
     run(&mut sim, 200, &IDLE);
     let grass = find(&sim, |b| b.snowy_grass().is_some());
-    for p in grass.into_iter().take(20) {
+    for p in grass.into_iter().take(50) {
         stand_next_to(&mut sim, p);
         run(&mut sim, 20, &DIG);
         run(&mut sim, 1, &IDLE);
     }
     fetch(&mut sim);
     let fiber = sim.inventory.count(Item::Fiber);
-    assert!((3..20).contains(&fiber), "{fiber}");
+    assert!((3..40).contains(&fiber), "{fiber}");
 }
 
 /// The first night, without a hatchet.

@@ -103,6 +103,8 @@ fn gets_out_of_water() {
 fn get_out_of_water((seed, snow, raised): (u32, f32, bool)) {
     // Nothing far from the banks matters.
     let mut sim = Sim::new(seed, 2);
+    // Nor do animals, and a lodge could be in the way.
+    sim.animals.spawning = false;
     let is_water = |x, z| generate::is_wet(seed, x, z);
     // By a lake, and the rivers that come into it.
     let start = places(seed, 0, 0).mouths[0].0;
