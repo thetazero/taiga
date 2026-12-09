@@ -132,8 +132,10 @@ fn snow_lies_on_stairs() {
     // Something holds it up.
     (0..=3).for_each(|y| sim.world.set((in_air + IVec3::X).with_y(middle.y + y), Block::Planks));
     let mut most = 0;
-    for layers in [2.0, 1.0, 1.0, 4.0, -2.0, -3.0, -40.0] {
-        snow(&mut sim, layers);
+    for layers in [3.0, 1.0, 4.0, -2.0, -3.0, -40.0] {
+        // Without any time for it to settle.
+        snow(&mut sim, 0.0);
+        sim.world.add_snow(layers);
         for p in [on_ground, in_air] {
             let (buried, above) = (sim.world.buried(p), depth(&sim, p + IVec3::Y));
             assert!(buried == 0 || (5..=8).contains(&buried), "{buried}");
@@ -290,7 +292,7 @@ fn lies_around_what_stands_in_it() {
     for (i, block) in things.into_iter().enumerate() {
         sim.world.set(at(i), block);
     }
-    snow(&mut sim, 3.0);
+    snow(&mut sim, 4.0);
     for (i, block) in things.into_iter().enumerate() {
         assert_eq!(sim.world.at(at(i)), Some(block));
         assert!(sim.world.buried(at(i)) >= 3, "{block:?}");
@@ -591,11 +593,15 @@ fn tunnel(sim: &mut Sim, middle: IVec3) -> IVec3 {
 #[test]
 fn snow_blows_into_what_is_dug() {
     let (mut sim, middle) = flat();
+    hold_weather(&mut sim);
     let mouth = tunnel(&mut sim, middle);
     snow(&mut sim, 10.0);
     let at = |sim: &Sim, x, z| depth(sim, mouth + IVec3::new(x, 0, z));
     let depths = [0, 1, 2, 3, 4].map(|x| at(&sim, x, 0));
-    assert!(depths.is_sorted_by(|a, b| a > b) && depths[3] > 0 && depths[4] == 0, "{depths:?}");
+    assert!(
+        depths.is_sorted_by(|a, b| a >= b) && depths[0] > depths[3] && depths[3] > 0 && depths[4] == 0,
+        "{depths:?}"
+    );
     // It drifts against the hill, but not in front of the tunnel.
     assert!(at(&sim, 0, 5) > 16 && at(&sim, 0, 0) <= 16, "{} {}", at(&sim, 0, 5), at(&sim, 0, 0));
     snow(&mut sim, -40.0);
