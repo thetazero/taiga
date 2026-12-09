@@ -367,6 +367,11 @@ pub fn take(options: &mut Options) {
     for _ in 0..if options.stress { Stress::UPDATES } else { 1 } {
         renderer.update(&sim);
     }
+    let lodges = sim.animals.ecology.lodges.all.iter().map(|l| (l.middle, l.out));
+    let nearest = lodges.min_by_key(|l| l.0.distance_squared(sim.player.pos.as_ivec3()));
+    if let Some((middle, out)) = nearest {
+        println!("the nearest lodge is at {middle}, with its entrance {out} of that");
+    }
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
 
     let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };

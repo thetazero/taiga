@@ -67,6 +67,8 @@ impl Block {
             PackedSnow => (8.0 * LAYER, 8.0),
             _ if self.is_stairs() => (1.0, 22.0),
             _ if self.is_ice() => (0.9, 8.0),
+            Lodge | Branches => (0.6, 22.0),
+            Stump => (0.4, 15.0),
             _ if self.is_thin_log() => (0.4, 15.0),
             _ if self.is_log() => (1.2, 40.0),
             _ if self.is_leaves() => (0.05, 8.0),

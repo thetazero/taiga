@@ -131,6 +131,9 @@ enum Layer {
     Sled,
     BeaverFur,
     BeaverTail,
+    Lodge,
+    Branches,
+    Gnawed,
     HatIcon,
     CoatIcon,
     TrousersIcon,
@@ -156,7 +159,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 135] = [
+const LAYERS: [Layer; 138] = [
     Water,
     Stone,
     Gravel,
@@ -280,6 +283,9 @@ const LAYERS: [Layer; 135] = [
     Sled,
     BeaverFur,
     BeaverTail,
+    Lodge,
+    Branches,
+    Gnawed,
     HatIcon,
     CoatIcon,
     TrousersIcon,
@@ -330,6 +336,9 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Mud => Mud,
         Block::Clay => Clay,
         Block::Window => Window,
+        Block::Lodge => Lodge,
+        Block::Branches => Branches,
+        Block::Stump => Gnawed,
         Block::RockSalt => RockSalt,
         Block::Snow => Snow,
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
@@ -1199,6 +1208,34 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         // Scaly.
         BeaverTail => {
             rough(if (x + y) % 3 == 0 || (x - y).rem_euclid(3) == 0 { [44, 38, 36] } else { [70, 62, 58] }, 0.08)
+        }
+        // Peeled and gray sticks every which way, with mud in between.
+        Lodge => {
+            let mut stick = None;
+            for i in 0..14 {
+                let random = |salt: u32| hash01(seed + salt, i, 0);
+                let (from_x, from_y, angle) = (random(3) * 16.0, random(4) * 16.0, random(5) * 2.4 - 1.2);
+                let (dx, dy) = (x as f32 + 0.5 - from_x, y as f32 + 0.5 - from_y);
+                let (along, across) = (dx * angle.cos() + dy * angle.sin(), dy * angle.cos() - dx * angle.sin());
+                if along.abs() < 4.0 + 5.0 * random(6) && across.abs() < 0.8 {
+                    let color = if random(7) < 0.35 { [178, 152, 112] } else { [112, 92, 72] };
+                    stick = Some(shade(rough(color, 0.08), if across > 0.2 { 0.75 } else { 1.0 }));
+                }
+            }
+            stick.unwrap_or_else(|| rough([66, 52, 41], 0.15))
+        }
+        // Fresh twigs and leaves, packed together.
+        Branches => {
+            let twig = (x + 2 * y) % 7 == 0 || (2 * x - y).rem_euclid(9) == 0 || (x - y).rem_euclid(11) == 3;
+            match () {
+                _ if twig => rough([150, 124, 92], 0.14),
+                _ if coarse > 0.55 => rough([86, 92, 50], 0.2),
+                _ => rough([46, 40, 32], 0.2),
+            }
+        }
+        Gnawed => {
+            let bitten = hash01(seed + 4, x / 3, y) < 0.3;
+            shade(rough([214, 176, 120], 0.06), if bitten { 0.8 } else { 1.0 })
         }
         Scales => rough([112, 122, 62], 0.18),
         Fin => rough([204, 84, 40], 0.1),

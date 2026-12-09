@@ -1,0 +1,774 @@
+//! Beavers' lodges: heaps of sticks and mud in the water, with a dry room that's only reached from underwater. Around
+//! them are the stumps of trees that they felled, and in front, underwater, a pile of branches to eat in winter.
+//!
+//! None of that is saved block by block. It's known from where the lodge is and what was felled, and put into chunks
+//! as they're loaded.
+
+use crate::animals::{Animal, Kind};
+use crate::body::GAP;
+use crate::chunk::{Chunk, SIZE};
+use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
+use crate::generate::{self, Species, TREE_CELL, Tree, WATER_LEVEL};
+use crate::hash::{HashMap, HashSet};
+use crate::noise::hash01;
+use crate::{Block, ChunkPos, DAY, Sim, Sound, TICK, World};
+use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
+use std::sync::Arc;
+
+/// How far from a lodge its beavers live, and how far apart lodges are, in blocks.
+pub(crate) const HOME: f32 = 48.0;
+const APART: f32 = 70.0;
+/// How far off they look for a place for one.
+const LOOKS: i32 = 48;
+/// How far from a lodge they fell trees, and from water, in blocks.
+const FELLS: i32 = 32;
+const FROM_WATER: i32 = 12;
+/// They go no farther than this for a tree, counting how much they dislike it.
+const BOTHERS: f32 = 40.0;
+/// How many trees they like there have to be around a new lodge.
+const ENOUGH_TREES: usize = 6;
+/// They don't build this close to what the player built, nor fell trees this close to it, in blocks.
+const SHUNS: i32 = 8;
+const SPARES: i32 = 2;
+/// Nor do lodges turn up this close to the player.
+const UNSEEN: f32 = 64.0;
+/// How many blocks of branches a beaver stores for the winter, how many a tree gives, and the twigs
+/// they gather in a step, and how much one feeds.
+const STORES: f32 = 1.6;
+const TREE_GIVES: f32 = 6.0;
+const TWIGS: f32 = 0.03;
+const BRANCHES_FEED: f32 = 2.0;
+/// The most blocks that a pile is.
+const BIGGEST_PILE: usize = 14;
+/// How far out the way into a lodge starts.
+const OUTSIDE: i32 = 6;
+/// How fast beavers swim through it, and when they're scared.
+const SWIMS: f32 = 1.8;
+const DARTS: f32 = 4.0;
+/// Seconds that they stay by the pile, and in between, in winter: the least and the most.
+const EATS: f32 = 5.0;
+const RESTS: (f32, f32) = (40.0, 120.0);
+/// Seconds to gnaw through a tree, until they give up on getting to one, and between two.
+const GNAWS: f32 = 25.0;
+const GIVES_UP: f32 = 60.0;
+const UNTIL_NEXT: f32 = 45.0;
+/// Ticks between sounds of gnawing.
+const GNAW_TICKS: u32 = 21;
+/// How far off they flee into their lodge, in blocks.
+const FLEES_HOME: f32 = 30.0;
+
+pub struct Lodge {
+    /// The bottom of the middle of the room.
+    pub middle: IVec3,
+    /// Which way its entrance is.
+    pub out: IVec3,
+    /// How many blocks of branches are stored.
+    pub pile: f32,
+    /// The columns of the trees they felled.
+    pub felled: Vec<IVec2>,
+    /// How many live here.
+    pub(crate) residents: usize,
+    /// Those they might fell, best first: the bottoms of their trunks.
+    trees: Vec<IVec3>,
+    /// The cells of the pile, in the order it grows.
+    stack: Vec<IVec3>,
+}
+
+/// The y of the highest block of the water in or by a column. All that's about lodges goes by this.
+fn level(_seed: u32, _x: i32, _z: i32) -> i32 {
+    WATER_LEVEL
+}
+
+/// How much farther they'd go for a tree they like best.
+fn dislikes(species: Species) -> f32 {
+    match species {
+        Species::Birch => 0.0,
+        Species::Larch => 8.0,
+        Species::YoungSpruce | Species::BogSpruce => 18.0,
+        Species::Spruce | Species::Pine => 30.0,
+        Species::Dead => f32::INFINITY,
+    }
+}
+
+/// The trees around a lodge that beavers would fell, best first, and how many of those they like.
+fn trees_around(seed: u32, middle: IVec3) -> (Vec<IVec3>, usize) {
+    let cells = |v: i32| (v - FELLS).div_euclid(TREE_CELL)..=(v + FELLS).div_euclid(TREE_CELL);
+    let mut trees = Vec::new();
+    for (x, z) in cells(middle.x).flat_map(|x| cells(middle.z).map(move |z| (x, z))) {
+        let Some(tree) = generate::tree(seed, x, z) else { continue };
+        let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+        let far = (p - middle).with_y(0).as_vec3().length();
+        let (dislikes, up) = (dislikes(tree.species), p.y - middle.y);
+        if far > FELLS as f32 || far + dislikes > BOTHERS || up > 8 {
+            continue;
+        }
+        let wet = |dx: i32, dz: i32| generate::ground(seed, p.x + dx, p.z + dz) < level(seed, p.x + dx, p.z + dz);
+        let by_water = (1..=3).any(|i| {
+            let d = FROM_WATER * i / 3;
+            [(d, 0), (-d, 0), (0, d), (0, -d), (d, d), (-d, -d), (d, -d), (-d, d)].iter().any(|d| wet(d.0, d.1))
+        });
+        if by_water {
+            trees.push((far + dislikes, p, dislikes < 10.0));
+        }
+    }
+    trees.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let liked = trees.iter().filter(|t| t.2).count();
+    (trees.into_iter().map(|t| t.1).collect(), liked)
+}
+
+impl Lodge {
+    pub(crate) fn new(seed: u32, middle: IVec3, out: IVec3) -> Self {
+        let side = IVec3::new(-out.z, 0, out.x);
+        let mut stack = Vec::new();
+        for y in 1..=3 {
+            for (far, aside) in [(6, 2), (7, 2), (6, 3), (7, 3), (5, 3), (8, 2)] {
+                let p = middle + out * far + side * aside;
+                let p = p.with_y(generate::ground(seed, p.x, p.z) + y);
+                // Under the ice.
+                if p.y <= middle.y - 3 {
+                    stack.push(p);
+                }
+            }
+        }
+        stack.truncate(BIGGEST_PILE);
+        let (trees, _) = trees_around(seed, middle);
+        Self { middle, out, pile: 0.0, felled: Vec::new(), residents: 0, trees, stack }
+    }
+
+    /// One in a column, if it's a good place.
+    fn at(seed: u32, x: i32, z: i32) -> Option<Self> {
+        let middle = IVec3::new(x, level(seed, x, z) + 1, z);
+        let depth = |p: IVec3| middle.y - 1 - generate::ground(seed, p.x, p.z);
+        if !(2..=4).contains(&depth(middle)) {
+            return None;
+        }
+        // Not in the pools of bogs.
+        if generate::top(seed, x, z).1 == Block::Peat {
+            return None;
+        }
+        let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+        if !around.into_iter().all(|d| depth(middle + d) >= 0) {
+            return None;
+        }
+        let ways = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let out = ways.into_iter().find(|&out| {
+            let side = IVec3::new(-out.z, 0, out.x);
+            let open = (1..=8).all(|i| depth(middle + out * i) >= if i < 5 { 2 } else { 3 });
+            let wide = || (5..=7).all(|i| depth(middle + out * i + side) >= 3);
+            let land = || (4..=10).any(|i| depth(middle - out * i) <= 0);
+            open && wide() && land()
+        })?;
+        let enough = trees_around(seed, middle).1 >= ENOUGH_TREES;
+        let lodge = enough.then(|| Self::new(seed, middle, out))?;
+        (lodge.stack.len() >= 5).then_some(lodge)
+    }
+
+    pub(crate) fn xz(&self) -> Vec2 {
+        self.middle.as_vec3().xz() + 0.5
+    }
+
+    /// Whether beavers here could live in it.
+    pub(crate) fn is_home(&self, pos: Vec2) -> bool {
+        self.xz().distance(pos) < HOME
+    }
+
+    /// The next tree they'd fell.
+    fn next_tree(&self, spared: impl Fn(IVec3) -> bool) -> Option<IVec3> {
+        self.trees.iter().copied().find(|p| !self.felled.contains(&IVec2::new(p.x, p.z)) && !spared(*p))
+    }
+
+    /// Whether they need more branches before winter.
+    pub(crate) fn lacks_branches(&self, time: f64) -> bool {
+        let day = time.rem_euclid(YEAR);
+        (2.0 * DAY..WINTER).contains(&day)
+            && self.residents > 0
+            && self.pile < (self.residents as f32 * STORES).min(self.stack.len() as f32)
+    }
+
+    /// The blocks that it's made of.
+    fn blocks(&self, seed: u32) -> Vec<(IVec3, Block)> {
+        let mut blocks = Vec::new();
+        for (dx, dz) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+            let squared = dx * dx + dz * dz;
+            if squared > 17 {
+                continue;
+            }
+            let (x, z) = (self.middle.x + dx, self.middle.z + dz);
+            // Ragged where that doesn't open the room.
+            let ragged = hash01(seed ^ 0x10D6E, x, z) - if squared > 8 { 0.5 } else { 0.0 };
+            let top = self.middle.y - 1 + (3.7 - 0.28 * squared as f32 + 0.9 * ragged).floor() as i32;
+            for y in generate::ground(seed, x, z) + 1..=top {
+                let p = IVec3::new(x, y, z);
+                let d = p - self.middle;
+                let room = d.x.abs() <= 1 && d.z.abs() <= 1 && (0..=1).contains(&d.y);
+                if room {
+                    blocks.push((p, Block::Air));
+                } else if !self.tunnel().contains(&p) {
+                    blocks.push((p, Block::Lodge));
+                }
+            }
+        }
+        blocks
+    }
+
+    /// The water in the floor of the room, and from there out.
+    fn tunnel(&self) -> [IVec3; 5] {
+        std::array::from_fn(|i| match i {
+            0 => self.middle + self.out - IVec3::Y,
+            _ => self.middle + self.out * i as i32 - IVec3::Y * 2,
+        })
+    }
+
+    /// How many blocks of the pile there are.
+    fn stacked(&self) -> usize {
+        (self.pile.ceil().max(0.0) as usize).min(self.stack.len())
+    }
+
+    /// The way from where a beaver sleeps to the pile, or else up to the surface.
+    fn way(&self, habit: f32, to_pile: bool) -> [Vec3; 5] {
+        let (out, side) = (self.out.as_vec3(), Vec3::new(-self.out.z as f32, 0.0, self.out.x as f32));
+        let middle = self.middle.as_vec3() + Vec3::new(0.5, GAP, 0.5);
+        let outside = middle + out * OUTSIDE as f32;
+        let end = if to_pile { outside - Vec3::Y * 2.9 + side * 0.9 } else { outside + Vec3::Y * -0.46 };
+        [
+            middle - out * 0.65 + side * (habit - 0.5) * 2.0,
+            middle + out,
+            middle + out - Vec3::Y * 1.9,
+            outside - Vec3::Y * 1.9,
+            end,
+        ]
+    }
+
+    /// Where they come up, at the top of the water.
+    fn surface(&self) -> IVec3 {
+        self.middle + self.out * OUTSIDE - IVec3::Y
+    }
+}
+
+fn length(way: &[Vec3]) -> f32 {
+    way.windows(2).map(|w| w[0].distance(w[1])).sum()
+}
+
+fn along(way: &[Vec3], mut far: f32) -> Vec3 {
+    for w in way.windows(2) {
+        let long = w[0].distance(w[1]);
+        if far <= long {
+            return w[0].lerp(w[1], (far / long).max(0.0));
+        }
+        far -= long;
+    }
+    way[way.len() - 1]
+}
+
+/// Where a beaver is that's in its lodge, or on the way in or out.
+#[derive(Clone, Copy)]
+pub(crate) struct Den {
+    /// The lodge's `middle`.
+    lodge: IVec3,
+    /// How far along `Lodge::way` it is.
+    far: f32,
+    /// Whether that's the one to the pile.
+    to_pile: bool,
+    /// Seconds until it goes to the pile, or back.
+    wait: f32,
+}
+
+/// Beavers' colonies, as far as they can be known without the world.
+#[derive(Default)]
+pub struct Lodges {
+    pub all: Vec<Lodge>,
+    /// Columns where the player built something.
+    pub(crate) built: HashSet<(i32, i32)>,
+    /// Places where there's no room for one, in steps of `LOOKS`.
+    barren: HashSet<(i32, i32)>,
+    /// Whether the world has had them before, so that new ones don't turn up in sight.
+    pub(crate) known: bool,
+    /// What's yet to be put into the world: the lodges that are new or changed.
+    pub(crate) dirty: HashSet<IVec3>,
+}
+
+impl Lodges {
+    fn is_built_near(&self, p: IVec3, by: i32) -> bool {
+        let range = || -by..=by;
+        !self.built.is_empty() && range().any(|x| range().any(|z| self.built.contains(&(p.x + x, p.z + z))))
+    }
+
+    /// The lodge where a beaver here lives.
+    pub(crate) fn home(&self, pos: Vec2) -> Option<usize> {
+        let near = (0..self.all.len()).filter(|&i| self.all[i].is_home(pos));
+        near.min_by(|&a, &b| self.all[a].xz().distance(pos).total_cmp(&self.all[b].xz().distance(pos)))
+    }
+
+    /// Where beavers that are here would build one.
+    fn place(&mut self, seed: u32, pos: Vec2) -> Option<Lodge> {
+        let (x, z) = (pos.x.floor() as i32, pos.y.floor() as i32);
+        let cell = (x.div_euclid(16), z.div_euclid(16));
+        if self.barren.contains(&cell) {
+            return None;
+        }
+        let range = || (-LOOKS / 2..=LOOKS / 2).map(|i| i * 2);
+        let mut places: Vec<_> = range().flat_map(|dx| range().map(move |dz| (dx, dz))).collect();
+        places.retain(|(dx, dz)| dx * dx + dz * dz <= LOOKS * LOOKS);
+        places.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
+        let found = places.into_iter().map(|(dx, dz)| (x + dx, z + dz)).find_map(|(x, z)| {
+            let at = Vec2::new(x as f32, z as f32);
+            let apart = self.all.iter().all(|l| l.xz().distance(at) > APART);
+            let lodge = apart.then(|| Lodge::at(seed, x, z)).flatten()?;
+            (!self.is_built_near(lodge.middle, SHUNS)).then_some(lodge)
+        });
+        if found.is_none() {
+            self.barren.insert(cell);
+        }
+        found
+    }
+
+    /// Beavers without a lodge build one, if there's a place. `old` is whether it's as if they'd long lived there.
+    pub(crate) fn found(&mut self, seed: u32, time: f64, homeless: &[(Vec2, bool)], player: Vec2) {
+        for &(pos, old) in homeless {
+            if self.home(pos).is_some() {
+                continue;
+            }
+            let Some(mut lodge) = self.place(seed, pos) else { continue };
+            if self.known && lodge.xz().distance(player) < UNSEEN {
+                continue;
+            }
+            let mut count = 2;
+            if old {
+                count = 3 + (hash01(seed ^ 0xBEA, lodge.middle.x, lodge.middle.z) * 6.0) as usize;
+                // Some are left.
+                count = count.min(lodge.trees.len() / 2);
+            }
+            for _ in 0..count {
+                let Some(tree) = lodge.next_tree(|p| self.is_built_near(p, SPARES)) else { break };
+                lodge.felled.push(IVec2::new(tree.x, tree.z));
+            }
+            let day = time.rem_euclid(YEAR);
+            let full = 4.0 * STORES;
+            lodge.pile = match season(time) {
+                Season::Autumn => full * ((day - AUTUMN) / (WINTER - AUTUMN)) as f32,
+                Season::Winter => full * ((SPRING - day) / (SPRING - WINTER)) as f32,
+                _ => 0.0,
+            };
+            self.dirty.insert(lodge.middle);
+            self.all.push(lodge);
+        }
+    }
+
+    /// Those that nobody sees fell a tree, if they need it. Where there are none left, they gather twigs.
+    pub(crate) fn stock(&mut self, time: f64, unseen: impl Fn(Vec2) -> bool, mut random: impl FnMut() -> f32) {
+        for i in 0..self.all.len() {
+            let lodge = &self.all[i];
+            if !lodge.lacks_branches(time) {
+                continue;
+            }
+            let next = lodge.next_tree(|p| self.is_built_near(p, SPARES));
+            let seen = !unseen(lodge.xz());
+            let lodge = &mut self.all[i];
+            match next {
+                None => lodge.pile += TWIGS,
+                Some(_) if seen || random() > 0.1 => {}
+                Some(tree) => lodge.brought(tree),
+            }
+            let middle = lodge.middle;
+            self.dirty.insert(middle);
+        }
+    }
+
+    /// Branches left over from winter rot.
+    pub(crate) fn rot(&mut self, time: f64) {
+        let day = time.rem_euclid(YEAR);
+        if !(DAY..=SPRING + DAY).contains(&day) {
+            for lodge in self.all.iter_mut().filter(|l| l.pile > 0.0) {
+                lodge.pile = 0.0;
+                self.dirty.insert(lodge.middle);
+            }
+        }
+    }
+
+    pub(crate) fn eat(&mut self, i: usize, wanted: f32) -> f32 {
+        let lodge = &mut self.all[i];
+        let before = lodge.stacked();
+        let eaten = wanted.min(lodge.pile * BRANCHES_FEED);
+        lodge.pile -= eaten / BRANCHES_FEED;
+        if lodge.stacked() != before {
+            self.dirty.insert(lodge.middle);
+        }
+        eaten
+    }
+}
+
+impl Lodge {
+    /// A tree was felled for the pile.
+    fn brought(&mut self, tree: IVec3) {
+        self.felled.push(IVec2::new(tree.x, tree.z));
+        self.pile += TREE_GIVES;
+    }
+}
+
+/// Whether beavers' work can be where this is.
+fn gives_way(here: Block, work: Block) -> bool {
+    let tree = here.is_leaves() || here.is_log();
+    match work {
+        Block::Air => tree,
+        Block::Stump => here.is_log(),
+        Block::Water => here == Block::Branches,
+        _ => !here.is_solid() || here.is_leaves() || here.is_ice() || here.is_snow(),
+    }
+}
+
+/// What's different about the land where beavers felled a tree.
+fn without_tree(seed: u32, tree: &Tree, felled: &HashSet<(i32, i32)>) -> Vec<(IVec3, Block)> {
+    let mut cells = HashMap::default();
+    tree.put(seed, &mut |x, y, z, _| {
+        cells.insert(IVec3::new(x, y, z), Block::Air);
+    });
+    let cell = (tree.x.div_euclid(TREE_CELL), tree.z.div_euclid(TREE_CELL));
+    for (dx, dz) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))).filter(|&d| d != (0, 0)) {
+        if let Some(other) = generate::tree(seed, cell.0 + dx, cell.1 + dz)
+            && !felled.contains(&(other.x, other.z))
+        {
+            other.put(seed, &mut |x, y, z, _| {
+                cells.remove(&IVec3::new(x, y, z));
+            });
+        }
+    }
+    cells.insert(IVec3::new(tree.x, tree.y + 1, tree.z), Block::Stump);
+    cells.into_iter().collect()
+}
+
+impl World {
+    /// Put what beavers did into a chunk that was just generated.
+    pub(crate) fn add_beavers_work(&self, pos: ChunkPos, chunk: &mut Chunk) {
+        for (p, &block) in self.beavers_work.get(&pos).into_iter().flatten() {
+            let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+            if gives_way(chunk.get(x, p.y, z), block) {
+                chunk.set(x, p.y, z, block);
+            }
+        }
+    }
+
+    /// Beavers change a block, whether it's loaded or not. That doesn't count as something the player did.
+    fn rework(&mut self, p: IVec3, block: Block) {
+        let pos = ChunkPos::of_block(p.x, p.z);
+        self.beavers_work.entry(pos).or_default().insert(p, block);
+        if let Some(changes) = self.changes.get_mut(&pos) {
+            if let Some(change) = changes.get_mut(&p) {
+                if !gives_way(*change, block) {
+                    return;
+                }
+                *change = block;
+            }
+            // Not to be left floating.
+            if block == Block::Air
+                && let Some(snow) = changes.get_mut(&(p + IVec3::Y)).filter(|b| b.is_snow())
+            {
+                *snow = Block::Air;
+            }
+        }
+        let Some(here) = self.at(p).filter(|&b| gives_way(b, block)) else { return };
+        let Some(chunk) = self.chunks.get_mut(&pos) else { return };
+        let chunk = Arc::make_mut(chunk);
+        let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+        chunk.set(x, p.y, z, block);
+        let mut above = p + IVec3::Y;
+        while block != Block::Lodge && here != Block::Branches && chunk.get(x, above.y, z).is_snow() {
+            chunk.set(x, above.y, z, Block::Air);
+            above.y += 1;
+        }
+        self.log_change(p, here.lit_differently(block));
+    }
+
+    /// Put a lodge, its pile and its stumps into the world, or change them.
+    fn show_lodge(&mut self, lodge: &Lodge, felled: &HashSet<(i32, i32)>, is_new: bool) {
+        let seed = self.seed();
+        if is_new {
+            for (p, block) in lodge.blocks(seed) {
+                self.rework(p, block);
+            }
+        }
+        for (i, &p) in lodge.stack.iter().enumerate() {
+            let there = i < lodge.stacked();
+            let known = self.beavers_work.get(&ChunkPos::of_block(p.x, p.z)).and_then(|w| w.get(&p)).copied();
+            if there || known.is_some() {
+                self.rework(p, if there { Block::Branches } else { Block::Water });
+            }
+        }
+        for tree in &lodge.felled {
+            let base = generate::tree(seed, tree.x.div_euclid(TREE_CELL), tree.y.div_euclid(TREE_CELL));
+            let Some(tree) = base.filter(|t| (t.x, t.z) == (tree.x, tree.y)) else { continue };
+            let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+            let pos = ChunkPos::of_block(p.x, p.z);
+            if self.beavers_work.get(&pos).is_some_and(|w| w.contains_key(&p)) {
+                continue;
+            }
+            for (p, block) in without_tree(seed, &tree, felled) {
+                self.rework(p, block);
+            }
+        }
+    }
+}
+
+impl Sim {
+    /// Before beavers do anything where nobody sees it: what they leave alone.
+    pub(crate) fn note_what_was_built(&mut self) {
+        let made = |b: Block| b.is_solid() && !b.is_snow() && !b.is_ice() && b != Block::Stump && b != Block::Branches;
+        let built = self.world.changes().filter(|&(_, b)| made(b));
+        self.animals.ecology.lodges.built = built.map(|(p, _)| (p.x, p.z)).collect();
+    }
+
+    /// Put what beavers did into the world.
+    pub(crate) fn show_lodges(&mut self) {
+        let lodges = &mut self.animals.ecology.lodges;
+        let dirty = std::mem::take(&mut lodges.dirty);
+        if dirty.is_empty() {
+            return;
+        }
+        let felled: HashSet<_> = lodges.all.iter().flat_map(|l| l.felled.iter().map(|t| (t.x, t.y))).collect();
+        for lodge in lodges.all.iter_mut().filter(|l| dirty.contains(&l.middle)) {
+            // The top of it.
+            let top = lodge.middle + IVec3::Y * 2;
+            let work = self.world.beavers_work.get(&ChunkPos::of_block(top.x, top.z));
+            let is_new = !work.is_some_and(|w| w.contains_key(&top));
+            self.world.show_lodge(lodge, &felled, is_new);
+        }
+    }
+
+    /// The branches that the player took are gone.
+    fn check_pile(&mut self, i: usize) {
+        let lodge = &mut self.animals.ecology.lodges.all[i];
+        let missing = |p: &&IVec3| self.world.at(**p).is_some_and(|b| b != Block::Branches);
+        let taken = lodge.stack.iter().take(lodge.stacked()).filter(missing).count();
+        if taken > 0 {
+            lodge.pile = (lodge.pile - taken as f32).max(0.0);
+            let middle = lodge.middle;
+            self.animals.ecology.lodges.dirty.insert(middle);
+        }
+    }
+
+    /// Notice what the player took from piles, and show what changed.
+    pub(crate) fn tick_lodges(&mut self) {
+        let player = self.player.pos.xz();
+        for i in 0..self.animals.ecology.lodges.all.len() {
+            if self.animals.ecology.lodges.all[i].xz().distance(player) < 24.0 {
+                self.check_pile(i);
+            }
+        }
+        self.show_lodges();
+    }
+
+    /// Whether nothing is in the way into a lodge.
+    fn is_open(&self, lodge: &Lodge) -> bool {
+        let clear = |p: IVec3| self.world.at(p).is_some_and(|b| !b.is_solid());
+        lodge.tunnel().into_iter().all(clear) && clear(lodge.middle) && clear(lodge.middle + lodge.out)
+    }
+
+    /// Where a beaver that's come near the player is, if it's in its lodge: which it is if it's asleep, and in winter.
+    pub(crate) fn in_lodge(&self, animal: &Animal) -> Option<(Den, Vec3)> {
+        let lodges = &self.animals.ecology.lodges;
+        let lodge = &lodges.all[lodges.home(animal.pos.xz())?];
+        let in_bed = self.season() == Season::Winter || animal.kind.sleeps(self.hour(), animal.habit);
+        let den = Den { lodge: lodge.middle, far: 0.0, to_pile: false, wait: RESTS.1 * animal.habit };
+        (in_bed && self.is_open(lodge)).then(|| (den, lodge.way(animal.habit, false)[0]))
+    }
+
+    /// What a beaver does that's in its lodge. Returns whether it is.
+    fn tick_den(&mut self, animal: &mut Animal) -> bool {
+        let lodges = &self.animals.ecology.lodges.all;
+        // It may have been loaded there.
+        if animal.den.is_none()
+            && let Some(lodge) = lodges.iter().find(|l| l.middle.as_vec3().distance(animal.pos) < 8.0)
+        {
+            let way = lodge.way(animal.habit, false);
+            let inside = length(&way[..4]) as i32 * 4;
+            let distance = |far: f32| along(&way, far).distance(animal.pos);
+            let nearest = (0..=inside).map(|i| i as f32 / 4.0).min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
+            let from = animal.pos - lodge.middle.as_vec3() - Vec3::new(0.5, 0.0, 0.5);
+            let in_room = from.with_y(0.0).abs().max_element() < 1.6 && (-0.8..2.0).contains(&from.y);
+            let far = nearest.filter(|&far| in_room || (far > 2.0 && distance(far) < 0.7));
+            animal.den = far.map(|far| Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
+        }
+        let Some(mut den) = animal.den else { return false };
+        let Some(lodge) = lodges.iter().find(|l| l.middle == den.lodge).filter(|l| self.is_open(l)) else {
+            animal.den = None;
+            return false;
+        };
+        let winter = self.season() == Season::Winter;
+        let tired = animal.kind.sleeps(self.hour(), animal.habit);
+        let scared = animal.fear > 0.0;
+        let (way, to_surface) = (lodge.way(animal.habit, den.to_pile), lodge.way(animal.habit, false));
+        let shared = length(&way[..4]);
+        let end = length(&way);
+        den.wait -= TICK;
+        // Whoever breaks in finds that they've left underwater.
+        let wants_pile = scared || (winter && !tired && den.wait <= 0.0);
+        let leaves = !winter && !tired && !scared && animal.fear < -3.0;
+        // Where the two ways part, it can take the other.
+        if den.far <= shared && (wants_pile || leaves) {
+            den.to_pile = wants_pile;
+        }
+        let target = match () {
+            _ if den.to_pile && (wants_pile || den.far > end - 0.05 && den.wait > -EATS) => end,
+            _ if leaves && !den.to_pile => end,
+            _ => 0.0,
+        };
+        if den.to_pile && den.far >= end - 0.05 && den.wait < -EATS && !scared {
+            // It's been long enough. It goes back.
+            den.wait = RESTS.0 + (RESTS.1 - RESTS.0) * hash01(self.ticks, animal.pos.x as i32, 0);
+        }
+        let way = if den.to_pile { way } else { to_surface };
+        let speed = if scared { DARTS } else { SWIMS } * TICK;
+        den.far += (target - den.far).clamp(-speed, speed);
+        let pos = along(&way, den.far);
+        let moved = pos - animal.pos;
+        animal.previous_pos = animal.pos;
+        (animal.pos, animal.velocity) = (pos, Vec3::ZERO);
+        animal.since_hit += TICK;
+        animal.walked += moved.length();
+        if moved.with_y(0.0).length() > 0.2 * TICK {
+            animal.turn_to(moved);
+        }
+        animal.asleep = tired && !scared && den.far <= 0.0;
+        animal.den = Some(den);
+        if !den.to_pile && leaves && den.far >= end - 0.01 {
+            let surface = lodge.surface();
+            animal.heading = (lodge.out.x as f32).atan2(-lodge.out.z as f32);
+            animal.den = None;
+            // It keeps a hole open.
+            if self.world.at(surface).is_some_and(Block::is_ice) {
+                self.block_noise(Sound::Break, Block::Ice, surface);
+                self.world.break_ice(surface);
+            }
+        }
+        true
+    }
+
+    pub(crate) fn tick_beaver(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
+        let hidden = animal.den.is_some();
+        let hears = animal.kind.wary() * if hidden { 0.25 } else { animal.hears() };
+        let wolf = wolves.iter().any(|w| w.distance(animal.pos) < crate::animals::FEARS_WOLF) && !hidden;
+        if wolf || self.player.pos.distance(animal.pos) < noise * hears {
+            animal.fear = animal.fear.max(3.0);
+        }
+        if hidden {
+            animal.fear -= TICK;
+        }
+        if self.tick_den(animal) {
+            animal.felling = None;
+            return;
+        }
+        let home = self.animals.ecology.lodges.home(animal.pos.xz());
+        animal.until_home -= TICK;
+        if let Some(i) = home
+            && animal.until_home <= 0.0
+            && let Some(wanted) = self.go_home(animal, i)
+        {
+            animal.asleep = false;
+            animal.fear -= TICK;
+            return animal.step(&self.world, wanted, true);
+        }
+        if let Some(i) = home
+            && let Some(wanted) = self.fell_for(animal, i)
+        {
+            animal.asleep = false;
+            return animal.step(&self.world, wanted, true);
+        }
+        self.tick_prey(animal, noise, wolves);
+    }
+
+    /// Get to its lodge, if it should: how it moves.
+    fn go_home(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
+        let lodge = &self.animals.ecology.lodges.all[i];
+        let surface = lodge.surface();
+        let to = (surface.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
+        let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
+        let flees = animal.fear > 0.0 && swims && to.length() < FLEES_HOME;
+        let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
+        let winter = self.season() == Season::Winter && animal.fear <= 0.0;
+        if !(flees || tired || winter) || !self.is_open(lodge) {
+            animal.lost = 0.0;
+            return None;
+        }
+        animal.lost += TICK;
+        if animal.lost > GIVES_UP {
+            (animal.lost, animal.until_home) = (0.0, GIVES_UP / 2.0);
+            return None;
+        }
+        if to.length() < 0.9 && (animal.pos.y - surface.y as f32).abs() < 2.5 {
+            let far = length(&lodge.way(animal.habit, false));
+            animal.den = Some(Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
+            animal.lost = 0.0;
+            if self.world.at(surface).is_some_and(Block::is_ice) {
+                self.block_noise(Sound::Break, Block::Ice, surface);
+                self.world.break_ice(surface);
+            }
+            return Some(Vec3::ZERO);
+        }
+        let speed = if flees { animal.kind.speed() } else { 2.0 };
+        Some(animal.walk_around(to, speed))
+    }
+
+    /// Fell a tree for the pile, if it should: how it moves.
+    fn fell_for(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
+        animal.until_fell -= TICK;
+        let fears = animal.fear > 0.0 || animal.kind.sleeps(self.hour(), animal.habit);
+        let lodges = &self.animals.ecology.lodges;
+        let lodge = &lodges.all[i];
+        if fears || !lodge.lacks_branches(self.time) {
+            animal.felling = None;
+            return None;
+        }
+        if animal.felling.is_none() {
+            if animal.until_fell > 0.0 {
+                return None;
+            }
+            animal.until_fell = UNTIL_NEXT * (0.5 + animal.habit);
+            // One that's still there, and that no other beaver is at.
+            let taken = |p: IVec3| {
+                lodges.is_built_near(p, SPARES) || self.world.tree_at(p).is_none() || self.world.notch(p).is_some()
+            };
+            animal.felling = lodge.next_tree(taken).map(|p| (p, 0.0));
+        }
+        let (tree, mut time) = animal.felling?;
+        time += TICK;
+        let to = (tree.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
+        if to.length() > 1.1 {
+            animal.felling = (time < GIVES_UP).then_some((tree, time));
+            animal.gnawed = 0.0;
+            return Some(animal.walk_around(to, 1.5));
+        }
+        let Some(stands) = self.world.tree_at(tree) else {
+            animal.felling = None;
+            return None;
+        };
+        animal.turn_to(to);
+        animal.felling = Some((tree, 0.0));
+        animal.gnawed += TICK / GNAWS;
+        let side = match to.x.abs() > to.z.abs() {
+            true => IVec3::new(-to.x.signum() as i32, 0, 0),
+            false => IVec3::new(0, 0, -to.z.signum() as i32),
+        };
+        self.world.chop(tree, side, animal.gnawed.min(1.0));
+        if self.ticks.is_multiple_of(GNAW_TICKS) {
+            self.block_noise(Sound::Dig, stands.species.log(), tree);
+        }
+        if animal.gnawed >= 1.0 {
+            (animal.felling, animal.gnawed) = (None, 0.0);
+            animal.food = (animal.food + 0.2).min(1.0);
+            let away = self.animals.ecology.lodges.all[i].middle.as_vec3() - tree.as_vec3();
+            self.fell_toward(&stands, away, false);
+            self.world.set(tree, Block::Stump);
+            let lodges = &mut self.animals.ecology.lodges;
+            lodges.all[i].brought(tree);
+            let middle = lodges.all[i].middle;
+            lodges.dirty.insert(middle);
+        }
+        Some(Vec3::ZERO)
+    }
+}
+
+impl Kind {
+    /// Whether it spends the winter in a lodge.
+    pub(crate) fn has_lodge(self) -> bool {
+        self == Kind::Beaver
+    }
+}
