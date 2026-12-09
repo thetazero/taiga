@@ -1,5 +1,6 @@
 //! Draws the simulation. Only ever reads it.
 
+use crate::boats;
 use crate::cold::Cold;
 use crate::cover::{self, Cover};
 use crate::far::{self, Far};
@@ -97,6 +98,8 @@ pub struct Camera {
     pub animals: Vec<Vertex>,
     /// What's in crates, and lying around, and sparks, and trees that are falling.
     pub items: Vec<Vertex>,
+    /// What keeps water from being seen inside of boats.
+    pub lids: Vec<Vertex>,
     /// The player's arms, and what's in their hands, as seen from the eye.
     pub hand: Vec<Vertex>,
 }
@@ -140,11 +143,13 @@ impl Camera {
                 crates::paint(sim, lights, eye),
                 drops::paint(sim, lights, eye, t),
                 sleds::paint(sim, lights, eye, t),
+                boats::paint(sim, lights, eye, t),
                 flames::sparks(sim, eye, t),
                 trees::paint(sim, lights, t),
                 falling::paint(sim, lights, eye, t),
             ]
             .concat(),
+            lids: boats::lids(sim, eye, t),
             hand: if playing { hand::paint(sim, lights, t) } else { Vec::new() },
         }
     }
@@ -303,6 +308,7 @@ pub struct Renderer {
     solid_pipeline: wgpu::RenderPipeline,
     held_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
+    lid_pipeline: wgpu::RenderPipeline,
     flame_pipeline: wgpu::RenderPipeline,
     rain_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
@@ -382,6 +388,7 @@ impl Renderer {
             solid_pipeline: pipelines.make(Kind::Solid),
             held_pipeline: pipelines.make(Kind::Held),
             water_pipeline: pipelines.make(Kind::Water),
+            lid_pipeline: pipelines.make(Kind::Lid),
             flame_pipeline: pipelines.make(Kind::Flame),
             rain_pipeline: pipelines.make(Kind::Rain),
             smoke_pipeline: pipelines.make(Kind::Smoke),
@@ -623,6 +630,7 @@ impl Renderer {
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
         let items = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.items);
+        let lids = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.lids);
         let ghost = upload(&self.device, &mut self.indices, &mut self.index_faces, &self.stress.ghost);
         let hand = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.hand);
 
@@ -681,6 +689,8 @@ impl Renderer {
             }
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
+            pass.set_pipeline(&self.lid_pipeline);
+            draw(&mut pass, &lids);
         }
         {
             // Water has a pass of its own, which can read the depth of what's behind it.
@@ -1042,6 +1052,8 @@ enum Kind {
     Solid,
     Held,
     Water,
+    /// Not seen, but hides the water behind it.
+    Lid,
     Flame,
     Rain,
     Smoke,
@@ -1081,7 +1093,7 @@ impl<'a> Pipelines<'a> {
 
     fn make(&self, kind: Kind) -> wgpu::RenderPipeline {
         let (vertex, fragment) = match kind {
-            Kind::Solid => ("block_vertex", "solid_fragment"),
+            Kind::Solid | Kind::Lid => ("block_vertex", "solid_fragment"),
             Kind::Held => ("held_vertex", "held_fragment"),
             Kind::Water => ("block_vertex", "water_fragment"),
             Kind::Flame => ("flame_vertex", "flame_fragment"),
@@ -1133,7 +1145,7 @@ impl<'a> Pipelines<'a> {
             },
             depth_stencil: (!on_top).then(|| wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(opaque),
+                depth_write_enabled: Some(opaque || kind == Kind::Lid),
                 depth_compare: Some(match kind {
                     // What's in front of the far sides may still be behind some of the flames.
                     Kind::Flame => wgpu::CompareFunction::Always,
@@ -1152,7 +1164,7 @@ impl<'a> Pipelines<'a> {
                     blend: (on_top
                         || matches!(kind, Kind::Water | Kind::Flame | Kind::Rain | Kind::Smoke | Kind::Ghost))
                     .then_some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask: if kind == Kind::Lid { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
                 })],
             }),
             multiview_mask: None,
