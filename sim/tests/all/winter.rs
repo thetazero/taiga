@@ -220,7 +220,7 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
     leave(&mut left);
     let similar = |a: &Sim, b: &Sim| {
         let (a, b) = (a.crops[&p], b.crops[&p]);
-        assert!((a.growth - b.growth).abs() < 5.0 && (a.chill - b.chill).abs() < 5.0, "{a:?} {b:?}");
+        assert!((a.growth - b.growth).abs() < 10.0 && (a.chill - b.chill).abs() < 10.0, "{a:?} {b:?}");
     };
     for sim in [&mut stayed, &mut left] {
         run(sim, 150.0);

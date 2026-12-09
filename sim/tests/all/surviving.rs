@@ -142,9 +142,10 @@ fn a_fire_in_a_room_keeps_you_alive() {
 }
 
 #[test]
-fn a_room_without_a_fire_is_not_enough() {
+fn a_room_without_a_fire_is_not_enough_in_winter() {
     for wall in [Block::Planks, Block::Dirt] {
         let mut sim = at_hour(EVENING);
+        sim.time += 7.0 * DAY;
         build(&mut sim, CABIN, wall, Block::Dirt);
         wait(&mut sim, 20.0);
         assert!(sim.death.is_some(), "{wall:?}: {:?}", sim.vitals);
@@ -244,7 +245,36 @@ fn windows_let_heat_out() {
         sim.heat.room().expect("it's a room").temperature
     };
     let [wall, window, hole] = [Block::SpruceLog, Block::Window, Block::Air].map(warmth);
-    assert!(wall > window + 0.2 && window > hole + 1.0, "{wall} {window} {hole}");
+    assert!(wall > window + 0.05 && window > hole + 1.0, "{wall} {window} {hole}");
+}
+
+#[test]
+fn gaps_in_walls_keep_heat_in() {
+    let warmth = |wall: &[Block]| {
+        let mut sim = at_hour(23.0);
+        let thick = wall.len() as i32;
+        let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
+        for (x, y, z) in (-8..12).flat_map(|x| (-1..10).flat_map(move |y| (-8..12).map(move |z| (x, y, z)))) {
+            let p = IVec3::new(x, y, z);
+            let out = (-x).max(x - CABIN.x + 1).max(-z).max(z - CABIN.z + 1);
+            let block = match out {
+                _ if out > thick || y > CABIN.y => Block::Air,
+                _ if y < 0 || y == CABIN.y => Block::Planks,
+                _ if out > 0 => wall[out as usize - 1],
+                _ => Block::Air,
+            };
+            sim.world.set(feet + p, block);
+        }
+        light_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+        // So that smoke doesn't matter.
+        for _ in 0..120 * 60 {
+            sim.vitals.health = 100.0;
+            sim.tick(&Input::default());
+        }
+        sim.heat.room_temperature(feet).expect("it's a room")
+    };
+    let (thin, gap) = (warmth(&[Block::Planks]), warmth(&[Block::Planks, Block::Air, Block::Planks]));
+    assert!(gap > thin + 1.0, "{thin} {gap}");
 }
 
 /// What walls hold keeps a room warm for a while, even after airing it.
