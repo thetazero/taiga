@@ -93,7 +93,6 @@ mod tests {
     fn worlds_are_saved_listed_and_loaded() {
         let folder = std::env::temp_dir().join(format!("taiga-worlds-{}", std::process::id()));
         assert!(list(&folder).is_empty());
-        // What the game saved its one world as, before there was a menu.
         save(&folder.join("world.txt"), &Sim::new(1, 2)).unwrap();
         let path = unused(&folder);
         save(&path, &Sim::new(7, 2)).unwrap();

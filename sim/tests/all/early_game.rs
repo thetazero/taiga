@@ -208,9 +208,6 @@ fn tools_wear_out() {
     let save = sim.save();
     let loaded = common::load(&save, 1).unwrap().inventory;
     assert_eq!(loaded.condition(Item::Hatchet), sim.inventory.condition(Item::Hatchet));
-    // What it used to be called.
-    let old = common::load(&save.replace("1 hatchet", "1 stone axe"), 1).unwrap().inventory;
-    assert_eq!(old.count(Item::Hatchet), 1);
 }
 
 /// Sticks that fall in a while, with none lying about before.

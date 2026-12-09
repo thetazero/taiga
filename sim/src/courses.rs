@@ -346,8 +346,7 @@ impl Builder {
             } else {
                 continue;
             };
-            // Land that an older version made may not have this river.
-            let Some(start) = start.filter(|s| s.y > level - 12) else { continue };
+            let Some(start) = start else { continue };
             let to = self.classify(start, i, None);
             self.model.runs[i].to = Some(to);
             while let Some((pond, origin)) = self.next.pop() {

@@ -1,5 +1,5 @@
 use crate::common;
-use taiga_sim::{Block, HOTBAR, Input, Inventory, Item, OFF_HAND, SLOTS};
+use taiga_sim::{Block, HOTBAR, Inventory, Item, OFF_HAND, SLOTS};
 
 const CLAY: Item = Item::Block(Block::Clay);
 
@@ -49,12 +49,7 @@ fn saving_keeps_slots() {
     assert_eq!(loaded.slots(), sim.inventory.slots());
     assert_eq!(loaded.held(), Some(CLAY));
 
-    // From before there were slots.
-    let old = save.replace("slot 9 200 clay", "item 200 clay").replace("slot 25 3 stick", "item 3 stick");
-    let loaded = common::load(&old, 1).unwrap().inventory;
-    assert_eq!(loaded.slots()[..2], [Some((CLAY, 200)), Some((Item::Stick, 3))]);
-
-    for wrong in ["slot 41 3 stick", "slot 9 3 stick", "slot 1 0 stick", "slot 1 3 clay"] {
+    for wrong in ["slot 41 3 stick", "slot 9 3 stick", "slot 1 0 stick", "slot 1 3 clay", "slot 1 2 hatchet"] {
         assert!(common::load(&save.replace("slot 25 3 stick", wrong), 1).is_err(), "{wrong}");
     }
 }
@@ -110,36 +105,4 @@ fn tools_do_not_stack() {
     // One thrown is the one in hand, even if all are meant.
     sim.throw(true);
     assert_eq!((sim.inventory.count(Item::Hatchet), sim.inventory.held(), sim.drops.len()), (2, None, 1));
-}
-
-#[test]
-fn stacked_tools_of_old_saves_are_kept() {
-    let mut sim = common::new(1);
-    sim.inventory.add(Item::Hatchet, 1);
-    sim.inventory.add(Item::Stick, 1);
-    let p = sim.player.pos;
-    let save = sim.save();
-    let old = save
-        .replace("slot 0 1 hatchet", "slot 0 3 hatchet")
-        .replace("slot 1 1 stick", "slot 1 1 stick\nworn 45 hatchet");
-    let loaded = common::load(&old, 1).unwrap().inventory;
-    let hatchet = Some((Item::Hatchet, 1));
-    assert_eq!(loaded.slots()[..5], [hatchet, Some((Item::Stick, 1)), hatchet, hatchet, None]);
-    assert_eq!([0, 2, 3].map(|i| loaded.condition_in(i)), [Some(0.5), Some(1.0), Some(1.0)]);
-
-    // Those that don't fit are dropped, and those that lay in a heap are there.
-    let many = old
-        .replace("slot 0 3", "slot 0 45")
-        .replace("selected 0", &format!("selected 0\ndropped {} {} {} 0 3 hatchet\ndropped_worn 9", p.x, p.y, p.z));
-    let mut loaded = common::load(&many, 1).unwrap();
-    assert_eq!((loaded.inventory.count(Item::Hatchet), loaded.drops.len()), (39, 3));
-    // Also if it's saved right away.
-    assert_eq!(common::load(&loaded.save(), 1).unwrap().drops.len(), 9);
-    loaded.tick(&Input::default());
-    assert_eq!(loaded.drops.len(), 9);
-    assert!(loaded.drops.iter().all(|d| d.batch.count == 1));
-    for _ in 0..120 {
-        loaded.tick(&Input::default());
-    }
-    assert_eq!((loaded.inventory.count(Item::Hatchet), loaded.drops.len()), (39, 9));
 }
