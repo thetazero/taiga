@@ -137,6 +137,8 @@ const SQUARE: i32 = 8;
 const SQUARES: i32 = 3;
 /// With this many places in a square where it goes down, it's as loud as it gets.
 const LOUD_WATER: f32 = 8.0;
+/// How fast water goes that's heard, in blocks per second.
+const RUNS: f32 = 0.15;
 /// How loud a block of a river that's level is, of one where it goes down.
 const LEVEL_WATER: f32 = 0.06;
 
@@ -164,7 +166,8 @@ impl World {
         let is_loud =
             |p: &IVec3| self.at(*p).is_some_and(Block::is_spring) || ways.into_iter().any(|way| is_lower(*p, way));
         let loud: Vec<_> = wet.iter().copied().filter(is_loud).collect();
-        let level = self.land.terrain.running(&wet);
+        let runs = |p: &IVec3| self.flowing(*p).is_some_and(|f| f.velocity.length() > RUNS);
+        let level: Vec<_> = wet.iter().copied().filter(runs).collect();
         let from_middle = |p: &IVec3| (*p - start - SQUARE / 2).with_y(0).length_squared();
         let nearest = |all: &[IVec3]| all.iter().copied().min_by_key(from_middle);
         let at = nearest(&loud).or(nearest(&level))?;
