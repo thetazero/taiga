@@ -187,7 +187,7 @@ pub(crate) fn bear_is_desperate(food: f32, hibernating: bool, time: f64) -> bool
 
 /// Share what predators of some kind caught. Those who need it most are first.
 pub(crate) fn feast<'a>(hunter: Kind, (caught, life): (Kind, Life), eaters: impl Iterator<Item = &'a mut f32>) {
-    let mut left = hunter.preys_on(caught).map_or(0.0, |p| p.0) * life.feeds();
+    let mut left = hunter.preys_on(caught, &life).map_or(0.0, |p| p.0) * life.feeds();
     for food in eaters {
         let eats = left.min(1.0 - *food);
         *food += eats;
@@ -858,7 +858,8 @@ impl Ecology {
             // Those under the ice are safe from birds.
             let safe = |kind: Kind| winter && kind.swims() && !hunter.swims();
             let hunted = |r: &Roamer| {
-                r.kind.is_hunted_by(hunter) && !safe(r.kind) && salmon::in_reach(&self.land, r.kind, r.pos, time)
+                let in_reach = || hunter.swims() || salmon::in_reach(&self.land, r.kind, r.pos, time);
+                hunter.preys_on(r.kind, &r.life).is_some() && !safe(r.kind) && in_reach()
             };
             let here: Vec<_> = here.filter(|&p| !caught[p] && hunted(&self.roamers[p])).collect();
             // Few are hard to find.
@@ -868,7 +869,7 @@ impl Ecology {
                 continue;
             }
             let pick = here[(random.next() * here.len() as f32) as usize];
-            let (_, escapes) = hunter.preys_on(self.roamers[pick].kind).unwrap_or_default();
+            let (_, escapes) = hunter.preys_on(self.roamers[pick].kind, &self.roamers[pick].life).unwrap_or_default();
             if random.next() < escapes {
                 continue;
             }
@@ -914,7 +915,7 @@ impl Ecology {
             let mut prey = HashMap::default();
             if hunter.species().hunts.is_some() {
                 for r in self.roamers.iter().filter(|r| !r.hibernating) {
-                    if let Some((feeds, _)) = hunter.preys_on(r.kind) {
+                    if let Some((feeds, _)) = hunter.preys_on(r.kind, &r.life) {
                         *prey.entry(area_of(r.pos)).or_default() += feeds;
                     }
                 }
@@ -1284,6 +1285,69 @@ mod tests {
             e.hunt(0.0);
         }
         assert!(e.roamers.len() < 60, "{}", e.roamers.len());
+    }
+
+    #[test]
+    fn pike_far_away_hunt_perch_and_young_salmon() {
+        let grown = Life::default();
+        let young = Life { age: 0.0, ..grown };
+        // In winter too, under the ice.
+        for time in [0.0, WINTER + DAY] {
+            for (kind, life, hunted) in
+                [(Kind::Perch, grown, true), (Kind::Salmon, young, true), (Kind::Salmon, grown, false)]
+            {
+                let mut e = Ecology::on(made::land(1));
+                let pos = Vec2::splat(made::LAKES as f32 / 2.0);
+                let pike = Roamer {
+                    kind: Kind::Pike,
+                    pos,
+                    food: 0.3,
+                    health: Kind::Pike.health(),
+                    hibernating: false,
+                    life: grown,
+                    near: None,
+                };
+                let prey = Roamer { kind, health: life.health(kind), life, ..pike.clone() };
+                e.roamers = vec![pike];
+                e.roamers.extend(vec![prey; 60]);
+                for _ in 0..40 {
+                    e.roamers[0].food = 0.3;
+                    e.hunt(time);
+                }
+                assert_eq!(e.roamers.len() < 61, hunted, "{kind:?} {life:?} {time}");
+            }
+        }
+    }
+
+    /// How many fish there are around lakes over the years, and how many of the salmon are young: run it with
+    /// `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn report_fish() {
+        let runs: Vec<_> = (1..=4).map(|seed| std::thread::spawn(move || (seed, fish_numbers(seed)))).collect();
+        for run in runs {
+            let (seed, lines) = run.join().unwrap();
+            println!("seed {seed}: year day perch pike salmon young");
+            lines.iter().for_each(|line| println!("{line}"));
+        }
+    }
+
+    fn fish_numbers(seed: u32) -> Vec<String> {
+        let land = Ecology::new(seed).land;
+        let mut places = (0..100).flat_map(|r| (0..16).map(move |i| Vec2::from_angle(i as f32) * r as f32 * 100.0));
+        let Some(lake) = places.find(|&p| lives_at(&land, Kind::Salmon, p)) else { return Vec::new() };
+        let mut e = Ecology::new(seed);
+        // Nothing comes from elsewhere.
+        e.open = false;
+        let mut lines = Vec::new();
+        for step in 0..=80 {
+            e.advance(lake, f64::from(step) * 4.0 * DAY, false);
+            let numbers = count(&e);
+            let [perch, pike, salmon] = [Kind::Perch, Kind::Pike, Kind::Salmon].map(|k| numbers[k as usize]);
+            let young = e.roamers.iter().filter(|r| r.kind == Kind::Salmon && r.life.is_young()).count();
+            lines.push(format!("{} {} {perch} {pike} {salmon} {young}", step / 4 + 1, step % 4 * 4));
+        }
+        lines
     }
 
     #[test]

@@ -865,7 +865,10 @@ impl Sim {
         let fish: Vec<_> = fish.map(|a| (a.kind, a.pos, !a.asleep && !a.is_young())).collect();
         let geese: Vec<_> = self.animals.living().filter(|a| a.kind == Kind::Goose).map(|a| a.pos).collect();
         let prey_of = |hunter: Kind| -> Vec<_> {
-            let hunted = prey.iter().copied().filter(|p| self.animals.all[p.0].kind.is_hunted_by(hunter));
+            let hunted = prey.iter().copied().filter(|p| {
+                let animal = &self.animals.all[p.0];
+                hunter.preys_on(animal.kind, &animal.life).is_some()
+            });
             let in_reach = |p: &(usize, Vec3)| {
                 let kind = self.animals.all[p.0].kind;
                 let in_shallows = || self.world.is_in_shallows(p.1);

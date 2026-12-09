@@ -35,11 +35,13 @@ pub enum Food {
     Morsels,
     /// It's always fed, from nothing.
     Plenty,
-    /// An animal: how full it makes all who share it, and how likely it gets away when it's found far from the player.
+    /// An animal: how full a grown one makes all who share it, how likely it gets away when it's found far from the
+    /// player, and whether only its young are small enough.
     Prey {
         kind: Kind,
         feeds: f32,
         escapes: f32,
+        only_young: bool,
     },
     Player,
 }
@@ -151,12 +153,17 @@ const USUAL: Species = Species {
 };
 
 const fn prey(kind: Kind, feeds: f32) -> Food {
-    Food::Prey { kind, feeds, escapes: 0.0 }
+    quick(kind, feeds, 0.0)
 }
 
 /// Prey that mostly gets away.
 const fn quick(kind: Kind, feeds: f32, escapes: f32) -> Food {
-    Food::Prey { kind, feeds, escapes }
+    Food::Prey { kind, feeds, escapes, only_young: false }
+}
+
+/// Prey that's too big once it's grown.
+const fn only_young(kind: Kind, feeds: f32) -> Food {
+    Food::Prey { kind, feeds, escapes: 0.0, only_young: true }
 }
 
 const HARE: Species = Species {
@@ -303,7 +310,7 @@ const GOOSE: Species = Species {
 };
 
 const PIKE: Species = Species {
-    eats: &[prey(Kind::Perch, 0.6), Food::MeatBait],
+    eats: &[prey(Kind::Perch, 0.6), only_young(Kind::Salmon, 1.2), Food::MeatBait],
     // It mostly lurks.
     endures: 8.0,
     hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: false }),
@@ -375,16 +382,19 @@ impl Kind {
         !(self.species().lean && matches!(food, Food::Greens | Food::Moss))
     }
 
-    /// If it hunts another kind: how full that makes it, and how likely that gets away.
-    pub(crate) fn preys_on(self, prey: Kind) -> Option<(f32, f32)> {
+    /// If it hunts an animal: how full a grown one makes it, and how likely that gets away.
+    pub(crate) fn preys_on(self, prey: Kind, life: &Life) -> Option<(f32, f32)> {
         self.species().eats.iter().find_map(|f| match *f {
-            Food::Prey { kind, feeds, escapes } if kind == prey => Some((feeds, escapes)),
+            Food::Prey { kind, feeds, escapes, only_young } if kind == prey && (life.is_young() || !only_young) => {
+                Some((feeds, escapes))
+            }
             _ => None,
         })
     }
 
+    /// Whether a predator hunts it, or just its young.
     pub(crate) fn is_hunted_by(self, hunter: Kind) -> bool {
-        hunter.preys_on(self).is_some()
+        hunter.species().eats.iter().any(|f| matches!(f, Food::Prey { kind, .. } if *kind == self))
     }
 
     /// Whether any predator hunts it.
