@@ -43,6 +43,12 @@ pub enum Item {
     LeatherCoat,
     LeatherTrousers,
     LeatherBoots,
+    /// Of bears and beavers.
+    Fur,
+    FurHat,
+    FurCoat,
+    FurTrousers,
+    FurBoots,
     /// Any food that has gone bad.
     Rotten,
 }
@@ -79,6 +85,11 @@ impl Item {
             Item::LeatherCoat => "leather coat",
             Item::LeatherTrousers => "leather trousers",
             Item::LeatherBoots => "leather boots",
+            Item::Fur => "fur",
+            Item::FurHat => "fur hat",
+            Item::FurCoat => "fur coat",
+            Item::FurTrousers => "fur trousers",
+            Item::FurBoots => "fur boots",
             Item::Rotten => "rotten food",
         }
     }
@@ -118,6 +129,11 @@ impl Item {
             Item::LeatherCoat,
             Item::LeatherTrousers,
             Item::LeatherBoots,
+            Item::Fur,
+            Item::FurHat,
+            Item::FurCoat,
+            Item::FurTrousers,
+            Item::FurBoots,
             Item::Rotten,
         ];
         // What saves used to call it.
@@ -137,7 +153,8 @@ impl Item {
 
     /// The slot that it's worn in, if it's clothes.
     pub fn worn_in(self) -> Option<usize> {
-        CLOTHES.iter().position(|&c| c == self).map(|i| CLOTHES_FROM + i)
+        let place = |set: [Item; 4]| set.iter().position(|&c| c == self);
+        place(CLOTHES).or_else(|| place(FUR_CLOTHES)).map(|i| CLOTHES_FROM + i)
     }
 
     /// How much less heat a body loses with it on, 0 to 1.
@@ -147,6 +164,11 @@ impl Item {
             Item::LeatherCoat => 0.08,
             Item::LeatherTrousers => 0.05,
             Item::LeatherBoots => 0.03,
+            // All four are just enough at -7°C.
+            Item::FurHat => 0.06,
+            Item::FurCoat => 0.12,
+            Item::FurTrousers => 0.08,
+            Item::FurBoots => 0.04,
             _ => 0.0,
         }
     }
@@ -268,8 +290,9 @@ pub const HOTBAR: usize = 10;
 pub const SLOTS: usize = 40;
 /// One more slot, after those: what's held in the other hand. Nothing gets there by itself.
 pub const OFF_HAND: usize = SLOTS;
-/// Then those of what's worn, which each take only that.
+/// Then those of what's worn, which each take only that, of leather or of fur.
 pub const CLOTHES: [Item; 4] = [Item::LeatherHat, Item::LeatherCoat, Item::LeatherTrousers, Item::LeatherBoots];
+pub const FUR_CLOTHES: [Item; 4] = [Item::FurHat, Item::FurCoat, Item::FurTrousers, Item::FurBoots];
 pub const CLOTHES_FROM: usize = OFF_HAND + 1;
 pub const ALL_SLOTS: usize = CLOTHES_FROM + CLOTHES.len();
 
@@ -806,4 +829,8 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(Item::Leather, 3)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherTrousers, 1), needs: &[(Item::Leather, 2)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherBoots, 1), needs: &[(Item::Leather, 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::FurHat, 1), needs: &[(Item::Fur, 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::FurCoat, 1), needs: &[(Item::Fur, 3)] },
+    Recipe { group: Group::Clothes, makes: (Item::FurTrousers, 1), needs: &[(Item::Fur, 2)] },
+    Recipe { group: Group::Clothes, makes: (Item::FurBoots, 1), needs: &[(Item::Fur, 1)] },
 ];

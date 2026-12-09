@@ -24,7 +24,7 @@ const BED: f32 = 10.0;
 /// The heat it takes to melt a block of ice, which really is as much as it takes to warm it by 80 degrees.
 const MELTING: f32 = 80.0 * WATER_MASS;
 /// How much faster air gets at ice that's melting: there's sun when it's warm, and puddles soak it up.
-const THAW: f32 = 2.0;
+const THAW: f32 = 20.0;
 /// How thick ice has to be to be seen, to carry something, and to be white, in blocks.
 const THIN: f32 = 0.02;
 pub const CARRIES: f32 = 0.25;

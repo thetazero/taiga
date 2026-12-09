@@ -4,9 +4,6 @@ use taiga_sim::animals::Kind;
 use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 
-/// On a day when the last of the ice doesn't carry anything.
-const NOON: f64 = 2.5 * DAY;
-
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Vec3) {
     let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3 && level(1, x, z) == WATER_LEVEL;
@@ -17,7 +14,7 @@ fn shore() -> (Sim, Vec3) {
         .expect("there's a shore");
     let mut sim = Sim::new(1, 3);
     sim.animals.spawning = false;
-    sim.time = NOON;
+    sim.time = 12.0 / 24.0 * DAY;
     sim.player.pos = sim.world.prepare(x - 25, z);
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
@@ -43,7 +40,7 @@ fn beavers_go_in_and_out_of_the_water() {
     let (mut swam, mut changes, mut was) = (0, 0, false);
     let seconds = 400;
     for _ in 0..seconds * 60 {
-        sim.time = NOON;
+        sim.time = 12.0 / 24.0 * DAY;
         sim.animals.all[0].food = 0.9;
         tick(&mut sim);
         let now = swims(&sim);
@@ -101,7 +98,7 @@ fn beavers_can_be_hunted() {
     assert!(sim.animals.all.is_empty());
     fetch(&mut sim);
     assert_eq!(sim.inventory.count(Item::Meat(Meat::Game, Cure::Raw)), 2);
-    assert_eq!(sim.inventory.count(Item::Hide), 1);
+    assert_eq!(sim.inventory.count(Item::Fur), 1);
 }
 
 #[test]

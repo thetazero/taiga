@@ -4,7 +4,7 @@ use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box, torch_boxes};
 use crate::models::Model;
 use crate::spear;
-use crate::textures::{CLOTH, FUR, TANNED};
+use crate::textures::{CLOTH, FUR, TANNED, WARM_FUR};
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -38,16 +38,21 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let eye = sim.eye(t);
     let shade = if sim.world.sees_sky(eye.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(eye) };
-    let coat = sim.inventory.wears(Item::LeatherCoat);
+    // How wide the sleeve is, and what it's of.
+    let sleeve = match () {
+        _ if sim.inventory.wears(Item::FurCoat) => (0.096, WARM_FUR),
+        _ if sim.inventory.wears(Item::LeatherCoat) => (0.088, TANNED),
+        _ => (0.078, CLOTH),
+    };
     if sim.inventory.off_hand().is_some() {
-        paint_arm(&mut out, sim.inventory.off_hand(), coat, lit, 0.0, 0.0);
+        paint_arm(&mut out, sim.inventory.off_hand(), sleeve, lit, 0.0, 0.0);
         // It's a mirror image, so the corners of faces go around the other way.
         for face in out.chunks_exact_mut(4) {
             face.reverse();
             face.iter_mut().for_each(|vertex| vertex.pos[0] *= -1.0);
         }
     }
-    paint_arm(&mut out, sim.inventory.held(), coat, lit, sim.hands.swing(t), sim.hands.aim(t));
+    paint_arm(&mut out, sim.inventory.held(), sleeve, lit, sim.hands.swing(t), sim.hands.aim(t));
     out
 }
 
@@ -87,8 +92,8 @@ fn swung(swing: f32) -> (Vec3, Mat3) {
     (hand, rotate_y(22.0 * struck) * rotate_x(-65.0 * struck))
 }
 
-/// The right arm, with or without a coat, and what's in its hand. `aim` is how far it's raised to throw that, 0 to 1.
-fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, coat: bool, lit: Lit, swing: f32, aim: f32) {
+/// The right arm, in a sleeve this wide and of this, and what's in its hand. `aim` is how far it's raised to throw that, 0 to 1.
+fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: Lit, swing: f32, aim: f32) {
     let (hand, turn) = swung(swing);
     // A spear goes straight ahead.
     let stab = if held == Some(Item::Spear) { (swing.sqrt() * PI).sin() } else { 0.0 };
@@ -102,12 +107,8 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, coat: bool, lit: Lit, sw
     };
     // A mitten, and a sleeve with a fur cuff. A coat's is wider.
     add(0.068, -0.06, 0.1, FUR[0]);
-    add(0.085, 0.1, 0.15, FUR[3]);
-    if coat {
-        add(0.088, 0.15, 1.2, TANNED);
-    } else {
-        add(0.078, 0.15, 1.2, CLOTH);
-    }
+    add(sleeve.0.max(0.085), 0.1, 0.15, FUR[3]);
+    add(sleeve.0, 0.15, 1.2, sleeve.1);
     // The thumb.
     let (min, max) = (Vec3::new(-0.1, -0.01, -0.04), Vec3::new(-0.06, 0.05, 0.06));
     add_box(out, min, max, FUR[0], lit, |p| hand + arm * p);

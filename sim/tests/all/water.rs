@@ -30,7 +30,7 @@ fn shore() -> (Sim, IVec3) {
         }
     });
     sim.player.pos = sim.world.prepare(p.x, p.z);
-    assert!(at(&sim, p - IVec3::X).is_water());
+    assert_eq!(at(&sim, p - IVec3::X), Block::Water);
     (sim, p)
 }
 
@@ -46,12 +46,12 @@ fn dig(sim: &mut Sim, p: IVec3) {
 fn water_floods_a_hole_beside_it_and_does_not_go_down() {
     let (mut sim, p) = shore();
     dig(&mut sim, p);
-    assert!(at(&sim, p).is_water());
-    assert!(at(&sim, p - IVec3::X).is_water());
+    assert_eq!(at(&sim, p), Block::Water);
+    assert_eq!(at(&sim, p - IVec3::X), Block::Water);
     dig(&mut sim, p + IVec3::Y);
     assert_eq!(at(&sim, p + IVec3::Y), Block::Air, "above the water");
     dig(&mut sim, p - IVec3::Y);
-    assert!(at(&sim, p - IVec3::Y).is_water());
+    assert_eq!(at(&sim, p - IVec3::Y), Block::Water);
 }
 
 #[test]
@@ -80,8 +80,8 @@ fn flooded_places_are_saved() {
     dig(&mut sim, p + IVec3::X);
     dig(&mut sim, p);
     let loaded = Sim::load(&sim.save(), 3).unwrap();
-    assert!(at(&loaded, p).is_water());
-    assert!(at(&loaded, p + IVec3::X).is_water());
+    assert_eq!(at(&loaded, p), Block::Water);
+    assert_eq!(at(&loaded, p + IVec3::X), Block::Water);
 }
 
 /// Like one dug before water flowed.
@@ -93,7 +93,7 @@ fn dry_holes_in_a_save_flood() {
     let save = sim.save();
     let dry = save.replace(&hole("water"), &hole("air"));
     assert_ne!(save, dry);
-    assert!(at(&Sim::load(&dry, 3).unwrap(), p).is_water());
+    assert_eq!(at(&Sim::load(&dry, 3).unwrap(), p), Block::Water);
 }
 
 /// Where the hole is in one chunk and the water in the next, which isn't loaded at first.
@@ -110,7 +110,7 @@ fn water_goes_on_into_chunks_as_they_load() {
     dig(&mut sim, p);
     assert_eq!(at(&sim, p), Block::Air);
     sim.world.prepare(p.x, p.z);
-    assert!(at(&sim, p).is_water());
+    assert_eq!(at(&sim, p), Block::Water);
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn doors_hold_water_until_opened() {
     assert_eq!(at(&sim, p + IVec3::X), Block::Air);
     sim.world.set(p, Block::OpenDoor);
     assert_eq!(at(&sim, p), Block::OpenDoor);
-    assert!(at(&sim, p + IVec3::X).is_water());
+    assert_eq!(at(&sim, p + IVec3::X), Block::Water);
 }
 
 #[test]
@@ -135,6 +135,6 @@ fn water_puts_out_fires() {
     assert!(sim.fires.contains_key(&fire));
     dig(&mut sim, p);
     sim.tick(&Input::default());
-    assert!(at(&sim, fire).is_water());
+    assert_eq!(at(&sim, fire), Block::Water);
     assert!(sim.fires.is_empty());
 }

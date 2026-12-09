@@ -1,10 +1,16 @@
 //! Clothes: putting them on, what they do, and wearing them out.
 
-use taiga_sim::{ALL_SLOTS, CLOTHES, CLOTHES_FROM, Group, Input, Inventory, Item, RECIPES, SLOTS, Sim, vitals};
+use taiga_sim::{
+    ALL_SLOTS, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, RECIPES, SLOTS, Sim, vitals,
+};
 
 fn dressed() -> Inventory {
+    dressed_in(CLOTHES)
+}
+
+fn dressed_in(clothes: [Item; 4]) -> Inventory {
     let mut inventory = Inventory::default();
-    for item in CLOTHES {
+    for item in clothes {
         inventory.add(item, 1);
         inventory.send_across(0);
         assert!(inventory.wears(item));
@@ -18,13 +24,15 @@ fn click(sim: &mut Sim) {
 }
 
 #[test]
-fn a_set_is_made_of_a_few_leather() {
+fn a_set_is_made_of_a_few_leather_or_fur() {
     let mut inventory = Inventory::default();
     inventory.add(Item::Leather, 7);
+    inventory.add(Item::Fur, 7);
     for recipe in RECIPES.iter().filter(|r| r.group == Group::Clothes) {
         assert!(inventory.craft(recipe));
     }
-    assert!(CLOTHES.iter().all(|&item| inventory.count(item) == 1) && inventory.count(Item::Leather) == 0);
+    assert!(CLOTHES.iter().chain(&FUR_CLOTHES).all(|&item| inventory.count(item) == 1));
+    assert_eq!((inventory.count(Item::Leather), inventory.count(Item::Fur)), (0, 0));
 }
 
 #[test]
@@ -43,6 +51,37 @@ fn a_set_keeps_the_player_warm_for_longer() {
     }
     assert_eq!(inventory.heat_lost(), 1.0);
     assert!(vitals::warming(20.0, lost) > vitals::warming(20.0, 1.0));
+}
+
+#[test]
+fn fur_is_warmer_than_leather_and_enough_above_minus_7() {
+    let lost = dressed_in(FUR_CLOTHES).heat_lost();
+    assert!(vitals::warming(-7.0, lost) > 0.0 && vitals::warming(-8.0, lost) < 0.0);
+    for (leather, fur) in CLOTHES.into_iter().zip(FUR_CLOTHES) {
+        let lost = |item| {
+            let mut inventory = Inventory::default();
+            inventory.add(item, 1);
+            inventory.send_across(0);
+            inventory.heat_lost()
+        };
+        assert!(lost(fur) < lost(leather));
+        assert_eq!(fur.worn_in(), leather.worn_in());
+        assert!(fur.durability() >= leather.durability());
+    }
+}
+
+#[test]
+fn fur_is_put_on_in_exchange_for_leather() {
+    let mut sim = Sim::new(1, 1);
+    sim.animals.spawning = false;
+    sim.player.look(0.0, 1.5);
+    sim.inventory = dressed();
+    sim.inventory.add(Item::FurCoat, 1);
+    click(&mut sim);
+    assert!(sim.inventory.wears(Item::FurCoat) && !sim.inventory.wears(Item::LeatherCoat));
+    assert_eq!(sim.inventory.held(), Some(Item::LeatherCoat));
+    let loaded = Sim::load(&sim.save(), 1).unwrap();
+    assert!(loaded.inventory.wears(Item::FurCoat) && loaded.inventory.wears(Item::LeatherHat));
 }
 
 #[test]
