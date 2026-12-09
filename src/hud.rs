@@ -39,7 +39,7 @@ pub enum Screen {
 impl Screen {
     /// Whether the player is in the world, rather than its being only the view behind this.
     pub fn is_in_world(&self) -> bool {
-        !matches!(self, Screen::Menu(menu) if menu.page() != Page::Paused)
+        !matches!(self, Screen::Menu(menu) if !matches!(menu.page(), Page::Paused | Page::Settings { paused: true }))
     }
 }
 

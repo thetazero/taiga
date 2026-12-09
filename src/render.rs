@@ -1,5 +1,6 @@
 //! Draws the simulation. Only ever reads it.
 
+use crate::boats;
 use crate::cold::Cold;
 use crate::cover::{self, Cover};
 use crate::far::{self, Far};
@@ -11,6 +12,7 @@ use crate::light::{self, Lights};
 use crate::map::{self, Cartographer};
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::rain;
+use crate::settings::Settings;
 use crate::sky::{self, Sky};
 use crate::sleds;
 use crate::smoke;
@@ -28,7 +30,8 @@ use taiga_sim::noise::smoothstep;
 use taiga_sim::{Block, ChunkPos, Land, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
-const FIELD_OF_VIEW: f32 = 70.0;
+/// How the player's hands are seen, in degrees, whatever the field of view is.
+const HANDS_FIELD_OF_VIEW: f32 = 70.0;
 const SAMPLES: u32 = 4;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The shader gets the weather at this many places along x and z, this many blocks apart. It knows these too.
@@ -98,6 +101,8 @@ pub struct Camera {
     pub animals: Vec<Vertex>,
     /// What's in crates, and lying around, and sparks, and trees that are falling.
     pub items: Vec<Vertex>,
+    /// What keeps water from being seen inside of boats.
+    pub lids: Vec<Vertex>,
     /// The player's arms, and what's in their hands, as seen from the eye.
     pub hand: Vec<Vertex>,
 }
@@ -139,20 +144,22 @@ impl Camera {
                 crates::paint(sim, lights, eye),
                 drops::paint(sim, lights, eye, t),
                 sleds::paint(sim, lights, eye, t),
+                boats::paint(sim, lights, eye, t),
                 flames::sparks(sim, eye, t),
                 trees::paint(sim, lights, t),
                 falling::paint(sim, lights, eye, t),
             ]
             .concat(),
+            lids: boats::lids(sim, eye, t),
             hand: if playing { hand::paint(sim, lights, t) } else { Vec::new() },
         }
     }
 
     /// From the world to the screen.
-    fn view(&self, aspect: f32) -> View {
+    fn view(&self, field_of_view: f32, aspect: f32) -> View {
         // Depth is 1 up close and 0 infinitely far, which keeps it precise in the distance.
         let projection =
-            glam::camera::rh::proj::directx::perspective_infinite_reverse(FIELD_OF_VIEW.to_radians(), aspect, 0.05);
+            glam::camera::rh::proj::directx::perspective_infinite_reverse(field_of_view.to_radians(), aspect, 0.05);
         let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.direction, Vec3::Y);
         View {
             view_proj: projection * turn * Mat4::from_translation(-self.eye),
@@ -207,7 +214,7 @@ struct Globals {
     ember_layer: u32,
     outdoors: f32,
     daylight: Vec4,
-    /// Ripple time, and how bare trees are, the texture that is, and how far up and down is seen.
+    /// Ripple time, and how bare trees are, the texture that is, and how far up and down hands are seen.
     ripples_and_leaves: Vec4,
     /// The block that's being broken, and how far along that is.
     breaking: Vec4,
@@ -304,6 +311,7 @@ pub struct Renderer {
     solid_pipeline: wgpu::RenderPipeline,
     held_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
+    lid_pipeline: wgpu::RenderPipeline,
     flame_pipeline: wgpu::RenderPipeline,
     rain_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
@@ -318,6 +326,7 @@ pub struct Renderer {
     index_faces: u32,
     chunks: HashMap<ChunkPos, ChunkBuffers>,
     lights: Lights,
+    pub settings: Settings,
     far: Far<Option<Faces>>,
     cover: Cover,
     /// Where chunks give way to the far view, in blocks from the eye.
@@ -386,6 +395,7 @@ impl Renderer {
             solid_pipeline: pipelines.make(Kind::Solid),
             held_pipeline: pipelines.make(Kind::Held),
             water_pipeline: pipelines.make(Kind::Water),
+            lid_pipeline: pipelines.make(Kind::Lid),
             flame_pipeline: pipelines.make(Kind::Flame),
             rain_pipeline: pipelines.make(Kind::Rain),
             smoke_pipeline: pipelines.make(Kind::Smoke),
@@ -398,6 +408,7 @@ impl Renderer {
             index_faces,
             chunks: HashMap::new(),
             lights: Lights::default(),
+            settings: Settings::default(),
             far: Far::new(land.clone()),
             cover: Cover::new(land.seed),
             near_distance: 0.0,
@@ -489,7 +500,7 @@ impl Renderer {
             write_map(&self.queue, &self.flow_texture, bytemuck::cast_slice(&columns));
         }
         let Self { device, indices, index_faces, .. } = self;
-        self.far.update(here, |vertices| upload(device, indices, index_faces, vertices));
+        self.far.update(here, self.settings.view_distance(), |vertices| upload(device, indices, index_faces, vertices));
 
         let nearby = here.within(world.load_radius());
         // Chunks are shown up to the first one missing. The outermost never get
@@ -586,7 +597,7 @@ impl Renderer {
         hud: impl FnOnce((u32, u32), &Mat4) -> Vec<hud::Vertex>,
     ) {
         let aspect = self.size.0 as f32 / self.size.1 as f32;
-        let View { view_proj, unproject } = camera.view(aspect);
+        let View { view_proj, unproject } = camera.view(self.settings.field_of_view(), aspect);
         let breaking = self.breaking.as_ref();
         let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
         let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w[1] > 0)));
@@ -596,7 +607,7 @@ impl Renderer {
             eye: camera.eye,
             near_distance: self.near_distance,
             underwater: camera.underwater.into(),
-            far_distance: far::DISTANCE,
+            far_distance: self.settings.view_distance(),
             ember_layer: textures::EMBERS.into(),
             outdoors: camera.outdoors,
             daylight: camera.daylight.extend(camera.veil),
@@ -604,10 +615,15 @@ impl Renderer {
                 camera.ripple_time,
                 camera.bareness,
                 f32::from(textures::FALLING),
-                (FIELD_OF_VIEW / 2.0).to_radians().tan(),
+                (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan(),
             ),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
-            breaking_layers: [textures::CRACKS.into(), crumbling.into(), textures::SPRING.into(), 0],
+            breaking_layers: [
+                textures::CRACKS.into(),
+                crumbling.into(),
+                textures::SPRING.into(),
+                textures::SHEDDING.into(),
+            ],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
             season: Vec4::new(
@@ -646,6 +662,7 @@ impl Renderer {
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
         let items = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.items);
+        let lids = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.lids);
         let ghost = upload(&self.device, &mut self.indices, &mut self.index_faces, &self.stress.ghost);
         let hand = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.hand);
 
@@ -704,6 +721,8 @@ impl Renderer {
             }
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
+            pass.set_pipeline(&self.lid_pipeline);
+            draw(&mut pass, &lids);
         }
         {
             // Water has a pass of its own, which can read the depth of what's behind it.
@@ -1077,6 +1096,8 @@ enum Kind {
     Solid,
     Held,
     Water,
+    /// Not seen, but hides the water behind it.
+    Lid,
     Flame,
     Rain,
     Smoke,
@@ -1116,7 +1137,7 @@ impl<'a> Pipelines<'a> {
 
     fn make(&self, kind: Kind) -> wgpu::RenderPipeline {
         let (vertex, fragment) = match kind {
-            Kind::Solid => ("block_vertex", "solid_fragment"),
+            Kind::Solid | Kind::Lid => ("block_vertex", "solid_fragment"),
             Kind::Held => ("held_vertex", "held_fragment"),
             Kind::Water => ("block_vertex", "water_fragment"),
             Kind::Flame => ("flame_vertex", "flame_fragment"),
@@ -1168,7 +1189,7 @@ impl<'a> Pipelines<'a> {
             },
             depth_stencil: (!on_top).then(|| wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(opaque),
+                depth_write_enabled: Some(opaque || kind == Kind::Lid),
                 depth_compare: Some(match kind {
                     // What's in front of the far sides may still be behind some of the flames.
                     Kind::Flame => wgpu::CompareFunction::Always,
@@ -1187,7 +1208,7 @@ impl<'a> Pipelines<'a> {
                     blend: (on_top
                         || matches!(kind, Kind::Water | Kind::Flame | Kind::Rain | Kind::Smoke | Kind::Ghost))
                     .then_some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask: if kind == Kind::Lid { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
                 })],
             }),
             multiview_mask: None,

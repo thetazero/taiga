@@ -6,12 +6,13 @@ use crate::hud::{self, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
+use crate::settings::{Setting, Settings};
 use crate::stress::Stress;
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::player::EYE_HEIGHT;
-use taiga_sim::{Animal, DAY, Group, Input, Item, Player, Sim, TICK};
+use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sim, Stage, TICK};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
@@ -53,6 +54,10 @@ pub struct Options {
     turn: Option<(f32, f32)>,
     /// How many seconds ago the tree that's looked at was felled.
     fell: Option<f32>,
+    /// Where all trees within so many blocks are felled, before it's `hour`.
+    clear: Option<[i32; 3]>,
+    /// Trees to grow before then: from which saplings, where, and to which stage.
+    grow: Vec<(Block, i32, i32, Stage)>,
     /// How warm the player is, 0 to 100.
     warmth: Option<f32>,
     /// How long the player has slept in the bed they look at, in seconds.
@@ -63,6 +68,7 @@ pub struct Options {
     off_hand: Option<Item>,
     /// And wears.
     wear: Vec<Item>,
+    settings: Settings,
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
     thermal: bool,
@@ -161,6 +167,18 @@ impl Options {
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
                 "--fell" => options.fell = Some(value.parse().ok()?),
+                "--clear" => {
+                    let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                    options.clear = Some(numbers.try_into().ok()?);
+                }
+                "--grow" => {
+                    for tree in value.split(';') {
+                        let [sapling, x, z, stage] = tree.split(',').collect::<Vec<_>>()[..] else { return None };
+                        let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(stage.parse::<usize>().ok()?)?;
+                        let sapling = Block::named(sapling).filter(|b| b.is_sapling())?;
+                        options.grow.push((sapling, x.parse().ok()?, z.parse().ok()?, *stage));
+                    }
+                }
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
@@ -183,15 +201,17 @@ impl Options {
                 "--thermal" => options.thermal = value.parse().ok()?,
                 "--zoom-out" => options.zoom_out = value.parse().ok()?,
                 "--cursor" => options.cursor = pair(value)?,
+                "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
+                "--field-of-view" => options.settings.set(Setting::FieldOfView, value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
-                        "pause" => Screen::Menu(Menu::new(Page::Paused)),
-                        "menu" => Screen::Menu(Menu::new(Page::Main)),
-                        "load" => Screen::Menu(Menu::new(Page::Load)),
-                        "settings" => Screen::Menu(Menu::new(Page::Settings)),
+                        "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
+                        "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
+                        "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
+                        "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
                         _ => return None,
                     });
                 }
@@ -201,6 +221,9 @@ impl Options {
         if let Some(Screen::Inventory(open)) = &mut options.hud {
             open.book = std::mem::take(&mut options.book);
             open.cursor = options.cursor.into();
+        }
+        if let Some(Screen::Menu(menu)) = &mut options.hud {
+            menu.settings = options.settings;
         }
         (!options.file.is_empty()).then_some(options)
     }
@@ -243,6 +266,14 @@ pub fn take(options: &mut Options) {
         Some(file) => crate::house::open(file, options.land.as_deref()).expect("couldn't load the save"),
         None => Sim::new(options.seed.unwrap_or(SEED), LOAD_RADIUS),
     };
+    if let Some([x, z, reach]) = options.clear {
+        sim.clear_trees(x, z, reach);
+    }
+    for &(sapling, x, z, stage) in &options.grow {
+        sim.world.prepare(x, z);
+        let ground = glam::IVec3::new(x, sim.world.land.ground(x, z), z);
+        assert!(sim.grow_at(ground, sapling, stage), "there's no room for a tree");
+    }
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
         // With the snow there is by then.
@@ -280,6 +311,7 @@ pub fn take(options: &mut Options) {
 
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
     let mut renderer = Renderer::new(device.clone(), queue.clone(), &sim.world.land, FORMAT, width, height);
+    renderer.settings = options.settings;
     loop {
         sim.tick(&Input::default());
         renderer.update(&sim);

@@ -40,7 +40,7 @@ const HEADER: f32 = EDGE + SLOT + 4.0;
 /// What's drawn of a slot, without the gap.
 const BOX: f32 = SLOT - 2.0;
 /// The most letters that fit in the search bar, with the cursor after them.
-const MAX_SEARCH: usize = 13;
+const MAX_SEARCH: usize = 10;
 const SEARCH: Vec2 = Vec2::new((MAX_SEARCH + 1) as f32 * LETTER + 8.0, 18.0);
 
 fn icon(group: Group) -> Item {
@@ -49,6 +49,7 @@ fn icon(group: Group) -> Item {
         Group::Building => Item::Block(Block::Planks),
         Group::Home => Item::Block(Block::Crate),
         Group::Clothes => Item::LeatherCoat,
+        Group::Boats => Item::Ribs,
     }
 }
 

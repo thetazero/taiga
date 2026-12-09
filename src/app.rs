@@ -6,6 +6,7 @@ use crate::hud;
 use crate::map::Map;
 use crate::menu::{Action, Menu, Page};
 use crate::render::{Camera, Renderer};
+use crate::settings::{self, Settings};
 use crate::worlds;
 use crate::{LOAD_RADIUS, SEED};
 use glam::Vec2;
@@ -21,7 +22,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
-/// Radians per unit of mouse movement.
+/// Radians per unit of mouse movement, unless it's set to more or less.
 const MOUSE_SENSITIVITY: f32 = 0.0022;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(60);
@@ -41,7 +42,10 @@ fn new_seed() -> u32 {
 pub fn run() {
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
+    let settings = Settings::load(Path::new(settings::FILE));
     let mut app = App {
+        settings,
+        saved_settings: settings,
         sim: Sim::new(SEED, LOAD_RADIUS),
         file: None,
         audio: Audio::new(),
@@ -50,7 +54,7 @@ pub fn run() {
         buttons: HashSet::new(),
         shift: false,
         mouse_captured: false,
-        mode: hud::Screen::Menu(Menu::new(Page::Main)),
+        mode: hud::Screen::Menu(Menu::new(Page::Main, settings)),
         book: Book::default(),
         cursor: Vec2::ZERO,
         last_save: Instant::now(),
@@ -68,6 +72,9 @@ struct Screen {
 }
 
 struct App {
+    settings: Settings,
+    /// As they are in the file.
+    saved_settings: Settings,
     /// What's being played, or just the view behind the main menu.
     sim: Sim,
     /// Where to save what's being played.
@@ -164,7 +171,8 @@ impl App {
         // Their releases may go to another window.
         self.keys.clear();
         self.buttons.clear();
-        if matches!(self.mode, hud::Screen::Menu(_)) {
+        if let hud::Screen::Menu(menu) = &mut self.mode {
+            menu.release();
             return;
         }
         let saved = self.save();
@@ -173,14 +181,40 @@ impl App {
 
     /// Open a page of the menu.
     fn show(&mut self, page: Page, error: Option<String>) {
-        let mut menu = Menu::new(page);
+        let mut menu = Menu::new(page, self.settings);
         menu.error = error;
         self.set_mode(hud::Screen::Menu(menu));
     }
 
+    /// Do what's set in the menu.
+    fn apply_settings(&mut self) {
+        if let hud::Screen::Menu(menu) = &self.mode {
+            self.settings = menu.settings;
+        }
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.settings = self.settings;
+        }
+    }
+
+    /// Returns what went wrong, if something did.
+    fn save_settings(&mut self) -> Option<String> {
+        if self.settings == self.saved_settings {
+            return None;
+        }
+        self.saved_settings = self.settings;
+        let error = self.settings.save(Path::new(settings::FILE)).err()?;
+        let error = format!("Couldn't save the settings: {error}");
+        eprintln!("{error}");
+        Some(error)
+    }
+
     fn act(&mut self, action: Action, event_loop: &ActiveEventLoop) {
         match action {
-            Action::Show(page) => self.show(page, None),
+            Action::Show(page) => {
+                let error = self.save_settings();
+                self.show(page, error);
+            }
+            Action::Slide(_) => {}
             Action::NewWorld => {
                 let file = worlds::unused(Path::new(worlds::FOLDER));
                 self.enter(Sim::new(new_seed(), LOAD_RADIUS), file);
@@ -306,6 +340,7 @@ impl App {
     fn move_cursor(&mut self, to: Vec2) {
         self.cursor = to;
         self.point();
+        self.apply_settings();
         let layout = self.layout();
         match &mut self.mode {
             hud::Screen::Inventory(open) => open.cursor = to,
@@ -389,6 +424,17 @@ impl App {
             self.buttons.remove(&button);
         }
         let on_button = pressed && button == MouseButton::Left && self.point();
+        let window = self.screen.as_ref().map_or((1, 1), |s| (s.config.width, s.config.height));
+        if let hud::Screen::Menu(menu) = &mut self.mode
+            && button == MouseButton::Left
+        {
+            if on_button {
+                menu.press(self.cursor, window);
+            } else {
+                menu.release();
+            }
+            self.apply_settings();
+        }
         match &self.mode {
             hud::Screen::Menu(menu) if on_button => self.act(menu.selected(), event_loop),
             hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(pressed),
@@ -451,7 +497,7 @@ impl App {
                 }
             }
         }
-        self.audio.update(&self.sim, in_menu);
+        self.audio.update(&self.sim, if in_menu { 0.0 } else { self.settings.volume() });
         if !in_menu && self.last_save.elapsed() > SAVE_INTERVAL {
             // If it can't be, pausing or leaving will say so.
             let _ = self.save();
@@ -474,8 +520,10 @@ impl App {
             self.keys.remove(&key);
             return;
         }
-        // But to keep throwing.
-        if repeat && key != KeyCode::KeyQ {
+        let slides = [KeyCode::KeyA, KeyCode::KeyD, KeyCode::ArrowLeft, KeyCode::ArrowRight].contains(&key)
+            && matches!(self.mode, hud::Screen::Menu(_));
+        // But to keep throwing, or sliding.
+        if repeat && key != KeyCode::KeyQ && !slides {
             return;
         }
         if key == KeyCode::F11 {
@@ -495,10 +543,19 @@ impl App {
                     menu.step(1);
                     None
                 }
+                KeyCode::KeyA | KeyCode::ArrowLeft => {
+                    menu.slide(-1);
+                    None
+                }
+                KeyCode::KeyD | KeyCode::ArrowRight => {
+                    menu.slide(1);
+                    None
+                }
                 KeyCode::Enter | KeyCode::NumpadEnter => Some(menu.selected()),
                 KeyCode::Escape => menu.back(),
                 _ => None,
             };
+            self.apply_settings();
             if let Some(action) = action {
                 self.act(action, event_loop);
             }
@@ -567,6 +624,7 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.screen.is_none() {
             self.screen = Some(Screen::open(event_loop, &self.sim.world.land));
+            self.apply_settings();
             self.capture_mouse(false);
             self.last_frame = Instant::now();
         }
@@ -612,6 +670,7 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         // It has printed what went wrong, if anything did.
         let _ = self.save();
+        self.save_settings();
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
@@ -621,7 +680,8 @@ impl ApplicationHandler for App {
             && self.sim.death.is_none()
             && self.sim.sleep.is_none()
         {
-            self.sim.player.look(x as f32 * MOUSE_SENSITIVITY, -y as f32 * MOUSE_SENSITIVITY);
+            let turn = MOUSE_SENSITIVITY * self.settings.mouse();
+            self.sim.player.look(x as f32 * turn, -y as f32 * turn);
         }
     }
 }

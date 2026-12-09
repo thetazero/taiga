@@ -3,6 +3,7 @@ use crate::forage::Forage;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::land::Land;
+use crate::saplings::Growing;
 use crate::water::Flow;
 use crate::{Block, Notch};
 use glam::{IVec3, Vec3};
@@ -64,6 +65,14 @@ pub struct World {
     pub(crate) stored: HashMap<IVec3, f32>,
     /// What isn't as it was generated because of beavers, loaded or not. It's under what's in `changes`.
     pub(crate) beavers_work: HashMap<ChunkPos, HashMap<IVec3, Block>>,
+    /// Trees that aren't as they were generated, by the chunk they stand in, loaded or not.
+    pub(crate) growing: HashMap<ChunkPos, Vec<Growing>>,
+    /// Their blocks, by the chunk those are in.
+    pub(crate) grown_blocks: HashMap<ChunkPos, HashMap<IVec3, Block>>,
+    /// How far along trees were when they were last brought up to date. Kept like `buried`, and with `growing`.
+    pub(crate) tended: HashMap<ChunkPos, i64>,
+    /// Where the player, animals and sleds are: trees don't grow into them.
+    pub(crate) bodies: Vec<Vec3>,
     /// What animals ate.
     pub(crate) forage: Forage,
 }
@@ -154,6 +163,10 @@ impl World {
             disturbed: HashSet::default(),
             stored: HashMap::default(),
             beavers_work: HashMap::default(),
+            growing: HashMap::default(),
+            grown_blocks: HashMap::default(),
+            tended: HashMap::default(),
+            bodies: Vec::new(),
             forage: Forage::default(),
         }
     }
@@ -193,7 +206,8 @@ impl World {
             self.add_beavers_work(pos, &mut chunk);
             let chunk = changed(chunk, self.changes.get(&pos));
             let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
-            self.land.resurvey(pos, &chunk, |x, y, z| self.is_placed(corner + IVec3::new(x, y, z)));
+            let is_placed = |x, y, z| self.is_placed(corner + IVec3::new(x, y, z));
+            self.land.resurvey(pos, &chunk, self.grown_trees(pos), is_placed);
         }
     }
 
@@ -381,6 +395,7 @@ impl World {
                 let mut chunk = chunk;
                 self.forage_in(pos, &mut chunk);
                 self.add_beavers_work(pos, &mut chunk);
+                self.grown_in(pos, &mut chunk);
                 let chunk = changed(chunk, self.changes.get(&pos));
                 self.chunks.insert(pos, Arc::new(chunk));
                 self.withered.remove(&pos);
@@ -415,6 +430,8 @@ impl World {
             self.cut_grass.retain(|p, _| kept(p));
             let (chunks, changes) = (&self.chunks, &self.changes);
             self.forage.unload(|pos| chunks.contains_key(pos), |pos| changes.contains_key(pos));
+            let growing = &self.growing;
+            self.tended.retain(|p, _| chunks.contains_key(p) || changes.contains_key(p) || growing.contains_key(p));
             self.wanted = center.within(self.load_radius);
             self.wanted.extend(&self.kept);
             self.wanted.reverse();
@@ -443,6 +460,7 @@ impl World {
             let mut chunk = self.land.make(pos);
             self.forage_in(pos, &mut chunk);
             self.add_beavers_work(pos, &mut chunk);
+            self.grown_in(pos, &mut chunk);
             let chunk = changed(chunk, self.changes.get(&pos));
             self.chunks.insert(pos, Arc::new(chunk));
             if self.beavers_work.contains_key(&pos) {

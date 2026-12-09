@@ -5,6 +5,7 @@ pub mod animals;
 mod beavers;
 mod birds;
 pub mod block;
+pub mod boats;
 mod body;
 pub mod burrows;
 pub mod caves;
@@ -34,6 +35,7 @@ pub mod noise;
 mod paths;
 pub mod player;
 pub mod rivers;
+pub mod saplings;
 mod save;
 pub mod shape;
 pub mod sleds;
@@ -50,6 +52,7 @@ pub mod world;
 
 pub use animals::{Animal, Animals};
 pub use block::Block;
+pub use boats::Boat;
 pub use chunk::{Chunk, ChunkPos};
 pub use climate::{Season, Weather};
 pub use crops::Crop;
@@ -64,6 +67,7 @@ pub use item::{
 };
 pub use land::Land;
 pub use player::{Input, Player};
+pub use saplings::Stage;
 pub use save::saved_day;
 pub use sleds::Sled;
 pub use sleep::Sleep;
@@ -113,6 +117,9 @@ pub struct Sim {
     /// What's in the crates and on the racks that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,
     pub sleds: Vec<Sled>,
+    pub boats: Vec<Boat>,
+    /// How far along a stroke of the paddle is, 0 to 1.
+    paddled: f32,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
     /// Trees that were felled and aren't items yet.
@@ -178,6 +185,8 @@ impl Sim {
             crops: HashMap::default(),
             crates: HashMap::default(),
             sleds: Vec::new(),
+            boats: Vec::new(),
+            paddled: 0.0,
             drops: Vec::new(),
             falling_trees: Vec::new(),
             falling_blocks: Vec::new(),
@@ -236,6 +245,7 @@ impl Sim {
         self.player.load = self.inventory.load();
         self.player.tick(&self.world, input);
         self.tick_sleds();
+        self.tick_boats(input);
         self.since_hurt += TICK;
         self.fall_through_ice();
         self.strain_ice();
@@ -246,6 +256,7 @@ impl Sim {
             self.world.tick_water(ChunkPos::containing(self.player.pos), self.ticks);
         }
         self.drop_sticks();
+        self.tick_trees();
         self.tread();
         if self.sleep.is_none() {
             self.use_hands(input);
@@ -334,6 +345,7 @@ impl Sim {
         self.animals.hold_still();
         self.hands.hold_still();
         self.sleds.iter_mut().for_each(Sled::hold_still);
+        self.boats.iter_mut().for_each(Boat::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
         self.falling_trees.iter_mut().for_each(FallingTree::hold_still);
         self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
@@ -436,6 +448,7 @@ impl Sim {
         self.since_hurt = f32::MAX;
         self.hands = Hands::default();
         self.sleds.iter_mut().for_each(|sled| sled.pulled = false);
+        self.boats.iter_mut().for_each(|boat| (boat.dragged, boat.rower) = (None, None));
         self.death = None;
         self.sleep = None;
         self.treading = None;
