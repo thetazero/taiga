@@ -13,6 +13,7 @@ use crate::rain;
 use crate::sky::{self, Sky};
 use crate::sleds;
 use crate::smoke;
+use crate::flow::{self, Flow};
 use crate::stress::{self, Stress};
 use crate::textures;
 use crate::thermal::{self, Thermal};
@@ -110,12 +111,10 @@ impl Camera {
         let weather = sim.weather();
         let here = weather.at(sim.player.pos);
         let sky = Sky::at(sim.time + f64::from(t * TICK), here.clouds);
-        let in_water = sim.world.block(p.x, p.y, p.z).is_some_and(Block::is_water);
         Self {
             eye,
             direction: sim.look_direction(),
-            underwater: in_water
-                && (eye.y.fract() < 0.875 || sim.world.at(p + glam::IVec3::Y).is_some_and(Block::is_water)),
+            underwater: sim.world.is_in_water(eye),
             daylight: sky.light * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm),
             sky,
             outdoors: lights.at(eye).sky,
@@ -224,7 +223,7 @@ struct Globals {
     weather_corner: Vec4,
     /// Where the far view's snow starts along x and z.
     cover_corner: Vec4,
-    /// The section that thermal vision or the stress view is around, and 1 or 2 if one of them is on.
+    /// The section that thermal vision or the stress view is around, and 1 or 2 if one of them is on, or 3 for the flow view.
     thermal: [i32; 4],
     /// The temperature outdoors, and the height above which it gets colder.
     outdoor_heat: Vec4,
@@ -294,6 +293,8 @@ pub struct Renderer {
     pub thermal: Thermal,
     stress_texture: wgpu::Texture,
     pub stress: Stress,
+    flow_texture: wgpu::Texture,
+    pub flow: Flow,
     map_texture: wgpu::Texture,
     cartographer: Cartographer,
     bind_group: wgpu::BindGroup,
@@ -352,8 +353,9 @@ impl Renderer {
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
         let thermal_texture = thermal::texture(&device);
         let stress_texture = stress::texture(&device);
+        let flow_texture = map_texture(&device, flow::SIZE, flow::SIZE);
         let map_texture = map_texture(&device, map::WIDTH, map::HEIGHT);
-        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture];
+        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture, &flow_texture];
         let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
         let depth_layout = depth_layout(&device);
         let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
@@ -374,6 +376,8 @@ impl Renderer {
             thermal: Thermal::default(),
             stress_texture,
             stress: Stress::default(),
+            flow_texture,
+            flow: Flow::default(),
             map_texture,
             cartographer: Cartographer::new(seed),
             bind_group,
@@ -426,6 +430,20 @@ impl Renderer {
         (self.mesh_requests, self.meshes) = start_meshing();
     }
 
+    /// Turn off thermal vision, the stress view and the flow view.
+    pub fn see_plainly(&mut self) {
+        (self.thermal.on, self.stress.on, self.flow.on) = (false, false, false);
+    }
+
+    /// What's told about what's looked at, if anything is.
+    pub fn told(&self) -> Option<fn(&Sim) -> Option<String>> {
+        match () {
+            _ if self.thermal.on => Some(thermal::looked_at),
+            _ if self.flow.on => Some(flow::looked_at),
+            _ => None,
+        }
+    }
+
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
@@ -467,6 +485,9 @@ impl Renderer {
         }
         self.thermal.update(&self.queue, &self.thermal_texture, sim);
         self.stress.update(&self.queue, &self.stress_texture, sim);
+        if let Some(columns) = self.flow.update(sim) {
+            write_map(&self.queue, &self.flow_texture, bytemuck::cast_slice(&columns));
+        }
         let Self { device, indices, index_faces, .. } = self;
         self.far.update(here, |vertices| upload(device, indices, index_faces, vertices));
 
@@ -597,7 +618,9 @@ impl Renderer {
             ),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
             cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], textures::THIN_ICE.into(), 0.0),
-            thermal: if self.stress.on {
+            thermal: if self.flow.on {
+                [0, 0, 0, 3]
+            } else if self.stress.on {
                 self.stress.center.extend(2).to_array()
             } else {
                 self.thermal.center.extend(self.thermal.on.into()).to_array()
@@ -671,7 +694,7 @@ impl Renderer {
             draw(&mut pass, &animals);
             draw(&mut pass, &items);
             // It would hide what's warm, or under stress.
-            let plain = !self.thermal.on && !self.stress.on;
+            let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
             if plain {
                 draw(&mut pass, &flakes);
             }
@@ -706,7 +729,7 @@ impl Renderer {
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
-            let plain = !self.thermal.on && !self.stress.on;
+            let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
             pass.set_pipeline(&self.rain_pipeline);
             if plain {
                 draw(&mut pass, &rain);
@@ -928,6 +951,14 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
             ),
             entry(
+                9,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            entry(
                 8,
                 wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -965,7 +996,7 @@ fn bind_group(
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
-    [weather, cover, thermal, stress, map]: [&wgpu::Texture; 5],
+    [weather, cover, thermal, stress, map, flow]: [&wgpu::Texture; 6],
 ) -> wgpu::BindGroup {
     let layers = textures::paint();
     let mip_count = layers[0].len() as u32;
@@ -1032,6 +1063,10 @@ fn bind_group(
             wgpu::BindGroupEntry {
                 binding: 8,
                 resource: wgpu::BindingResource::TextureView(&map.create_view(&Default::default())),
+            },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: wgpu::BindingResource::TextureView(&flow.create_view(&Default::default())),
             },
         ],
     })

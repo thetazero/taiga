@@ -43,7 +43,7 @@ pub mod structure;
 pub mod torches;
 mod trees;
 pub mod vitals;
-mod water;
+pub mod water;
 pub mod world;
 
 pub use animals::{Animal, Animals};
@@ -237,6 +237,7 @@ impl Sim {
         let fell_to_death = self.land();
         self.hear_steps(falling, input.run);
         self.world.stream(ChunkPos::containing(self.player.pos));
+        self.world.tick_water(ChunkPos::containing(self.player.pos), self.ticks);
         self.drop_sticks();
         self.tread();
         if self.sleep.is_none() {

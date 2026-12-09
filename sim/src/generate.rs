@@ -67,7 +67,9 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
     }
     let (fx, fz) = (x as f32, z as f32);
     let shore = Shore::new(seed, fx, fz);
-    let shaped = rivers::shape(seed, x, z, lie_by(seed, fx, fz, &shore), shore.basin, shore.from < 0.0);
+    let shaped = rivers::shape(seed, x, z, lie_by(seed, fx, fz, &shore), shore.basin, |bx, bz| {
+        if (bx, bz) == (x, z) { shore.from < 0.0 } else { Shore::new(seed, bx as f32, bz as f32).from < 0.0 }
+    });
     let mut height = shaped.height;
     if shaped.away > ISLAND_REACH {
         height = height.max(island(seed, fx, fz, &shore));

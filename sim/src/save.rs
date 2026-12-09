@@ -198,6 +198,11 @@ impl Sim {
                 line(format_args!("buried {} {} {} {layers}", p.x, p.y, p.z));
             }
         }
+        for pos in self.world.changes.keys() {
+            for (p, fill) in self.world.fills.get(pos).into_iter().flatten() {
+                line(format_args!("fill {} {} {} {fill}", p.x, p.y, p.z));
+            }
+        }
         // So that a file that was cut short is noticed.
         line(format_args!("end"));
         out
@@ -509,6 +514,10 @@ impl Sim {
             "buried" => {
                 let (p, layers) = place(rest)?;
                 self.world.bury(p, layers.parse().ok().filter(|n| *n <= 8)?);
+            }
+            "fill" => {
+                let (p, fill) = place(rest)?;
+                self.world.set_fill(p, Some(fill.parse().ok().filter(|n| *n <= 16)?));
             }
             "end" => *ended = true,
             _ => return None,

@@ -41,7 +41,7 @@ impl World {
     pub(crate) fn place_to_swim(&self, at: Vec2, random: &mut Random) -> Option<Vec3> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
         let bottom = generate::ground(self.seed(), x, z) + 1;
-        let level = self.level(x, z);
+        let level = self.water_top(x, z);
         let y = bottom + (random.next() * (level - bottom) as f32) as i32;
         let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.3, z as f32 + 0.5);
         (bottom < level && self.is_wet(pos)).then_some(pos)
@@ -117,7 +117,7 @@ impl Sim {
 
         let cell = middle.floor().as_ivec3();
         let wet = |y: &i32| world.at(cell.with_y(*y)).is_some_and(Block::is_water);
-        let level = world.level(cell.x, cell.z);
+        let level = world.water_top(cell.x, cell.z);
         let bottom = (0..cell.y).rev().take_while(wet).last().unwrap_or(cell.y) as f32;
         let top = (cell.y + 1..=level).take_while(wet).last().unwrap_or(cell.y);
         let room = if top == level { SURFACE } else { 0.5 };

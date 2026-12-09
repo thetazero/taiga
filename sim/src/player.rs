@@ -97,8 +97,7 @@ impl Player {
     }
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
-        let p = (self.pos + Vec3::Y * 0.4).floor().as_ivec3();
-        world.at(p).is_some_and(Block::is_water)
+        world.is_in_water(self.pos + Vec3::Y * 0.4)
     }
 
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
@@ -153,7 +152,9 @@ impl Player {
             4.0
         };
         let blend = 1.0 - (-grip * TICK).exp();
-        let target = direction * speed;
+        // Wading counts too.
+        let current = world.current(self.pos + Vec3::Y * 0.15);
+        let target = direction * speed + current * if swimming { 1.0 } else { 0.6 };
         self.velocity.x += (target.x - self.velocity.x) * blend;
         self.velocity.z += (target.z - self.velocity.z) * blend;
 

@@ -44,5 +44,7 @@ impl Land {
 
 /// A chunk of that land, or if it has none there, as it's generated now.
 pub(crate) fn generate_on(land: Option<&Land>, seed: u32, pos: ChunkPos) -> Chunk {
-    land.and_then(|l| l.chunks.get(&pos)).cloned().unwrap_or_else(|| generate::generate(seed, pos))
+    let mut chunk = land.and_then(|l| l.chunks.get(&pos)).cloned().unwrap_or_else(|| generate::generate(seed, pos));
+    chunk.find_lakes();
+    chunk
 }

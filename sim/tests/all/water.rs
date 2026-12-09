@@ -40,6 +40,15 @@ fn at(sim: &Sim, p: IVec3) -> Block {
 
 fn dig(sim: &mut Sim, p: IVec3) {
     sim.world.set(p, Block::Air);
+    flow(sim);
+}
+
+/// Give water time to get somewhere.
+fn flow(sim: &mut Sim) {
+    for _ in 0..60 * 12 {
+        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.tick(&Input::default());
+    }
 }
 
 #[test]
