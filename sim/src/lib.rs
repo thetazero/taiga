@@ -2,6 +2,7 @@
 //! graphics; the renderer reads it.
 
 pub mod animals;
+mod beavers;
 mod birds;
 pub mod block;
 mod body;

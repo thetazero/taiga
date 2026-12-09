@@ -21,6 +21,11 @@ const RUST: u8 = FUR[8];
 const BEAR: u8 = FUR[9];
 const SCALES: u8 = FUR[10];
 const FIN: u8 = FUR[11];
+const BEAVER: u8 = FUR[12];
+const PADDLE: u8 = FUR[13];
+
+/// How far back a beaver's tail starts, in sixteenths of a block.
+const TAIL: f32 = 8.5;
 
 /// How far back the tail of a fish starts to bend, in sixteenths of a block.
 const BENDS: f32 = 1.5;
@@ -245,6 +250,31 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (8.0, 4.6, 4.3, 9.5),
             BEAR,
         ),
+        Kind::Beaver => (
+            const {
+                &[
+                    part([-4.0, 1.2, -4.0], [4.0, 8.0, 3.0], BEAVER),
+                    // The rump is the highest.
+                    part([-4.7, 1.0, 0.0], [4.7, 9.0, 7.0], BEAVER),
+                    part([-3.6, 1.2, 7.0], [3.6, 7.0, TAIL], BEAVER),
+                    // The head.
+                    part([-2.9, 3.0, -8.5], [2.9, 8.0, -4.0], BEAVER),
+                    part([-2.0, 3.0, -10.2], [2.0, 5.8, -8.5], DEER),
+                    part([-0.9, 5.0, -10.6], [0.9, 6.2, -9.8], DARK),
+                    // The teeth.
+                    part([-0.7, 2.2, -10.3], [0.7, 3.2, -9.8], PALE),
+                    part([-3.0, 6.0, -8.0], [3.0, 6.9, -7.2], DARK),
+                    part([-3.2, 7.2, -5.6], [-1.9, 8.8, -4.9], DARK),
+                    part([1.9, 7.2, -5.6], [3.2, 8.8, -4.9], DARK),
+                    // The tail.
+                    part([-1.8, 1.4, TAIL], [1.8, 3.2, 10.5], BEAVER),
+                    part([-3.2, 1.5, 10.5], [3.2, 2.5, 17.0], PADDLE),
+                    part([-2.3, 1.55, 17.0], [2.3, 2.45, 18.5], PADDLE),
+                ]
+            },
+            (2.2, 2.0, 3.2, 3.6),
+            DARK,
+        ),
     }
 }
 
@@ -289,6 +319,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Deer => (4.0, 13.0),
         Kind::Wolf => (4.2, 9.0),
         Kind::Bear => (7.0, 13.5),
+        Kind::Beaver => (4.7, 5.0),
     }
 }
 
@@ -304,6 +335,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Deer => 10.5,
         Kind::Wolf => 5.3,
         Kind::Bear => 7.0,
+        Kind::Beaver => 1.0,
     }
 }
 
@@ -318,6 +350,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         | (Kind::Chipmunk, 10)
         | (Kind::Grouse, 6)
         | (Kind::Jay, 5)
+        | (Kind::Beaver, 7)
         | (Kind::Wolf, 7 | 8)
         | (Kind::Bear, 10 | 11) => None,
         (Kind::Hare, 1) => down(2.3),
@@ -335,6 +368,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Wolf, 2..=8) => down(4.0),
         (Kind::Wolf, 9 | 10) => down(2.4),
         (Kind::Bear, 5..=9) => down(5.5),
+        (Kind::Beaver, 3..=9) => down(1.2),
         _ => down(0.0),
     }
 }
@@ -357,7 +391,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let mut pos = animal.previous_pos.lerp(animal.pos, t);
     // Snow would hide it, and it's light enough to stay on top.
     let flying = animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead();
-    let stays_on_top = matches!(animal.kind, Kind::Rat | Kind::Chipmunk) || animal.kind.flies();
+    let stays_on_top = matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Beaver) || animal.kind.flies();
     if (stays_on_top || animal.asleep) && !flying {
         pos.y = on_snow(sim, pos);
     }
@@ -384,10 +418,17 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     // Even at rest, a bit.
     let wags = animal.walked * 7.0 + sim.time as f32 * 2.0 + animal.pos.x;
     let wag = Mat3::from_rotation_y(if animal.is_dead() { 0.0 } else { wags.sin() * 0.4 });
+    // A beaver's goes up and down while it walks or swims.
+    let tail = Vec3::new(0.0, 2.0, TAIL) / 16.0;
+    let flap = Mat3::from_rotation_x((animal.walked * 3.0).sin() * 0.12);
     for (i, part) in parts.iter().enumerate() {
         let place = if lying { asleep(animal.kind, i, part) } else { Some((part.min, part.max)) };
         let Some((min, max)) = place else { continue };
-        let wag = if animal.kind.swims() && min[2] >= BENDS { wag } else { Mat3::IDENTITY };
+        let (bend, wag) = match animal.kind {
+            Kind::Beaver if min[2] >= TAIL => (tail, flap),
+            kind if kind.swims() && min[2] >= BENDS => (bend, wag),
+            _ => (bend, Mat3::IDENTITY),
+        };
         add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
     }
     if let Some(wing) = wing(animal.kind) {

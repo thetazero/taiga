@@ -153,8 +153,8 @@ impl Sim {
         }
         for ((x, z), area) in &ecology.areas {
             line(format_args!(
-                "area {x} {z} {} {} {} {}",
-                area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten
+                "area {x} {z} {} {} {} {} {}",
+                area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore
             ));
         }
         if let Some(time) = ecology.time {
@@ -325,7 +325,7 @@ impl Sim {
             "area" => {
                 let numbers = numbers(rest)?;
                 let [x, z, plants, trees, snow, ref more @ ..] = numbers[..] else { return None };
-                self.animals.ecology.add_area((x as i32, z as i32), plants, trees, snow, more.first().copied());
+                self.animals.ecology.add_area((x as i32, z as i32), plants, trees, snow, more);
             }
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "bitten" => {
