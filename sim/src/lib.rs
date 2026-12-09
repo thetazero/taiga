@@ -40,6 +40,7 @@ mod paths;
 pub mod player;
 mod raptors;
 pub mod rivers;
+mod salmon;
 pub mod saplings;
 mod save;
 pub mod shape;

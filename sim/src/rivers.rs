@@ -157,6 +157,11 @@ pub(crate) fn stretches(seed: u32, id: (i32, i32)) -> Vec<Stretch> {
     rivers(seed, id).stretches.clone()
 }
 
+/// The same, without copying them.
+pub(crate) fn with_stretches<T>(seed: u32, id: (i32, i32), look: impl FnOnce(&[Stretch]) -> T) -> T {
+    look(&rivers(seed, id).stretches)
+}
+
 /// Whether a column is in a pond, or the pool of a spring.
 pub(crate) fn in_pond(seed: u32, id: (i32, i32), x: i32, z: i32) -> bool {
     let rivers = rivers(seed, id);

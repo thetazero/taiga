@@ -382,6 +382,10 @@ pub struct Animal {
     /// How long a salmon has been leaping out of the water, in seconds, if it is, and how long until it does.
     pub leap: Option<f32>,
     pub(crate) until_leap: f32,
+    /// How fast it leaps up or down a fall, forward and up, if that's why it does.
+    pub(crate) leap_speed: Option<Vec2>,
+    /// Whether it's on its way up or down a river.
+    pub(crate) travels: bool,
     /// Seconds until a jay screams again if it sees a wolf or a bear, and if it sees the player.
     pub(crate) until_scream: [f32; 2],
     /// Whether a predator killed it, and left nothing.
@@ -453,6 +457,8 @@ impl Animal {
             until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
             leap: None,
             until_leap: fish::LEAPS.1 * hash01(0x1EA9, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            leap_speed: None,
+            travels: false,
             until_scream: [0.0; 2],
             eaten: false,
             on_ground: false,

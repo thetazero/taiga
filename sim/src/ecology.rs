@@ -12,6 +12,7 @@ use crate::generate::{self, TREE_CELL};
 use crate::hash::{HashMap, HashSet};
 use crate::lodges::Lodges;
 use crate::raptors;
+use crate::salmon;
 use crate::snow::{Past, settled};
 use crate::species::Food;
 use crate::young::Life;
@@ -579,6 +580,13 @@ impl Ecology {
         let (counts, left, food) = usual(time);
         let mut owed = Kind::ALL.map(|_| self.random.next());
         self.new.extend(&new);
+        if salmon::run_at(time) {
+            let is_new: HashSet<_> = new.iter().copied().collect();
+            let middles = new.iter().map(|&(x, z)| (Vec2::new(x as f32, z as f32) + 0.5) * AREA);
+            let there = |p: Vec2| is_new.contains(&area_of(p));
+            let found = salmon::already_in(&self.land, middles, there, &mut self.random);
+            self.add_to_rivers(found, time);
+        }
         for pos in new {
             let mut area = Area::new(&self.land, pos);
             area.snow = past.cover(area.middle);
@@ -926,6 +934,15 @@ impl Ecology {
             if near.is_some() || hibernating || (winter && home.is_some()) {
                 continue;
             }
+            if kind == Kind::Salmon && !life.is_young() && (salmon::run_at(time) || salmon::in_river(&self.land, pos)) {
+                let next = salmon::swim_far(&self.land, pos, time, &mut self.random);
+                let known = self.areas.contains_key(&area_of(next));
+                *gone = !known && self.open;
+                if known {
+                    self.roamers[i].pos = next;
+                }
+                continue;
+            }
             let mut to = None;
             let mut leads = false;
             if kind == Kind::Wolf {
@@ -991,6 +1008,25 @@ impl Ecology {
         self.roamers.retain(|_| !left.next().unwrap_or(false));
     }
 
+    /// Salmon come up rivers from lakes that aren't known.
+    fn run_up_rivers(&mut self, time: f64) {
+        if !salmon::set_off_at(time) {
+            return;
+        }
+        let Self { land, areas, random, .. } = self;
+        let middles = areas.values().map(|a| Vec2::new(a.middle.x, a.middle.z));
+        let found = salmon::coming_up(land, middles, |p| areas.contains_key(&area_of(p)), random);
+        self.add_to_rivers(found, time);
+    }
+
+    fn add_to_rivers(&mut self, places: Vec<Vec2>, time: f64) {
+        let (_, _, food) = usual(time);
+        for pos in places.into_iter().filter(|p| self.land.is_wet(p.x.floor() as i32, p.y.floor() as i32)) {
+            let (kind, life) = (Kind::Salmon, Life::grown(Kind::Salmon, pos));
+            self.roamers.push(Roamer { kind, pos, food, health: kind.health(), hibernating: false, life, near: None });
+        }
+    }
+
     /// From land that the player was never near, about as many come as leave.
     fn immigrate(&mut self, time: f64) {
         let (counts, _, food) = usual(time);
@@ -1005,9 +1041,11 @@ impl Ecology {
                     if kind.hibernates() && season(time) == Season::Winter {
                         continue;
                     }
+                    // In the run, they all head for the rivers.
+                    let leaves = if kind == Kind::Salmon && salmon::run_at(time) { 1.0 } else { LEAVES };
                     // How many of those in an area cross one side of it in a step.
                     let cross =
-                        LEAVES * count * area.suits(kind) * kind.roams().min(12.0) / (AREA * std::f32::consts::PI);
+                        leaves * count * area.suits(kind) * kind.roams().min(12.0) / (AREA * std::f32::consts::PI);
                     if self.random.next() < cross {
                         let (along, inside) = (self.random.between(-0.5, 0.5), self.random.between(0.4, 0.5));
                         let side = Vec2::new(dx as f32, dz as f32);
@@ -1017,6 +1055,7 @@ impl Ecology {
                 }
             }
         }
+        self.run_up_rivers(time);
         for (kind, at) in coming {
             let food = if kind == Kind::Bear { usual_fat(time) } else { food };
             self.arrive(kind, at, food, false);
