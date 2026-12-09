@@ -86,6 +86,8 @@ pub struct Options {
     animals_on_top: bool,
     /// How far over the ground those are in the air, if they are.
     animals_up: Option<f32>,
+    /// How fast those rise, if they're leaping out of the water.
+    animals_leap: Option<f32>,
     /// Dig a burrow for this kind near here, with one of them in it.
     burrow: Option<(Kind, (f32, f32))>,
 }
@@ -131,6 +133,7 @@ impl Options {
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
                 "--animals-up" => options.animals_up = Some(value.parse().ok()?),
+                "--animals-leap" => options.animals_leap = Some(value.parse().ok()?),
                 "--animals-asleep" => options.animals_asleep = value.parse().ok()?,
                 "--burrow" => {
                     let (kind, at) = value.split_once(',')?;
@@ -340,6 +343,10 @@ pub fn take(options: &mut Options) {
             animal.previous_pos = animal.pos;
         }
         animal.yaw = yaw.to_radians();
+        if let Some(rises) = options.animals_leap {
+            animal.leap = Some(0.5);
+            animal.velocity = glam::Vec3::new(animal.yaw.sin() * 3.0, rises, -animal.yaw.cos() * 3.0);
+        }
         animal.health = health * kind.health();
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);

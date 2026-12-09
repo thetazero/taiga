@@ -23,12 +23,16 @@ const SCALES: u8 = FUR[10];
 const FIN: u8 = FUR[11];
 const BEAVER: u8 = FUR[12];
 const PADDLE: u8 = FUR[13];
+const PIKE: u8 = FUR[14];
+const SALMON: u8 = FUR[15];
 
 /// How far back a beaver's tail starts, in sixteenths of a block.
 const TAIL: f32 = 8.5;
 
 /// How far back the tail of a fish starts to bend, in sixteenths of a block.
 const BENDS: f32 = 1.5;
+const PIKE_BENDS: f32 = 5.2;
+const SALMON_BENDS: f32 = 2.5;
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
@@ -206,6 +210,59 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (0.0, 0.0, 0.0, 0.0),
             SCALES,
         ),
+        Kind::Pike => (
+            const {
+                &[
+                    part([-2.1, 1.3, -6.5], [2.1, 6.5, PIKE_BENDS], PIKE),
+                    part([-1.8, 0.9, -6.5], [1.8, 1.7, PIKE_BENDS], PALE),
+                    // A long, flat snout.
+                    part([-1.8, 1.8, -10.4], [1.8, 5.9, -6.5], PIKE),
+                    part([-1.4, 2.3, -15.0], [1.4, 4.2, -10.4], PIKE),
+                    part([-1.3, 1.6, -15.5], [1.3, 2.3, -10.4], PALE),
+                    part([-1.9, 4.4, -9.9], [1.9, 5.3, -9.0], DARK),
+                    // Fins.
+                    part([-2.0, 0.1, -5.5], [-1.6, 1.6, -3.6], FIN),
+                    part([1.6, 0.1, -5.5], [2.0, 1.6, -3.6], FIN),
+                    part([-1.7, 0.0, 1.3], [-1.3, 1.3, 3.1], FIN),
+                    part([1.3, 0.0, 1.3], [1.7, 1.3, 3.1], FIN),
+                    // The tail, with the other fins far back.
+                    part([-1.6, 2.0, PIKE_BENDS], [1.6, 6.0, 10.4], PIKE),
+                    part([-0.3, 6.0, 6.0], [0.3, 8.6, 9.6], RUST),
+                    part([-0.3, -0.1, 6.2], [0.3, 2.0, 9.6], RUST),
+                    part([-0.9, 2.9, 10.4], [0.9, 5.1, 13.0], PIKE),
+                    part([-0.3, 4.2, 13.0], [0.3, 7.5, 16.1], RUST),
+                    part([-0.3, 0.5, 13.0], [0.3, 3.8, 16.1], RUST),
+                ]
+            },
+            (0.0, 0.0, 0.0, 0.0),
+            PIKE,
+        ),
+        Kind::Salmon => (
+            const {
+                &[
+                    part([-1.4, 1.2, -4.5], [1.4, 5.2, SALMON_BENDS], SALMON),
+                    // A dark back, and a pale belly.
+                    part([-1.1, 5.0, -4.4], [1.1, 5.6, SALMON_BENDS], WOLF),
+                    part([-1.2, 0.8, -4.4], [1.2, 1.5, SALMON_BENDS], PALE),
+                    part([-1.2, 1.6, -7.0], [1.2, 4.8, -4.5], SALMON),
+                    part([-0.8, 1.9, -8.2], [0.8, 3.6, -7.0], SALMON),
+                    part([-1.25, 3.4, -6.6], [1.25, 4.1, -5.9], DARK),
+                    // Fins.
+                    part([-0.15, 5.6, -1.6], [0.15, 7.0, 0.6], WOLF),
+                    part([-1.4, 0.2, -4.0], [-1.1, 1.3, -2.8], WOLF),
+                    part([1.1, 0.2, -4.0], [1.4, 1.3, -2.8], WOLF),
+                    // The tail.
+                    part([-1.0, 1.7, SALMON_BENDS], [1.0, 4.8, 5.4], SALMON),
+                    part([-0.15, 4.8, 3.8], [0.15, 5.6, 4.6], WOLF),
+                    part([-0.15, 0.7, 3.0], [0.15, 1.8, 4.6], WOLF),
+                    part([-0.6, 2.4, 5.4], [0.6, 4.1, 7.0], SALMON),
+                    part([-0.15, 3.3, 7.0], [0.15, 5.6, 9.0], WOLF),
+                    part([-0.15, 0.9, 7.0], [0.15, 3.2, 9.0], WOLF),
+                ]
+            },
+            (0.0, 0.0, 0.0, 0.0),
+            SALMON,
+        ),
         Kind::Wolf => (
             const {
                 &[
@@ -316,6 +373,8 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Grouse => (2.6, 4.0),
         Kind::Jay => (1.8, 2.6),
         Kind::Perch => (1.1, 3.0),
+        Kind::Pike => (2.1, 3.9),
+        Kind::Salmon => (1.4, 3.2),
         Kind::Deer => (4.0, 13.0),
         Kind::Wolf => (4.2, 9.0),
         Kind::Bear => (7.0, 13.5),
@@ -331,7 +390,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Chipmunk => 0.8,
         Kind::Grouse => 1.5,
         Kind::Jay => 1.0,
-        Kind::Perch => 0.0,
+        Kind::Perch | Kind::Pike | Kind::Salmon => 0.0,
         Kind::Deer => 10.5,
         Kind::Wolf => 5.3,
         Kind::Bear => 7.0,
@@ -445,7 +504,15 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
     let ground = pos.with_y(on_snow(sim, pos));
     pos += aside + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half / 16.0);
-    let turn = turn * Mat3::from_rotation_z(roll * side);
+    let mut turn = turn * Mat3::from_rotation_z(roll * side);
+    if animal.leap.is_some() && !animal.is_dead() {
+        // Up, and then down again, around its middle.
+        let pitch = animal.velocity.y.atan2(animal.velocity.with_y(0.0).length());
+        let middle = Vec3::Y * middle / 16.0;
+        let level = turn;
+        turn *= Mat3::from_rotation_x(pitch);
+        pos += level * middle - turn * middle;
+    }
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
     // The legs follow, less.
     let (thick, aside) =
@@ -453,7 +520,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
     let lying = animal.asleep && !animal.is_dead();
     let lower = if lying { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
-    let bend = Vec3::Z * BENDS / 16.0;
+    let bends = match animal.kind {
+        Kind::Pike => PIKE_BENDS,
+        Kind::Salmon => SALMON_BENDS,
+        _ => BENDS,
+    };
+    let bend = Vec3::Z * bends / 16.0;
     // Even at rest, a bit.
     let wags = animal.walked * 7.0 + sim.time as f32 * 2.0 + animal.pos.x;
     let wag = Mat3::from_rotation_y(if animal.is_dead() { 0.0 } else { wags.sin() * 0.4 });
@@ -466,7 +538,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let (min, max) = fat.map_or(place, |fat| fatten(i, place, fat));
         let (bend, wag) = match animal.kind {
             Kind::Beaver if min[2] >= TAIL => (tail, flap),
-            kind if kind.swims() && min[2] >= BENDS => (bend, wag),
+            kind if kind.swims() && min[2] >= bends => (bend, wag),
             _ => (bend, Mat3::IDENTITY),
         };
         add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
