@@ -91,6 +91,13 @@ pub(crate) fn all_left(time: f64) -> bool {
     (LEAVE.1..RETURN.0).contains(&day_of_year(time))
 }
 
+/// Whether those from elsewhere fly by to the south, or to the north, if they do.
+fn pass_south(time: f64) -> Option<bool> {
+    let day = day_of_year(time);
+    let within = |(from, to): (f64, f64)| (from..to).contains(&day);
+    if within(PASS_SOUTH) { Some(true) } else { within(PASS_NORTH).then_some(false) }
+}
+
 /// Geese that fly together, high up.
 pub struct Flock {
     /// The first one leads.
@@ -353,9 +360,8 @@ impl Sim {
 
     /// Now and then, let a flock from elsewhere fly by.
     fn pass_geese(&mut self) {
-        let day = day_of_year(self.time);
-        let south = (PASS_SOUTH.0..PASS_SOUTH.1).contains(&day);
-        if !south && !(PASS_NORTH.0..PASS_NORTH.1).contains(&day) || self.is_night() || self.storm() > 0.2 {
+        let Some(south) = pass_south(self.time) else { return };
+        if self.is_night() || self.storm() > 0.2 {
             return;
         }
         let random = &mut self.animals.random;
@@ -366,5 +372,33 @@ impl Sim {
         let aside = random.between(-ASIDE, ASIDE);
         let from = self.player.pos.xz() + Vec2::new(aside, if south { -SEEN } else { SEEN });
         self.add_flock(Vec3::new(from.x, self.flock_height(from), from.y), count, south, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::climate::{AUTUMN, SPRING, WINTER};
+
+    #[test]
+    fn they_fly_by_only_when_the_seasons_change() {
+        let day = |day: f64| pass_south(YEAR + day * DAY);
+        assert_eq!([1.0, 4.5, 9.0, 14.0].map(day), [None, Some(true), None, Some(false)]);
+    }
+
+    #[test]
+    fn they_are_here_but_in_winter() {
+        let year = |time: f64| YEAR + time;
+        assert_eq!([0.0, WINTER, SPRING, YEAR - 1.0].map(|t| share(year(t))), [1.0, 0.0, 0.0, 1.0]);
+        assert!((0.0..1.0).contains(&share(year((AUTUMN + WINTER) / 2.0))));
+        assert_eq!([0.0, WINTER, SPRING, YEAR - 1.0].map(|t| return_at(year(t))), [false, false, false, true]);
+    }
+
+    #[test]
+    fn worlds_from_before_there_were_geese_get_them() {
+        let save = Sim::new(1, 1).save();
+        assert!(Sim::load(&save, 1).unwrap().animals.ecology.had_geese);
+        let old: String = save.lines().filter(|l| *l != "geese").map(|l| format!("{l}\n")).collect();
+        assert!(!Sim::load(&old, 1).unwrap().animals.ecology.had_geese);
     }
 }

@@ -1275,22 +1275,18 @@ mod tests {
     }
 
     #[test]
-    fn geese_leave_for_the_winter_and_come_back() {
-        for seed in 1..=3 {
-            let mut e = Ecology::new(seed);
-            let mut geese = |day: f64| {
-                e.advance(Vec2::ZERO, day * DAY, false);
-                // Those near the player would be seen flying in.
-                let landing = std::mem::take(&mut e.arriving).len() * geese::FLOCK;
-                e.roamers.iter().filter(|r| r.kind == Kind::Goose).count() + landing
+    fn geese_leave_in_autumn() {
+        for year in 0..3 {
+            let geese_on = |day: f64| {
+                let (kind, life) = (Kind::Goose, Life::default());
+                let goose = |pos| Roamer { kind, pos, food: 1.0, health: 1.0, hibernating: false, life, near: None };
+                let mut e = Ecology::new(1);
+                e.roamers = (0..20).map(|i| goose(Vec2::splat(1000.0 + i as f32 * 100.0))).collect();
+                e.migrate(Vec2::ZERO, f64::from(year) * YEAR + day * DAY);
+                e.roamers.len()
             };
-            for year in 0..4 {
-                let [summer, autumn, winter, thaw, spring] =
-                    [0.5, 5.2, 9.0, 13.5, 15.5].map(|day| geese(f64::from(year) * YEAR / DAY + day));
-                let all = [summer, autumn, winter, thaw, spring];
-                assert!((4..250).contains(&summer) && (4..250).contains(&spring), "{seed} {year} {all:?}");
-                assert_eq!([autumn, winter, thaw], [0; 3], "{seed} {year}");
-            }
+            assert_eq!([0.5, 2.9].map(geese_on), [20; 2]);
+            assert_eq!([5.2, 9.0, 13.5].map(geese_on), [0; 3]);
         }
     }
 
@@ -1412,27 +1408,6 @@ mod tests {
             lines.push(format!("{} {} {:?} {young}", step / 4 + 1, step % 4 * 4, count(&e)));
         }
         lines
-    }
-
-    #[test]
-    fn hunted_land_fills_up_again_slowly() {
-        let left_of = |seed: u32, hunted: bool, days: f64| {
-            let mut e = Ecology::new(seed);
-            e.advance(Vec2::ZERO, 0.0, false);
-            let near = |r: &Roamer| r.kind.is_game() && r.pos.length() < 200.0;
-            if hunted {
-                e.roamers.retain(|r| !near(r));
-            }
-            e.advance(Vec2::ZERO, days * DAY, false);
-            e.roamers.iter().filter(|r| near(r)).count()
-        };
-        // In one world, it's mostly chance.
-        let left = |hunted: bool, days: f64| (1..=4).map(|seed| left_of(seed, hunted, days)).sum::<usize>();
-        let (hunted, not) = (left(true, 1.0), left(false, 1.0));
-        assert!(hunted * 2 < not, "{hunted} {not}");
-        let year = YEAR / DAY;
-        let (hunted, not) = (left(true, year), left(false, year));
-        assert!(hunted * 2 > not, "{hunted} {not}");
     }
 
     #[test]

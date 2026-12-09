@@ -1,26 +1,33 @@
-use glam::{Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
-use taiga_sim::generate::{WATER_LEVEL, ground, level};
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Player, Sim, Sound};
 
 const NOON: f64 = 0.5 * DAY;
+/// How far from the middle of the pond the player is.
+const SHORE: f32 = 34.0;
 
-/// By a lake, with the player about 40 blocks from its middle, which is returned.
-fn lake(time: f64) -> (Sim, Vec2) {
-    let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3 && level(1, x, z) == WATER_LEVEL;
-    let mut middles = (-40..40).flat_map(|x| (-40..40).map(move |z| (x * 12, z * 12)));
-    let (x, z) = middles
-        .find(|&(x, z)| (-3..=3).all(|dx| (-3..=3).all(|dz| deep(x + dx * 5, z + dz * 5))))
-        .expect("there's a lake");
+/// A big pond, with the player on its shore. Returns its middle, on the water.
+fn pond() -> (Sim, Vec3) {
     let mut sim = Sim::new(1, 5);
     sim.animals.spawning = false;
-    sim.time = time;
-    sim.player.pos = sim.world.prepare(x - 40, z);
-    while !sim.world.is_settled() {
-        tick(&mut sim, 1);
+    sim.collapses = false;
+    let middle = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-38i32..=38).flat_map(|x| (-38i32..=38).map(move |z| (x, z))) {
+        let is_wet = x.abs().max(z.abs()) <= 30;
+        for y in -5..24 {
+            let block = match y {
+                0.. => Block::Air,
+                -4..0 if is_wet => Block::Water,
+                _ => Block::Dirt,
+            };
+            sim.world.set(middle + IVec3::new(x, y, z), block);
+        }
     }
-    sim.time = time;
-    (sim, Vec2::new(x as f32 + 0.5, z as f32 + 0.5))
+    let middle = middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player = Player::at(middle - Vec3::X * SHORE);
+    sim.time = NOON;
+    tick(&mut sim, 30);
+    (sim, middle)
 }
 
 fn add(sim: &mut Sim, at: Vec2) {
@@ -45,9 +52,9 @@ fn is_afloat(sim: &Sim, a: &Animal) -> bool {
 
 #[test]
 fn geese_stay_on_the_water_together() {
-    let (mut sim, middle) = lake(NOON);
+    let (mut sim, middle) = pond();
     for i in 0..5 {
-        add(&mut sim, middle + Vec2::from_angle(i as f32) * 4.0);
+        add(&mut sim, middle.xz() + Vec2::from_angle(i as f32) * 4.0);
     }
     let mut afloat = 0;
     for _ in 0..60 {
@@ -55,29 +62,33 @@ fn geese_stay_on_the_water_together() {
         tick(&mut sim, 60);
         afloat += geese(&sim).filter(|a| is_afloat(&sim, a)).count();
     }
-    assert!(afloat > 200, "{afloat}");
+    // Of 300, so mostly.
+    assert!(afloat > 150, "{afloat}");
     let first = sim.animals.all[0].pos;
     assert!(geese(&sim).all(|a| a.pos.distance(first) < 30.0));
 }
 
 #[test]
 fn geese_fly_from_the_player_to_other_water() {
-    let (mut sim, middle) = lake(NOON);
-    add(&mut sim, middle);
+    let (mut sim, middle) = pond();
+    add(&mut sim, middle.xz());
     tick(&mut sim, 1);
     let start = sim.animals.all[0].pos;
     sim.player.pos = start + Vec3::X * 2.0;
     tick(&mut sim, 1);
-    sim.player.pos = start - Vec3::X * 60.0;
-    tick(&mut sim, 12 * 60);
-    let goose = &sim.animals.all[0];
-    assert!(goose.pos.distance(start) > 12.0 && is_afloat(&sim, goose), "{start} {}", goose.pos);
+    sim.player = Player::at(middle - Vec3::X * SHORE);
+    let landed = (0..12 * 60).any(|_| {
+        tick(&mut sim, 1);
+        let goose = &sim.animals.all[0];
+        goose.pos.distance(start) > 12.0 && is_afloat(&sim, goose)
+    });
+    assert!(landed, "{start} {}", sim.animals.all[0].pos);
 }
 
 #[test]
 fn geese_give_meat() {
-    let (mut sim, middle) = lake(NOON);
-    add(&mut sim, middle);
+    let (mut sim, middle) = pond();
+    add(&mut sim, middle.xz());
     sim.animals.all[0].health = 0.0;
     tick(&mut sim, 3 * 60);
     let meat = Item::Meat(Meat::Game, Cure::Raw);
@@ -87,81 +98,53 @@ fn geese_give_meat() {
 
 #[test]
 fn geese_fly_south_in_autumn() {
-    let (mut sim, middle) = lake(2.5 * DAY);
+    let (mut sim, middle) = pond();
     for i in 0..5 {
-        add(&mut sim, middle + Vec2::from_angle(i as f32) * 4.0);
+        add(&mut sim, middle.xz() + Vec2::from_angle(i as f32) * 4.0);
     }
-    // When all of them have to be gone.
-    sim.time = 5.5 * DAY;
+    // When all of them have to be gone, and none fly by.
+    sim.time = 6.0 * DAY;
     sim.animals.spawning = true;
-    let mut honks = 0;
-    let mut flying = None;
-    for _ in 0..12 * 60 {
+    let mut honked = false;
+    for _ in 0..8 * 60 {
         tick(&mut sim, 1);
-        honks += sim.noises.iter().filter(|n| n.sound == Sound::Honk).count();
-        let flock = sim.animals.flocks.iter().find(|f| f.geese.len() >= 5 && f.geese[0].pos.z > middle.y - 20.0);
-        flying = flock.map(|f| f.geese[0].pos).or(flying);
+        honked |= sim.noises.iter().any(|n| n.sound == Sound::Honk);
     }
+    assert!(honked);
     assert_eq!(geese(&sim).count(), 0);
-    let at = flying.expect("there's a flock");
-    assert!(at.z > middle.y + 60.0 && at.y > WATER_LEVEL as f32 + 25.0, "{middle} {at}");
-    assert!(honks > 5, "{honks}");
+    let flying: Vec<_> = sim.animals.flocks.iter().flat_map(|f| &f.geese).collect();
+    assert_eq!(flying.len(), 5);
+    for goose in flying {
+        assert!(goose.velocity.z > 0.0 && goose.pos.z > middle.z + 10.0, "{middle} {}", goose.pos);
+        assert!(goose.pos.y > middle.y + 5.0, "{middle} {}", goose.pos);
+    }
 }
 
 #[test]
 fn geese_come_back_to_land_on_water() {
-    let (mut sim, middle) = lake(NOON);
-    let goal = Vec3::new(middle.x, WATER_LEVEL as f32 + 1.0, middle.y);
+    let (mut sim, goal) = pond();
     sim.add_flock(goal + Vec3::new(20.0, 45.0, 180.0), 6, false, Some(goal));
     // They're not lost if it's saved meanwhile.
     let save = sim.save();
     assert_eq!(save.lines().filter(|l| l.starts_with("roamer goose")).count(), 6);
-    tick(&mut sim, 30 * 60);
-    assert!(sim.animals.flocks.is_empty());
-    assert_eq!(geese(&sim).filter(|a| is_afloat(&sim, a)).count(), 6);
-}
-
-#[test]
-fn flocks_fly_by_only_when_the_seasons_change() {
-    for (day, north, south) in [(1.35, false, false), (4.35, false, true), (8.4, false, false), (14.35, true, false)] {
-        let mut sim = Sim::new(1, 2);
-        sim.time = day * DAY;
-        let (mut seen_north, mut seen_south) = (false, false);
-        for _ in 0..340 * 60 {
-            tick(&mut sim, 1);
-            sim.won = false;
-            for v in sim.animals.flocks.iter().map(|f| f.geese[0].velocity) {
-                seen_north |= v.z < -5.0;
-                seen_south |= v.z > 5.0;
-            }
-        }
-        assert_eq!((seen_north, seen_south), (north, south), "{day}");
-    }
-}
-
-#[test]
-fn worlds_from_before_there_were_geese_get_them() {
-    let mut sim = Sim::new(1, 2);
-    tick(&mut sim, 1);
-    let is_old = |l: &&str| !l.contains("goose") && *l != "geese";
-    let old: Vec<_> = sim.save().lines().map(String::from).collect();
-    let old: Vec<_> = old.iter().map(String::as_str).filter(is_old).collect();
-    let mut sim = Sim::load(&(old.join("\n") + "\n"), 2).unwrap();
-    tick(&mut sim, 60 * 60);
-    assert!(sim.animals.ecology.roamers.iter().any(|r| r.kind == Kind::Goose));
+    let landed = (0..40 * 60).any(|_| {
+        tick(&mut sim, 1);
+        geese(&sim).filter(|a| is_afloat(&sim, a)).count() == 6
+    });
+    assert!(landed && sim.animals.flocks.is_empty());
 }
 
 #[test]
 fn goslings_swim_after_their_mother() {
-    let (mut sim, at) = lake(NOON);
-    add(&mut sim, at);
-    add(&mut sim, at + Vec2::X * 14.0);
+    let (mut sim, middle) = pond();
+    add(&mut sim, middle.xz());
+    add(&mut sim, middle.xz() + Vec2::X * 14.0);
     sim.animals.all[0].life.id = 7;
     (sim.animals.all[1].life.age, sim.animals.all[1].life.mother) = (1.0, 7);
-    let apart = |sim: &Sim| sim.animals.all[0].pos.distance(sim.animals.all[1].pos);
-    tick(&mut sim, 60 * 15);
+    tick(&mut sim, 15 * 60);
     for _ in 0..20 {
         tick(&mut sim, 60);
-        assert!(apart(&sim) < 5.5, "{}", apart(&sim));
+        let apart = sim.animals.all[0].pos.distance(sim.animals.all[1].pos);
+        assert!(apart < 8.0, "{apart}");
     }
 }

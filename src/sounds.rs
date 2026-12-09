@@ -277,7 +277,8 @@ fn wings(random: &mut Random) -> Vec<f32> {
     out
 }
 
-fn chirp(random: &mut Random) -> Vec<f32> {
+/// A few whistles.
+fn jay_call(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.8);
     let pitch = random.between(2100.0, 2700.0);
     for i in 0..2 + (random.between(0.0, 1.99) as usize) {
@@ -285,6 +286,42 @@ fn chirp(random: &mut Random) -> Vec<f32> {
         let note =
             voice(random, length, 0.3, |t| (pitch * (1.15 - 0.4 * t / length), envelope(t, length, 0.015, 0.06)));
         add(&mut out, 0.2 * i as f32, &note, 1.0);
+    }
+    out
+}
+
+/// Low clucks, faster and faster, and two long ones at the end.
+fn grouse_call(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(2.4);
+    let pitch = random.between(480.0, 580.0);
+    let clucks = 6 + random.between(0.0, 2.99) as usize;
+    let mut at = 0.0;
+    for i in 0..clucks + 2 {
+        let last = i >= clucks;
+        let length = if last { 0.2 } else { 0.07 };
+        let bend = if last { 0.5 } else { 0.25 };
+        let note = voice(random, length, 0.8, |t| {
+            let along = t / length;
+            (pitch * (0.9 + bend * (along * PI).sin()), envelope(t, length, 0.01, length * 0.6))
+        });
+        add(&mut out, at, &note, if last { 1.0 } else { 0.6 + 0.05 * i as f32 });
+        at += if last { 0.28 } else { 0.19 - 0.09 * i as f32 / clucks as f32 };
+    }
+    out
+}
+
+/// Harsh, two or three times.
+fn jay_scream(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(1.4);
+    let pitch = random.between(260.0, 330.0);
+    let throat = [(1700.0, 3.0), (2800.0, 4.0), (4100.0, 4.0)];
+    for i in 0..2 + (random.between(0.0, 1.99) as usize) {
+        let length = random.between(0.26, 0.34);
+        let mut scream = rasp(random, length, throat, 1.6, |t| pitch * (1.15 - 0.35 * t / length));
+        for (i, x) in scream.iter_mut().enumerate() {
+            *x *= envelope(i as f32 / RATE, length, 0.02, 0.1);
+        }
+        add(&mut out, 0.4 * i as f32, &scream, 1.0);
     }
     out
 }
@@ -510,7 +547,10 @@ fn normalize(sound: &mut [f32]) {
 
 pub fn all() -> Vec<Sound> {
     use Sound::*;
-    let mut all = vec![TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp, Hoot, Scream, Song, Honk];
+    let mut all = vec![
+        TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream,
+        Song, Honk,
+    ];
     for m in Material::ALL {
         all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m), Creak(m)]);
     }
@@ -537,7 +577,9 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Growl => growl(random),
         Sound::Yelp => yelp(random),
         Sound::Wings => wings(random),
-        Sound::Chirp => chirp(random),
+        Sound::JayCall => jay_call(random),
+        Sound::GrouseCall => grouse_call(random),
+        Sound::JayScream => jay_scream(random),
         Sound::Hoot => hoot(random),
         Sound::Scream => scream(random),
         Sound::Song => song(variant, random),
@@ -568,7 +610,9 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Growl => (0.7, 40.0),
         Sound::Yelp => (0.5, 60.0),
         Sound::Wings => (0.4, 30.0),
-        Sound::Chirp => (0.25, 50.0),
+        Sound::JayCall => (0.45, 120.0),
+        Sound::GrouseCall => (0.5, 120.0),
+        Sound::JayScream => (0.75, 130.0),
         Sound::Hoot => (0.6, 140.0),
         Sound::Scream => (0.5, 160.0),
         Sound::Song => (0.3, 80.0),
