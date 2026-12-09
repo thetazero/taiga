@@ -27,6 +27,8 @@ const FEEDS: (f32, f32) = (30.0, 90.0);
 pub(crate) const UNTIL_FLIGHT: f32 = 30.0;
 /// With this much food in it, it goes from tree to tree.
 const CONTENT: f32 = 0.9;
+/// How far its mother gets before a chick flies after her, in blocks.
+const LEFT_BEHIND: f32 = 12.0;
 /// Seconds between the calls of a bird.
 const CALLS: (f32, f32) = (10.0, 45.0);
 /// Grouse sleep under the snow when it's colder than this, in °C.
@@ -120,7 +122,7 @@ impl World {
                 break;
             }
         }
-        top > animal.pos.y + animal.kind.size().1
+        top > animal.pos.y + animal.size().1
     }
 
     /// Somewhere for a bird to go, in a tree or on the ground, and away from something if need be.
@@ -154,7 +156,7 @@ impl Animal {
         let far = to.with_y(0.0).length();
         // In an arc.
         let aim = to + Vec3::Y * (far * 0.35).min(4.0);
-        let speed = self.kind.speed().min(1.5 + to.length() * 1.5);
+        let speed = self.speed().min(1.5 + to.length() * 1.5);
         let wanted = aim.normalize_or_zero() * speed;
         self.velocity += (wanted - self.velocity) * (1.0 - (-5.0 * TICK).exp());
         for axis in [1, 0, 2] {
@@ -196,6 +198,20 @@ impl Sim {
         let Some(to) = to else { return false };
         let (least, most) = if in_tree { SITS } else { FEEDS };
         let stays = random.between(least, most);
+        self.fly_to(bird, to, stays);
+        true
+    }
+
+    /// Fly to near a chick's mother, if there's a place. Returns whether there is.
+    fn fly_after(&mut self, bird: &mut Animal, mother: Vec3) -> bool {
+        let in_tree = self.world.is_aloft(mother);
+        let Some(to) = self.world.landing(mother, None, in_tree, &mut self.animals.random) else { return false };
+        // Wherever that is, it doesn't follow at once again.
+        if to.distance(mother) >= bird.pos.distance(mother) {
+            return false;
+        }
+        let (least, most) = if in_tree { SITS } else { FEEDS };
+        let stays = self.animals.random.between(least, most);
         self.fly_to(bird, to, stays);
         true
     }
@@ -291,6 +307,12 @@ impl Sim {
             return self.tick_prey(bird, noise, wolves);
         }
         self.call(bird);
+        // After its mother, if she flew off.
+        if let Some(mother) = bird.strayed_from().filter(|m| m.distance(bird.pos) > LEFT_BEHIND)
+            && self.fly_after(bird, mother)
+        {
+            return;
+        }
         bird.until_flight -= TICK;
         if bird.until_flight <= 0.0 {
             let in_tree = !aloft || bird.food > CONTENT;
