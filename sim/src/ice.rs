@@ -208,7 +208,7 @@ impl World {
             // What has just come out of the ground doesn't freeze.
             let from_spring = |s: &Spring| {
                 let away = ((s.x - p.x) as f32).hypot((s.z - p.z) as f32);
-                away < s.tier.pool() + 0.5 && self.at(IVec3::new(s.x, s.y, s.z)).is_some_and(Block::is_spring)
+                away < s.tier.pool() + 2.0 && self.at(IVec3::new(s.x, s.y, s.z)).is_some_and(Block::is_spring)
             };
             if springs.iter().any(from_spring) {
                 *heat = heat.max(UNFROZEN);
