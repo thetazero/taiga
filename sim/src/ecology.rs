@@ -95,6 +95,9 @@ const EMPTY: f32 = 0.12;
 
 /// How many trees there are in an area that's all woods.
 const WOODS: f32 = 80.0;
+/// How much `Food::Tidbits` there is in the richest area, and besides that in one that's all woods.
+const TIDBITS: f32 = 5.4;
+const WOODS_TIDBITS: f32 = 3.8;
 
 /// How many times what it needs a beaver eats of what it stored, at most, and how far from the player it fells trees
 /// without being seen, in blocks.
@@ -266,8 +269,8 @@ pub(crate) struct Area {
     pub berries: Stock,
     /// What fish eat.
     pub water: Stock,
-    /// `Food::Tidbits` of each kind.
-    pub tidbits: [Stock; KINDS],
+    /// `Food::Tidbits`.
+    pub tidbits: Stock,
     /// How much shore there is, for beavers: 1 where it's the most.
     pub shore: f32,
     /// How much of it is in a lake, and in a big one, 0 to 1.
@@ -307,24 +310,28 @@ impl Area {
         let y = land.ground(x, z).max(land.level(x, z));
         let middle = Vec3::new(x as f32, y as f32, z as f32);
         let (plants, trees, water) = (stock(plants), stock(trees), stock(water));
-        let tidbits = [Stock::default(); KINDS];
-        let mut area = Self { middle, plants, trees, berries, water, tidbits, shore, lake, big_lake, old, snow: 0.0 };
-        for kind in Kind::ALL {
-            if let Some(most) = kind.tidbits() {
-                area.tidbits[kind as usize].grow = most * area.suits(kind);
-            }
-        }
+        let mut area = Self {
+            middle,
+            plants,
+            trees,
+            berries,
+            water,
+            tidbits: Stock::default(),
+            shore,
+            lake,
+            big_lake,
+            old,
+            snow: 0.0,
+        };
+        area.tidbits.grow = TIDBITS * area.rich() + WOODS_TIDBITS * area.woods();
         area
     }
 
     /// The same after the land changed.
     fn changed(&self, land: &Land, pos: AreaPos) -> Self {
         let mut area = Area { snow: self.snow, ..Area::new(land, pos) };
-        let stocks = [&mut area.plants, &mut area.trees, &mut area.berries, &mut area.water];
-        for (now, was) in stocks.into_iter().zip([self.plants, self.trees, self.berries, self.water]) {
-            now.eat(was.eaten);
-        }
-        for (now, was) in area.tidbits.iter_mut().zip(self.tidbits) {
+        let stocks = [&mut area.plants, &mut area.trees, &mut area.berries, &mut area.water, &mut area.tidbits];
+        for (now, was) in stocks.into_iter().zip([self.plants, self.trees, self.berries, self.water, self.tidbits]) {
             now.eat(was.eaten);
         }
         area
@@ -335,12 +342,17 @@ impl Area {
         self.plants.grow / RICHEST
     }
 
-    /// The same for a kind of animal.
+    /// How much of it is woods, 0 to 1.
+    fn woods(&self) -> f32 {
+        (self.trees.grow / WOODS).min(1.0)
+    }
+
+    /// How much it suits a kind of animal, of what the best land does.
     fn suits(&self, kind: Kind) -> f32 {
         match kind {
             Kind::Beaver => self.shore,
             Kind::Owl => (self.old / MANY_OLD).min(1.0),
-            Kind::Songbird => (self.trees.grow / WOODS).min(1.0),
+            Kind::Songbird => self.woods(),
             Kind::Pike => self.lake,
             Kind::Salmon => self.big_lake,
             _ if kind.swims() || kind.floats() => self.water.grow / (AREA * AREA),
@@ -362,7 +374,7 @@ impl Area {
                 left / (left + FEW_BERRIES)
             }
             Food::Bark { .. } => self.trees.left() / (self.trees.left() + FEW_TREES),
-            Food::Tidbits(_) => scarce(self.tidbits[kind as usize]),
+            Food::Tidbits => scarce(self.tidbits),
             Food::Morsels => scarce(self.water),
             Food::Plenty => 1.0,
             // Elsewhere.
@@ -390,7 +402,7 @@ impl Area {
         let (stock, left, feeds) = match food {
             Food::Plants | Food::Greens => (&mut self.plants, None, PLANT),
             Food::Berries => (&mut self.berries, Some(berries), BERRIES),
-            Food::Tidbits(_) => (&mut self.tidbits[r.kind as usize], None, 1.0),
+            Food::Tidbits => (&mut self.tidbits, None, 1.0),
             Food::Morsels => (&mut self.water, None, MORSEL),
             Food::Bark { below } => {
                 // A whole tree at a time.
@@ -497,10 +509,8 @@ impl Ecology {
             None => self.lacking.push((Kind::Perch, pos)),
         }
         area.berries.eat(more.get(2).copied().unwrap_or(0.0));
-        let kinds = Kind::ALL.into_iter().filter(|k| k.tidbits().is_some());
-        for (kind, eaten) in kinds.zip(more.iter().skip(3)) {
-            area.tidbits[kind as usize].eat(*eaten);
-        }
+        // In older versions, each kind had its own.
+        area.tidbits.eat(more.iter().skip(3).sum());
         if more.len() < 2 {
             self.lacking.push((Kind::Beaver, pos));
         }
@@ -688,7 +698,7 @@ impl Ecology {
             area.snow = settled(area.snow, &here, STEP as f32);
             let unseen = if here.temperature > 0.0 { PLANT_REGROWS } else { COLD_REGROWS };
             area.water.regrow(unseen);
-            area.tidbits.iter_mut().for_each(|t| t.regrow(unseen));
+            area.tidbits.regrow(unseen);
             if here.temperature > 0.0 && area.snow < 1.0 {
                 area.plants.regrow(PLANT_REGROWS);
                 area.berries.regrow(BERRY_REGROWS);

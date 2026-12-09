@@ -207,8 +207,7 @@ impl Sim {
             }
         }
         for ((x, z), area) in &ecology.areas {
-            let kinds = Kind::ALL.into_iter().filter(|k| k.tidbits().is_some());
-            let tidbits = kinds.map(|k| area.tidbits[k as usize].eaten.to_string()).collect::<Vec<_>>().join(" ");
+            let tidbits = area.tidbits.eaten;
             line(format_args!(
                 "area {x} {z} {} {} {} {} {} {} {tidbits}",
                 area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore, area.berries.eaten

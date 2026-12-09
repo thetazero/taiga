@@ -28,9 +28,8 @@ pub enum Food {
     Stores,
     /// What's on the hook of a fishing rod.
     Bait,
-    /// Seeds, insects and buds, which aren't really there: how much of it there is in the best area for this kind. Each
-    /// has its own, and snow doesn't keep it from that.
-    Tidbits(f32),
+    /// Seeds, insects and buds, which aren't really there. Snow doesn't keep anything from them.
+    Tidbits,
     /// Small things in the water, which aren't really there.
     Morsels,
     /// It's always fed, from nothing.
@@ -47,7 +46,7 @@ pub enum Food {
 impl Food {
     /// Whether it isn't really in the world.
     pub fn is_fake(self) -> bool {
-        matches!(self, Food::Tidbits(_) | Food::Morsels | Food::Plenty)
+        matches!(self, Food::Tidbits | Food::Morsels | Food::Plenty)
     }
 
     /// Whether an animal goes and eats it itself when it's near the player, and it isn't an animal.
@@ -153,7 +152,7 @@ const HARE: Species = Species {
 };
 
 const RAT: Species = Species {
-    eats: &[Food::Stores, Food::Plants, Food::Crops, Food::Tidbits(1.5)],
+    eats: &[Food::Stores, Food::Plants, Food::Crops, Food::Tidbits],
     needs: 0.1,
     endures: 3.0,
     digs: 12.0,
@@ -182,7 +181,7 @@ const WOLF: Species = Species {
 };
 
 const CHIPMUNK: Species = Species {
-    eats: &[Food::Plants, Food::Crops, Food::Tidbits(0.8)],
+    eats: &[Food::Plants, Food::Crops, Food::Tidbits],
     needs: 0.1,
     endures: 3.0,
     young: Young { a_day: 0.8, ..BORN },
@@ -192,14 +191,14 @@ const CHIPMUNK: Species = Species {
 };
 
 const GROUSE: Species = Species {
-    eats: &[Food::Plants, Food::Crops, Food::Tidbits(1.8)],
+    eats: &[Food::Plants, Food::Crops, Food::Tidbits],
     needs: 0.15,
     young: Young { a_day: 0.7, ..HATCHED },
     ..USUAL
 };
 
 const JAY: Species = Species {
-    eats: &[Food::Plants, Food::Crops, Food::Tidbits(1.3)],
+    eats: &[Food::Plants, Food::Crops, Food::Tidbits],
     needs: 0.1,
     // It hid some in trees.
     digs: 10.0,
@@ -262,7 +261,7 @@ const EAGLE: Species = Species {
 };
 
 const SONGBIRD: Species =
-    Species { eats: &[Food::Tidbits(3.8)], needs: 0.1, young: Young { a_day: 0.7, ..HATCHED }, ..USUAL };
+    Species { eats: &[Food::Tidbits], needs: 0.1, young: Young { a_day: 0.7, ..HATCHED }, ..USUAL };
 
 const GOOSE: Species = Species {
     eats: &[Food::Plenty],
@@ -333,11 +332,6 @@ impl Kind {
     pub(crate) fn prefers_bark(self) -> bool {
         let first = self.species().eats.iter().find(|f| f.is_foraged());
         matches!(first, Some(Food::Bark { .. }))
-    }
-
-    /// How much there is of what only this kind eats and isn't really there, in the best area.
-    pub(crate) fn tidbits(self) -> Option<f32> {
-        self.species().eats.iter().find_map(|f| if let Food::Tidbits(most) = f { Some(*most) } else { None })
     }
 
     /// If it hunts another kind: how full that makes it, and how likely that gets away.

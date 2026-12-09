@@ -27,7 +27,7 @@ impl Food {
             Food::Crops => "crops",
             Food::Stores => "your stored food",
             Food::Bait => "bait",
-            Food::Tidbits(_) => "seeds and insects",
+            Food::Tidbits => "seeds and insects",
             Food::Morsels => "small things in water",
             Food::Plenty => "always fed",
             Food::Prey { kind, .. } => kind.name(),
@@ -117,15 +117,11 @@ pub fn flowchart() -> String {
                         writeln!(out, "\"{from}\" -> \"{to}\" [color=\"#c0392b\", penwidth=1.5, constraint=false];");
                 }
                 _ => {
-                    // Each has its own of what isn't there.
-                    let (id, style, color) = match food.is_fake() {
-                        true => (format!("{from} {to}"), "filled,dashed", "#dddddd"),
-                        false => (from.to_string(), "filled", "#b7dba5"),
-                    };
-                    let id = if *food == Food::Morsels { from.to_string() } else { id };
+                    let (style, color) =
+                        if food.is_fake() { ("filled,dashed", "#dddddd") } else { ("filled", "#b7dba5") };
                     let edge = if food.is_fake() { " [style=dashed]" } else { "" };
-                    let _ = writeln!(out, "\"{id}\" [label=\"{from}\", style=\"{style}\", fillcolor=\"{color}\"];");
-                    let _ = writeln!(out, "\"{id}\" -> \"{to}\"{edge};");
+                    let _ = writeln!(out, "\"{from}\" [style=\"{style}\", fillcolor=\"{color}\"];");
+                    let _ = writeln!(out, "\"{from}\" -> \"{to}\"{edge};");
                 }
             }
         }
