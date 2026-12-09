@@ -172,18 +172,3 @@ fn they_call() {
         assert_eq!(heard.contains(&Sound::Wings), kind == Kind::Eagle, "owls are silent");
     }
 }
-
-#[test]
-fn worlds_from_before_get_them() {
-    let mut sim = common::new(3);
-    (0..120).for_each(|_| sim.tick(&Input::default()));
-    let old = |line: &&str| !line.contains("owl ") && !line.contains("eagle ");
-    let save: String = sim.save().lines().filter(old).map(|l| format!("{l}\n")).collect();
-    let mut sim = common::load(&save, 3).unwrap();
-    sim.time += 0.1 * DAY;
-    (0..60).for_each(|_| sim.tick(&Input::default()));
-    for kind in [Kind::Owl, Kind::Eagle] {
-        let far = sim.animals.ecology.roamers.iter().filter(|r| r.kind == kind).count();
-        assert!(far + sim.animals.all.iter().filter(|a| a.kind == kind).count() > 2, "{kind:?}");
-    }
-}

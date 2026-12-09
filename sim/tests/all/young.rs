@@ -1,5 +1,5 @@
 use crate::common::{self, fetch};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
@@ -93,27 +93,4 @@ fn the_young_are_saved() {
     let loaded = common::load(&save, 3).unwrap();
     let lives: Vec<_> = loaded.animals.all.iter().map(|a| a.life).collect();
     assert_eq!(lives, [MOTHER, YOUNG]);
-}
-
-#[test]
-fn those_of_old_worlds_are_grown() {
-    let mut sim = common::new(3);
-    sim.tick(&Input::default());
-    let old = |l: &str| {
-        let fields = match l.split(' ').next() {
-            Some("animal") => 10,
-            Some("roamer") => 7,
-            Some("area") => 9,
-            _ => return format!("{l}\n"),
-        };
-        l.split(' ').take(fields).collect::<Vec<_>>().join(" ") + "\n"
-    };
-    let save: String = sim.save().lines().map(old).collect();
-    let mut loaded = common::load(&save, 3).unwrap();
-    let lives: Vec<_> = loaded.animals.ecology.roamers.iter().map(|r| r.life).collect();
-    assert!(lives.len() > 100 && lives.iter().all(|l| !l.is_young()));
-    // In season, they have young.
-    loaded.time += DAY;
-    loaded.animals.ecology.advance(Vec2::ZERO, loaded.time, false);
-    assert!(loaded.animals.ecology.roamers.iter().any(|r| r.life.is_young()));
 }

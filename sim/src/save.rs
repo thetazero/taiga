@@ -6,7 +6,7 @@ use crate::burrows::Burrow;
 use crate::chunk::SIZE;
 use crate::climate::YEAR;
 use crate::drops::Drop;
-use crate::ecology::Roamer;
+use crate::ecology::{Eaten, Roamer};
 use crate::food::{Batch, Hung, Stored};
 use crate::generate::Species;
 use crate::item::Item;
@@ -17,7 +17,7 @@ use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 use crate::young::Life;
 use crate::{Block, ChunkPos, Crop, FallingTree, Land, Notch, Player, Sim, Sled, World, day};
-use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -198,7 +198,6 @@ impl Sim {
                 line(format_args!("roamer {name} {x} {z} {food} {health} 0 {age} {id} {mother}"));
             }
         }
-        line(format_args!("geese"));
         for b in &self.animals.burrows {
             let way: String = b.way.iter().map(|p| format!(" {} {} {}", p.x, p.y, p.z)).collect();
             line(format_args!("burrow {}{way}", b.kind.name()));
@@ -307,8 +306,6 @@ impl Sim {
         }
         let land = land.unwrap_or_else(|| Arc::new(Land::new(seed)));
         let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(Vec3::ZERO));
-        // Older versions had none.
-        sim.animals.ecology.had_geese = false;
         let mut ended = false;
         let mut unclear = Vec::new();
         for line in lines {
@@ -319,8 +316,6 @@ impl Sim {
         if !ended {
             return Err("it's incomplete".into());
         }
-        // Tools that were stacked.
-        sim.inventory.gather_spilled();
         sim.world.time = sim.time;
         sim.keep_crops_loaded();
         // First what's been generated. The rest takes longer.
@@ -329,26 +324,15 @@ impl Sim {
         sim.world.survey(usize::MAX);
         sim.world.unsurveyed.extend(later);
         sim.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
-        for kind in [Kind::Owl, Kind::Eagle, Kind::Songbird, Kind::Pike, Kind::Salmon] {
-            let near = sim.animals.all.iter().any(|a| a.kind == kind);
-            if !near && sim.animals.ecology.roamers.iter().all(|r| r.kind != kind) {
-                sim.animals.ecology.add_kind(kind);
-            }
-        }
         sim.show_lodges(false);
         sim.world.forage.shares = sim.animals.ecology.eaten();
-        // Older versions didn't save this.
-        for pos in sim.world.changes.keys() {
-            sim.world.snowed.entry(*pos).or_insert(sim.time);
-        }
         let p = sim.player.pos;
         sim.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
         Ok((sim, unclear))
     }
 
-    /// How old an animal is, and whose young. In older versions, all were grown.
-    fn load_life(&mut self, kind: Kind, at: Vec2, saved: Option<&[f32]>) -> Life {
-        let Some(&[age, id, mother]) = saved else { return Life::grown(kind, at) };
+    /// How old an animal is, and whose young.
+    fn load_life(&mut self, [age, id, mother]: [f32; 3]) -> Life {
         let life = Life { age, id: id as u32, mother: mother as u32 };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
@@ -405,26 +389,21 @@ impl Sim {
             }
             "animal" => {
                 let (name, rest) = rest.split_once(' ')?;
-                let numbers = numbers(rest)?;
-                let [x, y, z, yaw, health, ref more @ ..] = numbers[..] else { return None };
+                let [x, y, z, yaw, health, food, hibernating, asleep, age, id, mother] = numbers(rest)?[..] else {
+                    return None;
+                };
                 let pos = Vec3::new(x, y, z);
                 let mut animal = Animal::at(Kind::named(name)?, pos);
-                // Older versions didn't save these.
-                animal.hibernating = more.get(1).is_some_and(|&h| h > 0.0);
-                animal.asleep = more.get(2).is_some_and(|&a| a > 0.0);
-                animal.food = more.first().copied().unwrap_or(animal.food);
-                animal.life = self.load_life(animal.kind, pos.xz(), more.get(3..));
+                (animal.food, animal.hibernating, animal.asleep) = (food, hibernating > 0.0, asleep > 0.0);
+                animal.life = self.load_life([age, id, mother]);
                 (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (pos, pos, yaw, health);
                 self.animals.all.push(animal);
             }
             "roamer" => {
                 let (name, rest) = rest.split_once(' ')?;
-                let numbers = numbers(rest)?;
-                let [x, z, food, health, ref more @ ..] = numbers[..] else { return None };
-                // Older versions didn't save this.
-                let hibernating = more.first().is_some_and(|&h| h > 0.0);
-                let (kind, pos) = (Kind::named(name)?, Vec2::new(x, z));
-                let life = self.load_life(kind, pos, more.get(1..));
+                let [x, z, food, health, hibernating, age, id, mother] = numbers(rest)?[..] else { return None };
+                let (kind, pos, hibernating) = (Kind::named(name)?, Vec2::new(x, z), hibernating > 0.0);
+                let life = self.load_life([age, id, mother]);
                 let roamer = Roamer { kind, pos, food, health, hibernating, life, near: None };
                 self.animals.ecology.roamers.push(roamer);
             }
@@ -441,9 +420,9 @@ impl Sim {
                 self.animals.burrows.last_mut()?.dug.push((p, Block::named(&name)?));
             }
             "area" => {
-                let numbers = numbers(rest)?;
-                let [x, z, plants, trees, snow, ref more @ ..] = numbers[..] else { return None };
-                self.animals.ecology.add_area((x as i32, z as i32), plants, trees, snow, more);
+                let [x, z, greens, trees, snow, water, _, berries, tidbits] = numbers(rest)?[..] else { return None };
+                let eaten = Eaten { greens, berries, trees, water, tidbits };
+                self.animals.ecology.add_area((x as i32, z as i32), snow, eaten);
             }
             "moss" => {
                 let [x, z, eaten] = numbers(rest)?[..] else { return None };
@@ -469,7 +448,6 @@ impl Sim {
                 let tree = IVec2::new(x.parse().ok()?, z.parse().ok()?);
                 self.animals.ecology.lodges.all.last_mut()?.felled.push(tree);
             }
-            "geese" => self.animals.ecology.had_geese = true,
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "bitten" => {
                 let (p, rest) = place(rest)?;
@@ -500,19 +478,9 @@ impl Sim {
                 let put = self.inventory.put(slot.parse().ok()?, Item::named(name)?, count.parse().ok()?);
                 return put.then_some(());
             }
-            // From before there were slots.
-            "item" => {
-                let (count, name) = rest.split_once(' ')?;
-                self.inventory.add(Item::named(name)?, count.parse().ok()?);
-            }
             "worn_slot" => {
                 let (slot, uses) = rest.split_once(' ')?;
                 return self.inventory.set_worn_in(slot.parse().ok()?, uses.parse().ok()?).then_some(());
-            }
-            // From when tools stacked.
-            "worn" => {
-                let (uses, name) = rest.split_once(' ')?;
-                self.inventory.set_worn(Item::named(name)?, uses.parse().ok()?);
             }
             "old" => {
                 let (batch, item) = batch(rest)?;
@@ -633,7 +601,7 @@ impl Sim {
                 let pos = Vec3::new(number(x)?, number(y)?, number(z)?);
                 let batch = Batch { rot: number(rot)?, count: count.parse().ok().filter(|&n| n > 0)? };
                 let item = Item::named(name)?;
-                // Tools used to lie in heaps.
+                // Tools that there was no room for are saved as one heap.
                 let (heaps, count) = if item.is_single() { (batch.count, 1) } else { (1, batch.count) };
                 for i in 0..heaps {
                     let mut drop = Drop::at(item, Batch { count, ..batch }, pos);
@@ -672,8 +640,8 @@ impl Sim {
             }
             "winters" => self.winters = rest.parse().ok()?,
             "won" => self.won = true,
-            // From older versions.
-            "pack" | "snow" | "deepest" | "thawed" | "snowed" => {}
+            // Saved by the last version.
+            "geese" => {}
             "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
             "cut" => {
                 let (p, age) = place(rest)?;
