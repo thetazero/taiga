@@ -411,7 +411,7 @@ impl Lodge {
 fn gives_way(here: Block, work: Block) -> bool {
     let tree = here.is_leaves() || here.is_log();
     match work {
-        Block::Air => tree,
+        Block::Air => tree || here.is_plant(),
         Block::Stump => here.is_log(),
         Block::Water => here == Block::Branches,
         _ => !here.is_solid() || here.is_leaves() || here.is_ice() || here.is_snow(),

@@ -25,6 +25,7 @@ pub mod heat;
 pub mod house;
 pub mod ice;
 pub mod item;
+mod lakes;
 pub mod land;
 pub mod litter;
 mod load;
