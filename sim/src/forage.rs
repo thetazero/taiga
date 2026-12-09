@@ -324,13 +324,14 @@ impl World {
         near.min_by(|a, b| rough(a).total_cmp(&rough(b))).map(|g| g.p)
     }
 
-    /// The same as `forage_near` for a bear: berries if there are any, or else plants, but no moss, lichen or bark.
-    pub(crate) fn forage_for_bear(&self, at: Vec3, deepest: u8) -> Option<(IVec3, bool)> {
+    /// The same as `forage_near` for a bear: berries if there are any, or else other plants if it wants those, but no
+    /// moss, lichen or bark.
+    pub(crate) fn forage_for_bear(&self, at: Vec3, deepest: u8, greens: bool) -> Option<(IVec3, bool)> {
         let edible = |g: &Growth| !g.block.is_grazed() && self.is_edible(g, deepest);
         let berries = |g: &Growth| g.block == Block::BerryBush && edible(g);
         let berries = self.nearest_growth(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries);
         let plant = || self.nearest_growth(&self.forage.plants, at, (FINDS, FINDS_UP), edible);
-        Some((berries.or_else(plant)?, false))
+        Some((berries.or_else(|| plant().filter(|_| greens))?, false))
     }
 
     /// The nearest thing for an animal to eat, and whether it's a tree, or a plant that isn't under more than so many

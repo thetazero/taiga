@@ -2,7 +2,7 @@
 //! pike, which hunt them, and in the big ones, salmon, which leap out of the water.
 
 use crate::animals::{Animal, Kind, PREY_REACH, RESTLESS, Random, SEES_PREY, is_clear};
-use crate::ecology::PECKISH;
+use crate::ecology::would_hunt;
 use crate::generate::WATER_LEVEL;
 use crate::player::GRAVITY;
 use crate::{Block, Land, Sim, Sound, TICK, World};
@@ -225,7 +225,7 @@ impl Sim {
         }
         fish.fear -= TICK;
         let scared = fish.fear > 0.0;
-        let hunts = fish.kind == Kind::Pike && !fish.is_young() && fish.food < PECKISH;
+        let hunts = !fish.is_young() && would_hunt(fish.kind, fish.food, self.time);
         fish.asleep = !scared && !hunts && fish.food > RESTLESS && fish.kind.sleeps(self.hour(), fish.habit);
 
         // Until the bait is gone, or it's scared.

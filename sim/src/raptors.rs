@@ -1,8 +1,7 @@
 //! Birds of prey. Owls hunt rats, chipmunks and hares at night, and live in old trees. Eagles hunt by day, fish too.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::climate;
-use crate::ecology::PECKISH;
+use crate::ecology::would_hunt;
 use crate::generate::Tree;
 use crate::hands::march;
 use crate::{Block, Sim, Sound, TICK, World};
@@ -34,11 +33,6 @@ impl Kind {
 /// Whether owls live in a tree.
 pub(crate) fn is_old(tree: &Tree) -> bool {
     tree.height >= OLD
-}
-
-/// Whether one hunts at this time.
-pub(crate) fn is_out(kind: Kind, time: f64) -> bool {
-    climate::is_night(time) == (kind == Kind::Owl)
 }
 
 impl World {
@@ -91,8 +85,8 @@ impl Sim {
     ) -> Option<usize> {
         bird.until_meal -= TICK;
         // The young are fed by their mother.
-        let hungry = bird.food < PECKISH && !bird.is_young();
-        let hunts = hungry && bird.until_meal <= 0.0 && bird.fear <= 0.0 && is_out(bird.kind, self.time);
+        let hungry = would_hunt(bird.kind, bird.food, self.time) && !bird.is_young();
+        let hunts = hungry && bird.until_meal <= 0.0 && bird.fear <= 0.0;
         let quarry = if hunts { self.quarry(bird, prey) } else { None };
         let Some((i, at)) = quarry else {
             self.tick_bird(bird, noise, feared);

@@ -47,6 +47,7 @@ mod sleep;
 pub mod snow;
 pub mod sound;
 mod spear;
+pub mod species;
 pub mod structure;
 pub mod torches;
 mod trees;
