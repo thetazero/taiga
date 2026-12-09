@@ -115,12 +115,7 @@ impl Player {
 
     /// The loose snow under the player's feet, and how many layers it is.
     pub(crate) fn snow_underfoot(&self, world: &World) -> Option<(IVec3, u8)> {
-        let feet = self.pos.floor().as_ivec3();
-        let on = (self.pos - Vec3::Y * 0.1).floor().as_ivec3();
-        [feet, on].into_iter().find_map(|p| match world.layers_at(p)? {
-            (layers, false) => Some((p, layers)),
-            _ => None,
-        })
+        world.snow_underfoot(self.pos)
     }
 
     /// How many layers of loose snow they'd land in here.

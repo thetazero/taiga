@@ -2,7 +2,7 @@
 
 use crate::animals::{Animal, Kind, Random};
 use crate::fish;
-use crate::{Block, Land, TICK, World};
+use crate::{Block, Land, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -19,6 +19,10 @@ const WAYS: usize = 16;
 /// Seconds until they go another way: the least and the most, and while they flee.
 const TURNS: (f32, f32) = (3.0, 7.0);
 const FLEEING_TURNS: f32 = 0.6;
+
+/// How high they jump, in blocks: they push through loose snow that's higher, and take this many ticks for each layer.
+const JUMPS: f32 = 1.1;
+const PRESS_TICKS: u32 = 24;
 
 /// Land along an area is told apart from water at points this far from each other, in blocks.
 const EVERY: i32 = 8;
@@ -92,6 +96,33 @@ impl Animal {
         ((level - self.pos.y) * 5.0).clamp(-1.5, 1.5)
     }
 
+    /// The tops of the loose snow right in front of it that it can't jump onto, but could if there was less.
+    fn deep_snow_ahead(&self, world: &World) -> Vec<IVec3> {
+        let (body, facing) = (self.body(), ahead(self.yaw));
+        let mut deep = Vec::new();
+        for axis in [0, 2].into_iter().filter(|&axis| facing[axis].abs() > 0.4) {
+            let reach = 0.1 * facing[axis].signum();
+            if body.free_distance(world, axis, reach) == reach {
+                continue;
+            }
+            let (mut lo, mut hi) = (body.min(), body.max());
+            let edge = if reach > 0.0 { hi[axis] } else { lo[axis] } + reach;
+            (lo[axis], hi[axis]) = (edge, edge);
+            let (lo, hi) = (lo.floor().as_ivec3(), hi.floor().as_ivec3());
+            let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+            deep.extend(columns.filter_map(|(x, z)| {
+                let height = |y: i32| world.standing_height(x, y, z);
+                let is_loose = |y: i32| world.snow_at(IVec3::new(x, y, z)).is_some_and(|(_, packed)| !packed);
+                let top = (lo.y..lo.y + 6).take_while(|&y| height(y) > 0.0).last()?;
+                // All of it may be snow, down to below its feet.
+                let under = (lo.y..=top).rev().find(|&y| !is_loose(y)).unwrap_or(lo.y - 1);
+                let rise = |y: i32| y as f32 + height(y) - self.pos.y;
+                (under < top && rise(top) > JUMPS && rise(under) <= JUMPS).then_some(IVec3::new(x, top, z))
+            }));
+        }
+        deep
+    }
+
     /// The way that scores the most, if it isn't the one that's blocked.
     fn best_way(&self, score: impl Fn(f32) -> f32, random: &mut Random) -> f32 {
         let score = |way: f32| {
@@ -140,5 +171,82 @@ impl Animal {
             self.until_turn = FLEEING_TURNS;
         }
         ahead(self.heading) * speed
+    }
+}
+
+impl Sim {
+    /// A beaver presses down loose snow that's too deep to jump onto, and packs what it walks over.
+    pub(crate) fn push_through_snow(&mut self, beaver: &mut Animal) {
+        let on = if beaver.on_ground { self.world.snow_underfoot(beaver.pos).map(|s| s.0) } else { None };
+        if let Some(p) = beaver.treading
+            && beaver.treading != on
+        {
+            self.world.pack_snow(p, 0);
+        }
+        beaver.treading = on;
+        let swims = self.world.is_in_water(beaver.pos + Vec3::Y * 0.3);
+        if !beaver.blocked || beaver.den.is_some() || !(beaver.on_ground || swims) {
+            return;
+        }
+        let deep = beaver.deep_snow_ahead(&self.world);
+        if deep.is_empty() {
+            return;
+        }
+        // It neither jumps at it nor turns away.
+        beaver.blocked = false;
+        if self.ticks.is_multiple_of(PRESS_TICKS) {
+            deep.into_iter().for_each(|p| self.world.press_snow(p));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    /// How many ticks it takes a beaver to get out of a pool, with this many layers of snow on its banks, and how many
+    /// columns of packed snow it leaves. Only the beaver moves, so nothing depends on what else happens in a world.
+    fn gets_out(sim: &mut Sim, layers: i32, packed: bool, way: Vec3) -> Option<(u32, usize)> {
+        // In the clearing.
+        let surface = IVec3::Y * made::GROUND;
+        let columns = || (-6..=6).flat_map(|x| (-6..=6).map(move |z| IVec3::new(x, 0, z)));
+        for (column, y) in columns().flat_map(|c| (-3..=6).map(move |y| (c, y))) {
+            let is_pool = column.abs().max_element() <= 1;
+            let block = match y {
+                -3 => Block::Stone,
+                _ if is_pool && y <= 0 => Block::Water,
+                _ if is_pool => Block::Air,
+                _ if y <= 0 => Block::Stone,
+                _ => Block::of_snow((layers - (y - 1) * 8).clamp(0, 8) as u8, packed),
+            };
+            sim.world.set(surface + column + IVec3::Y * y, block);
+        }
+        let mut beaver = Animal::at(Kind::Beaver, surface.as_vec3() + Vec3::new(0.5, FLOATS, 0.5));
+        let ticks = (1..60 * 60).find(|_| {
+            sim.ticks += 1;
+            beaver.step(&sim.world, way * 1.5, true);
+            sim.push_through_snow(&mut beaver);
+            (beaver.pos - surface.as_vec3() - 0.5).dot(way) > 4.0
+        })?;
+        let is_packed = |p: IVec3| sim.world.snow_at(p).is_some_and(|s| s.1);
+        let trail = columns().filter(|c| (1..=6).any(|y| is_packed(surface + *c + IVec3::Y * y))).count();
+        Some((ticks, trail))
+    }
+
+    #[test]
+    fn beavers_push_through_snow_on_the_bank() {
+        let mut sim = made::sim(1, 2);
+        sim.world.prepare(0, 0);
+        for way in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            let (bare, _) = gets_out(&mut sim, 0, false, way).expect("nothing is in the way");
+            for layers in 1..=32 {
+                let out = gets_out(&mut sim, layers, false, way);
+                let (ticks, trail) = out.unwrap_or_else(|| panic!("{layers} layers stop it, {way}"));
+                assert!(layers < 8 || ticks > bare, "{layers} layers: {ticks} ticks, and {bare} without");
+                assert!(trail >= 2, "{layers} layers: {trail}");
+            }
+            assert!(gets_out(&mut sim, 24, true, way).is_none(), "it's not loose");
+        }
     }
 }
