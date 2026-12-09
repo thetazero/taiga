@@ -36,9 +36,15 @@ pub(crate) struct Flight {
     time: f32,
 }
 
+impl Flight {
+    pub(crate) fn to(to: Vec3) -> Self {
+        Self { to, time: 0.0 }
+    }
+}
+
 impl Kind {
     pub fn flies(self) -> bool {
-        matches!(self, Kind::Grouse | Kind::Jay)
+        matches!(self, Kind::Grouse | Kind::Jay | Kind::Goose)
     }
 }
 
@@ -81,7 +87,7 @@ impl World {
 
 impl Animal {
     /// Fly for a tick.
-    fn fly(&mut self, world: &World, flight: Flight) {
+    pub(crate) fn fly(&mut self, world: &World, flight: Flight) {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
         self.airborne += TICK;
@@ -129,7 +135,7 @@ impl Sim {
             to = to.or_else(|| self.world.landing(bird.pos, from, !in_tree, random));
         }
         let Some(to) = to else { return false };
-        bird.flight = Some(Flight { to, time: 0.0 });
+        bird.flight = Some(Flight::to(to));
         let (least, most) = if in_tree { SITS } else { FEEDS };
         bird.until_flight = random.between(least, most);
         (bird.asleep, bird.fear) = (false, 0.0);

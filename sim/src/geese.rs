@@ -1,0 +1,369 @@
+//! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring.
+
+use crate::animals::{Animal, FEARS_WOLF, Kind, RESTLESS};
+use crate::birds::Flight;
+use crate::climate::YEAR;
+use crate::ecology::Roamer;
+use crate::noise::hash01;
+use crate::{DAY, Sim, Sound, TICK, World};
+use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use std::collections::BTreeMap;
+use std::f32::consts::{PI, TAU};
+
+/// From which day of the year to which they leave, and come back, when lakes have thawed.
+const LEAVE: (f64, f64) = (3.0, 5.0);
+const RETURN: (f64, f64) = (13.9, 15.2);
+/// The same for those that live elsewhere, and are only seen flying by.
+const PASS_SOUTH: (f64, f64) = (3.3, 5.8);
+const PASS_NORTH: (f64, f64) = (13.2, 15.2);
+/// When in the day flocks leave, of 1.
+const SETS_OFF: (f64, f64) = (0.35, 0.7);
+/// Those in a square this wide leave together, in blocks.
+const TOGETHER: f32 = 128.0;
+/// About how many seconds it is from one that flies by to the next, and how many geese those have.
+const PASSES: f32 = 130.0;
+const PASSING: (f32, f32) = (7.0, 15.0);
+/// How far to a side of the player they do, in blocks.
+const ASIDE: f32 = 70.0;
+/// How many live together.
+pub(crate) const FLOCK: usize = 6;
+
+/// How far from the player flocks fly, in blocks; how high over the ground; and how fast, and how fast they climb.
+pub(crate) const SEEN: f32 = 260.0;
+const HIGH: f32 = 42.0;
+const SPEED: f32 = 14.0;
+const CLIMB: f32 = 5.0;
+/// How fast they are when they take off, and get faster each second.
+const START: f32 = 5.0;
+const FASTER: f32 = 1.2;
+/// How far behind and beside the one in front each flies, in blocks.
+const BEHIND: f32 = 2.0;
+const BESIDE: f32 = 1.8;
+/// How far from where they land they come apart.
+const LANDS: f32 = 28.0;
+/// Seconds between the calls of a flock, and of a goose on the water.
+const FLOCK_CALLS: (f32, f32) = (0.5, 1.8);
+const CALLS: (f32, f32) = (15.0, 60.0);
+
+/// How far one that's scared flies, in blocks.
+const FLEES: (f32, f32) = (16.0, 45.0);
+/// How many places it considers.
+const PLACES: u32 = 50;
+/// How near others are for it to go to them, and how near is near enough.
+const KEEPS_TO: f32 = 30.0;
+const CLOSE: f32 = 6.0;
+const SWIMS: f32 = 1.0;
+const SWIMS_OFF: f32 = 3.5;
+
+fn day_of_year(time: f64) -> f64 {
+    time.rem_euclid(YEAR) / DAY
+}
+
+/// How many of those that live here in summer are here, 0 to 1.
+pub(crate) fn share(time: f64) -> f32 {
+    let day = day_of_year(time);
+    let along = |(from, to): (f64, f64)| ((day - from) / (to - from)).clamp(0.0, 1.0);
+    (1.0 - along(LEAVE) + along(RETURN)) as f32
+}
+
+/// Whether some may be on their way back.
+pub(crate) fn return_at(time: f64) -> bool {
+    day_of_year(time) >= RETURN.0
+}
+
+fn square(p: Vec2) -> (i32, i32) {
+    let p = (p / TOGETHER).floor().as_ivec2();
+    (p.x, p.y)
+}
+
+/// Whether those that live here have left.
+pub(crate) fn have_left(seed: u32, p: Vec2, time: f64) -> bool {
+    let (x, z) = square(p);
+    let year = time.div_euclid(YEAR) as u32;
+    let when = f64::from(hash01(seed ^ 0x6005E ^ year, x, z));
+    let when = LEAVE.0 + when * (LEAVE.1 - LEAVE.0);
+    let when = when.floor() + SETS_OFF.0 + when.fract() * (SETS_OFF.1 - SETS_OFF.0);
+    (when..RETURN.0).contains(&day_of_year(time))
+}
+
+/// Whether all have.
+pub(crate) fn all_left(time: f64) -> bool {
+    (LEAVE.1..RETURN.0).contains(&day_of_year(time))
+}
+
+/// Geese that fly together, high up.
+pub struct Flock {
+    /// The first one leads.
+    pub geese: Vec<Animal>,
+    /// Where the one that leads should be.
+    lead: Vec3,
+    heading: Vec2,
+    speed: f32,
+    /// How high it flies.
+    cruise: f32,
+    /// The water where it lands, if it does.
+    goal: Option<Vec3>,
+    until_call: f32,
+}
+
+impl Flock {
+    fn new(mut geese: Vec<Animal>, lead: Vec3, heading: Vec2, speed: f32, goal: Option<Vec3>) -> Self {
+        for (i, goose) in geese.iter_mut().enumerate() {
+            (goose.asleep, goose.flight) = (false, None);
+            // They don't all beat their wings at once.
+            goose.airborne = 1.0 + (i as f32 * 0.77).fract();
+        }
+        Self { geese, lead, heading, speed, cruise: lead.y, goal, until_call: 0.0 }
+    }
+
+    /// Where one flies, in a V.
+    fn place(&self, i: usize) -> Vec3 {
+        let row = i.div_ceil(2) as f32;
+        let side = if i.is_multiple_of(2) { row } else { -row };
+        let offset = self.heading.perp() * side * BESIDE - self.heading * row * BEHIND;
+        self.lead + Vec3::new(offset.x, 0.0, offset.y)
+    }
+
+    /// Where it lands, along x and z.
+    pub(crate) fn lands(&self) -> Option<Vec2> {
+        self.goal.map(|g| g.xz())
+    }
+
+    fn tick(&mut self) {
+        let mut to = self.cruise;
+        if let Some(goal) = self.goal {
+            let way = goal.xz() - self.lead.xz();
+            self.heading = way.normalize_or(self.heading);
+            to = to.min(goal.y + way.length() * 0.35);
+        }
+        self.speed = (self.speed + FASTER * TICK).min(SPEED);
+        let fastest = if to < self.lead.y { 2.0 * CLIMB } else { CLIMB };
+        let up = (to - self.lead.y).clamp(-fastest, fastest);
+        let velocity = Vec3::new(self.heading.x * self.speed, up, self.heading.y * self.speed);
+        self.lead += velocity * TICK;
+        for i in 0..self.geese.len() {
+            let place = self.place(i);
+            let goose = &mut self.geese[i];
+            goose.previous_pos = goose.pos;
+            goose.velocity = velocity + ((place - goose.pos) * 0.8).clamp_length_max(5.0);
+            goose.pos += goose.velocity * TICK;
+            goose.airborne += TICK;
+            goose.since_hit += TICK;
+            goose.turn_to(goose.velocity);
+        }
+    }
+
+    pub(crate) fn hold_still(&mut self) {
+        self.geese.iter_mut().for_each(|g| g.previous_pos = g.pos);
+    }
+}
+
+impl World {
+    /// Open water for a goose to fly to, away from something.
+    fn water_to_land_on(&self, pos: Vec3, from: Vec3, mut random: impl FnMut() -> f32) -> Option<Vec3> {
+        let away = (pos.z - from.z).atan2(pos.x - from.x);
+        (0..PLACES).find_map(|i| {
+            // At worst, past it.
+            let aside = if i < PLACES / 2 { 0.9 } else { PI };
+            let angle = away + (random() * 2.0 - 1.0) * aside;
+            let far = FLEES.0 + (FLEES.1 - FLEES.0) * random();
+            self.place_to_float(pos.xz() + Vec2::from_angle(angle) * far)
+        })
+    }
+}
+
+impl Sim {
+    /// `noise` is how far off prey hears the player, and `others` is where geese are.
+    pub(crate) fn tick_goose(&mut self, goose: &mut Animal, noise: f32, wolves: &[Vec3], others: &[Vec3]) {
+        if let Some(flight) = goose.flight {
+            return goose.fly(&self.world, flight);
+        }
+        let hears = goose.hears();
+        let player = self.player.pos;
+        let wolf = wolves.iter().copied().find(|w| w.distance(goose.pos) < FEARS_WOLF * hears);
+        if wolf.is_some() || player.distance(goose.pos) < noise * hears * goose.kind.wary() {
+            goose.fear = goose.fear.max(2.0);
+        }
+        goose.fear -= TICK;
+        goose.until_flight -= TICK;
+        let tired = goose.food > RESTLESS && goose.kind.sleeps(self.hour(), goose.habit);
+        let random = &mut self.animals.random;
+        if goose.fear > 0.0 {
+            goose.asleep = false;
+            let from = wolf.unwrap_or(player);
+            if goose.until_flight <= 0.0 {
+                goose.until_flight = 3.0;
+                let water = self.world.water_to_land_on(goose.pos, from, || random.next());
+                if let Some(to) = water.or_else(|| self.world.landing(goose.pos, Some(from), false, random)) {
+                    goose.flight = Some(Flight::to(to));
+                    goose.fear = 0.0;
+                    goose.climb_out(&self.world);
+                    goose.velocity.y = 3.0;
+                    self.make_noise(Sound::Wings, goose.pos);
+                    self.make_noise(Sound::Honk, goose.pos);
+                    return;
+                }
+            }
+            let away = goose.pos - from;
+            let wanted = goose.flee_to_water(&self.world, away, SWIMS_OFF, random);
+            return goose.step(&self.world, wanted, true);
+        }
+        goose.until_flight = goose.until_flight.min(0.0);
+        goose.asleep = tired;
+        if goose.asleep {
+            return goose.step(&self.world, Vec3::ZERO, false);
+        }
+        goose.until_voice -= TICK;
+        let calls = goose.until_voice <= 0.0;
+        // Not itself.
+        let distance = |p: &Vec3| p.xz().distance(goose.pos.xz());
+        let near = others.iter().filter(|p| (0.01..KEEPS_TO).contains(&distance(p)));
+        let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        let wanted = match nearest {
+            Some(to) if distance(to) > CLOSE => goose.walk_around(*to - goose.pos, SWIMS),
+            _ => {
+                let wanted = goose.wander_by_water(&self.world, SWIMS, random);
+                // It rests about a third of the time.
+                if (goose.heading * 7.0).sin() > 0.5 { Vec3::ZERO } else { wanted }
+            }
+        };
+        goose.step(&self.world, wanted, true);
+        if calls {
+            goose.until_voice = self.animals.voices.between(CALLS.0, CALLS.1);
+            self.make_noise(Sound::Honk, goose.pos);
+        }
+    }
+
+    pub(crate) fn tick_flocks(&mut self) {
+        if self.animals.spawning && self.ticks.is_multiple_of(60) {
+            self.welcome_geese();
+            self.send_off_geese();
+            self.pass_geese();
+        }
+        let player = self.player.pos;
+        let mut flocks = std::mem::take(&mut self.animals.flocks);
+        for flock in &mut flocks {
+            if self.ticks.is_multiple_of(60) {
+                flock.cruise = self.flock_height(flock.lead.xz());
+            }
+            flock.tick();
+            flock.until_call -= TICK;
+            if flock.until_call <= 0.0 {
+                let voices = &mut self.animals.voices;
+                flock.until_call = voices.between(FLOCK_CALLS.0, FLOCK_CALLS.1);
+                let i = (voices.next() * flock.geese.len() as f32) as usize;
+                let at = flock.geese.get(i).map_or(flock.lead, |g| g.pos);
+                self.make_noise(Sound::Honk, at);
+            }
+        }
+        for flock in std::mem::take(&mut flocks) {
+            let off = flock.lead.xz().distance(player.xz()) > SEEN * 1.2;
+            match flock.goal {
+                Some(goal) if off || goal.xz().distance(flock.lead.xz()) < LANDS => self.land_flock(flock.geese, goal),
+                None if off => {}
+                _ => flocks.push(flock),
+            }
+        }
+        self.animals.flocks = flocks;
+    }
+
+    /// They each fly the rest of the way. Any that can't are there right away, which isn't seen from afar.
+    fn land_flock(&mut self, geese: Vec<Animal>, goal: Vec3) {
+        for mut goose in geese {
+            let random = &mut self.animals.random;
+            let mut spot = || {
+                let aside = Vec2::from_angle(random.between(0.0, TAU)) * random.between(0.0, 7.0);
+                let at = goal + Vec3::new(aside.x, 0.0, aside.y);
+                // It may have frozen again.
+                self.world.place_to_float(at.xz()).or_else(|| self.world.place_to_stand(at))
+            };
+            match (0..8).find_map(|_| spot()) {
+                Some(to) => {
+                    goose.flight = Some(Flight::to(to));
+                    self.animals.all.push(goose);
+                }
+                None => {
+                    goose.pos = goal;
+                    self.animals.ecology.roamers.push(goose.roamer());
+                }
+            }
+        }
+    }
+
+    /// A flock that comes from somewhere and flies south, or north, or to land on some water.
+    pub fn add_flock(&mut self, from: Vec3, count: usize, south: bool, goal: Option<Vec3>) {
+        let heading = if south { Vec2::Y } else { Vec2::NEG_Y };
+        let mut flock = Flock::new(Vec::new(), from, heading, SPEED, goal);
+        if let Some(goal) = goal {
+            flock.heading = (goal.xz() - from.xz()).normalize_or(heading);
+        }
+        let geese = (0..count).map(|i| {
+            let mut goose = Animal::at(Kind::Goose, flock.place(i));
+            goose.food = 0.9;
+            goose.yaw = flock.heading.x.atan2(-flock.heading.y);
+            goose
+        });
+        let geese = geese.collect();
+        self.animals.flocks.push(Flock::new(geese, from, flock.heading, SPEED, goal));
+    }
+
+    /// How high a flock flies in a column.
+    fn flock_height(&self, p: Vec2) -> f32 {
+        let IVec3 { x, z, .. } = Vec3::new(p.x, 0.0, p.y).floor().as_ivec3();
+        self.world.land.ground(x, z).max(self.world.land.level(x, z)) as f32 + HIGH
+    }
+
+    /// Let those fly in that come back to water near the player.
+    fn welcome_geese(&mut self) {
+        for at in std::mem::take(&mut self.animals.ecology.arriving) {
+            let aside = self.animals.random.between(-60.0, 60.0);
+            // From out of sight.
+            let from = Vec2::new(at.x + aside, at.y.max(self.player.pos.z) + SEEN * 0.8);
+            let level = self.world.land.level(at.x.floor() as i32, at.y.floor() as i32);
+            let goal = Vec3::new(at.x, level as f32 + 1.0, at.y);
+            self.add_flock(Vec3::new(from.x, self.flock_height(from), from.y), FLOCK, false, Some(goal));
+        }
+    }
+
+    /// Let those near the player leave, when it's time.
+    fn send_off_geese(&mut self) {
+        let (seed, time) = (self.world.seed(), self.time);
+        if self.is_night() && !all_left(time) {
+            return;
+        }
+        let leaves = |kind: Kind, p: Vec2| kind == Kind::Goose && have_left(seed, p, time);
+        let mut flocks: BTreeMap<_, Vec<Animal>> = BTreeMap::new();
+        let near = self.animals.all.extract_if(.., |a| !a.is_dead() && leaves(a.kind, a.pos.xz()));
+        near.for_each(|goose| flocks.entry(square(goose.pos.xz())).or_default().push(goose));
+        let player = self.player.pos.xz();
+        let far = |r: &mut Roamer| leaves(r.kind, r.pos) && r.pos.distance(player) < SEEN;
+        for r in self.animals.ecology.roamers.extract_if(.., far) {
+            let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.y.floor() as i32);
+            let mut goose = Animal::at(Kind::Goose, Vec3::new(r.pos.x, level as f32 + 1.0, r.pos.y));
+            (goose.food, goose.health) = (r.food, r.health);
+            flocks.entry(square(r.pos)).or_default().push(goose);
+        }
+        for geese in flocks.into_values() {
+            let middle = geese.iter().map(|g| g.pos).sum::<Vec3>() / geese.len() as f32;
+            self.make_noise(Sound::Wings, middle);
+            self.animals.flocks.push(Flock::new(geese, middle, Vec2::Y, START, None));
+        }
+    }
+
+    /// Now and then, let a flock from elsewhere fly by.
+    fn pass_geese(&mut self) {
+        let day = day_of_year(self.time);
+        let south = (PASS_SOUTH.0..PASS_SOUTH.1).contains(&day);
+        if !south && !(PASS_NORTH.0..PASS_NORTH.1).contains(&day) || self.is_night() || self.storm() > 0.2 {
+            return;
+        }
+        let random = &mut self.animals.random;
+        if random.next() > 1.0 / PASSES {
+            return;
+        }
+        let count = random.between(PASSING.0, PASSING.1) as usize;
+        let aside = random.between(-ASIDE, ASIDE);
+        let from = self.player.pos.xz() + Vec2::new(aside, if south { -SEEN } else { SEEN });
+        self.add_flock(Vec3::new(from.x, self.flock_height(from), from.y), count, south, None);
+    }
+}

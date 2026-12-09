@@ -181,6 +181,13 @@ impl Sim {
             let (name, hibernating) = (r.kind.name(), u8::from(r.hibernating));
             line(format_args!("roamer {name} {} {} {} {} {hibernating}", r.pos.x, r.pos.y, r.food, r.health));
         }
+        // Those on their way are there.
+        for flock in &self.animals.flocks {
+            for (at, g) in flock.lands().into_iter().flat_map(|at| flock.geese.iter().map(move |g| (at, g))) {
+                line(format_args!("roamer {} {} {} {} {} 0", g.kind.name(), at.x, at.y, g.food, g.health));
+            }
+        }
+        line(format_args!("geese"));
         for b in &self.animals.burrows {
             let way: String = b.way.iter().map(|p| format!(" {} {} {}", p.x, p.y, p.z)).collect();
             line(format_args!("burrow {}{way}", b.kind.name()));
@@ -283,6 +290,8 @@ impl Sim {
         }
         let land = land.unwrap_or_else(|| Arc::new(Land::new(seed)));
         let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(Vec3::ZERO));
+        // Older versions had none.
+        sim.animals.ecology.had_geese = false;
         let mut ended = false;
         let mut unclear = Vec::new();
         for line in lines {
@@ -418,6 +427,7 @@ impl Sim {
                 let tree = IVec2::new(x.parse().ok()?, z.parse().ok()?);
                 self.animals.ecology.lodges.all.last_mut()?.felled.push(tree);
             }
+            "geese" => self.animals.ecology.had_geese = true,
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "bitten" => {
                 let (p, rest) = place(rest)?;
