@@ -242,12 +242,13 @@ const BEAVER: Species = Species {
     ..USUAL
 };
 
-/// Birds that owls and eagles hunt. They're small, and half of them get away.
+/// Birds that owls and eagles hunt. Half of them get away.
+const GROUSES: Food = quick(Kind::Grouse, 0.25, 0.5);
 const JAYS: Food = quick(Kind::Jay, 0.15, 0.5);
 const SONGBIRDS: Food = quick(Kind::Songbird, 0.08, 0.5);
 
 const OWL: Species = Species {
-    eats: &[prey(Kind::Rat, 0.12), prey(Kind::Chipmunk, 0.12), quick(Kind::Hare, 0.4, 0.75), JAYS, SONGBIRDS],
+    eats: &[prey(Kind::Rat, 0.12), prey(Kind::Chipmunk, 0.12), quick(Kind::Hare, 0.4, 0.75), GROUSES, JAYS, SONGBIRDS],
     endures: 5.0,
     hunts: Some(Hunt { catches: 0.02, hours: Hours::Night, pack: false }),
     young: Young { a_day: 0.2, ..HATCHED },
@@ -258,8 +259,8 @@ const OWL: Species = Species {
 const EAGLE: Species = Species {
     eats: &[
         quick(Kind::Hare, 0.4, 0.75),
-        prey(Kind::Grouse, 0.4),
-        prey(Kind::Perch, 0.4),
+        GROUSES,
+        quick(Kind::Perch, 0.4, 0.75),
         prey(Kind::Chipmunk, 0.12),
         JAYS,
         SONGBIRDS,
