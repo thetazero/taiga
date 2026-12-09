@@ -240,11 +240,15 @@ fn made_of_bark_peeled_off_birches() {
 
     // It grows back after days.
     sim.animals.spawning = true;
-    for (days, grown) in [(2.0, false), (5.0, true)] {
+    // Unless animals eat it again.
+    sim.animals.ecology.roamers.clear();
+    let mut is_grown = |days: f64| {
         sim.world.grass_age = days * DAY;
         wait(&mut sim, 20.0);
-        assert_eq!(!sim.world.stripped_in(chunk).contains(&bottom), grown, "{days}");
-    }
+        !sim.world.stripped_in(chunk).contains(&bottom)
+    };
+    assert!(!is_grown(2.0));
+    assert!(is_grown(5.0));
 }
 
 #[test]

@@ -86,7 +86,7 @@ fn in_rain() -> Sim {
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
     open_above(&mut sim, feet);
-    let rain = |t: f64| Weather::new(1, t).at(sim.player.pos).rain;
+    let rain = |t: f64| Weather::new(sim.world.seed(), t).at(sim.player.pos).rain;
     let hours = (0..).map(|h| f64::from(h) / 24.0 * DAY);
     sim.time = hours.into_iter().find(|&t| rain(t) > 0.9 && rain(t + 20.0) > 0.9).expect("it rains");
     sim

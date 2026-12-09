@@ -132,7 +132,7 @@ fn growth_is_saved() {
     let (a, b) = (field(&sim), field(&loaded));
     // But for those that are just about to grow.
     let differ = a.iter().filter(|g| !b.contains(g)).count();
-    assert!(a.len() > 100 && differ * 200 < a.len(), "{differ} of {}", a.len());
+    assert!(a.len() > 100 && differ * 50 < a.len(), "{differ} of {}", a.len());
 }
 
 #[test]

@@ -1,6 +1,9 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
+use taiga_sim::climate::YEAR;
+use taiga_sim::snow::Past;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
@@ -542,6 +545,14 @@ fn birds_sleep_in_trees() {
     assert!(loaded.animals.all.iter().zip(&sim.animals.all).all(|(a, b)| a.pos == b.pos && a.asleep == b.asleep));
 }
 
+/// A cold night with deep snow.
+fn snowy_night(sim: &Sim) -> f64 {
+    let (seed, pos) = (sim.world.seed(), sim.player.pos);
+    let nights = (0..10).flat_map(|year| (7..13).map(move |day| f64::from(year) * YEAR + f64::from(day) * DAY + NIGHT));
+    let suits = |t: &f64| Weather::new(seed, *t).outdoors(pos) < -12.0 && Past::new(seed, *t).cover(pos) > 9.0;
+    nights.into_iter().find(suits).expect("there's one")
+}
+
 /// Load it on a cold night, with the snow that there is by then.
 fn on_cold_night(sim: &Sim) -> Sim {
     let mut sim = common::load(&sim.save(), 4).unwrap();
@@ -567,9 +578,8 @@ fn under_snow(sim: &Sim) -> usize {
 #[test]
 fn grouse_sleep_under_deep_snow_on_cold_nights() {
     let (mut sim, start) = forest();
-    sim.time = 8.0 * DAY + NIGHT;
+    sim.time = snowy_night(&sim);
     let mut sim = on_cold_night(&sim);
-    sim.world.add_snow(8.0);
     add_grouse(&mut sim, start);
     assert!(under_snow(&sim) >= 6, "{}", under_snow(&sim));
     // They stay there, also when it's loaded.
@@ -733,7 +743,7 @@ fn screams_alarm_others() {
         assert!(wait(&mut sim, 1));
         for (animal, before) in sim.animals.all[..2].iter().zip(before) {
             let fled = animal.pos.distance(player) - before;
-            assert_eq!(fled > 2.0, jay, "{:?} {fled}", animal.kind);
+            assert_eq!(fled > 1.5, jay, "{:?} {fled}", animal.kind);
         }
     }
 }

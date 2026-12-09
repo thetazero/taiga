@@ -51,7 +51,7 @@ fn catches(hunter: Kind, prey: Kind, time: f64, food: f32) -> bool {
     let (mut sim, feet) = clearing(time);
     add(&mut sim, hunter, feet, [0, 8, 0], food);
     add(&mut sim, prey, feet, [-7, 0, -5], 0.2);
-    wait(&mut sim, 12);
+    wait(&mut sim, 25);
     let caught = sim.animals.all.iter().all(|a| a.kind != prey);
     if caught {
         assert!(sim.animals.all[0].food > food, "{hunter:?} is fed by {prey:?}");

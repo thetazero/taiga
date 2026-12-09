@@ -1,6 +1,5 @@
 use glam::{IVec3, Vec3};
-use std::sync::Arc;
-use taiga_sim::climate::YEAR;
+use std::sync::{Arc, OnceLock};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::{Block, DAY, Land, Sim, made};
 
@@ -28,22 +27,20 @@ pub fn lake() -> IVec3 {
     IVec3::new(made::LAKES / 2, WATER_LEVEL, made::LAKES / 2)
 }
 
-/// The top of the water by the shore of that lake, where it's a few blocks deep.
+/// The top of the water by the shore of a lake, where it's three blocks deep. Of the lakes, it's one whose ice gets thick in
+/// the first winter.
 pub fn shallows() -> IVec3 {
-    lake() - IVec3::X * (made::LAKE as i32 - 8)
-}
-
-/// The first year in which the ice in those `shallows` gets thick. Returns how many days there are before it.
-pub fn icy_year() -> f64 {
-    let p = shallows();
-    let is_icy = |days: &f64| {
+    static FOUND: OnceLock<IVec3> = OnceLock::new();
+    let shore = |i: i32| lake() - IVec3::X * (made::LAKE as i32 - 8) + IVec3::Z * made::LAKES * i;
+    let ice = |p: IVec3, day: f64| {
         let mut sim = new(1);
-        (sim.time, sim.player.pos) = ((days + 12.0) * DAY, p.as_vec3() + Vec3::Y);
+        (sim.time, sim.player.pos) = (day * DAY, p.as_vec3() + Vec3::Y);
         let mut sim = load(&sim.save(), 1).expect("it was just saved");
         sim.world.prepare(p.x, p.z);
-        sim.world.at(p) == Some(Block::ThickIce)
+        sim.world.at(p)
     };
-    (0..30).map(|year| f64::from(year) * YEAR / DAY).find(is_icy).expect("some winter is cold")
+    let is_icy = |p: &IVec3| ice(*p, 12.0) == Some(Block::ThickIce) && ice(*p, 8.0).is_some_and(Block::is_ice);
+    *FOUND.get_or_init(|| (0..40).map(shore).find(is_icy).expect("one is cold"))
 }
 
 /// What to dig out for a canal, from one corner to the other: out of the west side of the river, and back in farther down.

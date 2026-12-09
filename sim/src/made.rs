@@ -144,7 +144,9 @@ fn valleys(x: i32, z: i32) -> Option<i32> {
 fn height_at(x: i32, z: i32) -> i32 {
     let shore = from_lake(x, z);
     if shore < 0.0 {
-        return WATER_LEVEL - 1 - (-shore / 2.0).min(11.0) as i32;
+        // There's a shelf along the shore.
+        let deep = (-shore / 2.0).min(2.0) + ((-shore - 14.0) / 2.0).clamp(0.0, 9.0);
+        return WATER_LEVEL - 1 - deep as i32;
     }
     if let Some(y) = valleys(x, z) {
         return y;
