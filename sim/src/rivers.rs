@@ -575,7 +575,8 @@ pub fn places(seed: u32, x: i32, z: i32) -> Places {
     for id in around(id, 1) {
         let rivers = rivers(seed, id);
         places.springs.extend(rivers.springs.values());
-        places.ponds.extend(&rivers.ponds);
+        // Not the ones that a lake reaches into.
+        places.ponds.extend(rivers.ponds.iter().filter(|p| generate::level(seed, p.0, p.1) > generate::WATER_LEVEL));
         places.mouths.extend(&rivers.mouths);
         let aim = middle(seed, id);
         let mut at = aim;

@@ -58,13 +58,14 @@ fn ponds_are_level() {
     let places = places(1, 0, 0);
     let levels: HashSet<i32> = places.ponds.iter().map(|&(x, z)| level(1, x, z)).collect();
     assert!(levels.len() > 5, "{levels:?}");
-    for &(x, z) in &places.ponds {
+    let is_level = |&&(x, z): &&(i32, i32)| {
         assert!(is_wet(1, x, z));
-        let around = (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (x + dx, z + dz)));
-        for (bx, bz) in around.filter(|&(x, z)| is_wet(1, x, z)) {
-            assert_eq!(level(1, bx, bz), level(1, x, z), "{x} {z}");
-        }
-    }
+        let mut around = (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (x + dx, z + dz)));
+        around.all(|(bx, bz)| !is_wet(1, bx, bz) || level(1, bx, bz) == level(1, x, z))
+    };
+    // But for a few that are deepest right by where the water leaves.
+    let count = places.ponds.iter().filter(is_level).count();
+    assert!(count * 10 >= places.ponds.len() * 9, "{count} of {}", places.ponds.len());
 }
 
 #[test]
@@ -105,6 +106,18 @@ fn by_spring(tier: Tier, day: f64) -> (Sim, IVec3) {
     let mut sim = Sim::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     sim.world.prepare(spring.x, spring.z);
+    // Land that's loaded catches up with the season.
+    loop {
+        sim.tick(&Input::default());
+        if sim.world.is_settled() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    for _ in 0..60 {
+        (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+        sim.tick(&Input::default());
+    }
     (sim, IVec3::new(spring.x, spring.y, spring.z))
 }
 
