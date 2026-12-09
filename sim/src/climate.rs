@@ -100,6 +100,12 @@ pub fn winteriness(time: f64) -> f32 {
     smoothstep(4.5, 7.0, day) - smoothstep(11.5, 13.0, day)
 }
 
+/// Whether the sun is down.
+pub fn is_night(time: f64) -> bool {
+    let (hour, winter) = ((time.rem_euclid(DAY) / DAY * 24.0) as f32, winteriness(time));
+    !(6.0 + 2.5 * winter..20.0 - 2.5 * winter).contains(&hour)
+}
+
 /// How much leaves have turned, 0 to 1.
 pub fn leaf_turn(time: f64) -> f32 {
     let day = day_of_year(time);

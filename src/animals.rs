@@ -23,9 +23,15 @@ const SCALES: u8 = FUR[10];
 const FIN: u8 = FUR[11];
 const BEAVER: u8 = FUR[12];
 const PADDLE: u8 = FUR[13];
+const OWL: u8 = FUR[14];
+const EAGLE: u8 = FUR[15];
+const BEAK: u8 = FUR[16];
 
 /// How far back a beaver's tail starts, in sixteenths of a block.
 const TAIL: f32 = 8.5;
+
+/// How far forward an owl leans as it flies, in radians.
+const OWL_LEANS: f32 = 0.8;
 
 /// How far back the tail of a fish starts to bend, in sixteenths of a block.
 const BENDS: f32 = 1.5;
@@ -275,6 +281,50 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (2.2, 2.0, 3.2, 3.6),
             DARK,
         ),
+        Kind::Owl => (
+            const {
+                &[
+                    // Upright.
+                    part([-2.6, 1.6, -2.0], [2.6, 8.5, 2.2], OWL),
+                    part([-2.0, 2.0, -2.5], [2.0, 8.0, -1.9], PALE),
+                    part([-3.0, 8.0, -2.6], [3.0, 13.0, 2.2], OWL),
+                    // The face.
+                    part([-2.6, 8.5, -3.0], [2.6, 12.4, -2.5], PALE),
+                    part([-0.4, 9.2, -3.7], [0.4, 10.3, -2.9], BEAK),
+                    part([-0.3, 10.3, -3.1], [0.3, 12.6, -2.7], OWL),
+                    part([-2.1, 10.2, -3.15], [-0.6, 11.7, -2.9], BEAK),
+                    part([0.6, 10.2, -3.15], [2.1, 11.7, -2.9], BEAK),
+                    part([-1.65, 10.6, -3.25], [-1.0, 11.3, -3.0], DARK),
+                    part([1.0, 10.6, -3.25], [1.65, 11.3, -3.0], DARK),
+                    // Tufts.
+                    part([-2.8, 13.0, -2.0], [-1.5, 14.6, -1.2], DARK),
+                    part([1.5, 13.0, -2.0], [2.8, 14.6, -1.2], DARK),
+                    // The tail.
+                    part([-1.8, 0.6, 1.6], [1.8, 3.6, 3.0], OWL),
+                ]
+            },
+            (1.8, 1.1, 1.3, 0.0),
+            PALE,
+        ),
+        Kind::Eagle => (
+            const {
+                &[
+                    part([-2.8, 2.6, -3.0], [2.8, 8.4, 3.4], EAGLE),
+                    part([-2.3, 4.4, -4.2], [2.3, 9.6, -2.0], EAGLE),
+                    // The pale head.
+                    part([-1.7, 8.6, -5.0], [1.7, 12.2, -1.6], PALE),
+                    part([-1.8, 11.0, -5.1], [1.8, 11.5, -3.2], EAGLE),
+                    part([-0.6, 9.5, -7.0], [0.6, 11.0, -5.0], BEAK),
+                    part([-0.45, 8.8, -7.3], [0.45, 10.2, -6.6], BEAK),
+                    part([-1.8, 10.2, -4.4], [1.8, 10.9, -3.7], DARK),
+                    // The white tail.
+                    part([-2.2, 2.8, 3.2], [2.2, 4.4, 5.0], EAGLE),
+                    part([-2.8, 2.9, 5.0], [2.8, 4.0, 8.0], PALE),
+                ]
+            },
+            (2.8, 1.2, 1.5, 0.0),
+            BEAK,
+        ),
     }
 }
 
@@ -286,14 +336,30 @@ struct Wing {
     height: f32,
     layer: u8,
     tip: u8,
+    /// How fast it beats.
+    beats: f32,
 }
 
 fn wing(kind: Kind) -> Option<Wing> {
     match kind {
-        Kind::Grouse => {
-            Some(Wing { span: 8.0, thick: 0.6, along: (-2.6, 2.4), height: 5.6, layer: PLUMAGE, tip: DARK })
+        Kind::Grouse => Some(Wing {
+            span: 8.0,
+            thick: 0.6,
+            along: (-2.6, 2.4),
+            height: 5.6,
+            layer: PLUMAGE,
+            tip: DARK,
+            beats: 26.0,
+        }),
+        Kind::Jay => {
+            Some(Wing { span: 5.5, thick: 0.5, along: (-1.6, 1.6), height: 3.8, layer: WOLF, tip: RUST, beats: 26.0 })
         }
-        Kind::Jay => Some(Wing { span: 5.5, thick: 0.5, along: (-1.6, 1.6), height: 3.8, layer: WOLF, tip: RUST }),
+        Kind::Owl => {
+            Some(Wing { span: 13.0, thick: 0.6, along: (-2.6, 3.2), height: 8.0, layer: OWL, tip: DARK, beats: 12.0 })
+        }
+        Kind::Eagle => {
+            Some(Wing { span: 18.0, thick: 0.7, along: (-3.4, 3.2), height: 7.6, layer: EAGLE, tip: DARK, beats: 8.0 })
+        }
         _ => None,
     }
 }
@@ -320,6 +386,8 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Wolf => (4.2, 9.0),
         Kind::Bear => (7.0, 13.5),
         Kind::Beaver => (4.7, 5.0),
+        Kind::Owl => (2.6, 6.0),
+        Kind::Eagle => (2.8, 5.5),
     }
 }
 
@@ -336,6 +404,8 @@ fn lies(kind: Kind) -> f32 {
         Kind::Wolf => 5.3,
         Kind::Bear => 7.0,
         Kind::Beaver => 1.0,
+        Kind::Owl => 1.2,
+        Kind::Eagle => 1.8,
     }
 }
 
@@ -351,6 +421,8 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         | (Kind::Grouse, 6)
         | (Kind::Jay, 5)
         | (Kind::Beaver, 7)
+        | (Kind::Owl, 6..=9)
+        | (Kind::Eagle, 6)
         | (Kind::Wolf, 7 | 8)
         | (Kind::Bear, 10 | 11) => None,
         (Kind::Hare, 1) => down(2.3),
@@ -368,6 +440,8 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Wolf, 2..=8) => down(4.0),
         (Kind::Wolf, 9 | 10) => down(2.4),
         (Kind::Bear, 5..=9) => down(5.5),
+        (Kind::Owl, 2..=11) => down(0.8),
+        (Kind::Eagle, 2..=5) => down(1.6),
         (Kind::Beaver, 3..=9) => down(1.2),
         _ => down(0.0),
     }
@@ -407,6 +481,8 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Wolf => 2..=8,
         Kind::Bear => 5..=11,
         Kind::Beaver => 3..=9,
+        Kind::Owl => 2..=11,
+        Kind::Eagle => 2..=6,
     }
 }
 
@@ -427,7 +503,7 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
     if kind != Kind::Bear {
         let trunk = match kind {
             Kind::Hare | Kind::Deer => i == 0,
-            Kind::Rat | Kind::Jay => i <= 1,
+            Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle => i <= 1,
             Kind::Beaver | Kind::Grouse => i <= 2,
             Kind::Chipmunk => i <= 6,
             Kind::Wolf => matches!(i, 0 | 1 | 11),
@@ -492,7 +568,10 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
     let ground = pos.with_y(on_snow(sim, pos));
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
-    let turn = turn * Mat3::from_rotation_z(roll * side);
+    let level = turn * Mat3::from_rotation_z(roll * side);
+    // An owl sits upright, but doesn't fly like that.
+    let leans = if flying && animal.kind == Kind::Owl { OWL_LEANS } else { 0.0 };
+    let turn = level * Mat3::from_rotation_x(-leans);
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
     // A bear's legs follow, less.
     let (thick, aside) = match animal.kind {
@@ -526,14 +605,16 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
     }
     if let Some(wing) = wing(animal.kind) {
-        let beat = ((animal.airborne + TICK * t) * 26.0).sin() * 0.8 + 0.15;
+        let beat = ((animal.airborne + TICK * t) * wing.beats).sin() * 0.8 + 0.15;
         for side in [-1.0, 1.0] {
             let shoulder = Vec3::new(side * (half - 0.4), wing.height, 0.0) / 16.0;
             // Out to the side, or folded.
             let mut add = |(x, x2): (f32, f32), (y, y2): (f32, f32), (z, z2): (f32, f32), layer, angle: f32| {
                 let (min, max) = ([x.min(x2), y, z], [x.max(x2), y2, z2]);
                 let turned = Mat3::from_rotation_z(angle);
-                add_box(out, scale(min), scale(max), layer, light, |p| pos - lower + turn * (shoulder + turned * p));
+                add_box(out, scale(min), scale(max), layer, light, |p| {
+                    pos - lower + turn * shoulder + level * (turned * p)
+                });
             };
             let (from, to) = wing.along;
             if flying {
