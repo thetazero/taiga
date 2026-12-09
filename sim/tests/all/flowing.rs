@@ -289,3 +289,30 @@ fn fish_look_for_deeper_water_when_it_drains() {
     assert!(left >= 4, "{left}");
     assert_eq!(left, sim.animals.all.len());
 }
+
+#[test]
+fn bears_come_to_the_salmon_run_and_catch_them() {
+    for (day, runs) in [(4.5, true), (2.5, false)] {
+        let mut sim = by_river(day);
+        let (x, z) = (river_x(-52), -52);
+        // Out of their way.
+        let player = sim.player.pos + Vec3::Y * 40.0;
+        for dz in -4..4 {
+            let top = level(&sim, x, z + dz);
+            sim.animals.all.push(Animal::at(Kind::Salmon, Vec3::new(x as f32 + 0.5, top - 0.7, (z + dz) as f32 + 0.5)));
+        }
+        let mut bear = Animal::at(Kind::Bear, sim.world.prepare(x + 35, z));
+        // It's as fat as they usually are then.
+        bear.food = 0.96;
+        sim.animals.all.push(bear);
+        let mut closest = f32::MAX;
+        for _ in 0..90 * 60 {
+            (sim.player.pos, sim.player.velocity) = (player, Vec3::ZERO);
+            run(&mut sim, 1.0 / 60.0);
+            let bear = sim.animals.all.iter().find(|a| a.kind == Kind::Bear).unwrap();
+            closest = closest.min((bear.pos.x - river_x(bear.pos.z as i32) as f32).abs());
+        }
+        let left = sim.animals.all.iter().filter(|a| a.kind == Kind::Salmon).count();
+        assert_eq!((closest < 6.0, left < 8), (runs, runs), "day {day}: {closest} {left}");
+    }
+}

@@ -51,6 +51,11 @@ pub(crate) fn set_off_at(time: f64) -> bool {
     (RUN.0..SET_OFF).contains(&(time.rem_euclid(YEAR) / DAY))
 }
 
+/// Whether one is up a river, if it's in water: higher than the big lakes.
+pub(crate) fn is_up(land: &Land, p: Vec2) -> bool {
+    land.level(p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL
+}
+
 /// How far a point is from a river.
 fn away(stretch: &Stretch, p: Vec2) -> f32 {
     let (a, b) = (stretch.from, stretch.to);
@@ -110,7 +115,7 @@ fn way(land: &Land, p: Vec2, up: bool, pick: f32) -> Option<Vec2> {
 
 /// Whether one is in a river, that it has to get back down from once the run is over.
 pub(crate) fn in_river(land: &Land, p: Vec2) -> bool {
-    land.level(p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL && way(land, p, false, 0.0).is_some()
+    is_up(land, p) && way(land, p, false, 0.0).is_some()
 }
 
 /// Where one that's far from the player gets in a step.

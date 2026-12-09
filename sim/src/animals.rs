@@ -7,7 +7,7 @@ use crate::body::{Body, GAP, STEP};
 use crate::burrows::Burrow;
 use crate::climate::{Season, season};
 use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, TREE};
-use crate::ecology::{appetite, bear_is_desperate, feast, would_hunt};
+use crate::ecology::{appetite, bear_is_desperate, feast, would_fish, would_hunt};
 use crate::fish;
 use crate::food::{Batch, Holder};
 use crate::forage::Plant;
@@ -19,6 +19,7 @@ use crate::lodges::Den;
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
+use crate::salmon;
 use crate::species::Food;
 use crate::young::Life;
 use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
@@ -48,6 +49,9 @@ pub(crate) const SEES_PREY: f32 = 26.0;
 const SHUNS_PLAYER: f32 = 30.0;
 const PREY_BITE: f32 = 16.0;
 const BEAR_PREY_BITE: f32 = 25.0;
+/// How near salmon a bear stays while they run, in blocks, and how fast it walks there, in blocks per second.
+const BY_SALMON: f32 = 10.0;
+const WALKS_TO_SALMON: f32 = 2.5;
 const SHARES: f32 = 16.0;
 /// Animals farther than this from the player aren't simulated closely, and closer than that they are.
 const GONE: f32 = 90.0;
@@ -866,12 +870,16 @@ impl Sim {
         let prey_of = |hunter: Kind| -> Vec<_> {
             let hunted = prey.iter().copied().filter(|p| self.animals.all[p.0].kind.is_hunted_by(hunter));
             let in_reach = |p: &(usize, Vec3)| {
-                hunter.swims() || !self.animals.all[p.0].kind.swims() || self.world.is_in_shallows(p.1)
+                let kind = self.animals.all[p.0].kind;
+                let runs = || salmon::run_at(self.time) && salmon::is_up(&self.world.land, p.1.xz());
+                hunter.swims() || !kind.swims() || self.world.is_in_shallows(p.1) && (hunter != Kind::Bear || runs())
             };
             hunted.filter(in_reach).collect()
         };
-        let [game, deer, for_owls, for_eagles, for_pike] =
+        let [game, for_bears, for_owls, for_eagles, for_pike] =
             [Kind::Wolf, Kind::Bear, Kind::Owl, Kind::Eagle, Kind::Pike].map(prey_of);
+        let (salmon, deer): (Vec<_>, Vec<_>) =
+            for_bears.into_iter().partition(|p| self.animals.all[p.0].kind == Kind::Salmon);
         // Owls aren't heard coming.
         let eagles = self.animals.living().filter(|a| a.kind == Kind::Eagle && a.airborne > 0.0).map(|a| a.pos);
         let feared_by_small: Vec<_> = feared.iter().copied().chain(eagles).collect();
@@ -895,7 +903,8 @@ impl Sim {
             } else if animal.fights() {
                 let walked = animal.walked;
                 if animal.kind == Kind::Bear {
-                    bitten.extend(self.tick_bear(animal, hunting, noise, &deer).map(|i| (i, Kind::Bear, animal.life)));
+                    let bites = self.tick_bear(animal, hunting, noise, &deer, &salmon);
+                    bitten.extend(bites.map(|i| (i, Kind::Bear, animal.life)));
                 } else {
                     let bites = self.tick_wolf(animal, hunting, noise, &wolves, &game);
                     bitten.extend(bites.map(|i| (i, Kind::Wolf, animal.life)));
@@ -1217,7 +1226,14 @@ impl Sim {
     }
 
     /// Returns which prey it bit, if it did.
-    fn tick_bear(&mut self, bear: &mut Animal, hunting: bool, noise: f32, deer: &[(usize, Vec3)]) -> Option<usize> {
+    fn tick_bear(
+        &mut self,
+        bear: &mut Animal,
+        hunting: bool,
+        noise: f32,
+        deer: &[(usize, Vec3)],
+        salmon: &[(usize, Vec3)],
+    ) -> Option<usize> {
         let player = self.player.pos;
         let distance = bear.pos.distance(player);
         let speed = bear.speed();
@@ -1260,6 +1276,9 @@ impl Sim {
             let tired = bear.food > RESTLESS && bear.kind.sleeps(self.hour(), bear.habit);
             let hungry = !bear.hibernating && !gives_up && would_hunt(bear.kind, bear.food, self.time);
             let prey = if hungry && (desperate || !tired && !sees) { self.prey_for(bear, deer) } else { None };
+            let awake = !bear.hibernating && !gives_up && !tired && !sees;
+            let fishes = awake && would_fish(bear.food, self.time);
+            let prey = if fishes { self.prey_for(bear, salmon) } else { None }.or(prey);
             if desperate || prey.is_some() {
                 // It may have woken up in its den.
                 if distance > BEAR_WARNS
@@ -1278,6 +1297,19 @@ impl Sim {
                 self.speak(bear, distance);
                 bear.turn_to(player - bear.pos);
                 bear.step(&self.world, Vec3::ZERO, false);
+                return None;
+            }
+            let distance = |p: Vec3| p.distance(bear.middle());
+            let nearest = salmon.iter().map(|s| s.1).min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
+            // Not to where a fire or the player keeps it from fishing.
+            let kept_off =
+                |p: Vec3| p.distance(player) < BEAR_WARNS || self.burning().any(|f| f.distance(p) < FEARS_FIRE);
+            if let Some(to) = nearest.filter(|&p| awake && distance(p) > BY_SALMON && !kept_off(p)) {
+                let wanted = match self.turn_out(bear, speed) {
+                    Some(wanted) => wanted,
+                    None => bear.walk_around(to - bear.middle(), WALKS_TO_SALMON),
+                };
+                bear.step(&self.world, wanted, true);
                 return None;
             }
         }

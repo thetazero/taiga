@@ -222,8 +222,8 @@ const JAY: Species = Species {
 };
 
 const BEAR: Species = Species {
-    // It doesn't bother with hares. A deer feeds it less than it does wolves.
-    eats: &[Food::Berries, prey(Kind::Deer, 0.4), Food::Greens, Food::Crops, Food::Player],
+    // It doesn't bother with hares. A deer feeds it less than it does wolves. Salmon it only gets at while they run.
+    eats: &[Food::Berries, prey(Kind::Salmon, 0.05), prey(Kind::Deer, 0.4), Food::Greens, Food::Crops, Food::Player],
     needs: 1.5,
     endures: 6.0,
     fasts: true,
