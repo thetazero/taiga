@@ -23,6 +23,8 @@ fn sunken(time: f64, ground: Block, depth: i32) -> (Sim, IVec3) {
     let mut sim = Sim::new(1, 3);
     sim.animals.spawning = false;
     sim.collapses = false;
+    // It may be dug into a river.
+    sim.flows = false;
     sim.time = time;
     let feet = sim.player.pos.floor().as_ivec3() - IVec3::Y * depth;
     for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {

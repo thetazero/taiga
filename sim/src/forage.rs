@@ -5,7 +5,7 @@ use crate::ecology::{AREA, PLANT_REGROWS, TREE_REGROWS};
 use crate::generate::{self, Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::hash01;
-use crate::{Block, DAY, World, grass};
+use crate::{Block, DAY, Land, World, grass};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 
@@ -22,18 +22,22 @@ impl Block {
 }
 
 /// Whether something that animals eat grows in a column, trees aside.
-pub(crate) fn grows(seed: u32, x: i32, z: i32) -> bool {
-    let (y, ground) = generate::top(seed, x, z);
-    let plant = || generate::plant(seed, x, z, (ground, y), false);
-    !generate::is_wet(seed, x, z)
+pub(crate) fn grows(land: &Land, x: i32, z: i32) -> bool {
+    let (y, ground) = land.top(x, z);
+    let plant = || generate::plant(land.seed, x, z, (ground, y), false);
+    !land.is_wet(x, z)
         && (ground.is_grazed()
-            || (ground == Block::Grass && grass::grows(seed, x, z))
+            || (ground == Block::Grass && grass::grows(land.seed, x, z))
             || plant().is_some_and(Block::is_browsed))
 }
 
 /// The tree in a tree cell, if animals eat its bark.
-pub(crate) fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
-    generate::tree(seed, cell_x, cell_z).filter(|t| !matches!(t.species, Species::Spruce | Species::Dead))
+pub(crate) fn tree(land: &Land, cell_x: i32, cell_z: i32) -> Option<Tree> {
+    land.tree(cell_x, cell_z).filter(has_bark)
+}
+
+fn has_bark(tree: &Tree) -> bool {
+    !matches!(tree.species, Species::Spruce | Species::Dead)
 }
 
 /// How far off animals find something to eat, in blocks, and up or down.
@@ -169,7 +173,7 @@ impl World {
         let cells = |o: i32| o.div_euclid(TREE_CELL)..(o + SIZE).div_euclid(TREE_CELL);
         let trees = cells(corner.x).flat_map(|x| cells(corner.z).map(move |z| (x, z)));
         let trees: Vec<_> = trees
-            .filter_map(|(x, z)| tree(seed, x, z))
+            .filter_map(|(x, z)| tree(&self.land, x, z))
             .map(|t| {
                 let p = IVec3::new(t.x, t.y + 1, t.z);
                 Growth { p, block: t.species.log(), rank: rank(p) }
@@ -180,6 +184,20 @@ impl World {
         self.forage.stripped.insert(pos, stripped);
         self.forage.plants.insert(pos, plants);
         self.forage.trees.insert(pos, trees);
+    }
+
+    /// A tree grew here, which animals may eat the bark of.
+    pub(crate) fn forage_on(&mut self, tree: &Tree) {
+        let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+        let pos = ChunkPos::of_block(p.x, p.z);
+        let is_eaten = has_bark(tree);
+        let growth = Growth { p, block: tree.species.log(), rank: hash01(self.seed() ^ 0xEA7, p.x, p.z) };
+        let trees = self.forage.trees.entry(pos).or_default();
+        trees.retain(|g| (g.p.x, g.p.z) != (p.x, p.z));
+        if is_eaten {
+            trees.push(growth);
+        }
+        self.set_stripped(p, is_eaten && self.forage.is_eaten(&growth, true));
     }
 
     /// Let what animals ate far away go missing, and what had the time grow back, a few chunks at a time.
@@ -359,7 +377,9 @@ impl World {
     /// Take the bark off a birch, as if an animal had eaten it. `p` is where it's seen to be missing. Returns whether
     /// there was any.
     pub(crate) fn peel(&mut self, p: IVec3) -> bool {
-        let Some(tree) = self.tree_at(p).filter(|t| matches!(t.species, Species::Birch)) else { return false };
+        let Some(tree) = self.tree_at(p).filter(|t| matches!(t.species, Species::Birch | Species::YoungBirch)) else {
+            return false;
+        };
         let bottom = IVec3::new(tree.x, tree.y + 1, tree.z);
         if p.y > bottom.y + 1 || self.buried(p) == 8 || self.forage.is_stripped(bottom) {
             return false;

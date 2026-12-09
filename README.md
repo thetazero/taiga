@@ -28,6 +28,7 @@ Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` 
 | Q | Throw one of what's in hand, or with Ctrl, all of it |
 | M | Map. Click to place a waypoint, or on a mark to remove it. Drag to look around, and scroll to zoom |
 | T | Thermal vision, on or off |
+| R | Flow view of water, on or off |
 | G | Stress view, on or off: gray blocks carry nothing, then they're green, yellow, and red when about to fall |
 | Esc | Pause, or go back to the main menu from there |
 | F11 | Full screen |

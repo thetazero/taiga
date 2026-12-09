@@ -9,6 +9,7 @@ use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::hash::{HashMap, HashSet};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::{self, CROSS, Hung, Part};
+use taiga_sim::water::FULL;
 use taiga_sim::{Block, Chunk, ChunkPos, Notch, World};
 
 #[repr(C)]
@@ -53,6 +54,8 @@ pub struct Neighborhood {
     chunks: [Arc<Chunk>; 9],
     /// Layers of snow around what stands in it.
     buried: HashMap<IVec3, u8>,
+    /// How full the topmost blocks of water are, in sixteenths, unless it's as usual. Also right around it.
+    fills: HashMap<IVec3, u8>,
     /// What's been cut out of trees.
     notches: HashMap<IVec3, Notch>,
     /// Logs whose bark animals ate.
@@ -75,6 +78,7 @@ impl Neighborhood {
             pos,
             chunks: chunks.try_into().ok()?,
             buried: world.buried_in(pos),
+            fills: world.fills_around(pos),
             notches: world.notches_in(pos),
             stripped: world.stripped_in(pos),
         })
@@ -88,7 +92,7 @@ impl Neighborhood {
                 let top = blocks.tops[Padded::column(IVec3::new(x, 0, z)) as usize];
                 // Small things stand on top of the highest solid block; grass is two blocks high, and
                 // snow can be deeper than what stands in it.
-                for y in 0..=(top + 3).max(self.chunks[4].level(x, z)).min(HEIGHT - 1) {
+                for y in 0..=(top + 3).max(self.chunks[4].water_top(x, z)).min(HEIGHT - 1) {
                     let p = IVec3::new(x, y, z);
                     let block = blocks.get(p);
                     if block != Block::Air {
@@ -133,6 +137,7 @@ pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
         pos: ChunkPos::new(0, 0),
         chunks,
         buried: HashMap::default(),
+        fills: HashMap::default(),
         notches: HashMap::default(),
         stripped: HashSet::default(),
     }
@@ -169,6 +174,8 @@ struct Padded {
     tops: Vec<i32>,
     shade: Vec<i32>,
     light: Light,
+    /// As in `Neighborhood`, but relative to the chunk.
+    fills: HashMap<IVec3, u8>,
 }
 
 impl Padded {
@@ -177,6 +184,8 @@ impl Padded {
     fn new(around: &Neighborhood) -> Self {
         let mut blocks = Vec::with_capacity((Self::WIDTH * Self::WIDTH * HEIGHT) as usize);
         let (mut tops, mut shade) = (Vec::new(), Vec::new());
+        let origin = IVec3::new(around.pos.x * SIZE, 0, around.pos.z * SIZE);
+        let fills = around.fills.iter().map(|(p, &fill)| (p - origin, fill)).collect();
         for x in -1..=SIZE {
             for z in -1..=SIZE {
                 let index = (x.div_euclid(SIZE) + 1) * 3 + z.div_euclid(SIZE) + 1;
@@ -190,7 +199,7 @@ impl Padded {
                 shade.push((0..=top).rev().find(|&y| chunk.get(x, y, z).blocks_light()).unwrap_or(0));
             }
         }
-        Self { blocks, tops, shade, light: Light::new(&around.chunks) }
+        Self { blocks, tops, shade, light: Light::new(&around.chunks), fills }
     }
 
     /// Nothing but a block, and those under and over it.
@@ -200,7 +209,7 @@ impl Padded {
         for (y, block) in (p.y - 1..).zip(column).filter(|(y, _)| (0..HEIGHT).contains(y)) {
             blocks[(Self::column(p) * HEIGHT + y) as usize] = block;
         }
-        Self { blocks, tops: vec![0; area], shade: vec![0; area], light: Light::default() }
+        Self { blocks, tops: vec![0; area], shade: vec![0; area], light: Light::default(), fills: HashMap::default() }
     }
 
     fn column(p: IVec3) -> i32 {
@@ -236,6 +245,34 @@ pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
 fn is_surface(blocks: &Padded, p: IVec3) -> bool {
     let above = blocks.get(p + IVec3::Y);
     blocks.get(p).is_water() && !above.is_water() && !above.is_ice()
+}
+
+/// How high the water in a cell is at a corner, 0 to 1. It slopes between cells.
+fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
+    let (mut sum, mut count) = (0.0, 0.0);
+    for x in [0, corner.x] {
+        for z in [0, corner.z] {
+            let q = p + IVec3::new(x, 0, z);
+            // Not around a corner.
+            let sides = [p + IVec3::X * x, p + IVec3::Z * z];
+            if sides.iter().all(|&side| side != q && blocks.get(side).is_opaque()) {
+                continue;
+            }
+            let height = if is_surface(blocks, q) {
+                blocks.fills.get(&q).map_or(FULL, |&fill| f32::from(fill) / 16.0)
+            } else if blocks.get(q).is_water() {
+                return 1.0;
+            } else if !blocks.get(q).is_opaque() && blocks.get(q - IVec3::Y).is_water() {
+                // It runs over an edge.
+                0.4 * blocks.fills.get(&p).map_or(FULL, |&fill| f32::from(fill) / 16.0)
+            } else {
+                continue;
+            };
+            sum += height;
+            count += 1.0;
+        }
+    }
+    sum / count
 }
 
 fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block: Block, buried: u8) {
@@ -287,6 +324,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         let front = blocks.get(p + out);
         // Where it's a step down to other water, that's a bit lower than its block.
         let steps = is_water && out.y == 0 && is_surface(blocks, p + out) && !is_surface(blocks, p);
+        // And where it runs over an edge, down to whatever is below that.
+        let falls = is_water && out.y == 0 && !front.is_water() && !front.is_opaque();
+        let lowest = if falls { (1..p.y).find(|&y| blocks.get(p + out - IVec3::Y * y) != Block::Air) } else { None };
+        let into = lowest.filter(|&y| blocks.get(p + out - IVec3::Y * y).is_water());
         if front.is_opaque() || (is_water && front.is_water() && !steps) {
             continue;
         }
@@ -303,11 +344,20 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             let mut pos = center + (out + right * r + up * u).as_vec3() * 0.5;
             let lit = if is_water {
                 // The surface is a bit below the top of the block. Below it, water fills whole blocks.
-                if pos.y > center.y && is_surface(blocks, p) {
-                    pos -= Vec3::Y * 0.125;
+                let corner = right * r + if out.y == 0 { out } else { up * u };
+                let (is_top, is_bottom) = (pos.y > center.y, pos.y < center.y);
+                if is_top && is_surface(blocks, p) {
+                    pos.y = center.y - 0.5 + water_height(blocks, p, corner);
                 }
-                if pos.y < center.y && steps {
-                    pos += Vec3::Y * 0.875;
+                if is_bottom && steps {
+                    pos.y = center.y - 0.5 + water_height(blocks, p + out, right * r - out);
+                }
+                if falls {
+                    // Not in the side of what it runs over, which would flicker.
+                    pos += out.as_vec3() * 0.004;
+                }
+                if is_bottom && let Some(down) = into {
+                    pos.y -= down as f32 - water_height(blocks, p + out - IVec3::Y * down, right * r - out);
                 }
                 Lit { shade: face_light, level: blocks.light.get(p + out) }
             } else {
@@ -869,6 +919,7 @@ mod tests {
             pos,
             chunks,
             buried: HashMap::default(),
+            fills: HashMap::default(),
             notches: HashMap::default(),
             stripped: HashSet::default(),
         });

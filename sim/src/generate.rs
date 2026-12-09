@@ -4,8 +4,9 @@
 use crate::Block;
 use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::lakes::{self, Basin};
 use crate::noise::{fractal, hash, hash01, noise, smoothstep};
-use crate::rivers::{self, Basin, Tier};
+use crate::rivers::{self, Tier};
 use glam::IVec3;
 use std::cell::RefCell;
 
@@ -67,7 +68,9 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
     }
     let (fx, fz) = (x as f32, z as f32);
     let shore = Shore::new(seed, fx, fz);
-    let shaped = rivers::shape(seed, x, z, lie_by(seed, fx, fz, &shore), shore.basin, shore.from < 0.0);
+    let shaped = rivers::shape(seed, x, z, lie_by(seed, fx, fz, &shore), shore.basin, |bx, bz| {
+        if (bx, bz) == (x, z) { shore.from < 0.0 } else { Shore::new(seed, bx as f32, bz as f32).from < 0.0 }
+    });
     let mut height = shaped.height;
     if shaped.away > ISLAND_REACH {
         height = height.max(island(seed, fx, fz, &shore));
@@ -111,7 +114,7 @@ fn salt(seed: u32, x: i32, z: i32) -> i32 {
     if distance < 1.5 { 3 + (ragged * 2.0) as i32 } else { 2 + (ragged * 2.0) as i32 }
 }
 
-/// How far it is to the big lake in the middle of a basin.
+/// How far it is to the big lake of a basin.
 struct Shore {
     basin: Basin,
     /// From the shore, less than 0 in the lake. About 500 blocks are 1.
@@ -122,17 +125,14 @@ struct Shore {
 
 impl Shore {
     fn new(seed: u32, x: f32, z: f32) -> Self {
-        let basin = rivers::basin(seed, x, z);
-        let size = hash01(seed ^ 0x1AC, basin.id.0, basin.id.1);
-        let edge = mix(LAKES.0, LAKES.1, size) + 0.19 * fractal(seed ^ 0x1A, x / 190.0, z / 190.0, 4);
-        let edge = edge.max(0.1);
-        let from = basin.out - edge;
-        Self { basin, from, up: (from / (1.0 - edge)).clamp(0.0, 1.0) }
+        let basin = lakes::basin(seed, x, z);
+        let land = basin.shore.max(0.0);
+        Self { basin, from: basin.shore / 500.0, up: (land / (land + basin.inside).max(1.0)).powf(LOWLAND) }
     }
 }
 
-/// How far lakes reach, of the way to the edge of their basin: from the smallest to the biggest.
-const LAKES: (f32, f32) = (0.23, 0.37);
+/// How much of the land by lakes is low. At 1, it rises evenly.
+const LOWLAND: f32 = 1.5;
 /// How many have islands.
 const WITH_ISLANDS: f32 = 0.65;
 /// Islands keep this far from rivers, in blocks.
@@ -144,9 +144,19 @@ pub(crate) fn lie(seed: u32, x: f32, z: f32) -> f32 {
 }
 
 fn lie_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
+    let height = smooth_by(seed, x, z, shore);
+    if shore.from < 0.0 { height } else { lakes::shape(seed, x, z, height) }
+}
+
+/// The same, without the hollows of smaller lakes.
+pub(crate) fn lie_without_hollows(seed: u32, x: f32, z: f32) -> f32 {
+    smooth_by(seed, x, z, &Shore::new(seed, x, z))
+}
+
+fn smooth_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     // All relative to the lakes.
     if shore.from < 0.0 {
-        return WATER_LEVEL as f32 - 0.1 - 11.0 * smoothstep(0.0, -0.12, shore.from);
+        return WATER_LEVEL as f32 - 0.1 - shore.basin.deep * smoothstep(0.0, -shore.basin.deepens, shore.basin.shore);
     }
     let up = shore.up;
     let hills = fractal(seed, x / 130.0, z / 130.0, 4) * 13.0 * smoothstep(0.0, 0.2, up);
@@ -181,7 +191,7 @@ fn island(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     }
     let shape = noise(seed ^ 0x151, x / 95.0, z / 95.0) + 0.15 * fractal(seed ^ 0x152, x / 25.0, z / 25.0, 2);
     let island = smoothstep(0.28, 0.75, shape) * room;
-    WATER_LEVEL as f32 - 11.0 + 24.0 * island
+    WATER_LEVEL as f32 - shore.basin.deep + (13.0 + shore.basin.deep) * island
 }
 
 /// Ranges of mountains, 0 (lowland) to 1 (the middle of one).
@@ -433,6 +443,10 @@ pub enum Species {
     Pine,
     Larch,
     YoungSpruce,
+    /// These only ever grow from saplings.
+    YoungBirch,
+    YoungPine,
+    YoungLarch,
     /// Stunted, in bogs.
     BogSpruce,
     /// Dead: a bare trunk, or a stump.
@@ -443,10 +457,12 @@ impl Species {
     pub fn log(self) -> Block {
         match self {
             Species::Spruce => Block::SpruceLog,
-            Species::Birch => Block::ThinBirchLog,
+            Species::Birch | Species::YoungBirch => Block::ThinBirchLog,
             Species::Pine => Block::PineLog,
             Species::Larch => Block::LarchLog,
             Species::YoungSpruce | Species::BogSpruce => Block::ThinSpruceLog,
+            Species::YoungPine => Block::ThinPineLog,
+            Species::YoungLarch => Block::ThinLarchLog,
             Species::Dead => Block::DeadLog,
         }
     }
@@ -454,14 +470,40 @@ impl Species {
     pub fn leaves(self) -> Option<Block> {
         match self {
             Species::Spruce | Species::YoungSpruce | Species::BogSpruce => Some(Block::SpruceLeaves),
-            Species::Birch => Some(Block::BirchLeaves),
-            Species::Pine => Some(Block::PineLeaves),
-            Species::Larch => Some(Block::LarchLeaves),
+            Species::Birch | Species::YoungBirch => Some(Block::BirchLeaves),
+            Species::Pine | Species::YoungPine => Some(Block::PineLeaves),
+            Species::Larch | Species::YoungLarch => Some(Block::LarchLeaves),
             Species::Dead => None,
         }
     }
 }
 
+impl Species {
+    /// How high one is that stands on ground this high, if its `size` is this, up to 255.
+    pub(crate) fn height(self, size: i32, y: i32) -> i32 {
+        let height = match self {
+            // A few tower over the rest.
+            Species::Spruce => 11 + size % 9 + if size >= 200 { 5 } else { 0 },
+            Species::YoungSpruce | Species::YoungBirch | Species::YoungPine | Species::YoungLarch => 4 + size % 3,
+            Species::Birch => 9 + size % 4,
+            Species::Pine => 12 + size % 6,
+            Species::Larch => 12 + size % 6,
+            Species::BogSpruce => 3 + size % 6,
+            Species::Dead if size % 5 < 2 => 1,
+            Species::Dead => 4 + size % 6,
+        };
+        // Smaller towards where none grow.
+        match self {
+            Species::Spruce | Species::Pine | Species::Larch => {
+                let up = (y - WATER_LEVEL) as f32;
+                (height as f32 * (1.0 - 0.45 * smoothstep(TREE_LINE - 35.0, TREE_LINE - 5.0, up))) as i32
+            }
+            _ => height,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Tree {
     pub x: i32,
     /// The ground it stands on.
@@ -547,24 +589,7 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     if young && by_water(seed, x, z) {
         return None;
     }
-    let height = match species {
-        // A few tower over the rest.
-        Species::Spruce => 11 + size % 9 + if size >= 200 { 5 } else { 0 },
-        Species::YoungSpruce => 4 + size % 3,
-        Species::Birch => 9 + size % 4,
-        Species::Pine => 12 + size % 6,
-        Species::Larch => 12 + size % 6,
-        Species::BogSpruce => 3 + size % 6,
-        Species::Dead if size % 5 < 2 => 1,
-        Species::Dead => 4 + size % 6,
-    };
-    // Smaller towards where none grow.
-    let height = match species {
-        Species::Spruce | Species::Pine | Species::Larch => {
-            (height as f32 * (1.0 - 0.45 * smoothstep(TREE_LINE - 35.0, TREE_LINE - 5.0, up))) as i32
-        }
-        _ => height,
-    };
+    let height = species.height(size, y);
     Some(Tree { x, y, z, height, species })
 }
 
@@ -662,6 +687,32 @@ impl Tree {
                             _ => down % 2,
                         };
                         disk(top - down, squared, 0.4);
+                    }
+                }
+                Species::YoungBirch => {
+                    // A wisp of a crown.
+                    tip = 1;
+                    for (down, squared) in [(-1, 0), (0, 1), (1, 1), (2, 1)] {
+                        disk(top - down, squared, 0.0);
+                    }
+                }
+                Species::YoungPine => {
+                    // Bushy, but already bare at the bottom.
+                    tip = 1;
+                    for (down, squared) in [(-1, 0), (0, 1), (1, 2), (2, 1)] {
+                        disk(top - down, squared, 0.0);
+                    }
+                }
+                Species::YoungLarch => {
+                    tip = 1;
+                    disk(top + 1, 0, 0.0);
+                    disk(top, 0, 0.0);
+                    for down in 1..height - 1 {
+                        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            if hash01(seed ^ (down as u32) << 8, x + dx, z + dz) < 0.6 {
+                                put(x + dx, top - down, z + dz, leaves);
+                            }
+                        }
                     }
                 }
                 Species::BogSpruce => {

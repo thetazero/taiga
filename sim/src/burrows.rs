@@ -2,9 +2,8 @@
 //! again.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::caves::dens_near;
+use crate::chunk::SIZE;
 use crate::ecology::KNOWS_CAVE;
-use crate::generate::{self};
 use crate::{Block, ChunkPos, DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -138,10 +137,10 @@ enum Dug {
 impl World {
     /// Where the ground is in a column, if it's natural, nothing stands on it and it can be dug.
     fn open_ground(&self, p: IVec3) -> Option<i32> {
-        let y = generate::ground(self.seed(), p.x, p.z);
+        let y = self.ground(p.x, p.z)?;
         let top = p.with_y(y);
         let on = self.at(top + IVec3::Y)?;
-        let natural = (0..8).all(|dy| !self.is_placed(top + IVec3::Y * dy));
+        let natural = (1..8).all(|dy| !self.is_placed(top + IVec3::Y * dy));
         let open = (!on.is_solid() || on.is_snow()) && !on.is_water() && !on.is_campfire();
         (y > self.level(p.x, p.z) && natural && open && self.at(top)?.is_diggable()).then_some(y)
     }
@@ -200,7 +199,8 @@ impl World {
         let around = [side, side - direction, side * 2, -direction, side - direction * 2, side * 2 - direction];
         let mut mound = Vec::new();
         for p in around.map(|to| outside + to) {
-            let p = p.with_y(generate::ground(self.seed(), p.x, p.z) + 1);
+            let Some(ground) = self.ground(p.x, p.z) else { continue };
+            let p = p.with_y(ground + 1);
             // The heap is level with the entrance, and not in front of it.
             let heaps = mound.iter().filter(|m: &&(IVec3, Block)| m.1 == heap).count();
             let is_heap = heaps < HEAPS && p.y == outside.y && p.xz() != (outside - direction).xz();
@@ -244,9 +244,10 @@ impl World {
             return;
         }
         // It's as if it had never been dug.
-        let ground = generate::ground(self.seed(), p.x, p.z);
-        if p.y <= ground
-            && let Some(changes) = self.changes.get_mut(&ChunkPos::of_block(p.x, p.z))
+        let pos = ChunkPos::of_block(p.x, p.z);
+        let first = self.land.chunk(pos).get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
+        if (first == was || (first.is_soft_ground() && was.is_soft_ground()))
+            && let Some(changes) = self.changes.get_mut(&pos)
         {
             changes.remove(&p);
         }
@@ -254,9 +255,10 @@ impl World {
 
     /// Cover ground that was filled in with as much snow as there is around it.
     fn snow_over(&mut self, p: IVec3, all: &[(IVec3, Block)]) {
-        let top = p.with_y(generate::ground(self.seed(), p.x, p.z));
+        let Some(ground) = self.ground(p.x, p.z) else { return };
+        let top = p.with_y(ground);
         let around = AROUND.map(|side| p + side).into_iter().filter(|q| all.iter().all(|d| d.0.xz() != q.xz()));
-        let around = around.map(|q| self.snow_on(q.with_y(generate::ground(self.seed(), q.x, q.z))));
+        let around = around.filter_map(|q| Some(self.snow_on(q.with_y(self.ground(q.x, q.z)?))));
         let missing = around.max().unwrap_or(0) - self.snow_on(top);
         if missing > 0 && self.at(top).is_some_and(Block::is_solid) {
             let on_top = (1..8).take_while(|&y| self.snow_at(top + IVec3::Y * y).is_some()).count() as i32;
@@ -330,7 +332,7 @@ impl Sim {
     fn find_cave(&mut self, pos: Vec3) -> Option<IVec3> {
         let kind = Kind::Bear;
         let free = |p: IVec3| self.world.at(p).is_some_and(|b| (!b.is_solid() || b.is_snow()) && !b.is_water());
-        let way = dens_near(self.world.seed(), pos.xz(), KNOWS_CAVE).into_iter().find(|way| {
+        let way = self.world.land.dens_near(pos.xz(), KNOWS_CAVE).into_iter().find(|way| {
             let taken = self.animals.burrows.iter().any(|b| b.way.first() == way.first() && b.residents > 0);
             // Not if the player closed it.
             !taken && way.windows(2).all(|w| passage(kind, w[0], w[1]).into_iter().all(free))

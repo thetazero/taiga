@@ -1,5 +1,5 @@
 //! The view beyond the loaded chunks: the same landscape in coarser cells the
-//! farther away it is, made straight from the world generator.
+//! farther away it is.
 
 use crate::mesh::FACES;
 use crate::textures;
@@ -9,11 +9,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use taiga_sim::block::THIN_LOG;
 use taiga_sim::chunk::HEIGHT;
-use taiga_sim::generate::{self, Species, TREE_CELL};
-use taiga_sim::{Block, ChunkPos};
+use taiga_sim::generate::{Species, TREE_CELL};
+use taiga_sim::{Block, ChunkPos, Land};
 
-/// How far you can see, in blocks.
-pub const DISTANCE: f32 = 4096.0;
+/// How far you can see at most, in blocks.
+pub const MAX_DISTANCE: f32 = 4096.0;
 /// Cells along the side of a tile.
 const CELLS: i32 = 64;
 /// Width of the cells of the finest tiles, in blocks: as wide as a tree's, so each can show its tree.
@@ -69,6 +69,11 @@ impl TilePos {
         (min.as_vec3(), (min + IVec3::new(self.width(), HEIGHT, self.width())).as_vec3())
     }
 
+    fn contains(self, chunk: ChunkPos) -> bool {
+        let at = |v: i32| (v * taiga_sim::chunk::SIZE).div_euclid(self.width());
+        (at(chunk.x), at(chunk.z)) == (self.x, self.z)
+    }
+
     fn distance(self, from: Vec2) -> f32 {
         let (min, max) = self.bounds();
         from.distance(from.clamp(Vec2::new(min.x, min.z), Vec2::new(max.x, max.z)))
@@ -78,14 +83,14 @@ impl TilePos {
         self.level > 0 && self.distance(from) < SPLIT * self.width() as f32
     }
 
-    /// The tiles that cover everything in sight.
-    fn roots(from: Vec2) -> Vec<Self> {
+    /// The tiles that cover everything within this distance.
+    fn roots(from: Vec2, distance: f32) -> Vec<Self> {
         let level = COARSEST_LEVEL;
         let width = (CELLS * (FINEST << level)) as f32;
-        let range = |v: f32| ((v - DISTANCE) / width).floor() as i32..=((v + DISTANCE) / width).floor() as i32;
+        let range = |v: f32| ((v - distance) / width).floor() as i32..=((v + distance) / width).floor() as i32;
         range(from.x)
             .flat_map(|x| range(from.y).map(move |z| Self { level, x, z }))
-            .filter(|tile| tile.distance(from) < DISTANCE)
+            .filter(|tile| tile.distance(from) < distance)
             .collect()
     }
 
@@ -102,9 +107,15 @@ impl TilePos {
 pub struct Far<T> {
     tiles: HashMap<TilePos, T>,
     pending: HashSet<TilePos>,
+    land: Arc<Land>,
+    /// How many of the land's edits are known, and the tiles that don't show them yet.
+    edits: usize,
+    stale: HashSet<TilePos>,
     requests: Sender<TilePos>,
     made: Receiver<(TilePos, Vec<Vertex>)>,
     center: Option<ChunkPos>,
+    /// How far there are any, in blocks.
+    distance: f32,
     /// What there should be, nearest first.
     wanted: Vec<TilePos>,
     /// What there is to draw for now: covers everything once, as finely as it can.
@@ -112,16 +123,16 @@ pub struct Far<T> {
 }
 
 impl<T> Far<T> {
-    pub fn new(seed: u32) -> Self {
+    pub fn new(land: Arc<Land>) -> Self {
         let (requests, request_rx) = channel::<TilePos>();
         let (made_tx, made) = channel();
         let request_rx = Arc::new(Mutex::new(request_rx));
         for _ in 0..THREADS {
-            let (rx, tx) = (request_rx.clone(), made_tx.clone());
+            let (rx, tx, land) = (request_rx.clone(), made_tx.clone(), land.clone());
             std::thread::spawn(move || {
                 loop {
                     let Ok(pos) = rx.lock().unwrap().recv() else { break };
-                    if tx.send((pos, mesh(seed, pos))).is_err() {
+                    if tx.send((pos, mesh(&land, pos))).is_err() {
                         break;
                     }
                 }
@@ -130,22 +141,27 @@ impl<T> Far<T> {
         Self {
             tiles: HashMap::new(),
             pending: HashSet::new(),
+            land,
+            edits: 0,
+            stale: HashSet::new(),
             requests,
             made,
             center: None,
+            distance: MAX_DISTANCE,
             wanted: Vec::new(),
             shown: Vec::new(),
         }
     }
 
-    /// Catch up with where the player is. Doesn't block.
-    pub fn update(&mut self, center: ChunkPos, mut upload: impl FnMut(&[Vertex]) -> T) {
+    /// Catch up with where the player is, and how far they see. Doesn't block.
+    pub fn update(&mut self, center: ChunkPos, distance: f32, mut upload: impl FnMut(&[Vertex]) -> T) {
         let from = Vec2::new(center.x as f32 + 0.5, center.z as f32 + 0.5) * taiga_sim::chunk::SIZE as f32;
-        let mut changed = self.center != Some(center);
+        let mut changed = self.center != Some(center) || self.distance != distance;
         if changed {
             self.center = Some(center);
+            self.distance = distance;
             self.wanted.clear();
-            for root in TilePos::roots(from) {
+            for root in TilePos::roots(from, distance) {
                 root.add_wanted(from, &mut self.wanted);
             }
             self.wanted.sort_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
@@ -156,22 +172,33 @@ impl<T> Far<T> {
             self.tiles.insert(pos, upload(&vertices));
             changed = true;
         }
+        let edits = self.land.edits(self.edits);
+        self.edits += edits.len();
+        for chunk in edits {
+            let made = self.tiles.keys().chain(&self.pending);
+            self.stale.extend(made.filter(|tile| tile.contains(chunk)));
+        }
         for &pos in &self.wanted {
             if self.pending.len() >= MAX_PENDING {
                 break;
             }
-            if !self.tiles.contains_key(&pos) && self.pending.insert(pos) {
+            let missing = !self.tiles.contains_key(&pos) || self.stale.contains(&pos);
+            if missing && self.pending.insert(pos) {
+                self.stale.remove(&pos);
                 self.requests.send(pos).expect("the far view's threads outlive it");
             }
         }
         if changed {
             let mut shown = Vec::new();
-            for root in TilePos::roots(from) {
+            for root in TilePos::roots(from, distance) {
                 self.show(root, from, &mut shown);
             }
+            // Those are big: much of one can be out of sight.
+            shown.retain(|tile| tile.distance(from) < distance);
             self.shown = shown;
             let keep: HashSet<_> = self.wanted.iter().chain(&self.shown).copied().collect();
             self.tiles.retain(|pos, _| keep.contains(pos));
+            self.stale.retain(|pos| keep.contains(pos) || self.pending.contains(pos));
         }
     }
 
@@ -205,7 +232,8 @@ impl<T> Far<T> {
     }
 
     pub fn is_settled(&self) -> bool {
-        self.center.is_some() && self.wanted.iter().all(|pos| self.tiles.contains_key(pos))
+        let current = self.stale.is_empty() && self.pending.is_empty();
+        self.center.is_some() && current && self.wanted.iter().all(|pos| self.tiles.contains_key(pos))
     }
 }
 
@@ -246,7 +274,7 @@ fn shaded([r, g, b, a]: [u8; 4], light: f32) -> [u8; 4] {
     [r, g, b, a]
 }
 
-fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
+fn mesh(land: &Land, tile: TilePos) -> Vec<Vertex> {
     let width = tile.cell();
     let origin = IVec3::new(tile.x, 0, tile.z) * tile.width();
     let fine = width == TREE_CELL;
@@ -257,15 +285,15 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
         .map(|(x, z)| {
             let (x, z) = (origin.x + x * width + width / 2, origin.z + z * width + width / 2);
             if !fine
-                && let Some(tree) = generate::tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))
+                && let Some(tree) = land.tree(x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))
                 && tree.height >= FULL_GROWN
                 && let Some(color) = leaves(tree.species)
             {
                 // Not its full height, because it fills the cell.
                 return Cell { top: (tree.y + 1) as f32 + tree.height as f32 * 0.75, color };
             }
-            let (y, block) = generate::top(seed, x, z);
-            let level = generate::level(seed, x, z);
+            let (y, block) = land.top(x, z);
+            let level = land.level(x, z);
             if y < level {
                 Cell { top: level as f32 + 0.875, color: water(level - y, block) }
             } else {
@@ -306,7 +334,7 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
 
     if fine {
         let (tx, tz) = (origin.x / TREE_CELL, origin.z / TREE_CELL);
-        for tree in (tx..tx + CELLS).flat_map(|x| (tz..tz + CELLS).filter_map(move |z| generate::tree(seed, x, z))) {
+        for tree in (tx..tx + CELLS).flat_map(|x| (tz..tz + CELLS).filter_map(move |z| land.tree(x, z))) {
             let base = Vec3::new(tree.x as f32 + 0.5, (tree.y + 1) as f32, tree.z as f32 + 0.5);
             let height = tree.height as f32;
             let mut tier = |radius: f32, from: f32, to: f32, color: [u8; 4]| {
@@ -339,6 +367,11 @@ fn mesh(seed: u32, tile: TilePos) -> Vec<Vertex> {
                     tier(1.0, 0.0, height * 0.6, leaves);
                     tier(0.5, height * 0.6, height + 1.0, leaves);
                 }
+                Species::YoungBirch | Species::YoungPine | Species::YoungLarch => {
+                    tier(THIN_LOG / 2.0, 0.0, height - 2.0, bark);
+                    tier(1.0, height - 2.0, height, leaves);
+                    tier(0.5, height, height + 1.0, leaves);
+                }
                 Species::Larch => {
                     tier(0.5, 0.0, 5.0, bark);
                     tier(1.3, 5.0, height * 0.6, leaves);
@@ -364,7 +397,11 @@ pub const FULL_GROWN: i32 = 8;
 pub fn leaves(species: Species) -> Option<[u8; 4]> {
     // Up close, leaves shade each other.
     let [r, g, b, _] = shaded(color(species.leaves()?), 0.85);
-    let kind = if matches!(species, Species::Birch | Species::Larch) { 200 } else { 205 };
+    let kind = if matches!(species, Species::Birch | Species::YoungBirch | Species::Larch | Species::YoungLarch) {
+        200
+    } else {
+        205
+    };
     Some([r, g, b, kind])
 }
 
@@ -394,20 +431,20 @@ mod tests {
     /// once something has been drawn somewhere, there's never a hole there.
     #[test]
     fn covers_everything_once() {
-        let mut far = Far::<()>::new(1);
+        let mut far = Far::<()>::new(Arc::new(Land::new(1)));
         let area = |tile: &TilePos| i64::from(tile.width()).pow(2);
         for step in 0..60 {
             let center = ChunkPos::new(step * 7, step * 3);
             let from = Vec2::new(center.x as f32 + 0.5, center.z as f32 + 0.5) * 16.0;
             let mut wanted = Vec::new();
-            TilePos::roots(from).iter().for_each(|root| root.add_wanted(from, &mut wanted));
+            TilePos::roots(from, MAX_DISTANCE).iter().for_each(|root| root.add_wanted(from, &mut wanted));
             // Only some of what's wanted gets made before moving on.
             for (i, &tile) in wanted.iter().enumerate() {
                 if step == 0 || (i as i32 + step) % 3 == 0 {
                     far.tiles.insert(tile, ());
                 }
             }
-            for root in TilePos::roots(from) {
+            for root in TilePos::roots(from, MAX_DISTANCE) {
                 let mut shown = Vec::new();
                 let covered = far.show(root, from, &mut shown);
                 let total: i64 = shown.iter().map(area).sum();
@@ -423,7 +460,7 @@ mod tests {
     fn stays_in_bounds() {
         let tile = TilePos { level: 1, x: -1, z: 2 };
         let (min, max) = tile.bounds();
-        let vertices = mesh(1, tile);
+        let vertices = mesh(&Land::new(1), tile);
         assert!(!vertices.is_empty() && vertices.len().is_multiple_of(4));
         for v in vertices {
             assert!((min.x..=max.x).contains(&v.pos[0]) && (min.z..=max.z).contains(&v.pos[2]));

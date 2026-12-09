@@ -3,8 +3,6 @@ use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::{Block, DAY, Input, Sim};
 
 const SEED: u32 = 1;
-/// A lake.
-const AROUND: (i32, i32) = (595, 322);
 const LATE_SUMMER: f64 = 1.5;
 const WINTER: f64 = 8.0;
 const LATE_WINTER: f64 = 12.0;
@@ -13,9 +11,10 @@ const SUMMER_AGAIN: f64 = 15.5;
 /// The middle of some water this deep.
 fn find_water(depth: i32) -> IVec3 {
     let wet = |x: i32, z: i32| ground(SEED, x, z) <= WATER_LEVEL - depth && level(SEED, x, z) == WATER_LEVEL;
-    let mut columns = (AROUND.1 - 150..AROUND.1 + 150)
+    let lake = taiga_sim::rivers::places(SEED, 595, 322).lakes[0];
+    let mut columns = (lake.1 - 150..lake.1 + 150)
         .step_by(3)
-        .flat_map(|z| (AROUND.0 - 150..AROUND.0 + 150).step_by(3).map(move |x| (x, z)));
+        .flat_map(|z| (lake.0 - 150..lake.0 + 150).step_by(3).map(move |x| (x, z)));
     let all = |x: i32, z: i32| (-2..=2).all(|dx| (-2..=2).all(|dz| wet(x + dx, z + dz)));
     let (x, z) = columns.find(|&(x, z)| all(x, z)).expect("water");
     IVec3::new(x, WATER_LEVEL, z)

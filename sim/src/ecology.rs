@@ -3,7 +3,7 @@
 
 use crate::animals::{Kind, Random};
 use crate::beavers;
-use crate::caves::dens_near;
+use crate::chunk::SIZE;
 use crate::climate::{Season, WINTER, YEAR, season};
 use crate::fish;
 use crate::forage;
@@ -12,9 +12,10 @@ use crate::hash::{HashMap, HashSet};
 use crate::lodges::Lodges;
 use crate::snow::{Past, settled};
 use crate::young::Life;
-use crate::{DAY, Weather};
+use crate::{DAY, Land, Weather};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Seconds between steps.
 const STEP: f64 = DAY / 32.0;
@@ -375,26 +376,26 @@ pub(crate) struct Area {
 }
 
 impl Area {
-    fn new(seed: u32, (x, z): AreaPos) -> Self {
+    fn new(land: &Land, (x, z): AreaPos) -> Self {
         let (x, z) = (x * AREA as i32, z * AREA as i32);
         // Looking at some is enough to tell how many there are.
         let some = |every: i32| {
             let along = move || (0..AREA as i32 / every).map(move |i| i * every + every / 2);
             along().flat_map(move |dx| along().map(move |dz| (x + dx, z + dz)))
         };
-        let plants = 64 * some(8).filter(|&(x, z)| forage::grows(seed, x, z)).count();
+        let plants = 64 * some(8).filter(|&(x, z)| forage::grows(land, x, z)).count();
         let patches = some(8).filter(|&(x, z)| {
-            let (_, ground) = generate::top(seed, x, z);
-            !generate::is_wet(seed, x, z) && generate::has_berries(seed, x, z, ground)
+            let (_, ground) = land.top(x, z);
+            !land.is_wet(x, z) && generate::has_berries(land.seed, x, z, ground)
         });
         let berries = Stock { grow: 64.0 * patches.count() as f32 * generate::BERRY_SHARE, eaten: 0.0 };
         let cell = |v: i32| v.div_euclid(TREE_CELL);
-        let trees = 4 * some(8).filter(|&(x, z)| forage::tree(seed, cell(x), cell(z)).is_some()).count();
-        let water = 64 * some(8).filter(|&(x, z)| fish::is_deep(seed, x, z)).count();
-        let shore = beavers::shore(seed, x, z, AREA as i32);
+        let trees = 4 * some(8).filter(|&(x, z)| forage::tree(land, cell(x), cell(z)).is_some()).count();
+        let water = 64 * some(8).filter(|&(x, z)| fish::is_deep(land, x, z)).count();
+        let shore = beavers::shore(land, x, z, AREA as i32);
         let stock = |count: usize| Stock { grow: count as f32, eaten: 0.0 };
         let (x, z) = (x + AREA as i32 / 2, z + AREA as i32 / 2);
-        let y = generate::ground(seed, x, z).max(generate::level(seed, x, z));
+        let y = land.ground(x, z).max(land.level(x, z));
         let middle = Vec3::new(x as f32, y as f32, z as f32);
         let (plants, trees, water) = (stock(plants), stock(trees), stock(water));
         let mut tidbits = [Stock::default(); TIDBITS];
@@ -402,6 +403,19 @@ impl Area {
             tidbits[i].grow = most * plants.grow / RICHEST;
         }
         Self { middle, plants, trees, berries, water, tidbits, shore, snow: 0.0 }
+    }
+
+    /// The same after the land changed.
+    fn changed(&self, land: &Land, pos: AreaPos) -> Self {
+        let mut area = Area { snow: self.snow, ..Area::new(land, pos) };
+        let stocks = [&mut area.plants, &mut area.trees, &mut area.berries, &mut area.water];
+        for (now, was) in stocks.into_iter().zip([self.plants, self.trees, self.berries, self.water]) {
+            now.eat(was.eaten);
+        }
+        for (now, was) in area.tidbits.iter_mut().zip(self.tidbits) {
+            now.eat(was.eaten);
+        }
+        area
     }
 
     /// How much land like this feeds, of what the richest does.
@@ -467,12 +481,12 @@ fn breeds(kind: Kind, time: f64) -> bool {
 }
 
 /// Whether a kind of animal can be somewhere.
-fn lives_at(seed: u32, kind: Kind, p: Vec2) -> bool {
+fn lives_at(land: &Land, kind: Kind, p: Vec2) -> bool {
     let (x, z) = (p.x.floor() as i32, p.y.floor() as i32);
     match kind {
-        Kind::Beaver => beavers::is_shore(seed, x, z),
-        _ if kind.swims() => fish::is_deep(seed, x, z),
-        _ => !generate::is_wet(seed, x, z),
+        Kind::Beaver => beavers::is_shore(land, x, z),
+        _ if kind.swims() => fish::is_deep(land, x, z),
+        _ => !land.is_wet(x, z),
     }
 }
 
@@ -489,7 +503,9 @@ impl Dice {
 }
 
 pub struct Ecology {
-    seed: u32,
+    land: Arc<Land>,
+    /// How many of its edits are known.
+    edits: usize,
     /// When the last step was.
     pub(crate) time: Option<f64>,
     pub(crate) areas: BTreeMap<AreaPos, Area>,
@@ -508,10 +524,16 @@ pub struct Ecology {
 
 impl Ecology {
     pub fn new(seed: u32) -> Self {
+        Self::on(Arc::new(Land::new(seed)))
+    }
+
+    pub(crate) fn on(land: Arc<Land>) -> Self {
+        let seed = land.seed;
         let start = seed.wrapping_mul(0x9E37_79B1);
         let random = Dice { land: Random(start), water: Random(!start) };
         Self {
-            seed,
+            land,
+            edits: 0,
             time: None,
             areas: BTreeMap::new(),
             roamers: Vec::new(),
@@ -526,7 +548,7 @@ impl Ecology {
 
     /// For loading. `more` is what's eaten in the water, how much shore there is, and what's eaten of berries and tidbits, which older versions didn't have.
     pub(crate) fn add_area(&mut self, pos: AreaPos, plants: f32, trees: f32, snow: f32, more: &[f32]) {
-        let mut area = Area { snow, ..Area::new(self.seed, pos) };
+        let mut area = Area { snow, ..Area::new(&self.land, pos) };
         area.plants.eat(plants);
         area.trees.eat(trees);
         match more.first() {
@@ -558,6 +580,7 @@ impl Ecology {
 
     /// Let time pass, with the player here. `hunted` is whether wolves that are hungry go for them.
     pub fn advance(&mut self, player: Vec2, time: f64, hunted: bool) {
+        self.notice_edits();
         self.discover(player, time);
         self.add_lacking(time);
         self.settle_beavers(player, time);
@@ -571,6 +594,19 @@ impl Ecology {
             self.step(player, last, hunted);
         }
         self.time = Some(last);
+    }
+
+    /// Find out what the land is like now where it changed.
+    fn notice_edits(&mut self) {
+        let edits = self.land.edits(self.edits);
+        self.edits += edits.len();
+        let middle = |v: i32| (v * SIZE + SIZE / 2) as f32;
+        let changed: HashSet<_> = edits.iter().map(|pos| area_of(Vec2::new(middle(pos.x), middle(pos.z)))).collect();
+        for pos in changed {
+            if let Some(area) = self.areas.get_mut(&pos) {
+                *area = area.changed(&self.land, pos);
+            }
+        }
     }
 
     /// Whether `advance` has something to do.
@@ -587,12 +623,12 @@ impl Ecology {
         if new.is_empty() {
             return;
         }
-        let past = Past::new(self.seed, time);
+        let past = Past::new(self.land.seed, time);
         let (counts, left, food) = usual(time);
         let mut owed = Kind::ALL.map(|kind| self.random.of(kind).next());
         self.new.extend(&new);
         for pos in new {
-            let mut area = Area::new(self.seed, pos);
+            let mut area = Area::new(&self.land, pos);
             area.snow = past.cover(area.middle);
             area.trees.eat(area.trees.grow * (1.0 - left));
             let suits = Kind::ALL.map(|kind| area.suits(kind));
@@ -616,7 +652,7 @@ impl Ecology {
                         };
                         let food = (food + self.random.of(kind).between(-0.2, 0.2)).clamp(0.1, 1.0);
                         self.arrive(kind, at, food, hibernating);
-                        if kind == Kind::Bear && hibernating && lives_at(self.seed, kind, at) {
+                        if kind == Kind::Bear && hibernating && lives_at(&self.land, kind, at) {
                             self.move_into_cave(self.roamers.len() - 1);
                         }
                     }
@@ -632,7 +668,7 @@ impl Ecology {
             let mut bears = self.roamers.iter().filter(|r| r.kind == Kind::Bear && r.hibernating);
             bears.any(|r| r.pos.distance(p) < 2.0)
         };
-        let beds = dens_near(self.seed, pos, KNOWS_CAVE).into_iter().filter_map(|way| way.last().copied());
+        let beds = self.land.dens_near(pos, KNOWS_CAVE).into_iter().filter_map(|way| way.last().copied());
         let beds = beds.map(|bed| Vec2::new(bed.x as f32 + 0.5, bed.z as f32 + 0.5));
         let bed = beds.into_iter().find(|&bed| !sleeping(bed) && self.areas.contains_key(&area_of(bed)));
         self.roamers[i].pos = bed.unwrap_or(pos);
@@ -662,7 +698,7 @@ impl Ecology {
         let beavers = self.roamers.iter().filter(|r| r.kind == Kind::Beaver);
         let homeless: Vec<_> =
             beavers.filter(|r| self.lodges.home(r.pos).is_none()).map(|r| (r.pos, old(r.pos))).collect();
-        self.lodges.found(self.seed, time, &homeless, player);
+        self.lodges.found(&self.land, time, &homeless, player);
         self.lodges.known = true;
         self.count_residents();
     }
@@ -686,18 +722,18 @@ impl Ecology {
             return first;
         }
         let mut places = std::iter::once(first).chain(std::iter::repeat_with(place).take(40));
-        places.find(|&p| lives_at(self.seed, kind, p)).unwrap_or(first)
+        places.find(|&p| lives_at(&self.land, kind, p)).unwrap_or(first)
     }
 
     fn arrive(&mut self, kind: Kind, pos: Vec2, food: f32, hibernating: bool) {
-        if lives_at(self.seed, kind, pos) {
+        if lives_at(&self.land, kind, pos) {
             let life = Life::grown(kind, pos);
             self.roamers.push(Roamer { kind, pos, food, health: kind.health(), hibernating, life, near: None });
         }
     }
 
     fn step(&mut self, player: Vec2, time: f64, hunted: bool) {
-        let weather = Weather::new(self.seed, time);
+        let weather = Weather::new(self.land.seed, time);
         for area in self.areas.values_mut() {
             let here = weather.at(area.middle);
             area.snow = settled(area.snow, &here, STEP as f32);
@@ -720,9 +756,12 @@ impl Ecology {
         self.roamers.retain(|r| r.near.is_some() || !r.is_done());
         self.breed(time);
         self.wander(player, time, hunted);
+        // Where their water is gone.
+        let dry = |p: Vec2| !self.land.is_wet(p.x.floor() as i32, p.y.floor() as i32);
+        self.roamers.retain(|r| r.near.is_some() || !r.kind.swims() || !dry(r.pos));
         self.count_residents();
         let water = &mut self.random.water;
-        self.lodges.stock(time, |p| p.distance(player) > UNSEEN, || water.next());
+        self.lodges.stock(&self.land, time, |p| p.distance(player) > UNSEEN, || water.next());
         self.lodges.rot(time);
         if self.open {
             self.immigrate(time);
@@ -968,7 +1007,7 @@ impl Ecology {
             // Those with a lodge stay around it, unless they leave for another place.
             let stays =
                 |p: Vec2| home.is_none_or(|i| self.lodges.all[i].is_home(p) || p.distance(pos) > 2.0 * kind.roams());
-            let next = places.into_iter().map(|p| p.1).find(|&p| lives_at(self.seed, kind, p) && stays(p));
+            let next = places.into_iter().map(|p| p.1).find(|&p| lives_at(&self.land, kind, p) && stays(p));
             if let Some(next) = next {
                 let known = self.areas.contains_key(&area_of(next));
                 if known {
@@ -1223,7 +1262,7 @@ mod tests {
         };
         e.roamers = (0..8)
             .map(|i| Vec2::from_angle(i as f32) * 250.0)
-            .filter(|&p| lives_at(e.seed, Kind::Wolf, p))
+            .filter(|&p| lives_at(&e.land, Kind::Wolf, p))
             .take(1)
             .map(|pos| Roamer { pos, ..wolf.clone() })
             .collect();
@@ -1236,7 +1275,7 @@ mod tests {
     /// A bear, far from the player.
     fn bear(e: &mut Ecology, food: f32) {
         let places = (0..8).map(|i| Vec2::from_angle(i as f32) * 250.0);
-        let pos = places.into_iter().find(|&p| lives_at(e.seed, Kind::Bear, p)).unwrap();
+        let pos = places.into_iter().find(|&p| lives_at(&e.land, Kind::Bear, p)).unwrap();
         e.roamers = vec![Roamer {
             kind: Kind::Bear,
             pos,
