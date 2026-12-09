@@ -1,4 +1,4 @@
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
@@ -20,7 +20,7 @@ const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: f
 
 /// In a cabin of planks, 4 by 2 by 4 blocks of air inside, in a corner of it. Returns that corner.
 fn cabin(hour: f32) -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.time = clear_year(&sim) + f64::from(hour) / 24.0 * DAY;
     let feet = sim.player.pos.floor().as_ivec3();
@@ -87,7 +87,7 @@ fn a_bed_is_placed_and_taken_whole() {
     let (mut sim, _) = cabin(12.0);
     make_bed(&mut sim);
     assert_eq!(beds(&sim), 2);
-    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(beds(&loaded), 2);
     look(&mut sim, 0.9);
     for _ in 0..70 {
@@ -255,7 +255,7 @@ fn you_respawn_by_your_bed() {
     let (mut sim, corner) = cabin(12.0);
     make_bed(&mut sim);
     go_far_away(&mut sim, corner);
-    let mut sim = Sim::load(&sim.save(), 3).unwrap();
+    let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     die(&mut sim);
     assert!(is_inside(&sim, corner), "{} isn't by {corner}", sim.player.pos);
@@ -275,7 +275,7 @@ fn saves_from_before_beds_were_remembered_still_have_one() {
     make_bed(&mut sim);
     go_far_away(&mut sim, corner);
     let save: Vec<String> = sim.save().lines().filter(|l| !l.starts_with("bed ")).map(String::from).collect();
-    let mut sim = Sim::load(&save.join("\n"), 3).unwrap();
+    let mut sim = common::load(&save.join("\n"), 3).unwrap();
     die(&mut sim);
     assert!(is_inside(&sim, corner), "{} isn't by {corner}", sim.player.pos);
 }

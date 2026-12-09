@@ -1,8 +1,8 @@
 //! Sleds carry crates with what's in them, easily on snow.
 
+use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::CRATE_HOLDS;
-use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::sleds::CRATES;
 use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
 
@@ -11,7 +11,7 @@ const CRATE: Item = Item::Block(Block::Crate);
 
 /// On flat, open ground, looking along -z.
 fn flat(snow: Option<Block>) -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
     let middle = sim.player.pos.floor().as_ivec3();
@@ -154,7 +154,7 @@ fn full_crates_are_loaded_and_unloaded() {
     assert_eq!(on_sled(&sim)[0].pile.count(), 9);
 
     // It's all saved.
-    let loaded = Sim::load(&sim.save(), 4).expect("it loads");
+    let loaded = common::load(&sim.save(), 4).expect("it loads");
     assert_eq!(on_sled(&loaded), on_sled(&sim));
     assert!((loaded.sleds[0].pos - sim.sleds[0].pos).length() < 0.01);
 
@@ -205,19 +205,13 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
 
 /// On a lake on a day, with a sled and nothing else by them.
 fn on_ice(day: f64) -> (Sim, IVec3) {
-    let wet = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3 && level(1, x, z) == WATER_LEVEL;
-    let mut columns = (-400..400).step_by(3).flat_map(|z| (-400..400).step_by(3).map(move |x| (x, z)));
-    let all = |x: i32, z: i32| (-4..=4).all(|dx| (-4..=4).all(|dz| wet(x + dx, z + dz)));
-    // Away from the edges of a chunk, since only that one is prepared.
-    let inner = |n: i32| (5..11).contains(&n.rem_euclid(16));
-    let (x, z) = columns.find(|&(x, z)| inner(x) && inner(z) && all(x, z)).expect("water");
-    let p = IVec3::new(x, WATER_LEVEL, z);
-    let mut sim = Sim::new(1, 3);
+    let p = common::shallows();
+    let mut sim = common::new(3);
     sim.time = day * DAY;
     sim.player.pos = p.as_vec3() + Vec3::new(0.5, 1.01, 0.5);
-    let mut sim = Sim::load(&sim.save(), 3).unwrap();
+    let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
-    sim.world.prepare(x, z);
+    sim.world.prepare(p.x, p.z);
     // Snow is in the way.
     for (x, y, z) in (-4..=4).flat_map(|x| (1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
         let above = p + IVec3::new(x, y, z);

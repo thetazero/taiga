@@ -1,11 +1,11 @@
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Sim, Sound};
 
 /// On a wide floor, with nothing else around.
 fn flat(ground: Block) -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();

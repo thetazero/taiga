@@ -1,3 +1,4 @@
+use crate::common;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Player, Sim, Sound};
@@ -8,7 +9,7 @@ const SHORE: f32 = 34.0;
 
 /// A big pond, with the player on its shore. Returns its middle, on the water.
 fn pond() -> (Sim, Vec3) {
-    let mut sim = Sim::new(1, 5);
+    let mut sim = common::new(5);
     sim.animals.spawning = false;
     sim.collapses = false;
     let middle = sim.player.pos.floor().as_ivec3();

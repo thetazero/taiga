@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn neighbors_agree_on_the_light_between_them() {
-        let mut world = taiga_sim::World::new(1, 4);
+        let mut world = taiga_sim::made::world(1, 4);
         world.prepare(0, 0);
         world.prepare(-SIZE, 0);
         let around = |x: i32, z: i32| {

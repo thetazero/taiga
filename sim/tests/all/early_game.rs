@@ -1,6 +1,6 @@
 //! From nothing to logs: sticks, fiber, and a hatchet that wears out.
 
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, RECIPES, Sim};
@@ -11,7 +11,7 @@ const USE: Input = Input { use_held: true, ..IDLE };
 const IDLE: Input = Input { walk: glam::Vec2::ZERO, jump: false, run: false, dig: false, use_held: false };
 
 fn start() -> Sim {
-    let mut sim = Sim::new(1, RADIUS);
+    let mut sim = common::new(RADIUS);
     sim.animals.spawning = false;
     sim.collapses = false;
     run(&mut sim, 1, &IDLE);
@@ -206,10 +206,10 @@ fn tools_wear_out() {
     sim.inventory.add(Item::Hatchet, 1);
     sim.inventory.wear(Item::Hatchet, 9);
     let save = sim.save();
-    let loaded = Sim::load(&save, 1).unwrap().inventory;
+    let loaded = common::load(&save, 1).unwrap().inventory;
     assert_eq!(loaded.condition(Item::Hatchet), sim.inventory.condition(Item::Hatchet));
     // What it used to be called.
-    let old = Sim::load(&save.replace("1 hatchet", "1 stone axe"), 1).unwrap().inventory;
+    let old = common::load(&save.replace("1 hatchet", "1 stone axe"), 1).unwrap().inventory;
     assert_eq!(old.count(Item::Hatchet), 1);
 }
 

@@ -10,10 +10,10 @@
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
-use crate::rivers::{self, Stretch};
+use crate::rivers::Stretch;
 use crate::water::{Flow, Kind, PART};
 use crate::world::changed;
-use crate::{Block, Land, World, lakes};
+use crate::{Block, Land, World};
 use glam::{IVec2, IVec3, Vec2};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -233,7 +233,6 @@ fn name(from: Vec2, to: Vec2) -> [u32; 4] {
 }
 
 struct Builder {
-    seed: u32,
     ground: Ground,
     model: Model,
     basins: HashSet<(i32, i32)>,
@@ -248,9 +247,8 @@ struct Builder {
 }
 
 impl Builder {
-    fn build(seed: u32, ground: Ground, altered: &HashSet<IVec2>, old: HashSet<Space>) -> Model {
+    fn build(ground: Ground, altered: &HashSet<IVec2>, old: HashSet<Space>) -> Model {
         let mut b = Self {
-            seed,
             ground,
             model: Model::default(),
             basins: HashSet::default(),
@@ -275,13 +273,13 @@ impl Builder {
     }
 
     fn add_basin(&mut self, c: IVec2) {
-        let id = lakes::basin(self.seed, c.x as f32, c.y as f32).id;
+        let id = self.ground.land.terrain.basin(c.x, c.y);
         if !self.basins.insert(id) {
             return;
         }
         let first = self.model.runs.len();
         let mut nearest: HashMap<IVec2, f32> = HashMap::default();
-        for (i, stretch) in rivers::stretches(self.seed, id).into_iter().enumerate() {
+        for (i, stretch) in self.ground.land.terrain.stretches(id).into_iter().enumerate() {
             let Stretch { from, to, half, .. } = stretch;
             let wide = half + (half * 0.35).min(1.6) + 0.5;
             let (low, high) = ((from.min(to) - wide).floor().as_ivec2(), (from.max(to) + wide).ceil().as_ivec2());
@@ -298,7 +296,7 @@ impl Builder {
             self.model.runs.push(Run { stretch, down, altered: false, to: None, bed, flow: 0.0, was_dry: None });
         }
         for c in nearest.into_keys() {
-            if !rivers::in_pond(self.seed, id, c.x, c.y) {
+            if !self.ground.land.terrain.in_pond(id, c.x, c.y) {
                 self.model.runs[self.run_of[&c]].bed.push(c);
             }
         }
@@ -918,10 +916,9 @@ impl World {
             let mut old = self.courses.model.spaces.clone();
             old.extend(self.courses.left.drain());
             std::thread::spawn(move || {
-                let seed = land.seed;
                 let ground = Ground { land, loaded, changes, known: HashMap::default() };
                 // Nobody may be waiting for it anymore.
-                let _ = send.send(Builder::build(seed, ground, &altered, old));
+                let _ = send.send(Builder::build(ground, &altered, old));
             });
         }
         false

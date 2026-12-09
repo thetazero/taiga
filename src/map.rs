@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn clicking_places_a_waypoint_and_again_removes_it() {
-        let mut sim = Sim::new(1, 1);
+        let mut sim = taiga_sim::made::sim(1, 1);
         let layout = Layout::new(WINDOW);
         let mut map = Map::new(Vec3::new(1000.5, 60.0, -200.5), Vec2::new(800.0, 450.0));
         map.press();

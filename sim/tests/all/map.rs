@@ -1,11 +1,12 @@
 //! What's marked on the map.
 
+use crate::common;
 use glam::{IVec2, IVec3};
-use taiga_sim::{Block, Input, Sim};
+use taiga_sim::{Block, Input};
 
 #[test]
 fn deaths_and_waypoints_are_saved() {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.waypoints = vec![IVec2::new(-5, 1200), IVec2::new(7, -8)];
     let p = sim.player.pos.floor().as_ivec3();
     sim.vitals.health = 0.0;
@@ -14,7 +15,7 @@ fn deaths_and_waypoints_are_saved() {
         sim.tick(&Input::default());
     }
     assert_eq!(sim.deaths, [IVec2::new(p.x, p.z)]);
-    let mut loaded = Sim::load(&sim.save(), 3).unwrap();
+    let mut loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!((&loaded.waypoints, &loaded.deaths), (&sim.waypoints, &sim.deaths));
     loaded.respawn();
     assert_eq!(loaded.deaths.len(), 1);
@@ -22,7 +23,7 @@ fn deaths_and_waypoints_are_saved() {
 
 #[test]
 fn the_bed_is_known_while_it_is_there() {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     assert_eq!(sim.bed(), None);
     let foot = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
     sim.world.set(foot, Block::BedSouth);

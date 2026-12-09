@@ -1,8 +1,8 @@
-use crate::common::fetch;
-use glam::{IVec3, Vec2, Vec3};
+use crate::common::{self, fetch};
+use glam::{IVec2, IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, WINTER, YEAR};
 use taiga_sim::snow::Past;
-use taiga_sim::{Block, COALS, DAY, Input, Item, Sim, Weather, generate};
+use taiga_sim::{Block, COALS, DAY, Input, Item, Sim, Weather, made};
 
 /// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
 fn clear_year(sim: &Sim) -> f64 {
@@ -25,7 +25,7 @@ fn run(sim: &mut Sim, ticks: u32) {
 
 /// Flat, open ground. Returns the middle, above ground.
 fn flat() -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
     // It may be dug into a river.
@@ -242,7 +242,7 @@ fn snow_is_saved() {
     for _ in 0..60 {
         sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
     }
-    let mut loaded = Sim::load(&sim.save(), 4).unwrap();
+    let mut loaded = common::load(&sim.save(), 4).unwrap();
     loaded.flows = false;
     run(&mut loaded, 200);
     for (x, z) in (-12..12).flat_map(|x| (-12..12).map(move |z| (x, z))) {
@@ -276,7 +276,7 @@ fn lies_around_what_stands_in_it() {
         assert_eq!(sim.world.at(at(i) + IVec3::Y), Some(Block::Air), "{block:?}");
     }
     // It's saved.
-    let loaded = Sim::load(&sim.save(), 4).unwrap();
+    let loaded = common::load(&sim.save(), 4).unwrap();
     for i in 0..things.len() {
         assert_eq!(loaded.world.buried(at(i)), sim.world.buried(at(i)));
     }
@@ -406,7 +406,7 @@ fn what_a_fire_melted_is_saved() {
     sim.fires.insert(fire, -COALS);
     run(&mut sim, 2);
     let around: Vec<_> = (-6..=6).flat_map(|x| (-6..=6).map(move |z| fire + IVec3::new(x, 0, z))).collect();
-    let mut loaded = Sim::load(&sim.save(), 4).unwrap();
+    let mut loaded = common::load(&sim.save(), 4).unwrap();
     run(&mut loaded, 60);
     for p in around {
         assert_eq!(loaded.world.at(p), sim.world.at(p), "{p}");
@@ -437,10 +437,10 @@ fn settle(sim: &mut Sim) {
 
 /// A world that's loaded for the first time at some time, near where the player starts.
 fn fresh(time: f64) -> Sim {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.time = time;
-    let mut sim = Sim::load(&sim.save(), 4).unwrap();
+    let mut sim = common::load(&sim.save(), 4).unwrap();
     sim.animals.spawning = false;
     settle(&mut sim);
     sim
@@ -484,14 +484,14 @@ fn snow_is_there_after_coming_back() {
         assert!((now - fresh).abs() < 1.0, "{change}: {now} {fresh}");
     }
     // It isn't there twice after saving.
-    let mut loaded = Sim::load(&sim.save(), 4).unwrap();
+    let mut loaded = common::load(&sim.save(), 4).unwrap();
     settle(&mut loaded);
     assert!((cover(&loaded) - cover(&sim)).abs() < 0.5);
     // And melts.
     sim.player.pos = start + Vec3::X * 400.0 + Vec3::Y * 60.0;
     settle(&mut sim);
     sim.time = YEAR + DAY;
-    let mut sim = Sim::load(&sim.save(), 4).unwrap();
+    let mut sim = common::load(&sim.save(), 4).unwrap();
     sim.player.pos = start + Vec3::Y * 60.0;
     settle(&mut sim);
     assert_eq!(cover(&sim), 0.0);
@@ -520,11 +520,10 @@ fn snow_is_steady_over_the_years() {
 /// On a mountain, land that's loaded all along keeps the snow it starts with, or as much as land that's new.
 #[test]
 fn mountains_keep_their_snow() {
-    let columns = (0..200).flat_map(|x| (0..200).map(move |z| (x * 16, z * 16)));
-    let (x, z) = columns.max_by_key(|&(x, z)| generate::ground(1, x, z)).unwrap();
+    let IVec2 { x, y: z } = made::MOUNTAIN;
     let on_top = |time: f64| {
         let mut sim = fresh(time);
-        sim.player.pos = Vec3::new(x as f32 + 0.5, generate::ground(1, x, z) as f32 + 3.0, z as f32 + 0.5);
+        sim.player.pos = Vec3::new(x as f32 + 0.5, sim.world.land.ground(x, z) as f32 + 3.0, z as f32 + 0.5);
         settle(&mut sim);
         sim
     };

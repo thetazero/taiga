@@ -1,7 +1,6 @@
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
-use taiga_sim::generate;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
@@ -20,7 +19,7 @@ fn flat(time: f64, ground: Block) -> (Sim, IVec3) {
 
 /// The same, this far below where the ground was.
 fn sunken(time: f64, ground: Block, depth: i32) -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
     // It may be dug into a river.
@@ -67,7 +66,7 @@ fn wolves_kill() {
     add_pack(&mut sim, feet);
     assert!(!wait(&mut sim, 30));
     assert_eq!(sim.death, Some("Wolves killed you."));
-    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(loaded.death, sim.death);
     assert_eq!(loaded.animals.all.len(), 3);
 }
@@ -206,7 +205,7 @@ fn wolves_run_from_a_fire_lit_next_to_them() {
 #[test]
 fn hungry_packs_come_at_night() {
     for (hour, food, come) in [(17.0, 0.4, false), (21.0, 0.4, true), (21.0, 1.0, false)] {
-        let mut sim = Sim::new(1, 4);
+        let mut sim = common::new(4);
         sim.time = hour / 24.0 * DAY;
         wait(&mut sim, 1);
         // Only one pack.
@@ -263,12 +262,12 @@ fn fed_wolves_do_not_hunt() {
 
 #[test]
 fn animals_are_only_ever_moved_between_near_and_far() {
-    let mut sim = Sim::new(1, 6);
+    let mut sim = common::new(6);
     wait(&mut sim, 5);
     let count = |sim: &Sim| sim.animals.all.len() + sim.animals.ecology.roamers.len();
     let before = count(&sim);
     assert!(!sim.animals.all.is_empty());
-    let loaded = Sim::load(&sim.save(), 6).unwrap();
+    let loaded = common::load(&sim.save(), 6).unwrap();
     assert_eq!((count(&loaded), loaded.animals.all.len()), (before, sim.animals.all.len()));
     // They're left behind.
     sim.animals.all.iter_mut().for_each(|a| a.pos.x += 100.0);
@@ -293,7 +292,7 @@ fn hunting_gives_meat_to_roast() {
     // It lies there for a moment, and can't be hit any more.
     assert!(sim.animals.all[0].is_dead() && sim.drops.is_empty());
     assert!(sim.animal_in_reach().is_none());
-    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    let loaded = common::load(&sim.save(), 3).unwrap();
     assert!(loaded.animals.all[0].is_dead());
     wait(&mut sim, 2);
     assert!(sim.animals.all.is_empty());
@@ -314,12 +313,12 @@ fn hunting_gives_meat_to_roast() {
 #[test]
 fn rats_turn_up_also_in_winter() {
     for hours in [12.0, 12.0 + 24.0 * 8.0] {
-        let mut sim = Sim::new(1, 4);
+        let mut sim = common::new(4);
         sim.time = hours / 24.0 * DAY;
         wait(&mut sim, 90);
         let rats = sim.animals.all.iter().filter(|a| a.kind == Kind::Rat).count();
         assert!((1..=12).contains(&rats), "{rats} in {:?}", sim.season());
-        let loaded = Sim::load(&sim.save(), 4).unwrap();
+        let loaded = common::load(&sim.save(), 4).unwrap();
         assert_eq!(loaded.animals.all.iter().filter(|a| a.kind == Kind::Rat).count(), rats);
     }
 }
@@ -488,7 +487,7 @@ fn a_gate_opens_and_closes() {
 
 /// Where there are trees, with nobody else around.
 fn forest() -> (Sim, Vec3) {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
@@ -501,7 +500,7 @@ fn forest() -> (Sim, Vec3) {
 fn add_birds(sim: &mut Sim, kind: Kind, start: Vec3, distance: f32) {
     for i in 0..8 {
         let at = start.xz() + Vec2::from_angle(i as f32) * distance;
-        let ground = generate::ground(sim.world.seed(), at.x.floor() as i32, at.y.floor() as i32);
+        let ground = sim.world.land.ground(at.x.floor() as i32, at.y.floor() as i32);
         sim.animals.all.push(Animal::at(kind, Vec3::new(at.x, ground as f32 + 1.0, at.y)));
     }
 }
@@ -533,13 +532,13 @@ fn birds_sleep_in_trees() {
     let roosting = sim.animals.all.iter().filter(|a| a.asleep && in_tree(&sim, a.pos)).count();
     assert!(roosting >= 6, "{roosting}");
     // It stays there when it's loaded.
-    let loaded = Sim::load(&sim.save(), 4).unwrap();
+    let loaded = common::load(&sim.save(), 4).unwrap();
     assert!(loaded.animals.all.iter().zip(&sim.animals.all).all(|(a, b)| a.pos == b.pos && a.asleep == b.asleep));
 }
 
 /// Load it on a cold night, with the snow that there is by then.
 fn on_cold_night(sim: &Sim) -> Sim {
-    let mut sim = Sim::load(&sim.save(), 4).unwrap();
+    let mut sim = common::load(&sim.save(), 4).unwrap();
     sim.animals.spawning = false;
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
@@ -629,7 +628,7 @@ fn songbirds_sing_by_day_and_less_in_winter() {
 
 #[test]
 fn songbirds_live_in_the_woods_of_old_worlds_too() {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     let songbirds = |sim: &Sim| {
         let near = sim.animals.all.iter().filter(|a| a.kind == Kind::Songbird).count();
         near + sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::Songbird).count()
@@ -638,7 +637,7 @@ fn songbirds_live_in_the_woods_of_old_worlds_too() {
     let usual = songbirds(&sim);
     assert!(usual > 50, "{usual}");
     let old: String = sim.save().lines().filter(|l| !l.contains(" songbird")).map(|l| l.to_string() + "\n").collect();
-    let mut sim = Sim::load(&old, 4).unwrap();
+    let mut sim = common::load(&old, 4).unwrap();
     assert_eq!(songbirds(&sim), 0);
     // Until the next step.
     sim.time += DAY / 30.0;
@@ -740,7 +739,7 @@ fn bears_go_for_who_comes_close() {
         assert_eq!(wait(&mut sim, 20), alive, "{distance}");
         if !alive {
             assert_eq!(sim.death, Some("A bear killed you."));
-            assert_eq!(Sim::load(&sim.save(), 3).unwrap().death, sim.death);
+            assert_eq!(common::load(&sim.save(), 3).unwrap().death, sim.death);
         }
     }
 }
@@ -848,7 +847,7 @@ fn a_thrown_spear_sticks_in_the_ground_but_not_in_walls() {
         assert!(!spear.flying && spear.points.is_none() == wall);
         assert!((spear.pos.y - feet.y as f32).abs() < 0.01, "{}", spear.pos.y);
         assert!(!wall || spear.pos.z > feet.z as f32 - 4.0);
-        let loaded = Sim::load(&sim.save(), 3).unwrap();
+        let loaded = common::load(&sim.save(), 3).unwrap();
         assert_eq!(loaded.drops[0].points.is_some(), !wall);
     }
 }

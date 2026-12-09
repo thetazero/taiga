@@ -1,5 +1,5 @@
+use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::generate::{WATER_LEVEL, ground, level};
 use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
@@ -9,7 +9,7 @@ const LOTS: u32 = 200;
 
 /// On flat, open ground, with this many logs.
 fn flat(logs: u32, snow: Option<Block>) -> Sim {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
     let middle = sim.player.pos.floor().as_ivec3();
@@ -93,18 +93,14 @@ fn sinks_deeper_into_loose_snow() {
 
 #[test]
 fn falls_through_ice_that_carries_them_without_it() {
-    let wet = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3 && level(1, x, z) == WATER_LEVEL;
-    let mut columns = (-400..400).step_by(3).flat_map(|z| (-400..400).step_by(3).map(move |x| (x, z)));
-    let all = |x: i32, z: i32| (-2..=2).all(|dx| (-2..=2).all(|dz| wet(x + dx, z + dz)));
-    let (x, z) = columns.find(|&(x, z)| all(x, z)).expect("water");
-    let p = IVec3::new(x, WATER_LEVEL, z);
+    let p = common::shallows();
     let on_day = |day: f64| {
-        let mut sim = Sim::new(1, 3);
+        let mut sim = common::new(3);
         sim.time = day * DAY;
         sim.player.pos = p.as_vec3() + Vec3::new(0.5, 1.01, 0.5);
-        let mut sim = Sim::load(&sim.save(), 3).unwrap();
+        let mut sim = common::load(&sim.save(), 3).unwrap();
         sim.animals.spawning = false;
-        sim.world.prepare(x, z);
+        sim.world.prepare(p.x, p.z);
         sim
     };
     let falls_in = |day, logs| {

@@ -1,5 +1,6 @@
 //! Items that lie in the world.
 
+use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::{Block, Cure, DAY, Input, Item, Meat, SLOTS, Sim};
 
@@ -9,7 +10,7 @@ const PLANKS: Item = Item::Block(Block::Planks);
 
 /// On a wide floor, with nothing else around.
 fn flat() -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.time = DAY / 2.0;
     let feet = sim.player.pos.floor().as_ivec3();
@@ -104,7 +105,7 @@ fn items_float() {
 fn items_are_saved() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
-    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    let loaded = common::load(&sim.save(), 3).unwrap();
     let all = |sim: &Sim| sim.drops.iter().map(|d| (d.item, d.batch, d.pos)).collect::<Vec<_>>();
     assert_eq!(all(&loaded), all(&sim));
 }
@@ -135,7 +136,7 @@ fn what_you_carried_drops_where_you_died() {
     sim.tick(&Input::default());
     assert!(sim.death.is_some());
     // It works from the death screen of a save, too.
-    let mut sim = Sim::load(&sim.save(), 3).unwrap();
+    let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     sim.respawn();
     assert!(sim.player.pos.distance(died) > 3.0, "{} to {}", died, sim.player.pos);
@@ -145,7 +146,7 @@ fn what_you_carried_drops_where_you_died() {
     for drop in &sim.drops {
         assert!((drop.pos - died).with_y(0.0).length() < 1.5, "{:?} at {}", drop.item, drop.pos);
     }
-    let mut sim = Sim::load(&sim.save(), 3).unwrap();
+    let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     // Each tool keeps its own wear.
     sim.inventory.add(Item::Hatchet, 1);

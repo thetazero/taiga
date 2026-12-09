@@ -1,10 +1,11 @@
+use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, Input, Sim};
 
 /// Next to a block on flat ground, with room around it. Returns where it is.
 fn start(block: Block) -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 2);
+    let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.tick(&Input::default());
     let feet = sim.player.pos.floor().as_ivec3();

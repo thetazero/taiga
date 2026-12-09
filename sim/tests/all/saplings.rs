@@ -1,5 +1,6 @@
 //! Trees that grow back.
 
+use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::YEAR;
 use taiga_sim::generate;
@@ -8,7 +9,7 @@ use taiga_sim::{Block, Input, Item, Sim, Stage};
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
 
 fn start() -> Sim {
-    let mut sim = Sim::new(1, 5);
+    let mut sim = common::new(5);
     sim.animals.spawning = false;
     settle(&mut sim);
     sim
@@ -31,9 +32,9 @@ fn tick(sim: &mut Sim, ticks: u32, input: &Input) {
 
 /// Be away for some years.
 fn later(sim: &Sim, years: f64) -> Sim {
-    let mut sim = Sim::load(&sim.save(), 5).unwrap();
+    let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.time += years * YEAR;
-    let mut sim = Sim::load(&sim.save(), 5).unwrap();
+    let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.animals.spawning = false;
     settle(&mut sim);
     sim
@@ -41,7 +42,7 @@ fn later(sim: &Sim, years: f64) -> Sim {
 
 fn ground(sim: &Sim, dx: i32, dz: i32) -> IVec3 {
     let p = sim.player.pos.floor().as_ivec3();
-    IVec3::new(p.x + dx, generate::ground(sim.world.seed(), p.x + dx, p.z + dz), p.z + dz)
+    IVec3::new(p.x + dx, sim.world.land.ground(p.x + dx, p.z + dz), p.z + dz)
 }
 
 /// Saplings that were planted in the open.
@@ -107,11 +108,11 @@ fn a_clearing_grows_back() {
         .find(|&(x, z)| {
             let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
             let trees = (-4..=4).flat_map(|dx| (-4..=4).map(move |dz| (dx, dz)));
-            let trees = trees.filter(|(dx, dz)| generate::tree(1, cell(x) + dx, cell(z) + dz).is_some());
-            let y = generate::ground(1, x, z);
+            let trees = trees.filter(|(dx, dz)| sim.world.land.tree(cell(x) + dx, cell(z) + dz).is_some());
+            let y = sim.world.land.ground(x, z);
             let flat = (-10..=10).all(|d| {
                 [(d, 0), (0, d)].iter().all(|&(dx, dz)| {
-                    (generate::ground(1, x + dx, z + dz) - y).abs() < 4 && !generate::is_wet(1, x + dx, z + dz)
+                    (sim.world.land.ground(x + dx, z + dz) - y).abs() < 4 && !sim.world.land.is_wet(x + dx, z + dz)
                 })
             });
             flat && trees.count() > 45
@@ -122,7 +123,7 @@ fn a_clearing_grows_back() {
     let logs = |sim: &Sim| {
         let columns = (-8..=8).flat_map(|dx| (-8..=8).map(move |dz| (x + dx, z + dz)));
         let is_trunk = |&(x, z): &(i32, i32)| {
-            let y = generate::ground(1, x, z);
+            let y = sim.world.land.ground(x, z);
             (2..=3).all(|dy| sim.world.block(x, y + dy, z).is_some_and(Block::is_log))
         };
         columns.filter(is_trunk).count()
@@ -135,12 +136,12 @@ fn a_clearing_grows_back() {
     assert!(after[1] > 0 && after[2] >= before / 2 && after[3] <= before * 2, "{before} {after:?}");
     // Nothing that grew falls apart, and all of it is saved.
     let mut grown = later(&sim, 4.0);
-    let saved = Sim::load(&grown.save(), 5).unwrap();
+    let saved = common::load(&grown.save(), 5).unwrap();
     let trees = logs(&grown);
     tick(&mut grown, 600, &Input::default());
     assert!(grown.falling_blocks.is_empty() && logs(&grown) == trees);
     for (x, z) in (-8..=8).flat_map(|dx| (-8..=8).map(move |dz| (x + dx, z + dz))) {
-        for y in generate::ground(1, x, z)..120 {
+        for y in sim.world.land.ground(x, z)..120 {
             let [a, b] = [&grown, &saved].map(|s| s.world.block(x, y, z).unwrap());
             let tree = |b: Block| b.is_log() || b.is_leaves() || b.is_sapling();
             assert!(a == b || !(tree(a) || tree(b)), "{x} {y} {z}: {a:?} {b:?}");
@@ -156,9 +157,9 @@ fn woods_hold_themselves_in_check() {
     // As if they had been seen when the world was new.
     let chunks = taiga_sim::ChunkPos::containing(sim.player.pos).within(5);
     let seen: String = chunks.iter().map(|pos| format!("\ntended {} {} 0", pos.x, pos.z)).collect();
-    let mut sim = Sim::load(&sim.save(), 5).unwrap();
+    let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.time += 3.0 * YEAR;
-    let mut sim = Sim::load(&sim.save().replace("\nend", &format!("{seen}\nend")), 5).unwrap();
+    let mut sim = common::load(&sim.save().replace("\nend", &format!("{seen}\nend")), 5).unwrap();
     sim.animals.spawning = false;
     settle(&mut sim);
     println!("{} trees grew in 80 chunks", count(&sim));
@@ -233,7 +234,7 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
         sim.inventory = Default::default();
         sim.inventory.add(Item::Hatchet, 1);
         sim.player.pos = g.as_vec3() + Vec3::new(-1.5, 1.0, 0.5);
-        let y = generate::ground(1, g.x - 2, g.z) as f32 + 1.0;
+        let y = sim.world.land.ground(g.x - 2, g.z) as f32 + 1.0;
         sim.player.pos.y = y;
         let to = (g.as_vec3() + Vec3::new(0.5, 2.5, 0.5) - sim.player.eye(1.0)).normalize();
         // Through any branches.

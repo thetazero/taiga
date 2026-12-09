@@ -431,7 +431,7 @@ impl Area {
         let plants = 64 * some(8).filter(|&(x, z)| forage::grows(land, x, z)).count();
         let patches = some(8).filter(|&(x, z)| {
             let (_, ground) = land.top(x, z);
-            !land.is_wet(x, z) && generate::has_berries(land.seed, x, z, ground)
+            !land.is_wet(x, z) && land.terrain.has_berries(x, z, ground)
         });
         let berries = Stock { grow: 64.0 * patches.count() as f32 * generate::BERRY_SHARE, eaten: 0.0 };
         let cell = |v: i32| v.div_euclid(TREE_CELL);
@@ -592,7 +592,7 @@ impl Ecology {
         Self::on(Arc::new(Land::new(seed)))
     }
 
-    pub(crate) fn on(land: Arc<Land>) -> Self {
+    pub fn on(land: Arc<Land>) -> Self {
         let seed = land.seed;
         let start = seed.wrapping_mul(0x9E37_79B1);
         let random = Dice {
@@ -1199,6 +1199,7 @@ fn heal(r: &mut Roamer) {
 mod tests {
     use super::*;
     use crate::climate::{AUTUMN, SPRING, WINTER};
+    use crate::made;
 
     fn count(e: &Ecology) -> [usize; KINDS] {
         Kind::ALL.map(|k| e.roamers.iter().filter(|r| r.kind == k).count())
@@ -1239,7 +1240,7 @@ mod tests {
     #[test]
     fn prey_explodes_without_predators() {
         let most = |predators: bool| {
-            let mut e = Ecology::new(1);
+            let mut e = Ecology::on(made::land(1));
             let mut most = 0;
             for step in 0..3 * 16 {
                 e.advance(Vec2::ZERO, f64::from(step) * DAY, false);
@@ -1257,7 +1258,7 @@ mod tests {
         let summer = 13.5 * DAY;
         for kind in Kind::ALL {
             for (time, food, has) in [(summer, 0.9, true), (summer, 0.5, false), (WINTER, 0.9, false)] {
-                let mut e = Ecology::new(1);
+                let mut e = Ecology::on(made::land(1));
                 let life = Life::default();
                 let health = kind.health();
                 e.roamers = vec![Roamer { kind, pos: Vec2::ZERO, food, health, hibernating: false, life, near: None }];
@@ -1280,7 +1281,7 @@ mod tests {
             let geese_on = |day: f64| {
                 let (kind, life) = (Kind::Goose, Life::default());
                 let goose = |pos| Roamer { kind, pos, food: 1.0, health: 1.0, hibernating: false, life, near: None };
-                let mut e = Ecology::new(1);
+                let mut e = Ecology::on(made::land(1));
                 e.roamers = (0..20).map(|i| goose(Vec2::splat(1000.0 + i as f32 * 100.0))).collect();
                 e.migrate(Vec2::ZERO, f64::from(year) * YEAR + day * DAY);
                 e.roamers.len()
@@ -1295,7 +1296,7 @@ mod tests {
         for kind in Kind::ALL {
             let life = Life { age: 0.0, id: 0, mother: 0 };
             let (pos, health) = (Vec2::ZERO, life.health(kind));
-            let mut e = Ecology::new(1);
+            let mut e = Ecology::on(made::land(1));
             e.roamers = vec![Roamer { kind, pos, food: 1.0, health, hibernating: false, life, near: None }];
             let mut age = |days: f32| {
                 (0..(days / DAYS) as u32).for_each(|_| e.grow());
@@ -1313,7 +1314,7 @@ mod tests {
 
     #[test]
     fn the_young_stay_with_their_mother() {
-        let mut e = Ecology::new(1);
+        let mut e = Ecology::on(made::land(1));
         e.advance(Vec2::ZERO, 0.0, false);
         e.advance(Vec2::ZERO, 2.0 * DAY, false);
         let mothers = e.mothers();
@@ -1412,7 +1413,7 @@ mod tests {
 
     #[test]
     fn hungry_wolves_come_for_the_player() {
-        let mut e = Ecology::new(1);
+        let mut e = Ecology::on(made::land(1));
         e.advance(Vec2::ZERO, 0.0, false);
         let wolf = Roamer {
             kind: Kind::Wolf,
@@ -1454,7 +1455,7 @@ mod tests {
     #[test]
     fn thin_bears_come_for_the_player_in_winter_and_starve() {
         let start = WINTER + 1.5 * DAY;
-        let mut e = Ecology::new(1);
+        let mut e = Ecology::on(made::land(1));
         e.advance(Vec2::ZERO, start, false);
         bear(&mut e, 0.5);
         let from = e.roamers[0].pos;
@@ -1466,7 +1467,7 @@ mod tests {
 
     #[test]
     fn bears_fatten_on_berries_and_are_thin_in_spring() {
-        let mut e = Ecology::new(1);
+        let mut e = Ecology::on(made::land(1));
         e.advance(Vec2::ZERO, 0.0, false);
         bear(&mut e, 0.6);
         e.advance(Vec2::ZERO, AUTUMN, false);
@@ -1481,7 +1482,7 @@ mod tests {
 
     #[test]
     fn bears_far_away_hunt_deer() {
-        let mut e = Ecology::new(1);
+        let mut e = Ecology::on(made::land(1));
         e.advance(Vec2::ZERO, 0.0, false);
         bear(&mut e, 0.3);
         let deer = Roamer { kind: Kind::Deer, food: 0.9, ..e.roamers[0].clone() };

@@ -1,5 +1,6 @@
 //! Boats are built piece by piece, carry crates over water, and sink.
 
+use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
@@ -10,7 +11,7 @@ const CRATE: Item = Item::Block(Block::Crate);
 
 /// Flat ground, with the player on it, looking along -z to a pool that starts right at `middle`.
 fn shore() -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
     let middle = sim.player.pos.floor().as_ivec3();
@@ -176,7 +177,7 @@ fn boats_are_saved() {
     let mut sim = afloat(&[1, 2, 3, 2, 1], Hull::Wood);
     sim.boats[0].sections[2].room[1] = full_crate();
     sim.boats[0].sections[1].hull = Some(Hull::Torn);
-    let loaded = Sim::load(&sim.save(), 4).unwrap();
+    let loaded = common::load(&sim.save(), 4).unwrap();
     let (a, b) = (&sim.boats[0], &loaded.boats[0]);
     assert_eq!((&a.sections, a.pos, a.yaw, a.rower), (&b.sections, b.pos, b.yaw, b.rower));
     assert!(loaded.player.seated);
