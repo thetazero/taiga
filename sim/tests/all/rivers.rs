@@ -70,6 +70,8 @@ fn springs_stay_open_in_winter() {
 fn ponds_fill_holes() {
     let (x, z) = made::POND.into();
     let mut sim = common::new(3);
+    // A lodge would raise the water.
+    sim.animals.spawning = false;
     let y = sim.world.land.level(x, z);
     sim.world.prepare(x, z);
     let shore = (x..).find(|&x| !sim.world.land.is_wet(x, z)).unwrap();

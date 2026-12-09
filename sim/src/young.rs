@@ -21,20 +21,6 @@ const YOUNG_FEEDS: f32 = 0.3;
 const STAYS_CLOSE: f32 = 3.5;
 const LAGS: f32 = 6.0;
 
-impl Kind {
-    /// How many years it gets to live, at most.
-    fn lives(self) -> f32 {
-        match self {
-            Kind::Rat => 4.0,
-            Kind::Hare | Kind::Chipmunk | Kind::Grouse | Kind::Songbird => 6.0,
-            Kind::Jay | Kind::Perch | Kind::Salmon => 8.0,
-            Kind::Wolf | Kind::Beaver | Kind::Deer | Kind::Owl | Kind::Goose | Kind::Pike => 12.0,
-            Kind::Eagle => 20.0,
-            Kind::Bear => 25.0,
-        }
-    }
-}
-
 /// How old an animal is, and whose young.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Life {
@@ -56,7 +42,7 @@ impl Life {
     /// Of a grown animal that turned up here. They aren't all the same age.
     pub(crate) fn grown(kind: Kind, at: Vec2) -> Self {
         let share = hash01(0xA6E, (at.x * 16.0) as i32, (at.y * 16.0) as i32);
-        let age = GROWN + (kind.lives() * YEAR_DAYS - GROWN) * 0.6 * share;
+        let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * share;
         Self { age, ..Self::default() }
     }
 
@@ -65,7 +51,7 @@ impl Life {
     }
 
     pub(crate) fn is_over(&self, kind: Kind) -> bool {
-        self.age >= kind.lives() * YEAR_DAYS
+        self.age >= kind.species().lives * YEAR_DAYS
     }
 
     /// How big it is, of a grown one.

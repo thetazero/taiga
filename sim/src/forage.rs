@@ -1,7 +1,7 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees.
 
 use crate::chunk::{Chunk, ChunkPos, SIZE};
-use crate::ecology::{AREA, PLANT_REGROWS, TREE_REGROWS};
+use crate::ecology::{AREA, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::hash01;
@@ -21,14 +21,48 @@ impl Block {
     }
 }
 
-/// Whether something that animals eat grows in a column, trees aside.
-pub(crate) fn grows(land: &Land, x: i32, z: i32) -> bool {
+/// The kinds of plants that animals eat.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Plant {
+    /// Grass, shrubs, sedge and mushrooms.
+    Greens,
+    Berries,
+    /// And lichen.
+    Moss,
+}
+
+impl Plant {
+    pub const ALL: [Plant; 3] = [Plant::Greens, Plant::Berries, Plant::Moss];
+
+    /// Which of them a block is that animals eat.
+    fn of(block: Block) -> Self {
+        match block {
+            Block::BerryBush => Plant::Berries,
+            _ if block.is_grazed() => Plant::Moss,
+            _ => Plant::Greens,
+        }
+    }
+
+    /// How much one feeds. A hare needs a bit less than 1 a day.
+    pub(crate) fn feeds(self) -> f32 {
+        if self == Plant::Berries { 0.12 } else { 0.08 }
+    }
+
+    /// How many warm days it takes to grow back.
+    pub(crate) fn regrows(self) -> f32 {
+        if self == Plant::Berries { 12.0 } else { 3.0 }
+    }
+}
+
+/// What animals eat that grows in a column, trees aside.
+pub(crate) fn grows(land: &Land, x: i32, z: i32) -> Option<Plant> {
+    if land.is_wet(x, z) {
+        return None;
+    }
     let (y, ground) = land.top(x, z);
-    let plant = || land.terrain.plant(x, z, (ground, y), false);
-    !land.is_wet(x, z)
-        && (ground.is_grazed()
-            || (ground == Block::Grass && grass::grows(land.seed, x, z))
-            || plant().is_some_and(Block::is_browsed))
+    let plant = land.terrain.plant(x, z, (ground, y), false).filter(|b| b.is_browsed());
+    let grass = || (ground == Block::Grass && grass::grows(land.seed, x, z)).then_some(Plant::Greens);
+    plant.or(ground.is_grazed().then_some(ground)).map(Plant::of).or_else(grass)
 }
 
 /// The tree in a tree cell, if animals eat its bark.
@@ -43,7 +77,7 @@ fn has_bark(tree: &Tree) -> bool {
 /// How far off animals find something to eat, in blocks, and up or down.
 const FINDS: f32 = 8.0;
 const FINDS_UP: f32 = 2.5;
-/// The same for bears and berries.
+/// The same for berries and those that like them best.
 const FINDS_BERRIES: f32 = 16.0;
 const FINDS_BERRIES_UP: f32 = 4.0;
 /// How many chunks are brought up to date at a time.
@@ -64,8 +98,8 @@ struct Growth {
 /// their ranks once they're loaded.
 #[derive(Default)]
 pub(crate) struct Forage {
-    /// How much of the plants, of the trees, and of the berries besides, has been eaten, 0 to 1, by area.
-    pub shares: HashMap<(i32, i32), [f32; 3]>,
+    /// How much of each of `Plant::ALL`, and of the trees, has been eaten, 0 to 1, by area.
+    pub shares: HashMap<(i32, i32), ([f32; 3], f32)>,
     /// What grows in the chunks that are loaded.
     plants: HashMap<ChunkPos, Vec<Growth>>,
     trees: HashMap<ChunkPos, Vec<Growth>>,
@@ -75,27 +109,22 @@ pub(crate) struct Forage {
     stripped: HashMap<ChunkPos, HashSet<IVec3>>,
     /// What was seen being eaten: whether it's a tree, and `World::grass_age` then.
     pub bitten: HashMap<IVec3, (bool, f64)>,
-    /// The same, where that isn't loaded anymore. It's to be counted among the rest.
-    pub left_behind: Vec<(IVec3, bool)>,
+    /// What of that isn't loaded anymore, which is a tree if it isn't a plant. It's to be counted among the rest.
+    pub left_behind: Vec<(IVec3, Option<Plant>)>,
     /// Chunks that are yet to be brought up to date.
     turn: Vec<ChunkPos>,
 }
 
 impl Forage {
-    fn share(&self, p: IVec3) -> [f32; 3] {
+    fn share(&self, p: IVec3) -> ([f32; 3], f32) {
         let area = (p.x.div_euclid(AREA as i32), p.z.div_euclid(AREA as i32));
         self.shares.get(&area).copied().unwrap_or_default()
     }
 
     /// Whether something should be eaten.
     fn is_eaten(&self, growth: &Growth, is_tree: bool) -> bool {
-        let [plants, trees, berries] = self.share(growth.p);
-        let share = match growth.block {
-            _ if is_tree => trees,
-            // Of those that the others left.
-            Block::BerryBush => plants + (1.0 - plants) * berries,
-            _ => plants,
-        };
+        let (plants, trees) = self.share(growth.p);
+        let share = if is_tree { trees } else { plants[Plant::of(growth.block) as usize] };
         growth.rank < share || self.bitten.contains_key(&growth.p)
     }
 
@@ -109,18 +138,21 @@ impl Forage {
 
     /// Forget what isn't loaded. `changed` is whether a chunk isn't as it was generated.
     pub fn unload(&mut self, loaded: impl Fn(&ChunkPos) -> bool, changed: impl Fn(&ChunkPos) -> bool) {
-        self.plants.retain(|pos, _| loaded(pos));
         self.trees.retain(|pos, _| loaded(pos));
         self.stripped.retain(|pos, _| loaded(pos));
         self.taken.retain(|pos, _| loaded(pos) || changed(pos));
-        let left_behind = &mut self.left_behind;
+        let (left_behind, plants) = (&mut self.left_behind, &self.plants);
         self.bitten.retain(|p, (is_tree, _)| {
-            let stays = loaded(&ChunkPos::of_block(p.x, p.z));
+            let pos = ChunkPos::of_block(p.x, p.z);
+            let stays = loaded(&pos);
             if !stays {
-                left_behind.push((*p, *is_tree));
+                let growth = plants.get(&pos).and_then(|all| all.iter().find(|g| g.p == *p));
+                let plant = growth.map_or(Plant::Greens, |g| Plant::of(g.block));
+                left_behind.push((*p, (!*is_tree).then_some(plant)));
             }
             stays
         });
+        self.plants.retain(|pos, _| loaded(pos));
     }
 }
 
@@ -211,7 +243,7 @@ impl World {
             let Some(plants) = self.forage.plants.remove(&pos) else { continue };
             let trees = self.forage.trees.remove(&pos).unwrap_or_default();
             for (growth, is_tree) in plants.iter().map(|g| (g, false)).chain(trees.iter().map(|g| (g, true))) {
-                let grows_back = if is_tree { TREE_REGROWS } else { PLANT_REGROWS };
+                let grows_back = if is_tree { TREE_REGROWS } else { Plant::of(growth.block).regrows() };
                 let age = |then: f64| (self.grass_age - then) / DAY;
                 if self.forage.bitten.get(&growth.p).is_some_and(|b| age(b.1) > f64::from(grows_back)) {
                     self.forage.bitten.remove(&growth.p);
@@ -324,23 +356,32 @@ impl World {
         near.min_by(|a, b| rough(a).total_cmp(&rough(b))).map(|g| g.p)
     }
 
-    /// The same as `forage_near` for a bear: berries if there are any, or else plants, but no moss, lichen or bark.
-    pub(crate) fn forage_for_bear(&self, at: Vec3, deepest: u8) -> Option<(IVec3, bool)> {
-        let edible = |g: &Growth| !g.block.is_grazed() && self.is_edible(g, deepest);
-        let berries = |g: &Growth| g.block == Block::BerryBush && edible(g);
-        let berries = self.nearest_growth(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries);
-        let plant = || self.nearest_growth(&self.forage.plants, at, (FINDS, FINDS_UP), edible);
-        Some((berries.or_else(plant)?, false))
+    /// The nearest berries, which some animals go far for.
+    pub(crate) fn berries_near(&self, at: Vec3, deepest: u8) -> Option<IVec3> {
+        let berries = |g: &Growth| Plant::of(g.block) == Plant::Berries && self.is_edible(g, deepest);
+        self.nearest_growth(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries)
     }
 
-    /// The nearest thing for an animal to eat, and whether it's a tree, or a plant that isn't under more than so many
-    /// layers of snow.
-    pub(crate) fn forage_near(&self, at: Vec3, deepest: u8, bark: bool) -> Option<(IVec3, bool)> {
+    /// The nearest thing for an animal to eat, and whether it's a tree, or a plant that it eats and that isn't under more
+    /// than so many layers of snow.
+    pub(crate) fn forage_near(
+        &self,
+        at: Vec3,
+        deepest: u8,
+        eats: impl Fn(Plant) -> bool,
+        bark: bool,
+    ) -> Option<(IVec3, bool)> {
         let reach = (FINDS, FINDS_UP);
-        let plant = self.nearest_growth(&self.forage.plants, at, reach, |g| self.is_edible(g, deepest));
+        let edible = |g: &Growth| eats(Plant::of(g.block)) && self.is_edible(g, deepest);
+        let plant = self.nearest_growth(&self.forage.plants, at, reach, edible);
         let is_bark = |g: &Growth| !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
         let tree = || self.nearest_growth(&self.forage.trees, at, reach, is_bark).filter(|_| bark);
         plant.map(|p| (p, false)).or_else(|| Some((tree()?, true)))
+    }
+
+    /// Which plant grows here that an animal found.
+    pub(crate) fn plant_at(&self, p: IVec3) -> Plant {
+        Plant::of(self.at(p).unwrap_or_default())
     }
 
     /// The nearest tree with bark that beavers like.
@@ -425,7 +466,7 @@ mod tests {
 
     fn eat_everywhere(world: &mut World, plants: f32, trees: f32) {
         let areas = (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z)));
-        world.forage.shares = areas.map(|area| (area, [plants, trees, 0.0])).collect();
+        world.forage.shares = areas.map(|area| (area, ([plants; 3], trees))).collect();
     }
 
     #[test]
