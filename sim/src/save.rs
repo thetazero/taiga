@@ -157,8 +157,8 @@ impl Sim {
         }
         for ((x, z), area) in &ecology.areas {
             line(format_args!(
-                "area {x} {z} {} {} {} {} {}",
-                area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore
+                "area {x} {z} {} {} {} {} {} {}",
+                area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore, area.berries.eaten
             ));
         }
         if let Some(time) = ecology.time {

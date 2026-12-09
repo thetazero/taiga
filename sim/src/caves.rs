@@ -4,7 +4,7 @@ use crate::Block;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash, hash01, noise};
-use glam::{IVec3, Vec2};
+use glam::{IVec3, Vec2, Vec3Swizzles};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -22,6 +22,8 @@ const MOUTH: f32 = 5.5;
 const ROOF: i32 = 2;
 /// How far from the mouth the player must be able to walk, so that it's not up on a cliff.
 const WAY_OUT: i32 = 14;
+/// How far around it a sleeping bear needs the floor to be level.
+const ROOMY: i32 = 1;
 
 const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
@@ -40,6 +42,54 @@ pub struct Cave {
     pub mouth: IVec3,
     /// By x and z.
     pub hollows: HashMap<(i32, i32), Hollow>,
+}
+
+impl Cave {
+    /// The way in to where a bear sleeps: as far in as there's room to lie.
+    pub(crate) fn den(&self) -> Option<Vec<IVec3>> {
+        let fits =
+            |a: &Hollow, b: &Hollow| (a.floor - b.floor).abs() <= 1 && a.floor.max(b.floor) < a.ceiling.min(b.ceiling);
+        let start = (self.mouth.x, self.mouth.z);
+        self.hollows.get(&start)?;
+        let mut from = HashMap::from_iter([(start, start)]);
+        let mut queue = VecDeque::from([start]);
+        let mut bed = None;
+        while let Some(p) = queue.pop_front() {
+            let here = &self.hollows[&p];
+            let mut roomy = (-ROOMY..=ROOMY).flat_map(|dx| (-ROOMY..=ROOMY).map(move |dz| (p.0 + dx, p.1 + dz)));
+            let level = |q| self.hollows.get(&q).is_some_and(|h| h.floor == here.floor && !h.open);
+            if roomy.all(level) {
+                bed = Some(p);
+            }
+            for next in AROUND.map(|(dx, dz)| (p.0 + dx, p.1 + dz)) {
+                if !from.contains_key(&next) && self.hollows.get(&next).is_some_and(|h| fits(here, h)) {
+                    from.insert(next, p);
+                    queue.push_back(next);
+                }
+            }
+        }
+        let mut p = bed?;
+        let mut way = Vec::new();
+        loop {
+            way.push(IVec3::new(p.0, self.hollows[&p].floor, p.1));
+            if p == start {
+                break;
+            }
+            p = from[&p];
+        }
+        way.reverse();
+        Some(way)
+    }
+}
+
+/// The ways into the caves where a bear could sleep, if that's within so far of a point, the nearest first.
+pub(crate) fn dens_near(seed: u32, at: Vec2, distance: f32) -> Vec<Vec<IVec3>> {
+    let corner = (at - distance).floor().as_ivec2();
+    let far = |way: &Vec<IVec3>| way.last().map_or(f32::MAX, |p| p.as_vec3().xz().distance(at));
+    let dens = near(seed, corner.x, corner.y, (distance * 2.0).ceil() as i32);
+    let mut dens: Vec<_> = dens.iter().filter_map(|c| c.den()).filter(|way| far(way) < distance).collect();
+    dens.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    dens
 }
 
 /// Part of a cave: between two points, which are the same for a room.

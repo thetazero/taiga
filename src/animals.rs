@@ -373,6 +373,40 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
     }
 }
 
+/// How wide a bear is, of what's in `shape`: the thinnest, and the fattest. And how many sixteenths of a block its
+/// belly hangs down.
+const GIRTH: (f32, f32) = (0.62, 1.4);
+const BELLY: (f32, f32) = (-3.0, 3.5);
+/// How fat the thinnest is.
+const THIN: f32 = 0.2;
+
+/// How fat an animal looks, 0 to 1, if it's of a kind where that's seen.
+fn fatness(animal: &Animal) -> Option<f32> {
+    (animal.kind == Kind::Bear).then(|| ((animal.food - THIN) / (1.0 - THIN)).clamp(0.0, 1.0))
+}
+
+fn mix((from, to): (f32, f32), t: f32) -> f32 {
+    from + (to - from) * t
+}
+
+/// A part of a bear's trunk, or another, as fat as it is.
+fn fatten(i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f32) -> ([f32; 3], [f32; 3]) {
+    // The belly the most, and then the rump, the shoulders and the hump.
+    let share = match i {
+        0 => 1.0,
+        3 => 0.8,
+        1 => 0.6,
+        2 => 0.4,
+        _ => return (min, max),
+    };
+    let wider = 1.0 + (mix(GIRTH, fat) - 1.0) * share;
+    (min[0], max[0]) = (min[0] * wider, max[0] * wider);
+    if i != 2 {
+        min[1] -= mix(BELLY, fat) * share;
+    }
+    (min, max)
+}
+
 /// The top of the snow at a point, or the point if it's higher: the dead lie on snow that the living sink into.
 fn on_snow(sim: &Sim, pos: Vec3) -> f32 {
     let cell = pos.floor();
@@ -400,7 +434,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let fallen = (dead_for / FALLS).min(1.0).powi(2);
     let side = if animal.yaw.sin() > 0.0 { 1.0 } else { -1.0 };
     let roll = fallen * FRAC_PI_2;
+    let fat = fatness(animal);
     let (half, middle) = trunk(animal.kind);
+    let half = half * fat.map_or(1.0, |fat| mix(GIRTH, fat));
     let turn = Mat3::from_rotation_y(-animal.yaw);
     // Onto its side, with its middle staying over where it stood.
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
@@ -411,6 +447,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     pos += aside + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half / 16.0);
     let turn = turn * Mat3::from_rotation_z(roll * side);
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
+    // The legs follow, less.
+    let (thick, aside) =
+        fat.map_or((thick, aside), |fat| (thick * mix((0.8, 1.1), fat), aside * mix((0.75, 1.2), fat)));
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
     let lying = animal.asleep && !animal.is_dead();
     let lower = if lying { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
@@ -423,7 +462,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let flap = Mat3::from_rotation_x((animal.walked * 3.0).sin() * 0.12);
     for (i, part) in parts.iter().enumerate() {
         let place = if lying { asleep(animal.kind, i, part) } else { Some((part.min, part.max)) };
-        let Some((min, max)) = place else { continue };
+        let Some(place) = place else { continue };
+        let (min, max) = fat.map_or(place, |fat| fatten(i, place, fat));
         let (bend, wag) = match animal.kind {
             Kind::Beaver if min[2] >= TAIL => (tail, flap),
             kind if kind.swims() && min[2] >= BENDS => (bend, wag),

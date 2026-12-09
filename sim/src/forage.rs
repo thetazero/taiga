@@ -39,6 +39,9 @@ pub(crate) fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
 /// How far off animals find something to eat, in blocks, and up or down.
 const FINDS: f32 = 8.0;
 const FINDS_UP: f32 = 2.5;
+/// The same for bears and berries.
+const FINDS_BERRIES: f32 = 16.0;
+const FINDS_BERRIES_UP: f32 = 4.0;
 /// How many chunks are brought up to date at a time.
 const CHUNKS_AT_A_TIME: usize = 2;
 
@@ -57,8 +60,8 @@ struct Growth {
 /// their ranks once they're loaded.
 #[derive(Default)]
 pub(crate) struct Forage {
-    /// How much of the plants and of the trees has been eaten, 0 to 1, by area.
-    pub shares: HashMap<(i32, i32), [f32; 2]>,
+    /// How much of the plants, of the trees, and of the berries besides, has been eaten, 0 to 1, by area.
+    pub shares: HashMap<(i32, i32), [f32; 3]>,
     /// What grows in the chunks that are loaded.
     plants: HashMap<ChunkPos, Vec<Growth>>,
     trees: HashMap<ChunkPos, Vec<Growth>>,
@@ -75,14 +78,21 @@ pub(crate) struct Forage {
 }
 
 impl Forage {
-    fn share(&self, p: IVec3) -> [f32; 2] {
+    fn share(&self, p: IVec3) -> [f32; 3] {
         let area = (p.x.div_euclid(AREA as i32), p.z.div_euclid(AREA as i32));
         self.shares.get(&area).copied().unwrap_or_default()
     }
 
     /// Whether something should be eaten.
     fn is_eaten(&self, growth: &Growth, is_tree: bool) -> bool {
-        growth.rank < self.share(growth.p)[usize::from(is_tree)] || self.bitten.contains_key(&growth.p)
+        let [plants, trees, berries] = self.share(growth.p);
+        let share = match growth.block {
+            _ if is_tree => trees,
+            // Of those that the others left.
+            Block::BerryBush => plants + (1.0 - plants) * berries,
+            _ => plants,
+        };
+        growth.rank < share || self.bitten.contains_key(&growth.p)
     }
 
     pub fn is_taken(&self, p: IVec3) -> bool {
@@ -278,22 +288,40 @@ impl World {
         self.log_change(p, false);
     }
 
+    /// What's nearest of some that grow, within so far, and so far up or down.
+    fn nearest_growth(
+        &self,
+        all: &HashMap<ChunkPos, Vec<Growth>>,
+        at: Vec3,
+        (far, up): (f32, f32),
+        is_there: impl Fn(&Growth) -> bool,
+    ) -> Option<IVec3> {
+        let range = |v: f32| ((v - far).floor() as i32).div_euclid(SIZE)..=((v + far) as i32).div_euclid(SIZE);
+        let chunks = range(at.x).flat_map(|x| range(at.z).map(move |z| ChunkPos::new(x, z)));
+        let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
+        // Not all in a row.
+        let rough = |g: &Growth| distance(g) + 2.0 * g.rank;
+        let all = chunks.filter_map(|pos| all.get(&pos)).flatten();
+        let near = all.filter(|g| distance(g) < far && (g.p.y as f32 - at.y).abs() < up && is_there(g));
+        near.min_by(|a, b| rough(a).total_cmp(&rough(b))).map(|g| g.p)
+    }
+
+    /// The same as `forage_near` for a bear: berries if there are any, or else plants, but no moss, lichen or bark.
+    pub(crate) fn forage_for_bear(&self, at: Vec3, deepest: u8) -> Option<(IVec3, bool)> {
+        let edible = |g: &Growth| !g.block.is_grazed() && self.is_edible(g, deepest);
+        let berries = |g: &Growth| g.block == Block::BerryBush && edible(g);
+        let berries = self.nearest_growth(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries);
+        let plant = || self.nearest_growth(&self.forage.plants, at, (FINDS, FINDS_UP), edible);
+        Some((berries.or_else(plant)?, false))
+    }
+
     /// The nearest thing for an animal to eat, and whether it's a tree, or a plant that isn't under more than so many
     /// layers of snow.
     pub(crate) fn forage_near(&self, at: Vec3, deepest: u8, bark: bool) -> Option<(IVec3, bool)> {
-        let range = |v: f32| ((v - FINDS) as i32).div_euclid(SIZE)..=((v + FINDS) as i32).div_euclid(SIZE);
-        let chunks: Vec<_> = range(at.x).flat_map(|x| range(at.z).map(move |z| ChunkPos::new(x, z))).collect();
-        let nearest = |all: &HashMap<ChunkPos, Vec<Growth>>, is_there: &dyn Fn(&Growth) -> bool| {
-            let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
-            // Not all in a row.
-            let rough = |g: &Growth| distance(g) + 2.0 * g.rank;
-            let all = chunks.iter().filter_map(|pos| all.get(pos)).flatten();
-            let near = all.filter(|g| distance(g) < FINDS && (g.p.y as f32 - at.y).abs() < FINDS_UP && is_there(g));
-            near.min_by(|a, b| rough(a).total_cmp(&rough(b))).map(|g| g.p)
-        };
-        let plant = nearest(&self.forage.plants, &|g| self.is_edible(g, deepest));
+        let reach = (FINDS, FINDS_UP);
+        let plant = self.nearest_growth(&self.forage.plants, at, reach, |g| self.is_edible(g, deepest));
         let is_bark = |g: &Growth| !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
-        let tree = || nearest(&self.forage.trees, &is_bark).filter(|_| bark);
+        let tree = || self.nearest_growth(&self.forage.trees, at, reach, is_bark).filter(|_| bark);
         plant.map(|p| (p, false)).or_else(|| Some((tree()?, true)))
     }
 
@@ -365,7 +393,7 @@ mod tests {
 
     fn eat_everywhere(world: &mut World, plants: f32, trees: f32) {
         let areas = (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z)));
-        world.forage.shares = areas.map(|area| (area, [plants, trees])).collect();
+        world.forage.shares = areas.map(|area| (area, [plants, trees, 0.0])).collect();
     }
 
     #[test]

@@ -79,6 +79,8 @@ pub struct Options {
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit.
     animals: Vec<(Kind, [f32; 5])>,
+    /// How well fed those are, and one in a burrow, 0 to 1.
+    animals_fed: Option<f32>,
     /// Whether those are asleep.
     animals_asleep: bool,
     /// Whether those are on whatever is highest there.
@@ -127,6 +129,7 @@ impl Options {
                         options.animals.push((Kind::named(kind)?, numbers));
                     }
                 }
+                "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
                 "--animals-up" => options.animals_up = Some(value.parse().ok()?),
                 "--animals-asleep" => options.animals_asleep = value.parse().ok()?,
@@ -249,6 +252,7 @@ pub fn take(options: &mut Options) {
         println!("a burrow from {start} to {bed}");
         let mut animal = Animal::at(kind, bed);
         (animal.asleep, animal.hibernating) = (true, true);
+        animal.food = options.animals_fed.unwrap_or(animal.food);
         sim.animals.all.push(animal);
         settle(&mut renderer, &sim);
     }
@@ -330,6 +334,7 @@ pub fn take(options: &mut Options) {
         let y = floats.map_or(y, |p| p.y);
         let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
         animal.asleep = options.animals_asleep;
+        animal.food = options.animals_fed.unwrap_or(animal.food);
         if let Some(up) = options.animals_up {
             // Not all with their wings at the same height.
             (animal.pos.y, animal.airborne) = (animal.pos.y + up, 1.0 + x.abs());
