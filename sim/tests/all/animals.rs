@@ -537,6 +537,67 @@ fn birds_sleep_in_trees() {
     assert!(loaded.animals.all.iter().zip(&sim.animals.all).all(|(a, b)| a.pos == b.pos && a.asleep == b.asleep));
 }
 
+/// Load it on a cold night, with the snow that there is by then.
+fn on_cold_night(sim: &Sim) -> Sim {
+    let mut sim = Sim::load(&sim.save(), 4).unwrap();
+    sim.animals.spawning = false;
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+    }
+    assert!(sim.weather().outdoors(sim.player.pos) < -10.0);
+    sim
+}
+
+/// Let grouse go to sleep there.
+fn add_grouse(sim: &mut Sim, start: Vec3) {
+    add_birds(sim, Kind::Grouse, start, 12.0);
+    sim.animals.all.iter_mut().for_each(|a| a.food = 0.8);
+    assert!(wait(sim, 60));
+}
+
+fn under_snow(sim: &Sim) -> usize {
+    sim.animals.all.iter().filter(|a| sim.world.is_under_snow(a)).count()
+}
+
+#[test]
+fn grouse_sleep_under_deep_snow_on_cold_nights() {
+    let (mut sim, start) = forest();
+    sim.time = 8.0 * DAY + NIGHT;
+    let mut sim = on_cold_night(&sim);
+    add_grouse(&mut sim, start);
+    assert!(under_snow(&sim) >= 6, "{}", under_snow(&sim));
+    // They stay there, also when it's loaded.
+    let before = under_snow(&sim);
+    assert!(wait(&mut sim, 20));
+    assert!(under_snow(&sim) >= before);
+    let before = under_snow(&sim);
+    let loaded = on_cold_night(&sim);
+    assert_eq!(under_snow(&loaded), before);
+
+    // Those that the player gets close to burst out.
+    let i = sim.animals.all.iter().position(|a| sim.world.is_under_snow(a)).unwrap();
+    let bed = sim.animals.all[i].pos;
+    sim.player.pos = bed + Vec3::new(2.5, 2.0, 0.0);
+    assert!(wait(&mut sim, 1));
+    assert!(!sim.world.is_under_snow(&sim.animals.all[i]));
+    assert!(sim.animals.all[i].pos.y > bed.y + 0.5);
+
+    // By day, they're all out.
+    sim.time += DAY * 0.6;
+    assert!(wait(&mut sim, 5));
+    assert_eq!(under_snow(&sim), 0);
+}
+
+#[test]
+fn grouse_sleep_in_trees_without_deep_snow() {
+    let (mut sim, start) = forest();
+    // Before there's any snow.
+    sim.time = 8.0 * DAY + NIGHT;
+    add_grouse(&mut sim, start);
+    assert_eq!(under_snow(&sim), 0);
+    assert!(sim.animals.all.iter().filter(|a| a.asleep && in_tree(&sim, a.pos)).count() >= 5);
+}
+
 #[test]
 fn birds_come_down_to_eat() {
     let (mut sim, start) = forest();

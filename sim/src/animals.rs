@@ -1355,6 +1355,14 @@ impl Sim {
             let bed = bed + Vec3::Y * GAP;
             (animal.home, animal.pos, animal.previous_pos, animal.asleep) = (Some(home), bed, bed, true);
         }
+        if kind.flies()
+            && tired
+            && self.sleeps_in_snow(&animal)
+            && let Some(top) = self.world.snow_bed_near(pos, self.player.pos, &mut self.animals.random)
+        {
+            animal.dive(top);
+            animal.previous_pos = animal.pos;
+        }
         if kind.has_lodge()
             && let Some((den, bed)) = self.in_lodge(&animal)
         {
