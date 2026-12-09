@@ -4,6 +4,7 @@ use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::food::Batch;
 use crate::item::{Item, OFF_HAND, SLOTS};
+use crate::species::Food;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 
@@ -60,7 +61,7 @@ impl Item {
 impl Kind {
     /// Whether it bites at this.
     fn takes(self, bait: Item) -> bool {
-        self == Kind::Perch && bait.is_bait()
+        self.eats(Food::Bait) && bait.is_bait()
     }
 }
 
