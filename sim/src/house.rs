@@ -49,6 +49,7 @@ impl Block {
             || (self.lying_snow().is_some() && self != Block::PackedSnow)
             || (self.is_plant() && !self.is_crop())
             || self.is_dug_out()
+            || matches!(self, Block::Lodge | Block::Branches | Block::Stump)
     }
 
     /// The same after some quarter turns to the right, seen from above.

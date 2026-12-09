@@ -100,6 +100,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Rack => rack(next),
         _ if block.is_stairs() => block.stairs().into_iter().flat_map(stairs).collect(),
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
+        Block::Stump => stump(),
         // Its corners. The boards between them are a bit further in.
         Block::Crate => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
@@ -299,6 +300,15 @@ fn mound(heap: bool, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
         }
     }
     parts
+}
+
+/// Gnawed to a blunt point.
+fn stump() -> Vec<Part> {
+    let steps = [(0.27, 0.16), (0.22, 0.29), (0.16, 0.41), (0.09, 0.53)];
+    let part = |(wide, high): (f32, f32)| {
+        Part::new(Vec3::new(0.5 - wide, 0.0, 0.5 - wide), Vec3::new(0.5 + wide, high, 0.5 + wide))
+    };
+    steps.map(part).to_vec()
 }
 
 /// Half of a bed: the board at its end, the frame, and the blanket; and at the head, the mattress and the pillow.

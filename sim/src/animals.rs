@@ -12,6 +12,7 @@ use crate::generate;
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
+use crate::lodges::Den;
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
@@ -337,6 +338,13 @@ pub struct Animal {
     until_meal: f32,
     /// Where a wolf goes next on its way to the player, or a rat to food, and for how many seconds it has.
     next: Option<(IVec3, f32)>,
+    /// Where a beaver is in its lodge, if it is.
+    pub(crate) den: Option<Den>,
+    /// The tree that it's felling, and for how many seconds it's been on the way there; how far through it is, 0 to 1;
+    /// and seconds until it looks for one.
+    pub(crate) felling: Option<(IVec3, f32)>,
+    pub(crate) gnawed: f32,
+    pub(crate) until_fell: f32,
     /// Seconds until a wolf howls or growls.
     pub(crate) until_voice: f32,
 }
@@ -377,6 +385,10 @@ impl Animal {
             meal: None,
             until_meal: 0.0,
             next: None,
+            den: None,
+            felling: None,
+            gnawed: 0.0,
+            until_fell: 0.0,
             until_voice: 0.0,
         }
     }
@@ -389,7 +401,7 @@ impl Animal {
 
     /// Whether wolves hunt it. Those in burrows are safe.
     fn is_prey(&self) -> bool {
-        self.kind.is_game() && !(self.asleep && self.home.is_some())
+        self.kind.is_game() && !(self.asleep && self.home.is_some()) && self.den.is_none()
     }
 
     pub fn is_dead(&self) -> bool {
@@ -519,9 +531,12 @@ impl Animal {
             self.until_meal = MEAL;
             if self.food < full {
                 let deepest = (self.kind.digs() / 2.0) as u8;
+                let forage = || world.forage_near(self.pos, deepest, self.food < HUNGRY_FOR_BARK);
+                let bark = || world.bark_near(self.pos).filter(|m| world.is_by_water(*m)).map(|p| (p, true));
                 let found = match self.kind {
                     Kind::Bear => world.forage_for_bear(self.pos, deepest),
-                    _ => world.forage_near(self.pos, deepest, self.food < HUNGRY_FOR_BARK),
+                    Kind::Beaver => bark().or_else(forage),
+                    _ => forage(),
                 };
                 self.meal = found.filter(|m| self.kind != Kind::Beaver || world.is_by_water(m.0));
             }
@@ -718,7 +733,10 @@ impl Sim {
         let bears = self.animals.living().filter(|a| a.kind == Kind::Bear && !a.asleep).map(|a| a.pos);
         let feared: Vec<_> = wolves.iter().copied().chain(bears).collect();
         let living = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && a.is_prey());
-        let prey: Vec<_> = living.map(|(i, a)| (i, a.middle())).collect();
+        // Nor are those in the water in reach.
+        let swims = |a: &Animal| self.world.at((a.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
+        let prey: Vec<_> =
+            living.filter(|(_, a)| !(a.kind.has_lodge() && swims(a))).map(|(i, a)| (i, a.middle())).collect();
         let fish: Vec<_> = self.animals.living().filter(|a| a.kind.swims()).map(|a| a.pos).collect();
         let kinds: Vec<_> = self.animals.all.iter().map(|a| a.kind).collect();
         let mut bitten = Vec::new();
@@ -749,6 +767,8 @@ impl Sim {
                 }
             } else if animal.kind.flies() {
                 self.tick_bird(animal, noise, &feared);
+            } else if animal.kind.has_lodge() {
+                self.tick_beaver(animal, noise, &feared);
             } else if animal.kind.swims() {
                 self.tick_fish(animal, noise, &fish);
             } else {
@@ -1262,6 +1282,8 @@ impl Sim {
             for (p, is_tree) in self.world.forage.left_behind.drain(..) {
                 ecology.count_eaten(p, is_tree);
             }
+            self.note_what_was_built();
+            let Animals { all, ecology, .. } = &mut self.animals;
             ecology.advance(player, self.time, hunted);
             self.world.forage.shares = ecology.eaten();
             ecology.roamers.retain(|r| {
@@ -1271,6 +1293,9 @@ impl Sim {
                 all[i].health = if r.food > 0.0 { r.health } else { 0.0 };
                 false
             });
+        }
+        if self.ticks.is_multiple_of(COMES_TICKS) {
+            self.tick_lodges();
         }
         if self.ticks.is_multiple_of(FORAGE_TICKS) {
             self.world.tick_forage();
@@ -1322,6 +1347,11 @@ impl Sim {
         {
             let bed = bed + Vec3::Y * GAP;
             (animal.home, animal.pos, animal.previous_pos, animal.asleep) = (Some(home), bed, bed, true);
+        }
+        if kind.has_lodge()
+            && let Some((den, bed)) = self.in_lodge(&animal)
+        {
+            (animal.den, animal.pos, animal.previous_pos) = (Some(den), bed, bed);
         }
         self.animals.all.push(animal);
         true
