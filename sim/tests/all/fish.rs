@@ -193,8 +193,8 @@ fn ice_does_not_catch_fish() {
 
 #[test]
 fn old_worlds_get_fish() {
-    // How many numbers land had before there were any, and before there were these.
-    for (kind, numbers) in [(Kind::Perch, 5), (Kind::Pike, 8), (Kind::Salmon, 8)] {
+    // How many numbers land had before there were any.
+    for (kind, numbers) in [(Kind::Perch, 5), (Kind::Pike, usize::MAX - 1), (Kind::Salmon, usize::MAX - 1)] {
         let mut sim = Sim::new(1, 3);
         let (lake, _) = lake(DAYTIME);
         sim.player.pos = lake.player.pos;

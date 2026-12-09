@@ -89,6 +89,10 @@ fn items_float() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);
     let cell = sim.drops[0].pos.floor().as_ivec3();
+    // In a well.
+    for (x, y, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().flat_map(|(x, z)| [(x, 0, z), (x, 1, z)]) {
+        sim.world.set(cell + IVec3::new(x, y, z), Block::Stone);
+    }
     sim.world.set(cell, Block::Water);
     sim.world.set(cell + IVec3::Y, Block::Water);
     run(&mut sim, 180, Input::default());

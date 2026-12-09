@@ -1,9 +1,11 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::land::Land;
 use crate::saplings::Growing;
+use crate::water::Flow;
 use crate::{Block, Notch};
 use glam::{IVec3, Vec3};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -52,6 +54,12 @@ pub struct World {
     pub(crate) water_heat: HashMap<ChunkPos, Vec<f32>>,
     /// How warm the air is in rooms, in the cells where there may be water below.
     pub(crate) air_over_water: HashMap<IVec3, f32>,
+    /// How full the topmost blocks of water are, in sixteenths, unless it's as usual. Kept like `buried`.
+    pub(crate) fills: HashMap<ChunkPos, HashMap<IVec3, u8>>,
+    /// The water near the player.
+    pub(crate) flow: Flow,
+    /// And what rivers do farther off, where land was changed.
+    pub(crate) courses: Courses,
     /// What's been cut out of trees that still stand.
     pub(crate) notches: HashMap<IVec3, Notch>,
     /// Where something may not be held up anymore.
@@ -81,7 +89,7 @@ pub struct Change {
 }
 
 /// A freshly generated chunk as the player left it.
-fn changed(mut chunk: Chunk, changes: Option<&HashMap<IVec3, Block>>) -> Chunk {
+pub(crate) fn changed(mut chunk: Chunk, changes: Option<&HashMap<IVec3, Block>>) -> Chunk {
     for (p, block) in changes.into_iter().flatten() {
         chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), *block);
     }
@@ -152,6 +160,9 @@ impl World {
             withered: HashSet::default(),
             water_heat: HashMap::default(),
             air_over_water: HashMap::default(),
+            fills: HashMap::default(),
+            flow: Flow::default(),
+            courses: Courses::default(),
             notches: HashMap::default(),
             disturbed: HashSet::default(),
             stored: HashMap::default(),
@@ -223,15 +234,20 @@ impl World {
         self.block(p.x, p.y, p.z)
     }
 
-    /// Change a block, whether it's loaded or not. Water comes in if that lets it.
+    /// Change a block, whether it's loaded or not. If that lets water in, it comes.
     pub fn set(&mut self, p: IVec3, block: Block) {
         if !(0..HEIGHT).contains(&p.y) {
             return;
         }
         self.notches.remove(&p);
+        self.touch_water(p, self.at(p), block);
         let seen_from_afar = |b: Block| b.is_water() || (b.is_solid() && !b.is_snow());
         if self.at(p).is_none_or(|b| b != block && seen_from_afar(b)) || seen_from_afar(block) {
-            self.unsurveyed.insert(ChunkPos::of_block(p.x, p.z));
+            let pos = ChunkPos::of_block(p.x, p.z);
+            // Flowing water changes all the time.
+            if !self.flow.put_off_survey(pos) {
+                self.unsurveyed.insert(pos);
+            }
         }
         self.disturb(p, self.at(p), block);
         let bed = self.bed_at(p).filter(|_| self.at(p) != Some(block));
@@ -258,9 +274,6 @@ impl World {
         self.cut_grass(p);
         self.drop_grass_top(p);
         self.lower_sticks(p);
-        if block.is_floodable() {
-            self.flood([p]);
-        }
         // Half a bed is no bed.
         if let Some(other) = bed.filter(|&other| self.at(other).is_some_and(|b| b.bed().is_some())) {
             self.set(other, self.left_without(other));
@@ -288,6 +301,8 @@ impl World {
     /// Like `set`, for falling snow and sticks: it only counts as a change where there are others, so
     /// elsewhere it's gone once it's far away. Doesn't go in the log.
     pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
+        // It may have been snow that kept water out.
+        self.touch_water(p, self.at(p), block);
         self.bury(p, 0);
         let is_snow = |b: Block| b.lying_snow().is_some();
         if is_snow(block) || self.at(p).is_some_and(is_snow) {
@@ -302,10 +317,6 @@ impl World {
         }
         self.drop_grass_top(p);
         self.lower_sticks(p);
-        // It may have been melting snow that kept water out.
-        if block.is_floodable() {
-            self.flood([p]);
-        }
     }
 
     /// From now on, what falling snow does in a chunk counts as a change, along with the snow there.
@@ -382,7 +393,6 @@ impl World {
     pub fn stream(&mut self, center: ChunkPos) {
         // A margin, so that going back and forth doesn't regenerate chunks.
         let keep = (self.load_radius + 2).pow(2);
-        let mut loaded = Vec::new();
         while let Ok((pos, chunk)) = self.generated.try_recv() {
             self.pending.remove(&pos);
             if pos.distance_squared(center) <= keep || self.kept.contains(&pos) {
@@ -400,10 +410,8 @@ impl World {
                 if !self.changes.contains_key(&pos) {
                     self.snowed.remove(&pos);
                 }
-                loaded.push(pos);
             }
         }
-        self.flood_loaded(&loaded);
         self.survey(SURVEYS);
         self.grow_grass(center);
         self.catch_up_near(center);
@@ -416,6 +424,7 @@ impl World {
             }
             self.grown.retain(|pos, _| self.chunks.contains_key(pos));
             self.buried.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
+            self.fills.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.water_heat.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             let kept = |p: &IVec3| {
@@ -443,7 +452,11 @@ impl World {
     pub fn is_settled(&self) -> bool {
         // Until it's first streamed, nothing is wanted yet.
         let asked = self.center.is_some() && self.wanted.is_empty();
-        asked && self.pending.is_empty() && self.unsurveyed.is_empty() && self.behind().next().is_none()
+        asked
+            && self.pending.is_empty()
+            && self.unsurveyed.is_empty()
+            && self.behind().next().is_none()
+            && self.courses.is_settled(&self.flow)
     }
 
     /// Load the chunks around a column right now, and return where to stand in it.
@@ -462,7 +475,6 @@ impl World {
                 self.unsurveyed.insert(pos);
             }
         }
-        self.flood_loaded(&loaded);
         for pos in loaded {
             self.grow(pos);
         }

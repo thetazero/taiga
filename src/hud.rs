@@ -7,7 +7,6 @@ use crate::menu::{Menu, Page};
 use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::textures;
-use crate::thermal;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
@@ -188,8 +187,14 @@ impl Painter {
     }
 }
 
-/// `thermal` is whether thermal vision is on.
-pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, thermal: bool) -> Vec<Vertex> {
+/// `told` is what's told about what's looked at.
+pub fn paint(
+    sim: &Sim,
+    screen: &Screen,
+    size: (u32, u32),
+    view_proj: &Mat4,
+    told: Option<fn(&Sim) -> Option<String>>,
+) -> Vec<Vertex> {
     let layout = Layout::new(size);
     let mut ui = Painter::new(size);
     if let Screen::Menu(menu) = screen
@@ -206,7 +211,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, the
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
     } else if is_aiming {
         aim(&mut ui, sim, view_proj);
-        if thermal && let Some(text) = thermal::looked_at(sim) {
+        if let Some(text) = told.and_then(|told| told(sim)) {
             temperature(&mut ui, &text);
         }
     }

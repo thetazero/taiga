@@ -11,6 +11,7 @@ pub mod burrows;
 pub mod caves;
 pub mod chunk;
 pub mod climate;
+mod courses;
 pub mod crops;
 mod drops;
 pub mod ecology;
@@ -34,6 +35,7 @@ pub mod lodges;
 pub mod noise;
 mod paths;
 pub mod player;
+mod raptors;
 pub mod rivers;
 pub mod saplings;
 mod save;
@@ -47,8 +49,9 @@ pub mod structure;
 pub mod torches;
 mod trees;
 pub mod vitals;
-mod water;
+pub mod water;
 pub mod world;
+pub mod young;
 
 pub use animals::{Animal, Animals};
 pub use block::Block;
@@ -132,6 +135,8 @@ pub struct Sim {
     last_fall: Option<(IVec3, f64)>,
     /// Whether things fall if they aren't held up well enough.
     pub collapses: bool,
+    /// Whether water flows.
+    pub flows: bool,
     /// How many winters the player got through.
     pub winters: u32,
     /// Whether they only just did. Time stands still until they `carry_on`.
@@ -191,6 +196,7 @@ impl Sim {
             creaks: Vec::new(),
             last_fall: None,
             collapses: true,
+            flows: true,
             winters: 0,
             won: false,
             death: None,
@@ -249,6 +255,9 @@ impl Sim {
         let fell_to_death = self.land();
         self.hear_steps(falling, input.run);
         self.world.stream(ChunkPos::containing(self.player.pos));
+        if self.flows {
+            self.world.tick_water(ChunkPos::containing(self.player.pos), self.ticks);
+        }
         self.drop_sticks();
         self.tick_trees();
         self.tread();
@@ -420,9 +429,9 @@ impl Sim {
         let warm = std::iter::once(player).chain(torches);
         let warm = warm.map(|(pos, heat)| Warm { pos, heat, in_burrow: false });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
-            let pos = (a.pos + glam::Vec3::Y * a.kind.size().1 / 2.0).floor().as_ivec3();
+            let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
-            Warm { pos, heat: a.kind.heat(), in_burrow }
+            Warm { pos, heat: a.kind.heat() * a.life.size(), in_burrow }
         });
         warm.chain(animals).filter(|w| w.heat > 0.0)
     }

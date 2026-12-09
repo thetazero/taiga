@@ -77,7 +77,10 @@ impl Survey {
         all.map(|(x, z)| {
             let column = chunk.column(x, z);
             let y = (0..HEIGHT).rev().find(|&y| shows(column[y as usize], || is_placed(x, y, z))).unwrap_or(0);
-            Column { y: y as u8, top: column[y as usize], lowest: y as u8, level: chunk.level(x, z) as u8 }
+            // A bed that ran dry isn't wet, whatever it was.
+            let dry = !column[y as usize + 1..].iter().any(|b| b.is_wet());
+            let level = if dry { chunk.level(x, z).min(y) } else { chunk.level(x, z) };
+            Column { y: y as u8, top: column[y as usize], lowest: y as u8, level: level as u8 }
         })
         .collect()
     }
@@ -339,6 +342,12 @@ impl Land {
 
     /// A chunk as it was generated. If it wasn't yet, it is now, and stays like that.
     pub(crate) fn make(&self, pos: ChunkPos) -> Chunk {
+        let mut chunk = self.make_blocks(pos);
+        chunk.find_lakes();
+        chunk
+    }
+
+    fn make_blocks(&self, pos: ChunkPos) -> Chunk {
         if let Some(chunk) = self.kept_chunk(pos) {
             // It's quicker here than where it's needed.
             if !self.kept.read().unwrap().surveys.contains_key(&pos) {
