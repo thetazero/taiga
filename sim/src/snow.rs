@@ -230,6 +230,36 @@ impl World {
         Some((if self.is_stairs(p) { layers.saturating_sub(LOWER_STEP) } else { layers }, packed))
     }
 
+    /// The loose snow under someone's feet, and how many layers it is.
+    pub(crate) fn snow_underfoot(&self, feet: Vec3) -> Option<(IVec3, u8)> {
+        [feet, feet - Vec3::Y * 0.1].into_iter().find_map(|p| {
+            let p = p.floor().as_ivec3();
+            let (layers, packed) = self.layers_at(p)?;
+            (!packed).then_some((p, layers))
+        })
+    }
+
+    /// Pack loose snow that was walked on by someone who sinks this many layers deeper than usual.
+    pub(crate) fn pack_snow(&mut self, p: IVec3, sinks: u8) {
+        if let Some((layers, false)) = self.at(p).and_then(Block::snow)
+            && !self.at(p + IVec3::Y).is_some_and(Block::is_snow)
+        {
+            self.set(p, Block::of_snow(crate::block::trodden(layers, sinks), true));
+        }
+    }
+
+    /// Press loose snow down by a layer.
+    pub(crate) fn press_snow(&mut self, p: IVec3) {
+        let buried = self.buried(p);
+        if buried > 0 {
+            self.keep_changes(ChunkPos::of_block(p.x, p.z));
+            self.bury(p, buried - 1);
+            self.log_change(p, false);
+        } else if let Some((layers, false)) = self.at(p).and_then(Block::lying_snow) {
+            self.set(p, Block::of_snow(layers - 1, false));
+        }
+    }
+
     /// The snow that's in a cell along with what it lies on, as on stairs, isn't on top of what's below.
     fn covering(&self, p: IVec3) -> Option<(u8, bool)> {
         self.snow_at(p).filter(|_| !self.is_stairs(p))
