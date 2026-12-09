@@ -115,7 +115,7 @@ fn old_worlds_get_beavers() {
         .save()
         .lines()
         .filter(|l| !l.contains(" beaver "))
-        .map(|l| if l.starts_with("area ") { l.rsplit_once(' ').unwrap().0 } else { l })
+        .map(|l| if l.starts_with("area ") { l.rsplitn(3, ' ').last().unwrap() } else { l })
         .map(|l| format!("{l}\n"))
         .collect();
     // It's due at the next step.

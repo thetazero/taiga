@@ -158,8 +158,8 @@ impl Sim {
         }
         for ((x, z), area) in &ecology.areas {
             line(format_args!(
-                "area {x} {z} {} {} {} {} {}",
-                area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore
+                "area {x} {z} {} {} {} {} {} {}",
+                area.plants.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore, area.berries.eaten
             ));
         }
         for l in &ecology.lodges.all {

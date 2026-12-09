@@ -1,8 +1,10 @@
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::{HashSet, VecDeque};
+use taiga_sim::animals::Kind;
 use taiga_sim::caves::{self, Cave};
-use taiga_sim::climate::{WINTER, YEAR};
-use taiga_sim::{Block, DAY, Input, Sim};
+use taiga_sim::climate::{SPRING, WINTER, YEAR};
+use taiga_sim::ecology::{Ecology, Roamer};
+use taiga_sim::{Animal, Block, DAY, Input, Sim};
 
 fn at(sim: &Sim, p: IVec3) -> Block {
     sim.world.at(p).expect("it's loaded")
@@ -90,4 +92,73 @@ fn snow_in_cave_mouths() {
     assert!(snow(&sim) > 2);
     sim.world.add_snow(-20.0);
     assert_eq!(snow(&sim), 0);
+}
+
+#[test]
+fn bears_hibernate_in_caves() {
+    let caves = caves::near(1, -600, -600, 1200);
+    let cave = &caves[0];
+    // One that was there when the player came, and one that walks in.
+    for walks in [false, true] {
+        let mut sim = at_cave(WINTER + 2.5 * DAY, cave);
+        let mouth = cave.mouth.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        let bed = if walks {
+            let mut bear = Animal::at(Kind::Bear, mouth);
+            (bear.hibernating, bear.food) = (true, 0.9);
+            sim.animals.all.push(bear);
+            None
+        } else {
+            let (start, bed) = sim.settle(Kind::Bear, mouth + Vec3::X * 20.0).expect("there's a cave");
+            assert_eq!(start, cave.mouth);
+            Some(bed)
+        };
+        for _ in 0..60 * 90 {
+            // Away from it, but near enough for it to be loaded.
+            sim.player.pos = mouth + Vec3::Y * 40.0;
+            sim.vitals.warmth = 100.0;
+            sim.tick(&Input::default());
+            if bed.is_some() || sim.animals.all[0].asleep {
+                break;
+            }
+        }
+        let at = bed.unwrap_or_else(|| sim.animals.all[0].pos);
+        let p = (at + Vec3::Y * 0.1).floor().as_ivec3();
+        let hollow = cave.hollows.get(&(p.x, p.z)).expect("it's in the cave");
+        assert!(!hollow.open && p.y == hollow.floor, "{p} {hollow:?}");
+        assert!(!walks || sim.animals.all[0].asleep);
+        assert!(sim.animals.burrows.iter().all(|b| b.dug.is_empty()), "nothing is dug");
+        if walks {
+            // And out again.
+            sim.animals.all[0].hibernating = false;
+            sim.time = SPRING + 0.5 * DAY;
+            for _ in 0..60 * 60 {
+                sim.player.pos = mouth + Vec3::Y * 40.0;
+                sim.vitals.warmth = 100.0;
+                sim.tick(&Input::default());
+            }
+            let p = sim.animals.all[0].pos.floor().as_ivec3();
+            assert!(cave.hollows.get(&(p.x, p.z)).is_none_or(|h| h.open) || p.distance_squared(cave.mouth) < 100);
+        }
+    }
+}
+
+#[test]
+fn bears_far_away_hibernate_in_caves_one_in_each() {
+    let mut e = Ecology::new(1);
+    e.advance(Vec2::ZERO, WINTER - 100.0, false);
+    let caves = caves::near(1, -600, -600, 1200);
+    let mouth = caves.iter().map(|c| c.mouth.as_vec3().xz()).min_by(|a, b| a.length().total_cmp(&b.length())).unwrap();
+    let mut bears: Vec<_> = e.roamers.iter_mut().filter(|r| r.kind == Kind::Bear).collect();
+    for (i, bear) in bears.iter_mut().enumerate() {
+        (bear.food, bear.pos) = (0.95, mouth + Vec2::X * 4.0 * i as f32);
+    }
+    e.advance(Vec2::ZERO, WINTER + 100.0, false);
+    let in_cave = |r: &&Roamer| {
+        let p = (r.pos.x.floor() as i32, r.pos.y.floor() as i32);
+        r.hibernating
+            && caves.iter().any(|c| c.hollows.get(&p).is_some_and(|h| !h.open) && r.pos.fract().x.abs() == 0.5)
+    };
+    let beds: Vec<_> = e.roamers.iter().filter(in_cave).map(|r| r.pos.floor().as_ivec2()).collect();
+    assert!(!beds.is_empty());
+    assert_eq!(HashSet::<_>::from_iter(&beds).len(), beds.len());
 }
