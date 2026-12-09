@@ -374,12 +374,19 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
     chunk
 }
 
+/// How many of the columns in a patch of berries have a bush.
+pub(crate) const BERRY_SHARE: f32 = 0.06;
+
+/// Whether a column is in a patch of berries, given the top of the ground.
+pub(crate) fn has_berries(seed: u32, x: i32, z: i32, ground: Block) -> bool {
+    matches!(ground, Block::Grass | Block::Moss | Block::Lichen)
+        && noise(seed ^ 0xBE, x as f32 / 22.0, z as f32 / 22.0) > 0.3
+}
+
 /// What grows or lies in a column, given the top of the ground, and whether that's on a slope.
 pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool) -> Option<Block> {
     let chance = hash01(seed ^ 0xF00D, x, z);
     let wooded = matches!(ground, Block::Needles | Block::Moss | Block::Lichen);
-    // Berries grow in patches.
-    let berries = || noise(seed ^ 0xBE, x as f32 / 22.0, z as f32 / 22.0) > 0.3;
     let on_shore = (0..=2).contains(&(y - level(seed, x, z)));
     let sedge = || {
         let thick = noise(seed ^ 0x5ED6, x as f32 / 8.0, z as f32 / 8.0);
@@ -405,7 +412,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
         (0.1..0.1 + share * dense).contains(&chance)
     };
     match ground {
-        Block::Grass | Block::Moss | Block::Lichen if chance < 0.06 && berries() => Some(Block::BerryBush),
+        _ if chance < BERRY_SHARE && has_berries(seed, x, z, ground) => Some(Block::BerryBush),
         _ if wooded && (0.06..0.068).contains(&chance) => Some(Block::Mushroom),
         Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::Mud | Block::Stone if chance > 0.99 => {

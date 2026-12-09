@@ -710,3 +710,48 @@ fn a_spear_is_not_thrown_by_accident() {
         assert_eq!(sim.inventory.count(Item::Spear), 1);
     }
 }
+
+#[test]
+fn bears_hunt_deer_until_they_are_fat() {
+    for (food, hunts) in [(0.3, true), (0.95, false)] {
+        let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+        // Out of sight, on a pillar.
+        sim.player.pos.y += 20.0;
+        add(&mut sim, Kind::Bear, feet, 0.0, 10.0);
+        add(&mut sim, Kind::Deer, feet, 0.0, 4.0);
+        sim.animals.all[0].food = food;
+        for p in (-14..=14).flat_map(|i| [(i, -14), (i, 14), (-14, i), (14, i)]) {
+            (0..4).for_each(|y| sim.world.set(feet + IVec3::new(p.0, y, p.1), Block::Stone));
+        }
+        (0..20).for_each(|y| sim.world.set(feet + IVec3::Y * y, Block::Stone));
+        assert!(wait(&mut sim, 60));
+        let deer = sim.animals.all.iter().any(|a| a.kind == Kind::Deer);
+        assert_eq!(!deer, hunts, "{food}");
+        assert!(sim.animals.all[0].food >= food && sim.drops.is_empty());
+        assert!(!hunts || sim.animals.all[0].food > food + 0.3);
+    }
+}
+
+#[test]
+fn bears_that_dont_hibernate_hunt_the_player_on_winter_nights() {
+    let winter = taiga_sim::climate::WINTER + 2.0 * DAY;
+    for (time, food, comes) in [(NIGHT, 0.4, false), (winter + NIGHT, 0.4, true), (winter + NIGHT, 0.9, false)] {
+        let (mut sim, feet) = flat(time, Block::Stone);
+        add(&mut sim, Kind::Bear, feet, 0.0, 13.0);
+        sim.animals.all[0].food = food;
+        assert_eq!(!wait(&mut sim, 20), comes, "{time} {food}");
+    }
+}
+
+#[test]
+fn fat_bears_give_more_meat() {
+    let meat = |food: f32| {
+        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+        add(&mut sim, Kind::Bear, feet, 0.0, -2.0);
+        (sim.animals.all[0].food, sim.animals.all[0].health) = (food, 0.0);
+        wait(&mut sim, 3);
+        fetch(&mut sim);
+        sim.inventory.count(RAW_MEAT)
+    };
+    assert!(meat(1.0) >= 2 * meat(0.2), "{} {}", meat(1.0), meat(0.2));
+}
