@@ -138,6 +138,11 @@ enum Layer {
     Tanned,
     Cloth,
     Face,
+    Fur,
+    FurHatIcon,
+    FurCoatIcon,
+    FurTrousersIcon,
+    FurBootsIcon,
 }
 
 use Layer::*;
@@ -151,7 +156,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 130] = [
+const LAYERS: [Layer; 135] = [
     Water,
     Stone,
     Gravel,
@@ -282,6 +287,11 @@ const LAYERS: [Layer; 130] = [
     Tanned,
     Cloth,
     Face,
+    Fur,
+    FurHatIcon,
+    FurCoatIcon,
+    FurTrousersIcon,
+    FurBootsIcon,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -452,8 +462,9 @@ pub const FUR: [u8; 14] = [
     BeaverTail as u8,
 ];
 
-/// What the player wears, of leather and underneath, and their skin.
+/// What the player wears, of leather, of fur and underneath, and their skin.
 pub const TANNED: u8 = Tanned as u8;
+pub const WARM_FUR: u8 = BearFur as u8;
 pub const CLOTH: u8 = Cloth as u8;
 pub const FACE: u8 = Face as u8;
 
@@ -501,6 +512,11 @@ pub fn icon(item: Item) -> u8 {
         Item::LeatherCoat => CoatIcon,
         Item::LeatherTrousers => TrousersIcon,
         Item::LeatherBoots => BootsIcon,
+        Item::Fur => Fur,
+        Item::FurHat => FurHatIcon,
+        Item::FurCoat => FurCoatIcon,
+        Item::FurTrousers => FurTrousersIcon,
+        Item::FurBoots => FurBootsIcon,
         Item::Rotten => Rotten,
     };
     layer as u8
@@ -561,6 +577,13 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
             [" hhhhhh ", " HHHHHH ", " HHhhHH ", " HH  HH ", " HH  HH ", " HH  HH ", " HH  HH ", " hh  hh "]
         }
         BootsIcon => ["", " HH  HH ", " hh  hh ", " HH  HH ", " HH  HH ", " HHH HHH", " hhh hhh", ""],
+        Fur => ["e  EE  e", "eEEeEEEe", " EeEEeE ", " EEEeEE ", " eEEEEe ", "eEEeEEEe", "e EEeE e", "   ee   "],
+        FurHatIcon => ["", "  EEEE  ", " EEeEEE ", " EEEEeE ", "wwwwwwww", "eE    Ee", "eE    Ee", " e    e "],
+        FurCoatIcon => ["  w  w  ", " EwwwwE ", "EEEeEEEE", "EeEeEEeE", "EeEeEEeE", "wwEeEEww", "  EeEE  ", "  wwww  "],
+        FurTrousersIcon => {
+            [" eeeeee ", " EEEEEE ", " EEeeEE ", " Ee  EE ", " EE  eE ", " EE  EE ", " eE  Ee ", " ee  ee "]
+        }
+        FurBootsIcon => ["", " ww  ww ", " Ee  eE ", " EE  Ee ", " eE  EE ", " EEE EEE", " eee eee", ""],
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         // Slices and wrinkled berries.
@@ -649,6 +672,9 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'F' => [255, 214, 100],
         b'b' => [92, 68, 46],
         b'B' => [122, 92, 62],
+        b'e' => [66, 46, 34],
+        b'E' => [100, 70, 50],
+        b'w' => [186, 172, 148],
         b's' => [112, 114, 118],
         b'S' => [146, 148, 150],
         b'g' => [62, 92, 48],

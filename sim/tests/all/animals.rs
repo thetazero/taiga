@@ -642,6 +642,19 @@ fn a_quick_click_stabs() {
 }
 
 #[test]
+fn bears_give_a_lot_of_fur() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    sim.inventory.add(Item::Spear, 1);
+    add(&mut sim, Kind::Bear, feet, 0.0, -2.0);
+    sim.animals.all[0].health = 1.0;
+    sim.player.look(0.0, -0.4);
+    hold(&mut sim, 0.1);
+    wait(&mut sim, 3);
+    fetch(&mut sim);
+    assert_eq!((sim.inventory.count(Item::Fur), sim.inventory.count(Item::Hide)), (5, 0));
+}
+
+#[test]
 fn a_thrown_spear_sticks_in_the_ground_but_not_in_walls() {
     for wall in [false, true] {
         let (mut sim, feet) = flat(DAYTIME, Block::Dirt);

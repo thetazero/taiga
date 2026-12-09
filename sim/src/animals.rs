@@ -199,13 +199,14 @@ impl Kind {
         (Item::Meat(meat, Cure::Raw), count)
     }
 
-    /// How many hides it gives.
-    fn hides(self) -> u32 {
+    /// Its skin, and how many it gives: fur, of those that have the thickest.
+    fn skin(self) -> (Item, u32) {
         match self {
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => 0,
-            Kind::Hare | Kind::Wolf | Kind::Beaver => 1,
-            Kind::Deer => 2,
-            Kind::Bear => 3,
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => (Item::Hide, 0),
+            Kind::Hare | Kind::Wolf => (Item::Hide, 1),
+            Kind::Deer => (Item::Hide, 2),
+            Kind::Beaver => (Item::Fur, 1),
+            Kind::Bear => (Item::Fur, 5),
         }
     }
 
@@ -718,8 +719,7 @@ impl Sim {
                 // It slides to a stop.
                 animal.step(&self.world, Vec3::ZERO, false);
                 if animal.dead_for >= DYING && !animal.eaten {
-                    let (meat, count) = animal.kind.meat();
-                    for (item, count) in [(meat, count), (Item::Hide, animal.kind.hides())] {
+                    for (item, count) in [animal.kind.meat(), animal.kind.skin()] {
                         self.drop_item(item, Batch { rot: 0.0, count }, animal.pos + Vec3::Y * 0.2);
                     }
                 }
