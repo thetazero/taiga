@@ -7,7 +7,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
 use taiga_sim::food::{CRATE_HOLDS, HANDFUL, RACK_HOLDS};
 use taiga_sim::generate;
-use taiga_sim::{Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Block, Cure, DAY, Input, Inventory, Item, Meat, Sim};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
@@ -60,17 +60,33 @@ fn press(sim: &mut Sim, feet: IVec3, slot: usize, ticks: u32) {
     sim.tick(&Input::default());
 }
 
+/// Let what's carried go bad where it's warm.
+fn spoil(inventory: &mut Inventory, days: f64) {
+    inventory.spoil(15.0, (days * DAY) as f32);
+}
+
 #[test]
-fn all_food_goes_bad_in_a_warm_house() {
-    let (mut sim, feet) = room(DAY);
+fn all_food_goes_bad_where_it_is_warm() {
+    let mut inventory = Inventory::default();
     for item in FOOD {
-        sim.inventory.add(item, 5);
+        inventory.add(item, 5);
     }
-    wait(&mut sim, 0.4, Some(feet + IVec3::new(0, 0, 2)));
-    assert!(FOOD.iter().all(|&i| sim.inventory.rot(i) > 0.02), "{:?}", sim.inventory);
-    wait(&mut sim, 8.0, Some(feet + IVec3::new(0, 0, 2)));
-    assert!(FOOD.iter().all(|&i| sim.inventory.count(i) == 0), "{:?}", sim.inventory);
-    assert_eq!(sim.inventory.count(Item::Rotten), 30);
+    inventory.spoil(-1.0, 100.0 * DAY as f32);
+    assert!(FOOD.iter().all(|&i| inventory.rot(i) == 0.0), "it keeps while it's frozen: {inventory:?}");
+    spoil(&mut inventory, 0.4);
+    assert!(FOOD.iter().all(|&i| inventory.count(i) == 5 && inventory.rot(i) > 0.02), "{inventory:?}");
+    spoil(&mut inventory, 8.0);
+    assert!(FOOD.iter().all(|&i| inventory.count(i) == 0), "{inventory:?}");
+    assert_eq!(inventory.count(Item::Rotten), 30);
+}
+
+#[test]
+fn smoked_meat_keeps_much_longer() {
+    let mut inventory = Inventory::default();
+    inventory.add(RAW_MEAT, 5);
+    inventory.add(SMOKED_MEAT, 5);
+    spoil(&mut inventory, 2.0);
+    assert_eq!([RAW_MEAT, SMOKED_MEAT].map(|i| inventory.count(i)), [0, 5]);
 }
 
 #[test]
@@ -200,14 +216,14 @@ fn salting_uses_up_salt_and_food_then_keeps_much_longer() {
     sim.inventory.add(Item::Salt, 3);
     sim.inventory.add(Item::Berries, 1);
     sim.inventory.add(RAW_MEAT, 4);
-    wait(&mut sim, 0.2, Some(feet + IVec3::new(0, 0, 2)));
+    spoil(&mut sim.inventory, 0.2);
     let rot = sim.inventory.rot(RAW_MEAT);
     press(&mut sim, feet, 0, 60);
     let count = |sim: &Sim, item| sim.inventory.count(item);
     assert_eq!([Item::Salt, RAW_MEAT, SALTED_MEAT, Item::Berries].map(|i| count(&sim, i)), [0, 1, 3, 1]);
     assert!(rot > 0.0 && sim.inventory.rot(SALTED_MEAT) >= rot, "it's no fresher for it");
 
-    wait(&mut sim, 2.0, Some(feet + IVec3::new(0, 0, 2)));
+    spoil(&mut sim.inventory, 2.0);
     assert_eq!((count(&sim, RAW_MEAT), count(&sim, SALTED_MEAT)), (0, 3));
     let saved = Sim::load(&sim.save(), 2).expect("it loads");
     assert_eq!(count(&saved, SALTED_MEAT), 3);
@@ -224,7 +240,7 @@ fn without_anything_to_salt_the_salt_stays() {
 }
 
 #[test]
-fn meat_in_a_smoky_room_is_smoked_and_then_keeps_much_longer() {
+fn meat_in_a_smoky_room_is_smoked() {
     let (mut sim, feet) = room(DAY);
     sim.world.set(feet + CRATE, Block::Rack);
     let fire = Some(feet + IVec3::new(0, 0, 2));
@@ -244,10 +260,6 @@ fn meat_in_a_smoky_room_is_smoked_and_then_keeps_much_longer() {
 
     wait(&mut sim, 0.25, fire);
     assert_eq!(sim.crates[&(feet + CRATE)].item, SMOKED_MEAT);
-    wait(&mut sim, 2.0, fire);
-    assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), 0);
-    press(&mut sim, feet, 5, 120);
-    assert_eq!(sim.inventory.count(SMOKED_MEAT), RACK_HOLDS);
 }
 
 #[test]

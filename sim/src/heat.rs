@@ -26,8 +26,6 @@ const SMOKE_RISES: i32 = 4;
 const FIRE_HEAT: f32 = 700.0;
 pub(crate) const TORCH_HEAT: f32 = 50.0;
 pub(crate) const PLAYER_HEAT: f32 = 20.0;
-/// However many fires, no room gets warmer.
-const MAX_ROOM_TEMPERATURE: f32 = 24.0;
 /// How far an open fire can be felt, in blocks, and how much warmer it is right next to it.
 const FIRE_REACH: f32 = 5.0;
 const FIRE_WARMTH: f32 = 5.0;
@@ -102,17 +100,17 @@ impl Material {
 }
 
 /// A temperature as it's stored: in steps of 1/512 of a degree, from -64 degrees.
-fn pack(temperature: f32) -> u16 {
-    ((temperature + 64.0) * 512.0).round() as u16
+fn pack(temperature: f32) -> u32 {
+    ((temperature + 64.0) * 512.0).round() as u32
 }
 
-fn unpack(stored: u16) -> f32 {
-    f32::from(stored) / 512.0 - 64.0
+fn unpack(stored: u32) -> f32 {
+    stored as f32 / 512.0 - 64.0
 }
 
 /// The temperature of everything in a cube of `SIZE`. Where there's air, what that was in the last sweep.
 struct Section {
-    temperatures: Vec<u16>,
+    temperatures: Vec<u32>,
     /// Sweeps since it was last near a room.
     unused: u32,
 }
@@ -211,7 +209,7 @@ impl Blocks {
     }
 
     /// What the temperatures in a section become.
-    fn swept(&self, world: &World, rooms: &[Room], weather: &Weather, s: IVec3) -> Vec<u16> {
+    fn swept(&self, world: &World, rooms: &[Room], weather: &Weather, s: IVec3) -> Vec<u32> {
         let origin = s * SIZE;
         let chunk = world.chunk(ChunkPos::new(s.x, s.z)).expect("it's loaded");
         let section = &self.sections[&s];
@@ -332,7 +330,7 @@ impl Room {
             heat += draft * SWEEP * weather.outdoors((p + side).as_vec3());
             loss += draft * SWEEP;
         }
-        self.temperature = (heat / loss).min(MAX_ROOM_TEMPERATURE.max(self.temperature));
+        self.temperature = heat / loss;
     }
 }
 
@@ -639,7 +637,7 @@ impl Heat {
         for run in runs.split(' ') {
             let run = run.split_once('*').and_then(|(t, n)| Some((t.parse().ok()?, n.parse::<u16>().ok()?)));
             let Some((temperature, count)) = run else { return false };
-            temperatures.extend(std::iter::repeat_n::<u16>(temperature, count.into()));
+            temperatures.extend(std::iter::repeat_n::<u32>(temperature, count.into()));
         }
         let fits = temperatures.len() == CELLS && (0..HEIGHT / SIZE).contains(&s.y);
         if fits {
