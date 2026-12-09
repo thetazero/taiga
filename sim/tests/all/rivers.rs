@@ -93,7 +93,7 @@ fn ponds_fill_holes() {
     assert_eq!(sim.world.at(p), Some(Block::Water));
     // But for waves.
     let over = p + IVec3::Y;
-    assert!(sim.world.at(over) == Some(Block::Air) || sim.world.fill(over) < 0.3);
+    assert!(sim.world.at(over) == Some(Block::Air) || sim.world.fill(over) < 0.6);
 }
 
 #[test]

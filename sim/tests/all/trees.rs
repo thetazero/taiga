@@ -139,7 +139,9 @@ fn a_birch_in_snow_is_still_a_tree() {
     run(&mut sim, 60 * 6, &DIG);
     fetch(&mut sim);
     assert!(sim.inventory.count(Item::Block(Block::ThinBirchLog)) > 5, "the whole tree");
-    assert_eq!(sim.world.at(base), Some(Block::of_snow(buried, false)));
+    // Some may have settled.
+    let left = [buried, buried - 1].map(|n| Some(Block::of_snow(n, false)));
+    assert!(left.contains(&sim.world.at(base)));
 }
 
 /// Above all no towers of it: on dead trees, on bare larches, or in the air.

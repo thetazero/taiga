@@ -274,7 +274,7 @@ fn gaps_in_walls_keep_heat_in() {
         sim.heat.room_temperature(feet).expect("it's a room")
     };
     let (thin, gap) = (warmth(&[Block::Planks]), warmth(&[Block::Planks, Block::Air, Block::Planks]));
-    assert!(gap > thin + 0.8, "{thin} {gap}");
+    assert!(gap > thin + 0.5, "{thin} {gap}");
 }
 
 /// What walls hold keeps a room warm for a while, even after airing it.

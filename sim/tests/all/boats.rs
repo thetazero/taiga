@@ -210,7 +210,7 @@ fn they_steer_and_stay_in_the_water() {
     row(&mut sim, Vec2::Y, 15.0);
     let boat = &sim.boats[0];
     assert_eq!(boat.water, 0.0);
-    assert!(sim.heat.felt() > 0.0, "they aren't wet");
+    assert!(!sim.heat.in_water, "they aren't wet");
     // Out again.
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.1);
     assert!(!sim.player.seated && sim.boats[0].rower.is_none());
