@@ -159,6 +159,18 @@ fn rivers_carry_fishing_floats_on_their_surface() {
     assert!((float.y - surface).abs() < 0.1, "{float}, {surface}");
 }
 
+#[test]
+fn floats_stay_at_the_end_of_the_line() {
+    let mut sim = by_river(1.5);
+    sim.inventory.add(Item::FishingRod, 1);
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.line.as_mut().expect("it's cast").pos = Vec3::new(river_x(-70) as f32 + 0.5, 53.0, -69.5);
+    run(&mut sim, 40.0);
+    let line = sim.line.as_ref().expect("it's still out");
+    let far = line.pos.distance(sim.player.pos);
+    assert!(line.floats && (21.0..24.5).contains(&far), "{far}");
+}
+
 /// It flows on under the ice.
 #[test]
 fn rivers_flow_in_winter() {

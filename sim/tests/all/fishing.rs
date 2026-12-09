@@ -1,6 +1,8 @@
 use crate::common;
-use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, lake, wait};
+use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, add_kind, lake, wait};
 use glam::IVec3;
+use std::f32::consts::PI;
+use taiga_sim::animals::Kind;
 use taiga_sim::{Block, Cure, Input, Item, Meat, RECIPES, Sim};
 
 /// On a lake, with a rod, this bait, and a school of fish, about where it's cast.
@@ -61,6 +63,52 @@ fn a_click_in_time_catches_a_fish() {
         assert_eq!(sim.animals.all.len(), 3);
         assert!(sim.inventory.condition(Item::FishingRod).unwrap() < 1.0);
     }
+}
+
+const MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
+
+/// Cast, and then have one fish of a kind see the bait.
+fn fishing_for(kind: Kind, bait: Item) -> Sim {
+    let (mut sim, feet) = fishing(DAYTIME, bait);
+    sim.animals.all.clear();
+    click(&mut sim);
+    wait(&mut sim, 3);
+    add_kind(&mut sim, kind, feet, [-2.0, -2.5, -11.0]);
+    sim.animals.all[0].yaw = PI;
+    sim
+}
+
+#[test]
+fn pike_and_salmon_can_be_caught() {
+    for (kind, bait, meat) in [(Kind::Pike, MEAT, 4), (Kind::Salmon, MEAT, 2), (Kind::Salmon, Item::Berries, 2)] {
+        let mut sim = fishing_for(kind, bait);
+        assert!(bites(&mut sim, 20, quietly), "{kind:?}, {bait:?}");
+        click(&mut sim);
+        wait(&mut sim, 1);
+        assert_eq!((sim.inventory.count(RAW_FISH), sim.animals.all.len()), (meat, 0), "{kind:?}, {bait:?}");
+    }
+}
+
+#[test]
+fn pike_only_take_meat() {
+    for bait in [Item::Berries, Item::DriedBerries] {
+        let mut sim = fishing_for(Kind::Pike, bait);
+        assert!(!bites(&mut sim, 20, quietly));
+    }
+}
+
+#[test]
+fn big_fish_get_at_bait_in_a_corner() {
+    let mut sim = fishing_for(Kind::Pike, MEAT);
+    let line = sim.line.as_mut().unwrap();
+    let float = line.pos.floor().as_ivec3();
+    (line.pos.x, line.pos.z) = (float.x as f32 + 0.99, float.z as f32 + 0.99);
+    for y in -5..=0 {
+        for side in [IVec3::X, IVec3::Z] {
+            sim.world.set(float + side + IVec3::Y * y, Block::Stone);
+        }
+    }
+    assert!(bites(&mut sim, 20, quietly));
 }
 
 #[test]

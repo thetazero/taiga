@@ -29,7 +29,7 @@ pub fn add(sim: &mut Sim, feet: IVec3, at: [f32; 3]) {
     add_kind(sim, Kind::Perch, feet, at);
 }
 
-fn add_kind(sim: &mut Sim, kind: Kind, feet: IVec3, at: [f32; 3]) {
+pub fn add_kind(sim: &mut Sim, kind: Kind, feet: IVec3, at: [f32; 3]) {
     sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::from(at) + Vec3::new(0.5, 0.0, 0.5)));
 }
 
