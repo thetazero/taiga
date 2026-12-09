@@ -1,6 +1,7 @@
 //! The main menu and its pages, and the one shown while paused.
 
 use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
+use crate::settings::{Setting, Settings};
 use crate::worlds::{self, Saved};
 use glam::Vec2;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,10 @@ use std::path::{Path, PathBuf};
 pub enum Page {
     Main,
     Load,
-    Settings,
+    /// Opened from the pause menu, or else from the main one.
+    Settings {
+        paused: bool,
+    },
     Paused,
 }
 
@@ -17,6 +21,8 @@ pub enum Page {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     Show(Page),
+    /// Nothing at once: it's a slider.
+    Slide(Setting),
     NewWorld,
     Load(PathBuf),
     Resume,
@@ -28,6 +34,9 @@ pub enum Action {
 pub struct Menu {
     page: Page,
     worlds: Vec<Saved>,
+    pub settings: Settings,
+    /// The slider that's being dragged.
+    dragged: Option<Setting>,
     /// Which button.
     selected: usize,
     /// How many worlds are scrolled past.
@@ -50,9 +59,9 @@ const BUTTON_HEIGHT: f32 = 22.0;
 const MAX_WORLDS: usize = 8;
 
 impl Menu {
-    pub fn new(page: Page) -> Self {
+    pub fn new(page: Page, settings: Settings) -> Self {
         let worlds = if page == Page::Load { worlds::list(Path::new(worlds::FOLDER)) } else { Vec::new() };
-        Self { page, worlds, selected: 0, scrolled: 0, error: None }
+        Self { page, worlds, settings, dragged: None, selected: 0, scrolled: 0, error: None }
     }
 
     pub fn page(&self) -> Page {
@@ -65,7 +74,7 @@ impl Menu {
             Page::Main => vec![
                 button("New world", Action::NewWorld),
                 button("Load world", Action::Show(Page::Load)),
-                button("Settings", Action::Show(Page::Settings)),
+                button("Settings", Action::Show(Page::Settings { paused: false })),
                 button("Quit", Action::Quit),
             ],
             Page::Load => {
@@ -77,18 +86,33 @@ impl Menu {
                 let back = button("Back", Action::Show(Page::Main));
                 self.worlds.iter().map(world).chain([back]).collect()
             }
-            Page::Settings => vec![button("Back", Action::Show(Page::Main))],
-            Page::Paused => {
-                vec![button("Keep playing", Action::Resume), button("Save and go to main menu", Action::Leave)]
+            Page::Settings { paused } => {
+                let slider = |s: Setting| Button {
+                    label: s.name().into(),
+                    note: self.settings.shown(s),
+                    action: Action::Slide(s),
+                };
+                let back = button("Back", Action::Show(Self::before_settings(paused)));
+                Setting::ALL.into_iter().map(slider).chain([back]).collect()
             }
+            Page::Paused => vec![
+                button("Keep playing", Action::Resume),
+                button("Settings", Action::Show(Page::Settings { paused: true })),
+                button("Save and go to main menu", Action::Leave),
+            ],
         }
+    }
+
+    fn before_settings(paused: bool) -> Page {
+        if paused { Page::Paused } else { Page::Main }
     }
 
     /// What Escape does.
     pub fn back(&self) -> Option<Action> {
         match self.page {
             Page::Main => None,
-            Page::Load | Page::Settings => Some(Action::Show(Page::Main)),
+            Page::Load => Some(Action::Show(Page::Main)),
+            Page::Settings { paused } => Some(Action::Show(Self::before_settings(paused))),
             Page::Paused => Some(Action::Resume),
         }
     }
@@ -105,6 +129,32 @@ impl Menu {
         }
     }
 
+    /// Move the selected slider, if it is one.
+    pub fn slide(&mut self, by: i32) {
+        if let Action::Slide(setting) = self.selected() {
+            self.settings.step(setting, by);
+        }
+    }
+
+    /// Start dragging the selected slider, if it is one, from a pixel of a window of this size.
+    pub fn press(&mut self, at: Vec2, window: (u32, u32)) {
+        if let Action::Slide(setting) = self.selected() {
+            self.dragged = Some(setting);
+            self.drag(at, window);
+        }
+    }
+
+    pub fn release(&mut self) {
+        self.dragged = None;
+    }
+
+    fn drag(&mut self, at: Vec2, window: (u32, u32)) {
+        if let Some(setting) = self.dragged {
+            let left = self.places(Painter::new(window).size)[0].1.x;
+            self.settings.set_part(setting, ((at.x / hud::scale(window) - left) / WIDTH).clamp(0.0, 1.0));
+        }
+    }
+
     /// Scroll the worlds.
     pub fn scroll(&mut self, by: i32) {
         let most = self.worlds.len().saturating_sub(MAX_WORLDS);
@@ -114,8 +164,12 @@ impl Menu {
         }
     }
 
-    /// Select the button at a pixel of a window of this size. Returns whether there is one.
+    /// Select the button at a pixel of a window of this size, or drag a slider there. Returns whether there is one.
     pub fn point(&mut self, at: Vec2, window: (u32, u32)) -> bool {
+        if self.dragged.is_some() {
+            self.drag(at, window);
+            return true;
+        }
         let at = at / hud::scale(window);
         let on = |&(_, p): &(usize, Vec2)| at.cmpge(p).all() && at.cmplt(p + Vec2::new(WIDTH, BUTTON_HEIGHT)).all();
         let found = self.places(Painter::new(window).size).into_iter().find(on);
@@ -143,7 +197,7 @@ impl Menu {
         let (title, letter) = match self.page {
             Page::Main => ("TAIGA", 6.0),
             Page::Load => ("Load world", 2.0),
-            Page::Settings => ("Settings", 2.0),
+            Page::Settings { .. } => ("Settings", 2.0),
             Page::Paused => ("Paused", 2.0),
         };
         let x = ((size.x - title.len() as f32 * LETTER * letter) / 2.0).round();
@@ -156,11 +210,24 @@ impl Menu {
         for &(i, p) in &places {
             let color = if i == self.selected { [70, 80, 60, 255] } else { SHADE };
             ui.rect(p.x, p.y, WIDTH, BUTTON_HEIGHT, color);
-            let Button { label, note, .. } = &buttons[i];
-            // Worlds are a list; the rest are in the middle.
-            let indent = if i < self.worlds.len() { 10.0 } else { (WIDTH - label.len() as f32 * LETTER) / 2.0 };
-            ui.text(p.x + indent, p.y + 7.0, label, WHITE);
-            ui.text(p.x + WIDTH - 10.0 - note.len() as f32 * LETTER, p.y + 7.0, note, GRAY);
+            let Button { label, note, action } = &buttons[i];
+            let is_slider = if let Action::Slide(setting) = action {
+                let part = self.settings.part(*setting);
+                // Below the text.
+                let y = p.y + BUTTON_HEIGHT - 3.0;
+                ui.rect(p.x, y, WIDTH, 3.0, [0, 0, 0, 160]);
+                ui.rect(p.x, y, (WIDTH * part).round(), 3.0, [150, 175, 120, 255]);
+                ui.rect(p.x + ((WIDTH - 3.0) * part).round(), y - 2.0, 3.0, 5.0, WHITE);
+                true
+            } else {
+                false
+            };
+            // Worlds and sliders are a list; the rest are in the middle.
+            let indent =
+                if i < self.worlds.len() || is_slider { 10.0 } else { (WIDTH - label.len() as f32 * LETTER) / 2.0 };
+            let y = p.y + if is_slider { 5.0 } else { 7.0 };
+            ui.text(p.x + indent, y, label, WHITE);
+            ui.text(p.x + WIDTH - 10.0 - note.len() as f32 * LETTER, y, note, if is_slider { WHITE } else { GRAY });
         }
         if self.worlds.len() > MAX_WORLDS {
             // Where in the list this is.
@@ -183,7 +250,10 @@ mod tests {
 
     fn with_worlds(count: usize) -> Menu {
         let world = |i| Saved::test(&format!("World {i}"));
-        Menu { worlds: (0..count).map(world).collect(), ..Menu { page: Page::Load, ..Menu::new(Page::Main) } }
+        Menu {
+            worlds: (0..count).map(world).collect(),
+            ..Menu { page: Page::Load, ..Menu::new(Page::Main, Settings::default()) }
+        }
     }
 
     #[test]
@@ -198,6 +268,32 @@ mod tests {
         menu.step(1);
         assert_eq!(menu.selected(), Action::Load("World 0".into()));
         assert_eq!(menu.scrolled, 0);
+    }
+
+    #[test]
+    fn sliders_slide() {
+        let mut menu = Menu::new(Page::Settings { paused: true }, Settings::default());
+        let window = (1280, 800);
+        let pixel = |x: f32, p: Vec2| (p + Vec2::new(x, 5.0)) * hud::scale(window);
+        for (setting, (_, p)) in Setting::ALL.into_iter().zip(menu.places(Painter::new(window).size)) {
+            assert!(menu.point(pixel(1.0, p), window));
+            menu.press(pixel(1.0, p), window);
+            assert_eq!(menu.settings.part(setting), 0.0);
+            // It's still being dragged off it.
+            menu.point(pixel(WIDTH + 50.0, p), window);
+            assert_eq!(menu.settings.part(setting), 1.0);
+            menu.release();
+            menu.point(pixel(1.0, p), window);
+            assert_eq!(menu.settings.part(setting), 1.0);
+            menu.slide(-1);
+            assert!(menu.settings.part(setting) < 1.0);
+        }
+        menu.step(1);
+        let before = menu.settings;
+        menu.slide(-1);
+        assert_eq!(menu.settings, before);
+        assert_eq!(menu.back(), Some(Action::Show(Page::Paused)));
+        assert_eq!(menu.selected(), Action::Show(Page::Paused));
     }
 
     #[test]

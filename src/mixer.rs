@@ -35,7 +35,8 @@ pub struct Scene {
     pub under_roof: bool,
     /// Where they are, and how loud, 0 to 1.
     pub fires: [Option<(IVec3, f32)>; FIRES],
-    pub silent: bool,
+    /// How loud all of it is, 0 to 1.
+    pub volume: f32,
 }
 
 pub enum Message {
@@ -222,7 +223,7 @@ pub struct Mixer {
 
 impl Mixer {
     pub fn new(rate: f32, fire: Arc<[f32]>) -> Self {
-        let scene = Scene { silent: true, ..Scene::default() };
+        let scene = Scene::default();
         let voices = Vec::with_capacity(VOICES + FIRES);
         Self {
             rate,
@@ -289,7 +290,7 @@ impl Mixer {
             wind.mix(scene, *rate, block);
             rain.mix(scene, *rate, block);
         }
-        let volume = if self.scene.silent { 0.0 } else { 1.0 };
+        let volume = self.scene.volume;
         self.volume += (volume - self.volume) * (12.0 / self.rate);
         self.given += 1;
         // Softly, where it's too loud.
@@ -308,7 +309,7 @@ mod tests {
         rain: 0.0,
         under_roof: false,
         fires: [None; FIRES],
-        silent: false,
+        volume: 1.0,
     };
 
     /// How loud each ear hears a scene, once it has settled.
@@ -343,6 +344,13 @@ mod tests {
         let (calm, storm) = (wind(0.0), wind(1.0));
         assert!(calm > 0.001);
         assert!(storm > 5.0 * calm, "{storm} {calm}");
+    }
+
+    #[test]
+    fn it_can_be_turned_down() {
+        let wind = |volume| loudness(Scene { volume, ..SCENE })[0];
+        let (loud, quiet) = (wind(1.0), wind(0.25));
+        assert!((0.2..0.3).contains(&(quiet / loud)), "{loud} {quiet}");
     }
 
     #[test]
@@ -381,7 +389,7 @@ mod tests {
             assert!(mixer.frame().iter().all(|x| x.abs() <= 1.0));
         }
         assert!(mixer.voices.is_empty());
-        mixer.tell(Message::Scene(Scene { silent: true, wind: 1.0, ..SCENE }));
+        mixer.tell(Message::Scene(Scene { volume: 0.0, wind: 1.0, ..SCENE }));
         (0..44100).for_each(|_| _ = mixer.frame());
         assert!(mixer.frame()[0].abs() < 1e-4);
     }

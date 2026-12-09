@@ -42,8 +42,8 @@ impl Audio {
     }
 
     /// Each frame.
-    pub fn update(&self, sim: &Sim, silent: bool) {
-        self.tell(Message::Scene(scene(sim, silent)));
+    pub fn update(&self, sim: &Sim, volume: f32) {
+        self.tell(Message::Scene(scene(sim, volume)));
     }
 }
 
@@ -66,7 +66,7 @@ fn noises(sim: &Sim, library: &Library, random: &mut Random) -> Vec<Play> {
     plays
 }
 
-fn scene(sim: &Sim, silent: bool) -> Scene {
+fn scene(sim: &Sim, volume: f32) -> Scene {
     let ears = sim.player.eye(1.0);
     let middle = |p: IVec3| p.as_vec3() + 0.5;
     let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, middle(p).distance(ears))).collect();
@@ -78,7 +78,7 @@ fn scene(sim: &Sim, silent: bool) -> Scene {
     }
     let weather = sim.weather().at(sim.player.pos);
     let (wind, rain, under_roof) = (weather.wind, weather.rain, sim.is_under_roof());
-    Scene { ears, yaw: sim.player.yaw, wind, rain, under_roof, fires, silent }
+    Scene { ears, yaw: sim.player.yaw, wind, rain, under_roof, fires, volume }
 }
 
 fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String> {
@@ -142,7 +142,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
         let frames: Vec<_> = (0..(seconds * RATE) as usize).map(|_| mixer.frame()).collect();
         std::fs::write(format!("{folder}/{name}.wav"), wav(&frames))
     };
-    let calm = Scene::default();
+    let calm = Scene { volume: 1.0, ..Scene::default() };
     for sound in crate::sounds::all() {
         let (gain, reach) = loudness(sound);
         let samples = library.get(sound, 0);
@@ -188,6 +188,6 @@ mod tests {
         let sim = Sim::new(1, 2);
         let mut audio = Audio { library: Library::new(), random: Random::new(1), output: None };
         audio.play(&sim);
-        audio.update(&sim, false);
+        audio.update(&sim, 1.0);
     }
 }
