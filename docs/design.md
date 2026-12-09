@@ -16,7 +16,7 @@ An open world where you build because you need to. You survive winter in a huge 
 ## Mechanics
 
 - **Weather:** the whole world's, then local differences about 1000 blocks across, then altitude and time of day. Rain, snow and storms follow from that. Snow falls only where it's cold enough, and snowy days are cold, but snow never caps the temperature. You can see weather coming: clouds and wind before a storm, and a dark wall of snow in the distance. Storms can be walked out of.
-- **Sky:** the sun stays low all day in winter. The moon has phases, and nights are brighter the fuller it is.
+- **Sky:** the sun stays low all day in winter. The moon has phases, and nights are brighter the fuller it is. Some clear winter nights have northern lights, which clouds hide.
 - **Rain:** makes you colder unless you're under a roof. It doesn't put out fires.
 - **Heat:** really simulated. Each block has a temperature, with a thermal mass and conductivity by type, and a sweep passes heat along every so often. Rooms are detected automatically, and the air in each is one temperature, with a thermal mass too. Outdoor air has infinite thermal mass. Fires, lit torches, the player and animals give heat.
 - **Body heat:** the player makes heat all the time, and loses more of it the colder the air is than a body of 37°C, in proportion. It's the same whether that leaves them warming up or cooling down.

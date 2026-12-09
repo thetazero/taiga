@@ -4,10 +4,11 @@
 //! This also knows what the land is like now where it isn't loaded, for what looks at it from afar: the map, the far
 //! view, and animals.
 
+use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
-use crate::generate::{self, Species, TREE_CELL, Tree};
+use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
-use crate::{Block, caves};
+use crate::terrain::{Generated, Terrain};
 use glam::{IVec3, Vec2, Vec3Swizzles};
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
@@ -22,6 +23,8 @@ pub struct Land {
     pub seed: u32,
     /// Blocks that are no longer in the game, in land that was parsed. They're dirt now.
     pub unknown: BTreeSet<String>,
+    /// What it's like where it hasn't been made yet.
+    pub(crate) terrain: Box<dyn Terrain>,
     kept: RwLock<Kept>,
 }
 
@@ -229,7 +232,11 @@ fn unpack(packed: &[u8]) -> Option<Chunk> {
 
 impl Land {
     pub fn new(seed: u32) -> Self {
-        Self { seed, unknown: BTreeSet::new(), kept: RwLock::default() }
+        Self::on(seed, Box::new(Generated(seed)))
+    }
+
+    pub(crate) fn on(seed: u32, terrain: Box<dyn Terrain>) -> Self {
+        Self { seed, unknown: BTreeSet::new(), terrain, kept: RwLock::default() }
     }
 
     /// Land as an older version of the game generated it, from a file that `tools/old-land.sh` wrote.
@@ -337,7 +344,7 @@ impl Land {
 
     /// A chunk as it was generated, or as it would be.
     pub fn chunk(&self, pos: ChunkPos) -> Chunk {
-        self.kept_chunk(pos).unwrap_or_else(|| generate::generate(self.seed, pos))
+        self.kept_chunk(pos).unwrap_or_else(|| self.terrain.chunk(pos))
     }
 
     /// A chunk as it was generated. If it wasn't yet, it is now, and stays like that.
@@ -355,8 +362,8 @@ impl Land {
             }
             return chunk;
         }
-        let chunk = generate::generate(self.seed, pos);
-        let caves = caves::near(self.seed, pos.x * SIZE, pos.z * SIZE, SIZE);
+        let chunk = self.terrain.chunk(pos);
+        let caves = self.terrain.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
         let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);
         self.store(pos, &chunk, here.filter_map(|c| c.den()).collect());
         chunk
@@ -408,26 +415,26 @@ impl Land {
 
     /// The y and the block of the top of the land in a column, or of what's built on it.
     pub fn top(&self, x: i32, z: i32) -> (i32, Block) {
-        self.column(x, z).map_or_else(|| generate::top(self.seed, x, z), |c| (c.y.into(), c.top))
+        self.column(x, z).map_or_else(|| self.terrain.top(x, z), |c| (c.y.into(), c.top))
     }
 
     pub fn ground(&self, x: i32, z: i32) -> i32 {
-        self.column(x, z).map_or_else(|| generate::ground(self.seed, x, z), |c| c.y.into())
+        self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.y.into())
     }
 
     /// The same, but not of what's been built or raised.
     pub(crate) fn lowest_ground(&self, x: i32, z: i32) -> i32 {
-        self.column(x, z).map_or_else(|| generate::ground(self.seed, x, z), |c| c.lowest.into())
+        self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.lowest.into())
     }
 
     /// The y of the highest block of the water in a column, or close by. Where the ground is as high, it's dry.
     pub fn level(&self, x: i32, z: i32) -> i32 {
-        self.column(x, z).map_or_else(|| generate::level(self.seed, x, z), |c| c.level.into())
+        self.column(x, z).map_or_else(|| self.terrain.level(x, z), |c| c.level.into())
     }
 
     /// Whether there's water in a column.
     pub fn is_wet(&self, x: i32, z: i32) -> bool {
-        self.column(x, z).map_or_else(|| generate::is_wet(self.seed, x, z), |c| c.y < c.level)
+        self.column(x, z).map_or_else(|| self.terrain.is_wet(x, z), |c| c.y < c.level)
     }
 
     fn tree_if(&self, cell_x: i32, cell_z: i32, stands: bool) -> Option<Tree> {
@@ -438,7 +445,7 @@ impl Land {
                 let mut trees = grown.chain(survey.trees.iter().filter(|t| t.1 || !stands).map(|t| t.0));
                 trees.find(|t| (cell(t.x), cell(t.z)) == (cell_x, cell_z))
             }
-            None => generate::tree(self.seed, cell_x, cell_z),
+            None => self.terrain.tree(cell_x, cell_z),
         }
     }
 
@@ -499,8 +506,10 @@ impl Land {
 
     /// The ways into the caves where a bear could sleep, if that's within so far of a point, the nearest first.
     pub(crate) fn dens_near(&self, at: Vec2, distance: f32) -> Vec<Vec<IVec3>> {
-        let mut dens = caves::dens_near(self.seed, at, distance);
+        let corner = (at - distance).floor().as_ivec2();
+        let caves = self.terrain.caves(corner.x, corner.y, (distance * 2.0).ceil() as i32);
         let far = |way: &Vec<IVec3>| way.last().map_or(f32::MAX, |p| p.as_vec3().xz().distance(at));
+        let mut dens: Vec<_> = caves.iter().filter_map(|c| c.den()).filter(|way| far(way) < distance).collect();
         let kept = self.kept.read().unwrap();
         dens.retain(|way| !kept.chunks.contains_key(&ChunkPos::of_block(way[0].x, way[0].z)));
         dens.extend(kept.dens.iter().filter(|way| far(way) < distance).cloned());
@@ -512,13 +521,13 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Sim;
     use crate::animals::Random;
     use crate::fish;
     use crate::paths::chew_time;
+    use crate::{Sim, made};
 
     fn start() -> (Sim, IVec3) {
-        let sim = Sim::new(1, 2);
+        let sim = made::sim(1, 2);
         let feet = sim.player.pos.floor().as_ivec3();
         let ground = sim.world.ground(feet.x, feet.z).unwrap();
         (sim, feet.with_y(ground))
@@ -578,7 +587,7 @@ mod tests {
         assert!(short.to_write(Some(all.len() as u64 - 9)).1);
 
         // The world is on it, and so is what looks at it from afar.
-        let mut sim = Sim::load_on(&Sim::new(1, 2).save(), 2, Some(Arc::new(loaded))).unwrap();
+        let mut sim = Sim::load_on(&made::sim(1, 2).save(), 2, Some(Arc::new(loaded))).unwrap();
         assert_eq!(sim.world.land.top(8, 8), (59, Block::Clay));
         sim.world.prepare(8, 8);
         assert_eq!(sim.world.block(8, 59, 8), Some(Block::Clay));

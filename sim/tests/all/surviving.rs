@@ -1,4 +1,4 @@
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
@@ -9,7 +9,7 @@ use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, RECIPE
 const EVENING: f32 = 18.0;
 
 fn at_hour(hour: f32) -> Sim {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     // Wolves have their own tests.
     sim.animals.spawning = false;
     sim.collapses = false;
@@ -81,12 +81,12 @@ fn wait(sim: &mut Sim, hours: f32) {
 
 /// In the open, in heavy rain.
 fn in_rain() -> Sim {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
     open_above(&mut sim, feet);
-    let rain = |t: f64| Weather::new(1, t).at(sim.player.pos).rain;
+    let rain = |t: f64| Weather::new(sim.world.seed(), t).at(sim.player.pos).rain;
     let hours = (0..).map(|h| f64::from(h) / 24.0 * DAY);
     sim.time = hours.into_iter().find(|&t| rain(t) > 0.9 && rain(t + 20.0) > 0.9).expect("it rains");
     sim
@@ -479,7 +479,7 @@ fn fires_burn_out() {
             seen.push(block);
             warmth.push(block.fire());
             // Fading fires are saved.
-            assert_eq!(Sim::load(&sim.save(), 3).unwrap().fires, sim.fires);
+            assert_eq!(common::load(&sim.save(), 3).unwrap().fires, sim.fires);
         }
         assert_eq!(flames > 0.0, block.has_flames());
     }
@@ -736,7 +736,7 @@ fn saves_and_loads() {
     sim.player.look(1.0, 0.3);
     wait(&mut sim, 2.0);
     let save = sim.save();
-    let mut loaded = Sim::load(&save, 3).unwrap();
+    let mut loaded = common::load(&save, 3).unwrap();
     let sorted = |s: &str| {
         let mut lines: Vec<_> = s.lines().map(String::from).collect();
         lines.sort();
@@ -750,7 +750,7 @@ fn saves_and_loads() {
     assert_eq!(loaded.heat.room().unwrap().fires, 1);
 
     for broken in ["", "taiga 1\nseed 1\nnonsense\nend\n", save.trim_end().strip_suffix("end").unwrap()] {
-        assert!(Sim::load(broken, 3).is_err());
+        assert!(common::load(broken, 3).is_err());
     }
 }
 
@@ -766,30 +766,6 @@ fn changes_outlast_unloading() {
     assert_eq!(sim.world.at(p), None);
     sim.world.prepare(home.x as i32, home.z as i32);
     assert_eq!(sim.world.at(p), Some(Block::Clay));
-}
-
-/// Enough to eat and to make tools of is within a short walk, in any world.
-#[test]
-fn there_is_something_to_forage() {
-    for seed in 0..10 {
-        let sim = Sim::new(seed, 3);
-        let (mut food, mut rocks, mut sticks) = (0.0, 0, 0);
-        for pos in taiga_sim::ChunkPos::containing(sim.player.pos).within(8) {
-            let chunk = taiga_sim::generate::generate(seed, pos);
-            for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
-                for y in 48..160 {
-                    match chunk.get(x, y, z) {
-                        Block::BerryBush => food += 18.0,
-                        Block::Mushroom => food += 9.0,
-                        Block::Pebbles => rocks += 2,
-                        Block::Sticks => sticks += 2,
-                        _ => {}
-                    }
-                }
-            }
-        }
-        assert!(food > 300.0 && rocks > 60 && sticks > 200, "seed {seed}: {food} food, {rocks} rocks, {sticks} sticks");
-    }
 }
 
 #[test]
@@ -879,7 +855,7 @@ fn logs_point_away_from_what_they_are_placed_against() {
         assert_eq!(sim.world.at(p), Some(upright));
         placed.push((p, upright));
 
-        let loaded = Sim::load(&sim.save(), 3).unwrap();
+        let loaded = common::load(&sim.save(), 3).unwrap();
         for &(p, block) in &placed {
             assert_eq!(loaded.world.at(p), Some(block), "after loading");
         }

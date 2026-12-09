@@ -1,10 +1,11 @@
 //! The arm swings while digging, with what's in hand.
 
-use taiga_sim::{Block, Input, Item, Sim};
+use crate::common;
+use taiga_sim::{Block, Input, Item};
 
 #[test]
 fn digging_swings_what_is_in_hand() {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     let idle = Input::default();
     for _ in 0..60 {

@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn it_works_without_a_device() {
-        let sim = Sim::new(1, 2);
+        let sim = taiga_sim::made::sim(1, 2);
         let mut audio = Audio {
             library: Library::new(),
             random: Random::new(1),

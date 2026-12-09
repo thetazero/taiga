@@ -1,0 +1,484 @@
+//! How worlds are generated. These are the only tests that depend on it: the others are on land that was made up.
+
+use glam::{IVec3, Vec2, Vec3};
+use std::collections::{HashSet, VecDeque};
+use taiga_sim::caves;
+use taiga_sim::chunk::SIZE;
+use taiga_sim::generate::{self, WATER_LEVEL, ground, is_wet, level};
+use taiga_sim::rivers::{Spring, Tier, places};
+use taiga_sim::snow::Past;
+use taiga_sim::{Block, ChunkPos, DAY, Input, Player, Sim};
+
+#[test]
+fn stands_still_on_the_ground() {
+    for seed in 0..20 {
+        let mut sim = Sim::new(seed, 4);
+        (0..120).for_each(|_| sim.tick(&Input::default()));
+        assert!(sim.player.on_ground, "seed {seed}");
+        assert!(!sim.player.is_stuck(&sim.world), "seed {seed}");
+        assert_eq!(sim.player.pos, sim.player.previous_pos, "seed {seed}");
+    }
+}
+
+#[test]
+fn every_block_is_near_the_start() {
+    use Block::*;
+    let mut missing = vec![
+        Water,
+        Stone,
+        Gravel,
+        Dirt,
+        Grass,
+        Needles,
+        Moss,
+        Mud,
+        Clay,
+        SpruceLog,
+        SpruceLeaves,
+        ThinBirchLog,
+        PineLog,
+        PineLeaves,
+        LarchLog,
+        LarchLeaves,
+        Lichen,
+        ThinSpruceLog,
+        DeadLog,
+        DeadLogX,
+        DeadLogZ,
+        Shrub,
+        Sedge,
+        BirchLeaves,
+        BogMoss,
+        Peat,
+    ];
+    let start = ChunkPos::containing(Sim::new(1, 4).player.pos);
+    for pos in start.within(28) {
+        if missing.is_empty() {
+            break;
+        }
+        let chunk = generate::generate(1, pos);
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            for y in 0..taiga_sim::chunk::HEIGHT {
+                let block = chunk.get(x, y, z);
+                missing.retain(|&m| m != block);
+            }
+        }
+    }
+    assert!(missing.is_empty(), "missing {missing:?}");
+}
+
+/// Forest, water and snowy mountains are all within a few minutes' walk, in any world.
+#[test]
+fn the_taiga_has_everything() {
+    for seed in 0..10 {
+        let summer = Past::new(seed, DAY);
+        let (mut trees, mut water, mut snow, mut total) = (0, 0, 0, 0);
+        for x in (-2000..2000).step_by(40) {
+            for z in (-2000..2000).step_by(40) {
+                let y = generate::ground(seed, x, z);
+                total += 1;
+                water += i32::from(y < generate::WATER_LEVEL);
+                snow += i32::from(summer.cover(Vec3::new(x as f32, y as f32, z as f32)) >= 1.0);
+                let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
+                trees += i32::from(generate::tree(seed, cell(x), cell(z)).is_some());
+            }
+        }
+        let percent = |n: i32| n as f32 * 100.0 / total as f32;
+        assert!(percent(trees) > 10.0, "seed {seed}: {}% trees", percent(trees));
+        assert!((3.0..35.0).contains(&percent(water)), "seed {seed}: {}% water", percent(water));
+        assert!((1.0..30.0).contains(&percent(snow)), "seed {seed}: {}% snow", percent(snow));
+    }
+}
+
+/// Hold forward and jump by the banks of the rivers and lakes of real worlds, floating or standing on the bottom.
+#[test]
+fn gets_out_of_water() {
+    // The second with a block more on each bank.
+    let cases = [(1, 0.0, false), (1, 0.0, true), (1, 6.0, false), (2, 0.0, false), (3, 0.0, false)];
+    // At once, because they take long.
+    let tests = cases.map(|case| std::thread::spawn(move || get_out_of_water(case)));
+    assert!(tests.map(|test| test.join()).iter().all(Result::is_ok));
+}
+
+fn get_out_of_water((seed, snow, raised): (u32, f32, bool)) {
+    // Nothing far from the banks matters.
+    let mut sim = Sim::new(seed, 2);
+    let is_water = |x, z| generate::is_wet(seed, x, z);
+    // By a lake, and the rivers that come into it.
+    let start = places(seed, 0, 0).mouths[0].0;
+    let (mut tried, mut failed) = (0, Vec::new());
+    for (cx, cz) in (-6..6).flat_map(|x| (-6..6).map(move |z| (start.0 + x * 48, start.1 + z * 48))) {
+        // Which of the area is water, with a block around it.
+        let water: Vec<bool> =
+            (-1..49).flat_map(|x| (-1..49).map(move |z| (x, z))).map(|(x, z)| is_water(cx + x, cz + z)).collect();
+        let water_in_area = |x: i32, z: i32| water[((x + 1) * 50 + z + 1) as usize];
+        // The first bank in the area, in each direction.
+        for (turns, (dx, dz)) in [(0, -1), (1, 0), (0, 1), (-1, 0)].into_iter().enumerate() {
+            let mut cells = (0..48).flat_map(|x| (0..48).map(move |z| (x, z)));
+            let is_bank = |&(x, z): &(i32, i32)| {
+                // Where a stream goes steeply down, some banks are too high.
+                let low = || {
+                    let (x, z) = (cx + x, cz + z);
+                    let above = |dx, dz| generate::ground(seed, x + dx, z + dz) - generate::level(seed, x, z);
+                    // Nor where snow drifts against higher ground, or the bank is raised besides.
+                    let no_drifts = || (-3..=3).all(|x| (-3..=3).all(|z| above(dx + x, dz + z) <= 1));
+                    // Nor behind a tree.
+                    let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
+                    let tree = generate::tree(seed, cell(x + dx), cell(z + dz));
+                    let in_the_way = tree.is_some_and(|t| (t.x, t.z) == (x + dx, z + dz));
+                    !in_the_way && above(dx, dz) <= i32::from(!raised) && (snow == 0.0 || no_drifts())
+                };
+                water_in_area(x, z) && !water_in_area(x + dx, z + dz) && low()
+            };
+            let Some((x, z)) = cells.find(is_bank).map(|(x, z)| (cx + x, cz + z)) else { continue };
+            let surface = generate::level(seed, x, z) + 1;
+            sim.world.prepare(x, z);
+            if sim.world.block(x, surface - 1, z).is_some_and(Block::is_ice) {
+                continue;
+            }
+            tried += 1;
+            if snow > 0.0 {
+                // It only falls on chunks that are surrounded by others, once grass has grown there.
+                sim.world.prepare(x + dx, z + dz);
+                let (here, bank) = (ChunkPos::of_block(x, z), ChunkPos::of_block(x + dx, z + dz));
+                while !sim.world.is_grown(here) || !sim.world.is_grown(bank) {
+                    sim.world.stream(here);
+                }
+                sim.world.add_snow(-12.0);
+                sim.world.add_snow(snow);
+            }
+            if raised {
+                for (x, z) in (-1..=1).map(|side| (x + dx + side * dz, z + dz + side * dx)) {
+                    // Not over the water, where it could be in the way of the next one.
+                    if !is_water(x, z) {
+                        sim.world.set(IVec3::new(x, surface, z), Block::Dirt);
+                    }
+                }
+            }
+            let bottom = generate::ground(seed, x, z) + 1;
+            for y in [surface as f32 - 0.6, bottom as f32] {
+                sim.player = Player::at(Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5));
+                sim.player.yaw = turns as f32 * std::f32::consts::FRAC_PI_2;
+                let mut tick = |input| {
+                    sim.vitals.warmth = 100.0;
+                    sim.vitals.food = 100.0;
+                    sim.tick(&input);
+                    sim.player.on_ground && !sim.heat.in_water
+                };
+                if snow > 0.0 {
+                    // Let it settle.
+                    (0..30).for_each(|_| _ = tick(Input::default()));
+                }
+                if !(0..300).any(|_| tick(Input { walk: Vec2::Y, jump: true, ..Default::default() })) {
+                    failed.push((x, y, z, turns));
+                }
+            }
+        }
+    }
+    assert!(tried > 20, "seed {seed}: only {tried} banks");
+    assert!(failed.is_empty(), "seed {seed}, snow {snow}, raised {raised}: stuck at {failed:?} of {tried}");
+}
+
+/// Dark pools are only in bogs: none is next to a river or lake, or on a slope.
+#[test]
+fn bogs_keep_to_themselves() {
+    let (mut pools, mut bog, mut total) = (0, 0, 0);
+    for seed in 0..6 {
+        for (x, z) in (-600..600).step_by(3).flat_map(|x| (-600..600).step_by(3).map(move |z| (x, z))) {
+            let (y, block) = generate::top(seed, x, z);
+            total += 1;
+            bog += i32::from(block == Block::BogMoss);
+            if block != Block::Peat {
+                continue;
+            }
+            pools += 1;
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (beside, block) = generate::top(seed, x + dx, z + dz);
+                assert!(block == Block::Peat || beside >= generate::WATER_LEVEL, "seed {seed} {x} {z}");
+            }
+            assert!(y < generate::WATER_LEVEL);
+        }
+    }
+    assert!(pools > 100 && bog * 100 > total, "{pools} {bog} of {total}");
+}
+
+/// All of it, with as much snow as there ever is.
+#[test]
+fn new_worlds_stand() {
+    for seed in 1..6 {
+        let mut places: Vec<_> = caves::near(seed, -700, -700, 1400).iter().map(|c| (c.mouth.x, c.mouth.z)).collect();
+        places.sort_unstable();
+        places.truncate(8);
+        places.extend([(0, 0), (300, 200), (-400, 500)]);
+        let mut sim = Sim::new(seed, 3);
+        for (x, z) in places {
+            for snow in [0.0, 16.0] {
+                sim.world.prepare(x, z);
+                sim.world.add_snow(snow);
+                let center = ChunkPos::of_block(x, z);
+                for (dx, dz) in [(0, 0), (-1, 1), (1, -1), (1, 1), (-1, -1)] {
+                    let failing = sim.world.failing(ChunkPos::new(center.x + dx, center.z + dz));
+                    let stands = failing.next.is_none() && failing.floating.is_empty();
+                    assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Enough to eat and to make tools of is within a short walk, in any world.
+#[test]
+fn there_is_something_to_forage() {
+    for seed in 0..10 {
+        let sim = Sim::new(seed, 3);
+        let (mut food, mut rocks, mut sticks) = (0.0, 0, 0);
+        for pos in ChunkPos::containing(sim.player.pos).within(8) {
+            let chunk = generate::generate(seed, pos);
+            for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+                for y in 48..160 {
+                    match chunk.get(x, y, z) {
+                        Block::BerryBush => food += 18.0,
+                        Block::Mushroom => food += 9.0,
+                        Block::Pebbles => rocks += 2,
+                        Block::Sticks => sticks += 2,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(food > 300.0 && rocks > 60 && sticks > 200, "seed {seed}: {food} food, {rocks} rocks, {sticks} sticks");
+    }
+}
+
+#[test]
+fn salt_sticks_out_of_the_ground_not_far_away() {
+    for seed in 0..8 {
+        let is_salt = |x: i32, z: i32| generate::top(seed, x, z).1 == Block::RockSalt;
+        let near = (-200..200).any(|x| (-200..200).any(|z| is_salt(x, z)));
+        assert!(near, "seed {seed}");
+    }
+}
+
+/// There are some within a few minutes' walk, in any world, but not everywhere.
+#[test]
+fn some_hillsides_have_caves() {
+    for seed in 0..6 {
+        let count = caves::near(seed, -1500, -1500, 3000).len();
+        assert!((5..150).contains(&count), "seed {seed}: {count}");
+    }
+}
+
+/// All of a cave can be walked to from its mouth, and it's under a roof.
+#[test]
+fn caves_can_be_walked_into() {
+    for cave in caves::near(1, -600, -600, 1200) {
+        let mouth = (cave.mouth.x, cave.mouth.z);
+        let mut seen = HashSet::from([mouth]);
+        let mut queue = VecDeque::from([mouth]);
+        while let Some((x, z)) = queue.pop_front() {
+            let floor = cave.hollows[&(x, z)].floor;
+            for next in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
+                let near = |h: &caves::Hollow| (h.floor - floor).abs() <= 1 && h.ceiling > h.floor;
+                if cave.hollows.get(&next).is_some_and(near) && seen.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+        let left = cave.hollows.len() - seen.len();
+        assert!(left * 20 < cave.hollows.len(), "{}: can't get to {left}", cave.mouth);
+        let roofed = cave.hollows.values().filter(|h| !h.open).count();
+        assert!(roofed > 60, "{}: {roofed}", cave.mouth);
+    }
+}
+
+const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+/// The lowest that water gets from a spring, how far from it that is, and every column that it goes through.
+fn follow(seed: u32, spring: &Spring) -> (i32, HashSet<(i32, i32)>) {
+    let mut seen = HashSet::from([(spring.x, spring.z)]);
+    let (mut next, mut lowest) = (vec![(spring.x, spring.z, spring.y)], spring.y);
+    while let Some((x, z, y)) = next.pop() {
+        lowest = lowest.min(y);
+        if y == WATER_LEVEL {
+            // That's far enough.
+            continue;
+        }
+        for (x, z) in AROUND.map(|(dx, dz)| (x + dx, z + dz)) {
+            let there = level(seed, x, z);
+            if is_wet(seed, x, z) && there <= y && seen.insert((x, z)) {
+                next.push((x, z, there));
+            }
+        }
+    }
+    (lowest, seen)
+}
+
+#[test]
+fn springs_run_down_to_a_lake_and_stay_in_their_banks() {
+    for seed in 1..4 {
+        let places = places(seed, 0, 0);
+        for tier in Tier::ALL {
+            let count = places.springs.iter().filter(|s| s.tier == tier).count();
+            assert!(count >= 9, "seed {seed}: {count} {tier:?} springs");
+        }
+        assert!(places.ponds.len() > 9, "seed {seed}: {} ponds", places.ponds.len());
+        for spring in places.springs.iter().take(24) {
+            assert_eq!(generate::top(seed, spring.x, spring.z), (spring.y, spring.tier.block()));
+            assert!(spring.y > WATER_LEVEL + 8, "in the hills");
+            let (lowest, wet) = follow(seed, spring);
+            assert_eq!(lowest, WATER_LEVEL, "seed {seed}: {spring:?} gets stuck");
+            for &(x, z) in &wet {
+                for (bx, bz) in AROUND.map(|(dx, dz)| (x + dx, z + dz)) {
+                    let held = is_wet(seed, bx, bz) || ground(seed, bx, bz) >= level(seed, x, z);
+                    assert!(held, "seed {seed}: {spring:?} leaks at {x} {z}");
+                }
+            }
+        }
+    }
+}
+
+/// Ponds are each at their own level, and all of one is.
+#[test]
+fn ponds_are_level() {
+    let places = places(1, 0, 0);
+    let levels: HashSet<i32> = places.ponds.iter().map(|&(x, z)| level(1, x, z)).collect();
+    assert!(levels.len() > 5, "{levels:?}");
+    let is_level = |&&(x, z): &&(i32, i32)| {
+        assert!(is_wet(1, x, z));
+        let mut around = (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (x + dx, z + dz)));
+        around.all(|(bx, bz)| !is_wet(1, bx, bz) || level(1, bx, bz) == level(1, x, z))
+    };
+    // But for a few that are deepest right by where the water leaves.
+    let count = places.ponds.iter().filter(is_level).count();
+    assert!(count * 10 >= places.ponds.len() * 9, "{count} of {}", places.ponds.len());
+}
+
+/// The areas of all lakes and ponds around the middle of a world, and how much water the big ones hold, in blocks.
+fn waters(seed: u32) -> (Vec<usize>, Vec<usize>) {
+    const STEP: i32 = 6;
+    const FAR: i32 = 400;
+    let columns = (-FAR..FAR).flat_map(|x| (-FAR..FAR).map(move |z| (x, z)));
+    let wet: std::collections::HashMap<_, _> = columns
+        .filter(|&(x, z)| is_wet(seed, x * STEP, z * STEP))
+        .map(|(x, z)| ((x, z), level(seed, x * STEP, z * STEP)))
+        .collect();
+    let (mut seen, mut areas, mut big) = (HashSet::new(), Vec::new(), Vec::new());
+    for (&at, &y) in &wet {
+        let (mut next, mut area, mut holds, mut whole) = (vec![at], 0, 0, true);
+        while let Some((x, z)) = next.pop() {
+            whole &= x.abs() < FAR - 1 && z.abs() < FAR - 1;
+            if wet.get(&(x, z)) == Some(&y) && seen.insert((x, z)) {
+                area += (STEP * STEP) as usize;
+                holds += (STEP * STEP * (y - ground(seed, x * STEP, z * STEP))) as usize;
+                next.extend(AROUND.map(|(dx, dz)| (x + dx, z + dz)));
+            }
+        }
+        if whole && area > 0 {
+            areas.push(area);
+            if y == WATER_LEVEL && area > 8000 {
+                big.push(holds);
+            }
+        }
+    }
+    (areas, big)
+}
+
+/// From ponds to big lakes, there are some of every size, and fewer the bigger they are.
+#[test]
+fn lakes_are_of_all_sizes() {
+    let (mut counts, mut big) = ([0; 5], Vec::new());
+    for seed in 1..4 {
+        let (areas, holds) = waters(seed);
+        for area in areas.into_iter().filter(|&a| a >= 800) {
+            // Each is 4 times bigger than the one before.
+            counts[((area / 800).ilog(4) as usize).min(4)] += 1;
+        }
+        big.extend(holds);
+    }
+    assert!(counts.is_sorted_by(|a, b| a > b) && counts[3] > 5, "{counts:?}");
+    big.sort();
+    let ratio = big[big.len() * 49 / 50] as f32 / big[big.len() / 50] as f32;
+    assert!((7.0..30.0).contains(&ratio), "{ratio} {big:?}");
+}
+
+/// Big lakes are in clumps: how far apart neighbors are differs a lot more than on a grid.
+#[test]
+fn lakes_are_not_on_a_grid() {
+    let mut apart = Vec::new();
+    for seed in 1..7 {
+        let lakes = places(seed, 0, 0).lakes;
+        let distance = |a: &(i32, i32), b: &(i32, i32)| ((a.0 - b.0) as f32).hypot((a.1 - b.1) as f32);
+        for lake in lakes.iter().take(lakes.len() / 2) {
+            apart.push(lakes.iter().filter(|l| *l != lake).map(|l| distance(l, lake)).fold(f32::INFINITY, f32::min));
+        }
+    }
+    let mean = apart.iter().sum::<f32>() / apart.len() as f32;
+    let spread = (apart.iter().map(|a| (a - mean).powi(2)).sum::<f32>() / apart.len() as f32).sqrt();
+    assert!(spread > 0.2 * mean, "{spread} {mean}");
+}
+
+#[test]
+fn some_lakes_have_islands() {
+    let (mut islands, mut total) = (0, 0);
+    for seed in 1..4 {
+        for (x, z) in places(seed, 0, 0).lakes {
+            assert!(is_wet(seed, x, z) || ground(seed, x, z) < WATER_LEVEL + 14, "seed {seed}: {x} {z}");
+            // Land with water all around it.
+            let dry = |x: i32, z: i32| !is_wet(seed, x, z);
+            let is_island = |&(x, z): &(i32, i32)| {
+                dry(x, z)
+                    && (0..16).all(|i| {
+                        let to = glam::Vec2::from_angle(i as f32 / 16.0 * std::f32::consts::TAU);
+                        (1..8).any(|far| {
+                            let p = to * far as f32 * 10.0;
+                            !dry(x + p.x as i32, z + p.y as i32)
+                        })
+                    })
+            };
+            let near = (-14..14).flat_map(|dx| (-14..14).map(move |dz| (x + dx * 10, z + dz * 10)));
+            islands += usize::from(near.filter(is_island).count() > 2);
+            total += 1;
+        }
+    }
+    assert!(islands * 8 > total && islands < total, "{islands} of {total}");
+}
+
+/// Rivers are generated about as they flow, so nothing floods or dries up until something is changed.
+#[test]
+fn rivers_stay_as_they_are() {
+    let mut mouths = places(1, 0, 0).mouths;
+    stays_as_it_is(mouths[0].0);
+    // A big one.
+    mouths.sort_by_key(|m| m.1);
+    stays_as_it_is(mouths.last().unwrap().0);
+}
+
+fn stays_as_it_is((x, z): (i32, i32)) {
+    let mut sim = Sim::new(1, 9);
+    sim.time = 1.5 * DAY;
+    sim.animals.spawning = false;
+    sim.animals.all.clear();
+    sim.player.pos = sim.world.prepare(x, z);
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let run = |sim: &mut Sim, seconds: u32| {
+        for _ in 0..seconds * 60 {
+            (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+            sim.tick(&Input::default());
+        }
+    };
+    run(&mut sim, 120);
+    let before: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
+    let generated = |&&(x, y, z): &&(i32, i32, i32)| {
+        let usual = level(1, x, z);
+        (usual - 1..=usual + 1).contains(&y)
+    };
+    let count = before.iter().filter(generated).count();
+    assert!(count * 100 > before.len() * 97, "{count} of {}", before.len());
+    run(&mut sim, 60);
+    let after: std::collections::HashSet<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
+    let same = before.iter().filter(|s| after.contains(s)).count();
+    assert!(same * 100 > before.len() * 98, "{same} of {}", before.len());
+}

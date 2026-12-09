@@ -1,14 +1,14 @@
 //! Trunks that don't fill their cell, and dead wood.
 
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::generate::{self, Species, TREE_CELL, Tree};
+use taiga_sim::generate::{Species, TREE_CELL, Tree};
 use taiga_sim::{Block, Input, Inventory, Item, RECIPES, Sim};
 
 const DIG: Input = Input { walk: Vec2::ZERO, jump: false, run: false, dig: true, use_held: false };
 
 fn start() -> Sim {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim
 }
@@ -45,11 +45,11 @@ fn near(sim: &Sim, species: Species) -> Tree {
     cells.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
     cells
         .into_iter()
-        .filter_map(|(dx, dz)| generate::tree(sim.world.seed(), x + dx, z + dz))
+        .filter_map(|(dx, dz)| sim.world.land.tree(x + dx, z + dz))
         .find(|t| {
             // Where nothing falls into water, or down a slope.
-            let flat = |x, z| (generate::ground(sim.world.seed(), t.x + x, t.z + z) - t.y).abs() <= 2;
-            let wet = |x, z| generate::is_wet(sim.world.seed(), t.x + x, t.z + z);
+            let flat = |x, z| (sim.world.land.ground(t.x + x, t.z + z) - t.y).abs() <= 2;
+            let wet = |x, z| sim.world.land.is_wet(t.x + x, t.z + z);
             let dry = || (-12..=12).all(|x| (-12..=12).all(|z| !wet(x, z) && flat(x, z)));
             t.species == species && (species != Species::Birch || dry())
         })
@@ -200,7 +200,7 @@ fn a_tree_stays_as_damaged_as_it_was_left() {
     let notch = sim.world.notch(log).unwrap();
     assert!(notch.side == IVec3::X && notch.progress > 0.2, "{notch:?}");
     run(&mut sim, 60, &Input::default());
-    let mut sim = Sim::load(&sim.save(), 4).unwrap();
+    let mut sim = common::load(&sim.save(), 4).unwrap();
     sim.animals.spawning = false;
     assert_eq!(sim.world.notch(log), Some(notch));
     run(&mut sim, 1, &DIG);
@@ -227,7 +227,7 @@ fn a_felled_tree_falls_before_it_is_items() {
     run(&mut sim, 70, &Input::default());
     let now = sim.falling_trees[0].placed(1.0).1(top);
     assert!(now.y < top.y - 0.3 && now.x < top.x - 1.0, "away from the player: {top} {now}");
-    assert_eq!(count(&Sim::load(&sim.save(), 1).unwrap()), logs, "nothing is lost");
+    assert_eq!(count(&common::load(&sim.save(), 1).unwrap()), logs, "nothing is lost");
     run(&mut sim, 120, &Input::default());
     assert!(sim.falling_trees.is_empty());
     assert_eq!(count(&sim), logs);

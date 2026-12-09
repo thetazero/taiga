@@ -15,7 +15,7 @@ use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::rivers::Tier;
-use crate::{Block, TICK, World, rivers};
+use crate::{Block, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 
 /// How far from the player it moves, in chunks.
@@ -611,7 +611,7 @@ impl World {
                 flow.sources.push(Source::Spring(p, tier.gives() as f32 * PART));
             }
         }
-        for run in rivers::runs_near(self.seed(), x, z, (NEAR + 1) * SIZE) {
+        for run in self.land.terrain.runs_near(x, z, (NEAR + 1) * SIZE) {
             let flows = self.courses.flow(run.from, run.to).unwrap_or(run.flow as f32);
             match (is_near(run.from), is_near(run.to)) {
                 (false, true) if flows > 0.0 => {

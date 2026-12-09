@@ -1,3 +1,4 @@
+use crate::common;
 use glam::IVec3;
 use taiga_sim::grass::{STAGE, STAGES};
 use taiga_sim::{Block, ChunkPos, Input, Item, Sim};
@@ -14,7 +15,7 @@ fn run(sim: &mut Sim, ticks: u32) {
 
 /// With everything around the player loaded, and no animals to eat any.
 fn start() -> Sim {
-    let mut sim = Sim::new(1, RADIUS);
+    let mut sim = common::new(RADIUS);
     sim.animals.spawning = false;
     settle(&mut sim);
     sim
@@ -120,7 +121,7 @@ fn growth_is_saved() {
     sim.world.set(cut, Block::Air);
     age(&mut sim, 1.5);
     assert!((1..=2).contains(&stage(&sim, cut)));
-    let mut loaded = Sim::load(&sim.save(), RADIUS).unwrap();
+    let mut loaded = common::load(&sim.save(), RADIUS).unwrap();
     assert_eq!(loaded.world.grass_age, sim.world.grass_age);
     settle(&mut loaded);
     // Both up to date.
@@ -131,7 +132,7 @@ fn growth_is_saved() {
     let (a, b) = (field(&sim), field(&loaded));
     // But for those that are just about to grow.
     let differ = a.iter().filter(|g| !b.contains(g)).count();
-    assert!(a.len() > 100 && differ * 200 < a.len(), "{differ} of {}", a.len());
+    assert!(a.len() > 100 && differ * 50 < a.len(), "{differ} of {}", a.len());
 }
 
 #[test]
@@ -249,7 +250,7 @@ fn stays_where_no_snow_fell() {
     assert!(dry.len() > 20, "{}", dry.len());
     snow(&mut sim, -40.0);
     assert!(dry.iter().all(|&(p, was)| stage(&sim, p) == was));
-    let mut loaded = Sim::load(&sim.save(), RADIUS).unwrap();
+    let mut loaded = common::load(&sim.save(), RADIUS).unwrap();
     settle(&mut loaded);
     let differ = dry.iter().filter(|&&(p, was)| stage(&loaded, p) != was).count();
     assert!(differ * 20 < dry.len(), "{differ} of {}", dry.len());

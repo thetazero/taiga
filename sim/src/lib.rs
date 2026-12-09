@@ -34,6 +34,7 @@ pub mod land;
 pub mod litter;
 mod load;
 pub mod lodges;
+pub mod made;
 pub mod noise;
 mod paths;
 pub mod player;
@@ -49,6 +50,7 @@ pub mod sound;
 mod spear;
 pub mod species;
 pub mod structure;
+mod terrain;
 pub mod torches;
 mod trees;
 pub mod vitals;
@@ -86,6 +88,7 @@ pub use world::World;
 use crate::hash::HashMap;
 use glam::{IVec2, IVec3};
 use heat::Warm;
+use std::sync::Arc;
 
 /// Simulation steps per second.
 pub const TICK_RATE: f32 = 60.0;
@@ -172,7 +175,11 @@ fn day(time: f64) -> u32 {
 
 impl Sim {
     pub fn new(seed: u32, load_radius: i32) -> Self {
-        let mut world = World::new(seed, load_radius);
+        Self::on_land(Arc::new(Land::new(seed)), load_radius)
+    }
+
+    pub(crate) fn on_land(land: Arc<Land>, load_radius: i32) -> Self {
+        let mut world = World::on_land(land, load_radius);
         let player = Player::at(world.prepare_spawn());
         Self::empty(world, player)
     }

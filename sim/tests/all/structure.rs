@@ -1,5 +1,6 @@
+use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, ChunkPos, Input, Item, Sim, caves};
+use taiga_sim::{Block, ChunkPos, Input, Item, Sim};
 
 fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
@@ -18,7 +19,7 @@ fn settle(sim: &mut Sim) {
 
 /// Flat, open ground, deep enough to dig in. Returns the middle, above ground.
 fn flat(ground: Block) -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     let middle = sim.player.pos.floor().as_ivec3();
     for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
@@ -188,7 +189,7 @@ fn wide_mines_need_props() {
 
 #[test]
 fn trees_fall_when_dug_out() {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     settle(&mut sim);
     let near = sim.player.pos.floor().as_ivec3();
     let mut trunks = (-40..40).flat_map(|x| (-40..40).map(move |z| (x, z))).filter_map(|(x, z)| {
@@ -211,30 +212,6 @@ fn trees_fall_when_dug_out() {
     }
     assert_eq!(sim.falling_trees.len(), 1);
     assert_eq!(sim.world.at(foot), Some(Block::Air));
-}
-
-/// All of it, with as much snow as there ever is.
-#[test]
-fn new_worlds_stand() {
-    for seed in 1..6 {
-        let mut places: Vec<_> = caves::near(seed, -700, -700, 1400).iter().map(|c| (c.mouth.x, c.mouth.z)).collect();
-        places.sort_unstable();
-        places.truncate(8);
-        places.extend([(0, 0), (300, 200), (-400, 500)]);
-        let mut sim = Sim::new(seed, 3);
-        for (x, z) in places {
-            for snow in [0.0, 16.0] {
-                sim.world.prepare(x, z);
-                sim.world.add_snow(snow);
-                let center = ChunkPos::of_block(x, z);
-                for (dx, dz) in [(0, 0), (-1, 1), (1, -1), (1, 1), (-1, -1)] {
-                    let failing = sim.world.failing(ChunkPos::new(center.x + dx, center.z + dz));
-                    let stands = failing.next.is_none() && failing.floating.is_empty();
-                    assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
-                }
-            }
-        }
-    }
 }
 
 #[test]

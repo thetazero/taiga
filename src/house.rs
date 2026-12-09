@@ -180,7 +180,8 @@ fn move_it(options: &Options) -> Result<(), String> {
         }
         None => {
             let spot = spot_in(&taiga_sim::World::new(seed, LOAD_RADIUS));
-            let sim = house.move_to_new(&mut old, seed, LOAD_RADIUS, &spot);
+            let world = taiga_sim::World::new(seed, LOAD_RADIUS);
+            let sim = house.move_to_new(&mut old, world, &spot);
             println!("the player is at {}", sim.player.pos);
             sim
         }

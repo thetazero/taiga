@@ -1,3 +1,4 @@
+use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::burrows::Burrow;
@@ -9,7 +10,7 @@ const NOON: f64 = 12.0 / 24.0 * DAY;
 const NIGHT: f64 = 23.5 / 24.0 * DAY;
 
 fn new(time: f64) -> Sim {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.time = time;
     wait(&mut sim, 1);
@@ -26,7 +27,7 @@ fn wait(sim: &mut Sim, seconds: u32) {
 /// Add an animal on the ground, where it doesn't hear the player.
 fn add(sim: &mut Sim, kind: Kind) {
     let (x, z) = (sim.player.pos.x + 14.0, sim.player.pos.z);
-    let y = taiga_sim::generate::ground(sim.world.seed(), x.floor() as i32, z.floor() as i32);
+    let y = sim.world.land.ground(x.floor() as i32, z.floor() as i32);
     sim.animals.all.push(Animal::at(kind, Vec3::new(x, y as f32 + 1.5, z)));
 }
 
@@ -76,7 +77,7 @@ fn a_burrow_is_dug_slept_in_left_and_dug_out_again() {
     let mounds = burrow(&sim).dug.iter().filter(|d| d.1 == Block::Air).count();
     assert!(mounds > 0);
 
-    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(burrow(&loaded).way, way);
     assert_eq!(burrow(&loaded).dug, burrow(&sim).dug);
 
@@ -120,7 +121,7 @@ fn a_family_shares_its_burrow() {
 fn empty_burrows_go_away_and_holes_of_the_player_stay() {
     let mut sim = new(NOON);
     let feet = sim.player.pos.floor().as_ivec3() + IVec3::new(-12, 0, 0);
-    let y = taiga_sim::generate::ground(sim.world.seed(), feet.x, feet.z);
+    let y = sim.world.land.ground(feet.x, feet.z);
     let hole = feet.with_y(y);
     sim.world.set(hole, Block::Air);
     let near = sim.player.pos + Vec3::X * 14.0;
@@ -139,7 +140,7 @@ fn empty_burrows_go_away_and_holes_of_the_player_stay() {
 
 #[test]
 fn chipmunks_and_bears_hibernate_if_they_are_fat() {
-    let mut e = Ecology::new(1);
+    let mut e = Ecology::on(common::land());
     e.advance(Vec2::ZERO, WINTER - 100.0, false);
     let mut fat = false;
     for chipmunk in e.roamers.iter_mut().filter(|r| matches!(r.kind, Kind::Chipmunk | Kind::Bear)) {
@@ -168,7 +169,7 @@ fn hibernating_animals_sleep_by_day() {
     wait(&mut sim, 90);
     assert!(sim.animals.all[0].asleep);
     burrow(&sim);
-    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    let loaded = common::load(&sim.save(), 3).unwrap();
     assert!(loaded.animals.all[0].hibernating);
 }
 
@@ -213,7 +214,7 @@ fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
         let meat = Item::Meat(Meat::Game, Cure::Raw);
         sim.world.set(middle, Block::Crate);
         let stored = format!("stored {} {} {} - 0 5 {}\nend", middle.x, middle.y, middle.z, meat.name());
-        let mut sim = Sim::load(&sim.save().replace("\nend", &format!("\n{stored}")), 3).unwrap();
+        let mut sim = common::load(&sim.save().replace("\nend", &format!("\n{stored}")), 3).unwrap();
         sim.animals.spawning = false;
         let pos = middle.as_vec3() + Vec3::new(6.5, 0.0, 0.5);
         sim.animals.all.push(Animal::at(Kind::Rat, pos));
@@ -246,7 +247,7 @@ fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
         sim.world.set(store, Block::Crate);
         let stored = format!("stored {} {} {} - 0 5 {}", store.x, store.y, store.z, Item::Grain.name());
         let dropped = format!("dropped {} {} {} 0 3 {}", lies.x, lies.y, lies.z, item.name());
-        let mut sim = Sim::load(&sim.save().replace("\nend", &format!("\n{stored}\n{dropped}\nend")), 3).unwrap();
+        let mut sim = common::load(&sim.save().replace("\nend", &format!("\n{stored}\n{dropped}\nend")), 3).unwrap();
         sim.animals.spawning = false;
         let mut rat = Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(6.5, 0.0, 0.5));
         rat.food = food;

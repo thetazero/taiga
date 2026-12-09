@@ -51,6 +51,8 @@ struct Globals {
     zenith: vec4f,
     // The color of a sunrise or sunset.
     glow: vec4f,
+    // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y.
+    aurora: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -233,6 +235,49 @@ fn add_lights(sky: vec3f, direction: vec3f) -> vec3f {
     return color;
 }
 
+// Northern lights are curtains around the eye.
+const AURORA_CURTAINS = 3;
+
+fn aurora(direction: vec3f) -> vec3f {
+    if globals.aurora.x <= 0.0 || direction.y < 0.06 {
+        return vec3f(0.0);
+    }
+    let t = globals.aurora.y;
+    // From north.
+    let around = atan2(direction.x, -direction.z);
+    let rise = direction.y / max(length(direction.xz), 0.0001);
+    let north = smoothstep(-0.5, 0.6, cos(around));
+    if north <= 0.0 {
+        return vec3f(0.0);
+    }
+    let speck = billow(vec2f(around * 45.0 + 900.0, 7.5));
+    // How far away they are, next to how high up they start.
+    var away = vec3f(1.15, 2.1, 3.9);
+    var color = vec3f(0.0);
+    for (var i = 0; i < AURORA_CURTAINS; i++) {
+        let n = f32(i);
+        // Whole numbers of waves, so that they meet in the south.
+        let wave = 0.2 * sin(2.0 * around + t * 0.04 + n * 2.4) + 0.12 * sin(5.0 * around - t * 0.07 + n * 1.7)
+            + 0.04 * sin(13.0 * around + t * 0.15 + n * 4.1);
+        // How high above its lower edge this is.
+        let up = rise * away[i] * (1.0 + wave) - 1.0;
+        if up < 0.0 || up > 2.5 {
+            continue;
+        }
+        // They end, and go on elsewhere.
+        let along = smoothstep(-0.6, 0.9, sin(3.0 * around + n * 2.1 + t * 0.03)
+            + 0.7 * sin(4.0 * around - n * 1.3 - t * 0.047));
+        let ray = 0.5 + 0.5 * sin(29.0 * around + t * 0.3 + n * 2.0 + 3.0 * sin(7.0 * around - t * 0.11));
+        let tall = 0.25 + 0.4 * ray * ray + 0.2 * speck;
+        let part = up / tall;
+        let hue = mix(mix(vec3f(0.03, 1.0, 0.36), vec3f(0.02, 0.5, 0.6), smoothstep(0.2, 0.9, part)),
+            vec3f(0.42, 0.06, 0.75), smoothstep(0.7, 1.9, part));
+        let bright = smoothstep(0.0, 0.08, up) * exp(-1.3 * part) * (0.6 + 0.4 * ray) * (0.85 + 0.3 * speck);
+        color += hue * bright * along;
+    }
+    return 0.6 * globals.aurora.x * north * smoothstep(0.06, 0.2, direction.y) * color;
+}
+
 fn sky(direction: vec3f) -> vec3f {
     var color = haze(direction);
     if globals.underwater != 0u {
@@ -246,6 +291,8 @@ fn sky(direction: vec3f) -> vec3f {
     let pos = globals.eye.xz + seen.xz;
     let square = floor((pos - vec2f(globals.weather_corner.z, 0.0)) / 24.0);
     let there = weather_at(pos);
+    // Also behind clouds that are too far to be seen.
+    color += aurora(direction) * (1.0 - there.x);
     let shape = 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
     var cloud = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w) * (0.92 + 0.16 * shape);
     cloud *= globals.daylight.rgb;
