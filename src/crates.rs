@@ -128,7 +128,7 @@ impl Lying {
             Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom => {
                 Lying::Flat { row: 2, high: 3, size: Vec3::new(0.54, 0.54, 0.08) }
             }
-            Item::Hide | Item::Rawhide | Item::Leather => {
+            Item::Hide | Item::Rawhide | Item::Leather | Item::Fur => {
                 Lying::Flat { row: 1, high: 8, size: Vec3::new(0.74, 0.74, 0.028) }
             }
             Item::Block(block) if block.is_log() => {

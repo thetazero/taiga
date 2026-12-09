@@ -101,7 +101,7 @@ fn beavers_can_be_hunted() {
     assert!(sim.animals.all.is_empty());
     fetch(&mut sim);
     assert_eq!(sim.inventory.count(Item::Meat(Meat::Game, Cure::Raw)), 2);
-    assert_eq!(sim.inventory.count(Item::Hide), 1);
+    assert_eq!(sim.inventory.count(Item::Fur), 1);
 }
 
 #[test]
