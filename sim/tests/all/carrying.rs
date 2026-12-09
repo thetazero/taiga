@@ -118,7 +118,7 @@ fn falls_through_ice_that_carries_them_without_it() {
     assert!(!falls_in(thin, 0));
     assert!(!falls_in(thin, 8));
     assert!(falls_in(thin, LOTS));
-    assert!(!falls_in(8.0, LOTS), "it's thick");
+    assert!(!falls_in(12.0, LOTS), "it's thick");
 }
 
 #[test]

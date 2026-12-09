@@ -132,6 +132,7 @@ fn nobody_sleeps_by_day() {
 #[test]
 fn the_cold_wakes_before_it_kills() {
     let (mut sim, feet) = cabin(21.0);
+    sim.time += 7.0 * DAY;
     light_fire(&mut sim, feet + IVec3::new(3, 0, 3), 20.0);
     make_bed(&mut sim);
     lie_down(&mut sim);

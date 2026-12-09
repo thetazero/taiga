@@ -1,0 +1,221 @@
+//! A report on how heat behaves, to see what a change to it does: `taiga heat`.
+
+use super::{AIR_RESISTANCE, Heat, Warm, material, passes};
+use crate::climate::YEAR;
+use crate::{Block, DAY, Weather, World};
+use glam::IVec3;
+use std::fmt::Write;
+
+/// How cold it is outdoors.
+const OUTDOORS: f32 = -15.0;
+/// How far around a building the land is made flat.
+const FLAT: i32 = 20;
+/// When rooms are looked at, in seconds.
+const TIMES: [u32; 5] = [30, 120, 240, 600, 1200];
+/// How long walls are warmed, in seconds, and how warm it's kept inside.
+const WARMED: u32 = 8000;
+const KEPT_AT: f32 = 20.0;
+
+const PLANKS: Block = Block::Planks;
+const WALLS: [(&str, &[Block]); 4] = [
+    ("1 plank", &[PLANKS]),
+    ("2 planks", &[PLANKS; 2]),
+    ("3 planks", &[PLANKS; 3]),
+    ("Plank, air, plank", &[PLANKS, Block::Air, PLANKS]),
+];
+
+/// A building, and nothing else that's warm.
+struct Site {
+    world: World,
+    weather: Weather,
+    heat: Heat,
+    /// The corner of the air inside.
+    corner: IVec3,
+    size: IVec3,
+    fires: Vec<IVec3>,
+}
+
+impl Site {
+    /// All of it is as cold as outdoors. `wall` is from the inside out, and `cover` is what's above and below.
+    fn new(size: IVec3, wall: &[Block], cover: &[Block]) -> Self {
+        let mut world = World::new(1, 3);
+        let ground = world.prepare(0, 0).floor().as_ivec3();
+        for x in -FLAT..=FLAT {
+            for z in -FLAT..=FLAT {
+                for y in -FLAT..=FLAT * 2 {
+                    world.set(ground + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
+                }
+            }
+        }
+        let corner = ground - IVec3::new(size.x / 2, 0, size.z / 2);
+        let thick = IVec3::new(wall.len() as i32, cover.len() as i32, wall.len() as i32);
+        let (from, to) = (-thick, size + thick);
+        let mut built = Vec::new();
+        for x in from.x..to.x {
+            for y in from.y..to.y {
+                for z in from.z..to.z {
+                    let p = IVec3::new(x, y, z);
+                    let outside = (-p).max(p - size + 1);
+                    let block = if outside.y > 0 {
+                        cover[outside.y as usize - 1]
+                    } else if outside.max_element() > 0 {
+                        wall[outside.max_element() as usize - 1]
+                    } else {
+                        Block::Air
+                    };
+                    world.set(corner + p, block);
+                    built.push(corner + p);
+                }
+            }
+        }
+        let hours = (0..(YEAR / DAY) as u32 * 24).map(|h| f64::from(h) / 24.0 * DAY);
+        let off = |w: &Weather| (w.outdoors(corner.as_vec3()) - OUTDOORS).abs();
+        let weather =
+            hours.map(|t| Weather::new(1, t)).min_by(|a, b| off(a).total_cmp(&off(b))).expect("a year has hours");
+        let mut site = Self { world, weather, heat: Heat::default(), corner, size, fires: Vec::new() };
+        // What's around has to be simulated before it can be cooled.
+        site.pass(1, 0.0);
+        for p in built {
+            site.heat.chill(p, site.weather.outdoors(p.as_vec3()));
+        }
+        site
+    }
+
+    /// Where someone's head would be.
+    fn inside(&self) -> IVec3 {
+        self.corner + IVec3::new(self.size.x / 2, 1, self.size.z / 2)
+    }
+
+    fn pass(&mut self, seconds: u32, heat: f32) {
+        let warm = [Warm { pos: self.inside(), heat, in_burrow: false }];
+        for _ in 0..seconds {
+            self.heat.tick(&self.world, self.inside(), self.fires.iter().copied(), &warm, &self.weather, 1.0);
+        }
+    }
+
+    fn temperature(&self) -> f32 {
+        self.heat.room().expect("it's a room").temperature
+    }
+
+    fn air(&self) -> usize {
+        self.heat.room().expect("it's a room").cells.len()
+    }
+
+    /// Fires in a row, with a hole for smoke above the first.
+    fn light(&mut self, count: i32) {
+        for y in self.size.y..FLAT {
+            let p = self.corner + IVec3::Y * y;
+            if self.world.at(p) != Some(Block::Air) {
+                self.world.set(p, Block::Air);
+            }
+        }
+        self.fires = (0..count).map(|i| self.corner + IVec3::X * i).collect();
+        for &p in &self.fires {
+            self.world.set(p, Block::LitCampfire);
+        }
+    }
+
+    fn put_out(&mut self) {
+        for p in std::mem::take(&mut self.fires) {
+            self.world.set(p, Block::Campfire);
+        }
+    }
+
+    /// How warm it is at each of `TIMES` from now, as cells of a table.
+    fn over_time(&mut self) -> String {
+        let mut row = String::new();
+        let mut passed = 0;
+        for time in TIMES {
+            self.pass(time - passed, 0.0);
+            passed = time;
+            let _ = write!(row, " {}°C |", self.temperature().round() as i32);
+        }
+        row
+    }
+}
+
+fn duration(seconds: f32) -> String {
+    if seconds < 120.0 { format!("{seconds:.0} s") } else { format!("{} min", (seconds / 6.0).round() / 10.0) }
+}
+
+/// How long a block with air on all sides takes to get so far to its temperature, 0 to 1.
+fn takes(block: Block, share: f32) -> f32 {
+    let m = material(block).expect("it holds heat");
+    -(1.0 - share).ln() * m.mass / (6.0 * passes(m.resistance(), AIR_RESISTANCE))
+}
+
+fn blocks(out: &mut String) {
+    *out += "## Blocks in mid-air\n\n| Block | Halfway to the air's temperature | 95% of the way |\n|---|---|---|\n";
+    for (name, block) in [
+        ("Planks", PLANKS),
+        ("Log", Block::SpruceLog),
+        ("Stone", Block::Stone),
+        ("Dirt", Block::Dirt),
+        ("Clay", Block::Clay),
+        ("Mud", Block::Mud),
+        ("Window", Block::Window),
+    ] {
+        *out += &format!("| {name} | {} | {} |\n", duration(takes(block, 0.5)), duration(takes(block, 0.95)));
+    }
+}
+
+fn rooms(out: &mut String) {
+    let times: String = TIMES.iter().map(|&t| format!(" {} |", duration(t as f32))).collect();
+    for (name, size) in [("Small", IVec3::splat(4)), ("Big", IVec3::new(9, 4, 6))] {
+        for (wall, layers) in [WALLS[0], WALLS[2]] {
+            let (mut warming, mut cooling, mut air) = (String::new(), String::new(), 0);
+            for fires in 1..=3 {
+                let mut site = Site::new(size, layers, layers);
+                site.light(fires);
+                warming += &format!("| {fires} |{}\n", site.over_time());
+                air = site.air();
+                site.put_out();
+                cooling += &format!("| {fires} |{}\n", site.over_time());
+            }
+            let head = format!("| Fires |{times}\n|---|{}\n", "---|".repeat(TIMES.len()));
+            *out += &format!(
+                "\n## {name} room, {air} blocks of air, walls of {wall}\n\nOn the ground, with a hole for smoke.\n"
+            );
+            *out += &format!("\nFrom cold:\n\n{head}{warming}\nThen, once the fires are out:\n\n{head}{cooling}");
+        }
+    }
+}
+
+fn walls(out: &mut String) {
+    *out += "\n## Walls\n\nOf a closed room on the ground, 7 by 7 blocks inside and 4 high, kept warm for long. The floor and roof are 3 planks. ";
+    *out += "Heat is per second and degree.\n\n";
+    *out += "| Walls | Heat through a block of a wall without edges, calculated | Through one in the middle of a wall of the room | That the whole room loses | Once it's not kept warm, halfway to outdoors |\n|---|---|---|---|---|\n";
+    for (name, layers) in WALLS {
+        let mut site = Site::new(IVec3::new(7, 4, 7), layers, &[PLANKS; 3]);
+        let mut heat = 0.0;
+        for _ in 0..WARMED {
+            let off = KEPT_AT - site.temperature();
+            heat = f32::max(heat + off, 0.0);
+            site.pass(1, (heat + 100.0 * off).max(0.0));
+        }
+        let outdoors = site.heat.outdoors;
+        let warm = site.temperature() - outdoors;
+        let middle = site.corner + IVec3::new(-1, 3, 3);
+        let m = material(layers[0]).expect("it holds heat");
+        let surface = site.heat.blocks.at(middle).expect("it's simulated");
+        let through = passes(m.resistance(), AIR_RESISTANCE) * (site.temperature() - surface) / warm;
+        let mut halved = 0;
+        while site.temperature() - outdoors > warm / 2.0 {
+            site.pass(1, 0.0);
+            halved += 1;
+        }
+        // Air keeps heat in at both faces of what's next to it.
+        let keeps = |b: &Block| material(*b).map_or(2.0 * AIR_RESISTANCE, |m| 2.0 * m.resistance());
+        let flat = 1.0 / (2.0 * AIR_RESISTANCE + layers.iter().map(keeps).sum::<f32>());
+        *out += &format!("| {name} | {flat:.4} | {through:.4} | {:.1} | {} |\n", heat / warm, duration(halved as f32));
+    }
+}
+
+/// The whole report, in Markdown.
+pub fn report() -> String {
+    let mut out = format!("# How heat behaves\n\nIt's {OUTDOORS}°C outdoors.\n\n");
+    blocks(&mut out);
+    rooms(&mut out);
+    walls(&mut out);
+    out
+}

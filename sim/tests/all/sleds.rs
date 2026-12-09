@@ -218,12 +218,19 @@ fn on_ice(day: f64) -> (Sim, IVec3) {
     let mut sim = Sim::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     sim.world.prepare(x, z);
+    // Snow is in the way.
+    for (x, y, z) in (-4..=4).flat_map(|x| (1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
+        let above = p + IVec3::new(x, y, z);
+        if sim.world.at(above).is_some_and(Block::is_snow) {
+            sim.world.set(above, Block::Air);
+        }
+    }
     (sim, p)
 }
 
 #[test]
 fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
-    let days = (0..100).map(|i| 3.0 + f64::from(i) * 0.03);
+    let days = (0..200).map(|i| 3.0 + f64::from(i) * 0.03);
     let is_thin = |day: &f64| {
         let (sim, p) = on_ice(*day);
         (-1..=1).all(|x| (-3..=1).all(|z| sim.world.at(p + IVec3::new(x, 0, z)) == Some(Block::Ice)))
@@ -237,11 +244,15 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     let (mut sim, p) = on_ice(thin);
     place(&mut sim);
     assert_eq!(holes(&sim, p), 0, "it's empty");
+    // Ice rarely gets that thick.
     let (mut thick, q) = on_ice(8.0);
+    for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+        thick.world.set(q + IVec3::new(x, 0, z), Block::Planks);
+    }
     place(&mut thick);
     load(&mut thick);
     walk(&mut thick, Vec2::ZERO, 2.0);
-    assert_eq!(holes(&thick, q), 0, "it's thick");
+    assert_eq!(holes(&thick, q), 0, "planks hold it");
 
     // Not by hand, as the player would fall in with all of it.
     sim.sleds[0].crates = thick.sleds[0].crates.clone();

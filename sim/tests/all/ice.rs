@@ -5,7 +5,8 @@ use taiga_sim::{Block, DAY, Input, Sim};
 const SEED: u32 = 1;
 const LATE_SUMMER: f64 = 1.5;
 const WINTER: f64 = 8.0;
-const SUMMER_AGAIN: f64 = 15.5;
+const LATE_WINTER: f64 = 12.0;
+const SUMMER_AGAIN: f64 = 18.0;
 
 /// The middle of some water this deep.
 fn find_water(depth: i32) -> IVec3 {
@@ -53,10 +54,11 @@ fn run(sim: &mut Sim, seconds: f32) {
 #[test]
 fn water_is_as_frozen_as_the_season() {
     let p = find_water(3);
-    assert_eq!(at(&on_day(LATE_SUMMER, p), p), Block::Water);
-    assert_eq!(at(&on_day(WINTER, p), p), Block::ThickIce);
+    assert!(at(&on_day(LATE_SUMMER, p), p).is_water());
+    assert!(at(&on_day(WINTER, p), p).is_ice());
+    assert_eq!(at(&on_day(LATE_WINTER, p), p), Block::ThickIce);
     assert_eq!(at(&on_day(WINTER, p), p - IVec3::Y), Block::Water, "only the top freezes");
-    assert_eq!(at(&on_day(SUMMER_AGAIN, p), p), Block::Water);
+    assert!(at(&on_day(SUMMER_AGAIN, p), p).is_water());
 }
 
 /// Staying there as it freezes goes through the same stages, in order, as coming back later does.
@@ -75,8 +77,8 @@ fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
             stages.push(at(&sim, beside));
         }
     }
-    assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice, Block::ThickIce]);
-    assert_eq!(at(&on_day(5.5, p), beside), Block::ThickIce);
+    assert_eq!(stages, [Block::ThinIce, Block::Ice]);
+    assert_eq!(at(&on_day(5.5, p), beside), Block::Ice);
 }
 
 #[test]

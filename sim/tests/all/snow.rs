@@ -164,7 +164,7 @@ fn insulates() {
         let fire = middle + IVec3::X;
         sim.world.set(fire, Block::LitCampfire);
         sim.fires.insert(fire, 900.0);
-        run(&mut sim, 60 * 60);
+        run(&mut sim, 5 * 60 * 60);
         sim.heat.room().unwrap().temperature
     };
     let (bare, snowed) = (warmth(0.0), warmth(5.0));

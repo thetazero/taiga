@@ -42,7 +42,9 @@ usage: taiga
        taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--fell SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--hud play|inventory|map|pause|menu|load|settings] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--size WIDTH,HEIGHT] [--animals KIND,X,Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
-       (writes every sound to a file)";
+       (writes every sound to a file)
+       taiga heat
+       (prints a report on how heat behaves)";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -54,6 +56,10 @@ fn main() {
         && option == "--sounds"
     {
         audio::write_all(folder).expect("couldn't write the sounds");
+        return;
+    }
+    if args == ["heat"] {
+        print!("{}", taiga_sim::heat::report::report());
         return;
     }
     if args[0] == "house"

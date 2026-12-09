@@ -2,6 +2,8 @@
 //! temperature. The air in a room has one; outdoors, it's up to the weather (`climate.rs`), however
 //! much heat goes into it. Only blocks around rooms are simulated, as nothing warms the others.
 
+pub mod report;
+
 use crate::block::Table;
 use crate::chunk::{HEIGHT, SIZE};
 use crate::hash::{HashMap, HashSet};
@@ -39,7 +41,7 @@ const RAIN_CHILL: f32 = 6.0;
 /// Heat it takes to warm a block of air by a degree.
 const AIR_MASS: f32 = 5.0;
 /// How much the air at a face of a block keeps in, and each layer of snow lying there.
-pub(crate) const AIR_RESISTANCE: f32 = 0.25;
+pub(crate) const AIR_RESISTANCE: f32 = 2.5;
 pub(crate) const SNOW_RESISTANCE: f32 = 0.6;
 /// Heat it takes to warm a block of water by a degree, and what passes through one of ice, as in `Material`.
 pub(crate) const WATER_MASS: f32 = 400.0;
@@ -77,10 +79,9 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_ice() => (ICE_CONDUCTIVITY, 200.0),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
-        _ if block.is_log() => (0.22, 100.0),
-        Block::Planks | Block::Door | Block::DoorTop => (0.35, 60.0),
-        _ if block.is_stairs() => (0.35, 60.0),
-        // Three times what planks let through, with the air at its faces.
+        _ if block.is_log() || block.is_stairs() => (0.22, 100.0),
+        Block::Planks | Block::Door | Block::DoorTop => (0.22, 100.0),
+        // Nearly twice what planks let through, with the air at its faces.
         Block::Window => (2.0, 20.0),
         Block::Clay => (0.5, 150.0),
         Block::Mud => (0.67, 120.0),
@@ -395,22 +396,23 @@ fn is_indoors(world: &World, p: IVec3) -> bool {
     SIDES.iter().filter(walled).count() >= WALLS
 }
 
-/// The room around a block of air, if there is one. Its temperature isn't known yet.
-fn survey(world: &World, start: IVec3) -> Option<Room> {
+/// The room around a block of air, or else cells there that aren't in one. Its temperature isn't known yet.
+fn survey(world: &World, start: IVec3) -> Result<Room, HashSet<IVec3>> {
     if !is_indoors(world, start) {
-        return None;
+        return Err(HashSet::from_iter([start]));
     }
     let mut room = Room { cells: HashSet::from_iter([start]), ..Default::default() };
     let mut queue = VecDeque::from([start]);
     let mut outdoors = HashSet::default();
     let (mut walls, mut open) = (0, 0);
     while let Some(p) = queue.pop_front() {
-        let here = world.at(p)?;
+        let Some(here) = world.at(p) else { return Err(room.cells) };
         room.fires += usize::from(here.has_flames());
         room.heat += FIRE_HEAT * here.fire();
         for side in SIDES {
             let next = p + side;
-            if material(world.at(next)?).is_some() {
+            let Some(block) = world.at(next) else { return Err(room.cells) };
+            if material(block).is_some() {
                 walls += 1;
             } else if room.cells.contains(&next) {
             } else if outdoors.contains(&next) || !is_indoors(world, next) {
@@ -422,13 +424,28 @@ fn survey(world: &World, start: IVec3) -> Option<Room> {
             } else {
                 room.cells.insert(next);
                 if room.cells.len() > MAX_ROOM {
-                    return None;
+                    return Err(room.cells);
                 }
                 queue.push_back(next);
             }
         }
     }
-    (open as f32 <= MAX_OPEN * (open + walls) as f32).then_some(room)
+    if open as f32 <= MAX_OPEN * (open + walls) as f32 { Ok(room) } else { Err(room.cells) }
+}
+
+/// Air behind the walls of rooms: the gap in a double wall, the room next door, or just outdoors.
+fn behind_walls(world: &World, rooms: &[Room]) -> HashSet<IVec3> {
+    let is_air = |p| world.at(p).is_some_and(lets_air_by);
+    let mut found = HashSet::default();
+    for room in rooms {
+        for &p in &room.cells {
+            for side in SIDES.into_iter().filter(|&side| !is_air(p + side)) {
+                let behind = (2..=MARGIN).map(|i| p + side * i);
+                found.extend(behind.filter(|b| is_air(*b) && !room.cells.contains(b)));
+            }
+        }
+    }
+    found
 }
 
 /// What gives off heat, besides fires.
@@ -444,6 +461,10 @@ pub(crate) struct Warm {
 pub struct Heat {
     /// Those with the player, or anything else that gives off heat, in them, and those still warm from that.
     rooms: Vec<Room>,
+    /// How many of those there are. The rest are behind their walls, which heat gets through, so they're found again
+    /// for each sweep, from a cell in each.
+    main_rooms: usize,
+    behind: Vec<IVec3>,
     blocks: Blocks,
     /// The player's, in `rooms`.
     place: Option<usize>,
@@ -461,6 +482,8 @@ impl Default for Heat {
     fn default() -> Self {
         Self {
             rooms: Vec::new(),
+            main_rooms: 0,
+            behind: Vec::new(),
             blocks: Blocks::default(),
             place: None,
             outdoors: 10.0,
@@ -535,8 +558,7 @@ impl Heat {
     ) {
         self.outdoors = weather.outdoors(head.as_vec3());
         // Those that were left may still be warm.
-        let left: Vec<_> = self
-            .rooms
+        let left: Vec<_> = self.rooms[..self.main_rooms]
             .iter()
             .filter_map(|r| {
                 let air = |p: &IVec3| world.at(*p).is_some_and(|b| material(b).is_none());
@@ -548,7 +570,7 @@ impl Heat {
             if let Some(i) = rooms.iter().position(|r| r.cells.contains(&start)) {
                 return Some(i);
             }
-            rooms.push(survey(world, start)?);
+            rooms.push(survey(world, start).ok()?);
             Some(rooms.len() - 1)
         };
         let mut rooms = Vec::new();
@@ -567,6 +589,28 @@ impl Heat {
                 room.heat += w.heat;
             }
         }
+        self.main_rooms = rooms.len();
+        self.unswept += dt;
+        if self.unswept >= SWEEP {
+            self.behind.clear();
+            let mut not_rooms = HashSet::default();
+            for start in behind_walls(world, &rooms) {
+                if not_rooms.contains(&start) || rooms.iter().any(|r| r.cells.contains(&start)) {
+                    continue;
+                }
+                match survey(world, start) {
+                    Ok(room) => {
+                        rooms.push(room);
+                        self.behind.push(start);
+                    }
+                    Err(cells) => not_rooms.extend(cells),
+                }
+            }
+        } else {
+            for &start in self.behind.iter().filter(|&&p| world.at(p).is_some_and(lets_air_by)) {
+                find(start, &mut rooms);
+            }
+        }
         self.blocks.cover(world, &rooms, weather);
         for room in &mut rooms {
             // The air that was already in a room keeps its temperature; the rest came from outside.
@@ -580,7 +624,6 @@ impl Heat {
             room.smoke = self.rooms.iter().map(kept).sum();
             room.fill(dt);
         }
-        self.unswept += dt;
         if self.unswept >= SWEEP {
             self.unswept -= SWEEP;
             self.blocks.sweep(world, &mut rooms, weather);
