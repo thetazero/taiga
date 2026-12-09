@@ -1,7 +1,6 @@
 //! What can be heard. The sim only says what made a sound and where; the game plays it.
 
 use crate::generate::WATER_LEVEL;
-use crate::rivers::running;
 use crate::{Block, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 
@@ -165,7 +164,7 @@ impl World {
         let is_loud =
             |p: &IVec3| self.at(*p).is_some_and(Block::is_spring) || ways.into_iter().any(|way| is_lower(*p, way));
         let loud: Vec<_> = wet.iter().copied().filter(is_loud).collect();
-        let level = running(self.seed(), &wet);
+        let level = self.land.terrain.running(&wet);
         let from_middle = |p: &IVec3| (*p - start - SQUARE / 2).with_y(0).length_squared();
         let nearest = |all: &[IVec3]| all.iter().copied().min_by_key(from_middle);
         let at = nearest(&loud).or(nearest(&level))?;

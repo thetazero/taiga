@@ -1,9 +1,10 @@
+use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::{Block, COALS, Input, Sim};
 
 /// A player on flat, open ground, next to a campfire that's lit or not. Returns its cell.
 fn by_fire(lit: bool) -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     let fire = sim.player.pos.floor().as_ivec3();
     for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
@@ -34,7 +35,7 @@ fn standing_in_a_lit_fire_hurts_and_kills() {
     assert!(sim.since_hurt < 0.1 && sim.death.is_none());
     stand(&mut sim, middle, 10);
     assert_eq!(sim.death, Some("You burned to death."));
-    let mut loaded = Sim::load(&sim.save(), 4).unwrap();
+    let mut loaded = common::load(&sim.save(), 4).unwrap();
     loaded.tick(&Input::default());
     assert_eq!(loaded.death, sim.death);
 }

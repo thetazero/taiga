@@ -1,7 +1,7 @@
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::generate::{WATER_LEVEL, ground, level};
+use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 
 pub const DAYTIME: f64 = 12.0 / 24.0 * DAY;
@@ -10,12 +10,8 @@ pub const RAW_FISH: Item = Item::Meat(Meat::Fish, Cure::Raw);
 
 /// The middle of a lake, with the player on a post in it, and where they stand.
 pub fn lake(time: f64) -> (Sim, IVec3) {
-    let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 4 && level(1, x, z) == WATER_LEVEL;
-    let mut middles = (-40..40).flat_map(|x| (-40..40).map(move |z| (x * 12, z * 12)));
-    let (x, z) = middles
-        .find(|&(x, z)| (-2..=2).all(|dx| (-2..=2).all(|dz| deep(x + dx * 6, z + dz * 6))))
-        .expect("there's a lake");
-    let mut sim = Sim::new(1, 3);
+    let IVec3 { x, z, .. } = common::lake();
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.time = time;
@@ -124,11 +120,20 @@ fn perch_flee_from_pike() {
 /// How high over the lake salmon got, and the sim after that.
 fn leaping(frozen: bool) -> (f32, Sim) {
     let (mut sim, feet) = lake(DAYTIME);
-    if frozen {
-        for (x, z) in (-30..=30).flat_map(|x| (-30..=30).map(move |z| (x, z))) {
-            sim.world.set(feet + IVec3::new(x, -1, z), Block::Stone);
-        }
+    // Walled in, so that they don't just swim out from under the ice.
+    for (x, z) in (-16i32..=16).flat_map(|x| (-16i32..=16).map(move |z| (x, z))) {
+        let ys = match x.abs().max(z.abs()) {
+            16 => -14..3,
+            _ if frozen => -1..0,
+            _ => 0..0,
+        };
+        ys.for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Stone));
     }
+    // The player's post is in the way too.
+    if !frozen {
+        sim.world.set(feet - IVec3::Y, Block::Water);
+    }
+    sim.player.pos = feet.as_vec3() + Vec3::new(-15.5, 3.001, -15.5);
     for i in 0..6 {
         add_kind(&mut sim, Kind::Salmon, feet, [i as f32 - 3.0, -3.0, 8.0]);
     }
@@ -195,7 +200,7 @@ fn ice_does_not_catch_fish() {
 fn old_worlds_get_fish() {
     // How many numbers land had before there were any.
     for (kind, numbers) in [(Kind::Perch, 5), (Kind::Pike, usize::MAX - 1), (Kind::Salmon, usize::MAX - 1)] {
-        let mut sim = Sim::new(1, 3);
+        let mut sim = common::new(3);
         let (lake, _) = lake(DAYTIME);
         sim.player.pos = lake.player.pos;
         sim.tick(&Input::default());
@@ -216,7 +221,7 @@ fn old_worlds_get_fish() {
             .collect();
         // It's due at the next step.
         for save in [sim.save(), old] {
-            let mut loaded = Sim::load(&save, 3).unwrap();
+            let mut loaded = common::load(&save, 3).unwrap();
             loaded.time += DAY / 32.0;
             loaded.tick(&Input::default());
             let after = count(&loaded);

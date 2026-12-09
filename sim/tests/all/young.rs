@@ -1,4 +1,4 @@
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
@@ -10,7 +10,7 @@ const MOTHER: Life = Life { age: 40.0, id: 7, mother: 0 };
 
 /// A wide floor at this hour, with the player up on a pillar if they're `away`.
 fn flat(hour: f64, away: bool) -> (Sim, Vec3) {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.time = hour / 24.0 * DAY;
@@ -90,14 +90,14 @@ fn the_young_are_saved() {
     add(&mut sim, Kind::Deer, middle + Vec3::X * 5.0, MOTHER);
     add(&mut sim, Kind::Deer, middle + Vec3::X * 7.0, YOUNG);
     let save = sim.save();
-    let loaded = Sim::load(&save, 3).unwrap();
+    let loaded = common::load(&save, 3).unwrap();
     let lives: Vec<_> = loaded.animals.all.iter().map(|a| a.life).collect();
     assert_eq!(lives, [MOTHER, YOUNG]);
 }
 
 #[test]
 fn those_of_old_worlds_are_grown() {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.tick(&Input::default());
     let old = |l: &str| {
         let fields = match l.split(' ').next() {
@@ -109,7 +109,7 @@ fn those_of_old_worlds_are_grown() {
         l.split(' ').take(fields).collect::<Vec<_>>().join(" ") + "\n"
     };
     let save: String = sim.save().lines().map(old).collect();
-    let mut loaded = Sim::load(&save, 3).unwrap();
+    let mut loaded = common::load(&save, 3).unwrap();
     let lives: Vec<_> = loaded.animals.ecology.roamers.iter().map(|r| r.life).collect();
     assert!(lives.len() > 100 && lives.iter().all(|l| !l.is_young()));
     // In season, they have young.

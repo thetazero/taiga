@@ -1,28 +1,20 @@
+use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::generate::{WATER_LEVEL, ground, level};
-use taiga_sim::{Block, DAY, Input, Sim};
+use taiga_sim::{Block, DAY, Input, Sim, made};
 
-const SEED: u32 = 1;
 const LATE_SUMMER: f64 = 1.5;
 const WINTER: f64 = 8.0;
 const LATE_WINTER: f64 = 12.0;
 const SUMMER_AGAIN: f64 = 15.5;
 
-/// The middle of some water this deep.
-fn find_water(depth: i32) -> IVec3 {
-    let wet = |x: i32, z: i32| ground(SEED, x, z) <= WATER_LEVEL - depth && level(SEED, x, z) == WATER_LEVEL;
-    let lake = taiga_sim::rivers::places(SEED, 595, 322).lakes[0];
-    let mut columns = (lake.1 - 150..lake.1 + 150)
-        .step_by(3)
-        .flat_map(|z| (lake.0 - 150..lake.0 + 150).step_by(3).map(move |x| (x, z)));
-    let all = |x: i32, z: i32| (-2..=2).all(|dx| (-2..=2).all(|dz| wet(x + dx, z + dz)));
-    let (x, z) = columns.find(|&(x, z)| all(x, z)).expect("water");
-    IVec3::new(x, WATER_LEVEL, z)
+/// By the shore of a lake, where it's one block deep.
+fn shallows() -> IVec3 {
+    common::lake() - IVec3::X * (made::LAKE as i32 - 1)
 }
 
 /// Over some water, on a day.
 fn on_day(day: f64, p: IVec3) -> Sim {
-    let mut sim = Sim::new(SEED, 3);
+    let mut sim = common::new(3);
     sim.time = day * DAY;
     sim.animals.spawning = false;
     go(&mut sim, p);
@@ -35,7 +27,7 @@ fn go(sim: &mut Sim, p: IVec3) {
 }
 
 fn reload(sim: &Sim, p: IVec3) -> Sim {
-    let mut sim = Sim::load(&sim.save(), 3).unwrap();
+    let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     sim.world.prepare(p.x, p.z);
     sim
@@ -56,7 +48,7 @@ fn run(sim: &mut Sim, seconds: f32) {
 
 #[test]
 fn water_is_as_frozen_as_the_season() {
-    let p = find_water(3);
+    let p = common::shallows();
     assert_eq!(at(&on_day(LATE_SUMMER, p), p), Block::Water);
     assert!(at(&on_day(WINTER, p), p).is_ice());
     assert_eq!(at(&on_day(LATE_WINTER, p), p), Block::ThickIce);
@@ -67,14 +59,11 @@ fn water_is_as_frozen_as_the_season() {
 #[test]
 fn there_is_no_ice_in_summer() {
     for seed in 1..=4 {
-        let wet = |x: i32, z: i32| ground(seed, x, z) < WATER_LEVEL;
-        let mut columns = (-400..400).step_by(3).flat_map(|z| (-400..400).step_by(3).map(move |x| (x, z)));
-        let (x, z) = columns.find(|&(x, z)| wet(x, z)).expect("water");
-        let start = Sim::new(seed, 3).time;
+        let start = made::sim(seed, 3).time;
         for time in [start, 1.2 * DAY, 2.5 * DAY] {
-            let mut sim = Sim::new(seed, 3);
+            let mut sim = made::sim(seed, 3);
             sim.time = time;
-            let p = IVec3::new(x, WATER_LEVEL, z);
+            let p = shallows();
             go(&mut sim, p);
             let sim = reload(&sim, p);
             for (dx, dz) in (-16..16).flat_map(|x| (-16..16).map(move |z| (x, z))) {
@@ -88,26 +77,28 @@ fn there_is_no_ice_in_summer() {
 /// Staying there as it freezes goes through the same stages, in order, as coming back later does.
 #[test]
 fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
-    let p = find_water(3);
+    let p = common::shallows();
     let mut sim = on_day(4.0, p);
     let beside = p + IVec3::X * 2;
     // On something that doesn't freeze.
     sim.world.set(p + IVec3::Y, Block::Planks);
     sim.player.pos.y += 1.0;
     let mut stages = vec![at(&sim, beside)];
-    while sim.time < 7.5 * DAY {
+    let start = sim.time;
+    while sim.time < start + 6.0 * DAY && *stages.last().unwrap() != Block::Ice {
         run(&mut sim, 30.0);
         if stages.last() != Some(&at(&sim, beside)) {
             stages.push(at(&sim, beside));
         }
     }
     assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
-    assert_eq!(at(&on_day(7.5, p), beside), Block::Ice);
+    let later = 4.0 + (sim.time - start) / DAY + 0.5;
+    assert!(at(&on_day(later, p), beside).is_ice());
 }
 
 #[test]
 fn snow_never_floats_on_water() {
-    let p = find_water(1);
+    let p = shallows();
     for day in [3.5, 4.0, 12.5, 13.0, 13.5, 14.0] {
         let mut sim = on_day(day, p);
         // So that its snow is saved, and it thaws while it's away.
@@ -127,7 +118,7 @@ fn snow_never_floats_on_water() {
 
 #[test]
 fn ice_carries_the_player_unless_it_is_thin() {
-    let p = find_water(3);
+    let p = common::shallows();
     let mut sim = on_day(WINTER, p);
     while sim.world.at(p + IVec3::Y).is_some_and(Block::is_snow) {
         sim.world.set(p + IVec3::Y, Block::Air);
@@ -145,7 +136,7 @@ fn ice_carries_the_player_unless_it_is_thin() {
 
 #[test]
 fn a_hole_is_still_there_after_loading_and_freezes_over() {
-    let p = find_water(3);
+    let p = common::shallows();
     let mut sim = on_day(WINTER, p);
     let hole = p + IVec3::X * 2;
     // Dug by hand.
@@ -170,7 +161,7 @@ fn a_hole_is_still_there_after_loading_and_freezes_over() {
 /// The floor of a heated room thaws.
 #[test]
 fn a_fire_in_a_hut_thaws_the_ice() {
-    let p = find_water(3);
+    let p = common::shallows();
     let mut sim = on_day(WINTER, p);
     for (x, y, z) in (-2i32..=2).flat_map(|x| (1..=4).flat_map(move |y| (-2i32..=2).map(move |z| (x, y, z)))) {
         let wall = x.abs() == 2 || z.abs() == 2 || y == 4;

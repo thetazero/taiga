@@ -1,10 +1,11 @@
+use crate::common;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use taiga_sim::animals::Kind;
 use taiga_sim::caves::{self, Cave};
 use taiga_sim::climate::{SPRING, WINTER, YEAR};
 use taiga_sim::ecology::{Ecology, Roamer};
-use taiga_sim::{Animal, Block, DAY, Input, Sim};
+use taiga_sim::{Animal, Block, DAY, Input, Sim, made};
 
 fn at(sim: &Sim, p: IVec3) -> Block {
     sim.world.at(p).expect("it's loaded")
@@ -12,9 +13,9 @@ fn at(sim: &Sim, p: IVec3) -> Block {
 
 /// A world at some time, around a cave.
 fn at_cave(time: f64, cave: &Cave) -> Sim {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.time = time;
-    sim = Sim::load(&sim.save(), 4).expect("it was just saved");
+    sim = common::load(&sim.save(), 4).expect("it was just saved");
     sim.animals.spawning = false;
     loop {
         sim.player.pos = cave.mouth.as_vec3() + Vec3::new(0.5, 3.0, 0.5);
@@ -27,46 +28,13 @@ fn at_cave(time: f64, cave: &Cave) -> Sim {
     }
 }
 
-/// There are some within a few minutes' walk, in any world, but not everywhere.
-#[test]
-fn some_hillsides_have_caves() {
-    for seed in 0..6 {
-        let count = caves::near(seed, -1500, -1500, 3000).len();
-        assert!((5..150).contains(&count), "seed {seed}: {count}");
-    }
-}
-
-/// All of a cave can be walked to from its mouth, and it's under a roof.
-#[test]
-fn caves_can_be_walked_into() {
-    for cave in caves::near(1, -600, -600, 1200) {
-        let mouth = (cave.mouth.x, cave.mouth.z);
-        let mut seen = HashSet::from([mouth]);
-        let mut queue = VecDeque::from([mouth]);
-        while let Some((x, z)) = queue.pop_front() {
-            let floor = cave.hollows[&(x, z)].floor;
-            for next in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
-                let near = |h: &caves::Hollow| (h.floor - floor).abs() <= 1 && h.ceiling > h.floor;
-                if cave.hollows.get(&next).is_some_and(near) && seen.insert(next) {
-                    queue.push_back(next);
-                }
-            }
-        }
-        let left = cave.hollows.len() - seen.len();
-        assert!(left * 20 < cave.hollows.len(), "{}: can't get to {left}", cave.mouth);
-        let roofed = cave.hollows.values().filter(|h| !h.open).count();
-        assert!(roofed > 60, "{}: {roofed}", cave.mouth);
-    }
-}
-
 /// Snow blows in a bit, isn't deep enough to keep anyone out, lies on something, and melts again.
 #[test]
 fn snow_in_cave_mouths() {
-    let mut mouths = caves::near(1, -400, -400, 800);
-    mouths.sort_by_key(|c| c.mouth.y);
+    let cave = made::cave();
     let mut blown_in = 0;
-    for cave in &mouths[..2] {
-        let sim = at_cave(WINTER + 2.0 * DAY, cave);
+    {
+        let sim = at_cave(WINTER + 2.0 * DAY, &cave);
         for (&(x, z), hollow) in cave.hollows.iter().filter(|(_, h)| !h.open) {
             for y in hollow.floor..=hollow.ceiling {
                 let p = IVec3::new(x, y, z);
@@ -80,13 +48,13 @@ fn snow_in_cave_mouths() {
         }
     }
     assert!(blown_in > 4, "{blown_in}");
-    let mut sim = at_cave(YEAR + 0.5 * DAY, &mouths[0]);
+    let mut sim = at_cave(YEAR + 0.5 * DAY, &cave);
     let snow = |sim: &Sim| {
         let snowy = |&(&(x, z), h): &(&(i32, i32), &caves::Hollow)| {
             let block = at(sim, IVec3::new(x, h.floor, z));
             !h.open && (block.is_thin_snow() || block.is_snow())
         };
-        mouths[0].hollows.iter().filter(snowy).count()
+        cave.hollows.iter().filter(snowy).count()
     };
     sim.world.add_snow(8.0);
     assert!(snow(&sim) > 2);
@@ -96,8 +64,7 @@ fn snow_in_cave_mouths() {
 
 #[test]
 fn bears_hibernate_in_caves() {
-    let caves = caves::near(1, -600, -600, 1200);
-    let cave = &caves[0];
+    let cave = &made::cave();
     // One that was there when the player came, and one that walks in.
     for walks in [false, true] {
         let mut sim = at_cave(WINTER + 2.5 * DAY, cave);
@@ -144,10 +111,10 @@ fn bears_hibernate_in_caves() {
 
 #[test]
 fn bears_far_away_hibernate_in_caves_one_in_each() {
-    let mut e = Ecology::new(1);
+    let mut e = Ecology::on(common::land());
     e.advance(Vec2::ZERO, WINTER - 100.0, false);
-    let caves = caves::near(1, -600, -600, 1200);
-    let mouth = caves.iter().map(|c| c.mouth.as_vec3().xz()).min_by(|a, b| a.length().total_cmp(&b.length())).unwrap();
+    let cave = made::cave();
+    let mouth = cave.mouth.as_vec3().xz();
     let mut bears: Vec<_> = e.roamers.iter_mut().filter(|r| r.kind == Kind::Bear).collect();
     for (i, bear) in bears.iter_mut().enumerate() {
         (bear.food, bear.pos) = (0.95, mouth + Vec2::X * 4.0 * i as f32);
@@ -155,8 +122,7 @@ fn bears_far_away_hibernate_in_caves_one_in_each() {
     e.advance(Vec2::ZERO, WINTER + 100.0, false);
     let in_cave = |r: &&Roamer| {
         let p = (r.pos.x.floor() as i32, r.pos.y.floor() as i32);
-        r.hibernating
-            && caves.iter().any(|c| c.hollows.get(&p).is_some_and(|h| !h.open) && r.pos.fract().x.abs() == 0.5)
+        r.hibernating && cave.hollows.get(&p).is_some_and(|h| !h.open) && r.pos.fract().x.abs() == 0.5
     };
     let beds: Vec<_> = e.roamers.iter().filter(in_cave).map(|r| r.pos.floor().as_ivec2()).collect();
     assert!(!beds.is_empty());

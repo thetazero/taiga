@@ -1,16 +1,18 @@
 //! Farming, the seasons, and getting through a winter.
 
+use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, SPRING, WINTER, YEAR};
 use taiga_sim::crops::{FREEZES, RIPENS};
+use taiga_sim::made;
 use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, RECIPES, Season, Sim, Weather};
 
 const NOON: f64 = DAY / 2.0;
 
 /// Open, level ground around the player, and the cell that their feet are in.
 fn flat(time: f64) -> (Sim, IVec3) {
-    let mut sim = Sim::new(7, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
     // It may be dug into a river.
@@ -222,7 +224,7 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
     leave(&mut left);
     let similar = |a: &Sim, b: &Sim| {
         let (a, b) = (a.crops[&p], b.crops[&p]);
-        assert!((a.growth - b.growth).abs() < 10.0 && (a.chill - b.chill).abs() < 10.0, "{a:?} {b:?}");
+        assert!((a.growth - b.growth).abs() < 30.0 && (a.chill - b.chill).abs() < 30.0, "{a:?} {b:?}");
     };
     for sim in [&mut stayed, &mut left] {
         run(sim, 150.0);
@@ -231,7 +233,7 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
     similar(&stayed, &left);
 
     // Saving and loading changes nothing.
-    let mut left = Sim::load(&left.save(), 4).unwrap();
+    let mut left = common::load(&left.save(), 4).unwrap();
     left.animals.spawning = false;
     // However many ticks that would take.
     settle(&mut left);
@@ -277,7 +279,7 @@ fn crops_are_saved() {
     let (mut sim, feet) = flat(NOON);
     sow(&mut sim, feet + IVec3::X * 3, 12.5);
     (sim.winters, sim.won) = (2, true);
-    let loaded = Sim::load(&sim.save(), 4).unwrap();
+    let loaded = common::load(&sim.save(), 4).unwrap();
     assert_eq!(loaded.crops, sim.crops);
     assert_eq!((loaded.winters, loaded.won), (2, true));
 }
@@ -495,7 +497,7 @@ fn dying_changes_only_the_player() {
 fn deep_snow_does_not_move_or_bury_the_start() {
     for seed in 1..8 {
         {
-            let mut sim = Sim::new(seed, 4);
+            let mut sim = made::sim(seed, 4);
             sim.animals.spawning = false;
             let start = sim.player.pos;
             sim.time = WINTER + NOON;

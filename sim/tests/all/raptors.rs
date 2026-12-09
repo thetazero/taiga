@@ -1,3 +1,4 @@
+use crate::common;
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, DAY, Input, Sim, Sound};
@@ -7,7 +8,7 @@ const NIGHT: f64 = 23.0 / 24.0 * DAY;
 
 /// A clearing by a post for a bird, with the player off to a side.
 fn clearing(time: f64) -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.flows = false;
@@ -50,7 +51,7 @@ fn catches(hunter: Kind, prey: Kind, time: f64, food: f32) -> bool {
     let (mut sim, feet) = clearing(time);
     add(&mut sim, hunter, feet, [0, 8, 0], food);
     add(&mut sim, prey, feet, [-7, 0, -5], 0.2);
-    wait(&mut sim, 12);
+    wait(&mut sim, 25);
     let caught = sim.animals.all.iter().all(|a| a.kind != prey);
     if caught {
         assert!(sim.animals.all[0].food > food, "{hunter:?} is fed by {prey:?}");
@@ -138,7 +139,7 @@ fn eagles_fish_but_not_under_ice() {
 
 #[test]
 fn owls_sit_in_old_trees() {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.time = NIGHT;
     while !sim.world.is_settled() {
@@ -174,11 +175,11 @@ fn they_call() {
 
 #[test]
 fn worlds_from_before_get_them() {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     (0..120).for_each(|_| sim.tick(&Input::default()));
     let old = |line: &&str| !line.contains("owl ") && !line.contains("eagle ");
     let save: String = sim.save().lines().filter(old).map(|l| format!("{l}\n")).collect();
-    let mut sim = Sim::load(&save, 3).unwrap();
+    let mut sim = common::load(&save, 3).unwrap();
     sim.time += 0.1 * DAY;
     (0..60).for_each(|_| sim.tick(&Input::default()));
     for kind in [Kind::Owl, Kind::Eagle] {

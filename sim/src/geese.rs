@@ -379,6 +379,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::climate::{AUTUMN, SPRING, WINTER};
+    use crate::made;
 
     #[test]
     fn they_fly_by_only_when_the_seasons_change() {
@@ -396,9 +397,9 @@ mod tests {
 
     #[test]
     fn worlds_from_before_there_were_geese_get_them() {
-        let save = Sim::new(1, 1).save();
-        assert!(Sim::load(&save, 1).unwrap().animals.ecology.had_geese);
+        let save = made::sim(1, 1).save();
+        assert!(made::load(&save, 1).unwrap().animals.ecology.had_geese);
         let old: String = save.lines().filter(|l| *l != "geese").map(|l| format!("{l}\n")).collect();
-        assert!(!Sim::load(&old, 1).unwrap().animals.ecology.had_geese);
+        assert!(!made::load(&old, 1).unwrap().animals.ecology.had_geese);
     }
 }

@@ -38,7 +38,7 @@ struct Site {
 impl Site {
     /// All of it is as cold as outdoors. `wall` is from the inside out, and `cover` is what's above and below.
     fn new(size: IVec3, wall: &[Block], cover: &[Block]) -> Self {
-        let mut world = World::new(1, 3);
+        let mut world = crate::made::world(1, 3);
         let ground = world.prepare(0, 0).floor().as_ivec3();
         for x in -FLAT..=FLAT {
             for z in -FLAT..=FLAT {

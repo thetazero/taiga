@@ -1,5 +1,6 @@
 //! Crates hold anything, as much of it as its weight allows.
 
+use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::food::CRATE_HOLDS;
 use taiga_sim::{Block, Input, Item, LIT_TORCH, Sim, TORCH};
@@ -9,7 +10,7 @@ const CRATE: IVec3 = IVec3::new(0, 0, -2);
 
 /// On flat ground, by a crate.
 fn by_crate() -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 2);
+    let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
@@ -54,7 +55,7 @@ fn a_crate_holds_anything_by_weight() {
         assert_eq!((stored.item, stored.pile.count() + sim.inventory.count(item)), (item, 5000));
         let weight = stored.weight();
         assert!(weight <= CRATE_HOLDS + 0.1 && weight > CRATE_HOLDS - item.weight(), "{item:?}: {weight}");
-        assert_eq!(Sim::load(&sim.save(), 2).expect("it loads").crates[&p].pile.count(), stored.pile.count());
+        assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates[&p].pile.count(), stored.pile.count());
         // However many there are, it's soon emptied.
         sim.inventory.select(9);
         press(&mut sim, 600);
@@ -90,7 +91,7 @@ fn tools_stay_as_worn_as_they_are() {
         press(&mut sim, 2);
     }
     assert_eq!((&sim.crates[&p].worn[..], sim.crates[&p].pile.count()), (&[80, 50][..], 3));
-    let mut sim = Sim::load(&sim.save(), 2).expect("it loads");
+    let mut sim = common::load(&sim.save(), 2).expect("it loads");
     sim.collapses = false;
     assert_eq!(sim.crates[&p].worn, [80, 50]);
 

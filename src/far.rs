@@ -431,7 +431,7 @@ mod tests {
     /// once something has been drawn somewhere, there's never a hole there.
     #[test]
     fn covers_everything_once() {
-        let mut far = Far::<()>::new(Arc::new(Land::new(1)));
+        let mut far = Far::<()>::new(taiga_sim::made::land(1));
         let area = |tile: &TilePos| i64::from(tile.width()).pow(2);
         for step in 0..60 {
             let center = ChunkPos::new(step * 7, step * 3);
@@ -460,7 +460,7 @@ mod tests {
     fn stays_in_bounds() {
         let tile = TilePos { level: 1, x: -1, z: 2 };
         let (min, max) = tile.bounds();
-        let vertices = mesh(&Land::new(1), tile);
+        let vertices = mesh(&taiga_sim::made::land(1), tile);
         assert!(!vertices.is_empty() && vertices.len().is_multiple_of(4));
         for v in vertices {
             assert!((min.x..=max.x).contains(&v.pos[0]) && (min.z..=max.z).contains(&v.pos[2]));

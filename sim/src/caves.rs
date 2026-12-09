@@ -4,7 +4,7 @@ use crate::Block;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash, hash01, noise};
-use glam::{IVec3, Vec2, Vec3Swizzles};
+use glam::{IVec3, Vec2};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -80,16 +80,6 @@ impl Cave {
         way.reverse();
         Some(way)
     }
-}
-
-/// The ways into the caves where a bear could sleep, if that's within so far of a point, the nearest first.
-pub(crate) fn dens_near(seed: u32, at: Vec2, distance: f32) -> Vec<Vec<IVec3>> {
-    let corner = (at - distance).floor().as_ivec2();
-    let far = |way: &Vec<IVec3>| way.last().map_or(f32::MAX, |p| p.as_vec3().xz().distance(at));
-    let dens = near(seed, corner.x, corner.y, (distance * 2.0).ceil() as i32);
-    let mut dens: Vec<_> = dens.iter().filter_map(|c| c.den()).filter(|way| far(way) < distance).collect();
-    dens.sort_by(|a, b| far(a).total_cmp(&far(b)));
-    dens
 }
 
 /// Part of a cave: between two points, which are the same for a room.

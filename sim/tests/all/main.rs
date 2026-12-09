@@ -20,6 +20,7 @@ mod fishing;
 mod flowing;
 mod food;
 mod geese;
+mod generating;
 mod grass;
 mod ice;
 mod inventory;

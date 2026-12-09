@@ -1,14 +1,15 @@
+use crate::common;
 use glam::{IVec3, Vec3};
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
-use taiga_sim::generate::{self, Species, TREE_CELL};
+use taiga_sim::generate::{Species, TREE_CELL};
 use taiga_sim::{
     Animal, Block, DAY, Input, Item, LIT_TORCH, OFF_HAND, Player, RECIPES, Sim, TICK_RATE, TORCH, Weather,
 };
 
 /// In a closed room of stone, 5 by 3 by 5 blocks, looking north at a wall 2 blocks away.
 fn in_room() -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     let feet = sim.player.pos.floor().as_ivec3();
     for (x, y, z) in (-3..=3).flat_map(|x| (-1..=3).flat_map(move |y| (-3..=3).map(move |z| (x, y, z)))) {
@@ -74,7 +75,7 @@ fn off_hand_is_saved_dropped_and_left_alone() {
     sim.inventory.swap(3, OFF_HAND);
     let held = sim.inventory.off_hand();
     assert!(held.is_some());
-    assert_eq!(Sim::load(&sim.save(), 3).unwrap().inventory.off_hand(), held);
+    assert_eq!(common::load(&sim.save(), 3).unwrap().inventory.off_hand(), held);
     sim.respawn();
     assert_eq!(sim.inventory.off_hand(), None);
     assert!(sim.drops.iter().any(|d| Some(d.item) == held));
@@ -99,7 +100,7 @@ fn held_torches_burn_down() {
     give_off_hand(&mut sim, LIT_TORCH, 1);
     wait(&mut sim, 235.0);
     assert!((0.1..0.5).contains(&sim.held_flame()));
-    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(loaded.held_flame(), sim.held_flame());
     wait(&mut sim, 10.0);
     assert_eq!((sim.held_flame(), sim.inventory.off_hand()), (0.0, None));
@@ -114,7 +115,7 @@ fn torches_on_walls_burn_down() {
     click(&mut sim);
     assert_eq!((sim.world.at(front), sim.inventory.off_hand()), (Some(Block::LitTorchNorth), None));
     wait(&mut sim, 130.0);
-    let loaded = Sim::load(&sim.save(), 3).unwrap();
+    let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!((loaded.world.at(front), &loaded.torches), (Some(Block::LitTorchNorth), &sim.torches));
     wait(&mut sim, 15.0);
     assert_eq!(sim.world.at(front), Some(Block::Air));
@@ -202,7 +203,7 @@ fn rain_and_snow_put_torches_out() {
 
 #[test]
 fn made_of_bark_peeled_off_birches() {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
@@ -210,7 +211,7 @@ fn made_of_bark_peeled_off_birches() {
     }
     let cells = (-10..10).flat_map(|x| (-10..10).map(move |z| (x, z)));
     let p = sim.player.pos.floor().as_ivec3() / TREE_CELL;
-    let trees = cells.filter_map(|(x, z)| generate::tree(sim.world.seed(), p.x + x, p.z + z));
+    let trees = cells.filter_map(|(x, z)| sim.world.land.tree(p.x + x, p.z + z));
     let birch = trees.into_iter().find(|t| {
         let trunk = IVec3::new(t.x, t.y + 2, t.z);
         let free = (0..2).all(|y| sim.world.at(trunk + IVec3::new(0, y, 2)) == Some(Block::Air));
@@ -239,11 +240,15 @@ fn made_of_bark_peeled_off_birches() {
 
     // It grows back after days.
     sim.animals.spawning = true;
-    for (days, grown) in [(2.0, false), (5.0, true)] {
+    // Unless animals eat it again.
+    sim.animals.ecology.roamers.clear();
+    let mut is_grown = |days: f64| {
         sim.world.grass_age = days * DAY;
         wait(&mut sim, 20.0);
-        assert_eq!(!sim.world.stripped_in(chunk).contains(&bottom), grown, "{days}");
-    }
+        !sim.world.stripped_in(chunk).contains(&bottom)
+    };
+    assert!(!is_grown(2.0));
+    assert!(is_grown(5.0));
 }
 
 #[test]

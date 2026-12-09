@@ -1,9 +1,10 @@
+use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::{Block, Input, Sim};
 
 /// A player on flat, open ground of dirt, and the cell they stand in.
 fn flat() -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 4);
+    let mut sim = common::new(4);
     sim.animals.spawning = false;
     let feet = sim.player.pos.floor().as_ivec3();
     for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
@@ -69,7 +70,7 @@ fn farther_falls_hurt_more_and_kill() {
     assert!(sim.death.is_none());
     fall(&mut sim, feet, 20.0);
     assert_eq!(sim.death, Some("You fell to your death."));
-    assert_eq!(Sim::load(&sim.save(), 3).unwrap().death, sim.death);
+    assert_eq!(common::load(&sim.save(), 3).unwrap().death, sim.death);
 }
 
 #[test]
@@ -98,7 +99,7 @@ fn loading_does_not_break_a_fall() {
     while sim.player.pos.y > feet.y as f32 + 2.0 {
         sim.tick(&Input::default());
     }
-    let mut sim = Sim::load(&sim.save(), 4).unwrap();
+    let mut sim = common::load(&sim.save(), 4).unwrap();
     for _ in 0..60 {
         sim.tick(&Input::default());
     }

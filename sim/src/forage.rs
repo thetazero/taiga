@@ -2,7 +2,7 @@
 
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::ecology::{AREA, PLANT_REGROWS, TREE_REGROWS};
-use crate::generate::{self, Species, TREE_CELL, Tree};
+use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::hash01;
 use crate::{Block, DAY, Land, World, grass};
@@ -24,7 +24,7 @@ impl Block {
 /// Whether something that animals eat grows in a column, trees aside.
 pub(crate) fn grows(land: &Land, x: i32, z: i32) -> bool {
     let (y, ground) = land.top(x, z);
-    let plant = || generate::plant(land.seed, x, z, (ground, y), false);
+    let plant = || land.terrain.plant(x, z, (ground, y), false);
     !land.is_wet(x, z)
         && (ground.is_grazed()
             || (ground == Block::Grass && grass::grows(land.seed, x, z))
@@ -405,10 +405,10 @@ impl World {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::{Animal, Input, Sim};
+    use crate::{Animal, Input, Sim, made};
 
     fn settled() -> Sim {
-        let mut sim = Sim::new(1, 4);
+        let mut sim = made::sim(1, 4);
         sim.animals.spawning = false;
         while !sim.world.is_settled() {
             sim.tick(&Input::default());
@@ -444,7 +444,7 @@ mod tests {
         assert!(stripped > count / 4 && stripped < count * 3 / 4, "{stripped} of {count}");
 
         // The same as when it's loaded.
-        let mut other = World::new(1, 4);
+        let mut other = made::world(1, 4);
         eat_everywhere(&mut other, 0.5, 0.5);
         let p = sim.player.pos.floor().as_ivec3();
         other.prepare(p.x, p.z);
@@ -485,7 +485,7 @@ mod tests {
             assert_eq!((plants.len() > 3, trees.is_empty()), (plants_left, plants_left));
             assert!(plants.iter().all(|(p, _)| sim.world.forage.is_taken(**p)));
             assert!(trees.iter().all(|(p, _)| sim.world.forage.is_stripped(**p)));
-            let loaded = Sim::load(&sim.save(), 4).unwrap();
+            let loaded = made::load(&sim.save(), 4).unwrap();
             assert_eq!(loaded.world.forage.bitten, sim.world.forage.bitten);
         }
     }

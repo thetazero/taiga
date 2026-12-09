@@ -1,18 +1,19 @@
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::generate::{WATER_LEVEL, ground, level};
+use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound, Stage};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Vec3) {
-    let deep = |x: i32, z: i32| ground(1, x, z) <= WATER_LEVEL - 3 && level(1, x, z) == WATER_LEVEL;
-    let dry = |x: i32, z: i32| (WATER_LEVEL..WATER_LEVEL + 2).contains(&ground(1, x, z));
-    let mut places = (-60..60).flat_map(|x| (-60..60).map(move |z| (x * 8, z * 8)));
+    let land = common::land();
+    let deep = |x: i32, z: i32| land.ground(x, z) <= WATER_LEVEL - 3 && land.level(x, z) == WATER_LEVEL;
+    let dry = |x: i32, z: i32| (WATER_LEVEL..WATER_LEVEL + 2).contains(&land.ground(x, z));
+    let mut places = (-60..60).flat_map(|x| (-60..60).map(move |z| (x * 8 + 1, z * 8)));
     let (x, z) = places
         .find(|&(x, z)| (0..4).all(|i| dry(x - i, z)) && (8..20).all(|i| (-8..=8).all(|side| deep(x + i, z + side))))
         .expect("there's a shore");
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.time = 12.0 / 24.0 * DAY;
     sim.player.pos = sim.world.prepare(x - 25, z);
@@ -110,7 +111,7 @@ fn beavers_can_be_hunted() {
 
 #[test]
 fn old_worlds_get_beavers() {
-    let mut sim = Sim::new(1, 3);
+    let mut sim = common::new(3);
     sim.tick(&Input::default());
     let count = |sim: &Sim| {
         let near = sim.animals.all.iter().filter(|a| a.kind == Kind::Beaver).count();
@@ -127,7 +128,7 @@ fn old_worlds_get_beavers() {
         .collect();
     // It's due at the next step.
     for save in [sim.save(), old] {
-        let mut loaded = Sim::load(&save, 3).unwrap();
+        let mut loaded = common::load(&save, 3).unwrap();
         loaded.time += DAY / 32.0;
         loaded.tick(&Input::default());
         let after = count(&loaded);
@@ -135,10 +136,10 @@ fn old_worlds_get_beavers() {
     }
 }
 
-/// A lodge in seed 1 on a day of the year, with the player some blocks from it along x, and no animals but a beaver
+/// A lodge on a day of the year, with the player some blocks from it along x, and no animals but a beaver
 /// that's just come up in front of it.
 fn lodge(day: f64, far: f32) -> (Sim, usize) {
-    let mut sim = Sim::new(1, 5);
+    let mut sim = common::new(5);
     sim.time = day * DAY;
     sim.tick(&Input::default());
     let lodges = &sim.animals.ecology.lodges.all;
@@ -183,7 +184,7 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
         assert_eq!(at(l.middle + l.out * 6 - IVec3::Y).is_ice(), day > 6.0);
         assert!(l.felled.len() >= 2);
         let stumps = l.felled.iter().filter(|t| {
-            let p = IVec3::new(t.x, ground(1, t.x, t.y) + 1, t.y);
+            let p = IVec3::new(t.x, sim.world.land.ground(t.x, t.y) + 1, t.y);
             at(p) == Block::Stump && !at(p + IVec3::Y).is_log()
         });
         assert_eq!(stumps.count(), l.felled.len());
@@ -194,7 +195,7 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
         assert_eq!(branches, l.pile.ceil() as usize);
         assert!(sim.falling_blocks.is_empty() && sim.creaks.is_empty());
 
-        let loaded = Sim::load(&sim.save(), 5).unwrap();
+        let loaded = common::load(&sim.save(), 5).unwrap();
         let again = &loaded.animals.ecology.lodges.all[i];
         assert_eq!((again.middle, again.pile, &again.felled), (l.middle, l.pile, &l.felled));
         assert_eq!(loaded.world.at(l.middle + IVec3::Y * 2), sim.world.at(l.middle + IVec3::Y * 2));
@@ -231,7 +232,7 @@ fn beavers_sleep_in_their_lodge_and_come_out() {
         tick(&mut sim);
     }
     assert!(sim.animals.all[0].asleep && sim.animals.all[0].pos.distance(middle) < 2.5);
-    let mut sim = Sim::load(&sim.save(), 5).unwrap();
+    let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.animals.spawning = false;
     for _ in 0..60 * 60 {
         sim.time = 1.5 * DAY;
@@ -258,7 +259,7 @@ fn beavers_fell_trees_in_autumn() {
     let l = &sim.animals.ecology.lodges.all[i];
     let t = l.felled.get(before).expect("it felled one");
     assert!(fell && l.pile > 1.0);
-    assert_eq!(sim.world.at(IVec3::new(t.x, ground(1, t.x, t.y) + 1, t.y)), Some(Block::Stump));
+    assert_eq!(sim.world.at(IVec3::new(t.x, sim.world.land.ground(t.x, t.y) + 1, t.y)), Some(Block::Stump));
 }
 
 #[test]
@@ -283,8 +284,9 @@ fn trees_grow_back_where_beavers_felled_them() {
     let (mut sim, i) = lodge(0.5, 45.0);
     let felled = sim.animals.ecology.lodges.all[i].felled.clone();
     let beside = felled.iter().flat_map(|t| [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, z)| (t.x + x, t.y + z)));
+    let land = sim.world.land.clone();
     let g = beside
-        .map(|(x, z)| IVec3::new(x, ground(1, x, z), z))
+        .map(|(x, z)| IVec3::new(x, land.ground(x, z), z))
         .find(|g| sim.grow_at(*g, Block::BirchSapling, Stage::Full))
         .expect("one has room");
     let tree = |sim: &Sim| -> Vec<_> {
@@ -293,7 +295,7 @@ fn trees_grow_back_where_beavers_felled_them() {
     };
     let before = tree(&sim);
     assert!(before.len() > 8, "{before:?}");
-    let mut loaded = Sim::load(&sim.save(), 5).unwrap();
+    let mut loaded = common::load(&sim.save(), 5).unwrap();
     tick(&mut loaded);
     while !loaded.world.is_settled() {
         tick(&mut loaded);

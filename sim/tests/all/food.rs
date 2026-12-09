@@ -1,10 +1,9 @@
 //! Food going bad, and keeping it from that.
 
-use crate::common::fetch;
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
 use taiga_sim::food::{CRATE_HOLDS, HANDFUL, RACK_HOLDS};
-use taiga_sim::generate;
 use taiga_sim::{Block, Cure, DAY, Input, Inventory, Item, Meat, Sim};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
@@ -18,7 +17,7 @@ const CRATE: IVec3 = IVec3::new(2, 0, 1);
 
 /// In a closed room with a crate in it.
 fn room(time: f64) -> (Sim, IVec3) {
-    let mut sim = Sim::new(1, 2);
+    let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.time = time;
@@ -175,20 +174,11 @@ fn saving_keeps_how_old_food_is() {
     click(&mut sim, feet, 1);
     wait(&mut sim, 0.2, None);
     sim.inventory.add(Item::Mushroom, 3);
-    let mut loaded = Sim::load(&sim.save(), 2).unwrap();
+    let mut loaded = common::load(&sim.save(), 2).unwrap();
     assert_eq!(loaded.crates, sim.crates);
     assert_eq!(loaded.inventory.rot(Item::Mushroom), sim.inventory.rot(Item::Mushroom));
     loaded.inventory.take(Item::Mushroom, 2);
     assert_eq!((loaded.inventory.rot(Item::Mushroom), loaded.inventory.count(Item::Mushroom)), (0.0, 3));
-}
-
-#[test]
-fn salt_sticks_out_of_the_ground_not_far_away() {
-    for seed in 0..8 {
-        let is_salt = |x: i32, z: i32| generate::top(seed, x, z).1 == Block::RockSalt;
-        let near = (-200..200).any(|x| (-200..200).any(|z| is_salt(x, z)));
-        assert!(near, "seed {seed}");
-    }
 }
 
 #[test]
@@ -223,7 +213,7 @@ fn salting_uses_up_salt_and_food_then_keeps_much_longer() {
 
     spoil(&mut sim.inventory, 2.0);
     assert_eq!((count(&sim, RAW_MEAT), count(&sim, SALTED_MEAT)), (0, 3));
-    let saved = Sim::load(&sim.save(), 2).expect("it loads");
+    let saved = common::load(&sim.save(), 2).expect("it loads");
     assert_eq!(count(&saved, SALTED_MEAT), 3);
 }
 
@@ -247,7 +237,7 @@ fn meat_in_a_smoky_room_is_smoked() {
     wait(&mut sim, 0.1, fire);
     let smoked = |sim: &Sim| sim.crates[&(feet + CRATE)].smoked;
     assert!((0.2..0.9).contains(&smoked(&sim)), "{}", smoked(&sim));
-    let loaded = Sim::load(&sim.save(), 2).expect("it loads");
+    let loaded = common::load(&sim.save(), 2).expect("it loads");
     assert_eq!(loaded.crates, sim.crates);
 
     // More of it sets it back.
@@ -268,7 +258,7 @@ fn any_meat_can_be_smoked_dried_and_salted() {
             let (mut sim, feet) = rack(WINTER + DAY, raw);
             wait(&mut sim, if fire.is_some() { 0.4 } else { 0.52 }, fire.map(|f| feet + f));
             assert_eq!(sim.crates[&(feet + CRATE)].item, Item::Meat(meat, cure));
-            assert_eq!(Sim::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
+            assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
         }
 
         let (mut sim, feet) = room(DAY);
@@ -353,7 +343,7 @@ fn hide_dries_to_rawhide_for_windows_and_is_smoked_to_leather() {
     wait(&mut sim, 0.52, None);
     let stored = |sim: &Sim| (sim.crates[&(feet + CRATE)].item, sim.crates[&(feet + CRATE)].pile.count());
     assert_eq!(stored(&sim), (Item::Rawhide, 5));
-    assert_eq!(Sim::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
+    assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
 
     click(&mut sim, feet, 0);
     assert_eq!(sim.inventory.count(Item::Rawhide), 5);
@@ -366,7 +356,7 @@ fn hide_dries_to_rawhide_for_windows_and_is_smoked_to_leather() {
     click(&mut sim, feet, 0);
     wait(&mut sim, 0.4, Some(feet + IVec3::new(0, 0, 2)));
     assert_eq!(stored(&sim), (Item::Leather, 4));
-    assert_eq!(Sim::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
+    assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
 }
 
 #[test]
@@ -403,7 +393,7 @@ fn food_hung_under_a_roof_dries_slowly_in_any_weather() {
         wait(&mut sim, 0.25, None);
         let stored = &sim.crates[&(feet + CRATE)];
         assert!(stored.item == item && (0.4..0.6).contains(&stored.dried), "{stored:?}");
-        assert_eq!(Sim::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
+        assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
         wait(&mut sim, 0.27, None);
         let stored = &sim.crates[&(feet + CRATE)];
         assert_eq!((stored.item, stored.pile.rotten()), (dried, 0));

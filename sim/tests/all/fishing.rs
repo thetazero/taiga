@@ -1,3 +1,4 @@
+use crate::common;
 use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, lake, wait};
 use glam::IVec3;
 use taiga_sim::{Block, Cure, Input, Item, Meat, RECIPES, Sim};
@@ -112,7 +113,7 @@ fn bait_comes_back_if_nothing_bit() {
 fn bait_on_the_line_is_saved() {
     let (mut sim, _) = fishing(DAYTIME, Item::Berries);
     click(&mut sim);
-    let mut loaded = Sim::load(&sim.save(), 3).unwrap();
+    let mut loaded = common::load(&sim.save(), 3).unwrap();
     wait(&mut loaded, 2);
     assert_eq!(loaded.inventory.count(Item::Berries), 2);
 }

@@ -6,7 +6,6 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::Weather;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
-use crate::rivers;
 use crate::{Block, Boat, Drop, Player, Sim, Sled, World};
 use glam::{IVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
@@ -341,7 +340,7 @@ impl House {
         let mut view = View::new(world);
         let taken: HashSet<Xz> =
             world.changes().filter(|&(p, b)| view.is_made(p, b)).map(|(p, _)| (p.x, p.z)).collect();
-        let springs = rivers::places(world.seed(), near.0, near.1).springs;
+        let springs = land.terrain.springs(near.0, near.1);
 
         let every = |n: usize| n.div_ceil(SAMPLES).max(1);
         let house: Vec<_> = self
@@ -611,8 +610,8 @@ impl House {
     }
 
     /// A new world with the house from `old` in it, and the player, with what they have and the date.
-    pub fn move_to_new(&self, old: &mut Sim, seed: u32, load_radius: i32, spot: &Spot) -> Sim {
-        let mut sim = Sim::empty(World::new(seed, load_radius), Player::at(Vec3::ZERO));
+    pub fn move_to_new(&self, old: &mut Sim, world: World, spot: &Spot) -> Sim {
+        let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
         (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
         (sim.winters, sim.won, sim.death) = (old.winters, old.won, old.death);
         sim.vitals = old.vitals;
@@ -674,15 +673,15 @@ mod tests {
     use super::*;
     use crate::food::{Batch, Hung, Stored};
     use crate::torches::Placed;
-    use crate::{Crop, DAY, Item, Land, Season, generate};
+    use crate::{Crop, DAY, Item, Land, Season, made};
     use std::sync::Arc;
 
     /// A world with a furnished hut on its land, and the corner of that.
     fn furnished(time: f64) -> (Sim, IVec3) {
-        let mut sim = Sim::new(1, 2);
+        let mut sim = made::sim(1, 2);
         (sim.time, sim.world.time) = (time, time);
         let spawn = sim.player.pos.floor().as_ivec3();
-        let floor = IVec3::new(spawn.x, generate::ground(1, spawn.x, spawn.z), spawn.z);
+        let floor = IVec3::new(spawn.x, sim.world.land.ground(spawn.x, spawn.z), spawn.z);
         for x in 0..6 {
             for z in 0..5 {
                 sim.world.set(floor + IVec3::new(x, 0, z), Block::Planks);
@@ -738,10 +737,10 @@ mod tests {
         for turns in 0..4 {
             let (mut old, floor) = furnished(2.5 * DAY);
             let house = house_of(&old, floor);
-            let spot = house.find_spots(&World::new(7, 2), (0, 0), 60).remove(0);
-            let spot = house.spot(&World::new(7, 2), spot.at, turns);
-            let new = house.move_to_new(&mut old, 7, 2, &spot);
-            let new = Sim::load(&new.save(), 2).unwrap();
+            let spot = house.find_spots(&made::world(7, 2), (0, 0), 60).remove(0);
+            let spot = house.spot(&made::world(7, 2), spot.at, turns);
+            let new = house.move_to_new(&mut old, made::world(7, 2), &spot);
+            let new = made::load(&new.save(), 2).unwrap();
             let to = |x, y, z| house.to_cell(&spot, floor + IVec3::new(x, y, z));
             let at = |x, y, z| new.world.at(to(x, y, z)).unwrap();
 
@@ -771,12 +770,12 @@ mod tests {
         let (mut old, floor) = furnished(2.5 * DAY);
         let house = house_of(&old, floor);
         // On the steepest land around.
-        let seed = 7;
-        let steep = |&(x, z): &Xz| (generate::ground(seed, x + 4, z) - generate::ground(seed, x - 4, z)).abs();
-        let dry = |&(x, z): &Xz| generate::ground(seed, x, z) > WATER_LEVEL + 4;
+        let land = made::land(7);
+        let steep = |&(x, z): &Xz| (land.ground(x + 4, z) - land.ground(x - 4, z)).abs();
+        let dry = |&(x, z): &Xz| land.ground(x, z) > WATER_LEVEL + 4;
         let at = square((-20, -20), (20, 20), 0).map(|(x, z)| (x * 5, z * 5)).filter(dry).max_by_key(steep).unwrap();
-        let spot = house.spot(&World::new(seed, 2), at, 0);
-        let new = house.move_to_new(&mut old, seed, 2, &spot);
+        let spot = house.spot(&made::world(7, 2), at, 0);
+        let new = house.move_to_new(&mut old, made::world(7, 2), &spot);
         for x in -1..7 {
             for z in -1..6 {
                 let p = house.to_cell(&spot, floor + IVec3::new(x, 0, z));
@@ -792,8 +791,8 @@ mod tests {
         let (mut old, floor) = furnished(10.5 * DAY);
         let house = house_of(&old, floor);
         assert_eq!(old.season(), Season::Winter);
-        let spot = house.find_spots(&World::new(7, 2), (0, 0), 60).remove(0);
-        let new = house.move_to_new(&mut old, 7, 2, &spot);
+        let spot = house.find_spots(&made::world(7, 2), (0, 0), 60).remove(0);
+        let new = house.move_to_new(&mut old, made::world(7, 2), &spot);
         assert!(new.world.changes().any(|(_, b)| b.is_snow()));
         for (x, z) in square((0, 0), (5, 4), 0) {
             let roof = house.to_cell(&spot, floor + IVec3::new(x, 4, z));
@@ -807,8 +806,8 @@ mod tests {
     fn a_second_house_goes_elsewhere() {
         let (mut old, floor) = furnished(2.5 * DAY);
         let house = house_of(&old, floor);
-        let spot = house.find_spots(&World::new(7, 2), (0, 0), 60).remove(0);
-        let mut new = house.move_to_new(&mut old, 7, 2, &spot);
+        let spot = house.find_spots(&made::world(7, 2), (0, 0), 60).remove(0);
+        let mut new = house.move_to_new(&mut old, made::world(7, 2), &spot);
         let second = house.find_spots(&new.world, (0, 0), 60).remove(0);
         assert_ne!(second.at, spot.at);
         house.move_into(&old, &mut new, &second);
@@ -824,7 +823,7 @@ mod tests {
         let land = format!("land 1\nchunk 0 0\n{}", column.repeat((SIZE * SIZE) as usize));
         let land = Arc::new(Land::parse(&land).unwrap());
         assert_eq!(land.unknown.len(), 1);
-        let mut save = Sim::new(1, 2).save();
+        let mut save = made::sim(1, 2).save();
         save = save.replace("\nend", "\nblock 3 61 3 planks\nblock 4 61 3 plonks\nend");
         let (mut sim, unclear) = Sim::load_old(&save, 2, Some(land.clone())).unwrap();
         assert_eq!(unclear, ["block 4 61 3 plonks"]);
@@ -833,6 +832,6 @@ mod tests {
         let built = sim.built();
         assert_eq!((built.len(), built[0].min), (1, IVec3::new(3, 61, 3)));
         assert!(Sim::load(&save, 2).is_err());
-        assert!(Sim::load_old(&Sim::new(2, 2).save(), 2, Some(land)).is_err());
+        assert!(Sim::load_old(&made::sim(2, 2).save(), 2, Some(land)).is_err());
     }
 }
