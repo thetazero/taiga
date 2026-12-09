@@ -62,6 +62,8 @@ pub struct Options {
     carry: Vec<Item>,
     /// And in the off-hand.
     off_hand: Option<Item>,
+    /// And wears.
+    wear: Vec<Item>,
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
     thermal: bool,
@@ -141,6 +143,7 @@ impl Options {
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
+                "--wear" => options.wear = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--off-hand" => options.off_hand = Some(Item::named(value)?),
                 "--size" => {
                     let (width, height) = pair(value)?;
@@ -214,6 +217,10 @@ pub fn take(options: &mut Options) {
     if !options.animals.is_empty() || options.burrow.is_some() {
         sim.animals.spawning = false;
         sim.animals.all.clear();
+    }
+    for &item in &options.wear {
+        sim.inventory.add(item, 1);
+        sim.inventory.send_across(0);
     }
     if let Some(item) = options.off_hand {
         sim.inventory.add(item, 1);

@@ -39,6 +39,10 @@ pub enum Item {
     /// Lets light through. In smoke, it becomes leather.
     Rawhide,
     Leather,
+    LeatherHat,
+    LeatherCoat,
+    LeatherTrousers,
+    LeatherBoots,
     /// Any food that has gone bad.
     Rotten,
 }
@@ -71,6 +75,10 @@ impl Item {
             Item::Hide => "hide",
             Item::Rawhide => "rawhide",
             Item::Leather => "leather",
+            Item::LeatherHat => "leather hat",
+            Item::LeatherCoat => "leather coat",
+            Item::LeatherTrousers => "leather trousers",
+            Item::LeatherBoots => "leather boots",
             Item::Rotten => "rotten food",
         }
     }
@@ -106,6 +114,10 @@ impl Item {
             Item::Hide,
             Item::Rawhide,
             Item::Leather,
+            Item::LeatherHat,
+            Item::LeatherCoat,
+            Item::LeatherTrousers,
+            Item::LeatherBoots,
             Item::Rotten,
         ];
         // What saves used to call it.
@@ -117,12 +129,29 @@ impl Item {
             .or_else(|| Block::named(name).map(Item::Block))
     }
 
-    /// Whether it's a tool. They don't stack: each wears by itself.
-    pub fn is_tool(self) -> bool {
-        matches!(self, Item::Hatchet | Item::Pick | Item::Shovel | Item::Hoe | Item::Spear)
+    /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
+    pub fn is_single(self) -> bool {
+        let is_tool = matches!(self, Item::Hatchet | Item::Pick | Item::Shovel | Item::Hoe | Item::Spear);
+        is_tool || self.worn_in().is_some()
     }
 
-    /// How often it can be used before it's worn out, if it's a tool, or a torch.
+    /// The slot that it's worn in, if it's clothes.
+    pub fn worn_in(self) -> Option<usize> {
+        CLOTHES.iter().position(|&c| c == self).map(|i| CLOTHES_FROM + i)
+    }
+
+    /// How much less heat a body loses with it on, 0 to 1.
+    fn insulates(self) -> f32 {
+        match self {
+            Item::LeatherHat => 0.04,
+            Item::LeatherCoat => 0.08,
+            Item::LeatherTrousers => 0.05,
+            Item::LeatherBoots => 0.03,
+            _ => 0.0,
+        }
+    }
+
+    /// How often it can be used before it's worn out, if it's a tool, a torch or clothes.
     pub fn durability(self) -> Option<u32> {
         match self {
             // About five trees.
@@ -131,6 +160,8 @@ impl Item {
             Item::Shovel => Some(200),
             Item::Hoe => Some(60),
             Item::Spear => Some(30),
+            // In seconds in the cold: 2.5 days.
+            _ if self.worn_in().is_some() => Some(2400),
             // In seconds.
             TORCH | LIT_TORCH => Some(TORCH_LASTS),
             _ => None,
@@ -237,6 +268,10 @@ pub const HOTBAR: usize = 10;
 pub const SLOTS: usize = 40;
 /// One more slot, after those: what's held in the other hand. Nothing gets there by itself.
 pub const OFF_HAND: usize = SLOTS;
+/// Then those of what's worn, which each take only that.
+pub const CLOTHES: [Item; 4] = [Item::LeatherHat, Item::LeatherCoat, Item::LeatherTrousers, Item::LeatherBoots];
+pub const CLOTHES_FROM: usize = OFF_HAND + 1;
+pub const ALL_SLOTS: usize = CLOTHES_FROM + CLOTHES.len();
 
 pub const TORCH: Item = Item::Block(Block::Torch);
 pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
@@ -244,14 +279,14 @@ pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
 pub const TORCH_LASTS: u32 = 240;
 
 /// Slots that stay as they are until the player moves things. All of an item is in one slot, however many,
-/// except for tools, which have one each. None are ever zero.
+/// except for tools and clothes, which have one each. None are ever zero.
 #[derive(Clone, Debug)]
 pub struct Inventory {
-    slots: [Option<(Item, u32)>; SLOTS + 1],
+    slots: [Option<(Item, u32)>; ALL_SLOTS],
     /// Which slot of the hotbar is in hand.
     selected: usize,
-    /// How often the tool in each slot has been used. Of several torches, one is used until it's worn out.
-    worn: [u32; SLOTS + 1],
+    /// How often the tool in each slot has been used, or for how long clothes have. Of several torches, one is used until it's worn out.
+    worn: [u32; ALL_SLOTS],
     /// What there was no slot for. It's dropped in the next tick.
     spilled: Vec<(Item, Batch)>,
     /// How old the food in the slots is: as much of it as there is.
@@ -260,12 +295,12 @@ pub struct Inventory {
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self { slots: [None; SLOTS + 1], selected: 0, worn: [0; SLOTS + 1], spilled: Vec::new(), food: HashMap::new() }
+        Self { slots: [None; ALL_SLOTS], selected: 0, worn: [0; ALL_SLOTS], spilled: Vec::new(), food: HashMap::new() }
     }
 }
 
 impl Inventory {
-    pub fn slots(&self) -> &[Option<(Item, u32)>; SLOTS + 1] {
+    pub fn slots(&self) -> &[Option<(Item, u32)>; ALL_SLOTS] {
         &self.slots
     }
 
@@ -302,7 +337,7 @@ impl Inventory {
         if count == 0 {
             return;
         }
-        if item.is_tool() {
+        if item.is_single() {
             for left in (1..=count).rev() {
                 if !self.add_tool(item, 0) {
                     self.spilled.push((item, Batch { count: left, ..batch }));
@@ -328,7 +363,7 @@ impl Inventory {
 
     /// Add what lay in the world, if there's room for it. Returns whether there was.
     pub(crate) fn pick_up(&mut self, item: Item, batch: Batch, uses: u32) -> bool {
-        if item.is_tool() {
+        if item.is_single() {
             return self.add_tool(item, uses);
         }
         let room = self.has_room_for(item);
@@ -355,14 +390,14 @@ impl Inventory {
     }
 
     pub(crate) fn has_room_for(&self, item: Item) -> bool {
-        (!item.is_tool() && self.find(item).is_some()) || self.empty().is_some()
+        (!item.is_single() && self.find(item).is_some()) || self.empty().is_some()
     }
 
     /// Put an item in an empty slot. Returns whether that was possible. Tools used to stack; all but one are spilled.
     pub(crate) fn put(&mut self, slot: usize, item: Item, count: u32) -> bool {
-        let fits = item.is_tool() || self.find(item).is_none();
+        let fits = fits_in(slot, item) && (item.is_single() || self.find(item).is_none());
         let possible = count > 0 && fits && self.slots.get(slot) == Some(&None);
-        if possible && item.is_tool() {
+        if possible && item.is_single() {
             self.slots[slot] = Some((item, 1));
             if count > 1 {
                 self.spilled.push((item, Batch { rot: 0.0, count: count - 1 }));
@@ -419,7 +454,7 @@ impl Inventory {
     }
 
     /// How often what's in each slot has been used.
-    pub(crate) fn worn(&self) -> &[u32; SLOTS + 1] {
+    pub(crate) fn worn(&self) -> &[u32; ALL_SLOTS] {
         &self.worn
     }
 
@@ -506,15 +541,30 @@ impl Inventory {
         pile.make_old(old)
     }
 
-    /// Exchange what's in two slots.
+    /// Exchange what's in two slots, unless that would wear what isn't clothes.
     pub fn swap(&mut self, a: usize, b: usize) {
+        let fits = |from: usize, to: usize| self.slots[from].is_none_or(|s| fits_in(to, s.0));
+        if !fits(a, b) || !fits(b, a) {
+            return;
+        }
         self.slots.swap(a, b);
         self.worn.swap(a, b);
     }
 
     /// Move what's in a slot to the hotbar, or from there to the rest: to the first empty slot. If the
-    /// hotbar is full, it trades places with what's in hand.
+    /// hotbar is full, it trades places with what's in hand. Clothes are put on, unless others are, or taken off.
     pub fn send_across(&mut self, from: usize) {
+        if from >= CLOTHES_FROM {
+            let mut slots = (HOTBAR..SLOTS).chain(0..HOTBAR);
+            if let Some(to) = slots.find(|&i| self.slots[i].is_none()) {
+                self.swap(from, to);
+            }
+            return;
+        }
+        let worn_in = self.slots[from].and_then(|s| s.0.worn_in());
+        if let Some(to) = worn_in.filter(|&i| self.slots[i].is_none()) {
+            return self.swap(from, to);
+        }
         let to_hotbar = from >= HOTBAR;
         let mut there = if to_hotbar { 0..HOTBAR } else { HOTBAR..SLOTS };
         let empty = there.find(|&i| self.slots[i].is_none());
@@ -544,6 +594,34 @@ impl Inventory {
     /// Exchange what's in the two hands.
     pub fn swap_hands(&mut self) {
         self.swap(self.selected, OFF_HAND);
+    }
+
+    /// Whether it's worn.
+    pub fn wears(&self, clothes: Item) -> bool {
+        clothes.worn_in().is_some_and(|i| self.slots[i].is_some_and(|s| s.0 == clothes))
+    }
+
+    /// Put on clothes that are in hand, in exchange for what's worn there.
+    pub(crate) fn put_on(&mut self, clothes: Item) {
+        if let (Some(from), Some(to)) = (self.in_use(clothes), clothes.worn_in()) {
+            self.swap(from, to);
+        }
+    }
+
+    /// How much of the heat that a body would lose it does, with what's worn, 0 to 1.
+    pub fn heat_lost(&self) -> f32 {
+        1.0 - self.slots[CLOTHES_FROM..].iter().flatten().map(|s| s.0.insulates()).sum::<f32>()
+    }
+
+    /// Wear what's worn for a second. What that wears out is gone.
+    pub(crate) fn wear_clothes(&mut self) {
+        for i in CLOTHES_FROM..ALL_SLOTS {
+            let Some(durability) = self.slots[i].and_then(|s| s.0.durability()) else { continue };
+            self.worn[i] += 1;
+            if self.worn[i] >= durability {
+                (self.slots[i], self.worn[i]) = (None, 0);
+            }
+        }
     }
 
     /// Forget how often the tool that's being used has been, because it's going elsewhere. Returns it.
@@ -631,6 +709,11 @@ impl Inventory {
     }
 }
 
+/// Whether something can be in a slot.
+fn fits_in(slot: usize, item: Item) -> bool {
+    slot < CLOTHES_FROM || item.worn_in() == Some(slot)
+}
+
 /// What recipes are sorted into.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Group {
@@ -638,16 +721,18 @@ pub enum Group {
     Tools,
     Building,
     Home,
+    Clothes,
 }
 
 impl Group {
-    pub const ALL: [Self; 3] = [Group::Tools, Group::Building, Group::Home];
+    pub const ALL: [Self; 4] = [Group::Tools, Group::Building, Group::Home, Group::Clothes];
 
     pub fn name(self) -> &'static str {
         match self {
             Group::Tools => "tools",
             Group::Building => "building",
             Group::Home => "home",
+            Group::Clothes => "clothes",
         }
     }
 }
@@ -711,4 +796,8 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { group: Group::Home, makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Rack), 1), needs: &[(Item::Stick, 4), (Item::Fiber, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
+    Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(Item::Leather, 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(Item::Leather, 3)] },
+    Recipe { group: Group::Clothes, makes: (Item::LeatherTrousers, 1), needs: &[(Item::Leather, 2)] },
+    Recipe { group: Group::Clothes, makes: (Item::LeatherBoots, 1), needs: &[(Item::Leather, 1)] },
 ];

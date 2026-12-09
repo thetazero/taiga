@@ -162,7 +162,7 @@ impl Drop {
     /// Whether another can be in one heap with it.
     fn goes_with(&self, other: &Drop) -> bool {
         self.item == other.item
-            && !self.item.is_tool()
+            && !self.item.is_single()
             && self.batch.is_like(other.batch)
             && self.worn + other.worn == 0
             && self.points.is_none()
@@ -217,7 +217,7 @@ impl Sim {
         else {
             return;
         };
-        let count = if all && !item.is_tool() { self.inventory.count(item) } else { 1 };
+        let count = if all && !item.is_single() { self.inventory.count(item) } else { 1 };
         let first = self.drops.len();
         let from = self.player.eye(1.0) - Vec3::Y * 0.3;
         if item.keeps().is_some() {
@@ -240,7 +240,7 @@ impl Sim {
 
     /// The same, for tools and torches that may have been used. Of several, one has.
     pub(crate) fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: Vec3) {
-        if item.is_tool() && batch.count > 1 {
+        if item.is_single() && batch.count > 1 {
             // Each by itself.
             for i in 0..batch.count {
                 self.drop_worn(item, Batch { count: 1, ..batch }, if i == 0 { worn } else { 0 }, from);

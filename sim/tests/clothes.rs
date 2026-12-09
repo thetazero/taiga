@@ -1,0 +1,119 @@
+//! Clothes: putting them on, what they do, and wearing them out.
+
+use taiga_sim::{ALL_SLOTS, CLOTHES, CLOTHES_FROM, Group, Input, Inventory, Item, RECIPES, SLOTS, Sim, vitals};
+
+fn dressed() -> Inventory {
+    let mut inventory = Inventory::default();
+    for item in CLOTHES {
+        inventory.add(item, 1);
+        inventory.send_across(0);
+        assert!(inventory.wears(item));
+    }
+    inventory
+}
+
+fn click(sim: &mut Sim) {
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.tick(&Input::default());
+}
+
+#[test]
+fn a_set_is_made_of_a_few_leather() {
+    let mut inventory = Inventory::default();
+    inventory.add(Item::Leather, 7);
+    for recipe in RECIPES.iter().filter(|r| r.group == Group::Clothes) {
+        assert!(inventory.craft(recipe));
+    }
+    assert!(CLOTHES.iter().all(|&item| inventory.count(item) == 1) && inventory.count(Item::Leather) == 0);
+}
+
+#[test]
+fn a_set_keeps_the_player_warm_for_longer() {
+    let lost = dressed().heat_lost();
+    assert!((lost - 0.8).abs() < 1e-4);
+    assert!(vitals::warming(-1.5, lost) > 0.0 && vitals::warming(-2.0, lost) < 0.0);
+    let lasts = -100.0 / vitals::warming(-15.0, lost);
+    assert!((lasts - 240.0).abs() < 10.0, "{lasts}");
+    // Each helps, and warming up is faster too.
+    let mut inventory = dressed();
+    for i in CLOTHES_FROM..ALL_SLOTS {
+        let before = inventory.heat_lost();
+        inventory.send_across(i);
+        assert!(inventory.heat_lost() > before);
+    }
+    assert_eq!(inventory.heat_lost(), 1.0);
+    assert!(vitals::warming(20.0, lost) > vitals::warming(20.0, 1.0));
+}
+
+#[test]
+fn only_clothes_are_worn_and_each_in_its_place() {
+    let mut inventory = Inventory::default();
+    inventory.add(Item::Rock, 3);
+    inventory.add(Item::LeatherBoots, 2);
+    for i in CLOTHES_FROM..ALL_SLOTS {
+        inventory.swap(0, i);
+        assert_eq!(inventory.slots()[0], Some((Item::Rock, 3)));
+    }
+    inventory.swap(1, CLOTHES_FROM);
+    assert!(!inventory.wears(Item::LeatherBoots));
+    inventory.swap(1, ALL_SLOTS - 1);
+    assert!(inventory.wears(Item::LeatherBoots) && inventory.slots()[1].is_none());
+    // Nor is it put on by trading places.
+    inventory.swap(ALL_SLOTS - 1, 0);
+    assert!(inventory.wears(Item::LeatherBoots) && inventory.slots()[0] == Some((Item::Rock, 3)));
+    // With some on already, others are just sent across.
+    inventory.send_across(2);
+    assert_eq!((inventory.slots()[2], inventory.count(Item::LeatherBoots)), (None, 2));
+}
+
+#[test]
+fn clothes_in_hand_are_put_on_and_saved_and_dropped() {
+    let mut sim = Sim::new(1, 1);
+    sim.animals.spawning = false;
+    // At the sky, so that there's nothing else to use.
+    sim.player.look(0.0, 1.5);
+    sim.inventory.add(Item::LeatherCoat, 1);
+    click(&mut sim);
+    assert!(sim.inventory.wears(Item::LeatherCoat) && sim.inventory.held().is_none());
+    let loaded = Sim::load(&sim.save(), 1).unwrap();
+    assert!(loaded.inventory.wears(Item::LeatherCoat));
+    sim.respawn();
+    assert!(!sim.inventory.wears(Item::LeatherCoat) && sim.drops.iter().any(|d| d.item == Item::LeatherCoat));
+}
+
+#[test]
+fn clothes_wear_out_in_the_cold() {
+    let mut sim = Sim::new(1, 1);
+    sim.animals.spawning = false;
+    sim.inventory = dressed();
+    // A spare, which isn't worn.
+    sim.inventory.add(Item::LeatherHat, 1);
+    let run = |sim: &mut Sim, in_water: bool| {
+        for _ in 0..600 {
+            sim.vitals = Default::default();
+            if in_water {
+                let p = sim.player.pos.floor().as_ivec3();
+                (0..2).for_each(|y| {
+                    sim.world.set(p + glam::IVec3::Y * y, taiga_sim::Block::Water);
+                });
+            }
+            sim.tick(&Input::default());
+        }
+    };
+    run(&mut sim, true);
+    assert!(sim.heat.felt() < vitals::COMFORTABLE);
+    let worn = |sim: &Sim| (CLOTHES_FROM..ALL_SLOTS).map(|i| sim.inventory.condition_in(i)).collect::<Vec<_>>();
+    assert!(worn(&sim).iter().all(|c| c.is_some_and(|c| c < 1.0)), "{:?}", worn(&sim));
+    assert_eq!(sim.inventory.condition_in(0), Some(1.0));
+    assert_eq!(worn(&Sim::load(&sim.save(), 1).unwrap()), worn(&sim));
+
+    let save = sim.save();
+    let lines = save.lines().map(|l| match l.strip_prefix("worn_slot ") {
+        Some(rest) if rest.starts_with(&CLOTHES_FROM.to_string()) => format!("worn_slot {CLOTHES_FROM} 2399"),
+        _ => l.to_string(),
+    });
+    let mut sim = Sim::load(&(lines.collect::<Vec<_>>().join("\n") + "\n"), 1).unwrap();
+    run(&mut sim, true);
+    assert_eq!((sim.inventory.wears(Item::LeatherHat), sim.inventory.wears(Item::LeatherCoat)), (false, true));
+    assert_eq!(sim.inventory.slots()[..SLOTS].iter().flatten().count(), 1);
+}
