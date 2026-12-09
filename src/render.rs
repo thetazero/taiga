@@ -586,7 +586,12 @@ impl Renderer {
                 (FIELD_OF_VIEW / 2.0).to_radians().tan(),
             ),
             breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
-            breaking_layers: [textures::CRACKS.into(), crumbling.into(), textures::SPRING.into(), 0],
+            breaking_layers: [
+                textures::CRACKS.into(),
+                crumbling.into(),
+                textures::SPRING.into(),
+                textures::SHEDDING.into(),
+            ],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
             season: Vec4::new(

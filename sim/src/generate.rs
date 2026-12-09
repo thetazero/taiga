@@ -433,6 +433,10 @@ pub enum Species {
     Pine,
     Larch,
     YoungSpruce,
+    /// These only ever grow from saplings.
+    YoungBirch,
+    YoungPine,
+    YoungLarch,
     /// Stunted, in bogs.
     BogSpruce,
     /// Dead: a bare trunk, or a stump.
@@ -443,10 +447,12 @@ impl Species {
     pub fn log(self) -> Block {
         match self {
             Species::Spruce => Block::SpruceLog,
-            Species::Birch => Block::ThinBirchLog,
+            Species::Birch | Species::YoungBirch => Block::ThinBirchLog,
             Species::Pine => Block::PineLog,
             Species::Larch => Block::LarchLog,
             Species::YoungSpruce | Species::BogSpruce => Block::ThinSpruceLog,
+            Species::YoungPine => Block::ThinPineLog,
+            Species::YoungLarch => Block::ThinLarchLog,
             Species::Dead => Block::DeadLog,
         }
     }
@@ -454,10 +460,35 @@ impl Species {
     pub fn leaves(self) -> Option<Block> {
         match self {
             Species::Spruce | Species::YoungSpruce | Species::BogSpruce => Some(Block::SpruceLeaves),
-            Species::Birch => Some(Block::BirchLeaves),
-            Species::Pine => Some(Block::PineLeaves),
-            Species::Larch => Some(Block::LarchLeaves),
+            Species::Birch | Species::YoungBirch => Some(Block::BirchLeaves),
+            Species::Pine | Species::YoungPine => Some(Block::PineLeaves),
+            Species::Larch | Species::YoungLarch => Some(Block::LarchLeaves),
             Species::Dead => None,
+        }
+    }
+}
+
+impl Species {
+    /// How high one is that stands on ground this high, if its `size` is this, up to 255.
+    pub(crate) fn height(self, size: i32, y: i32) -> i32 {
+        let height = match self {
+            // A few tower over the rest.
+            Species::Spruce => 11 + size % 9 + if size >= 200 { 5 } else { 0 },
+            Species::YoungSpruce | Species::YoungBirch | Species::YoungPine | Species::YoungLarch => 4 + size % 3,
+            Species::Birch => 9 + size % 4,
+            Species::Pine => 12 + size % 6,
+            Species::Larch => 12 + size % 6,
+            Species::BogSpruce => 3 + size % 6,
+            Species::Dead if size % 5 < 2 => 1,
+            Species::Dead => 4 + size % 6,
+        };
+        // Smaller towards where none grow.
+        match self {
+            Species::Spruce | Species::Pine | Species::Larch => {
+                let up = (y - WATER_LEVEL) as f32;
+                (height as f32 * (1.0 - 0.45 * smoothstep(TREE_LINE - 35.0, TREE_LINE - 5.0, up))) as i32
+            }
+            _ => height,
         }
     }
 }
@@ -547,24 +578,7 @@ pub fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     if young && by_water(seed, x, z) {
         return None;
     }
-    let height = match species {
-        // A few tower over the rest.
-        Species::Spruce => 11 + size % 9 + if size >= 200 { 5 } else { 0 },
-        Species::YoungSpruce => 4 + size % 3,
-        Species::Birch => 9 + size % 4,
-        Species::Pine => 12 + size % 6,
-        Species::Larch => 12 + size % 6,
-        Species::BogSpruce => 3 + size % 6,
-        Species::Dead if size % 5 < 2 => 1,
-        Species::Dead => 4 + size % 6,
-    };
-    // Smaller towards where none grow.
-    let height = match species {
-        Species::Spruce | Species::Pine | Species::Larch => {
-            (height as f32 * (1.0 - 0.45 * smoothstep(TREE_LINE - 35.0, TREE_LINE - 5.0, up))) as i32
-        }
-        _ => height,
-    };
+    let height = species.height(size, y);
     Some(Tree { x, y, z, height, species })
 }
 
@@ -662,6 +676,32 @@ impl Tree {
                             _ => down % 2,
                         };
                         disk(top - down, squared, 0.4);
+                    }
+                }
+                Species::YoungBirch => {
+                    // A wisp of a crown.
+                    tip = 1;
+                    for (down, squared) in [(-1, 0), (0, 1), (1, 1), (2, 1)] {
+                        disk(top - down, squared, 0.0);
+                    }
+                }
+                Species::YoungPine => {
+                    // Bushy, but already bare at the bottom.
+                    tip = 1;
+                    for (down, squared) in [(-1, 0), (0, 1), (1, 2), (2, 1)] {
+                        disk(top - down, squared, 0.0);
+                    }
+                }
+                Species::YoungLarch => {
+                    tip = 1;
+                    disk(top + 1, 0, 0.0);
+                    disk(top, 0, 0.0);
+                    for down in 1..height - 1 {
+                        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            if hash01(seed ^ (down as u32) << 8, x + dx, z + dz) < 0.6 {
+                                put(x + dx, top - down, z + dz, leaves);
+                            }
+                        }
                     }
                 }
                 Species::BogSpruce => {

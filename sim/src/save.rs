@@ -7,7 +7,9 @@ use crate::climate::YEAR;
 use crate::drops::Drop;
 use crate::ecology::Roamer;
 use crate::food::{Batch, Hung, Stored};
+use crate::generate::Species;
 use crate::item::Item;
+use crate::saplings::{Growing, Stage};
 use crate::sleds::Loaded;
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
@@ -170,6 +172,15 @@ impl Sim {
         for (_, taken) in self.world.forage.taken.iter().filter(|(pos, _)| self.world.changes.contains_key(pos)) {
             for p in taken {
                 line(format_args!("eaten {} {} {} -", p.x, p.y, p.z));
+            }
+        }
+        for g in self.world.growing() {
+            let (p, stage, name) = (g.ground, g.stage as u8, g.species.grown_name());
+            line(format_args!("tree {} {} {} {stage} {} {name}", p.x, p.y, p.z, g.age));
+        }
+        for (pos, step) in &self.world.tended {
+            if self.world.changes.contains_key(pos) || self.world.growing.contains_key(pos) {
+                line(format_args!("tended {} {} {step}", pos.x, pos.z));
             }
         }
         line(format_args!("grass {}", self.world.grass_age));
@@ -341,6 +352,19 @@ impl Sim {
             "eaten" => {
                 let (p, _) = place(rest)?;
                 self.world.forage.taken.entry(ChunkPos::of_block(p.x, p.z)).or_default().insert(p);
+            }
+            "tree" => {
+                let (ground, rest) = place(rest)?;
+                let [stage, age, name] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
+                let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(stage.parse::<usize>().ok()?).copied()?;
+                let age = age.parse().ok().filter(|a: &f64| a.is_finite())?;
+                let species = Species::grown_named(name)?;
+                self.world.add_growing(Growing { ground, species, stage, age });
+            }
+            "tended" => {
+                let [x, z, step] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
+                let pos = ChunkPos::new(x.parse().ok()?, z.parse().ok()?);
+                self.world.tended.insert(pos, step.parse().ok()?);
             }
             "slot" => {
                 let (slot, rest) = rest.split_once(' ')?;

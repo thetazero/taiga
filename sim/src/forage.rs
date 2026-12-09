@@ -33,7 +33,11 @@ pub(crate) fn grows(seed: u32, x: i32, z: i32) -> bool {
 
 /// The tree in a tree cell, if animals eat its bark.
 pub(crate) fn tree(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
-    generate::tree(seed, cell_x, cell_z).filter(|t| !matches!(t.species, Species::Spruce | Species::Dead))
+    generate::tree(seed, cell_x, cell_z).filter(has_bark)
+}
+
+fn has_bark(tree: &Tree) -> bool {
+    !matches!(tree.species, Species::Spruce | Species::Dead)
 }
 
 /// How far off animals find something to eat, in blocks, and up or down.
@@ -180,6 +184,20 @@ impl World {
         self.forage.stripped.insert(pos, stripped);
         self.forage.plants.insert(pos, plants);
         self.forage.trees.insert(pos, trees);
+    }
+
+    /// A tree grew here, which animals may eat the bark of.
+    pub(crate) fn forage_on(&mut self, tree: &Tree) {
+        let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+        let pos = ChunkPos::of_block(p.x, p.z);
+        let is_eaten = has_bark(tree);
+        let growth = Growth { p, block: tree.species.log(), rank: hash01(self.seed() ^ 0xEA7, p.x, p.z) };
+        let trees = self.forage.trees.entry(pos).or_default();
+        trees.retain(|g| (g.p.x, g.p.z) != (p.x, p.z));
+        if is_eaten {
+            trees.push(growth);
+        }
+        self.set_stripped(p, is_eaten && self.forage.is_eaten(&growth, true));
     }
 
     /// Let what animals ate far away go missing, and what had the time grow back, a few chunks at a time.
@@ -347,7 +365,9 @@ impl World {
     /// Take the bark off a birch, as if an animal had eaten it. `p` is where it's seen to be missing. Returns whether
     /// there was any.
     pub(crate) fn peel(&mut self, p: IVec3) -> bool {
-        let Some(tree) = self.tree_at(p).filter(|t| matches!(t.species, Species::Birch)) else { return false };
+        let Some(tree) = self.tree_at(p).filter(|t| matches!(t.species, Species::Birch | Species::YoungBirch)) else {
+            return false;
+        };
         let bottom = IVec3::new(tree.x, tree.y + 1, tree.z);
         if p.y > bottom.y + 1 || self.buried(p) == 8 || self.forage.is_stripped(bottom) {
             return false;

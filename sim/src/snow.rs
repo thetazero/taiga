@@ -303,11 +303,11 @@ impl World {
     /// Whether the player put this block here.
     pub(crate) fn is_placed(&self, p: IVec3) -> bool {
         let changes = self.changes.get(&ChunkPos::of_block(p.x, p.z));
-        changes.and_then(|c| c.get(&p)).is_some_and(|b| b.is_solid() && !b.is_snow())
+        changes.and_then(|c| c.get(&p)).is_some_and(|&b| b.is_solid() && !b.is_snow() && !self.has_grown(p, b))
     }
 
     /// Whether all the chunks around one are loaded.
-    fn is_surrounded(&self, pos: ChunkPos) -> bool {
+    pub(crate) fn is_surrounded(&self, pos: ChunkPos) -> bool {
         (-1..=1).all(|x| (-1..=1).all(|z| self.chunks.contains_key(&ChunkPos::new(pos.x + x, pos.z + z))))
     }
 
@@ -417,6 +417,8 @@ impl World {
         let past = Past::new(self.seed(), self.time);
         for &pos in chunks {
             self.caught_up.insert(pos);
+            // Before it snows on them.
+            self.tend(pos);
             let before = (self.chunks[&pos].clone(), self.buried_in(pos));
             // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
             // Roofs shed it layer by layer, but that's slow.
