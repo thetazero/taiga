@@ -19,6 +19,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Sky:** the sun stays low all day in winter. The moon has phases, and nights are brighter the fuller it is.
 - **Rain:** makes you colder unless you're under a roof. It doesn't put out fires.
 - **Heat:** really simulated. Each block has a temperature, with a thermal mass and conductivity by type, and a sweep passes heat along every so often. Rooms are detected automatically, and the air in each is one temperature, with a thermal mass too. Outdoor air has infinite thermal mass. Fires, lit torches, the player and animals give heat.
+- **Body heat:** the player makes heat all the time, and loses more of it the colder the air is than a body of 37°C, in proportion. It's the same whether that leaves them warming up or cooling down.
 - **Holes:** a room can have holes. A hole is a very bad wall: a small one makes a room a bit colder, and a missing wall makes it nearly as cold as outside.
 - **Smoke:** fires make it, and it's seen. It rises: it goes up and out if it can, and otherwise stays in and chokes you. There's no chimney block or check.
 - **Food:** all of it goes bad when it's warm, grain included, and keeps while it's frozen. Drying, smoking and salting preserve it. Drying is slow; it works under a roof in any weather, and rain ruins food hung in the open.
