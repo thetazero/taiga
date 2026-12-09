@@ -208,6 +208,12 @@ blocks! {
     Branches = "pile of branches",
     /// What's left of a tree that they felled.
     Stump = "gnawed stump",
+    /// Of a bird, by how many eggs are in it.
+    Nest = "nest",
+    Nest1 = "nest with an egg",
+    Nest2 = "nest with 2 eggs",
+    Nest3 = "nest with 3 eggs",
+    Nest4 = "nest with 4 eggs",
 }
 
 /// Logs: upright, along x and along z.
@@ -520,11 +526,12 @@ impl Block {
         matches!(self, Block::LitCampfire | Block::LowCampfire | Block::DyingCampfire)
     }
 
-    /// Small things that lie or grow on the ground.
+    /// Small things that lie or grow on the ground, and nests.
     pub fn is_plant(self) -> bool {
         matches!(self, Block::BerryBush | Block::BareBush | Block::Shrub | Block::Sedge)
             || matches!(self, Block::Mushroom | Block::Pebbles | Block::Sticks)
             || self.is_sapling()
+            || self.is_nest()
             || self.is_tall_grass()
             || self.snowy_grass().is_some()
             || self.is_crop()

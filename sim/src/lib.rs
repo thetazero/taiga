@@ -31,6 +31,7 @@ pub mod land;
 pub mod litter;
 mod load;
 pub mod lodges;
+pub mod nests;
 pub mod noise;
 mod paths;
 pub mod player;
@@ -116,6 +117,8 @@ pub struct Sim {
     pub crops: HashMap<IVec3, Crop>,
     /// What's in the crates and on the racks that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,
+    /// Those of birds.
+    pub nests: HashMap<IVec3, nests::Nest>,
     pub sleds: Vec<Sled>,
     pub boats: Vec<Boat>,
     /// How far along a stroke of the paddle is, 0 to 1.
@@ -184,6 +187,7 @@ impl Sim {
             torches: HashMap::default(),
             crops: HashMap::default(),
             crates: HashMap::default(),
+            nests: HashMap::default(),
             sleds: Vec::new(),
             boats: Vec::new(),
             paddled: 0.0,
@@ -262,6 +266,7 @@ impl Sim {
             self.use_hands(input);
         }
         self.tick_animals(input);
+        self.tick_nests();
         self.tick_falling_trees();
         let crushed = self.tick_structures();
         self.tick_drops();

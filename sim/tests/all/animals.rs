@@ -557,7 +557,8 @@ fn a_grouse_can_be_speared() {
     sim.tick(&Input { dig: true, ..Default::default() });
     assert!(wait(&mut sim, 4));
     assert!(sim.animals.all.is_empty());
-    assert_eq!(sim.drops.len(), 1);
+    let dropped = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+    assert_eq!((dropped(RAW_MEAT), dropped(Item::Feather)), (1, 3));
 }
 
 #[test]

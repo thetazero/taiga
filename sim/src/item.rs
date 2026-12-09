@@ -55,6 +55,11 @@ pub enum Item {
     FurCoat,
     FurTrousers,
     FurBoots,
+    /// Out of nests.
+    Egg,
+    RoastEgg,
+    /// Of birds.
+    Feather,
     /// Any food that has gone bad.
     Rotten,
 }
@@ -101,6 +106,9 @@ impl Item {
             Item::FurCoat => "fur coat",
             Item::FurTrousers => "fur trousers",
             Item::FurBoots => "fur boots",
+            Item::Egg => "egg",
+            Item::RoastEgg => "roast egg",
+            Item::Feather => "feather",
             Item::Rotten => "rotten food",
         }
     }
@@ -150,6 +158,9 @@ impl Item {
             Item::FurCoat,
             Item::FurTrousers,
             Item::FurBoots,
+            Item::Egg,
+            Item::RoastEgg,
+            Item::Feather,
             Item::Rotten,
         ];
         // What saves used to call it.
@@ -214,6 +225,8 @@ impl Item {
             Item::Meat(meat, Cure::Roast) => Some(meat.roast_food()),
             Item::Meat(meat, _) => Some(meat.food()),
             Item::Flatbread => Some(15.0),
+            Item::Egg => Some(5.0),
+            Item::RoastEgg => Some(12.0),
             _ => None,
         }
     }

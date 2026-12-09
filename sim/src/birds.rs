@@ -129,16 +129,22 @@ impl Sim {
             to = to.or_else(|| self.world.landing(bird.pos, from, !in_tree, random));
         }
         let Some(to) = to else { return false };
-        bird.flight = Some(Flight { to, time: 0.0 });
         let (least, most) = if in_tree { SITS } else { FEEDS };
-        bird.until_flight = random.between(least, most);
+        let stays = random.between(least, most);
+        self.fly_to(bird, to, stays);
+        true
+    }
+
+    /// Set off to a point, and stay there for some seconds.
+    pub(crate) fn fly_to(&mut self, bird: &mut Animal, to: Vec3, stays: f32) {
+        bird.flight = Some(Flight { to, time: 0.0 });
+        bird.until_flight = stays;
         (bird.asleep, bird.fear) = (false, 0.0);
         // Of snow that fell on it.
         bird.climb_out(&self.world);
         bird.velocity.y = 3.0;
         let at = bird.pos;
         self.make_noise(Sound::Wings, at);
-        true
     }
 
     /// `noise` is how far off birds that are awake hear the player.
@@ -170,6 +176,9 @@ impl Sim {
             return self.tick_prey(bird, noise, wolves);
         }
         self.call(bird);
+        if self.tick_nesting(bird) {
+            return;
+        }
         bird.until_flight -= TICK;
         if bird.until_flight <= 0.0 {
             let in_tree = !aloft || bird.food > CONTENT;

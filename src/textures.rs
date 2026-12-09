@@ -161,6 +161,11 @@ enum Layer {
     HidePanelIcon,
     WoodPanelIcon,
     SeatIcon,
+    Nest,
+    Eggshell,
+    Egg,
+    RoastEgg,
+    Feather,
 }
 
 use Layer::*;
@@ -174,7 +179,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 153] = [
+const LAYERS: [Layer; 158] = [
     Water,
     Stone,
     Gravel,
@@ -328,6 +333,11 @@ const LAYERS: [Layer; 153] = [
     HidePanelIcon,
     WoodPanelIcon,
     SeatIcon,
+    Nest,
+    Eggshell,
+    Egg,
+    RoastEgg,
+    Feather,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -369,6 +379,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Lodge => Lodge,
         Block::Branches => Branches,
         Block::Stump => Gnawed,
+        _ if block.is_nest() => Nest,
         Block::RockSalt => RockSalt,
         Block::SmallSpring => pick(SmallSpring, WetStone, Stone),
         Block::Spring => pick(Spring, WetStone, Stone),
@@ -490,6 +501,9 @@ pub const FALLING: u8 = LarchLeaves as u8;
 /// The first of the two saplings that do so too.
 pub const SHEDDING: u8 = BirchSapling as u8;
 
+/// Of the eggs in a nest.
+pub const EGGSHELL: u8 = Eggshell as u8;
+
 /// What beds are made of.
 pub const STRAW: u8 = Straw as u8;
 pub const BLANKET: u8 = Blanket as u8;
@@ -575,6 +589,9 @@ pub fn icon(item: Item) -> u8 {
         Item::FurCoat => FurCoatIcon,
         Item::FurTrousers => FurTrousersIcon,
         Item::FurBoots => FurBootsIcon,
+        Item::Egg => Egg,
+        Item::RoastEgg => RoastEgg,
+        Item::Feather => Feather,
         Item::Rotten => Rotten,
     };
     layer as u8
@@ -665,6 +682,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         }
         FurBootsIcon => ["", " ww  ww ", " Ee  eE ", " EE  Ee ", " eE  EE ", " EEE EEE", " eee eee", ""],
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
+        Egg => ["", "   WW   ", "  WWWc  ", "  WWcW  ", " WWWWWc ", " WcWWcc ", "  WWcc  ", "   cc   "],
+        RoastEgg => ["", "   tt   ", "  ttth  ", "  tttt  ", " ttHtth ", " tttthh ", "  tthh  ", "   hh   "],
+        Feather => ["      sW", "    sWWS", "   sWSW ", "  sWSWS ", "  WSWS  ", " sSWS   ", " cS     ", "c       "],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         // Slices and wrinkled berries.
         DriedMushroom => ["", "  ccc   ", " cMMMc  ", "  ccc   ", "   cccc ", "  cMMMMc", "   cccc ", "    c   "],
@@ -1089,6 +1109,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 }
             }
         }
+        Nest => shade(rough([112, 88, 58], 0.14), if hash01(seed + 3, x / 4, y) < 0.35 { 0.65 } else { 1.0 }),
+        Eggshell => rough([226, 212, 184], 0.1),
         Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),
         Char => rough([44, 38, 35], 0.3),
         Embers => match fine {

@@ -214,6 +214,15 @@ impl Kind {
         }
     }
 
+    fn feathers(self) -> (Item, u32) {
+        let count = match self {
+            Kind::Grouse => 3,
+            _ if self.flies() => 2,
+            _ => 0,
+        };
+        (Item::Feather, count)
+    }
+
     /// How much health its bite takes, and how far it reaches, from its middle.
     fn bite(self) -> (f32, f32) {
         if self == Kind::Bear { (22.0, 1.4) } else { (11.0, 1.15) }
@@ -318,6 +327,10 @@ pub struct Animal {
     /// Seconds that it's been in the air, and until a bird flies somewhere else.
     pub airborne: f32,
     pub(crate) until_flight: f32,
+    /// A bird's nest, or where it'll be, seconds until it goes there, and that it's been there.
+    pub(crate) nest: Option<IVec3>,
+    pub(crate) until_nest: f32,
+    pub(crate) worked: f32,
     /// Whether wolves killed it, and left nothing.
     eaten: bool,
     on_ground: bool,
@@ -374,6 +387,9 @@ impl Animal {
             flight: None,
             airborne: 0.0,
             until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            nest: None,
+            until_nest: UNTIL_FLIGHT * hash01(0x2E57, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            worked: 0.0,
             eaten: false,
             on_ground: false,
             blocked: false,
@@ -619,6 +635,8 @@ pub struct Animals {
     /// Those far from the player.
     pub ecology: Ecology,
     pub burrows: Vec<Burrow>,
+    /// The nests that birds near the player have, or are about to build.
+    pub(crate) nesting: HashSet<IVec3>,
     pub(crate) random: Random,
     /// For sounds, so that they change nothing else.
     pub(crate) voices: Random,
@@ -640,6 +658,7 @@ impl Animals {
             spawning: true,
             ecology: Ecology::on(land),
             burrows: Vec::new(),
+            nesting: HashSet::default(),
             random: Random(0),
             voices: Random(0),
             paths: Paths::default(),
@@ -739,6 +758,7 @@ impl Sim {
             living.filter(|(_, a)| !(a.kind.has_lodge() && swims(a))).map(|(i, a)| (i, a.middle())).collect();
         let fish: Vec<_> = self.animals.living().filter(|a| a.kind.swims()).map(|a| a.pos).collect();
         let kinds: Vec<_> = self.animals.all.iter().map(|a| a.kind).collect();
+        self.animals.nesting = self.animals.living().filter_map(|a| a.nest).collect();
         let mut bitten = Vec::new();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
@@ -747,7 +767,7 @@ impl Sim {
                 // It slides to a stop.
                 animal.step(&self.world, Vec3::ZERO, false);
                 if animal.dead_for >= DYING && !animal.eaten {
-                    for (item, count) in [animal.kind.meat(animal.food), animal.kind.skin()] {
+                    for (item, count) in [animal.kind.meat(animal.food), animal.kind.skin(), animal.kind.feathers()] {
                         self.drop_item(item, Batch { rot: 0.0, count }, animal.pos + Vec3::Y * 0.2);
                     }
                 }

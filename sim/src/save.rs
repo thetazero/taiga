@@ -11,6 +11,7 @@ use crate::food::{Batch, Hung, Stored};
 use crate::generate::Species;
 use crate::item::Item;
 use crate::lodges::Lodge;
+use crate::nests::Nest;
 use crate::saplings::{Growing, Stage};
 use crate::sleds::Loaded;
 use crate::torches::Placed;
@@ -94,6 +95,10 @@ impl Sim {
                 let covered = u8::from(hung == Hung::UnderRoof);
                 line(format_args!("hung {} {} {} {} {covered}", p.x, p.y, p.z, s.dried));
             }
+        }
+        for (p, n) in &self.nests {
+            let (kind, built) = (n.kind.name(), n.built);
+            line(format_args!("nest {} {} {} {kind} {built} {} {}", p.x, p.y, p.z, n.laid, n.last_laid));
         }
         for s in &self.sleds {
             let p = s.pos;
@@ -494,6 +499,13 @@ impl Sim {
                 let stored = self.crates.get_mut(&p)?;
                 stored.dried = Some(dried).filter(|d| (0.0..=1.0).contains(d))?;
                 stored.hung = Some(if covered > 0.0 { Hung::UnderRoof } else { Hung::InTheOpen });
+            }
+            "nest" => {
+                let (p, rest) = place(rest)?;
+                let [kind, built, laid, last_laid] = rest.split(' ').collect::<Vec<_>>()[..] else { return None };
+                let time = |s: &str| s.parse().ok().filter(|t: &f64| t.is_finite());
+                let (kind, built, last_laid) = (Kind::named(kind)?, time(built)?, time(last_laid)?);
+                self.nests.insert(p, Nest { kind, built, laid: laid.parse().ok()?, last_laid });
             }
             "sled" => {
                 let [x, y, z, yaw, pulled] = numbers(rest)?[..] else { return None };

@@ -48,7 +48,13 @@ impl Item {
             Item::LeatherCoat => 0.15,
             Item::Stick => 0.05,
             Item::Berries | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
-            Item::DriedMushroom | Item::DriedBerries | Item::DriedGrain | Item::Fiber | Item::BirchBark => 0.01,
+            Item::Egg | Item::RoastEgg => 0.02,
+            Item::Feather
+            | Item::DriedMushroom
+            | Item::DriedBerries
+            | Item::DriedGrain
+            | Item::Fiber
+            | Item::BirchBark => 0.01,
         }
     }
 }
