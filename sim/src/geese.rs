@@ -198,7 +198,7 @@ impl Sim {
         if goose.fear > 0.0 {
             goose.asleep = false;
             let from = wolf.unwrap_or(player);
-            if goose.until_flight <= 0.0 {
+            if goose.until_flight <= 0.0 && !goose.is_chick() {
                 goose.until_flight = 3.0;
                 let water = self.world.water_to_land_on(goose.pos, from, || random.next());
                 if let Some(to) = water.or_else(|| self.world.landing(goose.pos, Some(from), false, random)) {
@@ -215,6 +215,10 @@ impl Sim {
             let wanted = goose.flee_to_water(&self.world, away, SWIMS_OFF, random);
             return goose.step(&self.world, wanted, true);
         }
+        if self.tick_nesting(goose, tired) {
+            return;
+        }
+        let random = &mut self.animals.random;
         goose.until_flight = goose.until_flight.min(0.0);
         goose.asleep = tired;
         if goose.asleep {

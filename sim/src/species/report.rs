@@ -1,6 +1,6 @@
 //! What eats what, how it has young and what's faked, as a table and as a flowchart: `taiga ecology`.
 
-use super::{Food, Hours, Species};
+use super::{Eggs, Food, Hours, Site, Species};
 use crate::animals::Kind;
 use std::fmt::Write;
 
@@ -40,8 +40,14 @@ impl Food {
 
 /// Who eats an animal.
 fn eaters(kind: Kind) -> Vec<&'static str> {
+    let you = match (kind.has_meat(), kind.nests().is_some()) {
+        (true, true) => Some("you (its eggs too)"),
+        (true, false) => Some("you"),
+        (false, true) => Some("you (its eggs)"),
+        (false, false) => None,
+    };
     let hunters = Kind::ALL.into_iter().filter(|h| kind.is_hunted_by(*h)).map(Kind::name);
-    hunters.chain(kind.has_meat().then_some("you")).collect()
+    hunters.chain(you).collect()
 }
 
 fn eats(species: &Species) -> String {
@@ -64,7 +70,19 @@ fn eats(species: &Species) -> String {
 fn young(species: &Species) -> String {
     let y = &species.young;
     let when = if y.spring_only { "spring" } else { "spring and summer" };
-    format!("{} a day in {when}, if {:.0}% fat; each costs {:.0}%", y.a_day, y.fat * 100.0, y.costs * 100.0)
+    let what = match y.eggs {
+        Eggs::Nest(_) => "eggs ",
+        Eggs::None | Eggs::Faked => "",
+    };
+    let nest = match y.eggs {
+        Eggs::Nest(Site::Ground) => "; nests on the ground",
+        Eggs::Nest(Site::Shore) => "; nests on the shore",
+        Eggs::Nest(Site::Branch) => "; nests on branches",
+        Eggs::Nest(Site::Treetop) => "; nests in treetops",
+        Eggs::None | Eggs::Faked => "",
+    };
+    let (fat, costs) = (y.fat * 100.0, y.costs * 100.0);
+    format!("{} {what}a day in {when}, if {fat:.0}% fat; each costs {costs:.0}%{nest}", y.a_day)
 }
 
 fn fakes(species: &Species) -> String {
@@ -72,7 +90,7 @@ fn fakes(species: &Species) -> String {
         Food::Plenty => "food from nothing".to_string(),
         _ => format!("{} aren't there", f.name()),
     });
-    let eggs = species.young.from_eggs.then(|| "born without eggs".to_string());
+    let eggs = (species.young.eggs == Eggs::Faked).then(|| "born without eggs".to_string());
     let all: Vec<_> = food.chain(eggs).chain(species.fakes.iter().map(|f| f.to_string())).collect();
     all.join("; ")
 }
@@ -109,7 +127,7 @@ pub fn flowchart() -> String {
             None => "#f3e3c3",
         };
         // With a dashed edge if its young are faked.
-        let style = if species.young.from_eggs || species.migrates { "filled,dashed" } else { "filled" };
+        let style = if species.young.eggs == Eggs::Faked || species.migrates { "filled,dashed" } else { "filled" };
         let _ = writeln!(out, "\"{}\" [shape=box, style=\"{style}\", fillcolor=\"{color}\"];", kind.name());
         for food in species.eats {
             let (from, to) = (food.name(), kind.name());
@@ -130,7 +148,7 @@ pub fn flowchart() -> String {
                 }
             }
         }
-        if kind.has_meat() {
+        if kind.has_meat() || kind.nests().is_some() {
             let _ = writeln!(out, "\"{}\" -> \"you\" [color=\"#c9b458\"];", kind.name());
         }
     }
