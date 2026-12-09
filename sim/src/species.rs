@@ -27,6 +27,8 @@ pub enum Food {
     Stores,
     /// What's on the hook of a fishing rod.
     Bait,
+    /// The same, if it's meat.
+    MeatBait,
     /// Seeds, insects and buds, which aren't really there. Snow doesn't keep anything from them.
     Tidbits,
     /// Small things in the water, which aren't really there.
@@ -301,7 +303,7 @@ const GOOSE: Species = Species {
 };
 
 const PIKE: Species = Species {
-    eats: &[prey(Kind::Perch, 0.6)],
+    eats: &[prey(Kind::Perch, 0.6), Food::MeatBait],
     // It mostly lurks.
     endures: 8.0,
     hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: false }),
@@ -311,7 +313,7 @@ const PIKE: Species = Species {
 };
 
 const SALMON: Species = Species {
-    eats: &[Food::Morsels],
+    eats: &[Food::Bait, Food::Morsels],
     needs: 0.1,
     endures: 6.0,
     young: Young { a_day: 0.5, ..HATCHED },

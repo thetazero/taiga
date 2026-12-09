@@ -352,12 +352,6 @@ impl Terrain for Made {
         self.stretches((0, 0)).into_iter().map(run).collect()
     }
 
-    fn running(&self, columns: &[IVec3]) -> Vec<IVec3> {
-        let runs =
-            |p: &&IVec3| (p.x - river_x(p.z)).abs() <= RIVER_HALF + 1 && (RIVER_END..=RIVER_START).contains(&p.z);
-        columns.iter().filter(runs).copied().collect()
-    }
-
     fn basin(&self, _: i32, _: i32) -> (i32, i32) {
         (0, 0)
     }

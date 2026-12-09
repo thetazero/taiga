@@ -284,3 +284,58 @@ impl Player {
         !self.touched(world).is_empty()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    /// Whether a swimmer who holds forward and jump gets out of a pool. `up` is how many blocks its banks are above the
+    /// block that the water's surface is in, `snow` how many layers lie on them, and `fill` how full that block is, in
+    /// sixteenths.
+    fn gets_out(world: &mut World, depth: i32, fill: u8, up: i32, snow: u8, turns: i32, floats: bool) -> bool {
+        // In the clearing.
+        let surface = IVec3::Y * made::GROUND;
+        let is_pool = |x: i32, z: i32| x.abs() <= 1 && z.abs() <= 1;
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+            for y in -5..=8 {
+                let block = match y {
+                    _ if y <= -depth => Block::Stone,
+                    _ if is_pool(x, z) && y <= 0 => Block::Water,
+                    _ if is_pool(x, z) => Block::Air,
+                    _ if y <= up => Block::Stone,
+                    _ if y == up + 1 && snow > 0 => Block::of_snow(snow, false),
+                    _ => Block::Air,
+                };
+                world.set(surface + IVec3::new(x, y, z), block);
+            }
+            if is_pool(x, z) {
+                world.set_fill(surface + IVec3::new(x, 0, z), Some(fill));
+            }
+        }
+        let y = if floats { f32::from(fill) / 16.0 - 0.6 } else { 1.0 - depth as f32 };
+        let mut player = Player::at(surface.as_vec3() + Vec3::new(0.5, y.max(1.0 - depth as f32), 0.5));
+        player.yaw = turns as f32 * std::f32::consts::FRAC_PI_2;
+        (0..300).any(|_| {
+            player.tick(world, &Input { walk: Vec2::Y, jump: true, ..Default::default() });
+            player.on_ground && player.pos.y >= (surface.y + up + 1) as f32
+        })
+    }
+
+    /// Only the player moves, so nothing depends on what else happens in a world.
+    #[test]
+    fn gets_out_of_water() {
+        let mut world = made::world(1, 2);
+        world.prepare(0, 0);
+        for (depth, turns, floats) in
+            (1..=4).flat_map(|d| (0..4).flat_map(move |t| [true, false].map(|floats| (d, t, floats))))
+        {
+            // As usual, and where the water is low.
+            for (fill, up, snow) in [(14, 0, 0), (14, 0, 6), (14, 1, 0), (14, 1, 6), (4, 0, 0), (4, 1, 0), (4, 1, 2)] {
+                let out = gets_out(&mut world, depth, fill, up, snow, turns, floats);
+                assert!(out, "depth {depth}, fill {fill}, up {up}, snow {snow}, turns {turns}, floats {floats}");
+            }
+            assert!(!gets_out(&mut world, depth, 14, 3, 0, turns, floats), "that's too high: depth {depth}");
+        }
+    }
+}

@@ -376,7 +376,7 @@ impl Area {
             // Elsewhere.
             Food::Branches | Food::Prey { .. } => 0.0,
             // Only near the player.
-            Food::Crops | Food::Stores | Food::Bait | Food::Player => 0.0,
+            Food::Crops | Food::Stores | Food::Bait | Food::MeatBait | Food::Player => 0.0,
         }
     }
 
@@ -556,6 +556,9 @@ impl Ecology {
     fn notice_edits(&mut self) {
         let edits = self.land.edits(self.edits);
         self.edits += edits.len();
+        for pos in edits.iter().collect::<HashSet<_>>() {
+            self.lodges.notice_edit(&self.land, *pos);
+        }
         let middle = |v: i32| (v * SIZE + SIZE / 2) as f32;
         let changed: HashSet<_> = edits.iter().map(|pos| area_of(Vec2::new(middle(pos.x), middle(pos.z)))).collect();
         for pos in changed {
@@ -811,6 +814,8 @@ impl Ecology {
                 // Under the ice.
                 eaten = self.lodges.eat(i, if r.food < 1.0 { needs * STORED_FEAST } else { needs });
             } else if !r.hibernating
+                // Without water, beavers starve.
+                && (r.kind != Kind::Beaver || lives_at(&self.land, r.kind, r.pos))
                 && let Some(area) = self.areas.get_mut(&area_of(r.pos))
             {
                 // Up to what it uses up meanwhile, and what it lacks.
@@ -981,10 +986,12 @@ impl Ecology {
                 let nearest = salmon.iter().copied().min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)));
                 to = nearest.filter(|s| s.distance(pos) < COMES_TO_FISH);
             }
+            // Where its water is gone, it looks for other.
+            let lost = kind == Kind::Beaver && !lives_at(&self.land, kind, pos);
             // The best of a few places, if it can be there.
             let mut places = [0; 3].map(|_| {
                 let way = Vec2::from_angle(self.random.between(0.0, std::f32::consts::TAU));
-                let strays = kind.needs_water() && self.random.next() < STRAYS;
+                let strays = kind.needs_water() && (self.random.next() < STRAYS || lost);
                 let next = match to {
                     _ if strays => pos + way * self.random.between(0.0, STRAYS_FAR),
                     Some(to) => pos + (to - pos).clamp_length_max(kind.roams()) + way * 5.0,

@@ -16,15 +16,19 @@ const LOB: f32 = 1.0;
 /// How far out it gets, and how far away from it the player can go until it comes out, in blocks.
 const CASTS: f32 = 20.0;
 const LENGTH: f32 = 24.0;
+/// How far a current carries it.
+const DRIFTS: f32 = 23.0;
 /// How far under its middle a current carries the float, in blocks.
 const DRAFT: f32 = 0.1;
 /// How far under the float the bait hangs, and how far over the bottom at least.
 const HANGS: f32 = 1.2;
 const OVER_BOTTOM: f32 = 0.4;
-/// How far fish see bait, even behind them, and how near they bite.
+/// How far fish see bait, even behind them, and how near they bite: at least, and of how wide they are,
+/// since big ones don't fit close to a bank.
 const SEES: f32 = 9.0;
 const NOTICES: f32 = 2.0;
 const BITES: f32 = 0.35;
+const BITES_OF_WIDTH: f32 = 0.9;
 /// How fast they swim to it, in blocks per second.
 const COMES: f32 = 1.5;
 /// Seconds from a bite until the bait is gone.
@@ -61,7 +65,8 @@ impl Item {
 impl Kind {
     /// Whether it bites at this.
     fn takes(self, bait: Item) -> bool {
-        self.eats(Food::Bait) && bait.is_bait()
+        let is_meat = matches!(bait, Item::Meat(..));
+        (self.eats(Food::Bait) && bait.is_bait()) || (self.eats(Food::MeatBait) && is_meat)
     }
 }
 
@@ -100,19 +105,21 @@ impl Line {
         let big = fish.gives()[0].1 > 0;
         let (_, at) = self.bait(world).filter(|(item, _)| big && fish.kind.takes(*item))?;
         let to = at - middle;
+        // A current may carry the bait along.
+        let drift = (self.pos - self.previous_pos).with_y(0.0) / TICK;
         if fish.bites {
-            return Some(to * 3.0);
+            return Some(to * 3.0 + drift);
         }
         let ahead = Vec3::new(fish.yaw.sin(), 0.0, -fish.yaw.cos());
         let seen = to.length() < NOTICES || (to.length() < SEES && to.dot(ahead) > 0.0);
         if self.bitten.is_some() || !seen || !is_clear(world, middle, at) {
             return None;
         }
-        if to.length() < BITES {
+        if to.length() < BITES.max(fish.size().0 * BITES_OF_WIDTH) {
             fish.bites = true;
             self.bitten = Some(0.0);
         }
-        Some((to * 3.0).clamp_length_max(COMES))
+        Some((to * 3.0).clamp_length_max(COMES) + drift)
     }
 
     /// Fly, float or lie there for a tick. Returns whether it just fell into water.
@@ -133,7 +140,9 @@ impl Line {
             for axis in [0, 2] {
                 let mut to = self.pos;
                 to[axis] += self.velocity[axis] * TICK;
-                if world.top_of_item_holder(to).is_none() {
+                // At the end of the line, it stays there.
+                let held = to.distance(eye) > DRIFTS.max(self.pos.distance(eye));
+                if !held && world.top_of_item_holder(to).is_none() {
                     self.pos = to;
                 }
             }
