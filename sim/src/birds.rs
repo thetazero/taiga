@@ -26,6 +26,8 @@ const FEEDS: (f32, f32) = (30.0, 90.0);
 pub(crate) const UNTIL_FLIGHT: f32 = 30.0;
 /// With this much food in it, it goes from tree to tree.
 const CONTENT: f32 = 0.9;
+/// How far its mother gets before a chick flies after her, in blocks.
+const LEFT_BEHIND: f32 = 12.0;
 /// Seconds between the calls of a bird.
 const CALLS: (f32, f32) = (10.0, 45.0);
 
@@ -86,7 +88,7 @@ impl Animal {
         let far = to.with_y(0.0).length();
         // In an arc.
         let aim = to + Vec3::Y * (far * 0.35).min(if self.kind == Kind::Eagle { 10.0 } else { 4.0 });
-        let speed = self.kind.speed().min(1.5 + to.length() * 1.5);
+        let speed = self.speed().min(1.5 + to.length() * 1.5);
         self.glide(world, aim.normalize_or_zero() * speed);
         self.flight = Some(Flight { time: flight.time + TICK, ..flight });
         if to.length() < 0.4 {
@@ -137,6 +139,29 @@ impl Sim {
             to = to.or_else(|| self.world.landing(bird.pos, from, !in_tree, random));
         }
         let Some(to) = to else { return false };
+        self.fly_to(bird, to, in_tree);
+        true
+    }
+
+    /// Fly to near a chick's mother, if there's a place. Returns whether there is.
+    fn fly_after(&mut self, bird: &mut Animal, mother: Vec3) -> bool {
+        let in_tree = self.world.is_aloft(mother);
+        let random = &mut self.animals.random;
+        let to = match bird.kind {
+            Kind::Owl => self.world.roost(bird.kind, mother, random),
+            _ => self.world.landing(mother, None, in_tree, random),
+        };
+        let Some(to) = to else { return false };
+        // Wherever that is, it doesn't follow at once again.
+        if to.distance(mother) >= bird.pos.distance(mother) {
+            return false;
+        }
+        self.fly_to(bird, to, in_tree);
+        true
+    }
+
+    fn fly_to(&mut self, bird: &mut Animal, to: Vec3, in_tree: bool) {
+        let random = &mut self.animals.random;
         bird.flight = Some(Flight { to, time: 0.0 });
         let (least, most) = if in_tree { SITS } else { FEEDS };
         bird.until_flight = random.between(least, most);
@@ -149,7 +174,6 @@ impl Sim {
         if bird.kind != Kind::Owl {
             self.make_noise(Sound::Wings, at);
         }
-        true
     }
 
     /// `noise` is how far off birds that are awake hear the player.
@@ -184,6 +208,12 @@ impl Sim {
             return self.tick_prey(bird, noise, wolves);
         }
         self.call(bird);
+        // After its mother, if she flew off.
+        if let Some(mother) = bird.strayed_from().filter(|m| m.distance(bird.pos) > LEFT_BEHIND)
+            && self.fly_after(bird, mother)
+        {
+            return;
+        }
         bird.until_flight -= TICK;
         let raptor = bird.kind.is_raptor();
         if raptor && !aloft {

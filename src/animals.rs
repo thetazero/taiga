@@ -449,22 +449,70 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
 
 /// How wide a bear is, of what's in `shape`: the thinnest, and the fattest. And how many sixteenths of a block its
 /// belly hangs down.
-const GIRTH: (f32, f32) = (0.62, 1.4);
+const BEAR_GIRTH: (f32, f32) = (0.62, 1.4);
+/// The same for others, whose belly doesn't.
+const GIRTH: (f32, f32) = (0.85, 1.2);
+/// How big the head of one that was just born is, for its size.
+const YOUNG_HEAD: f32 = 1.3;
 const BELLY: (f32, f32) = (-3.0, 3.5);
 /// How fat the thinnest is.
 const THIN: f32 = 0.2;
 
-/// How fat an animal looks, 0 to 1, if it's of a kind where that's seen.
-fn fatness(animal: &Animal) -> Option<f32> {
-    (animal.kind == Kind::Bear).then(|| ((animal.food - THIN) / (1.0 - THIN)).clamp(0.0, 1.0))
+/// How fat an animal looks, 0 to 1.
+fn fatness(animal: &Animal) -> f32 {
+    ((animal.food - THIN) / (1.0 - THIN)).clamp(0.0, 1.0)
+}
+
+/// How wide an animal is that's this fat, of what's in `shape`.
+fn girth(kind: Kind, fat: f32) -> f32 {
+    mix(if kind == Kind::Bear { BEAR_GIRTH } else { GIRTH }, fat)
+}
+
+/// Which of `shape` are the head. The first is most of it.
+fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
+    match kind {
+        Kind::Hare => 1..=4,
+        Kind::Rat => 2..=7,
+        Kind::Deer => 2..=6,
+        Kind::Chipmunk => 7..=13,
+        Kind::Grouse => 4..=7,
+        Kind::Jay => 2..=5,
+        Kind::Perch => 1..=2,
+        Kind::Wolf => 2..=8,
+        Kind::Bear => 5..=11,
+        Kind::Beaver => 3..=9,
+        Kind::Owl => 2..=11,
+        Kind::Eagle => 2..=6,
+    }
+}
+
+/// Part of a young animal's head, which is bigger for its size.
+fn enlarge(main: &Part, (min, max): ([f32; 3], [f32; 3]), by: f32) -> ([f32; 3], [f32; 3]) {
+    // From where it joins the body.
+    let from = [0.0, main.min[1], main.max[2]];
+    let bigger = |p: [f32; 3]| std::array::from_fn(|i| from[i] + (p[i] - from[i]) * by);
+    (bigger(min), bigger(max))
 }
 
 fn mix((from, to): (f32, f32), t: f32) -> f32 {
     from + (to - from) * t
 }
 
-/// A part of a bear's trunk, or another, as fat as it is.
-fn fatten(i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f32) -> ([f32; 3], [f32; 3]) {
+/// A part of an animal's trunk, or another, as fat as it is.
+fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f32) -> ([f32; 3], [f32; 3]) {
+    if kind != Kind::Bear {
+        let trunk = match kind {
+            Kind::Hare | Kind::Deer => i == 0,
+            Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle => i <= 1,
+            Kind::Beaver | Kind::Grouse => i <= 2,
+            Kind::Chipmunk => i <= 6,
+            Kind::Wolf => matches!(i, 0 | 1 | 11),
+            _ => matches!(i, 0 | 3 | 5 | 6),
+        };
+        let wider = if trunk { girth(kind, fat) } else { 1.0 };
+        (min[0], max[0]) = (min[0] * wider, max[0] * wider);
+        return (min, max);
+    }
     // The belly the most, and then the rump, the shoulders and the hump.
     let share = match i {
         0 => 1.0,
@@ -473,7 +521,7 @@ fn fatten(i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f32) -> ([f32
         2 => 0.4,
         _ => return (min, max),
     };
-    let wider = 1.0 + (mix(GIRTH, fat) - 1.0) * share;
+    let wider = 1.0 + (girth(kind, fat) - 1.0) * share;
     (min[0], max[0]) = (min[0] * wider, max[0] * wider);
     if i != 2 {
         min[1] -= mix(BELLY, fat) * share;
@@ -490,7 +538,7 @@ fn on_snow(sim: &Sim, pos: Vec3) -> f32 {
 
 /// How much of an animal is red, 0 to 1.
 fn redness(animal: &Animal) -> f32 {
-    let hurt = (1.0 - animal.health / animal.kind.health()).clamp(0.0, 1.0);
+    let hurt = (1.0 - animal.health / animal.life.health(animal.kind)).clamp(0.0, 1.0);
     (hurt * BLOODY).max(1.0 - animal.since_hit / FLASH)
 }
 
@@ -510,7 +558,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let roll = fallen * FRAC_PI_2;
     let fat = fatness(animal);
     let (half, middle) = trunk(animal.kind);
-    let half = half * fat.map_or(1.0, |fat| mix(GIRTH, fat));
+    let half = half * girth(animal.kind, fat);
+    let size = animal.life.size();
     let turn = Mat3::from_rotation_y(-animal.yaw);
     // Onto its side, with its middle staying over where it stood.
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
@@ -518,15 +567,17 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     // In the cell that its feet are in, even if they've sunk a bit.
     let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
     let ground = pos.with_y(on_snow(sim, pos));
-    pos += aside + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half / 16.0);
+    pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
     let level = turn * Mat3::from_rotation_z(roll * side);
     // An owl sits upright, but doesn't fly like that.
     let leans = if flying && animal.kind == Kind::Owl { OWL_LEANS } else { 0.0 };
     let turn = level * Mat3::from_rotation_x(-leans);
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
-    // The legs follow, less.
-    let (thick, aside) =
-        fat.map_or((thick, aside), |fat| (thick * mix((0.8, 1.1), fat), aside * mix((0.75, 1.2), fat)));
+    // A bear's legs follow, less.
+    let (thick, aside) = match animal.kind {
+        Kind::Bear => (thick * mix((0.8, 1.1), fat), aside * mix((0.75, 1.2), fat)),
+        _ => (thick, aside),
+    };
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
     let lying = animal.asleep && !animal.is_dead();
     let lower = if lying { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
@@ -537,10 +588,15 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     // A beaver's goes up and down while it walks or swims.
     let tail = Vec3::new(0.0, 2.0, TAIL) / 16.0;
     let flap = Mat3::from_rotation_x((animal.walked * 3.0).sin() * 0.12);
-    for (i, part) in parts.iter().enumerate() {
+    // Fawns have no antlers.
+    let shown = |i: &usize| !(animal.kind == Kind::Deer && animal.is_young() && (7..=12).contains(i));
+    let head = head(animal.kind);
+    let big_head = 1.0 + (YOUNG_HEAD - 1.0) * if animal.is_young() { (1.0 - size) / 0.55 } else { 0.0 };
+    for (i, part) in parts.iter().enumerate().filter(|(i, _)| shown(i)) {
         let place = if lying { asleep(animal.kind, i, part) } else { Some((part.min, part.max)) };
         let Some(place) = place else { continue };
-        let (min, max) = fat.map_or(place, |fat| fatten(i, place, fat));
+        let place = if head.contains(&i) && !lying { enlarge(&parts[*head.start()], place, big_head) } else { place };
+        let (min, max) = fatten(animal.kind, i, place, fat);
         let (bend, wag) = match animal.kind {
             Kind::Beaver if min[2] >= TAIL => (tail, flap),
             kind if kind.swims() && min[2] >= BENDS => (bend, wag),
@@ -596,15 +652,16 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let (min, max) = ([-thick / 2.0, -length, -thick / 2.0], [thick / 2.0, 0.5, thick / 2.0]);
         add_box(out, scale(min), scale(max), fur, light, |p| pos + turn * (hip + swung * p));
     }
-    let size = ((DYING - dead_for) / SHRINKS).clamp(0.0, 1.0);
+    let left = ((DYING - dead_for) / SHRINKS).clamp(0.0, 1.0);
     for vertex in &mut out[start..] {
+        vertex.pos = pos.lerp(vertex.pos.into(), size).to_array();
         // Fish are as cold as the water.
         if !animal.kind.swims() {
             vertex.level[3] = thermal::BODY;
         }
         vertex.level[2] = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
-        if size < 1.0 {
-            vertex.pos = ground.lerp(vertex.pos.into(), size).to_array();
+        if left < 1.0 {
+            vertex.pos = ground.lerp(vertex.pos.into(), left).to_array();
         }
     }
 }

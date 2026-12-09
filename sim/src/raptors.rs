@@ -90,7 +90,9 @@ impl Sim {
         prey: &[(usize, Vec3)],
     ) -> Option<usize> {
         bird.until_meal -= TICK;
-        let hunts = bird.food < PECKISH && bird.until_meal <= 0.0 && bird.fear <= 0.0 && is_out(bird.kind, self.time);
+        // The young are fed by their mother.
+        let hungry = bird.food < PECKISH && !bird.is_young();
+        let hunts = hungry && bird.until_meal <= 0.0 && bird.fear <= 0.0 && is_out(bird.kind, self.time);
         let quarry = if hunts { self.quarry(bird, prey) } else { None };
         let Some((i, at)) = quarry else {
             self.tick_bird(bird, noise, feared);
@@ -107,7 +109,7 @@ impl Sim {
         }
         bird.asleep = false;
         let to = at - bird.middle();
-        bird.glide(&self.world, to.normalize_or_zero() * bird.kind.speed());
+        bird.glide(&self.world, to.normalize_or_zero() * bird.speed());
         let strikes = to.length() < STRIKES;
         if strikes || bird.airborne > CHASES {
             bird.until_meal = RESTS;

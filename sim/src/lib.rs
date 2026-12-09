@@ -50,6 +50,7 @@ mod trees;
 pub mod vitals;
 pub mod water;
 pub mod world;
+pub mod young;
 
 pub use animals::{Animal, Animals};
 pub use block::Block;
@@ -427,9 +428,9 @@ impl Sim {
         let warm = std::iter::once(player).chain(torches);
         let warm = warm.map(|(pos, heat)| Warm { pos, heat, in_burrow: false });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
-            let pos = (a.pos + glam::Vec3::Y * a.kind.size().1 / 2.0).floor().as_ivec3();
+            let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
-            Warm { pos, heat: a.kind.heat(), in_burrow }
+            Warm { pos, heat: a.kind.heat() * a.life.size(), in_burrow }
         });
         warm.chain(animals).filter(|w| w.heat > 0.0)
     }
