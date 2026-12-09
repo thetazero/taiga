@@ -272,7 +272,8 @@ impl Sim {
             fish.fear = fish.fear.max(1.5);
         }
         let hears = fish.hears();
-        let hunters = others.iter().filter(|o| fish.kind.is_hunted_by(o.0) && o.2).map(|o| fish.pos - o.1);
+        let hunters =
+            others.iter().filter(|o| o.2 && o.0.preys_on(fish.kind, &fish.life).is_some()).map(|o| fish.pos - o.1);
         let nearest = hunters.min_by(|a, b| a.length().total_cmp(&b.length()));
         if let Some(from_hunter) = nearest.filter(|a| a.length() < FEARS_PIKE * hears) {
             fish.fear = fish.fear.max(1.5);

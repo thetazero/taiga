@@ -2,6 +2,7 @@
 
 use super::{Eggs, Food, Hours, Site, Species};
 use crate::animals::Kind;
+use crate::young::Life;
 use std::fmt::Write;
 
 const HEAD: [&str; 6] = ["Animal", "Eats", "Eaten by", "Young", "Lives, at most", "Faked"];
@@ -39,19 +40,25 @@ impl Food {
 }
 
 /// Who eats an animal.
-fn eaters(kind: Kind) -> Vec<&'static str> {
+fn eaters(kind: Kind) -> Vec<String> {
     let you = match (kind.has_meat(), kind.nests().is_some()) {
         (true, true) => Some("you (its eggs too)"),
         (true, false) => Some("you"),
         (false, true) => Some("you (its eggs)"),
         (false, false) => None,
     };
-    let hunters = Kind::ALL.into_iter().filter(|h| kind.is_hunted_by(*h)).map(Kind::name);
-    hunters.chain(you).collect()
+    let hunters = Kind::ALL.into_iter().filter(|h| kind.is_hunted_by(*h)).map(|hunter| {
+        let only_young = hunter.preys_on(kind, &Life::default()).is_none();
+        format!("{}{}", hunter.name(), if only_young { " (young)" } else { "" })
+    });
+    hunters.chain(you.map(String::from)).collect()
 }
 
 fn eats(species: &Species) -> String {
-    let marked = |f: &Food| format!("{}{}", f.name(), if f.is_fake() { "*" } else { "" });
+    let marked = |f: &Food| match f {
+        Food::Prey { only_young: true, .. } => format!("young {}", f.name()),
+        _ => format!("{}{}", f.name(), if f.is_fake() { "*" } else { "" }),
+    };
     let mut all = species.eats.iter().map(marked).collect::<Vec<_>>().join(", ");
     match species.hunts.as_ref().map(|h| h.hours) {
         Some(Hours::Day) => all += " (by day)",

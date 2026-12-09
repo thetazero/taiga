@@ -84,26 +84,38 @@ fn fish_can_be_speared_and_eaten() {
     }
 }
 
-/// A pike, and perch near it. Returns how many of those are left after a while, and how fed the pike is.
-fn hunt(food: f32) -> (usize, f32) {
+/// A pike, and two other fish near it. Returns how many of those are left after a while, and how fed the pike is.
+fn hunt(food: f32, kind: Kind, young: bool) -> (usize, f32) {
     let (mut sim, feet) = lake(DAYTIME);
     add_kind(&mut sim, Kind::Pike, feet, [0.0, -2.0, 12.0]);
     sim.animals.all[0].food = food;
     for x in [-1.0, 1.0] {
-        add(&mut sim, feet, [x, -2.0, 20.0]);
+        add_kind(&mut sim, kind, feet, [x, -2.0, 20.0]);
+        let fish = sim.animals.all.last_mut().unwrap();
+        if young {
+            fish.life.age = 0.0;
+            fish.health = fish.life.health(kind);
+        }
     }
     wait(&mut sim, 15);
     let pike = sim.animals.all.iter().find(|a| a.kind == Kind::Pike).unwrap();
     // It leaves nothing.
     assert!(sim.drops.is_empty() && is_wet(&sim, pike));
-    (sim.animals.all.iter().filter(|a| a.kind == Kind::Perch).count(), pike.food)
+    (sim.animals.all.iter().filter(|a| a.kind == kind).count(), pike.food)
 }
 
 #[test]
-fn hungry_pike_hunt_perch() {
-    let (left, food) = hunt(0.2);
-    assert!(left < 2 && food > 0.5, "{left} {food}");
-    assert_eq!(hunt(0.95), (2, 0.95));
+fn hungry_pike_hunt_perch_and_young_salmon() {
+    for (kind, young) in [(Kind::Perch, false), (Kind::Salmon, true)] {
+        let (left, food) = hunt(0.2, kind, young);
+        assert!(left < 2 && food > 0.5, "{kind:?} {left} {food}");
+        assert_eq!(hunt(0.95, kind, young), (2, 0.95));
+    }
+}
+
+#[test]
+fn pike_leave_grown_salmon_alone() {
+    assert_eq!(hunt(0.2, Kind::Salmon, false), (2, 0.2));
 }
 
 #[test]
