@@ -57,7 +57,7 @@ fn look_at(sim: &mut Sim, p: IVec3) {
 
 #[test]
 fn nests_far_away_are_there_when_the_player_comes() {
-    for kind in [Kind::Grouse, Kind::Jay, Kind::Songbird, Kind::Eagle] {
+    for kind in [Kind::Grouse, Kind::Jay, Kind::Songbird, Kind::Eagle, Kind::Owl] {
         let (sim, p) = at_nest(kind, 3);
         assert_eq!(sim.world.at(p), Some(Block::Nest3), "{kind:?}");
         let on = sim.world.at(p - IVec3::Y).unwrap();

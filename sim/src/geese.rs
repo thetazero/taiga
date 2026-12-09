@@ -188,22 +188,26 @@ impl Sim {
         let hears = goose.hears();
         let player = self.player.pos;
         let wolf = wolves.iter().copied().find(|w| w.distance(goose.pos) < FEARS_WOLF * hears);
-        if wolf.is_some() || player.distance(goose.pos) < noise * hears * goose.kind.wary() {
+        let heard = player.distance(goose.pos) < noise * hears * goose.kind.wary();
+        if wolf.is_some() || heard {
             goose.fear = goose.fear.max(2.0);
         }
         goose.fear -= TICK;
+        if heard || goose.fear <= 0.0 {
+            goose.warned_of = None;
+        }
         goose.until_flight -= TICK;
         let tired = goose.food > RESTLESS && goose.kind.sleeps(self.hour(), goose.habit);
         let random = &mut self.animals.random;
         if goose.fear > 0.0 {
             goose.asleep = false;
-            let from = wolf.unwrap_or(player);
+            let from = wolf.or(goose.warned_of).unwrap_or(player);
             if goose.until_flight <= 0.0 && !goose.is_chick() {
                 goose.until_flight = 3.0;
                 let water = self.world.water_to_land_on(goose.pos, from, || random.next());
                 if let Some(to) = water.or_else(|| self.world.landing(goose.pos, Some(from), false, random)) {
                     goose.flight = Some(Flight::to(to));
-                    goose.fear = 0.0;
+                    (goose.fear, goose.warned_of) = (0.0, None);
                     goose.climb_out(&self.world);
                     goose.velocity.y = 3.0;
                     self.make_noise(Sound::Wings, goose.pos);
