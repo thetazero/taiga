@@ -472,7 +472,7 @@ impl Inventory {
     }
 
     /// Let food go bad for a while.
-    pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) {
+    pub fn spoil(&mut self, temperature: f32, dt: f32) {
         let mut bad = Vec::new();
         for (&item, pile) in &mut self.food {
             pile.spoil(item, temperature, dt);
