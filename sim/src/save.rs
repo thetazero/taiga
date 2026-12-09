@@ -252,6 +252,9 @@ impl Sim {
                 line(format_args!("fill {} {} {} {fill}", p.x, p.y, p.z));
             }
         }
+        for p in &self.world.courses.altered {
+            line(format_args!("altered {} {}", p.x, p.y));
+        }
         // So that a file that was cut short is noticed.
         line(format_args!("end"));
         out
@@ -351,6 +354,10 @@ impl Sim {
                 let (x, z) = rest.split_once(' ')?;
                 let marks = if kind == "died" { &mut self.deaths } else { &mut self.waypoints };
                 marks.push(IVec2::new(x.parse().ok()?, z.parse().ok()?));
+            }
+            "altered" => {
+                let (x, z) = rest.split_once(' ')?;
+                self.world.courses.alter(IVec2::new(x.parse().ok()?, z.parse().ok()?), self.time);
             }
             "dead" => {
                 self.vitals.health = 0.0;

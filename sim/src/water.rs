@@ -26,6 +26,8 @@ const STEP: f32 = STEP_TICKS as f32 * TICK;
 /// Steps between changing blocks, and between looking for chunks that have come near.
 const SHOW_STEPS: u32 = 4;
 const LOOK_STEPS: u32 = 10;
+/// And between looking at what rivers do farther off.
+const COURSE_STEPS: u32 = 20;
 /// And between looking at it from afar.
 const SURVEY_STEPS: u32 = 200;
 /// How many blocks of water a second a part is: what a small spring gives.
@@ -70,13 +72,13 @@ impl Block {
     }
 
     /// Whether water goes through it.
-    fn lets_water_by(self) -> bool {
+    pub(crate) fn lets_water_by(self) -> bool {
         !self.is_solid() || self.is_ice()
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     /// Its water comes and goes.
     Free,
     /// It's a big lake.
@@ -85,14 +87,14 @@ enum Kind {
     Edge,
 }
 
-struct Pool {
+pub(crate) struct Pool {
     column: IVec2,
-    kind: Kind,
+    pub(crate) kind: Kind,
     /// The y of its lowest cell, and of what's over its highest.
     floor: i32,
     ceiling: i32,
     /// How deep it is. If that's more than there's room for, it's under pressure.
-    water: f32,
+    pub(crate) water: f32,
     links: Vec<u32>,
     /// How many of its cells are seen to have water in them, and how full the topmost is.
     cells: i32,
@@ -101,7 +103,7 @@ struct Pool {
     surrounded: bool,
     /// How fast it goes along x and z, how much goes through, and how white it is, 0 to 1. Evened out over time.
     velocity: Vec2,
-    through: f32,
+    pub(crate) through: f32,
     white: f32,
     /// What leaves it, in this step.
     leaves: f32,
@@ -113,7 +115,7 @@ impl Pool {
     }
 
     /// How high the water stands.
-    fn level(&self) -> f32 {
+    pub(crate) fn level(&self) -> f32 {
         let (floor, room) = (self.floor as f32, self.room());
         if self.water > room { floor + room + (self.water - room) * PRESSURE } else { floor + self.water }
     }
@@ -148,12 +150,12 @@ enum Source {
 #[derive(Default)]
 pub(crate) struct Flow {
     /// Those whose `floor` is `i32::MAX` are gone, and so are links whose ends are `NONE`.
-    pools: Vec<Pool>,
+    pub(crate) pools: Vec<Pool>,
     links: Vec<Link>,
     unused_pools: Vec<u32>,
     unused_links: Vec<u32>,
     columns: HashMap<IVec2, Vec<u32>>,
-    near: HashSet<ChunkPos>,
+    pub(crate) near: HashSet<ChunkPos>,
     center: Option<ChunkPos>,
     sources: Vec<Source>,
     /// Where rivers are just past what's near, and whether they come in.
@@ -161,8 +163,10 @@ pub(crate) struct Flow {
     steps: u32,
     /// Where something was changed that may let water by, or hold it, and whether water was put there.
     pub touched: Vec<(IVec3, bool)>,
+    /// Where land was, rather than snow or a tree.
+    altered: Vec<IVec3>,
     /// Whether it's the water itself that's changing blocks.
-    busy: bool,
+    pub(crate) busy: bool,
     /// Chunks where it has, which `Land` is yet to be told about.
     unsurveyed: HashSet<ChunkPos>,
 }
@@ -201,11 +205,11 @@ impl Flow {
         self.busy
     }
 
-    fn pools_in(&self, column: IVec2) -> &[u32] {
+    pub(crate) fn pools_in(&self, column: IVec2) -> &[u32] {
         self.columns.get(&column).map_or(&[], |pools| pools)
     }
 
-    fn pool_at(&self, p: IVec3) -> Option<u32> {
+    pub(crate) fn pool_at(&self, p: IVec3) -> Option<u32> {
         self.pools_in(IVec2::new(p.x, p.z)).iter().copied().find(|&i| self.pools[i as usize].has(p.y))
     }
 
@@ -365,6 +369,13 @@ impl Flow {
         }
     }
 
+    /// Whether there's water that's not a big lake's close to a cell.
+    fn is_by_water(&self, p: IVec3) -> bool {
+        let around = (-3..=3).flat_map(|x| (-3..=3).map(move |z| IVec2::new(p.x + x, p.z + z)));
+        let mut pools = around.flat_map(|c| self.pools_in(c)).map(|&i| &self.pools[i as usize]);
+        pools.any(|pool| pool.kind == Kind::Free && pool.water > FILM)
+    }
+
     fn white(pool: &Pool) -> f32 {
         let fast = (pool.velocity.length() - WHITE.0) / (WHITE.1 - WHITE.0);
         pool.white.max(fast).clamp(0.0, 1.0)
@@ -394,6 +405,10 @@ impl World {
         let poured = after.is_wet() && !before.is_wet();
         if poured || before.lets_water_by() != after.lets_water_by() {
             self.flow.touched.push((p, poured));
+        }
+        let passing = |b: Block| b.is_snow() || b.is_leaves();
+        if before.lets_water_by() != after.lets_water_by() && !passing(before) && !passing(after) {
+            self.flow.altered.push(p);
         }
         if !after.is_wet() {
             self.set_fill(p, None);
@@ -481,6 +496,11 @@ impl World {
         if flow.center != Some(center) || flow.steps.is_multiple_of(LOOK_STEPS) {
             self.come_near(&mut flow, center);
         }
+        for p in std::mem::take(&mut flow.altered) {
+            if flow.is_by_water(p) {
+                self.courses.alter(IVec2::new(p.x, p.z), self.time);
+            }
+        }
         for (p, poured) in std::mem::take(&mut flow.touched) {
             self.change_column(&mut flow, p, poured);
         }
@@ -497,7 +517,13 @@ impl World {
         if flow.steps.is_multiple_of(SURVEY_STEPS) {
             self.unsurveyed.extend(flow.unsurveyed.drain());
         }
+        let steps = flow.steps;
         self.flow = flow;
+        if steps.is_multiple_of(COURSE_STEPS) && self.tick_courses() {
+            let mut flow = std::mem::take(&mut self.flow);
+            self.find_sources(&mut flow);
+            self.flow = flow;
+        }
     }
 
     /// Catch up with which chunks are near.
@@ -516,7 +542,11 @@ impl World {
         // Everything that's left, and what was past the edge, which may not be it anymore.
         let is_old = |c: &IVec2| !flow.near.contains(&chunk_of(*c)) || !before.contains(&chunk_of(*c));
         for column in flow.columns.keys().copied().filter(is_old).collect::<Vec<_>>() {
-            flow.remove(column);
+            for pool in flow.remove(column) {
+                if pool.kind == Kind::Free && pool.cells > 0 {
+                    self.courses.leave(IVec3::new(column.x, pool.floor, column.y), self.time);
+                }
+            }
         }
         for pool in flow.pools.iter_mut().filter(|p| p.kind == Kind::Free) {
             pool.surrounded = false;
@@ -569,7 +599,7 @@ impl World {
     }
 
     /// Where water comes from, and where rivers cross into what's near, or out of it.
-    fn find_sources(&self, flow: &mut Flow) {
+    pub(crate) fn find_sources(&self, flow: &mut Flow) {
         flow.sources.clear();
         flow.crossings.clear();
         let Some(center) = flow.center else { return };
@@ -582,18 +612,28 @@ impl World {
             }
         }
         for run in rivers::runs_near(self.seed(), x, z, (NEAR + 1) * SIZE) {
+            let flows = self.courses.flow(run.from, run.to).unwrap_or(run.flow as f32);
             match (is_near(run.from), is_near(run.to)) {
-                (false, true) => {
+                (false, true) if flows > 0.0 => {
                     let (x, z) = (run.to.x.floor() as i32, run.to.y.floor() as i32);
                     // Land that an older version made may not have this river.
                     if self.land.is_wet(x, z) {
                         let at = IVec3::new(x, self.land.level(x, z), z);
-                        flow.sources.push(Source::River(at, run.flow as f32 * PART));
+                        flow.sources.push(Source::River(at, flows * PART));
                     }
                     flow.crossings.push((run.from, true));
                 }
                 (true, false) => flow.crossings.push((run.to, false)),
                 _ => {}
+            }
+        }
+        for (from, to, flows) in self.courses.crossings(is_near) {
+            let middle = |p: IVec3| Vec2::new(p.x as f32 + 0.5, p.z as f32 + 0.5);
+            if is_near(middle(to)) {
+                flow.sources.push(Source::River(to, flows * PART));
+                flow.crossings.push((middle(from), true));
+            } else {
+                flow.crossings.push((middle(to), false));
             }
         }
         // In the same order each time.
@@ -688,14 +728,14 @@ impl World {
                 _ if chunk.is_lake(x, z) && top.is_some_and(|y| y <= WATER_LEVEL) => Kind::Lake,
                 _ => Kind::Free,
             };
-            if kind == Kind::Edge && cells == 0 {
-                continue;
-            }
             let fill = top.map_or(0.0, |y| self.fill(IVec3::new(column.x, y, column.y)));
             // Rivers that nothing has happened to are about this full.
             let is_usual = top.is_some_and(|y| !self.has_fill(IVec3::new(column.x, y, column.y)));
             let seen = (cells - 1).max(0) as f32 + if is_usual { USUAL } else { fill };
+            // Past the edge, a pond takes only what's too much for it.
+            let pond = self.courses.in_pond(column).filter(|_| kind == Kind::Edge);
             let water = match (kind, old) {
+                _ if pond.is_some() => seen.max(pond.unwrap_or_default() - floor as f32).min((y - floor) as f32),
                 (Kind::Lake, _) => (WATER_LEVEL - floor) as f32 + FULL,
                 (Kind::Free, Some(old)) => {
                     let within = |&(from, to): &(f32, f32)| (to.min(y as f32) - from.max(floor as f32)).max(0.0);
@@ -759,6 +799,23 @@ impl World {
         let was = merged(was);
         let lost = self.make_column(flow, column, known.then_some(&was));
         let here = flow.pools_in(column).to_vec();
+        for &i in &here {
+            let pool = &mut flow.pools[i as usize];
+            if pool.kind != Kind::Free {
+                continue;
+            }
+            // What was held up by what's gone comes down.
+            let wet = |y: &i32| self.at(IVec3::new(p.x, *y, p.z)).is_some_and(Block::is_wet);
+            let cells = (pool.floor..pool.ceiling).take_while(wet).count() as i32;
+            let hanging: Vec<i32> = (pool.floor + cells..pool.ceiling).filter(wet).collect();
+            if !hanging.is_empty() {
+                (pool.cells, pool.fill) = (cells, 0);
+                for y in hanging {
+                    self.set_fill(IVec3::new(p.x, y, p.z), None);
+                    self.set(IVec3::new(p.x, y, p.z), Block::Air);
+                }
+            }
+        }
         for &i in &here {
             let pool = &flow.pools[i as usize];
             if pool.kind == Kind::Lake {

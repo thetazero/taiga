@@ -1,4 +1,5 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
@@ -57,6 +58,8 @@ pub struct World {
     pub(crate) fills: HashMap<ChunkPos, HashMap<IVec3, u8>>,
     /// The water near the player.
     pub(crate) flow: Flow,
+    /// And what rivers do farther off, where land was changed.
+    pub(crate) courses: Courses,
     /// What's been cut out of trees that still stand.
     pub(crate) notches: HashMap<IVec3, Notch>,
     /// Where something may not be held up anymore.
@@ -86,7 +89,7 @@ pub struct Change {
 }
 
 /// A freshly generated chunk as the player left it.
-fn changed(mut chunk: Chunk, changes: Option<&HashMap<IVec3, Block>>) -> Chunk {
+pub(crate) fn changed(mut chunk: Chunk, changes: Option<&HashMap<IVec3, Block>>) -> Chunk {
     for (p, block) in changes.into_iter().flatten() {
         chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), *block);
     }
@@ -159,6 +162,7 @@ impl World {
             air_over_water: HashMap::default(),
             fills: HashMap::default(),
             flow: Flow::default(),
+            courses: Courses::default(),
             notches: HashMap::default(),
             disturbed: HashSet::default(),
             stored: HashMap::default(),
@@ -448,7 +452,11 @@ impl World {
     pub fn is_settled(&self) -> bool {
         // Until it's first streamed, nothing is wanted yet.
         let asked = self.center.is_some() && self.wanted.is_empty();
-        asked && self.pending.is_empty() && self.unsurveyed.is_empty() && self.behind().next().is_none()
+        asked
+            && self.pending.is_empty()
+            && self.unsurveyed.is_empty()
+            && self.behind().next().is_none()
+            && self.courses.is_settled(&self.flow)
     }
 
     /// Load the chunks around a column right now, and return where to stand in it.

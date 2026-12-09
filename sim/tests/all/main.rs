@@ -14,6 +14,7 @@ mod crates;
 mod drops;
 mod early_game;
 mod falling;
+mod far_water;
 mod fish;
 mod flowing;
 mod food;
