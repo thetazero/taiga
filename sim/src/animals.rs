@@ -74,6 +74,10 @@ const GROWLS: f32 = 18.0;
 /// Seconds between growls of a wolf, and between howls: the least and the most.
 const GROWL_INTERVAL: (f32, f32) = (2.5, 6.0);
 const HOWL_INTERVAL: (f32, f32) = (12.0, 30.0);
+/// About how many seconds pass between huffs of a bear, grunts of a deer, and its calls in autumn.
+const HUFFS: f32 = 15.0;
+const GRUNTS: f32 = 40.0;
+const BELLOWS: f32 = 45.0;
 /// How far a wolf gets with a step that's heard, in blocks.
 const WOLF_STRIDE: f32 = 1.5;
 /// Seconds between the sounds of a wolf gnawing.
@@ -384,6 +388,8 @@ pub struct Animal {
     pub(crate) until_fell: f32,
     /// Seconds until a wolf howls or growls, or a bird calls.
     pub(crate) until_voice: f32,
+    /// Whether it has been heard since it was scared.
+    alarmed: bool,
 }
 
 impl Animal {
@@ -437,6 +443,7 @@ impl Animal {
             } else {
                 0.0
             },
+            alarmed: false,
         }
     }
 
@@ -927,6 +934,9 @@ impl Sim {
         if wolf.is_some() || heard {
             animal.fear = animal.fear.max(3.0);
         }
+        if animal.kind == Kind::Deer {
+            self.alarm(animal, Sound::Bark, true);
+        }
         animal.fear -= TICK;
         // It runs from the player once it notices them itself.
         if heard || animal.fear <= 0.0 {
@@ -939,6 +949,11 @@ impl Sim {
             return animal.step(&self.world, wanted, true);
         }
         animal.asleep = false;
+        if animal.kind == Kind::Deer && animal.fear <= 0.0 {
+            let autumn = season(self.time) == Season::Autumn;
+            let (sound, every) = if autumn { (Sound::Bellow, BELLOWS) } else { (Sound::Grunt, GRUNTS) };
+            self.speak_idly(animal, sound, every);
+        }
         let speed = if animal.fear > 0.0 { animal.speed() } else { 1.5 };
         let leaving = self.turn_out(animal, speed);
         let follows = if animal.fear <= 0.0 && leaving.is_none() { animal.follow() } else { None };
@@ -1214,6 +1229,9 @@ impl Sim {
                 return None;
             }
         }
+        if !bear.asleep && !bear.hibernating {
+            self.speak_idly(bear, Sound::Huff, HUFFS);
+        }
         // Otherwise it lives like prey that fears nothing.
         bear.fear = 0.0;
         self.tick_prey(bear, 0.0, &[]);
@@ -1303,10 +1321,29 @@ impl Sim {
         if wolf.until_voice > 0.0 {
             return;
         }
-        let near = distance < GROWLS || wolf.kind == Kind::Bear;
-        let (sound, (least, most)) = if near { (Sound::Growl, GROWL_INTERVAL) } else { (Sound::Howl, HOWL_INTERVAL) };
+        let (sound, (least, most)) = match wolf.kind {
+            Kind::Bear => (Sound::BearGrowl, GROWL_INTERVAL),
+            _ if distance < GROWLS => (Sound::Growl, GROWL_INTERVAL),
+            _ => (Sound::Howl, HOWL_INTERVAL),
+        };
         wolf.until_voice = self.animals.voices.between(least, most);
         self.make_noise(sound, wolf.middle());
+    }
+
+    /// Now and then, apart from when it would speak to the player.
+    fn speak_idly(&mut self, animal: &Animal, sound: Sound, every: f32) {
+        if self.animals.voices.next() < TICK / every {
+            self.make_noise(sound, animal.middle());
+        }
+    }
+
+    /// Once each time it's scared, as soon as it can.
+    pub(crate) fn alarm(&mut self, animal: &mut Animal, sound: Sound, can: bool) {
+        if animal.fear > 0.0 && can && !animal.alarmed {
+            self.make_noise(sound, animal.middle());
+            animal.alarmed = true;
+        }
+        animal.alarmed &= animal.fear > 0.0;
     }
 
     /// Bite the player, if they're in reach. Returns whether they were.
@@ -1387,7 +1424,7 @@ impl Sim {
         self.make_noise(Sound::Strike, at);
         match kind {
             Kind::Wolf => self.make_noise(Sound::Yelp, at),
-            Kind::Bear => self.make_noise(Sound::Growl, at),
+            Kind::Bear => self.make_noise(Sound::BearGrowl, at),
             _ => {}
         }
     }

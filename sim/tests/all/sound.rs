@@ -87,6 +87,36 @@ fn wolves_and_fights() {
     assert_eq!(count(Sound::Strike), count(Sound::Yelp));
 }
 
+/// What's heard, and where, while an animal lives its life for some time.
+fn hear_animal(sim: &mut Sim, seconds: u32) -> Vec<(Sound, f32)> {
+    let mut heard = Vec::new();
+    for _ in 0..seconds * 60 {
+        (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
+        sim.tick(&Input::default());
+        let at = sim.animals.all[0].pos;
+        heard.extend(sim.noises.iter().map(|n| (n.sound, n.at.distance(at))));
+    }
+    heard
+}
+
+#[test]
+fn bears_and_deer_are_heard_from_where_they_are() {
+    // A bear far off, one that warns, a deer in summer and in autumn, and one that's scared.
+    for (kind, far, day, sound) in [
+        (Kind::Bear, 13.5, 0.5, Sound::Huff),
+        (Kind::Bear, 9.0, 0.5, Sound::BearGrowl),
+        (Kind::Deer, 13.0, 0.5, Sound::Grunt),
+        (Kind::Deer, 13.0, 4.5, Sound::Bellow),
+        (Kind::Deer, 4.0, 0.5, Sound::Bark),
+    ] {
+        let (mut sim, feet) = flat(Block::Dirt);
+        sim.time = day * DAY;
+        sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::new(0.5, 0.0, -far)));
+        let heard = (0..300).find_map(|_| hear_animal(&mut sim, 1).into_iter().find(|h| h.0 == sound));
+        assert!(heard.is_some_and(|h| h.1 < 2.0), "{sound:?}: {heard:?}");
+    }
+}
+
 #[test]
 fn rocks_and_sticks_are_picked_up_at_once() {
     let taken = [(Block::Pebbles, Item::Rock, Material::Stone), (Block::Sticks, Item::Stick, Material::Wood)];
