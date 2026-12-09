@@ -145,7 +145,7 @@ impl Lying {
                 let model = Model::of(item);
                 Lying::Stacked { row, high: 2, deep: row, size: model.size * each / model.longest }
             }
-            Item::Hatchet | Item::Pick | Item::Shovel | Item::Hoe | Item::Spear | Item::Stick => {
+            Item::Hatchet | Item::Pick | Item::Shovel | Item::Hoe | Item::Spear | Item::FishingRod | Item::Stick => {
                 Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) }
             }
             // They fill their picture to its corners.

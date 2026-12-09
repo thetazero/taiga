@@ -21,6 +21,8 @@ pub enum Item {
     /// To till the ground with, for sowing.
     Hoe,
     Spear,
+    /// Cast, it has a `Line`.
+    FishingRod,
     /// Put down, it's a `Sled`.
     Sled,
     Meat(Meat, Cure),
@@ -68,6 +70,7 @@ impl Item {
             Item::Shovel => "stone shovel",
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
+            Item::FishingRod => "fishing rod",
             Item::Sled => "sled",
             Item::Meat(meat, cure) => meat.name(cure),
             Item::SmokedMushroom => "smoked mushroom",
@@ -113,6 +116,7 @@ impl Item {
             Item::Shovel,
             Item::Hoe,
             Item::Spear,
+            Item::FishingRod,
             Item::Sled,
             Item::SmokedMushroom,
             Item::DriedMushroom,
@@ -148,7 +152,7 @@ impl Item {
     /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
     pub fn is_single(self) -> bool {
         let is_tool = matches!(self, Item::Hatchet | Item::Pick | Item::Shovel | Item::Hoe | Item::Spear);
-        is_tool || self.worn_in().is_some()
+        is_tool || self == Item::FishingRod || self.worn_in().is_some()
     }
 
     /// The slot that it's worn in, if it's clothes.
@@ -182,6 +186,8 @@ impl Item {
             Item::Shovel => Some(200),
             Item::Hoe => Some(60),
             Item::Spear => Some(30),
+            // In fish.
+            Item::FishingRod => Some(30),
             // In seconds in the cold: 2.5 days.
             _ if self.worn_in().is_some() => Some(2400),
             // In seconds.
@@ -819,6 +825,7 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(Item::BirchBark, 1), (Item::Stick, 1)] },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(Item::Stick, 3), (Item::Rock, 1)] },
+    Recipe { group: Group::Tools, makes: (Item::FishingRod, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 4)] },
     Recipe { group: Group::Tools, makes: (Item::Sled, 1), needs: &[(PLANKS, 4), (Item::Stick, 6), (Item::Fiber, 6)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },

@@ -32,6 +32,7 @@ impl Item {
             Item::Hatchet | Item::Shovel | Item::Hoe => 0.7,
             Item::Pick => 1.3,
             Item::Spear => 0.5,
+            Item::FishingRod => 0.15,
             Item::Sled => 5.0,
             Item::Hide | Item::Fur | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
             Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,

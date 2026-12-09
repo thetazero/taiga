@@ -34,6 +34,10 @@ pub enum Sound {
     Door,
     /// A spear is thrown.
     Throw,
+    /// The float of a fishing line falls into water, or comes out.
+    Plop,
+    /// A fish pulls it down.
+    Dip,
     /// An animal is hit.
     Strike,
     /// The player is.

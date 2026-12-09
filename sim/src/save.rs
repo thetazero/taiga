@@ -59,7 +59,9 @@ impl Sim {
         for (i, uses) in self.inventory.worn().iter().enumerate().filter(|(_, uses)| **uses > 0) {
             line(format_args!("worn_slot {i} {uses}"));
         }
-        for (item, b) in self.inventory.spilled() {
+        // What's on a fishing line too.
+        let on_line = self.line.as_ref().and_then(|line| line.on.as_ref());
+        for (item, b) in self.inventory.spilled().iter().chain(on_line) {
             line(format_args!("dropped {} {} {} {} {} {}", p.pos.x, p.pos.y, p.pos.z, b.rot, b.count, item.name()));
         }
         for (item, b) in self.inventory.old_food() {

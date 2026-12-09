@@ -15,6 +15,7 @@ mod drops;
 pub mod ecology;
 pub mod felled;
 mod fish;
+pub mod fishing;
 pub mod food;
 pub mod forage;
 pub mod generate;
@@ -55,6 +56,7 @@ pub use climate::{Season, Weather};
 pub use crops::Crop;
 pub use drops::Drop;
 pub use felled::{FallingTree, Notch};
+pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
@@ -113,6 +115,8 @@ pub struct Sim {
     /// What's in the crates and on the racks that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,
     pub sleds: Vec<Sled>,
+    /// The line of the fishing rod, while it's cast.
+    pub line: Option<Line>,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
     /// Trees that were felled and aren't items yet.
@@ -176,6 +180,7 @@ impl Sim {
             crops: HashMap::default(),
             crates: HashMap::default(),
             sleds: Vec::new(),
+            line: None,
             drops: Vec::new(),
             falling_trees: Vec::new(),
             falling_blocks: Vec::new(),
@@ -244,6 +249,7 @@ impl Sim {
         if self.sleep.is_none() {
             self.use_hands(input);
         }
+        self.tick_fishing();
         self.tick_animals(input);
         self.tick_falling_trees();
         let crushed = self.tick_structures();
@@ -328,6 +334,7 @@ impl Sim {
         self.animals.hold_still();
         self.hands.hold_still();
         self.sleds.iter_mut().for_each(Sled::hold_still);
+        self.line.iter_mut().for_each(Line::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
         self.falling_trees.iter_mut().for_each(FallingTree::hold_still);
         self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
@@ -423,6 +430,7 @@ impl Sim {
     /// After dying: drop everything there, and start again in the same world, at the same time, by the bed if
     /// there is one.
     pub fn respawn(&mut self) {
+        self.take_in_line();
         self.drop_inventory();
         let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn());
         self.player = Player::at(pos);
