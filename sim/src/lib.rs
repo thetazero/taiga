@@ -34,6 +34,7 @@ pub mod lodges;
 pub mod noise;
 mod paths;
 pub mod player;
+mod ravens;
 pub mod rivers;
 pub mod saplings;
 mod save;

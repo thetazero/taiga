@@ -303,6 +303,10 @@ impl Sim {
         sim.world.survey(usize::MAX);
         sim.world.unsurveyed.extend(later);
         sim.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
+        let ravens = sim.animals.all.iter().map(|a| a.kind).chain(sim.animals.ecology.roamers.iter().map(|r| r.kind));
+        if !ravens.into_iter().any(|kind| kind == Kind::Raven) {
+            sim.animals.ecology.add_ravens();
+        }
         sim.show_lodges(false);
         sim.world.forage.shares = sim.animals.ecology.eaten();
         // Older versions didn't save this.

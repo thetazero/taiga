@@ -91,6 +91,8 @@ pub struct Options {
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit.
     animals: Vec<(Kind, [f32; 5])>,
+    /// What lies on the ground, and where.
+    drops: Vec<(Item, f32, f32)>,
     /// How well fed those are, and one in a burrow, 0 to 1.
     animals_fed: Option<f32>,
     /// Whether those are asleep.
@@ -151,6 +153,13 @@ impl Options {
                             _ => return None,
                         };
                         options.animals.push((Kind::named(kind)?, numbers));
+                    }
+                }
+                "--drop" => {
+                    for drop in value.split(';') {
+                        let (item, at) = drop.split_once(',')?;
+                        let (x, z) = pair(at)?;
+                        options.drops.push((Item::named(item)?, x, z));
                     }
                 }
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
@@ -422,6 +431,10 @@ pub fn take(options: &mut Options) {
         animal.health = health * kind.health();
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
+    }
+    for &(item, x, z) in &options.drops {
+        let at = sim.world.land.ground(x.floor() as i32, z.floor() as i32) as f32 + 1.5;
+        sim.put_item(item, glam::Vec3::new(x, at, z));
     }
     if let Some(seconds) = options.aim {
         // One more, to press it.

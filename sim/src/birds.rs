@@ -28,6 +28,8 @@ pub(crate) const UNTIL_FLIGHT: f32 = 30.0;
 const CONTENT: f32 = 0.9;
 /// Seconds between the calls of a bird.
 const CALLS: (f32, f32) = (10.0, 45.0);
+/// The same for a raven that found meat.
+const CALLS_OVER_MEAT: (f32, f32) = (6.0, 20.0);
 
 #[derive(Clone, Copy)]
 pub(crate) struct Flight {
@@ -36,15 +38,21 @@ pub(crate) struct Flight {
     time: f32,
 }
 
+impl Flight {
+    pub(crate) fn to(to: Vec3) -> Self {
+        Self { to, time: 0.0 }
+    }
+}
+
 impl Kind {
     pub fn flies(self) -> bool {
-        matches!(self, Kind::Grouse | Kind::Jay)
+        matches!(self, Kind::Grouse | Kind::Jay | Kind::Raven)
     }
 }
 
 impl World {
     /// Whether a bird can't fly through a cell. It gets through the leaves of trees.
-    fn stops_birds(&self, p: IVec3) -> bool {
+    pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
         self.at(p).is_none_or(|b| b.is_solid() && (!b.is_leaves() || self.is_placed(p)))
     }
 
@@ -82,15 +90,26 @@ impl World {
 impl Animal {
     /// Fly for a tick.
     fn fly(&mut self, world: &World, flight: Flight) {
-        self.previous_pos = self.pos;
-        self.since_hit += TICK;
-        self.airborne += TICK;
         let to = flight.to - self.pos;
         let far = to.with_y(0.0).length();
         // In an arc.
         let aim = to + Vec3::Y * (far * 0.35).min(4.0);
         let speed = self.kind.speed().min(1.5 + to.length() * 1.5);
-        let wanted = aim.normalize_or_zero() * speed;
+        self.fly_at(world, aim.normalize_or_zero() * speed);
+        self.flight = Some(Flight { time: flight.time + TICK, ..flight });
+        if to.length() < 0.4 {
+            (self.pos, self.velocity) = (flight.to + Vec3::Y * GAP, Vec3::ZERO);
+            (self.flight, self.airborne) = (None, 0.0);
+        } else if flight.time > LONGEST {
+            self.flight = None;
+        }
+    }
+
+    /// The same, at the velocity that it wants, over what's in the way.
+    pub(crate) fn fly_at(&mut self, world: &World, wanted: Vec3) {
+        self.previous_pos = self.pos;
+        self.since_hit += TICK;
+        self.airborne += TICK;
         self.velocity += (wanted - self.velocity) * (1.0 - (-5.0 * TICK).exp());
         for axis in [1, 0, 2] {
             let mut body = self.body();
@@ -110,26 +129,19 @@ impl Animal {
         if self.velocity.with_y(0.0).length() > 0.5 {
             self.turn_to(self.velocity);
         }
-        self.flight = Some(Flight { time: flight.time + TICK, ..flight });
-        if to.length() < 0.4 {
-            (self.pos, self.velocity) = (flight.to + Vec3::Y * GAP, Vec3::ZERO);
-            (self.flight, self.airborne) = (None, 0.0);
-        } else if flight.time > LONGEST {
-            self.flight = None;
-        }
     }
 }
 
 impl Sim {
     /// Set off to somewhere, if there's anywhere to go. Returns whether there is.
-    fn take_off(&mut self, bird: &mut Animal, from: Option<Vec3>, in_tree: bool) -> bool {
+    pub(crate) fn take_off(&mut self, bird: &mut Animal, from: Option<Vec3>, in_tree: bool) -> bool {
         let random = &mut self.animals.random;
         let mut to = self.world.landing(bird.pos, from, in_tree, random);
         if from.is_some() {
             to = to.or_else(|| self.world.landing(bird.pos, from, !in_tree, random));
         }
         let Some(to) = to else { return false };
-        bird.flight = Some(Flight { to, time: 0.0 });
+        bird.flight = Some(Flight::to(to));
         let (least, most) = if in_tree { SITS } else { FEEDS };
         bird.until_flight = random.between(least, most);
         (bird.asleep, bird.fear) = (false, 0.0);
@@ -143,6 +155,9 @@ impl Sim {
 
     /// `noise` is how far off birds that are awake hear the player.
     pub(crate) fn tick_bird(&mut self, bird: &mut Animal, noise: f32, wolves: &[Vec3]) {
+        if bird.kind == Kind::Raven && self.scavenge(bird, wolves) {
+            return;
+        }
         if let Some(flight) = bird.flight {
             return bird.fly(&self.world, flight);
         }
@@ -187,11 +202,17 @@ impl Sim {
     }
 
     /// Now and then.
-    fn call(&mut self, bird: &mut Animal) {
+    pub(crate) fn call(&mut self, bird: &mut Animal) {
         bird.until_voice -= TICK;
-        if bird.kind == Kind::Jay && bird.until_voice <= 0.0 {
-            bird.until_voice = self.animals.voices.between(CALLS.0, CALLS.1);
-            self.make_noise(Sound::Chirp, bird.pos);
+        let sound = match bird.kind {
+            Kind::Jay => Sound::Chirp,
+            Kind::Raven => Sound::Croak,
+            _ => return,
+        };
+        if bird.until_voice <= 0.0 {
+            let (least, most) = if bird.find.is_some() { CALLS_OVER_MEAT } else { CALLS };
+            bird.until_voice = self.animals.voices.between(least, most);
+            self.make_noise(sound, bird.pos);
         }
     }
 }

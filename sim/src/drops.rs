@@ -192,6 +192,11 @@ impl Sim {
         self.drop_worn(item, batch, 0, from);
     }
 
+    /// One of an item that lies somewhere.
+    pub fn put_item(&mut self, item: Item, at: Vec3) {
+        self.drop_item(item, Batch { rot: 0.0, count: 1 }, at);
+    }
+
     /// Drop all that the player carries where they are.
     pub(crate) fn drop_inventory(&mut self) {
         let mut carried = std::mem::take(&mut self.inventory);

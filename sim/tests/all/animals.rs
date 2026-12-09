@@ -248,7 +248,10 @@ fn wolves_hunt_deer_and_hares() {
         let before = wolf(&sim).unwrap();
         wait(&mut sim, 60);
         assert!(sim.animals.all.iter().all(|a| a.kind == Kind::Wolf), "the {kind:?} got away");
-        assert!(wolf(&sim).is_some_and(|food| food > before) && sim.drops.is_empty());
+        assert!(wolf(&sim).is_some_and(|food| food > before));
+        // They leave a bit of a deer.
+        let left = sim.drops.iter().map(|d| d.batch.count).sum::<u32>();
+        assert_eq!(left, u32::from(kind == Kind::Deer));
     }
 }
 
@@ -729,7 +732,7 @@ fn bears_hunt_deer_until_they_are_fat() {
         assert!(wait(&mut sim, 60));
         let deer = sim.animals.all.iter().any(|a| a.kind == Kind::Deer);
         assert_eq!(!deer, hunts, "{food}");
-        assert!(sim.animals.all[0].food >= food && sim.drops.is_empty());
+        assert!(sim.animals.all[0].food >= food && sim.drops.len() == usize::from(hunts));
         assert!(!hunts || sim.animals.all[0].food > food + 0.3);
     }
 }
@@ -756,4 +759,89 @@ fn fat_bears_give_more_meat() {
         sim.inventory.count(RAW_MEAT)
     };
     assert!(meat(1.0) >= 2 * meat(0.2), "{} {}", meat(1.0), meat(0.2));
+}
+
+/// A raven by some meat, which is under `roof`, if there's one, with the player far off.
+fn raven_by_meat(roof: Option<Block>) -> (Sim, Vec3) {
+    let (mut sim, feet) = flat(DAYTIME - 0.1 * DAY, Block::Dirt);
+    let meat = feet.as_vec3() + Vec3::new(-11.5, 0.1, -11.5);
+    sim.player.pos = feet.as_vec3() + Vec3::new(12.5, 0.001, 12.5);
+    if let Some(block) = roof {
+        for (x, z) in (-14..=-9).flat_map(|x| (-14..=-9).map(move |z| (x, z))) {
+            sim.world.set(feet + IVec3::new(x, 3, z), block);
+        }
+    }
+    sim.put_item(RAW_MEAT, meat);
+    add(&mut sim, Kind::Raven, feet, -8.0, 0.0);
+    (sim, meat)
+}
+
+#[test]
+fn ravens_circle_over_meat_and_eat_it() {
+    let (mut sim, meat) = raven_by_meat(None);
+    wait(&mut sim, 25);
+    let mut sides = [false; 4];
+    for _ in 0..12 {
+        wait(&mut sim, 1);
+        let to = sim.animals.all[0].pos - meat;
+        assert!(to.y > 15.0 && to.xz().length() < 16.0, "{to}");
+        sides[usize::from(to.x > 0.0) * 2 + usize::from(to.z > 0.0)] = true;
+    }
+    assert_eq!((sides, sim.drops.len()), ([true; 4], 1));
+    wait(&mut sim, 200);
+    assert!(sim.drops.is_empty());
+}
+
+#[test]
+fn ravens_get_at_no_meat_under_a_roof() {
+    let (mut sim, _) = raven_by_meat(Some(Block::Planks));
+    wait(&mut sim, 240);
+    assert_eq!(sim.drops.len(), 1);
+}
+
+#[test]
+fn ravens_stay_up_while_the_player_is_near() {
+    let (mut sim, meat) = raven_by_meat(None);
+    sim.player.pos = meat + Vec3::new(5.0, 0.0, 5.0);
+    wait(&mut sim, 200);
+    assert_eq!(sim.drops.len(), 1);
+    assert!(sim.animals.all[0].pos.y > meat.y + 15.0);
+}
+
+#[test]
+fn ravens_eat_what_hangs_in_the_open() {
+    for roof in [false, true] {
+        let (mut sim, meat) = raven_by_meat(roof.then_some(Block::Planks));
+        sim.drops.clear();
+        let rack = meat.floor().as_ivec3();
+        sim.world.set(rack, Block::Rack);
+        let player = sim.player.pos;
+        sim.player.pos = meat.floor() + Vec3::new(0.5, 0.001, 2.5);
+        sim.inventory.add(RAW_MEAT, 1);
+        sim.player.pitch = -0.55;
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        assert_eq!(sim.crates.len(), 1);
+        sim.player.pos = player;
+        wait(&mut sim, 240);
+        assert_eq!(sim.crates.len(), usize::from(roof));
+    }
+}
+
+#[test]
+fn ravens_come_to_meat_from_afar() {
+    let mut sim = Sim::new(1, 6);
+    wait(&mut sim, 5);
+    assert!(sim.animals.ecology.roamers.iter().any(|r| r.kind == Kind::Raven));
+    sim.animals.all.clear();
+    sim.time = DAYTIME - 0.1 * DAY;
+    let meat = sim.player.pos + Vec3::new(20.0, 10.0, 0.0);
+    for _ in 0..10 {
+        sim.put_item(RAW_MEAT, meat);
+    }
+    let circles = (0..180).any(|_| {
+        wait(&mut sim, 1);
+        let mut ravens = sim.animals.all.iter().filter(|a| a.kind == Kind::Raven);
+        ravens.any(|a| a.airborne > 5.0 && a.pos.xz().distance(meat.xz()) < 16.0)
+    });
+    assert!(circles);
 }

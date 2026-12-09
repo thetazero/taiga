@@ -289,6 +289,22 @@ fn chirp(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// A few times, deep and hoarse.
+fn croak(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(1.5);
+    let pitch = random.between(105.0, 135.0);
+    let throat = [(850.0, 4.0), (1350.0, 5.0), (2500.0, 4.0)];
+    for i in 0..2 + (random.between(0.0, 1.99) as usize) {
+        let length = random.between(0.24, 0.32);
+        let mut note = rasp(random, length, throat, 0.8, |t| pitch * (1.1 - 0.3 * t / length));
+        for (i, x) in note.iter_mut().enumerate() {
+            *x *= envelope(i as f32 / RATE, length, 0.03, 0.12);
+        }
+        add(&mut out, 0.42 * i as f32, &note, 1.0);
+    }
+    out
+}
+
 fn bite(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.6);
     add(&mut out, 0.0, &rasp(random, 0.14, [(400.0, 2.0), (1100.0, 3.0), (2600.0, 3.0)], 1.5, |_| 85.0), 0.8);
@@ -396,7 +412,7 @@ fn normalize(sound: &mut [f32]) {
 
 pub fn all() -> Vec<Sound> {
     use Sound::*;
-    let mut all = vec![TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp];
+    let mut all = vec![TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp, Croak];
     for m in Material::ALL {
         all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m), Creak(m)]);
     }
@@ -424,6 +440,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Yelp => yelp(random),
         Sound::Wings => wings(random),
         Sound::Chirp => chirp(random),
+        Sound::Croak => croak(random),
     };
     normalize(&mut out);
     out
@@ -451,6 +468,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Yelp => (0.5, 60.0),
         Sound::Wings => (0.4, 30.0),
         Sound::Chirp => (0.25, 50.0),
+        Sound::Croak => (0.6, 180.0),
     }
 }
 

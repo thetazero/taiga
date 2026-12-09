@@ -161,6 +161,7 @@ enum Layer {
     HidePanelIcon,
     WoodPanelIcon,
     SeatIcon,
+    BlackFeathers,
 }
 
 use Layer::*;
@@ -174,7 +175,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 153] = [
+const LAYERS: [Layer; 154] = [
     Water,
     Stone,
     Gravel,
@@ -328,6 +329,7 @@ const LAYERS: [Layer; 153] = [
     HidePanelIcon,
     WoodPanelIcon,
     SeatIcon,
+    BlackFeathers,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -496,7 +498,7 @@ pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
 /// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of fish; and of beavers.
-pub const FUR: [u8; 14] = [
+pub const FUR: [u8; 15] = [
     HareFur as u8,
     DeerFur as u8,
     WolfFur as u8,
@@ -511,6 +513,7 @@ pub const FUR: [u8; 14] = [
     Fin as u8,
     BeaverFur as u8,
     BeaverTail as u8,
+    BlackFeathers as u8,
 ];
 
 /// What the player wears, of leather, of fur and underneath, and their skin.
@@ -1295,6 +1298,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         WolfFur => rough([98, 98, 102], 0.16),
         PaleFur => rough([206, 198, 184], 0.06),
         DarkFur => rough([44, 38, 36], 0.12),
+        BlackFeathers => rough([34, 35, 44], 0.25),
         RatFur => rough([92, 76, 62], 0.14),
         RatSkin => rough([186, 136, 124], 0.06),
         Plumage => rough([112, 78, 54], 0.4),

@@ -15,6 +15,7 @@ use crate::lodges::Den;
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
+use crate::ravens::Find;
 use crate::{Block, Boat, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::VecDeque;
@@ -46,6 +47,9 @@ const SHARES: f32 = 16.0;
 /// Animals farther than this from the player aren't simulated closely, and closer than that they are.
 const GONE: f32 = 90.0;
 const COMES: f32 = 80.0;
+/// The same for ravens, which are seen from afar.
+const RAVEN_GONE: f32 = 190.0;
+const RAVEN_COMES: f32 = 180.0;
 /// But they don't turn up closer than this.
 const TURNS_UP: f32 = 24.0;
 /// Ticks between looking for those that came close.
@@ -110,10 +114,11 @@ pub enum Kind {
     Bear,
     Perch,
     Beaver,
+    Raven,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Hare,
         Kind::Rat,
         Kind::Deer,
@@ -124,6 +129,7 @@ impl Kind {
         Kind::Bear,
         Kind::Perch,
         Kind::Beaver,
+        Kind::Raven,
     ];
 
     pub fn name(self) -> &'static str {
@@ -138,6 +144,7 @@ impl Kind {
             Kind::Bear => "bear",
             Kind::Perch => "perch",
             Kind::Beaver => "beaver",
+            Kind::Raven => "raven",
         }
     }
 
@@ -149,7 +156,7 @@ impl Kind {
     pub fn size(self) -> (f32, f32) {
         match self {
             Kind::Hare => (0.4, 0.5),
-            Kind::Grouse => (0.4, 0.6),
+            Kind::Grouse | Kind::Raven => (0.4, 0.6),
             // Taller than they look, so that they can be hit, also on top of snow.
             Kind::Rat | Kind::Chipmunk | Kind::Jay => (0.4, 0.5),
             Kind::Beaver => (0.5, 0.8),
@@ -163,7 +170,7 @@ impl Kind {
     pub fn health(self) -> f32 {
         match self {
             Kind::Hare => 8.0,
-            Kind::Grouse => 6.0,
+            Kind::Grouse | Kind::Raven => 6.0,
             Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Perch => 4.0,
             Kind::Beaver => 18.0,
             Kind::Deer => 45.0,
@@ -179,7 +186,7 @@ impl Kind {
             Kind::Perch => 0.0,
             Kind::Jay | Kind::Chipmunk => 0.3,
             Kind::Rat => 0.6,
-            Kind::Grouse => 1.5,
+            Kind::Grouse | Kind::Raven => 1.5,
             Kind::Hare => 3.0,
             Kind::Beaver => 10.0,
             Kind::Wolf => 20.0,
@@ -188,11 +195,11 @@ impl Kind {
         }
     }
 
-    /// Given how well fed it is: a fat bear has a lot more. A jay is too small to have any worth taking.
+    /// Given how well fed it is: a fat bear has a lot more. Jays are too small to have any worth taking, and ravens too tough.
     fn meat(self, food: f32) -> (Item, u32) {
         let (meat, count) = match self {
             Kind::Hare | Kind::Grouse => (Meat::Game, 1),
-            Kind::Jay => (Meat::Game, 0),
+            Kind::Jay | Kind::Raven => (Meat::Game, 0),
             Kind::Rat => (Meat::Rat, 1),
             Kind::Chipmunk => (Meat::Chipmunk, 1),
             Kind::Perch => (Meat::Fish, 1),
@@ -206,7 +213,7 @@ impl Kind {
     /// Its skin, and how many it gives: fur, of those that have the thickest.
     fn skin(self) -> (Item, u32) {
         match self {
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => (Item::Hide, 0),
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Raven | Kind::Perch => (Item::Hide, 0),
             Kind::Hare | Kind::Wolf => (Item::Hide, 1),
             Kind::Deer => (Item::Hide, 2),
             Kind::Beaver => (Item::Fur, 1),
@@ -233,13 +240,22 @@ impl Kind {
             Kind::Deer => 8.0,
             Kind::Wolf => 7.6,
             Kind::Grouse => 11.0,
-            Kind::Jay => 9.0,
+            Kind::Jay | Kind::Raven => 9.0,
             // So it can be run from, but not in snow.
             Kind::Bear => 6.8,
             Kind::Perch => 4.5,
             // Slow on land: it gets away in water.
             Kind::Beaver => 4.5,
         }
+    }
+
+    /// How far from the player it stops being simulated closely, and how close it has to come for that.
+    fn gone(self) -> f32 {
+        if self == Kind::Raven { RAVEN_GONE } else { GONE }
+    }
+
+    fn comes(self) -> f32 {
+        if self == Kind::Raven { RAVEN_COMES } else { COMES }
     }
 
     /// Wolves and bears get two blocks up; others one, but not over a fence.
@@ -264,7 +280,7 @@ impl Kind {
             Kind::Rat | Kind::Chipmunk | Kind::Grouse => 0.4,
             // Who wades in with a spear gets close enough.
             Kind::Perch => 0.3,
-            Kind::Deer | Kind::Wolf | Kind::Bear => 1.0,
+            Kind::Deer | Kind::Wolf | Kind::Bear | Kind::Raven => 1.0,
         }
     }
 
@@ -272,7 +288,7 @@ impl Kind {
     fn slowed(self) -> f32 {
         match self {
             Kind::Hare => 0.02,
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => 0.02,
+            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Raven | Kind::Perch => 0.02,
             Kind::Deer => 0.06,
             Kind::Beaver => 0.04,
             Kind::Wolf => 0.035,
@@ -318,7 +334,9 @@ pub struct Animal {
     /// Seconds that it's been in the air, and until a bird flies somewhere else.
     pub airborne: f32,
     pub(crate) until_flight: f32,
-    /// Whether wolves killed it, and left nothing.
+    /// Meat that a raven found.
+    pub(crate) find: Option<Find>,
+    /// Whether wolves or a bear killed it, and left little.
     eaten: bool,
     on_ground: bool,
     /// Whether something was in its way last tick.
@@ -374,6 +392,7 @@ impl Animal {
             flight: None,
             airborne: 0.0,
             until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            find: None,
             eaten: false,
             on_ground: false,
             blocked: false,
@@ -622,6 +641,8 @@ pub struct Animals {
     pub(crate) random: Random,
     /// For sounds, so that they change nothing else.
     pub(crate) voices: Random,
+    /// Where meat is that ravens get at.
+    pub(crate) open_meat: Vec<Vec3>,
     paths: Paths,
     until_paths: u32,
     /// The ways of rats to food.
@@ -642,6 +663,7 @@ impl Animals {
             burrows: Vec::new(),
             random: Random(0),
             voices: Random(0),
+            open_meat: Vec::new(),
             paths: Paths::default(),
             until_paths: 0,
             raids: Paths::default(),
@@ -708,6 +730,7 @@ impl Sim {
             self.tick_populations();
         }
         self.tick_burrows();
+        self.look_for_meat();
         if self.ticks.is_multiple_of(RAID_TICKS) {
             self.plan_raids();
         }
@@ -746,8 +769,12 @@ impl Sim {
                 animal.dead_for += TICK;
                 // It slides to a stop.
                 animal.step(&self.world, Vec3::ZERO, false);
-                if animal.dead_for >= DYING && !animal.eaten {
-                    for (item, count) in [animal.kind.meat(animal.food), animal.kind.skin()] {
+                if animal.dead_for >= DYING {
+                    let left = match animal.eaten {
+                        true => vec![animal.kind.scraps()],
+                        false => vec![animal.kind.meat(animal.food), animal.kind.skin()],
+                    };
+                    for (item, count) in left {
                         self.drop_item(item, Batch { rot: 0.0, count }, animal.pos + Vec3::Y * 0.2);
                     }
                 }
@@ -800,7 +827,7 @@ impl Sim {
             if a.is_dead() {
                 return a.dead_for < DYING;
             }
-            let stays = a.pos.xz().distance(player.xz()) < GONE;
+            let stays = a.pos.xz().distance(player.xz()) < a.kind.gone();
             if !stays && spawning {
                 far.push(a.roamer());
             }
@@ -1290,8 +1317,11 @@ impl Sim {
                 ecology.count_eaten(p, is_tree);
             }
             self.note_what_was_built();
-            let Animals { all, ecology, .. } = &mut self.animals;
+            let Animals { ecology, open_meat, .. } = &mut self.animals;
+            ecology.meat = open_meat.iter().map(|m| m.xz()).collect();
             ecology.advance(player, self.time, hunted);
+            self.leave_scraps();
+            let Animals { all, ecology, .. } = &mut self.animals;
             self.world.forage.shares = ecology.eaten();
             ecology.roamers.retain(|r| {
                 let Some(i) = r.near else { return true };
@@ -1319,7 +1349,7 @@ impl Sim {
 
     /// Put an animal where it is, if it's close to the player, and there's room. Returns whether it was.
     fn comes(&mut self, r: &Roamer, player: Vec2) -> bool {
-        if r.pos.distance(player) > COMES {
+        if r.pos.distance(player) > r.kind.comes() {
             return false;
         }
         let random = &mut self.animals.random;
@@ -1327,7 +1357,7 @@ impl Sim {
         let heading = random.between(0.0, std::f32::consts::TAU);
         let at = r.pos + offset;
         let distance = at.distance(player);
-        if !(TURNS_UP..GONE).contains(&distance) {
+        if !(TURNS_UP..r.kind.gone()).contains(&distance) {
             return false;
         }
         let place = match r.kind.swims() {

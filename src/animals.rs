@@ -23,6 +23,7 @@ const SCALES: u8 = FUR[10];
 const FIN: u8 = FUR[11];
 const BEAVER: u8 = FUR[12];
 const PADDLE: u8 = FUR[13];
+const BLACK: u8 = FUR[14];
 
 /// How far back a beaver's tail starts, in sixteenths of a block.
 const TAIL: f32 = 8.5;
@@ -179,6 +180,27 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (1.6, 0.45, 0.8, 0.0),
             DARK,
         ),
+        Kind::Raven => (
+            const {
+                &[
+                    part([-2.1, 2.2, -3.4], [2.1, 5.8, 3.4], BLACK),
+                    part([-1.6, 3.4, -5.0], [1.6, 7.0, -2.6], BLACK),
+                    // The shaggy throat.
+                    part([-1.2, 4.0, -5.8], [1.2, 6.4, -4.6], BLACK),
+                    part([-1.5, 5.8, -6.2], [1.5, 8.6, -3.2], BLACK),
+                    // The heavy beak.
+                    part([-0.6, 6.5, -8.0], [0.6, 7.9, -6.2], DARK),
+                    part([-0.45, 6.3, -9.0], [0.45, 7.4, -8.0], DARK),
+                    part([-1.6, 7.3, -5.6], [1.6, 7.9, -5.0], PALE),
+                    // The tail, a wedge.
+                    part([-1.5, 3.6, 3.4], [1.5, 4.8, 6.6], BLACK),
+                    part([-2.0, 3.7, 6.0], [2.0, 4.6, 8.4], BLACK),
+                    part([-1.0, 3.7, 8.4], [1.0, 4.5, 9.8], BLACK),
+                ]
+            },
+            (2.4, 0.7, 1.1, 0.0),
+            DARK,
+        ),
         Kind::Perch => (
             const {
                 &[
@@ -294,6 +316,7 @@ fn wing(kind: Kind) -> Option<Wing> {
             Some(Wing { span: 8.0, thick: 0.6, along: (-2.6, 2.4), height: 5.6, layer: PLUMAGE, tip: DARK })
         }
         Kind::Jay => Some(Wing { span: 5.5, thick: 0.5, along: (-1.6, 1.6), height: 3.8, layer: WOLF, tip: RUST }),
+        Kind::Raven => Some(Wing { span: 18.0, thick: 0.6, along: (-3.0, 2.6), height: 5.2, layer: BLACK, tip: BLACK }),
         _ => None,
     }
 }
@@ -313,7 +336,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Hare => (2.5, 4.5),
         Kind::Rat => (1.9, 2.3),
         Kind::Chipmunk => (1.7, 2.6),
-        Kind::Grouse => (2.6, 4.0),
+        Kind::Grouse | Kind::Raven => (2.6, 4.0),
         Kind::Jay => (1.8, 2.6),
         Kind::Perch => (1.1, 3.0),
         Kind::Deer => (4.0, 13.0),
@@ -329,7 +352,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Hare => 1.8,
         Kind::Rat => 0.6,
         Kind::Chipmunk => 0.8,
-        Kind::Grouse => 1.5,
+        Kind::Grouse | Kind::Raven => 1.5,
         Kind::Jay => 1.0,
         Kind::Perch => 0.0,
         Kind::Deer => 10.5,
@@ -350,6 +373,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         | (Kind::Chipmunk, 10)
         | (Kind::Grouse, 6)
         | (Kind::Jay, 5)
+        | (Kind::Raven, 6)
         | (Kind::Beaver, 7)
         | (Kind::Wolf, 7 | 8)
         | (Kind::Bear, 10 | 11) => None,
@@ -363,6 +387,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Chipmunk, 16) => Some(([x, 1.8, 9.0], [x2, 3.1, 9.8])),
         (Kind::Grouse, 3..=7) => down(2.0),
         (Kind::Jay, 2..=4) => down(0.8),
+        (Kind::Raven, 1..=5) => down(1.5),
         (Kind::Deer, 1) => down(6.0),
         (Kind::Deer, 2..=12) => down(10.5),
         (Kind::Wolf, 2..=8) => down(4.0),
@@ -472,7 +497,9 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
     }
     if let Some(wing) = wing(animal.kind) {
-        let beat = ((animal.airborne + TICK * t) * 26.0).sin() * 0.8 + 0.15;
+        // Ravens mostly soar.
+        let (rate, reach) = if animal.kind == Kind::Raven { (9.0, 0.3) } else { (26.0, 0.8) };
+        let beat = ((animal.airborne + TICK * t) * rate).sin() * reach + 0.15;
         for side in [-1.0, 1.0] {
             let shoulder = Vec3::new(side * (half - 0.4), wing.height, 0.0) / 16.0;
             // Out to the side, or folded.
