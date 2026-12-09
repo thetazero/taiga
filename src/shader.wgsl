@@ -51,6 +51,8 @@ struct Globals {
     zenith: vec4f,
     // The color of a sunrise or sunset.
     glow: vec4f,
+    // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y.
+    aurora: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -231,6 +233,64 @@ fn add_lights(sky: vec3f, direction: vec3f) -> vec3f {
     return color;
 }
 
+// Northern lights are columns in a grid, around the eye. Lengths are in how high up the columns start.
+const AURORA_CELL = 0.05;
+const AURORA_TOP = 1.6;
+const AURORA_STEPS = 128;
+
+// How bright northern lights are in a column.
+fn aurora_column(cell: vec2f) -> f32 {
+    let p = (cell + 0.5) * AURORA_CELL;
+    let t = globals.aurora.y;
+    // Curtains hang along wavy lines from west to east.
+    let wave = 0.5 * sin(p.x * 0.8 + t * 0.05) + 0.22 * sin(p.x * 2.1 + p.y * 0.7 - t * 0.11)
+        + 0.08 * sin(p.x * 5.3 + t * 0.21);
+    let line = (p.y + wave) / 1.6;
+    let curtain = round(line);
+    let off = (line - curtain) * 1.6;
+    let sheet = exp(-off * off / 0.003) + 0.07 * exp(-off * off / 0.08);
+    // They end, and go on elsewhere.
+    let along = sin(p.x * 0.55 + curtain * 2.1 + t * 0.03) + 0.6 * sin(p.x * 1.3 - curtain * 1.7 - t * 0.047);
+    let rays = 0.65 + 0.35 * sin(p.x * 8.0 + t * 0.5 + 3.0 * sin(p.x * 1.9 - t * 0.17));
+    // Mostly in the north.
+    let north = 1.0 - smoothstep(0.0, 1.8, p.y);
+    return sheet * smoothstep(-0.7, 0.6, along) * rays * north * (0.85 + 0.3 * hash(cell + 200.5));
+}
+
+fn aurora(direction: vec3f) -> vec3f {
+    if globals.aurora.x <= 0.0 || direction.y < 0.06 {
+        return vec3f(0.0);
+    }
+    // How far sideways it is for each step up.
+    let aside = direction.xz / direction.y;
+    let slope = select(aside, vec2f(0.0001), abs(aside) < vec2f(0.0001));
+    var cell = floor(slope / AURORA_CELL);
+    let onward = sign(slope);
+    // How high the next column is entered along x and z.
+    var next = (cell + max(onward, vec2f(0.0))) * AURORA_CELL / slope;
+    let between = AURORA_CELL / abs(slope);
+    // How fast the soft lower edge, the green and the violet fade with height.
+    let fade = vec3f(30.0, 5.0, 2.6);
+    var up = 0.0;
+    var color = vec3f(0.0);
+    for (var i = 0; i < AURORA_STEPS && up < AURORA_TOP; i++) {
+        let end = min(min(next.x, next.y) - 1.0, AURORA_TOP);
+        let part = (exp(-fade * up) - exp(-fade * end)) / fade;
+        let glow = vec3f(0.08, 1.2, 0.45) * (part.y - part.x) + vec3f(0.5, 0.16, 0.8) * (part.z - part.y);
+        color += aurora_column(cell) * glow;
+        up = end;
+        if next.x < next.y {
+            next.x += between.x;
+            cell.x += onward.x;
+        } else {
+            next.y += between.y;
+            cell.y += onward.y;
+        }
+    }
+    color *= length(vec3f(slope, 1.0)) * 5.0;
+    return 0.85 * globals.aurora.x * smoothstep(0.06, 0.25, direction.y) * (1.0 - exp(-color));
+}
+
 fn sky(direction: vec3f) -> vec3f {
     var color = haze(direction);
     if globals.underwater != 0u {
@@ -244,6 +304,8 @@ fn sky(direction: vec3f) -> vec3f {
     let pos = globals.eye.xz + seen.xz;
     let square = floor((pos - vec2f(globals.weather_corner.z, 0.0)) / 24.0);
     let there = weather_at(pos);
+    // Also behind clouds that are too far to be seen.
+    color += aurora(direction) * (1.0 - there.x);
     let shape = 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
     var cloud = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w) * (0.92 + 0.16 * shape);
     cloud *= globals.daylight.rgb;

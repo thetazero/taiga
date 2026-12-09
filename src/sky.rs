@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
-use taiga_sim::noise::smoothstep;
+use taiga_sim::noise::{hash01, noise, smoothstep};
 use taiga_sim::{DAY, climate};
 
 /// How far north this is, and how far north of the equator the sun is in summer, or south in winter, in degrees.
@@ -15,6 +15,15 @@ const NOON: f64 = 13.0 / 24.0;
 const MONTH: f64 = 8.0;
 /// How much of the moon's light clouds keep out.
 const CLOUDS_HIDE_MOON: f32 = 0.7;
+
+/// The share of winter's nights with northern lights, if it's clear, and the days from when they're bright to when
+/// they're faint.
+const AURORA_NIGHTS: f32 = 0.6;
+const AURORA_CHANGES: f64 = 0.08;
+/// How faint they get on such a night.
+const AURORA_FAINT: f32 = 0.35;
+/// The light they give.
+const AURORA_LIGHT: Vec3 = Vec3::new(0.002, 0.02, 0.011);
 
 const STARLIGHT: Vec3 = Vec3::new(0.021, 0.028, 0.048);
 const MOONLIGHT: Vec3 = Vec3::new(0.12, 0.15, 0.215);
@@ -47,11 +56,14 @@ pub struct Sky {
     /// How well stars are seen, 0 to 1, and how far they have turned, in radians.
     pub stars: f32,
     pub turn: f32,
+    /// How bright northern lights are, 0 to 1, and how far along their motion is, in seconds.
+    pub aurora: f32,
+    pub aurora_time: f32,
 }
 
 impl Sky {
     /// `clouds` is how overcast it is, 0 to 1.
-    pub fn at(time: f64, clouds: f32) -> Self {
+    pub fn at(seed: u32, time: f64, clouds: f32) -> Self {
         let turn = ((time / DAY - NOON).rem_euclid(1.0)) as f32 * TAU;
         let tilt = TILT.to_radians() * (1.0 - 2.0 * climate::winteriness(time));
         // How far behind the sun the moon is: half of a turn when it's full. It's then as high as the sun is in the
@@ -65,17 +77,21 @@ impl Sky {
         let fullness = (1.0 - sun.dot(moon)) / 2.0;
         let moonlight = fullness * smoothstep(-0.03, 0.15, moon.y);
         let night = STARLIGHT + MOONLIGHT * moonlight * (1.0 - CLOUDS_HIDE_MOON * clouds);
+        let stars = smoothstep(-0.05, -0.17, high) * (1.0 - 0.5 * moonlight) * (1.0 - clouds);
+        let aurora = aurora(seed, time) * stars;
         let blend = |at_night: Vec3, at_dusk: Vec3, at_day: Vec3| at_night.lerp(at_dusk, dusk).lerp(at_day, day);
         Self {
             sun,
             moon,
-            light: blend(night, DUSK.lerp(OVERCAST_DUSK, clouds), Vec3::ONE),
+            light: blend(night, DUSK.lerp(OVERCAST_DUSK, clouds), Vec3::ONE) + AURORA_LIGHT * aurora,
             horizon: blend(night * NIGHT_SKY * DAY_HORIZON, DUSK_HORIZON, DAY_HORIZON),
             zenith: blend(night * NIGHT_SKY * DAY_ZENITH, DUSK_ZENITH, DAY_ZENITH),
             glow: AFTERGLOW.lerp(GLOW, smoothstep(-0.1, 0.03, high)),
             glow_strength: smoothstep(-0.16, -0.01, high) * smoothstep(0.24, 0.03, high),
-            stars: smoothstep(-0.05, -0.17, high) * (1.0 - 0.5 * moonlight) * (1.0 - clouds),
+            stars,
             turn,
+            aurora,
+            aurora_time: time.rem_euclid(climate::YEAR) as f32,
         }
     }
 
@@ -83,6 +99,18 @@ impl Sky {
     pub fn sun_side(&self) -> Vec2 {
         Vec2::new(self.sun.x, self.sun.z).normalize_or_zero()
     }
+}
+
+/// How bright northern lights would be in a dark, clear sky, 0 to 1.
+fn aurora(seed: u32, time: f64) -> f32 {
+    // Nights are from noon to noon, and those that start in winter count.
+    let night = (time / DAY).round();
+    let in_winter = climate::season((night - 0.5) * DAY) == climate::Season::Winter;
+    if !in_winter || hash01(seed ^ 0xA02A, night as i32, 0) > AURORA_NIGHTS {
+        return 0.0;
+    }
+    let change = noise(seed ^ 0xA021, (time / (AURORA_CHANGES * DAY)) as f32, 0.5);
+    AURORA_FAINT + (1.0 - AURORA_FAINT) * smoothstep(-0.4, 0.3, change)
 }
 
 /// The axis that the sky turns around.
@@ -104,7 +132,7 @@ mod tests {
     use super::*;
 
     fn at(day: f64, hour: f64) -> Sky {
-        Sky::at((day + hour / 24.0) * DAY, 0.0)
+        Sky::at(1, (day + hour / 24.0) * DAY, 0.0)
     }
 
     #[test]
@@ -123,5 +151,21 @@ mod tests {
         assert!(full.sun.dot(full.moon) < -0.9 && full.moon.y > 0.0);
         let nights = [8.0, 9.0, 12.0].map(|day| at(day, 1.0).light.y);
         assert!(nights.is_sorted_by(|a, b| a > b), "{nights:?}");
+    }
+
+    #[test]
+    fn northern_lights_come_on_some_clear_winter_nights() {
+        let lit = |seed: u32, day: u32, clouds: f32| Sky::at(seed, f64::from(day) * DAY, clouds).aurora > 0.0;
+        let nights = (0..50).flat_map(|seed| (7..=12).map(move |day| lit(seed, day, 0.0)));
+        let share = nights.filter(|&lit| lit).count() as f32 / 300.0;
+        assert!((share - AURORA_NIGHTS).abs() < 0.1, "{share}");
+        for seed in 0..50 {
+            assert!(!(0..=6).chain(13..=16).any(|day| lit(seed, day, 0.0)));
+            assert!(!(7..=12).any(|day| lit(seed, day, 1.0)));
+            assert!(
+                !(7..=12)
+                    .any(|day| lit(seed, day, 0.0) && Sky::at(seed, (f64::from(day) + 0.45) * DAY, 0.0).aurora > 0.0)
+            );
+        }
     }
 }

@@ -109,7 +109,7 @@ impl Camera {
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
         let here = weather.at(sim.player.pos);
-        let sky = Sky::at(sim.time + f64::from(t * TICK), here.clouds);
+        let sky = Sky::at(sim.world.seed(), sim.time + f64::from(t * TICK), here.clouds);
         let in_water = sim.world.block(p.x, p.y, p.z).is_some_and(Block::is_water);
         Self {
             eye,
@@ -241,6 +241,8 @@ struct Globals {
     zenith: Vec4,
     /// The color of a sunrise or sunset.
     glow: Vec4,
+    /// How bright northern lights are, and how far along they are.
+    aurora: Vec4,
 }
 
 #[derive(Default)]
@@ -610,6 +612,7 @@ impl Renderer {
             horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
             glow: camera.sky.glow.extend(0.0),
+            aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, 0.0, 0.0),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         write_map(&self.queue, &self.weather, bytemuck::cast_slice(&camera.weather.places));
