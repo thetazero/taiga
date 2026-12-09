@@ -6,6 +6,7 @@ use crate::hud::{self, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
+use crate::settings::{Setting, Settings};
 use crate::stress::Stress;
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
@@ -63,6 +64,7 @@ pub struct Options {
     off_hand: Option<Item>,
     /// And wears.
     wear: Vec<Item>,
+    settings: Settings,
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
     thermal: bool,
@@ -160,15 +162,17 @@ impl Options {
                 "--thermal" => options.thermal = value.parse().ok()?,
                 "--zoom-out" => options.zoom_out = value.parse().ok()?,
                 "--cursor" => options.cursor = pair(value)?,
+                "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
+                "--field-of-view" => options.settings.set(Setting::FieldOfView, value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
                         "play" => Screen::Playing,
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
-                        "pause" => Screen::Menu(Menu::new(Page::Paused)),
-                        "menu" => Screen::Menu(Menu::new(Page::Main)),
-                        "load" => Screen::Menu(Menu::new(Page::Load)),
-                        "settings" => Screen::Menu(Menu::new(Page::Settings)),
+                        "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
+                        "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
+                        "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
+                        "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
                         _ => return None,
                     });
                 }
@@ -178,6 +182,9 @@ impl Options {
         if let Some(Screen::Inventory(open)) = &mut options.hud {
             open.book = std::mem::take(&mut options.book);
             open.cursor = options.cursor.into();
+        }
+        if let Some(Screen::Menu(menu)) = &mut options.hud {
+            menu.settings = options.settings;
         }
         (!options.file.is_empty()).then_some(options)
     }
@@ -237,6 +244,7 @@ pub fn take(options: &mut Options) {
 
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
     let mut renderer = Renderer::new(device.clone(), queue.clone(), &sim.world.land, FORMAT, width, height);
+    renderer.settings = options.settings;
     loop {
         sim.tick(&Input::default());
         renderer.update(&sim);
