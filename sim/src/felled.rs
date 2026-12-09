@@ -2,11 +2,11 @@
 
 use crate::block::THIN_LOG;
 use crate::food::Batch;
+use crate::hash::HashMap;
 use crate::item::Item;
 use crate::noise::hash;
 use crate::{Block, ChunkPos, Sim, TICK, World};
 use glam::{IVec3, Mat3, Vec3};
-use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 
 /// Seconds that a tree takes to fall flat. The sound of it knows this too.

@@ -3,9 +3,9 @@
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Season, Weather};
+use crate::hash::HashSet;
 use crate::{Block, ChunkPos, DAY, Heat, Sim, World};
 use glam::{IVec3, Vec3};
-use std::collections::HashSet;
 use std::sync::Arc;
 
 /// How long it takes to ripen, in seconds.

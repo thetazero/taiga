@@ -1,8 +1,6 @@
 //! Food going bad, and keeping it from that.
 
-mod common;
-
-use common::fetch;
+use crate::common::fetch;
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
 use taiga_sim::food::{CRATE_HOLDS, HANDFUL, RACK_HOLDS};

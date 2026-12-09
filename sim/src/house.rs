@@ -5,10 +5,11 @@ use crate::block::Torch;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::Weather;
 use crate::generate::{self, TREE_CELL, WATER_LEVEL};
+use crate::hash::{HashMap, HashSet};
 use crate::land::generate_on;
 use crate::{Block, Drop, Player, Sim, Sled, World};
 use glam::{IVec3, Vec3};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How far around a house land is compared, in blocks.
 const AROUND: i32 = 16;
@@ -75,7 +76,7 @@ struct View<'a> {
 
 impl<'a> View<'a> {
     fn new(world: &'a World) -> Self {
-        Self { world, chunks: HashMap::new() }
+        Self { world, chunks: HashMap::default() }
     }
 
     /// A block as it was generated.
@@ -132,7 +133,7 @@ impl Sim {
     pub fn built(&self) -> Vec<Built> {
         let mut view = View::new(&self.world);
         let made: Vec<_> = self.world.changes().filter(|&(p, block)| view.is_made(p, block)).collect();
-        let mut columns: HashMap<Xz, Vec<(IVec3, Block)>> = HashMap::new();
+        let mut columns: HashMap<Xz, Vec<(IVec3, Block)>> = HashMap::default();
         for (p, block) in made {
             columns.entry((p.x, p.z)).or_default().push((p, block));
         }
@@ -208,7 +209,7 @@ impl House {
         let wooded = (trees.count() as i32 * TREE_CELL * TREE_CELL) as f32 / ground.len() as f32;
 
         // Those that the player put somewhere, and those they dug away.
-        let mut made: HashMap<Xz, Vec<i32>> = HashMap::new();
+        let mut made: HashMap<Xz, Vec<i32>> = HashMap::default();
         let mut dug = Vec::new();
         for (p, block) in sim.world.changes() {
             if !(min.0..=max.0).contains(&p.x) || !(min.1..=max.1).contains(&p.z) {
@@ -253,7 +254,7 @@ impl House {
             }
         }
         // Yards: whatever can't be got to from outside.
-        let mut outside = HashSet::new();
+        let mut outside = HashSet::default();
         let mut next = vec![(min.0 - 2, min.1 - 2)];
         while let Some((x, z)) = next.pop() {
             let near = (min.0 - 2..=max.0 + 2).contains(&x) && (min.1 - 2..=max.1 + 2).contains(&z);
@@ -414,7 +415,7 @@ impl House {
             self.ground.iter().filter(|&(_, &y)| y < WATER_LEVEL).map(|(&c, _)| self.to(spot, c)).collect();
         // The lowest and the highest that the ground may be: level next to the house, then a block up or down for each
         // block away from it.
-        let mut bounds: HashMap<Xz, (i32, i32)> = HashMap::new();
+        let mut bounds: HashMap<Xz, (i32, i32)> = HashMap::default();
         for (&(x, z), &y) in &house {
             for c in square((x, z), (x, z), SLOPE) {
                 let slack = ((c.0 - x).abs().max((c.1 - z).abs()) - 1).max(0);
@@ -422,8 +423,8 @@ impl House {
                 *bound = (bound.0.max(y - slack), bound.1.min(y + slack));
             }
         }
-        let mut edits = HashMap::new();
-        let mut regraded = HashSet::new();
+        let mut edits = HashMap::default();
+        let mut regraded = HashSet::default();
         for (&(x, z), &(low, high)) in &bounds {
             let is = view.ground((x, z));
             let becomes = match house.get(&(x, z)) {
@@ -465,7 +466,7 @@ impl House {
         }
         // Trees, along with the branches that only they have.
         let close: HashSet<Xz> = house.keys().flat_map(|&c| square(c, c, 1)).collect();
-        let (mut felled, mut left) = (Vec::new(), HashSet::new());
+        let (mut felled, mut left) = (Vec::new(), HashSet::default());
         let cells: BTreeSet<Xz> = bounds
             .keys()
             .flat_map(|&c| square(c, c, TREE_REACH))

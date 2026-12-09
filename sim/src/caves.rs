@@ -2,10 +2,11 @@
 
 use crate::Block;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
+use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash, hash01, noise};
 use glam::{IVec3, Vec2};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// Caves are kept apart by having at most one per square cell this wide.
@@ -171,7 +172,7 @@ fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {
 
 /// What's hollow, if the hill is high enough for it.
 fn hollows(seed: u32, parts: &[Part], mouth: Vec2) -> Option<HashMap<(i32, i32), Hollow>> {
-    let mut hollows: HashMap<(i32, i32), Hollow> = HashMap::new();
+    let mut hollows: HashMap<(i32, i32), Hollow> = HashMap::default();
     for part in parts {
         let reach = Vec2::splat(part.radius + 1.0);
         let low = (part.ends[0].min(part.ends[1]) - reach).floor().as_ivec2();
@@ -220,7 +221,7 @@ fn trees_near(seed: u32, mouth: Vec2, inward: Vec2) -> bool {
 
 /// Whether one can walk away from the mouth, and back.
 fn has_way_out(seed: u32, mouth: IVec3, hollows: &HashMap<(i32, i32), Hollow>) -> bool {
-    let mut seen = HashSet::from([(mouth.x, mouth.z)]);
+    let mut seen = HashSet::from_iter([(mouth.x, mouth.z)]);
     let mut queue = VecDeque::from([(mouth.x, mouth.z, mouth.y - 1)]);
     while let Some((x, z, y)) = queue.pop_front() {
         if (x - mouth.x).abs().max((z - mouth.z).abs()) >= WAY_OUT {

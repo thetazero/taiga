@@ -20,6 +20,7 @@ pub mod forage;
 pub mod generate;
 pub mod grass;
 pub mod hands;
+pub mod hash;
 pub mod heat;
 pub mod house;
 pub mod ice;
@@ -68,9 +69,9 @@ pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
 pub use world::World;
 
+use crate::hash::HashMap;
 use glam::{IVec2, IVec3};
 use heat::Warm;
-use std::collections::HashMap;
 
 /// Simulation steps per second.
 pub const TICK_RATE: f32 = 60.0;
@@ -167,10 +168,10 @@ impl Sim {
             heat: Heat::default(),
             hands: Hands::default(),
             animals,
-            fires: HashMap::new(),
-            torches: HashMap::new(),
-            crops: HashMap::new(),
-            crates: HashMap::new(),
+            fires: HashMap::default(),
+            torches: HashMap::default(),
+            crops: HashMap::default(),
+            crates: HashMap::default(),
             sleds: Vec::new(),
             drops: Vec::new(),
             falling_trees: Vec::new(),

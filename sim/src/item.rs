@@ -2,7 +2,7 @@
 
 use crate::Block;
 use crate::food::{Batch, Pile};
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
@@ -295,7 +295,13 @@ pub struct Inventory {
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self { slots: [None; ALL_SLOTS], selected: 0, worn: [0; ALL_SLOTS], spilled: Vec::new(), food: HashMap::new() }
+        Self {
+            slots: [None; ALL_SLOTS],
+            selected: 0,
+            worn: [0; ALL_SLOTS],
+            spilled: Vec::new(),
+            food: HashMap::default(),
+        }
     }
 }
 

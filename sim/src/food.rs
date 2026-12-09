@@ -2,10 +2,10 @@
 //! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
 //! Hides hang there too.
 
+use crate::hash::HashMap;
 use crate::sleds::SledPart;
 use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Sim, TORCH};
 use glam::{IVec3, Vec3};
-use std::collections::HashMap;
 
 /// At this temperature, food lasts as long as `Item::keeps`.
 const WARM: f32 = 15.0;

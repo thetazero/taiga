@@ -2,10 +2,13 @@
 //! temperature. The air in a room has one; outdoors, it's up to the weather (`climate.rs`), however
 //! much heat goes into it. Only blocks around rooms are simulated, as nothing warms the others.
 
+use crate::block::Table;
 use crate::chunk::{HEIGHT, SIZE};
+use crate::hash::{HashMap, HashSet};
 use crate::{Block, ChunkPos, Sim, Weather, World};
 use glam::IVec3;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::LazyLock;
 
 /// Any bigger, and it's not a room.
 const MAX_ROOM: usize = 512;
@@ -61,7 +64,14 @@ struct Material {
 }
 
 /// `None` is air, or lets it by.
+#[inline]
 fn material(block: Block) -> Option<Material> {
+    // It's asked all the time.
+    static MATERIALS: LazyLock<Table<Option<Material>>> = LazyLock::new(|| Block::table(find_material));
+    MATERIALS[block as usize]
+}
+
+fn find_material(block: Block) -> Option<Material> {
     let (conductivity, mass) = match block {
         _ if block.is_water() => (0.6, WATER_MASS),
         _ if block.is_ice() => (ICE_CONDUCTIVITY, 200.0),
@@ -101,7 +111,8 @@ impl Material {
 
 /// A temperature as it's stored: in steps of 1/512 of a degree, from -64 degrees.
 fn pack(temperature: f32) -> u32 {
-    ((temperature + 64.0) * 512.0).round() as u32
+    // Quicker than `round`.
+    ((temperature + 64.0) * 512.0 + 0.5) as u32
 }
 
 fn unpack(stored: u32) -> f32 {
@@ -138,21 +149,34 @@ struct Blocks {
     sections: HashMap<IVec3, Section>,
 }
 
-/// A cell as a sweep sees it.
-#[derive(Clone, Copy)]
-struct Cell {
-    /// `None` is air.
-    material: Option<Material>,
-    /// What it keeps in, from its middle to its faces.
-    resistance: f32,
-    temperature: f32,
-}
-
 /// A section, and the cells around it.
 const PADDED: i32 = SIZE + 2;
 
 fn padded(p: IVec3) -> usize {
     (((p.x + 1) * PADDED + p.z + 1) * PADDED + p.y + 1) as usize
+}
+
+/// The cells of a section, and those around it, as a sweep sees them.
+struct Grid {
+    /// Heat it takes to warm each by a degree. Air has no end of it, as what becomes of that isn't up to sweeps.
+    mass: Vec<f32>,
+    /// What each keeps in, from its middle to its faces.
+    resistance: Vec<f32>,
+    temperature: Vec<f32>,
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        let all = |value: f32| vec![value; PADDED.pow(3) as usize];
+        Self { mass: all(f32::INFINITY), resistance: all(AIR_RESISTANCE), temperature: all(0.0) }
+    }
+}
+
+impl Grid {
+    fn set(&mut self, c: IVec3, mass: f32, resistance: f32, temperature: f32) {
+        let i = padded(c);
+        (self.mass[i], self.resistance[i], self.temperature[i]) = (mass, resistance, temperature);
+    }
 }
 
 impl Blocks {
@@ -162,7 +186,7 @@ impl Blocks {
 
     /// Start simulating what's around rooms. Blocks start as cold as outdoors if they touch that, or else like the ground.
     fn cover(&mut self, world: &World, rooms: &[Room], weather: &Weather) {
-        let mut near = HashSet::new();
+        let mut near = HashSet::default();
         for &p in rooms.iter().flat_map(|r| &r.cells) {
             let corners = cells(0, 2).map(|c| section_of(p + (c * 2 - 1) * MARGIN));
             near.extend(corners.filter(|s| (0..HEIGHT / SIZE).contains(&s.y)));
@@ -211,58 +235,82 @@ impl Blocks {
     /// What the temperatures in a section become.
     fn swept(&self, world: &World, rooms: &[Room], weather: &Weather, s: IVec3) -> Vec<u32> {
         let origin = s * SIZE;
-        let chunk = world.chunk(ChunkPos::new(s.x, s.z)).expect("it's loaded");
-        let section = &self.sections[&s];
-        let inside = |c: IVec3| c.cmpge(IVec3::ZERO).all() && c.cmplt(IVec3::splat(SIZE)).all();
-        let outdoors: Vec<_> = (-1..=SIZE).map(|y| weather.outdoors((origin + IVec3::Y * y).as_vec3())).collect();
-        let see = |c: IVec3| {
-            let p = origin + c;
-            let (block, stored) = if inside(c) {
-                (Some(chunk.get(c.x, p.y, c.z)), Some(unpack(section.temperatures[index(c)])))
-            } else {
-                (world.at(p), self.at(p))
-            };
-            let block = block.unwrap_or(Block::Stone);
-            match material(block) {
-                Some(m) => {
-                    let temperature = stored.unwrap_or(GROUND);
-                    // Whether it's frozen is up to `ice.rs`.
-                    let temperature = match block {
-                        _ if block.is_water() => temperature.max(0.0),
-                        _ if block.is_ice() => temperature.min(0.0),
-                        _ => temperature,
-                    };
-                    Cell { material: Some(m), resistance: m.resistance(), temperature }
-                }
-                None => {
-                    let snow = block.lying_snow().map_or(0.0, |(layers, _)| f32::from(layers));
-                    let resistance = AIR_RESISTANCE + SNOW_RESISTANCE * snow;
-                    Cell { material: None, resistance, temperature: outdoors[(c.y + 1) as usize] }
-                }
-            }
-        };
-        let mut grid: Vec<_> = cells(-1, SIZE + 1).map(see).collect();
+        let mut grid = self.grid(world, weather, s);
         for room in rooms {
             for c in room.cells.iter().map(|&p| p - origin) {
                 if c.cmpge(IVec3::NEG_ONE).all() && c.cmple(IVec3::splat(SIZE)).all() {
-                    let (resistance, temperature) = (AIR_RESISTANCE, room.temperature);
-                    grid[padded(c)] = Cell { material: None, resistance, temperature };
+                    grid.set(c, f32::INFINITY, AIR_RESISTANCE, room.temperature);
                 }
             }
         }
-        let sweep = |c| {
-            let i = padded(c);
-            let cell = grid[i];
-            let Some(material) = cell.material else { return pack(cell.temperature) };
-            let mut heat = 0.0;
+        // A column at a time, so that the compiler does several cells at once.
+        const N: usize = SIZE as usize;
+        let mut swept = Vec::with_capacity(CELLS);
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            let first = padded(IVec3::new(x, 0, z));
+            let column =
+                |of: &[f32], from: usize| -> [f32; N] { of[from..from + N].try_into().expect("it's that long") };
+            let (resistance, temperature) = (column(&grid.resistance, first), column(&grid.temperature, first));
+            let mass = column(&grid.mass, first);
+            let mut heat = [0.0; N];
             for step in [1, PADDED as usize, (PADDED * PADDED) as usize] {
-                for other in [grid[i - step], grid[i + step]] {
-                    heat += passes(cell.resistance, other.resistance) * (other.temperature - cell.temperature);
+                for from in [first - step, first + step] {
+                    let (resistance_there, there) = (column(&grid.resistance, from), column(&grid.temperature, from));
+                    for i in 0..N {
+                        heat[i] += passes(resistance[i], resistance_there[i]) * (there[i] - temperature[i]);
+                    }
                 }
             }
-            pack(cell.temperature + heat * SWEEP / material.mass)
-        };
-        cells(0, SIZE).map(sweep).collect()
+            swept.extend((0..N).map(|i| pack(temperature[i] + heat[i] * SWEEP / mass[i])));
+        }
+        swept
+    }
+
+    /// A section as it is, without rooms.
+    fn grid(&self, world: &World, weather: &Weather, s: IVec3) -> Grid {
+        let origin = s * SIZE;
+        let within = 0..SIZE;
+        let outdoors: Vec<_> = (-1..=SIZE).map(|y| weather.outdoors((origin + IVec3::Y * y).as_vec3())).collect();
+        let mut grid = Grid::default();
+        for (x, z) in (-1..=SIZE).flat_map(|x| (-1..=SIZE).map(move |z| (x, z))) {
+            // Nothing touches the edges.
+            let ys = match (within.contains(&x), within.contains(&z)) {
+                (true, true) => -1..SIZE + 1,
+                (false, false) => continue,
+                _ => within.clone(),
+            };
+            let bottom = origin + IVec3::new(x, 0, z);
+            let chunk = world.chunk(ChunkPos::of_block(bottom.x, bottom.z));
+            let blocks = chunk.map(|c| c.column(bottom.x.rem_euclid(SIZE), bottom.z.rem_euclid(SIZE)));
+            let section = self.sections.get(&section_of(bottom));
+            let first = index(bottom);
+            for y in ys {
+                let p = bottom + IVec3::Y * y;
+                // What's above and below the world is air.
+                let block =
+                    blocks.map(|b| usize::try_from(p.y).ok().and_then(|y| b.get(y)).copied().unwrap_or_default());
+                let block = block.unwrap_or(Block::Stone);
+                let Some(m) = material(block) else {
+                    let snow = block.lying_snow().map_or(0.0, |(layers, _)| f32::from(layers));
+                    let resistance = AIR_RESISTANCE + SNOW_RESISTANCE * snow;
+                    grid.set(IVec3::new(x, y, z), f32::INFINITY, resistance, outdoors[(y + 1) as usize]);
+                    continue;
+                };
+                let stored = match within.contains(&y) {
+                    true => section.map(|s| unpack(s.temperatures[first + y as usize])),
+                    false => self.at(p),
+                };
+                let temperature = stored.unwrap_or(GROUND);
+                // Whether it's frozen is up to `ice.rs`.
+                let temperature = match block {
+                    _ if block.is_water() => temperature.max(0.0),
+                    _ if block.is_ice() => temperature.min(0.0),
+                    _ => temperature,
+                };
+                grid.set(IVec3::new(x, y, z), m.mass, m.resistance(), temperature);
+            }
+        }
+        grid
     }
 }
 
@@ -352,9 +400,9 @@ fn survey(world: &World, start: IVec3) -> Option<Room> {
     if !is_indoors(world, start) {
         return None;
     }
-    let mut room = Room { cells: HashSet::from([start]), ..Default::default() };
+    let mut room = Room { cells: HashSet::from_iter([start]), ..Default::default() };
     let mut queue = VecDeque::from([start]);
-    let mut outdoors = HashSet::new();
+    let mut outdoors = HashSet::default();
     let (mut walls, mut open) = (0, 0);
     while let Some(p) = queue.pop_front() {
         let here = world.at(p)?;
@@ -572,7 +620,7 @@ impl Heat {
         let chunk = world.chunk(ChunkPos::new(s.x, s.z))?;
         let origin = s * SIZE;
         let in_here = |p: &IVec3| section_of(*p) == s;
-        let mut indoors = HashMap::new();
+        let mut indoors = HashMap::default();
         for room in &self.rooms {
             indoors.extend(room.cells.iter().copied().filter(in_here).map(|p| (p, room.temperature)));
         }

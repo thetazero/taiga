@@ -1,0 +1,33 @@
+//! All in one program, because cargo runs one at a time, and only the tests within it side by side.
+
+mod aiming;
+mod animals;
+mod beavers;
+mod burning;
+mod burrows;
+mod carrying;
+mod caves;
+mod clothes;
+mod common;
+mod crates;
+mod drops;
+mod early_game;
+mod falling;
+mod fish;
+mod food;
+mod grass;
+mod ice;
+mod inventory;
+mod map;
+mod sleds;
+mod sleeping;
+mod snow;
+mod sound;
+mod structure;
+mod surviving;
+mod swinging;
+mod torches;
+mod trees;
+mod walking;
+mod water;
+mod winter;
