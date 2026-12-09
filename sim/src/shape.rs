@@ -101,6 +101,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_stairs() => block.stairs().into_iter().flat_map(stairs).collect(),
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         Block::Stump => stump(),
+        _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
         // Its corners. The boards between them are a bit further in.
         Block::Crate => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
@@ -309,6 +310,30 @@ fn stump() -> Vec<Part> {
         Part::new(Vec3::new(0.5 - wide, 0.0, 0.5 - wide), Vec3::new(0.5 + wide, high, 0.5 + wide))
     };
     steps.map(part).to_vec()
+}
+
+/// A bowl of twigs: its bottom, and a rim without corners.
+pub fn nest() -> Vec<Part> {
+    let part = |x: (f32, f32), y: f32, z: (f32, f32)| Part::new(Vec3::new(x.0, 0.0, z.0), Vec3::new(x.1, y, z.1));
+    let (across, near, far) = ((0.3, 0.7), (0.17, 0.28), (0.72, 0.83));
+    let mut parts = vec![part((0.25, 0.75), 0.09, (0.25, 0.75))];
+    for side in [near, far] {
+        parts.extend([part(side, 0.22, across), part(across, 0.22, side)]);
+        for other in [(0.23, 0.35), (0.65, 0.77)] {
+            let side = if side == near { (0.23, 0.35) } else { (0.65, 0.77) };
+            parts.push(part(side, 0.2, other));
+        }
+    }
+    parts
+}
+
+/// Those in a nest.
+pub fn eggs(count: u8) -> impl Iterator<Item = Part> {
+    let places = [(0.43, 0.44), (0.57, 0.55), (0.56, 0.41), (0.42, 0.58)];
+    places
+        .into_iter()
+        .take(count.into())
+        .map(|(x, z)| Part::new(Vec3::new(x - 0.05, 0.09, z - 0.05), Vec3::new(x + 0.05, 0.21, z + 0.05)))
 }
 
 /// Half of a bed: the board at its end, the frame, and the blanket; and at the head, the mattress and the pillow.

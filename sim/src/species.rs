@@ -84,6 +84,26 @@ pub struct Hunt {
     pub pack: bool,
 }
 
+/// Whether its young hatch from eggs.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Eggs {
+    None,
+    /// They would, really.
+    Faked,
+    /// The player can take those.
+    Nest(Site),
+}
+
+/// Where a bird nests.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Site {
+    /// Beside a shrub or a trunk.
+    Ground,
+    Shore,
+    Branch,
+    Treetop,
+}
+
 /// How it has young: one grown animal, if it's fat enough, becomes one and a baby.
 pub struct Young {
     /// How many it has in a day.
@@ -93,8 +113,7 @@ pub struct Young {
     pub costs: f32,
     /// Whether it has them in spring only, and not in summer too.
     pub spring_only: bool,
-    /// Whether they'd hatch from eggs, really.
-    pub from_eggs: bool,
+    pub eggs: Eggs,
 }
 
 /// How it sleeps through winter.
@@ -131,8 +150,12 @@ pub struct Species {
     pub fakes: &'static [&'static str],
 }
 
-const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, spring_only: false, from_eggs: false };
-const HATCHED: Young = Young { from_eggs: true, ..BORN };
+const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, spring_only: false, eggs: Eggs::None };
+const SPAWNED: Young = Young { eggs: Eggs::Faked, ..BORN };
+
+const fn hatched(site: Site, a_day: f32) -> Young {
+    Young { a_day, eggs: Eggs::Nest(site), ..BORN }
+}
 
 const USUAL: Species = Species {
     eats: &[],
@@ -209,7 +232,7 @@ const CHIPMUNK: Species = Species {
 const GROUSE: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     needs: 0.15,
-    young: Young { a_day: 0.7, ..HATCHED },
+    young: hatched(Site::Ground, 0.7),
     ..USUAL
 };
 
@@ -218,7 +241,7 @@ const JAY: Species = Species {
     needs: 0.1,
     // It hid some in trees.
     digs: 10.0,
-    young: Young { a_day: 0.7, ..HATCHED },
+    young: hatched(Site::Branch, 0.7),
     lives: 8.0,
     ..USUAL
 };
@@ -241,7 +264,7 @@ const BEAR: Species = Species {
 const PERCH: Species = Species {
     eats: &[Food::Bait, Food::Morsels],
     needs: 0.1,
-    young: Young { a_day: 0.7, ..HATCHED },
+    young: Young { a_day: 0.7, ..SPAWNED },
     lives: 8.0,
     ..USUAL
 };
@@ -268,7 +291,7 @@ const OWL: Species = Species {
     eats: &[prey(Kind::Rat, 0.12), prey(Kind::Chipmunk, 0.12), quick(Kind::Hare, 0.4, 0.75), GROUSES, JAYS, SONGBIRDS],
     endures: 5.0,
     hunts: Some(Hunt { catches: 0.02, hours: Hours::Night, pack: false }),
-    young: Young { a_day: 0.2, ..HATCHED },
+    young: hatched(Site::Treetop, 0.2),
     lives: 12.0,
     ..USUAL
 };
@@ -284,18 +307,17 @@ const EAGLE: Species = Species {
     ],
     endures: 6.0,
     hunts: Some(Hunt { catches: 0.005, hours: Hours::Day, pack: false }),
-    young: Young { a_day: 0.15, ..HATCHED },
+    young: hatched(Site::Treetop, 0.15),
     lives: 20.0,
     ..USUAL
 };
 
-const SONGBIRD: Species =
-    Species { eats: &[Food::Tidbits], needs: 0.1, young: Young { a_day: 0.7, ..HATCHED }, ..USUAL };
+const SONGBIRD: Species = Species { eats: &[Food::Tidbits], needs: 0.1, young: hatched(Site::Branch, 0.7), ..USUAL };
 
 const GOOSE: Species = Species {
     eats: &[Food::Plenty],
     needs: 0.1,
-    young: Young { a_day: 0.25, ..HATCHED },
+    young: hatched(Site::Shore, 0.25),
     lives: 12.0,
     migrates: true,
     fakes: &["as many as usual come back in spring, however many left"],
@@ -307,7 +329,7 @@ const PIKE: Species = Species {
     // It mostly lurks.
     endures: 8.0,
     hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: false }),
-    young: Young { a_day: 0.15, ..HATCHED },
+    young: Young { a_day: 0.15, ..SPAWNED },
     lives: 12.0,
     ..USUAL
 };
@@ -316,7 +338,7 @@ const SALMON: Species = Species {
     eats: &[Food::Bait, Food::Morsels],
     needs: 0.1,
     endures: 6.0,
-    young: Young { a_day: 0.5, ..HATCHED },
+    young: Young { a_day: 0.5, ..SPAWNED },
     lives: 8.0,
     ..USUAL
 };

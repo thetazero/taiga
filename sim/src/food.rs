@@ -38,8 +38,8 @@ impl Item {
     pub fn keeps(self) -> Option<f32> {
         let days = match self {
             Item::Meat(_, Cure::Raw) | Item::Mushroom => 1.0,
-            Item::Berries | Item::Meat(_, Cure::Roast) => 2.0,
-            Item::Flatbread => 3.0,
+            Item::Berries | Item::RoastEgg | Item::Meat(_, Cure::Roast) => 2.0,
+            Item::Flatbread | Item::Egg => 3.0,
             Item::Grain => 6.0,
             Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 8.0,
             Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries => 8.0,
@@ -79,9 +79,10 @@ impl Item {
         }
     }
 
-    /// What it becomes over a fire, if it's meat.
+    /// What it becomes over a fire, if it's meat or an egg.
     pub(crate) fn roasted(self) -> Option<Self> {
         match self {
+            Item::Egg => Some(Item::RoastEgg),
             Item::Meat(_, Cure::Roast) => None,
             Item::Meat(meat, _) => Some(Item::Meat(meat, Cure::Roast)),
             _ => None,

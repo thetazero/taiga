@@ -293,6 +293,14 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.is_campfire() {
         return add_campfire(mesh, blocks, origin, p, block);
     }
+    if let Some(eggs) = block.eggs() {
+        let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+        let twigs = shape::nest().into_iter().map(|part| (part, textures::layer(block, 0)));
+        for (part, layer) in twigs.chain(shape::eggs(eggs).map(|part| (part, textures::EGGSHELL))) {
+            add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        }
+        return;
+    }
     if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
             add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));

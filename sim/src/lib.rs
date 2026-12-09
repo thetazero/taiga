@@ -35,6 +35,7 @@ pub mod litter;
 mod load;
 pub mod lodges;
 pub mod made;
+pub mod nests;
 pub mod noise;
 mod paths;
 pub mod player;

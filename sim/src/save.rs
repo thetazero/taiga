@@ -11,6 +11,7 @@ use crate::food::{Batch, Hung, Stored};
 use crate::generate::Species;
 use crate::item::Item;
 use crate::lodges::Lodge;
+use crate::nests::Nest;
 use crate::saplings::{Growing, Stage};
 use crate::sleds::Loaded;
 use crate::torches::Placed;
@@ -220,6 +221,12 @@ impl Sim {
             for tree in &l.felled {
                 line(format_args!("felled {} {}", tree.x, tree.y));
             }
+        }
+        for n in &ecology.nests {
+            let (kind, built) = (n.kind.name(), u8::from(n.built));
+            let y = n.place.map_or("-".to_string(), |p| p.y.to_string());
+            let eggs: String = n.eggs.iter().map(|laid| format!(" {laid}")).collect();
+            line(format_args!("nest {kind} {} {} {y} {} {built}{eggs}", n.pos.x, n.pos.y, n.mother));
         }
         if let Some(time) = ecology.time {
             line(format_args!("ecology {time}"));
@@ -447,6 +454,23 @@ impl Sim {
                 let (x, z) = rest.split_once(' ')?;
                 let tree = IVec2::new(x.parse().ok()?, z.parse().ok()?);
                 self.animals.ecology.lodges.all.last_mut()?.felled.push(tree);
+            }
+            "nest" => {
+                let [kind, x, z, y, mother, built, ref eggs @ ..] = rest.split(' ').collect::<Vec<_>>()[..] else {
+                    return None;
+                };
+                let pos = Vec2::new(numbers(x)?[0], numbers(z)?[0]);
+                let mother = mother.parse().ok()?;
+                let mut nest = Nest::new(Kind::named(kind).filter(|k| k.nests().is_some())?, mother, pos);
+                if y != "-" {
+                    nest.place = Some(IVec3::new(pos.x.floor() as i32, y.parse().ok()?, pos.y.floor() as i32));
+                }
+                nest.built = built == "1";
+                let laid = eggs.iter().map(|t| t.parse().ok().filter(|t: &f64| t.is_finite()));
+                nest.eggs = laid.collect::<Option<_>>()?;
+                let ecology = &mut self.animals.ecology;
+                ecology.last_id = ecology.last_id.max(mother);
+                ecology.nests.push(nest);
             }
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "bitten" => {

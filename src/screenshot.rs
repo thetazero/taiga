@@ -110,6 +110,8 @@ pub struct Options {
     animals_leap: Option<f32>,
     /// Where a flock of geese is that flies south.
     flock: Option<glam::Vec3>,
+    /// Look at the nest of such a bird, after waiting: the one with the most in it.
+    nest: Option<Kind>,
     /// Dig a burrow for this kind near here, with one of them in it.
     burrow: Option<(Kind, (f32, f32))>,
 }
@@ -177,6 +179,7 @@ impl Options {
                 "--animals-up" => options.animals_up = Some(value.parse().ok()?),
                 "--animals-leap" => options.animals_leap = Some(value.parse().ok()?),
                 "--animals-asleep" => options.animals_asleep = value.parse().ok()?,
+                "--nest" => options.nest = Some(Kind::named(value)?),
                 "--burrow" => {
                     let (kind, at) = value.split_once(',')?;
                     options.burrow = Some((Kind::named(kind)?, pair(at)?));
@@ -303,6 +306,27 @@ fn go_away(renderer: &mut Renderer, sim: &mut Sim, days: f64) {
     settle(sim);
 }
 
+/// From where to look at a bird's nest, and which way.
+fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
+    let is_nest = |p: &glam::IVec3| sim.world.at(*p).is_some_and(Block::is_nest);
+    let nests = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind);
+    let nests = nests.filter_map(|n| Some((n.place.filter(is_nest)?, n.eggs.len())));
+    // Farther off, not everything is drawn.
+    let near = nests.filter(|n| n.0.as_vec3().distance(sim.player.pos) < 100.0);
+    let views = near.filter_map(|(p, eggs)| {
+        let at = p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5);
+        let sees = |eye: &glam::Vec3| {
+            let clear = |b: Block| b == Block::Air || b.is_nest();
+            (0..=20).all(|i| sim.world.at(at.lerp(*eye, i as f32 / 20.0).floor().as_ivec3()).is_some_and(clear))
+        };
+        let ways = (0..16).map(|i| glam::Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0));
+        let eye = ways.map(|way| at + glam::Vec3::new(way.x * 1.5, 0.9, way.y * 1.5)).find(sees)?;
+        let birds = sim.animals.all.iter().filter(|a| a.in_nest && a.pos.distance(at) < 1.0).count();
+        Some(((birds, eggs), eye, (at - eye).normalize()))
+    });
+    views.max_by_key(|v| v.0).map(|v| (v.1, v.2))
+}
+
 /// Wait until everything is drawn as it is now.
 fn settle(renderer: &mut Renderer, sim: &Sim) {
     loop {
@@ -401,6 +425,11 @@ pub fn take(options: &mut Options) {
         pass(&mut sim, seconds);
         options.away.into_iter().for_each(|days| go_away(&mut renderer, &mut sim, days));
         settle(&mut renderer, &sim);
+    }
+    if let Some(kind) = options.nest {
+        let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");
+        options.eye = Some(eye);
+        (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
     }
     if !options.then_put.is_empty() {
         put(&mut sim, &options.then_put);

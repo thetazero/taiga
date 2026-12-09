@@ -188,6 +188,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_campfire() => vec![(Item::Block(Block::Campfire), 1)],
         Block::BerryBush => vec![(Item::Berries, 3)],
         Block::BareBush => vec![(Item::Stick, 1)],
+        _ if block.is_nest() => {
+            vec![(Item::Stick, 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
+        }
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
         Block::Sticks => vec![(Item::Stick, 2)],
@@ -200,7 +203,7 @@ impl Block {
     fn is_picked(self) -> bool {
         let only_dug =
             self.is_tall_grass() || self.snowy_grass().is_some() || (self.is_crop() && self != Block::RipeBarley);
-        self.is_plant() && self != Block::BareBush && !only_dug
+        self.is_plant() && self != Block::BareBush && !self.is_nest() && !only_dug
     }
 }
 
@@ -599,6 +602,17 @@ impl Sim {
             if block.is_litter() && pressed {
                 return self.pick_up(pos);
             }
+            if let Some(eggs) = block.eggs() {
+                // The nest stays.
+                if pressed && eggs > 0 {
+                    self.block_noise(Sound::PickUp, block, pos);
+                    let eggs = self.take_eggs(pos);
+                    self.inventory.add(Item::Egg, eggs);
+                }
+                if eggs > 0 || !pressed {
+                    return;
+                }
+            }
             if pressed && block.is_picked() {
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
@@ -823,7 +837,14 @@ impl Sim {
         };
         let opens = (at.toggled().is_some() || at.holds_things()) && self.world.buried(target.pos) < 8;
         // It's used instead.
-        if opens || at.bed().is_some() || at.is_campfire() || at.torch().is_some() || at.is_litter() || at.is_picked() {
+        if opens
+            || at.bed().is_some()
+            || at.is_campfire()
+            || at.torch().is_some()
+            || at.is_litter()
+            || at.is_picked()
+            || at.is_nest()
+        {
             return Vec::new();
         }
         let held = self.inventory.held();
