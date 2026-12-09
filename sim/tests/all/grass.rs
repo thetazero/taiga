@@ -12,9 +12,10 @@ fn run(sim: &mut Sim, ticks: u32) {
     }
 }
 
-/// With everything around the player loaded.
+/// With everything around the player loaded, and no animals to eat any.
 fn start() -> Sim {
     let mut sim = Sim::new(1, RADIUS);
+    sim.animals.spawning = false;
     settle(&mut sim);
     sim
 }

@@ -373,6 +373,102 @@ fn chirp(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// A whistle that's nearly pure, from one frequency to another.
+fn whistle(length: f32, from: f32, to: f32) -> Vec<f32> {
+    let mut phase = 0.0;
+    each(length, |t| {
+        phase = (phase + (from + (to - from) * t / length) / RATE) % 1.0;
+        let tone = (phase * TAU).sin() + 0.12 * (phase * 2.0 * TAU).sin();
+        tone * envelope(t, length, 0.2 * length, 0.5 * length)
+    })
+}
+
+/// Each variant is a song of its own.
+fn song(variant: usize, random: &mut Random) -> Vec<f32> {
+    // How long each note is, until the next, from which frequency to which, and how loud.
+    let mut notes: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
+    match variant {
+        // Two notes in turn, high and low.
+        0 => {
+            for _ in 0..5 {
+                notes.push((0.12, 0.16, 4700.0, 4500.0, 0.8));
+                notes.push((0.16, 0.22, 3500.0, 3400.0, 1.0));
+            }
+        }
+        // It goes down, ever slower.
+        1 => {
+            for i in 0..15 {
+                let along = i as f32 / 14.0;
+                let pitch = 5600.0 - 2600.0 * along + random.between(-150.0, 150.0);
+                let loud = 0.4 + 0.6 * (along * PI).sin();
+                notes.push((0.07 + 0.06 * along, 0.1 + 0.08 * along, pitch * 1.12, pitch * 0.92, loud));
+            }
+        }
+        // A few slow whistles, and a trill.
+        2 => {
+            for pitch in [2900.0, 3500.0, 3100.0] {
+                notes.push((0.24, 0.32, pitch, pitch * 1.03, 1.0));
+            }
+            for _ in 0..16 {
+                notes.push((0.035, 0.048, 5000.0, 4100.0, 0.7));
+            }
+        }
+        // A twitter, up and down.
+        _ => {
+            for _ in 0..4 {
+                let pitch = random.between(3200.0, 4800.0);
+                for _ in 0..random.between(2.0, 5.9) as usize {
+                    let (from, to) = (random.between(0.85, 1.2), random.between(0.85, 1.2));
+                    notes.push((0.08, 0.1, pitch * from, pitch * to, random.between(0.6, 1.0)));
+                }
+                notes.push((0.0, random.between(0.08, 0.2), pitch, pitch, 0.0));
+            }
+        }
+    }
+    let mut out = silence(notes.iter().map(|n| n.1).sum::<f32>() + 0.5);
+    let mut at = 0.0;
+    for (length, next, from, to, gain) in notes {
+        let note = whistle(length, from, to);
+        // With a bit of an echo off the woods.
+        for (delay, share) in [(0.0, 1.0), (0.11, 0.14), (0.23, 0.08)] {
+            add(&mut out, at + delay, &note, gain * share);
+        }
+        at += next;
+    }
+    out
+}
+
+/// Deep: one, a pause, and a few quick ones.
+fn hoot(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(3.2);
+    let pitch = random.between(290.0, 340.0);
+    for (at, length, gain) in [(0.0, 0.45, 0.9), (0.95, 0.16, 0.6), (1.2, 0.18, 0.7), (1.5, 0.6, 1.0)] {
+        let note = voice(random, length, 0.1, |t| {
+            (pitch * (1.0 + 0.06 * (t / length * PI).sin() - 0.04 * t / length), envelope(t, length, 0.06, 0.12))
+        });
+        // It echoes off the forest.
+        for (delay, echo) in [(0.0, 1.0), (0.21, 0.2), (0.4, 0.1)] {
+            add(&mut out, at + delay, &note, gain * echo);
+        }
+    }
+    out
+}
+
+/// Shrill yelps, falling.
+fn scream(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(2.6);
+    let (pitch, count) = (random.between(1500.0, 1800.0), 5 + (random.between(0.0, 2.99) as usize));
+    for i in 0..count {
+        let (length, along) = (random.between(0.14, 0.18), i as f32 / count as f32);
+        let pitch = pitch * (1.1 - 0.25 * along);
+        let note = voice(random, length, 0.5, |t| {
+            (pitch * (0.8 + 0.45 * (t / length * PI).sin() - 0.15 * t / length), envelope(t, length, 0.02, 0.08))
+        });
+        add(&mut out, 0.27 * i as f32, &note, 1.0 - 0.4 * along);
+    }
+    out
+}
+
 fn bite(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.6);
     add(&mut out, 0.0, &rasp(random, 0.14, [(400.0, 2.0), (1100.0, 3.0), (2600.0, 3.0)], 1.5, |_| 85.0), 0.8);
@@ -510,7 +606,7 @@ fn normalize(sound: &mut [f32]) {
 
 pub fn all() -> Vec<Sound> {
     use Sound::*;
-    let mut all = vec![TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp];
+    let mut all = vec![TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp, Hoot, Scream, Song];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
     for m in Material::ALL {
         all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m), Creak(m)]);
@@ -545,6 +641,9 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Slap => slap(random),
         Sound::Wings => wings(random),
         Sound::Chirp => chirp(random),
+        Sound::Hoot => hoot(random),
+        Sound::Scream => scream(random),
+        Sound::Song => song(variant, random),
     };
     normalize(&mut out);
     out
@@ -578,6 +677,9 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Slap => (0.9, 80.0),
         Sound::Wings => (0.4, 30.0),
         Sound::Chirp => (0.25, 50.0),
+        Sound::Hoot => (0.6, 140.0),
+        Sound::Scream => (0.5, 160.0),
+        Sound::Song => (0.3, 80.0),
     }
 }
 

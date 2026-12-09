@@ -55,6 +55,15 @@ const ON_SNOW: f32 = 0.5;
 const IN_WATER: f32 = 0.05;
 /// How much lower the eyes are sitting down.
 const SITS: f32 = 0.65;
+/// How quickly it comes to go as fast as the water, per second.
+const CARRIED: f32 = 1.5;
+/// Up to how fast water doesn't move it, as it's only sloshing about, and from how fast on it fully does, in blocks per
+/// second.
+const STILL: (f32, f32) = (0.1, 0.2);
+/// How high over water it can stick out from a ledge and slide off, as at a waterfall, in blocks.
+const LEDGE: i32 = 3;
+/// How much the current turns it lengthwise if nobody is in it.
+const STRAIGHTENS: f32 = 0.6;
 /// Seconds that a stroke of the paddle takes.
 const STROKE: f32 = 1.3;
 /// Seconds to take a piece off.
@@ -165,6 +174,9 @@ pub struct Boat {
     pub(crate) lift: f32,
     pub(crate) speed: f32,
     pub(crate) spin: f32,
+    /// How fast the current carries it, and turns it.
+    pub(crate) drift: Vec3,
+    pub(crate) drift_spin: f32,
     pub(crate) falling: f32,
     pub(crate) on_ground: bool,
     pub(crate) afloat: bool,
@@ -187,6 +199,8 @@ impl Boat {
             lift: 0.0,
             speed: 0.0,
             spin: 0.0,
+            drift: Vec3::ZERO,
+            drift_spin: 0.0,
             falling: 0.0,
             on_ground: false,
             afloat: false,
@@ -336,17 +350,20 @@ impl Boat {
         free.min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(distance)
     }
 
-    /// The top of the water that it's in or right over, and whether that's enough of it to float.
-    fn surface(&self, world: &World) -> Option<(f32, bool)> {
-        let turn = Quat::from_rotation_y(-self.yaw);
+    /// The topmost cell of the water that a section is in or over.
+    fn water_at(&self, world: &World, section: usize) -> Option<IVec3> {
         let is_water = |p: IVec3| world.at(p).is_some_and(Block::is_water);
-        let top = |i: usize| {
-            let p = (self.pos + turn * Vec3::Z * self.along(i) + Vec3::Y * 0.05).floor().as_ivec3();
-            let start = [p, p - IVec3::Y].into_iter().find(|&p| is_water(p))?;
-            let top = (start.y..).take_while(|&y| is_water(start.with_y(y))).last()?;
-            Some(top as f32 + world.fill(start.with_y(top)))
-        };
-        let tops: Vec<f32> = (0..self.len()).filter_map(top).collect();
+        let along = Quat::from_rotation_y(-self.yaw) * Vec3::Z * self.along(section);
+        let p = (self.pos + along + Vec3::Y * 0.05).floor().as_ivec3();
+        let is_open = |p: &IVec3| world.at(*p).is_some_and(|b| !b.is_solid());
+        let start = (0..=LEDGE).map(|y| p - IVec3::Y * y).take_while(is_open).find(|&p| is_water(p))?;
+        (start.y..).map(|y| start.with_y(y)).take_while(|&p| is_water(p)).last()
+    }
+
+    /// The top of the water that it's in or over, and whether that's enough of it to float.
+    fn surface(&self, world: &World) -> Option<(f32, bool)> {
+        let cells = (0..self.len()).filter_map(|i| self.water_at(world, i));
+        let tops: Vec<f32> = cells.map(|p| p.y as f32 + world.fill(p)).collect();
         let highest = tops.iter().copied().max_by(f32::total_cmp)?;
         Some((highest, tops.len() * 2 >= self.len()))
     }
@@ -395,7 +412,9 @@ impl Boat {
     /// Fall, float or sink.
     fn settle(&mut self, world: &World) {
         let surface = self.surface(world);
-        self.afloat = surface.is_some_and(|(top, enough)| enough && self.water < 1.0 && self.pos.y < top + 0.15);
+        // With an end on a ledge and the rest over water, it slides off.
+        let above = if self.on_ground { LEDGE as f32 + 1.0 } else { 0.15 };
+        self.afloat = surface.is_some_and(|(top, enough)| enough && self.water < 1.0 && self.pos.y < top + above);
         let wanted = match surface {
             Some((top, _)) if self.pos.y < top => {
                 self.falling = 0.0;
@@ -436,6 +455,45 @@ impl Boat {
         }
     }
 
+    /// Let the current take it along.
+    fn be_carried(&mut self, world: &World) {
+        if !self.afloat {
+            self.drift_spin = 0.0;
+            // Over a waterfall, it keeps going.
+            if self.on_ground {
+                self.drift = Vec3::ZERO;
+            }
+            return;
+        }
+        let right = Quat::from_rotation_y(-self.yaw) * Vec3::X;
+        let (mut sum, mut wet, mut twist, mut arms) = (Vec3::ZERO, 0.0, 0.0, 0.0);
+        for i in 0..self.len() {
+            let along = self.along(i);
+            arms += along * along;
+            if let Some(p) = self.water_at(world, i) {
+                let current = world.flowing(p).map_or(Vec3::ZERO, |f| f.velocity);
+                sum += current;
+                wet += 1.0;
+                // The stern swings left as the bow goes right.
+                twist -= along * current.dot(right);
+            }
+        }
+        let average = sum / f32::max(wet, 1.0);
+        let carries = ((average.length() - STILL.0) / (STILL.1 - STILL.0)).clamp(0.0, 1.0);
+        let current = average * carries;
+        let mut spin = if arms > 0.0 { carries * twist / arms } else { 0.0 };
+        if self.rower.is_none() && self.dragged.is_none() {
+            // With either end first. This is most at 45 degrees, and nothing both along and across.
+            spin += STRAIGHTENS * current.dot(right) * current.normalize_or_zero().dot(self.forward());
+        }
+        let ease = 1.0 - (-CARRIED * TICK).exp();
+        self.drift += (current - self.drift) * ease;
+        self.drift_spin += (spin.clamp(-1.0, 1.0) - self.drift_spin) * ease;
+        if current == Vec3::ZERO && self.drift.length() < 0.01 {
+            (self.drift, self.drift_spin) = (Vec3::ZERO, 0.0);
+        }
+    }
+
     /// Returns how much weight the player feels of it, and whether hide was torn.
     fn tick(&mut self, world: &World, player: &Player, input: &Input) -> (f32, bool) {
         self.hold_still();
@@ -449,6 +507,7 @@ impl Boat {
         // It's stuck.
         if !self.in_ice(world).is_empty() {
             (self.speed, self.spin, self.falling, self.afloat) = (0.0, 0.0, 0.0, false);
+            (self.drift, self.drift_spin) = (Vec3::ZERO, 0.0);
             self.lean += -self.lean * ease;
             return (0.0, false);
         }
@@ -460,20 +519,26 @@ impl Boat {
         self.lean += (lean - self.lean) * ease * 0.5;
         if !self.is_whole() {
             self.dragged = None;
-        } else if self.rower.is_some() || self.speed.abs() > 0.05 {
-            let still = Input::default();
-            return (0.0, self.paddle(world, if self.rower.is_some() { input } else { &still }));
-        } else if self.rower.is_none() {
-            return (self.drag(world, player), false);
+            return (0.0, false);
         }
-        (0.0, false)
+        self.be_carried(world);
+        let paddled = self.rower.is_some() || self.speed.abs() > 0.05;
+        let mut torn = false;
+        if paddled || self.drift != Vec3::ZERO {
+            let still = Input::default();
+            torn = self.paddle(world, if self.rower.is_some() { input } else { &still });
+        }
+        (if paddled { 0.0 } else { self.drag(world, player) }, torn)
     }
 
-    /// Returns whether hide was torn.
+    /// Go where it's paddled and carried. Returns whether hide was torn.
     fn paddle(&mut self, world: &World, input: &Input) -> bool {
         if !self.afloat {
-            (self.speed, self.spin) = (0.0, 0.0);
-            return false;
+            // As it drops, it keeps going.
+            if self.on_ground {
+                (self.speed, self.spin) = (0.0, 0.0);
+            }
+            return self.advance(world);
         }
         let harder = if input.run { 1.25 } else { 1.0 };
         let ahead = if input.walk.y < 0.0 { 0.5 * input.walk.y } else { input.walk.y };
@@ -484,15 +549,21 @@ impl Boat {
             self.stroke = Some(0.0);
         }
         let yaw = self.yaw;
-        self.yaw = (yaw + self.spin * TICK).rem_euclid(TAU);
+        self.yaw = (yaw + (self.spin + self.drift_spin) * TICK).rem_euclid(TAU);
         if self.is_stuck(world) || !self.in_ice(world).is_empty() {
-            (self.yaw, self.spin) = (yaw, 0.0);
+            (self.yaw, self.spin, self.drift_spin) = (yaw, 0.0, 0.0);
         }
+        self.advance(world)
+    }
 
+    /// Returns whether hide was torn.
+    fn advance(&mut self, world: &World) -> bool {
         let mut torn = false;
-        let by = self.forward() * self.speed * TICK;
-        let fast = self.speed.abs() > TEARS;
+        let paddled = self.forward() * self.speed * TICK;
+        let by = paddled + self.drift * TICK;
         for axis in [0, 2] {
+            // The current alone has to take it right into something, not along it.
+            let fast = self.speed.abs() > TEARS || by[axis].abs() > TEARS * TICK;
             let start = self.pos;
             let moved = self.free_distance(world, axis, by[axis]);
             if fast && moved != by[axis] {
@@ -516,8 +587,11 @@ impl Boat {
                 }
             }
             let is_blocked = (self.pos[axis] - start[axis]).abs() < 0.5 * by[axis].abs();
-            if is_blocked && by[axis].abs() > 0.5 * by.length() {
-                self.speed *= 0.2;
+            if is_blocked {
+                if paddled[axis] * by[axis] > 0.0 && paddled[axis].abs() > 0.5 * paddled.length() {
+                    self.speed *= 0.2;
+                }
+                self.drift[axis] = 0.0;
             }
         }
         torn

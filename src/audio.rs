@@ -1,12 +1,12 @@
 //! Plays what there is to hear in the sim, if there's something to play it on.
 
 use crate::mixer::{FIRES, Message, Mixer, Play, Scene, WATERS};
-use crate::sounds::{Library, RATE, Random, loudness};
+use crate::sounds::{Library, RATE, Random, VARIANTS, loudness};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use glam::{IVec3, Vec3};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use taiga_sim::Sim;
+use taiga_sim::{Sim, Sound};
 
 /// How many messages may wait. If nothing plays them anymore, more are dropped.
 const MESSAGES: usize = 256;
@@ -157,10 +157,15 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     let calm = Scene { volume: 1.0, ..Scene::default() };
     for sound in crate::sounds::all() {
         let (gain, reach) = loudness(sound);
-        let samples = library.get(sound, 0);
-        let seconds = samples.len() as f32 / RATE + 0.1;
         let name = format!("{sound:?}").to_lowercase().replace('(', "-").replace(')', "");
-        save(&name, calm, seconds, vec![Play { samples, at: Vec3::NEG_Z, gain, reach, pitch: 1.0 }])?;
+        // Songs differ the most.
+        let variants = if sound == Sound::Song { VARIANTS } else { 1 };
+        for i in 0..variants {
+            let samples = library.get(sound, i);
+            let seconds = samples.len() as f32 / RATE + 0.1;
+            let name = if i > 0 { format!("{name}-{}", i + 1) } else { name.clone() };
+            save(&name, calm, seconds, vec![Play { samples, at: Vec3::NEG_Z, gain, reach, pitch: 1.0 }])?;
+        }
     }
     let mut fires = [None; FIRES];
     fires[0] = Some((IVec3::new(0, -1, -2), 1.0));

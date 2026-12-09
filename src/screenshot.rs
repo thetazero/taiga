@@ -81,6 +81,8 @@ pub struct Options {
     /// The same, after waiting, and then how many seconds to wait again.
     then_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     then_wait: f32,
+    /// After each of those, how many days to be far away for.
+    away: Option<f64>,
     /// Of the picture, in pixels.
     size: Option<(u32, u32)>,
     /// The inventory's recipe book, and where the cursor is, in pixels.
@@ -91,6 +93,9 @@ pub struct Options {
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit.
     animals: Vec<(Kind, [f32; 5])>,
+    /// How many days old those are that are called young, like `young deer`.
+    animals_age: Option<f32>,
+    young: Vec<bool>,
     /// How well fed those are, and one in a burrow, 0 to 1.
     animals_fed: Option<f32>,
     /// Whether those are asleep.
@@ -150,9 +155,13 @@ impl Options {
                             [x, z, yaw, health, since_hit] => [x, z, yaw, health, since_hit],
                             _ => return None,
                         };
+                        let young = kind.strip_prefix("young ");
+                        let kind = young.unwrap_or(kind);
+                        options.young.push(young.is_some());
                         options.animals.push((Kind::named(kind)?, numbers));
                     }
                 }
+                "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
                 "--animals-up" => options.animals_up = Some(value.parse().ok()?),
@@ -197,6 +206,7 @@ impl Options {
                 "--flow" => options.flow = value.parse().ok()?,
                 "--put" => options.put = boxes(value)?,
                 "--then-put" => options.then_put = boxes(value)?,
+                "--away" => options.away = Some(value.parse().ok()?),
                 "--then-wait" => options.then_wait = value.parse().ok()?,
                 "--thermal" => options.thermal = value.parse().ok()?,
                 "--zoom-out" => options.zoom_out = value.parse().ok()?,
@@ -247,6 +257,38 @@ fn pass(sim: &mut Sim, seconds: f32) {
         (sim.vitals.health, sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0, 100.0);
         sim.tick(&Input::default());
     }
+}
+
+/// Let time pass with the player far away. Then they come back.
+fn go_away(renderer: &mut Renderer, sim: &mut Sim, days: f64) {
+    let settle = |sim: &mut Sim| {
+        pass(sim, 1.0);
+        while !sim.world.is_settled() {
+            assert!(sim.death.is_none(), "the player died");
+            pass(sim, TICK);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let home = sim.player.pos;
+    let stand = |sim: &mut Sim, off: i32| {
+        let (yaw, pitch) = (sim.player.yaw, sim.player.pitch);
+        sim.player = Player::at(sim.world.prepare(home.x as i32 + off, home.z as i32));
+        (sim.player.yaw, sim.player.pitch) = (yaw, pitch);
+    };
+    pass(sim, 8.0);
+    settle(sim);
+    stand(sim, 2000);
+    for _ in 0..3 {
+        pass(sim, 8.0);
+        settle(sim);
+        sim.time += days * DAY / 3.0;
+    }
+    pass(sim, 12.0);
+    settle(sim);
+    // What's drawn is no longer seen, and is drawn anew.
+    renderer.update(sim);
+    stand(sim, 0);
+    settle(sim);
 }
 
 /// Wait until everything is drawn as it is now.
@@ -345,11 +387,13 @@ pub fn take(options: &mut Options) {
     if let Some(seconds) = options.wait {
         sim.collapses = true;
         pass(&mut sim, seconds);
+        options.away.into_iter().for_each(|days| go_away(&mut renderer, &mut sim, days));
         settle(&mut renderer, &sim);
     }
     if !options.then_put.is_empty() {
         put(&mut sim, &options.then_put);
         pass(&mut sim, options.then_wait);
+        options.away.into_iter().for_each(|days| go_away(&mut renderer, &mut sim, days));
         settle(&mut renderer, &sim);
     }
     if let Some(fuel) = options.fuel {
@@ -396,7 +440,7 @@ pub fn take(options: &mut Options) {
         sim.vitals.warmth = warmth;
     }
     // Now, so that they're where they were put.
-    for &(kind, [x, z, yaw, health, since_hit]) in &options.animals {
+    for (&(kind, [x, z, yaw, health, since_hit]), young) in options.animals.iter().zip(&options.young) {
         let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
         let near = sim.player.pos.y as i32;
         // The ground near the player's height, rather than the top of a tree.
@@ -419,7 +463,10 @@ pub fn take(options: &mut Options) {
             animal.previous_pos = animal.pos;
         }
         animal.yaw = yaw.to_radians();
-        animal.health = health * kind.health();
+        if *young {
+            animal.life.age = options.animals_age.unwrap_or(1.0);
+        }
+        animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
     }
