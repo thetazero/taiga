@@ -4,6 +4,7 @@ use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::food::Batch;
 use crate::item::{Item, OFF_HAND, SLOTS};
+use crate::species::Food;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 
@@ -64,11 +65,8 @@ impl Item {
 impl Kind {
     /// Whether it bites at this.
     fn takes(self, bait: Item) -> bool {
-        match self {
-            Kind::Perch | Kind::Salmon => bait.is_bait(),
-            Kind::Pike => matches!(bait, Item::Meat(..)),
-            _ => false,
-        }
+        let is_meat = matches!(bait, Item::Meat(..));
+        (self.eats(Food::Bait) && bait.is_bait()) || (self.eats(Food::MeatBait) && is_meat)
     }
 }
 

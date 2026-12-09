@@ -1,0 +1,435 @@
+//! What each kind of animal eats, what it hunts and how it has young: one entry per kind, which those near the player
+//! and those far away both go by. `taiga ecology` shows it.
+
+use crate::animals::Kind;
+use crate::climate;
+use crate::forage::Plant;
+use crate::young::Life;
+
+pub mod report;
+
+/// What something eats.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Food {
+    /// See `Plant`.
+    Greens,
+    Berries,
+    Moss,
+    /// The bark and twigs of trees, if it's less well fed than this.
+    Bark {
+        below: f32,
+    },
+    /// What it stored in the water by its lodge. It's all it eats in winter, if it has a lodge.
+    Branches,
+    /// What the player sowed.
+    Crops,
+    /// Food that the player stored or dropped.
+    Stores,
+    /// What's on the hook of a fishing rod.
+    Bait,
+    /// The same, if it's meat.
+    MeatBait,
+    /// Seeds, insects and buds, which aren't really there. Snow doesn't keep anything from them.
+    Tidbits,
+    /// Small things in the water, which aren't really there.
+    Morsels,
+    /// It's always fed, from nothing.
+    Plenty,
+    /// An animal: how full it makes all who share it, and how likely it gets away when it's found far from the player.
+    Prey {
+        kind: Kind,
+        feeds: f32,
+        escapes: f32,
+    },
+    Player,
+}
+
+impl Food {
+    /// Whether it isn't really in the world.
+    pub fn is_fake(self) -> bool {
+        matches!(self, Food::Tidbits | Food::Morsels | Food::Plenty)
+    }
+
+    /// Whether an animal goes and eats it itself when it's near the player, and it isn't an animal.
+    fn is_foraged(self) -> bool {
+        self.plant().is_some() || matches!(self, Food::Bark { .. })
+    }
+
+    pub(crate) fn plant(self) -> Option<Plant> {
+        Plant::ALL.into_iter().find(|p| Food::of(*p) == self)
+    }
+
+    pub(crate) fn of(plant: Plant) -> Self {
+        match plant {
+            Plant::Greens => Food::Greens,
+            Plant::Berries => Food::Berries,
+            Plant::Moss => Food::Moss,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Hours {
+    All,
+    Day,
+    Night,
+}
+
+/// How it hunts.
+pub struct Hunt {
+    /// How likely it catches each animal around it in a step, far from the player.
+    pub(crate) catches: f32,
+    pub hours: Hours,
+    /// Whether the whole pack eats what one caught, and not just it and its young.
+    pub pack: bool,
+}
+
+/// How it has young: one grown animal, if it's fat enough, becomes one and a baby.
+pub struct Young {
+    /// How many it has in a day.
+    pub a_day: f32,
+    /// How fat it must be, and how much of that being born takes.
+    pub fat: f32,
+    pub costs: f32,
+    /// Whether it has them in spring only, and not in summer too.
+    pub spring_only: bool,
+    /// Whether they'd hatch from eggs, really.
+    pub from_eggs: bool,
+}
+
+/// How it sleeps through winter.
+pub struct Hibernation {
+    /// How fat it must be when winter starts.
+    pub(crate) fat: f32,
+    /// How much of what it would need otherwise it uses up.
+    pub(crate) uses: f32,
+}
+
+pub struct Species {
+    /// What it likes best comes first.
+    pub eats: &'static [Food],
+    /// How much it needs to eat in a day, besides animals.
+    pub(crate) needs: f32,
+    /// How many days it lives without eating.
+    pub endures: f32,
+    /// With how much fat on it it stops eating.
+    pub(crate) full: f32,
+    /// How many layers of snow keep it from all food on the ground.
+    pub(crate) digs: f32,
+    /// Whether it finds nothing but animals in winter.
+    pub(crate) fasts: bool,
+    /// Whether greens and moss only keep it going, and don't make it fat.
+    pub lean: bool,
+    pub hunts: Option<Hunt>,
+    pub young: Young,
+    /// How many years it gets to live, at most.
+    pub lives: f32,
+    pub hibernates: Option<Hibernation>,
+    /// Whether it's only here in the warm part of the year.
+    pub migrates: bool,
+    /// What else about it is faked.
+    pub fakes: &'static [&'static str],
+}
+
+const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, spring_only: false, from_eggs: false };
+const HATCHED: Young = Young { from_eggs: true, ..BORN };
+
+const USUAL: Species = Species {
+    eats: &[],
+    needs: 0.0,
+    endures: 4.0,
+    full: 0.97,
+    digs: 6.5,
+    fasts: false,
+    lean: false,
+    hunts: None,
+    young: BORN,
+    lives: 6.0,
+    hibernates: None,
+    migrates: false,
+    fakes: &[],
+};
+
+const fn prey(kind: Kind, feeds: f32) -> Food {
+    Food::Prey { kind, feeds, escapes: 0.0 }
+}
+
+/// Prey that mostly gets away.
+const fn quick(kind: Kind, feeds: f32, escapes: f32) -> Food {
+    Food::Prey { kind, feeds, escapes }
+}
+
+const HARE: Species = Species {
+    eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
+    needs: 0.7,
+    endures: 4.5,
+    young: Young { a_day: 0.75, ..BORN },
+    ..USUAL
+};
+
+const RAT: Species = Species {
+    eats: &[Food::Stores, Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
+    needs: 0.1,
+    endures: 3.0,
+    digs: 12.0,
+    young: Young { a_day: 0.9, ..BORN },
+    lives: 4.0,
+    ..USUAL
+};
+
+const DEER: Species = Species {
+    eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
+    needs: 2.5,
+    endures: 5.0,
+    young: Young { a_day: 0.4, ..BORN },
+    lives: 12.0,
+    ..USUAL
+};
+
+const WOLF: Species = Species {
+    // Others aren't worth it, or fly off.
+    eats: &[prey(Kind::Deer, 1.3), prey(Kind::Hare, 0.35), quick(Kind::Beaver, 0.6, 0.5), Food::Player],
+    endures: 5.0,
+    hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: true }),
+    young: Young { a_day: 0.15, spring_only: true, ..BORN },
+    lives: 12.0,
+    ..USUAL
+};
+
+const CHIPMUNK: Species = Species {
+    eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
+    needs: 0.1,
+    endures: 3.0,
+    young: Young { a_day: 0.8, ..BORN },
+    hibernates: Some(Hibernation { fat: 0.7, uses: 0.1 }),
+    fakes: &["needs less in autumn, as if it had a hoard"],
+    ..USUAL
+};
+
+const GROUSE: Species = Species {
+    eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
+    needs: 0.15,
+    young: Young { a_day: 0.7, ..HATCHED },
+    ..USUAL
+};
+
+const JAY: Species = Species {
+    eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
+    needs: 0.1,
+    // It hid some in trees.
+    digs: 10.0,
+    young: Young { a_day: 0.7, ..HATCHED },
+    lives: 8.0,
+    ..USUAL
+};
+
+const BEAR: Species = Species {
+    // It doesn't bother with hares. A deer feeds it less than it does wolves.
+    eats: &[Food::Berries, prey(Kind::Deer, 0.4), Food::Greens, Food::Crops, Food::Player],
+    needs: 1.5,
+    endures: 6.0,
+    fasts: true,
+    lean: true,
+    hunts: Some(Hunt { catches: 0.002, hours: Hours::All, pack: false }),
+    young: Young { a_day: 0.12, fat: 0.6, costs: 0.1, ..BORN },
+    lives: 25.0,
+    // It comes out thin.
+    hibernates: Some(Hibernation { fat: 0.75, uses: 0.52 }),
+    ..USUAL
+};
+
+const PERCH: Species = Species {
+    eats: &[Food::Bait, Food::Morsels],
+    needs: 0.1,
+    young: Young { a_day: 0.7, ..HATCHED },
+    lives: 8.0,
+    ..USUAL
+};
+
+const BEAVER: Species = Species {
+    eats: &[Food::Branches, Food::Bark { below: 0.8 }, Food::Greens, Food::Crops],
+    needs: 0.5,
+    // Fat, as there's less to eat by water.
+    endures: 8.0,
+    // It doesn't eat all the time, so that it gets to swim.
+    full: 0.85,
+    young: Young { a_day: 0.5, ..BORN },
+    lives: 12.0,
+    fakes: &["stores twigs from nowhere once no trees are left"],
+    ..USUAL
+};
+
+/// Birds that owls and eagles hunt. Half of them get away.
+const GROUSES: Food = quick(Kind::Grouse, 0.25, 0.5);
+const JAYS: Food = quick(Kind::Jay, 0.15, 0.5);
+const SONGBIRDS: Food = quick(Kind::Songbird, 0.08, 0.5);
+
+const OWL: Species = Species {
+    eats: &[prey(Kind::Rat, 0.12), prey(Kind::Chipmunk, 0.12), quick(Kind::Hare, 0.4, 0.75), GROUSES, JAYS, SONGBIRDS],
+    endures: 5.0,
+    hunts: Some(Hunt { catches: 0.02, hours: Hours::Night, pack: false }),
+    young: Young { a_day: 0.2, ..HATCHED },
+    lives: 12.0,
+    ..USUAL
+};
+
+const EAGLE: Species = Species {
+    eats: &[
+        quick(Kind::Hare, 0.4, 0.75),
+        GROUSES,
+        quick(Kind::Perch, 0.4, 0.75),
+        prey(Kind::Chipmunk, 0.12),
+        JAYS,
+        SONGBIRDS,
+    ],
+    endures: 6.0,
+    hunts: Some(Hunt { catches: 0.005, hours: Hours::Day, pack: false }),
+    young: Young { a_day: 0.15, ..HATCHED },
+    lives: 20.0,
+    ..USUAL
+};
+
+const SONGBIRD: Species =
+    Species { eats: &[Food::Tidbits], needs: 0.1, young: Young { a_day: 0.7, ..HATCHED }, ..USUAL };
+
+const GOOSE: Species = Species {
+    eats: &[Food::Plenty],
+    needs: 0.1,
+    young: Young { a_day: 0.25, ..HATCHED },
+    lives: 12.0,
+    migrates: true,
+    fakes: &["as many as usual come back in spring, however many left"],
+    ..USUAL
+};
+
+const PIKE: Species = Species {
+    eats: &[prey(Kind::Perch, 0.6), Food::MeatBait],
+    // It mostly lurks.
+    endures: 8.0,
+    hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: false }),
+    young: Young { a_day: 0.15, ..HATCHED },
+    lives: 12.0,
+    ..USUAL
+};
+
+const SALMON: Species = Species {
+    eats: &[Food::Bait, Food::Morsels],
+    needs: 0.1,
+    endures: 6.0,
+    young: Young { a_day: 0.5, ..HATCHED },
+    lives: 8.0,
+    ..USUAL
+};
+
+impl Kind {
+    pub fn species(self) -> &'static Species {
+        match self {
+            Kind::Hare => &HARE,
+            Kind::Rat => &RAT,
+            Kind::Deer => &DEER,
+            Kind::Wolf => &WOLF,
+            Kind::Chipmunk => &CHIPMUNK,
+            Kind::Grouse => &GROUSE,
+            Kind::Jay => &JAY,
+            Kind::Bear => &BEAR,
+            Kind::Perch => &PERCH,
+            Kind::Beaver => &BEAVER,
+            Kind::Owl => &OWL,
+            Kind::Eagle => &EAGLE,
+            Kind::Songbird => &SONGBIRD,
+            Kind::Goose => &GOOSE,
+            Kind::Pike => &PIKE,
+            Kind::Salmon => &SALMON,
+        }
+    }
+
+    pub(crate) fn eats(self, food: Food) -> bool {
+        self.species().eats.contains(&food)
+    }
+
+    /// Whether it goes and eats plants or bark.
+    pub(crate) fn forages(self) -> bool {
+        self.species().eats.iter().any(|f| f.is_foraged())
+    }
+
+    /// Whether it would eat bark, with this much food in it.
+    pub(crate) fn wants_bark(self, food: f32) -> bool {
+        self.species().eats.iter().any(|f| matches!(f, Food::Bark { below } if food < *below))
+    }
+
+    /// What it likes best that it goes and eats itself.
+    fn favorite(self) -> Option<Food> {
+        self.species().eats.iter().copied().find(|f| f.is_foraged())
+    }
+
+    pub(crate) fn prefers_bark(self) -> bool {
+        matches!(self.favorite(), Some(Food::Bark { .. }))
+    }
+
+    pub(crate) fn prefers_berries(self) -> bool {
+        self.favorite() == Some(Food::Berries)
+    }
+
+    /// Whether it can get fat on some food, and not just live on it.
+    pub(crate) fn fattens_on(self, food: Food) -> bool {
+        !(self.species().lean && matches!(food, Food::Greens | Food::Moss))
+    }
+
+    /// If it hunts another kind: how full that makes it, and how likely that gets away.
+    pub(crate) fn preys_on(self, prey: Kind) -> Option<(f32, f32)> {
+        self.species().eats.iter().find_map(|f| match *f {
+            Food::Prey { kind, feeds, escapes } if kind == prey => Some((feeds, escapes)),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn is_hunted_by(self, hunter: Kind) -> bool {
+        hunter.preys_on(self).is_some()
+    }
+
+    /// Whether any predator hunts it.
+    pub(crate) fn is_hunted(self) -> bool {
+        Self::ALL.into_iter().any(|hunter| self.is_hunted_by(hunter))
+    }
+
+    /// Whether it hunts at this time of day.
+    pub(crate) fn is_out(self, time: f64) -> bool {
+        self.species().hunts.as_ref().is_some_and(|hunt| match hunt.hours {
+            Hours::All => true,
+            Hours::Day => !climate::is_night(time),
+            Hours::Night => climate::is_night(time),
+        })
+    }
+
+    /// Whether another of its kind gets to eat what one caught.
+    pub(crate) fn shares(self, catcher: &Life, other: &Life) -> bool {
+        let its_young = catcher.id > 0 && other.is_young() && other.mother == catcher.id;
+        self.hunts_in_packs() || other == catcher || its_young
+    }
+
+    pub(crate) fn hunts_in_packs(self) -> bool {
+        self.species().hunts.as_ref().is_some_and(|h| h.pack)
+    }
+
+    pub(crate) fn hibernates(self) -> bool {
+        self.species().hibernates.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_can_eat_and_have_young() {
+        for kind in Kind::ALL {
+            let species = kind.species();
+            let hunts = species.eats.iter().any(|f| matches!(f, Food::Prey { .. }));
+            assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");
+            // Those that live on animals alone need nothing else.
+            let others = species.eats.iter().any(|f| f.is_foraged() || f.is_fake());
+            assert_eq!(others, species.needs > 0.0, "{kind:?}");
+            assert!((hunts || others) && species.young.a_day > 0.0, "{kind:?}");
+        }
+    }
+}

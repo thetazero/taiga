@@ -174,7 +174,7 @@ fn fish_flee_from_swimmers() {
 #[test]
 fn fish_die_out_of_water() {
     let (mut sim, feet) = lake(DAYTIME);
-    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+    for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
         sim.world.set(feet + IVec3::new(x, -1, z), Block::Stone);
     }
     add(&mut sim, feet, [1.0, 0.0, 0.0]);
@@ -182,6 +182,17 @@ fn fish_die_out_of_water() {
     assert!(!sim.animals.all[0].is_dead());
     wait(&mut sim, 15);
     assert!(sim.animals.all.is_empty());
+}
+
+#[test]
+fn fish_wriggle_back_into_water_nearby() {
+    let (mut sim, feet) = lake(DAYTIME);
+    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        sim.world.set(feet + IVec3::new(x, -1, z), Block::Stone);
+    }
+    add(&mut sim, feet, [1.0, 0.0, 0.0]);
+    wait(&mut sim, 20);
+    assert!(sim.animals.all.iter().any(|a| is_wet(&sim, a)));
 }
 
 #[test]

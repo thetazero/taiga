@@ -1,0 +1,141 @@
+//! What eats what, how it has young and what's faked, as a table and as a flowchart: `taiga ecology`.
+
+use super::{Food, Hours, Species};
+use crate::animals::Kind;
+use std::fmt::Write;
+
+const HEAD: [&str; 6] = ["Animal", "Eats", "Eaten by", "Young", "Lives, at most", "Faked"];
+
+const NOTES: &str = "
+* marks food that isn't really in the world.
+Greens are grass, shrubs, sedge and mushrooms.
+Only near you do animals eat crops, stored food and bait, or go for you. Bait feeds nobody.
+
+Faked for all of them:
+- Land that you come near for the first time already has animals on it.
+- At the edge of the land you've been near, animals come from nowhere, about as many as leave.
+- They need no mates.
+";
+
+impl Food {
+    fn name(self) -> &'static str {
+        match self {
+            Food::Greens => "greens",
+            Food::Berries => "berries",
+            Food::Moss => "moss and lichen",
+            Food::Bark { .. } => "bark and twigs",
+            Food::Branches => "stored branches",
+            Food::Crops => "crops",
+            Food::Stores => "your stored food",
+            Food::Bait => "bait",
+            Food::MeatBait => "bait that's meat",
+            Food::Tidbits => "seeds and insects",
+            Food::Morsels => "small things in water",
+            Food::Plenty => "always fed",
+            Food::Prey { kind, .. } => kind.name(),
+            Food::Player => "you",
+        }
+    }
+}
+
+/// Who eats an animal.
+fn eaters(kind: Kind) -> Vec<&'static str> {
+    let hunters = Kind::ALL.into_iter().filter(|h| kind.is_hunted_by(*h)).map(Kind::name);
+    hunters.chain(kind.has_meat().then_some("you")).collect()
+}
+
+fn eats(species: &Species) -> String {
+    let marked = |f: &Food| format!("{}{}", f.name(), if f.is_fake() { "*" } else { "" });
+    let mut all = species.eats.iter().map(marked).collect::<Vec<_>>().join(", ");
+    match species.hunts.as_ref().map(|h| h.hours) {
+        Some(Hours::Day) => all += " (by day)",
+        Some(Hours::Night) => all += " (at night)",
+        _ => {}
+    }
+    if species.lean {
+        all += "; greens don't make it fat";
+    }
+    if species.hibernates.is_some() {
+        all += "; hibernates";
+    }
+    all
+}
+
+fn young(species: &Species) -> String {
+    let y = &species.young;
+    let when = if y.spring_only { "spring" } else { "spring and summer" };
+    format!("{} a day in {when}, if {:.0}% fat; each costs {:.0}%", y.a_day, y.fat * 100.0, y.costs * 100.0)
+}
+
+fn fakes(species: &Species) -> String {
+    let food = species.eats.iter().filter(|f| f.is_fake()).map(|f| match f {
+        Food::Plenty => "food from nothing".to_string(),
+        _ => format!("{} aren't there", f.name()),
+    });
+    let eggs = species.young.from_eggs.then(|| "born without eggs".to_string());
+    let all: Vec<_> = food.chain(eggs).chain(species.fakes.iter().map(|f| f.to_string())).collect();
+    all.join("; ")
+}
+
+/// The table, which is Markdown too.
+pub fn table() -> String {
+    let mut rows = vec![HEAD.map(String::from)];
+    for kind in Kind::ALL {
+        let s = kind.species();
+        let lives = format!("{} years", s.lives);
+        rows.push([kind.name().into(), eats(s), eaters(kind).join(", "), young(s), lives, fakes(s)]);
+    }
+    let widths: [usize; HEAD.len()] = std::array::from_fn(|i| rows.iter().map(|r| r[i].len()).max().unwrap_or(0));
+    rows.insert(1, widths.map(|w| "-".repeat(w)));
+    let mut out = String::new();
+    for row in rows {
+        for (cell, width) in row.iter().zip(widths) {
+            let _ = write!(out, "| {cell:width$} ");
+        }
+        out += "|\n";
+    }
+    out + NOTES
+}
+
+/// The flowchart, for Graphviz. Arrows go from what's eaten to what eats it.
+pub fn flowchart() -> String {
+    let mut out = String::from(
+        "digraph {\nrankdir=LR; ranksep=1.2; nodesep=0.15; bgcolor=white; node [fontname=Helvetica, style=filled];\nedge [color=\"#555555\"];\n\"you\" [shape=octagon, fillcolor=\"#f4d35e\"];\n",
+    );
+    for kind in Kind::ALL {
+        let species = kind.species();
+        let color = match species.hunts {
+            Some(_) => "#f2a490",
+            None => "#f3e3c3",
+        };
+        // With a dashed edge if its young are faked.
+        let style = if species.young.from_eggs || species.migrates { "filled,dashed" } else { "filled" };
+        let _ = writeln!(out, "\"{}\" [shape=box, style=\"{style}\", fillcolor=\"{color}\"];", kind.name());
+        for food in species.eats {
+            let (from, to) = (food.name(), kind.name());
+            match food {
+                Food::Prey { .. } => {
+                    let _ = writeln!(out, "\"{from}\" -> \"{to}\" [color=\"#c0392b\", penwidth=1.5];");
+                }
+                Food::Player => {
+                    let _ =
+                        writeln!(out, "\"{from}\" -> \"{to}\" [color=\"#c0392b\", penwidth=1.5, constraint=false];");
+                }
+                _ => {
+                    let (style, color) =
+                        if food.is_fake() { ("filled,dashed", "#dddddd") } else { ("filled", "#b7dba5") };
+                    let edge = if food.is_fake() { " [style=dashed]" } else { "" };
+                    let _ = writeln!(out, "\"{from}\" [style=\"{style}\", fillcolor=\"{color}\"];");
+                    let _ = writeln!(out, "\"{from}\" -> \"{to}\"{edge};");
+                }
+            }
+        }
+        if kind.has_meat() {
+            let _ = writeln!(out, "\"{}\" -> \"you\" [color=\"#c9b458\"];", kind.name());
+        }
+    }
+    let key = "An arrow goes from what's eaten to what eats it. Red: hunted by an animal. Yellow: hunted by you.\\l\
+        Gray and dashed: food that isn't really there. Animals with a dashed edge: young are faked.\\l";
+    let _ = writeln!(out, "label=\"{key}\"; labeljust=l; fontname=Helvetica;\n}}");
+    out
+}
