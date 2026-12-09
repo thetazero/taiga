@@ -314,10 +314,10 @@ impl Sim {
         sim.world.survey(usize::MAX);
         sim.world.unsurveyed.extend(later);
         sim.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
-        for kind in [Kind::Owl, Kind::Eagle] {
+        for kind in [Kind::Owl, Kind::Eagle, Kind::Songbird] {
             let near = sim.animals.all.iter().any(|a| a.kind == kind);
             if !near && sim.animals.ecology.roamers.iter().all(|r| r.kind != kind) {
-                sim.animals.ecology.add_raptors(kind);
+                sim.animals.ecology.add_birds(kind);
             }
         }
         sim.show_lodges(false);

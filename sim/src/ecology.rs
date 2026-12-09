@@ -114,6 +114,9 @@ const BEAR_DORMANT: f32 = 0.52;
 const HOARD: f32 = 0.6;
 const EMPTY: f32 = 0.12;
 
+/// How many trees there are in an area that's all woods.
+const WOODS: f32 = 80.0;
+
 /// How likely a beaver gets away from wolves, how many times what it needs it eats of what it stored, at most, and how
 /// far from the player it fells trees without being seen, in blocks.
 const ESCAPES: f32 = 0.5;
@@ -121,18 +124,18 @@ const STORED_FEAST: f32 = 1.1;
 const UNSEEN: f32 = 100.0;
 
 /// How many kinds have `Kind::tidbits`.
-pub(crate) const TIDBITS: usize = 4;
+pub(crate) const TIDBITS: usize = 5;
 
 const KINDS: usize = Kind::ALL.len();
 
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, fish in one
-/// that's all water, or beavers in one with the most shore, how many of its trees have their bark, and how well fed they are.
+/// that's all water, or beavers in one with the most shore, songbirds in one that's all woods, how many of its trees have their bark, and how well fed they are.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
-    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06], 0.7, 0.9),
-    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06], 0.8, 0.95),
-    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06], 0.5, 0.5),
-    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05], 0.4, 0.4),
-    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06], 0.7, 0.9),
+    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2], 0.7, 0.9),
+    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 3.4], 0.8, 0.95),
+    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 2.5], 0.5, 0.5),
+    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 1.1], 0.4, 0.4),
+    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2], 0.7, 0.9),
 ];
 
 impl Kind {
@@ -140,7 +143,7 @@ impl Kind {
     pub(crate) fn endures(self) -> f32 {
         match self {
             Kind::Hare => 4.5,
-            Kind::Grouse | Kind::Jay | Kind::Perch => 4.0,
+            Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Perch => 4.0,
             Kind::Rat | Kind::Chipmunk => 3.0,
             Kind::Deer | Kind::Wolf | Kind::Owl => 5.0,
             Kind::Eagle => 6.0,
@@ -155,7 +158,7 @@ impl Kind {
         match self {
             Kind::Hare => 0.7,
             Kind::Grouse => 0.15,
-            Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Perch => 0.1,
+            Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Songbird | Kind::Perch => 0.1,
             Kind::Beaver => 0.5,
             Kind::Deer => 2.5,
             Kind::Wolf | Kind::Owl | Kind::Eagle => 0.0,
@@ -184,7 +187,7 @@ impl Kind {
             Kind::Hare => 0.75,
             Kind::Rat => 0.9,
             Kind::Chipmunk => 0.8,
-            Kind::Grouse | Kind::Jay | Kind::Perch => 0.7,
+            Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Perch => 0.7,
             Kind::Beaver => 0.5,
             Kind::Deer => 0.4,
             Kind::Wolf | Kind::Eagle => 0.15,
@@ -199,7 +202,7 @@ impl Kind {
             Kind::Hare => 8.0,
             Kind::Rat | Kind::Chipmunk => 5.0,
             Kind::Grouse => 10.0,
-            Kind::Jay => 12.0,
+            Kind::Jay | Kind::Songbird => 12.0,
             Kind::Perch | Kind::Beaver => 8.0,
             Kind::Deer => 12.0,
             Kind::Owl => 12.0,
@@ -235,7 +238,8 @@ impl Kind {
             Kind::Rat | Kind::Chipmunk if hunter.is_raptor() => 0.12,
             Kind::Hare | Kind::Grouse | Kind::Perch if hunter.is_raptor() => 0.4,
             Kind::Hare => 0.35,
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay | Kind::Perch => 0.0,
+            Kind::Rat | Kind::Chipmunk | Kind::Perch => 0.0,
+            Kind::Grouse | Kind::Jay | Kind::Songbird => 0.0,
             Kind::Deer => 1.3,
             Kind::Beaver => 0.6,
             Kind::Wolf | Kind::Bear | Kind::Owl | Kind::Eagle => 0.0,
@@ -248,13 +252,14 @@ impl Kind {
     }
 
     /// If it lives on what can't be seen, like seeds, insects, buds and what it hid: which of those in an area, and how
-    /// much of it there is in the richest. Each has its own, which snow doesn't keep it from.
+    /// much of it there is in the richest, or for songbirds in one that's all woods. Each has its own, which snow doesn't keep it from.
     pub(crate) fn tidbits(self) -> Option<(usize, f32)> {
         match self {
             Kind::Rat => Some((0, 1.5)),
             Kind::Chipmunk => Some((1, 0.8)),
             Kind::Grouse => Some((2, 1.8)),
             Kind::Jay => Some((3, 1.3)),
+            Kind::Songbird => Some((4, 3.8)),
             _ => None,
         }
     }
@@ -421,11 +426,14 @@ impl Area {
         let y = land.ground(x, z).max(land.level(x, z));
         let middle = Vec3::new(x as f32, y as f32, z as f32);
         let (plants, trees, water) = (stock(plants), stock(trees), stock(water));
-        let mut tidbits = [Stock::default(); TIDBITS];
-        for (i, most) in Kind::ALL.into_iter().filter_map(Kind::tidbits) {
-            tidbits[i].grow = most * plants.grow / RICHEST;
+        let tidbits = [Stock::default(); TIDBITS];
+        let mut area = Self { middle, plants, trees, berries, water, tidbits, shore, old, snow: 0.0 };
+        for kind in Kind::ALL {
+            if let Some((i, most)) = kind.tidbits() {
+                area.tidbits[i].grow = most * area.suits(kind);
+            }
         }
-        Self { middle, plants, trees, berries, water, tidbits, shore, old, snow: 0.0 }
+        area
     }
 
     /// The same after the land changed.
@@ -451,6 +459,7 @@ impl Area {
         match kind {
             Kind::Beaver => self.shore,
             Kind::Owl => (self.old / MANY_OLD).min(1.0),
+            Kind::Songbird => (self.trees.grow / WOODS).min(1.0),
             _ if kind.swims() => self.water.grow / (AREA * AREA),
             _ => self.rich(),
         }
@@ -514,16 +523,18 @@ fn lives_at(land: &Land, kind: Kind, p: Vec2) -> bool {
     }
 }
 
-/// Those in and by water have their own, and so do birds of prey, so that they change nothing for other animals.
+/// Those in and by water have their own, and so do birds of prey and songbirds, so that they change nothing for other animals.
 struct Dice {
     land: Random,
     water: Random,
     raptors: Random,
+    songbirds: Random,
 }
 
 impl Dice {
     fn of(&mut self, kind: Kind) -> &mut Random {
         match kind {
+            Kind::Songbird => &mut self.songbirds,
             _ if kind.is_raptor() => &mut self.raptors,
             _ if kind.needs_water() => &mut self.water,
             _ => &mut self.land,
@@ -544,7 +555,7 @@ pub struct Ecology {
     new: HashSet<AreaPos>,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
-    /// Land from before there were fish, beavers, owls or eagles, which gets them.
+    /// Land from before there were fish, beavers, owls, eagles or songbirds, which gets them.
     lacking: Vec<(Kind, AreaPos)>,
     /// Whether animals come from land that the player was never near.
     open: bool,
@@ -559,7 +570,12 @@ impl Ecology {
     pub(crate) fn on(land: Arc<Land>) -> Self {
         let seed = land.seed;
         let start = seed.wrapping_mul(0x9E37_79B1);
-        let random = Dice { land: Random(start), water: Random(!start), raptors: Random(start ^ 0x0A31) };
+        let random = Dice {
+            land: Random(start),
+            water: Random(!start),
+            raptors: Random(start ^ 0x0A31),
+            songbirds: Random(start ^ 0x50_4E_47),
+        };
         Self {
             land,
             edits: 0,
@@ -594,8 +610,8 @@ impl Ecology {
         self.areas.insert(pos, area);
     }
 
-    /// For loading: a world from before there were owls or eagles gets them.
-    pub(crate) fn add_raptors(&mut self, kind: Kind) {
+    /// For loading: a world from before there were owls, eagles or songbirds gets them.
+    pub(crate) fn add_birds(&mut self, kind: Kind) {
         self.lacking.extend(self.areas.keys().map(|&pos| (kind, pos)));
     }
 
@@ -708,7 +724,7 @@ impl Ecology {
         self.roamers[i].pos = bed.unwrap_or(pos);
     }
 
-    /// Give land its fish, beavers, owls and eagles that was known before there were any.
+    /// Give land its fish, beavers, owls, eagles and songbirds that was known before there were any.
     fn add_lacking(&mut self, time: f64) {
         let (counts, _, food) = usual(time);
         let mut owed = [self.random.water.next(); KINDS];

@@ -26,6 +26,8 @@ const PADDLE: u8 = FUR[13];
 const OWL: u8 = FUR[14];
 const EAGLE: u8 = FUR[15];
 const BEAK: u8 = FUR[16];
+const YELLOW: u8 = FUR[17];
+const OLIVE: u8 = FUR[18];
 
 /// How far back a beaver's tail starts, in sixteenths of a block.
 const TAIL: f32 = 8.5;
@@ -183,6 +185,24 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
                 ]
             },
             (1.6, 0.45, 0.8, 0.0),
+            DARK,
+        ),
+        Kind::Songbird => (
+            const {
+                &[
+                    part([-1.1, 1.0, -1.6], [1.1, 3.0, 1.4], OLIVE),
+                    // The breast.
+                    part([-0.9, 0.8, -1.8], [0.9, 2.6, 0.6], YELLOW),
+                    part([-1.0, 2.4, -2.4], [1.0, 4.2, -0.6], YELLOW),
+                    part([-1.05, 3.5, -2.2], [1.05, 4.3, -0.5], DARK),
+                    part([-0.25, 2.9, -3.1], [0.25, 3.4, -2.4], DARK),
+                    part([-1.08, 3.0, -2.0], [1.08, 3.4, -1.6], DARK),
+                    // The tail.
+                    part([-0.6, 1.8, 1.4], [0.6, 2.3, 3.4], DARK),
+                    part([-0.8, 1.9, 1.4], [0.8, 2.2, 2.4], YELLOW),
+                ]
+            },
+            (1.1, 0.35, 0.55, 0.0),
             DARK,
         ),
         Kind::Perch => (
@@ -360,6 +380,9 @@ fn wing(kind: Kind) -> Option<Wing> {
         Kind::Eagle => {
             Some(Wing { span: 18.0, thick: 0.7, along: (-3.4, 3.2), height: 7.6, layer: EAGLE, tip: DARK, beats: 8.0 })
         }
+        Kind::Songbird => {
+            Some(Wing { span: 3.8, thick: 0.35, along: (-1.0, 1.1), height: 2.9, layer: OLIVE, tip: DARK, beats: 26.0 })
+        }
         _ => None,
     }
 }
@@ -381,6 +404,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Chipmunk => (1.7, 2.6),
         Kind::Grouse => (2.6, 4.0),
         Kind::Jay => (1.8, 2.6),
+        Kind::Songbird => (1.3, 1.9),
         Kind::Perch => (1.1, 3.0),
         Kind::Deer => (4.0, 13.0),
         Kind::Wolf => (4.2, 9.0),
@@ -399,6 +423,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Chipmunk => 0.8,
         Kind::Grouse => 1.5,
         Kind::Jay => 1.0,
+        Kind::Songbird => 0.7,
         Kind::Perch => 0.0,
         Kind::Deer => 10.5,
         Kind::Wolf => 5.3,
@@ -419,7 +444,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         | (Kind::Rat, 5)
         | (Kind::Chipmunk, 10)
         | (Kind::Grouse, 6)
-        | (Kind::Jay, 5)
+        | (Kind::Jay | Kind::Songbird, 5)
         | (Kind::Beaver, 7)
         | (Kind::Owl, 6..=9)
         | (Kind::Eagle, 6)
@@ -435,6 +460,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         (Kind::Chipmunk, 16) => Some(([x, 1.8, 9.0], [x2, 3.1, 9.8])),
         (Kind::Grouse, 3..=7) => down(2.0),
         (Kind::Jay, 2..=4) => down(0.8),
+        (Kind::Songbird, 2..=4) => down(0.5),
         (Kind::Deer, 1) => down(6.0),
         (Kind::Deer, 2..=12) => down(10.5),
         (Kind::Wolf, 2..=8) => down(4.0),
@@ -476,7 +502,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Deer => 2..=6,
         Kind::Chipmunk => 7..=13,
         Kind::Grouse => 4..=7,
-        Kind::Jay => 2..=5,
+        Kind::Jay | Kind::Songbird => 2..=5,
         Kind::Perch => 1..=2,
         Kind::Wolf => 2..=8,
         Kind::Bear => 5..=11,
@@ -503,7 +529,7 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
     if kind != Kind::Bear {
         let trunk = match kind {
             Kind::Hare | Kind::Deer => i == 0,
-            Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle => i <= 1,
+            Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle | Kind::Songbird => i <= 1,
             Kind::Beaver | Kind::Grouse => i <= 2,
             Kind::Chipmunk => i <= 6,
             Kind::Wolf => matches!(i, 0 | 1 | 11),

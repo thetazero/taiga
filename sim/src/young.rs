@@ -26,7 +26,7 @@ impl Kind {
     fn lives(self) -> f32 {
         match self {
             Kind::Rat => 4.0,
-            Kind::Hare | Kind::Chipmunk | Kind::Grouse => 6.0,
+            Kind::Hare | Kind::Chipmunk | Kind::Grouse | Kind::Songbird => 6.0,
             Kind::Jay | Kind::Perch => 8.0,
             Kind::Wolf | Kind::Beaver | Kind::Deer | Kind::Owl => 12.0,
             Kind::Eagle => 20.0,

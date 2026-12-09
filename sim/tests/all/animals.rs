@@ -2,7 +2,7 @@ use crate::common::fetch;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
@@ -513,7 +513,7 @@ fn in_tree(sim: &Sim, pos: Vec3) -> bool {
 
 #[test]
 fn birds_fly_off_into_trees() {
-    for kind in [Kind::Grouse, Kind::Jay] {
+    for kind in [Kind::Grouse, Kind::Jay, Kind::Songbird] {
         let (mut sim, start) = forest();
         sim.time = DAYTIME;
         add_birds(&mut sim, kind, start, 1.5);
@@ -607,6 +607,43 @@ fn birds_come_down_to_eat() {
     assert!(wait(&mut sim, 90));
     let fed = sim.animals.all.iter().filter(|a| a.food > 0.4).count();
     assert!(fed >= 5, "{:?}", sim.animals.all.iter().map(|a| (a.food, a.pos - start)).collect::<Vec<_>>());
+}
+
+#[test]
+fn songbirds_sing_by_day_and_less_in_winter() {
+    let songs = |time: f64| {
+        let (mut sim, start) = forest();
+        sim.time = time;
+        add_birds(&mut sim, Kind::Songbird, start, 12.0);
+        let mut songs = 0;
+        for _ in 0..120 * 60 {
+            (sim.vitals.food, sim.vitals.warmth, sim.vitals.health) = (100.0, 100.0, 100.0);
+            sim.tick(&Input::default());
+            songs += sim.noises.iter().filter(|n| n.sound == Sound::Song).count();
+        }
+        songs
+    };
+    let (summer, night, winter) = (songs(DAYTIME), songs(NIGHT), songs(9.0 * DAY + DAYTIME));
+    assert!(summer >= 10 && night == 0 && winter * 4 < summer, "{summer} {night} {winter}");
+}
+
+#[test]
+fn songbirds_live_in_the_woods_of_old_worlds_too() {
+    let mut sim = Sim::new(1, 4);
+    let songbirds = |sim: &Sim| {
+        let near = sim.animals.all.iter().filter(|a| a.kind == Kind::Songbird).count();
+        near + sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::Songbird).count()
+    };
+    wait(&mut sim, 1);
+    let usual = songbirds(&sim);
+    assert!(usual > 50, "{usual}");
+    let old: String = sim.save().lines().filter(|l| !l.contains(" songbird")).map(|l| l.to_string() + "\n").collect();
+    let mut sim = Sim::load(&old, 4).unwrap();
+    assert_eq!(songbirds(&sim), 0);
+    // Until the next step.
+    sim.time += DAY / 30.0;
+    wait(&mut sim, 1);
+    assert!(songbirds(&sim) > usual / 2, "{} {usual}", songbirds(&sim));
 }
 
 #[test]
