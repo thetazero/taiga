@@ -314,9 +314,11 @@ impl Sim {
         sim.world.survey(usize::MAX);
         sim.world.unsurveyed.extend(later);
         sim.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
-        let roamers = sim.animals.ecology.roamers.iter().map(|r| r.kind);
-        if !sim.animals.all.iter().map(|a| a.kind).chain(roamers).any(|kind| kind == Kind::Songbird) {
-            sim.animals.ecology.add_songbirds();
+        for kind in [Kind::Owl, Kind::Eagle, Kind::Songbird] {
+            let near = sim.animals.all.iter().any(|a| a.kind == kind);
+            if !near && sim.animals.ecology.roamers.iter().all(|r| r.kind != kind) {
+                sim.animals.ecology.add_birds(kind);
+            }
         }
         sim.show_lodges(false);
         sim.world.forage.shares = sim.animals.ecology.eaten();

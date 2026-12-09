@@ -163,6 +163,9 @@ enum Layer {
     HidePanelIcon,
     WoodPanelIcon,
     SeatIcon,
+    OwlFeathers,
+    EagleFeathers,
+    Beak,
 }
 
 use Layer::*;
@@ -176,7 +179,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 155] = [
+const LAYERS: [Layer; 158] = [
     Water,
     Stone,
     Gravel,
@@ -332,6 +335,9 @@ const LAYERS: [Layer; 155] = [
     HidePanelIcon,
     WoodPanelIcon,
     SeatIcon,
+    OwlFeathers,
+    EagleFeathers,
+    Beak,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -499,8 +505,8 @@ pub const STRAW: u8 = Straw as u8;
 pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of fish; of beavers; and of songbirds.
-pub const FUR: [u8; 16] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of fish; of beavers; and of owls and eagles, and their beaks; and of songbirds.
+pub const FUR: [u8; 19] = [
     HareFur as u8,
     DeerFur as u8,
     WolfFur as u8,
@@ -515,6 +521,9 @@ pub const FUR: [u8; 16] = [
     Fin as u8,
     BeaverFur as u8,
     BeaverTail as u8,
+    OwlFeathers as u8,
+    EagleFeathers as u8,
+    Beak as u8,
     Yellow as u8,
     Olive as u8,
 ];
@@ -1304,6 +1313,10 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         RatFur => rough([92, 76, 62], 0.14),
         RatSkin => rough([186, 136, 124], 0.06),
         Plumage => rough([112, 78, 54], 0.4),
+        // Barred.
+        OwlFeathers => rough(if (y + x / 5 % 2) % 4 == 0 { [84, 76, 70] } else { [142, 134, 124] }, 0.14),
+        EagleFeathers => rough([84, 64, 46], 0.3),
+        Beak => rough([226, 172, 52], 0.06),
         Rust => rough([156, 84, 50], 0.1),
         Yellow => rough([214, 186, 58], 0.08),
         Olive => rough([112, 116, 58], 0.16),

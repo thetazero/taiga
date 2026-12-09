@@ -45,6 +45,9 @@ pub enum Sound {
     Wings,
     /// It calls.
     Chirp,
+    /// An owl does, and an eagle.
+    Hoot,
+    Scream,
     /// A songbird sings.
     Song,
 }

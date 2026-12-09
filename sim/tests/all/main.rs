@@ -22,6 +22,7 @@ mod grass;
 mod ice;
 mod inventory;
 mod map;
+mod raptors;
 mod rivers;
 mod saplings;
 mod sleds;

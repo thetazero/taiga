@@ -354,6 +354,37 @@ fn song(variant: usize, random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// Deep: one, a pause, and a few quick ones.
+fn hoot(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(3.2);
+    let pitch = random.between(290.0, 340.0);
+    for (at, length, gain) in [(0.0, 0.45, 0.9), (0.95, 0.16, 0.6), (1.2, 0.18, 0.7), (1.5, 0.6, 1.0)] {
+        let note = voice(random, length, 0.1, |t| {
+            (pitch * (1.0 + 0.06 * (t / length * PI).sin() - 0.04 * t / length), envelope(t, length, 0.06, 0.12))
+        });
+        // It echoes off the forest.
+        for (delay, echo) in [(0.0, 1.0), (0.21, 0.2), (0.4, 0.1)] {
+            add(&mut out, at + delay, &note, gain * echo);
+        }
+    }
+    out
+}
+
+/// Shrill yelps, falling.
+fn scream(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(2.6);
+    let (pitch, count) = (random.between(1500.0, 1800.0), 5 + (random.between(0.0, 2.99) as usize));
+    for i in 0..count {
+        let (length, along) = (random.between(0.14, 0.18), i as f32 / count as f32);
+        let pitch = pitch * (1.1 - 0.25 * along);
+        let note = voice(random, length, 0.5, |t| {
+            (pitch * (0.8 + 0.45 * (t / length * PI).sin() - 0.15 * t / length), envelope(t, length, 0.02, 0.08))
+        });
+        add(&mut out, 0.27 * i as f32, &note, 1.0 - 0.4 * along);
+    }
+    out
+}
+
 fn bite(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.6);
     add(&mut out, 0.0, &rasp(random, 0.14, [(400.0, 2.0), (1100.0, 3.0), (2600.0, 3.0)], 1.5, |_| 85.0), 0.8);
@@ -461,7 +492,7 @@ fn normalize(sound: &mut [f32]) {
 
 pub fn all() -> Vec<Sound> {
     use Sound::*;
-    let mut all = vec![TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp, Song];
+    let mut all = vec![TreeFalls, Door, Throw, Strike, Bite, Howl, Growl, Yelp, Wings, Chirp, Hoot, Scream, Song];
     for m in Material::ALL {
         all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m), Creak(m)]);
     }
@@ -489,6 +520,8 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Yelp => yelp(random),
         Sound::Wings => wings(random),
         Sound::Chirp => chirp(random),
+        Sound::Hoot => hoot(random),
+        Sound::Scream => scream(random),
         Sound::Song => song(variant, random),
     };
     normalize(&mut out);
@@ -517,6 +550,8 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Yelp => (0.5, 60.0),
         Sound::Wings => (0.4, 30.0),
         Sound::Chirp => (0.25, 50.0),
+        Sound::Hoot => (0.6, 140.0),
+        Sound::Scream => (0.5, 160.0),
         Sound::Song => (0.3, 80.0),
     }
 }
