@@ -321,3 +321,25 @@ fn empty_ones_are_dragged_into_the_water() {
     row(&mut sim, Vec2::Y, 2.0);
     assert!(sim.boats[0].pos.z > start.z + 0.5);
 }
+
+#[test]
+fn loose_ones_stay_put_on_still_water() {
+    let (mut sim, middle) = shore();
+    // Walled off from what else flows around here.
+    for (x, z) in (-14i32..=14).flat_map(|x| (-34..=2).map(move |z| (x, z))) {
+        if x.abs() > 12 || !(-32..=0).contains(&z) {
+            (0..6).for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), Block::Dirt));
+        }
+    }
+    sim.boats.push(built(&[1; 4], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, -0.3, -10.0)));
+    // That makes waves, which rock it a little.
+    wait(&mut sim, 120.0);
+    let (start, yaw) = (sim.boats[0].pos, sim.boats[0].yaw);
+    wait(&mut sim, 60.0);
+    let boat = &sim.boats[0];
+    assert!(
+        (start - boat.pos).with_y(0.0).length() < 0.5 && (boat.yaw - yaw).cos() > 0.95,
+        "from {start} to {}",
+        boat.pos
+    );
+}

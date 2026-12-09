@@ -48,6 +48,8 @@ pub enum Sound {
     /// An owl does, and an eagle.
     Hoot,
     Scream,
+    /// A songbird sings.
+    Song,
     /// A goose does.
     Honk,
 }
