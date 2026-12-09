@@ -289,7 +289,7 @@ impl Sim {
     }
 
     /// Set off to a point, and stay there for some seconds, or a songbird for less.
-    fn fly_to(&mut self, bird: &mut Animal, to: Vec3, stays: f32, hurries: bool) {
+    pub(crate) fn fly_to(&mut self, bird: &mut Animal, to: Vec3, stays: f32, hurries: bool) {
         if self.world.is_under_snow(bird) {
             self.make_noise(Sound::Break(Material::Snow), bird.pos);
         }
@@ -372,6 +372,9 @@ impl Sim {
             return;
         }
         let tired = bird.food > RESTLESS && bird.kind.sleeps(self.hour(), bird.habit);
+        if !under_snow && wolf.is_none() && !heard && self.tick_nesting(bird, tired) {
+            return;
+        }
         if tired {
             let scared = wolf.is_some() || heard;
             if under_snow && !scared {
@@ -386,7 +389,7 @@ impl Sim {
             } else if !scared && self.turn_in_under_snow(bird, aloft) {
                 return;
             }
-            if !aloft && !bird.asleep && self.take_off(bird, None, true) {
+            if !aloft && !bird.asleep && !bird.leads_chicks && self.take_off(bird, None, true) {
                 return;
             }
             // Here, then.
@@ -408,8 +411,10 @@ impl Sim {
         if raptor && !aloft {
             bird.until_flight = bird.until_flight.min(2.0);
         }
-        if bird.until_flight <= 0.0 {
+        // One with chicks that can't fly stays on the ground.
+        if bird.until_flight <= 0.0 && (aloft || !bird.leads_chicks) {
             let in_tree = match bird.kind {
+                _ if bird.leads_chicks => false,
                 Kind::Songbird => !aloft || self.animals.random.next() < STAYS_UP,
                 _ => !aloft || raptor || bird.food > CONTENT,
             };

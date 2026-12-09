@@ -261,6 +261,17 @@ impl Kind {
         }
     }
 
+    fn feathers(self) -> (Item, u32) {
+        let count = match self {
+            Kind::Goose => 4,
+            Kind::Grouse | Kind::Owl | Kind::Eagle => 3,
+            Kind::Jay => 2,
+            Kind::Songbird => 1,
+            _ => 0,
+        };
+        (Item::Feather, count)
+    }
+
     /// How much health its bite takes, and how far it reaches, from its middle.
     fn bite(self) -> (f32, f32) {
         if self == Kind::Bear { (22.0, 1.4) } else { (11.0, 1.15) }
@@ -380,6 +391,13 @@ pub struct Animal {
     /// Seconds that it's been in the air, and until a bird flies somewhere else.
     pub airborne: f32,
     pub(crate) until_flight: f32,
+    /// A bird's nest, if it has to see to it, or a chick is from there, and seconds until it goes there.
+    pub(crate) nest: Option<IVec3>,
+    pub(crate) until_nest: f32,
+    /// Whether it sits in it.
+    pub in_nest: bool,
+    /// Whether it has chicks that walk after it.
+    pub(crate) leads_chicks: bool,
     /// How long a salmon has been leaping out of the water, in seconds, if it is, and how long until it does.
     pub leap: Option<f32>,
     pub(crate) until_leap: f32,
@@ -456,6 +474,10 @@ impl Animal {
             flight: None,
             airborne: 0.0,
             until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            nest: None,
+            until_nest: UNTIL_FLIGHT * hash01(0x2E57, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            in_nest: false,
+            leads_chicks: false,
             leap: None,
             until_leap: fish::LEAPS.1 * hash01(0x1EA9, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
             leap_speed: None,
@@ -489,15 +511,16 @@ impl Animal {
         }
     }
 
-    /// What's left of it when it's dead: its meat, and its skin. The young give little.
-    pub(crate) fn gives(&self) -> [(Item, u32); 2] {
+    /// What's left of it when it's dead: its meat, its skin and its feathers. The young give little.
+    pub(crate) fn gives(&self) -> [(Item, u32); 3] {
         let ((meat, meats), (skin, skins)) = (self.kind.meat(self.food), self.kind.skin());
+        let (feather, feathers) = self.kind.feathers();
         if !self.is_young() {
-            return [(meat, meats), (skin, skins)];
+            return [(meat, meats), (skin, skins), (feather, feathers)];
         }
         // Of what's small anyway, there's only some on those that are half grown.
         let some = meats > 1 || (meats == 1 && self.life.grown_up() > 0.5);
-        [(meat, if some { meats.div_ceil(4) } else { 0 }), (skin, skins / 4)]
+        [(meat, if some { meats.div_ceil(4) } else { 0 }), (skin, skins / 4), (feather, feathers / 3)]
     }
 
     /// What it's like from afar.
@@ -829,6 +852,7 @@ impl Sim {
         }
         self.tick_flocks();
         self.tick_burrows();
+        self.tick_nests();
         if self.ticks.is_multiple_of(RAID_TICKS) {
             self.plan_raids();
         }
@@ -888,6 +912,7 @@ impl Sim {
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
             let mother = mothers.get(&animal.life.mother);
+            animal.in_nest = false;
             animal.mother_at = mother.map(|m| m.0);
             animal.mother_home = mother.and_then(|m| m.1);
             if animal.is_dead() {
@@ -914,6 +939,8 @@ impl Sim {
                 {
                     self.make_noise(Sound::Paw(material), animal.pos);
                 }
+            } else if animal.is_chick() && animal.kind != Kind::Goose {
+                self.tick_chick(animal, noise, &feared);
             } else if animal.kind == Kind::Goose {
                 self.tick_goose(animal, noise, &feared, &geese);
             } else if animal.kind.is_raptor() {
@@ -1539,6 +1566,13 @@ impl Sim {
 
     /// Put an animal where it is, if it's close to the player, and there's room. Returns whether it was.
     fn comes(&mut self, r: &Roamer, player: Vec2) -> bool {
+        // However close that is.
+        if let Some(at) = self.in_nest(r).filter(|at| at.xz().distance(player) < COMES) {
+            let Roamer { kind, food, health, life, .. } = *r;
+            let yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
+            self.animals.all.push(Animal { yaw, food, health, life, ..Animal::at(kind, at) });
+            return true;
+        }
         let mother = self.animals.living().find(|a| r.life.is_young() && a.life.id > 0 && a.life.id == r.life.mother);
         let mother = mother.map(|m| (m.pos.xz(), m.home));
         let from = mother.map_or(r.pos, |m| m.0);
@@ -1569,7 +1603,10 @@ impl Sim {
                 None => return false,
             },
             Kind::Goose => pos,
-            kind if kind.flies() => self.world.landing(pos, None, true, random).unwrap_or(pos),
+            // Chicks can't have got up there.
+            kind if kind.flies() && !kind.is_chick(&r.life) => {
+                self.world.landing(pos, None, true, random).unwrap_or(pos)
+            }
             _ => pos,
         };
         let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);

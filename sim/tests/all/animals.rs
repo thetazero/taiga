@@ -644,7 +644,7 @@ fn songbirds_sing_by_day_and_less_in_winter() {
 }
 
 #[test]
-fn songbirds_live_in_the_woods_of_old_worlds_too() {
+fn songbirds_live_in_the_woods() {
     let mut sim = common::new(4);
     let songbirds = |sim: &Sim| {
         let near = sim.animals.all.iter().filter(|a| a.kind == Kind::Songbird).count();
@@ -653,13 +653,6 @@ fn songbirds_live_in_the_woods_of_old_worlds_too() {
     wait(&mut sim, 1);
     let usual = songbirds(&sim);
     assert!(usual > 50, "{usual}");
-    let old: String = sim.save().lines().filter(|l| !l.contains(" songbird")).map(|l| l.to_string() + "\n").collect();
-    let mut sim = common::load(&old, 4).unwrap();
-    assert_eq!(songbirds(&sim), 0);
-    // Until the next step.
-    sim.time += DAY / 30.0;
-    wait(&mut sim, 1);
-    assert!(songbirds(&sim) > usual / 2, "{} {usual}", songbirds(&sim));
 }
 
 #[test]
@@ -671,7 +664,8 @@ fn a_grouse_can_be_speared() {
     sim.tick(&Input { dig: true, ..Default::default() });
     assert!(wait(&mut sim, 4));
     assert!(sim.animals.all.is_empty());
-    assert_eq!(sim.drops.len(), 1);
+    let dropped = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+    assert_eq!((dropped(RAW_MEAT), dropped(Item::Feather)), (1, 3));
 }
 
 /// How often a sound is heard in some time.

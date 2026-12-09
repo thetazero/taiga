@@ -198,7 +198,7 @@ impl Sim {
         if goose.fear > 0.0 {
             goose.asleep = false;
             let from = wolf.unwrap_or(player);
-            if goose.until_flight <= 0.0 {
+            if goose.until_flight <= 0.0 && !goose.is_chick() {
                 goose.until_flight = 3.0;
                 let water = self.world.water_to_land_on(goose.pos, from, || random.next());
                 if let Some(to) = water.or_else(|| self.world.landing(goose.pos, Some(from), false, random)) {
@@ -215,6 +215,10 @@ impl Sim {
             let wanted = goose.flee_to_water(&self.world, away, SWIMS_OFF, random);
             return goose.step(&self.world, wanted, true);
         }
+        if self.tick_nesting(goose, tired) {
+            return;
+        }
+        let random = &mut self.animals.random;
         goose.until_flight = goose.until_flight.min(0.0);
         goose.asleep = tired;
         if goose.asleep {
@@ -379,7 +383,6 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::climate::{AUTUMN, SPRING, WINTER};
-    use crate::made;
 
     #[test]
     fn they_fly_by_only_when_the_seasons_change() {
@@ -393,13 +396,5 @@ mod tests {
         assert_eq!([0.0, WINTER, SPRING, YEAR - 1.0].map(|t| share(year(t))), [1.0, 0.0, 0.0, 1.0]);
         assert!((0.0..1.0).contains(&share(year((AUTUMN + WINTER) / 2.0))));
         assert_eq!([0.0, WINTER, SPRING, YEAR - 1.0].map(|t| return_at(year(t))), [false, false, false, true]);
-    }
-
-    #[test]
-    fn worlds_from_before_there_were_geese_get_them() {
-        let save = made::sim(1, 1).save();
-        assert!(made::load(&save, 1).unwrap().animals.ecology.had_geese);
-        let old: String = save.lines().filter(|l| *l != "geese").map(|l| format!("{l}\n")).collect();
-        assert!(!made::load(&old, 1).unwrap().animals.ecology.had_geese);
     }
 }

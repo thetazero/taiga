@@ -199,7 +199,7 @@ impl Sim {
             && let Some(i) = self.animals.all.iter().position(|a| a.bites && !a.is_dead())
         {
             let fish = self.animals.all.remove(i);
-            let [(item, count), _] = fish.gives();
+            let [(item, count), ..] = fish.gives();
             line.on = Some((item, Batch { rot: 0.0, count }));
             line.caught = true;
         }

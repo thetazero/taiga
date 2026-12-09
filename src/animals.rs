@@ -429,6 +429,30 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
     }
 }
 
+/// A chick, all but its legs: a ball of down. Its feet are at the bottom, and its body is as wide as a grown one's is.
+fn chick(kind: Kind) -> [Part; 7] {
+    let (down, back) = match kind {
+        Kind::Grouse => (YELLOW, PLUMAGE),
+        Kind::Goose => (YELLOW, OLIVE),
+        Kind::Jay => (RAT, WOLF),
+        Kind::Songbird => (RAT, OLIVE),
+        _ => (PALE, HARE),
+    };
+    let parts = [
+        part([-2.0, 0.0, -1.8], [2.0, 3.4, 2.2], down),
+        part([-1.6, 3.0, -1.2], [1.6, 3.7, 2.0], back),
+        part([-2.3, 1.2, -0.8], [2.3, 2.6, 1.4], back),
+        // The head.
+        part([-1.5, 2.8, -3.0], [1.5, 5.6, -0.2], down),
+        part([-1.2, 5.3, -2.6], [1.2, 5.9, -0.4], back),
+        part([-1.6, 4.0, -2.3], [1.6, 4.6, -1.7], DARK),
+        part([-0.45, 3.4, -4.0], [0.45, 4.2, -3.0], BEAK),
+    ];
+    // Wider for its size, so that it's seen.
+    let by = trunk(kind).0 * 0.7;
+    parts.map(|p| Part { min: p.min.map(|v| v * by), max: p.max.map(|v| v * by), layer: p.layer })
+}
+
 /// A wing: how long and thick it is, from where to where along the body, how high, and what it's like.
 struct Wing {
     span: f32,
@@ -723,7 +747,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     };
     let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
     let lying = animal.asleep && !animal.is_dead();
-    let lower = if lying && !floats { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
+    let sits = lying || animal.in_nest;
+    let lower = if sits && !floats { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
     let bends = match animal.kind {
         Kind::Pike => PIKE_BENDS,
         Kind::Salmon => SALMON_BENDS,
@@ -740,6 +765,20 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let shown = |i: &usize| !(animal.kind == Kind::Deer && animal.is_young() && (7..=12).contains(i));
     let head = head(animal.kind);
     let big_head = 1.0 + (YOUNG_HEAD - 1.0) * if animal.is_young() { (1.0 - size) / 0.55 } else { 0.0 };
+    let is_chick = animal.is_chick();
+    if is_chick {
+        let up = if sits || floats { 0.0 } else { length * 0.7 };
+        for part in chick(animal.kind) {
+            // With its eyes closed.
+            if part.layer == DARK && lying {
+                continue;
+            }
+            add_box(out, scale(part.min), scale(part.max), part.layer, light, |p| {
+                pos + turn * (p + Vec3::Y * up / 16.0)
+            });
+        }
+    }
+    let parts = if is_chick { &[] } else { parts };
     for (i, part) in parts.iter().enumerate().filter(|(i, _)| shown(i)) {
         let place = match lying {
             true => asleep(animal.kind, i, part),
@@ -762,7 +801,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         };
         add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
     }
-    if let Some(wing) = wing(animal.kind) {
+    if let Some(wing) = wing(animal.kind).filter(|_| !is_chick) {
         let reach = if animal.kind == Kind::Goose { 0.55 } else { 0.8 };
         let beat = ((animal.airborne + TICK * t) * wing.beats).sin() * reach + 0.15;
         for side in [-1.0, 1.0] {
@@ -794,7 +833,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let legs: &[_] = if animal.kind.swims() { &[] } else { &LEGS };
     for &(side, end) in legs {
         // Birds have two, which they sit on and tuck in.
-        if animal.kind.flies() && (end > 0.0 || lying || flying || floats) {
+        if animal.kind.flies() && (end > 0.0 || sits || flying || floats) {
             continue;
         }
         if lying {

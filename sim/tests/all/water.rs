@@ -93,7 +93,6 @@ fn flooded_places_are_saved() {
     assert_eq!(at(&loaded, p + IVec3::X), Block::Water);
 }
 
-/// Like one dug before water flowed.
 #[test]
 fn dry_holes_in_a_save_flood() {
     let (mut sim, p) = shore();

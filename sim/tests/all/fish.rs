@@ -218,37 +218,3 @@ fn ice_does_not_catch_fish() {
     let fish = &sim.animals.all[0];
     assert!(is_wet(&sim, fish) && fish.health == fish.kind.health());
 }
-
-#[test]
-fn old_worlds_get_fish() {
-    // How many numbers land had before there were any.
-    for (kind, numbers) in [(Kind::Perch, 5), (Kind::Pike, usize::MAX - 1), (Kind::Salmon, usize::MAX - 1)] {
-        let mut sim = common::new(3);
-        let (lake, _) = lake(DAYTIME);
-        sim.player.pos = lake.player.pos;
-        sim.tick(&Input::default());
-        let count = |sim: &Sim| {
-            let near = sim.animals.all.iter().filter(|a| a.kind == kind).count();
-            near + sim.animals.ecology.roamers.iter().filter(|r| r.kind == kind).count()
-        };
-        let before = count(&sim);
-        assert!(before > if kind == Kind::Pike { 1 } else { 10 }, "{kind:?} {before}");
-        let name = format!(" {} ", kind.name());
-        let cut = |l: &str| l.split(' ').take(numbers + 1).collect::<Vec<_>>().join(" ");
-        let old: String = sim
-            .save()
-            .lines()
-            .filter(|l| !l.contains(&name))
-            .map(|l| if l.starts_with("area ") { cut(l) } else { l.into() })
-            .map(|l| format!("{l}\n"))
-            .collect();
-        // It's due at the next step.
-        for save in [sim.save(), old] {
-            let mut loaded = common::load(&save, 3).unwrap();
-            loaded.time += DAY / 32.0;
-            loaded.tick(&Input::default());
-            let after = count(&loaded);
-            assert!(after * 10 > before * 6 - 10 && after * 10 < before * 15 + 10, "{kind:?} {before} {after}");
-        }
-    }
-}
