@@ -83,6 +83,8 @@ pub struct FallingTree {
     pivot: Vec3,
     /// Which way it falls.
     direction: Vec3,
+    /// Whether it leaves logs and sticks.
+    gives: bool,
     /// How high it was, in blocks.
     height: f32,
     /// How far over it is, in radians, and how far it was a tick ago.
@@ -131,7 +133,8 @@ impl FallingTree {
                 stick.then_some(Item::Stick)
             }
         };
-        self.blocks.iter().filter_map(|&(p, block)| Some((gives(p, block)?, place(p.as_vec3() + 0.5)))).collect()
+        let blocks = if self.gives { &self.blocks[..] } else { &[] };
+        blocks.iter().filter_map(|&(p, block)| Some((gives(p, block)?, place(p.as_vec3() + 0.5)))).collect()
     }
 
     /// Whether its trunk would be in the ground, or in something that was built. It brushes past other trees.
@@ -166,14 +169,20 @@ impl FallingTree {
 }
 
 impl Sim {
-    /// Have what was a tree fall away from the player.
-    pub(crate) fn topple(&mut self, blocks: Vec<(IVec3, Block)>, notches: HashMap<IVec3, Notch>) {
+    /// Have what was a tree fall that way.
+    pub(crate) fn topple(
+        &mut self,
+        blocks: Vec<(IVec3, Block)>,
+        notches: HashMap<IVec3, Notch>,
+        away: Vec3,
+        gives: bool,
+    ) {
         let logs = || blocks.iter().filter(|(_, b)| b.is_log());
         let Some(&(bottom, log)) = logs().min_by_key(|(p, _)| p.y) else { return };
         let top = logs().map(|(p, _)| p.y).max().unwrap_or(bottom.y);
         let height = (top + 1 - bottom.y) as f32;
         let foot = bottom.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-        let away = (foot - self.player.pos).with_y(0.0).normalize_or(Vec3::X);
+        let away = away.with_y(0.0).normalize_or(Vec3::X);
         let ways = ASIDE.map(|angle| Mat3::from_rotation_y(angle) * away);
         let mut direction = away;
         let mut farthest = 0.0;
@@ -189,6 +198,7 @@ impl Sim {
             notches,
             pivot: foot + direction * edge,
             direction,
+            gives,
             height,
             angle: 0.0,
             previous_angle: 0.0,

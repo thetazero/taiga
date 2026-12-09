@@ -343,6 +343,18 @@ impl World {
         plant.map(|p| (p, false)).or_else(|| Some((tree()?, true)))
     }
 
+    /// The nearest tree with bark that beavers like.
+    pub(crate) fn bark_near(&self, at: Vec3) -> Option<IVec3> {
+        let range = |v: f32| ((v - FINDS) as i32).div_euclid(SIZE)..=((v + FINDS) as i32).div_euclid(SIZE);
+        let chunks = range(at.x).flat_map(|x| range(at.z).map(move |z| ChunkPos::new(x, z)));
+        let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
+        let trees = chunks.filter_map(|pos| self.forage.trees.get(&pos)).flatten();
+        let liked = trees.filter(|g| matches!(g.block, Block::ThinBirchLog | Block::LarchLog));
+        let near = liked.filter(|g| distance(g) < FINDS && (g.p.y as f32 - at.y).abs() < FINDS_UP);
+        let bark = near.filter(|g| !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block));
+        bark.min_by(|a, b| distance(a).total_cmp(&distance(b))).map(|g| g.p)
+    }
+
     fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: u8) -> bool {
         let Some(here) = self.at(p) else { return false };
         match block {

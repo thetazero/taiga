@@ -134,6 +134,9 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         _ if block.is_leaves() => (0.25, None),
         Block::BareBush => (0.6, None),
         _ if block.is_campfire() => (0.6, None),
+        Block::Lodge => (2.0, Some((Item::Hatchet, 0.8))),
+        Block::Branches => (0.8, Some((Item::Hatchet, 0.4))),
+        Block::Stump => (1.5, Some((Item::Hatchet, 0.4))),
         _ if block.is_dug_out() => (0.4, Some((Item::Shovel, 0.15))),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Item::Shovel, 0.25))),
@@ -160,6 +163,11 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_crop() => vec![(Item::Grain, 1)],
         Block::Soil | Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
         Block::LooseDirt => vec![],
+        Block::Lodge => {
+            vec![(Item::Stick, 1), (Item::Block(Block::Mud), u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))]
+        }
+        Block::Branches => vec![(Item::Stick, 2)],
+        Block::Stump => vec![(Item::Stick, 1)],
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen => vec![(Item::Block(Block::Dirt), 1)],
         Block::RockSalt => vec![(Item::Salt, 2)],

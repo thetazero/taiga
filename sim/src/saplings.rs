@@ -228,6 +228,11 @@ impl World {
         self.growing.values().flatten()
     }
 
+    /// The tree in a column, if it isn't as it was generated and more than a sapling.
+    pub(crate) fn grown_tree_in(&self, x: i32, z: i32) -> Option<Tree> {
+        self.growing_in(x, z)?.tree(self.seed())
+    }
+
     /// The tree in a column, as long as it's there.
     pub(crate) fn tree_in(&self, x: i32, z: i32) -> Option<Tree> {
         match self.growing_in(x, z) {
@@ -303,7 +308,7 @@ impl World {
         for growing in near.iter().filter(|_| self.land.is_none()) {
             let (x, z) = growing.column();
             let Some(old) = generated_in(seed, x, z) else { continue };
-            let others = generated_near(seed, x, z, 2).filter(|t| (t.x, t.z) != (x, z));
+            let others = generated_near(seed, x, z, 2).filter(|t| (t.x, t.z) != (x, z) && !self.beavers_felled(t));
             let others: HashSet<_> = others.flat_map(|t| blocks_of(seed, &t).into_keys()).collect();
             for (p, block) in blocks_of(seed, &old).into_iter().filter(|(p, _)| inside(p) && !others.contains(p)) {
                 if chunk.get(within(p.x), p.y, within(p.z)) == block {

@@ -57,6 +57,8 @@ pub struct World {
     pub(crate) disturbed: HashSet<ChunkPos>,
     /// The weight of what's in crates and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: HashMap<IVec3, f32>,
+    /// What isn't as it was generated because of beavers, loaded or not. It's under what's in `changes`.
+    pub(crate) beavers_work: HashMap<ChunkPos, HashMap<IVec3, Block>>,
     /// Trees that aren't as they were generated, by the chunk they stand in, loaded or not.
     pub(crate) growing: HashMap<ChunkPos, Vec<Growing>>,
     /// Their blocks, by the chunk those are in.
@@ -149,6 +151,7 @@ impl World {
             notches: HashMap::default(),
             disturbed: HashSet::default(),
             stored: HashMap::default(),
+            beavers_work: HashMap::default(),
             growing: HashMap::default(),
             grown_blocks: HashMap::default(),
             tended: HashMap::default(),
@@ -350,6 +353,7 @@ impl World {
             if pos.distance_squared(center) <= keep || self.kept.contains(&pos) {
                 let mut chunk = chunk;
                 self.forage_in(pos, &mut chunk);
+                self.add_beavers_work(pos, &mut chunk);
                 self.grown_in(pos, &mut chunk);
                 let chunk = changed(chunk, self.changes.get(&pos));
                 self.chunks.insert(pos, Arc::new(chunk));
@@ -412,6 +416,7 @@ impl World {
         for &pos in &loaded {
             let mut chunk = generate_on(self.land.as_deref(), self.seed, pos);
             self.forage_in(pos, &mut chunk);
+            self.add_beavers_work(pos, &mut chunk);
             self.grown_in(pos, &mut chunk);
             let chunk = changed(chunk, self.changes.get(&pos));
             self.chunks.insert(pos, Arc::new(chunk));

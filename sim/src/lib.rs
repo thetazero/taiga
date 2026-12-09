@@ -28,6 +28,7 @@ pub mod item;
 pub mod land;
 pub mod litter;
 mod load;
+pub mod lodges;
 pub mod noise;
 mod paths;
 pub mod player;

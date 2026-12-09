@@ -202,6 +202,12 @@ blocks! {
     StairsEast = "stairs up to the east",
     StairsSouth = "stairs up to the south",
     StairsWest = "stairs up to the west",
+    /// Sticks and mud that beavers built with.
+    Lodge = "beaver lodge",
+    /// What they store underwater to eat.
+    Branches = "pile of branches",
+    /// What's left of a tree that they felled.
+    Stump = "gnawed stump",
 }
 
 /// Logs: upright, along x and along z.
@@ -383,7 +389,7 @@ impl Block {
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
             // Low enough to walk onto: it gives way.
-            None if self == Block::Mound => 0.5,
+            None if matches!(self, Block::Mound | Block::Stump) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
@@ -416,7 +422,7 @@ impl Block {
 
     /// How far its sides are from those of its cell.
     pub fn inset(self) -> Vec3 {
-        let inset = if self.is_thin_log() { (1.0 - THIN_LOG) / 2.0 } else { 0.0 };
+        let inset = if self.is_thin_log() || self == Block::Stump { (1.0 - THIN_LOG) / 2.0 } else { 0.0 };
         (IVec3::ONE - self.axis()).as_vec3() * inset
     }
 
@@ -543,6 +549,7 @@ impl Block {
             || self.bed().is_some()
             || self.is_open_door()
             || self.is_dug_out()
+            || self == Block::Stump
             || matches!(self, Block::Campfire | Block::Rack)
             || self.torch().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
@@ -551,7 +558,7 @@ impl Block {
     /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, crates
     /// and racks open, mounds in the open, and ice is clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
-        let thin = self.is_dug_out() || self.is_fence() || self.is_thin_log() || self.is_shed();
+        let thin = self.is_dug_out() || self == Block::Stump || self.is_fence() || self.is_thin_log() || self.is_shed();
         self.is_solid() && !thin && self.bed().is_none() && !self.holds_things() && !self.is_ice()
     }
 
