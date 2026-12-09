@@ -362,21 +362,62 @@ fn flow_color(pos: vec2f) -> vec3f {
     return pow(color, vec3f(2.2));
 }
 
+// Random, but smooth, 0 to 1. It repeats along y, every 256.
+fn billow2(p: vec2f, seed: i32) -> f32 {
+    let cell = vec2i(floor(p));
+    let f = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
+    let low = mix(hash3(vec3i(cell, seed)), hash3(vec3i(cell + vec2i(1, 0), seed)), f.x);
+    let high = mix(hash3(vec3i(cell + vec2i(0, 1), seed)), hash3(vec3i(cell + vec2i(1, 1), seed)), f.x);
+    return mix(low, high, f.y);
+}
+
+// How white a pixel of foam is, 0 to 1, in a few tones. `found` is random, and `cover` is how much of the water is white.
+fn foam_tone(found: f32, cover: f32) -> f32 {
+    let over = (found - 1.0 + cover) / 0.4;
+    return clamp(ceil(over * 3.0) / 3.0, 0.0, 1.0);
+}
+
 // Foam that goes along with the water, 0 to 1.
-fn foam(pos: vec2f, flow: vec3f) -> f32 {
+fn foam(pos: vec2f, velocity: vec2f, cover: f32) -> f32 {
     let time = globals.ripples_and_leaves.x;
     var found = 0.0;
+    var spread = 0.0;
     // It can't go on forever, or it'd be torn apart: one of two starts over while the other is seen.
     for (var i = 0; i < 2; i++) {
         let age = fract(time / 2.0 + f32(i) * 0.5);
-        let turn = floor(time / 2.0 + f32(i) * 0.5) % 32.0;
-        let start = pos - flow.xy * (age - 0.5) * 2.0;
-        // In pixels, like textures.
-        let pixel = floor(start * 8.0);
-        let speck = 0.6 * hash(floor(pixel / 2.0) + 17.0 * f32(i) + turn + 0.5) + 0.4 * hash(pixel + 5.5 + turn);
-        found += step(1.0 - 0.5 * flow.z, speck) * (1.0 - abs(age * 2.0 - 1.0));
+        let seed = i32(time / 2.0 + f32(i) * 0.5) % 32 * 2 + i;
+        let start = pos - velocity * (age - 0.5) * 2.0;
+        // Like lace: lines around holes.
+        let lace = 1.0 - abs(billow2(start * 2.0, seed) * 2.0 - 1.0);
+        let weight = 1.0 - abs(age * 2.0 - 1.0);
+        found += (0.6 * lace + 0.4 * billow2(start * 5.0, seed + 64) - 0.5) * weight;
+        spread += weight * weight;
+    }
+    // Two at once would be more even than one.
+    return foam_tone(0.5 + found / sqrt(spread), cover);
+}
+
+// How close a point on water is to the foot of a fall, 0 to 1.
+fn foot_of_fall(pos: vec3f) -> f32 {
+    let column = vec2i(floor(pos.xz));
+    let part = pos.xz - floor(pos.xz);
+    var found = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let side = array(vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1))[i];
+        let flow = flow_in(column + side);
+        let away = select(dot(part, vec2f(-side)), 1.0 - dot(part, vec2f(side)), side.x + side.y > 0);
+        found = max(found, flow.z * (1.0 - away) * step(pos.y, flow.w));
     }
     return found;
+}
+
+// Foam on the side of water that falls, 0 to 1.
+fn falling_foam(across: f32, y: f32, cover: f32) -> f32 {
+    let at = (floor(vec2f(across, y) * 16.0) + 0.5) / 16.0;
+    // It goes by a whole number of times before time repeats.
+    let down = at.y + globals.ripples_and_leaves.x * 4.0;
+    let found = 0.6 * billow2(vec2f(at.x * 5.0, down), 130) + 0.4 * billow2(vec2f(at.x * 11.0, down * 2.0), 131);
+    return foam_tone(found, cover);
 }
 
 // What blocks look like in the stress view: gray, green, yellow, then red.
@@ -858,26 +899,35 @@ fn water_fragment(in: BlockVertex) -> Sampled {
         // Murky: the deeper, the less shows through.
         alpha = 1.0 - (1.0 - alpha) * exp(-water_thickness(in.clip, in.from_eye) * 0.5);
     }
+    let white_color = shade(in, vec3f(0.55, 0.67, 0.73));
+    if abs(normal.y) <= 0.5 {
+        // It falls. Its sides don't mirror the sky.
+        let y = globals.eye.y + in.from_eye.y;
+        let side = round(normal.xz);
+        let white = flow_at(pos - side * 0.3).z;
+        let across = dot(pos, vec2f(-side.y, side.x));
+        // The most where it lands.
+        let below = flow_in(vec2i(floor(pos + side * 0.3))).w;
+        let foot = select(0.0, 1.0 - smoothstep(0.0, 0.8, floor(y * 16.0) / 16.0 - below - 0.5), below > 0.0);
+        let near = 1.0 - smoothstep(0.1, 0.5, max(max(footprint.x, footprint.y), fwidth(y)));
+        let streaks = mix(0.25, falling_foam(across, y, 0.52 + 0.3 * foot), near);
+        let body = mix(shade(in, color.rgb), shade(in, vec3f(0.12, 0.24, 0.33)), white * 0.7);
+        return Sampled(vec4f(mix(body, white_color, white * streaks * 0.7), mix(alpha, 1.0, white * 0.85)), samples);
+    }
     var out = mirror_sky(shade(in, color.rgb), direction, in.level.x);
-    // Not on the sides.
-    if abs(normal.y) > 0.5 && in.layer != u32(globals.cover_corner.z) {
+    // Not on ice.
+    if in.layer != u32(globals.cover_corner.z) {
         let flow = flow_at(pos);
         let pixel = max(footprint.x, footprint.y);
         out *= 1.0 + 0.08 * moving_ripples(pos, flow.xy, pixel);
-        let white = foam(pos, flow) * (1.0 - smoothstep(0.2, 0.8, pixel)) + flow.z * 0.4 * smoothstep(0.2, 0.8, pixel);
-        out = mix(out, shade(in, vec3f(0.5, 0.6, 0.65)), white * 0.7);
-        alpha = mix(alpha, 1.0, white * 0.6);
-    } else if abs(normal.y) <= 0.5 {
-        // It falls.
-        let side = round(normal.xz);
-        let flow = flow_at(pos - side * 0.3);
-        let across = dot(pos, vec2f(-side.y, side.x));
-        let down = (globals.eye + in.from_eye).y + globals.ripples_and_leaves.x * 4.0;
-        let streak = 0.65 * hash(vec2f(floor(across * 8.0), floor(down * 1.5) % 256.0) + 0.5)
-            + 0.35 * hash(vec2f(floor(across * 8.0), floor(down * 8.0) % 512.0) + 3.5);
-        let white = step(1.0 - 0.55 * flow.z, streak) * step(0.02, flow.z);
-        out = mix(out, shade(in, vec3f(0.5, 0.6, 0.65)), white * 0.8);
-        alpha = mix(alpha, 1.0, white * 0.7);
+        // The pixels of foam stay where they are, like those of textures. Otherwise currents would tear them apart.
+        let at = (floor(pos * 16.0) + 0.5) / 16.0;
+        let flow_there = flow_at(at);
+        let foot = foot_of_fall(vec3f(at.x, globals.eye.y + in.from_eye.y, at.y));
+        let cover = 0.33 * flow_there.z + 0.4 * foot;
+        let white = mix(foam(at, flow_there.xy, cover), cover * 0.5, smoothstep(0.1, 0.5, pixel)) * 0.7;
+        out = mix(out, white_color, white);
+        alpha = mix(alpha, 1.0, white);
     }
     return Sampled(vec4f(out, mix(alpha, 0.98, glancing(direction))), samples);
 }
