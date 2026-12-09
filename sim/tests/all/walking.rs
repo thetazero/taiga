@@ -251,7 +251,11 @@ fn get_out_of_water((seed, snow, raised): (u32, f32, bool)) {
                     let above = |dx, dz| generate::ground(seed, x + dx, z + dz) - generate::level(seed, x, z);
                     // Nor where snow drifts against higher ground, or the bank is raised besides.
                     let no_drifts = || (-3..=3).all(|x| (-3..=3).all(|z| above(dx + x, dz + z) <= 1));
-                    above(dx, dz) <= i32::from(!raised) && (snow == 0.0 || no_drifts())
+                    // Nor behind a tree.
+                    let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
+                    let tree = generate::tree(seed, cell(x + dx), cell(z + dz));
+                    let in_the_way = tree.is_some_and(|t| (t.x, t.z) == (x + dx, z + dz));
+                    !in_the_way && above(dx, dz) <= i32::from(!raised) && (snow == 0.0 || no_drifts())
                 };
                 water_in_area(x, z) && !water_in_area(x + dx, z + dz) && low()
             };

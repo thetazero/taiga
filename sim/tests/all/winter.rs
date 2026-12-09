@@ -466,7 +466,8 @@ fn winter_kills_the_unprepared() {
 fn dying_changes_only_the_player() {
     let (mut sim, feet) = flat(WINTER + NOON);
     house(&mut sim, feet, Block::SpruceLog, Block::Planks);
-    sow(&mut sim, feet + IVec3::X * 8, 0.5);
+    // Not where the pond gets to.
+    sow(&mut sim, feet - IVec3::X * 8, 0.5);
     sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::X * 10.0));
     run(&mut sim, 1.0);
     sim.world.add_snow(12.0);
