@@ -6,7 +6,7 @@ const SEED: u32 = 1;
 const LATE_SUMMER: f64 = 1.5;
 const WINTER: f64 = 8.0;
 const LATE_WINTER: f64 = 12.0;
-const SUMMER_AGAIN: f64 = 18.0;
+const SUMMER_AGAIN: f64 = 15.5;
 
 /// The middle of some water this deep.
 fn find_water(depth: i32) -> IVec3 {
@@ -54,31 +54,52 @@ fn run(sim: &mut Sim, seconds: f32) {
 #[test]
 fn water_is_as_frozen_as_the_season() {
     let p = find_water(3);
-    assert!(at(&on_day(LATE_SUMMER, p), p).is_water());
+    assert_eq!(at(&on_day(LATE_SUMMER, p), p), Block::Water);
     assert!(at(&on_day(WINTER, p), p).is_ice());
     assert_eq!(at(&on_day(LATE_WINTER, p), p), Block::ThickIce);
     assert_eq!(at(&on_day(WINTER, p), p - IVec3::Y), Block::Water, "only the top freezes");
-    assert!(at(&on_day(SUMMER_AGAIN, p), p).is_water());
+    assert_eq!(at(&on_day(SUMMER_AGAIN, p), p), Block::Water);
+}
+
+#[test]
+fn there_is_no_ice_in_summer() {
+    for seed in 1..=4 {
+        let wet = |x: i32, z: i32| ground(seed, x, z) < WATER_LEVEL;
+        let mut columns = (-400..400).step_by(3).flat_map(|z| (-400..400).step_by(3).map(move |x| (x, z)));
+        let (x, z) = columns.find(|&(x, z)| wet(x, z)).expect("water");
+        let start = Sim::new(seed, 3).time;
+        for time in [start, 1.2 * DAY, 2.5 * DAY] {
+            let mut sim = Sim::new(seed, 3);
+            sim.time = time;
+            let p = IVec3::new(x, WATER_LEVEL, z);
+            go(&mut sim, p);
+            let sim = reload(&sim, p);
+            for (dx, dz) in (-16..16).flat_map(|x| (-16..16).map(move |z| (x, z))) {
+                let block = sim.world.at(p + IVec3::new(dx, 0, dz));
+                assert!(!block.is_some_and(|b| b.is_ice() || b == Block::ThinIce), "seed {seed}, {}", time / DAY);
+            }
+        }
+    }
 }
 
 /// Staying there as it freezes goes through the same stages, in order, as coming back later does.
 #[test]
 fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
     let p = find_water(3);
-    let mut sim = on_day(3.0, p);
+    let mut sim = on_day(4.0, p);
     let beside = p + IVec3::X * 2;
     // On something that doesn't freeze.
     sim.world.set(p + IVec3::Y, Block::Planks);
     sim.player.pos.y += 1.0;
     let mut stages = vec![at(&sim, beside)];
-    while sim.time < 5.5 * DAY {
+    while sim.time < 7.5 * DAY {
         run(&mut sim, 30.0);
         if stages.last() != Some(&at(&sim, beside)) {
             stages.push(at(&sim, beside));
         }
     }
-    assert_eq!(stages, [Block::ThinIce, Block::Ice]);
-    assert_eq!(at(&on_day(5.5, p), beside), Block::Ice);
+    assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
+    assert_eq!(at(&on_day(7.5, p), beside), Block::Ice);
 }
 
 #[test]
