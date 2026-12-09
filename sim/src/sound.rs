@@ -56,9 +56,11 @@ pub enum Sound {
     Slap,
     /// A bird takes off.
     Wings,
-    /// It calls.
-    Chirp,
-    /// An owl does, and an eagle.
+    JayCall,
+    GrouseCall,
+    /// A jay saw something dangerous.
+    JayScream,
+    /// An owl calls, and an eagle.
     Hoot,
     Scream,
     /// A songbird sings.
