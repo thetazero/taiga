@@ -160,7 +160,7 @@ impl Sim {
     }
 
     fn empty(world: World, player: Player) -> Self {
-        let animals = Animals::new(world.seed());
+        let animals = Animals::new(world.land.clone());
         Self {
             world,
             player,

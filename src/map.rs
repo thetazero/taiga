@@ -1,12 +1,13 @@
-//! The map: the land as it's generated, with the season's snow and ice, and the player's marks on it. North is up.
+//! The map: the land, with the season's snow and ice, and the player's marks on it. North is up.
 
 use crate::cover;
 use crate::far;
 use crate::hud::{Color, Layout, Painter, RED, WHITE, YELLOW};
 use glam::{IVec2, Vec2, Vec3};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use taiga_sim::generate::{self, TREE_CELL};
-use taiga_sim::{Block, Item, Sim, climate};
+use taiga_sim::{Block, Item, Land, Sim, climate};
 
 /// Of the picture of the land, in pixels.
 pub const WIDTH: usize = 1024;
@@ -253,7 +254,7 @@ pub struct Cartographer {
 }
 
 impl Cartographer {
-    pub fn new(seed: u32) -> Self {
+    pub fn new(land: Arc<Land>) -> Self {
         let (requests, request_rx) = channel::<(Drawn, f64)>();
         let (made_tx, made) = channel();
         std::thread::spawn(move || {
@@ -261,10 +262,10 @@ impl Cartographer {
             while let Ok((area, time)) = request_rx.recv() {
                 let corner = area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
                 if !snow.as_ref().is_some_and(|(t, c, _)| *c == corner && (t - time).abs() < INTERVAL) {
-                    snow = Some((time, corner, cover::Map::new(seed, time, corner)));
+                    snow = Some((time, corner, cover::Map::new(land.seed, time, corner)));
                 }
                 let Some((.., snow)) = &snow else { continue };
-                if made_tx.send(draw(seed, area, time, snow)).is_err() {
+                if made_tx.send(draw(&land, area, time, snow)).is_err() {
                     break;
                 }
             }
@@ -310,30 +311,30 @@ fn rgb([r, g, b, _]: [u8; 4]) -> Vec3 {
 }
 
 /// The land, in rows from the north.
-fn draw(seed: u32, area: Drawn, time: f64, snow: &cover::Map) -> Vec<[u8; 4]> {
+fn draw(land: &Land, area: Drawn, time: f64, snow: &cover::Map) -> Vec<[u8; 4]> {
     let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
     let rows = HEIGHT / THREADS;
     std::thread::scope(|scope| {
         for (i, part) in pixels.chunks_mut(rows * WIDTH).enumerate() {
-            scope.spawn(move || draw_rows(seed, area, time, snow, (i * rows) as i32, part));
+            scope.spawn(move || draw_rows(land, area, time, snow, (i * rows) as i32, part));
         }
     });
     pixels
 }
 
-fn draw_rows(seed: u32, area: Drawn, time: f64, snow: &cover::Map, first: i32, pixels: &mut [[u8; 4]]) {
+fn draw_rows(land: &Land, area: Drawn, time: f64, snow: &cover::Map, first: i32, pixels: &mut [[u8; 4]]) {
     let texel = area.texel;
     let start = area.corner + IVec2::Y * first * texel;
     let block = |x: i32, z: i32| start + IVec2::new(x, z) * texel + texel / 2;
-    let mut heights: Vec<i32> = (0..SIZE.x).map(|x| generate::ground(seed, block(x, -1).x, block(x, -1).y)).collect();
+    let mut heights: Vec<i32> = (0..SIZE.x).map(|x| land.ground(block(x, -1).x, block(x, -1).y)).collect();
     for (z, row) in pixels.chunks_exact_mut(WIDTH).enumerate() {
         for (x, pixel) in row.iter_mut().enumerate() {
             let p = block(x as i32, z as i32);
-            let (y, top) = generate::top(seed, p.x, p.y);
+            let (y, top) = land.top(p.x, p.y);
             // Salt is for finding.
             let top = if top == Block::RockSalt { Block::Moss } else { top };
             let north = std::mem::replace(&mut heights[x], y);
-            let level = generate::level(seed, p.x, p.y);
+            let level = land.level(p.x, p.y);
             let color = if y < level {
                 water_color(far::water(level - y, top), p, snow)
             } else {
@@ -351,7 +352,7 @@ fn draw_rows(seed: u32, area: Drawn, time: f64, snow: &cover::Map, first: i32, p
     let cells = |from: i32, to: i32| (from - reach).div_euclid(TREE_CELL)..=(to + reach).div_euclid(TREE_CELL);
     for cell_z in cells(start.y, end.y) {
         for cell_x in cells(start.x, end.x) {
-            if let Some(tree) = generate::tree(seed, cell_x, cell_z)
+            if let Some(tree) = land.tree(cell_x, cell_z)
                 && let Some(leaves) = far::leaves(tree.species)
             {
                 let layers = snow.snow(Vec3::new(tree.x as f32, tree.y as f32, tree.z as f32));

@@ -470,6 +470,7 @@ impl Species {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Tree {
     pub x: i32,
     /// The ground it stands on.
