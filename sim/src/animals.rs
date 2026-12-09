@@ -1,7 +1,7 @@
 //! Animals near the player: deer and hares to hunt, rats, chipmunks, birds, fish, beavers, wolves that hunt deer, hares and
 //! the player, owls and eagles, and bears that hunt deer and don't like company. `ecology` has those farther away.
 
-use crate::birds::{Flight, UNTIL_FLIGHT};
+use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, STEP};
 use crate::burrows::Burrow;
 use crate::climate::{Season, season};
@@ -344,6 +344,8 @@ pub struct Animal {
     /// Seconds that it's been in the air, and until a bird flies somewhere else.
     pub airborne: f32,
     pub(crate) until_flight: f32,
+    /// Seconds until a jay screams again if it sees a wolf or a bear, and if it sees the player.
+    pub(crate) until_scream: [f32; 2],
     /// Whether a predator killed it, and left nothing.
     eaten: bool,
     on_ground: bool,
@@ -355,6 +357,8 @@ pub struct Animal {
     pub(crate) until_turn: f32,
     /// Seconds that it keeps running away, or for a wolf, backs off.
     pub(crate) fear: f32,
+    /// What a jay's scream warned it of, while it runs from that.
+    pub(crate) warned_of: Option<Vec3>,
     /// Seconds that a bear keeps going for the player.
     anger: f32,
     stamina: f32,
@@ -371,7 +375,7 @@ pub struct Animal {
     pub(crate) felling: Option<(IVec3, f32)>,
     pub(crate) gnawed: f32,
     pub(crate) until_fell: f32,
-    /// Seconds until a wolf howls or growls.
+    /// Seconds until a wolf howls or growls, or a bird calls.
     pub(crate) until_voice: f32,
 }
 
@@ -403,12 +407,14 @@ impl Animal {
             flight: None,
             airborne: 0.0,
             until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            until_scream: [0.0; 2],
             eaten: false,
             on_ground: false,
             blocked: false,
             heading: 0.0,
             until_turn: 0.0,
             fear: 0.0,
+            warned_of: None,
             anger: 0.0,
             stamina: STAMINA,
             meal: None,
@@ -418,7 +424,12 @@ impl Animal {
             felling: None,
             gnawed: 0.0,
             until_fell: 0.0,
-            until_voice: 0.0,
+            // Birds don't all call at once.
+            until_voice: if kind.flies() {
+                UNTIL_CALL * hash01(0xCA11, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32)
+            } else {
+                0.0
+            },
         }
     }
 
@@ -663,6 +674,8 @@ pub struct Animals {
     pub(crate) random: Random,
     /// For sounds, so that they change nothing else.
     pub(crate) voices: Random,
+    /// The screams of jays in this tick.
+    pub(crate) alarms: Vec<Alarm>,
     paths: Paths,
     until_paths: u32,
     /// The ways of rats to food.
@@ -683,6 +696,7 @@ impl Animals {
             burrows: Vec::new(),
             random: Random(0),
             voices: Random(0),
+            alarms: Vec::new(),
             paths: Paths::default(),
             until_paths: 0,
             raids: Paths::default(),
@@ -774,6 +788,8 @@ impl Sim {
             self.animals.living().filter(|a| a.kind == Kind::Wolf && a.fights()).map(|a| a.pos).collect();
         let bears = self.animals.living().filter(|a| a.kind == Kind::Bear && a.fights() && !a.asleep).map(|a| a.pos);
         let feared: Vec<_> = wolves.iter().copied().chain(bears).collect();
+        let hunters = self.animals.living().filter(|a| a.fights() && !a.asleep);
+        let hunters: Vec<_> = hunters.map(Animal::middle).collect();
         let living = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && a.is_prey());
         // Nor are those in the water in reach.
         let swims = |a: &Animal| self.world.at((a.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
@@ -823,6 +839,9 @@ impl Sim {
                 let struck = self.tick_raptor(animal, noise, &feared, prey);
                 bitten.extend(struck.map(|i| (i, animal.kind, animal.life)));
             } else if animal.kind.flies() {
+                if animal.kind == Kind::Jay {
+                    self.keep_watch(animal, &hunters);
+                }
                 self.tick_bird(animal, noise, &feared);
             } else if animal.kind.has_lodge() {
                 self.tick_beaver(animal, noise, &feared);
@@ -835,6 +854,9 @@ impl Sim {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
                 self.tick_prey(animal, noise, if small { &feared_by_small } else { &feared });
             }
+        }
+        for alarm in std::mem::take(&mut self.animals.alarms) {
+            all.iter_mut().for_each(|a| a.hear_alarm(&self.world, &alarm));
         }
         for (i, hunter, life) in bitten {
             let prey = &mut all[i];
@@ -886,10 +908,15 @@ impl Sim {
         let hears = animal.hears();
         let noise = hears * noise * animal.kind.wary();
         let wolf = wolves.iter().copied().find(|w| w.distance(animal.pos) < FEARS_WOLF * hears);
-        if wolf.is_some() || player.distance(animal.pos) < noise {
+        let heard = player.distance(animal.pos) < noise;
+        if wolf.is_some() || heard {
             animal.fear = animal.fear.max(3.0);
         }
         animal.fear -= TICK;
+        // It runs from the player once it notices them itself.
+        if heard || animal.fear <= 0.0 {
+            animal.warned_of = None;
+        }
         let tired = animal.food > RESTLESS && animal.kind.sleeps(self.hour(), animal.habit);
         if animal.fear <= 0.0 && (tired || animal.hibernating) {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
@@ -920,7 +947,7 @@ impl Sim {
             animal.stamina = (animal.stamina - TICK).max(0.0);
             let speed =
                 if animal.stamina > 0.0 && !animal.kind.flies() { animal.speed() } else { animal.speed().min(4.6) };
-            animal.flee(&self.world, wolf.unwrap_or(player), speed, random)
+            animal.flee(&self.world, wolf.or(animal.warned_of).unwrap_or(player), speed, random)
         } else if let Some(crop) = crop {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             let to = crop.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos;
@@ -1334,6 +1361,7 @@ impl Sim {
         animal.since_hit = 0.0;
         let push = if animal.kind == Kind::Bear { 0.4 } else { 1.0 };
         animal.velocity += (away * 5.0 + Vec3::Y * 3.0) * push;
+        animal.warned_of = None;
         animal.fear = match animal.kind {
             _ if animal.is_young() => 6.0,
             Kind::Wolf => 0.4,

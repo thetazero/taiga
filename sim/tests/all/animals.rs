@@ -658,6 +658,80 @@ fn a_grouse_can_be_speared() {
     assert_eq!(sim.drops.len(), 1);
 }
 
+/// How often a sound is heard in some time.
+fn count(sim: &mut Sim, sound: Sound, seconds: u32) -> usize {
+    let mut heard = 0;
+    for _ in 0..seconds * 60 {
+        (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+        sim.tick(&Input::default());
+        heard += sim.noises.iter().filter(|n| n.sound == sound).count();
+    }
+    heard
+}
+
+#[test]
+fn birds_call() {
+    for (kind, sound) in [(Kind::Grouse, Sound::GrouseCall), (Kind::Jay, Sound::JayCall)] {
+        let (mut sim, start) = forest();
+        sim.time = DAYTIME;
+        add_birds(&mut sim, kind, start, 12.0);
+        let calls = count(&mut sim, sound, 60);
+        assert!((10..60).contains(&calls), "{kind:?} {calls}");
+        sim.time = NIGHT;
+        wait(&mut sim, 30);
+        assert_eq!(count(&mut sim, sound, 30), 0, "{kind:?}");
+    }
+}
+
+#[test]
+fn jays_scream_at_danger() {
+    for (danger, screams) in [(None, 0), (Some(Kind::Deer), 0), (Some(Kind::Wolf), 1), (Some(Kind::Bear), 1)] {
+        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+        // Away from the player.
+        sim.player.pos.y -= 3.0;
+        for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1), (0, 0)] {
+            for y in -3..0 {
+                let block = if (x, z) == (0, 0) && y < -1 { Block::Air } else { Block::Stone };
+                sim.world.set(feet + IVec3::new(x, y, z), block);
+            }
+        }
+        add(&mut sim, Kind::Jay, feet, -10.0, 0.0);
+        if let Some(kind) = danger {
+            add(&mut sim, kind, feet, -10.0, 12.0);
+        }
+        assert_eq!(count(&mut sim, Sound::JayScream, 1), screams, "{danger:?}");
+    }
+}
+
+#[test]
+fn jays_get_used_to_the_player() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    add(&mut sim, Kind::Jay, feet, 0.0, 12.0);
+    assert_eq!(count(&mut sim, Sound::JayScream, 1), 1);
+    assert_eq!(count(&mut sim, Sound::JayScream, 20), 0);
+}
+
+#[test]
+fn screams_alarm_others() {
+    for jay in [false, true] {
+        let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+        // Too far to notice the player themselves.
+        for (kind, x) in [(Kind::Deer, 0.0), (Kind::Hare, 3.0)] {
+            add(&mut sim, kind, feet, x, 10.0);
+        }
+        if jay {
+            add(&mut sim, Kind::Jay, feet, -12.0, 8.0);
+        }
+        let player = sim.player.pos;
+        let before: Vec<_> = sim.animals.all[..2].iter().map(|a| a.pos.distance(player)).collect();
+        assert!(wait(&mut sim, 1));
+        for (animal, before) in sim.animals.all[..2].iter().zip(before) {
+            let fled = animal.pos.distance(player) - before;
+            assert_eq!(fled > 2.0, jay, "{:?} {fled}", animal.kind);
+        }
+    }
+}
+
 #[test]
 fn bears_go_for_who_comes_close() {
     for (distance, alive) in [(4.0, false), (9.0, true)] {
