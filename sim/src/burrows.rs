@@ -116,6 +116,11 @@ fn passage(kind: Kind, from: IVec3, to: IVec3) -> Vec<IVec3> {
     }
 }
 
+/// How many cells of a den's way there are up to where a cub sleeps, in front of its mother.
+fn cub_sleeps(length: usize) -> usize {
+    length.saturating_sub(2).max(1)
+}
+
 fn cell(pos: Vec3) -> IVec3 {
     (pos + Vec3::Y * 0.1).floor().as_ivec3()
 }
@@ -386,12 +391,23 @@ impl Sim {
         Some((start, bed))
     }
 
+    /// Where a cub sleeps in its mother's den: which that is, and the middle of it.
+    pub(crate) fn place_in(&self, home: IVec3) -> Option<(IVec3, Vec3)> {
+        let way = &self.animals.burrows[self.burrow_at(home)?].way;
+        let bed = way[..cub_sleeps(way.len())].last()?;
+        Some((home, bed.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))
+    }
+
     /// What an animal does that wants to sleep: how it moves.
     pub(crate) fn turn_in(&mut self, animal: &mut Animal) -> Vec3 {
         animal.until_home -= TICK;
         let burrows = animal.kind.sleeps_in_burrow(animal.hibernating);
         if !burrows {
             animal.home = None;
+        }
+        // A cub goes where its mother is.
+        if burrows && animal.shares_den() && animal.mother_home.is_some() && animal.home != animal.mother_home {
+            (animal.home, animal.lost) = (animal.mother_home, 0.0);
         }
         let looks = burrows && animal.home.is_none() && animal.until_home <= 0.0;
         if looks && (!animal.asleep || animal.hibernating) {
@@ -410,7 +426,10 @@ impl Sim {
             animal.home = None;
             return Vec3::ZERO;
         };
-        let way = self.animals.burrows[i].way.clone();
+        let mut way = self.animals.burrows[i].way.clone();
+        if animal.shares_den() && animal.home == animal.mother_home {
+            way.truncate(cub_sleeps(way.len()));
+        }
         let Some(at) = self.animals.burrows[i].index(animal.pos) else {
             animal.asleep = false;
             animal.lost += TICK;
@@ -421,6 +440,7 @@ impl Sim {
             }
             return animal.walk_around(toward(animal, way[0]), 2.0);
         };
+        let at = at.min(way.len() - 1);
         animal.lost = 0.0;
         let Some(&next) = way.get(at + 1) else {
             // Next to the others.
