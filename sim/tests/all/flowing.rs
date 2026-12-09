@@ -1,6 +1,6 @@
 //! Water that flows.
 //!
-//! All of it is by a river that runs north down a gentle slope, near the start.
+//! Most of it is by a river that runs north down a gentle slope, near the start.
 
 use glam::{IVec3, Vec3};
 use taiga_sim::{Block, DAY, Input, Item, Sim};
@@ -148,7 +148,12 @@ fn rivers_flow_in_winter() {
 /// Rivers are generated about as they flow, so nothing floods or dries up until something is changed.
 #[test]
 fn rivers_stay_as_they_are() {
-    let mut sim = by_river(-280, -215, 1.5);
+    stays_as_it_is(by_river(-280, -215, 1.5));
+    // A big one, where it's flat.
+    stays_as_it_is(by_river(-270, 936, 1.5));
+}
+
+fn stays_as_it_is(mut sim: Sim) {
     let before: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let generated = |&&(x, y, z): &&(i32, i32, i32)| {
         let usual = taiga_sim::generate::level(SEED, x, z);

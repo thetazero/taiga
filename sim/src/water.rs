@@ -34,7 +34,8 @@ pub const PART: f32 = 0.5;
 const GRAVITY: f32 = 9.0;
 const DRAG: f32 = 0.03;
 const THICK: f32 = 0.01;
-/// More that does where it goes up on its own momentum, so that it doesn't slosh for long.
+/// What does instead where it comes up out of a big lake on its own momentum, so that it doesn't slosh over the edge of
+/// what it fills.
 const SLOSH: f32 = 2.0;
 /// Past this, deep water doesn't move any faster for being deeper, in blocks.
 const DEEP: f32 = 6.0;
@@ -314,7 +315,8 @@ impl Flow {
                 link.speed = 0.0;
                 continue;
             }
-            let thick = if speed * (levels[0] - levels[1]) < 0.0 { SLOSH } else { THICK };
+            let sloshes = from.kind == Kind::Lake && speed * (levels[0] - levels[1]) < 0.0;
+            let thick = if sloshes { SLOSH } else { THICK };
             let speed = speed / (1.0 + STEP * (thick + DRAG * speed.abs() / depth));
             let depth = depth.min(DEEP);
             // As fast as waves go, like water that runs over an edge.
