@@ -1,6 +1,7 @@
 //! What's drawn over the world: how the player is doing, what they carry, and the inventory.
 
 use crate::book::Book;
+use crate::figure;
 use crate::map::{self, Map};
 use crate::menu::{Menu, Page};
 use crate::mesh::{self, FACES};
@@ -11,7 +12,7 @@ use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
-use taiga_sim::{Block, HOTBAR, Item, OFF_HAND, SLOTS, Sim};
+use taiga_sim::{ALL_SLOTS, Block, CLOTHES, CLOTHES_FROM, HOTBAR, Item, OFF_HAND, SLOTS, Sim};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -111,9 +112,12 @@ impl Painter {
         let turn = |x: f32, y: f32| Mat3::from_rotation_x(x.to_radians()) * Mat3::from_rotation_y(y.to_radians());
         // Blocks from a corner, and higher up.
         let (turn, scale) = if model.is_flat { (turn(8.0, -24.0), 1.0) } else { (turn(30.0, 45.0), 0.7) };
-        let scale = size * scale / model.longest;
-        let mut faces: Vec<_> = model
-            .faces
+        self.solid(&model.faces, at + size / 2.0, turn, size * scale / model.longest, [r, g, b]);
+    }
+
+    /// Faces of something, turned, with its middle here.
+    fn solid(&mut self, faces: &[mesh::Vertex], middle: Vec2, turn: Mat3, scale: f32, [r, g, b]: [u8; 3]) {
+        let mut faces: Vec<_> = faces
             .chunks_exact(4)
             .map(|face| (face, std::array::from_fn(|i| turn * Vec3::from(face[i].pos))))
             .filter(|(_, p): &(_, [Vec3; 4])| (p[1] - p[0]).cross(p[2] - p[0]).z > 0.0)
@@ -123,7 +127,7 @@ impl Painter {
         faces.sort_by(|a, b| depth(&a.1).total_cmp(&depth(&b.1)));
         for (face, corners) in faces {
             self.out.extend(face.iter().zip(corners).map(|(vertex, p)| {
-                let on_screen = at + size / 2.0 + Vec2::new(p.x, -p.y) * scale;
+                let on_screen = middle + Vec2::new(p.x, -p.y) * scale;
                 let pos = on_screen / self.size * 2.0 - 1.0;
                 let [u, v, layer, light] = vertex.tex;
                 let [r, g, b] = [r, g, b].map(|c| (u32::from(c) * u32::from(light) / 255) as u8);
@@ -463,7 +467,7 @@ impl Layout {
         Self { scale, size: Vec2::new(window.0 as f32, window.1 as f32) / scale }
     }
 
-    /// The top left of a slot: the off-hand and the hotbar at the bottom of the screen, and the rest in rows above it.
+    /// The top left of a slot: the off-hand and the hotbar at the bottom of the screen, and the rest in rows above it, with clothes beside those.
     pub fn slot(&self, i: usize) -> Vec2 {
         // In the middle, but clear of the vitals, with the off-hand in between.
         let off_hand = SLOT + 8.0;
@@ -471,6 +475,11 @@ impl Layout {
         let hotbar = self.size.y - SLOT - 6.0;
         if i == OFF_HAND {
             return Vec2::new(left - off_hand, hotbar);
+        }
+        if i >= CLOTHES_FROM {
+            // Clear of the vitals too.
+            let up = (ALL_SLOTS - i) as f32 * SLOT;
+            return Vec2::new(left - off_hand - 4.0, hotbar - 40.0 - up);
         }
         let top = match i / HOTBAR {
             0 => hotbar,
@@ -481,7 +490,7 @@ impl Layout {
 
     /// The slot at a pixel.
     pub fn slot_at(&self, pixel: Vec2) -> Option<usize> {
-        (0..=OFF_HAND).find(|&i| is_in(pixel / self.scale, self.slot(i), Vec2::splat(SLOT)))
+        (0..ALL_SLOTS).find(|&i| is_in(pixel / self.scale, self.slot(i), Vec2::splat(SLOT)))
     }
 }
 
@@ -617,6 +626,10 @@ fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Op
         _ => SHADE,
     };
     ui.rect(at.x, at.y, SLOT - 2.0, SLOT - 2.0, color);
+    if i >= CLOTHES_FROM && sim.inventory.slots()[i].is_none() {
+        // What goes there.
+        ui.item(at + Vec2::new(3.0, 1.0), 18.0, CLOTHES[i - CLOTHES_FROM], [75; 3]);
+    }
     if open.is_none_or(|o| o.moving != Some(i)) {
         stack(ui, sim, at, i);
     }
@@ -645,6 +658,7 @@ fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
     for i in HOTBAR..SLOTS {
         slot(ui, sim, layout, i, Some(open));
     }
+    clothes(ui, sim, layout, open);
     let slots = sim.inventory.slots();
     if let Some(i) = open.moving.filter(|&i| slots[i].is_some()) {
         // The cursor is on the middle of its picture.
@@ -663,6 +677,21 @@ fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
     }
 }
 
+/// The player, and the slots of what they wear.
+fn clothes(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
+    const FIGURE: Vec2 = Vec2::new(60.0, CLOTHES.len() as f32 * SLOT);
+    let first = layout.slot(CLOTHES_FROM);
+    let corner = first - Vec2::new(FIGURE.x, 0.0);
+    ui.boxed(corner - Vec2::new(0.0, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 10.0), None, PANEL);
+    let turn = Mat3::from_rotation_x(0.15) * Mat3::from_rotation_y(-0.4);
+    for faces in [figure::faces(&sim.inventory), figure::eyes()] {
+        ui.solid(&faces, corner + FIGURE / 2.0, turn, 50.0, [255; 3]);
+    }
+    for i in CLOTHES_FROM..ALL_SLOTS {
+        slot(ui, sim, layout, i, Some(open));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,7 +701,7 @@ mod tests {
         for size in [(1280, 720), (1600, 900), (560, 400), (3840, 2160)] {
             let layout = Layout::new(size);
             let pixel = |p: Vec2| (p + 5.0) * layout.scale;
-            for i in 0..=OFF_HAND {
+            for i in 0..ALL_SLOTS {
                 assert_eq!(layout.slot_at(pixel(layout.slot(i))), Some(i));
                 assert!(is_in(layout.slot(i) + SLOT, Vec2::ZERO, layout.size), "{size:?}");
             }

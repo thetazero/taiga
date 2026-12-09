@@ -56,7 +56,10 @@ pub use felled::{FallingTree, Notch};
 pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
-pub use item::{Cure, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat, OFF_HAND, RECIPES, Recipe, SLOTS, TORCH};
+pub use item::{
+    ALL_SLOTS, CLOTHES, CLOTHES_FROM, Cure, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat, OFF_HAND, RECIPES, Recipe,
+    SLOTS, TORCH,
+};
 pub use land::Land;
 pub use player::{Input, Player};
 pub use save::saved_day;
@@ -266,6 +269,10 @@ impl Sim {
         if burning {
             self.since_hurt = 0.0;
         }
+        // They last as long as they're of use.
+        if self.ticks.is_multiple_of(TICK_RATE as u32) && self.heat.felt() < vitals::COMFORTABLE {
+            self.inventory.wear_clothes();
+        }
         let exertion = match input.walk {
             glam::Vec2::ZERO => 0.0,
             _ => load::effort(self.player.load + self.player.pull) + if input.run { 0.8 } else { 0.0 },
@@ -277,7 +284,7 @@ impl Sim {
         } else if self.vitals.health <= 0.0 {
             Some(self.animals.bitten_by)
         } else {
-            self.vitals.tick(self.heat.felt(), burning, smoke, exertion)
+            self.vitals.tick(self.warming(), burning, smoke, exertion)
         };
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();
@@ -301,6 +308,11 @@ impl Sim {
 
     pub fn weather(&self) -> Weather {
         Weather::new(self.world.seed(), self.time)
+    }
+
+    /// How fast the player warms up, per second. Less than 0 is getting colder.
+    pub fn warming(&self) -> f32 {
+        vitals::warming(self.heat.felt(), self.inventory.heat_lost())
     }
 
     /// How hard it's storming where the player is, 0 to 1.

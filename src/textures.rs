@@ -131,6 +131,13 @@ enum Layer {
     Sled,
     BeaverFur,
     BeaverTail,
+    HatIcon,
+    CoatIcon,
+    TrousersIcon,
+    BootsIcon,
+    Tanned,
+    Cloth,
+    Face,
     SmallSpring,
     Spring,
     LargeSpring,
@@ -148,7 +155,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 127] = [
+const LAYERS: [Layer; 134] = [
     Water,
     Stone,
     Gravel,
@@ -272,6 +279,13 @@ const LAYERS: [Layer; 127] = [
     Sled,
     BeaverFur,
     BeaverTail,
+    HatIcon,
+    CoatIcon,
+    TrousersIcon,
+    BootsIcon,
+    Tanned,
+    Cloth,
+    Face,
     SmallSpring,
     Spring,
     LargeSpring,
@@ -452,6 +466,11 @@ pub const FUR: [u8; 14] = [
     BeaverTail as u8,
 ];
 
+/// What the player wears, of leather and underneath, and their skin.
+pub const TANNED: u8 = Tanned as u8;
+pub const CLOTH: u8 = Cloth as u8;
+pub const FACE: u8 = Face as u8;
+
 /// The picture of an item.
 pub fn icon(item: Item) -> u8 {
     let layer = match item {
@@ -492,6 +511,10 @@ pub fn icon(item: Item) -> u8 {
         Item::Hide => Hide,
         Item::Rawhide => Rawhide,
         Item::Leather => Leather,
+        Item::LeatherHat => HatIcon,
+        Item::LeatherCoat => CoatIcon,
+        Item::LeatherTrousers => TrousersIcon,
+        Item::LeatherBoots => BootsIcon,
         Item::Rotten => Rotten,
     };
     layer as u8
@@ -546,6 +569,12 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Hide => ["bb    bb", "bBBbbBBb", " BBBBBB ", "  BbBB  ", " BBBBbB ", " BbBBBB ", "bBBbbBBb", "bb    bb"],
         Rawhide => ["tt    tt", "tccttcct", " cccccc ", "  ctcc  ", " cccctc ", " ctcccc ", "tccttcct", "tt    tt"],
         Leather => ["hh    hh", "hHHhhHHh", " HHHHHH ", "  HhHH  ", " HHHHhH ", " HhHHHH ", "hHHhhHHh", "hh    hh"],
+        HatIcon => ["", "  HHHH  ", " HHHHHH ", " HHHHHH ", "hhhhhhhh", "hH    Hh", "hH    Hh", " h    h "],
+        CoatIcon => ["  H  H  ", " HHHHHH ", "HHHhHHHH", "HhHhHHhH", "HhHhHHhH", "hhHhHHhh", "  HhHH  ", "  hhhh  "],
+        TrousersIcon => {
+            [" hhhhhh ", " HHHHHH ", " HHhhHH ", " HH  HH ", " HH  HH ", " HH  HH ", " HH  HH ", " hh  hh "]
+        }
+        BootsIcon => ["", " HH  HH ", " hh  hh ", " HH  HH ", " HH  HH ", " HHH HHH", " hhh hhh", ""],
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         // Slices and wrinkled berries.
@@ -1171,6 +1200,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Plumage => rough([112, 78, 54], 0.4),
         Rust => rough([156, 84, 50], 0.1),
         BearFur => rough([84, 58, 40], 0.16),
+        Tanned => rough([138, 88, 50], 0.07),
+        Cloth => rough([112, 112, 104], 0.08),
+        Face => rough([206, 160, 128], 0.04),
         BeaverFur => rough([88, 62, 43], 0.18),
         // Scaly.
         BeaverTail => {

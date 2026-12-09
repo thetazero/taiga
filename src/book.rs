@@ -40,7 +40,7 @@ const HEADER: f32 = EDGE + SLOT + 4.0;
 /// What's drawn of a slot, without the gap.
 const BOX: f32 = SLOT - 2.0;
 /// The most letters that fit in the search bar, with the cursor after them.
-const MAX_SEARCH: usize = 16;
+const MAX_SEARCH: usize = 13;
 const SEARCH: Vec2 = Vec2::new((MAX_SEARCH + 1) as f32 * LETTER + 8.0, 18.0);
 
 fn icon(group: Group) -> Item {
@@ -48,6 +48,7 @@ fn icon(group: Group) -> Item {
         Group::Tools => Item::Hatchet,
         Group::Building => Item::Block(Block::Planks),
         Group::Home => Item::Block(Block::Crate),
+        Group::Clothes => Item::LeatherCoat,
     }
 }
 
@@ -286,7 +287,7 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taiga_sim::SLOTS;
+    use taiga_sim::ALL_SLOTS;
 
     const SIZES: [(u32, u32); 6] = [(1280, 720), (1600, 900), (560, 400), (3840, 2160), (420, 260), (800, 2000)];
 
@@ -309,7 +310,7 @@ mod tests {
             for (i, p) in book.shown(&place) {
                 assert_eq!(at(p), Some(Spot::Recipe(i)));
             }
-            for i in 0..SLOTS {
+            for i in 0..ALL_SLOTS {
                 assert_eq!(at(layout.slot(i)), None);
             }
             assert!((place.corner - EDGE).min_element() >= 0.0, "{size:?}");

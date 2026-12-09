@@ -1,6 +1,6 @@
 use crate::TICK;
 
-/// The player warms up when it feels warmer than this, and gets colder when it doesn't.
+/// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
 pub const COMFORTABLE: f32 = 6.0;
 
 /// How warm a body is, in °C.
@@ -46,14 +46,15 @@ impl Default for Vitals {
 }
 
 /// How fast warmth changes, per second: the heat a body makes, less what it loses to air that feels like `felt`.
-pub fn warming(felt: f32) -> f32 {
-    BODY_HEAT - HEAT_LOSS * (BODY - felt)
+/// `lost` is how much of that clothes let through, 0 to 1.
+pub fn warming(felt: f32, lost: f32) -> f32 {
+    BODY_HEAT - HEAT_LOSS * lost * (BODY - felt)
 }
 
 impl Vitals {
-    /// `exertion` is how much food moving takes, compared to just living. Returns what the player died of, if they did.
-    pub(crate) fn tick(&mut self, felt: f32, burning: bool, smoke: bool, exertion: f32) -> Option<&'static str> {
-        self.warmth = (self.warmth + warming(felt) * TICK).clamp(0.0, 100.0);
+    /// `warming` is how fast warmth changes, per second, and `exertion` is how much food moving takes, compared to just living. Returns what the player died of, if they did.
+    pub(crate) fn tick(&mut self, warming: f32, burning: bool, smoke: bool, exertion: f32) -> Option<&'static str> {
+        self.warmth = (self.warmth + warming * TICK).clamp(0.0, 100.0);
         // Moving and being cold take energy.
         let effort = 1.0 + exertion + 0.5 * f32::from(u8::from(self.warmth < 50.0));
         self.food = (self.food - 0.1 * effort * TICK).max(0.0);
@@ -89,7 +90,7 @@ mod tests {
     #[test]
     fn warmth_comes_and_goes_at_one_rate() {
         for (felt, seconds) in [(-30.0, -70.0), (-15.0, -120.0), (0.0, -420.0), (12.0, 420.0), (24.0, 140.0)] {
-            let takes = 100.0 / warming(felt);
+            let takes = 100.0 / warming(felt, 1.0);
             assert!((takes / seconds - 1.0).abs() < 0.02, "{felt}: {takes}");
         }
     }

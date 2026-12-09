@@ -1,6 +1,5 @@
 //! Sleeping in a bed. The game only goes by faster meanwhile: everything in it still happens.
 
-use crate::vitals::warming;
 use crate::{Block, ChunkPos, Input, Player, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 
@@ -48,7 +47,7 @@ impl Sim {
     fn can_sleep(&self, head: IVec3) -> bool {
         let is_bed = |p: IVec3| self.world.at(p).is_some_and(|b| b.bed().is_some()) && self.world.buried(p) <= BURIED;
         let foot = self.world.bed_at(head);
-        let freezing = self.vitals.warmth < TOO_COLD && warming(self.heat.felt()) < 0.0;
+        let freezing = self.vitals.warmth < TOO_COLD && self.warming() < 0.0;
         self.is_night() && is_bed(head) && foot.is_some_and(is_bed) && !freezing
     }
 

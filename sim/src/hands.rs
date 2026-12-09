@@ -617,6 +617,10 @@ impl Sim {
             if pressed {
                 self.inventory.take(item, self.inventory.count(item));
             }
+        } else if item.worn_in().is_some() {
+            if pressed {
+                self.inventory.put_on(item);
+            }
         } else if item == Item::Salt {
             if self.salt_food() {
                 self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());

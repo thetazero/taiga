@@ -430,7 +430,7 @@ impl Sim {
                 let batch = Batch { rot: number(rot)?, count: count.parse().ok().filter(|&n| n > 0)? };
                 let item = Item::named(name)?;
                 // Tools used to lie in heaps.
-                let (heaps, count) = if item.is_tool() { (batch.count, 1) } else { (1, batch.count) };
+                let (heaps, count) = if item.is_single() { (batch.count, 1) } else { (1, batch.count) };
                 for i in 0..heaps {
                     let mut drop = Drop::at(item, Batch { count, ..batch }, pos);
                     drop.yaw += i as f32;
