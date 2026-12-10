@@ -90,6 +90,8 @@ pub struct Options {
     /// The inventory's recipe book, and where the cursor is, in pixels.
     book: Book,
     cursor: (f32, f32),
+    /// What's in the chest that's looked at, which is opened: items, and how many of each.
+    chest: Option<Vec<(Item, u32)>>,
     /// How many steps the map is zoomed out.
     zoom_out: u32,
     /// What's marked on it, and which of those is being edited.
@@ -216,6 +218,14 @@ impl Options {
                     // The rows of 4-byte pixels must be a multiple of 256 bytes.
                     options.size = Some((width as u32, height as u32)).filter(|s| s.0 % 64 == 0);
                     options.size?;
+                }
+                // Like `stick,20;hatchet,1`.
+                "--chest" => {
+                    let item = |part: &str| {
+                        let (name, count) = part.split_once(',')?;
+                        Some((Item::named(name)?, count.parse().ok()?))
+                    };
+                    options.chest = Some(value.split(';').map(item).collect::<Option<_>>()?);
                 }
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
@@ -587,6 +597,15 @@ pub fn take(options: &mut Options) {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
+    if let Some(items) = &options.chest {
+        sim.open_chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p) == Some(Block::Chest));
+        assert!(sim.open_chest.is_some(), "there's no chest");
+        for &(item, count) in items {
+            let free = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
+            sim.inventory.add(item, count);
+            sim.with_chest(|sim| sim.inventory.send_across(free));
+        }
+    }
     if let Some(Screen::Inventory(open)) = &mut options.hud {
         open.book.update(&sim.inventory, &hud::Layout::new((width, height)), open.cursor);
     }

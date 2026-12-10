@@ -8,6 +8,7 @@ mod burning;
 mod burrows;
 mod carrying;
 mod caves;
+mod chests;
 mod clothes;
 mod common;
 mod crates;

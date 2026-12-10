@@ -132,7 +132,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Item::Hatchet, 0.35))),
-        Block::Planks | Block::Window | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),
+        Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
@@ -440,11 +440,12 @@ impl Sim {
             (self.hands.digging, self.hands.progress) = (Some(pos), notch.map_or(0.0, |n| n.progress));
             self.hands.with = tool_in_hand;
         }
-        // A full crate is put on a sled or in a boat, or has to be emptied first.
+        // A full crate is put on a sled or in a boat, or has to be emptied first, as has a chest.
         let is_full = buried == 0 && self.is_full_crate(pos);
         let sled = self.sled_for(pos).filter(|_| is_full);
         let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
-        let stays = is_full && sled.is_none() && boat.is_none();
+        let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
+        let stays = is_full_chest || (is_full && sled.is_none() && boat.is_none());
         let time = match (with, fells) {
             _ if stays => f32::INFINITY,
             (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
@@ -590,6 +591,13 @@ impl Sim {
             if let Some(to) = block.toggled().filter(|_| self.world.buried(pos) < 8) {
                 if pressed {
                     self.toggle(pos, block, to);
+                }
+                return;
+            }
+            if block == Block::Chest && self.world.buried(pos) < 8 {
+                if pressed {
+                    self.open_chest = Some(pos);
+                    self.block_noise(Sound::Place, block, pos);
                 }
                 return;
             }

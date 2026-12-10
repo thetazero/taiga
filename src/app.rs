@@ -166,6 +166,7 @@ impl App {
             self.book = open.book;
             self.book.close();
             self.sim.clear_cursor();
+            self.sim.open_chest = None;
         }
     }
 
@@ -277,7 +278,8 @@ impl App {
     fn open_inventory(&mut self) {
         let cursor = self.let_go();
         let book = std::mem::take(&mut self.book);
-        self.set_mode(hud::Screen::Inventory(hud::Open { book, cursor, ..Default::default() }));
+        let chest = self.sim.open_chest.is_some();
+        self.set_mode(hud::Screen::Inventory(hud::Open { book, cursor, chest, ..Default::default() }));
     }
 
     fn open_map(&mut self) {
@@ -286,7 +288,8 @@ impl App {
     }
 
     fn layout(&self) -> Option<hud::Layout> {
-        self.screen.as_ref().map(|s| hud::Layout::new((s.config.width, s.config.height)))
+        let layout = self.screen.as_ref().map(|s| hud::Layout::new((s.config.width, s.config.height)))?;
+        Some(hud::Layout { chest: self.sim.open_chest.is_some(), ..layout })
     }
 
     /// Save what's being played, if anything is.
@@ -305,7 +308,7 @@ impl App {
         let layout = self.layout();
         match &mut self.mode {
             hud::Screen::Inventory(open) => {
-                if let Some(layout) = layout {
+                if let Some(layout) = layout.filter(|l| !l.chest) {
                     open.book.scroll(&layout, by);
                 }
             }
@@ -359,7 +362,7 @@ impl App {
             hud::Screen::Inventory(open) => {
                 open.cursor = to;
                 if let Some(layout) = layout {
-                    open.clicks.drag_to(&self.sim.inventory, layout.slot_at(to));
+                    self.sim.with_chest(|sim| open.clicks.drag_to(&sim.inventory, layout.slot_at(to)));
                 }
             }
             hud::Screen::Map(map) => {
@@ -375,18 +378,19 @@ impl App {
     fn click_inventory(&mut self, button: Button, pressed: bool) {
         let layout = self.layout();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
-        let inventory = &mut self.sim.inventory;
         let slot = layout.slot_at(open.cursor);
         if !pressed {
-            return open.clicks.release(inventory, button, slot);
+            return self.sim.with_chest(|sim| open.clicks.release(&mut sim.inventory, button, slot));
         }
-        let was_empty = inventory.on_cursor().is_none();
-        open.clicks.press(inventory, button, slot, self.modifiers.shift_key(), Instant::now());
+        let was_empty = self.sim.inventory.on_cursor().is_none();
+        let shift = self.modifiers.shift_key();
+        self.sim.with_chest(|sim| open.clicks.press(&mut sim.inventory, button, slot, shift, Instant::now()));
         if was_empty
+            && !layout.chest
             && button == Button::Left
             && let Some(recipe) = open.book.click(&layout, open.cursor)
         {
-            inventory.craft(recipe);
+            self.sim.inventory.craft(recipe);
         }
     }
 
@@ -411,7 +415,7 @@ impl App {
     /// One of the keys 1 to 0: take that in hand, or exchange what's pointed at in the inventory with it.
     fn digit(&mut self, i: usize) {
         if let Some(from) = self.pointed_at() {
-            self.sim.inventory.swap(from, i);
+            self.sim.with_chest(|sim| sim.inventory.swap(from, i));
         } else if self.sim.inventory.on_cursor().is_none() {
             self.sim.inventory.select(i);
         }
@@ -420,7 +424,7 @@ impl App {
     /// Exchange what's in the two hands, or with the inventory open, put what's pointed at in the off-hand.
     fn swap_hands(&mut self) {
         if let Some(from) = self.pointed_at() {
-            self.sim.inventory.swap(from, OFF_HAND);
+            self.sim.with_chest(|sim| sim.inventory.swap(from, OFF_HAND));
         } else if matches!(self.mode, hud::Screen::Playing) {
             self.sim.inventory.swap_hands();
         }
@@ -430,7 +434,7 @@ impl App {
     fn throw(&mut self) {
         let all = self.modifiers.control_key();
         if let Some(slot) = self.pointed_at() {
-            self.sim.throw_from(slot, all);
+            self.sim.with_chest(|sim| sim.throw_from(slot, all));
         } else if matches!(self.mode, hud::Screen::Playing) {
             self.sim.throw(all);
         }
@@ -514,6 +518,12 @@ impl App {
                     }
                 }
             }
+        }
+        // The player opened a chest, or it's gone.
+        match &self.mode {
+            hud::Screen::Playing if self.sim.open_chest.is_some() => self.open_inventory(),
+            hud::Screen::Inventory(open) if open.chest && self.sim.open_chest.is_none() => self.play(),
+            _ => {}
         }
         self.audio.update(&self.sim, if in_menu { 0.0 } else { self.settings.volume() });
         if !in_menu && self.last_save.elapsed() > SAVE_INTERVAL {

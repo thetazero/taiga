@@ -586,6 +586,7 @@ impl House {
         sim.torches.extend(old.torches.iter().filter(|(p, _)| here(p)).map(|(p, torch)| (to(p), *torch)));
         sim.crops.extend(old.crops.iter().filter(|(p, _)| here(p)).map(|(p, crop)| (to(p), *crop)));
         sim.crates.extend(old.crates.iter().filter(|(p, _)| here(p)).map(|(p, food)| (to(p), food.clone())));
+        sim.chests.extend(old.chests.iter().filter(|(p, _)| here(p)).map(|(p, chest)| (to(p), chest.clone())));
         for drop in old.drops.iter().filter(|d| here(&d.pos.floor().as_ivec3())) {
             let mut new = Drop::at(drop.item, drop.batch, self.to_place(spot, drop.pos));
             new.worn = drop.worn;
