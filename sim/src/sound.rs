@@ -74,6 +74,8 @@ pub enum Sound {
     Song,
     /// A goose does.
     Honk,
+    /// Bees.
+    Buzz,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,8 +107,8 @@ impl Material {
             Block::Water => Material::Water,
             _ if block == Block::ThinIce || block.is_any_ice() => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
-            Block::Stone | Block::RockSalt | Block::Gravel | Block::Pebbles | Block::Mill => Material::Stone,
-            _ if block.is_spring() => Material::Stone,
+            Block::Gravel | Block::Pebbles | Block::Mill => Material::Stone,
+            _ if block.is_spring() || block.is_rock() => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest => Material::Wood,

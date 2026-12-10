@@ -32,7 +32,7 @@ type Xz = (i32, i32);
 impl Block {
     pub(crate) fn is_ground(self) -> bool {
         use Block::*;
-        matches!(self, Stone | Gravel | Clay | RockSalt | Soil) || self.is_spring() || self.is_soft_ground()
+        matches!(self, Gravel | Clay | Soil) || self.is_rock() || self.is_spring() || self.is_soft_ground()
     }
 
     /// What animals and time turn into each other.
@@ -410,7 +410,7 @@ impl House {
             let bad = house.iter().step_by(4).filter(|&&(c, _)| {
                 let (x, z) = self.to(spot, c);
                 let top = land.top(x, z).1;
-                matches!(top, Block::Stone | Block::RockSalt | Block::Gravel | Block::BogMoss | Block::Peat)
+                top.is_rock() || matches!(top, Block::Gravel | Block::BogMoss | Block::Peat)
             });
             spot.cost += 6.0 * bad.count() as f32 / house.len().div_ceil(4) as f32;
         }
@@ -614,6 +614,7 @@ impl House {
     pub fn move_to_new(&self, old: &mut Sim, world: World, spot: &Spot) -> Sim {
         let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
         (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
+        sim.world.warm_age = old.world.warm_age;
         (sim.winters, sim.won, sim.death) = (old.winters, old.won, old.death);
         sim.vitals = old.vitals;
         self.put(old, &mut sim, spot);

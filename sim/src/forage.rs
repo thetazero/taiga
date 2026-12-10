@@ -1,7 +1,6 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees.
 
 use crate::chunk::{Chunk, ChunkPos, SIZE};
-use crate::climate::{Season, season};
 use crate::ecology::{AREA, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
@@ -49,7 +48,7 @@ impl Plant {
         if self == Plant::Berries { 0.48 } else { 0.08 }
     }
 
-    /// How many warm days it takes to grow back.
+    /// About how many warm days it takes to grow back in an area where animals ate it.
     pub(crate) fn regrows(self) -> f32 {
         if self == Plant::Berries { 12.0 } else { 3.0 }
     }
@@ -81,6 +80,9 @@ const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best.
 const FINDS_BERRIES: f32 = 22.0;
 const FINDS_BERRIES_UP: f32 = 5.0;
+/// How many warm days it takes for a plant to grow back, whether it was picked, eaten or frozen. That's soon enough for
+/// what winter took to be back in spring.
+const GROWS_BACK: f32 = 3.0;
 /// How many chunks are brought up to date at a time.
 const CHUNKS_AT_A_TIME: usize = 2;
 
@@ -108,7 +110,7 @@ pub(crate) struct Forage {
     pub taken: HashMap<ChunkPos, HashSet<IVec3>>,
     /// Trees without bark.
     stripped: HashMap<ChunkPos, HashSet<IVec3>>,
-    /// What was seen being eaten: whether it's a tree, and `World::grass_age` then.
+    /// What was seen being eaten: whether it's a tree, and `World::grass_age_at` there then.
     pub bitten: HashMap<IVec3, (bool, f64)>,
     /// What of that isn't loaded anymore, which is a tree if it isn't a plant. It's to be counted among the rest.
     pub left_behind: Vec<(IVec3, Option<Plant>)>,
@@ -194,9 +196,12 @@ impl World {
         // To be looked up while the rest is changed.
         let before = std::mem::take(taken);
         let mut taken = HashSet::default();
+        let changes = self.changes.get(&pos);
         for growth in &plants {
             let Growth { p, block, .. } = *growth;
-            if self.forage.is_eaten(growth, false) || before.contains(&p) {
+            // As in worlds from when what was picked didn't grow back.
+            let picked = block.is_browsed() && changes.and_then(|c| c.get(&p)) == Some(&leftover(block));
+            if self.forage.is_eaten(growth, false) || before.contains(&p) || picked {
                 taken.insert(p);
                 if !block.is_tall_grass() {
                     chunk.set(p.x - corner.x, p.y, p.z - corner.z, leftover(block));
@@ -244,15 +249,14 @@ impl World {
             let Some(plants) = self.forage.plants.remove(&pos) else { continue };
             let trees = self.forage.trees.remove(&pos).unwrap_or_default();
             for (growth, is_tree) in plants.iter().map(|g| (g, false)).chain(trees.iter().map(|g| (g, true))) {
-                let grows_back = if is_tree { TREE_REGROWS } else { Plant::of(growth.block).regrows() };
-                let age = |then: f64| (self.grass_age - then) / DAY;
+                let grows_back = if is_tree { TREE_REGROWS } else { GROWS_BACK };
+                let age = |then: f64| (self.grass_age_at(growth.p) - then) / DAY;
                 if self.forage.bitten.get(&growth.p).is_some_and(|b| age(b.1) > f64::from(grows_back)) {
                     self.forage.bitten.remove(&growth.p);
                 }
                 let eaten = self.forage.is_eaten(growth, is_tree);
                 let was = if is_tree { self.forage.is_stripped(growth.p) } else { self.forage.is_taken(growth.p) };
                 match (is_tree, eaten) {
-                    (false, false) if !was && self.is_withered(growth) => self.give_back(growth),
                     _ if eaten == was => {}
                     (true, _) => self.set_stripped(growth.p, eaten),
                     (false, true) => self.take(growth),
@@ -280,21 +284,14 @@ impl World {
         self.changes.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|c| c.contains_key(&p))
     }
 
-    /// Whether a plant is missing only because of a winter that's over.
-    fn is_withered(&self, &Growth { p, block, .. }: &Growth) -> bool {
-        // What the player picked doesn't grow back.
-        let changes = self.changes.get(&ChunkPos::of_block(p.x, p.z));
-        let was_picked = changes.and_then(|c| c.get(&p)).is_some_and(|&b| b != block);
-        matches!(block, Block::BerryBush | Block::Mushroom)
-            && season(self.time) != Season::Winter
-            && self.at(p) == Some(leftover(block))
-            && !was_picked
-    }
-
     /// Change a block without that counting as something the player did.
     fn replace(&mut self, p: IVec3, block: Block) {
         if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(p.x, p.z)) {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+        }
+        // Or else what was saved would be back after loading.
+        if let Some(saved) = self.changes.get_mut(&ChunkPos::of_block(p.x, p.z)).and_then(|c| c.get_mut(&p)) {
+            *saved = block;
         }
     }
 
@@ -327,7 +324,7 @@ impl World {
         self.log_change(p, false);
     }
 
-    /// Let a plant that was eaten grow again, unless something is in the way for now.
+    /// Let a plant that's gone grow again, unless something is in the way for now.
     fn give_back(&mut self, &Growth { p, block, .. }: &Growth) {
         let pos = ChunkPos::of_block(p.x, p.z);
         let Some(here) = self.at(p) else { return };
@@ -342,7 +339,7 @@ impl World {
             }
         } else if self.snow_at(p).is_some() {
             return;
-        } else if here == leftover(block) && self.at(p - IVec3::Y).is_some_and(Block::is_solid) {
+        } else if here == leftover(block) && self.at(p - IVec3::Y).is_some_and(|b| b.is_ground() && b != Block::Soil) {
             self.set_snow(p, block);
         }
         if let Some(taken) = self.forage.taken.get_mut(&pos) {
@@ -442,9 +439,30 @@ impl World {
         true
     }
 
+    /// A plant is about to be picked. It grows back like one that was eaten.
+    pub(crate) fn pick(&mut self, p: IVec3) {
+        let pos = ChunkPos::of_block(p.x, p.z);
+        let is_here = |g: &Growth| g.p == p && g.block.is_browsed() && self.at(p) == Some(g.block);
+        if self.forage.plants.get(&pos).is_some_and(|all| all.iter().any(is_here)) {
+            self.forage.bitten.insert(p, (false, self.grass_age_at(p)));
+            self.forage.taken.entry(pos).or_default().insert(p);
+        }
+    }
+
+    /// Winter takes berries and mushrooms in a chunk. They grow back like those that were eaten.
+    pub(crate) fn freeze_plants(&mut self, pos: ChunkPos) {
+        let plants = self.forage.plants.get(&pos).into_iter().flatten();
+        let plants = plants.filter(|g| matches!(g.block, Block::BerryBush | Block::Mushroom));
+        // Also what's gone already, so that it doesn't grow back in winter.
+        let frozen = plants.filter(|g| self.at(g.p) == Some(g.block) || self.forage.is_taken(g.p));
+        for p in frozen.map(|g| g.p).collect::<Vec<_>>() {
+            self.eat(p, false);
+        }
+    }
+
     /// Eat what `forage_near` found.
     pub(crate) fn eat(&mut self, p: IVec3, is_tree: bool) {
-        self.forage.bitten.insert(p, (is_tree, self.grass_age));
+        self.forage.bitten.insert(p, (is_tree, self.grass_age_at(p)));
         if is_tree {
             return self.set_stripped(p, true);
         }
@@ -459,7 +477,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::{Animal, Input, Sim, climate, made};
+    use crate::{Animal, Input, Sim, made};
 
     fn settled() -> Sim {
         let mut sim = made::sim(1, 4);
@@ -515,27 +533,75 @@ mod tests {
     }
 
     #[test]
-    fn berries_and_mushrooms_are_back_in_spring_unless_they_were_picked() {
-        let mut sim = settled();
-        let all = standing(&sim.world);
-        let bushes = sim.world.forage.plants.values().flatten().filter(|g| g.block == Block::BerryBush);
-        let bushes: Vec<_> = bushes.map(|g| g.p).collect();
-        let picked = bushes[0];
-        sim.world.set(picked, Block::BareBush);
-        let berries = |world: &World| bushes.iter().filter(|p| world.at(**p) == Some(Block::BerryBush)).count();
-        // Each year.
-        for year in 0..2 {
-            let start = f64::from(year) * climate::YEAR;
-            sim.world.time = start + climate::WINTER + DAY;
-            (0..1000).for_each(|_| sim.world.wither());
-            (0..1000).for_each(|_| sim.world.tick_forage());
-            assert_eq!(berries(&sim.world), 0);
-            sim.world.time = start + climate::SPRING + DAY;
-            sim.world.withered.clear();
-            (0..1000).for_each(|_| sim.world.tick_forage());
-            assert_eq!((standing(&sim.world), berries(&sim.world)), (all - 1, bushes.len() - 1));
-            assert_eq!(sim.world.at(picked), Some(Block::BareBush));
+    fn what_is_picked_eaten_or_frozen_grows_back_alike() {
+        #[derive(PartialEq)]
+        enum Cause {
+            Picked,
+            Eaten,
+            Frozen,
         }
+        let tick = |sim: &mut Sim| (0..1000).for_each(|_| sim.world.tick_forage());
+        for cause in [Cause::Picked, Cause::Eaten, Cause::Frozen] {
+            let mut sim = settled();
+            let all = standing(&sim.world);
+            let growths = sim.world.forage.plants.values().flatten();
+            let growths = growths.filter(|g| matches!(g.block, Block::BerryBush | Block::Mushroom));
+            let growths: Vec<_> = growths.filter(|g| sim.world.at(g.p) == Some(g.block)).copied().collect();
+            assert!([Block::BerryBush, Block::Mushroom].iter().all(|b| growths.iter().any(|g| g.block == *b)));
+            let there = |world: &World| growths.iter().filter(|g| world.at(g.p) == Some(g.block)).count();
+            // Each year.
+            for _ in 0..2 {
+                match cause {
+                    Cause::Frozen => {
+                        sim.world.withered.clear();
+                        (0..1000).for_each(|_| sim.world.wither());
+                    }
+                    _ => {
+                        for g in &growths {
+                            if cause == Cause::Eaten {
+                                sim.world.eat(g.p, false);
+                            } else {
+                                sim.gather(g.p, g.block);
+                            }
+                        }
+                    }
+                }
+                tick(&mut sim);
+                assert_eq!(there(&sim.world), 0);
+                // It's the same after loading.
+                assert_eq!(made::load(&sim.save(), 4).unwrap().world.forage.bitten, sim.world.forage.bitten);
+                sim.world.grass_age += f64::from(GROWS_BACK) * DAY + 1.0;
+                tick(&mut sim);
+                assert_eq!((there(&sim.world), standing(&sim.world)), (growths.len(), all));
+            }
+        }
+    }
+
+    #[test]
+    fn plants_grow_back_by_the_temperature_where_they_are() {
+        let mut world = made::world(1, 1);
+        let (home, hill) = (IVec3::new(0, 60, 0), IVec3::new(0, 220, 0));
+        let quarter = crate::torus::AROUND / 4;
+        let (north, south) = (home - IVec3::Z * quarter, home + IVec3::Z * quarter);
+        for hour in 0..24 * 24 {
+            let weather = crate::Weather::new(1, f64::from(hour) / 24.0 * DAY);
+            (0..10).for_each(|_| world.age_grass(&weather));
+        }
+        let ages = [north, hill, home, south].map(|p| world.grass_age_at(p));
+        assert!(ages.is_sorted_by(|a, b| a < b), "{ages:?}");
+        assert_eq!(world.grass_age_at(home), world.grass_age_at(home + IVec3::Z * crate::torus::AROUND));
+    }
+
+    #[test]
+    fn nothing_grows_back_through_a_floor() {
+        let mut sim = settled();
+        let mut growths = sim.world.forage.plants.values().flatten();
+        let g = *growths.find(|g| g.block == Block::Mushroom && sim.world.at(g.p) == Some(g.block)).unwrap();
+        sim.gather(g.p, g.block);
+        sim.world.set(g.p - IVec3::Y, Block::Planks);
+        sim.world.grass_age += 9.0 * DAY;
+        (0..1000).for_each(|_| sim.world.tick_forage());
+        assert_eq!(sim.world.at(g.p), Some(Block::Air));
     }
 
     #[test]

@@ -499,8 +499,8 @@ fn barley_is_harvested_with_the_button_held() {
 }
 
 #[test]
-fn raw_meat_is_roasted_with_the_button_held_and_preserved_meat_by_the_piece() {
-    for (meat, roast) in [(RAW_MEAT, 4), (DRIED_MEAT, 1)] {
+fn meat_is_roasted_with_the_button_held() {
+    for meat in [RAW_MEAT, DRIED_MEAT] {
         let (mut sim, feet) = room(DAY / 2.0);
         let fire = feet + CRATE;
         sim.world.set(fire, Block::LitCampfire);
@@ -510,6 +510,6 @@ fn raw_meat_is_roasted_with_the_button_held_and_preserved_meat_by_the_piece() {
         for _ in 0..60 {
             sim.tick(&Input { use_held: true, ..Default::default() });
         }
-        assert_eq!(sim.inventory.count(ROAST_MEAT), roast);
+        assert_eq!(sim.inventory.count(ROAST_MEAT), 4);
     }
 }

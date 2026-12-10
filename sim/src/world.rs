@@ -35,11 +35,14 @@ pub struct World {
     log: Vec<Change>,
     /// Layers of loose snow around things that stand in it. Kept for loaded chunks, and those in `changes`.
     pub(crate) buried: HashMap<ChunkPos, HashMap<IVec3, u8>>,
-    /// For how long grass has been growing, in seconds.
+    /// For how long plants have been growing everywhere, in seconds. See `grass_age_at`.
     pub grass_age: f64,
-    /// What that was when loaded chunks last caught up with it.
+    /// For how much longer they have where it's warm enough, by `grass::climate`.
+    pub(crate) warm_age: [f64; crate::grass::CLIMATES],
+    /// How old grass was when loaded chunks last caught up with it.
     pub(crate) grown: HashMap<ChunkPos, f64>,
-    /// What that was when grass was last cut somewhere, or a stage before snow last killed it. Kept like `buried`.
+    /// What that was when grass was last cut somewhere, or dirt there was bared or overgrown, or a stage before snow last
+    /// killed it. Kept like `buried`.
     pub(crate) cut_grass: HashMap<IVec3, f64>,
     /// The `Sim`'s time, for snow.
     pub(crate) time: f64,
@@ -156,6 +159,7 @@ impl World {
             log: Vec::new(),
             buried: HashMap::default(),
             grass_age: 0.0,
+            warm_age: [0.0; crate::grass::CLIMATES],
             grown: HashMap::default(),
             cut_grass: HashMap::default(),
             time: 0.0,
