@@ -525,13 +525,18 @@ impl Renderer {
         self.near_settled = self.near_distance == most;
 
         // Blocks also decide how those next to them look, which can be in the next chunk, and how far light gets.
-        for change in &world.log()[self.log_seen..] {
+        let changes = world.log_since(self.log_seen);
+        if changes.is_none() {
+            // Too much changed to tell.
+            self.stale.extend(self.chunks.keys().chain(&self.meshing));
+        }
+        for change in changes.unwrap_or_default() {
             let reach = if change.relit { light::REACH } else { 1 };
             for (dx, dz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx * reach, dz * reach))) {
                 self.stale.insert(ChunkPos::of_block(change.at.x + dx, change.at.z + dz));
             }
         }
-        self.log_seen = world.log().len();
+        self.log_seen = world.changes_logged();
         self.stale.retain(|pos| self.chunks.contains_key(pos) || self.meshing.contains(pos));
         // Nearest first, so that what the player does shows right away.
         let mut stale: Vec<_> = self.stale.iter().copied().collect();

@@ -681,14 +681,14 @@ fn snow_at_edges_is_logged_there() {
     let chunk = sim.player.pos.floor().as_ivec3().div_euclid(IVec3::splat(16)) * 16;
     let logged = |sim: &Sim, from: usize| {
         let inside = |c: &&taiga_sim::world::Change| c.at.x == chunk.x && c.at.z.div_euclid(16) * 16 == chunk.z;
-        sim.world.log()[from..].iter().filter(inside).count()
+        sim.world.log_since(from).unwrap().iter().filter(inside).count()
     };
-    let before = sim.world.log().len();
+    let before = sim.world.changes_logged();
     sim.world.add_snow(2.0);
     assert!(logged(&sim, before) > 0);
     // Not if nothing changes.
     sim.world.add_snow(-40.0);
-    let before = sim.world.log().len();
+    let before = sim.world.changes_logged();
     sim.world.add_snow(-1.0);
     assert_eq!(logged(&sim, before), 0);
 }

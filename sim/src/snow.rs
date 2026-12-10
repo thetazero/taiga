@@ -8,6 +8,7 @@ use crate::noise::{hash, hash01, noise_over};
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 /// Layers per second, when it snows as hard as it can.
 const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
@@ -29,8 +30,9 @@ const _: () = assert!(TURN.is_multiple_of(GROUP_TURN) && (GROUP * GROUP) as u32 
 const PAST_STEP: f64 = 60.0;
 /// More layers than lie anywhere, even in drifts.
 const ALL_LAYERS: f32 = 40.0;
-/// How many chunks catch up at a time.
+/// How many chunks catch up at a time, unless the first ones take too long.
 const CATCH_UP: usize = 2;
+const CATCH_UP_TIME: Duration = Duration::from_millis(3);
 
 /// Which way the wind blows.
 const WIND: IVec3 = IVec3::X;
@@ -512,8 +514,13 @@ impl World {
     pub(crate) fn catch_up_near(&mut self, center: ChunkPos) {
         let mut behind: Vec<_> = self.behind().collect();
         behind.sort_unstable_by_key(|pos| pos.distance_squared(center));
-        behind.truncate(CATCH_UP);
-        self.catch_up(&behind);
+        let start = Instant::now();
+        for pos in behind.into_iter().take(CATCH_UP) {
+            self.catch_up(&[pos]);
+            if start.elapsed() > CATCH_UP_TIME {
+                break;
+            }
+        }
     }
 
     pub(crate) fn catch_up(&mut self, chunks: &[ChunkPos]) {

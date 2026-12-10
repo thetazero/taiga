@@ -10,6 +10,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::{Block, ChunkPos, Sim, Weather, World};
 use glam::IVec3;
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write;
 use std::sync::LazyLock;
 
 /// Any bigger, and it's not a room.
@@ -131,6 +132,9 @@ struct Section {
     unused: u32,
 }
 
+/// How exactly they're saved: to 1/4 of a degree. That's a lot less to save.
+const SAVED_STEP: u32 = 128;
+
 const CELLS: usize = (SIZE * SIZE * SIZE) as usize;
 
 fn section_of(p: IVec3) -> IVec3 {
@@ -222,9 +226,11 @@ impl Blocks {
             room.sweep(world, self, weather);
         }
         self.sections.retain(|s, section| {
-            let loaded = world.chunk(ChunkPos::new(s.x, s.z)).is_some();
+            let pos = ChunkPos::new(s.x, s.z);
+            let loaded = world.chunk(pos).is_some();
             section.unused += u32::from(loaded);
-            section.unused < KEPT
+            // Of what's far away, only that of places the player changed, or there'd be more with every animal's den.
+            section.unused < KEPT && (loaded || world.changes.contains_key(&pos))
         });
         let swept: Vec<_> = self
             .sections
@@ -793,18 +799,22 @@ impl Heat {
         Some(unpack(temperatures[index(p)]))
     }
 
-    /// Every simulated section, and the temperatures in it as runs of the same one, for saving.
     /// Move what's known of sections elsewhere.
     pub(crate) fn turn(&mut self, to: impl Fn(IVec3) -> IVec3) {
         let sections = std::mem::take(&mut self.blocks.sections);
         self.blocks.sections = sections.into_iter().map(|(s, section)| (to(s), section)).collect();
     }
 
+    /// Every simulated section, and the temperatures in it as runs of about the same one, for saving.
     pub(crate) fn saved(&self) -> impl Iterator<Item = (IVec3, String)> {
-        self.blocks.sections.iter().map(|(&s, section)| {
-            let runs = section.temperatures.chunk_by(|a, b| a == b);
-            let runs: Vec<_> = runs.map(|run| format!("{}*{}", run[0], run.len())).collect();
-            (s, runs.join(" "))
+        let about = |t: &u32| (t + SAVED_STEP / 2) / SAVED_STEP * SAVED_STEP;
+        self.blocks.sections.iter().map(move |(&s, section)| {
+            let mut runs = String::new();
+            for run in section.temperatures.chunk_by(|a, b| about(a) == about(b)) {
+                let space = if runs.is_empty() { "" } else { " " };
+                write!(runs, "{space}{}*{}", about(&run[0]), run.len()).expect("strings don't fail");
+            }
+            (s, runs)
         })
     }
 
