@@ -346,10 +346,10 @@ impl Boat {
     /// How fast it's paddled.
     fn top_speed(&self) -> f32 {
         let widest = self.sections.iter().map(|s| s.width).max().unwrap_or(1) as f32;
-        let shape = (3.2 + 0.4 * (self.len() as f32 - 3.0) - 0.6 * (widest - 1.0)).max(1.5);
+        let shape = (9.0 + 0.8 * (self.len() as f32 - 3.0) - 1.2 * (widest - 1.0)).max(5.0);
         let uneven = self.imbalance().abs();
         let level = (1.0 - uneven.x - uneven.y).max(0.3);
-        shape * (1.0 - 0.5 * self.burden().min(1.0)) * level * (1.0 - 0.7 * self.water)
+        shape * (1.0 - 0.4 * self.burden().min(1.0)) * level * (1.0 - 0.7 * self.water)
     }
 
     /// What bumps into things, and the section that each is of.
@@ -584,7 +584,7 @@ impl Boat {
         }
         let harder = if input.run { 1.25 } else { 1.0 };
         let ahead = if input.walk.y < 0.0 { 0.5 * input.walk.y } else { input.walk.y };
-        let turn = (5.0 / self.len() as f32).clamp(0.5, 1.2) * input.walk.x;
+        let turn = (7.0 / self.len() as f32).clamp(0.7, 1.3) * input.walk.x;
         self.speed += (self.top_speed() * ahead * harder - self.speed) * (1.0 - (-0.9 * TICK).exp());
         self.spin += (turn - self.spin) * (1.0 - (-2.5 * TICK).exp());
         if input.walk != Vec2::ZERO {
