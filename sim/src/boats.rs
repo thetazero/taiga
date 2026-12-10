@@ -1042,11 +1042,14 @@ impl Sim {
         self.boat_before(self.target_block(), crate::hands::REACH)
     }
 
-    /// Which boat is in front of what's behind it, if it's in reach. Ice and snow are dug from under it.
-    pub(crate) fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
-        if matches!(self.inventory.held(), Some(Item::Pick | Item::Shovel)) {
-            return None;
-        }
+    /// The same, if it's what would be dug. Ice and snow are dug from under it.
+    pub(crate) fn boat_to_dig(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
+        let digs_through = matches!(self.inventory.held(), Some(Item::Pick | Item::Shovel));
+        self.boat_before(target, reach).filter(|_| !digs_through)
+    }
+
+    /// Which boat is in front of what's behind it, if it's in reach.
+    fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
         let hits = self.boats.iter().enumerate().filter_map(|(i, b)| Some((i, b.hit(eye, direction)?)));
         let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
@@ -1121,6 +1124,7 @@ impl Sim {
                     boat.rower = (i == j).then_some((s, n));
                     boat.dragged = None;
                 }
+                self.sleds.iter_mut().for_each(|sled| sled.pulled = false);
                 self.player.seated = true;
             }
             return;
