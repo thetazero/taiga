@@ -1,7 +1,6 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::climate::WINTER;
 use taiga_sim::climate::YEAR;
 use taiga_sim::{Animal, Block, DAY, Input, Item, RECIPES, Sim, Weather};
 
@@ -198,8 +197,7 @@ fn snow_buries_a_bed() {
         sim.world.set(foot + IVec3::new(0, y, 1), Block::Air);
     }
     for _ in 0..600 {
-        // So that it isn't warm in there, which would melt it.
-        sim.time = WINTER + 23.0 / 24.0 * DAY;
+        sim.time = 23.0 / 24.0 * DAY;
         sim.vitals.warmth = 100.0;
         sim.tick(&Input::default());
     }

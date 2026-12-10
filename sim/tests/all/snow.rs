@@ -779,48 +779,6 @@ fn storm(sim: &mut Sim) {
     sim.time = times.into_iter().find(|&time| snows(time)).expect("there's a storm at some time");
 }
 
-#[test]
-fn snow_does_not_come_and_go_by_a_fire() {
-    let (mut sim, middle) = flat();
-    storm(&mut sim);
-    let fire = middle + IVec3::new(4, 0, 0);
-    snow(&mut sim, 6.0);
-    light(&mut sim, fire);
-    run(&mut sim, 60 * 90);
-    let around = || (-5..=5).flat_map(|x| (-5..=5).map(move |z| IVec3::new(x, 0, z)));
-    let depths = |sim: &Sim| around().map(|p| depth(sim, fire + p)).collect::<Vec<_>>();
-    let mut before = depths(&sim);
-    let mut rose = vec![false; before.len()];
-    for _ in 0..150 {
-        run(&mut sim, 60);
-        let now = depths(&sim);
-        for (i, p) in around().enumerate() {
-            assert!(!(rose[i] && now[i] < before[i]), "{p} rose, then melted to {}", now[i]);
-            rose[i] |= now[i] > before[i];
-        }
-        before = now;
-    }
-    assert!(rose.contains(&true), "it did snow");
-}
-
-#[test]
-fn warm_rooms_melt_snow() {
-    for warm in [false, true] {
-        let (mut sim, middle) = flat();
-        hold_weather(&mut sim);
-        house(&mut sim, middle, Block::Planks);
-        let floor = middle + IVec3::new(2, 0, 2);
-        sim.world.set(floor, Block::Snow2);
-        if warm {
-            // Farther away than a fire itself melts all of it, and with a smoke hole.
-            light(&mut sim, middle - IVec3::X * 2);
-            sim.world.set(middle + IVec3::new(-2, 3, 0), Block::Air);
-        }
-        run(&mut sim, 60 * 400);
-        assert_eq!(depth(&sim, floor) == 0, warm);
-    }
-}
-
 /// Loading doesn't have snow fall on the same columns again and again.
 #[test]
 fn snow_is_as_even_in_a_world_that_is_loaded_often() {
@@ -841,8 +799,7 @@ fn snow_is_as_even_in_a_world_that_is_loaded_often() {
             }
         }
         let columns = || (-10..10).flat_map(|x| (-10..10).map(move |z| middle + IVec3::new(x, 0, z)));
-        let steep = columns().filter(|&p| depth(&sim, p).abs_diff(depth(&sim, p + IVec3::X)) >= 3).count();
-        steep
+        columns().filter(|&p| depth(&sim, p).abs_diff(depth(&sim, p + IVec3::X)) >= 3).count()
     };
     let (kept, reloaded) = (rough(false), rough(true));
     assert!(reloaded <= kept + 8, "{reloaded}, not {kept}");

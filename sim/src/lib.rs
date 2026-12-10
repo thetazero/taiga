@@ -331,10 +331,6 @@ impl Sim {
             self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
             self.warm_water();
             self.melt_ice();
-            self.world.thawed.clear();
-            for room in self.heat.rooms() {
-                self.world.melt_in_room(room, self.ticks, HEAT_TICKS as f32 * TICK);
-            }
             for &fire in self.fires.keys() {
                 self.world.melt_near(fire, self.ticks / HEAT_TICKS);
             }
