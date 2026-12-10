@@ -533,6 +533,19 @@ fn bite(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// The string twangs, and the arrow whooshes off.
+fn shoot(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.4);
+    let pitch = random.between(130.0, 150.0);
+    let twang = each(0.3, |t| {
+        let hum = |n: f32| (t * pitch * n * TAU).sin() * (-t * 10.0 * n).exp() / n;
+        (hum(1.0) + hum(2.0) + hum(3.0)) * envelope(t, 0.3, 0.003, 0.1)
+    });
+    add(&mut out, 0.0, &twang, 0.8);
+    add(&mut out, 0.01, &swish(random, 0.2, 1800.0), 0.8);
+    out
+}
+
 fn strike(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.4);
     add(&mut out, 0.0, &thump(110.0, 0.05), 1.0);
@@ -662,8 +675,8 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        TreeFalls, Door, Throw, Plop, Dip, Strike, Bite, Howl, Growl, Yelp, Wings, JayCall, GrouseCall, JayScream,
-        Hoot, Scream, Song, Honk,
+        TreeFalls, Door, Throw, Shoot, Plop, Dip, Strike, Bite, Howl, Growl, Yelp, Wings, JayCall, GrouseCall,
+        JayScream, Hoot, Scream, Song, Honk,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
     for m in Material::ALL {
@@ -686,6 +699,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::TreeFalls => tree_falls(random),
         Sound::Door => door(random),
         Sound::Throw => swish(random, 0.16, 900.0),
+        Sound::Shoot => shoot(random),
         Sound::Plop => splash(random, 0.15, 3),
         Sound::Dip => splash(random, 0.3, 8),
         Sound::Strike => strike(random),
@@ -727,6 +741,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::TreeFalls => (0.95, 80.0),
         Sound::Door => (0.4, 32.0),
         Sound::Throw => (0.4, 32.0),
+        Sound::Shoot => (0.4, 32.0),
         Sound::Plop => (0.3, 24.0),
         Sound::Dip => (0.5, 32.0),
         Sound::Strike => (0.6, 32.0),

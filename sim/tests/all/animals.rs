@@ -4,7 +4,7 @@ use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::snow::Past;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, RECIPES, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
@@ -904,6 +904,91 @@ fn a_spear_is_not_thrown_by_accident() {
         sim.tick(&Input::default());
         assert_eq!(sim.inventory.count(Item::Spear), 1);
     }
+}
+
+/// With a bow and 4 arrows, which are made.
+fn archer() -> (Sim, IVec3) {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    for (item, count) in [(Item::Rawhide, 1), (Item::Stick, 4), (Item::Rock, 1), (Item::Feather, 1)] {
+        sim.inventory.add(item, count);
+    }
+    for item in [Item::Bow, Item::Arrow] {
+        let recipe = RECIPES.iter().find(|r| r.makes.0 == item).expect("it can be made");
+        assert!(sim.inventory.craft(recipe));
+    }
+    assert_eq!(sim.inventory.count(Item::Arrow), 4);
+    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Bow)).unwrap();
+    sim.inventory.select(slot);
+    (sim, feet)
+}
+
+#[test]
+fn deer_are_hunted_with_a_bow() {
+    let (mut sim, feet) = archer();
+    let there = feet.as_vec3() + Vec3::new(0.5, 0.0, -11.5);
+    sim.animals.all.push(Animal::at(Kind::Deer, there));
+    sim.player.look(0.0, -0.05);
+    for shots in 1..=2 {
+        sim.animals.all[0].pos = there;
+        hold(&mut sim, 1.2);
+        assert_eq!(sim.inventory.count(Item::Arrow), 4 - shots);
+        assert!(sim.drops.last().is_some_and(|d| d.item == Item::Arrow && d.flying));
+        while sim.drops.iter().any(|d| d.flying) {
+            sim.animals.all[0].pos = there;
+            sim.tick(&Input::default());
+        }
+        assert_eq!(sim.animals.all[0].is_dead(), shots == 2);
+    }
+    assert!(sim.inventory.condition(Item::Bow) < Some(1.0));
+    // The arrows can be fetched.
+    wait(&mut sim, 3);
+    fetch(&mut sim);
+    assert_eq!(sim.inventory.count(Item::Arrow), 4);
+    assert!(sim.inventory.count(RAW_MEAT) > 0);
+}
+
+#[test]
+fn a_bow_shoots_farther_the_more_it_is_drawn() {
+    let far = |seconds: f32| {
+        let (mut sim, feet) = archer();
+        sim.player.look(0.0, -0.1);
+        hold(&mut sim, seconds);
+        wait(&mut sim, 3);
+        let [arrow] = &sim.drops[..] else { return None };
+        // It sticks in the ground, also after loading.
+        assert!(!arrow.flying && arrow.points.is_some());
+        assert!(common::load(&sim.save(), 3).unwrap().drops[0].points.is_some());
+        Some(feet.z as f32 - arrow.pos.z)
+    };
+    // A quick click doesn't shoot.
+    assert_eq!(far(0.1), None);
+    assert!(far(0.4).unwrap() + 2.0 < far(1.2).unwrap());
+}
+
+#[test]
+fn a_bow_is_not_shot_by_accident() {
+    let (mut sim, _) = archer();
+    let bow = sim.inventory.selected();
+    let spear = sim.inventory.slots().iter().position(Option::is_none).unwrap();
+    sim.inventory.add(Item::Spear, 1);
+    let dig = Input { dig: true, ..Default::default() };
+    // After a spear was about to be thrown, or lowered with the other button.
+    for lowers in [false, true] {
+        sim.inventory.select(if lowers { bow } else { spear });
+        for _ in 0..40 {
+            sim.tick(&dig);
+        }
+        sim.inventory.select(bow);
+        sim.tick(&Input { dig: true, use_held: lowers, ..Default::default() });
+        sim.tick(&dig);
+        sim.tick(&Input::default());
+        assert!(sim.drops.is_empty() && sim.inventory.count(Item::Arrow) == 4);
+    }
+    // Without arrows, nothing is.
+    sim.inventory.take(Item::Arrow, 4);
+    sim.player.look(0.0, 0.5);
+    hold(&mut sim, 1.2);
+    assert!(sim.drops.is_empty() && sim.inventory.condition(Item::Bow) == Some(1.0));
 }
 
 #[test]

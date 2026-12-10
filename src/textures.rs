@@ -175,6 +175,8 @@ enum Layer {
     Egg,
     RoastEgg,
     Feather,
+    BowIcon,
+    ArrowIcon,
 }
 
 use Layer::*;
@@ -188,7 +190,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 166] = [
+const LAYERS: [Layer; 168] = [
     Water,
     Stone,
     Gravel,
@@ -355,6 +357,8 @@ const LAYERS: [Layer; 166] = [
     Egg,
     RoastEgg,
     Feather,
+    BowIcon,
+    ArrowIcon,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -583,6 +587,8 @@ pub fn icon(item: Item) -> u8 {
         Item::Shovel => Shovel,
         Item::Hoe => Hoe,
         Item::Spear => Spear,
+        Item::Bow => BowIcon,
+        Item::Arrow => ArrowIcon,
         Item::FishingRod => FishingRod,
         Item::Sled => Sled,
         Item::Keel => KeelIcon,
@@ -678,6 +684,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         Hoe => ["  sSSb  ", " sS bB  ", " s bB   ", "   bB   ", "  bB    ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
+        BowIcon => ["  bBBb  ", " bB  Bb ", "bB    cb", "B    c  ", "B   c   ", "Bb c    ", " bc     ", " bb     "],
+        ArrowIcon => ["     sss", "      Ss", "     B s", "    B   ", "W  B    ", "WWB     ", " cWW    ", "c WW    "],
         FishingRod => ["      bc", "     bBc", "    bB c", "   bB  c", "   bB  c", "  bB   c", " bB   rr", " b    cc"],
         Sled => ["", "", "       b", "MMMMMM b", "mmmmmmbb", " b  b b ", "BBBBBB  ", ""],
         KeelIcon => ["", "", "", "b      b", "bb    bb", "BbbbbbbB", " BBBBBB ", ""],

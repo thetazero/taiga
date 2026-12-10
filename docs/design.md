@@ -46,6 +46,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Owls and eagles:** predators like any other. Owls hunt rats, chipmunks and hares at night, and live in old trees, so leaving some standing near a house keeps rats down. Eagles hunt by day, fish too. Both hunt grouse, jays and songbirds. Jays warn of them.
 - **Torches:** birch bark peeled off a birch, which is stripped for days, and a stick. Lit at a campfire or another torch, they last about 4 minutes, held or on a wall, and rain and snow put them out. They scare wolves, which aren't meant to be the truly scary thing.
 - **Spear:** a quick click stabs. Holding the button down and letting go throws it. In water it sinks, and stands in the bottom.
+- **Bow:** its string is rawhide. A stone, a stick and a feather make 4 arrows.
 - **Fishing rod:** made of sticks and fiber, with berries or any meat as bait. There's no random timer: a real fish has to see the bait, swim to it and bite, and noise scares fish off. The float dips then, and a click pulls the fish out; too late, and the bait is gone. Ice fishing needs nothing special.
 - **Off-hand:** holds anything, while the main hand is used.
 - **Saved land:** the seed is only used to make land the first time. After that, the saved world is the only truth, for everything: what the player changed counts everywhere. Where land from different versions of the game meets, there's a hard border.

@@ -1,6 +1,7 @@
-//! Spears that are thrown. They're `Drop`s that fly until they hit something.
+//! Spears that are thrown, and arrows that are shot. They're `Drop`s that fly until they hit something.
 
 use crate::body::GAP;
+use crate::bow::arrow_damage;
 use crate::food::Batch;
 use crate::item::Item;
 use crate::{Drop, Material, Sim, Sound, TICK};
@@ -12,7 +13,7 @@ const FALL: f32 = 10.0;
 /// How much of their speed is left after a tick under water, and how slow they just sink.
 const IN_WATER: f32 = 0.9;
 const SLOW: f32 = 6.0;
-/// How much one hurts: more than a stab, as it has to be fetched.
+/// How much a spear hurts: more than a stab, as it has to be fetched.
 const DAMAGE: f32 = 30.0;
 /// How many steps they move in each tick, so that they hit what they should.
 const STEPS: u32 = 4;
@@ -36,63 +37,67 @@ impl Sim {
         self.make_noise(Sound::Throw, eye);
     }
 
-    pub(crate) fn tick_spears(&mut self) {
+    pub(crate) fn tick_flying(&mut self) {
         let mut drops = std::mem::take(&mut self.drops);
         drops.retain_mut(|drop| !drop.flying || self.fly(drop));
         self.drops = drops;
     }
 
-    /// Move for a tick. Returns whether the spear is still whole.
-    fn fly(&mut self, spear: &mut Drop) -> bool {
-        spear.hold_still();
-        spear.age += TICK;
-        let cell = spear.cell();
+    /// Move for a tick. Returns whether it's still whole.
+    fn fly(&mut self, drop: &mut Drop) -> bool {
+        drop.hold_still();
+        drop.age += TICK;
+        let cell = drop.cell();
         // Where it isn't loaded yet, it waits.
         if self.world.at(cell).is_none() {
             return true;
         }
-        if self.world.is_in_water(spear.pos) {
-            spear.velocity *= IN_WATER;
-            if spear.velocity.length() < SLOW {
-                // Its head still points ahead.
-                spear.flying = false;
+        if self.world.is_in_water(drop.pos) {
+            drop.velocity *= IN_WATER;
+            if drop.velocity.length() < SLOW {
+                // Its head still points ahead, but an arrow floats up.
+                drop.flying = false;
+                drop.points = drop.points.filter(|_| drop.item == Item::Spear);
                 return true;
             }
         } else {
-            spear.velocity.y -= FALL * TICK;
+            drop.velocity.y -= FALL * TICK;
         }
-        let direction = spear.velocity.normalize();
-        spear.points = Some(direction);
+        let direction = drop.velocity.normalize();
+        drop.points = Some(direction);
         for _ in 0..STEPS {
-            let from = spear.pos;
-            let to = from + spear.velocity * TICK / STEPS as f32;
+            let from = drop.pos;
+            let to = from + drop.velocity * TICK / STEPS as f32;
             if let Some(i) = self.animals.hit_between(from, to) {
-                self.hurt(i, DAMAGE, direction);
-                spear.stop(direction * -1.5);
-                spear.worn += 1;
-                return Item::Spear.durability().is_none_or(|most| spear.worn < most);
+                let damage = if drop.item == Item::Arrow { arrow_damage(drop.velocity) } else { DAMAGE };
+                self.hurt(i, damage, direction);
+                drop.stop(direction * -1.5);
+                // Arrows don't wear.
+                let Some(most) = drop.item.durability() else { return true };
+                drop.worn += 1;
+                return drop.worn < most;
             }
             if let Some(top) = self.world.top_of_item_holder(to) {
                 if from.y >= top {
                     // It sticks in the ground.
-                    spear.pos = to.with_y(top + GAP);
+                    drop.pos = to.with_y(top + GAP);
                     let across = direction.with_y(0.0).normalize_or_zero();
                     let down = direction.y.min(-STEEP);
-                    spear.stop(Vec3::ZERO);
-                    spear.points = Some(across * (1.0 - down * down).max(0.0).sqrt() + Vec3::Y * down);
-                    if let Some(material) = Material::underfoot(&self.world, spear.pos) {
-                        self.make_noise(Sound::Place(material), spear.pos);
+                    drop.stop(Vec3::ZERO);
+                    drop.points = Some(across * (1.0 - down * down).max(0.0).sqrt() + Vec3::Y * down);
+                    if let Some(material) = Material::underfoot(&self.world, drop.pos) {
+                        self.make_noise(Sound::Place(material), drop.pos);
                     }
                 } else {
                     // It bounces off, or else it'd be out of reach up there.
-                    spear.stop(direction * -1.5);
+                    drop.stop(direction * -1.5);
                     if let Some(block) = self.world.at(to.floor().as_ivec3()) {
                         self.block_noise(Sound::Place, block, to.floor().as_ivec3());
                     }
                 }
                 return true;
             }
-            spear.pos = to;
+            drop.pos = to;
         }
         true
     }
