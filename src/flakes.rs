@@ -67,7 +67,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         return Vec::new();
     }
     let time = sim.time + f64::from(t * TICK);
-    let look = sim.player.look_direction();
+    let look = sim.look_direction();
     let right = look.cross(Vec3::Y).normalize() * SIZE;
     let up = right.cross(look).normalize() * SIZE;
     let layer = textures::layer(Block::Snow, 0);
