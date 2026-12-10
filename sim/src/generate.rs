@@ -8,7 +8,7 @@ use crate::climate::latitude;
 use crate::lakes::{self, Basin};
 use crate::noise::{fractal_over, noise_over, place_hash, place_hash01, smoothstep};
 use crate::rivers::{self, Tier};
-use crate::torus::{self, wrap};
+use crate::torus::{self, AROUND, wrap};
 use glam::IVec3;
 use std::cell::RefCell;
 
@@ -40,16 +40,35 @@ fn lift(seed: u32, x: i32, z: i32) -> f32 {
     95.0 * smoothstep(0.2, 0.75, north + ragged)
 }
 
-/// How far the land has sunk into the ocean, in blocks.
+/// How far the land has sunk into the ocean, in blocks. The seabed isn't as deep as that: see `seabed`.
 fn sunk(z: f32) -> f32 {
-    let south = ((latitude(z) - SINKS) / (1.0 - SINKS)).max(0.0);
-    DEEPEST * south.powf(STEEPER)
+    // From the middle of the ocean, whichever way around the world is shorter.
+    let from = (z - OCEAN).rem_euclid(AROUND as f32);
+    let from = from.min(AROUND as f32 - from);
+    DEEPEST * smoothstep(SINKS, 0.0, from).powf(STEEPER)
 }
 
-/// From which `latitude` on land sinks, how far it does in the far south, and how much steeper it is there.
-const SINKS: f32 = 0.3;
-const DEEPEST: f32 = 52.0;
-const STEEPER: f32 = 2.2;
+/// The z of the middle of the ocean, and how far from it land starts to sink. It's farther south than where it's warmest,
+/// so the ocean is wide, but starts as close to where the player does.
+const OCEAN: f32 = 9500.0;
+const SINKS: f32 = 5800.0;
+/// How far land sinks in the middle, so that only the highest mountains stick out; and how gradually that starts.
+const DEEPEST: f32 = 125.0;
+const STEEPER: f32 = 1.8;
+
+/// How high the ground is where the land would be this high, given how far it has sunk. The deeper in the ocean, the
+/// more it levels out, since there's only so much room below.
+fn seabed(height: f32, sunk: f32) -> f32 {
+    let under = WATER_LEVEL as f32 - height;
+    if under <= 0.0 || sunk <= 0.0 {
+        return height;
+    }
+    let level = WATER_LEVEL as f32 - SEABED * under / (SEABED + under);
+    mix(height, level, smoothstep(0.0, 10.0, sunk))
+}
+
+/// The depth that the ocean gets close to, in blocks.
+const SEABED: f32 = 45.0;
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -104,7 +123,7 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
     if shaped.away > ISLAND_REACH {
         height = height.max(island(seed, fx, fz, &shore));
     }
-    let height = height.clamp(8.0, HEIGHT as f32 - 24.0);
+    let height = seabed(height, sunk(fz)).clamp(8.0, HEIGHT as f32 - 24.0);
     let level = shaped.level.unwrap_or(WATER_LEVEL).max(WATER_LEVEL);
     let column = Column { height, level, by_river: shaped.away < 3.0, spring: shaped.spring };
     KNOWN.with_borrow_mut(|known| known[index] = Some((key, column)));
@@ -199,7 +218,7 @@ fn hills(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     if range > 0.0 {
         let ridge = 1.0 - (fractal_over(seed ^ 0x52, x, z, 480.0, 4).abs() * 2.2).min(1.0);
         // Those in the sea are smaller, so that islands are.
-        let range = range * (1.0 - 0.5 * smoothstep(0.45, 0.95, latitude(z)));
+        let range = range * (1.0 - 0.5 * smoothstep(8.0, 50.0, sunk(z)));
         height += range * (25.0 + 150.0 * ridge * ridge);
     }
     // Only lakes are as low as lakes.
@@ -230,7 +249,7 @@ fn smooth_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
 fn island(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     let room = smoothstep(-0.04, -0.09, shore.from);
     if room == 0.0 || place_hash01(seed ^ 0x153, shore.basin.id.0, shore.basin.id.1) > WITH_ISLANDS {
-        return 0.0;
+        return f32::MIN;
     }
     let shape = noise_over(seed ^ 0x151, x, z, 95.0) + 0.15 * fractal_over(seed ^ 0x152, x, z, 25.0, 2);
     let island = smoothstep(0.28, 0.75, shape) * room;

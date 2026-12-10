@@ -670,6 +670,20 @@ pub fn draw_world(land: &Land, time: f64, width: usize) -> Vec<[u8; 4]> {
         let slope = (y - land.ground(p.x, p.y - 8)) as f32 / 8.0;
         rgb(far::color(top)).lerp(SNOW, layers.min(1.0)) * (1.0 + slope * 0.3).clamp(0.6, 1.15)
     };
+    each_pixel(width, pixel)
+}
+
+/// How high the ground of the whole world is, as if there were no water: from black for the lowest to white.
+pub fn draw_heights(land: &Land, width: usize) -> Vec<[u8; 4]> {
+    let texel = AROUND / width as i32;
+    each_pixel(width, |x, z| {
+        let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
+        Vec3::splat(land.ground(p.x, p.y) as f32).clamp(Vec3::ZERO, Vec3::splat(255.0))
+    })
+}
+
+/// A square this many pixels wide, given the color of each.
+fn each_pixel(width: usize, pixel: impl Fn(usize, usize) -> Vec3 + Sync) -> Vec<[u8; 4]> {
     let threads = std::thread::available_parallelism().map_or(THREADS, usize::from);
     let mut pixels = vec![[255; 4]; width * width];
     std::thread::scope(|scope| {

@@ -636,12 +636,20 @@ pub fn take(options: &mut Options) {
     write(&options.file, (width, height), &pixels);
 }
 
+/// How wide maps of the whole world are.
+const WORLD: u32 = 1000;
+
+/// Draw how high the ground is in the whole world.
+pub fn take_heights(file: &str, seed: u32) {
+    let pixels = crate::map::draw_heights(&taiga_sim::Land::new(seed), WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
 /// Draw a map of the whole world, after so many hours.
 pub fn take_world(file: &str, seed: u32, hour: f64) {
-    const WIDTH: usize = 1000;
     let land = taiga_sim::Land::new(seed);
-    let pixels = crate::map::draw_world(&land, hour / 24.0 * DAY, WIDTH);
-    write(file, (WIDTH as u32, WIDTH as u32), bytemuck::cast_slice(&pixels));
+    let pixels = crate::map::draw_world(&land, hour / 24.0 * DAY, WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 
 fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
