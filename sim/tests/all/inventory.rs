@@ -1,5 +1,5 @@
 use crate::common;
-use taiga_sim::{Block, HOTBAR, Inventory, Item, OFF_HAND, SLOTS};
+use taiga_sim::{Block, HOTBAR, Inventory, Item, OFF_HAND, SLOTS, TORCH};
 
 const CLAY: Item = Item::Block(Block::Clay);
 
@@ -49,7 +49,7 @@ fn saving_keeps_slots() {
     assert_eq!(loaded.slots(), sim.inventory.slots());
     assert_eq!(loaded.held(), Some(CLAY));
 
-    for wrong in ["slot 41 3 stick", "slot 9 3 stick", "slot 1 0 stick", "slot 1 3 clay", "slot 1 2 hatchet"] {
+    for wrong in ["slot 41 3 stick", "slot 9 3 stick", "slot 1 0 stick", "slot 1 2 hatchet"] {
         assert!(common::load(&save.replace("slot 25 3 stick", wrong), 1).is_err(), "{wrong}");
     }
 }
@@ -105,4 +105,63 @@ fn tools_do_not_stack() {
     // One thrown is the one in hand, even if all are meant.
     sim.throw(true);
     assert_eq!((sim.inventory.count(Item::Hatchet), sim.inventory.held(), sim.drops.len()), (2, None, 1));
+}
+
+#[test]
+fn what_the_cursor_holds_is_never_lost() {
+    let mut sim = common::new(1);
+    sim.inventory.add(Item::Stick, 5);
+    sim.inventory.add(Item::Berries, 4);
+    sim.inventory.lift(0, true);
+    assert_eq!((sim.inventory.on_cursor(), sim.inventory.count(Item::Stick)), (Some((Item::Stick, 3)), 5));
+    // Split stacks are saved, and what's on the cursor goes back.
+    sim.inventory.put_down(20, true);
+    let loaded = common::load(&sim.save(), 1).unwrap().inventory;
+    assert_eq!((loaded.slots()[0], loaded.slots()[20]), (Some((Item::Stick, 4)), Some((Item::Stick, 1))));
+    assert_eq!((loaded.on_cursor(), loaded.count(Item::Berries)), (None, 4));
+    sim.clear_cursor();
+    assert_eq!((sim.inventory.on_cursor(), sim.inventory.slots()[0]), (None, Some((Item::Stick, 4))));
+
+    // With no room, it's dropped, as worn as it was.
+    sim.inventory.select(2);
+    sim.inventory.add(Item::Hatchet, 1);
+    sim.inventory.wear(Item::Hatchet, 45);
+    sim.inventory.lift(2, false);
+    sim.inventory.add(Item::Hatchet, SLOTS as u32 - 3);
+    sim.clear_cursor();
+    assert_eq!((sim.inventory.on_cursor(), sim.drops.len()), (None, 1));
+    assert!(sim.inventory.take(Item::Hatchet, SLOTS as u32 - 3));
+    for _ in 0..60 {
+        sim.tick(&taiga_sim::Input::default());
+    }
+    assert_eq!(sim.inventory.condition(Item::Hatchet), Some(0.5));
+}
+
+#[test]
+fn only_the_stack_is_thrown() {
+    let mut sim = common::new(1);
+    sim.inventory.add(Item::Stick, 8);
+    sim.inventory.lift(0, true);
+    sim.inventory.put_down(20, false);
+    sim.throw_from(20, false);
+    assert_eq!((sim.inventory.slots()[20], sim.inventory.slots()[0]), (Some((Item::Stick, 3)), Some((Item::Stick, 4))));
+    sim.throw_from(20, true);
+    assert_eq!((sim.inventory.slots()[20], sim.inventory.count(Item::Stick)), (None, 4));
+    assert_eq!(sim.drops.iter().map(|d| d.batch.count).sum::<u32>(), 4);
+}
+
+#[test]
+fn split_torches_keep_their_wear() {
+    let mut inventory = Inventory::default();
+    inventory.add(TORCH, 3);
+    inventory.wear(TORCH, 200);
+    inventory.lift(0, true);
+    inventory.put_down(1, false);
+    assert_eq!([0, 1].map(|i| inventory.condition_in(i)), [Some(1.0 - 200.0 / 240.0), Some(1.0)]);
+    inventory.select(1);
+    inventory.wear(TORCH, 100);
+    // Together, they've burned for more than a whole one.
+    inventory.lift(0, false);
+    inventory.put_down(1, false);
+    assert_eq!((inventory.slots()[1], inventory.condition_in(1)), (Some((TORCH, 2)), Some(0.75)));
 }
