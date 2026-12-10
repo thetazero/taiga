@@ -212,6 +212,82 @@ impl World {
         } else if let Some(chunk) = self.buried.get_mut(&pos) {
             chunk.remove(&p);
         }
+        self.unsettle(p);
+    }
+
+    /// Whether snow can lie on top of a cell.
+    fn carries_snow(&self, p: IVec3) -> bool {
+        match (self.snow_at(p), self.at(p)) {
+            (Some((layers, _)), _) => layers == 8,
+            (None, Some(block)) => block.is_ice() || (block.is_solid() && !block.stands_in_snow()),
+            (None, None) => true,
+        }
+    }
+
+    /// Whether there's snow in a cell with nothing right under it. Full blocks of it may hang on to others, as
+    /// over a tunnel, and fall like anything that's built.
+    fn floats(&self, p: IVec3) -> bool {
+        let lies = self.snow_at(p).is_some() && !self.is_stairs(p);
+        let full = self.at(p).is_some_and(|b| b.snow().is_some_and(|s| s.0 == 8));
+        lies && !full && !self.carries_snow(p - IVec3::Y)
+    }
+
+    /// A cell changed, so the snow in it or on it may have to fall.
+    pub(crate) fn unsettle(&mut self, p: IVec3) {
+        for p in [p, p + IVec3::Y] {
+            if self.floats(p) {
+                self.unsettled.insert(p);
+            }
+        }
+    }
+
+    /// Have the snow fall that has nothing under it.
+    pub(crate) fn settle_snow(&mut self) {
+        // What falls may be under more of it.
+        for _ in 0..HEIGHT {
+            if self.unsettled.is_empty() {
+                break;
+            }
+            let mut cells: Vec<_> = std::mem::take(&mut self.unsettled).into_iter().collect();
+            cells.sort_unstable_by_key(|p| (p.y, p.x, p.z));
+            for p in cells {
+                if self.floats(p) {
+                    self.drop_layers(p);
+                }
+            }
+        }
+    }
+
+    /// Have the snow in a cell fall.
+    fn drop_layers(&mut self, p: IVec3) {
+        let Some((layers, _)) = self.snow_at(p) else { return };
+        let on_snow = self.snow_at(p - IVec3::Y).is_some();
+        if self.buried(p) > 0 {
+            self.bury(p, 0);
+        } else {
+            self.set_snow(p, Block::Air);
+        }
+        self.log_change(p, true);
+        if on_snow {
+            // It just sinks.
+            self.pile(p - IVec3::Y, i32::from(layers));
+            self.log_change(p - IVec3::Y, true);
+        } else {
+            self.pile_below(p, i32::from(layers));
+        }
+    }
+
+    /// The same in all of a chunk, as in worlds where some was left floating.
+    fn settle_chunk(&mut self, pos: ChunkPos) {
+        let Some(chunk) = self.chunks.get(&pos).cloned() else { return };
+        let mut lying: Vec<IVec3> = self.buried_in(pos).into_keys().collect();
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            let column = chunk.column(x, z).iter().enumerate().filter(|(_, b)| b.lying_snow().is_some());
+            lying.extend(column.map(|(y, _)| IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z)));
+        }
+        lying.retain(|&p| self.floats(p));
+        self.unsettled.extend(lying);
+        self.settle_snow();
     }
 
     /// The snow in a cell, whether or not something stands in it: layers, and whether they're packed.
@@ -507,6 +583,7 @@ impl World {
         }
         let touched = self.changes.contains_key(&pos);
         if touched {
+            self.settle_chunk(pos);
             for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
                 self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
             }
@@ -727,7 +804,9 @@ impl World {
         let mut melts = false;
         for &Inside { floor, share, shut } in insides {
             let lying = self.snow_on(floor);
-            let top = floor + IVec3::Y * ((self.snow_above(floor) + 7) / 8);
+            // Not by how much there is, as not all of the cells under the top have to be full.
+            let cells = (1..8).take_while(|&dy| self.covering(floor + IVec3::Y * dy).is_some()).count();
+            let top = floor + IVec3::Y * cells as i32;
             let amount = change(floor);
             let patch = hash01(self.seed() ^ 0x1CF, floor.x, floor.z) + turn as f32 * 0.618_034;
             let share = if amount < 0.0 { 1.0 } else { share };
