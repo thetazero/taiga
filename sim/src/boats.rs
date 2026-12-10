@@ -32,6 +32,11 @@ const SHALLOWEST: f32 = 0.08;
 const BODY: f32 = 8.0;
 /// How uneven a load tips it over: about all of it on one side.
 const TIPS: f32 = 0.25;
+/// The most that any one thing in it adds to that, also the player: no two of them tip it.
+const ONE_TIPS: f32 = 0.12;
+/// How far that makes one lean that's a block wide, in radians. Wider ones lean less, so that their sides stay out of
+/// the water.
+const LEANS: f32 = 2.4;
 /// Seconds that it takes to fill with water, if it's overloaded, and through each torn hide. And to be dry again,
 /// afloat and on land.
 const FILLS: f32 = 15.0;
@@ -186,7 +191,8 @@ pub struct Boat {
     pub(crate) falling: f32,
     pub(crate) on_ground: bool,
     pub(crate) afloat: bool,
-    pub(crate) rower_weight: f32,
+    /// The player in it, sitting or standing: where, and how heavy with what they carry.
+    pub(crate) bears_player: Option<(Vec3, f32)>,
 }
 
 impl Boat {
@@ -210,7 +216,7 @@ impl Boat {
             falling: 0.0,
             on_ground: false,
             afloat: false,
-            rower_weight: 0.0,
+            bears_player: None,
         }
     }
 
@@ -292,15 +298,23 @@ impl Boat {
         Quat::from_rotation_y(-self.yaw) * Vec3::NEG_Z
     }
 
-    /// Of the boat and what's in it, without the player.
+    /// Everything in it, also the player: where, and how heavy.
+    fn loads(&self) -> impl Iterator<Item = (Vec3, f32)> {
+        let room = self.sections.iter().enumerate().flat_map(move |(i, s)| {
+            let fittings = s.room.iter().enumerate();
+            fittings.filter_map(move |(n, f)| Some((self.room_at(i, n), f.as_ref()?.weight())))
+        });
+        room.chain(self.bears_player)
+    }
+
+    /// Of the boat and everything in it.
     pub fn weight(&self) -> f32 {
         let section = |s: &Section| {
             let width = s.width as f32;
             let hull = s.hull.map_or(0.0, |h| h.panel().weight() * width);
-            let room: f32 = s.room.iter().flatten().map(Fitting::weight).sum();
-            Item::Keel.weight() + Item::Ribs.weight() * width + hull + room
+            Item::Keel.weight() + Item::Ribs.weight() * width + hull
         };
-        self.sections.iter().map(section).sum()
+        self.sections.iter().map(section).sum::<f32>() + self.loads().map(|l| l.1).sum::<f32>()
     }
 
     /// The weight at which its sides are level with the water.
@@ -311,23 +325,18 @@ impl Boat {
 
     /// How loaded it is. At 1, it starts to sink.
     pub fn burden(&self) -> f32 {
-        (self.weight() + self.rower_weight) / self.bears().max(1.0)
+        self.weight() / self.bears().max(1.0)
     }
 
     /// How uneven its load is: to the right, and to the stern.
     fn imbalance(&self) -> Vec2 {
-        let (mut uneven, mut holds) = (Vec2::ZERO, 0.0);
-        for (i, s) in self.sections.iter().enumerate() {
-            holds += BEARS * (s.width * s.width) as f32 / 4.0;
-            for n in 0..s.width.min(WIDEST) {
-                let rower = if self.rower == Some((i, n)) { self.rower_weight } else { 0.0 };
-                let weight = s.room[n].as_ref().map_or(0.0, Fitting::weight) + rower;
-                let at = self.room_at(i, n);
-                uneven += Vec2::new(at.x, at.z) * weight;
-            }
-        }
+        let across: f32 = self.sections.iter().map(|s| BEARS * (s.width * s.width) as f32 / 4.0).sum();
         let along = self.bears() * self.len() as f32 / 2.0;
-        Vec2::new(uneven.x / holds.max(1.0), uneven.y / along.max(1.0))
+        let uneven = |(at, weight): (Vec3, f32)| {
+            let right = at.x * weight / across.max(1.0);
+            Vec2::new(right.clamp(-ONE_TIPS, ONE_TIPS), at.z * weight / along.max(1.0))
+        };
+        self.loads().map(uneven).sum()
     }
 
     fn has_crates(&self) -> bool {
@@ -547,7 +556,8 @@ impl Boat {
         self.settle(world);
         self.fill(world);
         let uneven = if self.afloat { self.imbalance() } else { Vec2::ZERO };
-        let lean = Vec2::new(uneven.x.clamp(-TIPS, TIPS) * 0.7, uneven.y.clamp(-0.3, 0.3) * 0.3);
+        let widest = self.sections.iter().map(|s| s.width).max().unwrap_or(0).max(1) as f32;
+        let lean = Vec2::new(uneven.x.clamp(-TIPS, TIPS) * LEANS / widest, uneven.y.clamp(-0.3, 0.3) * 0.3);
         self.lean += (lean - self.lean) * ease * 0.5;
         if !self.is_whole() {
             self.dragged = None;
@@ -896,7 +906,9 @@ impl Sim {
             if rides {
                 boat.dragged = None;
             }
-            boat.rower_weight = if rides || boat.rower.is_some() { BODY + self.inventory.weight() } else { 0.0 };
+            let seat = boat.rower.map(|(s, n)| boat.room_at(s, n));
+            let player_at = seat.or(rides.then_some(stood));
+            boat.bears_player = player_at.map(|at| (at, BODY + self.inventory.weight()));
             let (felt, torn) = boat.tick(&self.world, &self.player, input);
             self.player.pull += felt;
             let (at, sinks) = (boat.pos, boat.water >= 1.0);

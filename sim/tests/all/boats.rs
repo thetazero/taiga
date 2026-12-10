@@ -296,6 +296,35 @@ fn uneven_loads_lean_and_only_tip_if_its_overdone() {
 }
 
 #[test]
+fn they_lean_to_where_the_player_stands_but_dont_tip() {
+    // How far they lean with the player this far to the right, carrying so many logs, and whether they're still dry.
+    let stand = |widths: &[usize], x: f32, logs: u32, crates: bool| {
+        let mut sim = afloat(widths, Hull::Wood);
+        sim.inventory.add(LOG, logs);
+        if crates {
+            sim.boats[0].sections[1].room[1] = full_crate();
+        }
+        // Jumping up could put them on the shore.
+        sim.boats[0].rower = None;
+        sim.player.seated = false;
+        sim.player.pos = sim.boats[0].place(Vec3::new(x, 0.3, 0.0));
+        sim.player.velocity = Vec3::ZERO;
+        wait(&mut sim, 3.0);
+        assert!(sim.player.on_ground && !sim.heat.in_water && sim.boats[0].water == 0.0, "{widths:?}, {x}, {logs}");
+        sim.boats[0].lean.x
+    };
+    let canoe = [1; 5];
+    // The boat drifts a little as they land in it.
+    let [left, middle, right] = [-0.4, 0.0, 0.4].map(|x| stand(&canoe, x, 0, false));
+    assert!(left < -0.08 && middle.abs() < 0.04 && right > 0.08, "{left}, {middle} and {right}");
+    assert!(stand(&canoe, 0.4, 20, false) > right, "more with more weight");
+    // Heavily loaded, at the edge of the smallest ones, and on the same side as a crate.
+    stand(&[1; 3], 0.45, 20, false);
+    stand(&[1, 2, 1], 0.95, 20, false);
+    stand(&[1, 2, 2, 1], 0.95, 20, true);
+}
+
+#[test]
 fn ice_holds_them() {
     let mut sim = afloat(&[1; 5], Hull::Wood);
     let boat = sim.boats[0].pos.floor().as_ivec3();
