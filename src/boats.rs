@@ -167,12 +167,13 @@ fn section(out: &mut Vec<Vertex>, boat: &Boat, i: usize, lit: Lit, place: impl F
     add_beam(out, left + Vec3::Y * 0.04, right + Vec3::Y * 0.04, 0.035, wood, lit.times(0.9), &place);
     let Some(hull) = s.hull else { return };
     let skin = if hull == Hull::Wood { boards } else { textures::TANNED };
-    for pair in cuts.windows(2) {
+    for (pair, thick) in cuts.windows(2).zip([0.035, 0.037]) {
         let [a, b] = [pair[0], pair[1]];
         for side in [-1.0, 1.0] {
             let corners = [a.bottom(side), b.bottom(side), b.top(side), a.top(side)];
             add_sheet(out, corners, skin, lit.times(0.75), &place);
-            add_beam(out, a.top(side), b.top(side), 0.035, wood, lit, &place);
+            // Each is as thick as the last isn't, or they'd flicker where they meet.
+            add_beam(out, a.top(side), b.top(side), thick, wood, lit, &place);
         }
         let floor = [a.bottom(-1.0), a.bottom(1.0), b.bottom(1.0), b.bottom(-1.0)];
         add_sheet(out, floor, skin, lit.times(0.85), &place);
@@ -215,4 +216,50 @@ fn paddle(out: &mut Vec<Vertex>, seat: Vec3, side: f32, stroke: f32, lit: Lit, p
     let boards = textures::layer(Block::Planks, 0);
     let (min, max) = (Vec3::new(-0.09, -0.2, -0.02), Vec3::new(0.09, 0.2, 0.02));
     add_box(out, min, max, boards, lit, |p| place(blade + turn * p));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flicker;
+
+    #[test]
+    fn does_not_flicker() {
+        let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
+        use taiga_sim::boats::Section;
+        let widths: [&[usize]; 6] =
+            [&[1], &[1, 1, 1], &[1, 2, 3, 2, 1], &[2, 2, 2], &[1, 2, 3, 4, 4, 3, 2, 1], &[0, 1, 0]];
+        for (widths, hull) in widths
+            .into_iter()
+            .flat_map(|w| [None, Some(Hull::Hide), Some(Hull::Torn), Some(Hull::Wood)].map(|h| (w, h)))
+        {
+            let mut boat = Boat::at(Vec3::ZERO, 0.0);
+            boat.sections = widths.iter().map(|&width| Section { width, hull, room: Default::default() }).collect();
+            for water in [0.0, 0.5] {
+                boat.water = water;
+                for fitting in 0..3 {
+                    let mut out = Vec::new();
+                    for i in 0..boat.len() {
+                        section(&mut out, &boat, i, lit, |p| p);
+                        let is_end = i == 0 || i + 1 == boat.len();
+                        for at in (0..boat.sections[i].width).filter(|_| !is_end).map(|k| boat.room_at(i, k)) {
+                            match fitting {
+                                0 => {}
+                                1 => seat(&mut out, at, lit, |p| p),
+                                _ => {
+                                    let on = |p: Vec3| at + (p - Vec3::new(0.5, 0.0, 0.5)) * CRATE_SIZE;
+                                    crate_boxes(&mut out, lit, on);
+                                }
+                            }
+                        }
+                    }
+                    let found = flicker::find(&out, vec![]);
+                    assert!(found.is_empty(), "{widths:?} {hull:?} {water} {fitting}: {found:?}");
+                }
+            }
+        }
+        let mut out = Vec::new();
+        paddle(&mut out, Vec3::ZERO, 0.6, 0.2, lit, |p| p);
+        assert_eq!(flicker::find(&out, vec![]), []);
+    }
 }

@@ -53,7 +53,7 @@ impl Item {
     }
 
     /// Whether it can be hung on a rack: food that isn't flour or dough, and hides, which don't go bad. Crates hold anything.
-    pub(crate) fn can_hang(self) -> bool {
+    pub fn can_hang(self) -> bool {
         let is_food = self.keeps().is_some() && !matches!(self, Item::Flour | Item::Dough);
         is_food || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
     }
@@ -157,7 +157,7 @@ impl Pile {
         self.0.first().map_or(0.0, |b| b.rot)
     }
 
-    pub(crate) fn add(&mut self, new: Batch) {
+    pub fn add(&mut self, new: Batch) {
         if new.count == 0 {
             return;
         }
@@ -245,7 +245,7 @@ pub(crate) enum Hung {
 }
 
 impl Stored {
-    pub(crate) fn new(item: Item) -> Self {
+    pub fn new(item: Item) -> Self {
         Self { item, pile: Pile::default(), room: None, smoked: 0.0, dried: 0.0, hung: None, worn: Vec::new() }
     }
 

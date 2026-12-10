@@ -125,4 +125,14 @@ mod tests {
         }
         assert!(!Model::of(Item::Block(Block::SpruceLog)).is_flat);
     }
+
+    #[test]
+    fn items_do_not_flicker() {
+        let made = RECIPES.iter().flat_map(|r| r.needs.iter().chain([&r.makes])).map(|made| made.0);
+        let blocks = Block::ALL.iter().filter(|b| **b != Block::Air && b.bed().is_none()).map(|&b| Item::Block(b));
+        for item in made.chain(blocks).chain(Item::meats()) {
+            let found = crate::flicker::find_from_above(&Model::of(item).faces);
+            assert!(found.is_empty(), "{item:?}: {found:?}");
+        }
+    }
 }

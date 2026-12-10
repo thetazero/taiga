@@ -1,4 +1,5 @@
 struct Globals {
+    // From where something is, as seen from the eye, to clip space.
     view_proj: mat4x4f,
     // From clip space to the direction looked in.
     unproject: mat4x4f,
@@ -550,7 +551,7 @@ struct BlockVertex {
 @vertex
 fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) level: vec4f) -> BlockVertex {
     var out: BlockVertex;
-    out.clip = globals.view_proj * vec4f(pos, 1.0);
+    out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
     out.uv = vec2f(tex.xy) / 16.0;
     out.layer = tex.z;
@@ -954,7 +955,7 @@ fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u, @location
     var out: FlameVertex;
     let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0 * size_and_held.x;
     out.size_and_held = size_and_held.xy;
-    out.clip = globals.view_proj * vec4f(pos, 1.0);
+    out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
     out.block = block;
     out.high = f32(corner.w) / 255.0;
@@ -1095,7 +1096,7 @@ struct FarVertex {
 @vertex
 fn far_vertex(@location(0) pos: vec3f, @location(1) color: vec4f) -> FarVertex {
     var out: FarVertex;
-    out.clip = globals.view_proj * vec4f(pos, 1.0);
+    out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     // Behind the chunks it overlaps, though it may stick out of them. Depth is inversely proportional to distance.
     out.clip.z *= 0.9;
     out.from_eye = pos - globals.eye;

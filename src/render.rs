@@ -164,6 +164,7 @@ impl Camera {
         let turn = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.direction, Vec3::Y);
         View {
             view_proj: projection * turn * Mat4::from_translation(-self.eye),
+            from_eye: projection * turn,
             unproject: (projection * turn).inverse(),
         }
     }
@@ -200,6 +201,8 @@ impl WeatherMap {
 
 struct View {
     view_proj: Mat4,
+    /// The same, from where something is as seen from the eye. Far from the middle of the world, that's more precise.
+    from_eye: Mat4,
     unproject: Mat4,
 }
 
@@ -610,12 +613,12 @@ impl Renderer {
         hud: impl FnOnce((u32, u32), &Mat4) -> Vec<hud::Vertex>,
     ) {
         let aspect = self.size.0 as f32 / self.size.1 as f32;
-        let View { view_proj, unproject } = camera.view(self.settings.field_of_view(), aspect);
+        let View { view_proj, from_eye, unproject } = camera.view(self.settings.field_of_view(), aspect);
         let breaking = self.breaking.as_ref();
         let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
         let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w[1] > 0)));
         let globals = Globals {
-            view_proj,
+            view_proj: from_eye,
             unproject,
             eye: camera.eye,
             near_distance: self.near_distance,

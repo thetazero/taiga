@@ -57,12 +57,13 @@ fn frame(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
         // Runners, which curve up at the front, in steps.
         add([left, 0.0, -0.66], [right, 0.08, 0.1], wood);
         add([left, 0.0, 0.1], [right, 0.08, max.z], wood);
-        add([left, 0.05, -0.8], [right, 0.14, -0.64], wood);
-        add([left, 0.12, -0.91], [right, 0.23, -0.78], wood);
-        add([left, 0.21, min.z], [right, 0.38, -0.89], wood);
+        // Each is a bit wider than the last, so that they don't flicker where they overlap.
+        add([left - 0.002, 0.05, -0.8], [right + 0.002, 0.14, -0.64], wood);
+        add([left - 0.004, 0.12, -0.91], [right + 0.004, 0.225, -0.78], wood);
+        add([left - 0.006, 0.21, min.z], [right + 0.006, 0.38, -0.89], wood);
         // Posts.
         for z in [-0.5, 0.05, 0.6] {
-            add([left + 0.01, 0.08, z - 0.04], [right - 0.01, deck, z + 0.04], wood);
+            add([left + 0.01, 0.08, z - 0.04], [right - 0.01, deck - 0.01, z + 0.04], wood);
         }
         add([left, deck - 0.06, -0.92], [right, deck, max.z], wood);
     }
@@ -87,5 +88,22 @@ fn rope(out: &mut Vec<Vertex>, lit: Lit, from: Vec3, to: Vec3) {
         let turn = Quat::from_rotation_arc(Vec3::Z, (b - a).normalize_or(Vec3::Z));
         let half = Vec3::new(0.015, 0.015, a.distance(b) / 2.0);
         add_box(out, -half, half, textures::STRAW, lit, |p| (a + b) / 2.0 + turn * p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flicker;
+
+    #[test]
+    fn does_not_flicker() {
+        let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
+        let mut out = Vec::new();
+        frame(&mut out, lit, |p| p);
+        for i in 0..Sled::at(Vec3::ZERO, 0.0).crates.len() {
+            crate_boxes(&mut out, lit, |p| Sled::crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * CRATE_SIZE);
+        }
+        assert_eq!(flicker::find(&out, vec![]), []);
     }
 }

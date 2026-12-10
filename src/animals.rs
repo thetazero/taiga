@@ -58,6 +58,51 @@ const SHRINKS: f32 = 0.4;
 /// Which side of the body each leg is on, and which end.
 const LEGS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
 
+/// How far apart the sides of boxes are, at least, in sixteenths of a block, or they'd flicker.
+const APART: f32 = 0.04;
+
+/// The boxes of an animal so far, and what each turns with.
+#[derive(Default)]
+struct Boxes(Vec<(Vec3, Vec3, Joint)>);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Joint {
+    Body,
+    Tail,
+    Wing,
+}
+
+impl Boxes {
+    /// Add one, but first make it a bit bigger wherever its sides are in the same place as those of another. That can't
+    /// be seen to in `shape`, because it depends on how fat the animal is and what it's doing.
+    fn add(&mut self, min: [f32; 3], max: [f32; 3], joint: Joint) -> (Vec3, Vec3) {
+        let (mut min, mut max) = (Vec3::from(min), Vec3::from(max));
+        // Moving a side can bring it to yet another.
+        for _ in 0..4 {
+            let before = (min, max);
+            for &(other_min, other_max, _) in self.0.iter().filter(|b| b.2 == joint) {
+                let meet = max.min(other_max) - min.max(other_min);
+                for axis in 0..3 {
+                    if (0..3).any(|i| i != axis && meet[i] <= 0.0) {
+                        continue;
+                    }
+                    if (max[axis] - other_max[axis]).abs() < APART * 0.99 {
+                        max[axis] = other_max[axis] + APART;
+                    }
+                    if (min[axis] - other_min[axis]).abs() < APART * 0.99 {
+                        min[axis] = other_min[axis] - APART;
+                    }
+                }
+            }
+            if (min, max) == before {
+                break;
+            }
+        }
+        self.0.push((min, max, joint));
+        (min, max)
+    }
+}
+
 /// Part of an animal that looks along -z, in sixteenths of a block.
 struct Part {
     min: [f32; 3],
@@ -745,7 +790,6 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         Kind::Bear => (thick * mix((0.8, 1.1), fat), aside * mix((0.75, 1.2), fat)),
         _ => (thick, aside),
     };
-    let scale = |p: [f32; 3]| Vec3::from(p) / 16.0;
     let lying = animal.asleep && !animal.is_dead();
     let sits = lying || animal.in_nest;
     let lower = if sits && !floats { Vec3::Y * lies(animal.kind) / 16.0 } else { Vec3::ZERO };
@@ -766,6 +810,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let head = head(animal.kind);
     let big_head = 1.0 + (YOUNG_HEAD - 1.0) * if animal.is_young() { (1.0 - size) / 0.55 } else { 0.0 };
     let is_chick = animal.is_chick();
+    let mut boxes = Boxes::default();
     if is_chick {
         let up = if sits || floats { 0.0 } else { length * 0.7 };
         for part in chick(animal.kind) {
@@ -773,9 +818,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             if part.layer == DARK && lying {
                 continue;
             }
-            add_box(out, scale(part.min), scale(part.max), part.layer, light, |p| {
-                pos + turn * (p + Vec3::Y * up / 16.0)
-            });
+            let (min, max) = boxes.add(part.min, part.max, Joint::Body);
+            add_box(out, min / 16.0, max / 16.0, part.layer, light, |p| pos + turn * (p + Vec3::Y * up / 16.0));
         }
     }
     let parts = if is_chick { &[] } else { parts };
@@ -794,12 +838,13 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             place
         };
         let (min, max) = fatten(animal.kind, i, place, fat);
-        let (bend, wag) = match animal.kind {
-            Kind::Beaver if min[2] >= TAIL => (tail, flap),
-            kind if kind.swims() && min[2] >= bends => (bend, wag),
-            _ => (bend, Mat3::IDENTITY),
+        let (bend, wag, joint) = match animal.kind {
+            Kind::Beaver if min[2] >= TAIL => (tail, flap, Joint::Tail),
+            kind if kind.swims() && min[2] >= bends => (bend, wag, Joint::Tail),
+            _ => (bend, Mat3::IDENTITY, Joint::Body),
         };
-        add_box(out, scale(min), scale(max), part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
+        let (min, max) = boxes.add(min, max, joint);
+        add_box(out, min / 16.0, max / 16.0, part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
     }
     if let Some(wing) = wing(animal.kind).filter(|_| !is_chick) {
         let reach = if animal.kind == Kind::Goose { 0.55 } else { 0.8 };
@@ -808,9 +853,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             let shoulder = Vec3::new(side * (half - 0.4), wing.height, 0.0) / 16.0;
             // Out to the side, or folded.
             let mut add = |(x, x2): (f32, f32), (y, y2): (f32, f32), (z, z2): (f32, f32), layer, angle: f32| {
-                let (min, max) = ([x.min(x2), y, z], [x.max(x2), y2, z2]);
+                let (min, max) = (Vec3::new(x.min(x2), y, z), Vec3::new(x.max(x2), y2, z2));
                 let turned = Mat3::from_rotation_z(angle);
-                add_box(out, scale(min), scale(max), layer, light, |p| {
+                // Folded ones are where the body's boxes are, and those that are spread aren't.
+                let (joint, from) = if flying { (Joint::Wing, Vec3::ZERO) } else { (Joint::Body, shoulder * 16.0) };
+                let (min, max) = boxes.add((min + from).into(), (max + from).into(), joint);
+                add_box(out, (min - from) / 16.0, (max - from) / 16.0, layer, light, |p| {
                     pos - lower + turn * shoulder + level * (turned * p)
                 });
             };
@@ -841,14 +889,22 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             let (x, z) = (side * (half - thick * 0.2), end * along - 0.25 * length);
             let min = [x - thick / 2.0, 0.0, z - 0.3 * length];
             let max = [x + thick / 2.0, thick, z + 0.3 * length];
-            add_box(out, scale(min), scale(max), fur, light, |p| pos + turn * p);
+            // It's on the ground, and not lower like the rest.
+            let (min, max) = boxes.add(
+                (Vec3::from(min) + lower * 16.0).into(),
+                (Vec3::from(max) + lower * 16.0).into(),
+                Joint::Body,
+            );
+            add_box(out, min / 16.0, max / 16.0, fur, light, |p| pos - lower + turn * p);
             continue;
         }
         let angle = (animal.walked * 3.5 + if side == end { 0.0 } else { std::f32::consts::PI }).sin() * swing;
         let hip = Vec3::new(side * aside, length, end * along) / 16.0;
         let swung = Mat3::from_rotation_x(angle);
-        let (min, max) = ([-thick / 2.0, -length, -thick / 2.0], [thick / 2.0, 0.5, thick / 2.0]);
-        add_box(out, scale(min), scale(max), fur, light, |p| pos + turn * (hip + swung * p));
+        let half = Vec3::new(thick / 2.0, 0.0, thick / 2.0);
+        let (min, max) = (hip * 16.0 - half - Vec3::Y * length, hip * 16.0 + half + Vec3::Y * 0.5);
+        let (min, max) = boxes.add(min.into(), max.into(), Joint::Body);
+        add_box(out, min / 16.0 - hip, max / 16.0 - hip, fur, light, |p| pos + turn * (hip + swung * p));
     }
     let left = ((DYING - dead_for) / SHRINKS).clamp(0.0, 1.0);
     for vertex in &mut out[start..] {
@@ -861,5 +917,44 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         if left < 1.0 {
             vertex.pos = ground.lerp(vertex.pos.into(), left).to_array();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flicker;
+
+    #[test]
+    fn animals_do_not_flicker() {
+        let sim = Sim::new(1, 1);
+        let mut found = Vec::new();
+        for kind in Kind::ALL {
+            let poses = ["standing", "walking", "asleep", "in a nest", "flying"];
+            for (pose, age, fed) in poses
+                .into_iter()
+                .flat_map(|pose| [0.0, 1.0, 10.0, 40.0, 1000.0].map(|age| (pose, age)))
+                .flat_map(|(pose, age)| [0.0, 0.2, 0.4, 0.5, 0.6, 0.8, 0.9, 1.0].map(|fed| (pose, age, fed)))
+            {
+                let mut animal = Animal::at(kind, Vec3::Y * 100.0);
+                (animal.food, animal.life.age) = (fed, age);
+                match pose {
+                    "walking" => (animal.velocity, animal.walked) = (Vec3::NEG_Z * 2.0, 0.3),
+                    "asleep" => animal.asleep = true,
+                    "in a nest" if kind.flies() => animal.in_nest = true,
+                    "flying" if kind.flies() => animal.airborne = 1.0,
+                    "in a nest" | "flying" => continue,
+                    _ => {}
+                }
+                let mut out = Vec::new();
+                paint_one(&mut out, &sim, &Lights::default(), &animal, 1.0);
+                for (at, way, layers) in flicker::find(&out, vec![]) {
+                    let at = (at - animal.pos) * 16.0 / animal.life.size();
+                    found
+                        .push(format!("{kind:?} {pose}, {age} days old, {fed} fed: at {at}, facing {way}, {layers:?}"));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
     }
 }

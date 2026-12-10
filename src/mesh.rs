@@ -614,7 +614,9 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
             let [a, b] = [along(right, r > 0), along(up, u < 0)];
             // The bark of one on its side runs across the face.
             let texture = if right.abs() == axis { [b, a, layer] } else { [a, b, layer] };
-            light.times(face_light).vertex(center + half * (out + right * r + up * u).as_vec3(), texture)
+            // Its ends aren't quite at the edge, where snow around it ends too.
+            let inset = if is_end { out.as_vec3() * 0.003 } else { Vec3::ZERO };
+            light.times(face_light).vertex(center + half * (out + right * r + up * u).as_vec3() - inset, texture)
         }));
     }
 }
@@ -707,12 +709,17 @@ fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
     let (layer, snow) = (textures::layer(block, 0), textures::layer(Block::Snow, 0));
-    for Part { min, max, capped } in shape::parts(block, origin + p, |to| blocks.get(p + to)) {
+    let parts = shape::parts(block, origin + p, |to| blocks.get(p + to));
+    for (i, Part { min, max, capped }) in parts.into_iter().enumerate() {
         add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
         if capped && snowy {
             let (min, max) = (min.with_y(max.y), max + Vec3::Y * shape::CAP);
-            let wider = Vec3::new(0.01, 0.0, 0.01);
-            add_box(&mut mesh.solid, min - wider, max + wider, snow, light, |p| base + p);
+            // Each a bit more than the last, so that they don't flicker where they meet.
+            let wider = Vec3::new(0.01, 0.0, 0.01) + 0.0012 * i as f32;
+            // Not into the next cell, where it may go on, nor quite to the edge, where the snow around it ends.
+            let (low, high) = (Vec3::new(0.0015, -1.0, 0.0015), Vec3::new(0.9985, 2.0, 0.9985));
+            let (min, max) = ((min - wider).max(low), (max + wider).min(high));
+            add_box(&mut mesh.solid, min, max, snow, light, |p| base + p);
         }
     }
 }
@@ -752,7 +759,7 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     };
     let mut bed = |wide: f32, high: f32, turn: f32| {
         let turn = Mat3::from_rotation_y(turn);
-        let (min, max) = (Vec3::new(-wide, 0.0, -wide), Vec3::new(wide, high, wide));
+        let (min, max) = (Vec3::new(-wide, high / 4.0, -wide), Vec3::new(wide, high, wide));
         add_box(&mut mesh.solid, min, max, ash, light, |p| middle + turn * p);
     };
     bed(0.27, 0.03, 0.4);
@@ -818,8 +825,9 @@ pub fn crate_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Ve
     let (a, b, thick) = (0.03, 0.97, 0.08);
     add([a + 0.01, 0.5, a + 0.01], [b - 0.01, crates::BOTTOM, b - 0.01], boards, 0.75);
     for (from, to) in [(a, a + thick), (b - thick, b)] {
-        add([from, 0.0, a], [to, 0.97, b], boards, 1.0);
-        add([a + thick, 0.0, from], [b - thick, 0.97, to], boards, 1.0);
+        // Not quite as low as the posts.
+        add([from, 0.002, a], [to, 0.97, b], boards, 1.0);
+        add([a + thick, 0.002, from], [b - thick, 0.97, to], boards, 1.0);
         for (from_z, to_z) in [(a, a + thick), (b - thick, b)] {
             let grow = 0.02;
             add([from - grow, 0.0, from_z - grow], [to + grow, 0.99, to_z + grow], posts, 1.1);
@@ -841,7 +849,7 @@ fn add_chest(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     add([0.03, 0.66, 0.03], [0.97, 0.97, 0.97], boards, 1.0);
     for x in [0.18, 0.72] {
         add([x, 0.0, 0.035], [x + 0.1, 0.62, 0.965], dark, 1.0);
-        add([x, 0.66, 0.02], [x + 0.1, 0.985, 0.98], dark, 1.0);
+        add([x, 0.655, 0.02], [x + 0.1, 0.985, 0.98], dark, 1.0);
     }
     add([0.43, 0.52, 0.01], [0.57, 0.76, 0.99], dark, 1.2);
 }
@@ -882,8 +890,10 @@ fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, way: IV
     let (wood, snow) = (textures::layer(Block::Planks, 0), textures::layer(Block::Snow, 0));
     let [lower, upper] = shape::stairs(way);
     let mut boxes = vec![(lower.min, lower.max, wood), (upper.min, upper.max, wood)];
-    if buried > 0 {
+    if buried > 0 && blocks.get(p + IVec3::Y) == Block::Air {
         boxes.push((upper.min.with_y(1.0), upper.max + Vec3::Y * shape::CAP, snow));
+    }
+    if buried > 0 {
         let (over_lower, top) = (shape::stairs(-way)[1], f32::from(buried) / 8.0);
         if top > over_lower.min.y {
             boxes.push((over_lower.min, over_lower.max.with_y(top), snow));
@@ -967,10 +977,11 @@ fn add_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
     for front in [false, true] {
         let (from, to) = if front { (0.5, 1.0 - edge) } else { (edge, 0.5) };
         let lit = light(p, front).times(0.62);
-        add([0.0, 0.0, from], [0.08, 1.0, to], boards, lit);
-        add([0.92, 0.0, from], [1.0, 1.0, to], boards, lit);
+        let (side, end) = (edge / 2.0, hung.end());
+        add([side, 0.0, from], [0.08, end, to], boards, lit);
+        add([0.92, 0.0, from], [1.0 - side, end, to], boards, lit);
         if !has_top {
-            add([0.08, top, from], [0.92, 1.0, to], boards, lit);
+            add([0.08, top, from], [0.92, end, to], boards, lit);
         }
         if !is_top {
             add([0.08, 0.0, from], [0.92, bottom, to], boards, lit);
@@ -1056,6 +1067,7 @@ fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flicker;
     use taiga_sim::shape::in_snow;
 
     const P: IVec3 = IVec3::splat(8);
@@ -1196,5 +1208,88 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Blocks next to all sorts of others, and in snow.
+    #[test]
+    fn blocks_do_not_flicker() {
+        let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
+        let places: [&[IVec3]; 9] = [&[], &x, &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
+        let mut failed = Vec::new();
+        for &block in Block::ALL {
+            // Whole blocks can't.
+            let is_whole = shape::parts(block, P, |_| Block::Air) == [Part::CELL];
+            if block == Block::Air || block.is_water() || (is_whole && block != Block::Stone) {
+                continue;
+            }
+            let others = [Block::Stone, Block::Fence, Block::Gate, Block::Snow3, block];
+            for other in others.into_iter().filter(|b| b.bed().is_none()) {
+                for places in places {
+                    let most = if block.stands_in_snow() { 8 } else { 0 };
+                    // Not all that there are, which would take long.
+                    for layers in [0, 1, 3, 4, 8].into_iter().filter(|&n| n <= most) {
+                        // What's random is different elsewhere.
+                        let is_random = block.is_dug_out() || block.is_campfire();
+                        for p in [P, IVec3::new(5, 8, 10)].into_iter().take(if is_random { 2 } else { 1 }) {
+                            let mut chunk = Chunk::default();
+                            chunk.set(p.x, p.y, p.z, block);
+                            // The ground hides what's under it.
+                            let below = p.as_vec3() - Vec3::Y;
+                            let mut solids = vec![flicker::Solid::new(below - 2.0, below + Vec3::new(3.0, 1.0, 3.0))];
+                            let mut buried = Vec::new();
+                            let mut bury = |q: IVec3| {
+                                if layers > 0 {
+                                    let top = Vec3::new(1.0, f32::from(layers) / 8.0, 1.0);
+                                    solids.push(flicker::Solid::new(q.as_vec3(), q.as_vec3() + top));
+                                    buried.push(q);
+                                }
+                            };
+                            bury(p);
+                            // There's never half a bed.
+                            let rest = block.bed().map(|bed| {
+                                let is_rest =
+                                    |b: &&Block| b.bed().is_some_and(|b| b.way == bed.way && b.is_head != bed.is_head);
+                                (bed.to_other, *Block::ALL.iter().find(is_rest).unwrap())
+                            });
+                            let beside =
+                                places.iter().map(|&to| (to, other)).filter(|b| rest.is_none_or(|r| r.0 != b.0));
+                            for (q, other) in beside.chain(rest).map(|(to, other)| (p + to, other)) {
+                                chunk.set(q.x, q.y, q.z, other);
+                                if other.stands_in_snow() {
+                                    bury(q);
+                                }
+                            }
+                            for q in places.iter().map(|&to| p + to) {
+                                if other == Block::Stone {
+                                    solids.push(flicker::Solid::new(q.as_vec3(), q.as_vec3() + 1.0));
+                                }
+                            }
+                            let air = Arc::new(Chunk::default());
+                            let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
+                            chunks[4] = Arc::new(chunk);
+                            let around = Neighborhood {
+                                pos: ChunkPos::new(0, 0),
+                                chunks,
+                                buried: buried.into_iter().map(|p| (p, layers)).collect(),
+                                fills: HashMap::default(),
+                                notches: HashMap::default(),
+                                stripped: HashSet::default(),
+                            };
+                            for (at, way, textures) in flicker::find(&around.mesh().solid, solids) {
+                                // What's on the ground isn't seen from below.
+                                if way.y < -0.9 && (at.y + 0.5).fract() > 0.48 && (at.y + 0.5).fract() < 0.52 {
+                                    continue;
+                                }
+                                let at = at - p.as_vec3();
+                                failed.push(format!(
+                                    "{block:?} next to {other:?} at {places:?} in {layers} snow: {at}, facing {way}, {textures:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{} {}", failed.len(), failed.join("\n"));
     }
 }

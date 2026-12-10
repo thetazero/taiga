@@ -185,3 +185,26 @@ fn rotate_x(degrees: f32) -> Mat3 {
 fn rotate_y(degrees: f32) -> Mat3 {
     Mat3::from_rotation_y(degrees.to_radians())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flicker;
+
+    #[test]
+    fn does_not_flicker() {
+        let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
+        let mut items: Vec<_> = taiga_sim::RECIPES.iter().map(|r| Some(r.makes.0)).collect();
+        items.push(None);
+        for held in items {
+            for aim in [0.0, 1.0] {
+                for sleeve in [(0.075, crate::textures::CLOTH), (0.1, crate::textures::CLOTH)] {
+                    let mut out = Vec::new();
+                    paint_arm(&mut out, held, sleeve, lit, 0.0, aim);
+                    let found = flicker::find_from_above(&out);
+                    assert!(found.is_empty(), "{held:?} {aim}: {found:?}");
+                }
+            }
+        }
+    }
+}
