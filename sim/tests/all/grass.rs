@@ -25,7 +25,6 @@ fn settle(sim: &mut Sim) {
     run(sim, 1);
     while !sim.world.is_settled() {
         run(sim, 1);
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     run(sim, 60);
 }

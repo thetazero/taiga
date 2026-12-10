@@ -201,7 +201,6 @@ fn pond(day: f64) -> Sim {
     sim.animals.spawning = false;
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     run(&mut sim, 3.0);
     sim
