@@ -15,8 +15,8 @@ const LAND: Table<(i32, i32)> = TableDefinition::new("land");
 /// In `WORLD`.
 const STATE: &str = "state";
 const SUMMARY: &str = "summary";
-/// How much of the file is kept in memory, in bytes. It's only ever written, so next to nothing.
-const CACHE: usize = 4 << 20;
+/// How much of the file is kept in memory, in bytes. With too little, big worlds take seconds to save.
+const CACHE: usize = 64 << 20;
 
 pub struct Store(Database);
 
