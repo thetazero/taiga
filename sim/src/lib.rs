@@ -9,6 +9,7 @@ pub mod boats;
 mod body;
 pub mod burrows;
 pub mod caves;
+pub mod chests;
 pub mod chunk;
 pub mod climate;
 mod courses;
@@ -64,6 +65,7 @@ pub mod young;
 pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use boats::Boat;
+pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest};
 pub use chunk::{Chunk, ChunkPos};
 pub use climate::{Season, Weather};
 pub use crops::Crop;
@@ -74,8 +76,8 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
-    ALL_SLOTS, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat, OFF_HAND,
-    ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    ALL_SLOTS, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat,
+    OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
 pub use player::{Input, Player};
@@ -130,6 +132,10 @@ pub struct Sim {
     pub crops: HashMap<IVec3, Crop>,
     /// What's in the crates and on the racks that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,
+    /// The chests that aren't empty.
+    pub chests: HashMap<IVec3, Chest>,
+    /// The one that the player has open. It's closed if they can't reach it anymore.
+    pub open_chest: Option<IVec3>,
     pub sleds: Vec<Sled>,
     /// The line of the fishing rod, while it's cast.
     pub line: Option<Line>,
@@ -205,6 +211,8 @@ impl Sim {
             torches: HashMap::default(),
             crops: HashMap::default(),
             crates: HashMap::default(),
+            chests: HashMap::default(),
+            open_chest: None,
             sleds: Vec::new(),
             line: None,
             boats: Vec::new(),
@@ -243,6 +251,7 @@ impl Sim {
     /// Advance by one `TICK`.
     pub fn tick(&mut self, input: &Input) {
         self.noises.clear();
+        self.tick_chest();
         if self.death.is_some() || self.won {
             self.hold_still();
             self.world.stream(ChunkPos::containing(self.player.pos));
@@ -267,6 +276,7 @@ impl Sim {
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
         self.player.load = self.inventory.load();
         self.player.tick(&self.world, input);
+        self.step_into_boat(input);
         self.tick_sleds();
         self.tick_boats(input);
         self.since_hurt += TICK;

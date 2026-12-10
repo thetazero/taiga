@@ -58,6 +58,8 @@ pub struct Player {
     pub(crate) rise: f32,
     /// Whether they sit in a boat, which moves them.
     pub seated: bool,
+    /// Whether they stand in a boat, or jumped up from it.
+    pub(crate) aboard: bool,
 }
 
 impl Player {
@@ -76,6 +78,7 @@ impl Player {
             fell: 0.0,
             rise: 0.0,
             seated: false,
+            aboard: false,
         }
     }
 
@@ -103,7 +106,7 @@ impl Player {
     }
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
-        !self.seated && world.is_in_water(self.pos + Vec3::Y * 0.4)
+        !self.seated && !self.aboard && world.is_in_water(self.pos + Vec3::Y * 0.4)
     }
 
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
@@ -117,7 +120,7 @@ impl Player {
 
     /// The loose snow under the player's feet, and how many layers it is.
     pub(crate) fn snow_underfoot(&self, world: &World) -> Option<(IVec3, u8)> {
-        world.snow_underfoot(self.pos)
+        if self.aboard { None } else { world.snow_underfoot(self.pos) }
     }
 
     /// How many layers of loose snow they'd land in here.
@@ -157,7 +160,7 @@ impl Player {
         };
         let blend = 1.0 - (-grip * TICK).exp();
         // Wading counts too.
-        let current = world.current(self.pos + Vec3::Y * 0.15);
+        let current = if self.aboard { Vec3::ZERO } else { world.current(self.pos + Vec3::Y * 0.15) };
         let target = direction * speed + current * if swimming { 1.0 } else { 0.6 };
         self.velocity.x += (target.x - self.velocity.x) * blend;
         self.velocity.z += (target.z - self.velocity.z) * blend;
@@ -172,7 +175,7 @@ impl Player {
             self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-MAX_FALL_SPEED);
         }
         // Also where it's too shallow to swim.
-        let wades = || self.on_ground && world.is_in_water(self.pos + Vec3::Y * 0.02);
+        let wades = || self.on_ground && !self.aboard && world.is_in_water(self.pos + Vec3::Y * 0.02);
         if input.jump
             && (swimming || wades())
             && let Some(rise) = self.bank(world, direction)
@@ -182,12 +185,14 @@ impl Player {
         }
 
         let wanted = self.velocity * TICK;
+        // The boat that they stand in isn't in the world, but they can step up from it.
+        let on_deck = self.aboard && self.on_ground && wanted.y <= 0.0;
         self.on_ground = false;
         self.fell = 0.0;
         // Vertical first, so that landing on an edge counts as landing.
         for axis in [1, 0, 2] {
             let mut moved = self.free_distance(world, axis, wanted[axis]);
-            if axis != 1 && moved != wanted[axis] && self.on_ground {
+            if axis != 1 && moved != wanted[axis] && (self.on_ground || on_deck) {
                 moved = self.step_up(world, axis, wanted[axis], moved);
             }
             self.pos[axis] += moved;
@@ -267,7 +272,7 @@ impl Player {
         Body { pos: self.pos, width: WIDTH, height: HEIGHT, sinks: load::sinks(self.load) }
     }
 
-    fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {
+    pub(crate) fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {
         self.body().free_distance(world, axis, distance)
     }
 

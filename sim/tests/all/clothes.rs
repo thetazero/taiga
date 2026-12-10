@@ -177,3 +177,11 @@ fn clothes_are_heard_when_they_wear_out() {
     assert_eq!(heard, 1);
     assert!(!sim.inventory.wears(Item::LeatherCoat));
 }
+
+#[test]
+fn insulation_is_full_in_furs() {
+    let close = |inventory: Inventory, to: f32| assert!((inventory.insulation() - to).abs() < 1e-4);
+    close(Inventory::default(), 0.0);
+    close(dressed(), 2.0 / 3.0);
+    close(dressed_in(FUR_CLOTHES), 1.0);
+}

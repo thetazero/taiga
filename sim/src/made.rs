@@ -6,7 +6,7 @@
 
 use crate::caves::{Cave, Hollow};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
-use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
+use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
 use crate::land::Land;
 use crate::noise::{hash, hash01};
@@ -314,7 +314,7 @@ impl Terrain for Made {
         let on_shore = (0..=2).contains(&(y - self.level(x, z)));
         match ground {
             _ if y < self.level(x, z) => None,
-            _ if chance < 0.06 && self.has_berries(x, z, ground) => Some(Block::BerryBush),
+            _ if chance < self.berries(x, z, ground) => Some(Block::BerryBush),
             _ if wooded && (0.06..0.07).contains(&chance) => Some(Block::Mushroom),
             Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::Mud if chance > 0.985 => {
@@ -327,9 +327,14 @@ impl Terrain for Made {
         }
     }
 
-    fn has_berries(&self, x: i32, z: i32, ground: Block) -> bool {
-        matches!(ground, Block::Grass | Block::Moss | Block::Lichen)
-            && hash01(SALT ^ 0xBE, x.div_euclid(16), z.div_euclid(16)) < 0.2
+    fn berries(&self, x: i32, z: i32, ground: Block) -> f32 {
+        match ground {
+            Block::Grass | Block::Moss | Block::Lichen => {
+                let in_patch = hash01(SALT ^ 0xBE, x.div_euclid(8), z.div_euclid(8)) < 0.01;
+                if in_patch { BERRIES_RICH } else { BERRIES_SPARSE }
+            }
+            _ => 0.0,
+        }
     }
 
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {

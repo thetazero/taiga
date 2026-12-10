@@ -1,4 +1,4 @@
-//! What the player does with their hands: dig, till, pick, place, eat and tend fires.
+//! What the player does with their hands: dig, till, pick, place, eat, grind grain and tend fires.
 
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
@@ -8,6 +8,7 @@ use crate::litter::Litter;
 use crate::noise::hash;
 use crate::shape::Part;
 use crate::sleds::SledPart;
+use crate::sound::Material;
 use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 
@@ -29,8 +30,10 @@ const BREAK_SOUND: f32 = 0.1;
 const SWING: f32 = DIG_SOUND;
 /// Seconds to chop through a tree, per block of its height.
 const FELL_TIME: f32 = 0.3;
-/// How much grain a flatbread takes.
-const GRAIN_PER_BREAD: u32 = 2;
+/// How much flour dough takes, for one flatbread. A grain gives one.
+const FLOUR_PER_DOUGH: u32 = 2;
+/// Seconds between grains ground while the button is held: one to each swing of the arm.
+const GRIND_INTERVAL: f32 = SWING;
 /// The most a campfire holds, in seconds: more than a night.
 pub const MAX_FUEL: f32 = 960.0;
 
@@ -125,10 +128,11 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::Ice => (3.0, Some((Item::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Item::Pick, 2.0))),
         Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
+        Block::Mill => (1.5, Some((Item::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Item::Hatchet, 0.35))),
-        Block::Planks | Block::Window | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),
+        Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
@@ -436,11 +440,12 @@ impl Sim {
             (self.hands.digging, self.hands.progress) = (Some(pos), notch.map_or(0.0, |n| n.progress));
             self.hands.with = tool_in_hand;
         }
-        // A full crate is put on a sled or in a boat, or has to be emptied first.
+        // A full crate is put on a sled or in a boat, or has to be emptied first, as has a chest.
         let is_full = buried == 0 && self.is_full_crate(pos);
         let sled = self.sled_for(pos).filter(|_| is_full);
         let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
-        let stays = is_full && sled.is_none() && boat.is_none();
+        let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
+        let stays = is_full_chest || (is_full && sled.is_none() && boat.is_none());
         let time = match (with, fells) {
             _ if stays => f32::INFINITY,
             (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
@@ -576,6 +581,9 @@ impl Sim {
         if let Some((i, part)) = self.boat_in_reach() {
             return self.use_boat(i, part, pressed);
         }
+        if self.inventory.holds(Item::Flour) && self.looks_at_water() {
+            return self.make_dough(None);
+        }
         if let Some(Target { pos, .. }) = target
             && let Some(block) = self.world.at(pos)
         {
@@ -583,6 +591,13 @@ impl Sim {
             if let Some(to) = block.toggled().filter(|_| self.world.buried(pos) < 8) {
                 if pressed {
                     self.toggle(pos, block, to);
+                }
+                return;
+            }
+            if block == Block::Chest && self.world.buried(pos) < 8 {
+                if pressed {
+                    self.open_chest = Some(pos);
+                    self.block_noise(Sound::Place, block, pos);
                 }
                 return;
             }
@@ -644,19 +659,47 @@ impl Sim {
         }
     }
 
-    /// Cook what's in a slot at a fire, feed the fire with it, or light a torch. Returns whether it's for that.
+    /// Whether water is in reach, in front of anything else.
+    fn looks_at_water(&self) -> bool {
+        let water = self.look(REACH, true).filter(|t| self.world.at(t.pos).is_some_and(Block::is_water));
+        water.is_some()
+    }
+
+    /// Make dough of flour and water: of snow that's melted, if that's given.
+    fn make_dough(&mut self, snow: Option<Item>) {
+        let has_snow = snow.is_none_or(|snow| self.inventory.count(snow) > 0);
+        if has_snow && self.inventory.take(Item::Flour, FLOUR_PER_DOUGH) {
+            if let Some(snow) = snow {
+                self.inventory.take(snow, 1);
+            }
+            self.inventory.add(Item::Dough, 1);
+            self.make_noise(Sound::Place(Material::Water), self.player.eye(1.0));
+        }
+    }
+
+    /// Grind what's in a slot, cook it at a fire, feed the fire with it, or light a torch. Returns whether it's for that.
     fn tend(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
         let Some((item, _)) = self.inventory.slots()[slot] else { return false };
         if let Some(roast) = item.roasted().filter(|_| block.fire() > 0.0) {
-            if pressed && self.inventory.take(item, 1) {
+            // There's a lot of dough to bake.
+            if (pressed || item == Item::Dough) && self.inventory.take(item, 1) {
                 self.inventory.add(roast, 1);
             }
             return true;
         }
-        if block.fire() > 0.0 && item.is_grain() {
-            if pressed && self.inventory.take(item, GRAIN_PER_BREAD) {
-                self.inventory.add(Item::Flatbread, 1);
+        // For as long as the button is held.
+        if block == Block::Mill && item.is_grain() {
+            // Its upper stone has to be out of the snow.
+            if self.world.buried(pos) < 4 && self.inventory.take(item, 1) {
+                self.inventory.add(Item::Flour, 1);
+                self.hands.until_next_use = GRIND_INTERVAL;
+                self.hands.swing = Some(0.0);
+                self.block_noise(Sound::Dig, block, pos);
             }
+            return true;
+        }
+        if block.fire() > 0.0 && item == Item::Flour {
+            self.make_dough(Some(Item::Block(Block::Snow1)));
             return true;
         }
         if let Some(fuel) = item.fuel().filter(|_| block.is_campfire()) {

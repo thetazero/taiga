@@ -116,6 +116,8 @@ blocks! {
     Window = "rawhide window",
     /// To hang food and hides on, to dry or in smoke. That's in `Sim::crates` too.
     Rack = "rack",
+    /// Holds a few of many kinds of things. They're in `Sim::chests`.
+    Chest = "chest",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
@@ -217,6 +219,8 @@ blocks! {
     /// Half of a block of planks, in the lower or the upper half of its cell. The first is also the item.
     Slab = "slab",
     TopSlab = "upper slab",
+    /// Two stones that grind grain into flour.
+    Mill = "hand mill",
 }
 
 /// Logs: upright, along x and along z.
@@ -412,7 +416,7 @@ impl Block {
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
             // Low enough to walk onto.
-            None if matches!(self, Block::Mound | Block::Stump | Block::Slab) => 0.5,
+            None if matches!(self, Block::Mound | Block::Stump | Block::Slab | Block::Mill) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
@@ -507,7 +511,7 @@ impl Block {
 
     /// Whether things can be put in or on it.
     pub fn holds_things(self) -> bool {
-        matches!(self, Block::Crate | Block::Rack)
+        matches!(self, Block::Crate | Block::Rack | Block::Chest)
     }
 
     pub fn is_campfire(self) -> bool {
@@ -574,15 +578,17 @@ impl Block {
             || self.is_open_door()
             || self.is_dug_out()
             || self == Block::Stump
-            || matches!(self, Block::Campfire | Block::Rack)
+            || matches!(self, Block::Campfire | Block::Rack | Block::Mill)
             || self.torch().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, crates
-    /// and racks open, mounds in the open, and ice is clear. How much gets through a window is up to `light.rs`.
+    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds and mills too low, what
+    /// holds things isn't a whole block, mounds in the open, and ice is clear. How much gets through a window is up to
+    /// `light.rs`.
     pub fn blocks_light(self) -> bool {
-        let thin = self.is_dug_out() || self == Block::Stump || self.is_fence() || self.is_thin_log() || self.is_shed();
+        let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
+        let thin = low || self.is_fence() || self.is_thin_log() || self.is_shed();
         self.is_solid() && !thin && self.bed().is_none() && !self.holds_things() && !self.is_ice()
     }
 

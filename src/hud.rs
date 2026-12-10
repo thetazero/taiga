@@ -13,7 +13,8 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
-    ALL_SLOTS, Block, CLOTHES, CLOTHES_FROM, HOTBAR, Inventory, Item, OFF_HAND, ON_CURSOR, SLOTS, Season, Sim,
+    ALL_SLOTS, Block, CHEST_FROM, CHEST_HOLDS, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, HOTBAR, Inventory, Item, OFF_HAND,
+    ON_CURSOR, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -55,6 +56,8 @@ pub struct Open {
     /// In pixels.
     pub cursor: Vec2,
     pub clicks: Clicks,
+    /// Whether it's open because of a chest, as in `Sim::open_chest`, which is there instead of the recipe book.
+    pub chest: bool,
 }
 
 pub type Color = [u8; 4];
@@ -202,7 +205,7 @@ pub fn paint(
     view_proj: &Mat4,
     told: Option<fn(&Sim) -> Option<String>>,
 ) -> Vec<Vertex> {
-    let layout = Layout::new(size);
+    let layout = Layout { chest: sim.open_chest.is_some(), ..Layout::new(size) };
     let mut ui = Painter::new(size);
     if let Screen::Menu(menu) = screen
         && !screen.is_in_world()
@@ -218,8 +221,8 @@ pub fn paint(
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
     } else if is_aiming {
         aim(&mut ui, sim, view_proj);
-        if let Some(text) = told.and_then(|told| told(sim)) {
-            temperature(&mut ui, &text);
+        if let Some(text) = told.and_then(|told| told(sim)).or_else(|| sim.boat_lacks()) {
+            beside_crosshair(&mut ui, &text);
         }
     }
     if let Screen::Map(map) = screen {
@@ -229,12 +232,18 @@ pub fn paint(
     if pain > 0.0 && sim.death.is_none() {
         red_edges(&mut ui, pain);
     }
+    // With what's being dragged where it would go.
+    let moved = open.map(|open| {
+        let now = sim.inventory_and_chest();
+        open.clicks.preview(&now).unwrap_or(now)
+    });
+    let seen = moved.as_ref().unwrap_or(&sim.inventory);
     vitals(&mut ui, sim, pain);
-    worn(&mut ui, sim);
+    pelts(&mut ui, sim);
     time_and_air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if !matches!(screen, Screen::Map(_)) {
-        hotbar(&mut ui, sim, &layout, open, stored.is_none());
+        hotbar(&mut ui, seen, &layout, open, stored.is_none());
     }
     if let Some((block, stored)) = stored {
         describe_stored(&mut ui, &layout, block, stored);
@@ -254,7 +263,7 @@ pub fn paint(
     match screen {
         Screen::Playing | Screen::Map(_) => {}
         Screen::Menu(menu) => menu.paint(&mut ui),
-        Screen::Inventory(open) => inventory(&mut ui, sim, &layout, open),
+        Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
     }
     ui.out
 }
@@ -291,8 +300,8 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
     }
 }
 
-/// How warm what the crosshair is on is, beside it.
-fn temperature(ui: &mut Painter, text: &str) {
+/// Something about what the crosshair is on.
+fn beside_crosshair(ui: &mut Painter, text: &str) {
     let at = (ui.size / 2.0).floor() + Vec2::new(14.0, -4.0);
     ui.boxed(at - 4.0, Vec2::new(text.chars().count() as f32 * LETTER + 8.0, LETTER + 8.0), None, SHADE);
     ui.text(at.x, at.y, text, WHITE);
@@ -428,30 +437,29 @@ fn red_edges(ui: &mut Painter, pain: f32) {
     }
 }
 
-/// What the player wears, above the vitals, and an outline of what they don't.
-fn worn(ui: &mut Painter, sim: &Sim) {
-    let size = Vec2::splat(SLOT - 2.0);
-    for i in CLOTHES_FROM..ALL_SLOTS {
-        let at = Vec2::new(6.0 + (i - CLOTHES_FROM) as f32 * SLOT, ui.size.y - 66.0 - size.y);
-        ui.boxed(at, size, None, SHADE);
-        if sim.inventory.slots()[i].is_some() {
-            stack(ui, &sim.inventory, at, i);
-            continue;
-        }
-        let at = at + Vec2::new(3.0, 3.0);
-        for side in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
-            silhouette(ui, at + side, CLOTHES[i - CLOTHES_FROM], [225, 228, 232, 255]);
-        }
-        silhouette(ui, at, CLOTHES[i - CLOTHES_FROM], [40, 44, 48, 255]);
+/// How much the player's clothes insulate: a row of pelts above the vitals, which the best clothes fill.
+fn pelts(ui: &mut Painter, sim: &Sim) {
+    let count = 9;
+    let filled = sim.inventory.insulation() * count as f32;
+    let top = ui.size.y - 80.0;
+    ui.rect(6.0, top, 136.0, 16.0, SHADE);
+    for i in 0..count {
+        let at = Vec2::new(11.0 + i as f32 * 14.0, top + 2.0);
+        pelt(ui, at, 16, SHAPE, [72, 77, 82, 255]);
+        // In whole pixels of the picture, which has 8.
+        let part = ((filled - i as f32).clamp(0.0, 1.0) * 8.0).round() as u8 * 2;
+        pelt(ui, at, part, 1, WHITE);
     }
 }
 
-/// An item's shape, in one color.
-fn silhouette(ui: &mut Painter, at: Vec2, item: Item, color: Color) {
-    let first = ui.out.len();
-    ui.item(at, 18.0, item, [255; 3]);
+/// The left of a pelt, of 16 parts.
+fn pelt(ui: &mut Painter, at: Vec2, parts: u8, kind: u8, color: Color) {
+    let size = 12.0;
+    let layer = crate::textures::icon(Item::Leather);
+    ui.boxed(at, Vec2::new(size * f32::from(parts) / 16.0, size), Some(layer), color);
+    let first = ui.out.len() - 4;
     for vertex in &mut ui.out[first..] {
-        (vertex.tex[3], vertex.color) = (SHAPE, color);
+        (vertex.tex[0], vertex.tex[3]) = (vertex.tex[0].min(parts), kind);
     }
 }
 
@@ -523,15 +531,18 @@ pub struct Layout {
     /// Pixels per unit.
     pub scale: f32,
     pub size: Vec2,
+    /// Whether a chest is open.
+    pub chest: bool,
 }
 
 impl Layout {
     pub fn new(window: (u32, u32)) -> Self {
         let scale = scale(window);
-        Self { scale, size: Vec2::new(window.0 as f32, window.1 as f32) / scale }
+        Self { scale, size: Vec2::new(window.0 as f32, window.1 as f32) / scale, chest: false }
     }
 
-    /// The top left of a slot: the off-hand and the hotbar at the bottom of the screen, and the rest in rows above it, with clothes beside those.
+    /// The top left of a slot: the off-hand and the hotbar at the bottom of the screen, and the rest in rows above it, with clothes beside
+    /// those, and a chest above.
     pub fn slot(&self, i: usize) -> Vec2 {
         // In the middle, but clear of the vitals, with the off-hand in between.
         let off_hand = SLOT + 8.0;
@@ -539,6 +550,10 @@ impl Layout {
         let hotbar = self.size.y - SLOT - 6.0;
         if i == OFF_HAND {
             return Vec2::new(left - off_hand, hotbar);
+        }
+        if let Some(i) = i.checked_sub(CHEST_FROM) {
+            let (column, up) = ((i % HOTBAR) as f32, (CHEST_SLOTS / HOTBAR - i / HOTBAR) as f32);
+            return self.slot(HOTBAR) + Vec2::new(column * SLOT, -PANEL_TOP - 10.0 - up * SLOT);
         }
         if i >= CLOTHES_FROM {
             // Clear of the vitals too.
@@ -554,7 +569,8 @@ impl Layout {
 
     /// The slot at a pixel.
     pub fn slot_at(&self, pixel: Vec2) -> Option<usize> {
-        (0..ALL_SLOTS).find(|&i| is_in(pixel / self.scale, self.slot(i), Vec2::splat(SLOT)))
+        let chest = if self.chest { CHEST_FROM..CHEST_FROM + CHEST_SLOTS } else { 0..0 };
+        (0..ALL_SLOTS).chain(chest).find(|&i| is_in(pixel / self.scale, self.slot(i), Vec2::splat(SLOT)))
     }
 }
 
@@ -631,6 +647,9 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
 
 /// What's in a slot.
 fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
+    if let Some(i) = slot.checked_sub(CHEST_FROM) {
+        return inventory.chest().into_iter().for_each(|chest| stack(ui, chest, at, i));
+    }
     let Some((item, count)) = inventory.slots()[slot] else { return };
     // How much is left of a tool, 0 to 1.
     let condition = inventory.condition_in(slot);
@@ -676,9 +695,9 @@ pub fn tip(ui: &mut Painter, layout: &Layout, cursor: Vec2, size: Vec2) -> Vec2 
     at
 }
 
-fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Open>) {
+fn slot(ui: &mut Painter, seen: &Inventory, layout: &Layout, i: usize, open: Option<&Open>) {
     let at = layout.slot(i);
-    let selected = i == sim.inventory.selected();
+    let selected = i == seen.selected();
     if selected {
         ui.rect(at.x - 1.0, at.y - 1.0, SLOT, SLOT, YELLOW);
     }
@@ -690,50 +709,68 @@ fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Op
         _ => SHADE,
     };
     ui.rect(at.x, at.y, SLOT - 2.0, SLOT - 2.0, color);
-    if i >= CLOTHES_FROM && sim.inventory.slots()[i].is_none() {
+    if (CLOTHES_FROM..ALL_SLOTS).contains(&i) && seen.at(i).is_none() {
         // What goes there.
         ui.item(at + Vec2::new(3.0, 1.0), 18.0, CLOTHES[i - CLOTHES_FROM], [75; 3]);
     }
-    match open.and_then(|o| o.clicks.preview(&sim.inventory)) {
-        Some(after) => stack(ui, &after, at, i),
-        None => stack(ui, &sim.inventory, at, i),
-    }
+    stack(ui, seen, at, i);
 }
 
-fn hotbar(ui: &mut Painter, sim: &Sim, layout: &Layout, open: Option<&Open>, name_held: bool) {
+fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Open>, name_held: bool) {
     for i in 0..HOTBAR {
-        slot(ui, sim, layout, i, open);
+        slot(ui, seen, layout, i, open);
     }
-    if open.is_some() || sim.inventory.off_hand().is_some() {
-        slot(ui, sim, layout, OFF_HAND, open);
+    if open.is_some() || seen.off_hand().is_some() {
+        slot(ui, seen, layout, OFF_HAND, open);
     }
-    if let (Some(item), None) = (sim.inventory.held().filter(|_| name_held), open) {
-        label(ui, layout.slot(sim.inventory.selected()), item.name());
+    if let (Some(item), None) = (seen.held().filter(|_| name_held), open) {
+        label(ui, layout.slot(seen.selected()), item.name());
     }
 }
 
-/// The recipe book, the slots above the hotbar, and what's being moved.
-fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
-    let pointed_at = open.book.at(layout, open.cursor).filter(|_| sim.inventory.on_cursor().is_none());
-    open.book.paint(ui, sim, layout, pointed_at);
+/// What's in the open chest, and how heavy that is.
+fn chest(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
+    let Some(chest) = seen.chest() else { return };
+    let first = layout.slot(CHEST_FROM);
+    let size = Vec2::new(HOTBAR as f32, (CHEST_SLOTS / HOTBAR) as f32) * SLOT + Vec2::new(10.0, 24.0);
+    ui.boxed(first - Vec2::new(6.0, PANEL_TOP), size, None, PANEL);
+    ui.text(first.x, first.y - 13.0, "Chest", WHITE);
+    let right = first.x + HOTBAR as f32 * SLOT - 2.0;
+    let filled = (chest.weight() / CHEST_HOLDS).min(1.0);
+    let color = if filled > 0.99 { RED } else { GRAY };
+    ui.text(right - AGE_BAR.x - 6.0 - 6.0 * LETTER, first.y - 13.0, "Weight", WHITE);
+    bar(ui, Vec2::new(right - AGE_BAR.x, first.y - 12.0), filled, color);
+    for i in CHEST_FROM..CHEST_FROM + CHEST_SLOTS {
+        slot(ui, seen, layout, i, Some(open));
+    }
+}
+
+/// The recipe book or the open chest, the slots above the hotbar, and what's being moved.
+fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, open: &Open) {
+    let is_free = sim.inventory.on_cursor().is_none();
+    let pointed_at = open.book.at(layout, open.cursor).filter(|_| is_free && !layout.chest);
+    if layout.chest {
+        chest(ui, seen, layout, open);
+    } else {
+        open.book.paint(ui, sim, layout, pointed_at);
+    }
     let first = layout.slot(HOTBAR);
     let size = Vec2::new(HOTBAR as f32, (SLOTS / HOTBAR - 1) as f32) * SLOT + Vec2::new(10.0, 24.0);
     ui.boxed(first - Vec2::new(6.0, PANEL_TOP), size, None, PANEL);
     ui.text(first.x, first.y - 13.0, "Inventory", WHITE);
     for i in HOTBAR..SLOTS {
-        slot(ui, sim, layout, i, Some(open));
+        slot(ui, seen, layout, i, Some(open));
     }
-    clothes(ui, sim, layout, open);
-    let slots = sim.inventory.slots();
+    clothes(ui, seen, layout, open);
     if sim.inventory.on_cursor().is_some() {
         // The cursor is on the middle of its picture.
         let at = (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0);
-        let after = open.clicks.preview(&sim.inventory);
-        stack(ui, after.as_ref().unwrap_or(&sim.inventory), at, ON_CURSOR);
+        stack(ui, seen, at, ON_CURSOR);
     } else if let Some(i) = layout.slot_at(open.cursor)
-        && let Some((item, _)) = slots[i]
+        && let Some((item, _)) = seen.at(i)
     {
-        let ages = sim.inventory.ages(item);
+        let holder = seen.chest().filter(|_| i >= CHEST_FROM).unwrap_or(seen);
+        let ages = holder.ages(item);
         let width = (item.name().len() as f32 * LETTER).max(ages_width(ages));
         let size = Vec2::new(width + 12.0, 20.0 + ages.len() as f32 * AGE);
         let at = tip(ui, layout, open.cursor, size);
@@ -745,17 +782,17 @@ fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
 }
 
 /// The player, and the slots of what they wear.
-fn clothes(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
+fn clothes(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
     const FIGURE: Vec2 = Vec2::new(60.0, CLOTHES.len() as f32 * SLOT);
     let first = layout.slot(CLOTHES_FROM);
     let corner = first - Vec2::new(FIGURE.x, 0.0);
     ui.boxed(corner - Vec2::new(0.0, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 10.0), None, PANEL);
     let turn = Mat3::from_rotation_x(0.15) * Mat3::from_rotation_y(-0.4);
-    for faces in [figure::faces(&sim.inventory), figure::eyes()] {
+    for faces in [figure::faces(seen), figure::eyes()] {
         ui.solid(&faces, corner + FIGURE / 2.0, turn, 50.0, [255; 3]);
     }
     for i in CLOTHES_FROM..ALL_SLOTS {
-        slot(ui, sim, layout, i, Some(open));
+        slot(ui, seen, layout, i, Some(open));
     }
 }
 
@@ -766,9 +803,9 @@ mod tests {
     #[test]
     fn the_cursor_finds_what_is_drawn() {
         for size in [(1280, 720), (1600, 900), (560, 400), (3840, 2160)] {
-            let layout = Layout::new(size);
+            let layout = Layout { chest: true, ..Layout::new(size) };
             let pixel = |p: Vec2| (p + 5.0) * layout.scale;
-            for i in 0..ALL_SLOTS {
+            for i in (0..ALL_SLOTS).chain(CHEST_FROM..CHEST_FROM + CHEST_SLOTS) {
                 assert_eq!(layout.slot_at(pixel(layout.slot(i))), Some(i));
                 assert!(is_in(layout.slot(i) + SLOT, Vec2::ZERO, layout.size), "{size:?}");
             }

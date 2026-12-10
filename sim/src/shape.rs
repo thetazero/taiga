@@ -102,9 +102,10 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_slab() => vec![slab(block)],
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         Block::Stump => stump(),
+        Block::Mill => mill(),
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
         // Its corners. The boards between them are a bit further in.
-        Block::Crate => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
+        Block::Crate | Block::Chest => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
         _ if block.is_door() => door(block, next),
@@ -317,6 +318,24 @@ fn stump() -> Vec<Part> {
         Part::new(Vec3::new(0.5 - wide, 0.0, 0.5 - wide), Vec3::new(0.5 + wide, high, 0.5 + wide))
     };
     steps.map(part).to_vec()
+}
+
+/// Two round stones on top of each other, with a hole for the grain and a handle: two parts of each stone, and one of
+/// each of the others.
+pub fn mill() -> Vec<Part> {
+    let part = |x: f32, z: f32, from: f32, to: f32| {
+        Part::new(Vec3::new(0.5 - x, from, 0.5 - z), Vec3::new(0.5 + x, to, 0.5 + z))
+    };
+    let handle = part(0.03, 0.03, 0.41, 0.64).moved(Vec3::X * 0.2);
+    vec![
+        // Not quite as high as each other, which would flicker.
+        part(0.44, 0.3, 0.0, 0.22),
+        part(0.3, 0.44, 0.0, 0.215),
+        part(0.34, 0.23, 0.22, 0.42),
+        part(0.23, 0.34, 0.22, 0.415),
+        part(0.07, 0.07, 0.4, 0.425),
+        handle,
+    ]
 }
 
 /// A bowl of twigs: its bottom, and a rim without corners.

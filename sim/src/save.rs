@@ -3,6 +3,7 @@
 use crate::animals::{Animal, KILLED_BY_BEAR, KILLED_BY_WOLVES, Kind};
 use crate::boats::{Boat, Dragged, Fitting, Hull, Section, WIDEST};
 use crate::burrows::Burrow;
+use crate::chests::CHEST_SLOTS;
 use crate::chunk::SIZE;
 use crate::climate::YEAR;
 use crate::drops::Drop;
@@ -101,6 +102,21 @@ impl Sim {
                 line(format_args!("hung {} {} {} {} {covered}", p.x, p.y, p.z, s.dried));
             }
         }
+        for (p, chest) in &self.chests {
+            let (at, items) = (format!("{} {} {}", p.x, p.y, p.z), &chest.items);
+            for (i, (item, count)) in items.slots().iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
+                line(format_args!("chest_slot {at} {i} {count} {}", item.name()));
+            }
+            for (i, uses) in items.worn().iter().enumerate().filter(|(_, uses)| **uses > 0) {
+                line(format_args!("chest_worn {at} {i} {uses}"));
+            }
+            for (item, b) in items.old_food() {
+                line(format_args!("chest_old {at} {} {} {}", b.rot, b.count, item.name()));
+            }
+            if let Some(room) = chest.room {
+                line(format_args!("chest_room {at} {room}"));
+            }
+        }
         for s in &self.sleds {
             let p = s.pos;
             line(format_args!("sled {} {} {} {} {}", p.x, p.y, p.z, s.yaw, u8::from(s.pulled)));
@@ -149,6 +165,9 @@ impl Sim {
         for d in &self.drops {
             let (p, b, name) = (d.pos, d.batch, d.item.name());
             line(format_args!("dropped {} {} {} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
+            if d.age > 0.0 {
+                line(format_args!("dropped_age {}", d.age));
+            }
             if d.worn > 0 {
                 line(format_args!("dropped_worn {}", d.worn));
             }
@@ -542,6 +561,28 @@ impl Sim {
                 stored.dried = Some(dried).filter(|d| (0.0..=1.0).contains(d))?;
                 stored.hung = Some(if covered > 0.0 { Hung::UnderRoof } else { Hung::InTheOpen });
             }
+            "chest_slot" => {
+                let (p, rest) = place(rest)?;
+                let [slot, count, name] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
+                let slot = slot.parse().ok().filter(|&i| i < CHEST_SLOTS)?;
+                let (item, count) = (Item::named(name)?, count.parse().ok().filter(|&n| n > 0)?);
+                return self.chests.entry(p).or_default().items.put(slot, item, count).then_some(());
+            }
+            "chest_worn" => {
+                let (p, rest) = place(rest)?;
+                let (slot, uses) = rest.split_once(' ')?;
+                let items = &mut self.chests.get_mut(&p)?.items;
+                return items.set_worn_in(slot.parse().ok()?, uses.parse().ok()?).then_some(());
+            }
+            "chest_old" => {
+                let (p, rest) = place(rest)?;
+                let (batch, item) = batch(&rest)?;
+                return self.chests.get_mut(&p)?.items.set_old(item, batch).then_some(());
+            }
+            "chest_room" => {
+                let (p, room) = place(rest)?;
+                self.chests.get_mut(&p)?.room = Some(*numbers(&room)?.first()?);
+            }
             "sled" => {
                 let [x, y, z, yaw, pulled] = numbers(rest)?[..] else { return None };
                 let sled = Sled::at(Vec3::new(x, y, z), yaw);
@@ -641,6 +682,9 @@ impl Sim {
                 let drop = self.drops.last_mut()?;
                 let durability = drop.item.durability()?;
                 drop.worn = rest.parse().ok().filter(|&n| n < durability)?;
+            }
+            "dropped_age" => {
+                self.drops.last_mut()?.age = rest.parse().ok().filter(|age: &f32| age.is_finite())?;
             }
             "dropped_points" => {
                 let [x, y, z] = numbers(rest)?[..] else { return None };

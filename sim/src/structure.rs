@@ -70,11 +70,13 @@ impl Block {
             _ if self.is_ice() => (0.9, 8.0),
             Lodge | Branches => (0.6, 22.0),
             Stump => (0.4, 15.0),
+            // What its stones are chipped out of weighs twice as much.
+            Mill => (2.6, 15.0),
             _ if self.is_thin_log() => (0.4, 15.0),
             _ if self.is_log() => (1.2, 40.0),
             _ if self.is_leaves() => (0.05, 8.0),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
-            Window | Crate => (0.5, 10.0),
+            Window | Crate | Chest => (0.5, 10.0),
             _ if self.is_door() || self.bed().is_some() => (0.5, 10.0),
             // Dirt, and what grows on it.
             _ => (1.6, 7.0),
@@ -671,9 +673,11 @@ impl Sim {
         self.tick_falling_blocks()
     }
 
-    /// What's put in crates weighs on what holds them.
+    /// What's put in crates and chests weighs on what holds them.
     fn weigh_stored(&mut self) {
-        let stored: HashMap<_, _> = self.crates.iter().map(|(&p, s)| (p, s.weight())).collect();
+        let stored = self.crates.iter().map(|(&p, s)| (p, s.weight()));
+        let chests = self.chests.iter().map(|(&p, c)| (p, c.items.weight()));
+        let stored: HashMap<_, _> = stored.chain(chests).collect();
         let before = std::mem::replace(&mut self.world.stored, stored);
         let stored = &self.world.stored;
         let changed = before.keys().chain(stored.keys()).filter(|p| before.get(p) != stored.get(p));

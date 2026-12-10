@@ -103,11 +103,11 @@ impl Material {
             Block::Water => Material::Water,
             Block::ThinIce | Block::Ice | Block::ThickIce => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
-            Block::Stone | Block::RockSalt | Block::Gravel | Block::Pebbles => Material::Stone,
+            Block::Stone | Block::RockSalt | Block::Gravel | Block::Pebbles | Block::Mill => Material::Stone,
             _ if block.is_spring() => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
-            Block::Gate | Block::OpenGate | Block::Crate | Block::Rack => Material::Wood,
+            Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest => Material::Wood,
             _ if block.is_door() || block.is_log() || block.is_campfire() || block.bed().is_some() => Material::Wood,
             _ if block.torch().is_some() || block.is_cut() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
@@ -203,7 +203,8 @@ impl Sim {
         if !self.player.on_ground && !in_water {
             return;
         }
-        let Some(material) = Material::underfoot(&self.world, at) else { return };
+        let aboard = self.player.aboard.then_some(Material::Wood);
+        let Some(material) = aboard.or_else(|| Material::underfoot(&self.world, at)) else { return };
         if falling > HEARD_FALL && !in_water {
             self.stride = 0.0;
             return self.make_noise(Sound::Land(material), at);

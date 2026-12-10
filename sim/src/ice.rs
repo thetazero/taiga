@@ -320,7 +320,8 @@ impl Sim {
     pub(crate) fn fall_through_ice(&mut self) {
         let moves = |s: &&Sled| s.falling > 1.0 || (s.pos - s.previous_pos).with_y(0.0) != Vec3::ZERO;
         let sleds = self.sleds.iter().filter(moves).map(Sled::body);
-        let bodies: Vec<_> = sleds.chain((!self.player.seated).then(|| self.player.body())).collect();
+        let bodies: Vec<_> =
+            sleds.chain((!self.player.seated && !self.player.aboard).then(|| self.player.body())).collect();
         for body in bodies {
             let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
             for p in surface_under(&self.world, &body) {
@@ -339,7 +340,7 @@ impl Sim {
     pub(crate) fn strain_ice(&mut self) {
         let Player { previous_pos, load, on_ground, .. } = self.player;
         let sleds = self.sleds.iter().filter(|s| s.on_ground).map(|s| (s.body(), s.previous_pos, s.load()));
-        let player = on_ground.then(|| (self.player.body(), previous_pos, load));
+        let player = (on_ground && !self.player.aboard).then(|| (self.player.body(), previous_pos, load));
         let resting: Vec<_> = sleds.chain(player).collect();
         for (body, previous_pos, load) in resting {
             self.strain_under(&body, previous_pos, load);
