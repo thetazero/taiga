@@ -831,21 +831,12 @@ fn saves_and_loads() {
     wait(&mut sim, 2.0);
     let save = sim.save();
     let mut loaded = common::load(&save, 3).unwrap();
-    let sorted = |s: &str| {
-        let mut lines: Vec<_> = s.lines().map(String::from).collect();
-        lines.sort();
-        lines
-    };
-    assert_eq!(sorted(&save), sorted(&loaded.save()));
+    assert_eq!(save.lines(), loaded.save().lines());
     let warm = sim.heat.felt();
     wait(&mut loaded, 0.1);
     assert!((loaded.heat.felt() - warm).abs() < 1.0);
     assert_eq!(loaded.player.pos, sim.player.pos);
     assert_eq!(loaded.heat.room().unwrap().fires.len(), 1);
-
-    for broken in ["", "taiga 1\nseed 1\nnonsense\nend\n", save.trim_end().strip_suffix("end").unwrap()] {
-        assert!(common::load(broken, 3).is_err());
-    }
 }
 
 /// What the player changed is still there after they've been far away.

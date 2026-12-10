@@ -515,11 +515,11 @@ fn dying_changes_only_the_player() {
     sim.vitals.health = 0.0;
     sim.tick(&Input::default());
     let saved = |sim: &Sim| {
-        let player = ["player", "falling", "vitals", "dead"];
-        let mut lines: Vec<_> = sim.save().lines().map(String::from).collect();
-        lines.retain(|l| !player.iter().any(|p| l.starts_with(p)));
-        lines.sort();
-        lines
+        let mut save = sim.save();
+        let state = &mut save.state;
+        (state.pos, state.yaw, state.pitch, state.falling) = (Vec3::ZERO, 0.0, 0.0, 0.0);
+        (state.health, state.warmth, state.food, state.death) = (0.0, 0.0, 0.0, None);
+        save.lines()
     };
     let before = saved(&sim);
     sim.respawn();

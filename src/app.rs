@@ -8,11 +8,11 @@ use crate::map::Map;
 use crate::menu::{Action, Menu, Page};
 use crate::render::{Camera, Renderer};
 use crate::settings::{self, Settings};
-use crate::worlds;
+use crate::worlds::{self, Saver};
 use crate::{LOAD_RADIUS, SEED};
 use glam::Vec2;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use taiga_sim::{ChunkPos, HOTBAR, Input, Land, OFF_HAND, Sim, TICK};
@@ -41,7 +41,7 @@ pub fn run() {
         settings,
         saved_settings: settings,
         sim: Sim::new(SEED, LOAD_RADIUS),
-        file: None,
+        saver: None,
         audio: Audio::new(),
         screen: None,
         keys: HashSet::new(),
@@ -58,6 +58,12 @@ pub fn run() {
     event_loop.run_app(&mut app).expect("the window failed");
 }
 
+fn couldnt_save(error: String) -> String {
+    let error = format!("Couldn't save: {error}");
+    eprintln!("{error}");
+    error
+}
+
 struct Screen {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -71,8 +77,8 @@ struct App {
     saved_settings: Settings,
     /// What's being played, or just the view behind the main menu.
     sim: Sim,
-    /// Where to save what's being played.
-    file: Option<PathBuf>,
+    /// Saves what's being played.
+    saver: Option<Saver>,
     audio: Audio,
     screen: Option<Screen>,
     keys: HashSet<KeyCode>,
@@ -189,8 +195,8 @@ impl App {
             menu.release();
             return;
         }
-        let saved = self.save();
-        self.show(Page::Paused, saved.err());
+        self.save();
+        self.show(Page::Paused, None);
     }
 
     /// Open a page of the menu.
@@ -236,20 +242,21 @@ impl App {
             }
             Action::Create(seed) => {
                 let file = worlds::unused(Path::new(worlds::FOLDER));
-                self.enter(Sim::new(seed, LOAD_RADIUS), file);
+                self.enter(Sim::new(seed, LOAD_RADIUS), Saver::new(file, None));
                 // It's a saved world from the start. If it can't be, better to know before playing it.
-                if self.save().is_err() {
+                if let Err(error) = self.finish_saving() {
                     self.pause();
+                    self.show(Page::Paused, Some(error));
                 }
             }
-            Action::Load(file) => match worlds::load(&file, LOAD_RADIUS) {
-                Ok(sim) => self.enter(sim, file),
+            Action::Load(file) => match worlds::open(&file, LOAD_RADIUS) {
+                Ok((sim, saver)) => self.enter(sim, saver),
                 Err(error) => self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display()))),
             },
             Action::Resume => self.play(),
-            Action::Leave => match self.save() {
+            Action::Leave => match self.finish_saving() {
                 Ok(()) => {
-                    self.file = None;
+                    self.saver = None;
                     if let Some(screen) = &mut self.screen {
                         screen.renderer.see_plainly();
                     }
@@ -261,10 +268,10 @@ impl App {
         }
     }
 
-    /// Start playing a world, saved in this file.
-    fn enter(&mut self, sim: Sim, file: PathBuf) {
+    /// Start playing a world.
+    fn enter(&mut self, sim: Sim, saver: Saver) {
         self.sim = sim;
-        self.file = Some(file);
+        self.saver = Some(saver);
         self.last_save = Instant::now();
         self.unsimulated = 0.0;
         self.last_frame = Instant::now();
@@ -308,15 +315,31 @@ impl App {
         Some(hud::Layout { chest: self.sim.open_chest.is_some(), ..layout })
     }
 
-    /// Save what's being played, if anything is.
-    fn save(&mut self) -> Result<(), String> {
+    /// Save what's being played, if anything is. That goes on in the background.
+    fn save(&mut self) {
         self.last_save = Instant::now();
-        let Some(file) = &self.file else { return Ok(()) };
-        worlds::save(file, &self.sim).map_err(|error| {
-            let error = format!("Couldn't save: {error}");
-            eprintln!("{error}");
-            error
-        })
+        if let Some(saver) = &mut self.saver {
+            saver.start(&mut self.sim);
+        }
+    }
+
+    /// The same, but wait for it.
+    fn finish_saving(&mut self) -> Result<(), String> {
+        let Some(saver) = &mut self.saver else { return Ok(()) };
+        saver.finish(&mut self.sim).map_err(couldnt_save)
+    }
+
+    /// See how saving in the background is going.
+    fn watch_saving(&mut self) {
+        let saved = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim));
+        let Some(Err(error)) = saved else { return };
+        let error = couldnt_save(error);
+        // Otherwise, pausing or leaving will say so.
+        if let hud::Screen::Menu(menu) = &mut self.mode
+            && menu.page() == Page::Paused
+        {
+            menu.error = Some(error);
+        }
     }
 
     /// Down the recipes, right along the hotbar, or out of the map.
@@ -523,7 +546,7 @@ impl App {
         // After a long stall, pick up from where it was instead of catching up.
         let passed = (now - self.last_frame).as_secs_f32().min(0.1);
         self.unsimulated += passed;
-        if self.file.is_none() {
+        if self.saver.is_none() {
             self.sim.player.look(passed * MENU_TURN, 0.0);
         }
         if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
@@ -558,9 +581,9 @@ impl App {
             _ => {}
         }
         self.audio.update(&self.sim, if in_menu { 0.0 } else { self.settings.volume() });
+        self.watch_saving();
         if !in_menu && self.last_save.elapsed() > SAVE_INTERVAL {
-            // If it can't be, pausing or leaving will say so.
-            let _ = self.save();
+            self.save();
         }
         let layout = self.layout();
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
@@ -569,7 +592,7 @@ impl App {
         if let Some(screen) = &mut self.screen {
             if let hud::Screen::Map(map) = &mut self.mode {
                 screen.renderer.update_map(map, self.sim.time);
-            } else if self.file.is_some() {
+            } else if self.saver.is_some() {
                 screen.renderer.prepare_map(self.sim.player.pos, self.sim.time);
             }
             screen.draw(&self.sim, &mut self.mode, self.unsimulated / TICK);
@@ -732,7 +755,7 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         // It has printed what went wrong, if anything did.
-        let _ = self.save();
+        let _ = self.finish_saving();
         self.save_settings();
     }
 

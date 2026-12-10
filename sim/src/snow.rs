@@ -208,7 +208,7 @@ impl World {
         };
         let pos = ChunkPos::of_block(p.x, p.z);
         if layers > 0 {
-            self.buried.entry(pos).or_default().insert(p, layers);
+            self.buried.or_default(pos).insert(p, layers);
         } else if let Some(chunk) = self.buried.get_mut(&pos) {
             chunk.remove(&p);
         }
@@ -495,11 +495,6 @@ impl World {
         if self.caught_up.remove(&pos) {
             self.snowed.insert(pos, self.time);
         }
-    }
-
-    /// When a chunk last had the snow it should have, if ever.
-    pub(crate) fn snowed(&self, pos: ChunkPos) -> Option<f64> {
-        if self.is_snowed(pos) { Some(self.time) } else { self.snowed.get(&pos).copied() }
     }
 
     /// Loaded chunks that don't have the snow they should, but can get it now.

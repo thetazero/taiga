@@ -210,29 +210,26 @@ impl Sim {
 
         let world = &mut self.world;
         world.unload_far(self.player.pos);
-        window.move_maps(&mut world.changes);
-        window.move_maps(&mut world.buried);
-        window.move_maps(&mut world.fills);
+        let to = |pos: ChunkPos| pos.moved(window);
+        world.changes.turn(to, |changes| window.move_map(changes));
+        world.buried.turn(to, |buried| window.move_map(buried));
+        world.fills.turn(to, |fills| window.move_map(fills));
+        world.cut_grass.turn(to, |cut| window.move_map(cut));
+        world.snowed.turn(to, |_| {});
+        world.waters.turn(to, |_| {});
+        world.tended.turn(to, |_| {});
+        world.growing.turn(to, |all| all.iter_mut().for_each(|g| g.ground = g.ground.moved(window)));
+        world.forage.taken.turn(to, |taken| window.move_set(taken));
         window.move_maps(&mut world.beavers_work);
         window.move_maps(&mut world.grown_blocks);
         window.move_map(&mut world.grown);
-        window.move_map(&mut world.cut_grass);
-        window.move_map(&mut world.snowed);
-        window.move_map(&mut world.waters);
         window.move_map(&mut world.melting);
         window.move_map(&mut world.notches);
         window.move_map(&mut world.stored);
         window.move_map(&mut world.air_over_water);
-        window.move_map(&mut world.tended);
         window.move_set(&mut world.unsurveyed);
         window.move_set(&mut world.disturbed);
         window.move_set(&mut world.unsettled);
-        world.growing.values_mut().flatten().for_each(|g| g.ground = g.ground.moved(window));
-        window.move_map(&mut world.growing);
-        for taken in world.forage.taken.values_mut() {
-            window.move_set(taken);
-        }
-        window.move_map(&mut world.forage.taken);
         window.move_map(&mut world.forage.bitten);
         world.forage.left_behind.iter_mut().for_each(|(p, _)| *p = p.moved(window));
         if world.courses.altered.iter().any(|c| c.moved(window) != *c) {
@@ -347,7 +344,7 @@ mod tests {
         // Once it's been made too.
         let pos = ChunkPos::of_block(HALF + 3, 10);
         land.make(pos);
-        assert!(land.has(wrap_chunk(pos)) && land.to_write(None).2.0 == 1);
+        assert!(land.has(wrap_chunk(pos)) && land.take_unsaved(true).len() == 1);
         assert!(land.generated_trees(pos).iter().all(|t| ChunkPos::of_block(t.x, t.z) == pos));
         assert_eq!(land.top(HALF + 5, 12), land.top(5 - HALF, 12));
     }
@@ -384,10 +381,10 @@ mod tests {
 
     /// A save, in no order.
     fn lines(sim: &Sim) -> Vec<String> {
+        let mut save = sim.save();
         // What isn't anywhere.
-        let mut lines: Vec<_> = sim.save().lines().filter(|l| !l.starts_with("player")).map(String::from).collect();
-        lines.sort();
-        lines
+        (save.state.pos, save.state.bed) = (Vec3::ZERO, None);
+        save.lines()
     }
 
     #[test]
@@ -400,7 +397,7 @@ mod tests {
             kinds.dedup();
             kinds
         };
-        for kind in ["area", "roamer", "block", "fire", "bed", "waypoint", "died", "sled", "altered", "caught_up"] {
+        for kind in ["areas", "roamers", "chunk", "fires", "waypoints", "deaths", "sleds", "altered"] {
             assert!(kinds(&sim).contains(&kind.to_string()), "{kind}");
         }
         let before = lines(&sim);
@@ -420,7 +417,7 @@ mod tests {
             assert!(sim.bed.is_some_and(|b| b.as_vec3().distance(p) < 50.0));
             assert!(sim.sleds[0].pos.distance(p) < 50.0 && sim.fires.keys().all(|f| f.as_vec3().distance(p) < 50.0));
             let far: Vec<_> = lines(&sim).into_iter().filter(|l| before.contains(l)).collect();
-            for kind in ["area", "block", "bed", "waypoint", "died", "sled", "fire", "altered", "caught_up", "burrow"] {
+            for kind in ["areas", "waypoints", "deaths", "sleds", "fires", "altered", "burrows"] {
                 assert!(!far.iter().any(|l| l.split(' ').next() == Some(kind)), "{kind} stayed: {far:?}");
             }
             moved(&mut sim, -by);
@@ -428,7 +425,7 @@ mod tests {
         assert_eq!(sim.player.pos, start);
         // And nothing is lost on the way. Where animals are is rounded.
         assert_eq!(before.len(), lines(&sim).len());
-        let same = |l: &&String| !l.starts_with("roamer") && !l.starts_with("animal") && !l.starts_with("nest");
+        let same = |l: &&String| !["roamers", "animals", "nests"].iter().any(|kind| l.starts_with(kind));
         assert!(before.iter().filter(same).eq(lines(&sim).iter().filter(same)));
     }
 
