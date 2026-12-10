@@ -59,6 +59,7 @@ impl Block {
         let stands = (self.is_solid() && self != Mound) || self.is_open_door() || self == OpenGate;
         stands.then(|| match self {
             Stone | SmallSpring | Spring | LargeSpring => (2.6, 100.0),
+            _ if self.is_ore() => (2.6, 100.0),
             RockSalt => (2.2, 60.0),
             Gravel => (1.8, 5.0),
             Mud | Clay => (1.6, 15.0),
@@ -76,7 +77,7 @@ impl Block {
             _ if self.is_log() => (1.2, 40.0),
             _ if self.is_leaves() => (0.05, 8.0),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
-            Window | Crate | Chest => (0.5, 10.0),
+            Window | Crate | Chest | Bellows => (0.5, 10.0),
             _ if self.is_door() || self.bed().is_some() => (0.5, 10.0),
             // Dirt, and what grows on it.
             _ => (1.6, 7.0),
@@ -99,7 +100,7 @@ impl Block {
         match self {
             Grass | Needles | Moss | Lichen | Soil => Some(Dirt),
             Dirt | Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
-            _ if self.is_spring() => Some(self),
+            _ if self.is_spring() || self.is_ore() => Some(self),
             _ => None,
         }
     }

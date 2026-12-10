@@ -19,7 +19,6 @@ fn settle(sim: &mut Sim) {
         run(sim, 5.0);
         while !sim.world.is_settled() {
             tick(sim);
-            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
     // The map is told after a while.

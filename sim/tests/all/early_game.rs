@@ -16,7 +16,6 @@ fn start() -> Sim {
     sim.collapses = false;
     run(&mut sim, 1, &IDLE);
     while !sim.world.is_settled() {
-        std::thread::sleep(std::time::Duration::from_millis(1));
         run(&mut sim, 1, &IDLE);
     }
     run(&mut sim, 60, &IDLE);

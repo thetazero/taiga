@@ -108,7 +108,7 @@ impl Drop {
         self.age += TICK;
         self.come_out(world);
         let cell = self.pos.floor().as_ivec3();
-        let sinks = self.item == Item::Spear;
+        let sinks = self.item.is_spear();
         if sinks && world.is_in_water(self.pos) {
             self.sink(world.current(self.pos));
         } else if !sinks && world.at(cell).is_some_and(Block::is_water) {

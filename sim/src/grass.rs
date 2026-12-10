@@ -1,8 +1,11 @@
 //! Tall grass. Where it grows and how far along it is follow from the seed, from how long grass has
 //! been growing in this world, and when the player or snow last put an end to it, so that's all there is
 //! to save.
+//!
+//! The ground itself is different: what grows on it spreads onto bare dirt, and that's a change like any other.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::flowers::flower;
 use crate::noise::{noise_over, place_hash01};
 use crate::{Block, DAY, World};
 use glam::IVec3;
@@ -20,6 +23,9 @@ const NEAR: i32 = 3;
 const NEAR_INTERVAL: f64 = 5.0;
 const FAR_INTERVAL: f64 = 60.0;
 const CHUNKS_PER_STEP: usize = 4;
+
+/// What spreads onto bare dirt beside it, in about a `STAGE`.
+const SPREADING: [Block; 3] = [Block::Grass, Block::Moss, Block::Lichen];
 
 impl Block {
     /// Tall grass at a stage from 1 up, and what's above it. None at all is air.
@@ -56,6 +62,7 @@ impl Block {
     pub(crate) fn snowed_on(self) -> Self {
         match self {
             Block::TallGrass3 | Block::TallGrass4 | Block::TallGrass5 => Block::SnowyGrass1,
+            _ if self.is_flower() => Block::SnowyGrass1,
             _ => Block::Snow1,
         }
     }
@@ -77,8 +84,11 @@ pub(crate) fn grows(seed: u32, x: i32, z: i32) -> bool {
     place_hash01(seed ^ 0x6B, x, z) < density.clamp(0.05, 0.85)
 }
 
-/// The stage at which a column's grass is grown: one to two blocks high.
+/// The stage at which a column's grass is grown: one to two blocks high. Flowers are one.
 fn grown(seed: u32, x: i32, z: i32) -> u8 {
+    if flower(seed, x, z).is_some() {
+        return ONE_BLOCK;
+    }
     ONE_BLOCK + (place_hash01(seed ^ 0x6C, x, z) * f32::from(STAGES - ONE_BLOCK + 1)) as u8
 }
 
@@ -112,7 +122,60 @@ impl World {
         }
     }
 
+    /// The highest block in a column that isn't a tree's leaves, if it's dirt that something could grow on.
+    fn bare_dirt(&self, x: i32, z: i32) -> Option<IVec3> {
+        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let shades = |y: &i32| {
+            let block = column[*y as usize];
+            block.is_solid() && (!block.is_leaves() || self.is_placed(IVec3::new(x, *y, z)))
+        };
+        let y = (0..HEIGHT - 1).rev().find(shades)?;
+        let above = column[y as usize + 1];
+        let free = above == Block::Air || above.is_leaves() || (above.is_plant() && above.snowy_grass().is_none());
+        let p = IVec3::new(x, y, z);
+        (column[y as usize] == Block::Dirt && free && self.buried(p + IVec3::Y) == 0).then_some(p)
+    }
+
+    /// Grass, moss and lichen spread onto bare dirt in a chunk, as far as they should have by now.
+    fn spread_grass(&mut self, pos: ChunkPos) {
+        let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (pos.x * SIZE + x, pos.z * SIZE + z)));
+        let mut bare: Vec<_> = columns.filter_map(|(x, z)| self.bare_dirt(x, z)).collect();
+        // What one becomes spreads on from there.
+        loop {
+            let count = bare.len();
+            bare.retain(|&p| !self.overgrow(p));
+            if bare.len() == count {
+                return;
+            }
+        }
+    }
+
+    /// Let what's beside bare dirt grow over it, if it's time. Whether it did.
+    fn overgrow(&mut self, p: IVec3) -> bool {
+        let around = (0..27).map(|i| p + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1));
+        // Since when it's been there. Grass is the first to spread.
+        let first = around
+            .filter_map(|q| {
+                let rank = SPREADING.iter().position(|b| self.at(q) == Some(*b))?;
+                let since = self.cut_grass.get(&(q + IVec3::Y)).copied().unwrap_or(f64::NEG_INFINITY);
+                Some((rank, since))
+            })
+            .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let Some((rank, since)) = first else { return false };
+        // What was bare before anyone looked only counts from now on.
+        let bare_since = *self.cut_grass.entry(p + IVec3::Y).or_insert(self.grass_age);
+        let then = bare_since.max(since) + self.stage_time(p);
+        if then > self.grass_age {
+            return false;
+        }
+        self.set(p, SPREADING[rank]);
+        // It grows tall from then on.
+        self.cut_grass.insert(p + IVec3::Y, then);
+        true
+    }
+
     pub(crate) fn grow(&mut self, pos: ChunkPos) {
+        self.spread_grass(pos);
         self.grown.insert(pos, self.grass_age);
         let room = |b: Block| b == Block::Air || b.is_tall_grass();
         let chunk = &self.chunks[&pos];
@@ -142,6 +205,7 @@ impl World {
                 stage => stage.min(ONE_BLOCK),
             };
             let (block, above) = Block::of_grass(stage);
+            let block = self.blooming(p.x, p.z).filter(|_| stage == ONE_BLOCK).unwrap_or(block);
             if chunk.get(x, y, z) != block {
                 grown.push((x, y, z, block));
             }
@@ -183,10 +247,14 @@ impl World {
         self.at(p - IVec3::Y) == Some(Block::Grass) && grows(self.seed(), p.x, p.z)
     }
 
-    /// Something was done to a cell: grass there has to start over.
+    /// Something was done to a cell: grass there has to start over, and so does what would spread onto dirt.
     pub(crate) fn cut_grass(&mut self, p: IVec3) {
-        if self.grass_grows_at(p) {
+        let uncovers_dirt = self.at(p - IVec3::Y) == Some(Block::Dirt) && !self.at(p).is_some_and(Block::is_solid);
+        if self.grass_grows_at(p) || uncovers_dirt {
             self.cut_grass.insert(p, self.grass_age);
+        }
+        if self.at(p) == Some(Block::Dirt) {
+            self.cut_grass.insert(p + IVec3::Y, self.grass_age);
         }
     }
 
