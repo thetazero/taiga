@@ -68,6 +68,8 @@ pub struct Sled {
     pub(crate) rise: f32,
     /// How far over that the snow holds it, which feet would sink into.
     pub(crate) lift: f32,
+    /// Which side it gets around things on: 1 or -1. Or else it would go back and forth.
+    pub(crate) side: f32,
 }
 
 /// What of a sled is pointed at.
@@ -90,6 +92,7 @@ impl Sled {
             on_ground: false,
             rise: 0.0,
             lift: 0.0,
+            side: 1.0,
         }
     }
 
@@ -162,13 +165,23 @@ impl Sled {
 
     /// How much of its weight is felt here.
     fn friction(&self, world: &World) -> f32 {
-        let below = (self.pos - Vec3::Y * 0.1).floor().as_ivec3();
-        match [self.cell(), below].into_iter().find_map(|p| world.layers_at(p)) {
-            Some((_, true)) => ON_PACKED,
-            Some((_, false)) => ON_LOOSE,
-            None if world.at(below).is_some_and(Block::is_any_ice) => ON_PACKED,
-            None => ON_GROUND,
-        }
+        let (cell, below) = (self.cell(), (self.pos - Vec3::Y * 0.1).floor().as_ivec3());
+        let on = |x: i32, z: i32| {
+            let at = |p: IVec3| IVec3::new(x, p.y, z);
+            match [at(cell), at(below)].into_iter().find_map(|p| world.layers_at(p)) {
+                Some((_, true)) => Some(ON_PACKED),
+                Some((_, false)) => Some(ON_LOOSE),
+                None if world.at(at(below)).is_some_and(Block::is_any_ice) => Some(ON_PACKED),
+                None => world.at(at(below)).is_some_and(Block::is_solid).then_some(ON_GROUND),
+            }
+        };
+        // At the edge of a step, its middle hangs in the air.
+        let around = || {
+            let (lo, hi) = (self.body().min().floor().as_ivec3(), self.body().max().floor().as_ivec3());
+            let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+            columns.filter_map(|(x, z)| on(x, z)).max_by(f32::total_cmp)
+        };
+        on(cell.x, cell.z).or_else(around).unwrap_or(ON_GROUND)
     }
 
     /// How far it would sink into loose snow.
@@ -184,9 +197,15 @@ impl Sled {
             return;
         }
         let start = self.pos.y;
-        for i in 1..=16 {
+        let mut touched = Vec::new();
+        for i in 1.. {
+            // Snow gets deep while nobody's there.
+            if i > 16 && !touched.iter().any(|&p| world.snow_at(p).is_some()) {
+                break;
+            }
             self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
-            if self.body().touched(world).is_empty() {
+            touched = self.body().touched(world);
+            if touched.is_empty() {
                 return;
             }
         }
@@ -238,10 +257,15 @@ impl Sled {
 
     /// Move across the ground. `around` is whether to get around what's in the way.
     fn go(&mut self, world: &World, by: Vec3, around: bool) {
-        let turns: &[f32] = if around { &[0.0, 0.8, -0.8, 1.4, -1.4] } else { &[0.0] };
+        let turns = [0.0, 0.8, 1.4, -0.8, -1.4].map(|turn| turn * self.side);
+        let turns = &turns[..if around { turns.len() } else { 1 }];
         let slid = |turn: f32| self.slid(world, Quat::from_rotation_y(turn) * by);
-        let is_far = |p: &Vec3| (*p - self.pos).with_y(0.0).length() > 0.5 * by.length();
-        let to = turns.iter().map(|&turn| slid(turn)).find(is_far).unwrap_or_else(|| slid(0.0));
+        let is_far = |p: Vec3| (p - self.pos).with_y(0.0).length() > 0.5 * by.length();
+        let way = turns.iter().map(|&turn| (turn, slid(turn))).find(|&(_, p)| is_far(p));
+        let (turn, to) = way.unwrap_or_else(|| (0.0, slid(0.0)));
+        if turn != 0.0 {
+            self.side = turn.signum();
+        }
         self.rise += (to.y - self.pos.y).max(0.0);
         self.pos = to;
     }
