@@ -1,5 +1,5 @@
 use crate::common;
-use taiga_sim::{Block, HOTBAR, Inventory, Item, OFF_HAND, SLOTS, TORCH};
+use taiga_sim::{Block, HOTBAR, Inventory, Item, OFF_HAND, RECIPES, SLOTS, TORCH};
 
 const CLAY: Item = Item::Block(Block::Clay);
 
@@ -160,4 +160,62 @@ fn split_torches_keep_their_wear() {
     inventory.lift(0, false);
     inventory.put_down(1, false);
     assert_eq!((inventory.slots()[1], inventory.condition_in(1)), (Some((TORCH, 2)), Some(0.75)));
+}
+
+#[test]
+fn another_tool_takes_the_place_of_one_that_wore_out() {
+    let mut inventory = Inventory::default();
+    inventory.add(Item::Hatchet, 2);
+    inventory.swap(1, 25);
+    inventory.wear(Item::Hatchet, 89);
+    assert!(inventory.slots()[25].is_some());
+    inventory.wear(Item::Hatchet, 1);
+    assert_eq!((inventory.held(), inventory.condition_in(0)), (Some(Item::Hatchet), Some(1.0)));
+    assert_eq!(inventory.slots()[25], None);
+    inventory.wear(Item::Hatchet, 90);
+    assert_eq!(inventory.held(), None);
+}
+
+#[test]
+fn many_are_made_at_once() {
+    let planks = RECIPES.iter().find(|r| r.makes.0 == Item::Block(Block::Planks)).unwrap();
+    let mut inventory = Inventory::default();
+    let (log, needed) = planks.needs[0];
+    inventory.add(log, needed * 5);
+    inventory.craft_all(planks);
+    assert_eq!((inventory.count(log), inventory.count(planks.makes.0)), (0, planks.makes.1 * 5));
+    // Tools don't stack, so that's as many as there's room for, and none are dropped.
+    let spear = RECIPES.iter().find(|r| r.makes.0 == Item::Spear).unwrap();
+    for &(item, count) in spear.needs {
+        inventory.add(item, count * 100);
+    }
+    inventory.craft_all(spear);
+    assert_eq!(inventory.slots()[..SLOTS].iter().filter(|s| s.is_none()).count(), 0);
+    assert_eq!(inventory.count(spear.needs[0].0), (100 - inventory.count(Item::Spear)) * spear.needs[0].1);
+}
+
+#[test]
+fn what_is_looked_at_is_taken_in_hand() {
+    let mut sim = common::new(2);
+    sim.player.pitch = -1.5;
+    let pos = sim.target().unwrap().pos;
+    let planks = Item::Block(Block::Planks);
+    sim.world.set(pos, Block::Planks);
+    let pos = sim.target().unwrap().pos;
+    sim.world.set(pos, Block::Planks);
+    sim.inventory.add(Item::Stick, 1);
+    // There are none.
+    sim.pick_block();
+    assert_eq!(sim.inventory.held(), Some(Item::Stick));
+    sim.inventory.add(planks, 3);
+    sim.inventory.swap(1, 25);
+    sim.pick_block();
+    assert_eq!((sim.inventory.held(), sim.inventory.selected()), (Some(planks), 1));
+    assert_eq!(sim.inventory.slots()[0], Some((Item::Stick, 1)));
+    // From a full hotbar, it trades places.
+    sim.inventory.swap(1, 25);
+    sim.inventory.add(Item::Hatchet, HOTBAR as u32 - 1);
+    sim.inventory.select(3);
+    sim.pick_block();
+    assert_eq!((sim.inventory.held(), sim.inventory.selected()), (Some(planks), 3));
 }

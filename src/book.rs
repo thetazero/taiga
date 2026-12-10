@@ -74,6 +74,10 @@ impl Place {
         Self { corner: Vec2::new(left, top + EDGE), rows }
     }
 
+    fn size(&self) -> Vec2 {
+        Vec2::new(COLUMNS as f32 * SLOT + 10.0, HEADER + self.rows as f32 * SLOT + 4.0)
+    }
+
     /// The `i`th place for a recipe.
     fn cell(&self, i: usize) -> Vec2 {
         self.corner + Vec2::new((i % COLUMNS) as f32 * SLOT, HEADER - EDGE + (i / COLUMNS) as f32 * SLOT)
@@ -135,6 +139,12 @@ impl Book {
         let first = self.first_row(place.rows, listed.len()) * COLUMNS;
         let shown = listed.into_iter().skip(first).take(place.rows * COLUMNS);
         shown.enumerate().map(|(i, recipe)| (recipe, place.cell(i))).collect()
+    }
+
+    /// Whether the book is at a pixel.
+    pub fn covers(layout: &Layout, pixel: Vec2) -> bool {
+        let place = Place::new(layout);
+        is_in(pixel / layout.scale, place.corner - EDGE, place.size())
     }
 
     /// What's at a pixel.
@@ -199,8 +209,7 @@ impl Book {
 
     pub fn paint(&self, ui: &mut Painter, sim: &Sim, layout: &Layout, pointed_at: Option<Spot>) {
         let place = Place::new(layout);
-        let size = Vec2::new(COLUMNS as f32 * SLOT + 10.0, HEADER + place.rows as f32 * SLOT + 4.0);
-        ui.boxed(place.corner - EDGE, size, None, PANEL);
+        ui.boxed(place.corner - EDGE, place.size(), None, PANEL);
         let cell = |ui: &mut Painter, at: Vec2, spot, chosen| {
             if chosen {
                 ui.rect(at.x - 1.0, at.y - 1.0, SLOT, SLOT, YELLOW);
@@ -271,8 +280,9 @@ impl Book {
         let name = |(item, count): (Item, u32)| format!("{count} {}", item.name());
         let title = if recipe.makes.1 > 1 { name(recipe.makes) } else { recipe.makes.0.name().into() };
         let needs: Vec<_> = recipe.needs.iter().map(|&(item, n)| (sim.inventory.serving(item), n)).collect();
+        let need = |(item, count): (Item, u32)| format!("{}/{count} {}", sim.inventory.count(item), item.name());
         let width =
-            needs.iter().map(|&n| name(n).len() as f32 * LETTER + 20.0).fold(title.len() as f32 * LETTER, f32::max);
+            needs.iter().map(|&n| need(n).len() as f32 * LETTER + 20.0).fold(title.len() as f32 * LETTER, f32::max);
         let size = Vec2::new(width + 12.0, 22.0 + needs.len() as f32 * 17.0);
         let at = hud::tip(ui, layout, cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, &title, WHITE);
@@ -280,7 +290,7 @@ impl Book {
             let line = at + Vec2::new(6.0, 19.0 + row as f32 * 17.0);
             ui.item(line, 14.0, item, [255; 3]);
             let color = if sim.inventory.count(item) >= count { WHITE } else { RED };
-            ui.text(line.x + 20.0, line.y + 4.0, &name((item, count)), color);
+            ui.text(line.x + 20.0, line.y + 4.0, &need((item, count)), color);
         }
     }
 }
