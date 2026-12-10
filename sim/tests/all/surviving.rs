@@ -831,7 +831,9 @@ fn saves_and_loads() {
     wait(&mut sim, 2.0);
     let save = sim.save();
     let mut loaded = common::load(&save, 3).unwrap();
-    assert_eq!(save.lines(), loaded.save().lines());
+    let (before, after) = (save.lines(), loaded.save().lines());
+    let differs = before.iter().zip(&after).find(|(a, b)| a != b);
+    assert!(differs.is_none() && before.len() == after.len(), "{differs:?}");
     let warm = sim.heat.felt();
     wait(&mut loaded, 0.1);
     assert!((loaded.heat.felt() - warm).abs() < 1.0);

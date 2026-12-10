@@ -450,6 +450,8 @@ impl Sim {
 
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
         self.time = state.time;
+        // That's a bit over the ground.
+        (self.player.pos, self.player.previous_pos) = (state.pos, state.pos);
         (self.player.yaw, self.player.pitch, self.player.velocity.y) = (state.yaw, state.pitch, state.falling);
         (self.vitals.health, self.vitals.warmth, self.vitals.food) = (state.health, state.warmth, state.food);
         if let Some(death) = &state.death {
