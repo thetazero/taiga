@@ -1,4 +1,4 @@
-//! What the player does with their hands: dig, till, pick, place, eat, grind grain and tend fires.
+//! What the player does with their hands: dig, till, pick, place, eat, grind grain, pump bellows and tend fires.
 
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
@@ -52,7 +52,7 @@ pub struct Hands {
     pub needs: Option<Item>,
     /// Whether the button was down.
     pub(crate) use_held: bool,
-    until_next_use: f32,
+    pub(crate) until_next_use: f32,
     /// Whether the other button was down.
     dig_held: bool,
     /// Seconds that a spear has been held ready to throw, or a bow has been drawn, if it is.
@@ -150,6 +150,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
+        Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
@@ -641,7 +642,7 @@ impl Sim {
         if let Some((i, part)) = self.boat_in_reach() {
             return self.use_boat(i, part, pressed);
         }
-        if self.inventory.holds(Item::Flour) && self.looks_at_water() {
+        if held == Some(Item::Flour) && self.looks_at_water() {
             return self.make_dough(None);
         }
         if let Some(Target { pos, .. }) = target
@@ -653,6 +654,9 @@ impl Sim {
                     self.toggle(pos, block, to);
                 }
                 return;
+            }
+            if block == Block::Bellows {
+                return self.pump(pos);
             }
             if block == Block::Chest && self.world.buried(pos) < 8 {
                 if pressed {
@@ -793,6 +797,8 @@ impl Sim {
             if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
             }
+        } else if item == Item::Flour && self.looks_at_water() {
+            self.make_dough(None);
         } else if item == Item::Rotten {
             // It's thrown away.
             if pressed {
@@ -965,8 +971,7 @@ impl Sim {
         }
         if block.is_campfire() {
             let below = self.world.at(pos - IVec3::Y);
-            if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(|b| b.is_solid() && !b.has_step())
-            {
+            if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(Block::is_level) {
                 return Vec::new();
             }
         }
@@ -1025,6 +1030,7 @@ impl Sim {
         let opens = (at.toggled().is_some() || at.holds_things()) && self.world.buried(target.pos) < 8;
         // It's used instead.
         if opens
+            || at == Block::Bellows
             || at.bed().is_some()
             || at.is_campfire()
             || at.torch().is_some()

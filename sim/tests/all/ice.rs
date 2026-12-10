@@ -201,7 +201,6 @@ fn pond(day: f64) -> Sim {
     sim.animals.spawning = false;
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     run(&mut sim, 3.0);
     sim
@@ -519,4 +518,20 @@ fn ice_is_placed_by_the_block_and_starts_at_zero() {
     assert_eq!((at(&sim, placed[0]), sim.inventory.count(LAYER)), (Block::IceBlock, 3));
     let temperature = sim.heat.seen_at(&sim.world, placed[0]).expect("it's simulated");
     assert!(temperature.abs() < 0.3, "{temperature}");
+}
+
+#[test]
+fn ice_put_back_is_not_more_than_it_was() {
+    let p = common::shallows();
+    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        let p = p + IVec3::new(4 * x, 0, 4 * z);
+        let mut sim = on_day(LATE_SUMMER, p);
+        if at(&sim, p) != Block::Water {
+            continue;
+        }
+        sim.world.float_ice(p, 4);
+        if at(&sim, p).is_ice() {
+            assert_eq!(sim.world.mine_ice(p), 4);
+        }
+    }
 }

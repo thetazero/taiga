@@ -626,6 +626,14 @@ fn tree_falls(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// A long breath of air, as leather folds up.
+fn pump(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.55);
+    add(&mut out, 0.0, &crunch(random, 0.12, 14, (300.0, 900.0), 0.008), 0.25);
+    add(&mut out, 0.03, &puff(random, 0.5, 420.0), 1.0);
+    out
+}
+
 /// Seconds that a fire burns before it repeats.
 const FIRE: f32 = 9.0;
 
@@ -700,8 +708,8 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        TreeFalls, Door, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Howl, Growl, Yelp, Wings, JayCall, GrouseCall,
-        JayScream, Hoot, Scream, Song, Honk, Buzz,
+        TreeFalls, Door, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Howl, Growl, Yelp, Wings, JayCall,
+        GrouseCall, JayScream, Hoot, Scream, Song, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
     for m in Material::ALL {
@@ -723,6 +731,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Creak(m) => creak(m, random),
         Sound::TreeFalls => tree_falls(random),
         Sound::Door => door(random),
+        Sound::Pump => pump(random),
         Sound::Tear => tear(random),
         Sound::Throw => swish(random, 0.16, 900.0),
         Sound::Shoot => shoot(random),
@@ -767,6 +776,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Creak(_) => (0.6, 32.0),
         Sound::TreeFalls => (0.95, 80.0),
         Sound::Door => (0.4, 32.0),
+        Sound::Pump => (0.35, 24.0),
         Sound::Tear => (0.6, 16.0),
         Sound::Throw => (0.4, 32.0),
         Sound::Shoot => (0.4, 32.0),

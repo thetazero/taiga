@@ -24,6 +24,8 @@ pub struct World {
     pending: HashSet<ChunkPos>,
     requests: Sender<ChunkPos>,
     generated: Receiver<(ChunkPos, Chunk)>,
+    /// Wait for what other threads do, so that what happens doesn't depend on how fast they are. For tests.
+    pub waits: bool,
     pub(crate) center: Option<ChunkPos>,
     /// These stay loaded however far away the player is.
     pub(crate) kept: HashSet<ChunkPos>,
@@ -152,6 +154,7 @@ impl World {
             pending: HashSet::default(),
             requests,
             generated,
+            waits: false,
             center: None,
             kept: HashSet::default(),
             wanted: Vec::new(),
@@ -407,11 +410,17 @@ impl World {
         self.at(p).filter(|_| self.buried(p) == 0).map_or(Vec3::ZERO, Block::inset)
     }
 
-    /// Load and unload chunks around the player. Doesn't block.
+    /// Load and unload chunks around the player. Doesn't block, unless it `waits`.
     pub fn stream(&mut self, center: ChunkPos) {
         // A margin, so that going back and forth doesn't regenerate chunks.
         let keep = (self.load_radius + 2).pow(2);
-        while let Ok((pos, chunk)) = self.generated.try_recv() {
+        let mut generated: Vec<_> = if self.waits {
+            self.generated.iter().take(self.pending.len()).collect()
+        } else {
+            self.generated.try_iter().collect()
+        };
+        generated.sort_by_key(|(pos, _)| (pos.distance_squared(center), pos.x, pos.z));
+        for (pos, chunk) in generated {
             self.pending.remove(&pos);
             if pos.distance_squared(center) <= keep || self.kept.contains(&pos) {
                 let mut chunk = chunk;

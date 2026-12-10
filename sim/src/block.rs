@@ -243,6 +243,8 @@ blocks! {
     Hive1 = "bees' nest with a comb",
     Hive2 = "bees' nest with 2 combs",
     Hive3 = "bees' nest with 3 combs",
+    /// What makes fires next to it burn faster while it's pumped.
+    Bellows = "bellows",
 }
 
 /// Logs: upright, along x and along z.
@@ -341,6 +343,11 @@ impl Block {
     /// Whether what's on it, like snow, is in the same cell, from halfway up: stairs and slabs in the lower half.
     pub fn has_step(self) -> bool {
         self.is_stairs() || self == Block::Slab
+    }
+
+    /// Whether what's put on it stands right on it, as its top is at the top of its cell.
+    pub(crate) fn is_level(self) -> bool {
+        self.is_solid() && !self.has_step() && self.standing_height() >= 1.0
     }
 
     /// Whether it's like a whole block, but for a part that's cut out.
