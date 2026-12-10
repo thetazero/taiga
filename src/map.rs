@@ -2,12 +2,12 @@
 
 use crate::cover;
 use crate::far;
-use crate::hud::{Color, Layout, Painter, RED, WHITE, YELLOW};
+use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE, SLOT, WHITE, YELLOW};
 use glam::{IVec2, Vec2, Vec3};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use taiga_sim::generate::{self, TREE_CELL};
-use taiga_sim::{Block, Item, Land, Sim, climate};
+use taiga_sim::{Block, Item, Land, Sign, Sim, Waypoint, climate};
 
 /// Of the picture of the land, in pixels.
 pub const WIDTH: usize = 1024;
@@ -73,13 +73,15 @@ pub struct Map {
     cursor: Vec2,
     /// Where the mouse was pressed, if it's down, and whether it has been dragged from there.
     pressed: Option<(Vec2, bool)>,
+    /// Which waypoint is being named.
+    editing: Option<usize>,
     /// The land that the renderer has.
     pub drawn: Option<Drawn>,
 }
 
 impl Map {
     pub fn new(player: Vec3, cursor: Vec2) -> Self {
-        Self { center: Vec2::new(player.x, player.z), zoom: 1, cursor, pressed: None, drawn: None }
+        Self { center: Vec2::new(player.x, player.z), zoom: 1, cursor, pressed: None, editing: None, drawn: None }
     }
 
     fn scale(&self) -> f32 {
@@ -144,16 +146,150 @@ impl Map {
         away.abs().max_element() <= MARK
     }
 
-    /// Remove the mark that's pointed at, or else place a waypoint there.
-    pub fn mark(&self, layout: &Layout, sim: &mut Sim) {
+    /// Edit the waypoint that's pointed at, or remove such a death, or stop editing, or else place a waypoint there.
+    pub fn mark(&mut self, layout: &Layout, sim: &mut Sim) {
         // The one on top first.
-        for (marks, icon) in [(&mut sim.waypoints, &WAYPOINT), (&mut sim.deaths, &SKULL)] {
-            if let Some(i) = marks.iter().rposition(|&p| self.is_pointed_at(layout, icon, p)) {
-                marks.remove(i);
-                return;
-            }
+        let pointed_at = sim.waypoints.iter().rposition(|w| self.is_pointed_at(layout, icon(w.sign), w.at));
+        if pointed_at.is_some() || self.editing.is_some() {
+            self.editing = pointed_at;
+        } else if let Some(i) = sim.deaths.iter().rposition(|&p| self.is_pointed_at(layout, &SKULL, p)) {
+            sim.deaths.remove(i);
+        } else {
+            sim.waypoints.push(Waypoint::new(self.at(layout, self.cursor).floor().as_ivec2()));
+            self.editing = Some(sim.waypoints.len() - 1);
         }
-        sim.waypoints.push(self.at(layout, self.cursor).floor().as_ivec2());
+    }
+
+    pub fn edit(&mut self, waypoint: usize) {
+        self.editing = Some(waypoint);
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    pub fn stop_editing(&mut self) {
+        self.editing = None;
+    }
+
+    fn editor(&self, layout: &Layout, sim: &Sim) -> Option<Editor> {
+        let waypoint = sim.waypoints.get(self.editing?)?;
+        Some(Editor::new(layout, self.middle(layout, icon(waypoint.sign), waypoint.at)))
+    }
+
+    /// Press what's at the cursor in the editor. Returns whether that's where it is.
+    pub fn press_editor(&mut self, layout: &Layout, sim: &mut Sim) -> bool {
+        let (Some(editor), Some(i)) = (self.editor(layout, sim), self.editing) else { return false };
+        let p = self.cursor / layout.scale;
+        match editor.at(p) {
+            Some(Spot::Sign(sign)) => sim.waypoints[i].sign = sign,
+            Some(Spot::Remove) => {
+                sim.waypoints.remove(i);
+                self.editing = None;
+            }
+            None => {}
+        }
+        hud::is_in(p, editor.corner, EDITOR)
+    }
+
+    /// Add to the name of the waypoint that's edited. Returns whether it's something that can be typed.
+    pub fn type_in(&self, sim: &mut Sim, text: &str) -> bool {
+        let Some(waypoint) = self.editing.and_then(|i| sim.waypoints.get_mut(i)) else { return false };
+        if text.is_empty() || text.contains(char::is_control) {
+            return false;
+        }
+        let room = MAX_NAME.saturating_sub(waypoint.name.chars().count());
+        // Only what there are letters for.
+        waypoint.name.extend(text.chars().filter(|&c| c < '\u{100}').take(room));
+        true
+    }
+
+    pub fn erase(&self, sim: &mut Sim) {
+        if let Some(waypoint) = self.editing.and_then(|i| sim.waypoints.get_mut(i)) {
+            waypoint.name.pop();
+        }
+    }
+}
+
+/// The most letters in a name.
+const MAX_NAME: usize = 24;
+/// What's drawn of a sign to choose, without the gap.
+const BOX: f32 = SLOT - 2.0;
+const EDGE: f32 = 6.0;
+const INSIDE: f32 = Sign::ALL.len() as f32 * SLOT - 2.0;
+const ROW: f32 = 18.0;
+const EDITOR: Vec2 = Vec2::new(INSIDE + 2.0 * EDGE, 2.0 * EDGE + 2.0 * (ROW + 4.0) + BOX);
+
+/// Where the name and the sign of a waypoint are edited.
+struct Editor {
+    corner: Vec2,
+}
+
+/// Something to press in it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Spot {
+    Sign(Sign),
+    Remove,
+}
+
+impl Editor {
+    /// Beside a mark, but clear of the time and the vitals.
+    fn new(layout: &Layout, mark: Vec2) -> Self {
+        let most = layout.size - EDITOR - Vec2::new(4.0, 68.0);
+        let right = mark.x + 14.0;
+        // On the other side, if there's no room.
+        let x = if right > most.x { mark.x - 14.0 - EDITOR.x } else { right };
+        Self { corner: Vec2::new(x, mark.y - EDITOR.y / 2.0).min(most).max(Vec2::new(4.0, 28.0)).round() }
+    }
+
+    fn name(&self) -> Vec2 {
+        self.corner + EDGE
+    }
+
+    fn sign(&self, sign: Sign) -> Vec2 {
+        self.name() + Vec2::new(sign as usize as f32 * SLOT, ROW + 4.0)
+    }
+
+    fn remove(&self) -> Vec2 {
+        self.name() + Vec2::new(0.0, ROW + BOX + 8.0)
+    }
+
+    fn at(&self, p: Vec2) -> Option<Spot> {
+        if hud::is_in(p, self.remove(), Vec2::new(INSIDE, ROW)) {
+            return Some(Spot::Remove);
+        }
+        Sign::ALL.into_iter().find(|&s| hud::is_in(p, self.sign(s), Vec2::splat(BOX))).map(Spot::Sign)
+    }
+
+    fn paint(&self, ui: &mut Painter, waypoint: &Waypoint, cursor: Vec2) {
+        let [r, g, b, _] = hud::PANEL;
+        ui.boxed(self.corner - 1.0, EDITOR + 2.0, None, GRAY);
+        ui.boxed(self.corner, EDITOR, None, [r, g, b, 255]);
+        let color = |spot| if self.at(cursor) == Some(spot) { hud::POINTED_AT } else { hud::CELL };
+
+        let at = self.name();
+        ui.boxed(at, Vec2::new(INSIDE, ROW), None, hud::CELL);
+        let text = at + Vec2::new(4.0, 5.0);
+        if waypoint.name.is_empty() {
+            ui.text(text.x + 4.0, text.y, "Name", GRAY);
+        }
+        ui.text(text.x, text.y, &waypoint.name, WHITE);
+        let end = text.x + waypoint.name.chars().count() as f32 * LETTER;
+        ui.rect(end, text.y - 1.0, 1.0, LETTER + 2.0, WHITE);
+
+        for sign in Sign::ALL {
+            let at = self.sign(sign);
+            if sign == waypoint.sign {
+                ui.boxed(at - 1.0, Vec2::splat(SLOT), None, YELLOW);
+            }
+            ui.boxed(at, Vec2::splat(BOX), None, color(Spot::Sign(sign)));
+            paint_icon(ui, at + BOX / 2.0, icon(sign), icon(sign).color);
+        }
+
+        let at = self.remove();
+        ui.boxed(at, Vec2::new(INSIDE, ROW), None, color(Spot::Remove));
+        let label = "Remove";
+        ui.text(at.x + ((INSIDE - label.len() as f32 * LETTER) / 2.0).round(), at.y + 5.0, label, WHITE);
     }
 }
 
@@ -168,7 +304,7 @@ struct Icon {
 }
 
 /// Its tip is on the spot.
-const WAYPOINT: Icon = Icon {
+const PIN: Icon = Icon {
     rows: [
         "  ooooo  ",
         " o#####o ",
@@ -183,6 +319,122 @@ const WAYPOINT: Icon = Icon {
     color: YELLOW,
     up: 4.0,
 };
+const fn over(rows: [&'static str; 9], color: Color) -> Icon {
+    Icon { rows, color, up: 0.0 }
+}
+
+const HOUSE: Icon = over(
+    [
+        "    o    ",
+        "   o#o   ",
+        "  o###o  ",
+        " o#####o ",
+        "o#######o",
+        "oo#####oo",
+        " o##o##o ",
+        " o##o##o ",
+        " ooooooo ",
+    ],
+    [226, 168, 112, 255],
+);
+const FIRE: Icon = over(
+    [
+        "    o    ",
+        "   o#o   ",
+        "   o##o  ",
+        " oo###oo ",
+        "o##o###o ",
+        "o#######o",
+        "o##ooo##o",
+        " o#ooo#o ",
+        "  ooooo  ",
+    ],
+    ORANGE,
+);
+const TREE: Icon = over(
+    [
+        "    o    ",
+        "   o#o   ",
+        "  o###o  ",
+        "   o#o   ",
+        "  o###o  ",
+        " o#####o ",
+        "o#######o",
+        " ooo#ooo ",
+        "   ooo   ",
+    ],
+    [120, 190, 100, 255],
+);
+const BERRIES: Icon = over(
+    [
+        "    o    ",
+        "   ooo   ",
+        "  oo oo  ",
+        " ooo ooo ",
+        "o###o###o",
+        "o###o###o",
+        "o###o###o",
+        " ooo ooo ",
+        "         ",
+    ],
+    [236, 96, 130, 255],
+);
+const FISH: Icon = over(
+    [
+        "         ",
+        "  ooo  oo",
+        " o###oo#o",
+        "o#o####o ",
+        "o######o ",
+        " o###oo#o",
+        "  ooo  oo",
+        "         ",
+        "         ",
+    ],
+    [130, 190, 235, 255],
+);
+const PAW: Icon = over(
+    [
+        "  ooooo  ",
+        " oo#o#oo ",
+        "o#o#o#o#o",
+        "o#ooooo#o",
+        "oooo#oooo",
+        " oo###oo ",
+        " o#####o ",
+        " o##o##o ",
+        "  oo oo  ",
+    ],
+    [205, 175, 235, 255],
+);
+const MOUNTAIN: Icon = over(
+    [
+        "         ",
+        "   o     ",
+        "  o#o    ",
+        "  o#o o  ",
+        " o###o#o ",
+        " o#####o ",
+        "o###o###o",
+        "o##o#o##o",
+        "ooooooooo",
+    ],
+    [190, 196, 204, 255],
+);
+
+fn icon(sign: Sign) -> &'static Icon {
+    match sign {
+        Sign::Pin => &PIN,
+        Sign::House => &HOUSE,
+        Sign::Fire => &FIRE,
+        Sign::Tree => &TREE,
+        Sign::Berries => &BERRIES,
+        Sign::Fish => &FISH,
+        Sign::Paw => &PAW,
+        Sign::Mountain => &MOUNTAIN,
+    }
+}
+
 /// Where the player died.
 const SKULL: Icon = Icon {
     rows: [
@@ -232,15 +484,30 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         ui.boxed(at - 10.0, Vec2::splat(20.0), None, [196, 178, 140, 255]);
         ui.item(at - 9.0, 18.0, Item::Block(Block::Bed), [255; 3]);
     }
-    for (marks, icon) in [(&sim.deaths, &SKULL), (&sim.waypoints, &WAYPOINT)] {
-        for &p in marks {
-            let color = if map.is_pointed_at(layout, icon, p) { WHITE } else { icon.color };
-            paint_icon(ui, map.middle(layout, icon, p), icon, color);
+    let mark = |ui: &mut Painter, icon: &Icon, p: IVec2| {
+        let color = if map.is_pointed_at(layout, icon, p) { WHITE } else { icon.color };
+        paint_icon(ui, map.middle(layout, icon, p), icon, color);
+    };
+    for &p in &sim.deaths {
+        mark(ui, &SKULL, p);
+    }
+    for waypoint in &sim.waypoints {
+        let icon = icon(waypoint.sign);
+        mark(ui, icon, waypoint.at);
+        let name = waypoint.name.trim();
+        if !name.is_empty() {
+            let width = name.chars().count() as f32 * LETTER;
+            let at = (map.middle(layout, icon, waypoint.at) + Vec2::new(-width / 2.0, 11.0)).round();
+            ui.boxed(at - 2.0, Vec2::new(width + 4.0, LETTER + 4.0), None, SHADE);
+            ui.text(at.x, at.y, name, WHITE);
         }
     }
     let player = &sim.player;
     let ahead = Vec2::new(player.yaw.sin(), -player.yaw.cos());
     arrow(ui, map.on_screen(layout, Vec2::new(player.pos.x, player.pos.z)), ahead);
+    if let (Some(editor), Some(i)) = (map.editor(layout, sim), map.editing) {
+        editor.paint(ui, &sim.waypoints[i], map.cursor / layout.scale);
+    }
 }
 
 /// Draws the land, in the background.
@@ -273,8 +540,9 @@ impl Cartographer {
         Self { requests, made, pending: None, newest: None, settled: false }
     }
 
-    /// Catch up with what's seen, and the time. Doesn't block. Returns the land, if it was drawn anew.
-    pub fn update(&mut self, seen: Seen, time: f64) -> Option<Vec<[u8; 4]>> {
+    /// Catch up with what's seen, and if the map is open, with the time. Doesn't block. Returns the land, if it was
+    /// drawn anew.
+    pub fn update(&mut self, seen: Seen, time: f64, is_open: bool) -> Option<Vec<[u8; 4]>> {
         let pixels = self.made.try_recv().ok();
         if pixels.is_some() {
             self.newest = self.pending.take();
@@ -283,7 +551,7 @@ impl Cartographer {
         self.settled = self.newest.is_some_and(|(drawn, t)| {
             // As much of it as there can be.
             let shows = drawn.shows(seen) || drawn == wanted;
-            drawn.texel == wanted.texel && shows && (t - time).abs() < INTERVAL
+            drawn.texel == wanted.texel && shows && (!is_open || (t - time).abs() < INTERVAL)
         });
         if !self.settled && self.pending.is_none() {
             self.pending = Some((wanted, time));
@@ -423,21 +691,71 @@ mod tests {
     const WINDOW: (u32, u32) = (1600, 900);
 
     #[test]
-    fn clicking_places_a_waypoint_and_again_removes_it() {
+    fn clicking_places_a_waypoint_to_name_and_again_edits_it() {
         let mut sim = taiga_sim::made::sim(1, 1);
         let layout = Layout::new(WINDOW);
         let mut map = Map::new(Vec3::new(1000.5, 60.0, -200.5), Vec2::new(800.0, 450.0));
         map.press();
         assert!(map.release());
         map.mark(&layout, &mut sim);
-        assert_eq!(sim.waypoints, [IVec2::new(1000, -201)]);
+        assert_eq!(sim.waypoints, [Waypoint::new(IVec2::new(1000, -201))]);
+        assert!(map.type_in(&mut sim, "Campp"));
+        map.erase(&mut sim);
+        assert!(!map.type_in(&mut sim, "\u{1b}"));
+        assert_eq!(sim.waypoints[0].name, "Camp");
+        map.type_in(&mut sim, &"x".repeat(100));
+        assert_eq!(sim.waypoints[0].name.len(), MAX_NAME);
 
-        // Elsewhere, it's another one.
-        map.move_cursor(&layout, Vec2::new(900.0, 450.0));
+        // Elsewhere, it's done, and then it's another one.
+        map.move_cursor(&layout, Vec2::new(900.0, 250.0));
         map.mark(&layout, &mut sim);
-        assert_eq!(sim.waypoints, [IVec2::new(1000, -201), IVec2::new(1050, -201)]);
+        assert!(!map.is_editing() && sim.waypoints.len() == 1);
         map.mark(&layout, &mut sim);
-        assert_eq!(sim.waypoints.len(), 1);
+        assert_eq!(sim.waypoints[1], Waypoint::new(IVec2::new(1050, -301)));
+
+        // From one to the other.
+        map.move_cursor(&layout, Vec2::new(800.0, 450.0));
+        map.mark(&layout, &mut sim);
+        assert_eq!((map.editing, sim.waypoints.len()), (Some(0), 2));
+    }
+
+    #[test]
+    fn the_editor_chooses_signs_and_removes() {
+        for window in [WINDOW, (560, 400), (420, 260), (3840, 2160)] {
+            let mut sim = taiga_sim::made::sim(1, 1);
+            let layout = Layout::new(window);
+            for part in [Vec2::ZERO, Vec2::splat(0.5), Vec2::ONE] {
+                let mut map = Map::new(Vec3::ZERO, layout.size * layout.scale * part);
+                map.mark(&layout, &mut sim);
+                for sign in Sign::ALL {
+                    let editor = map.editor(&layout, &sim).unwrap();
+                    assert!(editor.corner.min_element() >= 0.0);
+                    assert!((editor.corner + EDITOR).cmple(layout.size).all());
+                    map.move_cursor(&layout, (editor.sign(sign) + 5.0) * layout.scale);
+                    assert!(map.press_editor(&layout, &mut sim));
+                    assert_eq!(sim.waypoints[0].sign, sign);
+                }
+                let editor = map.editor(&layout, &sim).unwrap();
+                map.move_cursor(&layout, (editor.remove() + 5.0) * layout.scale);
+                assert!(map.press_editor(&layout, &mut sim));
+                assert!(sim.waypoints.is_empty() && !map.is_editing());
+            }
+        }
+    }
+
+    #[test]
+    fn the_land_is_drawn_before_the_map_is_opened() {
+        let seen = Map::new(Vec3::ZERO, Vec2::ZERO).seen(&Layout::new((560, 400)));
+        let mut cartographer = Cartographer::new(Arc::new(Land::new(1)));
+        while !cartographer.is_settled() {
+            cartographer.update(seen, 0.0, false);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // Not over and over while nobody looks.
+        cartographer.update(seen, INTERVAL * 2.0, false);
+        assert!(cartographer.is_settled() && cartographer.drawn().is_some());
+        cartographer.update(seen, INTERVAL * 2.0, true);
+        assert!(!cartographer.is_settled() && cartographer.drawn().is_some());
     }
 
     #[test]

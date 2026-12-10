@@ -57,6 +57,7 @@ pub mod torches;
 mod trees;
 pub mod vitals;
 pub mod water;
+mod waypoints;
 pub mod world;
 pub mod young;
 
@@ -85,6 +86,7 @@ pub use sleep::Sleep;
 pub use sound::{Material, Noise, Sound};
 pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
+pub use waypoints::{Sign, Waypoint};
 pub use world::World;
 
 use crate::hash::HashMap;
@@ -162,8 +164,9 @@ pub struct Sim {
     pub sleep: Option<Sleep>,
     /// The head of the bed the player last placed or used.
     bed: Option<IVec3>,
-    /// What the player marked on the map, and where they died, along x and z.
-    pub waypoints: Vec<IVec2>,
+    /// What the player marked on the map.
+    pub waypoints: Vec<Waypoint>,
+    /// Where the player died, along x and z.
     pub deaths: Vec<IVec2>,
     /// The loose snow under the player's feet.
     treading: Option<IVec3>,

@@ -319,8 +319,19 @@ impl App {
         }
     }
 
-    /// Returns whether the key was for the recipe book's search bar.
+    /// Returns whether the key was for the recipe book's search bar, or the name of a waypoint.
     fn type_key(&mut self, event: &KeyEvent) -> bool {
+        if let hud::Screen::Map(map) = &mut self.mode {
+            if !map.is_editing() || !event.state.is_pressed() {
+                return false;
+            }
+            match &event.logical_key {
+                Key::Named(NamedKey::Backspace) => map.erase(&mut self.sim),
+                Key::Named(NamedKey::Enter | NamedKey::Escape) => map.stop_editing(),
+                _ => return event.text.as_ref().is_some_and(|text| map.type_in(&mut self.sim, text)),
+            }
+            return true;
+        }
         let hud::Screen::Inventory(open) = &mut self.mode else { return false };
         if !open.book.is_typing() || !event.state.is_pressed() {
             return false;
@@ -383,7 +394,9 @@ impl App {
         let layout = self.layout();
         let (hud::Screen::Map(map), Some(layout)) = (&mut self.mode, layout) else { return };
         if pressed {
-            map.press();
+            if !map.press_editor(&layout, &mut self.sim) {
+                map.press();
+            }
         } else if map.release() {
             map.mark(&layout, &mut self.sim);
         }
@@ -514,6 +527,8 @@ impl App {
         if let Some(screen) = &mut self.screen {
             if let hud::Screen::Map(map) = &mut self.mode {
                 screen.renderer.update_map(map, self.sim.time);
+            } else if self.file.is_some() {
+                screen.renderer.prepare_map(self.sim.player.pos, self.sim.time);
             }
             screen.draw(&self.sim, &self.mode, self.unsimulated / TICK);
             screen.window.request_redraw();
