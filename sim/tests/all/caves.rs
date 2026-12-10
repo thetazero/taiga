@@ -24,7 +24,6 @@ fn at_cave(time: f64, cave: &Cave) -> Sim {
         if sim.world.is_settled() {
             return sim;
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 

@@ -2,7 +2,7 @@
 
 use crate::DAY;
 use crate::generate::WATER_LEVEL;
-use crate::noise::{hash, hash01, noise, noise_around, smoothstep};
+use crate::noise::{hash01, noise, noise_around, smoothstep};
 use crate::torus::AROUND;
 use glam::Vec3;
 
@@ -87,8 +87,9 @@ pub const STRONGEST_WIND: f32 = 2.0;
 const STRONG_WET: f32 = 0.45;
 /// How cold the season has to be for storms to be stronger than the mildest, and for the strongest.
 const STRONG_COLD: [f32; 2] = [-9.0, -12.0];
-/// How strong the storms of fronts are, 0 to 1. Of every six in a row, each is one of these.
-const STRENGTHS: [f32; 6] = [0.0, 0.5, 0.0, 1.0, 0.0, 0.25];
+/// Each front gets a random number, 0 to 1. Up to the first of these, its storms are the mildest, and from the second on,
+/// the strongest.
+const STRENGTH: [f32; 2] = [0.5, 0.9];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Season {
@@ -270,9 +271,7 @@ impl Weather {
 
 /// How strong the storms of a front are, 0 to 1, by its number.
 fn front_strength(seed: u32, front: i32) -> f32 {
-    let count = STRENGTHS.len() as i32;
-    let starts = hash(seed ^ 0x540B, front.div_euclid(count), 0) >> 8;
-    STRENGTHS[(starts as usize + front.rem_euclid(count) as usize) % STRENGTHS.len()]
+    smoothstep(STRENGTH[0], STRENGTH[1], hash01(seed ^ 0x540B, front, 0))
 }
 
 fn altitude_chill(y: f32) -> f32 {

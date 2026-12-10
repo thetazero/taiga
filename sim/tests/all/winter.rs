@@ -446,6 +446,7 @@ fn storms_differ_in_strength() {
         }
     }
     let (strong, rest): (Vec<&(f64, f64, f32)>, Vec<_>) = all.iter().partition(|s| s.2 < -46.0);
+    println!("{} reach -49°C", all.iter().filter(|s| s.2 < -49.0).count());
     let mild = rest.iter().filter(|s: &&&(f64, f64, f32)| s.2 > -32.0).count();
     let length = |storms: &[&(f64, f64, f32)]| storms.iter().map(|s| s.1 - s.0).sum::<f64>() / storms.len() as f64;
     let (strong_length, length) = (length(&strong), length(&rest));

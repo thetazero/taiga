@@ -371,7 +371,7 @@ impl Sim {
         {
             return;
         }
-        let tired = bird.food > RESTLESS && self.rests(bird);
+        let tired = bird.food > RESTLESS && bird.kind.sleeps(self.hour(), bird.habit);
         if !under_snow && wolf.is_none() && !heard && self.tick_nesting(bird, tired) {
             return;
         }

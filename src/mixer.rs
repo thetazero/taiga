@@ -38,7 +38,7 @@ pub struct Scene {
     /// 0 to 1, and whether it's heard from under a roof.
     pub rain: f32,
     pub under_roof: bool,
-    /// Where they are, and how loud, 0 to 1.
+    /// Where they are, and how loud: up to 1, or more if bellows blow on them.
     pub fires: [Option<(IVec3, f32)>; FIRES],
     pub waters: [Option<(IVec3, f32)>; WATERS],
     /// How loud all of it is, 0 to 1.
@@ -108,13 +108,15 @@ impl Voice {
         // Water that's farther than the rest comes and goes as the player walks.
         let quick = if matches!(self.steady, Some((Steady::Water, _))) { 4.0 } else { 60.0 };
         let blend = 1.0 - (-quick / rate).exp();
+        // A fire that's blown on roars and crackles faster.
+        let faster = loud.flatten().map_or(1.0, |loud| loud.max(1.0).powf(0.3));
         for frame in out {
             let x = self.sample();
             for ((out, gain), target) in frame.iter_mut().zip(&mut gains).zip(target) {
                 *gain += (target - *gain) * blend;
                 *out += x * *gain;
             }
-            self.position += self.pitch * RATE / rate;
+            self.position += self.pitch * faster * RATE / rate;
             if self.steady.is_some() {
                 self.position %= self.samples.len() as f32;
             }

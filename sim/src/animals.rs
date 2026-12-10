@@ -16,7 +16,8 @@ use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
 use crate::lodges::Den;
-use crate::noise::{hash01, smoothstep};
+use crate::metal::Tool;
+use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
 use crate::salmon;
@@ -89,15 +90,6 @@ const WOLF_STRIDE: f32 = 1.5;
 const GNAW_SOUND: f32 = 0.35;
 /// Ticks between looking for a way to the player.
 const PATH_TICKS: u32 = 40;
-/// How hard the wind blows when animals start to go quiet, and when they all have.
-const HUSHES: [f32; 2] = [0.1, 0.4];
-/// How hard it blows when the first of them hide, and the last.
-const HIDES: (f32, f32) = (0.4, 0.7);
-/// How far off those without a burrow look for a tree to hide at, how close to it they stay, in blocks, and for how
-/// many seconds they try to get there.
-const SHELTERS: i32 = 16;
-const SHELTERED: f32 = 1.8;
-const SEEKS_SHELTER: f32 = 15.0;
 /// An animal with less food in it than this is too hungry to sleep.
 pub(crate) const RESTLESS: f32 = 0.25;
 /// How much of what it would hear wakes an animal that's asleep, and one that's in its burrow.
@@ -389,8 +381,6 @@ pub struct Animal {
     /// Seconds until it looks for a burrow, and that it's been on the way to it.
     pub(crate) until_home: f32,
     pub(crate) lost: f32,
-    /// Where it waits out a storm.
-    shelter: Option<Vec3>,
     /// Whether it couldn't get to a cave.
     pub(crate) shuns_caves: bool,
     /// How late in the day it does everything, 0 to 1.
@@ -481,7 +471,6 @@ impl Animal {
             home: None,
             until_home: 0.0,
             lost: 0.0,
-            shelter: None,
             shuns_caves: false,
             habit: hash01(0x51EE, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
             digging: None,
@@ -842,48 +831,21 @@ pub(crate) fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
 
 /// How much a hit hurts, and how far it reaches.
 fn hit_with(weapon: Option<Item>) -> (f32, f32) {
-    match weapon {
-        Some(Item::Spear) => (20.0, 4.0),
-        Some(Item::Hatchet) => (14.0, 3.0),
+    let (damage, reach) = match weapon.and_then(Item::tool) {
+        Some(Tool::Spear) => (20.0, 4.0),
+        Some(Tool::Axe) => (14.0, 3.0),
+        // 30 of copper.
+        Some(Tool::Sword) => (25.0, 3.0),
         _ => (5.0, 3.0),
-    }
+    };
+    (damage * weapon.map_or(1.0, Item::sharpness), reach)
 }
 
 impl Sim {
-    /// Whether the wind is so strong that an animal hides from it.
-    pub(crate) fn hides(&self, animal: &Animal) -> bool {
-        self.weather().at(animal.pos).wind > HIDES.0 + (HIDES.1 - HIDES.0) * animal.habit
-    }
-
-    /// Whether an animal sleeps now, or hides from a storm.
-    pub(crate) fn rests(&self, animal: &Animal) -> bool {
-        animal.kind.sleeps(self.hour(), animal.habit) || self.hides(animal)
-    }
-
-    /// Whether the wind keeps an animal from calling this time.
+    /// Whether the wind keeps an animal from calling this time: the harder it blows, the likelier.
     pub(crate) fn is_hushed(&mut self, animal: &Animal) -> bool {
         let wind = self.weather().at(animal.pos).wind;
-        self.animals.voices.next() < smoothstep(HUSHES[0], HUSHES[1], wind)
-    }
-
-    /// Get to a tree, if it has no burrow: how it moves.
-    fn take_shelter(&self, animal: &mut Animal) -> Option<Vec3> {
-        let kind = animal.kind;
-        if animal.asleep || kind.burrows() || kind.flies() || kind.fights() || kind.has_lodge() {
-            return None;
-        }
-        let shelter = animal.shelter.unwrap_or_else(|| {
-            animal.lost = 0.0;
-            let p = animal.pos.floor().as_ivec3();
-            let trees = self.world.trees_around(p.x, p.z, SHELTERS).into_iter();
-            let places = trees.map(|t| Vec3::new(t.x as f32 + 0.5, animal.pos.y, t.z as f32 + 0.5));
-            let nearest = places.min_by(|a, b| a.distance(animal.pos).total_cmp(&b.distance(animal.pos)));
-            nearest.unwrap_or(animal.pos)
-        });
-        animal.shelter = Some(shelter);
-        animal.lost += TICK;
-        let to = (shelter - animal.pos).with_y(0.0);
-        (to.length() > SHELTERED && animal.lost < SEEKS_SHELTER).then(|| animal.walk_around(to, 2.0))
+        self.animals.voices.next() < wind
     }
 
     /// Whether wolves hunt now: at night, and in storms.
@@ -1081,14 +1043,10 @@ impl Sim {
         if heard || animal.fear <= 0.0 {
             animal.warned_of = None;
         }
-        let tired = animal.food > RESTLESS && self.rests(animal);
-        if animal.fear > 0.0 || !tired {
-            animal.shelter = None;
-        }
+        let tired = animal.food > RESTLESS && animal.kind.sleeps(self.hour(), animal.habit);
         if animal.fear <= 0.0 && (tired || animal.hibernating) {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
-            let shelter = if tired && self.hides(animal) { self.take_shelter(animal) } else { None };
-            let wanted = shelter.unwrap_or_else(|| self.turn_in(animal));
+            let wanted = self.turn_in(animal);
             return animal.step(&self.world, wanted, true);
         }
         animal.asleep = false;
@@ -1366,7 +1324,7 @@ impl Sim {
                 self.attack(bear, fire, &[]);
                 return None;
             }
-            let tired = bear.food > RESTLESS && self.rests(bear);
+            let tired = bear.food > RESTLESS && bear.kind.sleeps(self.hour(), bear.habit);
             let hungry = !bear.hibernating && !gives_up && would_hunt(bear.kind, bear.food, self.time);
             let prey = if hungry && (desperate || !tired && !sees) { self.prey_for(bear, game) } else { None };
             if desperate || prey.is_some() {
@@ -1691,7 +1649,7 @@ impl Sim {
         let mut animal =
             Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..Animal::at(kind, pos) };
         // It's been in its burrow for a while.
-        let tired = self.rests(&animal) && food > RESTLESS;
+        let tired = kind.sleeps(self.hour(), animal.habit) && food > RESTLESS;
         if kind.sleeps_in_burrow(hibernating)
             && (hibernating || tired)
             && let Some((home, bed)) = match mother.and_then(|m| m.1).filter(|_| animal.shares_den()) {

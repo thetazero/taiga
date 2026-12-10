@@ -1,5 +1,6 @@
 //! Draws the simulation. Only ever reads it.
 
+use crate::bees;
 use crate::boats;
 use crate::cold::Cold;
 use crate::cover::{self, Cover};
@@ -67,8 +68,12 @@ pub fn open_gpu(
         ..Default::default()
     }))
     .expect("no usable GPU");
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&Default::default())).expect("couldn't use the GPU");
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        // There are more than the 256 of the defaults, which any GPU for desktops has room for.
+        required_limits: wgpu::Limits { max_texture_array_layers: textures::LAYER_COUNT, ..Default::default() },
+        ..Default::default()
+    }))
+    .expect("couldn't use the GPU");
     (adapter, device, queue)
 }
 
@@ -158,6 +163,7 @@ impl Camera {
                 flames::sparks(sim, eye, t),
                 trees::paint(sim, lights, t),
                 falling::paint(sim, lights, eye, t),
+                bees::paint(sim, lights, eye, t),
             ]
             .concat(),
             lids: boats::lids(sim, eye, t),

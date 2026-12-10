@@ -22,7 +22,6 @@ fn by_river(day: f64) -> Sim {
         if sim.world.is_settled() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     run(&mut sim, 120.0);
     sim

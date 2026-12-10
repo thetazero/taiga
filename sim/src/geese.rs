@@ -207,7 +207,7 @@ impl Sim {
             goose.warned_of = None;
         }
         goose.until_flight -= TICK;
-        let tired = goose.food > RESTLESS && self.rests(goose);
+        let tired = goose.food > RESTLESS && goose.kind.sleeps(self.hour(), goose.habit);
         let random = &mut self.animals.random;
         if goose.fear > 0.0 {
             goose.asleep = false;

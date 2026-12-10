@@ -83,15 +83,16 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_log() || block.is_stairs() => (0.22, 100.0),
         // Half as thick as planks.
         Block::Slab | Block::TopSlab => (0.44, 50.0),
-        Block::Planks | Block::Door | Block::DoorTop => (0.22, 100.0),
+        Block::Planks | Block::Door | Block::DoorTop | Block::Bellows => (0.22, 100.0),
         // Nearly twice what planks let through, with the air at its faces.
         Block::Window => (2.0, 20.0),
-        Block::Clay => (0.5, 150.0),
+        // The best there is.
+        Block::Clay => (0.15, 150.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
         _ if block.is_leaves() => (1.1, 20.0),
         _ if block.is_spring() => (0.8, 250.0),
-        Block::Stone | Block::RockSalt => (0.8, 250.0),
+        _ if block.is_rock() => (0.8, 250.0),
         _ => (0.4, 150.0),
     };
     Some(Material { conductivity, mass })
@@ -649,7 +650,8 @@ impl Heat {
         &mut self,
         world: &World,
         head: IVec3,
-        fires: impl Iterator<Item = IVec3> + Clone,
+        // With how many times as fast as usual each burns.
+        fires: impl Iterator<Item = (IVec3, f32)> + Clone,
         warm: &[Warm],
         weather: &Weather,
         dt: f32,
@@ -673,7 +675,14 @@ impl Heat {
         };
         let mut rooms = Vec::new();
         self.place = find(head, &mut rooms);
-        for start in fires.clone().filter(|&f| world.at(f).is_some()).chain(left) {
+        for (fire, burns) in fires.clone() {
+            let Some(block) = world.at(fire) else { continue };
+            if let Some(i) = find(fire, &mut rooms) {
+                // What it gives off otherwise is already counted.
+                rooms[i].heat += FIRE_HEAT * block.fire() * (burns - 1.0);
+            }
+        }
+        for start in left {
             find(start, &mut rooms);
         }
         let (in_burrows, elsewhere): (Vec<&Warm>, Vec<_>) = warm.iter().partition(|w| w.in_burrow);
@@ -729,13 +738,13 @@ impl Heat {
         self.rooms = rooms;
         // Only the one that's felt the most, or a ring of them would do instead of a house.
         let here = self.room();
-        let open = fires.filter(|f| {
+        let open = fires.filter(|(f, _)| {
             let in_here = here.is_some_and(|r| r.cells.contains(f));
             in_here || self.room_at(*f).is_none()
         });
-        let warmth = |f: IVec3| {
+        let warmth = |(f, burns): (IVec3, f32)| {
             let distance = f.as_vec3().distance(head.as_vec3() - glam::Vec3::Y);
-            FIRE_WARMTH * world.at(f).map_or(0.0, Block::fire) * (1.0 - distance / FIRE_REACH)
+            FIRE_WARMTH * burns * world.at(f).map_or(0.0, Block::fire) * (1.0 - distance / FIRE_REACH)
         };
         self.fire_warmth = open.map(warmth).fold(0.0, f32::max);
     }

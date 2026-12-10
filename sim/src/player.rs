@@ -8,7 +8,7 @@ pub const EYE_HEIGHT: f32 = 1.62;
 
 const WALK_SPEED: f32 = 4.5;
 const RUN_SPEED: f32 = 7.0;
-const SWIM_SPEED: f32 = 2.5;
+const SWIM_SPEED: f32 = 1.5;
 pub(crate) const GRAVITY: f32 = 28.0;
 /// Clears one block, not two.
 const JUMP_SPEED: f32 = 8.6;
