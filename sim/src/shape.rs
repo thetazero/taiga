@@ -1,7 +1,7 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
 use crate::block::{Bed, Torch};
-use crate::noise::hash01;
+use crate::noise::place_hash01;
 use crate::{Block, World};
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::TAU;
@@ -172,7 +172,7 @@ pub fn plant_shift(block: Block, at: IVec3) -> Vec3 {
         return Vec3::ZERO;
     }
     // Not in rows. Both blocks of it have to meet.
-    let shift = |seed| (hash01(seed, at.x, at.z) - 0.5) * 0.4;
+    let shift = |seed| (place_hash01(seed, at.x, at.z) - 0.5) * 0.4;
     Vec3::new(shift(0x61), 0.0, shift(0x62))
 }
 
@@ -288,7 +288,7 @@ fn mound(heap: bool, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
         true => &[(0.49, 0.11), (0.46, 0.2), (0.4, 0.31), (0.31, 0.43), (0.2, 0.54)],
         false => &[(0.44, 0.04), (0.27, 0.09)],
     };
-    let random = |seed: u32, by: f32| (hash01(seed, at.x, at.z) - 0.5) * by;
+    let random = |seed: u32, by: f32| (place_hash01(seed, at.x, at.z) - 0.5) * by;
     let joins = |side: IVec3| heap && next(side) == Block::Mound;
     let middle = Vec3::new(0.5, 0.0, 0.5) + Vec3::new(random(0xD0, 0.2), 0.0, random(0xD1, 0.2));
     let mut parts = Vec::new();
@@ -487,7 +487,7 @@ pub struct FirePiece {
 
 /// Something random about a campfire.
 pub fn fire_random(at: IVec3, seed: u32, from: f32, to: f32) -> f32 {
-    from + (to - from) * hash01(seed, at.x, at.z)
+    from + (to - from) * place_hash01(seed, at.x, at.z)
 }
 
 /// A ring of stones, with logs that lean together in it.

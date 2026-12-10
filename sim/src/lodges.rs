@@ -10,7 +10,7 @@ use crate::chunk::{Chunk, SIZE};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
-use crate::noise::hash01;
+use crate::noise::{hash01, place_hash01};
 use crate::{Block, ChunkPos, DAY, Land, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::sync::Arc;
@@ -225,7 +225,7 @@ impl Lodge {
             }
             let (x, z) = (self.middle.x + dx, self.middle.z + dz);
             // Ragged where that doesn't open the room.
-            let ragged = hash01(land.seed ^ 0x10D6E, x, z) - if squared > 8 { 0.5 } else { 0.0 };
+            let ragged = place_hash01(land.seed ^ 0x10D6E, x, z) - if squared > 8 { 0.5 } else { 0.0 };
             let top = self.middle.y - 1 + (3.7 - 0.28 * squared as f32 + 0.9 * ragged).floor() as i32;
             for y in land.lowest_ground(x, z) + 1..=top {
                 let p = IVec3::new(x, y, z);
@@ -322,6 +322,20 @@ pub struct Lodges {
 }
 
 impl Lodges {
+    /// Move everything to where it's the closest to the player: see `torus`.
+    pub(crate) fn turn(&mut self, cell: impl Fn(IVec3) -> IVec3, column: impl Fn((i32, i32)) -> (i32, i32)) {
+        for lodge in &mut self.all {
+            let by = cell(lodge.middle) - lodge.middle;
+            lodge.middle += by;
+            lodge.felled.iter_mut().for_each(|p| *p += IVec2::new(by.x, by.z));
+            lodge.trees.iter_mut().chain(&mut lodge.stack).for_each(|p| *p += by);
+        }
+        self.dirty = std::mem::take(&mut self.dirty).into_iter().map(cell).collect();
+        self.built = std::mem::take(&mut self.built).into_iter().map(column).collect();
+        // They're found again.
+        self.barren.clear();
+    }
+
     fn is_built_near(&self, p: IVec3, by: i32) -> bool {
         let range = || -by..=by;
         !self.built.is_empty() && range().any(|x| range().any(|z| self.built.contains(&(p.x + x, p.z + z))))
@@ -378,7 +392,7 @@ impl Lodges {
             }
             let mut count = 2;
             if old {
-                count = 3 + (hash01(land.seed ^ 0xBEA, lodge.middle.x, lodge.middle.z) * 6.0) as usize;
+                count = 3 + (place_hash01(land.seed ^ 0xBEA, lodge.middle.x, lodge.middle.z) * 6.0) as usize;
                 // Some are left.
                 count = count.min(lodge.trees.len() / 2);
             }

@@ -658,10 +658,30 @@ pub fn take(options: &mut Options) {
     device.poll(wgpu::PollType::wait_indefinitely()).expect("the GPU failed");
     let pixels = buffer.get_mapped_range(..).expect("couldn't read the picture back");
 
-    let file = std::fs::File::create(&options.file).expect("couldn't create the file");
+    write(&options.file, (width, height), &pixels);
+}
+
+/// How wide maps of the whole world are.
+const WORLD: u32 = 1000;
+
+/// Draw how high the ground is in the whole world.
+pub fn take_heights(file: &str, seed: u32) {
+    let pixels = crate::map::draw_heights(&taiga_sim::Land::new(seed), WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw a map of the whole world, after so many hours.
+pub fn take_world(file: &str, seed: u32, hour: f64) {
+    let land = taiga_sim::Land::new(seed);
+    let pixels = crate::map::draw_world(&land, hour / 24.0 * DAY, WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
+    let file = std::fs::File::create(file).expect("couldn't create the file");
     let mut encoder = png::Encoder::new(file, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().expect("couldn't write the file");
-    writer.write_image_data(&pixels).expect("couldn't write the file");
+    writer.write_image_data(pixels).expect("couldn't write the file");
 }

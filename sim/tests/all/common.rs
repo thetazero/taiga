@@ -31,7 +31,7 @@ pub fn lake() -> IVec3 {
 /// the first winter.
 pub fn shallows() -> IVec3 {
     static FOUND: OnceLock<IVec3> = OnceLock::new();
-    let shore = |i: i32| lake() - IVec3::X * (made::LAKE as i32 - 8) + IVec3::Z * made::LAKES * i;
+    let shore = |i: i32| lake() - IVec3::X * (made::LAKE as i32 - 8) + IVec3::X * made::LAKES * i;
     let ice = |p: IVec3, day: f64| {
         let mut sim = new(1);
         (sim.time, sim.player.pos) = (day * DAY, p.as_vec3() + Vec3::Y);

@@ -1,3 +1,4 @@
+use crate::torus::{AROUND, wrap};
 use std::cell::RefCell;
 
 /// A well-mixed hash of a column.
@@ -13,22 +14,35 @@ pub fn hash01(seed: u32, x: i32, z: i32) -> f32 {
     (hash(seed, x, z) >> 8) as f32 / (1 << 24) as f32
 }
 
+/// `hash` of a place: the same from all the way around the world. Give the corner of a cell for one of that, in blocks.
+pub fn place_hash(seed: u32, x: i32, z: i32) -> u32 {
+    hash(seed, wrap(x), wrap(z))
+}
+
+/// Like `place_hash`, from 0 up to 1.
+pub fn place_hash01(seed: u32, x: i32, z: i32) -> f32 {
+    hash01(seed, wrap(x), wrap(z))
+}
+
 /// The slopes of `noise` at the corners of a unit square, along x and z.
 #[derive(Clone, Copy)]
 struct Square {
     seed: u32,
     x: i32,
     z: i32,
+    /// After how many it starts over, or 0.
+    around: i32,
     slopes: [(f32, f32); 4],
 }
 
 impl Square {
-    fn new(seed: u32, x: i32, z: i32) -> Self {
+    fn new(seed: u32, x: i32, z: i32, around: i32) -> Self {
+        let wrap = |v: i32| if around > 0 { v.rem_euclid(around) } else { v };
         let slopes = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dz)| {
-            let angle = hash01(seed, x + dx, z + dz) * std::f32::consts::TAU;
+            let angle = hash01(seed, wrap(x + dx), wrap(z + dz)) * std::f32::consts::TAU;
             (angle.cos(), angle.sin())
         });
-        Self { seed, x, z, slopes }
+        Self { seed, x, z, around, slopes }
     }
 }
 
@@ -37,14 +51,14 @@ const SQUARES: usize = 2048;
 
 thread_local! {
     /// Each is where its hash says. Working out slopes takes long, and the same ones are needed over and over.
-    static KNOWN: RefCell<Vec<Square>> = RefCell::new(vec![Square::new(0, 0, 0); SQUARES]);
+    static KNOWN: RefCell<Vec<Square>> = RefCell::new(vec![Square::new(0, 0, 0, 0); SQUARES]);
 }
 
-fn slopes(seed: u32, x: i32, z: i32) -> [(f32, f32); 4] {
+fn slopes(seed: u32, x: i32, z: i32, around: i32) -> [(f32, f32); 4] {
     KNOWN.with_borrow_mut(|known| {
         let square = &mut known[hash(seed, x, z) as usize % SQUARES];
-        if (square.seed, square.x, square.z) != (seed, x, z) {
-            *square = Square::new(seed, x, z);
+        if (square.seed, square.x, square.z, square.around) != (seed, x, z, around) {
+            *square = Square::new(seed, x, z, around);
         }
         square.slopes
     })
@@ -52,9 +66,14 @@ fn slopes(seed: u32, x: i32, z: i32) -> [(f32, f32); 4] {
 
 /// Smooth gradient noise, roughly -1 to 1, with features about one unit across.
 pub fn noise(seed: u32, x: f32, z: f32) -> f32 {
+    noise_around(seed, x, z, 0)
+}
+
+/// The same, but it starts over after so many units, along x and z.
+pub(crate) fn noise_around(seed: u32, x: f32, z: f32, around: i32) -> f32 {
     let (x0, z0) = (x.floor(), z.floor());
     let (fx, fz) = (x - x0, z - z0);
-    let [a, b, c, d] = slopes(seed, x0 as i32, z0 as i32);
+    let [a, b, c, d] = slopes(seed, x0 as i32, z0 as i32, around);
     let corner = |(cos, sin): (f32, f32), dx: f32, dz: f32| cos * (fx - dx) + sin * (fz - dz);
     let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
@@ -64,16 +83,43 @@ pub fn noise(seed: u32, x: f32, z: f32) -> f32 {
     1.5 * lerp(near, far, v)
 }
 
-/// Several octaves of `noise`, roughly -1 to 1.
-pub fn fractal(seed: u32, x: f32, z: f32, octaves: u32) -> f32 {
-    let (mut sum, mut total, mut amplitude, mut frequency) = (0.0, 0.0, 1.0, 1.0);
-    for i in 0..octaves {
-        sum += amplitude * noise(seed.wrapping_add(i * 1013), x * frequency, z * frequency);
+/// Several octaves, roughly -1 to 1.
+fn octaves(count: u32, noise: impl Fn(u32, i32) -> f32) -> f32 {
+    let (mut sum, mut total, mut amplitude, mut frequency) = (0.0, 0.0, 1.0, 1);
+    for i in 0..count {
+        sum += amplitude * noise(i * 1013, frequency);
         total += amplitude;
         amplitude *= 0.5;
-        frequency *= 2.0;
+        frequency *= 2;
     }
     sum / total
+}
+
+/// Several octaves of `noise`.
+pub fn fractal(seed: u32, x: f32, z: f32, count: u32) -> f32 {
+    octaves(count, |salt, f| noise(seed.wrapping_add(salt), x * f as f32, z * f as f32))
+}
+
+/// How many features about this many blocks across there are around the world.
+fn features(across: f32) -> i32 {
+    (AROUND as f32 / across).round() as i32
+}
+
+/// `noise` of a place, with features about this many blocks across. It's the same from all the way around the world.
+pub fn noise_over(seed: u32, x: f32, z: f32, across: f32) -> f32 {
+    let around = features(across);
+    let scale = around as f32 / AROUND as f32;
+    noise_around(seed, x * scale, z * scale, around)
+}
+
+/// Several octaves of that.
+pub fn fractal_over(seed: u32, x: f32, z: f32, across: f32, count: u32) -> f32 {
+    let around = features(across);
+    let scale = around as f32 / AROUND as f32;
+    octaves(count, |salt, f| {
+        let scale = scale * f as f32;
+        noise_around(seed.wrapping_add(salt), x * scale, z * scale, around * f)
+    })
 }
 
 /// From 0 at `from` to 1 at `to`, gently.

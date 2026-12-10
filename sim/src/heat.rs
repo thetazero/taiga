@@ -787,6 +787,12 @@ impl Heat {
     }
 
     /// Every simulated section, and the temperatures in it as runs of the same one, for saving.
+    /// Move what's known of sections elsewhere.
+    pub(crate) fn turn(&mut self, to: impl Fn(IVec3) -> IVec3) {
+        let sections = std::mem::take(&mut self.blocks.sections);
+        self.blocks.sections = sections.into_iter().map(|(s, section)| (to(s), section)).collect();
+    }
+
     pub(crate) fn saved(&self) -> impl Iterator<Item = (IVec3, String)> {
         self.blocks.sections.iter().map(|(&s, section)| {
             let runs = section.temperatures.chunk_by(|a, b| a == b);

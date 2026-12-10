@@ -7,7 +7,7 @@ use crate::land::Land;
 use crate::saplings::Growing;
 use crate::water::Flow;
 use crate::{Block, Notch};
-use glam::{IVec3, Vec3};
+use glam::{IVec2, IVec3, Vec3};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -453,6 +453,20 @@ impl World {
         }
     }
 
+    /// Let go of chunks far from the player that are only loaded because they're `kept`. They come back.
+    pub(crate) fn unload_far(&mut self, player: Vec3) {
+        let (center, near) = (ChunkPos::containing(player), (self.load_radius + 2).pow(2));
+        self.chunks.retain(|pos, _| pos.distance_squared(center) <= near);
+        self.kept.clear();
+        for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
+            self.fall_behind(pos);
+        }
+        self.before_snow.retain(|pos, _| self.chunks.contains_key(pos));
+        self.withered.retain(|pos| self.chunks.contains_key(pos));
+        // So that they're asked for anew.
+        self.center = None;
+    }
+
     /// Whether everything within the load radius is loaded, and has its snow.
     pub fn is_settled(&self) -> bool {
         // Until it's first streamed, nothing is wanted yet.
@@ -489,12 +503,12 @@ impl World {
         Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5)
     }
 
-    /// Find somewhere to start: dry, open ground near the origin.
-    pub(crate) fn prepare_spawn(&mut self) -> Vec3 {
+    /// Find somewhere to start: dry, open ground near a column.
+    pub(crate) fn prepare_spawn(&mut self, near: IVec2) -> Vec3 {
         for i in 0..10000 {
             // A spiral outwards.
             let (angle, r) = (i as f32 * 2.4, (i as f32).sqrt() * 8.0);
-            let (x, z) = ((angle.cos() * r) as i32, (angle.sin() * r) as i32);
+            let (x, z) = (near.x + (angle.cos() * r) as i32, near.y + (angle.sin() * r) as i32);
             let ground = self.land.ground(x, z);
             let level = self.land.level(x, z);
             // Not up in the hills, if there's a clearing by a lake.
@@ -514,6 +528,6 @@ impl World {
                 return self.prepare(x, z);
             }
         }
-        self.prepare(0, 0)
+        self.prepare(near.x, near.y)
     }
 }

@@ -345,6 +345,7 @@ impl Sim {
             return Err("it's incomplete".into());
         }
         sim.world.time = sim.time;
+        sim.turn_to_player();
         sim.clear_cursor();
         sim.keep_crops_loaded();
         // First what's been generated. The rest takes longer.

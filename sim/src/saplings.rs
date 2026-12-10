@@ -5,7 +5,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{AUTUMN, SPRING, YEAR};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
-use crate::noise::{hash, hash01};
+use crate::noise::{place_hash, place_hash01};
 use crate::{Block, DAY, Land, Sim, World};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
@@ -154,10 +154,10 @@ impl Growing {
     /// The tree that it is, unless it's a sapling.
     fn tree(&self, land: &Land) -> Option<Tree> {
         let IVec3 { x, y, z } = self.ground;
-        let size = (hash(land.seed ^ 0x9120, x, z) % 256) as i32;
+        let size = (place_hash(land.seed ^ 0x9120, x, z) % 256) as i32;
         let (species, height) = match (self.stage, self.species) {
             (Stage::Sapling, _) => return None,
-            (Stage::Full, species) => (species, species.height(size, y).max(4)),
+            (Stage::Full, species) => (species, species.height(land.seed, size, (x, y, z)).max(4)),
             (Stage::Young, Species::Spruce) => {
                 (Species::YoungSpruce, self.generated(land).map_or(4 + size % 3, |t| t.height))
             }
@@ -189,7 +189,7 @@ impl Growing {
 
     /// How old it is when it gets to a stage, in seconds. Each grows at its own pace.
     fn age_at(&self, seed: u32, stage: Stage) -> f64 {
-        let pace = 0.9 + 0.2 * f64::from(hash01(seed ^ 0x9121, self.ground.x, self.ground.z));
+        let pace = 0.9 + 0.2 * f64::from(place_hash01(seed ^ 0x9121, self.ground.x, self.ground.z));
         f64::from(stage as u8) * self.species.years() * SEASON * pace
     }
 }
@@ -422,7 +422,7 @@ impl World {
     fn sprout(&mut self, pos: ChunkPos, step: i64) {
         let seed = self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1);
         for i in 0..SEEDS {
-            let random = |salt: u32| hash(seed ^ salt, pos.x * 8 + i, pos.z) as i32 & 0xFFFF;
+            let random = |salt: u32| place_hash(seed ^ salt, pos.x * SIZE + i, pos.z * SIZE) as i32 & 0xFFFF;
             let (x, z) = (pos.x * SIZE + random(0x5EED) % SIZE, pos.z * SIZE + random(0x5EEE) % SIZE);
             let Some(chunk) = self.chunk(pos) else { return };
             let column = chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));

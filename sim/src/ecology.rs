@@ -4,7 +4,7 @@
 use crate::animals::{Kind, Random};
 use crate::beavers;
 use crate::chunk::SIZE;
-use crate::climate::{Season, WINTER, YEAR, season};
+use crate::climate::{Season, WINTER, YEAR, latitude, season};
 use crate::fish;
 use crate::forage::{self, Plant};
 use crate::geese;
@@ -12,13 +12,14 @@ use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
 use crate::lodges::Lodges;
 use crate::nests::{CLUTCH, HATCHES, Nest, SPOILS};
+use crate::noise::smoothstep;
 use crate::raptors;
 use crate::salmon;
 use crate::snow::{Past, settled};
 use crate::species::Food;
 use crate::young::Life;
 use crate::{DAY, Land, Weather};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -345,6 +346,16 @@ impl Area {
 
     /// How much it suits a kind of animal, of what the best land does.
     fn suits(&self, kind: Kind) -> f32 {
+        let north = -latitude(self.middle.z);
+        let cold = match kind {
+            Kind::Deer | Kind::Hare | Kind::Wolf | Kind::Perch => 0.8 * smoothstep(0.5, 0.9, north),
+            _ => smoothstep(0.3, 0.7, north),
+        };
+        (1.0 - cold) * self.would_suit(kind)
+    }
+
+    /// The same if it weren't for the climate.
+    fn would_suit(&self, kind: Kind) -> f32 {
         match kind {
             Kind::Beaver => self.shore,
             Kind::Owl => (self.old / MANY_OLD).min(1.0),
@@ -415,14 +426,18 @@ impl Area {
     }
 }
 
-/// How land usually is at a time of year.
+/// How many of some kind there usually are of those that are there in summer, 0 to 1.
+fn present(kind: Kind, area: &Area, time: f64) -> f32 {
+    if kind == Kind::Goose && !geese::winters_here(area.middle.xz()) { geese::share(time) } else { 1.0 }
+}
+
+/// How land usually is at a time of year, with all its geese.
 fn usual(time: f64) -> ([f32; KINDS], f32, f32) {
     let day = (time.rem_euclid(YEAR) / DAY) as f32;
     let i = USUAL.iter().rposition(|u| u.0 <= day).unwrap_or(0).min(USUAL.len() - 2);
     let (a, b) = (USUAL[i], USUAL[i + 1]);
     let mix = |from: f32, to: f32| from + (to - from) * (day - a.0) / (b.0 - a.0);
-    let mut counts: [f32; KINDS] = std::array::from_fn(|k| mix(a.1[k], b.1[k]));
-    counts[Kind::Goose as usize] *= geese::share(time);
+    let counts = std::array::from_fn(|k| mix(a.1[k], b.1[k]));
     (counts, mix(a.2, b.2), mix(a.3, b.3))
 }
 
@@ -513,6 +528,28 @@ impl Ecology {
         self.areas.insert(pos, area);
     }
 
+    /// Move everything to where it's the closest to the player: see `torus`.
+    pub(crate) fn turn(
+        &mut self,
+        point: impl Fn(Vec2) -> Vec2,
+        cell: impl Fn(IVec3) -> IVec3,
+        area: impl Fn(AreaPos) -> AreaPos,
+    ) {
+        self.roamers.iter_mut().for_each(|r| r.pos = point(r.pos));
+        self.arriving.iter_mut().for_each(|p| *p = point(*p));
+        for nest in &mut self.nests {
+            nest.pos = point(nest.pos);
+            nest.place = nest.place.map(&cell);
+        }
+        self.old_nests.iter_mut().for_each(|p| *p = cell(*p));
+        self.new = std::mem::take(&mut self.new).into_iter().map(&area).collect();
+        for (pos, mut a) in std::mem::take(&mut self.areas) {
+            let to = area(pos);
+            a.middle += Vec3::new((to.0 - pos.0) as f32, 0.0, (to.1 - pos.1) as f32) * AREA;
+            self.areas.insert(to, a);
+        }
+    }
+
     /// For loading: how much moss in an area was eaten.
     pub(crate) fn add_moss(&mut self, pos: AreaPos, eaten: f32) {
         if let Some(area) = self.areas.get_mut(&pos) {
@@ -595,7 +632,7 @@ impl Ecology {
             let mut area = Area::new(&self.land, pos);
             area.snow = past.cover(area.middle);
             area.trees.eat(area.trees.grow * (1.0 - left));
-            let suits = Kind::ALL.map(|kind| area.suits(kind));
+            let suits = Kind::ALL.map(|kind| area.suits(kind) * present(kind, &area, time));
             self.areas.insert(pos, area);
             for (kind, count) in Kind::ALL.into_iter().zip(counts) {
                 let group = kind.group();
@@ -746,7 +783,8 @@ impl Ecology {
             return;
         }
         let usual = usual(time).0[Kind::Goose as usize];
-        let wanted: f32 = self.areas.values().map(|a| usual * a.suits(Kind::Goose)).sum();
+        let wanted: f32 =
+            self.areas.values().map(|a| usual * a.suits(Kind::Goose) * present(Kind::Goose, a, time)).sum();
         let here = self.roamers.iter().filter(|r| r.kind == Kind::Goose).count();
         if (here + (self.arriving.len() + 1) * geese::FLOCK) as f32 > wanted {
             return;
@@ -1099,8 +1137,8 @@ impl Ecology {
                     // In the run, they all head for the rivers.
                     let leaves = if kind == Kind::Salmon && salmon::run_at(time) { 1.0 } else { LEAVES };
                     // How many of those in an area cross one side of it in a step.
-                    let cross =
-                        leaves * count * area.suits(kind) * kind.roams().min(12.0) / (AREA * std::f32::consts::PI);
+                    let cross = leaves * count * area.suits(kind) * present(kind, area, time) * kind.roams().min(12.0)
+                        / (AREA * std::f32::consts::PI);
                     if self.random.next() < cross {
                         let (along, inside) = (self.random.between(-0.5, 0.5), self.random.between(0.4, 0.5));
                         let side = Vec2::new(dx as f32, dz as f32);

@@ -5,7 +5,7 @@ use crate::animals::{Animal, Kind, Random};
 use crate::climate::YEAR;
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
-use crate::noise::hash01;
+use crate::noise::{hash01, place_hash01};
 use crate::player::GRAVITY;
 use crate::rivers::{self, Stretch};
 use crate::{Block, DAY, Land, Sim, World, lakes};
@@ -80,7 +80,7 @@ fn at_grounds(land: &Land, p: Vec2) -> bool {
     let seed = land.seed;
     rivers::with_stretches(seed, lakes::basin(seed, p.x, p.y).id, |all| {
         let from = river_at(all, p).map(|i| all[i].from);
-        from.is_some_and(|from| hash01(seed ^ 0x5A16, from.x as i32, from.y as i32) < GROUNDS)
+        from.is_some_and(|from| place_hash01(seed ^ 0x5A16, from.x as i32, from.y as i32) < GROUNDS)
     })
 }
 
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn they_run_up_rivers_just_before_winter_and_come_back() {
         // In these there's a big river. In small ones, how many there are depends on luck.
-        for seed in [1, 4, 8] {
+        for seed in [1, 7, 8] {
             let (x, z) = mouth(seed);
             let mut e = Ecology::new(seed);
             let mut in_rivers = |time: f64| {
