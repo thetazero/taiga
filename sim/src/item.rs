@@ -907,14 +907,18 @@ impl Inventory {
         (1.0 - self.heat_lost()) / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
     }
 
-    /// Wear what's worn for a second. What that wears out is gone. Returns whether anything is.
+    /// Wear what's worn for a second. What that wears out is gone, and another that's carried is put on. Returns whether
+    /// anything wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
         let mut tore = false;
         for i in CLOTHES_FROM..ALL_SLOTS {
-            let Some(durability) = self.slots[i].and_then(|s| s.0.durability()) else { continue };
+            let Some((item, durability)) = self.slots[i].and_then(|s| Some((s.0, s.0.durability()?))) else { continue };
             self.worn[i] += 1;
             if self.worn[i] >= durability {
                 (self.slots[i], self.worn[i]) = (None, 0);
+                if let Some(spare) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) {
+                    self.swap(i, spare);
+                }
                 tore = true;
             }
         }
