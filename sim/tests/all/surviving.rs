@@ -364,7 +364,26 @@ fn a_fire_in_a_closed_room_chokes() {
         light_fire(&mut sim, feet + IVec3::X);
         wait(&mut sim, 6.0);
         assert_eq!(sim.death, Some("You choked on smoke."), "{size}");
+        assert_eq!(sim.since_hurt, 0.0, "it's seen to hurt");
     }
+}
+
+#[test]
+fn a_campfire_that_is_out_shows_what_lights_it() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
+    sim.world.set(feet + IVec3::X, Block::Campfire);
+    let to = (feet + IVec3::X).as_vec3() + Vec3::new(0.5, 0.1, 0.5) - sim.player.eye(1.0);
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    let click = Input { use_held: true, ..Default::default() };
+    sim.tick(&click);
+    assert_eq!(sim.hands.needs, Some(Item::Stick));
+    sim.tick(&Input::default());
+    assert_eq!(sim.hands.needs, None);
+    sim.inventory.add(Item::Stick, 1);
+    hold(&mut sim, Item::Stick);
+    sim.tick(&click);
+    assert!(sim.hands.needs.is_none() && sim.fires.contains_key(&(feet + IVec3::X)));
 }
 
 #[test]
