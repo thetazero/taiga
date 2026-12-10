@@ -60,6 +60,10 @@ blocks! {
     Clay = "clay",
     /// Sticks out of the ground here and there.
     RockSalt = "rock salt",
+    CopperOre = "copper ore",
+    IronOre = "iron ore",
+    TitaniumOre = "titanium ore",
+    MysteryOre = "??? ore",
     /// Where water comes out of the ground, by how much. They can't be broken.
     SmallSpring = "small spring",
     Spring = "spring",

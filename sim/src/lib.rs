@@ -39,6 +39,7 @@ pub mod litter;
 mod load;
 pub mod lodges;
 pub mod made;
+mod metal;
 pub mod nests;
 pub mod noise;
 mod paths;
@@ -84,6 +85,7 @@ pub use item::{
     OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
+pub use metal::{Metal, Tool};
 pub use player::{Input, Player};
 pub use saplings::Stage;
 pub use save::saved_day;

@@ -509,8 +509,12 @@ impl Sim {
         }
     }
 
-    /// Take this much out of a crate or off a rack, and all that's gone bad. Tools are taken one by one. Returns whether there was any.
+    /// Take this much out of a crate or off a rack, and all that's gone bad. Tools are taken one by one. Returns whether there was any, and
+    /// room for it.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
+        if !self.stored_in(holder).is_some_and(|s| self.inventory.has_room_for(s.item)) {
+            return false;
+        }
         let Some(mut stored) = self.take_all(holder) else { return false };
         let count = if stored.item.is_single() { 1 } else { count };
         // The bad food is the oldest, so it comes out first.

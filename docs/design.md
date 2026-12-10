@@ -21,6 +21,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Sky:** the sun stays low all day in winter. The moon has phases, and nights are brighter the fuller it is. Some clear winter nights have northern lights, which clouds hide.
 - **Rain:** makes you colder unless you're under a roof. It doesn't put out fires.
 - **Heat:** really simulated. Each block has a temperature, with a thermal mass and conductivity by type, and a sweep passes heat along every so often. Rooms are detected automatically, and the air in each is one temperature, with a thermal mass too. Outdoor air has infinite thermal mass. Fires, lit torches, the player and animals give heat.
+- **Clay:** dug from riverbanks. It's a good insulator: clay walls around a fire hold its heat in, so it gets hotter inside. There's no furnace block.
 - **Body heat:** the player makes heat all the time, and loses more of it the colder the air is than a body of 37°C, in proportion. It's the same whether that leaves them warming up or cooling down.
 - **Clothes:** a hat, a coat, trousers and boots, of leather or fur. Each makes the body lose a little less heat, and all four 20% less, or 30% of fur, so that a full set of fur is enough above about -7°C. They wear out. Bears and beavers give fur, and bears a lot.
 - **Holes:** a room can have holes. A hole is a very bad wall: a small one makes a room a bit colder, and a missing wall makes it nearly as cold as outside.
@@ -51,6 +52,8 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Owls and eagles:** predators like any other. Owls hunt rats, chipmunks and hares at night, and live in old trees, so leaving some standing near a house keeps rats down. Eagles hunt by day, fish too. Both hunt grouse, jays and songbirds. Jays warn of them.
 - **Torches:** birch bark peeled off a birch, which is stripped for days, and a stick. Lit at a campfire or another torch, they last about 4 minutes, held or on a wall, and rain and snow put them out. They scare wolves, which aren't meant to be the truly scary thing.
 - **Spear:** a quick click stabs. Holding the button down and letting go throws it. In water it sinks, and stands in the bottom.
+- **Metals:** copper, iron, steel, titanium and "???", which is really called that. Each is a strict upgrade of the one before, by the same step as copper is of stone: 1.3 times the speed, 1.2 times the damage, and lasting twice as long. Steel is made from iron, so it has no ore or nuggets. Stone tools can do everything that metal ones can, only slower. A worn-out tool that took 2 or more ingots leaves one.
+- **Sword:** of metal only. It hurts more than a spear, which reaches farther and can be thrown.
 - **Bow:** its string is rawhide. A stone, a stick and a feather make 4 arrows.
 - **Fishing rod:** made of sticks and fiber, with berries or any meat as bait. There's no random timer: a real fish has to see the bait, swim to it and bite, and noise scares fish off. The float dips then, and a click pulls the fish out; too late, and the bait is gone. Ice fishing needs nothing special.
 - **Off-hand:** holds anything, while the main hand is used.

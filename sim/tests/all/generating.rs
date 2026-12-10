@@ -67,6 +67,22 @@ fn every_block_is_near_the_start() {
     assert!(missing.is_empty(), "missing {missing:?}");
 }
 
+#[test]
+fn rivers_have_clay_on_their_banks() {
+    for seed in 0..5 {
+        let (mut banks, mut clay) = (0, 0);
+        for (x, z) in (-500..500).step_by(5).flat_map(|x| (-500..500).step_by(5).map(move |z| (x, z))) {
+            let level = level(seed, x, z);
+            let (y, block) = generate::top(seed, x, z);
+            if level > WATER_LEVEL && (level..=level + 1).contains(&y) {
+                banks += 1;
+                clay += i32::from(block == Block::Clay);
+            }
+        }
+        assert!(clay * 20 > banks && clay * 3 < banks, "seed {seed}: {clay} of {banks}");
+    }
+}
+
 /// Forest, water and snowy mountains are all within a few minutes' walk, in any world.
 #[test]
 fn the_taiga_has_everything() {
