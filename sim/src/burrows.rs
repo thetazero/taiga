@@ -4,6 +4,7 @@
 use crate::animals::{Animal, Kind, Random};
 use crate::chunk::SIZE;
 use crate::ecology::KNOWS_CAVE;
+use crate::paths::lets_water_in;
 use crate::{Block, ChunkPos, DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -320,6 +321,10 @@ impl Sim {
 
     /// Go on a tunnel through this cell. Returns whether nothing is in the way now.
     pub(crate) fn tunnel(&mut self, animal: &mut Animal, p: IVec3) -> bool {
+        // Water may have come since it found its way.
+        if lets_water_in(&self.world, p) {
+            return false;
+        }
         let all = &mut self.animals.burrows;
         let i = all.iter().position(|b| b.way.is_empty() && b.kind == animal.kind).unwrap_or_else(|| {
             all.push(Burrow::new(animal.kind, Vec::new()));

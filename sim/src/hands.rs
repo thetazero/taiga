@@ -746,7 +746,10 @@ impl Sim {
     /// Use an item that's in either hand. Returns whether it's of use here.
     fn use_item(&mut self, item: Item, target: Option<Target>, pressed: bool) -> bool {
         if let Some(food) = item.food() {
-            if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
+            // At a fire that's out, it's meant to be roasted.
+            let to_roast =
+                item.roasted().is_some() && target.and_then(|t| self.world.at(t.pos)).is_some_and(Block::is_campfire);
+            if pressed && !to_roast && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
             }
         } else if item == Item::Rotten {
