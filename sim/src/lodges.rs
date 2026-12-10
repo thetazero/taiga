@@ -11,6 +11,7 @@ use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash01};
+use crate::senses::Creature;
 use crate::{Block, ChunkPos, DAY, Land, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::sync::Arc;
@@ -719,11 +720,11 @@ impl Sim {
         true
     }
 
-    pub(crate) fn tick_beaver(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
+    pub(crate) fn tick_beaver(&mut self, animal: &mut Animal, threats: &[Creature]) {
         let hidden = animal.den.is_some();
-        let hears = animal.kind.wary() * if hidden { 0.25 } else { animal.hears() };
-        let wolf = wolves.iter().any(|w| w.distance(animal.pos) < crate::animals::FEARS_WOLF) && !hidden;
-        if wolf || self.player.pos.distance(animal.pos) < noise * hears {
+        let hears = if hidden { 0.25 } else { animal.hears() };
+        if let Some(threat) = animal.hears_any(threats, hears) {
+            animal.flees_from = threat.pos;
             animal.fear = animal.fear.max(3.0);
         }
         if hidden {
@@ -751,7 +752,7 @@ impl Sim {
             animal.asleep = false;
             return animal.step(&self.world, wanted, true);
         }
-        self.tick_prey(animal, noise, wolves);
+        self.tick_prey(animal, threats);
     }
 
     /// Get to its lodge, if it should: how it moves.

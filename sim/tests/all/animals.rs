@@ -770,6 +770,11 @@ fn bears_go_for_who_comes_close() {
 fn walls_and_fire_keep_bears_off() {
     for fire in [false, true] {
         let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+        add(&mut sim, Kind::Bear, feet, 0.0, 2.0);
+        sim.player.look(std::f32::consts::PI, -0.4);
+        hold(&mut sim, 0.1);
+        assert!(sim.animals.all[0].health < Kind::Bear.health());
+        sim.vitals.health = 100.0;
         if fire {
             light(&mut sim, feet + IVec3::new(1, 0, 1));
         } else {
@@ -779,8 +784,8 @@ fn walls_and_fire_keep_bears_off() {
                 }
             }
         }
-        add(&mut sim, Kind::Bear, feet, 0.0, 4.0);
-        sim.animals.all[0].since_hit = 0.0;
+        // It was hit before that.
+        sim.animals.all[0].pos.z += 2.0;
         assert!(wait(&mut sim, 30), "fire: {fire}");
         assert_eq!(sim.vitals.health, 100.0);
     }
@@ -1071,4 +1076,67 @@ fn full_animals_leave_crops_alone() {
     };
     assert!(eats(0.5));
     assert!(!eats(1.0));
+}
+
+/// Put the player in a mine, far below.
+fn go_down(sim: &mut Sim, feet: IVec3) {
+    let mine = feet - IVec3::Y * 20;
+    for p in (-3..=3).flat_map(|x| (-3..=3).flat_map(move |z| (-2..=20).map(move |y| IVec3::new(x, y, z)))) {
+        let inside = p.x.abs().max(p.z.abs()) < 2 && (0..2).contains(&p.y);
+        if mine.y + p.y < feet.y {
+            sim.world.set(mine + p, if inside { Block::Air } else { Block::Stone });
+        }
+    }
+    sim.player.pos = mine.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+}
+
+#[test]
+fn wolves_do_not_notice_who_is_in_a_mine_far_below() {
+    for mine in [false, true] {
+        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+        if mine {
+            go_down(&mut sim, feet);
+        }
+        add_pack(&mut sim, feet);
+        let mut heard = 0;
+        for _ in 0..20 * 60 {
+            (sim.vitals.food, sim.vitals.warmth, sim.vitals.health) = (100.0, 100.0, 100.0);
+            sim.tick(&Input::default());
+            heard += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Growl | Sound::Howl)).count();
+        }
+        assert_eq!(heard == 0, mine, "{heard}");
+    }
+}
+
+#[test]
+fn bears_and_wolves_fight_each_other() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+    go_down(&mut sim, feet);
+    add(&mut sim, Kind::Bear, feet, 0.0, 6.0);
+    add(&mut sim, Kind::Wolf, feet, 0.0, 9.0);
+    sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
+    let (mut bear, mut wolf) = (f32::MAX, f32::MAX);
+    for _ in 0..20 * 60 {
+        sim.vitals.health = 100.0;
+        sim.tick(&Input::default());
+        for a in &sim.animals.all {
+            let least = if a.kind == Kind::Bear { &mut bear } else { &mut wolf };
+            *least = least.min(a.health);
+        }
+    }
+    assert!(wolf < Kind::Wolf.health() && bear < Kind::Bear.health(), "{wolf} {bear}");
+}
+
+#[test]
+fn a_bear_that_a_wolf_bit_does_not_blame_the_player() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+    add(&mut sim, Kind::Bear, feet, 0.0, 8.0);
+    add(&mut sim, Kind::Wolf, feet, 0.0, 10.5);
+    let mut bitten = false;
+    for _ in 0..20 {
+        assert!(wait(&mut sim, 1));
+        bitten |= sim.animals.all.iter().any(|a| a.kind == Kind::Bear && a.health < Kind::Bear.health());
+    }
+    assert!(bitten);
+    assert_eq!(sim.vitals.health, 100.0);
 }
