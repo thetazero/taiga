@@ -218,3 +218,55 @@ fn ice_does_not_catch_fish() {
     let fish = &sim.animals.all[0];
     assert!(is_wet(&sim, fish) && fish.health == fish.kind.health());
 }
+
+/// Throw a spear into a lake, and wait until it's still.
+fn throw_in(pitch: f32, depth: Option<i32>) -> (Sim, IVec3) {
+    let (mut sim, feet) = lake(DAYTIME);
+    if let Some(depth) = depth {
+        for (x, z) in (-4..=4).flat_map(|x| (-20..=4).map(move |z| (x, z))) {
+            sim.world.set(feet + IVec3::new(x, -1 - depth, z), Block::Stone);
+        }
+    }
+    sim.inventory.add(Item::Spear, 1);
+    sim.player.look(0.0, pitch);
+    for _ in 0..30 {
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    wait(&mut sim, 15);
+    (sim, feet)
+}
+
+#[test]
+fn spears_sink_and_stand_in_the_bottom() {
+    for (pitch, depth) in [(-0.3, Some(1)), (-0.6, Some(2)), (-0.1, Some(3)), (-0.3, None), (-0.8, None)] {
+        let (mut sim, _) = throw_in(pitch, depth);
+        let [spear] = &sim.drops[..] else { panic!("{} drops", sim.drops.len()) };
+        let at = spear.pos;
+        assert!(!spear.flying && sim.world.is_in_water(at), "{pitch} {depth:?}");
+        assert!(
+            sim.world.at((at - Vec3::Y * 0.1).floor().as_ivec3()).is_some_and(Block::is_solid),
+            "{pitch} {depth:?}"
+        );
+        assert!(spear.points.is_some_and(|way| way.y < -0.7), "{pitch} {depth:?} {:?}", spear.points);
+        wait(&mut sim, 5);
+        assert_eq!(sim.drops[0].pos, at);
+        // Whoever gets there has it back.
+        sim.player.pos = at;
+        sim.tick(&Input::default());
+        assert!(sim.drops.is_empty() && sim.inventory.count(Item::Spear) == 1);
+    }
+}
+
+#[test]
+fn dropped_spears_sink_but_other_things_float() {
+    let (mut sim, feet) = lake(DAYTIME);
+    for item in [Item::Spear, Item::Stick] {
+        sim.inventory.add(item, 1);
+        sim.throw(true);
+        wait(&mut sim, 1);
+    }
+    wait(&mut sim, 15);
+    let y = |item| sim.drops.iter().find(|d| d.item == item).map(|d| d.pos.y - feet.y as f32);
+    assert!(y(Item::Spear).unwrap() < -2.0 && y(Item::Stick).unwrap() > -0.5);
+    assert!(sim.drops.iter().all(|d| d.points.is_none()));
+}

@@ -3,13 +3,13 @@
 use crate::body::GAP;
 use crate::food::Batch;
 use crate::item::Item;
-use crate::{Block, Drop, Material, Sim, Sound, TICK};
+use crate::{Drop, Material, Sim, Sound, TICK};
 use glam::Vec3;
 
 /// How fast they're thrown, and how fast they fall, in blocks per second and per second squared.
 const SPEED: f32 = 28.0;
 const FALL: f32 = 10.0;
-/// How much of their speed is left after a tick under water, and how slow they just float.
+/// How much of their speed is left after a tick under water, and how slow they just sink.
 const IN_WATER: f32 = 0.9;
 const SLOW: f32 = 6.0;
 /// How much one hurts: more than a stab, as it has to be fetched.
@@ -18,6 +18,9 @@ const DAMAGE: f32 = 30.0;
 const STEPS: u32 = 4;
 /// How far down one that's stuck in the ground points, at least, of 1.
 const STEEP: f32 = 0.8;
+/// How fast they sink, in blocks per second, and how much of the way their heads tip down each tick.
+const SINKS: f32 = 2.5;
+const TIPS: f32 = 0.06;
 
 impl Sim {
     /// Throw the spear that's in hand.
@@ -48,10 +51,11 @@ impl Sim {
         if self.world.at(cell).is_none() {
             return true;
         }
-        if self.world.at(cell).is_some_and(Block::is_water) {
+        if self.world.is_in_water(spear.pos) {
             spear.velocity *= IN_WATER;
             if spear.velocity.length() < SLOW {
-                spear.stop(Vec3::ZERO);
+                // Its head still points ahead.
+                spear.flying = false;
                 return true;
             }
         } else {
@@ -95,6 +99,18 @@ impl Sim {
 }
 
 impl Drop {
+    /// How fast a spear moves that sinks, which the current pushes along.
+    pub(crate) fn sink(&mut self, current: Vec3) {
+        self.velocity += (current - Vec3::Y * SINKS - self.velocity) * 0.1;
+    }
+
+    /// Its stone head tips down as it sinks.
+    pub(crate) fn tip_down(&mut self) {
+        if self.pos.y < self.previous_pos.y {
+            self.points = self.points.map(|way| way.lerp(Vec3::NEG_Y, TIPS).normalize_or(Vec3::NEG_Y));
+        }
+    }
+
     /// No longer fly, but fall.
     fn stop(&mut self, velocity: Vec3) {
         self.flying = false;

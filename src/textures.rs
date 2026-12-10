@@ -1,5 +1,6 @@
 //! The block textures, painted in code.
 
+use std::sync::OnceLock;
 use taiga_sim::noise::hash01;
 use taiga_sim::{Block, Cure, Item, Meat};
 
@@ -841,10 +842,15 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
 
 /// The overall color of a block's face.
 pub fn average(block: Block, up: i32) -> [u8; 3] {
-    let layer = LAYERS[layer(block, up) as usize];
-    let pixels: Vec<_> = (0..SIZE * SIZE).map(|i| pixel(layer, (i % SIZE) as i32, (i / SIZE) as i32)).collect();
-    let visible: Vec<_> = pixels.iter().filter(|p| p[3] > 0).collect();
-    std::array::from_fn(|c| (visible.iter().map(|p| p[c] as usize).sum::<usize>() / visible.len()) as u8)
+    // It takes a while to work out, and it's asked for every bit of land that's drawn.
+    static KNOWN: [OnceLock<[u8; 3]>; LAYERS.len()] = [const { OnceLock::new() }; LAYERS.len()];
+    let index = layer(block, up) as usize;
+    *KNOWN[index].get_or_init(|| {
+        let layer = LAYERS[index];
+        let pixels: Vec<_> = (0..SIZE * SIZE).map(|i| pixel(layer, (i % SIZE) as i32, (i / SIZE) as i32)).collect();
+        let visible: Vec<_> = pixels.iter().filter(|p| p[3] > 0).collect();
+        std::array::from_fn(|c| (visible.iter().map(|p| p[c] as usize).sum::<usize>() / visible.len()) as u8)
+    })
 }
 
 type Image = Vec<[u8; 4]>;

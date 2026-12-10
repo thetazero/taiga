@@ -13,6 +13,7 @@ use crate::heat::{AIR_RESISTANCE, ICE_CONDUCTIVITY, SNOW_RESISTANCE, WATER_MASS,
 use crate::noise::noise;
 use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
+use crate::water::FLOODS;
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
@@ -221,6 +222,7 @@ impl World {
                 *heat = heat.max(UNFROZEN);
             }
             let block = self.frozen(p, *heat);
+            let p = if block.is_frozen() { self.freezes_at(p) } else { p };
             self.freeze(p, block);
         }
         if any || !heats.is_empty() {
@@ -228,19 +230,53 @@ impl World {
         }
     }
 
+    /// Where the ice on a column of water forms, by the topmost block of that: level with ice beside it, or else in
+    /// the block that ends the closest to the surface.
+    fn freezes_at(&self, p: IVec3) -> IVec3 {
+        let below = p - IVec3::Y;
+        if self.at(p) != Some(Block::Water) || self.at(below) != Some(Block::Water) {
+            return p;
+        }
+        let beside = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let is_beside = |p: IVec3| beside.iter().any(|&side| self.at(p + side).is_some_and(Block::is_frozen));
+        let fill = self.fill(p);
+        let sinks = match (is_beside(p), is_beside(below)) {
+            (false, true) => fill < FLOODS,
+            (true, false) => fill < 1.0 - FLOODS,
+            _ => fill < 0.5,
+        };
+        if sinks { below } else { p }
+    }
+
     /// Put ice on water, or take it away.
     pub(crate) fn freeze(&mut self, p: IVec3, block: Block) {
         let pos = ChunkPos::of_block(p.x, p.z);
         let before = self.at(p);
-        if before != Some(block)
-            && let Some(chunk) = self.chunks.get_mut(&pos)
-        {
-            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
-            // It may be at the edge of the chunk, where it hides what's in the next one.
-            self.log_change(p, false);
+        let set = |world: &mut Self, p: IVec3, block: Block| {
+            if let Some(chunk) = world.chunks.get_mut(&pos) {
+                Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+                // It may be at the edge of the chunk, where it hides what's in the next one.
+                world.log_change(p, false);
+            }
+        };
+        if before != Some(block) {
+            set(self, p, block);
+            self.flow.frozen.push(p);
+            // What's left of the water over it doesn't show.
+            let above = p + IVec3::Y;
+            if block.is_frozen() && self.at(above) == Some(Block::Water) {
+                set(self, above, Block::Air);
+            } else if block == Block::Water && self.has_fill(above) && self.at(above) == Some(Block::Air) {
+                set(self, above, Block::Water);
+            }
         }
         if !block.is_ice() {
             self.drop_into_water(p);
+        }
+        // The water that it was ice on has sunk.
+        if block == Block::Water && before.is_some() && !self.flow.busy && self.is_over_water(p) {
+            self.set_fill(p, None);
+            self.set(p, Block::Air);
         }
     }
 
@@ -267,6 +303,7 @@ impl World {
             heats[index(p.x, p.z)] = 0.0;
         }
         self.set(p, Block::Water);
+        self.flow.frozen.push(p);
         self.freeze(p, Block::Water);
     }
 }

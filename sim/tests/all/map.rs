@@ -2,12 +2,16 @@
 
 use crate::common;
 use glam::{IVec2, IVec3};
-use taiga_sim::{Block, Input};
+use taiga_sim::{Block, Input, Sign, Waypoint};
 
 #[test]
 fn deaths_and_waypoints_are_saved() {
     let mut sim = common::new(3);
-    sim.waypoints = vec![IVec2::new(-5, 1200), IVec2::new(7, -8)];
+    sim.waypoints = vec![
+        Waypoint { at: IVec2::new(-5, 1200), sign: Sign::Fish, name: "Good ice, by the bend".into() },
+        Waypoint { sign: Sign::House, ..Waypoint::new(IVec2::new(9, 9)) },
+        Waypoint::new(IVec2::new(7, -8)),
+    ];
     let p = sim.player.pos.floor().as_ivec3();
     sim.vitals.health = 0.0;
     // It's marked just once.
@@ -19,6 +23,16 @@ fn deaths_and_waypoints_are_saved() {
     assert_eq!((&loaded.waypoints, &loaded.deaths), (&sim.waypoints, &sim.deaths));
     loaded.respawn();
     assert_eq!(loaded.deaths.len(), 1);
+}
+
+#[test]
+fn waypoints_from_before_they_had_names_are_loaded() {
+    let mut sim = common::new(3);
+    sim.waypoints = vec![Waypoint::new(IVec2::new(-5, 1200))];
+    let save = sim.save();
+    assert!(save.contains("waypoint -5 1200 pin\n"));
+    let old = save.replace("waypoint -5 1200 pin\n", "waypoint -5 1200\n");
+    assert_eq!(common::load(&old, 3).unwrap().waypoints, sim.waypoints);
 }
 
 #[test]

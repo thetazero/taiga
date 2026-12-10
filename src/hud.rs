@@ -1,6 +1,7 @@
 //! What's drawn over the world: how the player is doing, what they carry, and the inventory.
 
 use crate::book::Book;
+use crate::clicks::Clicks;
 use crate::figure;
 use crate::map::{self, Map};
 use crate::menu::{Menu, Page};
@@ -11,7 +12,9 @@ use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
-use taiga_sim::{ALL_SLOTS, Block, CLOTHES, CLOTHES_FROM, HOTBAR, Item, OFF_HAND, SLOTS, Season, Sim};
+use taiga_sim::{
+    ALL_SLOTS, Block, CLOTHES, CLOTHES_FROM, HOTBAR, Inventory, Item, OFF_HAND, ON_CURSOR, SLOTS, Season, Sim,
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -26,6 +29,8 @@ pub struct Vertex {
 /// The shader knows this too.
 const OUTLINE: u8 = 2;
 const MAP: u8 = 3;
+/// Marks what's only the shape of its texture, in one color.
+const SHAPE: u8 = 4;
 
 /// What the player has open.
 pub enum Screen {
@@ -49,8 +54,7 @@ pub struct Open {
     pub book: Book,
     /// In pixels.
     pub cursor: Vec2,
-    /// The slot whose contents are on the cursor. They're still there until they're put somewhere else.
-    pub moving: Option<usize>,
+    pub clicks: Clicks,
 }
 
 pub type Color = [u8; 4];
@@ -226,9 +230,7 @@ pub fn paint(
         red_edges(&mut ui, pain);
     }
     vitals(&mut ui, sim, pain);
-    if open.is_none() {
-        worn_out(&mut ui, sim);
-    }
+    worn(&mut ui, sim);
     time_and_air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if !matches!(screen, Screen::Map(_)) {
@@ -426,26 +428,30 @@ fn red_edges(ui: &mut Painter, pain: f32) {
     }
 }
 
-/// Clothes that will soon be worn out, above the vitals, and those that just were, crossed out.
-fn worn_out(ui: &mut Painter, sim: &Sim) {
-    let mut at = Vec2::new(6.0, ui.size.y - 64.0 - SLOT);
+/// What the player wears, above the vitals, and an outline of what they don't.
+fn worn(ui: &mut Painter, sim: &Sim) {
     let size = Vec2::splat(SLOT - 2.0);
-    for &(item, ago) in &sim.torn {
-        // It blinks at first.
-        let is_lit = ago > 3.0 || ago % 0.5 < 0.25;
-        ui.boxed(at, size, None, if is_lit { [130, 30, 25, 220] } else { SHADE });
-        ui.item(at + Vec2::new(3.0, 3.0), 18.0, item, [150; 3]);
-        for (from, to) in [((4.0, 4.0), (20.0, 20.0)), ((20.0, 4.0), (4.0, 20.0))] {
-            let (a, b) = (at + Vec2::from(from), at + Vec2::from(to));
-            let side = (b - a).perp().normalize();
-            ui.quad([a - side, b - side, b + side, a + side], None, RED);
-        }
-        at.x += SLOT;
-    }
-    for slot in (CLOTHES_FROM..ALL_SLOTS).filter(|&i| sim.inventory.is_frayed(i)) {
+    for i in CLOTHES_FROM..ALL_SLOTS {
+        let at = Vec2::new(6.0 + (i - CLOTHES_FROM) as f32 * SLOT, ui.size.y - 66.0 - size.y);
         ui.boxed(at, size, None, SHADE);
-        stack(ui, sim, at, slot);
-        at.x += SLOT;
+        if sim.inventory.slots()[i].is_some() {
+            stack(ui, &sim.inventory, at, i);
+            continue;
+        }
+        let at = at + Vec2::new(3.0, 3.0);
+        for side in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+            silhouette(ui, at + side, CLOTHES[i - CLOTHES_FROM], [225, 228, 232, 255]);
+        }
+        silhouette(ui, at, CLOTHES[i - CLOTHES_FROM], [40, 44, 48, 255]);
+    }
+}
+
+/// An item's shape, in one color.
+fn silhouette(ui: &mut Painter, at: Vec2, item: Item, color: Color) {
+    let first = ui.out.len();
+    ui.item(at, 18.0, item, [255; 3]);
+    for vertex in &mut ui.out[first..] {
+        (vertex.tex[3], vertex.color) = (SHAPE, color);
     }
 }
 
@@ -624,13 +630,13 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
 }
 
 /// What's in a slot.
-fn stack(ui: &mut Painter, sim: &Sim, at: Vec2, slot: usize) {
-    let Some((item, count)) = sim.inventory.slots()[slot] else { return };
+fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
+    let Some((item, count)) = inventory.slots()[slot] else { return };
     // How much is left of a tool, 0 to 1.
-    let condition = sim.inventory.condition_in(slot);
-    let color = Vec3::splat(255.0).lerp(STALE, sim.inventory.rot(item)).to_array().map(|c| c as u8);
+    let condition = inventory.condition_in(slot);
+    let color = Vec3::splat(255.0).lerp(STALE, inventory.rot(item)).to_array().map(|c| c as u8);
     ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, color);
-    let rot = sim.inventory.rot(item);
+    let rot = inventory.rot(item);
     let freshness = (rot >= FRESH).then_some(1.0 - rot);
     if let Some(left) = condition.filter(|&left| left < 1.0).or(freshness) {
         ui.rect(at.x + 3.0, at.y + 19.0, 18.0, 3.0, [0, 0, 0, 200]);
@@ -688,8 +694,9 @@ fn slot(ui: &mut Painter, sim: &Sim, layout: &Layout, i: usize, open: Option<&Op
         // What goes there.
         ui.item(at + Vec2::new(3.0, 1.0), 18.0, CLOTHES[i - CLOTHES_FROM], [75; 3]);
     }
-    if open.is_none_or(|o| o.moving != Some(i)) {
-        stack(ui, sim, at, i);
+    match open.and_then(|o| o.clicks.preview(&sim.inventory)) {
+        Some(after) => stack(ui, &after, at, i),
+        None => stack(ui, &sim.inventory, at, i),
     }
 }
 
@@ -707,7 +714,7 @@ fn hotbar(ui: &mut Painter, sim: &Sim, layout: &Layout, open: Option<&Open>, nam
 
 /// The recipe book, the slots above the hotbar, and what's being moved.
 fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
-    let pointed_at = open.book.at(layout, open.cursor).filter(|_| open.moving.is_none());
+    let pointed_at = open.book.at(layout, open.cursor).filter(|_| sim.inventory.on_cursor().is_none());
     open.book.paint(ui, sim, layout, pointed_at);
     let first = layout.slot(HOTBAR);
     let size = Vec2::new(HOTBAR as f32, (SLOTS / HOTBAR - 1) as f32) * SLOT + Vec2::new(10.0, 24.0);
@@ -718,9 +725,11 @@ fn inventory(ui: &mut Painter, sim: &Sim, layout: &Layout, open: &Open) {
     }
     clothes(ui, sim, layout, open);
     let slots = sim.inventory.slots();
-    if let Some(i) = open.moving.filter(|&i| slots[i].is_some()) {
+    if sim.inventory.on_cursor().is_some() {
         // The cursor is on the middle of its picture.
-        stack(ui, sim, (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0), i);
+        let at = (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0);
+        let after = open.clicks.preview(&sim.inventory);
+        stack(ui, after.as_ref().unwrap_or(&sim.inventory), at, ON_CURSOR);
     } else if let Some(i) = layout.slot_at(open.cursor)
         && let Some((item, _)) = slots[i]
     {

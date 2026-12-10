@@ -12,7 +12,7 @@ use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::player::EYE_HEIGHT;
-use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sim, Stage, TICK};
+use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sign, Sim, Stage, TICK, Waypoint};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
@@ -70,9 +70,8 @@ pub struct Options {
     off_hand: Option<Item>,
     /// And wears.
     wear: Vec<Item>,
-    /// How much is left of those, 0 to 1, and which just wore out.
+    /// How much is left of those, 0 to 1.
     worn: Option<f32>,
-    torn: Vec<Item>,
     /// How many seconds ago the player was hurt, and how healthy that left them, 0 to 100.
     hurt: Option<(f32, f32)>,
     settings: Settings,
@@ -97,6 +96,9 @@ pub struct Options {
     cursor: (f32, f32),
     /// How many steps the map is zoomed out.
     zoom_out: u32,
+    /// What's marked on it, and which of those is being edited.
+    waypoints: Vec<Waypoint>,
+    edit_waypoint: Option<usize>,
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit.
     animals: Vec<(Kind, [f32; 5])>,
@@ -212,7 +214,6 @@ impl Options {
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--worn" => options.worn = Some(value.parse().ok()?),
-                "--torn" => options.torn = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--hurt" => options.hurt = Some(pair(value)?),
                 "--wear" => options.wear = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--off-hand" => options.off_hand = Some(Item::named(value)?),
@@ -233,6 +234,16 @@ impl Options {
                 "--then-wait" => options.then_wait = value.parse().ok()?,
                 "--thermal" => options.thermal = value.parse().ok()?,
                 "--zoom-out" => options.zoom_out = value.parse().ok()?,
+                // Like `10,-20,house,Home;30,40,fish,`.
+                "--waypoints" => {
+                    let waypoint = |part: &str| {
+                        let [x, z, sign, name] = part.splitn(4, ',').collect::<Vec<_>>()[..] else { return None };
+                        let at = glam::IVec2::new(x.parse().ok()?, z.parse().ok()?);
+                        Some(Waypoint { at, sign: Sign::named(sign)?, name: name.into() })
+                    };
+                    options.waypoints = value.split(';').map(waypoint).collect::<Option<_>>()?;
+                }
+                "--edit-waypoint" => options.edit_waypoint = Some(value.parse().ok()?),
                 "--cursor" => options.cursor = pair(value)?,
                 "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
                 "--field-of-view" => options.settings.set(Setting::FieldOfView, value.parse().ok()?),
@@ -497,7 +508,6 @@ pub fn take(options: &mut Options) {
             sim.inventory.set_worn_in(i, (durability as f32 * (1.0 - left)) as u32);
         }
     }
-    sim.torn.extend(options.torn.iter().map(|&item| (item, 0.0)));
     if let Some(at) = options.flock {
         sim.add_flock(at, 11, true, None);
     }
@@ -599,6 +609,10 @@ pub fn take(options: &mut Options) {
         *map = Map::new(sim.player.pos, options.cursor.into());
         for _ in 0..options.zoom_out {
             map.zoom_out();
+        }
+        sim.waypoints.append(&mut options.waypoints);
+        if let Some(i) = options.edit_waypoint {
+            map.edit(i);
         }
         while !renderer.update_map(map, sim.time) {
             std::thread::sleep(Duration::from_millis(2));

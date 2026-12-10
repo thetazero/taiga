@@ -458,11 +458,13 @@ impl Sim {
         let mut stored = self.take_all(holder).unwrap_or_else(|| Stored::new(item));
         let room = if on_rack { RACK_HOLDS.saturating_sub(stored.pile.count()) } else { stored.room() };
         if room > 0 {
-            let worn = self.inventory.take_wear(held);
-            for batch in self.inventory.take_food(held, if held.is_single() { 1 } else { room }) {
-                stored.add(batch);
+            let taken = self.inventory.take_from(self.inventory.selected(), room);
+            if let Some((_, batches, worn)) = taken {
+                for batch in batches {
+                    stored.add(batch);
+                }
+                stored.add_wear(worn);
             }
-            stored.add_wear(worn);
         }
         self.put_stored(holder, stored);
         true
