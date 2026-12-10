@@ -1,5 +1,6 @@
 //! Items lying in the world: blocks as small ones, and other things flat on the ground.
 
+use crate::bow;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex};
 use crate::models::Model;
@@ -14,18 +15,19 @@ const SEEN: f32 = 64.0;
 /// How big a block is, and a picture.
 pub const BLOCK: f32 = 0.28;
 const PICTURE: f32 = 0.5;
-/// How deep a spear sticks in the ground.
+/// How deep a spear or an arrow sticks in the ground.
 const STUCK: f32 = 0.15;
-/// How close the tip of one that flies isn't drawn yet.
-const JUST_THROWN: f32 = spear::LENGTH + 0.5;
+/// How much farther than its length the tip of one that flies has to be to be drawn.
+const JUST_THROWN: f32 = 0.5;
 
 /// Where they are, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
-    // One that was just thrown would be all that's seen.
+    // One that was just thrown or shot would be all that's seen.
     let seen = |d: &&Drop| {
         let far = d.previous_pos.lerp(d.pos, t).distance(eye);
-        far < SEEN && !(d.flying && far < JUST_THROWN)
+        let length = if d.item == Item::Arrow { bow::LENGTH } else { spear::LENGTH };
+        far < SEEN && !(d.flying && far < length + JUST_THROWN)
     };
     for drop in sim.drops.iter().filter(seen) {
         paint_one(&mut out, sim, lights, drop, t);
@@ -50,6 +52,13 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
         };
         let turn = Quat::from_rotation_arc(Vec3::Y, way);
         spear::paint(out, lit, |p| tip + turn * p);
+        return;
+    }
+    // Those that just lie there are pictures.
+    if let Some(way) = drop.points.filter(|_| drop.item == Item::Arrow) {
+        let tip = if drop.flying { pos } else { pos + way * STUCK };
+        let turn = Quat::from_rotation_arc(Vec3::Y, way);
+        bow::paint_arrow(out, lit, |p| tip + turn * p);
         return;
     }
     let model = Model::of(drop.item);

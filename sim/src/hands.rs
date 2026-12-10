@@ -20,9 +20,11 @@ const PLACE_INTERVAL: f32 = 0.14;
 const TAKE_MORE: f32 = 0.4;
 /// Seconds between hits.
 const HIT_INTERVAL: f32 = 0.5;
-/// Seconds that the button is held to throw a spear rather than stab, and after which the arm is raised.
+/// Seconds that the button is held to throw a spear or shoot rather than stab or hit, and after which the arm is raised.
 const AIM: f32 = 0.3;
 const RAISE: f32 = 0.1;
+/// Seconds until a bow is drawn all the way.
+const DRAW: f32 = 1.0;
 /// Seconds between the sounds of digging, and the least from one to that of something breaking.
 const DIG_SOUND: f32 = 0.25;
 const BREAK_SOUND: f32 = 0.1;
@@ -51,8 +53,10 @@ pub struct Hands {
     until_next_use: f32,
     /// Whether the other button was down.
     dig_held: bool,
-    /// Seconds that a spear has been held ready to throw, if it is.
+    /// Seconds that a spear has been held ready to throw, or a bow has been drawn, if it is.
     aim: Option<f32>,
+    /// Which of those it is.
+    aims_with: Option<Item>,
     /// The crate or rack that things are being taken from, for as long as the button is held.
     taking_from: Option<Holder>,
     /// Whether a crate was put on a sled or taken off it, or a sled taken, for as long as the button is held.
@@ -81,13 +85,21 @@ impl Hands {
         self.aim.map_or(0.0, |time| ((time - TICK * (1.0 - t) - RAISE) / (AIM - RAISE)).clamp(0.0, 1.0))
     }
 
-    /// Don't throw after all.
+    /// How far the bow is drawn, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn draw(&self, t: f32) -> f32 {
+        self.aim.map_or(0.0, |time| ((time - TICK * (1.0 - t) - RAISE) / (DRAW - RAISE)).clamp(0.0, 1.0))
+    }
+
+    /// Don't throw or shoot after all.
     pub fn lower(&mut self) {
         self.aim = None;
     }
 
-    /// With a spear in hand. Returns whether to stab, and whether to throw it.
-    fn aim_spear(&mut self, input: &Input) -> (bool, bool) {
+    /// With a spear, or a bow and arrows. Returns whether to stab or hit, and whether to throw it or shoot.
+    fn take_aim(&mut self, input: &Input, with: Item) -> (bool, bool) {
+        if self.aims_with.replace(with) != Some(with) {
+            self.lower();
+        }
         if input.dig {
             self.aim = match self.aim {
                 _ if !self.dig_held => Some(0.0),
@@ -326,10 +338,17 @@ impl Sim {
         let target = self.target();
         self.hands.until_next_hit -= TICK;
         self.hands.until_dig_sound -= TICK;
-        let has_spear = self.inventory.held() == Some(Item::Spear);
+        // Without arrows, a bow is like anything else.
+        let aims_with = self.inventory.held().filter(|&held| match held {
+            Item::Spear => true,
+            Item::Bow => self.inventory.count(Item::Arrow) > 0,
+            _ => false,
+        });
+        let aims = aims_with.is_some();
+        let drawn = self.hands.draw(1.0);
         let (mut stab, mut throw) = (false, false);
-        if has_spear {
-            (stab, throw) = self.hands.aim_spear(input);
+        if let Some(with) = aims_with {
+            (stab, throw) = self.hands.take_aim(input, with);
         } else {
             self.hands.lower();
         }
@@ -338,21 +357,27 @@ impl Sim {
         }
         self.hands.dig_held = input.dig;
         self.hands.lifted &= input.dig;
-        // A spear isn't dug with, as the button is held to throw it.
-        let dig = if has_spear { stab } else { input.dig };
+        // They aren't dug with, as the button is held to throw or shoot.
+        let dig = if aims { stab } else { input.dig };
         let animal = self.animal_in_reach().filter(|_| dig);
         let strikes = animal.filter(|_| self.hands.until_next_hit <= 0.0);
-        self.hands.keep_swinging(if animal.is_some() { strikes.is_some() } else { dig || throw });
-        if throw {
-            self.throw_spear();
+        self.hands.keep_swinging(if animal.is_some() {
+            strikes.is_some()
+        } else {
+            dig || (throw && aims_with == Some(Item::Spear))
+        });
+        match aims_with {
+            Some(Item::Bow) if throw => self.shoot(drawn),
+            Some(_) if throw => self.throw_spear(),
+            _ => {}
         }
         if let Some(i) = strikes {
             self.hands.until_next_hit = HIT_INTERVAL;
             self.strike(i);
         }
         self.hands.needs = None;
-        let sled = self.sled_in_reach().filter(|_| dig && !has_spear);
-        let boat = self.boat_in_reach().filter(|_| dig && !has_spear);
+        let sled = self.sled_in_reach().filter(|_| dig && !aims);
+        let boat = self.boat_in_reach().filter(|_| dig && !aims);
         match target {
             _ if animal.is_some() || self.hands.lifted => (self.hands.digging, self.hands.progress) = (None, 0.0),
             _ if sled.is_some() => {
@@ -369,7 +394,7 @@ impl Sim {
                 (self.hands.digging, self.hands.progress) = (None, 0.0);
                 self.pick_up(pos);
             }
-            Some(target) if dig && !has_spear => self.dig(target),
+            Some(target) if dig && !aims => self.dig(target),
             _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
         }
 

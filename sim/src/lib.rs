@@ -7,6 +7,7 @@ mod birds;
 pub mod block;
 pub mod boats;
 mod body;
+mod bow;
 pub mod burrows;
 pub mod caves;
 pub mod chests;

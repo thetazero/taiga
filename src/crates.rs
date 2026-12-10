@@ -149,6 +149,7 @@ impl Lying {
             Item::Hatchet | Item::Pick | Item::Shovel | Item::Hoe | Item::Spear | Item::FishingRod | Item::Stick => {
                 Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) }
             }
+            Item::Bow | Item::Arrow => Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) },
             // They fill their picture to its corners.
             Item::Rock => Lying::Flat { row: 2, high: 3, size: Vec3::new(0.4, 0.4, 0.08) },
             Item::Flatbread => Lying::Flat { row: 2, high: 5, size: Vec3::new(0.4, 0.56, 0.05) },

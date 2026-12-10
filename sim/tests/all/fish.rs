@@ -270,3 +270,17 @@ fn dropped_spears_sink_but_other_things_float() {
     assert!(y(Item::Spear).unwrap() < -2.0 && y(Item::Stick).unwrap() > -0.5);
     assert!(sim.drops.iter().all(|d| d.points.is_none()));
 }
+
+#[test]
+fn arrows_float() {
+    let (mut sim, feet) = lake(DAYTIME);
+    sim.inventory.add(Item::Bow, 1);
+    sim.inventory.add(Item::Arrow, 1);
+    sim.player.look(0.0, -0.6);
+    for _ in 0..80 {
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    wait(&mut sim, 15);
+    let [arrow] = &sim.drops[..] else { panic!("{} drops", sim.drops.len()) };
+    assert!(!arrow.flying && arrow.points.is_none() && arrow.pos.y > feet.y as f32 - 0.5);
+}
