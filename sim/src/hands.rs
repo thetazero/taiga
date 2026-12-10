@@ -638,7 +638,7 @@ impl Sim {
         if let Some((i, part)) = self.boat_in_reach() {
             return self.use_boat(i, part, pressed);
         }
-        if self.inventory.holds(Item::Flour) && self.looks_at_water() {
+        if held == Some(Item::Flour) && self.looks_at_water() {
             return self.make_dough(None);
         }
         if let Some(Target { pos, .. }) = target
@@ -792,6 +792,8 @@ impl Sim {
             if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
             }
+        } else if item == Item::Flour && self.looks_at_water() {
+            self.make_dough(None);
         } else if item == Item::Rotten {
             // It's thrown away.
             if pressed {
@@ -964,8 +966,7 @@ impl Sim {
         }
         if block.is_campfire() {
             let below = self.world.at(pos - IVec3::Y);
-            if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(|b| b.is_solid() && !b.has_step())
-            {
+            if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(Block::is_level) {
                 return Vec::new();
             }
         }
