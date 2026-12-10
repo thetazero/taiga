@@ -140,7 +140,13 @@ impl Screen {
             self.renderer.queue().present(frame);
             return;
         }
-        let camera = Camera::of_player(sim, self.renderer.lights(), t, mode.is_in_world());
+        let camera = Camera::of_player(
+            sim,
+            self.renderer.lights(),
+            self.renderer.settings.field_of_view(),
+            t,
+            mode.is_in_world(),
+        );
         let told = self.renderer.told();
         self.renderer.draw(&view, &camera, |size, view| hud::paint(sim, mode, size, view, told));
         self.window.pre_present_notify();

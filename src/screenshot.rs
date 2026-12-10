@@ -12,6 +12,7 @@ use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::player::EYE_HEIGHT;
+use taiga_sim::torches::Placed;
 use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sign, Sim, Stage, TICK, Waypoint};
 
 /// In pixels.
@@ -297,6 +298,9 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
                     sim.world.set(p, block);
                     if block.fire() > 0.0 {
                         sim.fires.insert(p, 300.0);
+                    }
+                    if block.torch().is_some_and(|t| t.lit) {
+                        sim.torches.insert(p, Placed { left: 200.0, lit: true });
                     }
                 }
             }
@@ -655,8 +659,13 @@ pub fn take(options: &mut Options) {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
-    let mut camera =
-        Camera::of_player(&sim, renderer.lights(), 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));
+    let mut camera = Camera::of_player(
+        &sim,
+        renderer.lights(),
+        renderer.settings.field_of_view(),
+        1.0,
+        options.hud.as_ref().is_some_and(Screen::is_in_world),
+    );
     if options.eye.is_some() {
         // It isn't the player who's looking.
         camera.cold = Cold::default();

@@ -42,17 +42,16 @@ struct Flame {
 }
 
 impl Flame {
-    fn of_torch(tip: Vec3, high: f32, held: bool) -> Self {
+    fn of_torch(tip: Vec3, high: f32, size: f32, held: bool) -> Self {
         // From inside of the bark.
-        let size = if held { HELD_SIZE } else { TORCH_SIZE };
         let corner = tip - Vec3::new(0.5, 0.3, 0.5) * size;
         Self { corner, high, size, blown: 0.0, held }
     }
 }
 
 /// The boxes that flames are in, `t` (0 to 1) of the way from the last tick to this one. The shader draws what's in
-/// them.
-pub fn paint(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
+/// them. `wider` is as in `hand::in_world`.
+pub fn paint(sim: &Sim, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
     let campfire =
         |p: IVec3| Flame { corner: p.as_vec3(), high: sim.flames(p), size: 1.0, blown: sim.blown(p), held: false };
     let mut flames: Vec<_> = fires(sim, eye, SEEN).map(campfire).collect();
@@ -60,18 +59,13 @@ pub fn paint(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
         if let Some(torch) = sim.world.at(*p).and_then(Block::torch).filter(|t| t.lit) {
             let (foot, turn) = shape::torch_pose(torch);
             let tip = p.as_vec3() + foot + turn * Vec3::Y * shape::TORCH_TIP;
-            flames.push(Flame::of_torch(tip, placed.flame(), false));
+            flames.push(Flame::of_torch(tip, placed.flame(), TORCH_SIZE, false));
         }
     }
     // Farthest first, so that nearer ones go on top.
     flames.sort_by_key(|f| Reverse((f.corner.distance_squared(eye) * 16.0) as i32));
-    let look = sim.look_direction();
-    let right = look.cross(Vec3::Y).normalize();
-    let up = right.cross(look);
-    flames.extend(hand::torch_tips(sim, t).into_iter().map(|tip| {
-        let tip = eye + right * tip.x + up * tip.y - look * tip.z;
-        Flame::of_torch(tip, sim.held_flame(), true)
-    }));
+    let held = |tip| Flame::of_torch(hand::in_world(sim, eye, tip, wider), sim.held_flame(), HELD_SIZE * wider, true);
+    flames.extend(hand::torch_tips(sim, t).into_iter().map(held));
     let mut out = Vec::new();
     for flame in flames {
         let [high, size] = [flame.high, flame.size].map(|v| (v * 255.0).ceil() as u8);
