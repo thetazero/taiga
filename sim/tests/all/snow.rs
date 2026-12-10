@@ -136,6 +136,11 @@ fn check_snow_on(block: Block) {
     }
     // Something holds it up.
     (0..=3).for_each(|y| sim.world.set((in_air + IVec3::X).with_y(middle.y + y), Block::Planks));
+    // And it's not so narrow that wind blows the snow off.
+    for side in [IVec3::Z, IVec3::NEG_Z] {
+        sim.world.set(in_air + side, Block::Planks);
+        sim.world.set(in_air + side + IVec3::X, Block::Planks);
+    }
     let mut most = 0;
     for layers in [3.0, 1.0, 4.0, -2.0, -3.0, -40.0] {
         // Without any time for it to settle.
@@ -765,4 +770,54 @@ fn floating_snow_in_a_save_falls() {
     assert_eq!(sim.world.at(p), Some(Block::of_snow(3, false)));
     run(&mut sim, 1900);
     assert_eq!(floating(&sim, middle), []);
+}
+
+/// Under a floor that was built over it, and in a house that it was closed in.
+#[test]
+fn covered_snow_melts_too() {
+    let (mut sim, middle) = flat();
+    hold_weather(&mut sim);
+    house(&mut sim, middle, Block::Planks);
+    let inside = middle + IVec3::X;
+    let under_floor = middle + IVec3::new(7, 0, 0);
+    sim.world.set(inside, Block::of_snow(5, false));
+    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        sim.world.set(under_floor + IVec3::new(x, 0, z), Block::of_snow(5, false));
+        sim.world.set(under_floor + IVec3::new(x, 1, z), Block::Planks);
+    }
+    let built = middle - IVec3::X;
+    sim.world.set(built, Block::PackedSnow);
+    sim.world.add_snow(1.0);
+    assert_eq!([inside, under_floor].map(|p| depth(&sim, p)), [5, 5]);
+    sim.world.add_snow(-3.0);
+    assert_eq!([inside, under_floor].map(|p| depth(&sim, p)), [2, 2]);
+    sim.world.add_snow(-8.0);
+    assert_eq!([inside, under_floor].map(|p| depth(&sim, p)), [0, 0]);
+    assert_eq!(sim.world.at(built), Some(Block::PackedSnow));
+}
+
+#[test]
+fn no_towers_on_walls_and_posts() {
+    let (mut sim, middle) = flat();
+    // Higher than drifts get.
+    for y in 0..7 {
+        sim.world.set(middle + IVec3::new(-6, y, -6), Block::SpruceLog);
+        // With a corner.
+        for i in 0..=5 {
+            sim.world.set(middle + IVec3::new(6, y, i), Block::Planks);
+            sim.world.set(middle + IVec3::new(6 + i, y, 0), Block::Planks);
+        }
+    }
+    house(&mut sim, middle, Block::Planks);
+    // Snow that's as high as a crate still buries it.
+    sim.world.set(middle + IVec3::new(-6, 0, 6), Block::Crate);
+    snow(&mut sim, 14.0);
+    for p in [IVec3::new(-6, 7, -6), IVec3::new(6, 7, 2), IVec3::new(6, 7, 0)] {
+        assert!((1..=3).contains(&depth(&sim, middle + p)), "{p}: {}", depth(&sim, middle + p));
+    }
+    // Nor next to a post.
+    let beside = depth(&sim, middle + IVec3::new(-7, 0, -6));
+    assert!((14..=16).contains(&beside), "{beside}");
+    assert!(depth(&sim, middle + IVec3::new(-6, 1, 6)) > 3);
+    assert!(depth(&sim, middle + IVec3::Y * 4) > 8);
 }

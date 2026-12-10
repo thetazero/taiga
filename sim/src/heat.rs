@@ -222,9 +222,9 @@ impl Blocks {
         for room in rooms.iter_mut() {
             room.sweep(world, self, weather);
         }
-        self.sections.retain(|s, section| {
-            let loaded = world.chunk(ChunkPos::new(s.x, s.z)).is_some();
-            section.unused += u32::from(loaded);
+        // Also where it isn't loaded: a house doesn't stay warm for days without anyone there.
+        self.sections.retain(|_, section| {
+            section.unused += 1;
             section.unused < KEPT
         });
         let swept: Vec<_> = self

@@ -336,6 +336,28 @@ fn walls_hold_heat() {
 }
 
 /// Or else that would warm it for free.
+/// Its walls don't stay as warm as they were left until someone's back.
+#[test]
+fn a_house_gets_cold_while_the_player_is_away() {
+    let mut sim = at_hour(22.0);
+    let feet = build(&mut sim, CABIN, Block::Stone, Block::Stone);
+    light_vented_fire(&mut sim, feet);
+    let wait = |sim: &mut Sim, seconds: u32| {
+        for _ in 0..seconds * 60 {
+            sim.vitals = Default::default();
+            sim.tick(&Input::default());
+        }
+    };
+    wait(&mut sim, 60);
+    let wall = feet + IVec3::new(-1, 0, 0);
+    assert!(sim.heat.sections().any(|s| s == wall.div_euclid(IVec3::splat(16))));
+    sim.world.set(feet, Block::Air);
+    sim.player.pos = sim.world.prepare(feet.x + 600, feet.z);
+    wait(&mut sim, 1100);
+    assert_eq!(sim.world.at(wall), None);
+    assert!(!sim.heat.sections().any(|s| s == wall.div_euclid(IVec3::splat(16))));
+}
+
 #[test]
 fn digging_out_and_placing_blocks_does_not_warm_a_room() {
     for wall in [Block::SpruceLog, Block::Clay, Block::Stone] {
