@@ -261,6 +261,7 @@ impl Options {
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
+                        "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
                         "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
                         _ => return None,
@@ -366,6 +367,11 @@ fn settle(renderer: &mut Renderer, sim: &Sim) {
 
 pub fn take(options: &mut Options) {
     let (width, height) = options.size.unwrap_or(SIZE);
+    if let Some(Screen::Menu(menu)) = &mut options.hud
+        && menu.globe.is_some()
+    {
+        return take_globe(&options.file, menu, (width, height), options.seed.unwrap_or(SEED), options.look);
+    }
     let mut sim = match &options.save {
         Some(file) => crate::house::open(file, options.land.as_deref()).expect("couldn't load the save"),
         None => Sim::new(options.seed.unwrap_or(SEED), LOAD_RADIUS),
@@ -592,17 +598,7 @@ pub fn take(options: &mut Options) {
     }
     println!("at {} looking {}", sim.player.pos, sim.player.look_direction());
 
-    let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+    let texture = picture(&device, (width, height));
     if let Some(items) = &options.chest {
         sim.open_chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p) == Some(Block::Chest));
         assert!(sim.open_chest.is_some(), "there's no chest");
@@ -639,6 +635,43 @@ pub fn take(options: &mut Options) {
         options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view, told))
     });
 
+    develop(&options.file, &device, &queue, &texture);
+}
+
+/// Draw the page where a world is created, looked at from this far around it, and over it, in degrees.
+fn take_globe(file: &str, menu: &mut Menu, size: (u32, u32), seed: u32, look: (f32, f32)) {
+    let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
+    let land = std::sync::Arc::new(taiga_sim::Land::new(seed));
+    let mut renderer = Renderer::new(device.clone(), queue.clone(), &land, FORMAT, size.0, size.1);
+    let globe = menu.globe.as_mut().expect("there's one on that page");
+    globe.reseed(seed);
+    if look != (0.0, 0.0) {
+        globe.look_from(look.0, look.1);
+    }
+    globe.wait();
+    let texture = picture(&device, size);
+    renderer.draw_globe(&texture.create_view(&Default::default()), menu);
+    develop(file, &device, &queue, &texture);
+}
+
+/// What to draw into.
+fn picture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// Write what was drawn to a file.
+fn develop(file: &str, device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
+    let size = texture.size();
+    let (width, height) = (size.width, size.height);
     let bytes_per_row = width * 4;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -658,7 +691,7 @@ pub fn take(options: &mut Options) {
     device.poll(wgpu::PollType::wait_indefinitely()).expect("the GPU failed");
     let pixels = buffer.get_mapped_range(..).expect("couldn't read the picture back");
 
-    write(&options.file, (width, height), &pixels);
+    write(file, (width, height), &pixels);
 }
 
 /// How wide maps of the whole world are.

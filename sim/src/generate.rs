@@ -359,6 +359,54 @@ fn forest(seed: u32, x: i32, z: i32, y: i32) -> f32 {
     fractal_over(seed ^ 0xF0, x as f32, z as f32, 70.0, 2) + 0.28 - thinning * 0.6
 }
 
+/// Roughly what a column is like, for looking at the whole world at once. See `glimpse`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Glimpse {
+    /// The y of the ground, which may be under water.
+    pub height: f32,
+    /// The top of the ground.
+    pub top: Block,
+    /// How much of it is covered by trees, 0 to 1.
+    pub wooded: f32,
+}
+
+impl Glimpse {
+    pub fn is_wet(&self) -> bool {
+        self.height < WATER_LEVEL as f32
+    }
+}
+
+/// Much faster than finding out what's really there, because it leaves out rivers and ponds: those take working out
+/// where all the water around comes from.
+pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
+    let (x, z) = (wrap(x), wrap(z));
+    let (fx, fz) = (x as f32, z as f32);
+    let shore = Shore::new(seed, fx, fz);
+    let height = smooth_by(seed, fx, fz, &shore).max(island(seed, fx, fz, &shore));
+    let height = seabed(height, sunk(fz)).clamp(8.0, HEIGHT as f32 - 24.0);
+    let up = height - WATER_LEVEL as f32;
+    let (lift, forest) = (lift(seed, x, z), forest(seed, x, z, height as i32));
+    let boggy = up < 2.0 && sunk(fz) < 0.2 && bog(seed, fx, fz, &shore) > BOG;
+    let top = match () {
+        _ if up < 0.0 => Block::Mud,
+        _ if boggy => Block::BogMoss,
+        _ if up + lift * 0.4 > TREE_LINE - 10.0 => Block::Stone,
+        _ if lift > TUNDRA => Block::Lichen,
+        _ if forest < 0.04 => Block::Grass,
+        _ => Block::Moss,
+    };
+    let wooded = match top {
+        _ if up < 0.0 || up + lift > TREE_LINE - 5.0 => 0.0,
+        Block::BogMoss => 0.2,
+        Block::Stone => 0.1 * smoothstep(0.0, 0.2, forest),
+        _ => WOODS[0] + WOODS[1] * smoothstep(-0.04, 0.2, forest),
+    };
+    Glimpse { height, top, wooded }
+}
+
+/// How likely there's a tree in a tree cell where it isn't wooded, and how much likelier where it's dense.
+const WOODS: [f32; 2] = [0.04, 0.88];
+
 pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
     let pos = torus::wrap_chunk(pos);
     let mut chunk = Chunk::default();
@@ -631,7 +679,9 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     let forest = forest(seed, x, z, y);
     let surface = surface(seed, x, z, y).0;
     let density = match surface {
-        Block::Grass | Block::Needles | Block::Moss | Block::Lichen => 0.04 + 0.88 * smoothstep(-0.04, 0.2, forest),
+        Block::Grass | Block::Needles | Block::Moss | Block::Lichen => {
+            WOODS[0] + WOODS[1] * smoothstep(-0.04, 0.2, forest)
+        }
         Block::BogMoss => 0.2,
         // A few find a crack to grow in.
         Block::Stone => 0.1 * smoothstep(0.0, 0.2, forest),

@@ -1,5 +1,6 @@
 //! The main menu and its pages, and the one shown while paused.
 
+use crate::globe::Globe;
 use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
 use crate::settings::{Setting, Settings};
 use crate::worlds::{self, Saved};
@@ -9,6 +10,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
+    /// Where a seed is picked, by looking at its world.
+    New,
     Load,
     /// Opened from the pause menu, or else from the main one.
     Settings {
@@ -23,7 +26,12 @@ pub enum Action {
     Show(Page),
     /// Nothing at once: it's a slider.
     Slide(Setting),
-    NewWorld,
+    /// Nothing at once: it's where the seed is typed.
+    Seed,
+    /// Pick another seed at random.
+    Reseed,
+    /// Start a world of this seed.
+    Create(u32),
     Load(PathBuf),
     Resume,
     /// Save, and go to the main menu.
@@ -34,6 +42,8 @@ pub enum Action {
 pub struct Menu {
     page: Page,
     worlds: Vec<Saved>,
+    /// The world that would be created.
+    pub globe: Option<Globe>,
     pub settings: Settings,
     /// The slider that's being dragged.
     dragged: Option<Setting>,
@@ -61,7 +71,10 @@ const MAX_WORLDS: usize = 8;
 impl Menu {
     pub fn new(page: Page, settings: Settings) -> Self {
         let worlds = if page == Page::Load { worlds::list(Path::new(worlds::FOLDER)) } else { Vec::new() };
-        Self { page, worlds, settings, dragged: None, selected: 0, scrolled: 0, error: None }
+        let globe = (page == Page::New).then(|| Globe::new(worlds::new_seed()));
+        // Creating a world doesn't take picking a seed.
+        let selected = if page == Page::New { 2 } else { 0 };
+        Self { page, worlds, globe, settings, dragged: None, selected, scrolled: 0, error: None }
     }
 
     pub fn page(&self) -> Page {
@@ -72,11 +85,20 @@ impl Menu {
         let button = |label: &str, action| Button { label: label.into(), note: String::new(), action };
         match self.page {
             Page::Main => vec![
-                button("New world", Action::NewWorld),
+                button("New world", Action::Show(Page::New)),
                 button("Load world", Action::Show(Page::Load)),
                 button("Settings", Action::Show(Page::Settings { paused: false })),
                 button("Quit", Action::Quit),
             ],
+            Page::New => {
+                let seed = self.globe.as_ref().map_or(0, Globe::seed);
+                vec![
+                    Button { label: "Seed".into(), note: seed.to_string(), action: Action::Seed },
+                    button("Another seed", Action::Reseed),
+                    button("Create world", Action::Create(seed)),
+                    button("Back", Action::Show(Page::Main)),
+                ]
+            }
             Page::Load => {
                 let world = |w: &Saved| Button {
                     label: w.name.chars().take(22).collect(),
@@ -111,7 +133,7 @@ impl Menu {
     pub fn back(&self) -> Option<Action> {
         match self.page {
             Page::Main => None,
-            Page::Load => Some(Action::Show(Page::Main)),
+            Page::New | Page::Load => Some(Action::Show(Page::Main)),
             Page::Settings { paused } => Some(Action::Show(Self::before_settings(paused))),
             Page::Paused => Some(Action::Resume),
         }
@@ -129,8 +151,11 @@ impl Menu {
         }
     }
 
-    /// Move the selected slider, if it is one.
+    /// Move the selected slider, if it is one, or turn the world.
     pub fn slide(&mut self, by: i32) {
+        if let Some(globe) = &mut self.globe {
+            globe.turn(Vec2::new(by as f32 * -0.1, 0.0));
+        }
         if let Action::Slide(setting) = self.selected() {
             self.settings.step(setting, by);
         }
@@ -144,8 +169,31 @@ impl Menu {
         }
     }
 
+    /// Start dragging the world, if it's shown, from a pixel.
+    pub fn grab(&mut self, at: Vec2) {
+        if let Some(globe) = &mut self.globe {
+            globe.grab(at);
+        }
+    }
+
+    /// Type in the seed, if there is one. Returns whether that can be typed.
+    pub fn type_in(&mut self, text: &str) -> bool {
+        let Some(globe) = &mut self.globe else { return false };
+        let digits: Vec<_> = text.chars().map(|c| c.to_digit(10)).collect();
+        digits.iter().flatten().for_each(|&digit| globe.type_digit(digit));
+        !digits.is_empty() && digits.iter().all(Option::is_some)
+    }
+
+    /// Returns whether there's a seed to erase from.
+    pub fn erase(&mut self) -> bool {
+        self.globe.as_mut().map(Globe::erase_digit).is_some()
+    }
+
     pub fn release(&mut self) {
         self.dragged = None;
+        if let Some(globe) = &mut self.globe {
+            globe.release();
+        }
     }
 
     fn drag(&mut self, at: Vec2, window: (u32, u32)) {
@@ -155,8 +203,11 @@ impl Menu {
         }
     }
 
-    /// Scroll the worlds.
+    /// Scroll the worlds, or move away from the one that's shown.
     pub fn scroll(&mut self, by: i32) {
+        if let Some(globe) = &mut self.globe {
+            return globe.zoom(by);
+        }
         let most = self.worlds.len().saturating_sub(MAX_WORLDS);
         self.scrolled = self.scrolled.saturating_add_signed(by as isize).min(most);
         if self.selected < self.worlds.len() {
@@ -168,6 +219,11 @@ impl Menu {
     pub fn point(&mut self, at: Vec2, window: (u32, u32)) -> bool {
         if self.dragged.is_some() {
             self.drag(at, window);
+            return true;
+        }
+        if let Some(globe) = &mut self.globe
+            && globe.drag(at, window)
+        {
             return true;
         }
         let at = at / hud::scale(window);
@@ -184,24 +240,30 @@ impl Menu {
         let worlds = self.worlds.len();
         let shown = (self.scrolled..worlds.min(self.scrolled + MAX_WORLDS)).chain(worlds..self.buttons().len());
         let shown: Vec<_> = shown.collect();
-        let corner = Vec2::new((size.x - WIDTH) / 2.0, (size.y - shown.len() as f32 * ROW) / 2.0 + 20.0).round();
+        let left = size.y - shown.len() as f32 * ROW;
+        // Below the world, if one is shown.
+        let top = if self.page == Page::New { left - 6.0 } else { left / 2.0 + 20.0 };
+        let corner = Vec2::new((size.x - WIDTH) / 2.0, top).round();
         shown.into_iter().enumerate().map(|(row, i)| (i, corner + Vec2::new(0.0, row as f32 * ROW))).collect()
     }
 
     pub fn paint(&self, ui: &mut Painter) {
         let size = ui.size;
-        ui.rect(0.0, 0.0, size.x, size.y, [10, 14, 18, 110]);
+        if self.globe.is_none() {
+            ui.rect(0.0, 0.0, size.x, size.y, [10, 14, 18, 110]);
+        }
         let buttons = self.buttons();
         let places = self.places(size);
         let top = places[0].1.y;
         let (title, letter) = match self.page {
             Page::Main => ("TAIGA", 6.0),
+            Page::New => ("New world", 2.0),
             Page::Load => ("Load world", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Paused => ("Paused", 2.0),
         };
         let x = ((size.x - title.len() as f32 * LETTER * letter) / 2.0).round();
-        let y = top - 24.0 - LETTER * letter;
+        let y = if self.page == Page::New { 10.0 } else { top - 24.0 - LETTER * letter };
         ui.big_text(x + letter / 2.0, y + letter / 2.0, letter, title, [0, 0, 0, 200]);
         ui.big_text(x, y, letter, title, WHITE);
         if self.page == Page::Load && self.worlds.is_empty() {
@@ -222,12 +284,25 @@ impl Menu {
             } else {
                 false
             };
-            // Worlds and sliders are a list; the rest are in the middle.
-            let indent =
-                if i < self.worlds.len() || is_slider { 10.0 } else { (WIDTH - label.len() as f32 * LETTER) / 2.0 };
+            let is_seed = *action == Action::Seed;
+            if is_seed {
+                // Where typing goes.
+                ui.rect(p.x + WIDTH - 9.0, p.y + 6.0, 1.0, LETTER + 2.0, WHITE);
+            }
+            // Worlds, sliders and the seed are a list; the rest are in the middle.
+            let indent = if i < self.worlds.len() || is_slider || is_seed {
+                10.0
+            } else {
+                (WIDTH - label.len() as f32 * LETTER) / 2.0
+            };
             let y = p.y + if is_slider { 5.0 } else { 7.0 };
             ui.text(p.x + indent, y, label, WHITE);
-            ui.text(p.x + WIDTH - 10.0 - note.len() as f32 * LETTER, y, note, if is_slider { WHITE } else { GRAY });
+            ui.text(
+                p.x + WIDTH - 10.0 - note.len() as f32 * LETTER,
+                y,
+                note,
+                if is_slider || is_seed { WHITE } else { GRAY },
+            );
         }
         if self.worlds.len() > MAX_WORLDS {
             // Where in the list this is.
@@ -294,6 +369,29 @@ mod tests {
         assert_eq!(menu.settings, before);
         assert_eq!(menu.back(), Some(Action::Show(Page::Paused)));
         assert_eq!(menu.selected(), Action::Show(Page::Paused));
+    }
+
+    #[test]
+    fn a_seed_is_picked() {
+        let mut menu = Menu::new(Page::New, Settings::default());
+        // Right away, or a seed that's typed, which replaces the one there was.
+        assert!(matches!(menu.selected(), Action::Create(_)));
+        assert!(menu.type_in("4") && menu.type_in("2") && !menu.type_in("w"));
+        assert_eq!(menu.selected(), Action::Create(42));
+        menu.erase();
+        assert_eq!(menu.selected(), Action::Create(4));
+        // No more than there can be.
+        (0..20).for_each(|_| assert!(menu.type_in("9")));
+        assert_eq!(menu.selected(), Action::Create(499_999_999));
+        // Dragging doesn't select anything.
+        let window = (1280, 800);
+        menu.grab(Vec2::new(300.0, 300.0));
+        let button = menu.places(Painter::new(window).size)[0].1;
+        menu.point((button + 5.0) * hud::scale(window), window);
+        assert_eq!(menu.selected(), Action::Create(499_999_999));
+        menu.release();
+        menu.point((button + 5.0) * hud::scale(window), window);
+        assert_eq!(menu.selected(), Action::Seed);
     }
 
     #[test]
