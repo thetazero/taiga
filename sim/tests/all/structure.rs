@@ -167,10 +167,12 @@ fn dig(ground: Block, wide: i32, long: i32, prop: bool) -> usize {
             sim.world.set(floor + IVec3::new(x, y, z), if prop { Block::SpruceLog } else { Block::Air });
         }
     }
-    let before = count(&sim, floor, ground, -3..12);
+    // Grass may spread over dirt meanwhile.
+    let soil = |sim: &Sim| count(sim, floor, ground, -3..12) + count(sim, floor, Block::Grass, -3..12);
+    let before = soil(&sim);
     let room = count(&sim, floor, Block::Air, 3..9);
     run(&mut sim, 200);
-    assert_eq!(count(&sim, floor, ground, -3..12), before, "it's still there, but lower");
+    assert_eq!(soil(&sim), before, "it's still there, but lower");
     assert!(sim.creaks.is_empty(), "{ground:?} {wide} {long}");
     count(&sim, floor, Block::Air, 3..9) - room
 }
