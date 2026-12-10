@@ -583,10 +583,17 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves.
-        let falls = |b: Block| (b.is_plant() && b != Block::Sticks) || b.is_thin_snow() || b.is_dug_out();
+        let breaks = |b: Block| (b.is_plant() && b != Block::Sticks) || b.is_campfire();
         if !left.is_solid() {
-            if self.world.at(above).is_some_and(falls) {
+            if let Some(on_it) = self.world.at(above)
+                && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
+            {
+                let dropped = if breaks(on_it) { drops(on_it, above) } else { vec![] };
+                for (item, count) in dropped {
+                    self.drop_item(item, Batch { rot: 0.0, count }, above.as_vec3() + 0.5);
+                }
                 self.world.set(above, Block::Air);
+                self.fires.remove(&above);
             }
             self.world.bury(above, 0);
         }
@@ -817,7 +824,7 @@ impl Sim {
     }
 
     /// Where something is placed, if not just at what's looked at.
-    fn place_at(&self, mut target: Target) -> Target {
+    pub(crate) fn place_at(&self, mut target: Target) -> Target {
         // In place of grass, on the ground it grows on.
         if self.world.at(target.pos).is_some_and(Block::is_tall_grass) {
             target.pos.y -= i32::from(self.under_grass_top(target.pos).is_some());
