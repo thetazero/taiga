@@ -160,3 +160,27 @@ fn what_you_carried_drops_where_you_died() {
     left.sort_by(f32::total_cmp);
     assert_eq!(left, [40.0, 45.0, 90.0]);
 }
+
+#[test]
+fn items_are_gone_after_five_minutes() {
+    let (mut sim, feet) = flat();
+    break_planks(&mut sim, feet);
+    run(&mut sim, 200 * 60, Input::default());
+    // Loading doesn't start it over.
+    let mut sim = common::load(&sim.save(), 3).unwrap();
+    sim.animals.spawning = false;
+    run(&mut sim, 90 * 60, Input::default());
+    assert_eq!(sim.drops.iter().filter(|d| d.item == PLANKS).count(), 1);
+    run(&mut sim, 20 * 60, Input::default());
+    assert_eq!(sim.drops.iter().filter(|d| d.item == PLANKS).count(), 0);
+}
+
+#[test]
+fn items_wait_where_the_player_is_not() {
+    let (mut sim, feet) = flat();
+    break_planks(&mut sim, feet);
+    let far = sim.player.pos + Vec3::X * 2000.0;
+    sim.drops[0].pos = far;
+    run(&mut sim, 310 * 60, Input::default());
+    assert!(sim.drops.iter().any(|d| d.item == PLANKS));
+}
