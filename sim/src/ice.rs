@@ -390,7 +390,8 @@ impl World {
             self.break_ice(p);
             return 8;
         };
-        let layers = (self.ice_at(p, water) * 8.0).round().clamp(1.0, 8.0) as u8;
+        // Not by how patchy it looks, or else putting it back and mining it again would make more.
+        let layers = (water.ice * 8.0).round().clamp(1.0, 8.0) as u8;
         if water.ice <= 1.0 {
             self.break_ice(p);
             return layers;

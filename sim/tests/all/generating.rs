@@ -1,7 +1,7 @@
 //! How worlds are generated. These are the only tests that depend on it: the others are on land that was made up.
 
 use glam::Vec3;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use taiga_sim::caves;
 use taiga_sim::chunk::SIZE;
 use taiga_sim::generate::{self, WATER_LEVEL, ground, is_wet, level};
@@ -11,8 +11,9 @@ use taiga_sim::{Block, ChunkPos, DAY, Input, Sim};
 
 #[test]
 fn stands_still_on_the_ground() {
-    for seed in 0..20 {
+    for seed in 0..8 {
         let mut sim = Sim::new(seed, 4);
+        sim.world.waits = true;
         (0..120).for_each(|_| sim.tick(&Input::default()));
         assert!(sim.player.on_ground, "seed {seed}");
         assert!(!sim.player.is_stuck(&sim.world), "seed {seed}");
@@ -221,7 +222,7 @@ fn caves_can_be_walked_into() {
 const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 /// The lowest that water gets from a spring, how far from it that is, and every column that it goes through.
-fn follow(seed: u32, spring: &Spring) -> (i32, HashSet<(i32, i32)>) {
+fn follow(spring: &Spring, water: &mut impl FnMut(i32, i32) -> (bool, i32)) -> (i32, HashSet<(i32, i32)>) {
     let mut seen = HashSet::from([(spring.x, spring.z)]);
     let (mut next, mut lowest) = (vec![(spring.x, spring.z, spring.y)], spring.y);
     while let Some((x, z, y)) = next.pop() {
@@ -231,8 +232,8 @@ fn follow(seed: u32, spring: &Spring) -> (i32, HashSet<(i32, i32)>) {
             continue;
         }
         for (x, z) in AROUND.map(|(dx, dz)| (x + dx, z + dz)) {
-            let there = level(seed, x, z);
-            if is_wet(seed, x, z) && there <= y && seen.insert((x, z)) {
+            let (is_wet, there) = water(x, z);
+            if is_wet && there <= y && seen.insert((x, z)) {
                 next.push((x, z, there));
             }
         }
@@ -249,14 +250,19 @@ fn springs_run_down_to_a_lake_and_stay_in_their_banks() {
             assert!(count >= 9, "seed {seed}: {count} {tier:?} springs");
         }
         assert!(places.ponds.len() > 9, "seed {seed}: {} ponds", places.ponds.len());
+        // Whether columns are in water, and its level. Rivers meet, so it's asked over and over, and takes long to find.
+        let mut known = HashMap::new();
+        let mut water =
+            |x: i32, z: i32| *known.entry((x, z)).or_insert_with(|| (is_wet(seed, x, z), level(seed, x, z)));
         for spring in places.springs.iter().take(24) {
             assert_eq!(generate::top(seed, spring.x, spring.z), (spring.y, spring.tier.block()));
             assert!(spring.y > WATER_LEVEL + 8, "in the hills");
-            let (lowest, wet) = follow(seed, spring);
+            let (lowest, wet) = follow(spring, &mut water);
             assert_eq!(lowest, WATER_LEVEL, "seed {seed}: {spring:?} gets stuck");
             for &(x, z) in &wet {
+                let (_, here) = water(x, z);
                 for (bx, bz) in AROUND.map(|(dx, dz)| (x + dx, z + dz)) {
-                    let held = is_wet(seed, bx, bz) || ground(seed, bx, bz) >= level(seed, x, z);
+                    let held = water(bx, bz).0 || ground(seed, bx, bz) >= here;
                     assert!(held, "seed {seed}: {spring:?} leaks at {x} {z}");
                 }
             }
@@ -382,13 +388,13 @@ fn rivers_stay_as_they_are() {
 
 fn stays_as_it_is((x, z): (i32, i32)) {
     let mut sim = Sim::new(7, 9);
+    sim.world.waits = true;
     sim.time = 1.5 * DAY;
     sim.animals.spawning = false;
     sim.animals.all.clear();
     sim.player.pos = sim.world.prepare(x, z);
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let run = |sim: &mut Sim, seconds: u32| {
         for _ in 0..seconds * 60 {

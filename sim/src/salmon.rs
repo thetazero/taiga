@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn they_run_up_rivers_just_before_winter_and_come_back() {
         // In these there's a big river. In small ones, how many there are depends on luck.
-        for seed in [1, 7, 8] {
+        let check = |seed: u32| {
             let (x, z) = mouth(seed);
             let mut e = Ecology::new(seed);
             let mut in_rivers = |time: f64| {
@@ -279,13 +279,19 @@ mod tests {
             }
             let (left, _) = in_rivers(WINTER + DAY);
             assert!(left < 12, "seed {seed}: {left}");
-        }
+        };
+        std::thread::scope(|scope| {
+            for seed in [1, 7, 8] {
+                scope.spawn(move || check(seed));
+            }
+        });
     }
 
     #[test]
     fn they_leap_up_falls() {
         let (x, z) = mouth(1);
         let mut sim = Sim::new(1, 4);
+        sim.world.waits = true;
         (sim.animals.spawning, sim.collapses) = (false, false);
         sim.time = (RUN.0 + 1.1) * DAY;
         // Out of their way.

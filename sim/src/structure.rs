@@ -77,7 +77,7 @@ impl Block {
             _ if self.is_log() => (1.2, 40.0),
             _ if self.is_leaves() => (0.05, 8.0),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
-            Window | Crate | Chest => (0.5, 10.0),
+            Window | Crate | Chest | Bellows => (0.5, 10.0),
             _ if self.is_door() || self.bed().is_some() => (0.5, 10.0),
             // Dirt, and what grows on it.
             _ => (1.6, 7.0),

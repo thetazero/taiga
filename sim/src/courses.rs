@@ -890,7 +890,10 @@ impl World {
 
     /// Work out where water goes, once land has been changed. Returns whether that's just been done.
     fn build_courses(&mut self) -> bool {
-        match self.courses.job.as_ref().map(Receiver::try_recv) {
+        let waits = self.waits;
+        let receive =
+            |job: &Receiver<Model>| if waits { job.recv().map_err(TryRecvError::from) } else { job.try_recv() };
+        match self.courses.job.as_ref().map(receive) {
             Some(Ok(model)) => {
                 self.courses.job = None;
                 for &(s, level) in &model.drains {

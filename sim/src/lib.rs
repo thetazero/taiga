@@ -4,6 +4,7 @@
 pub mod animals;
 mod beavers;
 pub mod bees;
+pub mod bellows;
 mod birds;
 pub mod block;
 pub mod boats;
@@ -133,6 +134,8 @@ pub struct Sim {
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: HashMap<IVec3, f32>,
+    /// Fires that bellows blew on, and for how many more seconds that makes a difference.
+    blown: HashMap<IVec3, f32>,
     /// Torches that have been put somewhere.
     pub torches: HashMap<IVec3, torches::Placed>,
     /// Barley that was sown.
@@ -222,6 +225,7 @@ impl Sim {
             hands: Hands::default(),
             animals,
             fires: HashMap::default(),
+            blown: HashMap::default(),
             torches: HashMap::default(),
             crops: HashMap::default(),
             crates: HashMap::default(),
@@ -324,7 +328,8 @@ impl Sim {
             let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
             let weather = self.weather();
             let warm: Vec<_> = self.warm().collect();
-            let fires = self.fires.keys().copied();
+            let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
+            let fires = fires.into_iter();
             self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
             self.warm_water();
             self.melt_ice();
@@ -454,14 +459,15 @@ impl Sim {
     }
 
     fn burn(&mut self) {
-        let world = &mut self.world;
+        self.settle_fires();
+        let (world, blown) = (&mut self.world, &self.blown);
         self.fires.retain(|&p, fuel| {
             // Put out by water.
             if world.at(p).is_some_and(|b| b.fire() == 0.0) {
                 return false;
             }
             let before = world.at(p).unwrap_or(Block::of_fire(*fuel));
-            *fuel -= TICK;
+            *fuel -= TICK * bellows::burns(blown, p);
             let block = Block::of_fire(*fuel);
             if block != before {
                 world.set(p, block);

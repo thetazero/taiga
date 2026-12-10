@@ -24,7 +24,6 @@ fn by_spring(tier: Tier, day: f64) -> (Sim, IVec3) {
         if sim.world.is_settled() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     for _ in 0..60 {
         (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
