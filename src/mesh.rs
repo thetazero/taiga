@@ -16,7 +16,7 @@ use taiga_sim::{Block, Chunk, ChunkPos, Notch, World};
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    /// Texture u and v (0 to 16), texture layer, brightness (0 to 255).
+    /// Texture u and v (0 to 16), texture layer (see `textures::corner`), brightness (0 to 255).
     pub tex: [u8; 4],
     /// Daylight and firelight, and how much of an animal is red (0 to 255). Smoke's third is alpha. The fourth is
     /// how much warmth of its own it has, up to a body's.
@@ -1109,7 +1109,7 @@ mod tests {
             for (r, u) in (0..16 * 16).map(|i| ((i % 16) as f32 / 16.0, (i / 16) as f32 / 16.0)) {
                 let half = 1.0 / 32.0;
                 let (x, y) = (texel(0, r + half, u + half), texel(1, r + half, u + half));
-                if textures::is_seen(face[0].tex[2], x as i32, y as i32) {
+                if textures::is_seen(face[0].tex[2].into(), x as i32, y as i32) {
                     let end = 1.0 / 16.0;
                     points.extend([(r, u), (r + end, u), (r, u + end), (r + end, u + end)].map(|(r, u)| pos(r, u)));
                 }
