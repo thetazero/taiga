@@ -4,7 +4,7 @@ use crate::far;
 use glam::{IVec2, Vec2, Vec3, Vec4};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::ice::{self, Water};
+use taiga_sim::ice::Water;
 use taiga_sim::snow::{MAX_COVER, Past};
 
 /// The shader gets it at this many blocks apart along x and z, for as far as you can ever see, and at four heights.
@@ -38,9 +38,9 @@ impl Map {
         let ice = |x: usize, z: usize| {
             let (x, z) = (corner.x + x as i32, corner.y + z as i32);
             let air = past.over_water(Vec3::new(x as f32 * SPACING, WATER_LEVEL as f32, z as f32 * SPACING));
-            let [a, b, c] = far::DEPTHS.map(|depth| air.over(Water::default(), depth));
-            let [i, j, k] = [a, b, c].map(|water| (ice::thickness(water.heat) * 255.0).round() as u8);
-            [i, j, k, (b.snow / MAX_COVER * 255.0).round() as u8]
+            let [a, b, c] = far::DEPTHS.map(|depth| air.over(Water::default(), depth, 0.0));
+            let [i, j, k] = [a, b, c].map(|water| (water.0.ice * 255.0).round() as u8);
+            [i, j, k, (b.1 / MAX_COVER * 255.0).round() as u8]
         };
         let all = || (0..SIZE).flat_map(|z| (0..SIZE).map(move |x| (x, z)));
         let places = all().map(|(x, z)| at(x, z)).chain(all().map(|(x, z)| ice(x, z))).collect();
