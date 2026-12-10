@@ -2,7 +2,7 @@
 
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
-use taiga_sim::climate::WINTER;
+use taiga_sim::climate::{SPRING, WINTER};
 use taiga_sim::food::{CRATE_HOLDS, HANDFUL, RACK_HOLDS};
 use taiga_sim::{Block, Cure, DAY, Input, Inventory, Item, Meat, Sim};
 
@@ -12,7 +12,7 @@ const SMOKED_MEAT: Item = Item::Meat(Meat::Game, Cure::Smoked);
 const DRIED_MEAT: Item = Item::Meat(Meat::Game, Cure::Dried);
 const SALTED_MEAT: Item = Item::Meat(Meat::Game, Cure::Salted);
 
-const FOOD: [Item; 6] = [Item::Berries, Item::Mushroom, RAW_MEAT, ROAST_MEAT, Item::Flatbread, Item::Grain];
+const FOOD: [Item; 6] = [Item::Berries, Item::Mushroom, RAW_MEAT, ROAST_MEAT, Item::Dough, Item::Flour];
 const CRATE: IVec3 = IVec3::new(2, 0, 1);
 
 /// In a closed room with a crate in it.
@@ -75,6 +75,17 @@ fn all_food_goes_bad_where_it_is_warm() {
     spoil(&mut inventory, 8.0);
     assert!(FOOD.iter().all(|&i| inventory.count(i) == 0), "{inventory:?}");
     assert_eq!(inventory.count(Item::Rotten), 30);
+}
+
+#[test]
+fn flatbread_keeps_all_winter() {
+    let mut inventory = Inventory::default();
+    for item in [Item::Flatbread, ROAST_MEAT, Item::Berries] {
+        inventory.add(item, 5);
+    }
+    // In a house that's warmer than it has to be.
+    inventory.spoil(20.0, (SPRING - WINTER) as f32);
+    assert_eq!([Item::Flatbread, ROAST_MEAT, Item::Berries].map(|i| inventory.count(i)), [5, 0, 0]);
 }
 
 #[test]
@@ -433,14 +444,13 @@ fn food_dries_while_the_player_is_away() {
 }
 
 #[test]
-fn dried_grain_is_baked() {
+fn dried_grain_is_ground() {
     let (mut sim, feet) = room(DAY / 2.0);
-    sim.world.set(feet + CRATE, Block::LitCampfire);
-    sim.fires.insert(feet + CRATE, 900.0);
+    sim.world.set(feet + CRATE, Block::Mill);
     sim.inventory.add(Item::DriedGrain, 3);
     sim.inventory.select(0);
     let to = ((feet + CRATE).as_vec3() + Vec3::new(0.5, 0.1, 0.5) - sim.player.eye(1.0)).normalize();
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
     sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flatbread)), (1, 1));
+    assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flour)), (2, 1));
 }
