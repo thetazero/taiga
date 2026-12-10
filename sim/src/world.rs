@@ -47,6 +47,8 @@ pub struct World {
     pub(crate) snowed: HashMap<ChunkPos, f64>,
     /// Loaded chunks that have the snow they should.
     pub(crate) caught_up: HashSet<ChunkPos>,
+    /// Where warm air keeps snow from getting deeper, by what it lies on, and how many layers that leaves.
+    pub(crate) thawed: HashMap<IVec3, i32>,
     /// Chunks as they were before snow that isn't in the log yet: their blocks, and what was buried.
     /// Snow that may have nothing under it any more.
     pub(crate) unsettled: HashSet<IVec3>,
@@ -162,6 +164,7 @@ impl World {
             snowed: HashMap::default(),
             caught_up: HashSet::default(),
             unsettled: HashSet::default(),
+            thawed: HashMap::default(),
             before_snow: HashMap::default(),
             withered: HashSet::default(),
             waters: HashMap::default(),

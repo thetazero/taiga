@@ -269,7 +269,7 @@ impl Sim {
         self.world.time = self.time;
         // Before the player moves, so that they're never left inside of it.
         let weather = self.weather();
-        self.world.change_snow(&weather, self.ticks);
+        self.world.change_snow(&weather);
         self.world.settle_snow();
         // Nothing grows in the cold.
         if weather.typical(self.player.pos.z).temperature > 0.0 {
@@ -315,6 +315,10 @@ impl Sim {
             self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
             self.warm_water();
             self.melt_ice();
+            self.world.thawed.clear();
+            for room in self.heat.rooms() {
+                self.world.melt_in_room(room, self.ticks, HEAT_TICKS as f32 * TICK);
+            }
             for &fire in self.fires.keys() {
                 self.world.melt_near(fire, self.ticks / HEAT_TICKS);
             }
