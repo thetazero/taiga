@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use taiga_sim::{ChunkPos, HOTBAR, Input, Land, OFF_HAND, Sim, TICK};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
@@ -93,7 +93,11 @@ struct App {
 
 impl Screen {
     fn open(event_loop: &ActiveEventLoop, land: &Arc<Land>) -> Self {
-        let attributes = Window::default_attributes().with_title("taiga").with_inner_size(LogicalSize::new(1280, 720));
+        let (width, height) = hud::SMALLEST;
+        let attributes = Window::default_attributes()
+            .with_title("taiga")
+            .with_inner_size(LogicalSize::new(1280, 720))
+            .with_min_inner_size(PhysicalSize::new(width, height));
         let window = Arc::new(event_loop.create_window(attributes).expect("couldn't open a window"));
         let display = Box::new(event_loop.owned_display_handle());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(display));
@@ -329,7 +333,11 @@ impl App {
                     map.zoom(&layout, by);
                 }
             }
-            hud::Screen::Menu(menu) => menu.scroll(by),
+            hud::Screen::Menu(menu) => {
+                menu.scroll(by);
+                // There's another world under the cursor now.
+                self.point();
+            }
             hud::Screen::Playing => self.sim.inventory.scroll(by),
         }
     }
@@ -574,10 +582,11 @@ impl App {
             self.keys.remove(&key);
             return;
         }
-        let slides = [KeyCode::KeyA, KeyCode::KeyD, KeyCode::ArrowLeft, KeyCode::ArrowRight].contains(&key)
+        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, KeyA, KeyD, KeyS, KeyW};
+        let moves = [KeyW, KeyA, KeyS, KeyD, ArrowUp, ArrowLeft, ArrowDown, ArrowRight].contains(&key)
             && matches!(self.mode, hud::Screen::Menu(_));
-        // But to keep throwing, or sliding.
-        if repeat && key != KeyCode::KeyQ && !slides {
+        // But to keep throwing, or moving through a menu.
+        if repeat && key != KeyCode::KeyQ && !moves {
             return;
         }
         if key == KeyCode::F11 {
@@ -637,8 +646,8 @@ impl App {
             KeyCode::KeyM if !open && can_open => self.open_map(),
             KeyCode::Escape | KeyCode::KeyE if open => self.play(),
             KeyCode::Escape => self.pause(),
-            KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
-            KeyCode::Enter if self.sim.won => self.sim.carry_on(),
+            KeyCode::Enter | KeyCode::NumpadEnter if self.sim.death.is_some() => self.sim.respawn(),
+            KeyCode::Enter | KeyCode::NumpadEnter if self.sim.won => self.sim.carry_on(),
             KeyCode::KeyT => {
                 if let Some(Screen { renderer, .. }) = &mut self.screen {
                     let on = !renderer.thermal.on;
