@@ -193,13 +193,14 @@ impl Padded {
                 let index = (x.div_euclid(SIZE) + 1) * 3 + z.div_euclid(SIZE) + 1;
                 let chunk = &around.chunks[index as usize];
                 let (x, z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-                blocks.extend((0..HEIGHT).map(|y| chunk.get(x, y, z)));
+                let column = chunk.column(x, z);
+                blocks.extend_from_slice(column);
                 let top = chunk.top(x, z);
                 // Torches can be high up on a wall that's in another column.
-                let torch = (top + 1..HEIGHT).rev().find(|&y| chunk.get(x, y, z).torch().is_some());
+                let torch = (top + 1..HEIGHT).rev().find(|&y| column[y as usize].torch().is_some());
                 tops.push(torch.unwrap_or(top));
                 // What's over a slab is in the same cell.
-                let shades = |y: i32| Some(chunk.get(x, y, z)).filter(|b| b.blocks_light());
+                let shades = |y: i32| Some(column[y as usize]).filter(|b| b.blocks_light());
                 let highest = (0..=top).rev().find_map(|y| Some(y - i32::from(shades(y)? == Block::Slab)));
                 shade.push(highest.unwrap_or(0));
             }
@@ -1219,10 +1220,22 @@ mod tests {
     /// Blocks next to all sorts of others, and in snow.
     #[test]
     fn blocks_do_not_flicker() {
+        // It takes long, so it's done in parts.
+        let failed: Vec<_> = std::thread::scope(|scope| {
+            let parts: Vec<_> = (0..FLICKER_PARTS).map(|part| scope.spawn(move || flickering(part))).collect();
+            parts.into_iter().flat_map(|part| part.join().unwrap()).collect()
+        });
+        assert!(failed.is_empty(), "{} {}", failed.len(), failed.join("\n"));
+    }
+
+    const FLICKER_PARTS: usize = 4;
+
+    /// What flickers, of one part of all blocks.
+    fn flickering(part: usize) -> Vec<String> {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places: [&[IVec3]; 9] = [&[], &x, &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         let mut failed = Vec::new();
-        for &block in Block::ALL {
+        for &block in Block::ALL.iter().skip(part).step_by(FLICKER_PARTS) {
             // Whole blocks can't.
             let is_whole = shape::parts(block, P, |_| Block::Air) == [Part::CELL];
             if block == Block::Air || block.is_water() || (is_whole && block != Block::Stone) {
@@ -1296,6 +1309,6 @@ mod tests {
                 }
             }
         }
-        assert!(failed.is_empty(), "{} {}", failed.len(), failed.join("\n"));
+        failed
     }
 }

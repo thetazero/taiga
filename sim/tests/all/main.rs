@@ -39,6 +39,7 @@ mod surviving;
 mod swinging;
 mod torches;
 mod trees;
+mod waiting;
 mod walking;
 mod water;
 mod winter;

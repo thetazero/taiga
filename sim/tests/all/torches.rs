@@ -207,7 +207,6 @@ fn made_of_bark_peeled_off_birches() {
     sim.animals.spawning = false;
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     // See which bark animals ate.
     sim.animals.spawning = true;
