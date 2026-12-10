@@ -643,7 +643,7 @@ impl Sim {
     pub(crate) fn in_lodge(&self, animal: &Animal) -> Option<(Den, Vec3)> {
         let lodges = &self.animals.ecology.lodges;
         let lodge = &lodges.all[lodges.home(animal.pos.xz())?];
-        let in_bed = self.season() == Season::Winter || animal.kind.sleeps(self.hour(), animal.habit);
+        let in_bed = self.season() == Season::Winter || self.rests(animal);
         let den = Den { lodge: lodge.middle, far: 0.0, to_pile: false, wait: RESTS.1 * animal.habit };
         (in_bed && self.is_open(lodge)).then(|| (den, lodge.way(animal.habit, false)[0]))
     }
@@ -670,6 +670,7 @@ impl Sim {
             return false;
         };
         let winter = self.season() == Season::Winter;
+        // Storms aren't felt in there, or underwater.
         let tired = animal.kind.sleeps(self.hour(), animal.habit);
         let scared = animal.fear > 0.0;
         let (way, to_surface) = (lodge.way(animal.habit, den.to_pile), lodge.way(animal.habit, false));
@@ -678,7 +679,7 @@ impl Sim {
         den.wait -= TICK;
         // Whoever breaks in finds that they've left underwater.
         let wants_pile = scared || (winter && !tired && den.wait <= 0.0);
-        let leaves = !winter && !tired && !scared && animal.fear < -3.0;
+        let leaves = !winter && !tired && !scared && animal.fear < -3.0 && !self.hides(animal);
         // Where the two ways part, it can take the other.
         if den.far <= shared && (wants_pile || leaves) {
             den.to_pile = wants_pile;
@@ -761,7 +762,7 @@ impl Sim {
         let to = (surface.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
         let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
         let flees = animal.fear > 0.0 && swims && to.length() < FLEES_HOME;
-        let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
+        let tired = self.rests(animal) && animal.fear <= 0.0;
         let winter = self.season() == Season::Winter && animal.fear <= 0.0;
         if !(flees || tired || winter) || !self.is_open(lodge) {
             animal.lost = 0.0;
@@ -800,7 +801,7 @@ impl Sim {
     fn fell_for(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
         animal.until_fell -= TICK;
         // The young don't.
-        let fears = animal.is_young() || animal.fear > 0.0 || animal.kind.sleeps(self.hour(), animal.habit);
+        let fears = animal.is_young() || animal.fear > 0.0 || self.rests(animal);
         let lodges = &self.animals.ecology.lodges;
         let lodge = &lodges.all[i];
         if fears || !lodge.lacks_branches(self.time) {

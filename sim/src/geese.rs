@@ -207,7 +207,7 @@ impl Sim {
             goose.warned_of = None;
         }
         goose.until_flight -= TICK;
-        let tired = goose.food > RESTLESS && goose.kind.sleeps(self.hour(), goose.habit);
+        let tired = goose.food > RESTLESS && self.rests(goose);
         let random = &mut self.animals.random;
         if goose.fear > 0.0 {
             goose.asleep = false;
@@ -256,7 +256,9 @@ impl Sim {
         goose.step(&self.world, wanted, true);
         if calls {
             goose.until_voice = self.animals.voices.between(CALLS.0, CALLS.1);
-            self.make_noise(Sound::Honk, goose.pos);
+            if !self.is_hushed(goose) {
+                self.make_noise(Sound::Honk, goose.pos);
+            }
         }
     }
 

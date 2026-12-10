@@ -601,8 +601,47 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
 
     // By day, they're all out.
     sim.time += DAY * 0.6;
+    while sim.weather().at(sim.player.pos).wind > 0.2 {
+        sim.time += DAY;
+    }
     assert!(wait(&mut sim, 5));
     assert_eq!(under_snow(&sim), 0);
+
+    // But not in a storm.
+    while sim.storm() < 0.9 {
+        sim.time += DAY;
+    }
+    sim.animals.all.iter_mut().for_each(|a| a.food = 0.8);
+    assert!(wait(&mut sim, 60));
+    assert!(under_snow(&sim) > 0);
+}
+
+#[test]
+fn animals_hide_from_storms() {
+    let (mut sim, start) = forest();
+    let calm = 12.5 * DAY;
+    let wind = |sim: &Sim| sim.weather().at(sim.player.pos).wind;
+    for storm in [false, true] {
+        sim.time = calm;
+        while if storm { wind(&sim) < 0.9 } else { wind(&sim) > 0.1 } {
+            sim.time += DAY;
+        }
+        sim.animals.all.clear();
+        for kind in [Kind::Deer, Kind::Jay, Kind::Songbird] {
+            let before = sim.animals.all.len();
+            sim.animals.all.push(Animal::at(kind, start + Vec3::new(18.0, 0.0, before as f32 * 3.0)));
+        }
+        sim.animals.all.iter_mut().for_each(|a| a.food = 0.8);
+        let mut heard = 0;
+        for i in 0..60 * 60 {
+            sim.vitals = Default::default();
+            sim.tick(&Input::default());
+            let calls = |n: &&taiga_sim::Noise| matches!(n.sound, Sound::JayCall | Sound::Song | Sound::Grunt);
+            heard += if i > 20 * 60 { sim.noises.iter().filter(calls).count() } else { 0 };
+        }
+        let asleep = sim.animals.all.iter().filter(|a| a.asleep).count();
+        assert_eq!((asleep, heard > 0), if storm { (3, false) } else { (0, true) }, "{heard}");
+    }
 }
 
 #[test]
