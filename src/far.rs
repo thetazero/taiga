@@ -29,8 +29,6 @@ const WATER_SIDE: u8 = 4;
 const THREADS: usize = 4;
 /// Few enough that the nearest tiles still come first when the player moves.
 const MAX_PENDING: usize = 8;
-/// How far it is across an outcrop of rock salt to ordinary ground, at most.
-const SALT_WIDTH: i32 = 7;
 /// Uploading a lot at once would be felt.
 const UPLOADS_PER_FRAME: usize = 2;
 
@@ -296,11 +294,7 @@ fn mesh(land: &Land, tile: TilePos) -> Vec<Vertex> {
                 // Not its full height, because it fills the cell.
                 return Cell { top: (tree.y + 1) as f32 + tree.height as f32 * 0.75, color };
             }
-            let (mut y, mut block) = land.top(x, z);
-            if !fine && block == Block::RockSalt {
-                // It sticks out of the ground, and would look as wide as the cell. So show what's beside it.
-                (y, block) = land.top(x + SALT_WIDTH, z);
-            }
+            let (y, block) = land.top(x, z);
             let level = land.level(x, z);
             if y < level {
                 Cell { top: level as f32 + 0.875, color: water(level - y, block) }

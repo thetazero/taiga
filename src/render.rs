@@ -1,5 +1,6 @@
 //! Draws the simulation. Only ever reads it.
 
+use crate::bees;
 use crate::boats;
 use crate::cold::Cold;
 use crate::cover::{self, Cover};
@@ -63,8 +64,12 @@ pub fn open_gpu(
         ..Default::default()
     }))
     .expect("no usable GPU");
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&Default::default())).expect("couldn't use the GPU");
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        // There are more than the 256 of the defaults, which any GPU for desktops has room for.
+        required_limits: wgpu::Limits { max_texture_array_layers: textures::LAYER_COUNT, ..Default::default() },
+        ..Default::default()
+    }))
+    .expect("couldn't use the GPU");
     (adapter, device, queue)
 }
 
@@ -114,7 +119,8 @@ pub struct Camera {
 impl Camera {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` is whether they're
     /// in the world, rather than its being only the view behind a menu.
-    pub fn of_player(sim: &Sim, lights: &Lights, t: f32, playing: bool) -> Self {
+    pub fn of_player(sim: &Sim, lights: &Lights, field_of_view: f32, t: f32, playing: bool) -> Self {
+        let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let eye = sim.eye(t);
         let underwater = sim.world.is_in_water(eye);
         let p = eye.floor().as_ivec3();
@@ -139,7 +145,7 @@ impl Camera {
             cold: Cold::of_player(sim, t),
             // Seen from below, they'd be as clear as if there were no water in between.
             flakes: if underwater { Vec::new() } else { flakes::paint(sim, lights, eye, t) },
-            flames: flames::paint(sim, eye, t),
+            flames: flames::paint(sim, eye, wider, t),
             rain: if underwater { Vec::new() } else { rain::paint(sim, lights, eye, t) },
             smoke: smoke::paint(sim, lights, eye, t),
             in_smoke: sim.heat.smoke_at(p),
@@ -150,11 +156,12 @@ impl Camera {
                 crates::paint(sim, lights, eye),
                 drops::paint(sim, lights, eye, t),
                 sleds::paint(sim, lights, eye, t),
-                if playing { fishing::paint(sim, lights, eye, t) } else { Vec::new() },
+                if playing { fishing::paint(sim, lights, eye, wider, t) } else { Vec::new() },
                 boats::paint(sim, lights, eye, t),
                 flames::sparks(sim, eye, t),
                 trees::paint(sim, lights, t),
                 falling::paint(sim, lights, eye, t),
+                bees::paint(sim, lights, eye, t),
             ]
             .concat(),
             lids: boats::lids(sim, eye, t),

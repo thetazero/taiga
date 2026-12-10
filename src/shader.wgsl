@@ -145,7 +145,8 @@ fn sunward(direction: vec3f) -> f32 {
 // The sky with no clouds, in a haze that's as gray as it is cloudy here.
 fn haze(direction: vec3f) -> vec3f {
     if globals.underwater != 0u {
-        return WATER_FOG * globals.daylight.rgb;
+        // Under ice with deep snow on it, or in a flooded cave, there's nothing to light the water up. Squared like in `shade`.
+        return WATER_FOG * globals.daylight.rgb * globals.outdoors * globals.outdoors;
     }
     let up = clamp(direction.y, 0.0, 1.0);
     let strength = globals.sun.w;
@@ -531,6 +532,7 @@ fn thermal_block(in: BlockVertex, pos: vec3f, normal: vec3f, rgb: vec3f) -> vec3
     return thermal_look(temperature, in.light * mix(0.45, 1.1, brightness(rgb)), in.from_eye, in.veil);
 }
 
+// Of vertices with a `tex`, see `textures::corner`.
 struct BlockVertex {
     @builtin(position) clip: vec4f,
     @location(0) from_eye: vec3f,
@@ -553,8 +555,8 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     var out: BlockVertex;
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
-    out.uv = vec2f(tex.xy) / 16.0;
-    out.layer = tex.z;
+    out.uv = vec2f(tex.xy & vec2u(31u)) / 16.0;
+    out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
     out.veil = snow_veil(out.from_eye);
@@ -573,8 +575,8 @@ fn held_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) le
     out.clip.w = -pos.z;
     out.clip.z = 0.5 * out.clip.w + 0.025;
     out.from_eye = pos;
-    out.uv = vec2f(tex.xy) / 16.0;
-    out.layer = tex.z;
+    out.uv = vec2f(tex.xy & vec2u(31u)) / 16.0;
+    out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
     out.heat = level.w;
@@ -947,14 +949,17 @@ struct FlameVertex {
     @location(3) @interpolate(flat) high: f32,
     // How big they are, next to a campfire's, and whether they're in the player's hand.
     @location(4) @interpolate(flat) size_and_held: vec2f,
+    // How hard bellows blow on them, 0 to 1.
+    @location(5) @interpolate(flat) blown: f32,
 }
 
 // `corner` is which corner of the box it is: 0 or 1 along each axis. In w, it's how high the flames are, 0 to 255.
 @vertex
-fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u, @location(2) size_and_held: vec4f) -> FlameVertex {
+fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u, @location(2) look: vec4f) -> FlameVertex {
     var out: FlameVertex;
-    let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0 * size_and_held.x;
-    out.size_and_held = size_and_held.xy;
+    let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0 * look.x;
+    out.size_and_held = look.xy;
+    out.blown = look.z;
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
     out.block = block;
@@ -985,7 +990,7 @@ fn billow3(p: vec3f, seed: vec3i) -> f32 {
 }
 
 // How hot a voxel is: 1 in the middle of the fire, and 0 where flames end.
-fn flame_heat(voxel: vec3f, seed: vec3i, high: f32) -> f32 {
+fn flame_heat(voxel: vec3f, seed: vec3i, high: f32, blown: f32) -> f32 {
     let p = (voxel + 0.5) / 16.0 - vec3f(0.5, 0.0, 0.5);
     let time = globals.ripples_and_leaves.x;
     let turn = time * 6.2831853 / 64.0;
@@ -994,7 +999,7 @@ fn flame_heat(voxel: vec3f, seed: vec3i, high: f32) -> f32 {
     let up = p.y / (1.25 * size);
     let phase = f32(seed.x % 7);
     let sway = vec2f(sin(turn * 61.0 - p.y * 4.0 + phase), sin(turn * 47.0 - p.y * 5.0 + phase * 2.0)) * 0.1 * up;
-    let cone = 1.12 - length(p.xz - sway) / (0.3 * size) - up * 0.8 - up * up * 0.4 - pow(1.0 - high, 4.0);
+    let cone = 1.12 - length(p.xz - sway) / (0.3 * size) - up * 0.8 - up * up * 0.4 - pow(1.0 - high, 4.0) + 0.3 * blown;
     // Too far out for any flame.
     if cone < -0.7 {
         return 0.0;
@@ -1042,12 +1047,14 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
         }
         let exits = (voxel + max(way, vec3f(0.0)) - start) * inverse;
         let next = min(exits.x, min(exits.y, exits.z));
-        let heat = flame_heat(voxel, seed, in.high);
+        let heat = flame_heat(voxel, seed, in.high, in.blown);
         if heat > 0.0 {
             // Even where only a corner is crossed, or voxels would be a blur.
             let length = max((min(next, end) - t) * scale, 0.8);
             let hidden = 1.0 - exp(-length * (0.16 + 0.5 * heat));
-            color += through * hidden * flame_color(heat);
+            // White-hot inside, if it's blown on.
+            let white = in.blown * smoothstep(0.35, 1.0, floor(heat * 8.0) / 8.0);
+            color += through * hidden * mix(flame_color(heat), vec3f(1.0, 0.96, 0.8), white);
             through *= 1.0 - hidden;
         }
         t = next;
@@ -1205,8 +1212,8 @@ fn hud_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) col
     var out: HudVertex;
     out.clip = vec4f(pos.xy, 0.0, 1.0);
     out.depth = pos.z;
-    out.uv = vec2f(tex.xy) / 16.0;
-    out.layer = tex.z;
+    out.uv = vec2f(tex.xy & vec2u(31u)) / 16.0;
+    out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.textured = tex.w;
     out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
     return out;

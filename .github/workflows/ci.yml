@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 20
     env:
       CARGO_TERM_COLOR: always
+      # Nobody debugs it there, and it's quicker to build without.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v5
       - name: Install Rust
@@ -37,4 +39,5 @@ jobs:
         timeout-minutes: 15
       - name: Test
         run: cargo test --workspace --locked
-        timeout-minutes: 4
+        # Far more than it takes, because some of GitHub's computers are slow.
+        timeout-minutes: 8

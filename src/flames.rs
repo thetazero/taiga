@@ -13,7 +13,7 @@ use taiga_sim::{Block, Sim, TICK};
 /// How far off flames are drawn, in blocks, and sparks.
 const SEEN: f32 = 160.0;
 const SPARKS_SEEN: f32 = 32.0;
-/// How many sparks a fire has in the air, at most, and how many seconds they last.
+/// How many sparks a fire has in the air, at most, unless it's blown on, and how many seconds they last.
 const SPARKS: i32 = 9;
 const LAST: f64 = 1.6;
 
@@ -35,47 +35,44 @@ struct Flame {
     high: f32,
     /// How big, next to a campfire's.
     size: f32,
+    /// How hard bellows blow on them, 0 to 1.
+    blown: f32,
     /// Whether they're in the player's hand, where nothing hides them.
     held: bool,
 }
 
 impl Flame {
-    fn of_torch(tip: Vec3, high: f32, held: bool) -> Self {
+    fn of_torch(tip: Vec3, high: f32, size: f32, held: bool) -> Self {
         // From inside of the bark.
-        let size = if held { HELD_SIZE } else { TORCH_SIZE };
         let corner = tip - Vec3::new(0.5, 0.3, 0.5) * size;
-        Self { corner, high, size, held }
+        Self { corner, high, size, blown: 0.0, held }
     }
 }
 
 /// The boxes that flames are in, `t` (0 to 1) of the way from the last tick to this one. The shader draws what's in
-/// them.
-pub fn paint(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
-    let campfire = |p: IVec3| Flame { corner: p.as_vec3(), high: sim.flames(p), size: 1.0, held: false };
+/// them. `wider` is as in `hand::in_world`.
+pub fn paint(sim: &Sim, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
+    let campfire =
+        |p: IVec3| Flame { corner: p.as_vec3(), high: sim.flames(p), size: 1.0, blown: sim.blown(p), held: false };
     let mut flames: Vec<_> = fires(sim, eye, SEEN).map(campfire).collect();
     for (p, placed) in sim.torches.iter().filter(|(p, _)| p.as_vec3().distance(eye) < SEEN) {
         if let Some(torch) = sim.world.at(*p).and_then(Block::torch).filter(|t| t.lit) {
             let (foot, turn) = shape::torch_pose(torch);
             let tip = p.as_vec3() + foot + turn * Vec3::Y * shape::TORCH_TIP;
-            flames.push(Flame::of_torch(tip, placed.flame(), false));
+            flames.push(Flame::of_torch(tip, placed.flame(), TORCH_SIZE, false));
         }
     }
     // Farthest first, so that nearer ones go on top.
     flames.sort_by_key(|f| Reverse((f.corner.distance_squared(eye) * 16.0) as i32));
-    let look = sim.look_direction();
-    let right = look.cross(Vec3::Y).normalize();
-    let up = right.cross(look);
-    flames.extend(hand::torch_tips(sim, t).into_iter().map(|tip| {
-        let tip = eye + right * tip.x + up * tip.y - look * tip.z;
-        Flame::of_torch(tip, sim.held_flame(), true)
-    }));
+    let held = |tip| Flame::of_torch(hand::in_world(sim, eye, tip, wider), sim.held_flame(), HELD_SIZE * wider, true);
+    flames.extend(hand::torch_tips(sim, t).into_iter().map(held));
     let mut out = Vec::new();
     for flame in flames {
         let [high, size] = [flame.high, flame.size].map(|v| (v * 255.0).ceil() as u8);
         for (face, right, up, _) in FACES {
             out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
                 let [x, y, z] = (face + right * r + up * u).to_array().map(|side| u8::from(side > 0));
-                let level = [size, if flame.held { 255 } else { 0 }, 0, 0];
+                let level = [size, if flame.held { 255 } else { 0 }, (flame.blown * 255.0) as u8, 0];
                 Vertex { pos: flame.corner.to_array(), tex: [x, y, z, high], level }
             }));
         }
@@ -91,7 +88,7 @@ pub fn sparks(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
         let is_free = |y: &i32| sim.world.at(fire + IVec3::Y * *y).is_some_and(lets_air_by);
         // Not through the roof.
         let top = (1..4).take_while(is_free).count() as f32 + 0.95;
-        for i in 0..(SPARKS as f32 * sim.flames(fire)).round() as i32 {
+        for i in 0..(SPARKS as f32 * sim.flames(fire) * (1.0 + 2.0 * sim.blown(fire))).round() as i32 {
             let turns = time / LAST + f64::from(i) / f64::from(SPARKS);
             let age = turns.fract() as f32;
             let random = |n: u32| hash01(n, turns.floor() as i32 * SPARKS + i, fire.x * 31 + fire.z);
