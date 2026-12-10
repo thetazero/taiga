@@ -2,7 +2,8 @@
 
 use crate::common;
 use taiga_sim::{
-    ALL_SLOTS, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, RECIPES, SLOTS, Sim, vitals,
+    ALL_SLOTS, CLOTHES, CLOTHES_FROM, FRAYED, FUR_CLOTHES, Group, Input, Inventory, Item, RECIPES, SLOTS, Sim, Sound,
+    TORN_FOR, vitals,
 };
 
 fn dressed() -> Inventory {
@@ -156,4 +157,31 @@ fn clothes_wear_out_in_the_cold() {
     run(&mut sim, true);
     assert_eq!((sim.inventory.wears(Item::LeatherHat), sim.inventory.wears(Item::LeatherCoat)), (false, true));
     assert_eq!(sim.inventory.slots()[..SLOTS].iter().flatten().count(), 1);
+}
+
+#[test]
+fn clothes_are_heard_and_shown_when_they_wear_out() {
+    let mut sim = common::new(1);
+    sim.animals.spawning = false;
+    sim.inventory = dressed();
+    let durability = Item::LeatherHat.durability().unwrap();
+    // About to be frayed, and about to be worn out.
+    sim.inventory.set_worn_in(CLOTHES_FROM, (durability as f32 * (1.0 - FRAYED)) as u32 - 1);
+    sim.inventory.set_worn_in(CLOTHES_FROM + 1, durability - 3);
+    let mut heard = Vec::new();
+    let mut shown = 0;
+    for _ in 0..900 {
+        sim.vitals = Default::default();
+        let p = sim.player.pos.floor().as_ivec3();
+        (0..2).for_each(|y| {
+            sim.world.set(p + glam::IVec3::Y * y, taiga_sim::Block::Water);
+        });
+        sim.tick(&Input::default());
+        heard.extend(sim.noises.iter().map(|n| n.sound).filter(|s| [Sound::Fray, Sound::Tear].contains(s)));
+        shown += usize::from(sim.torn.iter().any(|t| t.0 == Item::LeatherCoat));
+    }
+    assert_eq!(heard, [Sound::Fray, Sound::Tear]);
+    let frayed: Vec<_> = (CLOTHES_FROM..ALL_SLOTS).filter(|&i| sim.inventory.is_frayed(i)).collect();
+    assert_eq!(frayed, [CLOTHES_FROM]);
+    assert!(shown.abs_diff((TORN_FOR * 60.0) as usize) < 5 && sim.torn.is_empty(), "{shown}");
 }

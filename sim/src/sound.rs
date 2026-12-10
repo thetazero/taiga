@@ -33,6 +33,9 @@ pub enum Sound {
     /// Something is about to break under its load.
     Creak(Material),
     Door,
+    /// What the player wears is nearly worn out, and then is.
+    Fray,
+    Tear,
     /// A spear is thrown.
     Throw,
     /// The float of a fishing line falls into water, or comes out.

@@ -331,6 +331,8 @@ pub const ALL_SLOTS: usize = CLOTHES_FROM + CLOTHES.len();
 
 pub const TORCH: Item = Item::Block(Block::Torch);
 pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
+/// Clothes with less than this left of them, of 1, will soon be worn out.
+pub const FRAYED: f32 = 0.2;
 /// How long a torch burns, in seconds.
 pub const TORCH_LASTS: u32 = 240;
 
@@ -515,7 +517,7 @@ impl Inventory {
     }
 
     /// Returns whether there's something in the slot that wears.
-    pub(crate) fn set_worn_in(&mut self, slot: usize, uses: u32) -> bool {
+    pub fn set_worn_in(&mut self, slot: usize, uses: u32) -> bool {
         let durability = self.slots.get(slot).copied().flatten().and_then(|s| s.0.durability());
         if let Some(durability) = durability {
             self.worn[slot] = uses.min(durability - 1);
@@ -663,15 +665,26 @@ impl Inventory {
         1.0 - self.slots[CLOTHES_FROM..].iter().flatten().map(|s| s.0.insulates()).sum::<f32>()
     }
 
-    /// Wear what's worn for a second. What that wears out is gone.
-    pub(crate) fn wear_clothes(&mut self) {
+    /// Wear what's worn for a second. What that wears out is gone. Returns that, and whether anything just got `FRAYED`.
+    pub(crate) fn wear_clothes(&mut self) -> (Vec<Item>, bool) {
+        let (mut torn, mut frayed) = (Vec::new(), false);
         for i in CLOTHES_FROM..ALL_SLOTS {
-            let Some(durability) = self.slots[i].and_then(|s| s.0.durability()) else { continue };
+            let Some((item, _)) = self.slots[i] else { continue };
+            let Some(durability) = item.durability() else { continue };
+            let was_frayed = self.is_frayed(i);
             self.worn[i] += 1;
+            frayed |= !was_frayed && self.is_frayed(i);
             if self.worn[i] >= durability {
                 (self.slots[i], self.worn[i]) = (None, 0);
+                torn.push(item);
             }
         }
+        (torn, frayed)
+    }
+
+    /// Whether what's in a slot will soon be worn out.
+    pub fn is_frayed(&self, slot: usize) -> bool {
+        self.condition_in(slot).is_some_and(|left| left < FRAYED)
     }
 
     /// Forget how often the tool that's being used has been, because it's going elsewhere. Returns it.

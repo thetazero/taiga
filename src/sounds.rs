@@ -533,6 +533,15 @@ fn bite(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// Leather rips, seam by seam.
+fn tear(random: &mut Random, length: f32) -> Vec<f32> {
+    let mut out = silence(length + 0.2);
+    let seams = crunch(random, length, (length * 260.0) as usize, (900.0, 3200.0), 0.004);
+    add(&mut out, 0.0, &seams, 1.0);
+    add(&mut out, 0.0, &swish(random, length, 1800.0), 0.4);
+    out
+}
+
 fn strike(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.4);
     add(&mut out, 0.0, &thump(110.0, 0.05), 1.0);
@@ -662,8 +671,8 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        TreeFalls, Door, Throw, Plop, Dip, Strike, Bite, Howl, Growl, Yelp, Wings, JayCall, GrouseCall, JayScream,
-        Hoot, Scream, Song, Honk,
+        TreeFalls, Door, Fray, Tear, Throw, Plop, Dip, Strike, Bite, Howl, Growl, Yelp, Wings, JayCall, GrouseCall,
+        JayScream, Hoot, Scream, Song, Honk,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
     for m in Material::ALL {
@@ -685,6 +694,8 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Creak(m) => creak(m, random),
         Sound::TreeFalls => tree_falls(random),
         Sound::Door => door(random),
+        Sound::Fray => tear(random, 0.18),
+        Sound::Tear => tear(random, 0.5),
         Sound::Throw => swish(random, 0.16, 900.0),
         Sound::Plop => splash(random, 0.15, 3),
         Sound::Dip => splash(random, 0.3, 8),
@@ -726,6 +737,8 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Creak(_) => (0.6, 32.0),
         Sound::TreeFalls => (0.95, 80.0),
         Sound::Door => (0.4, 32.0),
+        Sound::Fray => (0.3, 16.0),
+        Sound::Tear => (0.6, 16.0),
         Sound::Throw => (0.4, 32.0),
         Sound::Plop => (0.3, 24.0),
         Sound::Dip => (0.5, 32.0),

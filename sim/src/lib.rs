@@ -73,8 +73,8 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
-    ALL_SLOTS, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat, OFF_HAND,
-    RECIPES, Recipe, SLOTS, TORCH,
+    ALL_SLOTS, CLOTHES, CLOTHES_FROM, Cure, FRAYED, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat,
+    OFF_HAND, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
 pub use player::{Input, Player};
@@ -101,6 +101,8 @@ pub const DAY: f64 = 16.0 * 60.0;
 /// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.
 pub const FADES: f32 = 30.0;
 pub const COALS: f32 = 60.0;
+/// How long clothes that wore out are shown, in seconds.
+pub const TORN_FOR: f32 = 8.0;
 /// The time of day the player starts.
 const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
@@ -116,6 +118,8 @@ pub struct Sim {
     /// Seconds since the player was last bitten, or hurt by a fall, a fire or what fell on them.
     pub since_hurt: f32,
     pub inventory: Inventory,
+    /// Clothes that just wore out, and how many seconds ago, without those spent asleep. Only for `TORN_FOR`.
+    pub torn: Vec<(Item, f32)>,
     pub heat: Heat,
     pub hands: Hands,
     pub animals: Animals,
@@ -195,6 +199,7 @@ impl Sim {
             vitals: Vitals::default(),
             since_hurt: f32::MAX,
             inventory: Inventory::default(),
+            torn: Vec::new(),
             heat: Heat::default(),
             hands: Hands::default(),
             animals,
@@ -309,9 +314,13 @@ impl Sim {
         if burning {
             self.since_hurt = 0.0;
         }
+        if self.sleep.is_none() {
+            self.torn.iter_mut().for_each(|(_, ago)| *ago += TICK);
+            self.torn.retain(|&(_, ago)| ago < TORN_FOR);
+        }
         // They last as long as they're of use.
         if self.ticks.is_multiple_of(TICK_RATE as u32) && self.heat.felt() < vitals::COMFORTABLE {
-            self.inventory.wear_clothes();
+            self.wear_clothes();
         }
         let exertion = match input.walk {
             glam::Vec2::ZERO => 0.0,
@@ -395,6 +404,17 @@ impl Sim {
         chunk.is_some_and(|c| c.top(within(p.x), within(p.z)) > p.y)
     }
 
+    fn wear_clothes(&mut self) {
+        let (torn, frayed) = self.inventory.wear_clothes();
+        let at = self.player.pos + glam::Vec3::Y;
+        if !torn.is_empty() {
+            self.make_noise(Sound::Tear, at);
+        } else if frayed {
+            self.make_noise(Sound::Fray, at);
+        }
+        self.torn.extend(torn.into_iter().map(|item| (item, 0.0)));
+    }
+
     /// Hurt the player if they just landed too hard. Returns whether that killed them.
     fn land(&mut self) -> bool {
         // However shallow the water is.
@@ -467,6 +487,7 @@ impl Sim {
         self.player = Player::at(pos);
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
+        self.torn.clear();
         self.hands = Hands::default();
         self.sleds.iter_mut().for_each(|sled| sled.pulled = false);
         self.boats.iter_mut().for_each(|boat| (boat.dragged, boat.rower) = (None, None));
