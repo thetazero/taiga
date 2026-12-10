@@ -72,15 +72,6 @@ const EATS_BARK: f32 = 8.0;
 /// Seconds that it tries to get to something to eat, and after it ate, until it looks for more.
 const MEAL: f32 = 20.0;
 const LOOKS: f32 = 1.5;
-/// Seconds without getting nearer to food after which it gives up, and until it tries again, as it wanders off: to get to
-/// plants, and to crops.
-const BALKS: f32 = 4.0;
-const UNTIL_PLANTS: f32 = 15.0;
-const UNTIL_CROPS: f32 = 60.0;
-/// How much nearer that is, in blocks.
-const NEARER: f32 = 0.2;
-/// Seconds that it tries to get around something on one side.
-const TRIES_SIDE: f32 = 0.3;
 /// Seconds that prey can run before it tires.
 const STAMINA: f32 = 6.0;
 /// A wolf this close to the player growls; farther off, it howls.
@@ -440,10 +431,6 @@ pub struct Animal {
     stamina: f32,
     /// What it's about to eat, and whether that's a tree.
     meal: Option<(IVec3, bool)>,
-    /// How near it got to what it's about to eat, in blocks, and for how many seconds it hasn't got any nearer.
-    approach: Option<(IVec3, f32, f32)>,
-    /// Seconds until it tries to get at crops again, if it couldn't.
-    until_crop: f32,
     /// How much more of what doesn't make it fat it ate than it has used up since.
     pub(crate) grazed: f32,
     /// Seconds until it looks for something else to eat.
@@ -513,8 +500,6 @@ impl Animal {
             anger: 0.0,
             stamina: STAMINA,
             meal: None,
-            approach: None,
-            until_crop: 0.0,
             grazed: 0.0,
             until_meal: 0.0,
             next: None,
@@ -697,25 +682,12 @@ impl Animal {
                 };
                 self.meal = found.filter(|m| self.kind != Kind::Beaver || world.is_by_water(m.0));
             }
+            // It gives up on it for a while.
             if was.is_some() && was == self.meal {
-                self.give_up_meal();
+                self.meal = None;
             }
         }
         self.meal
-    }
-
-    /// For a while.
-    fn give_up_meal(&mut self) {
-        (self.meal, self.until_meal) = (None, MEAL + UNTIL_PLANTS);
-    }
-
-    /// Whether it's still getting nearer to something to eat that's so far away.
-    fn gets_to(&mut self, p: IVec3, distance: f32) -> bool {
-        let (nearest, time) = self.approach.filter(|a| a.0 == p).map_or((f32::MAX, 0.0), |a| (a.1, a.2));
-        let closer = distance < nearest - NEARER;
-        let time = if closer { 0.0 } else { time + TICK };
-        self.approach = Some((p, if closer { distance } else { nearest }, time)).filter(|_| time < BALKS);
-        self.approach.is_some()
     }
 
     /// Go the way it's heading, turning where it can't go on or at water.
@@ -738,21 +710,12 @@ impl Animal {
     pub(crate) fn walk_around(&mut self, to: Vec3, speed: f32) -> Vec3 {
         let direction = to.with_y(0.0).normalize_or_zero();
         let around = Vec3::new(-direction.z, 0.0, direction.x) * self.heading.sin().signum();
-        self.turn_aside(0.6, speed);
-        let way = if self.until_turn > 0.0 { (around + direction * 0.5).normalize_or_zero() } else { direction };
-        way * speed
-    }
-
-    /// For so many seconds if something is in its way. If it's stuck there too, then to the other side.
-    fn turn_aside(&mut self, time: f32, speed: f32) {
-        if self.blocked && self.on_ground && self.until_turn < time - TRIES_SIDE {
-            let stuck = self.velocity.with_y(0.0).length() < 0.3 * speed;
-            if stuck && self.until_turn > -TRIES_SIDE {
-                self.heading = -self.heading;
-            }
-            self.until_turn = time;
+        if self.blocked && self.on_ground {
+            self.until_turn = 0.6;
         }
         self.until_turn -= TICK;
+        let way = if self.until_turn > 0.0 { (around + direction * 0.5).normalize_or_zero() } else { direction };
+        way * speed
     }
 
     /// Run from a point.
@@ -1068,8 +1031,7 @@ impl Sim {
 
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
         let eats_crops = animal.kind.eats(Food::Crops);
-        animal.until_crop -= TICK;
-        let wants_crops = eats_crops && animal.until_crop <= 0.0 && animal.food < appetite(animal.kind, self.time);
+        let wants_crops = eats_crops && animal.food < appetite(animal.kind, self.time);
         let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0 && wants_crops);
         let player = self.player.pos;
         let hears = animal.hears();
@@ -1127,9 +1089,6 @@ impl Sim {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             let to = crop.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos;
             if to.length() > 0.9 {
-                if !animal.gets_to(crop, to.length()) {
-                    animal.until_crop = UNTIL_CROPS;
-                }
                 to.with_y(0.0).normalize_or_zero() * 1.2
             } else {
                 if random.next() < TICK / EATS_CROP {
@@ -1143,9 +1102,6 @@ impl Sim {
             let to = (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
             let (reach, time) = if is_tree { (1.4, EATS_BARK) } else { (0.8, EATS_PLANT) };
             if to.length() > reach {
-                if !animal.gets_to(p, to.length()) {
-                    animal.give_up_meal();
-                }
                 to.normalize_or_zero() * 1.2
             } else {
                 animal.turn_to(to);
@@ -1279,8 +1235,8 @@ impl Sim {
     ) -> Option<usize> {
         let was_asleep = std::mem::take(&mut wolf.asleep);
         let player = self.player.pos;
-        // Not those far below in a mine.
-        let distance = wolf.pos.distance(player);
+        let to = (player - wolf.pos).with_y(0.0);
+        let distance = to.length();
         let speed = wolf.speed();
         wolf.fear -= TICK;
         let fire = self.burning().min_by(|a, b| a.distance(wolf.pos).total_cmp(&b.distance(wolf.pos)));
@@ -1370,7 +1326,7 @@ impl Sim {
             if sees && distance < BEAR_CHARGES {
                 bear.anger = bear.anger.max(ANGRY);
             }
-            if bear.anger > 0.0 || hurt {
+            if bear.anger > 0.0 || (hurt && distance < SHUNS_PLAYER) {
                 self.attack(bear, fire, &[]);
                 return None;
             }
@@ -1447,7 +1403,10 @@ impl Sim {
                 (around + direction * (distance - 6.0).clamp(-1.0, 1.0) * 0.5).normalize_or_zero() * 2.5
             }
             None => {
-                wolf.turn_aside(1.0, speed);
+                if wolf.blocked && wolf.on_ground {
+                    wolf.until_turn = 1.0;
+                }
+                wolf.until_turn -= TICK;
                 if wolf.until_turn > 0.0 { (around + direction * 0.3) * speed } else { direction * speed }
             }
         };

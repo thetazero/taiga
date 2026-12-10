@@ -1054,56 +1054,22 @@ fn geese_can_be_shot_out_of_a_flock() {
 }
 
 #[test]
-fn bears_come_for_who_shoots_them_from_afar() {
-    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-    add(&mut sim, Kind::Bear, feet, 0.0, -13.0);
-    // Far off, on the same ground.
-    for z in -14..45 {
-        for (x, y) in (-2..=2).flat_map(|x| (0..5).map(move |y| (x, y))) {
-            sim.world.set(feet + IVec3::new(x, y - 1, z), if y == 0 { Block::Dirt } else { Block::Air });
-        }
-    }
-    sim.player.pos += Vec3::Z * 30.0;
-    let distance = |sim: &Sim| sim.animals.all[0].pos.distance(sim.player.pos);
-    let start = distance(&sim);
-    assert!(start > 40.0);
-    sim.animals.all[0].since_hit = 0.0;
-    wait(&mut sim, 4);
-    assert!(distance(&sim) < start - 10.0, "{} of {start}", distance(&sim));
-}
-
-#[test]
-fn wolves_do_not_mind_who_is_far_below() {
-    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-    for y in 1..4 {
-        sim.world.set(feet - IVec3::Y * (20 + y), if y == 3 { Block::Stone } else { Block::Air });
-    }
-    add(&mut sim, Kind::Wolf, feet, 1.0, 0.0);
-    sim.animals.all[0].food = 1.0;
-    sim.player.pos.y -= 22.0;
-    sim.player.velocity = Vec3::ZERO;
-    let growls = count(&mut sim, Sound::Growl, 20) + count(&mut sim, Sound::Howl, 20);
-    assert_eq!(growls, 0);
-}
-
-#[test]
-fn animals_give_up_on_crops_behind_a_fence() {
-    let (mut sim, feet) = flat(DAYTIME, Block::Grass);
-    sim.player.pos += Vec3::new(13.0, 0.0, 13.0);
-    let field = feet - IVec3::new(8, 0, 8);
-    sim.world.set(field - IVec3::Y, Block::Soil);
-    sim.world.set(field, Block::Barley1);
-    sim.crops.insert(field, Default::default());
-    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).filter(|&p| p != (0, 0)) {
-        sim.world.set(field + IVec3::new(x, 0, z), Block::Fence);
-    }
-    let mut deer = Animal::at(Kind::Deer, field.as_vec3() + Vec3::new(4.5, 0.0, 0.5));
-    deer.food = 0.5;
-    sim.animals.all.push(deer);
-    let mut away = 0;
-    for _ in 0..40 {
-        wait(&mut sim, 1);
-        away += usize::from(sim.animals.all[0].pos.distance(field.as_vec3()) > 3.5);
-    }
-    assert!(away > 20, "{away}");
+fn full_animals_leave_crops_alone() {
+    let eats = |food: f32| {
+        let (mut sim, feet) = flat(DAYTIME, Block::Grass);
+        sim.player.pos += Vec3::new(13.0, 0.0, 13.0);
+        let field = feet - IVec3::new(8, 0, 8);
+        sim.world.set(field - IVec3::Y, Block::Soil);
+        sim.world.set(field, Block::Barley1);
+        sim.crops.insert(field, Default::default());
+        let mut deer = Animal::at(Kind::Deer, field.as_vec3() + Vec3::new(4.5, 0.0, 0.5));
+        deer.food = food;
+        sim.animals.all.push(deer);
+        (0..20).any(|_| {
+            wait(&mut sim, 1);
+            sim.world.at(field) == Some(Block::Air)
+        })
+    };
+    assert!(eats(0.5));
+    assert!(!eats(1.0));
 }
