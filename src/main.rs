@@ -3,6 +3,7 @@ mod app;
 mod audio;
 mod boats;
 mod book;
+mod clicks;
 mod cold;
 mod cover;
 mod crates;
