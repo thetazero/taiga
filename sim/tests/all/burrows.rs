@@ -199,7 +199,8 @@ fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
         let mut sim = new(NIGHT);
         let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
         for (x, z) in (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
-            for y in -4..10 {
+            // Up to over the trees, or what's left of them falls on the rat.
+            for y in -4..40 {
                 let wall = i32::max(x.abs(), z.abs()) == 2 && (0..3).contains(&y);
                 let inside = i32::max(x.abs(), z.abs()) <= 2;
                 let block = match y {
@@ -236,7 +237,8 @@ fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
         let mut sim = new(NIGHT);
         let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
         for (x, z) in (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| (x, z))) {
-            for y in -4..10 {
+            // Up to over the trees, or what's left of them falls on the rat.
+            for y in -4..40 {
                 // Planks all around the crate, which is nearer.
                 let pantry = IVec3::new(x - 3, y - 1, z).abs().max_element() <= 1;
                 let block = if y < 0 { Block::Dirt } else { Block::Air };

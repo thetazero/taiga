@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, ChunkPos, Input, Item, Sim};
+use taiga_sim::animals::Kind;
+use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Sim};
 
 fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
@@ -302,8 +303,8 @@ fn even_roofs_are_stressed_evenly() {
 }
 
 #[test]
-fn slabs_stop_what_falls() {
-    for floor in [Block::Slab, Block::Mill] {
+fn whatever_is_solid_stops_what_falls() {
+    for floor in [Block::Slab, Block::Mill, Block::IceLayer1, Block::SpruceLeaves, Block::PackedSnow] {
         let (mut sim, middle) = flat(Block::Dirt);
         for (x, y) in [-1, 1].into_iter().flat_map(|x| (0..3).map(move |y| (x, y))) {
             sim.world.set(middle + IVec3::new(x, y, 0), Block::Planks);
@@ -347,4 +348,39 @@ fn heaps_break_through() {
             sim.world.set(tip + IVec3::Y * y, Block::Dirt);
         }
     });
+}
+
+#[test]
+fn what_falls_goes_through_snow() {
+    for snow in [Block::Snow2, Block::Packed6, Block::Snow] {
+        let (mut sim, middle) = flat(Block::Dirt);
+        sim.world.set(middle, snow);
+        sim.world.set(middle + IVec3::Y * 9, Block::Stone);
+        run(&mut sim, 4);
+        assert_eq!(sim.world.at(middle), Some(Block::Stone), "{snow:?}");
+        assert_eq!(sim.world.at(middle + IVec3::Y), Some(Block::Air), "{snow:?}");
+    }
+}
+
+#[test]
+fn falling_blocks_hurt_animals() {
+    let lost = |block: Block, height: i32| {
+        let (mut sim, middle) = flat(Block::Dirt);
+        // It can't walk off.
+        for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            for y in 0..2 {
+                sim.world.set(middle + IVec3::new(x, y, z), Block::Dirt);
+            }
+        }
+        sim.animals.all.push(Animal::at(Kind::Bear, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+        sim.world.set(middle + IVec3::Y * height, block);
+        for _ in 0..180 {
+            sim.tick(&Input::default());
+        }
+        Kind::Bear.health() - sim.animals.all[0].health
+    };
+    let planks = lost(Block::Planks, 5);
+    assert!(planks > 1.0 && planks < 25.0, "once: {planks}");
+    assert!(lost(Block::Stone, 5) > planks);
+    assert!(lost(Block::Planks, 12) > planks);
 }
