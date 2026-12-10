@@ -149,6 +149,9 @@ impl Sim {
         for d in &self.drops {
             let (p, b, name) = (d.pos, d.batch, d.item.name());
             line(format_args!("dropped {} {} {} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
+            if d.age > 0.0 {
+                line(format_args!("dropped_age {}", d.age));
+            }
             if d.worn > 0 {
                 line(format_args!("dropped_worn {}", d.worn));
             }
@@ -641,6 +644,9 @@ impl Sim {
                 let drop = self.drops.last_mut()?;
                 let durability = drop.item.durability()?;
                 drop.worn = rest.parse().ok().filter(|&n| n < durability)?;
+            }
+            "dropped_age" => {
+                self.drops.last_mut()?.age = rest.parse().ok().filter(|age: &f32| age.is_finite())?;
             }
             "dropped_points" => {
                 let [x, y, z] = numbers(rest)?[..] else { return None };
