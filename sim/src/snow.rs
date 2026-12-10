@@ -42,6 +42,8 @@ const OVER_WALL: f32 = 2.0;
 const WALL: i32 = 4;
 /// The most layers on a tree's branches.
 const ON_BRANCHES: f32 = 2.0;
+/// And on what was built but is only a block wide, like the top of a wall or a post: wind blows the rest off.
+const ON_NARROW: f32 = 3.0;
 /// How far snow blows in under trees.
 const BLOWS_IN: i32 = 4;
 /// How much of it blows in under a roof, 1, 2 and 3 blocks from the open.
@@ -591,6 +593,8 @@ impl World {
         let heights = Heights::new(self, pos);
         let (insides, windswept) = self.openings(pos, &heights);
         let mut melts = false;
+        // What's been seen to, by what the snow lies on.
+        let mut done: HashSet<IVec3> = insides.iter().map(|inside| inside.floor).collect();
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
             for z in pos.z * SIZE..(pos.z + 1) * SIZE {
                 let top = IVec3::new(x, heights.at(IVec3::new(x, 0, z)), z);
@@ -603,6 +607,7 @@ impl World {
                 // Under a tree.
                 let ground = if branches { self.under_branches(under) } else { under };
                 let amount = change(ground);
+                done.extend([under, self.under_snow(ground)]);
                 // How many more layers there are on something: fewer, if it's negative.
                 let layers = |factor: f32, under: IVec3| {
                     (amount * factor - (1.0 - keep) * self.snow_on(under) as f32 + share).floor() as i32
@@ -648,6 +653,8 @@ impl World {
                     let lower = AROUND.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
                     let keeps_up = layers(1.0, under).min(room(under, MAX_COVER));
                     let layers = if lower { drifts.max(keeps_up) } else { drifts };
+                    let narrow = layers > 0 && touched && self.is_placed(under) && self.is_narrow(under);
+                    let layers = if narrow { layers.min(room(under, ON_NARROW)) } else { layers };
                     if layers > 0 && touched && self.is_placed(under) {
                         for _ in 0..layers {
                             let mut to = self.slide(under);
@@ -666,7 +673,10 @@ impl World {
                 }
             }
         }
-        melts |= self.snow_inside(&insides, change, keep, turn);
+        melts |= self.snow_inside(&insides, &change, keep, turn);
+        if touched {
+            melts |= self.melt_covered(pos, &done, &change, turn);
+        }
         if touched {
             // It's heavy.
             self.disturbed.insert(pos);
@@ -821,6 +831,33 @@ impl World {
         melts
     }
 
+    /// Snow that was built over, or is deep inside, melts as well once it does outdoors: but for what's `done`, by what
+    /// it lies on. What's been built of snow stays. Returns whether any may have melted.
+    fn melt_covered(&mut self, pos: ChunkPos, done: &HashSet<IVec3>, change: impl Fn(IVec3) -> f32, turn: u32) -> bool {
+        let Some(chunk) = self.chunks.get(&pos).cloned() else { return false };
+        let mut tops = Vec::new();
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            let snowy = |b: &Block| b.lying_snow().is_some() || b.stands_in_snow();
+            for (y, _) in chunk.column(x, z).iter().enumerate().filter(|(_, b)| snowy(b)) {
+                let p = IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z);
+                let is_top = self.snow_at(p).is_some() && self.covering(p + IVec3::Y).is_none();
+                if is_top && !done.contains(&self.under_snow(p)) {
+                    tops.push(p);
+                }
+            }
+        }
+        let mut melts = false;
+        for top in tops {
+            let amount = change(top);
+            if amount < 0.0 {
+                melts = true;
+                let patch = hash01(self.seed() ^ 0x1CF, top.x, top.z) + turn as f32 * 0.618_034;
+                self.pile(top, (amount + patch.rem_euclid(1.0)).floor() as i32);
+            }
+        }
+        melts
+    }
+
     /// How much more snow gets to a block than to open ground, with walls around it, and how deep that gets,
     /// in layers. Drifts hardly get higher than what they're against.
     fn drift(&self, under: IVec3) -> (f32, f32) {
@@ -846,7 +883,11 @@ impl World {
             for (i, factor) in factors.into_iter().enumerate() {
                 let p = under + side * (i as i32 + 1);
                 if wall(p + IVec3::Y) {
-                    if wall(p + IVec3::Y * 2) || fenced(p) {
+                    let high = p + IVec3::Y * 2;
+                    // The wind just blows around a post.
+                    let along = IVec3::new(side.z, 0, side.x);
+                    let wide = wall(high + along) || wall(high - along);
+                    if (wall(high) && wide) || fenced(p) {
                         let height = (1..=WALL).take_while(|&y| wall(p + IVec3::Y * y)).count();
                         if factor > most.0 {
                             most = (factor, (MAX_COVER * factor).min(height as f32 * 8.0 + OVER_WALL));
@@ -900,17 +941,27 @@ impl World {
         p
     }
 
+    /// How high a column is with the snow on it, in layers, and what that lies on.
+    fn surface_of(&self, p: IVec3) -> (i32, IVec3) {
+        let under = self.under_snow(p.with_y(self.highest(p.x, p.z)));
+        let lower = if self.at(under) == Some(Block::Slab) { i32::from(LOWER_STEP) } else { 0 };
+        (under.y * 8 - lower + self.snow_on(under), under)
+    }
+
+    /// Whether something under the sky is only a block wide: not part of a square of two by two blocks about as high.
+    fn is_narrow(&self, under: IVec3) -> bool {
+        let top = self.surface_of(under).0 - self.snow_on(under);
+        let is_high = |side: IVec3| self.surface_of(under + side).0 > top - STEEPEST;
+        let in_square = |x: IVec3, z: IVec3| is_high(x) && is_high(z) && is_high(x + z);
+        ![IVec3::X, IVec3::NEG_X].into_iter().any(|x| in_square(x, IVec3::Z) || in_square(x, IVec3::NEG_Z))
+    }
+
     /// Where a layer that slid down here ends up: it spreads, rather than make a tower.
     fn spread(&self, mut p: IVec3) -> IVec3 {
-        let column = |p: IVec3| {
-            let top = IVec3::new(p.x, self.highest(p.x, p.z), p.z);
-            let under = self.under_snow(top);
-            let lower = if self.at(under) == Some(Block::Slab) { i32::from(LOWER_STEP) } else { 0 };
-            (under.y * 8 - lower + self.snow_on(under), under)
-        };
         for _ in 0..12 {
-            let (lowest, next) = AROUND.map(|side| column(p + side)).into_iter().min_by_key(|c| c.0).expect("four");
-            if lowest > column(p).0 - STEEPEST || self.at(next).is_none_or(|b| !b.is_solid()) {
+            let around = AROUND.map(|side| self.surface_of(p + side));
+            let (lowest, next) = around.into_iter().min_by_key(|c| c.0).expect("four");
+            if lowest > self.surface_of(p).0 - STEEPEST || self.at(next).is_none_or(|b| !b.is_solid()) {
                 break;
             }
             p = next;
