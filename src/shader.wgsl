@@ -1305,3 +1305,83 @@ fn cold_fragment(@builtin(position) clip: vec4f) -> @location(0) vec4f {
     color = mix(color, vec3f(0.85, 0.9, 0.95) * light, mist / max(total, 0.001));
     return vec4f(color, total);
 }
+
+// How many squares the surface of a whole world is made of, around it and around its tube.
+const GLOBE_GRID = vec2u(512u, 320u);
+// How far the middle of the tube is from that of the world, and how thick it is.
+const GLOBE_RING = 1.0;
+const GLOBE_TUBE = 0.45;
+// How high a block is. It's exaggerated.
+const GLOBE_BLOCK = 0.0002;
+const GLOBE_SEA = 48.0;
+
+struct GlobeVertex {
+    @builtin(position) clip: vec4f,
+    @location(0) pos: vec3f,
+    // Where it is in `map`.
+    @location(1) uv: vec2f,
+}
+
+// The directions out of the tube, east and south.
+fn globe_axes(uv: vec2f) -> mat3x3f {
+    let around = (uv.x - 0.5) * 6.2831853;
+    let up = (0.5 - uv.y) * 6.2831853;
+    let out = vec3f(sin(around), 0.0, cos(around));
+    let normal = out * cos(up) + vec3f(0.0, sin(up), 0.0);
+    let east = vec3f(cos(around), 0.0, -sin(around));
+    let south = out * sin(up) - vec3f(0.0, cos(up), 0.0);
+    return mat3x3f(normal, east, south);
+}
+
+fn globe_texel(p: vec2i) -> vec4f {
+    let size = vec2i(textureDimensions(map));
+    return textureLoad(map, (p + size) % size, 0);
+}
+
+// The color of the land, and in w, how high it is. It's the same all the way around, so samplers don't do.
+fn globe_at(uv: vec2f) -> vec4f {
+    let p = uv * vec2f(textureDimensions(map)) - 0.5;
+    let corner = vec2i(floor(p));
+    let part = fract(p);
+    let north = mix(globe_texel(corner), globe_texel(corner + vec2i(1, 0)), part.x);
+    let south = mix(globe_texel(corner + vec2i(0, 1)), globe_texel(corner + vec2i(1, 1)), part.x);
+    return mix(north, south, part.y);
+}
+
+@vertex
+fn globe_vertex(@builtin(vertex_index) i: u32) -> GlobeVertex {
+    let square = vec2u(i / 6u % GLOBE_GRID.x, i / 6u / GLOBE_GRID.x);
+    // Two triangles, seen from outside.
+    let bits = array(0u, 1u, 3u, 0u, 3u, 2u);
+    let bit = bits[i % 6u];
+    let corner = square + vec2u(bit >> 1u, bit & 1u);
+    var out: GlobeVertex;
+    out.uv = vec2f(corner) / vec2f(GLOBE_GRID);
+    let normal = globe_axes(out.uv)[0];
+    let around = (out.uv.x - 0.5) * 6.2831853;
+    let height = globe_at(out.uv).w * 255.0 - GLOBE_SEA;
+    out.pos = vec3f(sin(around), 0.0, cos(around)) * GLOBE_RING + normal * (GLOBE_TUBE + height * GLOBE_BLOCK);
+    out.clip = globals.view_proj * vec4f(out.pos, 1.0);
+    return out;
+}
+
+@fragment
+fn globe_fragment(in: GlobeVertex) -> @location(0) vec4f {
+    let axes = globe_axes(in.uv);
+    let land = globe_at(in.uv);
+    let texel = 1.0 / vec2f(textureDimensions(map));
+    let rise = 255.0 * vec2f(
+        globe_at(in.uv + vec2f(texel.x, 0.0)).w - globe_at(in.uv - vec2f(texel.x, 0.0)).w,
+        globe_at(in.uv + vec2f(0.0, texel.y)).w - globe_at(in.uv - vec2f(0.0, texel.y)).w,
+    );
+    // How far those are apart.
+    let out = GLOBE_RING + GLOBE_TUBE * cos((0.5 - in.uv.y) * 6.2831853);
+    let apart = 2.0 * texel * 6.2831853 * vec2f(out, GLOBE_TUBE);
+    let slope = rise * GLOBE_BLOCK / apart;
+    let normal = normalize(axes[0] - axes[1] * slope.x - axes[2] * slope.y);
+    let light = 0.3 + 0.9 * max(dot(normal, globals.sun.xyz), 0.0);
+    // A thin haze, where it's looked through sideways.
+    let edge = pow(1.0 - max(dot(axes[0], normalize(globals.eye - in.pos)), 0.0), 3.0);
+    let color = mix(pow(land.rgb, vec3f(2.2)) * light, vec3f(0.25, 0.4, 0.6) * light, 0.35 * edge);
+    return vec4f(color, 1.0);
+}

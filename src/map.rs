@@ -6,7 +6,7 @@ use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE,
 use glam::{IVec2, Vec2, Vec3};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use taiga_sim::generate::{self, TREE_CELL};
+use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::torus::{AROUND, closest};
 use taiga_sim::{Block, Item, Land, Sign, Sim, Waypoint, climate};
 
@@ -642,20 +642,10 @@ fn draw_rows(land: &Land, area: Drawn, time: f64, snow: &cover::Map, first: i32,
 /// The whole world, from the north, as a square this many pixels wide. Where the player starts is in the middle.
 pub fn draw_world(land: &Land, time: f64, width: usize) -> Vec<[u8; 4]> {
     let texel = AROUND / width as i32;
-    let reach = AROUND.div_euclid(SNOWS as i32);
-    // It takes several to cover everything.
-    let corner = |i: usize| ((i as i32 * reach - AROUND / 2) as f32 / cover::SPACING).floor() as i32;
-    let snows: Vec<Vec<cover::Map>> = std::thread::scope(|scope| {
-        let of = |z: usize| {
-            move || (0..SNOWS).map(|x| cover::Map::new(land.seed, time, IVec2::new(corner(x), corner(z)))).collect()
-        };
-        let rows: Vec<_> = (0..SNOWS).map(|z| scope.spawn(of(z))).collect();
-        rows.into_iter().map(|row| row.join().expect("it can be drawn")).collect()
-    });
+    let snows = WorldSnow::new(land.seed, time);
     let pixel = |x: usize, z: usize| {
         let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
-        let part = |v: i32| ((v + AROUND / 2) / reach).min(SNOWS as i32 - 1) as usize;
-        let snow = &snows[part(p.y)][part(p.x)];
+        let snow = snows.at(p);
         let (y, top) = land.top(p.x, p.y);
         let level = land.level(p.x, p.y);
         if y < level {
@@ -701,7 +691,49 @@ fn each_pixel(width: usize, pixel: impl Fn(usize, usize) -> Vec3 + Sync) -> Vec<
 }
 
 /// How many maps of snow the world takes, along x and z.
-const SNOWS: usize = 4;
+const SNOWS: i32 = 4;
+
+/// The snow and ice of the whole world.
+pub struct WorldSnow(Vec<cover::Map>);
+
+impl WorldSnow {
+    /// How wide the part is that each map is for, in blocks.
+    const PART: i32 = AROUND / SNOWS;
+
+    pub fn new(seed: u32, time: f64) -> Self {
+        let corner = |i: i32| ((i * Self::PART - AROUND / 2) as f32 / cover::SPACING).floor() as i32;
+        std::thread::scope(|scope| {
+            let make = |i: i32| {
+                let corner = IVec2::new(corner(i % SNOWS), corner(i / SNOWS));
+                scope.spawn(move || cover::Map::new(seed, time, corner))
+            };
+            let parts: Vec<_> = (0..SNOWS * SNOWS).map(make).collect();
+            Self(parts.into_iter().map(|part| part.join().expect("it can be drawn")).collect())
+        })
+    }
+
+    /// The map for a block in the middle of the world.
+    fn at(&self, p: IVec2) -> &cover::Map {
+        let IVec2 { x, y } = ((p + AROUND / 2) / Self::PART).clamp(IVec2::ZERO, IVec2::splat(SNOWS - 1));
+        &self.0[(y * SNOWS + x) as usize]
+    }
+}
+
+/// The color of a block in the middle of the world, going by a glimpse of it.
+pub fn glimpse_color(glimpse: &Glimpse, p: IVec2, snows: &WorldSnow) -> Vec3 {
+    let snow = snows.at(p);
+    if glimpse.is_wet() {
+        return water_color(far::water((WATER_LEVEL as f32 - glimpse.height).ceil() as i32, glimpse.top), p, snow);
+    }
+    let layers = snow.snow(Vec3::new(p.x as f32, glimpse.height, p.y as f32));
+    let ground = rgb(far::color(glimpse.top)).lerp(SNOW, layers.min(1.0));
+    let leaves = far::leaves(generate::Species::Spruce).expect("spruces have leaves");
+    ground.lerp(evergreen_color(leaves, layers), glimpse.wooded)
+}
+
+fn evergreen_color(leaves: [u8; 4], layers: f32) -> Vec3 {
+    (rgb(leaves) * 0.9).lerp(SNOW, (layers * 0.35).min(1.0) * ON_TREES)
+}
 
 /// A tree, as seen from above.
 fn stamp(pixels: &mut [[u8; 4]], middle: Vec2, radius: f32, color: Vec3) {

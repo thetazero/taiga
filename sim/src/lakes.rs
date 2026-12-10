@@ -11,7 +11,7 @@ use crate::torus::{laps, wrap_cell};
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 /// The area from which on a lake is big, in blocks: it takes any amount of water, and its level never changes.
 pub const BIG: f32 = 20_000.0;
@@ -187,13 +187,13 @@ fn all_around<T>(
 type Square<T> = HashMap<(u32, i32, i32), Arc<Vec<T>>>;
 
 /// What's in a square, remembered for all threads.
-fn known<T>(known: &Mutex<Option<Square<T>>>, key: (u32, i32, i32), find: impl Fn() -> Vec<T>) -> Arc<Vec<T>> {
+fn known<T>(known: &RwLock<Option<Square<T>>>, key: (u32, i32, i32), find: impl Fn() -> Vec<T>) -> Arc<Vec<T>> {
     const MOST_KEPT: usize = 20_000;
-    if let Some(found) = known.lock().unwrap().get_or_insert_default().get(&key) {
+    if let Some(found) = known.read().unwrap().as_ref().and_then(|known| known.get(&key)) {
         return found.clone();
     }
     let found = Arc::new(find());
-    let mut known = known.lock().unwrap();
+    let mut known = known.write().unwrap();
     let known = known.get_or_insert_default();
     if known.len() > MOST_KEPT {
         known.clear();
@@ -240,8 +240,8 @@ fn big(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Lake>>> {
 }
 
 fn big_here(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Lake>>> {
-    static CANDIDATES: Mutex<Option<Square<Arc<Lake>>>> = Mutex::new(None);
-    static BIG: Mutex<Option<Square<Arc<Lake>>>> = Mutex::new(None);
+    static CANDIDATES: RwLock<Option<Square<Arc<Lake>>>> = RwLock::new(None);
+    static BIG: RwLock<Option<Square<Arc<Lake>>>> = RwLock::new(None);
     let find = |seed, x, z| {
         known(&CANDIDATES, (seed, x, z), || {
             scattered(seed, x, z).into_iter().filter(Lake::is_big).map(Arc::new).collect()
@@ -270,8 +270,8 @@ fn hollows(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Hollow>>> {
 }
 
 fn hollows_here(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Hollow>>> {
-    static CANDIDATES: Mutex<Option<Square<Arc<Hollow>>>> = Mutex::new(None);
-    static HOLLOWS: Mutex<Option<Square<Arc<Hollow>>>> = Mutex::new(None);
+    static CANDIDATES: RwLock<Option<Square<Arc<Hollow>>>> = RwLock::new(None);
+    static HOLLOWS: RwLock<Option<Square<Arc<Hollow>>>> = RwLock::new(None);
     let find = |seed, x, z| {
         known(&CANDIDATES, (seed, x, z), || {
             let small = scattered(seed, x, z).into_iter().filter(|l| !l.is_big());
@@ -354,7 +354,7 @@ pub(crate) fn middle(seed: u32, id: Id) -> Vec2 {
 
 /// The big lakes that can be the closest or the second closest from anywhere in a square of `LOOKUP`.
 fn closest(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Lake>>> {
-    static CLOSEST: Mutex<Option<Square<Arc<Lake>>>> = Mutex::new(None);
+    static CLOSEST: RwLock<Option<Square<Arc<Lake>>>> = RwLock::new(None);
     known(&CLOSEST, (seed, x, z), || {
         let p = (Vec2::new(x as f32, z as f32) + 0.5) * LOOKUP as f32;
         let corner = LOOKUP as f32 * std::f32::consts::FRAC_1_SQRT_2;
@@ -379,7 +379,7 @@ fn closest(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Lake>>> {
 
 /// The smaller lakes that shape land in a square of `LOOKUP`.
 fn hollows_by(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Hollow>>> {
-    static BY: Mutex<Option<Square<Arc<Hollow>>>> = Mutex::new(None);
+    static BY: RwLock<Option<Square<Arc<Hollow>>>> = RwLock::new(None);
     known(&BY, (seed, x, z), || {
         let p = (Vec2::new(x as f32, z as f32) + 0.5) * LOOKUP as f32;
         let (square_x, square_z) = ((p.x / SQUARE).floor() as i32, (p.y / SQUARE).floor() as i32);

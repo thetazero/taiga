@@ -33,13 +33,6 @@ const SLEEP_FRAME: Duration = Duration::from_millis(12);
 /// How fast the view behind the main menu turns, in radians per second.
 const MENU_TURN: f32 = 0.02;
 
-/// A seed for a new world.
-fn new_seed() -> u32 {
-    use std::hash::{BuildHasher, RandomState};
-    // Each `RandomState` is different.
-    RandomState::new().hash_one(0) as u32
-}
-
 pub fn run() {
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
@@ -126,7 +119,7 @@ impl Screen {
         }
     }
 
-    fn draw(&mut self, sim: &Sim, mode: &hud::Screen, t: f32) {
+    fn draw(&mut self, sim: &Sim, mode: &mut hud::Screen, t: f32) {
         use wgpu::CurrentSurfaceTexture as Frame;
         self.renderer.update(sim);
         let frame = match self.surface.get_current_texture() {
@@ -135,6 +128,14 @@ impl Screen {
             _ => return,
         };
         let view = frame.texture.create_view(&Default::default());
+        if let hud::Screen::Menu(menu) = mode
+            && menu.globe.is_some()
+        {
+            self.renderer.draw_globe(&view, menu);
+            self.window.pre_present_notify();
+            self.renderer.queue().present(frame);
+            return;
+        }
         let camera = Camera::of_player(sim, self.renderer.lights(), t, mode.is_in_world());
         let told = self.renderer.told();
         self.renderer.draw(&view, &camera, |size, view| hud::paint(sim, mode, size, view, told));
@@ -217,10 +218,15 @@ impl App {
                 let error = self.save_settings();
                 self.show(page, error);
             }
-            Action::Slide(_) => {}
-            Action::NewWorld => {
+            Action::Slide(_) | Action::Seed => {}
+            Action::Reseed => {
+                if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
+                    globe.reseed(worlds::new_seed());
+                }
+            }
+            Action::Create(seed) => {
                 let file = worlds::unused(Path::new(worlds::FOLDER));
-                self.enter(Sim::new(new_seed(), LOAD_RADIUS), file);
+                self.enter(Sim::new(seed, LOAD_RADIUS), file);
                 // It's a saved world from the start. If it can't be, better to know before playing it.
                 if self.save().is_err() {
                     self.pause();
@@ -322,8 +328,15 @@ impl App {
         }
     }
 
-    /// Returns whether the key was for the recipe book's search bar, or the name of a waypoint.
+    /// Returns whether the key was for the recipe book's search bar, the name of a waypoint, or the seed of a new world.
     fn type_key(&mut self, event: &KeyEvent) -> bool {
+        if let hud::Screen::Menu(menu) = &mut self.mode {
+            return event.state.is_pressed()
+                && match &event.logical_key {
+                    Key::Named(NamedKey::Backspace) => menu.erase(),
+                    _ => event.text.as_ref().is_some_and(|text| menu.type_in(text)),
+                };
+        }
         if let hud::Screen::Map(map) = &mut self.mode {
             if !map.is_editing() || !event.state.is_pressed() {
                 return false;
@@ -451,6 +464,8 @@ impl App {
         {
             if on_button {
                 menu.press(self.cursor, window);
+            } else if pressed {
+                menu.grab(self.cursor);
             } else {
                 menu.release();
             }
@@ -497,6 +512,9 @@ impl App {
         if self.file.is_none() {
             self.sim.player.look(passed * MENU_TURN, 0.0);
         }
+        if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
+            globe.pass(passed);
+        }
         self.last_frame = now;
         let input = self.input();
         while self.unsimulated >= TICK {
@@ -540,7 +558,7 @@ impl App {
             } else if self.file.is_some() {
                 screen.renderer.prepare_map(self.sim.player.pos, self.sim.time);
             }
-            screen.draw(&self.sim, &self.mode, self.unsimulated / TICK);
+            screen.draw(&self.sim, &mut self.mode, self.unsimulated / TICK);
             screen.window.request_redraw();
         }
     }
