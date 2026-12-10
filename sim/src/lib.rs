@@ -3,6 +3,8 @@
 
 pub mod animals;
 mod beavers;
+pub mod bees;
+pub mod bellows;
 mod birds;
 pub mod block;
 pub mod boats;
@@ -20,6 +22,7 @@ pub mod ecology;
 pub mod felled;
 mod fish;
 pub mod fishing;
+pub mod flowers;
 pub mod food;
 pub mod forage;
 mod geese;
@@ -37,6 +40,7 @@ pub mod litter;
 mod load;
 pub mod lodges;
 pub mod made;
+mod metal;
 pub mod nests;
 pub mod noise;
 mod paths;
@@ -82,6 +86,7 @@ pub use item::{
     OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
+pub use metal::{Metal, Tool};
 pub use player::{Input, Player};
 pub use saplings::Stage;
 pub use save::saved_day;
@@ -93,7 +98,7 @@ pub use vitals::Vitals;
 pub use waypoints::{Sign, Waypoint};
 pub use world::World;
 
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::sync::Arc;
@@ -119,7 +124,7 @@ pub struct Sim {
     /// Seconds since midnight before the first day.
     pub time: f64,
     pub vitals: Vitals,
-    /// Seconds since the player was last bitten, or hurt by a fall, a fire or what fell on them.
+    /// Seconds since the player was last bitten, or hurt by a fall, a fire, smoke or what fell on them.
     pub since_hurt: f32,
     pub inventory: Inventory,
     pub heat: Heat,
@@ -128,6 +133,8 @@ pub struct Sim {
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: HashMap<IVec3, f32>,
+    /// Fires that bellows blew on, and for how many more seconds that makes a difference.
+    blown: HashMap<IVec3, f32>,
     /// Torches that have been put somewhere.
     pub torches: HashMap<IVec3, torches::Placed>,
     /// Barley that was sown.
@@ -139,6 +146,10 @@ pub struct Sim {
     /// The one that the player has open. It's closed if they can't reach it anymore.
     pub open_chest: Option<IVec3>,
     pub sleds: Vec<Sled>,
+    /// Nests of bees.
+    pub hives: Vec<bees::Hive>,
+    /// Where those have been looked for.
+    searched: HashSet<ChunkPos>,
     /// The line of the fishing rod, while it's cast.
     pub line: Option<Line>,
     pub boats: Vec<Boat>,
@@ -212,12 +223,15 @@ impl Sim {
             hands: Hands::default(),
             animals,
             fires: HashMap::default(),
+            blown: HashMap::default(),
             torches: HashMap::default(),
             crops: HashMap::default(),
             crates: HashMap::default(),
             chests: HashMap::default(),
             open_chest: None,
             sleds: Vec::new(),
+            hives: Vec::new(),
+            searched: HashSet::default(),
             line: None,
             boats: Vec::new(),
             paddled: 0.0,
@@ -302,6 +316,7 @@ impl Sim {
         }
         self.tick_fishing();
         self.tick_animals(input);
+        self.tick_bees();
         self.tick_falling_trees();
         let crushed = self.tick_structures();
         self.tick_drops();
@@ -311,7 +326,8 @@ impl Sim {
             let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
             let weather = self.weather();
             let warm: Vec<_> = self.warm().collect();
-            let fires = self.fires.keys().copied();
+            let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
+            let fires = fires.into_iter();
             self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
             self.warm_water();
             self.melt_ice();
@@ -330,7 +346,7 @@ impl Sim {
         self.heat.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
         let smoke = self.heat.chokes(self.player.pos.floor().as_ivec3() + IVec3::Y);
         let burning = self.player.in_fire(&self.world);
-        if burning {
+        if burning || smoke {
             self.since_hurt = 0.0;
         }
         // They last as long as they're of use.
@@ -445,14 +461,15 @@ impl Sim {
     }
 
     fn burn(&mut self) {
-        let world = &mut self.world;
+        self.settle_fires();
+        let (world, blown) = (&mut self.world, &self.blown);
         self.fires.retain(|&p, fuel| {
             // Put out by water.
             if world.at(p).is_some_and(|b| b.fire() == 0.0) {
                 return false;
             }
             let before = world.at(p).unwrap_or(Block::of_fire(*fuel));
-            *fuel -= TICK;
+            *fuel -= TICK * bellows::burns(blown, p);
             let block = Block::of_fire(*fuel);
             if block != before {
                 world.set(p, block);

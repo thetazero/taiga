@@ -24,6 +24,8 @@ pub struct World {
     pending: HashSet<ChunkPos>,
     requests: Sender<ChunkPos>,
     generated: Receiver<(ChunkPos, Chunk)>,
+    /// Wait for what other threads do, so that what happens doesn't depend on how fast they are. For tests.
+    pub waits: bool,
     pub(crate) center: Option<ChunkPos>,
     /// These stay loaded however far away the player is.
     pub(crate) kept: HashSet<ChunkPos>,
@@ -39,7 +41,8 @@ pub struct World {
     pub grass_age: f64,
     /// What that was when loaded chunks last caught up with it.
     pub(crate) grown: HashMap<ChunkPos, f64>,
-    /// What that was when grass was last cut somewhere, or a stage before snow last killed it. Kept like `buried`.
+    /// What that was when grass was last cut somewhere, or dirt there was bared or overgrown, or a stage before snow last
+    /// killed it. Kept like `buried`.
     pub(crate) cut_grass: HashMap<IVec3, f64>,
     /// The `Sim`'s time, for snow.
     pub(crate) time: f64,
@@ -151,6 +154,7 @@ impl World {
             pending: HashSet::default(),
             requests,
             generated,
+            waits: false,
             center: None,
             kept: HashSet::default(),
             wanted: Vec::new(),
@@ -406,11 +410,17 @@ impl World {
         self.at(p).filter(|_| self.buried(p) == 0).map_or(Vec3::ZERO, Block::inset)
     }
 
-    /// Load and unload chunks around the player. Doesn't block.
+    /// Load and unload chunks around the player. Doesn't block, unless it `waits`.
     pub fn stream(&mut self, center: ChunkPos) {
         // A margin, so that going back and forth doesn't regenerate chunks.
         let keep = (self.load_radius + 2).pow(2);
-        while let Ok((pos, chunk)) = self.generated.try_recv() {
+        let mut generated: Vec<_> = if self.waits {
+            self.generated.iter().take(self.pending.len()).collect()
+        } else {
+            self.generated.try_iter().collect()
+        };
+        generated.sort_by_key(|(pos, _)| (pos.distance_squared(center), pos.x, pos.z));
+        for (pos, chunk) in generated {
             self.pending.remove(&pos);
             if pos.distance_squared(center) <= keep || self.kept.contains(&pos) {
                 let mut chunk = chunk;
