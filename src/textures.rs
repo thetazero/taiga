@@ -412,7 +412,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Fence | Block::Gate | Block::OpenGate | Block::Crate | Block::Rack => Planks,
-        _ if block.is_stairs() => Planks,
+        _ if block.is_cut() => Planks,
         _ if block.is_door() => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,

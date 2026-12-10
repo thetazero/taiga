@@ -99,6 +99,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Gate | Block::OpenGate => gate(block == Block::OpenGate, next),
         Block::Rack => rack(next),
         _ if block.is_stairs() => block.stairs().into_iter().flat_map(stairs).collect(),
+        _ if block.is_slab() => vec![slab(block)],
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         Block::Stump => stump(),
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
@@ -124,6 +125,12 @@ pub fn stairs(way: IVec3) -> [Part; 2] {
     let way = way.as_vec3() / 2.0;
     let upper = Part::new(Vec3::Y * 0.5 + way.max(Vec3::ZERO), Vec3::ONE + way.min(Vec3::ZERO));
     [Part::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)), Part { capped: true, ..upper }]
+}
+
+/// The half of its cell that a slab fills.
+pub fn slab(block: Block) -> Part {
+    let bottom = if block == Block::TopSlab { 0.5 } else { 0.0 };
+    Part::new(Vec3::Y * bottom, Vec3::new(1.0, bottom + 0.5, 1.0))
 }
 
 /// The parts of a torch: its stick, and the bark around its end. They're from the middle of its bottom, upright.

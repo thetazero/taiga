@@ -378,7 +378,7 @@ impl Sim {
         let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();
         self.world.at(p).is_some_and(room)
             && self.world.buried(p) < 8
-            && self.world.at(p - IVec3::Y).is_some_and(|b| b.is_solid() && !b.is_thin_snow() && !b.is_stairs())
+            && self.world.at(p - IVec3::Y).is_some_and(|b| b.is_solid() && !b.is_thin_snow() && !b.has_step())
             && !self.is_occupied(p, Block::Crate)
     }
 

@@ -40,7 +40,7 @@ fn is_hard(block: Block) -> bool {
         || block.is_fence()
         || block.bed().is_some()
         || block.holds_things()
-        || block.is_stairs()
+        || block.is_cut()
         || block.is_ice()
         || block.is_spring()
         || matches!(block, Block::Stone | Block::RockSalt | Block::Planks | Block::Door | Block::DoorTop)
@@ -78,7 +78,7 @@ impl Paths {
         let stands = |p: IVec3| solid(p - IVec3::Y) || world.at(p).is_some_and(Block::is_water);
 
         let mut goal = (player + Vec3::Y * 0.1).floor().as_ivec3();
-        if world.at(goal).is_some_and(Block::is_stairs) {
+        if world.at(goal).is_some_and(Block::has_step) {
             // They're on the lower step.
             goal.y += 1;
         }
@@ -114,10 +114,10 @@ impl Paths {
         let solid = |p: IVec3| is_solid(world, p);
         let is_free = |p: IVec3| !solid(p);
         let stands = |p: IVec3| solid(p - IVec3::Y) || world.at(p).is_some_and(Block::is_water);
-        // Over the lower step of stairs, if that's where they are.
+        // Over the step of what has one, if that's where they are.
         let cell = |w: &Vec3| {
             let p = (*w + Vec3::Y * 0.1).floor().as_ivec3();
-            if world.at(p).is_some_and(Block::is_stairs) { p + IVec3::Y } else { p }
+            if world.at(p).is_some_and(Block::has_step) { p + IVec3::Y } else { p }
         };
         let mut missing: Vec<_> = from.iter().map(cell).collect();
         let mut next = HashMap::default();
@@ -174,7 +174,7 @@ impl Paths {
     /// Where to go from somewhere that's on the way.
     pub fn next(&self, pos: Vec3) -> Option<IVec3> {
         let p = (pos + Vec3::Y * 0.1).floor().as_ivec3();
-        // On the lower step of stairs, what's over them counts.
+        // On the step of what has one, what's over them counts.
         self.next.get(&p).or_else(|| self.next.get(&(p + IVec3::Y))).copied()
     }
 }

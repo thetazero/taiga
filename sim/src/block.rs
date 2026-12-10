@@ -214,6 +214,9 @@ blocks! {
     Nest2 = "nest with 2 eggs",
     Nest3 = "nest with 3 eggs",
     Nest4 = "nest with 4 eggs",
+    /// Half of a block of planks, in the lower or the upper half of its cell. The first is also the item.
+    Slab = "slab",
+    TopSlab = "upper slab",
 }
 
 /// Logs: upright, along x and along z.
@@ -305,6 +308,20 @@ impl Block {
         self.stairs().is_some()
     }
 
+    pub fn is_slab(self) -> bool {
+        matches!(self, Block::Slab | Block::TopSlab)
+    }
+
+    /// Whether what's on it, like snow, is in the same cell, from halfway up: stairs and slabs in the lower half.
+    pub fn has_step(self) -> bool {
+        self.is_stairs() || self == Block::Slab
+    }
+
+    /// Whether it's like a whole block, but for a part that's cut out.
+    pub fn is_cut(self) -> bool {
+        self.is_stairs() || self.is_slab()
+    }
+
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|b| b.name() == name)
     }
@@ -394,8 +411,8 @@ impl Block {
             Some((8, false)) => f32::from(8 - sinks.min(7)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
-            // Low enough to walk onto: it gives way.
-            None if matches!(self, Block::Mound | Block::Stump) => 0.5,
+            // Low enough to walk onto.
+            None if matches!(self, Block::Mound | Block::Stump | Block::Slab) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
@@ -547,11 +564,11 @@ impl Block {
         matches!(self, Block::Pebbles | Block::Sticks)
     }
 
-    /// Whether snow lies around it, in the same cell. It also falls past it, but for stairs. Sticks it buries for good.
+    /// Whether snow lies around it, in the same cell. It also falls past it, unless it `has_step`. Sticks it buries for good.
     pub fn stands_in_snow(self) -> bool {
         let grass = self.is_tall_grass() || self.snowy_grass().is_some();
         self.in_fence()
-            || self.is_stairs()
+            || self.has_step()
             || self.is_thin_log()
             || self.bed().is_some()
             || self.is_open_door()
@@ -574,13 +591,13 @@ impl Block {
         self.blocks_light() != other.blocks_light()
             || self.is_leaves() != other.is_leaves()
             || (self == Block::Window) != (other == Block::Window)
-            || self.is_stairs() != other.is_stairs()
+            || ((self.is_cut() || other.is_cut()) && self != other)
             || self.glow() != other.glow()
     }
 
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
-        (self.blocks_light() && !self.is_leaves() && !self.is_stairs()) || self.is_ice()
+        (self.blocks_light() && !self.is_leaves() && !self.is_cut()) || self.is_ice()
     }
 }
 

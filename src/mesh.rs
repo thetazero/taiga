@@ -196,7 +196,10 @@ impl Padded {
                 // Torches can be high up on a wall that's in another column.
                 let torch = (top + 1..HEIGHT).rev().find(|&y| chunk.get(x, y, z).torch().is_some());
                 tops.push(torch.unwrap_or(top));
-                shade.push((0..=top).rev().find(|&y| chunk.get(x, y, z).blocks_light()).unwrap_or(0));
+                // What's over a slab is in the same cell.
+                let shades = |y: i32| Some(chunk.get(x, y, z)).filter(|b| b.blocks_light());
+                let highest = (0..=top).rev().find_map(|y| Some(y - i32::from(shades(y)? == Block::Slab)));
+                shade.push(highest.unwrap_or(0));
             }
         }
         Self { blocks, tops, shade, light: Light::new(&around.chunks), fills }
@@ -283,6 +286,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if let Some(way) = block.stairs() {
         return add_stairs(mesh, blocks, origin, p, way, buried);
+    }
+    if block.is_slab() {
+        return add_slab(mesh, blocks, origin, p, block, buried);
     }
     if buried > 0 {
         add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
@@ -795,6 +801,43 @@ fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, way: IV
             }
             let lit = if at_edge && !front.blocks_light() { plain_light(blocks, p + out) } else { inside };
             add_side(&mut mesh.solid, min, max, face, layer, lit, |p| base + p);
+        }
+    }
+}
+
+/// Half a block of planks, and the snow on it.
+fn add_slab(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, buried: u8) {
+    let slab = shape::slab(block);
+    // Where it's open.
+    let way = if block == Block::TopSlab { IVec3::NEG_Y } else { IVec3::Y };
+    let snow = Part { min: Vec3::Y * 0.5, max: Vec3::new(1.0, f32::from(buried) / 8.0, 1.0), capped: false };
+    let snow = (snow.max.y > snow.min.y).then_some((snow, true));
+    for (part, is_snow) in [(slab, false)].into_iter().chain(snow) {
+        let (center, half) = ((part.min + part.max) / 2.0, (part.max - part.min) / 2.0);
+        for (out, right, up, face_light) in FACES {
+            let front = blocks.get(p + out);
+            let at_edge = (center + half * out.as_vec3() - 0.5).dot(out.as_vec3()) == 0.5;
+            let covered = !is_snow && ((out.y == 0 && front == block) || (out == way && buried > 4));
+            if covered || (at_edge && front.is_opaque()) || (is_snow && out == IVec3::NEG_Y) {
+                continue;
+            }
+            // Slabs and leaves have light in their own cell.
+            let lit_from = if at_edge { p + out } else { p };
+            let from_front = !front.blocks_light();
+            let layer = match is_snow {
+                true => textures::layer(Block::Snow, out.y),
+                false => textures::running(Block::Planks, (origin + p).dot(right), -(origin + p).dot(up))
+                    .expect("planks run on from block to block"),
+            };
+            mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+                let lit = match from_front {
+                    true => corner_light(blocks, p + out, out, right * r, up * u),
+                    false => plain_light(blocks, lit_from),
+                };
+                let pos = center + half * (out + right * r + up * u).as_vec3();
+                let v = if out.y == 0 { ((1.0 - pos.y) * GRID as f32) as u8 } else { pixels(u < 0) };
+                lit.times(face_light).vertex((origin + p).as_vec3() + pos, [pixels(r > 0), v, layer])
+            }));
         }
     }
 }

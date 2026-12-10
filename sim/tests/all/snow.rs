@@ -122,12 +122,18 @@ fn drifts_against_walls() {
 
 /// It fills the lower step, then lies on top, melts from there, and none of it floats or gets through.
 #[test]
-fn snow_lies_on_stairs() {
+fn snow_lies_on_stairs_and_slabs() {
+    for block in [Block::StairsEast, Block::Slab] {
+        check_snow_on(block);
+    }
+}
+
+fn check_snow_on(block: Block) {
     let (mut sim, middle) = flat();
     hold_weather(&mut sim);
     let (on_ground, in_air) = (middle + IVec3::new(6, 0, -6), middle + IVec3::new(-6, 3, 6));
     for p in [on_ground, in_air] {
-        sim.world.set(p, Block::StairsEast);
+        sim.world.set(p, block);
     }
     // Something holds it up.
     (0..=3).for_each(|y| sim.world.set((in_air + IVec3::X).with_y(middle.y + y), Block::Planks));
@@ -141,12 +147,49 @@ fn snow_lies_on_stairs() {
             assert!(buried == 0 || (5..=8).contains(&buried), "{buried}");
             assert!(above == 0 || buried == 8, "{above} float over {buried}");
             assert!(layers < 0.0 || buried > 0);
-            assert_eq!(sim.world.at(p), Some(Block::StairsEast));
+            assert_eq!(sim.world.at(p), Some(block));
             most = most.max(above);
         }
     }
     assert!(most > 0);
     assert_eq!([on_ground, in_air].map(|p| sim.world.buried(p)), [0, 0]);
+}
+
+/// On one in the upper half of its cell, it lies as on a whole block.
+#[test]
+fn snow_lies_on_upper_slabs() {
+    let (mut sim, middle) = flat();
+    let p = middle + IVec3::new(6, 2, -6);
+    sim.world.set(p, Block::TopSlab);
+    (0..=2).for_each(|y| sim.world.set((p + IVec3::X).with_y(middle.y + y), Block::Planks));
+    snow(&mut sim, 0.0);
+    sim.world.add_snow(4.0);
+    assert!(depth(&sim, p + IVec3::Y) > 0);
+    assert_eq!((sim.world.at(p), sim.world.buried(p)), (Some(Block::TopSlab), 0));
+}
+
+/// Up by a slab at a time isn't steep: it lies evenly, with no ridges.
+#[test]
+fn snow_lies_evenly_on_slopes_of_slabs() {
+    let (mut sim, middle) = flat();
+    house(&mut sim, middle, Block::Air);
+    let roof = |x: i32| {
+        let up = 4 - x.abs();
+        (3 + up / 2, if up % 2 == 0 { Block::Slab } else { Block::TopSlab })
+    };
+    for (x, z) in (-4..=4).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        let (y, block) = roof(x);
+        sim.world.set(middle + IVec3::new(x, y, z), block);
+    }
+    snow(&mut sim, 5.0);
+    let depths: Vec<_> = (-4..=4)
+        .map(|x| {
+            let p = middle + IVec3::new(x, roof(x).0, 0);
+            u32::from(sim.world.buried(p).saturating_sub(4)) + depth(&sim, p + IVec3::Y)
+        })
+        .collect();
+    let (least, most) = (depths.iter().min().unwrap(), depths.iter().max().unwrap());
+    assert!(*least > 2 && most - least <= 2, "{depths:?}");
 }
 
 #[test]

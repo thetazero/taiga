@@ -66,6 +66,7 @@ impl Block {
             Snow => (8.0 * LAYER, 3.0),
             PackedSnow => (8.0 * LAYER, 8.0),
             _ if self.is_stairs() => (1.0, 22.0),
+            Slab | TopSlab => (0.5, 15.0),
             _ if self.is_ice() => (0.9, 8.0),
             Lodge | Branches => (0.6, 22.0),
             Stump => (0.4, 15.0),
@@ -415,8 +416,8 @@ impl<'a> Frame<'a> {
     }
 
     fn weight(&self, run: &Run) -> f32 {
-        // Snow lies on stairs in the same cell.
-        let on_top = run.top + i32::from(!self.at(run.cell(run.top)).is_stairs());
+        // Snow lies on a step in the same cell.
+        let on_top = run.top + i32::from(!self.at(run.cell(run.top)).has_step());
         let snow = self.world.snow_at(run.cell(on_top)).map_or(0.0, |(layers, _)| f32::from(layers) * LAYER);
         self.cells(run).map(|(p, b)| b.weight() + self.stored(p)).sum::<f32>() + snow
     }

@@ -30,13 +30,31 @@ enum Cell {
     Window,
     /// Light gets onto them from above, but not through.
     Stairs,
+    /// Light gets through the half that they leave open.
+    Slab,
+    TopSlab,
     Opaque,
 }
 
 impl Cell {
+    fn is_slab(self) -> bool {
+        matches!(self, Cell::Slab | Cell::TopSlab)
+    }
+
+    /// Whether light goes on to another cell that's on a side: 1 is above it, and -1 below.
+    fn opens_to(self, other: Self, side: isize) -> bool {
+        match side {
+            1 => self != Cell::TopSlab && other != Cell::Slab,
+            -1 => self != Cell::Slab && other != Cell::TopSlab,
+            _ => !(self.is_slab() && other.is_slab()) || self == other,
+        }
+    }
+
     fn of(block: Block) -> Self {
         match block {
             Block::Window => Cell::Window,
+            Block::Slab => Cell::Slab,
+            Block::TopSlab => Cell::TopSlab,
             _ if block.is_leaves() => Cell::Leaves,
             _ if block.is_stairs() => Cell::Stairs,
             _ if block.blocks_light() => Cell::Opaque,
@@ -152,7 +170,8 @@ impl Light {
                     let cell = cells[self.index(x, y, z)];
                     clear[x as usize] |= u64::from(cell == Cell::Clear) << z;
                     // Leaves don't count here, or it would be dark between trees.
-                    not_opaque[x as usize] |= u64::from(!matches!(cell, Cell::Opaque | Cell::Stairs)) << z;
+                    not_opaque[x as usize] |=
+                        u64::from(!(matches!(cell, Cell::Opaque | Cell::Stairs) || cell.is_slab())) << z;
                 }
             }
             let mut any = [0; WIDTH as usize];
@@ -226,7 +245,16 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
             let step = |side: isize| at.wrapping_add_signed(side);
             let clear = sides.map(|side| cells[step(side)] == Cell::Clear && cells[at] == Cell::Clear);
             for (side, clear) in sides.into_iter().zip(clear) {
-                match cells[step(side)] {
+                let next = cells[step(side)];
+                if !cells[at].opens_to(next, side) {
+                    continue;
+                }
+                match next {
+                    Cell::Slab | Cell::TopSlab if cells[at] != Cell::Leaves => {
+                        // There's hardly anything between the two.
+                        reach(step(side), if side.abs() == 1 { 1 } else { STEP })
+                    }
+                    Cell::Clear if cells[at].is_slab() => reach(step(side), STEP),
                     Cell::Clear if clear || cells[at] == Cell::Window => reach(step(side), STEP),
                     Cell::Leaves => reach(step(side), LEAVES),
                     // Down.
