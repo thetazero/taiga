@@ -256,7 +256,7 @@ fn stress_shows_where_to_shovel_a_roof() {
 
 #[test]
 fn what_is_about_to_be_placed_is_what_is_placed() {
-    for block in [Block::Planks, Block::SpruceLog, Block::Stairs, Block::Door, Block::Bed, Block::Crate] {
+    for block in [Block::Planks, Block::SpruceLog, Block::Stairs, Block::Slab, Block::Door, Block::Bed, Block::Crate] {
         let (mut sim, middle) = flat(Block::Dirt);
         sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
         sim.player.pitch = -0.7;

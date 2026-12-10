@@ -25,9 +25,11 @@ fn overlap(min: Vec3, max: Vec3, part: &Part) -> bool {
 impl World {
     /// What stops bodies in a cell, in the world, if they sink this many more layers into loose snow.
     fn obstacles(&self, p: IVec3, sinks: u8) -> impl Iterator<Item = Part> {
-        let parts = match self.at(p).and_then(Block::stairs) {
-            // Feet get through the snow on them, or it'd be too high a step, unless it fills the cell.
+        let block = self.at(p).unwrap_or_default();
+        // Feet get through the snow on a step, or it'd be too high, unless it fills the cell.
+        let parts = match block.stairs() {
             Some(way) if self.buried(p) < 8 => shape::stairs(way).map(Some),
+            _ if block.is_slab() && self.buried(p) < 8 => [Some(shape::slab(block)), None],
             _ => {
                 let height = self.standing_height_with(p, sinks);
                 let inset = self.inset(p).with_y(0.0);
@@ -38,10 +40,10 @@ impl World {
         parts.into_iter().flatten().map(move |part| part.moved(p.as_vec3()))
     }
 
-    /// Whether a point is over or in the lower step of the stairs in a cell.
+    /// Whether a point is over or in the slab or the lower step of the stairs in a cell.
     pub fn is_lower_step(&self, p: IVec3, at: Vec3) -> bool {
-        let way = self.at(p).and_then(Block::stairs);
-        way.is_some_and(|way| (at - p.as_vec3() - 0.5).dot(way.as_vec3()) < 0.0)
+        let block = self.at(p).unwrap_or_default();
+        block == Block::Slab || block.stairs().is_some_and(|way| (at - p.as_vec3() - 0.5).dot(way.as_vec3()) < 0.0)
     }
 }
 

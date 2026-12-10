@@ -127,7 +127,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
-        _ if block.bed().is_some() || block.is_stairs() => (1.0, Some((Item::Hatchet, 0.35))),
+        _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Item::Hatchet, 0.35))),
         Block::Planks | Block::Window | Block::Crate | Block::Rack => (1.0, Some((Item::Hatchet, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
         // A layer at a time.
@@ -183,6 +183,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         _ if block.bed().is_some() => vec![(Item::Block(Block::Bed), 1)],
         _ if block.is_door() => vec![(Item::Block(Block::Door), 1)],
+        Block::TopSlab => vec![(Item::Block(Block::Slab), 1)],
         _ if block.is_stairs() => vec![(Item::Block(Block::Stairs), 1)],
         Block::OpenGate => vec![(Item::Block(Block::Gate), 1)],
         _ if block.is_campfire() => vec![(Item::Block(Block::Campfire), 1)],
@@ -788,6 +789,12 @@ impl Sim {
         let replaces = self.world.at(target.pos).is_some_and(gives_way);
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| b == Block::Air || b.is_water() || gives_way(b);
+        let top = block == Block::Slab && !replaces && self.is_high(target);
+        if block == Block::Slab
+            && let Some(p) = self.completed(target, top)
+        {
+            return if self.is_occupied(p, Block::Planks) { Vec::new() } else { vec![(p, Block::Planks)] };
+        }
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return Vec::new();
         }
@@ -802,7 +809,7 @@ impl Sim {
         }
         if block.is_campfire() {
             let below = self.world.at(pos - IVec3::Y);
-            if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(|b| b.is_solid() && !b.is_stairs())
+            if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(|b| b.is_solid() && !b.has_step())
             {
                 return Vec::new();
             }
@@ -814,10 +821,34 @@ impl Sim {
         let block = match block {
             // They go up away from the player.
             Block::Stairs => Block::of_stairs(self.player.way()),
+            Block::Slab if top => Block::TopSlab,
             _ if replaces => block,
             _ => block.turned(target.front - target.pos),
         };
         vec![(pos, block)]
+    }
+
+    /// Whether a slab put there goes in the upper half of its cell: under something, or against the upper half of it.
+    fn is_high(&self, target: Target) -> bool {
+        let up = (target.front - target.pos).y;
+        if up != 0 {
+            return up < 0;
+        }
+        let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
+        let hits = self.world.aimed_at(target.pos).into_iter().filter_map(|part| part.hit(eye, dir));
+        let nearest = hits.map(|hit| hit.0).reduce(f32::min);
+        nearest.is_some_and(|at| eye.y + dir.y * at > target.pos.y as f32 + 0.5)
+    }
+
+    /// The slab that another makes a whole block of, if it's put there: in the upper half of its cell or not.
+    fn completed(&self, Target { pos, front }: Target, top: bool) -> Option<IVec3> {
+        let on_it = match self.world.at(pos)? {
+            Block::Slab => front == pos + IVec3::Y,
+            Block::TopSlab => front == pos - IVec3::Y,
+            _ => false,
+        };
+        let other = if top { Block::Slab } else { Block::TopSlab };
+        if on_it { Some(pos) } else { (self.world.at(front) == Some(other)).then_some(front) }
     }
 
     /// A door here, up from this cell or else from the one below, if there's room.
@@ -886,8 +917,8 @@ impl Sim {
         let around = [target.pos, target.front].into_iter().find(|&p| {
             let room = self.world.at(p).is_some_and(Block::stands_in_snow) && self.world.buried(p) < 8;
             let ground = p - IVec3::Y;
-            let stairs = self.world.at(p).is_some_and(Block::is_stairs);
-            room && (stairs || self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
+            let on_step = self.world.at(p).is_some_and(Block::has_step);
+            room && (on_step || self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
         });
         if let Some(p) = around
             && let Some(block) = self.world.at(p)

@@ -93,6 +93,68 @@ fn walks_up_and_down_stairs() {
     }
 }
 
+/// Slabs go in either half of a cell, two make planks, and they're walked onto, and under, without jumping.
+#[test]
+fn builds_with_slabs() {
+    let mut sim = settled();
+    sim.animals.spawning = false;
+    sim.flows = false;
+    let feet = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+        for y in -3..8 {
+            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
+        }
+    }
+    let slab = Item::Block(Block::Slab);
+    sim.inventory = Default::default();
+    sim.inventory.add(slab, 6);
+    // To the east.
+    let wall = feet + IVec3::X * 3;
+    let place = |sim: &mut Sim, at: Vec3| {
+        sim.player = Player::at(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+        let to = feet.as_vec3() + at - sim.player.eye(1.0);
+        sim.player.yaw = to.x.atan2(-to.z);
+        sim.player.pitch = (to.y / to.with_y(0.0).length()).atan();
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        (0..30).for_each(|_| sim.tick(&Input::default()));
+    };
+    // On the ground, and on that one.
+    let p = feet + IVec3::X * 2;
+    place(&mut sim, Vec3::new(2.5, 0.0, 0.5));
+    assert_eq!(sim.world.at(p), Some(Block::Slab));
+    place(&mut sim, Vec3::new(2.5, 0.5, 0.5));
+    assert_eq!(sim.world.at(p), Some(Block::Planks));
+    assert_eq!(sim.inventory.count(slab), 4);
+    // Against the lower and the upper half of a wall, and under the one that's there.
+    sim.world.set(p, Block::Air);
+    (0..3).for_each(|y| sim.world.set(wall + IVec3::Y * y, Block::Planks));
+    place(&mut sim, Vec3::new(3.0, 1.2, 0.5));
+    assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Slab));
+    sim.world.set(p + IVec3::Y, Block::Air);
+    place(&mut sim, Vec3::new(3.0, 2.8, 0.5));
+    assert_eq!(sim.world.at(p + IVec3::Y * 2), Some(Block::TopSlab));
+    place(&mut sim, Vec3::new(2.5, 2.5, 0.5));
+    assert_eq!(sim.world.at(p + IVec3::Y * 2), Some(Block::Planks));
+    assert_eq!(sim.inventory.count(slab), 1);
+
+    // Over a slab and under one, there's two blocks of room.
+    (0..3).for_each(|y| sim.world.set(wall + IVec3::Y * y, Block::Air));
+    for x in 1..=3 {
+        sim.world.set(feet + IVec3::new(x, 0, 0), Block::Slab);
+        sim.world.set(feet + IVec3::new(x, 2, 0), Block::TopSlab);
+    }
+    sim.player = Player::at(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    let mut highest = 0.0f32;
+    for _ in 0..240 {
+        sim.tick(&Input { walk: Vec2::Y * 0.5, ..Default::default() });
+        assert!(!sim.player.is_stuck(&sim.world));
+        highest = highest.max(sim.player.pos.y - feet.y as f32);
+    }
+    assert!((highest - 0.5).abs() < 0.02, "{highest}");
+    assert!(sim.player.pos.x > feet.x as f32 + 3.5, "{}", sim.player.pos);
+}
+
 /// Wander at random for minutes at a run, jumping, several times, and even
 /// outrunning what makes the land: never end up inside a block or out of the world.
 #[test]

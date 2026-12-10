@@ -81,6 +81,8 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
         Block::Stump | Block::Branches => return None,
         _ if block.is_log() || block.is_stairs() => (0.22, 100.0),
+        // Half as thick as planks.
+        Block::Slab | Block::TopSlab => (0.44, 50.0),
         Block::Planks | Block::Door | Block::DoorTop => (0.22, 100.0),
         // Nearly twice what planks let through, with the air at its faces.
         Block::Window => (2.0, 20.0),
@@ -414,11 +416,17 @@ fn survey(world: &World, start: IVec3) -> Result<Room, HashSet<IVec3>> {
         for side in SIDES {
             let next = p + side;
             let Some(block) = world.at(next) else { return Err(room.cells) };
-            if material(block).is_some() {
+            // There's a gap above or below a slab in a wall.
+            let beyond = next + side;
+            let gap = block.is_slab()
+                && side.y == 0
+                && world.at(beyond).is_some_and(lets_air_by)
+                && (outdoors.contains(&beyond) || !is_indoors(world, beyond));
+            if material(block).is_some() && !gap {
                 walls += 1;
             } else if room.cells.contains(&next) {
-            } else if outdoors.contains(&next) || !is_indoors(world, next) {
-                outdoors.insert(next);
+            } else if gap || outdoors.contains(&next) || !is_indoors(world, next) {
+                outdoors.insert(if gap { beyond } else { next });
                 open += 1;
                 if room.holes.last().is_none_or(|&(last, _)| last != p) {
                     room.holes.push((p, side));

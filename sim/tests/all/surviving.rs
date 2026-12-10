@@ -435,6 +435,28 @@ fn holes_let_out_heat() {
     assert!(one > 15.0 && all < 7.0, "{one} {all}");
 }
 
+/// They close a floor or a roof, but there's a gap over one in a wall.
+#[test]
+fn slabs_hold_heat_in_from_above() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
+    for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
+        let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
+        open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 2 }, z));
+    }
+    for (x, z) in (0..3).flat_map(|x| (0..3).map(move |z| (x, z))) {
+        sim.world.set(feet + IVec3::new(x, 2, z), if x == 1 { Block::Slab } else { Block::TopSlab });
+    }
+    wait(&mut sim, 0.1);
+    let size = |sim: &Sim| sim.heat.room().map(|r| (r.cells.len(), r.holes.len()));
+    assert_eq!(size(&sim), Some((18, 0)));
+    for slab in [Block::Slab, Block::TopSlab] {
+        sim.world.set(feet + IVec3::new(-1, 1, 1), slab);
+        wait(&mut sim, 0.1);
+        assert_eq!(size(&sim), Some((18, 1)), "{slab:?}");
+    }
+}
+
 #[test]
 fn rooms_are_found() {
     let mut sim = at_hour(12.0);
@@ -672,6 +694,7 @@ fn anything_made_of_wood_burns() {
         (Block::Door, 3.0 * plank),
         (Block::Bed, 3.0 * plank),
         (Block::Stairs, 0.75 * plank),
+        (Block::Slab, 0.5 * plank),
         (Block::Fence, 0.5 * plank + stick),
         (Block::Gate, 2.0 * plank + 2.0 * stick),
         (Block::Crate, 4.0 * plank + 2.0 * stick),

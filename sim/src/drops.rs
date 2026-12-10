@@ -65,6 +65,8 @@ impl World {
         // Fences are higher than their block.
         let height = |p: IVec3| match self.is_lower_step(p, pos) {
             true => (f32::from(self.buried(p)) / 8.0).max(0.5),
+            // Under it.
+            false if self.at(p) == Some(Block::TopSlab) && pos.y < p.y as f32 + 0.5 => 0.0,
             false => self.holds_items(p),
         };
         let tops = [cell, cell - IVec3::Y].map(|p| p.y as f32 + height(p));
