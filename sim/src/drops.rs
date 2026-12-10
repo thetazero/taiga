@@ -14,6 +14,8 @@ const REACH: f32 = 1.5;
 const SETTLES: f32 = 0.5;
 /// How many more until what was thrown can be.
 const STAYS: f32 = 1.5;
+/// Seconds until what nobody picked up is gone.
+const LASTS: f32 = 300.0;
 /// Items of a kind this close together become one heap, in blocks.
 const HEAP: f32 = 0.6;
 /// How far up something that got stuck looks for a way out, in blocks.
@@ -42,6 +44,7 @@ pub struct Drop {
     /// Whether it was thrown or shot and hasn't hit anything yet.
     pub flying: bool,
     pub(crate) velocity: Vec3,
+    /// Seconds it has been lying where it's loaded. Less than 0 is until it can be picked up, if it was thrown.
     pub(crate) age: f32,
     /// Whether it came to rest this tick.
     landed: bool,
@@ -97,12 +100,12 @@ impl Drop {
     /// Move for a tick.
     fn step(&mut self, world: &World) {
         self.hold_still();
-        self.age += TICK;
         let cell = self.pos.floor().as_ivec3();
         // Where it isn't loaded yet, it waits.
         if world.at(cell).is_none() {
             return;
         }
+        self.age += TICK;
         self.come_out(world);
         let cell = self.pos.floor().as_ivec3();
         let sinks = self.item == Item::Spear;
@@ -288,6 +291,7 @@ impl Sim {
         }
         self.heap_up();
         let (player, inventory) = (&self.player, &mut self.inventory);
+        self.drops.retain(|drop| drop.age < LASTS);
         self.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
     }
 
@@ -297,8 +301,10 @@ impl Sim {
             let new = &self.drops[i];
             let heap = new.landed.then(|| (0..self.drops.len()).find(|&j| j != i && self.drops[j].goes_with(new)));
             if let Some(heap) = heap.flatten() {
-                let batch = self.drops[i].batch;
+                let (batch, age) = (self.drops[i].batch, self.drops[i].age);
                 self.drops[heap].batch.merge(batch);
+                // It lasts as long as the newest of it.
+                self.drops[heap].age = self.drops[heap].age.min(age);
                 self.drops.remove(i);
             } else {
                 i += 1;

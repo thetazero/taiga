@@ -46,12 +46,12 @@ impl Sim {
     /// Move for a tick. Returns whether it's still whole.
     fn fly(&mut self, drop: &mut Drop) -> bool {
         drop.hold_still();
-        drop.age += TICK;
         let cell = drop.cell();
         // Where it isn't loaded yet, it waits.
         if self.world.at(cell).is_none() {
             return true;
         }
+        drop.age += TICK;
         if self.world.is_in_water(drop.pos) {
             drop.velocity *= IN_WATER;
             if drop.velocity.length() < SLOW {
