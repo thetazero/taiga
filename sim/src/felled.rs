@@ -1,6 +1,7 @@
 //! Trees that were chopped: how deep the notch is, and how they fall.
 
 use crate::block::THIN_LOG;
+use crate::chunk::SIZE;
 use crate::food::Batch;
 use crate::hash::HashMap;
 use crate::item::Item;
@@ -48,9 +49,10 @@ impl World {
         self.notches.get(&p).copied()
     }
 
-    /// All of those in a chunk.
-    pub fn notches_in(&self, pos: ChunkPos) -> HashMap<IVec3, Notch> {
-        self.notches.iter().filter(|(p, _)| ChunkPos::of_block(p.x, p.z) == pos).map(|(p, n)| (*p, *n)).collect()
+    /// All of those in a chunk and right around it.
+    pub fn notches_around(&self, pos: ChunkPos) -> HashMap<IVec3, Notch> {
+        let near = |v: i32, chunk: i32| (chunk * SIZE - 1..=(chunk + 1) * SIZE).contains(&v);
+        self.notches.iter().filter(|(p, _)| near(p.x, pos.x) && near(p.z, pos.z)).map(|(p, n)| (*p, *n)).collect()
     }
 
     /// Cut into a tree from a side, unless it's already being cut from another.
