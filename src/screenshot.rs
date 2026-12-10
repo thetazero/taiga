@@ -266,6 +266,7 @@ impl Options {
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
+                        "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
                         "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
                         _ => return None,
                     });

@@ -47,7 +47,8 @@ pub struct Hands {
     pub progress: f32,
     /// The tool it's being dug with, if that helps.
     with: Option<Item>,
-    /// The tool that what's being dug can't be dug without, if it's not in hand.
+    /// The tool that what's being dug can't be dug without, if it's not in hand, or what lights the campfire that's
+    /// being used.
     pub needs: Option<Item>,
     /// Whether the button was down.
     pub(crate) use_held: bool,
@@ -405,6 +406,9 @@ impl Sim {
             _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
         }
 
+        if input.use_held && self.lacks_fuel(target) {
+            self.hands.needs = Some(Item::Stick);
+        }
         let pressed = input.use_held && !self.hands.use_held;
         self.hands.use_held = input.use_held;
         self.hands.until_next_use -= TICK;
@@ -413,6 +417,13 @@ impl Sim {
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
         }
+    }
+
+    /// Whether the player looks at a campfire that's out, with nothing in hand to light it with.
+    fn lacks_fuel(&self, target: Option<Target>) -> bool {
+        let is_out = target.is_some_and(|t| self.world.at(t.pos) == Some(Block::Campfire));
+        let has_fuel = |slot: usize| self.inventory.slots()[slot].is_some_and(|(item, _)| item.fuel().is_some());
+        is_out && !self.hand_slots().into_iter().any(has_fuel)
     }
 
     /// Whether there are rocks or sticks here that snow doesn't cover.
