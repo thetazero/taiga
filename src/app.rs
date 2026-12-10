@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use taiga_sim::{ChunkPos, HOTBAR, Input, Land, OFF_HAND, Sim, TICK};
+use taiga_sim::{ChunkPos, HOTBAR, Input, Land, OFF_HAND, ON_CURSOR, Sim, TICK};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -30,6 +30,8 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(60);
 /// How much faster time goes by while the player sleeps, and how long that may keep a frame, at most.
 const SLEEP_SPEED: usize = 40;
 const SLEEP_FRAME: Duration = Duration::from_millis(12);
+/// How many pixels a touchpad scrolls for one step.
+const SCROLL_STEP: f32 = 40.0;
 /// How fast the view behind the main menu turns, in radians per second.
 const MENU_TURN: f32 = 0.02;
 
@@ -48,6 +50,7 @@ pub fn run() {
         buttons: HashSet::new(),
         modifiers: ModifiersState::empty(),
         mouse_captured: false,
+        scrolled: 0.0,
         mode: hud::Screen::Menu(Menu::new(Page::Main, settings)),
         book: Book::default(),
         cursor: Vec2::ZERO,
@@ -56,6 +59,18 @@ pub fn run() {
         unsimulated: 0.0,
     };
     event_loop.run_app(&mut app).expect("the window failed");
+}
+
+/// Scroll by this much, which can be less than a step, on top of what's left over. Returns the whole steps.
+fn whole_steps(left_over: &mut f32, by: f32) -> i32 {
+    // Turning around starts over.
+    if *left_over * by < 0.0 {
+        *left_over = 0.0;
+    }
+    *left_over += by;
+    let steps = left_over.trunc();
+    *left_over -= steps;
+    steps as i32
 }
 
 struct Screen {
@@ -86,6 +101,8 @@ struct App {
     /// Where the mouse is, in pixels.
     cursor: Vec2,
     mouse_captured: bool,
+    /// How far the mouse wheel has turned since the last whole step.
+    scrolled: f32,
     last_frame: Instant,
     /// Seconds that have passed but haven't been simulated yet.
     unsimulated: f32,
@@ -407,6 +424,10 @@ impl App {
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
         let slot = layout.slot_at(open.cursor);
         if !pressed {
+            // Clicking outside throws what the cursor holds: all of it, or with the right button, one.
+            if open.clicks.is_idle(button) && layout.is_outside(open.cursor) {
+                self.sim.throw_from(ON_CURSOR, button == Button::Left);
+            }
             return self.sim.with_chest(|sim| open.clicks.release(&mut sim.inventory, button, slot));
         }
         let was_empty = self.sim.inventory.on_cursor().is_none();
@@ -417,7 +438,11 @@ impl App {
             && button == Button::Left
             && let Some(recipe) = open.book.click(&layout, open.cursor)
         {
-            self.sim.inventory.craft(recipe);
+            if shift {
+                self.sim.inventory.craft_all(recipe);
+            } else {
+                self.sim.inventory.craft(recipe);
+            }
         }
     }
 
@@ -490,6 +515,7 @@ impl App {
             hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(Button::Left, pressed),
             hud::Screen::Inventory(_) if button == MouseButton::Right => self.click_inventory(Button::Right, pressed),
             hud::Screen::Map(_) if button == MouseButton::Left => self.click_map(pressed),
+            hud::Screen::Playing if pressed && button == MouseButton::Middle => self.sim.pick_block(),
             hud::Screen::Playing if pressed => {
                 self.buttons.insert(button);
             }
@@ -712,10 +738,11 @@ impl ApplicationHandler for App {
             WindowEvent::MouseWheel { delta, .. } => {
                 let up = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / SCROLL_STEP,
                 };
-                if up != 0.0 {
-                    self.scroll(if up > 0.0 { -1 } else { 1 });
+                let steps = whole_steps(&mut self.scrolled, up);
+                if steps != 0 {
+                    self.scroll(-steps);
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -746,5 +773,20 @@ impl ApplicationHandler for App {
             let turn = MOUSE_SENSITIVITY * self.settings.mouse();
             self.sim.player.look(x as f32 * turn, -y as f32 * turn);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_scrolls_add_up() {
+        let mut left_over = 0.0;
+        let steps: i32 = (0..8).map(|_| whole_steps(&mut left_over, 0.125)).sum();
+        assert_eq!((steps, left_over), (1, 0.0));
+        assert_eq!(whole_steps(&mut left_over, -2.5), -2);
+        assert_eq!(whole_steps(&mut left_over, 0.75), 0);
+        assert_eq!(whole_steps(&mut left_over, 0.25), 1);
     }
 }
