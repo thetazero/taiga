@@ -4,6 +4,7 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{Local, YEAR};
 use crate::hash::{HashMap, HashSet};
+use crate::heat::Room;
 use crate::noise::{hash, hash01, noise_over};
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
@@ -419,8 +420,14 @@ impl World {
         (-1..=1).all(|x| (-1..=1).all(|z| self.chunks.contains_key(&ChunkPos::new(pos.x + x, pos.z + z))))
     }
 
+    /// The time in ticks. It goes on where it was when a world is loaded, or else the same columns would get more each time.
+    fn snow_tick(&self) -> u32 {
+        (self.time * f64::from(TICK_RATE)).round() as u32
+    }
+
     /// Snow falls and melts.
-    pub(crate) fn change_snow(&mut self, weather: &Weather, tick: u32) {
+    pub(crate) fn change_snow(&mut self, weather: &Weather) {
+        let tick = self.snow_tick();
         if tick.is_multiple_of(GROUP_TURN) {
             for (pos, (blocks, buried)) in std::mem::take(&mut self.before_snow) {
                 self.log_changes_since(pos, &blocks, &buried);
@@ -550,7 +557,7 @@ impl World {
                 Some(from) => {
                     let spells = Past::since(self.seed(), from, self.time).spells(self.middle(pos));
                     // Turns that differ, so that it isn't always the same columns that get more.
-                    let mut turn = 0;
+                    let mut turn = self.snow_tick() / TURN;
                     for Spell { keep, change } in spells {
                         for i in 0..(change / step).ceil().max(1.0) as u32 {
                             let amount = if change < 0.0 { change } else { part(change, i) };
@@ -637,14 +644,14 @@ impl World {
                     } else {
                         layers(factor, floor).min(room(floor, MAX_COVER * factor))
                     };
-                    self.pile(top, on_top);
-                    self.pile(ground, below);
+                    self.fall(top, on_top);
+                    self.fall(ground, below);
                 } else if block.is_spring() {
                     // It melts.
                 } else if block == Block::RockSalt || (block.is_log() && !self.is_placed(under)) {
                     // Hardly any stays on salt, dead trees and fallen logs.
                     let on_top = hardly(under);
-                    self.pile(top, on_top);
+                    self.fall(top, on_top);
                 } else if block.is_solid() {
                     let open = windswept.contains(&under);
                     let (factor, most) = if open { (1.0, MAX_COVER) } else { self.drift(under) };
@@ -662,13 +669,13 @@ impl World {
                                 to = self.spread(to);
                             }
                             let top = IVec3::new(to.x, self.highest(to.x, to.z), to.z);
-                            self.pile(top, 1);
+                            self.fall(top, 1);
                             if ChunkPos::of_block(to.x, to.z) != pos {
                                 self.log_change(to, false);
                             }
                         }
                     } else {
-                        self.pile(top, layers);
+                        self.fall(top, layers);
                     }
                 }
             }
@@ -825,7 +832,7 @@ impl World {
                 melts |= lying > 0;
                 self.pile(top, layers.min(0));
             } else if !shut {
-                self.pile(top, layers.min((MAX_COVER * share).ceil() as i32 - lying).max(0));
+                self.fall(top, layers.min((MAX_COVER * share).ceil() as i32 - lying).max(0));
             }
         }
         melts
@@ -969,6 +976,13 @@ impl World {
         p
     }
 
+    /// The same as `pile`, for snow that falls: where it's kept melted, it melts as it lands.
+    fn fall(&mut self, top: IVec3, layers: i32) {
+        let under = self.under_snow(top);
+        let most = self.thawed.get(&under).map_or(i32::MAX, |&most| (most - self.snow_on(under)).max(0));
+        self.pile(top, layers.min(most));
+    }
+
     /// Add layers on top of a block, or of the snow there, or take them away.
     pub(crate) fn pile(&mut self, mut top: IVec3, layers: i32) {
         for _ in 0..layers.abs() {
@@ -1038,22 +1052,49 @@ impl World {
             }
         }
         for top in tops {
-            let its_turn = (hash01(self.seed() ^ 0xF1, top.x, top.z) * FIRE_TURNS as f32) as u32;
-            // What's been built of snow stays.
-            if its_turn != turn % FIRE_TURNS || self.snow_at(top).is_none_or(|snow| snow == (8, true)) {
-                continue;
-            }
             let under = self.under_snow(top);
             let distance = (under + IVec3::Y).as_vec3().distance(fire.as_vec3());
+            if distance > FIRE_MELTS || !self.at(under).is_some_and(|b| b.is_solid() || b.is_ice()) {
+                continue;
+            }
             let leaves = ((distance - FIRE_CLEARS) * FIRE_LEAVES).max(0.0).ceil() as i32;
-            if distance <= FIRE_MELTS && self.snow_on(under) > leaves {
-                self.keep_changes(ChunkPos::of_block(top.x, top.z));
-                let before = self.at(top);
-                self.pile(top, -1);
-                let relit = before.zip(self.at(top)).is_some_and(|(before, now)| before.lit_differently(now));
-                self.log_change(top, relit);
+            let most = self.thawed.entry(under).or_insert(leaves);
+            *most = leaves.min(*most);
+            let its_turn = (hash01(self.seed() ^ 0xF1, top.x, top.z) * FIRE_TURNS as f32) as u32;
+            if its_turn == turn % FIRE_TURNS && self.snow_on(under) > leaves {
+                self.thaw(top);
             }
         }
+    }
+
+    /// The air in a room melts the snow on its floor, as fast as it would outdoors.
+    pub(crate) fn melt_in_room(&mut self, room: &Room, tick: u32, seconds: f32) {
+        if room.temperature <= 0.0 {
+            return;
+        }
+        for &p in &room.cells {
+            let top = if self.snow_at(p).is_some() { p } else { p - IVec3::Y };
+            let under = self.under_snow(top);
+            if self.covering(top + IVec3::Y).is_some() || !self.at(under).is_some_and(|b| b.is_solid() || b.is_ice()) {
+                continue;
+            }
+            self.thawed.insert(under, 0);
+            if hash01(tick, top.x, top.z) < room.temperature * MELT_RATE * seconds {
+                self.thaw(top);
+            }
+        }
+    }
+
+    /// Melt a layer, but not of what's been built of snow.
+    fn thaw(&mut self, top: IVec3) {
+        if self.snow_at(top).is_none_or(|snow| snow == (8, true)) {
+            return;
+        }
+        self.keep_changes(ChunkPos::of_block(top.x, top.z));
+        let before = self.at(top);
+        self.pile(top, -1);
+        let relit = before.zip(self.at(top)).is_some_and(|(before, now)| before.lit_differently(now));
+        self.log_change(top, relit);
     }
 
     /// What's below a cell, past what snow falls past.
