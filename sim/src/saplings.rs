@@ -583,6 +583,7 @@ impl World {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
         }
         self.log_change(p, old.lit_differently(block));
+        self.unsettle(p);
         self.drop_grass_top(p);
         self.lower_sticks(p);
     }

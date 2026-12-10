@@ -562,7 +562,7 @@ impl World {
     }
 
     /// Add layers to whatever is below a cell. They spread, rather than make a tower.
-    fn pile_below(&mut self, p: IVec3, layers: i32) {
+    pub(crate) fn pile_below(&mut self, p: IVec3, layers: i32) {
         // In layers.
         let height = |world: &Self, floor: IVec3| floor.y * 8 + world.snow_at(floor).map_or(8, |s| i32::from(s.0));
         for _ in 0..layers {

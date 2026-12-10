@@ -47,6 +47,8 @@ pub struct World {
     /// Loaded chunks that have the snow they should.
     pub(crate) caught_up: HashSet<ChunkPos>,
     /// Chunks as they were before snow that isn't in the log yet: their blocks, and what was buried.
+    /// Snow that may have nothing under it any more.
+    pub(crate) unsettled: HashSet<IVec3>,
     pub(crate) before_snow: HashMap<ChunkPos, (Arc<Chunk>, HashMap<IVec3, u8>)>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
@@ -156,6 +158,7 @@ impl World {
             time: 0.0,
             snowed: HashMap::default(),
             caught_up: HashSet::default(),
+            unsettled: HashSet::default(),
             before_snow: HashMap::default(),
             withered: HashSet::default(),
             water_heat: HashMap::default(),
@@ -271,6 +274,7 @@ impl World {
             Arc::make_mut(chunk).set(x, p.y, z, block);
             self.log_change(p, relit);
         }
+        self.unsettle(p);
         self.cut_grass(p);
         self.drop_grass_top(p);
         self.lower_sticks(p);
@@ -315,6 +319,7 @@ impl World {
         if let Some(chunk) = self.chunks.get_mut(&pos) {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
         }
+        self.unsettle(p);
         self.drop_grass_top(p);
         self.lower_sticks(p);
     }

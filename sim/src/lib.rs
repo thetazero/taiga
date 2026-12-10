@@ -253,6 +253,7 @@ impl Sim {
         // Before the player moves, so that they're never left inside of it.
         let weather = self.weather();
         self.world.change_snow(&weather, self.ticks);
+        self.world.settle_snow();
         // Nothing grows in the cold.
         if weather.typical().temperature > 0.0 {
             self.world.grass_age += f64::from(TICK);

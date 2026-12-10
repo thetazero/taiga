@@ -648,3 +648,79 @@ fn snow_at_edges_is_logged_there() {
     sim.world.add_snow(-1.0);
     assert_eq!(logged(&sim, before), 0);
 }
+
+/// Cells with less than a block of snow that has nothing right under it.
+fn floating(sim: &Sim, middle: IVec3) -> Vec<IVec3> {
+    let column = |x| (-10..=10).flat_map(move |z| (0..12).map(move |y| IVec3::new(x, y, z)));
+    let cells = (-10..=10).flat_map(column).map(|p| middle + p);
+    let floats = |p: &IVec3| {
+        let below = *p - IVec3::Y;
+        let carried = match sim.world.snow_at(below) {
+            Some((layers, _)) => layers == 8,
+            None => sim.world.at(below).unwrap().is_solid(),
+        };
+        sim.world.at(*p).unwrap().is_thin_snow() && !carried
+    };
+    cells.filter(floats).collect()
+}
+
+#[test]
+fn snow_falls_when_what_is_under_it_goes() {
+    let (mut sim, middle) = flat();
+    hold_weather(&mut sim);
+    let p = middle + IVec3::new(5, 0, 5);
+    // A layer is shoveled from under others.
+    sim.world.set(p, Block::of_snow(7, false));
+    sim.world.set(p + IVec3::Y, Block::of_snow(3, false));
+    run(&mut sim, 2);
+    let at = |sim: &Sim, p: IVec3| sim.world.snow_at(p).map_or(0, |s| s.0);
+    assert_eq!((at(&sim, p), at(&sim, p + IVec3::Y)), (8, 2));
+    // What it's on is taken away, but for something to either side.
+    let p = middle + IVec3::new(-5, 4, 5);
+    let before = floating(&sim, middle);
+    assert!(before.is_empty(), "{before:?}");
+    sim.world.set(p, Block::Planks);
+    sim.world.set(p + IVec3::Y, Block::of_snow(2, true));
+    run(&mut sim, 2);
+    assert_eq!(at(&sim, p + IVec3::Y), 2);
+    sim.world.set(p, Block::Air);
+    run(&mut sim, 2);
+    assert_eq!(at(&sim, p + IVec3::Y), 0);
+    assert!(depth(&sim, p.with_y(middle.y)) >= 2);
+}
+
+/// Snow that was shoveled at, under the eaves, where it doesn't melt from the sky.
+#[test]
+fn snow_under_eaves_melts_from_the_top() {
+    let (mut sim, middle) = flat();
+    hold_weather(&mut sim);
+    house(&mut sim, middle, Block::Planks);
+    for z in -3..=3 {
+        sim.world.set(middle + IVec3::new(4, 3, z), Block::Planks);
+        let p = middle + IVec3::new(4, 0, z);
+        sim.world.set(p, Block::of_snow(1 + (z + 3) as u8, false));
+        sim.world.set(p + IVec3::Y, Block::of_snow(3, false));
+    }
+    for _ in 0..12 {
+        sim.world.add_snow(-1.0);
+        assert_eq!(floating(&sim, middle), []);
+    }
+    for z in -3..=3 {
+        assert_eq!(depth(&sim, middle + IVec3::new(4, 0, z)), 0, "{z}");
+    }
+}
+
+/// As in worlds in which some was left floating.
+#[test]
+fn floating_snow_in_a_save_falls() {
+    let (mut sim, middle) = flat();
+    let p = middle + IVec3::new(5, 2, 5);
+    let save = sim.save();
+    let end = save.rfind("end").unwrap();
+    let floats = format!("{}block {} {} {} 3 snow layers\n{}", &save[..end], p.x, p.y, p.z, &save[end..]);
+    sim = common::load(&floats, 4).unwrap();
+    settle(&mut sim);
+    assert_eq!(sim.world.at(p), Some(Block::of_snow(3, false)));
+    run(&mut sim, 1900);
+    assert_eq!(floating(&sim, middle), []);
+}
