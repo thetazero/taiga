@@ -126,7 +126,7 @@ fn clothes_wear_out_in_the_cold() {
     let mut sim = common::new(1);
     sim.animals.spawning = false;
     sim.inventory = dressed();
-    // A spare, which isn't worn.
+    // A spare, which isn't worn yet.
     sim.inventory.add(Item::LeatherHat, 1);
     let run = |sim: &mut Sim, in_water: bool| {
         for _ in 0..600 {
@@ -154,8 +154,10 @@ fn clothes_wear_out_in_the_cold() {
     });
     let mut sim = common::load(&(lines.collect::<Vec<_>>().join("\n") + "\n"), 1).unwrap();
     run(&mut sim, true);
-    assert_eq!((sim.inventory.wears(Item::LeatherHat), sim.inventory.wears(Item::LeatherCoat)), (false, true));
-    assert_eq!(sim.inventory.slots()[..SLOTS].iter().flatten().count(), 1);
+    // The spare is put on.
+    assert!(sim.inventory.wears(Item::LeatherHat) && sim.inventory.wears(Item::LeatherCoat));
+    assert!(sim.inventory.condition_in(CLOTHES_FROM).is_some_and(|c| c > 0.9));
+    assert_eq!(sim.inventory.slots()[..SLOTS].iter().flatten().count(), 0);
 }
 
 #[test]

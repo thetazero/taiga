@@ -902,3 +902,33 @@ fn snow_is_as_even_in_a_world_that_is_loaded_often() {
     let (kept, reloaded) = (rough(false), rough(true));
     assert!(reloaded <= kept + 8, "{reloaded}, not {kept}");
 }
+
+/// They look like any other snow, so building there doesn't pick them.
+#[test]
+fn plants_deep_in_snow_are_built_over() {
+    for (layers, plant) in [4.0, 9.0].into_iter().flat_map(|l| [Block::Sedge, Block::Pebbles].map(|b| (l, b))) {
+        let (mut sim, middle) = flat();
+        let p = middle - IVec3::Z * 2;
+        sim.world.set(p, plant);
+        snow(&mut sim, layers);
+        let buried = sim.world.buried(p);
+        assert_eq!(buried == 8, layers > 8.0, "{buried}");
+        // Dig out all around it.
+        for (x, y, z) in (-3..=3).flat_map(|x| (0..3).flat_map(move |y| (-3..=3).map(move |z| (x, y, z)))) {
+            let cell = middle + IVec3::new(x, y, z);
+            if cell != p {
+                sim.world.set(cell, Block::Air);
+            }
+        }
+        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        sim.player.previous_pos = sim.player.pos;
+        let to = (p.as_vec3() + Vec3::new(0.5, 0.2, 0.9) - sim.player.eye(1.0)).normalize();
+        (sim.player.yaw, sim.player.pitch) = (0.0, to.y.asin());
+        assert_eq!(sim.target().unwrap().pos, p);
+        sim.inventory.add(Item::Block(Block::Planks), 1);
+        assert_eq!(sim.placing().is_empty(), buried < 8);
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        assert_eq!(sim.world.at(p) == Some(Block::Planks), buried == 8, "{plant:?}");
+        assert_eq!(sim.inventory.count(Item::Block(Block::Planks)), u32::from(buried < 8));
+    }
+}
