@@ -3,6 +3,7 @@
 
 pub mod animals;
 mod beavers;
+pub mod bees;
 pub mod bellows;
 mod birds;
 pub mod block;
@@ -21,6 +22,7 @@ pub mod ecology;
 pub mod felled;
 mod fish;
 pub mod fishing;
+pub mod flowers;
 pub mod food;
 pub mod forage;
 mod geese;
@@ -96,7 +98,7 @@ pub use vitals::Vitals;
 pub use waypoints::{Sign, Waypoint};
 pub use world::World;
 
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::sync::Arc;
@@ -122,7 +124,7 @@ pub struct Sim {
     /// Seconds since midnight before the first day.
     pub time: f64,
     pub vitals: Vitals,
-    /// Seconds since the player was last bitten, or hurt by a fall, a fire or what fell on them.
+    /// Seconds since the player was last bitten, or hurt by a fall, a fire, smoke or what fell on them.
     pub since_hurt: f32,
     pub inventory: Inventory,
     pub heat: Heat,
@@ -144,6 +146,10 @@ pub struct Sim {
     /// The one that the player has open. It's closed if they can't reach it anymore.
     pub open_chest: Option<IVec3>,
     pub sleds: Vec<Sled>,
+    /// Nests of bees.
+    pub hives: Vec<bees::Hive>,
+    /// Where those have been looked for.
+    searched: HashSet<ChunkPos>,
     /// The line of the fishing rod, while it's cast.
     pub line: Option<Line>,
     pub boats: Vec<Boat>,
@@ -224,6 +230,8 @@ impl Sim {
             chests: HashMap::default(),
             open_chest: None,
             sleds: Vec::new(),
+            hives: Vec::new(),
+            searched: HashSet::default(),
             line: None,
             boats: Vec::new(),
             paddled: 0.0,
@@ -308,6 +316,7 @@ impl Sim {
         }
         self.tick_fishing();
         self.tick_animals(input);
+        self.tick_bees();
         self.tick_falling_trees();
         let crushed = self.tick_structures();
         self.tick_drops();
@@ -333,7 +342,7 @@ impl Sim {
         self.heat.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
         let smoke = self.heat.chokes(self.player.pos.floor().as_ivec3() + IVec3::Y);
         let burning = self.player.in_fire(&self.world);
-        if burning {
+        if burning || smoke {
             self.since_hurt = 0.0;
         }
         // They last as long as they're of use.

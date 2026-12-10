@@ -5,6 +5,7 @@
 //! The ground itself is different: what grows on it spreads onto bare dirt, and that's a change like any other.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::flowers::flower;
 use crate::noise::{noise_over, place_hash01};
 use crate::{Block, DAY, World};
 use glam::IVec3;
@@ -61,6 +62,7 @@ impl Block {
     pub(crate) fn snowed_on(self) -> Self {
         match self {
             Block::TallGrass3 | Block::TallGrass4 | Block::TallGrass5 => Block::SnowyGrass1,
+            _ if self.is_flower() => Block::SnowyGrass1,
             _ => Block::Snow1,
         }
     }
@@ -82,8 +84,11 @@ pub(crate) fn grows(seed: u32, x: i32, z: i32) -> bool {
     place_hash01(seed ^ 0x6B, x, z) < density.clamp(0.05, 0.85)
 }
 
-/// The stage at which a column's grass is grown: one to two blocks high.
+/// The stage at which a column's grass is grown: one to two blocks high. Flowers are one.
 fn grown(seed: u32, x: i32, z: i32) -> u8 {
+    if flower(seed, x, z).is_some() {
+        return ONE_BLOCK;
+    }
     ONE_BLOCK + (place_hash01(seed ^ 0x6C, x, z) * f32::from(STAGES - ONE_BLOCK + 1)) as u8
 }
 
@@ -200,6 +205,7 @@ impl World {
                 stage => stage.min(ONE_BLOCK),
             };
             let (block, above) = Block::of_grass(stage);
+            let block = self.blooming(p.x, p.z).filter(|_| stage == ONE_BLOCK).unwrap_or(block);
             if chunk.get(x, y, z) != block {
                 grown.push((x, y, z, block));
             }

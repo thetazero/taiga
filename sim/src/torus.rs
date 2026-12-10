@@ -190,6 +190,11 @@ impl Sim {
             let by = boat.pos.moved(window) - boat.pos;
             (boat.pos, boat.previous_pos) = (boat.pos + by, boat.previous_pos + by);
         }
+        for hive in &mut self.hives {
+            let by = hive.place.moved(window) - hive.place;
+            hive.place += by;
+            hive.blossoms.iter_mut().for_each(|p| *p += by);
+        }
         for drop in &mut self.drops {
             let by = drop.pos.moved(window) - drop.pos;
             (drop.pos, drop.previous_pos) = (drop.pos + by, drop.previous_pos + by);

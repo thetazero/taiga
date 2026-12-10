@@ -76,6 +76,8 @@ pub enum Sound {
     Song,
     /// A goose does.
     Honk,
+    /// Bees.
+    Buzz,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

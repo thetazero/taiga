@@ -176,6 +176,10 @@ blocks! {
     TallGrass1 = "sprouting grass",
     TallGrass2 = "short grass",
     TallGrass3 = "tall grass",
+    /// Grass that blooms, when it's as high as that.
+    Fireweed = "fireweed",
+    Buttercup = "buttercup",
+    Harebell = "harebell",
     TallGrass4 = "taller grass",
     TallGrass5 = "seeding grass",
     TallGrassTop4 = "top of taller grass",
@@ -234,6 +238,11 @@ blocks! {
     TopSlab = "upper slab",
     /// Two stones that grind grain into flour.
     Mill = "hand mill",
+    /// Of bees, on a trunk, by how many combs of honey are in it.
+    Hive = "bees' nest",
+    Hive1 = "bees' nest with a comb",
+    Hive2 = "bees' nest with 2 combs",
+    Hive3 = "bees' nest with 3 combs",
     /// What makes fires next to it burn faster while it's pumped.
     Bellows = "bellows",
 }
@@ -570,6 +579,7 @@ impl Block {
             || matches!(self, Block::Mushroom | Block::Pebbles | Block::Sticks)
             || self.is_sapling()
             || self.is_nest()
+            || self.is_hive()
             || self.is_tall_grass()
             || self.snowy_grass().is_some()
             || self.is_crop()
