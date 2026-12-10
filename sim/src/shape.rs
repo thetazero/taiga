@@ -108,6 +108,10 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Stump => stump(),
         Block::Mill => mill(),
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
+        _ if let Some(combs) = block.combs() => {
+            let (body, combs) = hive(combs, next);
+            body.into_iter().chain(combs).collect()
+        }
         // Its corners. The boards between them are a bit further in.
         Block::Crate | Block::Chest => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
@@ -195,6 +199,7 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
         Block::TallGrass1 => (6.0, 5.0),
         Block::TallGrass2 => (8.0, 10.0),
         Block::TallGrass3 => (7.0, 16.0),
+        Block::Buttercup | Block::Harebell => (8.0, 15.0),
         Block::TallGrassTop4 => (6.0, 8.0),
         Block::Barley1 => (6.0, 5.0),
         Block::Barley2 => (7.0, 9.0),
@@ -364,6 +369,29 @@ pub fn nest() -> Vec<Part> {
         }
     }
     parts
+}
+
+/// A nest of bees, against a trunk, and the combs of honey that hang out of it.
+pub fn hive(combs: u8, next: impl Fn(IVec3) -> Block) -> (Vec<Part>, Vec<Part>) {
+    let sides = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
+    let trunk = sides.into_iter().find(|&side| next(side).is_full_log()).unwrap_or(IVec3::NEG_Z);
+    // From the trunk out, up, and along it.
+    let part = |out: (f32, f32), y: (f32, f32), along: (f32, f32)| {
+        let place = |out: f32, y: f32, along: f32| {
+            let (way, across) = (trunk.as_vec3(), IVec3::new(trunk.z, 0, trunk.x).abs().as_vec3());
+            Vec3::new(0.5, y, 0.5) + way * (0.5 - out) + across * (along - 0.5)
+        };
+        Part::between(place(out.0, y.0, along.0), place(out.1, y.1, along.1))
+    };
+    let body = vec![
+        part((0.01, 0.4), (0.82, 0.95), (0.25, 0.75)),
+        part((0.01, 0.6), (0.42, 0.82), (0.12, 0.88)),
+        part((0.01, 0.5), (0.3, 0.42), (0.2, 0.8)),
+    ];
+    let places = [0.5, 0.3, 0.7].into_iter().zip([0.06, 0.12, 0.1]);
+    let combs =
+        places.take(combs.into()).map(|(along, low)| part((0.06, 0.44), (low, 0.3), (along - 0.05, along + 0.05)));
+    (body, combs.collect())
 }
 
 /// Those in a nest.

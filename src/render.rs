@@ -1,5 +1,6 @@
 //! Draws the simulation. Only ever reads it.
 
+use crate::bees;
 use crate::boats;
 use crate::cold::Cold;
 use crate::cover::{self, Cover};
@@ -161,6 +162,7 @@ impl Camera {
                 flames::sparks(sim, eye, t),
                 trees::paint(sim, lights, t),
                 falling::paint(sim, lights, eye, t),
+                bees::paint(sim, lights, eye, t),
             ]
             .concat(),
             lids: boats::lids(sim, eye, t),

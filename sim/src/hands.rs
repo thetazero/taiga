@@ -163,6 +163,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::Branches => (0.8, Some((Item::Hatchet, 0.4))),
         Block::Stump => (1.5, Some((Item::Hatchet, 0.4))),
         _ if block.is_dug_out() => (0.4, Some((Item::Shovel, 0.15))),
+        _ if block.is_hive() => (1.0, Some((Item::Hatchet, 0.5))),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Item::Shovel, 0.25))),
     }
@@ -182,6 +183,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         Block::TallGrass4 | Block::TallGrassTop4 => vec![(Item::Fiber, 2)],
         Block::TallGrass3 => vec![(Item::Fiber, 1)],
+        _ if block.is_flower() => vec![(Item::Fiber, 1)],
         _ if block.is_tall_grass() => vec![],
         _ if block.snowy_grass().is_some() => {
             vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))]
@@ -218,6 +220,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_nest() => {
             vec![(Item::Stick, 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
         }
+        _ if let Some(combs) = block.combs() => vec![(Item::Honey, combs.into())],
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
         Block::Sticks => vec![(Item::Stick, 2)],
@@ -230,7 +233,7 @@ impl Block {
     fn is_picked(self) -> bool {
         let only_dug =
             self.is_tall_grass() || self.snowy_grass().is_some() || (self.is_crop() && self != Block::RipeBarley);
-        self.is_plant() && self != Block::BareBush && !self.is_nest() && !only_dug
+        self.is_plant() && self != Block::BareBush && !self.is_nest() && !self.is_hive() && !only_dug
     }
 }
 
@@ -615,6 +618,9 @@ impl Sim {
             let count = self.world.mine_ice(pos).into();
             return vec![(ICE, Batch { rot: 0.0, count })];
         }
+        if block.is_hive() {
+            self.break_hive(pos);
+        }
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves.
@@ -700,6 +706,17 @@ impl Sim {
                 if eggs > 0 || !pressed {
                     return;
                 }
+            }
+            if block.is_hive() {
+                // So does this.
+                if pressed {
+                    let honey = self.take_honey(pos);
+                    if honey > 0 {
+                        self.block_noise(Sound::PickUp, block, pos);
+                        self.inventory.add(Item::Honey, honey);
+                    }
+                }
+                return;
             }
             if (pressed || self.hands.picking) && block.is_picked() && in_sight {
                 self.hands.picking = true;
@@ -1036,6 +1053,7 @@ impl Sim {
             || at.bed().is_some()
             || at.is_campfire()
             || at.torch().is_some()
+            || at.is_hive()
         {
             return Vec::new();
         }

@@ -56,6 +56,7 @@ fn stage(sim: &Sim, p: IVec3) -> u8 {
         Block::TallGrass1 => (1, None),
         Block::TallGrass2 => (2, None),
         Block::TallGrass3 => (3, None),
+        flower if flower.is_flower() => (3, None),
         Block::TallGrass4 => (4, Some(Block::TallGrassTop4)),
         Block::TallGrass5 => (5, Some(Block::TallGrassTop5)),
         _ => return 0,

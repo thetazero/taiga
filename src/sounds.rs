@@ -661,6 +661,21 @@ fn honk(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// A few bees, each at its own pitch, which wavers.
+fn buzz(random: &mut Random) -> Vec<f32> {
+    let length = 2.6;
+    let mut out = silence(length);
+    for _ in 0..4 {
+        let (pitch, wavers, at) = (random.between(190.0, 260.0), random.between(1.0, 3.0), random.between(0.0, 6.0));
+        let bee = voice(random, length, 0.6, |t| {
+            let wave = (t * wavers * 2.0 * PI + at).sin();
+            (pitch * (1.0 + 0.05 * wave), envelope(t, length, 0.8, 0.9) * (0.7 + 0.3 * wave))
+        });
+        add(&mut out, 0.0, &bee, 0.5);
+    }
+    out
+}
+
 /// Deep: one, a pause, and a few quick ones.
 fn hoot(random: &mut Random) -> Vec<f32> {
     let mut out = silence(3.2);
@@ -873,7 +888,7 @@ pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
         TreeFalls, Door, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp, Wings, JayCall,
-        GrouseCall, JayScream, Hoot, Scream, Song, Honk,
+        GrouseCall, JayScream, Hoot, Scream, Song, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
     for m in Material::ALL {
@@ -921,6 +936,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Scream => scream(random),
         Sound::Song => song(variant, random),
         Sound::Honk => honk(random),
+        Sound::Buzz => buzz(random),
     };
     normalize(&mut out);
     out
@@ -966,6 +982,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Scream => (0.5, 160.0),
         Sound::Song => (0.3, 80.0),
         Sound::Honk => (0.6, 240.0),
+        Sound::Buzz => (0.2, 18.0),
     }
 }
 

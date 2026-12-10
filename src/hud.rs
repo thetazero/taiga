@@ -283,8 +283,9 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
         if let Some(litter) = Litter::at(&sim.world, target.pos) {
             outline_litter(ui, eye, litter, view_proj);
         }
-        let is_boxy =
-            |b: Block| !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest());
+        let is_boxy = |b: Block| {
+            !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
+        };
         let is_chopped = sim.world.notch(target.pos).is_some();
         if is_chopped || !sim.world.at(target.pos).is_some_and(is_boxy) {
             outline_drawn(ui, eye, &mesh::of_block(&sim.world, target.pos), view_proj);
