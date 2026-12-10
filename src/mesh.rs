@@ -349,6 +349,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Chest {
         return add_chest(mesh, blocks, origin, p);
     }
+    if block == Block::Mill {
+        return add_mill(mesh, blocks, origin, p);
+    }
     if block == Block::Rack || block.in_fence() || block.is_dug_out() || block == Block::Stump {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
@@ -672,6 +675,17 @@ fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
             let wider = Vec3::new(0.01, 0.0, 0.01);
             add_box(&mut mesh.solid, min - wider, max + wider, snow, light, |p| base + p);
         }
+    }
+}
+
+/// Two stones, the lower one darker, with a hole and a handle.
+fn add_mill(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let light = plain_light(blocks, p);
+    let base = (origin + p).as_vec3();
+    let [stone, wood] = [Block::Mill, Block::SpruceLog].map(|block| textures::layer(block, 0));
+    let looks = [(stone, 0.75), (stone, 0.75), (stone, 1.0), (stone, 1.0), (textures::CHAR, 1.0), (wood, 1.0)];
+    for (part, (layer, shade)) in shape::mill().into_iter().zip(looks) {
+        add_box(&mut mesh.solid, part.min, part.max, layer, light.times(shade), |p| base + p);
     }
 }
 

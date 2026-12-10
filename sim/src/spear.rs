@@ -45,12 +45,12 @@ impl Sim {
     /// Move for a tick. Returns whether the spear is still whole.
     fn fly(&mut self, spear: &mut Drop) -> bool {
         spear.hold_still();
-        spear.age += TICK;
         let cell = spear.cell();
         // Where it isn't loaded yet, it waits.
         if self.world.at(cell).is_none() {
             return true;
         }
+        spear.age += TICK;
         if self.world.is_in_water(spear.pos) {
             spear.velocity *= IN_WATER;
             if spear.velocity.length() < SLOW {

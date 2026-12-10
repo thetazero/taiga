@@ -175,6 +175,8 @@ enum Layer {
     Egg,
     RoastEgg,
     Feather,
+    Flour,
+    Dough,
 }
 
 use Layer::*;
@@ -188,7 +190,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 166] = [
+const LAYERS: [Layer; 168] = [
     Water,
     Stone,
     Gravel,
@@ -355,6 +357,8 @@ const LAYERS: [Layer; 166] = [
     Egg,
     RoastEgg,
     Feather,
+    Flour,
+    Dough,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -381,7 +385,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::ThinIce => ThinIce,
         Block::Ice => Ice,
         Block::ThickIce => ThickIce,
-        Block::Stone => Stone,
+        Block::Stone | Block::Mill => Stone,
         Block::Gravel => Gravel,
         Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,
         Block::Grass => pick(GrassTop, GrassSide, Dirt),
@@ -600,6 +604,8 @@ pub fn icon(item: Item) -> u8 {
         Item::DriedBerries => DriedBerries,
         Item::DriedGrain => DriedGrain,
         Item::Grain => Grain,
+        Item::Flour => Flour,
+        Item::Dough => Dough,
         Item::Flatbread => Flatbread,
         Item::Salt => Salt,
         Item::SaltedMushroom => SaltedMushroom,
@@ -726,6 +732,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         LitTorchIcon => {
             ["    fF f", "    FFFf", "   fFFcc", "    bcc ", "   bB   ", "  bB    ", " bB     ", " b      "]
         }
+        Flour => ["", "", "", "   cW   ", "  cWWc  ", " cWcWWc ", "cWWWcWWc", ""],
+        Dough => ["", "", "  cccc  ", " cWWccc ", "cWcccccw", "cccccccw", " wcccww ", ""],
         Flatbread => ["", "", "  MMMM  ", " McMMmM ", "MMMmMMcM", "mMcMMMMm", " mmmmmm ", ""],
         _ => return None,
     })

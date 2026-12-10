@@ -70,6 +70,8 @@ impl Block {
             _ if self.is_ice() => (0.9, 8.0),
             Lodge | Branches => (0.6, 22.0),
             Stump => (0.4, 15.0),
+            // What its stones are chipped out of weighs twice as much.
+            Mill => (2.6, 15.0),
             _ if self.is_thin_log() => (0.4, 15.0),
             _ if self.is_log() => (1.2, 40.0),
             _ if self.is_leaves() => (0.05, 8.0),

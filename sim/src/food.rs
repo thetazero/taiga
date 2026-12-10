@@ -37,14 +37,14 @@ impl Item {
     /// How long it keeps where it's warm, in seconds, if it's food.
     pub fn keeps(self) -> Option<f32> {
         let days = match self {
-            Item::Meat(_, Cure::Raw) | Item::Mushroom => 1.0,
+            Item::Meat(_, Cure::Raw) | Item::Mushroom | Item::Dough => 1.0,
             Item::Berries | Item::RoastEgg | Item::Meat(_, Cure::Roast) => 2.0,
-            Item::Flatbread | Item::Egg => 3.0,
-            Item::Grain => 6.0,
+            Item::Egg => 3.0,
+            Item::Grain | Item::Flour => 6.0,
             Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 8.0,
             Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries => 8.0,
             // Longer than a year.
-            Item::DriedGrain => 20.0,
+            Item::DriedGrain | Item::Flatbread => 20.0,
             // Longer than a winter.
             Item::Meat(_, Cure::Salted) | Item::SaltedMushroom => 10.0,
             _ => return None,
@@ -52,9 +52,10 @@ impl Item {
         Some(days * DAY as f32)
     }
 
-    /// Whether it can be hung on a rack: food, and hides, which don't go bad. Crates hold anything.
+    /// Whether it can be hung on a rack: food that isn't flour or dough, and hides, which don't go bad. Crates hold anything.
     pub(crate) fn can_hang(self) -> bool {
-        self.keeps().is_some() || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
+        let is_food = self.keeps().is_some() && !matches!(self, Item::Flour | Item::Dough);
+        is_food || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
     }
 
     /// What it becomes in smoke, if that changes it.
@@ -79,9 +80,10 @@ impl Item {
         }
     }
 
-    /// What it becomes over a fire, if it's meat or an egg.
+    /// What it becomes over a fire, if it's dough, meat or an egg.
     pub(crate) fn roasted(self) -> Option<Self> {
         match self {
+            Item::Dough => Some(Item::Flatbread),
             Item::Egg => Some(Item::RoastEgg),
             Item::Meat(_, Cure::Roast) => None,
             Item::Meat(meat, _) => Some(Item::Meat(meat, Cure::Roast)),
@@ -89,7 +91,7 @@ impl Item {
         }
     }
 
-    /// Whether it can be sown and baked.
+    /// Whether it can be sown and ground.
     pub fn is_grain(self) -> bool {
         matches!(self, Item::Grain | Item::DriedGrain)
     }
