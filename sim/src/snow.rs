@@ -48,7 +48,8 @@ const BLOWS_IN: i32 = 4;
 const UNDER_ROOFS: [f32; 3] = [0.7, 0.45, 0.2];
 /// How far from an opening that goes in at least that far there are no drifts, as wind blows in and out.
 const WINDSWEPT: i32 = 3;
-/// The most layers by which snow that slid off a roof is higher than that next to it.
+/// The most layers by which snow that slid off a roof is higher than that next to it, and by which any sticks out
+/// of what's on both sides, on average, before wind blows it off.
 pub(crate) const STEEPEST: i32 = 5;
 
 /// How far a fire melts snow, in blocks; within how far it melts all of it; and how many more layers
@@ -161,9 +162,13 @@ impl Heights {
         Self { origin, heights }
     }
 
-    fn at(&self, p: IVec3) -> i32 {
+    fn index(&self, p: IVec3) -> usize {
         let p = p - self.origin;
-        self.heights[(p.x * Self::WIDTH + p.z) as usize]
+        (p.x * Self::WIDTH + p.z) as usize
+    }
+
+    fn at(&self, p: IVec3) -> i32 {
+        self.heights[self.index(p)]
     }
 }
 
@@ -590,6 +595,7 @@ impl World {
         }
         let heights = Heights::new(self, pos);
         let (insides, windswept) = self.openings(pos, &heights);
+        let most_in_wind = self.most_in_wind(&heights);
         let mut melts = false;
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
             for z in pos.z * SIZE..(pos.z + 1) * SIZE {
@@ -648,11 +654,16 @@ impl World {
                     let lower = AROUND.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
                     let keeps_up = layers(1.0, under).min(room(under, MAX_COVER));
                     let layers = if lower { drifts.max(keeps_up) } else { drifts };
+                    let stays = most_in_wind[heights.index(under)];
+                    // Drifts get deeper.
+                    let stays = if stays < MAX_COVER as i32 { stays } else { i32::MAX };
                     if layers > 0 && touched && self.is_placed(under) {
                         for _ in 0..layers {
                             let mut to = self.slide(under);
                             if to != under {
                                 to = self.spread(to);
+                            } else if self.snow_on(under) >= stays {
+                                break;
                             }
                             let top = IVec3::new(to.x, self.highest(to.x, to.z), to.z);
                             self.pile(top, 1);
@@ -661,6 +672,8 @@ impl World {
                             }
                         }
                     } else {
+                        // What's already there stays.
+                        let layers = layers.min((stays - self.snow_on(under)).max(0));
                         self.pile(top, layers);
                     }
                 }
@@ -840,23 +853,68 @@ impl World {
             let average = |of: fn(&(f32, f32)) -> f32| drifts.iter().map(of).sum::<f32>() / drifts.len() as f32;
             return if drifts.is_empty() { (1.0, MAX_COVER) } else { (average(|d| d.0), average(|d| d.1)) };
         }
-        let mut most = (1.0, MAX_COVER);
-        for side in AROUND {
+        // By the nearest wall on one side of a block.
+        let behind = |under: IVec3, side: IVec3| {
             let factors = if side == WIND { WINDWARD } else { SHELTERED };
             for (i, factor) in factors.into_iter().enumerate() {
                 let p = under + side * (i as i32 + 1);
                 if wall(p + IVec3::Y) {
                     if wall(p + IVec3::Y * 2) || fenced(p) {
                         let height = (1..=WALL).take_while(|&y| wall(p + IVec3::Y * y)).count();
-                        if factor > most.0 {
-                            most = (factor, (MAX_COVER * factor).min(height as f32 * 8.0 + OVER_WALL));
-                        }
+                        return (factor, (MAX_COVER * factor).min(height as f32 * 8.0 + OVER_WALL));
                     }
                     break;
                 }
             }
+            (1.0, MAX_COVER)
+        };
+        let mut most = (1.0, MAX_COVER);
+        for side in AROUND {
+            // Wind gets around what's narrow.
+            let along = IVec3::new(side.z, 0, side.x);
+            let drifts = [-1, 0, 1].map(|i| behind(under + along * i, side));
+            let factor = drifts.iter().map(|d| d.0).sum::<f32>() / 3.0;
+            if factor > most.0 {
+                most = (factor, drifts.iter().map(|d| d.1).sum::<f32>() / 3.0);
+            }
         }
         most
+    }
+
+    /// The most layers that stay on each column in and around a chunk, in the order of `Heights`. Wind blows off what
+    /// sticks out of the snow on both sides, if that's as deep as it gets, but a bit sticks anywhere.
+    fn most_in_wind(&self, heights: &Heights) -> Vec<i32> {
+        let width = Heights::WIDTH;
+        let columns = (0..width * width).map(|i| heights.origin + IVec3::new(i / width, 0, i % width));
+        let grounds: Vec<i32> = columns
+            .map(|p| {
+                let under = self.under_snow(p.with_y(heights.at(p)));
+                let branches = self.at(under).is_some_and(Block::is_leaves) && !self.is_placed(under);
+                self.height(if branches { self.under_snow(self.under_branches(under)) } else { under })
+            })
+            .collect();
+        let mut most = vec![MAX_COVER as i32; grounds.len()];
+        // Where there's less on one, less stays on those next to it. It's right in the chunk, if not at the edges.
+        for _ in 0..Heights::MARGIN {
+            let tops: Vec<i32> = grounds.iter().zip(&most).map(|(ground, most)| ground + most).collect();
+            for (x, z) in (1..width - 1).flat_map(|x| (1..width - 1).map(move |z| (x, z))) {
+                let i = x * width + z;
+                for beside in [1, width] {
+                    let (a, b) = (tops[(i - beside) as usize], tops[(i + beside) as usize]);
+                    // However high it is on the other side.
+                    let top = ((a + b) / 2 + STEEPEST).min(a.min(b) + 2 * STEEPEST);
+                    let most = &mut most[i as usize];
+                    *most = (*most).min(top - grounds[i as usize]).max(1);
+                }
+            }
+        }
+        most
+    }
+
+    /// How high the top of a block is, in layers.
+    fn height(&self, p: IVec3) -> i32 {
+        let lower = if self.at(p) == Some(Block::Slab) { i32::from(LOWER_STEP) } else { 0 };
+        p.y * 8 - lower
     }
 
     /// How much of the snow gets to ground under trees, from the side.
@@ -905,8 +963,7 @@ impl World {
         let column = |p: IVec3| {
             let top = IVec3::new(p.x, self.highest(p.x, p.z), p.z);
             let under = self.under_snow(top);
-            let lower = if self.at(under) == Some(Block::Slab) { i32::from(LOWER_STEP) } else { 0 };
-            (under.y * 8 - lower + self.snow_on(under), under)
+            (self.height(under) + self.snow_on(under), under)
         };
         for _ in 0..12 {
             let (lowest, next) = AROUND.map(|side| column(p + side)).into_iter().min_by_key(|c| c.0).expect("four");

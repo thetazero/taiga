@@ -137,6 +137,10 @@ fn check_snow_on(block: Block) {
     }
     // Something holds it up.
     (0..=3).for_each(|y| sim.world.set((in_air + IVec3::X).with_y(middle.y + y), Block::Planks));
+    // And it's not so narrow that wind blows the snow off.
+    for side in (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|&side| side != IVec3::ZERO) {
+        sim.world.set(in_air + side, Block::Planks);
+    }
     let mut most = 0;
     for layers in [3.0, 1.0, 4.0, -2.0, -3.0, -40.0] {
         // Without any time for it to settle.
@@ -182,7 +186,8 @@ fn snow_lies_evenly_on_slopes_of_slabs() {
         sim.world.set(middle + IVec3::new(x, y, z), block);
     }
     snow(&mut sim, 5.0);
-    let depths: Vec<_> = (-4..=4)
+    // But for the eaves, which wind gets to.
+    let depths: Vec<_> = (-3..=3)
         .map(|x| {
             let p = middle + IVec3::new(x, roof(x).0, 0);
             u32::from(sim.world.buried(p).saturating_sub(4)) + depth(&sim, p + IVec3::Y)
@@ -767,4 +772,63 @@ fn floating_snow_in_a_save_falls() {
     assert_eq!(sim.world.at(p), Some(Block::of_snow(3, false)));
     run(&mut sim, 1900);
     assert_eq!(floating(&sim, middle), []);
+}
+
+#[test]
+fn no_towers_on_or_beside_narrow_things() {
+    let (mut sim, middle) = flat();
+    let (post, crates, wall, wide) =
+        (IVec3::new(-7, 0, -7), IVec3::new(-7, 0, 7), IVec3::new(5, 0, -8), IVec3::new(4, 0, 4));
+    for y in 0..6 {
+        sim.world.set(middle + post + IVec3::Y * y, Block::SpruceLog);
+        for i in 0..=4 {
+            // With a corner.
+            sim.world.set(middle + wall + IVec3::new(i, y, 0), Block::Planks);
+            sim.world.set(middle + wall + IVec3::new(0, y, i), Block::Planks);
+            (0..=4).for_each(|j| sim.world.set(middle + wide + IVec3::new(i, y, j), Block::Planks));
+        }
+    }
+    (0..2).for_each(|y| sim.world.set(middle + crates + IVec3::Y * y, Block::Crate));
+    snow(&mut sim, 14.0);
+    let up = IVec3::Y * 6;
+    for p in [post, wall, wall + IVec3::X * 2, wall + IVec3::Z * 2] {
+        assert_eq!(depth(&sim, middle + p + up), 1, "{p}");
+    }
+    assert!(depth(&sim, middle + wide + IVec3::new(2, 6, 2)) > 8);
+    for at in [post, crates] {
+        let open = depth(&sim, middle + at + IVec3::new(0, 0, 4));
+        for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+            let beside = depth(&sim, middle + at + side);
+            assert!(beside <= open + 8, "{beside} beside {at}, {open} in the open");
+        }
+    }
+    let on_crates = depth(&sim, middle + crates + IVec3::Y * 2);
+    assert!(on_crates <= 5, "{on_crates}");
+}
+
+/// Ground that's left standing wasn't placed by anyone.
+#[test]
+fn no_towers_on_natural_pillars() {
+    let (mut sim, middle) = flat();
+    // Below what `flat` put there.
+    let ground = middle - IVec3::Y * 5;
+    for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+        for y in 1..5 {
+            sim.world.set(ground + IVec3::new(x, y, z), Block::Air);
+        }
+        // A pillar, and one that's three wide.
+        let (pillar, wide) = (x == -4 && z == 0, (2..=4).contains(&x) && (-1..=1).contains(&z));
+        for y in -5..=0 {
+            let p = ground + IVec3::new(x, y, z);
+            if !pillar && !wide {
+                sim.world.set(p, Block::Air);
+            }
+        }
+    }
+    let top = ground + IVec3::Y;
+    assert!(sim.world.at(ground - IVec3::X * 4).is_some_and(Block::is_solid));
+    snow(&mut sim, 14.0);
+    assert_eq!(depth(&sim, top - IVec3::X * 4), 1);
+    let depths = [2, 3, 4].map(|x| depth(&sim, top + IVec3::X * x));
+    assert!(depths[0] == 1 && depths[2] == 1 && (2..=6).contains(&depths[1]), "{depths:?}");
 }
