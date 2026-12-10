@@ -458,14 +458,15 @@ mod tests {
         assert!((at(-8000) + 1.0).abs() < 1e-3 && (at(8000) - 1.0).abs() < 1e-3);
         assert!(at(0).abs() < 1e-3 && at(HALF).abs() < 1e-3);
         assert!((-8000..8000).step_by(100).all(|z| at(z) < at(z + 100)));
-        // The shore is about 6000 blocks south of the start, and there are islands.
+        // The shore is about 6000 blocks south of the start. There are islands past it, and then open sea.
         for seed in 1..4 {
             let land = |z: i32| {
                 let all = (0..400).map(|i| (i * 80 - HALF, z + i % 7 * 20));
                 1.0 - all.filter(|&(x, z)| generate::is_wet(seed, x, z)).count() as f32 / 400.0
             };
-            let (near, far, sea) = (land(5000), land(6700), land(8000));
-            assert!(near > 0.5 && far < 0.4 && (0.01..0.2).contains(&sea), "{near} {far} {sea}");
+            let (near, far, islands, sea) = (land(5000), land(6700), land(7500), land(9500));
+            assert!(near > 0.5 && far < 0.4, "{near} {far}");
+            assert!((0.01..0.2).contains(&islands) && sea < 0.01, "{islands} {sea}");
         }
     }
 }
