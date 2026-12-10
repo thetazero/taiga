@@ -631,8 +631,8 @@ impl App {
             KeyCode::KeyM if !open && can_open => self.open_map(),
             KeyCode::Escape | KeyCode::KeyE if open => self.play(),
             KeyCode::Escape => self.pause(),
-            KeyCode::Enter if self.sim.death.is_some() => self.sim.respawn(),
-            KeyCode::Enter if self.sim.won => self.sim.carry_on(),
+            KeyCode::Enter | KeyCode::NumpadEnter if self.sim.death.is_some() => self.sim.respawn(),
+            KeyCode::Enter | KeyCode::NumpadEnter if self.sim.won => self.sim.carry_on(),
             KeyCode::KeyT => {
                 if let Some(Screen { renderer, .. }) = &mut self.screen {
                     let on = !renderer.thermal.on;
