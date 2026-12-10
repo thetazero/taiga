@@ -323,24 +323,37 @@ pub struct Room {
     /// Where it's open to the outdoors: cells of it, and a side of each that is.
     pub holes: Vec<(IVec3, IVec3)>,
     /// Those with flames.
-    pub fires: usize,
+    pub fires: Vec<IVec3>,
     /// What fires, torches, the player and animals in it give off, per second.
     heat: f32,
     pub temperature: f32,
-    /// How much smoke is in it, in blocks of air.
+    /// How much smoke is in it, in blocks of air, and the cells where that is, or will be.
     smoke: f32,
+    smoky: HashSet<IVec3>,
 }
 
 impl Room {
-    /// Where smoke gets out: the highest hole. It doesn't go down through one.
-    pub fn outlet(&self) -> Option<(IVec3, IVec3)> {
-        self.holes.iter().copied().max_by_key(|&(p, side)| (p.y + side.y.min(0), p.x, p.z))
+    /// How smoke from a fire in it spreads, until it gets out.
+    fn spread(&self, fire: IVec3) -> Spread {
+        let outside: HashSet<_> = self.holes.iter().map(|&(p, side)| p + side).collect();
+        spread(fire, |p| self.cells.contains(&p) || outside.contains(&p), |p| outside.contains(&p), usize::MAX)
     }
 
-    /// How thick smoke is at each height, 0 to 1. It rises, so it fills a room from the top.
-    pub fn smoke(&self) -> BTreeMap<i32, f32> {
+    /// The cells that smoke from a fire in it goes through: to where it gathers, or once that's full, to the first one
+    /// outside. The second is whether it gets there.
+    pub fn smoke_way(&self, fire: IVec3) -> (Vec<IVec3>, bool) {
+        let spread = self.spread(fire);
+        let is_full = self.smoke > self.smoky.len() as f32 - 0.5;
+        match spread.out.filter(|_| is_full) {
+            Some(out) => (spread.way_to(out), true),
+            None => (spread.way_to(spread.highest()), false),
+        }
+    }
+
+    /// How thick smoke is in the cells with any, at each height, 0 to 1. It rises, so it fills them from the top.
+    fn thickness(&self) -> BTreeMap<i32, f32> {
         let mut heights = BTreeMap::<i32, f32>::new();
-        for p in &self.cells {
+        for p in &self.smoky {
             *heights.entry(p.y).or_default() += 1.0;
         }
         let mut left = self.smoke;
@@ -352,12 +365,21 @@ impl Room {
         heights
     }
 
-    /// Fires fill it with smoke, down to where that gets out.
-    fn fill(&mut self, dt: f32) {
-        let lowest = self.outlet().map_or(i32::MIN, |(p, side)| p.y + side.y.min(0) + 1);
-        let most = if self.fires == 0 { 0 } else { self.cells.iter().filter(|p| p.y >= lowest).count() };
-        let (most, made) = (most as f32, self.fires as f32 * FIRE_SMOKE * dt);
+    /// The cells with smoke in them, and how thick it is, 0 to 1.
+    pub fn smoke(&self) -> impl Iterator<Item = (IVec3, f32)> {
+        let thickness = self.thickness();
+        self.smoky.iter().map(move |&p| (p, thickness[&p.y])).filter(|s| s.1 > 0.0)
+    }
+
+    /// Fires fill it with smoke, where that can't get out. `before` is where there was some.
+    fn fill(&mut self, before: impl Iterator<Item = IVec3>, dt: f32) {
+        self.smoky = self.fires.iter().flat_map(|&fire| self.spread(fire).trapped()).collect();
+        let (most, made) = (self.smoky.len() as f32, self.fires.len() as f32 * FIRE_SMOKE * dt);
         self.smoke = (self.smoke + made).min(most.max(self.smoke - SMOKE_CLEARS * dt));
+        if self.smoke > most {
+            // It's still clearing.
+            self.smoky.extend(before.filter(|p| self.cells.contains(p)));
+        }
     }
 
     /// Heat the air, by what gives off heat in it and by what's around it. The blocks around get the opposite of that in their sweep.
@@ -409,7 +431,9 @@ fn survey(world: &World, start: IVec3) -> Result<Room, HashSet<IVec3>> {
     let (mut walls, mut open) = (0, 0);
     while let Some(p) = queue.pop_front() {
         let Some(here) = world.at(p) else { return Err(room.cells) };
-        room.fires += usize::from(here.has_flames());
+        if here.has_flames() {
+            room.fires.push(p);
+        }
         room.heat += FIRE_HEAT * here.fire();
         for side in SIDES {
             let next = p + side;
@@ -433,6 +457,69 @@ fn survey(world: &World, start: IVec3) -> Result<Room, HashSet<IVec3>> {
         }
     }
     if open as f32 <= MAX_OPEN * (open + walls) as f32 { Ok(room) } else { Err(room.cells) }
+}
+
+/// Where smoke went, see `spread`.
+pub struct Spread {
+    /// In that order.
+    cells: Vec<IVec3>,
+    /// Where it came from, to each.
+    from: HashMap<IVec3, IVec3>,
+    /// Where it got out, if it did. That's the last one.
+    pub out: Option<IVec3>,
+}
+
+/// Smoke spreads like water, upside down: up if it can, or else along what's over it to the nearest place where it
+/// can go up, and down only once there's nowhere else left.
+pub fn spread(start: IVec3, is_free: impl Fn(IVec3) -> bool, is_out: impl Fn(IVec3) -> bool, most: usize) -> Spread {
+    let mut spread = Spread { cells: Vec::new(), from: HashMap::default(), out: None };
+    spread.from.insert(start, start);
+    // By height, and then those found first.
+    let mut queue = BTreeMap::from([((-start.y, 0), start)]);
+    while let Some((_, p)) = queue.pop_first() {
+        spread.cells.push(p);
+        if is_out(p) {
+            spread.out = Some(p);
+            break;
+        }
+        if spread.cells.len() >= most {
+            break;
+        }
+        for next in SIDES.map(|side| p + side) {
+            if !spread.from.contains_key(&next) && is_free(next) {
+                queue.insert((-next.y, spread.from.len()), next);
+                spread.from.insert(next, p);
+            }
+        }
+    }
+    spread
+}
+
+impl Spread {
+    /// From the start to a cell, with both.
+    pub fn way_to(&self, to: IVec3) -> Vec<IVec3> {
+        let mut way = vec![to];
+        let mut p = to;
+        while self.from[&p] != p {
+            p = self.from[&p];
+            way.push(p);
+        }
+        way.reverse();
+        way
+    }
+
+    /// The first of the highest cells it got to, besides where it got out.
+    fn highest(&self) -> IVec3 {
+        let inside = &self.cells[..self.cells.len() - usize::from(self.out.is_some())];
+        inside.iter().copied().min_by_key(|p| -p.y).unwrap_or(self.cells[0])
+    }
+
+    /// The cells it fills up: those above where it gets out, or all.
+    fn trapped(&self) -> Vec<IVec3> {
+        let Some(out) = self.out else { return self.cells.clone() };
+        let height = out.y.min(self.from[&out].y);
+        self.cells.iter().copied().filter(|&p| p.y > height && p != out).collect()
+    }
 }
 
 /// Air behind the walls of rooms: the gap in a double wall, the room next door, or just outdoors.
@@ -515,7 +602,8 @@ impl Heat {
 
     /// How thick the smoke in a cell is, 0 to 1.
     pub fn smoke_at(&self, p: IVec3) -> f32 {
-        self.room_at(p).and_then(|r| r.smoke().get(&p.y).copied()).unwrap_or(0.0)
+        let room = self.room_at(p).filter(|r| r.smoky.contains(&p));
+        room.map_or(0.0, |r| r.thickness()[&p.y])
     }
 
     /// The same, with what's only rising past from a fire below.
@@ -624,7 +712,7 @@ impl Heat {
                 old.smoke * shared as f32 / old.cells.len() as f32
             };
             room.smoke = self.rooms.iter().map(kept).sum();
-            room.fill(dt);
+            room.fill(self.rooms.iter().flat_map(|old| old.smoky.iter().copied()), dt);
         }
         if self.unswept >= SWEEP {
             self.unswept -= SWEEP;

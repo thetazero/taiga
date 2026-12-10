@@ -394,6 +394,37 @@ fn smoke_rises_out_of_holes() {
     }
 }
 
+/// A room with a loft over its other end. Smoke goes up there only if it can't get out sooner.
+#[test]
+fn smoke_goes_out_over_a_fire_and_not_up_into_a_loft() {
+    for has_hole in [true, false] {
+        let mut sim = at_hour(12.0);
+        let feet = build(&mut sim, IVec3::new(7, 5, 3), Block::Planks, Block::Planks);
+        for (x, y, z) in (0..7).flat_map(|x| (2..5).flat_map(move |y| (0..3).map(move |z| (x, y, z)))) {
+            let is_loft = x >= 4 && (y > 2 || (x, z) == (6, 1));
+            if !is_loft {
+                sim.world.set(feet + IVec3::new(x, y, z), Block::Planks);
+            }
+        }
+        let fire = feet + IVec3::new(0, 0, 1);
+        light_fire(&mut sim, fire);
+        if has_hole {
+            open_above(&mut sim, fire + IVec3::Y);
+        }
+        for _ in 0..60 {
+            sim.tick(&Input::default());
+        }
+        let room = sim.heat.room_at(fire).unwrap();
+        let (way, gets_out) = room.smoke_way(fire);
+        assert_eq!(gets_out, has_hole);
+        assert!(way.windows(2).all(|w| (w[1] - w[0]).abs().element_sum() == 1), "{way:?}");
+        assert!(way[..way.len() - 1].iter().all(|p| room.cells.contains(p)), "{way:?}");
+        assert_eq!(way.contains(&(feet + IVec3::new(6, 2, 1))), !has_hole, "{way:?}");
+        let loft = feet + IVec3::new(5, 4, 1);
+        assert_eq!(sim.heat.smoke_at(loft) > 0.0, !has_hole);
+    }
+}
+
 #[test]
 fn smoke_clears() {
     let mut sim = at_hour(12.0);
@@ -503,7 +534,7 @@ fn coals_warm_less_than_flames_and_catch_fire_again() {
         sim.tick(&Input::default());
     }
     let room = sim.heat.room().unwrap();
-    assert_eq!((sim.world.at(p), room.fires), (Some(Block::Coals), 0));
+    assert_eq!((sim.world.at(p), room.fires.len()), (Some(Block::Coals), 0));
     assert!(sim.heat.fire_warmth > 0.0 && sim.heat.fire_warmth < lit);
 
     // What's put on them burns for as long as ever.
@@ -747,7 +778,7 @@ fn saves_and_loads() {
     wait(&mut loaded, 0.1);
     assert!((loaded.heat.felt() - warm).abs() < 1.0);
     assert_eq!(loaded.player.pos, sim.player.pos);
-    assert_eq!(loaded.heat.room().unwrap().fires, 1);
+    assert_eq!(loaded.heat.room().unwrap().fires.len(), 1);
 
     for broken in ["", "taiga 1\nseed 1\nnonsense\nend\n", save.trim_end().strip_suffix("end").unwrap()] {
         assert!(common::load(broken, 3).is_err());
