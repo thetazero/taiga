@@ -1,6 +1,6 @@
 //! Boats, built piece by piece: a keel, ribs on it, and a hull over those. They carry seats and crates.
 
-use crate::body::{Body, GAP};
+use crate::body::{Body, GAP, STEP};
 use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
 use crate::player::GRAVITY;
@@ -68,6 +68,12 @@ const STRAIGHTENS: f32 = 0.6;
 const STROKE: f32 = 1.3;
 /// Seconds to take a piece off.
 const TAKES: f32 = 0.5;
+/// How far up someone in the water can climb into it, in blocks.
+const CLIMBS_IN: f32 = 1.3;
+/// How high a seat is.
+const SEAT_HEIGHT: f32 = 0.31;
+/// How far over it they're still taken along, as they jump.
+const JUMPS: f32 = 2.0;
 /// How far it can be from a crate that's loaded into it, and from where one is unloaded.
 const LOADS_FROM: f32 = 4.0;
 
@@ -254,6 +260,32 @@ impl Boat {
     /// Where a point on it is in the world.
     pub fn place(&self, p: Vec3) -> Vec3 {
         self.pos + Vec3::Y * self.lift + self.turn(self.yaw) * p
+    }
+
+    /// Where a point in the world is on it, if it didn't lean.
+    fn local(&self, p: Vec3) -> Vec3 {
+        Quat::from_rotation_y(self.yaw) * (p - self.pos - Vec3::Y * self.lift)
+    }
+
+    /// How high someone who's here stands in it, if they're over or under its hull.
+    fn deck(&self, p: Vec3) -> Option<f32> {
+        let at = self.local(p);
+        let along = at.z + self.len() as f32 / 2.0;
+        if self.water >= 1.0 || along < 0.0 {
+            return None;
+        }
+        let i = along as usize;
+        let s = self.sections.get(i).filter(|s| s.hull.is_some() && at.x.abs() <= s.width as f32 / 2.0)?;
+        let high = |n: usize| {
+            let from = at - self.room_at(i, n);
+            match &s.room[n] {
+                Some(Fitting::Crate(_)) if from.x.abs().max(from.z.abs()) <= CRATE_SIZE / 2.0 => CRATE_SIZE,
+                Some(Fitting::Seat) if from.x.abs() <= 0.34 && from.z.abs() <= 0.17 => SEAT_HEIGHT,
+                _ => 0.0,
+            }
+        };
+        let high = (0..s.width.min(WIDEST)).map(high).fold(0.0, f32::max);
+        Some(self.place(Vec3::new(at.x, FLOOR + high, at.z)).y)
     }
 
     fn forward(&self) -> Vec3 {
@@ -528,7 +560,7 @@ impl Boat {
             let still = Input::default();
             torn = self.paddle(world, if self.rower.is_some() { input } else { &still });
         }
-        (if paddled { 0.0 } else { self.drag(world, player) }, torn)
+        (if paddled { 0.0 } else { self.drag(world, player, input.jump) }, torn)
     }
 
     /// Go where it's paddled and carried. Returns whether hide was torn.
@@ -607,7 +639,7 @@ impl Boat {
     }
 
     /// Let the player drag or push it. Returns how much weight they feel of it.
-    fn drag(&mut self, world: &World, player: &Player) -> f32 {
+    fn drag(&mut self, world: &World, player: &Player, jumps: bool) -> f32 {
         let to = player.pos - self.pos;
         let across = to.with_y(0.0);
         let (far, way) = (across.length(), across.normalize_or_zero());
@@ -639,7 +671,9 @@ impl Boat {
             && local.z.abs() < self.len() as f32 / 2.0 + 0.3
             && to.y.abs() < 1.2;
         let step = (player.pos - player.previous_pos).with_y(0.0);
-        if touches && !player.seated && step.dot(across) < 0.0 {
+        // Who jumps wants to get in.
+        let pushes = !player.seated && !player.aboard && !jumps && (player.on_ground || player.in_water(world));
+        if touches && pushes && step.dot(across) < 0.0 {
             self.go(world, step.clamp_length_max(FASTEST));
             return felt;
         }
@@ -718,6 +752,12 @@ impl Boat {
         width <= most && (width == 0 || widths.all(|w| w.abs_diff(width) <= 1))
     }
 
+    /// How wide a section's ribs would be with more, if it can have more. If it would be too narrow beside the others
+    /// with one, it's as many as it takes.
+    fn wider(&self, section: usize) -> Option<usize> {
+        (self.sections[section].width + 1..=WIDEST).find(|&width| self.fits(section, width))
+    }
+
     /// Where the next piece of keel would go at an end.
     fn next(&self, at_bow: bool) -> Vec3 {
         let way = if at_bow { self.forward() } else { -self.forward() };
@@ -756,7 +796,8 @@ impl Boat {
             _ if !s.is_empty() => None,
             Some(Hull::Torn) => Some((Item::HidePanel, 0)),
             Some(hull) => Some((hull.panel(), s.width as u32)),
-            None if s.width > 0 => self.fits(i, s.width - 1).then_some((Item::Ribs, 1)),
+            // All of them, if it would be too narrow beside the others.
+            None if s.width > 0 => Some((Item::Ribs, if self.fits(i, s.width - 1) { 1 } else { s.width as u32 })),
             None if self.is_end(i) => {
                 // What's at the end then has to be narrow, and empty.
                 let next = self.sections.get(if i == 0 { 1 } else { i - 1 });
@@ -809,18 +850,65 @@ impl Boat {
 }
 
 impl Sim {
+    /// Keep the player from falling through a boat that they're over, or let them get up into it. Call it after they
+    /// moved.
+    pub(crate) fn step_into_boat(&mut self, input: &Input) {
+        let was_aboard = std::mem::take(&mut self.player.aboard);
+        let player = &mut self.player;
+        let highest = self.boats.iter().filter_map(|b| b.deck(player.pos)).max_by(f32::total_cmp);
+        let Some(deck) = highest.filter(|_| !player.seated) else { return };
+        let up = deck + GAP - player.pos.y;
+        let swims = !was_aboard && player.in_water(&self.world);
+        let rises = player.velocity.y > 0.0 && !swims;
+        if up < 0.0 || rises {
+            player.aboard = was_aboard && -up < JUMPS;
+            return;
+        }
+        let reach = match () {
+            // Onto a crate.
+            _ if was_aboard => CRATE_SIZE + 0.1,
+            _ if !swims => STEP,
+            _ if input.jump => CLIMBS_IN,
+            _ => 0.0,
+        };
+        let fell_past = player.previous_pos.y >= deck;
+        if (up > reach && !fell_past) || player.free_distance(&self.world, 1, up) < up {
+            return;
+        }
+        player.pos.y += up;
+        player.rise += (player.pos.y - player.previous_pos.y).max(0.0);
+        if !player.on_ground && player.velocity.y < 0.0 {
+            player.fell = player.velocity.y.powi(2) / (2.0 * GRAVITY);
+        }
+        player.velocity.y = 0.0;
+        (player.on_ground, player.aboard) = (true, true);
+    }
+
     pub(crate) fn tick_boats(&mut self, input: &Input) {
         if (input.jump || self.sleep.is_some()) && self.player.seated {
             self.leave_boat();
         }
         for i in 0..self.boats.len() {
             let boat = &mut self.boats[i];
-            boat.rower_weight = if boat.rower.is_some() { BODY + self.inventory.weight() } else { 0.0 };
+            let rides = self.player.aboard && boat.deck(self.player.pos).is_some();
+            let stood = boat.local(self.player.pos);
+            if rides {
+                boat.dragged = None;
+            }
+            boat.rower_weight = if rides || boat.rower.is_some() { BODY + self.inventory.weight() } else { 0.0 };
             let (felt, torn) = boat.tick(&self.world, &self.player, input);
             self.player.pull += felt;
             let (at, sinks) = (boat.pos, boat.water >= 1.0);
             let turned = angle(boat.yaw - boat.previous_yaw);
-            if boat.rower.is_some() {
+            if rides {
+                // It takes them along.
+                let to = boat.pos + Vec3::Y * boat.lift + Quat::from_rotation_y(-boat.yaw) * stood;
+                let by = to - self.player.pos;
+                for axis in [1, 0, 2] {
+                    self.player.pos[axis] += self.player.free_distance(&self.world, axis, by[axis]);
+                }
+            }
+            if rides || boat.rower.is_some() {
                 self.player.yaw = (self.player.yaw + turned).rem_euclid(TAU);
             }
             if boat.stroke.is_some() {
@@ -896,7 +984,7 @@ impl Sim {
         }
     }
 
-    /// Get out: onto what's solid, if there's any near.
+    /// Get out: onto what's solid, if there's any near. Or else stand up, unless it sinks.
     fn leave_boat(&mut self) {
         self.player.seated = false;
         let Some(boat) = self.boats.iter_mut().find(|b| b.rower.is_some()) else { return };
@@ -928,7 +1016,9 @@ impl Sim {
         let wet = wet.map(|(x, z)| boat.place(Vec3::new(x, 0.0, z)) - Vec3::Y * 0.4);
         let wet = wet.into_iter().find(is_free);
         let above = (0..3).map(|y| seat + Vec3::Y * y as f32).find(is_free);
-        if let Some(to) = dry.or(wet).or(above) {
+        let stands = boat.deck(seat).map(|y| seat.with_y(y)).filter(is_free).filter(|_| dry.is_none());
+        self.player.aboard = stands.is_some();
+        if let Some(to) = dry.or(stands).or(wet).or(above) {
             self.player.pos = to + Vec3::Y * GAP;
         }
         self.player.velocity = Vec3::ZERO;
@@ -1042,9 +1132,10 @@ impl Sim {
         let added = match item {
             Item::Keel => boat.lengthen(&self.world, s * 2 < boat.len()) && self.inventory.take(item, 1),
             Item::Ribs => {
-                let added = bare && boat.fits(s, width + 1) && self.inventory.take(item, 1);
-                boat.sections[s].width += usize::from(added);
-                added
+                let wider = boat.wider(s).filter(|_| bare);
+                let wider = wider.filter(|w| self.inventory.take(item, (w - width) as u32));
+                boat.sections[s].width = wider.unwrap_or(width);
+                wider.is_some()
             }
             Item::HidePanel | Item::WoodPanel => {
                 // A patch is enough for a tear.
@@ -1082,6 +1173,28 @@ impl Sim {
         true
     }
 
+    /// Why what's in hand can't be added to the boat that the player looks at, if it's a part of one.
+    pub fn boat_lacks(&self) -> Option<String> {
+        let item = self.inventory.held()?;
+        let (i, part) = self.boat_in_reach()?;
+        let (boat, s) = (&self.boats[i], part.section());
+        let section = &boat.sections[s];
+        if section.hull.is_some() {
+            return None;
+        }
+        let needed = match item {
+            Item::Ribs => match boat.wider(s) {
+                Some(wider) => wider - section.width,
+                None => return Some("can't be wider here".into()),
+            },
+            Item::HidePanel | Item::WoodPanel if section.width == 0 => return Some("needs ribs first".into()),
+            Item::HidePanel | Item::WoodPanel => section.width,
+            _ => return None,
+        };
+        let plural = if needed > 1 && item != Item::Ribs { "s" } else { "" };
+        (self.inventory.count(item) < needed as u32).then(|| format!("needs {needed} {}{plural}", item.name()))
+    }
+
     /// How long it takes to take off what's pointed at, in seconds.
     pub(crate) fn dismantling_time(&self, i: usize, part: BoatPart) -> f32 {
         let boat = &self.boats[i];
@@ -1090,7 +1203,13 @@ impl Sim {
             // Not from under themselves.
             _ => boat.rower.is_none() && boat.removable(part.section()).is_some(),
         };
-        if possible { TAKES } else { f32::INFINITY }
+        match part {
+            _ if !possible => f32::INFINITY,
+            BoatPart::Fitting(..) => TAKES,
+            // A click is enough.
+            _ if matches!(boat.removable(part.section()), Some((Item::Ribs, _))) => TICK,
+            _ => TAKES,
+        }
     }
 
     /// Take off what's pointed at. Returns whether that's done.
@@ -1122,7 +1241,7 @@ impl Sim {
                         self.boats.remove(i);
                     }
                     Item::Keel => boat.shorten(s == 0),
-                    Item::Ribs => boat.sections[s].width -= 1,
+                    Item::Ribs => boat.sections[s].width -= count as usize,
                     _ => boat.sections[s].hull = None,
                 }
                 (item, count)

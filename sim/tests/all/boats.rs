@@ -164,7 +164,23 @@ fn boats_are_built_and_taken_apart_piece_by_piece() {
     take_off(&mut sim, 3);
     assert_eq!((sim.boats[0].sections[3].hull, sim.boats[0].sections[3].width), (None, 2));
     take_off(&mut sim, 3);
-    assert_eq!(widths(&sim), [1, 2, 3, 2, 1], "or its neighbor would be too wide");
+    assert_eq!(widths(&sim), [1, 2, 3, 0, 1], "all, as its neighbor would be too wide for one");
+    // And back.
+    use_on(&mut sim, 3, Item::Ribs);
+    assert_eq!(widths(&sim), [1, 2, 3, 2, 1]);
+    // One panel isn't enough.
+    let panels = sim.inventory.count(Item::WoodPanel);
+    sim.inventory.take(Item::WoodPanel, panels - 1);
+    use_on(&mut sim, 3, Item::WoodPanel);
+    assert_eq!(sim.boats[0].sections[3].hull, None);
+    assert_eq!(sim.boat_lacks().as_deref(), Some("needs 2 wood panels"));
+    // A click takes ribs off.
+    hold(&mut sim, None);
+    look_at_section(&mut sim, 3);
+    sim.tick(&Input { dig: true, ..Default::default() });
+    sim.tick(&Input::default());
+    assert_eq!(widths(&sim), [1, 2, 3, 0, 1]);
+    use_on(&mut sim, 3, Item::Ribs);
     take_off(&mut sim, 4);
     take_off(&mut sim, 4);
     assert_eq!(widths(&sim), [1, 2, 3, 2, 0]);
@@ -313,9 +329,10 @@ fn empty_ones_are_dragged_into_the_water() {
     let start = sim.boats[0].pos;
     // By its stern, back up.
     hold(&mut sim, None);
-    let pos = middle.as_vec3() + Vec3::new(0.5, 0.01, 7.5);
+    let pos = middle.as_vec3() + Vec3::new(0.5, 0.01, 1.8);
     (sim.player.pos, sim.player.previous_pos) = (pos, pos);
-    look_at_section(&mut sim, 3);
+    let stern = sim.boats[0].place(Vec3::new(0.0, 0.05, sim.boats[0].along(3)));
+    look_at(&mut sim, stern);
     press(&mut sim);
     assert!(sim.boats[0].dragged.is_some());
     sim.player.yaw = std::f32::consts::PI;
@@ -343,4 +360,70 @@ fn loose_ones_stay_put_on_still_water() {
         "from {start} to {}",
         boat.pos
     );
+}
+
+/// How high the player is over the boat's bottom.
+fn height(sim: &Sim) -> f32 {
+    sim.player.pos.y - sim.boats[0].pos.y
+}
+
+#[test]
+fn the_player_stands_in_them() {
+    let mut sim = afloat(&[1; 5], Hull::Wood);
+    row(&mut sim, Vec2::Y, 4.0);
+    // Up, as it still moves.
+    run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
+    wait(&mut sim, 0.5);
+    let (start, beside) = (sim.boats[0].pos, sim.player.pos - sim.boats[0].pos);
+    wait(&mut sim, 2.0);
+    assert!(!sim.player.seated && !sim.heat.in_water && sim.player.on_ground);
+    assert!((0.05..0.5).contains(&height(&sim)), "{}", height(&sim));
+    // It takes them along.
+    assert!(sim.boats[0].pos.distance(start) > 0.5, "from {start} to {}", sim.boats[0].pos);
+    assert!((sim.player.pos - sim.boats[0].pos).with_y(0.0).distance(beside.with_y(0.0)) < 0.1);
+    // Jumping up, they land in it again.
+    run(&mut sim, Input { jump: true, ..Default::default() }, 0.05);
+    assert!(height(&sim) > 0.3);
+    wait(&mut sim, 1.5);
+    assert!(sim.player.on_ground && !sim.heat.in_water);
+    // They walk off its side, and climb back in.
+    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    row(&mut sim, Vec2::Y, 0.7);
+    assert!(sim.heat.in_water);
+    sim.player.yaw = -std::f32::consts::FRAC_PI_2;
+    let climbs = Input { walk: Vec2::Y, jump: true, ..Default::default() };
+    let gets_in = (0..240).any(|_| {
+        sim.tick(&climbs);
+        sim.player.on_ground && !sim.heat.in_water
+    });
+    assert!(gets_in && height(&sim) > 0.05);
+}
+
+#[test]
+fn the_player_gets_into_them_on_land() {
+    let (mut sim, middle) = shore();
+    sim.boats.push(built(&[1; 4], Hull::Hide, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0)));
+    wait(&mut sim, 0.5);
+    // From above.
+    sim.player.pos = sim.boats[0].pos + Vec3::new(0.0, 2.0, 0.5);
+    wait(&mut sim, 1.0);
+    assert!(sim.player.on_ground && (0.09..0.2).contains(&height(&sim)), "{}", height(&sim));
+    // Out, and it stays there.
+    let start = sim.boats[0].pos;
+    sim.player.yaw = std::f32::consts::FRAC_PI_2;
+    row(&mut sim, Vec2::Y, 0.5);
+    assert!(height(&sim) < 0.05 && sim.boats[0].pos.distance(start) < 0.05);
+    // And jumping at it.
+    sim.player.yaw = -std::f32::consts::FRAC_PI_2;
+    sim.player.velocity = Vec3::ZERO;
+    let gets_in = (0..60).any(|_| {
+        sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
+        sim.player.on_ground && height(&sim) > 0.09
+    });
+    assert!(gets_in);
+    // Unfinished, there's nothing to stand on where there's no hull.
+    wait(&mut sim, 1.0);
+    sim.boats[0].sections.iter_mut().for_each(|s| s.hull = None);
+    wait(&mut sim, 0.5);
+    assert!(height(&sim) < 0.05);
 }
