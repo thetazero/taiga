@@ -3,7 +3,7 @@
 //! to save.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
-use crate::noise::{hash01, noise};
+use crate::noise::{noise_over, place_hash01};
 use crate::{Block, DAY, World};
 use glam::IVec3;
 use std::sync::Arc;
@@ -73,13 +73,13 @@ impl Block {
 
 /// Whether tall grass grows in a column, if the ground there is grassy: in some places densely.
 pub(crate) fn grows(seed: u32, x: i32, z: i32) -> bool {
-    let density = 0.35 + 0.8 * noise(seed ^ 0x6A, x as f32 / 20.0, z as f32 / 20.0);
-    hash01(seed ^ 0x6B, x, z) < density.clamp(0.05, 0.85)
+    let density = 0.35 + 0.8 * noise_over(seed ^ 0x6A, x as f32, z as f32, 20.0);
+    place_hash01(seed ^ 0x6B, x, z) < density.clamp(0.05, 0.85)
 }
 
 /// The stage at which a column's grass is grown: one to two blocks high.
 fn grown(seed: u32, x: i32, z: i32) -> u8 {
-    ONE_BLOCK + (hash01(seed ^ 0x6C, x, z) * f32::from(STAGES - ONE_BLOCK + 1)) as u8
+    ONE_BLOCK + (place_hash01(seed ^ 0x6C, x, z) * f32::from(STAGES - ONE_BLOCK + 1)) as u8
 }
 
 impl World {
@@ -163,7 +163,7 @@ impl World {
 
     /// How long a stage takes in a column: each grows at its own pace.
     fn stage_time(&self, p: IVec3) -> f64 {
-        STAGE * f64::from(0.75 + 0.5 * hash01(self.seed() ^ 0x6D, p.x, p.z))
+        STAGE * f64::from(0.75 + 0.5 * place_hash01(self.seed() ^ 0x6D, p.x, p.z))
     }
 
     /// How far grass has grown at a place where it does; 0 if it hasn't sprouted.
@@ -174,7 +174,7 @@ impl World {
             // Rounding mustn't make a fresh sprout of 0.999 stages.
             Some(cut) => (self.grass_age - cut) / stage + 1e-6,
             // The world starts out with some of every stage.
-            None => self.grass_age / stage + f64::from(hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1),
+            None => self.grass_age / stage + f64::from(place_hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1),
         };
         (stages.max(0.0) as u8).min(grown(seed, p.x, p.z))
     }

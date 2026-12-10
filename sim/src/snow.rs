@@ -4,7 +4,7 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{Local, YEAR};
 use crate::hash::{HashMap, HashSet};
-use crate::noise::{hash, hash01, noise};
+use crate::noise::{hash, hash01, noise_over};
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
 use std::collections::VecDeque;
@@ -595,7 +595,7 @@ impl World {
             for z in pos.z * SIZE..(pos.z + 1) * SIZE {
                 let top = IVec3::new(x, heights.at(IVec3::new(x, 0, z)), z);
                 // Patches, which move by the golden ratio so that every column gets as much.
-                let patch = noise(self.seed() ^ 0x1CE, x as f32 / 6.0, z as f32 / 6.0);
+                let patch = noise_over(self.seed() ^ 0x1CE, x as f32, z as f32, 6.0);
                 let share = (patch + turn as f32 * 0.618_034).rem_euclid(1.0);
                 let under = self.under_snow(top);
                 let Some(block) = self.at(under) else { continue };

@@ -645,7 +645,7 @@ impl World {
         let middle = |v: i32| v * SIZE + SIZE / 2;
         let (x, z) = (middle(center.x), middle(center.z));
         let is_near = |p: Vec2| flow.near.contains(&ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32));
-        for (p, block) in flow.near.iter().filter_map(|&pos| self.land.survey(pos)).flat_map(|s| s.springs.clone()) {
+        for (p, block) in flow.near.iter().flat_map(|&pos| self.land.springs(pos)) {
             if let Some(tier) = Tier::ALL.into_iter().find(|t| t.block() == block) {
                 flow.sources.push(Source::Spring(p, tier.gives() as f32 * PART));
             }

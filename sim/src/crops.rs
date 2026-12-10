@@ -2,7 +2,7 @@
 //! at the end of autumn; from then on it only grows in a heated room, under a roof of leaves for light.
 
 use crate::chunk::{HEIGHT, SIZE};
-use crate::climate::{Season, Weather};
+use crate::climate::{Season, Weather, withers};
 use crate::hash::HashSet;
 use crate::{Block, ChunkPos, DAY, Heat, Sim, World};
 use glam::{IVec3, Vec3};
@@ -93,6 +93,9 @@ impl World {
             self.chunks.keys().copied().filter(|p| !self.withered.contains(p)).take(CHUNKS_PER_TICK).collect();
         for pos in new {
             self.withered.insert(pos);
+            if !withers((pos.z * SIZE) as f32) {
+                continue;
+            }
             let chunk = &self.chunks[&pos];
             let mut taken = Vec::new();
             for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {

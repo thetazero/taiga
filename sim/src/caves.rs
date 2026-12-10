@@ -3,8 +3,9 @@
 use crate::Block;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
 use crate::hash::{HashMap, HashSet};
-use crate::noise::{hash, hash01, noise};
-use glam::{IVec3, Vec2};
+use crate::noise::{noise_over, place_hash, place_hash01};
+use crate::torus;
+use glam::{IVec2, IVec3, Vec2};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -97,7 +98,7 @@ impl Part {
         let [a, b] = self.ends;
         let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
         let is_room = a == b;
-        let ragged = noise(seed ^ 0xCA5, p.x / 3.0, p.y / 3.0) * if is_room { 1.0 } else { 0.3 };
+        let ragged = noise_over(seed ^ 0xCA5, p.x, p.y, 3.0) * if is_room { 1.0 } else { 0.3 };
         let out = p.distance(a.lerp(b, along)) / (self.radius + ragged);
         if out >= 1.0 {
             return None;
@@ -130,8 +131,16 @@ pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
 
 /// The cave in a cell, if there is one.
 fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
+    let laps = torus::laps(cell_x * CELL, cell_z * CELL);
+    if laps != IVec2::ZERO {
+        let cave = find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?;
+        return Some(Cave {
+            mouth: cave.mouth + IVec3::new(laps.x, 0, laps.y),
+            hollows: cave.hollows.into_iter().map(|((x, z), hollow)| ((x + laps.x, z + laps.y), hollow)).collect(),
+        });
+    }
     (0..TRIES).find_map(|i| {
-        let h = hash(seed ^ 0xCA7E ^ (i << 16), cell_x, cell_z);
+        let h = place_hash(seed ^ 0xCA7E ^ (i << 16), cell_x * CELL, cell_z * CELL);
         // Away from those in the cells around it.
         let width = (CELL - REACH) as u32;
         cave_at(seed, cell_x * CELL + (h % width) as i32, cell_z * CELL + (h / 1024 % width) as i32)
@@ -175,7 +184,7 @@ fn cave_at(seed: u32, x: i32, z: i32) -> Option<Cave> {
 }
 
 fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {
-    let random = |salt: u32| hash01(seed ^ 0xCA0 ^ (salt << 12), mouth.x as i32, mouth.y as i32);
+    let random = |salt: u32| place_hash01(seed ^ 0xCA0 ^ (salt << 12), mouth.x as i32, mouth.y as i32);
     let room = |middle: Vec2, floor: i32, size: f32| Part {
         ends: [middle; 2],
         floors: [floor; 2],
@@ -287,8 +296,8 @@ fn has_way_out(seed: u32, mouth: IVec3, hollows: &HashMap<(i32, i32), Hollow>) -
 
 /// What the floor of a cave is made of, and what lies on it.
 pub(crate) fn floor(seed: u32, x: i32, z: i32) -> (Block, Option<Block>) {
-    let gravel = noise(seed ^ 0xCAF, x as f32 / 5.0, z as f32 / 5.0) > 0.15;
+    let gravel = noise_over(seed ^ 0xCAF, x as f32, z as f32, 5.0) > 0.15;
     let chance = if gravel { 0.1 } else { 0.03 };
-    let pebbles = hash01(seed ^ 0xCAB, x, z) < chance;
+    let pebbles = place_hash01(seed ^ 0xCAB, x, z) < chance;
     (if gravel { Block::Gravel } else { Block::Stone }, pebbles.then_some(Block::Pebbles))
 }

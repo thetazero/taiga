@@ -54,6 +54,7 @@ pub mod species;
 pub mod structure;
 mod terrain;
 pub mod torches;
+pub mod torus;
 mod trees;
 pub mod vitals;
 pub mod water;
@@ -170,6 +171,8 @@ pub struct Sim {
     pub deaths: Vec<IVec2>,
     /// The loose snow under the player's feet.
     treading: Option<IVec3>,
+    /// Where everything has the coordinates that are the closest to the player.
+    window: torus::Window,
     ticks: u32,
 }
 
@@ -185,7 +188,7 @@ impl Sim {
 
     pub(crate) fn on_land(land: Arc<Land>, load_radius: i32) -> Self {
         let mut world = World::on_land(land, load_radius);
-        let player = Player::at(world.prepare_spawn());
+        let player = Player::at(world.prepare_spawn(IVec2::ZERO));
         Self::empty(world, player)
     }
 
@@ -226,6 +229,7 @@ impl Sim {
             waypoints: Vec::new(),
             deaths: Vec::new(),
             treading: None,
+            window: torus::Window::default(),
             ticks: 0,
         }
     }
@@ -258,7 +262,7 @@ impl Sim {
         self.world.change_snow(&weather, self.ticks);
         self.world.settle_snow();
         // Nothing grows in the cold.
-        if weather.typical().temperature > 0.0 {
+        if weather.typical(self.player.pos.z).temperature > 0.0 {
             self.world.grass_age += f64::from(TICK);
         }
         if season == Season::Winter {
@@ -267,6 +271,7 @@ impl Sim {
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
         self.player.load = self.inventory.load();
         self.player.tick(&self.world, input);
+        self.turn();
         self.step_into_boat(input);
         self.tick_sleds();
         self.tick_boats(input);
@@ -463,7 +468,7 @@ impl Sim {
     pub fn respawn(&mut self) {
         self.take_in_line();
         self.drop_inventory();
-        let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn());
+        let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn(self.window.start()));
         self.player = Player::at(pos);
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
