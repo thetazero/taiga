@@ -5,7 +5,7 @@ use crate::chunk::HEIGHT;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
 use crate::item::{ICE, Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
-use crate::metal::Tool;
+use crate::metal::{Metal, Tool};
 use crate::noise::hash;
 use crate::shape::Part;
 use crate::sleds::SledPart;
@@ -219,6 +219,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if let Some(combs) = block.combs() => vec![(Item::Honey, combs.into())],
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
+        Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::Sticks => vec![(Item::Stick, 2)],
         _ => vec![(Item::Block(block.upright()), 1)],
     }

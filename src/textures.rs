@@ -486,6 +486,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::PineSapling => PineSapling,
         Block::LarchSapling => LarchSapling,
         Block::Pebbles => Pebbles,
+        Block::CopperNugget => Copper,
         Block::Sticks => Twig,
         Block::TallGrass1 => TallGrass1,
         Block::TallGrass2 => TallGrass2,
@@ -568,7 +569,7 @@ pub fn crumbling(block: Block, above: Block) -> Option<u8> {
     if block.snowy_grass().is_some() {
         return Some(snowy_grass(above));
     }
-    let crumbles = block.is_leaves() || (block.is_plant() && block != Block::Pebbles);
+    let crumbles = block.is_leaves() || (block.is_plant() && !matches!(block, Block::Pebbles | Block::CopperNugget));
     crumbles.then(|| layer(block, 0))
 }
 
