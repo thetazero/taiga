@@ -26,7 +26,7 @@ Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` 
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Shift-click a thing to move it to or from the hotbar at once. Click a recipe to make it. The check mark hides those you can't make |
 | F | Swap what's in the two hands. In the inventory, put what's pointed at in the off-hand |
 | Q | Throw one of what's in hand, or with Ctrl, all of it |
-| M | Map. Click to place a waypoint, or on a mark to remove it. Drag to look around, and scroll to zoom |
+| M | Map. Click to place a waypoint, or on one to edit it: type a name, choose an icon, or remove it. Enter or a click elsewhere when done. Click on a skull to remove it. Drag to look around, and scroll to zoom |
 | T | Thermal vision, on or off |
 | R | Flow view of water, on or off |
 | G | Stress view, on or off: gray blocks carry nothing, then they're green, yellow, and red when about to fall |

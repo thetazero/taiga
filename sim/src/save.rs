@@ -16,6 +16,7 @@ use crate::saplings::{Growing, Stage};
 use crate::sleds::Loaded;
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
+use crate::waypoints::Waypoint;
 use crate::young::Life;
 use crate::{Block, ChunkPos, Crop, FallingTree, Land, Notch, Player, Sim, Sled, World, day};
 use glam::{IVec2, IVec3, Vec2, Vec3};
@@ -47,10 +48,11 @@ impl Sim {
         if let Some(p) = self.bed {
             line(format_args!("bed {} {} {}", p.x, p.y, p.z));
         }
-        for (kind, marks) in [("waypoint", &self.waypoints), ("died", &self.deaths)] {
-            for p in marks {
-                line(format_args!("{kind} {} {}", p.x, p.y));
-            }
+        for waypoint in &self.waypoints {
+            line(format_args!("waypoint {waypoint}"));
+        }
+        for p in &self.deaths {
+            line(format_args!("died {} {}", p.x, p.y));
         }
         line(format_args!("vitals {} {} {}", v.health, v.warmth, v.food));
         if let Some(death) = self.death {
@@ -380,10 +382,10 @@ impl Sim {
                 let [x, y, z] = parts?[..] else { return None };
                 self.bed = Some(IVec3::new(x, y, z));
             }
-            "waypoint" | "died" => {
+            "waypoint" => self.waypoints.push(Waypoint::parse(rest)?),
+            "died" => {
                 let (x, z) = rest.split_once(' ')?;
-                let marks = if kind == "died" { &mut self.deaths } else { &mut self.waypoints };
-                marks.push(IVec2::new(x.parse().ok()?, z.parse().ok()?));
+                self.deaths.push(IVec2::new(x.parse().ok()?, z.parse().ok()?));
             }
             "altered" => {
                 let (x, z) = rest.split_once(' ')?;
