@@ -119,7 +119,7 @@ pub struct Sim {
     /// Seconds since midnight before the first day.
     pub time: f64,
     pub vitals: Vitals,
-    /// Seconds since the player was last bitten, or hurt by a fall, a fire or what fell on them.
+    /// Seconds since the player was last bitten, or hurt by a fall, a fire, smoke or what fell on them.
     pub since_hurt: f32,
     pub inventory: Inventory,
     pub heat: Heat,
@@ -326,7 +326,7 @@ impl Sim {
         self.heat.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
         let smoke = self.heat.chokes(self.player.pos.floor().as_ivec3() + IVec3::Y);
         let burning = self.player.in_fire(&self.world);
-        if burning {
+        if burning || smoke {
             self.since_hurt = 0.0;
         }
         // They last as long as they're of use.
