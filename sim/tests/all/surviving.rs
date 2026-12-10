@@ -141,6 +141,26 @@ fn a_fire_in_a_room_keeps_you_alive() {
     }
 }
 
+/// With the player outside.
+#[test]
+fn a_fire_walled_in_with_clay_gets_hottest() {
+    let inside = |wall: Block| {
+        let mut sim = at_hour(EVENING);
+        let fire = build(&mut sim, IVec3::ONE, wall, wall);
+        sim.player.pos.y += 2.0;
+        light_fire(&mut sim, fire);
+        wait(&mut sim, 1.0);
+        sim.heat.room_temperature(fire)
+    };
+    assert_eq!(inside(Block::Air), None, "an open fire is as cold as outdoors");
+    let clay = inside(Block::Clay).expect("it's a room");
+    assert!(clay > 500.0, "{clay}");
+    for wall in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Dirt, Block::Stone] {
+        let other = inside(wall).expect("it's a room");
+        assert!(clay > other * 1.1, "{wall:?}: {other}, clay: {clay}");
+    }
+}
+
 #[test]
 fn a_room_without_a_fire_is_not_enough_in_winter() {
     for wall in [Block::Planks, Block::Dirt] {
