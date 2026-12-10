@@ -1577,7 +1577,9 @@ impl Sim {
         if let Some(at) = self.in_nest(r).filter(|at| at.xz().distance(player) < COMES) {
             let Roamer { kind, food, health, life, .. } = *r;
             let yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
-            self.animals.all.push(Animal { yaw, food, health, life, ..Animal::at(kind, at) });
+            // It knows its nest at once, or it would walk out of it.
+            let nest = Some(at.floor().as_ivec3());
+            self.animals.all.push(Animal { yaw, food, health, life, nest, ..Animal::at(kind, at) });
             return true;
         }
         let mother = self.animals.living().find(|a| r.life.is_young() && a.life.id > 0 && a.life.id == r.life.mother);
