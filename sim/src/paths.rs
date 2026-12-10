@@ -43,7 +43,8 @@ fn is_hard(block: Block) -> bool {
         || block.is_cut()
         || block.is_any_ice()
         || block.is_spring()
-        || matches!(block, Block::Stone | Block::RockSalt | Block::Planks | Block::Door | Block::DoorTop)
+        || block.is_rock()
+        || matches!(block, Block::Planks | Block::Door | Block::DoorTop)
 }
 
 /// Whether the first thing over it that isn't ground is stone or wood.

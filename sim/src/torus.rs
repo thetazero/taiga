@@ -178,6 +178,7 @@ impl Sim {
     fn turn_to(&mut self, window: Window) {
         self.window = window;
         window.move_map(&mut self.fires);
+        window.move_map(&mut self.blown);
         window.move_map(&mut self.torches);
         window.move_map(&mut self.crops);
         window.move_map(&mut self.crates);
@@ -188,6 +189,11 @@ impl Sim {
         for boat in &mut self.boats {
             let by = boat.pos.moved(window) - boat.pos;
             (boat.pos, boat.previous_pos) = (boat.pos + by, boat.previous_pos + by);
+        }
+        for hive in &mut self.hives {
+            let by = hive.place.moved(window) - hive.place;
+            hive.place += by;
+            hive.blossoms.iter_mut().for_each(|p| *p += by);
         }
         for drop in &mut self.drops {
             let by = drop.pos.moved(window) - drop.pos;
@@ -460,7 +466,7 @@ mod tests {
         assert!(at(0).abs() < 1e-3 && at(HALF).abs() < 1e-3);
         assert!((-8000..8000).step_by(100).all(|z| at(z) < at(z + 100)));
         // The shore is about 6000 blocks south of the start. There are islands past it, and then open sea.
-        for seed in 1..4 {
+        let check = |seed: u32| {
             let land = |z: i32| {
                 let all = (0..400).map(|i| (i * 80 - HALF, z + i % 7 * 20));
                 1.0 - all.filter(|&(x, z)| generate::is_wet(seed, x, z)).count() as f32 / 400.0
@@ -468,6 +474,11 @@ mod tests {
             let (near, far, islands, sea) = (land(5000), land(6700), land(7500), land(9500));
             assert!(near > 0.5 && far < 0.4, "{near} {far}");
             assert!((0.01..0.2).contains(&islands) && sea < 0.01, "{islands} {sea}");
-        }
+        };
+        std::thread::scope(|scope| {
+            for seed in 1..4 {
+                scope.spawn(move || check(seed));
+            }
+        });
     }
 }

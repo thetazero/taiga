@@ -60,7 +60,6 @@ fn flat() -> (Sim, IVec3) {
 fn snow(sim: &mut Sim, layers: f32) {
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     run(sim, 60);
     sim.world.add_snow(layers);
@@ -504,7 +503,6 @@ fn settle(sim: &mut Sim) {
     sim.tick(&Input::default());
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
@@ -831,4 +829,34 @@ fn no_towers_on_natural_pillars() {
     assert_eq!(depth(&sim, top - IVec3::X * 4), 1);
     let depths = [2, 3, 4].map(|x| depth(&sim, top + IVec3::X * x));
     assert!(depths[0] == 1 && depths[2] == 1 && (2..=6).contains(&depths[1]), "{depths:?}");
+}
+
+/// They look like any other snow, so building there doesn't pick them.
+#[test]
+fn plants_deep_in_snow_are_built_over() {
+    for (layers, plant) in [4.0, 9.0].into_iter().flat_map(|l| [Block::Sedge, Block::Pebbles].map(|b| (l, b))) {
+        let (mut sim, middle) = flat();
+        let p = middle - IVec3::Z * 2;
+        sim.world.set(p, plant);
+        snow(&mut sim, layers);
+        let buried = sim.world.buried(p);
+        assert_eq!(buried == 8, layers > 8.0, "{buried}");
+        // Dig out all around it.
+        for (x, y, z) in (-3..=3).flat_map(|x| (0..3).flat_map(move |y| (-3..=3).map(move |z| (x, y, z)))) {
+            let cell = middle + IVec3::new(x, y, z);
+            if cell != p {
+                sim.world.set(cell, Block::Air);
+            }
+        }
+        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        sim.player.previous_pos = sim.player.pos;
+        let to = (p.as_vec3() + Vec3::new(0.5, 0.2, 0.9) - sim.player.eye(1.0)).normalize();
+        (sim.player.yaw, sim.player.pitch) = (0.0, to.y.asin());
+        assert_eq!(sim.target().unwrap().pos, p);
+        sim.inventory.add(Item::Block(Block::Planks), 1);
+        assert_eq!(sim.placing().is_empty(), buried < 8);
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        assert_eq!(sim.world.at(p) == Some(Block::Planks), buried == 8, "{plant:?}");
+        assert_eq!(sim.inventory.count(Item::Block(Block::Planks)), u32::from(buried < 8));
+    }
 }

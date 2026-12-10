@@ -68,6 +68,11 @@ impl Clicks {
         }
     }
 
+    /// Whether letting go of this button now, with the cursor over no slot, would do nothing.
+    pub fn is_idle(&self, button: Button) -> bool {
+        self.drag.as_ref().is_some_and(|(b, over)| *b == button && over.is_empty())
+    }
+
     /// What there would be if what's dragged were let go of now, if that's in several slots.
     pub fn preview(&self, inventory: &Inventory) -> Option<Inventory> {
         let (button, over) = self.drag.as_ref().filter(|d| d.1.len() > 1)?;
