@@ -116,6 +116,11 @@ fn look(options: &Options) -> Result<(), String> {
         for (p, food) in sim.crates.iter().filter(|(p, _)| place.contains(**p)) {
             println!("  at {},{},{}: {} {}", p.x, p.y, p.z, food.pile.count(), food.item.name());
         }
+        for (p, chest) in sim.chests.iter().filter(|(p, _)| place.contains(**p)) {
+            for (item, count) in chest.items.slots().iter().flatten() {
+                println!("  at {},{},{}: {count} {}", p.x, p.y, p.z, item.name());
+            }
+        }
         for (p, fuel) in sim.fires.iter().filter(|(p, _)| place.contains(**p)) {
             println!("  at {},{},{}: a fire that burns for {fuel:.0} more seconds", p.x, p.y, p.z);
         }

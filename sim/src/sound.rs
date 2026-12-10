@@ -105,7 +105,7 @@ impl Material {
             _ if block.is_spring() => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
-            Block::Gate | Block::OpenGate | Block::Crate | Block::Rack => Material::Wood,
+            Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest => Material::Wood,
             _ if block.is_door() || block.is_log() || block.is_campfire() || block.bed().is_some() => Material::Wood,
             _ if block.torch().is_some() || block.is_cut() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,

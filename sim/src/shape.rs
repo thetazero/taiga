@@ -104,7 +104,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Stump => stump(),
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
         // Its corners. The boards between them are a bit further in.
-        Block::Crate => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
+        Block::Crate | Block::Chest => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
         _ if block.is_door() => door(block, next),

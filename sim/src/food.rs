@@ -328,18 +328,31 @@ impl Stored {
     }
 
     fn temperature(&mut self, p: IVec3, loaded: bool, heat: &Heat, fires: &HashMap<IVec3, f32>, outdoors: f32) -> f32 {
-        if loaded {
-            self.room = heat.room_temperature(p);
-        } else if !fires.keys().any(|f| f.as_vec3().distance(p.as_vec3()) < SAME_ROOM) {
-            // Whatever kept it warm has burned down.
-            self.room = None;
-        }
-        self.room.unwrap_or(outdoors)
+        temperature(&mut self.room, p, loaded, heat, fires, outdoors)
     }
+}
+
+/// How warm it is in something. `room` is as in `Stored`.
+pub(crate) fn temperature(
+    room: &mut Option<f32>,
+    p: IVec3,
+    loaded: bool,
+    heat: &Heat,
+    fires: &HashMap<IVec3, f32>,
+    outdoors: f32,
+) -> f32 {
+    if loaded {
+        *room = heat.room_temperature(p);
+    } else if !fires.keys().any(|f| f.as_vec3().distance(p.as_vec3()) < SAME_ROOM) {
+        // Whatever kept it warm has burned down.
+        *room = None;
+    }
+    room.unwrap_or(outdoors)
 }
 
 impl Sim {
     pub(crate) fn spoil_food(&mut self, dt: f32) {
+        self.spoil_chests(dt);
         self.inventory.spoil(self.heat.air(), dt);
         let weather = self.weather();
         let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
@@ -511,11 +524,12 @@ impl Sim {
         true
     }
 
-    /// Have all that's in a crate or on a rack fall out of it.
+    /// Have all that's in a crate or a chest, or on a rack, fall out of it.
     pub(crate) fn spill(&mut self, p: IVec3) {
         if let Some(stored) = self.crates.remove(&p) {
             self.spill_stored(stored, p.as_vec3() + 0.5);
         }
+        self.spill_chest(p);
     }
 
     /// The same, for what was in one.

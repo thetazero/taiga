@@ -1,6 +1,7 @@
 //! What the player carries, and what they can make of it.
 
 use crate::Block;
+use crate::chests::{CHEST_HOLDS, CHEST_SLOTS};
 use crate::food::{Batch, Pile};
 use crate::hash::HashMap;
 
@@ -330,6 +331,8 @@ pub const CLOTHES_FROM: usize = OFF_HAND + 1;
 pub const ALL_SLOTS: usize = CLOTHES_FROM + CLOTHES.len();
 /// And last, what the cursor holds while the inventory is open. Nothing gets there by itself either.
 pub const ON_CURSOR: usize = ALL_SLOTS;
+/// While a chest is open, its slots come after that.
+pub const CHEST_FROM: usize = ON_CURSOR + 1;
 const WITH_CURSOR: usize = ON_CURSOR + 1;
 
 pub const TORCH: Item = Item::Block(Block::Torch);
@@ -350,6 +353,10 @@ pub struct Inventory {
     spilled: Vec<(Item, Batch)>,
     /// How old the food in the slots is: as much of it as there is. Stacks of a kind share it.
     food: HashMap<Item, Pile>,
+    /// How many of the slots things get to by themselves.
+    size: usize,
+    /// The open chest, while things are moved: see `Sim::with_chest`.
+    pub(crate) chest: Option<Box<Inventory>>,
 }
 
 impl Default for Inventory {
@@ -360,11 +367,31 @@ impl Default for Inventory {
             worn: [0; WITH_CURSOR],
             spilled: Vec::new(),
             food: HashMap::default(),
+            size: SLOTS,
+            chest: None,
         }
     }
 }
 
 impl Inventory {
+    /// What's in an empty chest.
+    pub(crate) fn of_chest() -> Self {
+        Self { size: CHEST_SLOTS, ..Self::default() }
+    }
+
+    /// What's in the open chest.
+    pub fn chest(&self) -> Option<&Inventory> {
+        self.chest.as_deref()
+    }
+
+    /// What's in a slot, which can be the open chest's.
+    pub fn at(&self, slot: usize) -> Option<(Item, u32)> {
+        match slot.checked_sub(CHEST_FROM) {
+            Some(i) => self.chest()?.slots[i],
+            None => self.slots[slot],
+        }
+    }
+
     /// All of them, with what's on the cursor.
     pub fn slots(&self) -> &[Option<(Item, u32)>; WITH_CURSOR] {
         &self.slots
@@ -383,7 +410,7 @@ impl Inventory {
 
     /// The first empty slot.
     fn empty(&self) -> Option<usize> {
-        self.slots[..SLOTS].iter().position(Option::is_none)
+        self.slots[..self.size].iter().position(Option::is_none)
     }
 
     pub fn count(&self, item: Item) -> u32 {
@@ -565,6 +592,9 @@ impl Inventory {
     /// Take as much as that of what's in a slot, or all of it, the one that has been used first. Returns what it is,
     /// and how often that one has been.
     pub(crate) fn take_from(&mut self, slot: usize, most: u32) -> Option<(Item, Vec<Batch>, u32)> {
+        if let Some(i) = slot.checked_sub(CHEST_FROM) {
+            return self.chest.as_mut()?.take_from(i, most);
+        }
         let (item, here) = self.slots[slot]?;
         let count = here.min(most);
         if count == 0 {
@@ -576,6 +606,23 @@ impl Inventory {
             None => vec![Batch { rot: 0.0, count }],
         };
         Some((item, batches, std::mem::take(&mut self.worn[slot])))
+    }
+
+    /// Add what `take_from` gave to a slot that accepts it.
+    fn add_to(&mut self, slot: usize, item: Item, batches: Vec<Batch>, worn: u32) {
+        if let Some(i) = slot.checked_sub(CHEST_FROM) {
+            if let Some(chest) = &mut self.chest {
+                chest.add_to(i, in_chest(item), batches, worn);
+            }
+            return;
+        }
+        for batch in batches {
+            self.slots[slot].get_or_insert((item, 0)).1 += batch.count;
+            if item.keeps().is_some() {
+                self.food.entry(item).or_default().add(batch);
+            }
+        }
+        self.add_wear_in(slot, worn);
     }
 
     /// Let food go bad for a while.
@@ -613,28 +660,74 @@ impl Inventory {
         pile.make_old(old)
     }
 
-    /// Exchange what's in two slots, unless that would wear what isn't clothes.
+    /// Exchange what's in two slots, unless that would wear what isn't clothes, or be too heavy for a chest.
     pub fn swap(&mut self, a: usize, b: usize) {
-        let fits = |from: usize, to: usize| self.slots[from].is_none_or(|s| fits_in(to, s.0));
+        let fits = |from: usize, to: usize| self.at(from).is_none_or(|s| fits_in(to, s.0));
         if !fits(a, b) || !fits(b, a) {
             return;
+        }
+        match (a.checked_sub(CHEST_FROM), b.checked_sub(CHEST_FROM)) {
+            (None, None) => {}
+            (Some(a), Some(b)) => {
+                if let Some(chest) = &mut self.chest {
+                    chest.swap(a, b);
+                }
+                return;
+            }
+            (Some(_), None) => return self.swap_with_chest(b, a),
+            (None, Some(_)) => return self.swap_with_chest(a, b),
         }
         self.slots.swap(a, b);
         self.worn.swap(a, b);
     }
 
+    /// The same, for a slot of the player's and one of the open chest's.
+    fn swap_with_chest(&mut self, own: usize, theirs: usize) {
+        let Some(chest) = self.chest() else { return };
+        let weight = |slot| self.at(slot).map_or(0.0, |(item, count)| in_chest(item).weight() * count as f32);
+        let heavier = weight(own) - weight(theirs);
+        if heavier > 0.0 && chest.weight() + heavier > CHEST_HOLDS + 0.001 {
+            return;
+        }
+        let (put, taken) = (self.take_from(own, u32::MAX), self.take_from(theirs, u32::MAX));
+        for (to, moved) in [(theirs, put), (own, taken)] {
+            if let Some((item, batches, worn)) = moved {
+                self.add_to(to, item, batches, worn);
+            }
+        }
+    }
+
     /// Whether some of an item can be added to what's in a slot.
     fn accepts(&self, slot: usize, item: Item) -> bool {
+        if let Some(i) = slot.checked_sub(CHEST_FROM) {
+            return self.chest().is_some_and(|c| c.accepts(i, in_chest(item)));
+        }
         fits_in(slot, item) && self.slots[slot].is_none_or(|s| s.0 == item && !item.is_single())
     }
 
     /// Move as much as that from a slot to another, or all of it, if it can be added there. Of torches, the one that
     /// has been used goes last.
     fn shift(&mut self, from: usize, to: usize, most: u32) {
-        let Some((item, here)) = self.slots[from] else { return };
+        let Some((item, here)) = self.at(from) else { return };
         let count = here.min(most);
         if from == to || count == 0 || !self.accepts(to, item) {
             return;
+        }
+        match (from.checked_sub(CHEST_FROM), to.checked_sub(CHEST_FROM)) {
+            (None, None) => {}
+            (Some(from), Some(to)) => {
+                if let Some(chest) = &mut self.chest {
+                    chest.shift(from, to, count);
+                }
+                return;
+            }
+            (_, into) => {
+                let count = if into.is_some() { count.min(self.room_in_chest(item)) } else { count };
+                if let Some((item, batches, worn)) = self.take_from(from, count) {
+                    self.add_to(to, item, batches, worn);
+                }
+                return;
+            }
         }
         self.slots[to].get_or_insert((item, 0)).1 += count;
         self.slots[from] = (here > count).then_some((item, here - count));
@@ -644,6 +737,13 @@ impl Inventory {
         }
     }
 
+    /// How many more of an item the open chest can hold.
+    fn room_in_chest(&self, item: Item) -> u32 {
+        // Not one less for rounding.
+        let room = |chest: &Inventory| (CHEST_HOLDS - chest.weight()) / in_chest(item).weight() + 0.01;
+        self.chest().map_or(0, |chest| room(chest).max(0.0) as u32)
+    }
+
     /// What the cursor holds.
     pub fn on_cursor(&self) -> Option<(Item, u32)> {
         self.slots[ON_CURSOR]
@@ -651,7 +751,7 @@ impl Inventory {
 
     /// Take what's in a slot on the empty cursor, or half of it, rounded up.
     pub fn lift(&mut self, slot: usize, half: bool) {
-        let count = self.slots[slot].map_or(0, |s| s.1);
+        let count = self.at(slot).map_or(0, |s| s.1);
         if self.on_cursor().is_none() {
             self.shift(slot, ON_CURSOR, if half { count.div_ceil(2) } else { count });
         }
@@ -669,7 +769,10 @@ impl Inventory {
 
     /// Whether what the cursor holds can be spread to a slot, and to this many others.
     pub fn can_spread(&self, slot: usize, others: usize) -> bool {
-        self.on_cursor().is_some_and(|(item, count)| others < count as usize && self.accepts(slot, item))
+        self.on_cursor().is_some_and(|(item, count)| {
+            let has_room = slot < CHEST_FROM || self.room_in_chest(item) > 0;
+            others < count as usize && has_room && self.accepts(slot, item)
+        })
     }
 
     /// Put as much of what the cursor holds in each of some slots, or only one. The cursor keeps the rest.
@@ -683,8 +786,9 @@ impl Inventory {
 
     /// Add all there is of what the cursor holds to it.
     pub fn gather(&mut self) {
-        for i in 0..ALL_SLOTS {
-            if self.slots[i].map(|s| s.0) == self.on_cursor().map(|s| s.0) {
+        let chest = if self.chest.is_some() { CHEST_FROM..CHEST_FROM + CHEST_SLOTS } else { 0..0 };
+        for i in (0..ALL_SLOTS).chain(chest) {
+            if self.at(i).map(|s| s.0) == self.on_cursor().map(|s| s.0) {
                 self.shift(i, ON_CURSOR, u32::MAX);
             }
         }
@@ -701,7 +805,11 @@ impl Inventory {
 
     /// Move what's in a slot to the hotbar, or from there to the rest: to more of the same, or else the first empty slot. If the
     /// hotbar is full, it trades places with what's in hand. Clothes are put on, unless others are, or taken off.
+    /// With a chest open, it's moved into that, or out of it.
     pub fn send_across(&mut self, from: usize) {
+        if self.chest.is_some() {
+            return self.send_to_chest(from);
+        }
         if from >= CLOTHES_FROM {
             let mut slots = (HOTBAR..SLOTS).chain(0..HOTBAR);
             if let Some(to) = slots.find(|&i| self.slots[i].is_none()) {
@@ -723,6 +831,16 @@ impl Inventory {
         let empty = there.find(|&i| self.slots[i].is_none());
         if let Some(to) = empty.or(to_hotbar.then_some(self.selected)) {
             self.swap(from, to);
+        }
+    }
+
+    fn send_to_chest(&mut self, from: usize) {
+        let Some((item, count)) = self.at(from) else { return };
+        let out = from >= CHEST_FROM;
+        let there = if out { 0..SLOTS } else { CHEST_FROM..CHEST_FROM + CHEST_SLOTS };
+        let same = there.clone().find(|&i| self.at(i).is_some() && self.accepts(i, item));
+        if let Some(to) = same.or_else(|| there.clone().find(|&i| self.at(i).is_none())) {
+            self.shift(from, to, count);
         }
     }
 
@@ -861,9 +979,14 @@ impl Inventory {
     }
 }
 
+/// What something is in a chest: torches go out.
+fn in_chest(item: Item) -> Item {
+    if item == LIT_TORCH { TORCH } else { item }
+}
+
 /// Whether something can be in a slot.
 fn fits_in(slot: usize, item: Item) -> bool {
-    slot < CLOTHES_FROM || slot == ON_CURSOR || item.worn_in() == Some(slot)
+    !(CLOTHES_FROM..ALL_SLOTS).contains(&slot) || item.worn_in() == Some(slot)
 }
 
 /// What recipes are sorted into.
@@ -950,6 +1073,7 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { group: Group::Building, makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Chest), 1), needs: &[(PLANKS, 6), (Item::Fiber, 4)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Rack), 1), needs: &[(Item::Stick, 4), (Item::Fiber, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(Item::Leather, 1)] },

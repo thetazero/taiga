@@ -346,6 +346,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Crate {
         return add_crate(mesh, blocks, origin, p);
     }
+    if block == Block::Chest {
+        return add_chest(mesh, blocks, origin, p);
+    }
     if block == Block::Rack || block.in_fence() || block.is_dug_out() || block == Block::Stump {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
@@ -769,6 +772,25 @@ pub fn crate_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Ve
             add([from - grow, 0.0, from_z - grow], [to + grow, 0.99, to_z + grow], posts, 1.1);
         }
     }
+}
+
+/// A closed box with a lid, two straps around it, and a knob on either side.
+fn add_chest(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let light = plain_light(blocks, p);
+    let base = (origin + p).as_vec3();
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, shade: f32| {
+        add_box(&mut mesh.solid, Vec3::from(min), Vec3::from(max), layer, light.times(shade), |p| base + p);
+    };
+    let (boards, dark) = (textures::layer(Block::Planks, 0), textures::layer(Block::SpruceLog, 0));
+    add([0.05, 0.0, 0.05], [0.95, 0.62, 0.95], boards, 0.9);
+    // The gap under the lid.
+    add([0.08, 0.62, 0.08], [0.92, 0.66, 0.92], dark, 0.4);
+    add([0.03, 0.66, 0.03], [0.97, 0.97, 0.97], boards, 1.0);
+    for x in [0.18, 0.72] {
+        add([x, 0.0, 0.035], [x + 0.1, 0.62, 0.965], dark, 1.0);
+        add([x, 0.66, 0.02], [x + 0.1, 0.985, 0.98], dark, 1.0);
+    }
+    add([0.43, 0.52, 0.01], [0.57, 0.76, 0.99], dark, 1.2);
 }
 
 /// A box from corner to corner, put in the world by `place`.

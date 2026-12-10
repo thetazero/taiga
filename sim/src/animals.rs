@@ -1119,11 +1119,17 @@ impl Sim {
         let rats: Vec<_> = rats.map(|a| a.pos).collect();
         let smelled = |from: Vec3| rats.iter().any(|r| r.distance(from) < SMELLS_FOOD);
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
+        let chests = self.chests.iter().filter(|(_, c)| c.food().is_some()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
         let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
         let boats = self.boats.iter().filter_map(|b| Some(b.room_cell(b.food()?)));
-        let food: HashSet<_> =
-            stores.chain(lying).chain(sleds).chain(boats).filter(|p| smelled(p.as_vec3() + 0.5)).collect();
+        let food: HashSet<_> = stores
+            .chain(chests)
+            .chain(lying)
+            .chain(sleds)
+            .chain(boats)
+            .filter(|p| smelled(p.as_vec3() + 0.5))
+            .collect();
         let near = |r: &Vec3| food.iter().any(|p| r.distance(p.as_vec3() + 0.5) < SMELLS_FOOD);
         let rats: Vec<_> = rats.iter().copied().filter(near).collect();
         self.animals.raids = if food.is_empty() { Paths::default() } else { Paths::to_food(&self.world, &food, &rats) };
@@ -1175,6 +1181,14 @@ impl Sim {
             if self.finishes_piece(rat) {
                 self.lose_stored(Holder::Block(next));
                 self.block_noise(Sound::Dig, Block::Crate, next);
+            }
+            return Some(Vec3::ZERO);
+        }
+        if self.chests.get(&next).is_some_and(|c| c.food().is_some()) {
+            rat.turn_to(to);
+            if self.finishes_piece(rat) {
+                self.lose_from_chest(next);
+                self.block_noise(Sound::Dig, Block::Chest, next);
             }
             return Some(Vec3::ZERO);
         }

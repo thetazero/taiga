@@ -116,6 +116,8 @@ blocks! {
     Window = "rawhide window",
     /// To hang food and hides on, to dry or in smoke. That's in `Sim::crates` too.
     Rack = "rack",
+    /// Holds a few of many kinds of things. They're in `Sim::chests`.
+    Chest = "chest",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
@@ -507,7 +509,7 @@ impl Block {
 
     /// Whether things can be put in or on it.
     pub fn holds_things(self) -> bool {
-        matches!(self, Block::Crate | Block::Rack)
+        matches!(self, Block::Crate | Block::Rack | Block::Chest)
     }
 
     pub fn is_campfire(self) -> bool {
@@ -579,8 +581,8 @@ impl Block {
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, crates
-    /// and racks open, mounds in the open, and ice is clear. How much gets through a window is up to `light.rs`.
+    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds too low, what holds things
+    /// isn't a whole block, mounds in the open, and ice is clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
         let thin = self.is_dug_out() || self == Block::Stump || self.is_fence() || self.is_thin_log() || self.is_shed();
         self.is_solid() && !thin && self.bed().is_none() && !self.holds_things() && !self.is_ice()
