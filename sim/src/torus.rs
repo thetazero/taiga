@@ -256,6 +256,7 @@ impl Sim {
         let lodges = &mut ecology.lodges;
         lodges.turn(
             |p| p.moved(window),
+            |p| p.moved(window),
             |(x, z)| {
                 let p = IVec2::new(x, z).moved(window);
                 (p.x, p.y)

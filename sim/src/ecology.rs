@@ -10,7 +10,7 @@ use crate::forage::{self, Plant};
 use crate::geese;
 use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
-use crate::lodges::Lodges;
+use crate::lodges::{Lodges, Search};
 use crate::nests::{CLUTCH, HATCHES, Nest, SPOILS};
 use crate::noise::smoothstep;
 use crate::raptors;
@@ -22,6 +22,7 @@ use crate::{DAY, Land, Weather};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 /// Seconds between steps.
 const STEP: f64 = DAY / 32.0;
@@ -110,6 +111,8 @@ const WOODS_TIDBITS: f32 = 3.8;
 /// without being seen, in blocks.
 const STORED_FEAST: f32 = 1.1;
 const UNSEEN: f32 = 100.0;
+/// How likely a beaver without a lodge looks for a place for one in a step.
+const LOOKS_FOR_HOME: f32 = 0.125;
 
 const KINDS: usize = Kind::ALL.len();
 
@@ -426,6 +429,29 @@ impl Area {
     }
 }
 
+/// Where bears could sleep in caves, if that's within so far of a point.
+fn beds_near(land: &Land, at: Vec2, distance: f32) -> Vec<Vec2> {
+    let beds = land.dens_near(at, distance).into_iter().filter_map(|way| way.last().copied());
+    beds.map(|bed| Vec2::new(bed.x as f32 + 0.5, bed.z as f32 + 0.5)).collect()
+}
+
+/// What new land is like.
+struct Scouted {
+    area: Area,
+    /// Where bears there could sleep in caves, if that was looked for.
+    beds: Option<Vec<Vec2>>,
+}
+
+impl Scouted {
+    fn new(land: &Land, pos: AreaPos, find_beds: bool) -> Self {
+        let area = Area::new(land, pos);
+        // From its corners too.
+        let far = KNOWS_CAVE + AREA * std::f32::consts::FRAC_1_SQRT_2;
+        let beds = find_beds.then(|| beds_near(land, area.middle.xz(), far));
+        Self { area, beds }
+    }
+}
+
 /// How many of some kind there usually are of those that are there in summer, 0 to 1.
 fn present(kind: Kind, area: &Area, time: f64) -> f32 {
     if kind == Kind::Goose && !geese::winters_here(area.middle.xz()) { geese::share(time) } else { 1.0 }
@@ -483,6 +509,11 @@ pub struct Ecology {
     pub(crate) old_nests: Vec<IVec3>,
     /// Land that the player just came near.
     new: HashSet<AreaPos>,
+    /// What land is like that the player came near since the last step, and where they were when that was last looked
+    /// at. It's slow, so that's done in the background.
+    scouted: HashMap<AreaPos, Scouted>,
+    scouted_from: Option<AreaPos>,
+    scout: Option<JoinHandle<Vec<(AreaPos, Scouted)>>>,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
     /// Where geese that come back are about to land, near the player.
@@ -510,6 +541,9 @@ impl Ecology {
             nests: Vec::new(),
             old_nests: Vec::new(),
             new: HashSet::default(),
+            scouted: HashMap::default(),
+            scouted_from: None,
+            scout: None,
             last_id: 0,
             arriving: Vec::new(),
             open: true,
@@ -543,6 +577,7 @@ impl Ecology {
         }
         self.old_nests.iter_mut().for_each(|p| *p = cell(*p));
         self.new = std::mem::take(&mut self.new).into_iter().map(&area).collect();
+        self.forget_scouted();
         for (pos, mut a) in std::mem::take(&mut self.areas) {
             let to = area(pos);
             a.middle += Vec3::new((to.0 - pos.0) as f32, 0.0, (to.1 - pos.1) as f32) * AREA;
@@ -597,6 +632,8 @@ impl Ecology {
         let middle = |v: i32| (v * SIZE + SIZE / 2) as f32;
         let changed: HashSet<_> = edits.iter().map(|pos| area_of(Vec2::new(middle(pos.x), middle(pos.z)))).collect();
         for pos in changed {
+            // It's left for the next step.
+            self.scouted.remove(&pos);
             if let Some(area) = self.areas.get_mut(&pos) {
                 *area = area.changed(&self.land, pos);
             }
@@ -608,12 +645,51 @@ impl Ecology {
         self.time.is_none_or(|last| time < last || time >= last + STEP)
     }
 
+    /// Areas around one that have no animals yet.
+    fn unknown(&self, (x, z): AreaPos) -> impl Iterator<Item = AreaPos> {
+        let within = (-KNOWN..=KNOWN).flat_map(|dx| (-KNOWN..=KNOWN).map(move |dz| (dx, dz)));
+        let within = within.filter(|(dx, dz)| dx * dx + dz * dz <= KNOWN * KNOWN).map(move |(dx, dz)| (x + dx, z + dz));
+        within.filter(|pos| !self.areas.contains_key(pos))
+    }
+
+    /// Do a bit of what's slow, every tick, so that it isn't all in one.
+    pub(crate) fn prepare(&mut self, player: Vec2, time: f64) {
+        self.lodges.search(&self.land, time, player);
+        let here = area_of(player);
+        // At first, it's all needed at once.
+        if self.areas.is_empty() {
+            return;
+        }
+        if let Some(scout) = self.scout.take_if(|s| s.is_finished()) {
+            self.scouted.extend(scout.join().expect("looking at land doesn't panic"));
+        }
+        if self.scout.is_none() && self.scouted_from != Some(here) {
+            self.scouted_from = Some(here);
+            let new: Vec<_> = self.unknown(here).filter(|pos| !self.scouted.contains_key(pos)).collect();
+            if !new.is_empty() {
+                let (land, winter) = (self.land.clone(), season(time) == Season::Winter);
+                let scout = move || new.into_iter().map(|pos| (pos, Scouted::new(&land, pos, winter))).collect();
+                self.scout = Some(std::thread::spawn(scout));
+            }
+        }
+    }
+
+    fn forget_scouted(&mut self) {
+        self.scouted.clear();
+        self.scouted_from = None;
+        self.scout = None;
+    }
+
     /// Give land around the player its animals, if it's new.
     fn discover(&mut self, player: Vec2, time: f64) {
-        let (x, z) = area_of(player);
-        let within = (-KNOWN..=KNOWN).flat_map(|dx| (-KNOWN..=KNOWN).map(move |dz| (dx, dz)));
-        let within = within.filter(|(dx, dz)| dx * dx + dz * dz <= KNOWN * KNOWN).map(|(dx, dz)| (x + dx, z + dz));
-        let new: Vec<_> = within.filter(|pos| !self.areas.contains_key(pos)).collect();
+        let here = area_of(player);
+        let mut scouted = std::mem::take(&mut self.scouted);
+        self.scouted_from = None;
+        let mut new: Vec<_> = self.unknown(here).collect();
+        // What wasn't scouted yet is far off, and left for the next step.
+        if self.areas.contains_key(&here) {
+            new.retain(|pos| scouted.contains_key(pos));
+        }
         if new.is_empty() {
             return;
         }
@@ -629,7 +705,8 @@ impl Ecology {
             self.add_to_rivers(found, time);
         }
         for pos in new {
-            let mut area = Area::new(&self.land, pos);
+            let Scouted { mut area, beds } =
+                scouted.remove(&pos).unwrap_or_else(|| Scouted::new(&self.land, pos, false));
             area.snow = past.cover(area.middle);
             area.trees.eat(area.trees.grow * (1.0 - left));
             let suits = Kind::ALL.map(|kind| area.suits(kind) * present(kind, &area, time));
@@ -657,7 +734,7 @@ impl Ecology {
                             self.nest_already(time);
                         }
                         if kind == Kind::Bear && hibernating && lives_at(&self.land, kind, at) {
-                            self.move_into_cave(self.roamers.len() - 1);
+                            self.move_into_cave(self.roamers.len() - 1, beds.clone());
                         }
                     }
                 }
@@ -681,29 +758,35 @@ impl Ecology {
         self.nests.push(nest);
     }
 
-    /// Let a bear that hibernates be in a cave, if there's one near without another bear.
-    fn move_into_cave(&mut self, i: usize) {
+    /// Let a bear that hibernates be in a cave, if there's one near without another bear. `beds` is where it could be, if
+    /// that's known.
+    fn move_into_cave(&mut self, i: usize, beds: Option<Vec<Vec2>>) {
         let pos = self.roamers[i].pos;
+        let mut beds = beds.unwrap_or_else(|| beds_near(&self.land, pos, KNOWS_CAVE));
         let sleeping = |p: Vec2| {
             let mut bears = self.roamers.iter().filter(|r| r.kind == Kind::Bear && r.hibernating);
             bears.any(|r| r.pos.distance(p) < 2.0)
         };
-        let beds = self.land.dens_near(pos, KNOWS_CAVE).into_iter().filter_map(|way| way.last().copied());
-        let beds = beds.map(|bed| Vec2::new(bed.x as f32 + 0.5, bed.z as f32 + 0.5));
+        beds.retain(|bed| bed.distance(pos) < KNOWS_CAVE);
+        beds.sort_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)));
         let bed = beds.into_iter().find(|&bed| !sleeping(bed) && self.areas.contains_key(&area_of(bed)));
         self.roamers[i].pos = bed.unwrap_or(pos);
     }
 
-    /// Beavers get lodges, if they have none.
+    /// Beavers without lodges look for places for them: those on new land, and now and then one of the others.
     fn settle_beavers(&mut self, player: Vec2, time: f64) {
         let new = std::mem::take(&mut self.new);
         let beavers = self.roamers.iter().filter(|r| r.kind == Kind::Beaver);
-        let homeless: Vec<_> = beavers
-            .filter(|r| self.lodges.home(r.pos).is_none())
-            .map(|r| (r.pos, new.contains(&area_of(r.pos))))
-            .collect();
-        self.lodges.found(&self.land, time, &homeless, player);
-        self.lodges.known = true;
+        let homeless = beavers.filter(|r| self.lodges.home(r.pos).is_none());
+        let mut searches: Vec<_> = homeless.map(|r| Search::new(r.pos, new.contains(&area_of(r.pos)))).collect();
+        if self.lodges.known {
+            let busy = !self.lodges.searches.is_empty();
+            searches.retain(|s| s.old || (!busy && self.random.next() < LOOKS_FOR_HOME));
+            self.lodges.searches.extend(searches);
+        } else {
+            self.lodges.search_all(&self.land, time, searches, player);
+            self.lodges.known = true;
+        }
         self.count_residents();
     }
 
@@ -827,7 +910,7 @@ impl Ecology {
             r.hibernating = if was { winter && r.food > EMPTY } else { starts && r.food >= hibernation.fat };
             // Those near the player walk there, and the young are with their mother.
             if r.kind == Kind::Bear && r.life.mother == 0 && r.hibernating && !was && r.near.is_none() {
-                self.move_into_cave(i);
+                self.move_into_cave(i, None);
             }
         }
     }

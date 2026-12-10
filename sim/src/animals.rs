@@ -1587,6 +1587,7 @@ impl Sim {
                 false
             });
         }
+        self.animals.ecology.prepare(player, self.time);
         if self.ticks.is_multiple_of(COMES_TICKS) {
             self.tick_lodges();
         }
