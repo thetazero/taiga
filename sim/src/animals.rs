@@ -374,6 +374,8 @@ pub struct Animal {
     pub life: Life,
     /// Where its mother is, if she's near too.
     pub(crate) mother_at: Option<Vec3>,
+    /// Whether it's on its way to her, or a goose to others.
+    pub(crate) following: bool,
     /// And her burrow.
     pub(crate) mother_home: Option<IVec3>,
     /// The start of its burrow. If it's asleep and has one, it's in there.
@@ -467,6 +469,7 @@ impl Animal {
             hibernating: false,
             life: Life::default(),
             mother_at: None,
+            following: false,
             mother_home: None,
             home: None,
             until_home: 0.0,
@@ -818,6 +821,18 @@ impl Animals {
         (distance <= from.distance(to)).then_some(i)
     }
 
+    /// Take a goose that's between two points out of its flock, to be hit like any other.
+    pub(crate) fn single_out(&mut self, from: Vec3, to: Vec3) {
+        let (direction, far) = ((to - from).normalize_or_zero(), from.distance(to));
+        let is_hit = |g: &Animal| g.body().hit(from, direction).is_some_and(|d| d <= far);
+        for flock in &mut self.flocks {
+            if let Some(i) = flock.geese.iter().position(is_hit) {
+                self.all.push(flock.geese.remove(i));
+                return;
+            }
+        }
+    }
+
     pub(crate) fn overlap(&self, cell: IVec3) -> bool {
         self.living().any(|a| a.body().overlaps(cell))
     }
@@ -1020,7 +1035,8 @@ impl Sim {
 
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
         let eats_crops = animal.kind.eats(Food::Crops);
-        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0 && eats_crops);
+        let wants_crops = eats_crops && animal.food < appetite(animal.kind, self.time);
+        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0 && wants_crops);
         let player = self.player.pos;
         let hears = animal.hears();
         let noise = hears * noise * animal.kind.wary();
@@ -1642,6 +1658,10 @@ impl Sim {
         let Roamer { kind, food, health, hibernating, life, .. } = *r;
         let mut animal =
             Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..Animal::at(kind, pos) };
+        // Big ones don't fit everywhere.
+        if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
+            return false;
+        }
         // It's been in its burrow for a while.
         let tired = kind.sleeps(self.hour(), animal.habit) && food > RESTLESS;
         if kind.sleeps_in_burrow(hibernating)

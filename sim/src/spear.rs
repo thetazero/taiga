@@ -68,6 +68,7 @@ impl Sim {
         for _ in 0..STEPS {
             let from = drop.pos;
             let to = from + drop.velocity * TICK / STEPS as f32;
+            self.animals.single_out(from, to);
             if let Some(i) = self.animals.hit_between(from, to) {
                 let is_arrow = drop.item == Item::Arrow;
                 let damage = if is_arrow { arrow_damage(drop.velocity) } else { DAMAGE * drop.item.sharpness() };
