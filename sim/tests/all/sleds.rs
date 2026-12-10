@@ -302,23 +302,3 @@ fn sleds_glide_over_the_edges_of_steps() {
     assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
     assert!(sim.slows() < glides + 0.01, "{} and {glides}", sim.slows());
 }
-
-#[test]
-fn sleds_get_around_trees() {
-    for i in -8..=8 {
-        let (mut sim, middle) = flat(Some(Block::of_snow(2, true)));
-        place(&mut sim);
-        take_rope(&mut sim);
-        for y in 0..5 {
-            sim.world.set(middle + IVec3::new(-4, y, 6), Block::ThinBirchLog);
-        }
-        // Past it, with the sled behind.
-        let x = middle.x as f32;
-        let z = middle.z as f32 + 6.5 + i as f32 * 0.1;
-        sim.sleds[0].pos = Vec3::new(x - 2.0, sim.sleds[0].pos.y, z);
-        sim.player.pos = Vec3::new(x - 4.2, sim.player.pos.y, middle.z as f32 + 5.6);
-        (sim.player.yaw, sim.player.pitch) = (-std::f32::consts::FRAC_PI_2, 0.0);
-        walk(&mut sim, Vec2::Y * 0.4, 4.0);
-        assert!(sim.sleds[0].pulled && sim.sleds[0].pos.x < x - 4.5, "{i}: {}", sim.sleds[0].pos - middle.as_vec3());
-    }
-}

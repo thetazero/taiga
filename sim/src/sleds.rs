@@ -68,8 +68,6 @@ pub struct Sled {
     pub(crate) rise: f32,
     /// How far over that the snow holds it, which feet would sink into.
     pub(crate) lift: f32,
-    /// Which side it gets around things on: 1 or -1. Or else it would go back and forth.
-    pub(crate) side: f32,
 }
 
 /// What of a sled is pointed at.
@@ -92,7 +90,6 @@ impl Sled {
             on_ground: false,
             rise: 0.0,
             lift: 0.0,
-            side: 1.0,
         }
     }
 
@@ -257,15 +254,10 @@ impl Sled {
 
     /// Move across the ground. `around` is whether to get around what's in the way.
     fn go(&mut self, world: &World, by: Vec3, around: bool) {
-        let turns = [0.0, 0.8, 1.4, -0.8, -1.4].map(|turn| turn * self.side);
-        let turns = &turns[..if around { turns.len() } else { 1 }];
+        let turns: &[f32] = if around { &[0.0, 0.8, -0.8, 1.4, -1.4] } else { &[0.0] };
         let slid = |turn: f32| self.slid(world, Quat::from_rotation_y(turn) * by);
-        let is_far = |p: Vec3| (p - self.pos).with_y(0.0).length() > 0.5 * by.length();
-        let way = turns.iter().map(|&turn| (turn, slid(turn))).find(|&(_, p)| is_far(p));
-        let (turn, to) = way.unwrap_or_else(|| (0.0, slid(0.0)));
-        if turn != 0.0 {
-            self.side = turn.signum();
-        }
+        let is_far = |p: &Vec3| (*p - self.pos).with_y(0.0).length() > 0.5 * by.length();
+        let to = turns.iter().map(|&turn| slid(turn)).find(is_far).unwrap_or_else(|| slid(0.0));
         self.rise += (to.y - self.pos.y).max(0.0);
         self.pos = to;
     }
