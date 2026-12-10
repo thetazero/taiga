@@ -221,9 +221,16 @@ fn hills(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
         let range = range * (1.0 - 0.5 * smoothstep(8.0, 50.0, sunk(z)));
         height += range * (25.0 + 150.0 * ridge * ridge);
     }
+    // The higher, the less steep, or the world's top would cut off peaks.
+    let over = (height - HIGH).max(0.0);
+    height = height.min(HIGH) + over * PEAKS / (PEAKS + over);
     // Only lakes are as low as lakes.
     height.max(0.5 + 0.1 * height.max(0.0))
 }
+
+/// From how high over the lakes on mountains flatten out, and how much higher than that they get at the very most.
+const HIGH: f32 = 130.0;
+const PEAKS: f32 = 53.0;
 
 fn smooth_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     let sunk = sunk(z);

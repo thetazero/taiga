@@ -494,7 +494,13 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
         }
         let lit = if out == IVec3::Y && height < 1.0 { p } else { next };
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
-            corner_light(blocks, lit, out, right * r, up * u).times(face_light).vertex(
+            let mut light = corner_light(blocks, lit, out, right * r, up * u);
+            if lit == p && !blocks.get(next).blocks_light() {
+                // The higher it is, the less what's beside it rises above it and shades it.
+                let over = corner_light(blocks, next, out, right * r, up * u);
+                light.shade += (over.shade - light.shade) * height;
+            }
+            light.times(face_light).vertex(
                 center + half * (out + right * r + up * u).as_vec3(),
                 [pixels(r > 0), pixels(u < 0), textures::layer(block, out.y)],
             )

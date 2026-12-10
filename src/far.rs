@@ -24,9 +24,13 @@ const COARSEST_LEVEL: u32 = 3;
 const SPLIT: f32 = 1.5;
 /// Deep water freezes later: these are told apart, in blocks.
 pub const DEPTHS: [i32; 3] = [1, 4, 8];
+/// The shader knows this too.
+const WATER_SIDE: u8 = 4;
 const THREADS: usize = 4;
 /// Few enough that the nearest tiles still come first when the player moves.
 const MAX_PENDING: usize = 8;
+/// How far it is across an outcrop of rock salt to ordinary ground, at most.
+const SALT_WIDTH: i32 = 7;
 /// Uploading a lot at once would be felt.
 const UPLOADS_PER_FRAME: usize = 2;
 
@@ -34,7 +38,7 @@ const UPLOADS_PER_FRAME: usize = 2;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    /// sRGB, and for water, which of `DEPTHS` it's like, or for land, from 128 up to 255 for the more snow stays on it.
+    /// sRGB, and for water, which of `DEPTHS` it's like, with `WATER_SIDE` added where it steps down, or for land, from 128 up to 255 for the more snow stays on it.
     /// Some of the values for trees also say that they turn in autumn: see the shader.
     pub color: [u8; 4],
 }
@@ -292,7 +296,11 @@ fn mesh(land: &Land, tile: TilePos) -> Vec<Vertex> {
                 // Not its full height, because it fills the cell.
                 return Cell { top: (tree.y + 1) as f32 + tree.height as f32 * 0.75, color };
             }
-            let (y, block) = land.top(x, z);
+            let (mut y, mut block) = land.top(x, z);
+            if !fine && block == Block::RockSalt {
+                // It sticks out of the ground, and would look as wide as the cell. So show what's beside it.
+                (y, block) = land.top(x + SALT_WIDTH, z);
+            }
             let level = land.level(x, z);
             if y < level {
                 Cell { top: level as f32 + 0.875, color: water(level - y, block) }
@@ -410,7 +418,9 @@ fn add_face(out: &mut Vec<Vertex>, face: usize, min: Vec3, max: Vec3, color: [u8
     let (dir, right, up, light) = FACES[face];
     let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
     let mut color = shaded(color, light);
-    if dir != IVec3::Y && color[3] >= 128 {
+    if dir != IVec3::Y && color[3] < 128 {
+        color[3] += WATER_SIDE;
+    } else if dir != IVec3::Y {
         // Snow hardly stays on the sides of trees; those of the ground are only steps in a slope.
         color[3] = match color[3] {
             255 => 220,
