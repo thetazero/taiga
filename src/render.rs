@@ -7,9 +7,11 @@ use crate::far::{self, Far};
 use crate::flakes;
 use crate::flames;
 use crate::flow::{self, Flow};
+use crate::globe;
 use crate::hud;
 use crate::light::{self, Lights};
 use crate::map::{self, Cartographer};
+use crate::menu::Menu;
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::rain;
 use crate::settings::Settings;
@@ -44,6 +46,8 @@ const STORM_DARKENS: f32 = 0.2;
 const RAIN_VEIL: f32 = 0.4;
 /// Seconds until the ripples on water repeat. The shader knows this too.
 const RIPPLE_PERIOD: f64 = 64.0;
+/// What's behind a whole world.
+const SPACE: wgpu::Color = wgpu::Color { r: 0.004, g: 0.006, b: 0.011, a: 1.0 };
 const MESH_THREADS: usize = 4;
 const MAX_MESHING: usize = 24;
 /// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
@@ -326,6 +330,7 @@ pub struct Renderer {
     far_pipeline: wgpu::RenderPipeline,
     cold_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
+    globe_pipeline: wgpu::RenderPipeline,
     /// The same for every chunk: two triangles per four vertices.
     indices: wgpu::Buffer,
     /// How many faces `indices` is enough for.
@@ -410,6 +415,7 @@ impl Renderer {
             far_pipeline: pipelines.make(Kind::Far),
             cold_pipeline: pipelines.make(Kind::Cold),
             hud_pipeline: pipelines.make(Kind::Hud),
+            globe_pipeline: pipelines.make(Kind::Globe),
             indices: face_indices(&device, index_faces),
             index_faces,
             chunks: HashMap::new(),
@@ -800,6 +806,64 @@ impl Renderer {
     }
 }
 
+impl Renderer {
+    /// Draw a page of the menu that shows a whole world, instead of what's in one. Until `change_world`, the map isn't
+    /// to be drawn anymore.
+    pub fn draw_globe(&mut self, target: &wgpu::TextureView, menu: &mut Menu) {
+        let mut hud = hud::Painter::new(self.size);
+        menu.paint(&mut hud);
+        let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud.out);
+        let Some(globe) = &mut menu.globe else { return };
+        if let Some(pixels) = globe.drawn_anew() {
+            write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
+        }
+        let (view_proj, eye, sun) = globe.view(self.size.0 as f32 / self.size.1 as f32);
+        let globals = Globals { view_proj, eye, sun: sun.extend(0.0), ..bytemuck::Zeroable::zeroed() };
+        self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.color,
+                    depth_slice: None,
+                    resolve_target: Some(target),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(SPACE), store: wgpu::StoreOp::Discard },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            if globe.is_drawn() {
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_pipeline(&self.globe_pipeline);
+                pass.draw(0..6 * globe::GRID.0 * globe::GRID.1, 0..1);
+            }
+        }
+        if let Some(faces) = hud {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, &self.depth_bind_group, &[]);
+            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_pipeline(&self.hud_pipeline);
+            pass.set_vertex_buffer(0, faces.vertices.slice(..));
+            pass.draw_indexed(0..faces.count * 6, 0, 0..1);
+        }
+        self.queue.submit([encoder.finish()]);
+    }
+}
+
 /// Put faces on the GPU, with enough `indices` to draw them.
 fn upload<V: bytemuck::NoUninit>(
     device: &wgpu::Device,
@@ -1123,6 +1187,8 @@ enum Kind {
     Far,
     Cold,
     Hud,
+    /// A whole world.
+    Globe,
 }
 
 struct Pipelines<'a> {
@@ -1165,6 +1231,7 @@ impl<'a> Pipelines<'a> {
             Kind::Sky => ("sky_vertex", "sky_fragment"),
             Kind::Cold => ("cold_vertex", "cold_fragment"),
             Kind::Hud => ("hud_vertex", "hud_fragment"),
+            Kind::Globe => ("globe_vertex", "globe_fragment"),
         };
         let (array_stride, attributes): (_, &[wgpu::VertexAttribute]) = match kind {
             Kind::Far => (size_of::<far::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4]),
@@ -1180,7 +1247,7 @@ impl<'a> Pipelines<'a> {
         });
         // Straight onto the finished picture.
         let on_top = matches!(kind, Kind::Cold | Kind::Hud);
-        let opaque = matches!(kind, Kind::Solid | Kind::Held | Kind::Far);
+        let opaque = matches!(kind, Kind::Solid | Kind::Held | Kind::Far | Kind::Globe);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(if matches!(kind, Kind::Water | Kind::Flame | Kind::Hud) {
@@ -1192,7 +1259,11 @@ impl<'a> Pipelines<'a> {
                 module: &self.shader,
                 entry_point: Some(vertex),
                 compilation_options: Default::default(),
-                buffers: if matches!(kind, Kind::Sky | Kind::Cold) { &[] } else { std::slice::from_ref(&vertices) },
+                buffers: if matches!(kind, Kind::Sky | Kind::Cold | Kind::Globe) {
+                    &[]
+                } else {
+                    std::slice::from_ref(&vertices)
+                },
             },
             primitive: wgpu::PrimitiveState {
                 // The water's surface is seen from below too.

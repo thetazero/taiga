@@ -40,6 +40,13 @@ pub fn list(folder: &Path) -> Vec<Saved> {
     worlds
 }
 
+/// A seed for a new world.
+pub fn new_seed() -> u32 {
+    use std::hash::{BuildHasher, RandomState};
+    // Each `RandomState` is different.
+    RandomState::new().hash_one(0) as u32
+}
+
 /// Where to save a new world: a name that isn't taken.
 pub fn unused(folder: &Path) -> PathBuf {
     let mut paths = (1..).map(|n| folder.join(format!("World {n}.txt")));

@@ -3,7 +3,7 @@
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
-use crate::item::{Item, LIT_TORCH, TORCH};
+use crate::item::{ICE, Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
 use crate::noise::hash;
 use crate::shape::Part;
@@ -139,6 +139,7 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
         Block::Stone => (30.0, Some((Item::Pick, 5.0))),
         Block::Ice => (3.0, Some((Item::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Item::Pick, 2.0))),
+        _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Item::Pick, 0.25 * f32::from(layers)))),
         Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
         Block::Mill => (1.5, Some((Item::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
@@ -163,7 +164,9 @@ fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air => vec![],
+        // How thick ice on water is, `gather` knows.
         _ if block.is_water() || block.is_ice() => vec![],
+        _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],
         // It's dropped by `drop_torch`, which knows how much of it is left.
         _ if block.torch().is_some() => vec![],
         // Wild barley is some of the grass that's going to seed.
@@ -574,8 +577,8 @@ impl Sim {
             _ => self.world.left_without(pos),
         };
         if block.is_ice() {
-            self.world.break_ice(pos);
-            return given;
+            let count = self.world.mine_ice(pos).into();
+            return vec![(ICE, Batch { rot: 0.0, count })];
         }
         self.world.set(pos, left);
         self.fires.remove(&pos);
@@ -833,6 +836,9 @@ impl Sim {
         if block == Block::Snow1 {
             return self.place_layer(self.place_at(target));
         }
+        if Item::Block(block) == ICE {
+            return self.place_ice(target);
+        }
         let blocks = self.placed(block, target);
         let Some(&(pos, placed)) = blocks.first() else { return };
         if self.inventory.take(Item::Block(block), 1) {
@@ -848,6 +854,43 @@ impl Sim {
             }
             self.block_noise(Sound::Place, placed, pos);
         }
+    }
+
+    /// Where ice would be put, and the block there would be: as much as there's room for, or as there is. In water, it
+    /// floats up from there.
+    fn placed_ice(&self, target: Target) -> Option<(IVec3, Block)> {
+        let has = self.inventory.count(ICE).min(8) as u8;
+        let Target { pos, front } = self.place_at(target);
+        let layers = |p: IVec3| self.world.at(p).filter(|b| b.is_low_ice()).and_then(Block::ice_layers);
+        if let Some((p, lying)) = [pos, front].into_iter().find_map(|p| Some((p, layers(p)?))) {
+            let block = Block::of_ice(lying + has.min(8 - lying));
+            return (!self.is_occupied(p, block)).then_some((p, block));
+        }
+        let &(p, _) = self.placed(Block::IceLayer1, target).first()?;
+        if self.world.at(p).is_some_and(Block::is_water) && self.is_occupied(self.world.floats_to(p).0, Block::IceBlock)
+        {
+            return None;
+        }
+        Some((p, Block::of_ice(has)))
+    }
+
+    fn place_ice(&mut self, target: Target) {
+        let Some((p, block)) = self.placed_ice(target) else { return };
+        let before = self.world.at(p).unwrap_or_default();
+        let layers = block.ice_layers().unwrap_or(0);
+        let added = layers - before.ice_layers().unwrap_or(0);
+        if added == 0 || !self.inventory.take(ICE, added.into()) {
+            return;
+        }
+        if before.is_water() {
+            self.world.float_ice(p, layers);
+        } else {
+            self.world.set(p, block);
+            if before.ice_layers().is_none() {
+                self.chill(p);
+            }
+        }
+        self.block_noise(Sound::Place, block, p);
     }
 
     /// The blocks there would be if one is placed, if it can be.
@@ -960,7 +1003,12 @@ impl Sim {
         if matches!(Item::Block(block), TORCH | LIT_TORCH) || block == Block::Snow1 {
             return Vec::new();
         }
-        let mut blocks = self.placed(block, target);
+        let in_water = |p: IVec3| self.world.at(p).is_some_and(Block::is_water);
+        let mut blocks = match Item::Block(block) {
+            // It floats.
+            ICE => self.placed_ice(target).filter(|b| !in_water(b.0)).into_iter().collect(),
+            _ => self.placed(block, target),
+        };
         blocks.retain(|b| b.1.bearing().is_some());
         blocks
     }

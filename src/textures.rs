@@ -389,6 +389,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::ThinIce => ThinIce,
         Block::Ice => Ice,
         Block::ThickIce => ThickIce,
+        block if block.ice_layers().is_some() => ThickIce,
         Block::Stone | Block::Mill => Stone,
         Block::Gravel => Gravel,
         Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,

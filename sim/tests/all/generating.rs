@@ -412,3 +412,12 @@ fn berries_grow_in_rich_patches() {
     assert!((0.0008..0.003).contains(&share), "{share}");
     assert!(richest * 10 > all * 6 && richest < all, "{richest} of {all}");
 }
+
+#[test]
+fn a_glimpse_is_about_right() {
+    let places = (0..8).flat_map(|x| (0..8).map(move |z| (x * 60, z * 60)));
+    let close = |&(x, z): &(i32, i32)| (generate::glimpse(1, x, z).height - ground(1, x, z) as f32).abs() < 4.0;
+    assert!(places.filter(close).count() > 64 * 3 / 4);
+    let around = taiga_sim::torus::AROUND;
+    assert_eq!(generate::glimpse(1, 100, -200), generate::glimpse(1, 100 + around, -200 - around));
+}

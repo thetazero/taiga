@@ -108,7 +108,7 @@ pub const DAY: f64 = 16.0 * 60.0;
 pub const FADES: f32 = 30.0;
 pub const COALS: f32 = 60.0;
 /// The time of day the player starts.
-const MORNING: f64 = 10.0 / 24.0 * DAY;
+pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
 const HEAT_TICKS: u32 = 15;
 
@@ -314,6 +314,7 @@ impl Sim {
             let fires = self.fires.keys().copied();
             self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
             self.warm_water();
+            self.melt_ice();
             for &fire in self.fires.keys() {
                 self.world.melt_near(fire, self.ticks / HEAT_TICKS);
             }
