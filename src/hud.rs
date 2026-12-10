@@ -83,9 +83,12 @@ pub struct Painter {
     pub size: Vec2,
 }
 
+/// The smallest window that everything fits in, in units.
+pub const SMALLEST: (u32, u32) = (560, 400);
+
 /// Pixels to a unit, in a window of this size.
 pub fn scale((width, height): (u32, u32)) -> f32 {
-    (height as f32 / 400.0).floor().min((width as f32 / 560.0).floor()).max(1.0)
+    (height / SMALLEST.1).min(width / SMALLEST.0).max(1) as f32
 }
 
 impl Painter {
@@ -437,6 +440,11 @@ fn red_edges(ui: &mut Painter, pain: f32) {
     }
 }
 
+/// How far right and up the vitals and the pelts reach, with a gap, from the bottom left.
+pub const VITALS: Vec2 = Vec2::new(148.0, 84.0);
+/// How far down the time reaches, with a gap.
+pub const TIME: f32 = 41.0;
+
 /// How much the player's clothes insulate: a row of pelts above the vitals, which the best clothes fill.
 fn pelts(ui: &mut Painter, sim: &Sim) {
     let count = 9;
@@ -523,6 +531,8 @@ pub const PANEL: Color = [14, 18, 22, 252];
 pub const CELL: Color = [34, 38, 43, 255];
 /// What's pointed at.
 pub const POINTED_AT: Color = [70, 80, 60, 255];
+/// How far the panel of clothes sticks out below them.
+const CLOTHES_EDGE: f32 = 6.0;
 /// How far the panel of slots above the hotbar sticks out over them.
 pub const PANEL_TOP: f32 = 18.0;
 
@@ -557,8 +567,8 @@ impl Layout {
         }
         if i >= CLOTHES_FROM {
             // Clear of the vitals too.
-            let up = (ALL_SLOTS - i) as f32 * SLOT;
-            return Vec2::new(left - off_hand - 4.0, hotbar - 40.0 - up);
+            let up = (ALL_SLOTS - i) as f32 * SLOT + CLOTHES_EDGE;
+            return Vec2::new(left - off_hand - 4.0, self.size.y - VITALS.y - up);
         }
         let top = match i / HOTBAR {
             0 => hotbar,
@@ -697,10 +707,10 @@ pub fn amount(ui: &mut Painter, at: Vec2, count: u32, color: Color) {
     ui.text(x, at.y, &text, color);
 }
 
-/// The name of what's in a slot, above it.
+/// The name of what's in a slot, above it, but clear of the vitals.
 pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
     let width = name.len() as f32 * LETTER;
-    let x = (slot.x + SLOT / 2.0 - width / 2.0).round().min(ui.size.x - width - 6.0);
+    let x = (slot.x + SLOT / 2.0 - width / 2.0).round().min(ui.size.x - width - 6.0).max(VITALS.x);
     ui.rect(x - 3.0, slot.y - 15.0, width + 6.0, 12.0, SHADE);
     ui.text(x, slot.y - 13.0, name, WHITE);
 }
@@ -821,6 +831,15 @@ fn clothes(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_inventory_does_not_cover_the_vitals() {
+        for size in [SMALLEST, (1280, 800), (1920, 1200)] {
+            let layout = Layout::new(size);
+            let bottom = layout.slot(ALL_SLOTS - 1).y + SLOT + CLOTHES_EDGE;
+            assert!(bottom <= layout.size.y - VITALS.y && layout.slot(OFF_HAND).x >= VITALS.x, "{size:?}");
+        }
+    }
 
     #[test]
     fn the_cursor_finds_what_is_drawn() {
