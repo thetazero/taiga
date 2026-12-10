@@ -3,7 +3,7 @@ use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, add_kind, lake, wait};
 use glam::IVec3;
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
-use taiga_sim::{Block, Cure, Input, Item, Meat, RECIPES, Sim};
+use taiga_sim::{Block, Cure, Input, Item, Meat, OFF_HAND, RECIPES, Sim};
 
 /// On a lake, with a rod, this bait, and a school of fish, about where it's cast.
 fn fishing(time: f64, bait: Item) -> (Sim, IVec3) {
@@ -136,6 +136,22 @@ fn nothing_bites_without_fish_that_are_awake() {
     wait(&mut sim, 5);
     click(&mut sim);
     assert!(!bites(&mut sim, 20, quietly));
+}
+
+#[test]
+fn a_meal_is_not_wasted_as_bait() {
+    let roast = Item::Meat(Meat::Game, Cure::Roast);
+    let (mut sim, _) = fishing(DAYTIME, roast);
+    sim.inventory.add(Item::Berries, 1);
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert_eq!((sim.inventory.count(roast), sim.inventory.count(Item::Berries)), (2, 0));
+    // Unless it's in the other hand.
+    let (mut sim, _) = fishing(DAYTIME, roast);
+    sim.inventory.add(Item::Berries, 1);
+    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == roast)).unwrap();
+    sim.inventory.swap(slot, OFF_HAND);
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert_eq!((sim.inventory.count(roast), sim.inventory.count(Item::Berries)), (1, 1));
 }
 
 #[test]
