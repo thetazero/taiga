@@ -83,3 +83,27 @@ pub fn eyes() -> Vec<Vertex> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flicker;
+
+    #[test]
+    fn the_player_does_not_flicker() {
+        let sets = [
+            [Item::LeatherHat, Item::LeatherCoat, Item::LeatherTrousers, Item::LeatherBoots],
+            [Item::FurHat, Item::FurCoat, Item::FurTrousers, Item::FurBoots],
+        ];
+        for (worn, set) in (0..16).flat_map(|worn| sets.map(|set| (worn, set))) {
+            let mut inventory = Inventory::default();
+            for item in (0..4).filter(|i| worn >> i & 1 > 0).map(|i| set[i]) {
+                inventory.add(item, 1);
+                inventory.send_across(0);
+                assert!(inventory.wears(item));
+            }
+            let found = flicker::find(&faces(&inventory), vec![]);
+            assert!(found.is_empty(), "{worn:b} of {set:?}: {found:?}");
+        }
+    }
+}

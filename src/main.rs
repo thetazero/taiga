@@ -16,6 +16,8 @@ mod figure;
 mod fishing;
 mod flakes;
 mod flames;
+#[cfg(test)]
+mod flicker;
 mod flow;
 mod globe;
 mod hand;

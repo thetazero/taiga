@@ -28,7 +28,8 @@ pub fn paint(out: &mut Vec<Vertex>, lit: Lit, drawn: f32, place: impl Fn(Vec3) -
         for i in 0..last {
             add_rod(out, lit, at(i, side), at(i + 1, side), 0.026 - 0.005 * i as f32, wood, &place);
         }
-        add_rod(out, lit, at(last, side), string, 0.005, LINEN, &place);
+        // Not quite as thick as each other, or they'd flicker where they meet.
+        add_rod(out, lit, at(last, side), string, 0.005 + 0.0006 * side, LINEN, &place);
     }
     let grip = Vec3::new(0.032, 0.08, 0.032);
     add_box(out, -grip, grip, wrap, lit, &place);
@@ -60,4 +61,20 @@ fn add_rod(out: &mut Vec<Vertex>, lit: Lit, a: Vec3, b: Vec3, thick: f32, layer:
     let turn = Quat::from_rotation_arc(Vec3::Y, (b - a).normalize_or(Vec3::Y));
     let half = Vec3::new(thick, a.distance(b) / 2.0, thick);
     add_box(out, -half, half, layer, lit, |p| place((a + b) / 2.0 + turn * p));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flicker;
+
+    #[test]
+    fn does_not_flicker() {
+        let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
+        for drawn in [0.0, 0.3, 0.7, 1.0] {
+            let mut out = Vec::new();
+            paint(&mut out, lit, drawn, |p| p);
+            assert_eq!(flicker::find(&out, vec![]), [], "{drawn} drawn");
+        }
+    }
 }

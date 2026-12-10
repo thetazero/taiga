@@ -84,7 +84,11 @@ pub fn in_snow(mut parts: Vec<Part>, layers: u8) -> Vec<Part> {
         }
         let top = f32::from(layers) / 8.0;
         parts.retain(|part| part.max.y > top);
-        parts.push(Part::new(Vec3::ZERO, Vec3::new(1.0, top, 1.0)));
+        let snow = Part::new(Vec3::ZERO, Vec3::new(1.0, top, 1.0));
+        // Unless it's all inside of something, like low ice.
+        if !parts.iter().any(|part| part.around(snow) == Part { capped: false, ..*part }) {
+            parts.push(snow);
+        }
     }
     parts
 }
@@ -275,7 +279,8 @@ fn rack(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let along_x = is_rack_along_x(next);
     // Not quite at the edge, where the sides of snow are.
     let posts = [0.005, 0.895].map(|x| (Vec3::new(x, 0.0, 0.44), Vec3::new(x + 0.1, 0.97, 0.56), false));
-    let bar = (Vec3::new(0.005, BAR, 0.46), Vec3::new(0.995, BAR + 0.08, 0.54), true);
+    // Its ends are inside of the posts, and the snow on it isn't level with that around it. Both would flicker.
+    let bar = (Vec3::new(0.015, BAR, 0.46), Vec3::new(0.985, BAR + 0.07, 0.54), true);
     let parts = posts.into_iter().chain([bar]);
     parts.map(|(min, max, capped)| Part { min: turned(min, along_x), max: turned(max, along_x), capped }).collect()
 }
@@ -290,21 +295,29 @@ fn mound(heap: bool, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     };
     let random = |seed: u32, by: f32| (place_hash01(seed, at.x, at.z) - 0.5) * by;
     let joins = |side: IVec3| heap && next(side) == Block::Mound;
-    let middle = Vec3::new(0.5, 0.0, 0.5) + Vec3::new(random(0xD0, 0.2), 0.0, random(0xD1, 0.2));
+    // No two sides are in the same place, nor those of heaps next to each other, which would flicker too: they're all
+    // on a grid, but each is off it by as much as no other.
+    const GRID: f32 = 0.04;
+    let snap = |v: Vec3| (v / GRID).round() * GRID;
+    let odd = (at.x + at.z).rem_euclid(2) as f32;
+    let middle = snap(Vec3::new(0.5, 0.0, 0.5) + Vec3::new(random(0xD0, 0.2), 0.0, random(0xD1, 0.2)));
     let mut parts = Vec::new();
     for (i, &(wide, high)) in steps.iter().enumerate() {
         let seed = 0xD100 + i as u32 * 8;
         // Without its corners, so that it's round.
         for (j, round) in [(0, Vec3::new(1.0, 0.0, 0.6)), (1, Vec3::new(0.6, 0.0, 1.0))] {
             let reach = |k: u32| round * (wide + random(seed + 2 * j + k, 0.14));
-            let (mut min, mut max) = (middle - reach(0), middle + reach(1));
+            let step = 2 * i as u32 + j;
+            let off = 0.0015 * step as f32 + 0.018 * odd;
+            let (mut min, mut max) = (middle - snap(reach(0)) - off, middle + snap(reach(1)) + off);
             // The saddle between two heaps is lower than they are.
             let low = i + 2 < steps.len();
+            let past = 0.0015 * (step + 1) as f32;
             for (axis, side) in [(0, IVec3::X), (2, IVec3::Z)] {
-                min[axis] = if low && joins(-side) { 0.0 } else { min[axis].max(0.005) };
-                max[axis] = if low && joins(side) { 1.0 } else { max[axis].min(0.995) };
+                min[axis] = if low && joins(-side) { -past } else { min[axis].max(GRID - off) };
+                max[axis] = if low && joins(side) { 1.0 + past } else { max[axis].min(1.0 - GRID + off) };
             }
-            max.y = high - j as f32 * 0.02;
+            max.y = high - j as f32 * 0.02 - odd * 0.004;
             parts.push(Part { min: min.with_y(0.0), max, capped: heap && i + 1 == steps.len() });
         }
     }
@@ -435,7 +448,8 @@ impl Hung {
     /// The same for the leaf as if it were closed: how far from the hinges, up, and out from the middle of the boards.
     pub fn place_on_leaf(&self, a: Vec3, b: Vec3) -> Part {
         let leaf = |v: Vec3| match self.open {
-            true => Vec3::new(0.16 + v.z, v.y, 0.08 + v.x),
+            // What's on it isn't quite where the side of the frame is.
+            true => Vec3::new(0.165 + v.z, v.y, 0.08 + v.x),
             false => Vec3::new(0.08 + v.x, v.y, 0.5 + v.z),
         };
         self.place(leaf(a), leaf(b))
@@ -450,6 +464,11 @@ impl Hung {
     pub fn edge(&self) -> f32 {
         if self.open { 0.01 } else { 0.0 }
     }
+
+    /// How high the frame is. The same goes for its top.
+    pub fn end(&self) -> f32 {
+        if self.open && !self.has_top { 0.995 } else { 1.0 }
+    }
 }
 
 /// How thick half of a door's leaf is.
@@ -460,9 +479,10 @@ fn door(block: Block, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let hung = Hung::new(block, next);
     let ((bottom, top), from) = (hung.bottom_and_top(), hung.edge());
     let frame = |x: (f32, f32), y: (f32, f32)| hung.place(Vec3::new(x.0, y.0, from), Vec3::new(x.1, y.1, 1.0 - from));
-    let mut parts = vec![frame((0.0, 0.08), (0.0, 1.0)), frame((0.92, 1.0), (0.0, 1.0))];
+    let (side, end) = (from / 2.0, hung.end());
+    let mut parts = vec![frame((side, 0.08), (0.0, end)), frame((0.92, 1.0 - side), (0.0, end))];
     if !hung.has_top {
-        parts.push(frame((0.08, 0.92), (top, 1.0)));
+        parts.push(frame((0.08, 0.92), (top, end)));
     }
     if !hung.is_top {
         parts.push(frame((0.08, 0.92), (0.0, bottom)));
@@ -498,15 +518,17 @@ pub fn fire_pieces(at: IVec3) -> Vec<FirePiece> {
     let stones = (0..STONES).map(|i| {
         let seed = 0xCA00 + i * 8;
         let turn = Mat3::from_rotation_y((i as f32 + between(seed, -0.15, 0.15)) / STONES as f32 * TAU);
+        // Not as high as a layer of snow, which would flicker.
         let half =
-            Vec3::new(between(seed + 1, 0.075, 0.11), between(seed + 2, 0.06, 0.1), between(seed + 3, 0.06, 0.08));
+            Vec3::new(between(seed + 1, 0.075, 0.11), between(seed + 2, 0.0695, 0.1), between(seed + 3, 0.06, 0.08));
         FirePiece {
             is_log: false,
             half_width: half.with_y(0.0),
             from: -half.y,
             to: half.y,
             turn: turn * Mat3::from_rotation_y(between(seed + 4, -0.25, 0.25)),
-            place: turn * Vec3::new(0.0, half.y - 0.01, 0.385),
+            // Those next to each other aren't as deep in the ground.
+            place: turn * Vec3::new(0.0, half.y - 0.01 + 0.002 * (i % 2) as f32, 0.385),
             seed,
         }
     });

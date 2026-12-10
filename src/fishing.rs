@@ -28,7 +28,7 @@ pub fn paint_rod(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) 
     add(0.38, 0.5, 0.026, wrap);
     add(0.45, 0.95, 0.014, wood);
     add(0.95, TIP, 0.009, wood);
-    add(TIP - 0.05, TIP, 0.012, wrap);
+    add(TIP - 0.05, TIP + 0.002, 0.012, wrap);
 }
 
 /// The float stands up in the water, around zero.
@@ -87,4 +87,20 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         paint_string(&mut out, lit, at(i), at(i + 1));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flicker;
+
+    #[test]
+    fn does_not_flicker() {
+        let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
+        let (mut rod, mut float) = (Vec::new(), Vec::new());
+        paint_rod(&mut rod, lit, |p| p);
+        paint_float(&mut float, lit, |p| p);
+        assert_eq!(flicker::find(&rod, vec![]), []);
+        assert_eq!(flicker::find(&float, vec![]), []);
+    }
 }

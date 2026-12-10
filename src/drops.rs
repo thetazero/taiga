@@ -84,7 +84,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
             let thick = model.size.z * PICTURE;
             (turn * Mat3::from_rotation_x(-FRAC_PI_2), PICTURE, thick * (i as f32 + 0.5))
         } else {
-            (turn, BLOCK, model.size.y * BLOCK / 2.0)
+            // Not quite as high as each other, so that they don't flicker where they overlap.
+            (turn, BLOCK, model.size.y * BLOCK / 2.0 + 0.002 * i as f32)
         };
         model.paint(out, lit, |p| base + turn * p * scale + Vec3::Y * (height + 0.005));
     }

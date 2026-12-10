@@ -189,7 +189,9 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit, place: i
             let columns = heap(row, high, seen_in_crate(stored, row * row * high), |i| random(0x1000, i));
             let kinds = kinds(stored, columns.len() as u32);
             for (n, (&(i, layers), item)) in columns.iter().zip(kinds).enumerate() {
-                let height = (layers as f32 + random(0x2000, i) * 0.5) * pitch;
+                // Never just as high as one next to it, or they'd flicker where they overlap.
+                let apart = 0.0015 * (i % row % 3 + i / row % 3 * 3) as f32;
+                let height = ((layers as f32 + random(0x2000, i) * 0.5) * pitch / 0.015).round() * 0.015 + apart;
                 let patch = patches[n % patches.len()];
                 let turn = Mat3::from_rotation_y(random(0x4000, i) * TAU);
                 let jitter = Vec3::new(random(0x5000, i), 0.0, random(0x6000, i)) * pitch * 0.3;
@@ -235,12 +237,14 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit, place: i
             let is_laid = matches!(stored.item, Item::Block(block) if block.is_log());
             let lay = if is_laid { Mat3::from_rotation_x(FRAC_PI_2) } else { Mat3::IDENTITY };
             for (i, spot) in (0..shown).zip(spots) {
+                // Those next to each other aren't as high or as big, so that they don't flicker where they overlap.
+                let nth = (i % 5) as f32;
                 let aside = Vec3::new(spot.x, 0.0, spot.z) * INSIDE;
-                let at = bottom + aside + Vec3::Y * ((spot.y + 0.5) * size.y + 0.005);
+                let at = bottom + aside + Vec3::Y * ((spot.y + 0.5) * size.y + 0.012 + 0.003 * nth);
                 // What lies lengthwise reaches from end to end.
                 let turn = Mat3::from_rotation_y(random(0x1000, i) * if deep == 1 { 0.04 } else { 0.3 });
                 let lit = lit.times(0.92 + random(0x2000, i) * 0.16);
-                let scale = size / (lay * model.size).abs();
+                let scale = size / (lay * model.size).abs() * (1.0 - 0.008 * nth);
                 model.paint(out, lit, |v| place(at + turn * (lay * v * scale)));
             }
         }
@@ -286,6 +290,7 @@ fn heap(row: u32, high: u32, count: u32, uneven: impl Fn(u32) -> f32) -> Vec<(u3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flicker;
 
     #[test]
     fn heaps_have_as_much_as_there_is() {
@@ -322,5 +327,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn what_is_in_crates_and_on_racks_does_not_flicker() {
+        let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
+        let made = taiga_sim::RECIPES.iter().flat_map(|r| r.needs.iter().chain([&r.makes])).map(|made| made.0);
+        let blocks = [Block::SpruceLog, Block::BirchLog, Block::Planks, Block::Stone, Block::Dirt].map(Item::Block);
+        let mut failed = Vec::new();
+        for item in made.chain(blocks).chain(Item::meats()).chain([Item::Berries, Item::Grain]) {
+            for count in [1, 3, 10, 40, 500] {
+                let mut stored = Stored::new(item);
+                stored.pile.add(taiga_sim::food::Batch { rot: 0.0, count });
+                for p in [IVec3::ZERO, IVec3::new(5, 1, -3), IVec3::new(-8, 0, 13)] {
+                    let mut out = Vec::new();
+                    crate::mesh::crate_boxes(&mut out, lit, |p| p);
+                    fill(&mut out, &stored, p, lit, |p| p);
+                    let mut found = flicker::find_from_above(&out);
+                    // The sides of small things that lie at random hardly ever meet, and are tiny.
+                    let is_random = !matches!(Lying::of(item), Lying::Stacked { .. });
+                    found.retain(|f| !is_random || f.1.y > 0.9);
+                    if !found.is_empty() {
+                        failed.push(format!("{item:?} {count} {p}: {} {:?}", found.len(), found[0]));
+                    }
+                    if !item.can_hang() {
+                        continue;
+                    }
+                    let mut out = Vec::new();
+                    hang(&mut out, &stored, IVec3::ZERO, true, lit);
+                    let found = flicker::find_from_above(&out);
+                    if !found.is_empty() {
+                        failed.push(format!("{item:?} {count} hung: {} {:?}", found.len(), found[0]));
+                    }
+                }
+            }
+        }
+        failed.dedup();
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
 }

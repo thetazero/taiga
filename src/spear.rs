@@ -26,3 +26,17 @@ pub fn paint(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     add(-0.17, -0.08, 0.033, 0.015, stone);
     add(-0.08, 0.0, 0.015, 0.01, stone);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flicker;
+
+    #[test]
+    fn does_not_flicker() {
+        let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
+        let mut out = Vec::new();
+        paint(&mut out, lit, |p| p);
+        assert_eq!(flicker::find(&out, vec![]), []);
+    }
+}
