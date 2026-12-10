@@ -31,7 +31,7 @@ Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` 
 | T | Thermal vision, on or off |
 | R | Flow view of water, on or off |
 | G | Stress view, on or off: gray blocks carry nothing, then they're green, yellow, and red when about to fall |
-| Esc | Pause, or go back to the main menu from there |
+| Esc | Pause, or close or leave what's open |
 | F11 | Full screen |
 
 ## Sound

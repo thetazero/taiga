@@ -44,7 +44,7 @@ impl Item {
             Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 12.0,
             Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries => 12.0,
             // Longer than a year.
-            Item::DriedGrain | Item::Flatbread => 30.0,
+            Item::DriedGrain | Item::Flatbread | Item::Honey => 30.0,
             // Longer than a winter.
             Item::Meat(_, Cure::Salted) | Item::SaltedMushroom => 15.0,
             _ => return None,
@@ -52,9 +52,9 @@ impl Item {
         Some(days * DAY as f32)
     }
 
-    /// Whether it can be hung on a rack: food that isn't flour or dough, and hides, which don't go bad. Crates hold anything.
+    /// Whether it can be hung on a rack: food that isn't flour, dough or honey, and hides, which don't go bad. Crates hold anything.
     pub fn can_hang(self) -> bool {
-        let is_food = self.keeps().is_some() && !matches!(self, Item::Flour | Item::Dough);
+        let is_food = self.keeps().is_some() && !matches!(self, Item::Flour | Item::Dough | Item::Honey);
         is_food || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
     }
 
@@ -509,8 +509,12 @@ impl Sim {
         }
     }
 
-    /// Take this much out of a crate or off a rack, and all that's gone bad. Tools are taken one by one. Returns whether there was any.
+    /// Take this much out of a crate or off a rack, and all that's gone bad. Tools are taken one by one. Returns whether there was any, and
+    /// room for it.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
+        if !self.stored_in(holder).is_some_and(|s| self.inventory.has_room_for(s.item)) {
+            return false;
+        }
         let Some(mut stored) = self.take_all(holder) else { return false };
         let count = if stored.item.is_single() { 1 } else { count };
         // The bad food is the oldest, so it comes out first.

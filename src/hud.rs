@@ -45,7 +45,7 @@ pub enum Screen {
 impl Screen {
     /// Whether the player is in the world, rather than its being only the view behind this.
     pub fn is_in_world(&self) -> bool {
-        !matches!(self, Screen::Menu(menu) if !matches!(menu.page(), Page::Paused | Page::Settings { paused: true }))
+        !matches!(self, Screen::Menu(menu) if !matches!(menu.page(), Page::Paused | Page::Settings { paused: true } | Page::Controls { paused: true }))
     }
 }
 
@@ -83,9 +83,12 @@ pub struct Painter {
     pub size: Vec2,
 }
 
+/// The smallest window that everything fits in, in units.
+pub const SMALLEST: (u32, u32) = (560, 400);
+
 /// Pixels to a unit, in a window of this size.
 pub fn scale((width, height): (u32, u32)) -> f32 {
-    (height as f32 / 400.0).floor().min((width as f32 / 560.0).floor()).max(1.0)
+    (height / SMALLEST.1).min(width / SMALLEST.0).max(1) as f32
 }
 
 impl Painter {
@@ -94,16 +97,17 @@ impl Painter {
     }
 
     /// Corners in order around it.
-    pub fn quad(&mut self, corners: [Vec2; 4], layer: Option<u8>, color: Color) {
+    pub fn quad(&mut self, corners: [Vec2; 4], layer: Option<u16>, color: Color) {
         let uvs = [[0, 16], [16, 16], [16, 0], [0, 0]];
         self.out.extend((0..4).map(|i| {
             let p = corners[i] / self.size * 2.0 - 1.0;
             let [u, v] = uvs[i];
-            Vertex { pos: [p.x, -p.y, 0.0], tex: [u, v, layer.unwrap_or(0), layer.is_some().into()], color }
+            let [u, v, shown] = textures::corner([u, v], layer.unwrap_or(0));
+            Vertex { pos: [p.x, -p.y, 0.0], tex: [u, v, shown, layer.is_some().into()], color }
         }));
     }
 
-    pub fn boxed(&mut self, at: Vec2, size: Vec2, layer: Option<u8>, color: Color) {
+    pub fn boxed(&mut self, at: Vec2, size: Vec2, layer: Option<u16>, color: Color) {
         let (a, b) = (at, at + size);
         self.quad([Vec2::new(a.x, b.y), b, Vec2::new(b.x, a.y), a], layer, color);
     }
@@ -280,8 +284,9 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
         if let Some(litter) = Litter::at(&sim.world, target.pos) {
             outline_litter(ui, eye, litter, view_proj);
         }
-        let is_boxy =
-            |b: Block| !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest());
+        let is_boxy = |b: Block| {
+            !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
+        };
         let is_chopped = sim.world.notch(target.pos).is_some();
         if is_chopped || !sim.world.at(target.pos).is_some_and(is_boxy) {
             outline_drawn(ui, eye, &mesh::of_block(&sim.world, target.pos), view_proj);
@@ -354,7 +359,7 @@ fn picture_edges(face: &[mesh::Vertex]) -> Vec<[Vec2; 2]> {
     let is_filled = |p: IVec2| {
         let at = (p.as_vec2() + 0.5) / size.as_vec2();
         let texel = start + right * at.x + up * at.y;
-        inside(p) && textures::is_seen(face[0].tex[2], texel.x as i32, texel.y as i32)
+        inside(p) && textures::is_seen(face[0].tex[2].into(), texel.x as i32, texel.y as i32)
     };
     // What's empty and connected to what's around the picture.
     let mut outside = vec![false; ((wide + 2) * (high + 2)) as usize];
@@ -436,6 +441,11 @@ fn red_edges(ui: &mut Painter, pain: f32) {
         ui.out[first..].iter_mut().for_each(|vertex| vertex.color[3] = 0);
     }
 }
+
+/// How far right and up the vitals and the pelts reach, with a gap, from the bottom left.
+pub const VITALS: Vec2 = Vec2::new(148.0, 84.0);
+/// How far down the time reaches, with a gap.
+pub const TIME: f32 = 41.0;
 
 /// How much the player's clothes insulate: a row of pelts above the vitals, which the best clothes fill.
 fn pelts(ui: &mut Painter, sim: &Sim) {
@@ -523,6 +533,8 @@ pub const PANEL: Color = [14, 18, 22, 252];
 pub const CELL: Color = [34, 38, 43, 255];
 /// What's pointed at.
 pub const POINTED_AT: Color = [70, 80, 60, 255];
+/// How far the panel of clothes sticks out below them.
+const CLOTHES_EDGE: f32 = 6.0;
 /// How far the panel of slots above the hotbar sticks out over them.
 pub const PANEL_TOP: f32 = 18.0;
 
@@ -557,8 +569,8 @@ impl Layout {
         }
         if i >= CLOTHES_FROM {
             // Clear of the vitals too.
-            let up = (ALL_SLOTS - i) as f32 * SLOT;
-            return Vec2::new(left - off_hand - 4.0, hotbar - 40.0 - up);
+            let up = (ALL_SLOTS - i) as f32 * SLOT + CLOTHES_EDGE;
+            return Vec2::new(left - off_hand - 4.0, self.size.y - VITALS.y - up);
         }
         let top = match i / HOTBAR {
             0 => hotbar,
@@ -575,7 +587,7 @@ impl Layout {
 
     /// The same, of the player and what they wear.
     fn clothes_panel(&self) -> (Vec2, Vec2) {
-        (self.slot(CLOTHES_FROM) - Vec2::new(FIGURE.x, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 10.0))
+        (self.slot(CLOTHES_FROM) - Vec2::new(FIGURE.x, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 4.0 + CLOTHES_EDGE))
     }
 
     /// Whether a pixel is outside of all that the open inventory consists of.
@@ -697,10 +709,10 @@ pub fn amount(ui: &mut Painter, at: Vec2, count: u32, color: Color) {
     ui.text(x, at.y, &text, color);
 }
 
-/// The name of what's in a slot, above it.
+/// The name of what's in a slot, above it, but clear of the vitals.
 pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
     let width = name.len() as f32 * LETTER;
-    let x = (slot.x + SLOT / 2.0 - width / 2.0).round().min(ui.size.x - width - 6.0);
+    let x = (slot.x + SLOT / 2.0 - width / 2.0).round().min(ui.size.x - width - 6.0).max(VITALS.x);
     ui.rect(x - 3.0, slot.y - 15.0, width + 6.0, 12.0, SHADE);
     ui.text(x, slot.y - 13.0, name, WHITE);
 }
@@ -821,6 +833,15 @@ fn clothes(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_inventory_does_not_cover_the_vitals() {
+        for size in [SMALLEST, (1280, 800), (1920, 1200)] {
+            let layout = Layout::new(size);
+            let bottom = layout.slot(ALL_SLOTS - 1).y + SLOT + CLOTHES_EDGE;
+            assert!(bottom <= layout.size.y - VITALS.y && layout.slot(OFF_HAND).x >= VITALS.x, "{size:?}");
+        }
+    }
 
     #[test]
     fn the_cursor_finds_what_is_drawn() {

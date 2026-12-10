@@ -60,7 +60,6 @@ fn flat() -> (Sim, IVec3) {
 fn snow(sim: &mut Sim, layers: f32) {
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     run(sim, 60);
     sim.world.add_snow(layers);
@@ -499,7 +498,6 @@ fn settle(sim: &mut Sim) {
     sim.tick(&Input::default());
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 

@@ -1,0 +1,27 @@
+name: Design
+
+# Apart from CI, so that labels don't run the tests again.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  design:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+    steps:
+      - name: Only the user changes the design
+        run: |
+          files=$(gh api --paginate "$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          labels=$(gh api "$PR" --jq '.labels[].name')
+          if grep -qx 'docs/design.md' <<< "$files" && ! grep -qx 'design update' <<< "$labels"; then
+            echo '::error::This PR changes docs/design.md, so it needs the "design update" label, which only the user adds. Do not add it yourself. We add to design.md for design decisions, high-level overviews of new features, and so on. We make no attempt to make the game reconstructable from a wall of text.'
+            exit 1
+          fi

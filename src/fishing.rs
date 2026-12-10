@@ -50,7 +50,7 @@ fn paint_string(out: &mut Vec<Vertex>, lit: Lit, a: Vec3, b: Vec3) {
 }
 
 /// The line that's out, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
     const PIECES: u32 = 10;
     let mut out = Vec::new();
     let Some(line) = sim.line.as_ref().filter(|_| sim.death.is_none()) else { return out };
@@ -71,11 +71,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         let scale = if line.caught { 0.6 } else { BLOCK };
         Model::of(item).paint(&mut out, lit, |p| pos - Vec3::Y * (0.2 + scale / 2.0) + p * scale);
     }
-    let look = sim.look_direction();
-    let right = look.cross(Vec3::Y).normalize();
-    let up = right.cross(look);
-    let tip = hand::rod_tip(sim, t);
-    let from = eye + right * tip.x + up * tip.y - look * tip.z;
+    let from = hand::in_world(sim, eye, hand::rod_tip(sim, t), wider);
     let to = pos + turn * Vec3::Y * 0.3;
     // It's slack, unless something pulls at it.
     let slack = if line.floats && line.bitten.is_none() { (0.05 * from.distance(to)).min(0.35) } else { 0.0 };
