@@ -146,7 +146,7 @@ impl Lying {
                 let model = Model::of(item);
                 Lying::Stacked { row, high: 2, deep: row, size: model.size * each / model.longest }
             }
-            Item::Hatchet | Item::Pick | Item::Shovel | Item::Hoe | Item::Spear | Item::FishingRod | Item::Stick => {
+            _ if item.tool().is_some() || matches!(item, Item::FishingRod | Item::Stick) => {
                 Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) }
             }
             Item::Bow | Item::Arrow => Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) },
@@ -169,7 +169,7 @@ fn add_piece(out: &mut Vec<Vertex>, item: Item, patch: Patch, half: Vec3, lit: L
         out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             let uv = [if r > 0 { left + width } else { left }, if u < 0 { top + height } else { top }];
             let pos = place(half * (face + right * r + up * u).as_vec3());
-            lit.times(face_light).vertex(pos, [uv[0], uv[1], layer])
+            lit.times(face_light).vertex(pos, textures::corner(uv, layer))
         }));
     }
 }

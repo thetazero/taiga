@@ -13,7 +13,7 @@ const FALL: f32 = 10.0;
 /// How much of their speed is left after a tick under water, and how slow they just sink.
 const IN_WATER: f32 = 0.9;
 const SLOW: f32 = 6.0;
-/// How much a spear hurts: more than a stab, as it has to be fetched.
+/// How much a stone spear hurts: more than a stab, as it has to be fetched.
 const DAMAGE: f32 = 30.0;
 /// How many steps they move in each tick, so that they hit what they should.
 const STEPS: u32 = 4;
@@ -25,10 +25,10 @@ const TIPS: f32 = 0.06;
 
 impl Sim {
     /// Throw the spear that's in hand.
-    pub(crate) fn throw_spear(&mut self) {
-        let Some(worn) = self.inventory.take_used(Item::Spear) else { return };
+    pub(crate) fn throw_spear(&mut self, item: Item) {
+        let Some(worn) = self.inventory.take_used(item) else { return };
         let eye = self.player.eye(1.0);
-        let mut spear = Drop::at(Item::Spear, Batch { rot: 0.0, count: 1 }, eye);
+        let mut spear = Drop::at(item, Batch { rot: 0.0, count: 1 }, eye);
         spear.worn = worn;
         spear.velocity = self.player.look_direction() * SPEED;
         spear.points = Some(self.player.look_direction());
@@ -45,7 +45,6 @@ impl Sim {
 
     /// Move for a tick. Returns whether it's still whole.
     fn fly(&mut self, drop: &mut Drop) -> bool {
-        let was_in_water = self.world.is_in_water(drop.previous_pos);
         drop.hold_still();
         let cell = drop.cell();
         // Where it isn't loaded yet, it waits.
@@ -54,15 +53,11 @@ impl Sim {
         }
         drop.age += TICK;
         if self.world.is_in_water(drop.pos) {
-            if !was_in_water {
-                // Unlike a float's, it doesn't scare fish, or they'd be gone before they're hit.
-                self.make_noise(Sound::Dip, drop.pos);
-            }
             drop.velocity *= IN_WATER;
             if drop.velocity.length() < SLOW {
                 // Its head still points ahead, but an arrow floats up.
                 drop.flying = false;
-                drop.points = drop.points.filter(|_| drop.item == Item::Spear);
+                drop.points = drop.points.filter(|_| drop.item.is_spear());
                 return true;
             }
         } else {
@@ -74,7 +69,8 @@ impl Sim {
             let from = drop.pos;
             let to = from + drop.velocity * TICK / STEPS as f32;
             if let Some(i) = self.animals.hit_between(from, to) {
-                let damage = if drop.item == Item::Arrow { arrow_damage(drop.velocity) } else { DAMAGE };
+                let is_arrow = drop.item == Item::Arrow;
+                let damage = if is_arrow { arrow_damage(drop.velocity) } else { DAMAGE * drop.item.sharpness() };
                 self.hurt(i, damage, direction);
                 drop.stop(direction * -1.5);
                 // Arrows don't wear.
@@ -118,7 +114,7 @@ impl Drop {
         self.velocity += (current - Vec3::Y * SINKS - self.velocity) * 0.1;
     }
 
-    /// Its stone head tips down as it sinks.
+    /// Its heavy head tips down as it sinks.
     pub(crate) fn tip_down(&mut self) {
         if self.pos.y < self.previous_pos.y {
             self.points = self.points.map(|way| way.lerp(Vec3::NEG_Y, TIPS).normalize_or(Vec3::NEG_Y));

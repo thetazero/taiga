@@ -34,6 +34,8 @@ pub enum Sound {
     /// Something is about to break under its load.
     Creak(Material),
     Door,
+    /// Bellows blow.
+    Pump,
     /// Something the player wears is worn out.
     Tear,
     /// A spear is thrown.
@@ -42,7 +44,7 @@ pub enum Sound {
     Shoot,
     /// The float of a fishing line falls into water, or comes out.
     Plop,
-    /// A fish pulls it down. Or a spear or an arrow falls in.
+    /// A fish pulls it down.
     Dip,
     /// An animal is hit.
     Strike,
@@ -79,6 +81,8 @@ pub enum Sound {
     Song,
     /// A goose does.
     Honk,
+    /// Bees.
+    Buzz,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -110,11 +114,13 @@ impl Material {
             Block::Water => Material::Water,
             _ if block == Block::ThinIce || block.is_any_ice() => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
-            Block::Stone | Block::RockSalt | Block::Gravel | Block::Pebbles | Block::Mill => Material::Stone,
-            _ if block.is_spring() => Material::Stone,
+            Block::Gravel | Block::Pebbles | Block::Mill => Material::Stone,
+            _ if block.is_spring() || block.is_rock() => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
-            Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest => Material::Wood,
+            Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => {
+                Material::Wood
+            }
             _ if block.is_door() || block.is_log() || block.is_campfire() || block.bed().is_some() => Material::Wood,
             _ if block.torch().is_some() || block.is_cut() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,

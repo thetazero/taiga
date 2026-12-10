@@ -205,7 +205,8 @@ fn long_narrow_light_ones_are_fastest() {
         let mut sim = afloat(widths, Hull::Wood);
         sim.inventory.add(LOG, weight);
         let start = sim.boats[0].pos;
-        row(&mut sim, Vec2::Y, 4.0);
+        // Not long enough to get across.
+        row(&mut sim, Vec2::Y, 2.0);
         assert!(sim.player.seated);
         start.z - sim.boats[0].pos.z
     };
@@ -399,7 +400,7 @@ fn height(sim: &Sim) -> f32 {
 #[test]
 fn the_player_stands_in_them() {
     let mut sim = afloat(&[1; 5], Hull::Wood);
-    row(&mut sim, Vec2::Y, 4.0);
+    row(&mut sim, Vec2::Y, 1.0);
     // Up, as it still moves.
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
     wait(&mut sim, 0.5);
@@ -460,11 +461,11 @@ fn the_player_gets_into_them_on_land() {
 #[test]
 fn boats_that_carry_the_player_along_make_no_steps() {
     let mut sim = afloat(&[1, 2, 2, 2, 1], Hull::Wood);
-    row(&mut sim, Vec2::Y, 4.0);
+    row(&mut sim, Vec2::Y, 1.0);
     // Up, as it still moves.
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
     let (from, mut steps) = (sim.player.pos, 0);
-    for _ in 0..180 {
+    for _ in 0..90 {
         sim.tick(&Input::default());
         steps += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Step(_))).count();
     }

@@ -213,17 +213,3 @@ fn tools_that_wear_out_snap() {
     assert_eq!(heard.iter().filter(|&&s| s == Sound::Snap).count(), 1, "{heard:?}");
     assert_eq!(sim.inventory.count(Item::Shovel), 0);
 }
-
-#[test]
-fn spears_splash_once() {
-    let (mut sim, feet) = flat(Block::Stone);
-    for (x, z) in (-6..=6).flat_map(|x| (-13..=-2).map(move |z| (x, z))) {
-        sim.world.set(feet + IVec3::new(x, -2, z), Block::Water);
-        sim.world.set(feet + IVec3::new(x, -1, z), Block::Water);
-    }
-    sim.inventory.add(Item::Spear, 1);
-    sim.player.pitch = -0.4;
-    let mut heard = hear(&mut sim, Input { dig: true, ..Input::default() }, 1.0);
-    heard.extend(hear(&mut sim, Input::default(), 2.0));
-    assert_eq!(heard.iter().filter(|&&s| s == Sound::Dip).count(), 1, "{heard:?}");
-}

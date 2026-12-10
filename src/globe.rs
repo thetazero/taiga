@@ -18,6 +18,8 @@ pub const GRID: (u32, u32) = (512, 320);
 const STEPS: [usize; 3] = [16, 4, 1];
 const MOST_THREADS: usize = 8;
 const FIELD_OF_VIEW: f32 = 40.0;
+/// How many times as wide as high what's seen of that has to be, or all of it doesn't fit.
+const NARROWEST: f32 = 1.1;
 /// From how far it's looked at, the width of the ring being 2.
 const DISTANCES: (f32, f32) = (2.2, 7.0);
 /// How far above the middle of the screen it is, of half its height: there are buttons below.
@@ -160,7 +162,8 @@ impl Globe {
         let eye = turn.transform_vector3(Vec3::Z * self.distance);
         // Over the shoulder, so that what's looked at is always lit.
         let sun = turn.transform_vector3(Vec3::new(-0.6, 0.55, 0.65).normalize());
-        let fov = FIELD_OF_VIEW.to_radians();
+        // In a narrow window, there's more to see above and below.
+        let fov = 2.0 * ((FIELD_OF_VIEW / 2.0).to_radians().tan() * (NARROWEST / aspect).max(1.0)).atan();
         let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.05);
         let raise = Mat4::from_translation(Vec3::Y * RAISED);
         (raise * projection * glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y), eye, sun)
@@ -250,9 +253,9 @@ mod tests {
     #[test]
     fn the_north_is_frozen_and_the_south_is_ocean() {
         let snow = WorldSnow::new(1, MORNING);
-        let pixels = draw(1, &snow, 16, &AtomicBool::new(false));
-        let other = draw(2, &WorldSnow::new(2, MORNING), 16, &AtomicBool::new(false));
-        assert_ne!(pixels, other);
+        let pixels = draw(1, &snow, 32, &AtomicBool::new(false));
+        let coarse = |seed| draw(seed, &WorldSnow::new(seed, MORNING), 64, &AtomicBool::new(false));
+        assert_ne!(coarse(1), coarse(2));
         let row = |z: i32| {
             let first = ((z + AROUND / 2) as usize * map::HEIGHT / AROUND as usize) * map::WIDTH;
             &pixels[first..first + map::WIDTH]
@@ -262,6 +265,16 @@ mod tests {
         assert!(share(-8000, |p| p[0] > 140) > 0.9);
         assert!(share(0, |p| p[0] > 140) < 0.3);
         assert!(share(9500, |p| i32::from(p[3]) == WATER_LEVEL && p[2] > p[0]) > 0.9);
+    }
+
+    #[test]
+    fn all_of_it_is_seen() {
+        for aspect in [0.5, 1.0, 1.5, 3.0] {
+            let (view, ..) = Globe::new(1).view(aspect);
+            for p in [Vec3::new(-1.45, 0.0, 0.0), Vec3::new(1.45, 0.0, 0.0)] {
+                assert!(view.project_point3(p).x.abs() < 1.0, "{aspect}");
+            }
+        }
     }
 
     #[test]

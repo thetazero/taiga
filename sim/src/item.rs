@@ -4,6 +4,7 @@ use crate::Block;
 use crate::chests::{CHEST_HOLDS, CHEST_SLOTS};
 use crate::food::{Batch, Pile};
 use crate::hash::HashMap;
+use crate::metal::{Metal, Tool};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
@@ -22,6 +23,11 @@ pub enum Item {
     /// To till the ground with, for sowing.
     Hoe,
     Spear,
+    /// One of metal.
+    Tool(Tool, Metal),
+    /// Found, unless it's steel, and to be melted into an ingot.
+    Nugget(Metal),
+    Ingot(Metal),
     Bow,
     Arrow,
     /// Cast, it has a `Line`.
@@ -67,6 +73,8 @@ pub enum Item {
     /// Out of nests.
     Egg,
     RoastEgg,
+    /// A comb of it, out of bees' nests.
+    Honey,
     /// Of birds.
     Feather,
     /// Any food that has gone bad.
@@ -88,6 +96,9 @@ impl Item {
             Item::Shovel => "stone shovel",
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
+            Item::Tool(tool, metal) => metal.tool_name(tool),
+            Item::Nugget(metal) => metal.nugget_name(),
+            Item::Ingot(metal) => metal.ingot_name(),
             Item::Bow => "bow",
             Item::Arrow => "arrow",
             Item::FishingRod => "fishing rod",
@@ -122,6 +133,7 @@ impl Item {
             Item::FurBoots => "fur boots",
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
+            Item::Honey => "honey",
             Item::Feather => "feather",
             Item::Rotten => "rotten food",
         }
@@ -179,20 +191,21 @@ impl Item {
             Item::FurBoots,
             Item::Egg,
             Item::RoastEgg,
+            Item::Honey,
             Item::Feather,
             Item::Rotten,
         ];
         items
             .into_iter()
             .chain(Item::meats())
+            .chain(Item::metals())
             .find(|i| i.name() == name)
             .or_else(|| Block::named(name).map(Item::Block))
     }
 
     /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
     pub fn is_single(self) -> bool {
-        let is_tool = matches!(self, Item::Hatchet | Item::Pick | Item::Shovel | Item::Hoe | Item::Spear);
-        is_tool || matches!(self, Item::Bow | Item::FishingRod) || self.worn_in().is_some()
+        self.tool().is_some() || matches!(self, Item::Bow | Item::FishingRod) || self.worn_in().is_some()
     }
 
     /// The slot that it's worn in, if it's clothes.
@@ -220,12 +233,6 @@ impl Item {
     /// How often it can be used before it's worn out, if it's a tool, a torch or clothes.
     pub fn durability(self) -> Option<u32> {
         match self {
-            // About five trees.
-            Item::Hatchet => Some(90),
-            Item::Pick => Some(40),
-            Item::Shovel => Some(200),
-            Item::Hoe => Some(60),
-            Item::Spear => Some(30),
             // In arrows.
             Item::Bow => Some(60),
             // In fish.
@@ -234,7 +241,7 @@ impl Item {
             _ if self.worn_in().is_some() => Some(2400),
             // In seconds.
             TORCH | LIT_TORCH => Some(TORCH_LASTS),
-            _ => None,
+            _ => self.tool_lasts(),
         }
     }
 
@@ -248,6 +255,7 @@ impl Item {
             Item::Flatbread => Some(15.0),
             Item::Egg => Some(5.0),
             Item::RoastEgg => Some(12.0),
+            Item::Honey => Some(20.0),
             _ => None,
         }
     }
@@ -259,8 +267,8 @@ impl Item {
             Item::Block(block) if block.is_thin_log() => Some(80.0),
             Item::Block(Block::Planks) => Some(40.0),
             Item::Stick => Some(20.0),
-            // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire.
-            Item::Block(Block::Campfire | Block::Mill) => None,
+            // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire, as are bellows.
+            Item::Block(Block::Campfire | Block::Mill | Block::Bellows) => None,
             _ if self.durability().is_some() => None,
             // As long as the wood that it's made of.
             _ => {
@@ -513,15 +521,18 @@ impl Inventory {
 
     /// What's in hand, if it's better to hit with than bare hands.
     pub(crate) fn weapon(&self) -> Option<Item> {
-        self.held().filter(|i| matches!(i, Item::Spear | Item::Hatchet))
+        self.held().filter(|i| matches!(i.tool(), Some(Tool::Spear | Tool::Sword | Tool::Axe)))
     }
 
-    /// Use a tool this many times. If that wears it out, it's gone.
+    /// Use a tool this many times. If that wears it out, it's gone, but for an ingot of what took several.
     pub fn wear(&mut self, tool: Item, uses: u32) {
         let (Some(durability), Some(i)) = (tool.durability(), self.in_use(tool)) else { return };
         self.worn[i] += uses;
         if self.worn[i] >= durability {
             self.take_used(tool);
+            if let Some(remains) = tool.remains() {
+                self.add(remains, 1);
+            }
         }
     }
 
@@ -1040,6 +1051,7 @@ impl Group {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Recipe {
     pub group: Group,
     pub makes: (Item, u32),
@@ -1048,7 +1060,36 @@ pub struct Recipe {
 
 const PLANKS: Item = Item::Block(Block::Planks);
 
-pub const RECIPES: &[Recipe] = &[
+/// The tools of a metal.
+macro_rules! metal_tools {
+    ($metal:ident: $($tool:ident)*) => {
+        [$(Recipe {
+            group: Group::Tools,
+            makes: (Item::Tool(Tool::$tool, Metal::$metal), 1),
+            needs: &[(Item::Stick, Tool::$tool.sticks()), (Item::Ingot(Metal::$metal), Tool::$tool.ingots())],
+        }),*]
+    };
+    ($metal:ident) => {
+        metal_tools!($metal: Axe Pick Shovel Hoe Spear Sword)
+    };
+}
+
+const METAL_TOOLS: [[Recipe; Tool::ALL.len()]; Metal::ALL.len()] =
+    [metal_tools!(Copper), metal_tools!(Iron), metal_tools!(Steel), metal_tools!(Titanium), metal_tools!(Mystery)];
+
+pub const RECIPES: &[Recipe] = &{
+    let metal = METAL_TOOLS.as_flattened();
+    let mut all = [SIMPLE[0]; SIMPLE.len() + METAL_TOOLS.as_flattened().len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = if i < SIMPLE.len() { SIMPLE[i] } else { metal[i - SIMPLE.len()] };
+        i += 1;
+    }
+    all
+};
+
+/// Those without metal.
+const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Building, makes: (PLANKS, 4), needs: &[(Item::Block(Block::SpruceLog), 1)] },
     Recipe { group: Group::Building, makes: (PLANKS, 2), needs: &[(Item::Block(Block::ThinBirchLog), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(PLANKS, 1)] },
@@ -1112,6 +1153,7 @@ pub const RECIPES: &[Recipe] = &[
         makes: (Item::Block(Block::Mill), 1),
         needs: &[(Item::Block(Block::Stone), 2), (Item::Stick, 1)],
     },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Bellows), 1), needs: &[(PLANKS, 3), (Item::Leather, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(Item::Leather, 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(Item::Leather, 3)] },

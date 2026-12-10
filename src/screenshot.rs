@@ -12,6 +12,7 @@ use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::player::EYE_HEIGHT;
+use taiga_sim::torches::Placed;
 use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sign, Sim, Stage, TICK, Waypoint};
 
 /// In pixels.
@@ -40,6 +41,8 @@ pub struct Options {
     still: bool,
     /// Seconds of fuel that fires have left, as in `Sim::fires`.
     fuel: Option<f32>,
+    /// Seconds that the bellows that are looked at have been pumped.
+    pump: Option<f32>,
     /// Layers of snow on the ground.
     snow: Option<f32>,
     /// Hours that grass has been growing.
@@ -80,7 +83,7 @@ pub struct Options {
     stress: bool,
     /// Or in the flow view.
     flow: bool,
-    /// Blocks to put somewhere first, by name, and to fill up to another corner. Water gets to flow while waiting.
+    /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     /// The same, after waiting, and then how many seconds to wait again.
     then_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
@@ -119,6 +122,8 @@ pub struct Options {
     flock: Option<glam::Vec3>,
     /// Look at the nest of such a bird, after waiting: the one with the most in it.
     nest: Option<Kind>,
+    /// Look at the nearest bees' nest from so many blocks away, after waiting, and for how many seconds its bees are angry.
+    hive: Option<(f32, f32)>,
     /// Dig a burrow for this kind near here, with one of them in it.
     burrow: Option<(Kind, (f32, f32))>,
 }
@@ -164,6 +169,7 @@ impl Options {
                 "--wait" => options.wait = Some(value.parse().ok()?),
                 "--still" => options.still = value.parse().ok()?,
                 "--fuel" => options.fuel = Some(value.parse().ok()?),
+                "--pump" => options.pump = Some(value.parse().ok()?),
                 "--snow" => options.snow = Some(value.parse().ok()?),
                 "--animals" => {
                     for animal in value.split(';') {
@@ -187,6 +193,7 @@ impl Options {
                 "--animals-leap" => options.animals_leap = Some(value.parse().ok()?),
                 "--animals-asleep" => options.animals_asleep = value.parse().ok()?,
                 "--nest" => options.nest = Some(Kind::named(value)?),
+                "--hive" => options.hive = Some(pair(value)?),
                 "--burrow" => {
                     let (kind, at) = value.split_once(',')?;
                     options.burrow = Some((Kind::named(kind)?, pair(at)?));
@@ -263,6 +270,7 @@ impl Options {
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
+                        "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
                         "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
                         _ => return None,
                     });
@@ -286,7 +294,14 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
         for x in from.x..=to.x {
             for z in from.z..=to.z {
                 for y in (from.y..=to.y).rev() {
-                    sim.world.set(glam::IVec3::new(x, y, z), block);
+                    let p = glam::IVec3::new(x, y, z);
+                    sim.world.set(p, block);
+                    if block.fire() > 0.0 {
+                        sim.fires.insert(p, 300.0);
+                    }
+                    if block.torch().is_some_and(|t| t.lit) {
+                        sim.torches.insert(p, Placed { left: 200.0, lit: true });
+                    }
                 }
             }
         }
@@ -463,6 +478,20 @@ pub fn take(options: &mut Options) {
         options.eye = Some(eye);
         (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
     }
+    if let Some((far, robbed)) = options.hive {
+        let count = sim.hives.len();
+        let distance = |h: &taiga_sim::bees::Hive| h.middle().distance(sim.player.pos);
+        let hives = sim.hives.iter_mut().filter(|h| !h.gone && sim.world.at(h.place).is_some_and(Block::is_hive));
+        let hive = hives.min_by(|a, b| distance(a).total_cmp(&distance(b))).expect("there's no bees' nest");
+        println!("of {} bees' nests, one is at {}, with {} flowers near it", count, hive.place, hive.flowers);
+        hive.angry = robbed;
+        let away = -hive.side.as_vec3() + hive.side.as_vec3().cross(glam::Vec3::Y) * 0.5;
+        let eye = hive.middle() + away.normalize() * far - glam::Vec3::Y * 1.2;
+        let look = (hive.middle() - eye).normalize();
+        options.eye = Some(eye);
+        (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
+        pass(&mut sim, TICK);
+    }
     if !options.then_put.is_empty() {
         put(&mut sim, &options.then_put);
         pass(&mut sim, options.then_wait);
@@ -479,6 +508,12 @@ pub fn take(options: &mut Options) {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+    if let Some(seconds) = options.pump {
+        for _ in 0..(seconds / TICK) as u32 {
+            sim.tick(&Input { use_held: true, ..Default::default() });
+        }
+        settle(&mut renderer, &sim);
     }
     if let Some(progress) = options.dig {
         while sim.hands.progress < progress {
@@ -624,8 +659,13 @@ pub fn take(options: &mut Options) {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
-    let mut camera =
-        Camera::of_player(&sim, renderer.lights(), 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));
+    let mut camera = Camera::of_player(
+        &sim,
+        renderer.lights(),
+        renderer.settings.field_of_view(),
+        1.0,
+        options.hud.as_ref().is_some_and(Screen::is_in_world),
+    );
     if options.eye.is_some() {
         // It isn't the player who's looking.
         camera.cold = Cold::default();

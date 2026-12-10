@@ -161,6 +161,7 @@ fn builds_with_slabs() {
 fn never_passes_through_blocks() {
     for seed in 0..8 {
         let mut sim = made::sim(seed, 4);
+        sim.world.waits = false;
         // Some of them deep in snow.
         for _ in 0..300 {
             sim.tick(&Input::default());
@@ -209,7 +210,6 @@ fn new_worlds_still_have_to_load() {
     assert!(!sim.world.is_settled());
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let here = taiga_sim::ChunkPos::containing(sim.player.pos);
     assert!(here.within(4).iter().all(|&pos| sim.world.chunk(pos).is_some()));

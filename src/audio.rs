@@ -85,7 +85,7 @@ fn nearest<const N: usize>(mut all: Vec<(IVec3, f32)>, ears: Vec3) -> [Option<(I
 
 fn scene(sim: &Sim, volume: f32) -> Scene {
     let ears = sim.player.eye(1.0);
-    let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, sim.flames(p))).collect();
+    let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, sim.flames(p) * (1.0 + 1.5 * sim.blown(p)))).collect();
     near.retain(|f| distance(f.0, ears) < FIRE_REACH && f.1 > 0.0);
     let fires = nearest(near, ears);
     let weather = sim.weather().at(sim.player.pos);
