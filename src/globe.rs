@@ -1,5 +1,5 @@
-//! A whole world, seen as what it is: a torus. North is up on it: the frozen north is on top, where the player starts is
-//! on the outside, and the ocean is at the bottom.
+//! A whole world, seen as what it is: a torus. North is up on it: the middle of the frozen north is the
+//! ring along the top, where the player starts is on the outside, and the ocean is at the bottom.
 //!
 //! None of it is generated for this: `generate::glimpse` is enough.
 

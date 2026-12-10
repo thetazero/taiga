@@ -1313,8 +1313,6 @@ const GLOBE_RING = 1.0;
 const GLOBE_TUBE = 0.45;
 // How high a block is. It's exaggerated.
 const GLOBE_BLOCK = 0.0002;
-// How far up the outside of the tube the middle of `map` is, in turns, so that the ocean is seen better.
-const GLOBE_UP = 0.11;
 const GLOBE_SEA = 48.0;
 
 struct GlobeVertex {
@@ -1327,7 +1325,7 @@ struct GlobeVertex {
 // The directions out of the tube, east and south.
 fn globe_axes(uv: vec2f) -> mat3x3f {
     let around = (uv.x - 0.5) * 6.2831853;
-    let up = (0.5 + GLOBE_UP - uv.y) * 6.2831853;
+    let up = (0.5 - uv.y) * 6.2831853;
     let out = vec3f(sin(around), 0.0, cos(around));
     let normal = out * cos(up) + vec3f(0.0, sin(up), 0.0);
     let east = vec3f(cos(around), 0.0, -sin(around));
@@ -1377,7 +1375,7 @@ fn globe_fragment(in: GlobeVertex) -> @location(0) vec4f {
         globe_at(in.uv + vec2f(0.0, texel.y)).w - globe_at(in.uv - vec2f(0.0, texel.y)).w,
     );
     // How far those are apart.
-    let out = GLOBE_RING + GLOBE_TUBE * cos((0.5 + GLOBE_UP - in.uv.y) * 6.2831853);
+    let out = GLOBE_RING + GLOBE_TUBE * cos((0.5 - in.uv.y) * 6.2831853);
     let apart = 2.0 * texel * 6.2831853 * vec2f(out, GLOBE_TUBE);
     let slope = rise * GLOBE_BLOCK / apart;
     let normal = normalize(axes[0] - axes[1] * slope.x - axes[2] * slope.y);
