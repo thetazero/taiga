@@ -179,6 +179,7 @@ enum Layer {
     ArrowIcon,
     Flour,
     Dough,
+    Bellows,
     CopperOre,
     IronOre,
     TitaniumOre,
@@ -210,7 +211,7 @@ pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 179] = [
+const LAYERS: [Layer; 180] = [
     Water,
     Stone,
     Gravel,
@@ -381,6 +382,7 @@ const LAYERS: [Layer; 179] = [
     ArrowIcon,
     Flour,
     Dough,
+    Bellows,
     CopperOre,
     IronOre,
     TitaniumOre,
@@ -429,6 +431,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Mud => Mud,
         Block::Clay => Clay,
         Block::Window => Window,
+        Block::Bellows => pick(Planks, Bellows, Planks),
         Block::Lodge => Lodge,
         Block::Branches => Branches,
         Block::Stump => Gnawed,
@@ -1272,6 +1275,15 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 }
             }
         }
+        // Folds of leather, nailed between two boards.
+        Bellows => match y.min(15 - y) {
+            0..3 => {
+                let nail = y.min(15 - y) == 1 && x % 5 == 2;
+                let [r, g, b] = shade(rough([150, 112, 70], 0.08), if y == 2 || y == 15 { 0.7 } else { 1.0 });
+                if nail { [64, 58, 54] } else { [r, g, b] }
+            }
+            _ => shade(rough([138, 80, 42], 0.09), [0.95, 1.2, 1.0, 0.72, 0.5][(y - 3) as usize % 5]),
+        },
         Nest => shade(rough([112, 88, 58], 0.14), if hash01(seed + 3, x / 4, y) < 0.35 { 0.65 } else { 1.0 }),
         Eggshell => rough([226, 212, 184], 0.1),
         Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),

@@ -234,6 +234,8 @@ blocks! {
     TopSlab = "upper slab",
     /// Two stones that grind grain into flour.
     Mill = "hand mill",
+    /// What makes fires next to it burn faster while it's pumped.
+    Bellows = "bellows",
 }
 
 /// Logs: upright, along x and along z.

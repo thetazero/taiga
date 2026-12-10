@@ -40,6 +40,8 @@ pub struct Options {
     still: bool,
     /// Seconds of fuel that fires have left, as in `Sim::fires`.
     fuel: Option<f32>,
+    /// Seconds that the bellows that are looked at have been pumped.
+    pump: Option<f32>,
     /// Layers of snow on the ground.
     snow: Option<f32>,
     /// Hours that grass has been growing.
@@ -80,7 +82,7 @@ pub struct Options {
     stress: bool,
     /// Or in the flow view.
     flow: bool,
-    /// Blocks to put somewhere first, by name, and to fill up to another corner. Water gets to flow while waiting.
+    /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     /// The same, after waiting, and then how many seconds to wait again.
     then_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
@@ -164,6 +166,7 @@ impl Options {
                 "--wait" => options.wait = Some(value.parse().ok()?),
                 "--still" => options.still = value.parse().ok()?,
                 "--fuel" => options.fuel = Some(value.parse().ok()?),
+                "--pump" => options.pump = Some(value.parse().ok()?),
                 "--snow" => options.snow = Some(value.parse().ok()?),
                 "--animals" => {
                     for animal in value.split(';') {
@@ -286,7 +289,11 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
         for x in from.x..=to.x {
             for z in from.z..=to.z {
                 for y in (from.y..=to.y).rev() {
-                    sim.world.set(glam::IVec3::new(x, y, z), block);
+                    let p = glam::IVec3::new(x, y, z);
+                    sim.world.set(p, block);
+                    if block.fire() > 0.0 {
+                        sim.fires.insert(p, 300.0);
+                    }
                 }
             }
         }
@@ -479,6 +486,12 @@ pub fn take(options: &mut Options) {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+    if let Some(seconds) = options.pump {
+        for _ in 0..(seconds / TICK) as u32 {
+            sim.tick(&Input { use_held: true, ..Default::default() });
+        }
+        settle(&mut renderer, &sim);
     }
     if let Some(progress) = options.dig {
         while sim.hands.progress < progress {
