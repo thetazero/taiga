@@ -3,7 +3,9 @@
 mod aiming;
 mod animals;
 mod beavers;
+mod bees;
 mod boats;
+mod building;
 mod burning;
 mod burrows;
 mod carrying;
@@ -26,6 +28,7 @@ mod grass;
 mod ice;
 mod inventory;
 mod map;
+mod metals;
 mod nests;
 mod raptors;
 mod rivers;

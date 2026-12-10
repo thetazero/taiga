@@ -45,7 +45,7 @@ pub enum Screen {
 impl Screen {
     /// Whether the player is in the world, rather than its being only the view behind this.
     pub fn is_in_world(&self) -> bool {
-        !matches!(self, Screen::Menu(menu) if !matches!(menu.page(), Page::Paused | Page::Settings { paused: true }))
+        !matches!(self, Screen::Menu(menu) if !matches!(menu.page(), Page::Paused | Page::Settings { paused: true } | Page::Controls { paused: true }))
     }
 }
 
@@ -94,16 +94,17 @@ impl Painter {
     }
 
     /// Corners in order around it.
-    pub fn quad(&mut self, corners: [Vec2; 4], layer: Option<u8>, color: Color) {
+    pub fn quad(&mut self, corners: [Vec2; 4], layer: Option<u16>, color: Color) {
         let uvs = [[0, 16], [16, 16], [16, 0], [0, 0]];
         self.out.extend((0..4).map(|i| {
             let p = corners[i] / self.size * 2.0 - 1.0;
             let [u, v] = uvs[i];
-            Vertex { pos: [p.x, -p.y, 0.0], tex: [u, v, layer.unwrap_or(0), layer.is_some().into()], color }
+            let [u, v, shown] = textures::corner([u, v], layer.unwrap_or(0));
+            Vertex { pos: [p.x, -p.y, 0.0], tex: [u, v, shown, layer.is_some().into()], color }
         }));
     }
 
-    pub fn boxed(&mut self, at: Vec2, size: Vec2, layer: Option<u8>, color: Color) {
+    pub fn boxed(&mut self, at: Vec2, size: Vec2, layer: Option<u16>, color: Color) {
         let (a, b) = (at, at + size);
         self.quad([Vec2::new(a.x, b.y), b, Vec2::new(b.x, a.y), a], layer, color);
     }
@@ -280,8 +281,9 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
         if let Some(litter) = Litter::at(&sim.world, target.pos) {
             outline_litter(ui, eye, litter, view_proj);
         }
-        let is_boxy =
-            |b: Block| !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest());
+        let is_boxy = |b: Block| {
+            !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
+        };
         let is_chopped = sim.world.notch(target.pos).is_some();
         if is_chopped || !sim.world.at(target.pos).is_some_and(is_boxy) {
             outline_drawn(ui, eye, &mesh::of_block(&sim.world, target.pos), view_proj);
@@ -354,7 +356,7 @@ fn picture_edges(face: &[mesh::Vertex]) -> Vec<[Vec2; 2]> {
     let is_filled = |p: IVec2| {
         let at = (p.as_vec2() + 0.5) / size.as_vec2();
         let texel = start + right * at.x + up * at.y;
-        inside(p) && textures::is_seen(face[0].tex[2], texel.x as i32, texel.y as i32)
+        inside(p) && textures::is_seen(face[0].tex[2].into(), texel.x as i32, texel.y as i32)
     };
     // What's empty and connected to what's around the picture.
     let mut outside = vec![false; ((wide + 2) * (high + 2)) as usize];

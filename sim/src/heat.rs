@@ -86,12 +86,13 @@ fn find_material(block: Block) -> Option<Material> {
         Block::Planks | Block::Door | Block::DoorTop => (0.22, 100.0),
         // Nearly twice what planks let through, with the air at its faces.
         Block::Window => (2.0, 20.0),
-        Block::Clay => (0.5, 150.0),
+        // The best there is.
+        Block::Clay => (0.15, 150.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
         _ if block.is_leaves() => (1.1, 20.0),
         _ if block.is_spring() => (0.8, 250.0),
-        Block::Stone | Block::RockSalt => (0.8, 250.0),
+        _ if block.is_rock() => (0.8, 250.0),
         _ => (0.4, 150.0),
     };
     Some(Material { conductivity, mass })

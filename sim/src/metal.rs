@@ -1,0 +1,183 @@
+//! The metals, each better than the one before, and the tools made of them.
+
+use crate::{Block, Item};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Tool {
+    Axe,
+    Pick,
+    Shovel,
+    Hoe,
+    Spear,
+    /// There's none of stone.
+    Sword,
+}
+
+impl Tool {
+    pub const ALL: [Self; 6] = [Tool::Axe, Tool::Pick, Tool::Shovel, Tool::Hoe, Tool::Spear, Tool::Sword];
+
+    /// The one of stone.
+    pub(crate) fn of_stone(self) -> Option<Item> {
+        Some(match self {
+            Tool::Axe => Item::Hatchet,
+            Tool::Pick => Item::Pick,
+            Tool::Shovel => Item::Shovel,
+            Tool::Hoe => Item::Hoe,
+            Tool::Spear => Item::Spear,
+            Tool::Sword => return None,
+        })
+    }
+
+    /// How many ingots one of metal takes, and how many sticks.
+    pub(crate) const fn ingots(self) -> u32 {
+        match self {
+            Tool::Axe | Tool::Pick => 3,
+            Tool::Hoe | Tool::Sword => 2,
+            Tool::Shovel | Tool::Spear => 1,
+        }
+    }
+
+    pub(crate) const fn sticks(self) -> u32 {
+        match self {
+            Tool::Axe | Tool::Pick | Tool::Shovel | Tool::Hoe => 2,
+            Tool::Spear => 3,
+            Tool::Sword => 1,
+        }
+    }
+
+    /// How often one of stone can be used, or for a sword, half of what a copper one can.
+    fn lasts(self) -> u32 {
+        match self {
+            // About five trees.
+            Tool::Axe => 90,
+            Tool::Pick => 40,
+            Tool::Shovel => 200,
+            Tool::Hoe => 60,
+            Tool::Spear => 30,
+            Tool::Sword => 60,
+        }
+    }
+}
+
+/// Each metal, the worst first, and what it's called.
+macro_rules! metals {
+    ($($(#[$doc:meta])* $metal:ident = $name:literal,)*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum Metal {
+            $($(#[$doc])* $metal,)*
+        }
+
+        impl Metal {
+            pub const ALL: [Self; [$($name),*].len()] = [$(Metal::$metal),*];
+
+            pub(crate) fn ingot_name(self) -> &'static str {
+                match self {
+                    $(Metal::$metal => concat!($name, " ingot"),)*
+                }
+            }
+
+            pub(crate) fn nugget_name(self) -> &'static str {
+                match self {
+                    $(Metal::$metal => concat!($name, " nugget"),)*
+                }
+            }
+
+            pub(crate) fn tool_name(self, tool: Tool) -> &'static str {
+                match (self, tool) {
+                    $(
+                        (Metal::$metal, Tool::Axe) => concat!($name, " axe"),
+                        (Metal::$metal, Tool::Pick) => concat!($name, " pick"),
+                        (Metal::$metal, Tool::Shovel) => concat!($name, " shovel"),
+                        (Metal::$metal, Tool::Hoe) => concat!($name, " hoe"),
+                        (Metal::$metal, Tool::Spear) => concat!($name, " spear"),
+                        (Metal::$metal, Tool::Sword) => concat!($name, " sword"),
+                    )*
+                }
+            }
+        }
+    };
+}
+
+metals! {
+    Copper = "copper",
+    Iron = "iron",
+    Steel = "steel",
+    Titanium = "titanium",
+    /// What it is stays open.
+    Mystery = "???",
+}
+
+impl Metal {
+    /// The block it's found in. Steel has none, nor nuggets: it's made from iron.
+    pub fn ore(self) -> Option<Block> {
+        match self {
+            Metal::Copper => Some(Block::CopperOre),
+            Metal::Iron => Some(Block::IronOre),
+            Metal::Steel => None,
+            Metal::Titanium => Some(Block::TitaniumOre),
+            Metal::Mystery => Some(Block::MysteryOre),
+        }
+    }
+}
+
+impl Block {
+    pub fn is_ore(self) -> bool {
+        matches!(self, Block::CopperOre | Block::IronOre | Block::TitaniumOre | Block::MysteryOre)
+    }
+
+    /// Hard, and in the ground.
+    pub(crate) fn is_rock(self) -> bool {
+        matches!(self, Block::Stone | Block::RockSalt) || self.is_ore()
+    }
+}
+
+impl Item {
+    /// Everything of metal, other than blocks.
+    pub fn metals() -> impl Iterator<Item = Self> {
+        Metal::ALL.into_iter().flat_map(|metal| {
+            let nugget = metal.ore().map(|_| Item::Nugget(metal));
+            let tools = Tool::ALL.into_iter().map(move |tool| Item::Tool(tool, metal));
+            nugget.into_iter().chain([Item::Ingot(metal)]).chain(tools)
+        })
+    }
+
+    /// What tool it is, of stone or metal.
+    pub fn tool(self) -> Option<Tool> {
+        match self {
+            Item::Tool(tool, _) => Some(tool),
+            _ => Tool::ALL.into_iter().find(|tool| tool.of_stone() == Some(self)),
+        }
+    }
+
+    pub fn is_spear(self) -> bool {
+        self.tool() == Some(Tool::Spear)
+    }
+
+    /// How many steps better than stone it is.
+    fn tier(self) -> u32 {
+        if let Item::Tool(_, metal) = self { metal as u32 + 1 } else { 0 }
+    }
+
+    /// How fast a tool is, compared to one of stone.
+    pub(crate) fn speed(self) -> f32 {
+        1.3_f32.powi(self.tier() as i32)
+    }
+
+    /// How much more a weapon hurts than one of stone.
+    pub(crate) fn sharpness(self) -> f32 {
+        1.2_f32.powi(self.tier() as i32)
+    }
+
+    /// How often it can be used before it's worn out, if it's a tool.
+    pub(crate) fn tool_lasts(self) -> Option<u32> {
+        Some(self.tool()?.lasts() << self.tier())
+    }
+
+    /// What's left of it when it's worn out.
+    pub(crate) fn remains(self) -> Option<Self> {
+        match self {
+            Item::Tool(tool, metal) if tool.ingots() >= 2 => Some(Item::Ingot(metal)),
+            _ => None,
+        }
+    }
+}

@@ -1,0 +1,366 @@
+//! Wild bees. They nest on the trunks of big trees near flowers, and make honey of those while they bloom. They live off
+//! it in winter, and if there isn't enough left by then, they die. Others may move in, from a nest that does well.
+//!
+//! Nests go on while nobody's there. Their blocks aren't saved: they're put there again. Bees that fly around are only
+//! drawn.
+
+use crate::chunk::ChunkPos;
+use crate::climate::{self, Season, WINTER, withers};
+use crate::flowers::{bloom, flower};
+use crate::food::Batch;
+use crate::generate::{Species, Tree};
+use crate::noise::{hash01, place_hash01};
+use crate::{Block, DAY, Item, Sim, Sound, TICK, TICK_RATE, Weather, World};
+use glam::{IVec3, Vec3};
+
+/// The most combs of honey in a nest.
+pub const COMBS: u8 = 3;
+/// How many seconds of good weather a comb takes, with enough flowers.
+const COMB_TAKES: f32 = 0.6 * DAY as f32;
+/// How many flowers that is, and how far off they can be, in blocks.
+const ENOUGH: f32 = 20.0;
+const REACH: i32 = 16;
+/// How many flowers they're seen at.
+const SEEN_AT: usize = 24;
+/// How many combs they eat in a winter.
+const WINTER_TAKES: f32 = 1.0;
+/// Which share of the trees that bees could nest in they do.
+const SHARE: f32 = 0.05;
+/// How few columns where flowers may grow are too few to nest near.
+const FEW: usize = 30;
+/// How far over the ground nests are, in blocks: in reach.
+const HIGH: (i32, i32) = (2, 4);
+/// How far apart they are, in blocks.
+const APART: f32 = 48.0;
+/// How cold it is when they stay in, and don't sting.
+const COLD: f32 = 1.0;
+/// How many seconds they're angry for, how far they follow the player, and how often and how badly they sting.
+const ANGRY: f32 = 12.0;
+const FOLLOW: f32 = 16.0;
+const STING_INTERVAL: f32 = 1.0;
+const STING: f32 = 3.0;
+/// How far below a nest the fire can be whose smoke calms them, and how far to its side, in blocks.
+const SMOKE_BELOW: i32 = 6;
+const SMOKE_ASIDE: i32 = 2;
+/// Some move to a nest without any this near, in blocks, in about so many seconds of spring.
+const SWARM_REACH: f32 = 300.0;
+const SWARM: f32 = 2.0 * DAY as f32;
+/// How many combs there have to be, and how many they take along.
+const SWARM_FROM: f32 = 2.0;
+const SWARM_TAKES: f32 = 1.0;
+/// Ticks between seeing to all of them, and how many of those until their flowers are counted again.
+const TICKS: u32 = TICK_RATE as u32;
+const COUNT: u32 = 20;
+/// How many chunks are searched for them at a time.
+const CHUNKS: usize = 16;
+/// How far they're heard, in blocks, and how often, in seconds.
+const HEARD: f32 = 20.0;
+const BUZZ_INTERVAL: u32 = 3;
+
+pub(crate) const STUNG: &str = "Bees stung you to death.";
+
+const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Hive {
+    pub place: IVec3,
+    /// From there to the trunk.
+    pub side: IVec3,
+    /// In combs.
+    pub honey: f32,
+    /// Whether any bees are left.
+    pub bees: bool,
+    /// Whether it's been destroyed. It's remembered, so that it isn't there again.
+    pub gone: bool,
+    /// How many flowers were near when that was last seen.
+    pub flowers: f32,
+    /// Some of those.
+    pub blossoms: Vec<IVec3>,
+    /// Whether they're flying.
+    pub out: bool,
+    /// For how many more seconds they're angry.
+    pub angry: f32,
+    /// Whether its block is in the world.
+    pub(crate) shown: bool,
+}
+
+impl Hive {
+    pub fn new(place: IVec3, side: IVec3, honey: f32) -> Self {
+        Self {
+            place,
+            side,
+            honey,
+            bees: true,
+            gone: false,
+            flowers: ENOUGH,
+            blossoms: Vec::new(),
+            out: false,
+            angry: 0.0,
+            shown: false,
+        }
+    }
+
+    pub fn middle(&self) -> Vec3 {
+        self.place.as_vec3() + 0.5 + self.side.as_vec3() * 0.2
+    }
+
+    /// Whole combs.
+    fn combs(&self) -> u8 {
+        (self.honey.max(0.0) as u8).min(COMBS)
+    }
+
+    /// Let some seconds pass, at a time.
+    fn live(&mut self, weather: &Weather, time: f64, seconds: f32) {
+        let here = weather.at(self.middle());
+        let good = here.temperature > COLD && here.rain < 0.1 && !climate::is_night(time);
+        let z = self.place.z as f32;
+        self.out = self.bees && !self.gone && good && bloom(time, z);
+        if !self.bees || self.gone {
+            return;
+        }
+        if self.out {
+            let made = seconds / COMB_TAKES * (self.flowers / ENOUGH).min(1.0);
+            self.honey = (self.honey + made).min(COMBS.into());
+        } else if climate::season(time) == Season::Winter && withers(z) {
+            self.honey -= seconds / (climate::SPRING - WINTER) as f32 * WINTER_TAKES;
+            if self.honey <= 0.0 {
+                (self.honey, self.bees) = (0.0, false);
+            }
+        }
+    }
+}
+
+impl Block {
+    /// How many combs of honey are in it, if it's a nest of bees.
+    pub fn combs(self) -> Option<u8> {
+        (self as u8).checked_sub(Block::Hive as u8).filter(|&combs| combs <= COMBS)
+    }
+
+    pub fn is_hive(self) -> bool {
+        self.combs().is_some()
+    }
+
+    fn of_hive(combs: u8) -> Self {
+        Self::ALL[usize::from(Block::Hive as u8 + combs.min(COMBS))]
+    }
+}
+
+impl World {
+    fn show_hive(&mut self, p: IVec3, block: Block) {
+        self.set_snow(p, block);
+        self.log_change(p, false);
+    }
+
+    /// Where bees would nest on a tree, and which way its trunk is from there.
+    fn hive_site(&self, tree: &Tree) -> Option<(IVec3, IVec3)> {
+        if !matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead) {
+            return None;
+        }
+        let trunk = IVec3::new(tree.x, tree.y, tree.z);
+        let first = (place_hash01(0xBEE, tree.x, tree.z) * 4.0) as usize;
+        let sides = || (0..4).map(move |i| SIDES[(first + i) % 4]);
+        let air = |p: IVec3| self.at(p) == Some(Block::Air);
+        (HIGH.0 + 1..=HIGH.1).rev().flat_map(|y| sides().map(move |side| (y, side))).find_map(|(y, side)| {
+            let log = trunk + IVec3::Y * y;
+            let p = log + side;
+            // With room to fly, and to be seen.
+            let free = air(p) && air(p - IVec3::Y) && air(p + side);
+            let grew = self.at(log).is_some_and(Block::is_full_log) && !self.is_placed(log);
+            (free && grew).then_some((p, -side))
+        })
+    }
+
+    /// Whether enough flowers can grow near a place.
+    fn is_flowery(&self, p: IVec3) -> bool {
+        let seed = self.seed();
+        let near = || -REACH..=REACH;
+        let columns = near().flat_map(|x| near().map(move |z| (p.x + x, p.z + z)));
+        let blooms = |&(x, z): &(i32, i32)| {
+            crate::grass::grows(seed, x, z)
+                && flower(seed, x, z).is_some()
+                && self.ground(x, z).is_some_and(|y| self.block(x, y, z) == Some(Block::Grass))
+        };
+        columns.filter(blooms).take(FEW).count() == FEW
+    }
+
+    /// The flowers near a place.
+    fn flowers_near(&self, p: IVec3) -> Vec<IVec3> {
+        let seed = self.seed();
+        let near = || -REACH..=REACH;
+        let columns = near().flat_map(|x| near().map(move |z| (p.x + x, p.z + z)));
+        let columns = columns.filter(|&(x, z)| flower(seed, x, z).is_some());
+        let found = columns.filter_map(|(x, z)| {
+            let heights = (p.y - REACH..=p.y + REACH).map(|y| IVec3::new(x, y, z));
+            heights.into_iter().find(|&p| self.at(p).is_some_and(Block::is_flower))
+        });
+        found.collect()
+    }
+}
+
+impl Sim {
+    /// Whether smoke gets to a place.
+    fn is_smoked(&self, p: IVec3) -> bool {
+        let aside = || -SMOKE_ASIDE..=SMOKE_ASIDE;
+        let fire = |p: IVec3| self.world.at(p).is_some_and(Block::has_flames);
+        self.heat.smoke_at(p) > 0.0
+            || aside().any(|x| aside().any(|z| (1..=SMOKE_BELOW).any(|y| fire(p + IVec3::new(x, -y, z)))))
+    }
+
+    pub(crate) fn tick_bees(&mut self) {
+        self.sting();
+        if !self.ticks.is_multiple_of(TICKS) {
+            return;
+        }
+        self.find_hives();
+        let (weather, seconds) = (self.weather(), TICKS as f32 * TICK);
+        let mut hives = std::mem::take(&mut self.hives);
+        for (i, hive) in hives.iter_mut().enumerate() {
+            hive.live(&weather, self.time, seconds);
+            let turn = (self.ticks / TICKS).wrapping_add(i as u32);
+            self.tick_hive(hive, turn);
+        }
+        self.swarm(&mut hives, seconds);
+        self.hives = hives;
+    }
+
+    /// Bees that are angry sting the player.
+    fn sting(&mut self) {
+        let player = self.player.pos + Vec3::Y;
+        let mut stung = false;
+        for hive in self.hives.iter_mut().filter(|h| h.angry > 0.0) {
+            hive.angry = (hive.angry - TICK).max(0.0);
+            let due = (hive.angry / STING_INTERVAL).floor() != ((hive.angry + TICK) / STING_INTERVAL).floor();
+            stung |= due && hive.middle().distance(player) < FOLLOW;
+        }
+        // Nor do they follow anyone under water.
+        if stung && !self.world.is_in_water(self.player.eye(1.0)) {
+            self.vitals.health = (self.vitals.health - STING).max(0.0);
+            self.animals.bitten_by = STUNG;
+            self.since_hurt = 0.0;
+            self.make_noise(Sound::Buzz, player);
+        }
+    }
+
+    /// Find the nests in chunks that weren't searched yet.
+    fn find_hives(&mut self) {
+        let world = &self.world;
+        let new = world.chunks.keys().filter(|p| !self.searched.contains(*p) && world.is_surrounded(**p));
+        let mut new: Vec<_> = new.copied().collect();
+        // The same whichever were loaded first.
+        new.sort_unstable_by_key(|pos| (pos.distance_squared(ChunkPos::containing(self.player.pos)), pos.x, pos.z));
+        for pos in new.into_iter().take(CHUNKS) {
+            self.searched.insert(pos);
+            for tree in self.world.land.generated_trees(pos) {
+                let random = |salt: u32| place_hash01(self.world.seed() ^ salt, tree.x, tree.z);
+                if random(0xBEE5) >= SHARE || !self.world.stands(&tree) {
+                    continue;
+                }
+                let Some((p, side)) = self.world.hive_site(&tree) else { continue };
+                // Also of those that are gone, so that there isn't another by the same tree.
+                let near = self.hives.iter().any(|h| h.place.as_vec3().distance(p.as_vec3()) < APART);
+                if !near && self.world.is_flowery(p) {
+                    self.hives.push(Hive::new(p, side, 1.2 + 1.5 * random(0xBEE6)));
+                }
+            }
+        }
+    }
+
+    /// Show a nest as it is, if that's loaded.
+    fn tick_hive(&mut self, hive: &mut Hive, turn: u32) {
+        let p = hive.place;
+        let (Some(block), Some(trunk)) = (self.world.at(p), self.world.at(p + hive.side)) else {
+            hive.shown = false;
+            return;
+        };
+        if hive.gone {
+            return;
+        }
+        let is_free = block.is_hive() || block == Block::Air || block.is_snow();
+        if !trunk.is_full_log() || !is_free || (hive.shown && !block.is_hive()) {
+            if block.is_hive() {
+                // It comes down with its tree.
+                let count = hive.combs().into();
+                self.world.show_hive(p, self.world.left_without(p));
+                if count > 0 {
+                    self.drop_item(Item::Honey, Batch { rot: 0.0, count }, hive.middle());
+                }
+            }
+            (hive.gone, hive.out) = (true, false);
+            return;
+        }
+        let looks = Block::of_hive(hive.combs());
+        if block != looks {
+            self.world.show_hive(p, looks);
+        }
+        hive.shown = true;
+        if turn.is_multiple_of(COUNT) || hive.blossoms.is_empty() {
+            let mut flowers = self.world.flowers_near(p);
+            hive.flowers = flowers.len() as f32;
+            let every = flowers.len().div_ceil(SEEN_AT).max(1);
+            flowers = flowers.into_iter().step_by(every).collect();
+            hive.blossoms = flowers;
+        }
+        let heard = hive.out && hive.middle().distance(self.player.pos) < HEARD;
+        if heard && turn.is_multiple_of(BUZZ_INTERVAL) {
+            self.make_noise(Sound::Buzz, hive.middle());
+        }
+    }
+
+    /// In spring, some of the bees of a nest that does well move to one that's empty.
+    fn swarm(&self, hives: &mut [Hive], seconds: f32) {
+        if self.season() != Season::Spring {
+            return;
+        }
+        for i in 0..hives.len() {
+            let random = hash01(self.world.seed() ^ 0xBEE7, (self.time / f64::from(seconds)) as i32, i as i32);
+            let from = &hives[i];
+            if !from.out || from.honey < SWARM_FROM || random > seconds / SWARM {
+                continue;
+            }
+            let place = from.place.as_vec3();
+            let distance = |h: &Hive| h.place.as_vec3().distance(place);
+            // If the tree is gone, that's known once they've begun.
+            let empty = (0..hives.len()).filter(|&j| !hives[j].bees || hives[j].gone);
+            let trunk = |h: &Hive| self.world.at(h.place + h.side).is_none_or(Block::is_full_log);
+            let empty = empty.filter(|&j| distance(&hives[j]) < SWARM_REACH && trunk(&hives[j]));
+            let Some(to) = empty.min_by(|&a, &b| distance(&hives[a]).total_cmp(&distance(&hives[b]))) else { continue };
+            hives[i].honey -= SWARM_TAKES;
+            (hives[to].bees, hives[to].gone, hives[to].shown) = (true, false, false);
+            hives[to].honey = hives[to].honey.max(0.0);
+        }
+    }
+
+    /// Bees mind what's done to their nest, unless it's smoky or cold.
+    fn anger_bees(&mut self, p: IVec3) {
+        let smoked = self.is_smoked(p);
+        let warm = self.weather().at(p.as_vec3()).temperature > COLD;
+        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p && h.bees && !h.gone)
+            && warm
+            && !smoked
+        {
+            hive.angry = ANGRY;
+        }
+    }
+
+    /// Take a comb of honey out of a nest, which stays. Returns how many were taken.
+    pub(crate) fn take_honey(&mut self, p: IVec3) -> u32 {
+        let combs = self.world.at(p).and_then(Block::combs).unwrap_or(0);
+        if combs == 0 {
+            return 0;
+        }
+        self.anger_bees(p);
+        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p) {
+            hive.honey = (hive.honey - 1.0).max(0.0);
+        }
+        self.world.show_hive(p, Block::of_hive(combs - 1));
+        1
+    }
+
+    /// A nest is destroyed.
+    pub(crate) fn break_hive(&mut self, p: IVec3) {
+        self.anger_bees(p);
+        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p) {
+            (hive.gone, hive.out, hive.bees, hive.honey) = (true, false, false, 0.0);
+        }
+    }
+}

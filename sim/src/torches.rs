@@ -66,6 +66,7 @@ impl Sim {
 
     /// Put a torch on what's looked at.
     pub(crate) fn place_torch(&mut self, item: Item, target: Target) {
+        let target = self.place_at(target);
         let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();

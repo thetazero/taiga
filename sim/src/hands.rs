@@ -5,6 +5,7 @@ use crate::chunk::HEIGHT;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
 use crate::item::{ICE, Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
+use crate::metal::Tool;
 use crate::noise::hash;
 use crate::shape::Part;
 use crate::sleds::SledPart;
@@ -46,7 +47,8 @@ pub struct Hands {
     pub progress: f32,
     /// The tool it's being dug with, if that helps.
     with: Option<Item>,
-    /// The tool that what's being dug can't be dug without, if it's not in hand.
+    /// The tool that what's being dug can't be dug without, if it's not in hand, or what lights the campfire that's
+    /// being used.
     pub needs: Option<Item>,
     /// Whether the button was down.
     pub(crate) use_held: bool,
@@ -132,32 +134,33 @@ pub struct Target {
     pub front: IVec3,
 }
 
-/// Seconds to dig a block, by hand, which may be forever, and the tool that helps and how long it takes with that.
-fn dig_time(block: Block) -> (f32, Option<(Item, f32)>) {
+/// Seconds to dig a block, by hand, which may be forever, and the tool that helps and how long it takes with one of stone.
+fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
     match block {
         // Meant to be hopeless by hand.
-        Block::Stone => (30.0, Some((Item::Pick, 5.0))),
-        Block::Ice => (3.0, Some((Item::Pick, 0.8))),
-        Block::ThickIce => (8.0, Some((Item::Pick, 2.0))),
-        _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Item::Pick, 0.25 * f32::from(layers)))),
-        Block::RockSalt => (6.0, Some((Item::Pick, 1.5))),
-        Block::Mill => (1.5, Some((Item::Pick, 0.5))),
+        _ if block == Block::Stone || block.is_ore() => (30.0, Some((Tool::Pick, 5.0))),
+        Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
+        Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
+        _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
+        Block::RockSalt => (6.0, Some((Tool::Pick, 1.5))),
+        Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
-        _ if block.is_log() => (f32::INFINITY, Some((Item::Hatchet, 0.7))),
-        _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Item::Hatchet, 0.35))),
-        Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Item::Hatchet, 0.35))),
-        _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Item::Hatchet, 0.35))),
+        _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
+        _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
+        Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         // A layer at a time.
-        _ if block.is_snow() => (0.25, Some((Item::Shovel, 0.07))),
+        _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
         Block::BareBush => (0.6, None),
         _ if block.is_campfire() => (0.6, None),
-        Block::Lodge => (2.0, Some((Item::Hatchet, 0.8))),
-        Block::Branches => (0.8, Some((Item::Hatchet, 0.4))),
-        Block::Stump => (1.5, Some((Item::Hatchet, 0.4))),
-        _ if block.is_dug_out() => (0.4, Some((Item::Shovel, 0.15))),
+        Block::Lodge => (2.0, Some((Tool::Axe, 0.8))),
+        Block::Branches => (0.8, Some((Tool::Axe, 0.4))),
+        Block::Stump => (1.5, Some((Tool::Axe, 0.4))),
+        _ if block.is_dug_out() => (0.4, Some((Tool::Shovel, 0.15))),
+        _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
-        _ => (0.8, Some((Item::Shovel, 0.25))),
+        _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
 }
 
@@ -175,6 +178,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         Block::TallGrass4 | Block::TallGrassTop4 => vec![(Item::Fiber, 2)],
         Block::TallGrass3 => vec![(Item::Fiber, 1)],
+        _ if block.is_flower() => vec![(Item::Fiber, 1)],
         _ if block.is_tall_grass() => vec![],
         _ if block.snowy_grass().is_some() => {
             vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))]
@@ -211,6 +215,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_nest() => {
             vec![(Item::Stick, 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
         }
+        _ if let Some(combs) = block.combs() => vec![(Item::Honey, combs.into())],
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
         Block::Sticks => vec![(Item::Stick, 2)],
@@ -223,7 +228,7 @@ impl Block {
     fn is_picked(self) -> bool {
         let only_dug =
             self.is_tall_grass() || self.snowy_grass().is_some() || (self.is_crop() && self != Block::RipeBarley);
-        self.is_plant() && self != Block::BareBush && !self.is_nest() && !only_dug
+        self.is_plant() && self != Block::BareBush && !self.is_nest() && !self.is_hive() && !only_dug
     }
 }
 
@@ -343,7 +348,7 @@ impl Sim {
         self.hands.until_dig_sound -= TICK;
         // Without arrows, a bow is like anything else.
         let aims_with = self.inventory.held().filter(|&held| match held {
-            Item::Spear => true,
+            _ if held.is_spear() => true,
             Item::Bow => self.inventory.count(Item::Arrow) > 0,
             _ => false,
         });
@@ -367,11 +372,11 @@ impl Sim {
         self.hands.keep_swinging(if animal.is_some() {
             strikes.is_some()
         } else {
-            dig || (throw && aims_with == Some(Item::Spear))
+            dig || (throw && aims_with.is_some_and(Item::is_spear))
         });
         match aims_with {
             Some(Item::Bow) if throw => self.shoot(drawn),
-            Some(_) if throw => self.throw_spear(),
+            Some(spear) if throw => self.throw_spear(spear),
             _ => {}
         }
         if let Some(i) = strikes {
@@ -401,6 +406,9 @@ impl Sim {
             _ => (self.hands.digging, self.hands.progress) = (None, 0.0),
         }
 
+        if input.use_held && self.lacks_fuel(target) {
+            self.hands.needs = Some(Item::Stick);
+        }
         let pressed = input.use_held && !self.hands.use_held;
         self.hands.use_held = input.use_held;
         self.hands.until_next_use -= TICK;
@@ -409,6 +417,13 @@ impl Sim {
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
         }
+    }
+
+    /// Whether the player looks at a campfire that's out, with nothing in hand to light it with.
+    fn lacks_fuel(&self, target: Option<Target>) -> bool {
+        let is_out = target.is_some_and(|t| self.world.at(t.pos) == Some(Block::Campfire));
+        let has_fuel = |slot: usize| self.inventory.slots()[slot].is_some_and(|(item, _)| item.fuel().is_some());
+        is_out && !self.hand_slots().into_iter().any(has_fuel)
     }
 
     /// Whether there are rocks or sticks here that snow doesn't cover.
@@ -459,7 +474,10 @@ impl Sim {
         let (by_hand, tool) = dig_time(if buried > 0 { Block::Snow1 } else { block });
         let tree = self.world.tree_at(pos);
         let fells = tree.as_ref().filter(|_| buried == 0);
-        let with = tool.filter(|t| self.inventory.held() == Some(t.0));
+        let with = tool.and_then(|(tool, time)| {
+            let held = self.inventory.held().filter(|held| held.tool() == Some(tool))?;
+            Some((held, time))
+        });
         // Changing tools starts over, or else the last blow with another would save the wear.
         let tool_in_hand = with.map(|t| t.0);
         if self.hands.digging != Some(pos) || self.hands.with != tool_in_hand {
@@ -476,12 +494,12 @@ impl Sim {
         let stays = is_full_chest || (is_full && sled.is_none() && boat.is_none());
         let time = match (with, fells) {
             _ if stays => f32::INFINITY,
-            (Some(_), Some(tree)) => FELL_TIME * tree.height as f32,
-            (Some((_, time)), None) => time,
+            (Some((held, _)), Some(tree)) => FELL_TIME * tree.height as f32 / held.speed(),
+            (Some((held, time)), None) => time / held.speed(),
             (None, _) => by_hand,
         };
         if time.is_infinite() && !stays {
-            self.hands.needs = tool.map(|t| t.0);
+            self.hands.needs = tool.and_then(|t| t.0.of_stone());
         }
         let sounds_like = if buried > 0 { Block::Snow1 } else { block };
         // What's dug at once only breaks.
@@ -580,13 +598,23 @@ impl Sim {
             let count = self.world.mine_ice(pos).into();
             return vec![(ICE, Batch { rot: 0.0, count })];
         }
+        if block.is_hive() {
+            self.break_hive(pos);
+        }
         self.world.set(pos, left);
         self.fires.remove(&pos);
-        // Sticks have come down by themselves.
-        let falls = |b: Block| (b.is_plant() && b != Block::Sticks) || b.is_thin_snow() || b.is_dug_out();
+        // Sticks have come down by themselves, and nests of bees hang on trunks.
+        let breaks = |b: Block| (b.is_plant() && b != Block::Sticks && !b.is_hive()) || b.is_campfire();
         if !left.is_solid() {
-            if self.world.at(above).is_some_and(falls) {
+            if let Some(on_it) = self.world.at(above)
+                && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
+            {
+                let dropped = if breaks(on_it) { drops(on_it, above) } else { vec![] };
+                for (item, count) in dropped {
+                    self.drop_item(item, Batch { rot: 0.0, count }, above.as_vec3() + 0.5);
+                }
                 self.world.set(above, Block::Air);
+                self.fires.remove(&above);
             }
             self.world.bury(above, 0);
         }
@@ -656,6 +684,17 @@ impl Sim {
                 if eggs > 0 || !pressed {
                     return;
                 }
+            }
+            if block.is_hive() {
+                // So does this.
+                if pressed {
+                    let honey = self.take_honey(pos);
+                    if honey > 0 {
+                        self.block_noise(Sound::PickUp, block, pos);
+                        self.inventory.add(Item::Honey, honey);
+                    }
+                }
+                return;
             }
             if pressed && block.is_picked() {
                 self.block_noise(Sound::Break, block, pos);
@@ -762,10 +801,11 @@ impl Sim {
             if self.salt_food() {
                 self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
             }
-        } else if let (Item::Hoe, Some(target)) = (item, target) {
+        } else if let (Some(Tool::Hoe), Some(target)) = (item.tool(), target) {
             if let Some(ground) = self.till(target.pos) {
                 self.hands.swing = Some(0.0);
-                self.inventory.wear(Item::Hoe, 1);
+                self.hands.until_next_use = PLACE_INTERVAL / item.speed();
+                self.inventory.wear(item, 1);
                 self.block_noise(Sound::Dig, Block::Soil, ground);
             }
         } else if item.is_grain()
@@ -817,7 +857,7 @@ impl Sim {
     }
 
     /// Where something is placed, if not just at what's looked at.
-    fn place_at(&self, mut target: Target) -> Target {
+    pub(crate) fn place_at(&self, mut target: Target) -> Target {
         // In place of grass, on the ground it grows on.
         if self.world.at(target.pos).is_some_and(Block::is_tall_grass) {
             target.pos.y -= i32::from(self.under_grass_top(target.pos).is_some());
@@ -986,6 +1026,7 @@ impl Sim {
             || at.is_litter()
             || at.is_picked()
             || at.is_nest()
+            || at.is_hive()
         {
             return Vec::new();
         }
@@ -993,7 +1034,8 @@ impl Sim {
         let used = |item: Item| {
             let eaten = item.food().is_some() || matches!(item, Item::Rotten | Item::Salt);
             eaten
-                || matches!(item, Item::Hoe | Item::Sled | Item::Keel | Item::FishingRod)
+                || item.tool() == Some(Tool::Hoe)
+                || matches!(item, Item::Sled | Item::Keel | Item::FishingRod)
                 || item.is_grain()
                 || matches!(item, Item::Block(_))
         };

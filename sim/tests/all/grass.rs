@@ -57,6 +57,7 @@ fn stage(sim: &Sim, p: IVec3) -> u8 {
         Block::TallGrass1 => (1, None),
         Block::TallGrass2 => (2, None),
         Block::TallGrass3 => (3, None),
+        flower if flower.is_flower() => (3, None),
         Block::TallGrass4 => (4, Some(Block::TallGrassTop4)),
         Block::TallGrass5 => (5, Some(Block::TallGrassTop5)),
         _ => return 0,
@@ -311,4 +312,107 @@ fn building_replaces_it() {
     assert_eq!(sim.target().unwrap().pos, p + IVec3::Y);
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!([0, 1].map(|y| sim.world.at(p + IVec3::Y * y).unwrap()), [Block::Planks, Block::Air]);
+}
+
+/// The top of natural grass in the open near the player, with grass all around it, this far out.
+fn lawn(sim: &Sim, out: i32) -> IVec3 {
+    let start = sim.player.pos.floor().as_ivec3();
+    let top = |x, z| (0..256).rev().find(|&y| sim.world.block(x, y, z).is_some_and(Block::is_solid)).unwrap();
+    let around = || (-out..=out).flat_map(move |x| (-out..=out).map(move |z| (x, z)));
+    let is_lawn = |p: &IVec3| {
+        around().all(|(x, z)| {
+            let y = top(p.x + x, p.z + z);
+            (y - p.y).abs() <= 1 && sim.world.block(p.x + x, y, p.z + z) == Some(Block::Grass)
+        })
+    };
+    let mut near: Vec<_> = (-30..=30).flat_map(|x| (-30..=30).map(move |z| (start.x + x, start.z + z))).collect();
+    near.sort_by_key(|&(x, z)| (x - start.x).pow(2) + (z - start.z).pow(2));
+    near.into_iter().map(|(x, z)| IVec3::new(x, top(x, z), z)).find(is_lawn).expect("a lawn")
+}
+
+/// Make a square of bare dirt, and return where.
+fn bare(sim: &mut Sim, middle: IVec3, out: i32) -> Vec<IVec3> {
+    let mut all = Vec::new();
+    for (x, z) in (-out..=out).flat_map(|x| (-out..=out).map(move |z| (x, z))) {
+        let (x, z) = (middle.x + x, middle.z + z);
+        let y = (0..256).rev().find(|&y| sim.world.block(x, y, z).is_some_and(Block::is_solid)).unwrap();
+        let p = IVec3::new(x, y, z);
+        sim.world.set(p + IVec3::Y, Block::Air);
+        sim.world.set(p, Block::Dirt);
+        all.push(p);
+    }
+    all
+}
+
+fn dirt(sim: &Sim, all: &[IVec3]) -> usize {
+    all.iter().filter(|p| sim.world.at(**p) == Some(Block::Dirt)).count()
+}
+
+#[test]
+fn spreads_onto_bare_dirt_from_its_edges() {
+    let mut sim = start();
+    let middle = lawn(&sim, 5);
+    let all = bare(&mut sim, middle, 4);
+    run(&mut sim, 60);
+    assert_eq!(dirt(&sim, &all), 81);
+    age(&mut sim, 0.7);
+    assert_eq!(dirt(&sim, &all), 81, "too soon");
+    age(&mut sim, 0.6);
+    let left = dirt(&sim, &all);
+    assert!((40..=49).contains(&left), "{left}");
+    assert_eq!(sim.world.at(middle), Some(Block::Dirt));
+    let mut stages = 1.3;
+    while dirt(&sim, &all) > 0 {
+        run(&mut sim, 300);
+        age(&mut sim, 0.1);
+        stages += 0.1;
+        assert!(stages < 6.0, "{} left", dirt(&sim, &all));
+    }
+    assert!(stages > 3.0, "{stages}");
+}
+
+#[test]
+fn does_not_spread_under_a_roof_or_onto_far_dirt() {
+    let mut sim = start();
+    sim.collapses = false;
+    let middle = lawn(&sim, 4);
+    let all = bare(&mut sim, middle, 1);
+    for p in &all {
+        sim.world.set(p + IVec3::Y * 4, Block::Planks);
+    }
+    let alone = middle + IVec3::Y * 8;
+    sim.world.set(alone, Block::Dirt);
+    age(&mut sim, 20.0);
+    run(&mut sim, 300);
+    assert_eq!(dirt(&sim, &all), 9);
+    assert_eq!(sim.world.at(alone), Some(Block::Dirt));
+}
+
+#[test]
+fn dirt_put_back_has_to_wait_again() {
+    let mut sim = start();
+    let middle = lawn(&sim, 3);
+    for _ in 0..2 {
+        sim.world.set(middle + IVec3::Y, Block::Air);
+        sim.world.set(middle, Block::Air);
+        sim.world.set(middle, Block::Dirt);
+        age(&mut sim, 0.5);
+        run(&mut sim, 300);
+        assert_eq!(sim.world.at(middle), Some(Block::Dirt));
+        age(&mut sim, 1.0);
+        run(&mut sim, 300);
+        assert_eq!(sim.world.at(middle), Some(Block::Grass));
+    }
+}
+
+#[test]
+fn moss_spreads_where_there_is_no_grass() {
+    let mut sim = start();
+    let middle = lawn(&sim, 3);
+    for p in bare(&mut sim, middle, 2) {
+        sim.world.set(p, if p.x == middle.x && p.z == middle.z { Block::Dirt } else { Block::Moss });
+    }
+    age(&mut sim, 1.5);
+    run(&mut sim, 300);
+    assert_eq!(sim.world.at(middle), Some(Block::Moss));
 }
