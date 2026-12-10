@@ -166,6 +166,17 @@ fn a_fire_warms_a_house_with_a_dirt_floor() {
 }
 
 #[test]
+fn a_fire_warms_a_large_house() {
+    let mut sim = at_hour(EVENING);
+    let feet = build(&mut sim, IVec3::new(11, 7, 9), Block::Planks, Block::Planks);
+    light_vented_fire(&mut sim, feet + IVec3::new(5, 0, 5));
+    wait(&mut sim, 6.0);
+    let outdoors = sim.weather().at(sim.player.pos).temperature;
+    let air = sim.heat.air();
+    assert!(air > outdoors + 8.0, "{air} indoors, {outdoors} outdoors");
+}
+
+#[test]
 fn a_fire_warms_a_hole() {
     for ground in [Block::Dirt, Block::Stone] {
         let mut sim = at_hour(23.0);

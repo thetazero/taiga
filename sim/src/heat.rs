@@ -12,8 +12,8 @@ use glam::IVec3;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::LazyLock;
 
-/// Any bigger, and it's not a room.
-const MAX_ROOM: usize = 512;
+/// Any bigger, and it's not a room. A large house of two floors, with a cellar, is about 600.
+const MAX_ROOM: usize = 2048;
 /// Nor is it with more of what's around it open than this.
 const MAX_OPEN: f32 = 0.25;
 /// Air is indoors if there's something this near, in blocks, in at least so many of the six directions.
