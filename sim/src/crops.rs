@@ -191,11 +191,10 @@ impl Sim {
         true
     }
 
-    /// The nearest barley that an animal would eat.
-    pub(crate) fn crop_near(&self, pos: Vec3, within: f32) -> Option<IVec3> {
-        let distance = |p: &IVec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(pos);
+    /// The barley around here that an animal would eat.
+    pub(crate) fn crops_near(&self, pos: Vec3, within: f32) -> impl Iterator<Item = IVec3> {
+        let distance = move |p: &IVec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(pos);
         let edible = |p: &IVec3| self.world.at(*p).is_some_and(|b| b.is_crop() && b != Block::FrozenBarley);
-        let near = self.crops.keys().copied().filter(|p| distance(p) < within && edible(p));
-        near.min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        self.crops.keys().copied().filter(move |p| distance(p) < within && edible(p))
     }
 }

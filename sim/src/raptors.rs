@@ -60,7 +60,7 @@ impl World {
     }
 
     /// Whether a bird sees a point from another, and can fly there.
-    fn can_swoop(&self, from: Vec3, to: Vec3) -> bool {
+    pub(crate) fn can_swoop(&self, from: Vec3, to: Vec3) -> bool {
         let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
         !march(from, direction, distance).any(|s| self.stops_birds(s.pos))
     }

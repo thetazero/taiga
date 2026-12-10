@@ -211,7 +211,13 @@ impl Animal {
         let to = flight.to - self.pos;
         let far = to.with_y(0.0).length();
         // In an arc.
-        let aim = to + Vec3::Y * (far * 0.35).min(if self.kind == Kind::Eagle { 10.0 } else { 4.0 });
+        let arc = to + Vec3::Y * (far * 0.35).min(if self.kind == Kind::Eagle { 10.0 } else { 4.0 });
+        if flight.time == 0.0 && !self.plan_flight(world, flight.to) {
+            // It's shut in.
+            self.flight = None;
+            return self.step(world, Vec3::ZERO, false);
+        }
+        let aim = self.flies_by(world, flight.to).map_or(arc, |by| by - self.middle());
         let speed = self.speed().min(1.5 + to.length() * 1.5);
         self.glide(world, aim.normalize_or_zero() * speed);
         self.flight = Some(Flight { time: flight.time + TICK, ..flight });

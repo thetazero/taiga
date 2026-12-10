@@ -240,10 +240,7 @@ fn wolves_hunt_deer_and_hares() {
             }
         }
         // Out of the way.
-        for y in 0..20 {
-            sim.world.set(feet + IVec3::Y * y, Block::Stone);
-        }
-        sim.player.pos.y += 20.0;
+        sim.player.pos = sim.world.prepare(feet.x + 40, feet.z);
         add(&mut sim, kind, feet, 8.0, 4.0);
         add(&mut sim, Kind::Wolf, feet, 8.0, -4.0);
         let wolf = |sim: &Sim| sim.animals.all.iter().find(|a| a.kind == Kind::Wolf).map(|a| a.food);
@@ -1071,4 +1068,59 @@ fn full_animals_leave_crops_alone() {
     };
     assert!(eats(0.5));
     assert!(!eats(1.0));
+}
+
+/// Put a wall here.
+fn wall(sim: &mut Sim, feet: IVec3, height: i32, columns: impl IntoIterator<Item = (i32, i32)>) {
+    for (x, z) in columns {
+        (0..height).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Planks));
+    }
+}
+
+#[test]
+fn wolves_and_bears_get_out_of_a_dead_end_to_the_player() {
+    for kind in [Kind::Wolf, Kind::Bear] {
+        let (mut sim, feet) = flat(NIGHT, Block::Stone);
+        // It's open away from the player.
+        let sides = (3..=9).flat_map(|z| [(-3, z), (3, z)]);
+        wall(&mut sim, feet, 4, (-3..=3).map(|x| (x, 3)).chain(sides));
+        add(&mut sim, kind, feet, 0.0, 4.0);
+        // It's hungry, or angry.
+        (sim.animals.all[0].food, sim.animals.all[0].since_hit) = (0.1, 0.0);
+        assert!((0..15).any(|_| !wait(&mut sim, 1) || sim.vitals.health < 100.0), "{kind:?}");
+    }
+}
+
+#[test]
+fn animals_know_which_crops_they_can_get_to() {
+    for kind in [Kind::Deer, Kind::Hare] {
+        for fence in [Block::Fence, Block::OpenGate] {
+            let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+            sim.player.pos = sim.world.prepare(feet.x + 40, feet.z);
+            for (x, z) in (-2i32..=2).flat_map(|x| (-2i32..=2).map(move |z| (x, z))) {
+                if x.abs().max(z.abs()) == 2 {
+                    // Open only on the far side.
+                    let block = if (x, z) == (0, -2) { fence } else { Block::Fence };
+                    sim.world.set(feet + IVec3::new(x, 0, z), block);
+                }
+            }
+            sim.world.set(feet, Block::Barley1);
+            sim.crops.insert(feet, Default::default());
+            add(&mut sim, kind, feet, 0.0, 4.0);
+            sim.animals.all[0].food = 0.3;
+            let (mut farthest, mut jumps, mut eaten): (f32, _, _) = (0.0, 0, false);
+            for _ in 0..40 * 60 {
+                (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+                sim.animals.all[0].food = 0.3;
+                sim.tick(&Input::default());
+                let animal = &sim.animals.all[0];
+                farthest = farthest.max((animal.pos - feet.as_vec3()).xz().length());
+                jumps += usize::from(animal.velocity.y > 8.0);
+                eaten |= !sim.world.at(feet).unwrap().is_crop();
+            }
+            assert_eq!(eaten, fence == Block::OpenGate, "{kind:?} {fence:?}");
+            assert!(eaten || farthest > 7.0, "{kind:?} stays at the fence: {farthest}");
+            assert!(eaten || jumps == 0, "{kind:?} jumps at the fence");
+        }
+    }
 }
