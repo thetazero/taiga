@@ -166,7 +166,7 @@ impl Sled {
         match [self.cell(), below].into_iter().find_map(|p| world.layers_at(p)) {
             Some((_, true)) => ON_PACKED,
             Some((_, false)) => ON_LOOSE,
-            None if world.at(below).is_some_and(Block::is_ice) => ON_PACKED,
+            None if world.at(below).is_some_and(Block::is_any_ice) => ON_PACKED,
             None => ON_GROUND,
         }
     }

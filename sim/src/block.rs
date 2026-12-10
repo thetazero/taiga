@@ -35,6 +35,15 @@ blocks! {
     ThinIce = "thin ice",
     Ice = "ice",
     ThickIce = "thick ice",
+    /// Ice that isn't on water: what the player mined, and placed. In order.
+    IceLayer1 = "ice layer",
+    IceLayer2 = "2 ice layers",
+    IceLayer3 = "3 ice layers",
+    IceLayer4 = "4 ice layers",
+    IceLayer5 = "5 ice layers",
+    IceLayer6 = "6 ice layers",
+    IceLayer7 = "7 ice layers",
+    IceBlock = "block of ice",
     Stone = "stone",
     Gravel = "gravel",
     Dirt = "dirt",
@@ -399,6 +408,7 @@ impl Block {
         match self {
             // Not level with snow around it, which would flicker.
             _ if self.bed().is_some() => 0.53,
+            _ if self.is_low_ice() => f32::from(self.ice_layers().unwrap_or(8)) / 8.0 - 0.01,
             _ => self.snow().map_or(1.0, |(layers, _)| f32::from(layers) / 8.0),
         }
     }
@@ -419,6 +429,7 @@ impl Block {
             None if matches!(self, Block::Mound | Block::Stump | Block::Slab | Block::Mill) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
+            None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
             None => f32::from(u8::from(self.is_solid())),
         }
@@ -578,6 +589,7 @@ impl Block {
             || self.is_open_door()
             || self.is_dug_out()
             || self == Block::Stump
+            || self.is_low_ice()
             || matches!(self, Block::Campfire | Block::Rack | Block::Mill)
             || self.torch().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
@@ -589,7 +601,7 @@ impl Block {
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
         let thin = low || self.is_fence() || self.is_thin_log() || self.is_shed();
-        self.is_solid() && !thin && self.bed().is_none() && !self.holds_things() && !self.is_ice()
+        self.is_solid() && !thin && self.bed().is_none() && !self.holds_things() && !self.is_any_ice()
     }
 
     /// Whether it makes a difference to the light around if one becomes the other.
@@ -603,7 +615,7 @@ impl Block {
 
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
-        (self.blocks_light() && !self.is_leaves() && !self.is_cut()) || self.is_ice()
+        (self.blocks_light() && !self.is_leaves() && !self.is_cut()) || self.is_ice() || self == Block::IceBlock
     }
 }
 

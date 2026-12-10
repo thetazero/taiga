@@ -213,6 +213,7 @@ impl Sim {
         window.move_map(&mut world.cut_grass);
         window.move_map(&mut world.snowed);
         window.move_map(&mut world.waters);
+        window.move_map(&mut world.melting);
         window.move_map(&mut world.notches);
         window.move_map(&mut world.stored);
         window.move_map(&mut world.air_over_water);

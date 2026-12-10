@@ -76,7 +76,7 @@ fn material(block: Block) -> Option<Material> {
 fn find_material(block: Block) -> Option<Material> {
     let (conductivity, mass) = match block {
         _ if block.is_water() => (0.6, WATER_MASS),
-        _ if block.is_ice() => (ICE_CONDUCTIVITY, 200.0),
+        _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
         Block::Stump | Block::Branches | Block::Mill => return None,
@@ -309,7 +309,7 @@ impl Blocks {
                 // Whether it's frozen is up to `ice.rs`.
                 let temperature = match block {
                     _ if block.is_water() => temperature.max(0.0),
-                    _ if block.is_ice() => temperature.min(0.0),
+                    _ if block.is_any_ice() => temperature.min(0.0),
                     _ => temperature,
                 };
                 grid.set(IVec3::new(x, y, z), m.mass, m.resistance(), temperature);
@@ -409,7 +409,7 @@ impl Room {
     }
 }
 
-const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y];
+pub(crate) const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y];
 
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
 /// hole in it. Trees in the forest aren't walls.
@@ -750,6 +750,13 @@ impl Heat {
         }
     }
 
+    /// Make what was just put in a cell this warm.
+    fn set(&mut self, p: IVec3, temperature: f32) {
+        if let Some(section) = self.blocks.sections.get_mut(&section_of(p)) {
+            section.temperatures[index(p)] = pack(temperature);
+        }
+    }
+
     /// The cubes of `SIZE` where blocks are simulated.
     pub fn sections(&self) -> impl Iterator<Item = IVec3> {
         self.blocks.sections.keys().copied()
@@ -846,7 +853,10 @@ impl Sim {
     /// For a block that was just placed, or fell there. It's cold, or else digging out and placing blocks would warm a
     /// room for free.
     pub(crate) fn chill(&mut self, p: IVec3) {
-        if self.world.at(p).is_some_and(|b| !lets_air_by(b)) {
+        if self.world.at(p).is_some_and(Block::is_any_ice) {
+            // It's always that cold while it's carried.
+            self.heat.set(p, 0.0);
+        } else if self.world.at(p).is_some_and(|b| !lets_air_by(b)) {
             self.heat.chill(p, self.weather().outdoors(p.as_vec3()));
         }
     }

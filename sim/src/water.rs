@@ -536,11 +536,9 @@ impl World {
         }
         for p in std::mem::take(&mut flow.frozen) {
             if let Some(i) = flow.pool_at(p) {
-                let is_ice = self.at(p).is_some_and(Block::is_frozen);
                 let pool = &mut flow.pools[i as usize];
-                if is_ice || pool.ice == Some(p.y) {
-                    pool.ice = is_ice.then_some(p.y);
-                }
+                let is_ice = |y: &i32| self.at(p.with_y(*y)).is_some_and(Block::is_frozen);
+                pool.ice = (pool.floor..pool.ceiling).rev().find(is_ice);
             }
         }
         self.spring(&mut flow);

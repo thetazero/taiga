@@ -388,7 +388,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Mill {
         return add_mill(mesh, blocks, origin, p);
     }
-    if block == Block::Rack || block.in_fence() || block.is_dug_out() || block == Block::Stump {
+    if block == Block::Rack || block.in_fence() || block.is_dug_out() || block == Block::Stump || block.is_low_ice() {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
     if block.is_thin_log() {

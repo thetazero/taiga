@@ -10,7 +10,7 @@ use crate::body::Body;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashMap;
-use crate::heat::{AIR_RESISTANCE, ICE_CONDUCTIVITY, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
+use crate::heat::{AIR_RESISTANCE, ICE_CONDUCTIVITY, SIDES, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
 use crate::noise::noise_over;
 use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
@@ -35,6 +35,11 @@ const HEAVIEST: f32 = 4.0;
 /// wind stirs it, unless there's ice.
 const STIRRED: f32 = 1.0;
 const UNDER_ICE: f32 = 0.05;
+/// Seconds between turns of ice that isn't on water to melt, and after how many it's only known what the weather was.
+const MELT_EVERY: f64 = 1.0;
+const AWAY: f64 = 60.0;
+/// What half a block of most things, or of water, keeps in.
+const TOUCHING: f32 = 1.0;
 /// How thick ice has to be to be seen, to carry something, and to be white, in blocks.
 const THIN: f32 = 0.02;
 pub const CARRIES: f32 = 0.25;
@@ -57,7 +62,28 @@ impl Block {
         matches!(self, Block::Water | Block::ThinIce)
     }
 
-    /// Ice that carries what's on it.
+    /// How many layers of ice it is, 1 to 8, if that isn't on water.
+    pub fn ice_layers(self) -> Option<u8> {
+        let (first, last) = (Block::IceLayer1 as u8, Block::IceBlock as u8);
+        (first..=last).contains(&(self as u8)).then(|| self as u8 - first + 1)
+    }
+
+    /// The block that's this many layers of ice: none is air.
+    pub fn of_ice(layers: u8) -> Self {
+        if layers == 0 { Block::Air } else { Self::ALL[(Block::IceLayer1 as u8 + layers.min(8) - 1) as usize] }
+    }
+
+    /// Less than a full block of it.
+    pub fn is_low_ice(self) -> bool {
+        self.ice_layers().is_some_and(|layers| layers < 8)
+    }
+
+    /// Ice that carries what's on it, on water or not.
+    pub fn is_any_ice(self) -> bool {
+        self.is_ice() || self.ice_layers().is_some()
+    }
+
+    /// Ice on water that carries what's on it.
     pub fn is_ice(self) -> bool {
         matches!(self, Block::Ice | Block::ThickIce)
     }
@@ -82,6 +108,8 @@ impl Default for Water {
 impl Water {
     /// Let heat through between the air and water this many blocks deep, with layers of snow on it.
     fn pass(&mut self, air: f32, depth: i32, snow: f32, seconds: f32) {
+        // It's only thicker than a block if the player made it that.
+        let most = self.ice.max(1.0);
         if self.ice > 0.0 {
             // It freezes on the underside, but melts on top.
             let (face, ice) =
@@ -97,7 +125,7 @@ impl Water {
             self.ice -= self.top * WATER_MASS / MELTING;
             self.top = 0.0;
         }
-        self.ice = self.ice.clamp(0.0, 1.0);
+        self.ice = self.ice.clamp(0.0, most);
     }
 
     fn mix(&mut self, depth: i32, seconds: f32) {
@@ -168,7 +196,7 @@ impl World {
             return None;
         }
         self.at(p + IVec3::Y).filter(|&b| lets_air_by(b) || b.is_snow())?;
-        let below = (1..DEEPEST).take_while(|&y| self.at(p - IVec3::Y * y) == Some(Block::Water));
+        let below = (1..DEEPEST).take_while(|&y| self.at(p - IVec3::Y * y).is_some_and(Block::is_wet));
         Some(1 + below.count() as i32)
     }
 
@@ -176,16 +204,25 @@ impl World {
     fn ice_at(&self, p: IVec3, water: Water) -> f32 {
         let patch = noise_over(self.seed() ^ 0x1CED, p.x as f32, p.z as f32, 9.0);
         // Some freezes a bit before the rest, so that chunks' edges don't show.
-        (water.ice - water.top * EARLY / UNFROZEN) * (1.0 + PATCHY * patch) + EARLY * patch
+        let first = (water.ice.min(1.0) - water.top * EARLY / UNFROZEN) * (1.0 + PATCHY * patch) + EARLY * patch;
+        first.min(1.0) + (water.ice - 1.0).max(0.0)
     }
 
-    /// What's at the top of this water.
-    fn frozen(&self, p: IVec3, water: Water) -> Block {
-        match self.ice_at(p, water) {
-            t if t >= THICK => Block::ThickIce,
-            t if t >= CARRIES => Block::Ice,
-            t if t >= THIN => Block::ThinIce,
-            _ => Block::Water,
+    /// Put the ice there is on this water, by its topmost block.
+    fn show_ice(&mut self, p: IVec3, water: Water) {
+        let thick = self.ice_at(p, water);
+        let block = frozen(thick);
+        let top = if block.is_frozen() { self.freezes_at(p) } else { p };
+        self.freeze(top, block);
+        // Below that, if it's thicker than a block, or was.
+        for y in 1..DEEPEST {
+            let p = top - IVec3::Y * y;
+            let block = frozen(thick - y as f32);
+            let Some(before) = self.at(p).filter(|b| b.is_wet()) else { break };
+            if !block.is_frozen() && !before.is_frozen() {
+                break;
+            }
+            self.freeze(p, block);
         }
     }
 
@@ -250,9 +287,8 @@ impl World {
             if springs.iter().any(from_spring) {
                 *water = Water { top: water.top.max(UNFROZEN), ice: 0.0, ..*water };
             }
-            let block = self.frozen(p, *water);
-            let p = if block.is_frozen() { self.freezes_at(p) } else { p };
-            self.freeze(p, block);
+            let water = *water;
+            self.show_ice(p, water);
         }
         if any || !waters.is_empty() {
             self.waters.insert(pos, waters);
@@ -327,7 +363,7 @@ impl World {
     }
 
     /// Make a hole in the ice.
-    pub(crate) fn break_ice(&mut self, p: IVec3) {
+    pub fn break_ice(&mut self, p: IVec3) {
         if let Some(waters) = self.waters.get_mut(&ChunkPos::of_block(p.x, p.z)).filter(|w| !w.is_empty()) {
             let water = &mut waters[index(p.x, p.z)];
             *water = Water { top: 0.0, ice: 0.0, ..*water };
@@ -335,7 +371,80 @@ impl World {
         self.set(p, Block::Water);
         self.flow.frozen.push(p);
         self.freeze(p, Block::Water);
+        let mut below = p - IVec3::Y;
+        while self.at(below).is_some_and(Block::is_frozen) {
+            self.freeze(below, Block::Water);
+            below.y -= 1;
+        }
     }
+
+    fn water_at(&mut self, p: IVec3) -> Option<&mut Water> {
+        self.waters.get_mut(&ChunkPos::of_block(p.x, p.z))?.get_mut(index(p.x, p.z))
+    }
+
+    /// Take a block of ice off water, or what there is of one. If there's more, that floats up. Returns how many layers
+    /// it is.
+    pub fn mine_ice(&mut self, p: IVec3) -> u8 {
+        let Some(&mut water) = self.water_at(p) else {
+            self.break_ice(p);
+            return 8;
+        };
+        let layers = (self.ice_at(p, water) * 8.0).round().clamp(1.0, 8.0) as u8;
+        if water.ice <= 1.0 {
+            self.break_ice(p);
+            return layers;
+        }
+        let water = Water { ice: water.ice - 1.0, ..water };
+        *self.water_at(p).expect("it was just there") = water;
+        self.show_ice(p.with_y(self.water_top(p.x, p.z)), water);
+        layers
+    }
+
+    /// Where ice that's put in water floats up to, and whether it's part of the ice on that then. Otherwise it's stopped
+    /// by something.
+    pub(crate) fn floats_to(&self, p: IVec3) -> (IVec3, bool) {
+        let above = |p: &IVec3| Some(*p + IVec3::Y).filter(|&p| self.at(p).is_some_and(Block::is_wet));
+        let column: Vec<_> = std::iter::successors(Some(p), above).collect();
+        let top = column[column.len() - 1];
+        if self.open_water(top).is_some() {
+            return (top, true);
+        }
+        (column.into_iter().rev().find(|&p| !self.at(p).is_some_and(Block::is_ice)).unwrap_or(p), false)
+    }
+
+    /// Let ice float up in water.
+    pub fn float_ice(&mut self, p: IVec3, layers: u8) {
+        let (to, joins) = self.floats_to(p);
+        if !joins {
+            return self.set(to, Block::of_ice(layers));
+        }
+        let pos = ChunkPos::of_block(to.x, to.z);
+        self.keep_changes(pos);
+        self.waters.entry(pos).or_default().resize((SIZE * SIZE) as usize, Water::default());
+        let Some(water) = self.water_at(to) else { return };
+        *water = Water { top: 0.0, ice: water.ice + f32::from(layers) / 8.0, ..*water };
+        let water = *water;
+        self.show_ice(to, water);
+    }
+}
+
+/// What ice this thick is.
+fn frozen(thick: f32) -> Block {
+    match thick {
+        t if t >= THICK => Block::ThickIce,
+        t if t >= CARRIES => Block::Ice,
+        t if t >= THIN => Block::ThinIce,
+        _ => Block::Water,
+    }
+}
+
+/// Ice that isn't on water.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Melting {
+    /// The heat that has gone into it since its last layer melted.
+    pub heat: f32,
+    /// Until when that's known.
+    pub until: f64,
 }
 
 /// Where the surface of water would be under a body.
@@ -405,6 +514,95 @@ impl Sim {
         if let Some(p) = strained.filter(|_| pos.floor() != previous_pos.floor()) {
             self.block_noise(Sound::Creak, Block::Ice, p);
         }
+    }
+
+    /// Ice that isn't on water melts when it's warm, and floats up once it's in water. It has no heat of its own to lose
+    /// before that: `heat.rs` keeps it from getting warmer than 0 degrees.
+    pub(crate) fn melt_ice(&mut self) {
+        let due = |(p, ice): (&IVec3, &Melting)| {
+            (self.time - ice.until >= MELT_EVERY && self.world.at(*p).is_some()).then_some((*p, *ice))
+        };
+        let all: Vec<_> = self.world.melting.iter().filter_map(due).collect();
+        // What was left behind at once has missed the same weather.
+        let mut pasts: HashMap<u64, Past> = HashMap::default();
+        for (p, Melting { mut heat, until }) in all {
+            let Some(layers) = self.world.at(p).and_then(Block::ice_layers) else { continue };
+            if self.world.at(p + IVec3::Y).is_some_and(Block::is_water) {
+                self.world.set(p, Block::Air);
+                self.world.float_ice(p + IVec3::Y, layers);
+                continue;
+            }
+            let seconds = self.time - until;
+            heat += if seconds < AWAY {
+                let cold = self.heat.seen_at(&self.world, p).is_some_and(|t| t < -0.05);
+                let air = self.weather().outdoors(p.as_vec3());
+                if cold { 0.0 } else { self.heat_into_ice(p, air, true).max(0.0) * seconds as f32 }
+            } else {
+                let seed = self.world.seed();
+                let past = pasts.entry(until.to_bits()).or_insert_with(|| Past::since(seed, until, self.time));
+                let air = past.over_water(p.as_vec3());
+                air.steps.iter().map(|s| self.heat_into_ice(p, s.0, false).max(0.0) * air.seconds).sum()
+            };
+            let heat = self.melt_layers(p, heat);
+            if let Some(ice) = self.world.melting.get_mut(&p) {
+                *ice = Melting { heat, until: self.time };
+            }
+        }
+    }
+
+    /// Melt ice by some heat that went into it, from the top of what's stacked there. Returns what's left of that.
+    fn melt_layers(&mut self, p: IVec3, mut heat: f32) -> f32 {
+        const LAYER: f32 = MELTING / 8.0;
+        while let Some(block) = self.world.at(p).filter(|b| b.ice_layers().is_some()) {
+            let is_ice = |p: IVec3| self.world.at(p).is_some_and(|b| b.ice_layers().is_some());
+            let (mut top, mut block) = (p, block);
+            while is_ice(top + IVec3::Y) {
+                top.y += 1;
+                block = self.world.at(top).unwrap_or(block);
+            }
+            let layers = block.ice_layers().unwrap_or(1);
+            // Snow would be left floating, and water doesn't get into a part of a cell.
+            let snowy = self.world.at(top + IVec3::Y).is_some_and(|b| b.lying_snow().is_some());
+            let wet = SIDES.iter().any(|&side| self.world.at(top + side).is_some_and(Block::is_wet));
+            let melts = if snowy || wet { layers } else { 1 };
+            if heat < LAYER * f32::from(melts) {
+                break;
+            }
+            heat -= LAYER * f32::from(melts);
+            if melts == layers {
+                self.gather(top, block);
+                self.world.drop_snow(top);
+            } else {
+                self.world.set(top, Block::of_ice(layers - melts));
+            }
+        }
+        heat
+    }
+
+    /// The heat that goes into ice of 0 degrees from what's around it, per second, if the air outdoors is this warm. `here`
+    /// is whether it's known how warm rooms and blocks are.
+    fn heat_into_ice(&self, p: IVec3, air: f32, here: bool) -> f32 {
+        let inside = 0.5 / ICE_CONDUCTIVITY;
+        let from = |side: &IVec3| {
+            let q = p + side;
+            let Some(block) = self.world.at(q) else { return 0.0 };
+            let found = if here { self.heat.seen_at(&self.world, q) } else { None };
+            if block.ice_layers().is_some() {
+                0.0
+            } else if block.is_wet() {
+                let waters = self.world.waters.get(&ChunkPos::of_block(q.x, q.z));
+                let water = waters.and_then(|w| w.get(index(q.x, q.z))).copied().unwrap_or_default();
+                if block.is_ice() { 0.0 } else { water.bottom / (inside + TOUCHING) }
+            } else if lets_air_by(block) {
+                let air = found.unwrap_or(air);
+                let sunny = found.is_none() && air > 0.0 && *side == IVec3::Y && !self.is_covered(p);
+                let snow = block.lying_snow().map_or(0.0, |s| f32::from(s.0));
+                air / (inside + AIR_RESISTANCE / if sunny { THAW } else { 1.0 } + SNOW_RESISTANCE * snow)
+            } else {
+                found.unwrap_or(0.0) / (inside + TOUCHING)
+            }
+        };
+        SIDES.iter().map(from).sum()
     }
 
     /// Rooms warm the water in them.

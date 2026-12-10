@@ -10,7 +10,7 @@ use crate::drops::Drop;
 use crate::ecology::{Eaten, Roamer};
 use crate::food::{Batch, Hung, Stored};
 use crate::generate::Species;
-use crate::ice::Water;
+use crate::ice::{Melting, Water};
 use crate::item::Item;
 use crate::lodges::Lodge;
 use crate::nests::Nest;
@@ -290,6 +290,9 @@ impl Sim {
             let runs = waters.chunk_by(|a, b| a == b);
             let runs = runs.map(|run| format!("{},{},{}*{}", run[0].top, run[0].bottom, run[0].ice, run.len()));
             line(format_args!("waters {} {} {}", pos.x, pos.z, runs.collect::<Vec<_>>().join(" ")));
+        }
+        for (p, ice) in &self.world.melting {
+            line(format_args!("melting {} {} {} {} {}", p.x, p.y, p.z, ice.heat, ice.until));
         }
         // After the blocks that it's around.
         for pos in self.world.changes.keys() {
@@ -757,6 +760,13 @@ impl Sim {
                     return None;
                 }
                 self.world.waters.insert(ChunkPos::new(x.parse().ok()?, z.parse().ok()?), waters);
+            }
+            "melting" => {
+                let (p, ice) = place(rest)?;
+                let (heat, until) = ice.split_once(' ')?;
+                let heat = heat.parse().ok().filter(|h: &f32| h.is_finite())?;
+                let until = until.parse().ok().filter(|t: &f64| t.is_finite())?;
+                *self.world.melting.get_mut(&p)? = Melting { heat, until };
             }
             "buried" => {
                 let (p, layers) = place(rest)?;
