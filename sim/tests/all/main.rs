@@ -4,6 +4,7 @@ mod aiming;
 mod animals;
 mod beavers;
 mod boats;
+mod building;
 mod burning;
 mod burrows;
 mod carrying;
