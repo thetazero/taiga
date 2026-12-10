@@ -322,7 +322,7 @@ impl Sim {
         }
         match part {
             SledPart::Crate(n) => self.use_stored(Holder::Sled(i, n), Block::Crate, self.sleds[i].cell(), pressed),
-            SledPart::Frame if pressed && !self.player.seated => {
+            SledPart::Frame if pressed => {
                 let pulled = !self.sleds[i].pulled;
                 self.boats.iter_mut().for_each(|boat| boat.dragged = None);
                 for (j, sled) in self.sleds.iter_mut().enumerate() {

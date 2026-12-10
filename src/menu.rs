@@ -17,6 +17,10 @@ pub enum Page {
     Settings {
         paused: bool,
     },
+    /// What the keys do. The same.
+    Controls {
+        paused: bool,
+    },
     Paused,
 }
 
@@ -65,15 +69,42 @@ struct Button {
 const WIDTH: f32 = 280.0;
 const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
+/// What does what.
+const CONTROLS: [(&str, &str); 16] = [
+    ("Mouse", "Look around"),
+    ("W A S D", "Walk"),
+    ("Left Shift", "Run"),
+    ("Space", "Jump, or swim up"),
+    ("Left button", "Dig, hit, or pick up"),
+    ("Right button", "Use, place, or eat"),
+    ("Scroll, 1 to 0", "Choose what's in hand"),
+    ("E", "Inventory and crafting"),
+    ("F", "Swap hands"),
+    ("Q", "Throw what's in hand"),
+    ("M", "Map"),
+    ("T", "See heat"),
+    ("R", "See currents"),
+    ("G", "See what carries weight"),
+    ("Esc", "Pause"),
+    ("F11", "Full screen"),
+];
+const CONTROLS_WIDTH: f32 = 340.0;
+/// How far from the left what a key does is.
+const CONTROLS_INDENT: f32 = 140.0;
+const CONTROLS_ROW: f32 = 14.0;
+/// With the gap below them.
+const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many worlds are shown at once.
 const MAX_WORLDS: usize = 8;
+/// Which button creates a new world.
+const CREATE: usize = 2;
 
 impl Menu {
     pub fn new(page: Page, settings: Settings) -> Self {
         let worlds = if page == Page::Load { worlds::list(Path::new(worlds::FOLDER)) } else { Vec::new() };
         let globe = (page == Page::New).then(|| Globe::new(worlds::new_seed()));
         // Creating a world doesn't take picking a seed.
-        let selected = if page == Page::New { 2 } else { 0 };
+        let selected = if page == Page::New { CREATE } else { 0 };
         Self { page, worlds, globe, settings, dragged: None, selected, scrolled: 0, error: None }
     }
 
@@ -87,6 +118,7 @@ impl Menu {
             Page::Main => vec![
                 button("New world", Action::Show(Page::New)),
                 button("Load world", Action::Show(Page::Load)),
+                button("Controls", Action::Show(Page::Controls { paused: false })),
                 button("Settings", Action::Show(Page::Settings { paused: false })),
                 button("Quit", Action::Quit),
             ],
@@ -117,8 +149,10 @@ impl Menu {
                 let back = button("Back", Action::Show(Self::before_settings(paused)));
                 Setting::ALL.into_iter().map(slider).chain([back]).collect()
             }
+            Page::Controls { paused } => vec![button("Back", Action::Show(Self::before_settings(paused)))],
             Page::Paused => vec![
                 button("Keep playing", Action::Resume),
+                button("Controls", Action::Show(Page::Controls { paused: true })),
                 button("Settings", Action::Show(Page::Settings { paused: true })),
                 button("Save and go to main menu", Action::Leave),
             ],
@@ -134,7 +168,7 @@ impl Menu {
         match self.page {
             Page::Main => None,
             Page::New | Page::Load => Some(Action::Show(Page::Main)),
-            Page::Settings { paused } => Some(Action::Show(Self::before_settings(paused))),
+            Page::Settings { paused } | Page::Controls { paused } => Some(Action::Show(Self::before_settings(paused))),
             Page::Paused => Some(Action::Resume),
         }
     }
@@ -180,7 +214,11 @@ impl Menu {
     pub fn type_in(&mut self, text: &str) -> bool {
         let Some(globe) = &mut self.globe else { return false };
         let digits: Vec<_> = text.chars().map(|c| c.to_digit(10)).collect();
-        digits.iter().flatten().for_each(|&digit| globe.type_digit(digit));
+        for &digit in digits.iter().flatten() {
+            globe.type_digit(digit);
+            // That's what Enter is for now, wherever the mouse was left.
+            self.selected = CREATE;
+        }
         !digits.is_empty() && digits.iter().all(Option::is_some)
     }
 
@@ -242,7 +280,12 @@ impl Menu {
         let shown: Vec<_> = shown.collect();
         let left = size.y - shown.len() as f32 * ROW;
         // Below the world, if one is shown.
-        let top = if self.page == Page::New { left - 6.0 } else { left / 2.0 + 20.0 };
+        let top = match self.page {
+            Page::New => left - 6.0,
+            // Below those.
+            Page::Controls { .. } => (left + CONTROLS_HEIGHT) / 2.0 + 20.0,
+            _ => left / 2.0 + 20.0,
+        };
         let corner = Vec2::new((size.x - WIDTH) / 2.0, top).round();
         shown.into_iter().enumerate().map(|(row, i)| (i, corner + Vec2::new(0.0, row as f32 * ROW))).collect()
     }
@@ -254,12 +297,23 @@ impl Menu {
         }
         let buttons = self.buttons();
         let places = self.places(size);
-        let top = places[0].1.y;
+        let mut top = places[0].1.y;
+        if let Page::Controls { .. } = self.page {
+            top -= CONTROLS_HEIGHT;
+            let x = ((size.x - CONTROLS_WIDTH) / 2.0).round();
+            ui.rect(x, top, CONTROLS_WIDTH, CONTROLS_HEIGHT - (ROW - BUTTON_HEIGHT), hud::PANEL);
+            for (row, (key, does)) in CONTROLS.into_iter().enumerate() {
+                let y = top + 6.0 + row as f32 * CONTROLS_ROW;
+                ui.text(x + 10.0, y, key, hud::YELLOW);
+                ui.text(x + CONTROLS_INDENT, y, does, WHITE);
+            }
+        }
         let (title, letter) = match self.page {
             Page::Main => ("TAIGA", 6.0),
             Page::New => ("New world", 2.0),
             Page::Load => ("Load world", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
+            Page::Controls { .. } => ("Controls", 2.0),
             Page::Paused => ("Paused", 2.0),
         };
         let x = ((size.x - title.len() as f32 * LETTER * letter) / 2.0).round();
@@ -372,6 +426,22 @@ mod tests {
     }
 
     #[test]
+    fn the_controls_fit() {
+        let menu = Menu::new(Page::Controls { paused: true }, Settings::default());
+        // The smallest there is.
+        let size = Vec2::new(560.0, 400.0);
+        let back = menu.places(size)[0].1.y;
+        // With the title.
+        assert!(back - CONTROLS_HEIGHT - 40.0 >= 0.0 && back + BUTTON_HEIGHT <= size.y);
+        for (key, does) in CONTROLS {
+            assert!(10.0 + key.len() as f32 * LETTER < CONTROLS_INDENT);
+            assert!(CONTROLS_INDENT + does.len() as f32 * LETTER < CONTROLS_WIDTH);
+        }
+        assert_eq!(menu.back(), Some(Action::Show(Page::Paused)));
+        assert_eq!(menu.selected(), Action::Show(Page::Paused));
+    }
+
+    #[test]
     fn a_seed_is_picked() {
         let mut menu = Menu::new(Page::New, Settings::default());
         // Right away, or a seed that's typed, which replaces the one there was.
@@ -392,6 +462,10 @@ mod tests {
         menu.release();
         menu.point((button + 5.0) * hud::scale(window), window);
         assert_eq!(menu.selected(), Action::Seed);
+        // Enter creates what was typed, even if it was clicked on first.
+        menu.erase();
+        menu.type_in("5");
+        assert_eq!(menu.selected(), Action::Create(499_999_995));
     }
 
     #[test]

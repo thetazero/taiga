@@ -50,7 +50,7 @@ fn is_wet(weather: &Local) -> bool {
 impl World {
     /// Whether a torch can be on what's on a side of it.
     fn holds_torch(&self, p: IVec3, on: IVec3) -> bool {
-        let fits = |b: Block| if on.y < 0 { b.is_solid() && !b.has_step() } else { b.is_opaque() || b.is_leaves() };
+        let fits = |b: Block| if on.y < 0 { b.is_level() } else { b.is_opaque() || b.is_leaves() };
         on.y <= 0 && self.at(p + on).is_some_and(fits)
     }
 }
@@ -66,6 +66,7 @@ impl Sim {
 
     /// Put a torch on what's looked at.
     pub(crate) fn place_torch(&mut self, item: Item, target: Target) {
+        let target = self.place_at(target);
         let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();

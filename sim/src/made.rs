@@ -1,4 +1,5 @@
-//! Land that was made up, for tests of what happens on it: it stays like this however worlds are generated.
+//! Land that was made up, for tests of what happens on it: it stays like this however worlds are generated. The same
+//! always happens on it, however fast or busy the computer is.
 //!
 //! The player starts in a flat, grassy clearing at the origin, with woods around it. The same round lake lies in the
 //! middle of every square of `LAKES`. The rest is there once: `RIVER`, `POND`, `BOG`, `HILL`, with a cave in it,
@@ -58,17 +59,23 @@ pub fn land(seed: u32) -> Arc<Land> {
 }
 
 pub fn world(seed: u32, load_radius: i32) -> World {
-    World::on_land(land(seed), load_radius)
+    let mut world = World::on_land(land(seed), load_radius);
+    world.waits = true;
+    world
 }
 
 pub fn sim(seed: u32, load_radius: i32) -> Sim {
-    Sim::on_land(land(seed), load_radius)
+    let mut sim = Sim::on_land(land(seed), load_radius);
+    sim.world.waits = true;
+    sim
 }
 
 /// Load a save of a world on such land.
 pub fn load(save: &str, load_radius: i32) -> Result<Sim, String> {
     let seed = save.lines().find_map(|l| l.strip_prefix("seed ")?.parse().ok()).ok_or("no seed")?;
-    Sim::load_on(save, load_radius, Some(land(seed)))
+    let mut sim = Sim::load_on(save, load_radius, Some(land(seed)))?;
+    sim.world.waits = true;
+    Ok(sim)
 }
 
 /// The x of the middle of the river.

@@ -4,7 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, Input, Item, Player, Sim, Sled};
+use taiga_sim::{Block, Boat, Input, Item, Player, Sim};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -205,7 +205,8 @@ fn long_narrow_light_ones_are_fastest() {
         let mut sim = afloat(widths, Hull::Wood);
         sim.inventory.add(LOG, weight);
         let start = sim.boats[0].pos;
-        row(&mut sim, Vec2::Y, 4.0);
+        // Not long enough to get across.
+        row(&mut sim, Vec2::Y, 2.0);
         assert!(sim.player.seated);
         start.z - sim.boats[0].pos.z
     };
@@ -399,7 +400,7 @@ fn height(sim: &Sim) -> f32 {
 #[test]
 fn the_player_stands_in_them() {
     let mut sim = afloat(&[1; 5], Hull::Wood);
-    row(&mut sim, Vec2::Y, 4.0);
+    row(&mut sim, Vec2::Y, 1.0);
     // Up, as it still moves.
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
     wait(&mut sim, 0.5);
@@ -458,21 +459,17 @@ fn the_player_gets_into_them_on_land() {
 }
 
 #[test]
-fn whatever_is_in_hand_they_can_be_sat_in_without_pulling_a_sled() {
+fn whatever_is_in_hand_they_can_be_sat_in() {
     for item in [Item::Pick, Item::Shovel, Item::Hatchet] {
         let (mut sim, middle) = shore();
         let mut boat = built(&[1; 4], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0));
         boat.sections[2].room[0] = Some(Fitting::Seat);
         sim.boats.push(boat);
-        sim.sleds.push(Sled::at(sim.player.pos + Vec3::new(0.0, 0.0, 2.0), 0.0));
-        sim.sleds[0].pulled = true;
-        wait(&mut sim, 0.5);
-        assert!(sim.sleds[0].pulled);
         sim.inventory.add(item, 1);
         hold(&mut sim, Some(item));
         let seat = sim.boats[0].place(sim.boats[0].room_at(2, 0)) + Vec3::Y * 0.2;
         look_at(&mut sim, seat);
         press(&mut sim);
-        assert!(sim.player.seated && !sim.sleds[0].pulled, "{item:?}");
+        assert!(sim.player.seated, "{item:?}");
     }
 }
