@@ -241,11 +241,11 @@ enum Spot {
 impl Editor {
     /// Beside a mark, but clear of the time and the vitals.
     fn new(layout: &Layout, mark: Vec2) -> Self {
-        let most = layout.size - EDITOR - Vec2::new(4.0, 68.0);
+        let most = layout.size - EDITOR - Vec2::new(4.0, hud::VITALS.y);
         let right = mark.x + 14.0;
         // On the other side, if there's no room.
         let x = if right > most.x { mark.x - 14.0 - EDITOR.x } else { right };
-        Self { corner: Vec2::new(x, mark.y - EDITOR.y / 2.0).min(most).max(Vec2::new(4.0, 28.0)).round() }
+        Self { corner: Vec2::new(x, mark.y - EDITOR.y / 2.0).min(most).max(Vec2::new(4.0, hud::TIME)).round() }
     }
 
     fn name(&self) -> Vec2 {
@@ -848,7 +848,7 @@ mod tests {
     #[test]
     fn the_land_is_drawn_before_the_map_is_opened() {
         let seen = Map::new(Vec3::ZERO, Vec2::ZERO).seen(&Layout::new((560, 400)));
-        let mut cartographer = Cartographer::new(Arc::new(Land::new(1)));
+        let mut cartographer = Cartographer::new(taiga_sim::made::land(1));
         while !cartographer.is_settled() {
             cartographer.update(seen, 0.0, false);
             std::thread::sleep(std::time::Duration::from_millis(2));

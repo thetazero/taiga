@@ -154,7 +154,6 @@ fn hardly_any_snow_lies_on_trunks() {
         run(&mut sim, 1, &Input::default());
         while !sim.world.is_settled() {
             run(&mut sim, 1, &Input::default());
-            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         run(&mut sim, 60, &Input::default());
         sim.world.add_snow(12.0);

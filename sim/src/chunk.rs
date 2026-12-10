@@ -119,7 +119,7 @@ impl Chunk {
     }
 
     /// All the blocks in a column, from the bottom up.
-    pub(crate) fn column(&self, x: i32, z: i32) -> &[Block] {
+    pub fn column(&self, x: i32, z: i32) -> &[Block] {
         let start = Self::index(x, 0, z);
         &self.blocks[start..start + HEIGHT as usize]
     }
@@ -143,6 +143,10 @@ impl Chunk {
 
     /// The y of the highest block in a column that isn't air or water.
     pub fn top(&self, x: i32, z: i32) -> i32 {
-        (0..HEIGHT).rev().find(|&y| self.get(x, y, z).is_solid()).unwrap_or(0)
+        let column = self.column(x, z);
+        // Most of it is sky, which is skipped in big steps.
+        let is_air = |part: &&[Block]| part.iter().fold(true, |air, &b| air & (b == Block::Air));
+        let sky = column.rchunks(16).take_while(is_air).count() * 16;
+        column[..column.len() - sky].iter().rposition(|b| b.is_solid()).map_or(0, |y| y as i32)
     }
 }

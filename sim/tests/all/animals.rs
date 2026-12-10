@@ -417,7 +417,6 @@ fn escapes(fence: Block, snow: f32) -> bool {
     sim.tick(&Input::default());
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     for _ in 0..60 {
         sim.tick(&Input::default());
@@ -1036,4 +1035,40 @@ fn fat_bears_give_more_meat() {
         sim.inventory.count(RAW_MEAT)
     };
     assert!(meat(1.0) >= 2 * meat(0.2), "{} {}", meat(1.0), meat(0.2));
+}
+
+#[test]
+fn geese_can_be_shot_out_of_a_flock() {
+    let (mut sim, feet) = archer();
+    let there = feet.as_vec3() + Vec3::new(0.5, 1.2, -7.5);
+    sim.add_flock(there, 3, true, None);
+    sim.player.look(0.0, 0.0);
+    hold(&mut sim, 1.2);
+    while sim.drops.iter().any(|d| d.flying) {
+        sim.animals.flocks[0].geese.iter_mut().for_each(|g| g.pos = there);
+        sim.tick(&Input::default());
+    }
+    assert_eq!(sim.animals.flocks[0].geese.len(), 2);
+    assert!(sim.animals.all.len() == 1 && sim.animals.all[0].is_dead());
+}
+
+#[test]
+fn full_animals_leave_crops_alone() {
+    let eats = |food: f32| {
+        let (mut sim, feet) = flat(DAYTIME, Block::Grass);
+        sim.player.pos += Vec3::new(13.0, 0.0, 13.0);
+        let field = feet - IVec3::new(8, 0, 8);
+        sim.world.set(field - IVec3::Y, Block::Soil);
+        sim.world.set(field, Block::Barley1);
+        sim.crops.insert(field, Default::default());
+        let mut deer = Animal::at(Kind::Deer, field.as_vec3() + Vec3::new(4.5, 0.0, 0.5));
+        deer.food = food;
+        sim.animals.all.push(deer);
+        (0..20).any(|_| {
+            wait(&mut sim, 1);
+            sim.world.at(field) == Some(Block::Air)
+        })
+    };
+    assert!(eats(0.5));
+    assert!(!eats(1.0));
 }
