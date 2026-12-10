@@ -297,3 +297,54 @@ fn they_float_without_bobbing() {
         }
     }
 }
+
+#[test]
+fn sleds_come_out_of_deep_snow() {
+    let (mut sim, middle) = flat(None);
+    place(&mut sim);
+    // As much as falls in days that the player is away.
+    for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (5..=7).map(move |z| (x, y, z)))) {
+        sim.world.set(middle + IVec3::new(x, y, z), Block::Snow);
+    }
+    walk(&mut sim, Vec2::ZERO, 0.5);
+    let y = sim.sleds[0].pos.y;
+    assert!(y > middle.y as f32 + 2.5, "{y} of {}", middle.y);
+}
+
+#[test]
+fn sleds_glide_over_the_edges_of_steps() {
+    let (mut sim, middle) = flat(Some(Block::of_snow(3, true)));
+    for (x, z) in (1..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+        sim.world.set(middle + IVec3::new(x, 0, z), Block::Air);
+        sim.world.set(middle + IVec3::new(x, -1, z), Block::of_snow(3, true));
+    }
+    place(&mut sim);
+    load(&mut sim);
+    take_rope(&mut sim);
+    let glides = sim.slows();
+    // Its middle is over the edge.
+    sim.sleds[0].pos.x = middle.x as f32 + 1.2;
+    walk(&mut sim, Vec2::ZERO, 0.1);
+    assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
+    assert!(sim.slows() < glides + 0.01, "{} and {glides}", sim.slows());
+}
+
+#[test]
+fn sleds_get_around_trees() {
+    for i in -8..=8 {
+        let (mut sim, middle) = flat(Some(Block::of_snow(2, true)));
+        place(&mut sim);
+        take_rope(&mut sim);
+        for y in 0..5 {
+            sim.world.set(middle + IVec3::new(-4, y, 6), Block::ThinBirchLog);
+        }
+        // Past it, with the sled behind.
+        let x = middle.x as f32;
+        let z = middle.z as f32 + 6.5 + i as f32 * 0.1;
+        sim.sleds[0].pos = Vec3::new(x - 2.0, sim.sleds[0].pos.y, z);
+        sim.player.pos = Vec3::new(x - 4.2, sim.player.pos.y, middle.z as f32 + 5.6);
+        (sim.player.yaw, sim.player.pitch) = (-std::f32::consts::FRAC_PI_2, 0.0);
+        walk(&mut sim, Vec2::Y * 0.4, 4.0);
+        assert!(sim.sleds[0].pulled && sim.sleds[0].pos.x < x - 4.5, "{i}: {}", sim.sleds[0].pos - middle.as_vec3());
+    }
+}
