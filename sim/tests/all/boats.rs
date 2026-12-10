@@ -4,7 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, Input, Item, Player, Sim};
+use taiga_sim::{Block, Boat, Input, Item, Player, Sim, Sled};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -456,4 +456,24 @@ fn the_player_gets_into_them_on_land() {
     sim.boats[0].sections.iter_mut().for_each(|s| s.hull = None);
     wait(&mut sim, 0.5);
     assert!(height(&sim) < 0.05);
+}
+
+#[test]
+fn whatever_is_in_hand_they_can_be_sat_in_without_pulling_a_sled() {
+    for item in [Item::Pick, Item::Shovel, Item::Hatchet] {
+        let (mut sim, middle) = shore();
+        let mut boat = built(&[1; 4], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0));
+        boat.sections[2].room[0] = Some(Fitting::Seat);
+        sim.boats.push(boat);
+        sim.sleds.push(Sled::at(sim.player.pos + Vec3::new(0.0, 0.0, 2.0), 0.0));
+        sim.sleds[0].pulled = true;
+        wait(&mut sim, 0.5);
+        assert!(sim.sleds[0].pulled);
+        sim.inventory.add(item, 1);
+        hold(&mut sim, Some(item));
+        let seat = sim.boats[0].place(sim.boats[0].room_at(2, 0)) + Vec3::Y * 0.2;
+        look_at(&mut sim, seat);
+        press(&mut sim);
+        assert!(sim.player.seated && !sim.sleds[0].pulled, "{item:?}");
+    }
 }
