@@ -186,3 +186,74 @@ fn a_fire_in_a_hut_thaws_the_ice() {
     assert!(at(&sim, p - IVec3::X).is_water(), "{:?} at {}", at(&sim, p - IVec3::X), sim.heat.air());
     assert!(at(&sim, p - IVec3::X * 3).is_ice());
 }
+
+/// The pond, once everything around it is there.
+fn pond(day: f64) -> Sim {
+    let at = IVec3::new(made::POND.x, 0, made::POND.y);
+    let mut sim = common::new(5);
+    (sim.time, sim.animals.spawning) = (day * DAY, false);
+    let shore = sim.world.prepare(at.x + 22, at.z);
+    sim.player.pos = shore;
+    let mut sim = common::load(&sim.save(), 5).unwrap();
+    sim.animals.spawning = false;
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    run(&mut sim, 3.0);
+    sim
+}
+
+/// Where the top of the pond is, by column: the topmost block of water or ice.
+fn tops(sim: &Sim) -> Vec<IVec3> {
+    let reach = -10..=10;
+    let columns = reach.clone().flat_map(|x| reach.clone().map(move |z| (made::POND.x + x, made::POND.y + z)));
+    let wet = |p: &IVec3| at(sim, *p).is_water() || at(sim, *p).is_ice();
+    columns.filter_map(|(x, z)| (0..100).rev().map(|y| IVec3::new(x, y, z)).find(wet)).collect()
+}
+
+fn height(sim: &Sim, p: &IVec3) -> f32 {
+    p.y as f32 + sim.world.fill(*p)
+}
+
+#[test]
+fn ponds_come_to_rest() {
+    let mut sim = pond(LATE_SUMMER);
+    // A wave.
+    for p in tops(&sim).into_iter().filter(|p| p.x > made::POND.x + 2) {
+        sim.world.set(p + IVec3::Y, Block::Water);
+    }
+    run(&mut sim, 60.0);
+    let before = tops(&sim);
+    let heights: Vec<_> = before.iter().map(|p| height(&sim, p)).collect();
+    let (low, high) = heights.iter().fold((f32::MAX, f32::MIN), |(l, h), &y| (l.min(y), h.max(y)));
+    assert!(before.len() > 200 && high - low < 0.15, "flat: from {low} to {high}");
+    run(&mut sim, 5.0);
+    let moved = tops(&sim).iter().zip(&heights).map(|(p, y)| (height(&sim, p) - y).abs()).fold(0.0, f32::max);
+    assert!(moved < 0.1, "still: {moved}");
+}
+
+#[test]
+fn ice_stays_where_it_froze_until_it_melts() {
+    let mut sim = pond(LATE_WINTER);
+    let ice: Vec<_> = tops(&sim).into_iter().filter(|&p| at(&sim, p).is_ice()).collect();
+    assert!(ice.len() > 200 && ice.iter().all(|p| p.y == ice[0].y), "flat");
+    // The pond drains into a hollow under it, which would fall in.
+    sim.collapses = false;
+    let (x, z) = (made::POND.x, made::POND.y);
+    for (dx, dz) in (-9..=9).flat_map(|dx| (-9..=9).map(move |dz| (dx, dz))) {
+        for y in 20..ice[0].y - 1 {
+            sim.world.set(IVec3::new(x + dx, y, z + dz), Block::Air);
+        }
+    }
+    run(&mut sim, 20.0);
+    let gone: Vec<_> = ice.iter().filter(|&&p| !at(&sim, p).is_ice()).map(|&p| (p, at(&sim, p))).collect();
+    assert!(gone.is_empty(), "it stays, but for {} of {}", gone.len(), ice.len());
+    let under = IVec3::new(x, ice[0].y - 1, z);
+    assert_eq!(at(&sim, under), Block::Air, "the water under it sank");
+    sim.time = SUMMER_AGAIN * DAY;
+    let mut sim = reload(&sim, under);
+    run(&mut sim, 20.0);
+    assert!(!ice.iter().any(|&p| at(&sim, p).is_ice()), "it melts");
+    assert_eq!(at(&sim, under + IVec3::Y), Block::Air, "and leaves no water in the air");
+}

@@ -250,7 +250,25 @@ fn is_surface(blocks: &Padded, p: IVec3) -> bool {
     blocks.get(p).is_water() && !above.is_water() && !above.is_ice()
 }
 
-/// How high the water in a cell is at a corner, 0 to 1. It slopes between cells.
+/// How full a cell of water at the surface is.
+fn fill(blocks: &Padded, p: IVec3) -> f32 {
+    blocks.fills.get(&p).map_or(FULL, |&fill| f32::from(fill) / 16.0)
+}
+
+/// Where the surface in a cell goes on in the column of another one beside it, a block higher or lower: how high that
+/// is, from the bottom of the cell. Not if it's a real step.
+fn goes_on(blocks: &Padded, p: IVec3, beside: IVec3) -> Option<f32> {
+    let here = fill(blocks, p);
+    let mut heights = [IVec3::Y, IVec3::NEG_Y].into_iter().filter_map(|up| {
+        let q = beside + up;
+        // All the way between them, there's water in the higher one's column.
+        let deep = blocks.get(if up.y > 0 { beside } else { p - IVec3::Y }).is_water();
+        (deep && is_surface(blocks, q)).then(|| up.y as f32 + fill(blocks, q))
+    });
+    heights.find(|height| (height - here).abs() < 0.5)
+}
+
+/// How high the water in a cell is at a corner. It slopes between cells.
 fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
     let (mut sum, mut count) = (0.0, 0.0);
     for x in [0, corner.x] {
@@ -262,12 +280,14 @@ fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
                 continue;
             }
             let height = if is_surface(blocks, q) {
-                blocks.fills.get(&q).map_or(FULL, |&fill| f32::from(fill) / 16.0)
+                fill(blocks, q)
+            } else if let Some(height) = goes_on(blocks, p, q).filter(|_| is_surface(blocks, p)) {
+                height
             } else if blocks.get(q).is_water() {
                 return 1.0;
             } else if !blocks.get(q).is_opaque() && blocks.get(q - IVec3::Y).is_water() {
                 // It runs over an edge.
-                0.4 * blocks.fills.get(&p).map_or(FULL, |&fill| f32::from(fill) / 16.0)
+                0.4 * fill(blocks, p)
             } else {
                 continue;
             };
@@ -343,6 +363,11 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         let lowest = if falls { (1..p.y).find(|&y| blocks.get(p + out - IVec3::Y * y) != Block::Air) } else { None };
         let into = lowest.filter(|&y| blocks.get(p + out - IVec3::Y * y).is_water());
         if front.is_opaque() || (is_water && front.is_water() && !steps) {
+            continue;
+        }
+        // The surface goes on over there.
+        let level = |p: IVec3, q: IVec3| is_surface(blocks, p) && goes_on(blocks, p, q).is_some();
+        if is_water && out.y == 0 && ((steps && level(p + out, p)) || (falls && level(p, p + out))) {
             continue;
         }
         let axis = block.axis();

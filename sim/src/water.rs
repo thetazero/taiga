@@ -9,7 +9,7 @@
 //! player. Where they come in, they bring what the springs farther up give.
 //!
 //! The rest of the world sees blocks of water, and how full the topmost is. Ice counts as water, so that this flows on
-//! under it.
+//! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::generate::WATER_LEVEL;
@@ -39,14 +39,21 @@ const THICK: f32 = 0.01;
 /// What does instead where it comes up out of a big lake on its own momentum, so that it doesn't slosh over the edge of
 /// what it fills.
 const SLOSH: f32 = 2.0;
+/// And anywhere else that it goes uphill on its momentum, so that waves die down.
+const CALMS: f32 = 0.6;
+/// The more, the slower it has to be for that.
+const CALM_AT: f32 = 20.0;
 /// Past this, deep water doesn't move any faster for being deeper, in blocks.
 const DEEP: f32 = 6.0;
 /// How much higher water that fills a space to the ceiling stands, for each block more that's pressed into it.
-const PRESSURE: f32 = 4.0;
+/// With more, deep water would get faster than a step can follow.
+const PRESSURE: f32 = 2.0;
 /// How deep it has to be to run on over dry ground, and to be seen, in blocks. What's already seen is for longer.
 const FILM: f32 = 0.03;
 const SEEN: f32 = 0.06;
 const STILL_SEEN: f32 = 0.03;
+/// How far over ice water has to stand to flood it, in blocks.
+pub(crate) const FLOODS: f32 = 0.75;
 /// What isn't deep enough to be seen, and stands still, soaks in this fast, in blocks per second.
 const SOAKS: f32 = 0.004;
 /// How full the topmost block is of water that nothing has happened to.
@@ -69,6 +76,11 @@ impl Block {
     /// Water, frozen or not.
     pub(crate) fn is_wet(self) -> bool {
         self.is_water() || self.is_ice()
+    }
+
+    /// Any ice, even if it's thin.
+    pub(crate) fn is_frozen(self) -> bool {
+        self.is_ice() || self == Block::ThinIce
     }
 
     /// Whether water goes through it.
@@ -99,6 +111,8 @@ pub(crate) struct Pool {
     /// How many of its cells are seen to have water in them, and how full the topmost is.
     cells: i32,
     fill: u8,
+    /// The y of the ice on it.
+    ice: Option<i32>,
     /// Whether there are pools beside it, for its water to get to.
     surrounded: bool,
     /// How fast it goes along x and z, how much goes through, and how white it is, 0 to 1. Evened out over time.
@@ -163,6 +177,8 @@ pub(crate) struct Flow {
     steps: u32,
     /// Where something was changed that may let water by, or hold it, and whether water was put there.
     pub touched: Vec<(IVec3, bool)>,
+    /// Where ice formed, or went away.
+    pub(crate) frozen: Vec<IVec3>,
     /// Where land was, rather than snow or a tree.
     altered: Vec<IVec3>,
     /// Whether it's the water itself that's changing blocks.
@@ -285,6 +301,7 @@ impl Flow {
                 links: Vec::new(),
                 cells: 0,
                 fill: 0,
+                ice: None,
                 surrounded: true,
                 velocity: Vec2::ZERO,
                 through: 0.0,
@@ -319,8 +336,13 @@ impl Flow {
                 link.speed = 0.0;
                 continue;
             }
-            let sloshes = from.kind == Kind::Lake && speed * (levels[0] - levels[1]) < 0.0;
-            let thick = if sloshes { SLOSH } else { THICK };
+            let uphill = speed * (levels[0] - levels[1]) < 0.0;
+            let thick = match from.kind {
+                Kind::Lake if uphill => SLOSH,
+                // Where it's as calm as in a pond: it rushes on over bumps in a river.
+                _ if uphill => CALMS * (1.0 - CALM_AT * speed * speed / (GRAVITY * depth)).max(0.0) + THICK,
+                _ => THICK,
+            };
             let speed = speed / (1.0 + STEP * (thick + DRAG * speed.abs() / depth));
             let depth = depth.min(DEEP);
             // As fast as waves go, like water that runs over an edge.
@@ -424,7 +446,7 @@ impl World {
         fills.and_then(|f| f.get(&p)).map_or(FULL, |&fill| f32::from(fill) / 16.0)
     }
 
-    fn has_fill(&self, p: IVec3) -> bool {
+    pub(crate) fn has_fill(&self, p: IVec3) -> bool {
         self.fills.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|f| f.contains_key(&p))
     }
 
@@ -503,6 +525,15 @@ impl World {
         }
         for (p, poured) in std::mem::take(&mut flow.touched) {
             self.change_column(&mut flow, p, poured);
+        }
+        for p in std::mem::take(&mut flow.frozen) {
+            if let Some(i) = flow.pool_at(p) {
+                let is_ice = self.at(p).is_some_and(Block::is_frozen);
+                let pool = &mut flow.pools[i as usize];
+                if is_ice || pool.ice == Some(p.y) {
+                    pool.ice = is_ice.then_some(p.y);
+                }
+            }
         }
         self.spring(&mut flow);
         flow.step();
@@ -714,12 +745,16 @@ impl World {
                 continue;
             }
             let floor = y;
-            while y < HEIGHT && blocks[y as usize].lets_water_by() {
+            // Snow on ice doesn't keep it from getting under that.
+            let mut on_ice = false;
+            while y < HEIGHT && (blocks[y as usize].lets_water_by() || (on_ice && blocks[y as usize].is_snow())) {
+                on_ice = blocks[y as usize].is_ice() || (on_ice && blocks[y as usize].is_snow());
                 y += 1;
             }
             let wet = |y: &i32| blocks[*y as usize].is_wet();
-            let cells = (floor..y).filter(wet).count() as i32;
-            let top = (floor..y).rev().find(wet);
+            // Under ice, there may be air.
+            let cells = (floor..y).take_while(wet).count() as i32;
+            let top = (cells > 0).then_some(floor + cells - 1);
             let kind = match () {
                 _ if !is_near => Kind::Edge,
                 _ if chunk.is_lake(x, z) && top.is_some_and(|y| y <= WATER_LEVEL) => Kind::Lake,
@@ -751,6 +786,7 @@ impl World {
                 links: Vec::new(),
                 cells,
                 fill: (fill * 16.0) as u8,
+                ice: (floor..y).rev().find(|&y| blocks[y as usize].is_frozen()),
                 surrounded: false,
                 velocity: Vec2::ZERO,
                 through: 0.0,
@@ -803,8 +839,9 @@ impl World {
             }
             // What was held up by what's gone comes down.
             let wet = |y: &i32| self.at(IVec3::new(p.x, *y, p.z)).is_some_and(Block::is_wet);
+            let is_ice = |y: i32| self.at(IVec3::new(p.x, y, p.z)).is_some_and(Block::is_frozen);
             let cells = (pool.floor..pool.ceiling).take_while(wet).count() as i32;
-            let hanging: Vec<i32> = (pool.floor + cells..pool.ceiling).filter(wet).collect();
+            let hanging: Vec<i32> = (pool.floor + cells..pool.ceiling).filter(wet).filter(|&y| !is_ice(y)).collect();
             if !hanging.is_empty() {
                 (pool.cells, pool.fill) = (cells, 0);
                 for y in hanging {
@@ -843,9 +880,10 @@ impl World {
         }
     }
 
-    /// Let water into a cell. It goes through an open door or gate, and washes anything else away.
+    /// Let water into a cell. It goes through an open door or gate, and under ice, and washes anything else away.
     fn wet(&mut self, p: IVec3) {
-        if !self.at(p).is_some_and(|b| b.is_open_door() || b == Block::OpenGate || b == Block::Water) {
+        let stays = |b: Block| b.is_open_door() || b == Block::OpenGate || b == Block::Water || b.is_frozen();
+        if !self.at(p).is_some_and(stays) {
             self.set(p, Block::Water);
         }
     }
@@ -855,43 +893,53 @@ impl World {
         if pool.kind != Kind::Free {
             return;
         }
+        let at = |y: i32| IVec3::new(pool.column.x, y, pool.column.y);
         let water = pool.water.min(pool.room());
         let full = water.floor() as i32;
         let part = water - full as f32;
-        let cells = full + i32::from(part >= if pool.cells > full { STILL_SEEN } else { SEEN });
+        let mut cells = full + i32::from(part >= if pool.cells > full { STILL_SEEN } else { SEEN });
         let fill = if cells == full { 1.0 } else { part };
-        let at = |y: i32| IVec3::new(pool.column.x, y, pool.column.y);
-        let top = at(pool.floor + cells - 1);
+        if let Some(ice) = pool.ice {
+            let under = ice + 1 - pool.floor;
+            if water >= under as f32 + FLOODS {
+                self.freeze(at(ice), Block::Water);
+                pool.ice = None;
+            } else {
+                cells = cells.min(under);
+            }
+        }
+        let top = pool.floor + cells - 1;
         if cells != pool.cells {
-            let old_top = at(pool.floor + pool.cells - 1);
-            let ice = self.at(old_top).filter(|&b| pool.cells > 0 && (b.is_ice() || b == Block::ThinIce));
             if pool.cells > 0 {
-                self.set_fill(old_top, None);
+                self.set_fill(at(pool.floor + pool.cells - 1), None);
             }
-            if ice.is_some() && cells < pool.cells {
-                self.drop_into_water(old_top);
-            }
-            for y in (pool.floor + cells.min(pool.cells) - 1).max(pool.floor)..pool.floor + cells {
+            for y in pool.floor + pool.cells..=top {
                 self.wet(at(y));
             }
-            for y in (pool.floor + cells..pool.floor + pool.cells).rev() {
-                if self.at(at(y)).is_some_and(Block::is_wet) {
+            for y in (top + 1..pool.floor + pool.cells).rev() {
+                if self.at(at(y)) == Some(Block::Water) {
                     self.set(at(y), Block::Air);
                 }
-            }
-            // It's lifted, or sinks.
-            if let Some(ice) = ice.filter(|_| cells > 0 && self.at(top) == Some(Block::Water)) {
-                self.freeze(top, ice);
             }
             pool.cells = cells;
             pool.fill = 0;
         }
-        if cells > 0 && (fill * 16.0 - f32::from(pool.fill)).abs() > 0.8 {
+        // Ice doesn't move.
+        if cells > 0 && pool.ice != Some(top) && (fill * 16.0 - f32::from(pool.fill)).abs() > 0.8 {
             pool.fill = (fill * 16.0).round().clamp(1.0, 16.0) as u8;
-            self.set_fill(top, Some(pool.fill));
-            if self.at(top).is_some_and(Block::is_water) {
-                self.log_change(top, false);
+            self.set_fill(at(top), Some(pool.fill));
+            if self.at(at(top)).is_some_and(Block::is_water) {
+                self.log_change(at(top), false);
             }
+        }
+    }
+
+    /// Whether there's no water in a cell, if it's not ice.
+    pub(crate) fn is_over_water(&self, p: IVec3) -> bool {
+        let pool = self.flow.pool_at(p).map(|i| &self.flow.pools[i as usize]).filter(|pool| pool.kind == Kind::Free);
+        match pool {
+            Some(pool) => p.y >= pool.floor + pool.cells,
+            None => self.at(p - IVec3::Y) == Some(Block::Air),
         }
     }
 }
