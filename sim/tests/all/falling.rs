@@ -74,10 +74,16 @@ fn farther_falls_hurt_more_and_kill() {
 }
 
 #[test]
-fn water_breaks_any_fall() {
-    for depth in 1..=3 {
-        assert_eq!(fall_on(Block::Water, -depth..0, 60.0), 0.0, "{depth} deep");
-    }
+fn deeper_water_breaks_farther_falls() {
+    let hurt = |depth: i32, height: f32| fall_on(Block::Water, -depth..0, height);
+    // A pond is enough for a jump off a roof, but not off a cliff.
+    assert_eq!(hurt(1, 5.0), 0.0);
+    assert_eq!(hurt(2, 12.0), 0.0);
+    assert_eq!(hurt(5, 60.0), 0.0);
+    let cliff: Vec<_> = (1..=4).map(|depth| hurt(depth, 25.0)).collect();
+    assert!(cliff.is_sorted_by(|a, b| a > b || *b == 0.0) && cliff[0] > 20.0 && cliff[3] == 0.0, "{cliff:?}");
+    assert!(hurt(1, 12.0) < fall_on(Block::Dirt, 0..1, 12.0));
+    assert!(hurt(1, 12.0) < hurt(1, 16.0));
 }
 
 #[test]

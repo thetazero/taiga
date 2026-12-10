@@ -15,6 +15,8 @@ const JUMP_SPEED: f32 = 8.6;
 const MAX_FALL_SPEED: f32 = 50.0;
 const SWIM_UP_SPEED: f32 = 5.0;
 const SINK_SPEED: f32 = 1.5;
+/// How fast water slows swimmers, per second. So it takes this much off the speed of a fall for each block of depth.
+const WATER_DRAG: f32 = 8.0;
 /// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it, even where
 /// the water is low.
 const CLIMB_OUT: f32 = 2.5;
@@ -162,7 +164,7 @@ impl Player {
 
         if swimming {
             let target = if input.jump { SWIM_UP_SPEED } else { -SINK_SPEED };
-            self.velocity.y += (target - self.velocity.y) * (1.0 - (-8.0 * TICK).exp());
+            self.velocity.y += (target - self.velocity.y) * (1.0 - (-WATER_DRAG * TICK).exp());
         } else {
             if input.jump && self.on_ground {
                 self.velocity.y = JUMP_SPEED;
@@ -189,6 +191,11 @@ impl Player {
                 moved = self.step_up(world, axis, wanted[axis], moved);
             }
             self.pos[axis] += moved;
+            // Too shallow to swim, or they only just fell in.
+            if axis == 1 && !swimming && self.velocity.y < -SINK_SPEED {
+                let wet = world.water_between(self.pos, moved.abs());
+                self.velocity.y = (self.velocity.y + WATER_DRAG * wet).min(-SINK_SPEED);
+            }
             if moved != wanted[axis] {
                 if axis == 1 && wanted.y < 0.0 {
                     self.on_ground = true;
