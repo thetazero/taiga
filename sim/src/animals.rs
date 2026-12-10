@@ -16,6 +16,7 @@ use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
 use crate::lodges::Den;
+use crate::metal::Tool;
 use crate::noise::hash01;
 use crate::paths::{FEARS_FIRE, Paths, chew_time};
 use crate::player::{GRAVITY, Input};
@@ -845,11 +846,14 @@ pub(crate) fn is_clear(world: &World, from: Vec3, to: Vec3) -> bool {
 
 /// How much a hit hurts, and how far it reaches.
 fn hit_with(weapon: Option<Item>) -> (f32, f32) {
-    match weapon {
-        Some(Item::Spear) => (20.0, 4.0),
-        Some(Item::Hatchet) => (14.0, 3.0),
+    let (damage, reach) = match weapon.and_then(Item::tool) {
+        Some(Tool::Spear) => (20.0, 4.0),
+        Some(Tool::Axe) => (14.0, 3.0),
+        // 30 of copper.
+        Some(Tool::Sword) => (25.0, 3.0),
         _ => (5.0, 3.0),
-    }
+    };
+    (damage * weapon.map_or(1.0, Item::sharpness), reach)
 }
 
 impl Sim {

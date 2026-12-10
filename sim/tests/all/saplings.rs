@@ -19,7 +19,6 @@ fn settle(sim: &mut Sim) {
     tick(sim, 1, &Input::default());
     while !sim.world.is_settled() {
         tick(sim, 1, &Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 

@@ -417,7 +417,6 @@ fn escapes(fence: Block, snow: f32) -> bool {
     sim.tick(&Input::default());
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     for _ in 0..60 {
         sim.tick(&Input::default());

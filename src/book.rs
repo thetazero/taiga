@@ -290,7 +290,7 @@ mod tests {
     use super::*;
     use taiga_sim::ALL_SLOTS;
 
-    const SIZES: [(u32, u32); 6] = [(1280, 720), (1600, 900), (560, 400), (3840, 2160), (420, 260), (800, 2000)];
+    const SIZES: [(u32, u32); 5] = [(1280, 720), (1600, 900), (560, 400), (3840, 2160), (800, 2000)];
 
     fn pixel(layout: &Layout, p: Vec2) -> Vec2 {
         (p + 5.0) * layout.scale

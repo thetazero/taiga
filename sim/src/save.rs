@@ -1,6 +1,7 @@
 //! Saving: the player, and what they changed in the world, as lines of text.
 
 use crate::animals::{Animal, KILLED_BY_BEAR, KILLED_BY_WOLVES, Kind};
+use crate::bees::{Hive, STUNG};
 use crate::boats::{Boat, Dragged, Fitting, Hull, Section, WIDEST};
 use crate::burrows::Burrow;
 use crate::chests::CHEST_SLOTS;
@@ -250,6 +251,13 @@ impl Sim {
             let eggs: String = n.eggs.iter().map(|laid| format!(" {laid}")).collect();
             line(format_args!("nest {kind} {} {} {y} {} {built}{eggs}", n.pos.x, n.pos.y, n.mother));
         }
+        for h in &self.hives {
+            let (p, side, bees, gone) = (h.place, h.side, u8::from(h.bees), u8::from(h.gone));
+            line(format_args!(
+                "hive {} {} {} {} {} {} {bees} {gone} {}",
+                p.x, p.y, p.z, side.x, side.z, h.honey, h.flowers
+            ));
+        }
         if let Some(time) = ecology.time {
             line(format_args!("ecology {time}"));
         }
@@ -418,7 +426,7 @@ impl Sim {
             }
             "dead" => {
                 self.vitals.health = 0.0;
-                let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR];
+                let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR, STUNG];
                 self.death = deaths.into_iter().find(|&d| d == rest);
                 self.death?;
             }
@@ -499,6 +507,16 @@ impl Sim {
                 let ecology = &mut self.animals.ecology;
                 ecology.last_id = ecology.last_id.max(mother);
                 ecology.nests.push(nest);
+            }
+            "hive" => {
+                let (p, rest) = place(rest)?;
+                let [x, z, honey, bees, gone, flowers] = numbers(&rest)?[..] else { return None };
+                let side = IVec3::new(x as i32, 0, z as i32);
+                if side.length_squared() != 1 {
+                    return None;
+                }
+                let (bees, gone) = (bees > 0.0, gone > 0.0);
+                self.hives.push(Hive { bees, gone, flowers, ..Hive::new(p, side, honey) });
             }
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "bitten" => {

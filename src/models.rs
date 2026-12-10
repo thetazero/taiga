@@ -72,7 +72,7 @@ fn block_faces(block: Block) -> Vec<Vertex> {
 }
 
 /// A picture that's one of its pixels thick.
-fn thick_picture(layer: u8) -> Vec<Vertex> {
+fn thick_picture(layer: u16) -> Vec<Vertex> {
     let mut out = Vec::new();
     let pixel = 1.0 / SPRITE as f32;
     // Texture coordinates of a pixel.
@@ -83,10 +83,13 @@ fn thick_picture(layer: u8) -> Vec<Vertex> {
                    light: f32,
                    uv: [[i32; 2]; 4]| {
         let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
-        out.extend(corners.into_iter().zip(uv).map(|((r, u), [x, y])| Vertex {
-            pos: (center + half * (out_of + right * r + up * u).as_vec3()).to_array(),
-            tex: [x as u8, y as u8, layer, (light * 255.0) as u8],
-            level: [0; 4],
+        out.extend(corners.into_iter().zip(uv).map(|((r, u), [x, y])| {
+            let [x, y, layer] = textures::corner([x as u8, y as u8], layer);
+            Vertex {
+                pos: (center + half * (out_of + right * r + up * u).as_vec3()).to_array(),
+                tex: [x, y, layer, (light * 255.0) as u8],
+                level: [0; 4],
+            }
         }));
     };
     for face in FACES {
