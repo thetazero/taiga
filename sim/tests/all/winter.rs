@@ -133,7 +133,7 @@ fn a_hoe_tills_the_ground() {
 }
 
 #[test]
-fn barley_is_sown_ripens_and_is_baked() {
+fn barley_is_sown_ripens_and_becomes_bread() {
     let (mut sim, feet) = flat(NOON);
     sim.inventory.add(Item::Grain, 1);
     let p = feet + IVec3::X * 2;
@@ -163,12 +163,48 @@ fn barley_is_sown_ripens_and_is_baked() {
     assert_eq!(sim.world.at(p), Some(Block::Air));
     assert_eq!(sim.inventory.count(Item::Grain), 3);
 
+    // At a fire, grain is of no use.
     let fire = feet - IVec3::X * 2;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 100.0);
-    look_at(&mut sim, fire.as_vec3() + 0.5);
+    sim.inventory.add(Item::Grain, 1);
+    let counts = |sim: &Sim| [Item::Grain, Item::Flour, Item::Dough, Item::Flatbread].map(|i| sim.inventory.count(i));
+    look_at(&mut sim, fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Flatbread)), (1, 1));
+    assert_eq!(counts(&sim), [4, 0, 0, 0]);
+
+    // It's ground for as long as the button is held.
+    let mill = feet + IVec3::Z * 2;
+    sim.world.set(mill, Block::Mill);
+    look_at(&mut sim, mill.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+    click(&mut sim);
+    assert_eq!(counts(&sim), [3, 1, 0, 0]);
+    for _ in 0..90 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
+    sim.tick(&Input::default());
+    assert_eq!(counts(&sim), [0, 4, 0, 0]);
+
+    // With snow that's melted at the fire.
+    hold(&mut sim, Item::Flour);
+    look_at(&mut sim, fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
+    click(&mut sim);
+    assert_eq!(counts(&sim), [0, 4, 0, 0], "there's no water");
+    sim.inventory.add(Item::Block(Block::Snow1), 1);
+    click(&mut sim);
+    assert_eq!((counts(&sim), sim.inventory.count(Item::Block(Block::Snow1))), ([0, 2, 1, 0], 0));
+
+    // Or with water.
+    let water = feet - IVec3::Z * 2 - IVec3::Y;
+    sim.world.set(water, Block::Water);
+    look_at(&mut sim, water.as_vec3() + Vec3::new(0.5, 0.9, 0.5));
+    click(&mut sim);
+    assert_eq!(counts(&sim), [0, 0, 2, 0]);
+
+    hold(&mut sim, Item::Dough);
+    look_at(&mut sim, fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
+    click(&mut sim);
+    assert_eq!(counts(&sim), [0, 0, 1, 1]);
     run(&mut sim, 0.6);
     assert!(sim.crops.is_empty());
 }

@@ -743,7 +743,8 @@ fn anything_made_of_wood_burns() {
         assert_eq!(sim.inventory.count(item), 0);
         sim.tick(&Input::default());
     }
-    for item in [Item::Hatchet, Item::Spear, LIT_TORCH, Item::Block(Block::PackedSnow), Item::Block(Block::Campfire)] {
+    let stony = [Block::PackedSnow, Block::Campfire, Block::Mill].map(Item::Block);
+    for item in [Item::Hatchet, Item::Spear, LIT_TORCH].into_iter().chain(stony) {
         assert_eq!(item.fuel(), None, "{item:?}");
     }
 }
