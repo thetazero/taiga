@@ -324,6 +324,7 @@ impl Sim {
             return Err("it's incomplete".into());
         }
         sim.world.time = sim.time;
+        sim.clear_cursor();
         sim.keep_crops_loaded();
         // First what's been generated. The rest takes longer.
         let land = sim.world.land.clone();

@@ -474,6 +474,14 @@ impl World {
         self.at(p).is_some_and(Block::is_water) && at.y - at.y.floor() < self.fill(p)
     }
 
+    /// How much of the way up from a point is in water, in blocks.
+    pub(crate) fn water_between(&self, from: Vec3, up: f32) -> f32 {
+        let (lo, hi) = (from.y, from.y + up);
+        let cells = (lo.floor() as i32..=hi.floor() as i32).map(|y| from.floor().as_ivec3().with_y(y));
+        let wet = cells.filter(|&p| self.at(p).is_some_and(Block::is_water));
+        wet.map(|p| (hi.min(p.y as f32 + self.fill(p)) - lo.max(p.y as f32)).max(0.0)).sum()
+    }
+
     /// The y of the topmost water in a column, frozen or not, or where there'd be some as generated.
     pub(crate) fn water_top(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunks.get(&ChunkPos::of_block(x, z)) else { return WATER_LEVEL };

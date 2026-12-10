@@ -74,7 +74,7 @@ pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
     ALL_SLOTS, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat, OFF_HAND,
-    RECIPES, Recipe, SLOTS, TORCH,
+    ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
 pub use player::{Input, Player};
@@ -398,10 +398,6 @@ impl Sim {
 
     /// Hurt the player if they just landed too hard. Returns whether that killed them.
     fn land(&mut self) -> bool {
-        // However shallow the water is.
-        if self.player.in_water(&self.world) {
-            return false;
-        }
         let damage = vitals::fall_damage(self.player.fell, self.player.snow_depth(&self.world));
         if damage > 0.0 {
             self.vitals.health = (self.vitals.health - damage).max(0.0);

@@ -2,6 +2,7 @@
 
 use crate::audio::Audio;
 use crate::book::Book;
+use crate::clicks::Button;
 use crate::hud;
 use crate::map::Map;
 use crate::menu::{Action, Menu, Page};
@@ -19,7 +20,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// Radians per unit of mouse movement, unless it's set to more or less.
@@ -52,7 +53,7 @@ pub fn run() {
         screen: None,
         keys: HashSet::new(),
         buttons: HashSet::new(),
-        shift: false,
+        modifiers: ModifiersState::empty(),
         mouse_captured: false,
         mode: hud::Screen::Menu(Menu::new(Page::Main, settings)),
         book: Book::default(),
@@ -83,8 +84,8 @@ struct App {
     screen: Option<Screen>,
     keys: HashSet<KeyCode>,
     buttons: HashSet<MouseButton>,
-    /// Whether either shift key is down, also if it was pressed before the inventory was opened.
-    shift: bool,
+    /// Whether shift and so on are down, also if they were pressed before the inventory was opened.
+    modifiers: ModifiersState,
     mode: hud::Screen,
     /// As it was left when the inventory was closed.
     book: Book,
@@ -164,6 +165,7 @@ impl App {
         if let hud::Screen::Inventory(open) = std::mem::replace(&mut self.mode, mode) {
             self.book = open.book;
             self.book.close();
+            self.sim.clear_cursor();
         }
     }
 
@@ -343,7 +345,12 @@ impl App {
         self.apply_settings();
         let layout = self.layout();
         match &mut self.mode {
-            hud::Screen::Inventory(open) => open.cursor = to,
+            hud::Screen::Inventory(open) => {
+                open.cursor = to;
+                if let Some(layout) = layout {
+                    open.clicks.drag_to(&self.sim.inventory, layout.slot_at(to));
+                }
+            }
             hud::Screen::Map(map) => {
                 if let Some(layout) = layout {
                     map.move_cursor(&layout, to);
@@ -353,34 +360,22 @@ impl App {
         }
     }
 
-    /// Things are moved by clicking on them and then on another slot, or by dragging them there.
-    /// Shift-clicking moves them at once, between the hotbar and the rest, or puts clothes on or takes them off.
-    fn click_inventory(&mut self, pressed: bool) {
+    /// See `Clicks`. With an empty cursor, the recipe book can be clicked too.
+    fn click_inventory(&mut self, button: Button, pressed: bool) {
         let layout = self.layout();
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
-        let slots = self.sim.inventory.slots();
-        // It may have been used up meanwhile.
-        let moving = open.moving.filter(|&i| slots[i].is_some());
+        let inventory = &mut self.sim.inventory;
         let slot = layout.slot_at(open.cursor);
-        open.moving = match (moving, slot) {
-            (Some(from), Some(to)) if pressed || from != to => {
-                self.sim.inventory.swap(from, to);
-                None
-            }
-            // Let go of where it was picked up: it's a click, not a drag.
-            (Some(from), Some(_)) => Some(from),
-            (None, Some(i)) if pressed && self.shift && slots[i].is_some() => {
-                self.sim.inventory.send_across(i);
-                None
-            }
-            (None, Some(i)) if pressed && slots[i].is_some() => Some(i),
-            _ => None,
-        };
-        if pressed
-            && moving.is_none()
+        if !pressed {
+            return open.clicks.release(inventory, button, slot);
+        }
+        let was_empty = inventory.on_cursor().is_none();
+        open.clicks.press(inventory, button, slot, self.modifiers.shift_key(), Instant::now());
+        if was_empty
+            && button == Button::Left
             && let Some(recipe) = open.book.click(&layout, open.cursor)
         {
-            self.sim.inventory.craft(recipe);
+            inventory.craft(recipe);
         }
     }
 
@@ -394,28 +389,37 @@ impl App {
         }
     }
 
-    /// One of the keys 1 to 0: take that in hand, or with the inventory open, put what's pointed at there.
+    /// The slot that's pointed at in the open inventory, if the cursor holds nothing.
+    fn pointed_at(&self) -> Option<usize> {
+        let hud::Screen::Inventory(open) = &self.mode else { return None };
+        self.layout()?.slot_at(open.cursor).filter(|_| self.sim.inventory.on_cursor().is_none())
+    }
+
+    /// One of the keys 1 to 0: take that in hand, or exchange what's pointed at in the inventory with it.
     fn digit(&mut self, i: usize) {
-        let layout = self.layout();
-        if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
-            let from = open.moving.take().or_else(|| layout.slot_at(open.cursor));
-            if let Some(from) = from {
-                self.sim.inventory.swap(from, i);
-                return;
-            }
+        if let Some(from) = self.pointed_at() {
+            self.sim.inventory.swap(from, i);
+        } else if self.sim.inventory.on_cursor().is_none() {
+            self.sim.inventory.select(i);
         }
-        self.sim.inventory.select(i);
     }
 
     /// Exchange what's in the two hands, or with the inventory open, put what's pointed at in the off-hand.
     fn swap_hands(&mut self) {
-        let layout = self.layout();
-        if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
-            if let Some(from) = open.moving.take().or_else(|| layout.slot_at(open.cursor)) {
-                self.sim.inventory.swap(from, OFF_HAND);
-            }
-        } else {
+        if let Some(from) = self.pointed_at() {
+            self.sim.inventory.swap(from, OFF_HAND);
+        } else if matches!(self.mode, hud::Screen::Playing) {
             self.sim.inventory.swap_hands();
+        }
+    }
+
+    /// Throw what's in hand, or with the inventory open, what's pointed at: one, or with Ctrl, all of it.
+    fn throw(&mut self) {
+        let all = self.modifiers.control_key();
+        if let Some(slot) = self.pointed_at() {
+            self.sim.throw_from(slot, all);
+        } else if matches!(self.mode, hud::Screen::Playing) {
+            self.sim.throw(all);
         }
     }
 
@@ -437,7 +441,8 @@ impl App {
         }
         match &self.mode {
             hud::Screen::Menu(menu) if on_button => self.act(menu.selected(), event_loop),
-            hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(pressed),
+            hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(Button::Left, pressed),
+            hud::Screen::Inventory(_) if button == MouseButton::Right => self.click_inventory(Button::Right, pressed),
             hud::Screen::Map(_) if button == MouseButton::Left => self.click_map(pressed),
             hud::Screen::Playing if pressed => {
                 self.buttons.insert(button);
@@ -608,7 +613,7 @@ impl App {
             }
             KeyCode::KeyE if can_open => self.open_inventory(),
             KeyCode::KeyF => self.swap_hands(),
-            KeyCode::KeyQ if !open => self.sim.throw(self.keys.contains(&KeyCode::ControlLeft)),
+            KeyCode::KeyQ => self.throw(),
             _ if digits.contains(&key) => {
                 let i = digits.iter().position(|&d| d == key).expect("it's in there");
                 self.digit(i);
@@ -644,7 +649,7 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.move_cursor(Vec2::new(position.x as f32, position.y as f32));
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.shift = modifiers.state().shift_key(),
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::MouseInput { state, button, .. } => self.click(button, state.is_pressed(), event_loop),
             WindowEvent::MouseWheel { delta, .. } => {
                 let up = match delta {
