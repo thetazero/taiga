@@ -97,16 +97,17 @@ impl Painter {
     }
 
     /// Corners in order around it.
-    pub fn quad(&mut self, corners: [Vec2; 4], layer: Option<u8>, color: Color) {
+    pub fn quad(&mut self, corners: [Vec2; 4], layer: Option<u16>, color: Color) {
         let uvs = [[0, 16], [16, 16], [16, 0], [0, 0]];
         self.out.extend((0..4).map(|i| {
             let p = corners[i] / self.size * 2.0 - 1.0;
             let [u, v] = uvs[i];
-            Vertex { pos: [p.x, -p.y, 0.0], tex: [u, v, layer.unwrap_or(0), layer.is_some().into()], color }
+            let [u, v, shown] = textures::corner([u, v], layer.unwrap_or(0));
+            Vertex { pos: [p.x, -p.y, 0.0], tex: [u, v, shown, layer.is_some().into()], color }
         }));
     }
 
-    pub fn boxed(&mut self, at: Vec2, size: Vec2, layer: Option<u8>, color: Color) {
+    pub fn boxed(&mut self, at: Vec2, size: Vec2, layer: Option<u16>, color: Color) {
         let (a, b) = (at, at + size);
         self.quad([Vec2::new(a.x, b.y), b, Vec2::new(b.x, a.y), a], layer, color);
     }
@@ -358,7 +359,7 @@ fn picture_edges(face: &[mesh::Vertex]) -> Vec<[Vec2; 2]> {
     let is_filled = |p: IVec2| {
         let at = (p.as_vec2() + 0.5) / size.as_vec2();
         let texel = start + right * at.x + up * at.y;
-        inside(p) && textures::is_seen(face[0].tex[2], texel.x as i32, texel.y as i32)
+        inside(p) && textures::is_seen(face[0].tex[2].into(), texel.x as i32, texel.y as i32)
     };
     // What's empty and connected to what's around the picture.
     let mut outside = vec![false; ((wide + 2) * (high + 2)) as usize];

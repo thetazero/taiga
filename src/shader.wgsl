@@ -532,6 +532,7 @@ fn thermal_block(in: BlockVertex, pos: vec3f, normal: vec3f, rgb: vec3f) -> vec3
     return thermal_look(temperature, in.light * mix(0.45, 1.1, brightness(rgb)), in.from_eye, in.veil);
 }
 
+// Of vertices with a `tex`, see `textures::corner`.
 struct BlockVertex {
     @builtin(position) clip: vec4f,
     @location(0) from_eye: vec3f,
@@ -554,8 +555,8 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     var out: BlockVertex;
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
-    out.uv = vec2f(tex.xy) / 16.0;
-    out.layer = tex.z;
+    out.uv = vec2f(tex.xy & vec2u(31u)) / 16.0;
+    out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
     out.veil = snow_veil(out.from_eye);
@@ -574,8 +575,8 @@ fn held_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) le
     out.clip.w = -pos.z;
     out.clip.z = 0.5 * out.clip.w + 0.025;
     out.from_eye = pos;
-    out.uv = vec2f(tex.xy) / 16.0;
-    out.layer = tex.z;
+    out.uv = vec2f(tex.xy & vec2u(31u)) / 16.0;
+    out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
     out.heat = level.w;
@@ -1206,8 +1207,8 @@ fn hud_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) col
     var out: HudVertex;
     out.clip = vec4f(pos.xy, 0.0, 1.0);
     out.depth = pos.z;
-    out.uv = vec2f(tex.xy) / 16.0;
-    out.layer = tex.z;
+    out.uv = vec2f(tex.xy & vec2u(31u)) / 16.0;
+    out.layer = tex.z + (tex.x >> 5u) * 256u;
     out.textured = tex.w;
     out.color = vec4f(pow(color.rgb, vec3f(2.2)), color.a);
     return out;

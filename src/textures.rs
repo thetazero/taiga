@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 use taiga_sim::noise::hash01;
-use taiga_sim::{Block, Cure, Item, Meat};
+use taiga_sim::{Block, Cure, Item, Meat, Metal, Tool};
 
 pub const SIZE: usize = 16;
 
@@ -185,20 +185,38 @@ enum Layer {
     Hive,
     Comb,
     Honey,
+    CopperOre,
+    IronOre,
+    TitaniumOre,
+    MysteryOre,
+    Copper,
+    Iron,
+    Steel,
+    Titanium,
+    Mystery,
 }
 
 use Layer::*;
 
-/// After `LAYERS` come the rest of the pictures of planks, then of clay, then all `Item::meats`.
+/// After `LAYERS` come the rest of the pictures of planks, then of clay, then all `Item::meats`, then all `Item::metals`.
 const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 2;
-pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
+const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
+/// Of each metal, an ingot, its tools and, but for steel, a nugget.
+pub const LAYER_COUNT: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 2) - 1) as u32;
+
+/// A corner of a picture as vertices have it. As u and v are at most 16, the layer goes on in the upper bits of u: those
+/// of blocks fit in a byte, but those of items don't.
+pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
+    let [low, high] = layer.to_le_bytes();
+    [u | high << 5, v, low]
+}
 
 /// The boards of planks and the cracks in clay run on from block to block, so those have a picture for each of this
 /// many blocks across and down, after which they repeat.
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 176] = [
+const LAYERS: [Layer; 185] = [
     Water,
     Stone,
     Gravel,
@@ -375,6 +393,15 @@ const LAYERS: [Layer; 176] = [
     Hive,
     Comb,
     Honey,
+    CopperOre,
+    IronOre,
+    TitaniumOre,
+    MysteryOre,
+    Copper,
+    Iron,
+    Steel,
+    Titanium,
+    Mystery,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -420,6 +447,10 @@ pub fn layer(block: Block, up: i32) -> u8 {
         _ if block.is_nest() => Nest,
         _ if block.is_hive() => Hive,
         Block::RockSalt => RockSalt,
+        Block::CopperOre => CopperOre,
+        Block::IronOre => IronOre,
+        Block::TitaniumOre => TitaniumOre,
+        Block::MysteryOre => MysteryOre,
         Block::SmallSpring => pick(SmallSpring, WetStone, Stone),
         Block::Spring => pick(Spring, WetStone, Stone),
         Block::LargeSpring => pick(LargeSpring, WetStone, Stone),
@@ -588,8 +619,26 @@ pub const WARM_FUR: u8 = BearFur as u8;
 pub const CLOTH: u8 = Cloth as u8;
 pub const FACE: u8 = Face as u8;
 
+fn metal_layer(metal: Metal) -> Layer {
+    match metal {
+        Metal::Copper => Copper,
+        Metal::Iron => Iron,
+        Metal::Steel => Steel,
+        Metal::Titanium => Titanium,
+        Metal::Mystery => Mystery,
+    }
+}
+
+/// What the head of a spear is of.
+pub fn spear_head(spear: Item) -> u8 {
+    match spear {
+        Item::Tool(_, metal) => metal_layer(metal) as u8,
+        _ => Stone as u8,
+    }
+}
+
 /// The picture of an item.
-pub fn icon(item: Item) -> u8 {
+pub fn icon(item: Item) -> u16 {
     let layer = match item {
         Item::Block(Block::Fence) => FenceIcon,
         Item::Block(Block::Gate) => GateIcon,
@@ -602,7 +651,7 @@ pub fn icon(item: Item) -> u8 {
         Item::Block(Block::Crate) => CrateIcon,
         Item::Block(Block::Torch) => TorchIcon,
         Item::Block(Block::LitTorch) => LitTorchIcon,
-        Item::Block(block) => return layer(block, 0),
+        Item::Block(block) => return layer(block, 0).into(),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
         Item::Berries => Berries,
@@ -625,7 +674,11 @@ pub fn icon(item: Item) -> u8 {
         Item::Seat => SeatIcon,
         Item::Meat(..) => {
             let i = Item::meats().position(|m| m == item).expect("it's one of them");
-            return (MEATS_FROM as usize + i) as u8;
+            return (MEATS_FROM as usize + i) as u16;
+        }
+        Item::Tool(..) | Item::Nugget(_) | Item::Ingot(_) => {
+            let i = Item::metals().position(|m| m == item).expect("it's one of them");
+            return (METALS_FROM as usize + i) as u16;
         }
         Item::SmokedMushroom => SmokedMushroom,
         Item::DriedMushroom => DriedMushroom,
@@ -655,20 +708,20 @@ pub fn icon(item: Item) -> u8 {
         Item::Feather => Feather,
         Item::Rotten => Rotten,
     };
-    layer as u8
+    layer as u16
 }
 
 /// How many pixels wide and high small pictures are. They're twice as big as those of other textures.
 pub const SPRITE: i32 = 8;
 
 /// Whether there's anything at a pixel of a small picture.
-pub fn is_filled(layer: u8, x: i32, y: i32) -> bool {
+pub fn is_filled(layer: u16, x: i32, y: i32) -> bool {
     let inside = (0..SPRITE).contains(&x) && (0..SPRITE).contains(&y);
     inside && is_seen(layer, x * 2, y * 2)
 }
 
 /// Whether a pixel isn't see-through.
-pub fn is_seen(layer: u8, x: i32, y: i32) -> bool {
+pub fn is_seen(layer: u16, x: i32, y: i32) -> bool {
     static PAINTED: std::sync::LazyLock<Vec<Vec<Image>>> = std::sync::LazyLock::new(paint);
     PAINTED[usize::from(layer)][0][(y * SIZE as i32 + x) as usize][3] > 0
 }
@@ -833,6 +886,66 @@ fn meat_letter(meat: Meat, cure: Cure, x: i32, y: i32) -> u8 {
     }
 }
 
+/// The small picture of something of metal, which s, S and A are: dark, normal and bright.
+fn metal_sprite(item: Item) -> [&'static str; 8] {
+    let stone = |layer| sprite(layer).expect("it's one");
+    match item {
+        Item::Tool(Tool::Axe, _) => stone(Hatchet),
+        Item::Tool(Tool::Pick, _) => stone(Pick),
+        Item::Tool(Tool::Shovel, _) => stone(Shovel),
+        Item::Tool(Tool::Hoe, _) => stone(Hoe),
+        Item::Tool(Tool::Spear, _) => stone(Spear),
+        Item::Tool(Tool::Sword, _) => {
+            ["      AS", "     ASs", "    ASs ", " b ASs  ", " bBSs   ", "  bB    ", " bBbb   ", " b      "]
+        }
+        Item::Ingot(_) => ["", "", "   AAAA ", "  AAAAAs", " AAAAAss", " SSSSSss", " SSSSSs ", ""],
+        _ => ["", "", "   AS   ", "  ASSS  ", " SSSASs ", " SsSSSs ", "  sSss  ", ""],
+    }
+}
+
+/// Dark, normal and bright.
+fn metal_colors(metal: Metal) -> [[u8; 3]; 3] {
+    match metal {
+        Metal::Copper => [[146, 74, 44], [200, 112, 68], [238, 162, 114]],
+        // Warmer than stone.
+        Metal::Iron => [[112, 98, 90], [170, 156, 146], [214, 202, 192]],
+        Metal::Steel => [[74, 92, 118], [122, 146, 178], [184, 206, 232]],
+        Metal::Titanium => [[158, 158, 164], [212, 212, 216], [250, 250, 252]],
+        Metal::Mystery => [[72, 34, 124], [128, 66, 200], [202, 156, 255]],
+    }
+}
+
+fn metal_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
+    let (Item::Tool(_, metal) | Item::Nugget(metal) | Item::Ingot(metal)) = item else { return [0; 4] };
+    let letter = metal_sprite(item)[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
+    let [dark, normal, bright] = metal_colors(metal);
+    let color = match letter {
+        b's' => Some(dark),
+        b'S' => Some(normal),
+        b'A' => Some(bright),
+        _ => sprite_color(letter),
+    };
+    color.map_or([0; 4], |color| {
+        let seed = u32::from(icon(item)) * 7919;
+        let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
+        let [r, g, b] = color.map(|c| (f32::from(c) * (0.94 + 0.12 * speckle)).min(255.0) as u8);
+        [r, g, b, 255]
+    })
+}
+
+/// Where ore is in stone, and how far it is from the edge of its blotch, in pixels.
+fn in_ore(seed: u32, x: i32, y: i32) -> Option<f32> {
+    let depth = |i: i32| {
+        // One in each part of the picture, so that they're spread out.
+        let random = |salt: u32| hash01(seed + salt, i, 0);
+        let (cx, cy) = ((i % 3) as f32 * 5.0 + 1.5 + 3.0 * random(3), (i / 3) as f32 * 5.0 + 1.5 + 3.0 * random(4));
+        let radius = if random(5) < 0.25 { 0.0 } else { 1.0 + 1.2 * random(6) };
+        radius - (x as f32 - cx).hypot(y as f32 - cy)
+    };
+    let deepest = (0..9).map(depth).fold(f32::MIN, f32::max);
+    (deepest > 0.0).then_some(deepest)
+}
+
 fn sprite_color(letter: u8) -> Option<[u8; 3]> {
     Some(match letter {
         b'f' => [240, 120, 30],
@@ -908,7 +1021,8 @@ pub fn paint() -> Vec<Vec<Image>> {
         mips(image(&|x, y| pixel(layer, left + x, top + y)), thin)
     });
     let meats = Item::meats().map(|meat| mips(image(&|x, y| meat_pixel(meat, x, y)), false));
-    layers.chain(meats).collect()
+    let metals = Item::metals().map(|item| mips(image(&|x, y| metal_pixel(item, x, y)), false));
+    layers.chain(meats).chain(metals).collect()
 }
 
 /// An image, and smaller and smaller ones of it.
@@ -1404,6 +1518,27 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let color = if layers < 0.4 { [204, 160, 144] } else { [216, 192, 182] };
             if fine > 0.93 { [242, 234, 230] } else { rough(color, 0.07) }
         }
+        CopperOre | IronOre | TitaniumOre | MysteryOre => {
+            // Iron rusts, and copper turns green.
+            let [edge, inside] = match layer {
+                CopperOre => [[74, 128, 102], [206, 118, 72]],
+                IronOre => [[104, 56, 40], [156, 84, 54]],
+                TitaniumOre => [[84, 84, 92], [226, 226, 232]],
+                _ => [[72, 34, 124], [170, 108, 240]],
+            };
+            match in_ore(seed, x, y) {
+                Some(deep) => rough(if deep < 0.6 { edge } else { inside }, 0.1),
+                None => {
+                    let [r, g, b, _] = pixel(Stone, x, y);
+                    [r, g, b]
+                }
+            }
+        }
+        Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
+        Iron => rough(metal_colors(Metal::Iron)[1], 0.08),
+        Steel => rough(metal_colors(Metal::Steel)[1], 0.08),
+        Titanium => rough(metal_colors(Metal::Titanium)[1], 0.08),
+        Mystery => rough(metal_colors(Metal::Mystery)[1], 0.08),
         Snow => rough([236, 241, 248], 0.025),
         PackedSnow => {
             let dent = hash01(seed + 3, x / 3, y / 4);

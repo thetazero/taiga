@@ -3,6 +3,7 @@
 use crate::body::{Body, GAP, STEP};
 use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
+use crate::metal::Tool;
 use crate::player::GRAVITY;
 use crate::shape::Part;
 use crate::sleds::{Loaded, angle};
@@ -619,8 +620,7 @@ impl Boat {
                 for (i, mut body) in self.bodies() {
                     body.pos[axis] += by[axis] + 2.0 * GAP * by[axis].signum();
                     let is_rock = |p: &IVec3| {
-                        let rock =
-                            |b: Block| b == Block::Stone || b == Block::RockSalt || b.is_any_ice() || b.is_spring();
+                        let rock = |b: Block| b.is_rock() || b.is_any_ice() || b.is_spring();
                         world.at(*p).is_some_and(rock)
                     };
                     if body.touched(world).iter().any(is_rock) {
@@ -1051,7 +1051,7 @@ impl Sim {
 
     /// The same, if it's what would be dug. Ice and snow are dug from under it.
     pub(crate) fn boat_to_dig(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
-        let digs_through = matches!(self.inventory.held(), Some(Item::Pick | Item::Shovel));
+        let digs_through = matches!(self.inventory.held().and_then(Item::tool), Some(Tool::Pick | Tool::Shovel));
         self.boat_before(target, reach).filter(|_| !digs_through)
     }
 

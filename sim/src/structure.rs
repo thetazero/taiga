@@ -60,6 +60,7 @@ impl Block {
         let stands = (self.is_solid() && self != Mound) || self.is_open_door() || self == OpenGate;
         stands.then(|| match self {
             Stone | SmallSpring | Spring | LargeSpring => (2.6, 100.0),
+            _ if self.is_ore() => (2.6, 100.0),
             RockSalt => (2.2, 60.0),
             Gravel => (1.8, 5.0),
             Mud | Clay => (1.6, 15.0),
@@ -100,7 +101,7 @@ impl Block {
         match self {
             Grass | Needles | Moss | Lichen | Soil => Some(Dirt),
             Dirt | Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
-            _ if self.is_spring() => Some(self),
+            _ if self.is_spring() || self.is_ore() => Some(self),
             _ => None,
         }
     }
