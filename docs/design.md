@@ -1,6 +1,6 @@
 # Design
 
-An open world where you build because you need to. You survive winter in a huge taiga, then expand with more bases and rails. **v0 is one winter.**
+An open world where you build because you need to. You survive winter in a huge taiga, then expand with more bases and rails. **v0 is one winter.** What comes after it, roughly: `docs/progression.md`.
 
 ## Principles
 
