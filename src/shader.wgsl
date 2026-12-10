@@ -1135,20 +1135,22 @@ fn far_fragment(in: FarVertex) -> Sampled {
     if in.color.a < 0.5 {
         // It freezes over in stages.
         let ice = ice_at((globals.eye + in.from_eye).xz);
-        let thickness = ice[min(kind, 2u)];
+        let thickness = ice[min(kind & 3u, 2u)];
+        // Where it steps down, it's darker, like the sides of the land.
+        let light = select(1.0, 0.7, kind >= 4u);
         let thin = smoothstep(0.015, 0.03, thickness);
         let carries = smoothstep(0.2, 0.3, thickness);
-        rgb = mix(rgb, vec3f(0.12, 0.21, 0.26), thin);
-        rgb = mix(rgb, vec3f(0.16, 0.29, 0.38), carries);
-        rgb = mix(rgb, vec3f(0.38, 0.52, 0.61), smoothstep(0.55, 0.85, thickness));
+        rgb = mix(rgb, vec3f(0.12, 0.21, 0.26) * light, thin);
+        rgb = mix(rgb, vec3f(0.16, 0.29, 0.38) * light, carries);
+        rgb = mix(rgb, vec3f(0.38, 0.52, 0.61) * light, smoothstep(0.55, 0.85, thickness));
         let snow = carries * min(ice.w, 1.0);
-        rgb = mix(rgb, vec3f(0.82, 0.86, 0.92), snow);
+        rgb = mix(rgb, vec3f(0.82, 0.86, 0.92) * light, snow);
         let frozen = rgb * SUNLIGHT * globals.daylight.rgb;
         color = mix(mirror_sky(frozen, normalize(in.from_eye), 1.0), frozen, carries);
     }
     if is_thermal() {
         var temperature = outdoor_temperature(globals.eye.y + in.from_eye.y);
-        if in.color.a < 0.5 && ice_at((globals.eye + in.from_eye).xz)[min(kind, 2u)] < 0.02 {
+        if in.color.a < 0.5 && ice_at((globals.eye + in.from_eye).xz)[min(kind & 3u, 2u)] < 0.02 {
             temperature = max(temperature, 0.0);
         }
         // Like blocks, whose sides are darker too.
