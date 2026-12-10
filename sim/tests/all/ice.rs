@@ -3,7 +3,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::Water;
 use taiga_sim::snow::Past;
-use taiga_sim::{Block, DAY, Input, Sim, made};
+use taiga_sim::{Block, DAY, Input, Item, Sim, made};
 
 const LATE_SUMMER: f64 = 1.5;
 const WINTER: f64 = 8.0;
@@ -304,4 +304,219 @@ fn old_lakes_are_worked_out_anew() {
     let mut sim = common::load(&save, 3).unwrap();
     sim.world.prepare(p.x, p.z);
     assert!(at(&sim, p).is_ice());
+}
+
+const LAYER: Item = Item::Block(Block::IceLayer1);
+
+/// Look straight down, from over a block.
+fn over(sim: &mut Sim, p: IVec3) {
+    go(sim, p);
+    sim.player.look(0.0, -1.55);
+}
+
+fn use_once(sim: &mut Sim) {
+    sim.tick(&Input::default());
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.tick(&Input::default());
+}
+
+/// Without snow, and with nothing else over it.
+fn clear_over(sim: &mut Sim, p: IVec3) {
+    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        (1..6).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Air));
+    }
+}
+
+#[test]
+fn ice_is_mined_in_layers() {
+    let p = common::shallows();
+    let mut sim = on_day(LATE_WINTER, p);
+    clear_over(&mut sim, p);
+    over(&mut sim, p);
+    sim.inventory.add(Item::Pick, 1);
+    let mut digging = 0;
+    while at(&sim, p).is_ice() {
+        sim.vitals.warmth = 100.0;
+        sim.tick(&Input { dig: true, ..Default::default() });
+        digging += 1;
+        assert!(digging < 60 * 20, "it doesn't break");
+    }
+    let given: u32 = sim.drops.iter().filter(|d| d.item == LAYER).map(|d| d.batch.count).sum();
+    assert!((6..=8).contains(&given), "{given} of thick ice");
+    assert!(at(&sim, p).is_water());
+}
+
+#[test]
+fn ice_put_in_water_floats_up_and_joins_the_ice() {
+    let p = common::shallows();
+    let mut sim = on_day(WINTER, p);
+    clear_over(&mut sim, p);
+    sim.world.break_ice(p);
+    assert!(at(&sim, p).is_water());
+    sim.world.float_ice(p - IVec3::Y * 2, 8);
+    assert!(at(&sim, p).is_ice(), "it's on top");
+    assert_eq!(at(&sim, p - IVec3::Y * 2), Block::Water);
+    let sim = reload(&sim, p);
+    assert!(at(&sim, p).is_ice());
+    // More makes it thicker than a block.
+    let mut sim = sim;
+    sim.world.float_ice(p - IVec3::Y * 2, 8);
+    assert!(at(&sim, p).is_ice() && at(&sim, p - IVec3::Y).is_ice());
+    run(&mut sim, 60.0);
+    assert!(at(&sim, p - IVec3::Y).is_ice(), "it stays");
+    let sim = &mut reload(&sim, p);
+    assert!(at(sim, p - IVec3::Y).is_ice());
+    // It takes as long to get through that.
+    assert_eq!(sim.world.mine_ice(p), 8);
+    assert!(at(sim, p).is_ice() && !at(sim, p - IVec3::Y).is_ice(), "the rest floats up");
+    sim.world.mine_ice(p);
+    assert!(at(sim, p).is_water());
+}
+
+#[test]
+fn ice_stops_under_a_ceiling_and_rises_once_that_is_gone() {
+    let p = common::shallows();
+    let mut sim = on_day(LATE_SUMMER, p);
+    go(&mut sim, p + IVec3::X * 3);
+    sim.world.set(p, Block::Planks);
+    sim.collapses = false;
+    sim.world.float_ice(p - IVec3::Y * 2, 8);
+    assert_eq!(at(&sim, p - IVec3::Y), Block::IceBlock);
+    sim.world.set(p, Block::Water);
+    run(&mut sim, 3.0);
+    assert!(at(&sim, p).is_ice() && at(&sim, p - IVec3::Y) == Block::Water, "{:?}", at(&sim, p - IVec3::Y));
+}
+
+#[test]
+fn ice_thaws_with_the_lake_in_summer() {
+    let p = common::shallows();
+    let mut sim = on_day(LATE_SUMMER, p);
+    go(&mut sim, p + IVec3::new(0, 8, 0));
+    sim.world.set(p + IVec3::Y * 7, Block::Planks);
+    sim.collapses = false;
+    sim.world.float_ice(p, 8);
+    assert!(at(&sim, p).is_ice());
+    run(&mut sim, 1000.0);
+    assert!(at(&sim, p).is_water());
+}
+
+/// A room with a fire, or without, and the player in it. Returns the floor in its middle.
+fn room(sim: &mut Sim, fire: bool) -> IVec3 {
+    sim.collapses = false;
+    let floor = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+    for (x, y, z) in (-3i32..=3).flat_map(|x| (0..=4).flat_map(move |y| (-3i32..=3).map(move |z| (x, y, z)))) {
+        let wall = x.abs() == 3 || z.abs() == 3 || y == 0 || y == 4;
+        sim.world.set(floor + IVec3::new(x, y, z), if wall { Block::Planks } else { Block::Air });
+    }
+    if fire {
+        sim.world.set(floor + IVec3::new(2, 1, 2), Block::LitCampfire);
+        sim.fires.insert(floor + IVec3::new(2, 1, 2), 1e6);
+    }
+    go(sim, floor);
+    floor
+}
+
+#[test]
+fn ice_cools_a_room_and_melts_layer_by_layer() {
+    let temperature = |ice: bool| {
+        let mut sim = common::new(3);
+        sim.animals.spawning = false;
+        let floor = room(&mut sim, true);
+        for z in -2..=2 {
+            let block = if ice { Block::IceBlock } else { Block::Planks };
+            (1..=3).for_each(|y| sim.world.set(floor + IVec3::new(-2, y, z), block));
+        }
+        run(&mut sim, 60.0);
+        (sim.heat.room().expect("it's a room").temperature, sim, floor)
+    };
+    let (without, ..) = temperature(false);
+    let (with, mut sim, floor) = temperature(true);
+    assert!(with < without - 2.0, "{with} rather than {without}");
+    let bottom = floor + IVec3::new(-2, 1, 0);
+    assert_eq!(at(&sim, bottom), Block::IceBlock);
+    let layers = |sim: &Sim| {
+        (1..=3).filter_map(|y| at(sim, bottom.with_y(floor.y + y)).ice_layers()).map(u32::from).sum::<u32>()
+    };
+    let mut seen = vec![layers(&sim)];
+    for _ in 0..200 {
+        run(&mut sim, 20.0);
+        if seen.last() != Some(&layers(&sim)) {
+            seen.push(layers(&sim));
+        }
+        if seen.last() == Some(&0) {
+            break;
+        }
+    }
+    assert!(seen.last() == Some(&0) && seen.is_sorted_by(|a, b| a > b) && seen.len() > 12, "{seen:?}");
+}
+
+#[test]
+fn half_melted_ice_is_saved() {
+    let mut sim = common::new(3);
+    sim.animals.spawning = false;
+    let floor = room(&mut sim, true);
+    let p = floor + IVec3::new(-1, 1, 0);
+    sim.world.set(p, Block::IceBlock);
+    while at(&sim, p) == Block::IceBlock {
+        run(&mut sim, 5.0);
+    }
+    run(&mut sim, 5.0);
+    let mut later = common::load(&sim.save(), 3).unwrap();
+    later.animals.spawning = false;
+    later.collapses = false;
+    assert_eq!(at(&later, p), at(&sim, p));
+    let saved = |sim: &Sim| sim.save().lines().find(|l| l.starts_with("melting")).map(str::to_string);
+    assert!(saved(&sim).is_some() && saved(&sim) == saved(&later));
+}
+
+#[test]
+fn ice_does_not_melt_in_the_cold_or_while_it_is_carried() {
+    let p = common::shallows();
+    let mut sim = on_day(WINTER, p);
+    sim.collapses = false;
+    let on = p + IVec3::new(4, 3, 0);
+    sim.world.set(on, Block::IceBlock);
+    sim.inventory.add(LAYER, 12);
+    run(&mut sim, 300.0);
+    assert_eq!(at(&sim, on), Block::IceBlock);
+    let mut sim = common::new(3);
+    sim.inventory.add(LAYER, 12);
+    room(&mut sim, true);
+    run(&mut sim, 600.0);
+    assert_eq!(sim.inventory.count(LAYER), 12);
+}
+
+#[test]
+fn ice_left_behind_melts_by_the_weather() {
+    let mut sim = on_day(LATE_WINTER, common::shallows());
+    sim.collapses = false;
+    let p = sim.player.pos.floor().as_ivec3() + IVec3::new(5, 3, 0);
+    sim.world.set(p, Block::IceBlock);
+    run(&mut sim, 2.0);
+    let mut later = reload(&sim, p);
+    later.collapses = false;
+    later.time += 4.0 * DAY;
+    run(&mut later, 3.0);
+    assert_eq!(at(&later, p), Block::Air);
+}
+
+#[test]
+fn ice_is_placed_by_the_block_and_starts_at_zero() {
+    let mut sim = common::new(3);
+    sim.animals.spawning = false;
+    let floor = room(&mut sim, true);
+    run(&mut sim, 60.0);
+    sim.inventory.add(LAYER, 11);
+    sim.inventory.select(0);
+    sim.player.look(0.0 - sim.player.yaw, -0.75 - sim.player.pitch);
+    let ice = |sim: &Sim| {
+        let cells = (-2..=2).flat_map(|x| (1..=3).flat_map(move |y| (-2..=2).map(move |z| IVec3::new(x, y, z))));
+        cells.map(|c| floor + c).filter(|&p| at(sim, p).ice_layers().is_some()).collect::<Vec<_>>()
+    };
+    use_once(&mut sim);
+    let placed = ice(&sim);
+    assert_eq!(placed.len(), 1);
+    assert_eq!((at(&sim, placed[0]), sim.inventory.count(LAYER)), (Block::IceBlock, 3));
+    let temperature = sim.heat.seen_at(&sim.world, placed[0]).expect("it's simulated");
+    assert!(temperature.abs() < 0.3, "{temperature}");
 }

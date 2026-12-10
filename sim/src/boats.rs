@@ -602,7 +602,8 @@ impl Boat {
                 for (i, mut body) in self.bodies() {
                     body.pos[axis] += by[axis] + 2.0 * GAP * by[axis].signum();
                     let is_rock = |p: &IVec3| {
-                        let rock = |b: Block| b == Block::Stone || b == Block::RockSalt || b.is_ice() || b.is_spring();
+                        let rock =
+                            |b: Block| b == Block::Stone || b == Block::RockSalt || b.is_any_ice() || b.is_spring();
                         world.at(*p).is_some_and(rock)
                     };
                     if body.touched(world).iter().any(is_rock) {

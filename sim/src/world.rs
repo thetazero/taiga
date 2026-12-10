@@ -3,7 +3,7 @@ use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
-use crate::ice::Water;
+use crate::ice::{Melting, Water};
 use crate::land::Land;
 use crate::saplings::Growing;
 use crate::water::Flow;
@@ -55,6 +55,8 @@ pub struct World {
     pub(crate) withered: HashSet<ChunkPos>,
     /// The columns of water in chunks, if there are any. Kept like `buried`.
     pub(crate) waters: HashMap<ChunkPos, Vec<Water>>,
+    /// All ice that isn't on water.
+    pub(crate) melting: HashMap<IVec3, Melting>,
     /// How warm the air is in rooms, in the cells where there may be water below.
     pub(crate) air_over_water: HashMap<IVec3, f32>,
     /// How full the topmost blocks of water are, in sixteenths, unless it's as usual. Kept like `buried`.
@@ -163,6 +165,7 @@ impl World {
             before_snow: HashMap::default(),
             withered: HashSet::default(),
             waters: HashMap::default(),
+            melting: HashMap::default(),
             air_over_water: HashMap::default(),
             fills: HashMap::default(),
             flow: Flow::default(),
@@ -244,6 +247,11 @@ impl World {
             return;
         }
         self.notches.remove(&p);
+        if block.ice_layers().is_some() {
+            self.melting.entry(p).or_insert(Melting { heat: 0.0, until: self.time });
+        } else {
+            self.melting.remove(&p);
+        }
         self.touch_water(p, self.at(p), block);
         let seen_from_afar = |b: Block| b.is_water() || (b.is_solid() && !b.is_snow());
         if self.at(p).is_none_or(|b| b != block && seen_from_afar(b)) || seen_from_afar(block) {

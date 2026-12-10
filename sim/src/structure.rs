@@ -67,7 +67,7 @@ impl Block {
             PackedSnow => (8.0 * LAYER, 8.0),
             _ if self.is_stairs() => (1.0, 22.0),
             Slab | TopSlab => (0.5, 15.0),
-            _ if self.is_ice() => (0.9, 8.0),
+            _ if self.is_any_ice() => (0.9 * f32::from(self.ice_layers().unwrap_or(8)) / 8.0, 8.0),
             Lodge | Branches => (0.6, 22.0),
             Stump => (0.4, 15.0),
             // What its stones are chipped out of weighs twice as much.
@@ -211,7 +211,7 @@ impl<'a> Frame<'a> {
                 (None, Some(_)) => start = Some(y),
                 (Some(bottom), None) if !buried() => {
                     // Ice floats.
-                    let floats = bottom > 0 && column[bottom as usize].is_ice() && {
+                    let floats = bottom > 0 && column[bottom as usize].is_any_ice() && {
                         let below = column[bottom as usize - 1];
                         below.is_water() || below.is_ice()
                     };
@@ -550,7 +550,7 @@ impl World {
     }
 
     /// Have the loose snow on top of a cell fall to whatever is below it.
-    fn drop_snow(&mut self, p: IVec3) {
+    pub(crate) fn drop_snow(&mut self, p: IVec3) {
         let (mut above, mut layers) = (p + IVec3::Y, 0);
         while let Some((n, _)) = self.snow_at(above).filter(|_| self.at(above) != Some(Block::PackedSnow)) {
             layers += i32::from(n);

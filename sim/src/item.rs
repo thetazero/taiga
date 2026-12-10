@@ -351,6 +351,8 @@ pub const ON_CURSOR: usize = ALL_SLOTS;
 pub const CHEST_FROM: usize = ON_CURSOR + 1;
 const WITH_CURSOR: usize = ON_CURSOR + 1;
 
+/// Ice as it's carried, a layer of it.
+pub const ICE: Item = Item::Block(Block::IceLayer1);
 pub const TORCH: Item = Item::Block(Block::Torch);
 pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
 /// How long a torch burns, in seconds.

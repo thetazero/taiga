@@ -314,6 +314,7 @@ impl Sim {
             let fires = self.fires.keys().copied();
             self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
             self.warm_water();
+            self.melt_ice();
             for &fire in self.fires.keys() {
                 self.world.melt_near(fire, self.ticks / HEAT_TICKS);
             }

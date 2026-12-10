@@ -103,7 +103,7 @@ impl Material {
         Some(match block {
             Block::Air => return None,
             Block::Water => Material::Water,
-            Block::ThinIce | Block::Ice | Block::ThickIce => Material::Stone,
+            _ if block == Block::ThinIce || block.is_any_ice() => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
             Block::Stone | Block::RockSalt | Block::Gravel | Block::Pebbles | Block::Mill => Material::Stone,
             _ if block.is_spring() => Material::Stone,
