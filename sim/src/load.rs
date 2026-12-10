@@ -13,6 +13,7 @@ const HUNGER: f32 = 40.0;
 /// How much more makes them sink another layer into snow, and the most layers that does: no more than what's walked up.
 const SINKS: f32 = 20.0;
 const DEEPEST: u8 = 4;
+const INGOT: f32 = 0.2;
 
 impl Item {
     /// The weight of one.
@@ -32,6 +33,9 @@ impl Item {
             Item::Hatchet | Item::Shovel | Item::Hoe => 0.7,
             Item::Pick => 1.3,
             Item::Spear => 0.5,
+            // As a nugget makes an ingot. Metal tools are no heavier than those of stone.
+            Item::Nugget(_) | Item::Ingot(_) => INGOT,
+            Item::Tool(tool, _) => tool.ingots() as f32 * INGOT + tool.sticks() as f32 * Item::Stick.weight(),
             Item::FishingRod | Item::Bow => 0.15,
             Item::Sled => 5.0,
             Item::Keel | Item::Seat => 0.5,

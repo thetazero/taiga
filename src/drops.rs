@@ -39,7 +39,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
     let pos = drop.previous_pos.lerp(drop.pos, t);
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
-    if drop.item == Item::Spear {
+    if drop.item.is_spear() {
         let (way, tip) = match drop.points {
             Some(way) if drop.flying => (way, pos),
             Some(way) => (way, pos + way * STUCK),
@@ -51,7 +51,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
             }
         };
         let turn = Quat::from_rotation_arc(Vec3::Y, way);
-        spear::paint(out, lit, |p| tip + turn * p);
+        spear::paint(out, lit, drop.item, |p| tip + turn * p);
         return;
     }
     // Those that just lie there are pictures.

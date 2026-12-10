@@ -121,8 +121,9 @@ fn swung(swing: f32) -> (Vec3, Mat3) {
 fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: Lit, swing: f32, aim: f32) {
     let (hand, turn) = swung(swing);
     // A spear goes straight ahead.
-    let stab = if held == Some(Item::Spear) { (swing.sqrt() * PI).sin() } else { 0.0 };
-    let hand = if held == Some(Item::Spear) { HAND + STAB.normalize() * STAB_REACH * stab } else { hand };
+    let spear = held.filter(|item| item.is_spear());
+    let stab = if spear.is_some() { (swing.sqrt() * PI).sin() } else { 0.0 };
+    let hand = if spear.is_some() { HAND + STAB.normalize() * STAB_REACH * stab } else { hand };
     let raised = (aim / BOW_RAISED).min(1.0);
     let hand = hand + if held == Some(Item::Bow) { SHOOTS * raised } else { RAISED * aim };
     let start = out.len();
@@ -146,10 +147,10 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
     if let Some(TORCH | LIT_TORCH) = held {
         let pose = turn * torch_pose() * TORCH_SCALE;
         torch_boxes(out, held == Some(LIT_TORCH), lit, |p| hand + pose * (p - Vec3::Y * GRIP));
-    } else if held == Some(Item::Spear) {
+    } else if let Some(spear) = spear {
         let way = SPEAR.normalize().lerp(STAB.normalize(), stab).lerp(READY.normalize(), aim);
         let pose = Quat::from_rotation_arc(Vec3::Y, way.normalize());
-        spear::paint(out, lit, |p| hand + pose * (p + Vec3::Y * SPEAR_GRIP));
+        spear::paint(out, lit, spear, |p| hand + pose * (p + Vec3::Y * SPEAR_GRIP));
     } else if held == Some(Item::Bow) {
         let angles = BOW.lerp(BOW_DRAWN, raised);
         let pose = turn * rotate_y(angles.z) * rotate_x(angles.y) * Mat3::from_rotation_z(angles.x.to_radians());
