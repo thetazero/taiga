@@ -521,12 +521,16 @@ impl Inventory {
         self.held().filter(|i| matches!(i, Item::Spear | Item::Hatchet))
     }
 
-    /// Use a tool this many times. If that wears it out, it's gone.
+    /// Use a tool this many times. If that wears it out, it's gone, and another that's carried takes its place in hand.
     pub fn wear(&mut self, tool: Item, uses: u32) {
         let (Some(durability), Some(i)) = (tool.durability(), self.in_use(tool)) else { return };
         self.worn[i] += uses;
         if self.worn[i] >= durability {
             self.take_used(tool);
+            let spare = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == tool));
+            if let Some(spare) = spare.filter(|_| self.slots[i].is_none() && [self.selected, OFF_HAND].contains(&i)) {
+                self.swap(i, spare);
+            }
         }
     }
 
@@ -1010,6 +1014,31 @@ impl Inventory {
             self.take(self.serving(item), count);
         }
         self.add(recipe.makes.0, recipe.makes.1);
+        true
+    }
+
+    /// As often as there's enough for, and room for what's made.
+    pub fn craft_all(&mut self, recipe: &Recipe) {
+        while self.craft(recipe) && self.has_room_for(recipe.makes.0) {}
+    }
+
+    /// Take something that's carried in hand: from the hotbar, or else it's moved there first. Returns whether there's any.
+    pub fn take_in_hand(&mut self, item: Item) -> bool {
+        if self.held() == Some(item) {
+            return true;
+        }
+        let Some(from) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) else { return false };
+        if from < HOTBAR {
+            self.selected = from;
+            return true;
+        }
+        // What's in hand only makes way if it has to.
+        if self.held().is_some()
+            && let Some(empty) = self.empty().filter(|&i| i < HOTBAR)
+        {
+            self.selected = empty;
+        }
+        self.swap(from, self.selected);
         true
     }
 }
