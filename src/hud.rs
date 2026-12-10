@@ -567,6 +567,26 @@ impl Layout {
         Vec2::new(left + (i % HOTBAR) as f32 * SLOT, top)
     }
 
+    /// The top left and the size of the panel of some slots.
+    fn slots_panel(&self, first: usize, count: usize) -> (Vec2, Vec2) {
+        let size = Vec2::new(HOTBAR as f32, (count / HOTBAR) as f32) * SLOT + Vec2::new(10.0, 24.0);
+        (self.slot(first) - Vec2::new(6.0, PANEL_TOP), size)
+    }
+
+    /// The same, of the player and what they wear.
+    fn clothes_panel(&self) -> (Vec2, Vec2) {
+        (self.slot(CLOTHES_FROM) - Vec2::new(FIGURE.x, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 10.0))
+    }
+
+    /// Whether a pixel is outside of all that the open inventory consists of.
+    pub fn is_outside(&self, pixel: Vec2) -> bool {
+        let top = if self.chest { self.slots_panel(CHEST_FROM, CHEST_SLOTS) } else { (Vec2::ZERO, Vec2::ZERO) };
+        let panels = [self.slots_panel(HOTBAR, SLOTS - HOTBAR), self.clothes_panel(), top];
+        let on_panel = panels.into_iter().any(|(at, size)| is_in(pixel / self.scale, at, size));
+        let on_book = !self.chest && Book::covers(self, pixel);
+        !on_panel && !on_book && self.slot_at(pixel).is_none()
+    }
+
     /// The slot at a pixel.
     pub fn slot_at(&self, pixel: Vec2) -> Option<usize> {
         let chest = if self.chest { CHEST_FROM..CHEST_FROM + CHEST_SLOTS } else { 0..0 };
@@ -732,8 +752,8 @@ fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Ope
 fn chest(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
     let Some(chest) = seen.chest() else { return };
     let first = layout.slot(CHEST_FROM);
-    let size = Vec2::new(HOTBAR as f32, (CHEST_SLOTS / HOTBAR) as f32) * SLOT + Vec2::new(10.0, 24.0);
-    ui.boxed(first - Vec2::new(6.0, PANEL_TOP), size, None, PANEL);
+    let (corner, size) = layout.slots_panel(CHEST_FROM, CHEST_SLOTS);
+    ui.boxed(corner, size, None, PANEL);
     ui.text(first.x, first.y - 13.0, "Chest", WHITE);
     let right = first.x + HOTBAR as f32 * SLOT - 2.0;
     let filled = (chest.weight() / CHEST_HOLDS).min(1.0);
@@ -755,8 +775,8 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
         open.book.paint(ui, sim, layout, pointed_at);
     }
     let first = layout.slot(HOTBAR);
-    let size = Vec2::new(HOTBAR as f32, (SLOTS / HOTBAR - 1) as f32) * SLOT + Vec2::new(10.0, 24.0);
-    ui.boxed(first - Vec2::new(6.0, PANEL_TOP), size, None, PANEL);
+    let (corner, size) = layout.slots_panel(HOTBAR, SLOTS - HOTBAR);
+    ui.boxed(corner, size, None, PANEL);
     ui.text(first.x, first.y - 13.0, "Inventory", WHITE);
     for i in HOTBAR..SLOTS {
         slot(ui, seen, layout, i, Some(open));
@@ -781,12 +801,14 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
     }
 }
 
+/// How big the player is in the inventory.
+const FIGURE: Vec2 = Vec2::new(60.0, CLOTHES.len() as f32 * SLOT);
+
 /// The player, and the slots of what they wear.
 fn clothes(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
-    const FIGURE: Vec2 = Vec2::new(60.0, CLOTHES.len() as f32 * SLOT);
-    let first = layout.slot(CLOTHES_FROM);
-    let corner = first - Vec2::new(FIGURE.x, 0.0);
-    ui.boxed(corner - Vec2::new(0.0, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 10.0), None, PANEL);
+    let (panel, size) = layout.clothes_panel();
+    ui.boxed(panel, size, None, PANEL);
+    let corner = layout.slot(CLOTHES_FROM) - Vec2::new(FIGURE.x, 0.0);
     let turn = Mat3::from_rotation_x(0.15) * Mat3::from_rotation_y(-0.4);
     for faces in [figure::faces(seen), figure::eyes()] {
         ui.solid(&faces, corner + FIGURE / 2.0, turn, 50.0, [255; 3]);
@@ -810,6 +832,15 @@ mod tests {
                 assert!(is_in(layout.slot(i) + SLOT, Vec2::ZERO, layout.size), "{size:?}");
             }
             assert_eq!(layout.slot_at(Vec2::ZERO), None);
+            assert!(layout.is_outside(Vec2::ZERO));
+            for chest in [false, true] {
+                let layout = Layout { chest, ..Layout::new(size) };
+                for i in 0..ALL_SLOTS {
+                    assert!(!layout.is_outside(pixel(layout.slot(i))));
+                }
+                // Between the panel's title and its edge.
+                assert!(!layout.is_outside((layout.slot(HOTBAR) - Vec2::new(3.0, 5.0)) * layout.scale));
+            }
         }
     }
 }

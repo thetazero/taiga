@@ -326,6 +326,21 @@ impl Sim {
         None
     }
 
+    /// Take in hand what the block that's looked at is made with, or what it gives, if the player has any.
+    pub fn pick_block(&mut self) {
+        if self.death.is_some() || self.won || self.sleep.is_some() {
+            return;
+        }
+        let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
+        let same = match block.torch() {
+            Some(torch) => [if torch.lit { LIT_TORCH } else { TORCH }, TORCH],
+            None => [Item::Block(block.upright()); 2],
+        };
+        // Of what it may give, too: that's not the same everywhere.
+        let gives = drops(block, pos).into_iter().map(|d| d.0);
+        let _ = same.into_iter().chain(gives).any(|item| self.inventory.take_in_hand(item));
+    }
+
     pub(crate) fn use_hands(&mut self, input: &Input) {
         // Any click pulls out a fishing line, and does nothing else.
         if self.line.is_some() {
