@@ -128,7 +128,7 @@ fn geese_fly_south_in_autumn() {
         add(&mut sim, middle.xz() + Vec2::from_angle(i as f32) * 4.0);
     }
     // When all of them have to be gone, and none fly by.
-    sim.time = 6.0 * DAY;
+    sim.time = 9.0 * DAY;
     sim.animals.spawning = true;
     let mut honked = false;
     for _ in 0..8 * 60 {

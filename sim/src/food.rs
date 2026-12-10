@@ -41,12 +41,12 @@ impl Item {
             Item::Berries | Item::RoastEgg | Item::Meat(_, Cure::Roast) => 2.0,
             Item::Egg => 3.0,
             Item::Grain | Item::Flour => 6.0,
-            Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 8.0,
-            Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries => 8.0,
+            Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 12.0,
+            Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries => 12.0,
             // Longer than a year.
-            Item::DriedGrain | Item::Flatbread => 20.0,
+            Item::DriedGrain | Item::Flatbread => 30.0,
             // Longer than a winter.
-            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom => 10.0,
+            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom => 15.0,
             _ => return None,
         };
         Some(days * DAY as f32)

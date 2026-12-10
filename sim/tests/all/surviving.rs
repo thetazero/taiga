@@ -145,7 +145,7 @@ fn a_fire_in_a_room_keeps_you_alive() {
 fn a_room_without_a_fire_is_not_enough_in_winter() {
     for wall in [Block::Planks, Block::Dirt] {
         let mut sim = at_hour(EVENING);
-        sim.time += 7.0 * DAY;
+        sim.time += 10.0 * DAY;
         build(&mut sim, CABIN, wall, Block::Dirt);
         wait(&mut sim, 20.0);
         assert!(sim.death.is_some(), "{wall:?}: {:?}", sim.vitals);

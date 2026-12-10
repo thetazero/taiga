@@ -2,9 +2,9 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::climate::YEAR;
+use taiga_sim::climate::{AUTUMN, YEAR};
 use taiga_sim::generate;
-use taiga_sim::{Block, Input, Item, Sim, Stage};
+use taiga_sim::{Block, DAY, Input, Item, Sim, Stage};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
 
@@ -94,7 +94,7 @@ fn trees_only_grow_in_spring_and_summer() {
         ages.sort();
         ages
     };
-    sim.time = YEAR * 1.0 + 3.1 / 16.0 * YEAR;
+    sim.time = YEAR * 1.0 + AUTUMN + 0.1 * DAY;
     let autumn = later(&sim, 0.0);
     let winter = later(&autumn, 0.5);
     assert_eq!(ages(&autumn), ages(&winter));

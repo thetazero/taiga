@@ -39,7 +39,7 @@ pub fn shallows() -> IVec3 {
         sim.world.prepare(p.x, p.z);
         sim.world.at(p)
     };
-    let is_icy = |p: &IVec3| ice(*p, 12.0) == Some(Block::ThickIce) && ice(*p, 8.0).is_some_and(Block::is_ice);
+    let is_icy = |p: &IVec3| ice(*p, 15.0) == Some(Block::ThickIce) && ice(*p, 11.0).is_some_and(Block::is_ice);
     *FOUND.get_or_init(|| (0..40).map(shore).find(is_icy).expect("one is cold"))
 }
 

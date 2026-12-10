@@ -386,12 +386,12 @@ fn winters_are_harsh() {
         all.iter().filter(|&&is| is).count() as f32 / all.len() as f32
     };
     // Outside of winter, it rains at times instead.
-    let rainy = [(0.0, 2.5 * DAY), (13.0 * DAY, YEAR)].map(|(from, to)| share(from, to, |w| w.rain > 0.1));
+    let rainy = [(0.0, 4.5 * DAY), (20.0 * DAY, YEAR)].map(|(from, to)| share(from, to, |w| w.rain > 0.1));
     assert!(rainy.iter().all(|r| (0.1..0.5).contains(r)), "{rainy:?}");
     let stormy = |from, to| share(from, to, |w| w.storm > 0.5);
     let (winter, snowy) = (stormy(WINTER, SPRING), share(WINTER, SPRING, |w| w.snowfall > 0.1));
     assert!((0.1..0.4).contains(&winter) && (0.3..0.6).contains(&snowy), "{winter} {snowy}");
-    assert_eq!(stormy(0.0, 2.5 * DAY) + stormy(13.0 * DAY, YEAR), 0.0);
+    assert_eq!(stormy(0.0, 4.5 * DAY) + stormy(20.0 * DAY, YEAR), 0.0);
 }
 
 /// Before a storm, it clouds over and the wind rises.
@@ -444,7 +444,7 @@ fn the_first_snow_lasts() {
     for seed in 0..40 {
         let start = first_snow(seed);
         // Until shortly before winter's end.
-        for time in year().filter(|t| (start..11.5 * DAY).contains(t)) {
+        for time in year().filter(|t| (start..18.5 * DAY).contains(t)) {
             let weather = Weather::new(seed, time).typical(0.0);
             assert!(weather.temperature < 0.0, "{seed} {} {weather:?}", time / DAY);
         }
@@ -455,7 +455,7 @@ fn the_first_snow_lasts() {
 fn it_snows_before_winter() {
     for seed in 0..40 {
         let day = first_snow(seed) / DAY;
-        assert!((2.8..6.0).contains(&day), "{seed} {day}");
+        assert!((5.8..9.0).contains(&day), "{seed} {day}");
     }
 }
 

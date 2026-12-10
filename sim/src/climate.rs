@@ -6,11 +6,11 @@ use crate::noise::{hash01, noise, noise_around, smoothstep};
 use crate::torus::AROUND;
 use glam::Vec3;
 
-pub const YEAR: f64 = 16.0 * DAY;
-pub const AUTUMN: f64 = 3.0 * DAY;
-pub const WINTER: f64 = 6.0 * DAY;
+pub const YEAR: f64 = 24.0 * DAY;
+pub const AUTUMN: f64 = 5.0 * DAY;
+pub const WINTER: f64 = 9.0 * DAY;
 /// Winter ends in the morning.
-pub const SPRING: f64 = (12.0 + 8.0 / 24.0) * DAY;
+pub const SPRING: f64 = (19.0 + 8.0 / 24.0) * DAY;
 
 /// How much warmer it is at the far south than where the player starts, and colder at the far north, in degrees.
 const SOUTH_WARMER: f32 = 22.0;
@@ -45,7 +45,7 @@ pub(crate) fn withers(z: f32) -> bool {
 const WET: f32 = 0.1;
 /// How often a front passes over the world, in days, and how much wetter it is then. A year isn't a whole number
 /// of these, or they'd be on the same dates every year.
-const FRONTS: f64 = 1.7;
+const FRONTS: f64 = 1.65;
 const FRONT_WET: f32 = 0.35;
 /// How long the world's weather takes to change besides, in days, and by how much; and its warm
 /// and cold spells.
@@ -92,16 +92,17 @@ pub enum Season {
 
 /// What's usual on a day of the year: the day, the average temperature, and how much warmer than that a clear
 /// day gets, or colder a clear night.
-const NORMALS: [(f32, f32, f32); 9] = [
+const NORMALS: [(f32, f32, f32); 10] = [
     (0.0, 4.0, 15.0),
-    (2.8, 4.0, 15.0),
-    (3.2, -8.0, 4.0),
-    (5.0, -9.0, 5.0),
-    (7.0, -14.0, 8.0),
-    (11.0, -14.0, 8.0),
-    (12.33, -4.0, 10.0),
-    (13.0, 8.0, 12.0),
-    (16.0, 4.0, 15.0),
+    (4.8, 4.0, 15.0),
+    (5.8, 2.0, 11.0),
+    (6.2, -8.0, 4.0),
+    (8.0, -9.0, 5.0),
+    (10.0, -14.0, 8.0),
+    (18.0, -14.0, 8.0),
+    (19.33, -4.0, 10.0),
+    (20.0, 8.0, 12.0),
+    (24.0, 4.0, 15.0),
 ];
 
 fn normal(day: f32) -> (f32, f32) {
@@ -127,7 +128,7 @@ fn day_of_year(time: f64) -> f32 {
 /// How wintry the days are, 0 to 1: they get shorter.
 pub fn winteriness(time: f64) -> f32 {
     let day = day_of_year(time);
-    smoothstep(4.5, 7.0, day) - smoothstep(11.5, 13.0, day)
+    smoothstep(7.5, 10.0, day) - smoothstep(18.5, 20.0, day)
 }
 
 /// Whether the sun is down.
@@ -139,13 +140,13 @@ pub fn is_night(time: f64) -> bool {
 /// How much leaves have turned at a z, 0 to 1.
 pub fn leaf_turn(time: f64, z: f32) -> f32 {
     let day = day_of_year(time);
-    (smoothstep(2.2, 4.5, day) - smoothstep(12.4, 14.0, day)) * wintry(z)
+    (smoothstep(4.2, 7.5, day) - smoothstep(19.4, 21.0, day)) * wintry(z)
 }
 
 /// How much of their leaves birches and larches have dropped at a z, 0 to 1.
 pub fn bareness(time: f64, z: f32) -> f32 {
     let day = day_of_year(time);
-    (smoothstep(4.5, 6.0, day) - smoothstep(12.8, 14.0, day)) * wintry(z)
+    (smoothstep(7.5, 9.0, day) - smoothstep(19.8, 21.0, day)) * wintry(z)
 }
 
 /// The weather of the whole world at a time. `at` is what it's like in one place.

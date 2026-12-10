@@ -517,9 +517,9 @@ fn fresh(time: f64) -> Sim {
 /// Land that's loaded late has about the snow of land that was loaded all along.
 #[test]
 fn land_catches_up_with_snow() {
-    let mut all_along = fresh(AUTUMN);
+    let mut all_along = fresh(AUTUMN + DAY);
     for days in [1.0, 2.5, 4.0] {
-        while all_along.time < AUTUMN + days * DAY {
+        while all_along.time < AUTUMN + (1.0 + days) * DAY {
             run(&mut all_along, 60);
         }
         let late = fresh(all_along.time);
@@ -575,7 +575,7 @@ fn snow_is_steady_over_the_years() {
             let average = |years: std::ops::Range<u32>, day| {
                 years.clone().map(|year| cover(year, day)).sum::<f32>() / years.len() as f32
             };
-            for day in [0.5, 10.0] {
+            for day in [0.5, 13.0] {
                 let (first, late) = (average(0..10, day), average(100..110, day));
                 assert!((first - late).abs() < 4.0, "{seed} {y} {day}: {first} {late}");
             }

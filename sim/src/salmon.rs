@@ -12,9 +12,9 @@ use crate::{Block, DAY, Land, Sim, World, lakes};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// From which day of the year to which they run. Rivers begin to freeze at the end of that.
-const RUN: (f64, f64) = (3.3, 5.7);
+const RUN: (f64, f64) = (6.3, 8.7);
 /// Until when more set off.
-const SET_OFF: f64 = 4.8;
+const SET_OFF: f64 = 7.8;
 /// Half of how wide a river is at least that they swim up, in blocks.
 const WIDE: f32 = 1.7;
 /// How far from the middle of one, besides that, they're still in it, and how near a point of it they've got there.
@@ -273,7 +273,7 @@ mod tests {
             };
             assert_eq!(in_rivers(0.0).0, 0);
             assert_eq!(in_rivers(AUTUMN).0, 0);
-            for day in [4.2, 5.0, 5.6] {
+            for day in [7.2, 8.0, 8.6] {
                 let (all, most) = in_rivers(day * DAY);
                 assert!(all >= 20 && most >= 6, "seed {seed}, day {day}: {all} {most}");
             }

@@ -51,7 +51,7 @@ fn springs_cant_be_broken() {
 #[test]
 fn springs_stay_open_in_winter() {
     for tier in Tier::ALL {
-        let (sim, p) = by_spring(tier, 9.0);
+        let (sim, p) = by_spring(tier, 12.0);
         // On a slope, not on all sides.
         let open = AROUND.iter().any(|&(x, z)| sim.world.at(p + IVec3::new(x, 0, z)) == Some(Block::Water));
         assert!(open, "{tier:?}");

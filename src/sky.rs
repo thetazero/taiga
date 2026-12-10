@@ -139,31 +139,31 @@ mod tests {
     fn the_sun_rises_in_the_east_and_is_low_in_winter() {
         assert!(at(1.0, 7.0).sun.x > 0.5);
         assert!(at(1.0, 19.0).sun.x < -0.5);
-        let (summer, winter) = (at(1.0, 13.0).sun, at(8.0, 13.0).sun);
+        let (summer, winter) = (at(1.0, 13.0).sun, at(14.0, 13.0).sun);
         assert!(summer.y > 0.6 && summer.z > 0.0, "{summer}");
         assert!(winter.y > 0.2 && winter.y < 0.3 && winter.z > 0.0, "{winter}");
-        assert!(at(8.0, 8.0).sun.y < 0.0 && at(8.0, 9.0).sun.y > 0.0);
+        assert!(at(14.0, 8.0).sun.y < 0.0 && at(14.0, 9.0).sun.y > 0.0);
     }
 
     #[test]
     fn nights_are_brighter_the_fuller_the_moon_is() {
-        let full = at(8.0, 0.0);
+        let full = at(16.0, 0.0);
         assert!(full.sun.dot(full.moon) < -0.9 && full.moon.y > 0.0);
-        let nights = [8.0, 9.0, 12.0].map(|day| at(day, 1.0).light.y);
+        let nights = [16.0, 17.0, 20.0].map(|day| at(day, 1.0).light.y);
         assert!(nights.is_sorted_by(|a, b| a > b), "{nights:?}");
     }
 
     #[test]
     fn northern_lights_come_on_some_clear_winter_nights() {
         let lit = |seed: u32, day: u32, clouds: f32| Sky::at(seed, f64::from(day) * DAY, clouds).aurora > 0.0;
-        let nights = (0..50).flat_map(|seed| (7..=12).map(move |day| lit(seed, day, 0.0)));
-        let share = nights.filter(|&lit| lit).count() as f32 / 300.0;
+        let nights = (0..50).flat_map(|seed| (10..=19).map(move |day| lit(seed, day, 0.0)));
+        let share = nights.filter(|&lit| lit).count() as f32 / 500.0;
         assert!((share - AURORA_NIGHTS).abs() < 0.1, "{share}");
         for seed in 0..50 {
-            assert!(!(0..=6).chain(13..=16).any(|day| lit(seed, day, 0.0)));
-            assert!(!(7..=12).any(|day| lit(seed, day, 1.0)));
+            assert!(!(0..=9).chain(20..=24).any(|day| lit(seed, day, 0.0)));
+            assert!(!(10..=19).any(|day| lit(seed, day, 1.0)));
             assert!(
-                !(7..=12)
+                !(10..=19)
                     .any(|day| lit(seed, day, 0.0) && Sky::at(seed, (f64::from(day) + 0.45) * DAY, 0.0).aurora > 0.0)
             );
         }

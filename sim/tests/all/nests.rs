@@ -8,7 +8,7 @@ use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Sim};
 
 /// Noon, once the snow is gone.
-const THAWED: f64 = 14.5 * DAY;
+const THAWED: f64 = 21.5 * DAY;
 const MOTHER: Life = Life { age: 40.0, id: 900_000, mother: 0 };
 
 fn wait(sim: &mut Sim, seconds: u32) {
@@ -71,13 +71,13 @@ fn nests_far_away_are_there_when_the_player_comes() {
 #[test]
 fn birds_lay_eggs_everywhere() {
     let mut e = Ecology::on(common::land());
-    e.advance(Vec2::ZERO, 13.0 * DAY, false);
+    e.advance(Vec2::ZERO, 20.0 * DAY, false);
     e.advance(Vec2::ZERO, THAWED, false);
     for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some() && !k.is_raptor() && *k != Kind::Goose) {
         let far = e.nests.iter().filter(|n| n.kind == kind && !n.eggs.is_empty() && n.pos.length() > 150.0).count();
         assert!(far > 3, "{kind:?} {far}");
     }
-    e.advance(Vec2::ZERO, 23.0 * DAY, false);
+    e.advance(Vec2::ZERO, 34.0 * DAY, false);
     assert!(e.nests.is_empty(), "they're gone by winter");
 }
 
@@ -86,7 +86,7 @@ fn without_eggs_there_are_no_chicks() {
     let chicks = |taken: bool| {
         let mut e = Ecology::on(common::land());
         for i in 0..80 {
-            e.advance(Vec2::ZERO, 13.0 * DAY + f64::from(i) * DAY / 32.0, false);
+            e.advance(Vec2::ZERO, 20.0 * DAY + f64::from(i) * DAY / 32.0, false);
             if taken {
                 e.nests.iter_mut().for_each(|n| n.eggs.clear());
             }

@@ -225,7 +225,7 @@ fn on_ice(day: f64) -> (Sim, IVec3) {
 
 #[test]
 fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
-    let days = (0..200).map(|i| 3.0 + f64::from(i) * 0.03);
+    let days = (0..200).map(|i| 6.0 + f64::from(i) * 0.03);
     let is_thin = |day: &f64| {
         let (sim, p) = on_ice(*day);
         (-1..=1).all(|x| (-3..=1).all(|z| sim.world.at(p + IVec3::new(x, 0, z)) == Some(Block::Ice)))
@@ -240,7 +240,7 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     place(&mut sim);
     assert_eq!(holes(&sim, p), 0, "it's empty");
     // Ice rarely gets that thick.
-    let (mut thick, q) = on_ice(8.0);
+    let (mut thick, q) = on_ice(11.0);
     for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
         thick.world.set(q + IVec3::new(x, 0, z), Block::Planks);
     }

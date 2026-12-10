@@ -192,7 +192,7 @@ const fn only_young(kind: Kind, feeds: f32) -> Food {
 const HARE: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
     needs: 0.7,
-    endures: 4.5,
+    endures: 5.5,
     young: Young { a_day: 0.75, ..BORN },
     ..USUAL
 };
@@ -210,7 +210,7 @@ const RAT: Species = Species {
 const DEER: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
     needs: 2.5,
-    endures: 5.0,
+    endures: 6.5,
     young: Young { a_day: 0.4, ..BORN },
     lives: 12.0,
     ..USUAL
@@ -231,7 +231,7 @@ const CHIPMUNK: Species = Species {
     needs: 0.1,
     endures: 3.0,
     young: Young { a_day: 0.8, ..BORN },
-    hibernates: Some(Hibernation { fat: 0.7, uses: 0.1 }),
+    hibernates: Some(Hibernation { fat: 0.7, uses: 0.06 }),
     fakes: &["needs less in autumn, as if it had a hoard"],
     ..USUAL
 };
@@ -261,10 +261,10 @@ const BEAR: Species = Species {
     fasts: true,
     lean: true,
     hunts: Some(Hunt { catches: 0.002, hours: Hours::All, pack: false }),
-    young: Young { a_day: 0.12, fat: 0.6, costs: 0.1, ..BORN },
+    young: Young { a_day: 0.04, fat: 0.6, costs: 0.1, ..BORN },
     lives: 25.0,
     // It comes out thin.
-    hibernates: Some(Hibernation { fat: 0.75, uses: 0.52 }),
+    hibernates: Some(Hibernation { fat: 0.75, uses: 0.32 }),
     ..USUAL
 };
 
@@ -280,7 +280,7 @@ const BEAVER: Species = Species {
     eats: &[Food::Branches, Food::Bark { below: 0.8 }, Food::Greens, Food::Crops],
     needs: 0.5,
     // Fat, as there's less to eat by water.
-    endures: 8.0,
+    endures: 11.0,
     // It doesn't eat all the time, so that it gets to swim.
     full: 0.85,
     young: Young { a_day: 0.5, ..BORN },

@@ -81,7 +81,7 @@ const FEW_BERRIES: f32 = 5.0;
 /// A bear hunts when it's this much less fat than it usually is.
 const CRAVES: f32 = 0.1;
 /// How fat bears usually are on a day of the year. That's their food: it lasts them through winter.
-const BEAR_FAT: [(f32, f32); 5] = [(0.0, 0.75), (3.0, 0.97), (6.0, 0.97), (12.33, 0.42), (16.0, 0.75)];
+const BEAR_FAT: [(f32, f32); 5] = [(0.0, 0.75), (5.0, 0.97), (9.0, 0.97), (19.33, 0.42), (24.0, 0.75)];
 /// While salmon run, hungry bears come to rivers from this far away, in blocks, and how likely one heads there in a step.
 const COMES_TO_FISH: f32 = 300.0;
 const HEADS_TO_FISH: f32 = 0.75;
@@ -117,10 +117,10 @@ const KINDS: usize = Kind::ALL.len();
 /// that's all water, or beavers in one with the most shore, songbirds in one that's all woods, how many of its trees have their bark, and how well fed they are.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
     (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0, 0.5, 3.0], 0.7, 0.9),
-    (3.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 3.4, 6.0, 0.5, 3.3], 0.8, 0.95),
-    (9.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 2.5, 6.0, 0.5, 2.7], 0.5, 0.5),
-    (12.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 1.1, 6.0, 0.5, 2.3], 0.4, 0.4),
-    (16.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0, 0.5, 3.0], 0.7, 0.9),
+    (5.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 3.4, 6.0, 0.5, 3.3], 0.8, 0.95),
+    (14.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 2.5, 6.0, 0.5, 2.7], 0.5, 0.5),
+    (19.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 1.1, 6.0, 0.5, 2.3], 0.4, 0.4),
+    (24.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0, 0.5, 3.0], 0.7, 0.9),
 ];
 
 impl Kind {
@@ -444,7 +444,7 @@ fn usual(time: f64) -> ([f32; KINDS], f32, f32) {
 /// Whether animals have young: in spring and summer, or only in spring.
 fn breeds(kind: Kind, time: f64) -> bool {
     let day = time.rem_euclid(YEAR) / DAY;
-    day > 12.8 || (day < 2.5 && !kind.species().young.spring_only)
+    day > 19.8 || (day < 4.5 && !kind.species().young.spring_only)
 }
 
 /// Whether a kind of animal can be somewhere.
@@ -1177,7 +1177,7 @@ mod tests {
 
     #[test]
     fn the_fat_have_young_in_season() {
-        let summer = 13.5 * DAY;
+        let summer = 20.5 * DAY;
         for kind in Kind::ALL {
             for (time, food, has) in [(summer, 0.9, true), (summer, 0.5, false), (WINTER, 0.9, false)] {
                 let mut e = Ecology::on(made::land(1));
@@ -1212,8 +1212,8 @@ mod tests {
                 e.migrate(Vec2::ZERO, f64::from(year) * YEAR + day * DAY);
                 e.roamers.len()
             };
-            assert_eq!([0.5, 2.9].map(geese_on), [20; 2]);
-            assert_eq!([5.2, 9.0, 13.5].map(geese_on), [0; 3]);
+            assert_eq!([0.5, 5.9].map(geese_on), [20; 2]);
+            assert_eq!([8.2, 14.0, 20.5].map(geese_on), [0; 3]);
         }
     }
 
@@ -1267,7 +1267,7 @@ mod tests {
     fn numbers(seed: u32, predators: bool, years: u32) -> Vec<String> {
         let mut e = Ecology::new(seed);
         let mut lines = Vec::new();
-        for step in 0..=years * 4 {
+        for step in 0..=years * 6 {
             let time = f64::from(step) * 4.0 * DAY;
             while e.time.is_none_or(|t| t + STEP <= time) {
                 let next = e.time.map_or(0.0, |t| t + STEP);
@@ -1275,7 +1275,7 @@ mod tests {
                 e.roamers.retain(|r| predators || !matches!(r.kind, Kind::Wolf | Kind::Bear));
             }
             let young = e.roamers.iter().filter(|r| r.life.is_young()).count();
-            lines.push(format!("{} {} {:?} {young}", step / 4 + 1, step % 4 * 4, count(&e)));
+            lines.push(format!("{} {} {:?} {young}", step / 6 + 1, step % 6 * 4, count(&e)));
         }
         lines
     }
@@ -1416,19 +1416,19 @@ mod tests {
         // Nothing comes from elsewhere.
         e.open = false;
         let mut lines = Vec::new();
-        for step in 0..=80 {
+        for step in 0..=120 {
             e.advance(lake, f64::from(step) * 4.0 * DAY, false);
             let numbers = count(&e);
             let [perch, pike, salmon] = [Kind::Perch, Kind::Pike, Kind::Salmon].map(|k| numbers[k as usize]);
             let young = e.roamers.iter().filter(|r| r.kind == Kind::Salmon && r.life.is_young()).count();
-            lines.push(format!("{} {} {perch} {pike} {salmon} {young}", step / 4 + 1, step % 4 * 4));
+            lines.push(format!("{} {} {perch} {pike} {salmon} {young}", step / 6 + 1, step % 6 * 4));
         }
         lines
     }
 
     #[test]
     fn hungry_bears_far_away_come_to_rivers_for_the_salmon_run_and_fish() {
-        for (day, food, comes) in [(4.0, 0.5, true), (4.0, 0.95, false), (2.0, 0.5, false)] {
+        for (day, food, comes) in [(7.0, 0.5, true), (7.0, 0.95, false), (4.0, 0.5, false)] {
             let mut e = Ecology::on(made::land(1));
             let z = -40;
             let river = Vec2::new(made::river_x(z) as f32 + 0.5, z as f32 + 0.5);
