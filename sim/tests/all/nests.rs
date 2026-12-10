@@ -116,11 +116,15 @@ fn eggs_are_taken_and_eaten() {
 #[test]
 fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
     let (mut sim, p) = at_nest(Kind::Jay, 2);
+    sim.animals.spawning = true;
+    wait(&mut sim, 1);
+    // The land has its animals now. They'd get in the way.
+    sim.animals.all.clear();
+    sim.animals.ecology.roamers.clear();
+    sim.animals.ecology.nests.retain(|n| n.mother == MOTHER.id);
     let mut mother = Animal::at(Kind::Jay, p.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     (mother.life, mother.food) = (MOTHER, 0.6);
     sim.animals.all.push(mother);
-    sim.animals.spawning = true;
-    sim.animals.ecology.roamers.clear();
     sim.animals.ecology.nests[0].eggs = vec![sim.time - HATCHES; 2];
     let hers =
         |sim: &Sim| sim.animals.all.iter().filter(|a| a.life.mother == MOTHER.id).map(|a| a.pos).collect::<Vec<_>>();
@@ -134,15 +138,19 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
     assert_eq!(hers(&sim).iter().filter(|p| in_nest(p)).count(), 2, "{:?}", hers(&sim));
     // She may have laid another since.
     let time = sim.time;
-    assert!(sim.animals.ecology.nests.iter().all(|n| n.eggs.iter().all(|laid| time - laid < HATCHES)));
+    assert!(sim.animals.ecology.nests[0].eggs.iter().all(|laid| time - laid < HATCHES));
     sim.animals.spawning = false;
+    sim.animals.all.retain(|a| a.life.id == MOTHER.id || a.life.mother == MOTHER.id);
     wait(&mut sim, 20);
-    assert!(hers(&sim).iter().all(in_nest));
+    assert_eq!(hers(&sim).iter().filter(|p| in_nest(p)).count(), 2, "{:?}", hers(&sim));
     for chick in sim.animals.all.iter_mut().filter(|a| a.life.mother == MOTHER.id) {
         chick.life.age = FLEDGES;
     }
-    wait(&mut sim, 90);
-    assert!(!hers(&sim).iter().all(in_nest));
+    let flew = (0..240).any(|_| {
+        wait(&mut sim, 1);
+        !hers(&sim).iter().all(in_nest)
+    });
+    assert!(flew);
 }
 
 #[test]

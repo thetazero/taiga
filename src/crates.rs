@@ -125,6 +125,7 @@ impl Lying {
             Item::Grain | Item::DriedGrain => {
                 Lying::Loose { row: 9, high: 3, size: Vec3::new(1.5, 1.0, 0.75), patches: &[[2, 2, 2, 1]] }
             }
+            Item::Flour => Lying::Loose { row: 9, high: 3, size: Vec3::splat(1.4), patches: &[[1, 6, 6, 1]] },
             Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom => {
                 Lying::Flat { row: 2, high: 3, size: Vec3::new(0.54, 0.54, 0.08) }
             }

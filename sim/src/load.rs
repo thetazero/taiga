@@ -40,6 +40,7 @@ impl Item {
             Item::WoodPanel => 1.0,
             Item::Hide | Item::Fur | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
             Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
+            Item::Dough => 0.05,
             // As much as the leather or fur that it's made of.
             Item::FurHat | Item::FurBoots => 0.1,
             Item::FurTrousers => 0.2,
@@ -49,6 +50,7 @@ impl Item {
             Item::LeatherCoat => 0.15,
             Item::Stick | Item::Arrow => 0.05,
             Item::Berries | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
+            Item::Flour => 0.02,
             Item::Egg | Item::RoastEgg => 0.02,
             Item::Feather
             | Item::DriedMushroom

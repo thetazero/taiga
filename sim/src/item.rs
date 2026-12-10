@@ -37,10 +37,14 @@ pub enum Item {
     SmokedMushroom,
     DriedMushroom,
     DriedBerries,
-    /// To sow or bake too.
+    /// To sow or grind too.
     DriedGrain,
-    /// To sow, or to bake.
+    /// To sow, or to grind in a mill.
     Grain,
+    /// With water, it becomes dough.
+    Flour,
+    /// To bake.
+    Dough,
     Flatbread,
     Salt,
     SaltedMushroom,
@@ -98,6 +102,8 @@ impl Item {
             Item::DriedBerries => "dried berries",
             Item::DriedGrain => "dried grain",
             Item::Grain => "barley grain",
+            Item::Flour => "flour",
+            Item::Dough => "dough",
             Item::Flatbread => "flatbread",
             Item::Salt => "salt",
             Item::SaltedMushroom => "salted mushroom",
@@ -153,6 +159,8 @@ impl Item {
             Item::DriedBerries,
             Item::DriedGrain,
             Item::Grain,
+            Item::Flour,
+            Item::Dough,
             Item::Flatbread,
             Item::Salt,
             Item::SaltedMushroom,
@@ -251,7 +259,7 @@ impl Item {
             Item::Block(Block::Planks) => Some(40.0),
             Item::Stick => Some(20.0),
             // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire.
-            Item::Block(Block::Campfire) => None,
+            Item::Block(Block::Campfire | Block::Mill) => None,
             _ if self.durability().is_some() => None,
             // As long as the wood that it's made of.
             _ => {
@@ -965,6 +973,11 @@ pub const RECIPES: &[Recipe] = &[
     Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Rack), 1), needs: &[(Item::Stick, 4), (Item::Fiber, 2)] },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::Mill), 1),
+        needs: &[(Item::Block(Block::Stone), 2), (Item::Stick, 1)],
+    },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(Item::Leather, 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(Item::Leather, 3)] },

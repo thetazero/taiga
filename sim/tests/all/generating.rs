@@ -393,3 +393,21 @@ fn stays_as_it_is((x, z): (i32, i32)) {
     let same = before.iter().filter(|s| after.contains(s)).count();
     assert!(same * 100 > before.len() * 98, "{same} of {}", before.len());
 }
+
+#[test]
+fn berries_grow_in_rich_patches() {
+    let mut bushes = Vec::new();
+    for (seed, x, z) in (1..=3).flat_map(|seed| (-8..8).flat_map(move |x| (-8..8).map(move |z| (seed, x, z)))) {
+        let chunk = generate::generate(seed, ChunkPos::new(x * 4, z * 4));
+        let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
+        let is_bush =
+            |(x, z): &(i32, i32)| (0..taiga_sim::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z) == Block::BerryBush);
+        bushes.push(columns.filter(is_bush).count());
+    }
+    bushes.sort_unstable_by(|a, b| b.cmp(a));
+    let all: usize = bushes.iter().sum();
+    let richest: usize = bushes[..bushes.len() / 20].iter().sum();
+    let share = all as f32 / (bushes.len() as i32 * SIZE * SIZE) as f32;
+    assert!((0.0008..0.0025).contains(&share), "{share}");
+    assert!(richest * 10 > all * 6 && richest < all, "{richest} of {all}");
+}
