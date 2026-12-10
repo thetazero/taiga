@@ -36,6 +36,8 @@ const FELL_TIME: f32 = 0.3;
 const FLOUR_PER_DOUGH: u32 = 2;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
 const GRIND_INTERVAL: f32 = SWING;
+/// Seconds between bites while the button is held.
+const EAT_INTERVAL: f32 = 0.5;
 /// The most a campfire holds, in seconds: more than a night.
 pub const MAX_FUEL: f32 = 960.0;
 
@@ -66,6 +68,8 @@ pub struct Hands {
     peeled: bool,
     /// Whether something was picked, for as long as the button is held: more is, but nothing is placed there.
     picking: bool,
+    /// What's being eaten, for as long as the button is held.
+    eating: Option<Item>,
     until_next_hit: f32,
     until_dig_sound: f32,
     /// Seconds since the arm began to swing, if it's swinging.
@@ -425,6 +429,7 @@ impl Sim {
         let pressed = input.use_held && !self.hands.use_held;
         self.hands.use_held = input.use_held;
         self.hands.picking &= input.use_held && !pressed;
+        self.hands.eating = self.hands.eating.filter(|_| input.use_held && !pressed);
         self.hands.until_next_use -= TICK;
         if pressed || (input.use_held && self.hands.until_next_use <= 0.0) {
             self.hands.until_next_use = PLACE_INTERVAL;
@@ -787,9 +792,13 @@ impl Sim {
     /// Use an item that's in either hand. Returns whether it's of use here.
     fn use_item(&mut self, item: Item, target: Option<Target>, pressed: bool) -> bool {
         if let Some(food) = item.food() {
-            if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
+            // Held, for as long as none of it goes to waste, and not what was only just roasted or picked.
+            let more = self.hands.eating == Some(item) && self.vitals.food + food <= 100.0;
+            if ((pressed && self.vitals.food < 99.0) || more) && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
                 self.make_noise(Sound::Eat, self.player.eye(1.0));
+                self.hands.eating = Some(item);
+                self.hands.until_next_use = EAT_INTERVAL;
             }
         } else if item == Item::Flour && self.looks_at_water() {
             self.make_dough(None);
