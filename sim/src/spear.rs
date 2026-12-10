@@ -45,6 +45,7 @@ impl Sim {
 
     /// Move for a tick. Returns whether it's still whole.
     fn fly(&mut self, drop: &mut Drop) -> bool {
+        let was_in_water = self.world.is_in_water(drop.previous_pos);
         drop.hold_still();
         let cell = drop.cell();
         // Where it isn't loaded yet, it waits.
@@ -53,6 +54,10 @@ impl Sim {
         }
         drop.age += TICK;
         if self.world.is_in_water(drop.pos) {
+            if !was_in_water {
+                // Unlike a float's, it doesn't scare fish, or they'd be gone before they're hit.
+                self.make_noise(Sound::Dip, drop.pos);
+            }
             drop.velocity *= IN_WATER;
             if drop.velocity.length() < SLOW {
                 // Its head still points ahead, but an arrow floats up.
@@ -75,7 +80,11 @@ impl Sim {
                 // Arrows don't wear.
                 let Some(most) = drop.item.durability() else { return true };
                 drop.worn += 1;
-                return drop.worn < most;
+                let is_whole = drop.worn < most;
+                if !is_whole {
+                    self.make_noise(Sound::Snap, drop.pos);
+                }
+                return is_whole;
             }
             if let Some(top) = self.world.top_of_item_holder(to) {
                 if from.y >= top {

@@ -4,7 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, Input, Item, Player, Sim};
+use taiga_sim::{Block, Boat, Input, Item, Player, Sim, Sound};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -455,4 +455,27 @@ fn the_player_gets_into_them_on_land() {
     sim.boats[0].sections.iter_mut().for_each(|s| s.hull = None);
     wait(&mut sim, 0.5);
     assert!(height(&sim) < 0.05);
+}
+
+#[test]
+fn boats_that_carry_the_player_along_make_no_steps() {
+    let mut sim = afloat(&[1, 2, 2, 2, 1], Hull::Wood);
+    row(&mut sim, Vec2::Y, 4.0);
+    // Up, as it still moves.
+    run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
+    let (from, mut steps) = (sim.player.pos, 0);
+    for _ in 0..180 {
+        sim.tick(&Input::default());
+        steps += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Step(_))).count();
+    }
+    let drifted = sim.player.pos.distance(from);
+    assert!(!sim.player.seated && drifted > 2.0, "{drifted}");
+    assert_eq!(steps, 0);
+    // But walking in it does.
+    let mut walked = 0;
+    for _ in 0..60 {
+        sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
+        walked += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Step(_))).count();
+    }
+    assert!(walked > 0);
 }
