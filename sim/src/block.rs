@@ -243,6 +243,8 @@ blocks! {
     Hive1 = "bees' nest with a comb",
     Hive2 = "bees' nest with 2 combs",
     Hive3 = "bees' nest with 3 combs",
+    /// What makes fires next to it burn faster while it's pumped.
+    Bellows = "bellows",
 }
 
 /// Logs: upright, along x and along z.

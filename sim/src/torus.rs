@@ -178,6 +178,7 @@ impl Sim {
     fn turn_to(&mut self, window: Window) {
         self.window = window;
         window.move_map(&mut self.fires);
+        window.move_map(&mut self.blown);
         window.move_map(&mut self.torches);
         window.move_map(&mut self.crops);
         window.move_map(&mut self.crates);
