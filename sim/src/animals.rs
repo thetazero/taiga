@@ -72,6 +72,15 @@ const EATS_BARK: f32 = 8.0;
 /// Seconds that it tries to get to something to eat, and after it ate, until it looks for more.
 const MEAL: f32 = 20.0;
 const LOOKS: f32 = 1.5;
+/// Seconds without getting nearer to food after which it gives up, and until it tries again, as it wanders off: to get to
+/// plants, and to crops.
+const BALKS: f32 = 4.0;
+const UNTIL_PLANTS: f32 = 15.0;
+const UNTIL_CROPS: f32 = 60.0;
+/// How much nearer that is, in blocks.
+const NEARER: f32 = 0.2;
+/// Seconds that it tries to get around something on one side.
+const TRIES_SIDE: f32 = 0.3;
 /// Seconds that prey can run before it tires.
 const STAMINA: f32 = 6.0;
 /// A wolf this close to the player growls; farther off, it howls.
@@ -373,6 +382,8 @@ pub struct Animal {
     pub life: Life,
     /// Where its mother is, if she's near too.
     pub(crate) mother_at: Option<Vec3>,
+    /// Whether it's on its way to her, or a goose to others.
+    pub(crate) following: bool,
     /// And her burrow.
     pub(crate) mother_home: Option<IVec3>,
     /// The start of its burrow. If it's asleep and has one, it's in there.
@@ -429,6 +440,10 @@ pub struct Animal {
     stamina: f32,
     /// What it's about to eat, and whether that's a tree.
     meal: Option<(IVec3, bool)>,
+    /// How near it got to what it's about to eat, in blocks, and for how many seconds it hasn't got any nearer.
+    approach: Option<(IVec3, f32, f32)>,
+    /// Seconds until it tries to get at crops again, if it couldn't.
+    until_crop: f32,
     /// How much more of what doesn't make it fat it ate than it has used up since.
     pub(crate) grazed: f32,
     /// Seconds until it looks for something else to eat.
@@ -466,6 +481,7 @@ impl Animal {
             hibernating: false,
             life: Life::default(),
             mother_at: None,
+            following: false,
             mother_home: None,
             home: None,
             until_home: 0.0,
@@ -497,6 +513,8 @@ impl Animal {
             anger: 0.0,
             stamina: STAMINA,
             meal: None,
+            approach: None,
+            until_crop: 0.0,
             grazed: 0.0,
             until_meal: 0.0,
             next: None,
@@ -679,12 +697,25 @@ impl Animal {
                 };
                 self.meal = found.filter(|m| self.kind != Kind::Beaver || world.is_by_water(m.0));
             }
-            // It gives up on it for a while.
             if was.is_some() && was == self.meal {
-                self.meal = None;
+                self.give_up_meal();
             }
         }
         self.meal
+    }
+
+    /// For a while.
+    fn give_up_meal(&mut self) {
+        (self.meal, self.until_meal) = (None, MEAL + UNTIL_PLANTS);
+    }
+
+    /// Whether it's still getting nearer to something to eat that's so far away.
+    fn gets_to(&mut self, p: IVec3, distance: f32) -> bool {
+        let (nearest, time) = self.approach.filter(|a| a.0 == p).map_or((f32::MAX, 0.0), |a| (a.1, a.2));
+        let closer = distance < nearest - NEARER;
+        let time = if closer { 0.0 } else { time + TICK };
+        self.approach = Some((p, if closer { distance } else { nearest }, time)).filter(|_| time < BALKS);
+        self.approach.is_some()
     }
 
     /// Go the way it's heading, turning where it can't go on or at water.
@@ -707,12 +738,21 @@ impl Animal {
     pub(crate) fn walk_around(&mut self, to: Vec3, speed: f32) -> Vec3 {
         let direction = to.with_y(0.0).normalize_or_zero();
         let around = Vec3::new(-direction.z, 0.0, direction.x) * self.heading.sin().signum();
-        if self.blocked && self.on_ground {
-            self.until_turn = 0.6;
-        }
-        self.until_turn -= TICK;
+        self.turn_aside(0.6, speed);
         let way = if self.until_turn > 0.0 { (around + direction * 0.5).normalize_or_zero() } else { direction };
         way * speed
+    }
+
+    /// For so many seconds if something is in its way. If it's stuck there too, then to the other side.
+    fn turn_aside(&mut self, time: f32, speed: f32) {
+        if self.blocked && self.on_ground && self.until_turn < time - TRIES_SIDE {
+            let stuck = self.velocity.with_y(0.0).length() < 0.3 * speed;
+            if stuck && self.until_turn > -TRIES_SIDE {
+                self.heading = -self.heading;
+            }
+            self.until_turn = time;
+        }
+        self.until_turn -= TICK;
     }
 
     /// Run from a point.
@@ -815,6 +855,18 @@ impl Animals {
         let hits = alive.filter_map(|(i, a)| Some((i, a.body().hit(from, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         (distance <= from.distance(to)).then_some(i)
+    }
+
+    /// Take a goose that's between two points out of its flock, to be hit like any other.
+    pub(crate) fn single_out(&mut self, from: Vec3, to: Vec3) {
+        let (direction, far) = ((to - from).normalize_or_zero(), from.distance(to));
+        let is_hit = |g: &Animal| g.body().hit(from, direction).is_some_and(|d| d <= far);
+        for flock in &mut self.flocks {
+            if let Some(i) = flock.geese.iter().position(is_hit) {
+                self.all.push(flock.geese.remove(i));
+                return;
+            }
+        }
     }
 
     pub(crate) fn overlap(&self, cell: IVec3) -> bool {
@@ -1016,7 +1068,9 @@ impl Sim {
 
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
         let eats_crops = animal.kind.eats(Food::Crops);
-        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0 && eats_crops);
+        animal.until_crop -= TICK;
+        let wants_crops = eats_crops && animal.until_crop <= 0.0 && animal.food < appetite(animal.kind, self.time);
+        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0 && wants_crops);
         let player = self.player.pos;
         let hears = animal.hears();
         let noise = hears * noise * animal.kind.wary();
@@ -1073,6 +1127,9 @@ impl Sim {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             let to = crop.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos;
             if to.length() > 0.9 {
+                if !animal.gets_to(crop, to.length()) {
+                    animal.until_crop = UNTIL_CROPS;
+                }
                 to.with_y(0.0).normalize_or_zero() * 1.2
             } else {
                 if random.next() < TICK / EATS_CROP {
@@ -1086,6 +1143,9 @@ impl Sim {
             let to = (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
             let (reach, time) = if is_tree { (1.4, EATS_BARK) } else { (0.8, EATS_PLANT) };
             if to.length() > reach {
+                if !animal.gets_to(p, to.length()) {
+                    animal.give_up_meal();
+                }
                 to.normalize_or_zero() * 1.2
             } else {
                 animal.turn_to(to);
@@ -1219,8 +1279,8 @@ impl Sim {
     ) -> Option<usize> {
         let was_asleep = std::mem::take(&mut wolf.asleep);
         let player = self.player.pos;
-        let to = (player - wolf.pos).with_y(0.0);
-        let distance = to.length();
+        // Not those far below in a mine.
+        let distance = wolf.pos.distance(player);
         let speed = wolf.speed();
         wolf.fear -= TICK;
         let fire = self.burning().min_by(|a, b| a.distance(wolf.pos).total_cmp(&b.distance(wolf.pos)));
@@ -1310,7 +1370,7 @@ impl Sim {
             if sees && distance < BEAR_CHARGES {
                 bear.anger = bear.anger.max(ANGRY);
             }
-            if bear.anger > 0.0 || (hurt && distance < SHUNS_PLAYER) {
+            if bear.anger > 0.0 || hurt {
                 self.attack(bear, fire, &[]);
                 return None;
             }
@@ -1387,10 +1447,7 @@ impl Sim {
                 (around + direction * (distance - 6.0).clamp(-1.0, 1.0) * 0.5).normalize_or_zero() * 2.5
             }
             None => {
-                if wolf.blocked && wolf.on_ground {
-                    wolf.until_turn = 1.0;
-                }
-                wolf.until_turn -= TICK;
+                wolf.turn_aside(1.0, speed);
                 if wolf.until_turn > 0.0 { (around + direction * 0.3) * speed } else { direction * speed }
             }
         };
@@ -1638,6 +1695,10 @@ impl Sim {
         let Roamer { kind, food, health, hibernating, life, .. } = *r;
         let mut animal =
             Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..Animal::at(kind, pos) };
+        // Big ones don't fit everywhere.
+        if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
+            return false;
+        }
         // It's been in its burrow for a while.
         let tired = kind.sleeps(self.hour(), animal.habit) && food > RESTLESS;
         if kind.sleeps_in_burrow(hibernating)
