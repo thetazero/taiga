@@ -3,6 +3,7 @@ use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
+use crate::ice::Water;
 use crate::land::Land;
 use crate::saplings::Growing;
 use crate::water::Flow;
@@ -52,8 +53,8 @@ pub struct World {
     pub(crate) before_snow: HashMap<ChunkPos, (Arc<Chunk>, HashMap<IVec3, u8>)>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
-    /// The heat of the columns of water in chunks, if there are any. Kept like `buried`.
-    pub(crate) water_heat: HashMap<ChunkPos, Vec<f32>>,
+    /// The columns of water in chunks, if there are any. Kept like `buried`.
+    pub(crate) waters: HashMap<ChunkPos, Vec<Water>>,
     /// How warm the air is in rooms, in the cells where there may be water below.
     pub(crate) air_over_water: HashMap<IVec3, f32>,
     /// How full the topmost blocks of water are, in sixteenths, unless it's as usual. Kept like `buried`.
@@ -161,7 +162,7 @@ impl World {
             unsettled: HashSet::default(),
             before_snow: HashMap::default(),
             withered: HashSet::default(),
-            water_heat: HashMap::default(),
+            waters: HashMap::default(),
             air_over_water: HashMap::default(),
             fills: HashMap::default(),
             flow: Flow::default(),
@@ -431,7 +432,7 @@ impl World {
             self.buried.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.fills.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
-            self.water_heat.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
+            self.waters.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             let kept = |p: &IVec3| {
                 let pos = ChunkPos::of_block(p.x, p.z);
                 self.chunks.contains_key(&pos) || self.changes.contains_key(&pos)

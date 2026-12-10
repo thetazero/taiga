@@ -10,6 +10,7 @@ use crate::drops::Drop;
 use crate::ecology::{Eaten, Roamer};
 use crate::food::{Batch, Hung, Stored};
 use crate::generate::Species;
+use crate::ice::Water;
 use crate::item::Item;
 use crate::lodges::Lodge;
 use crate::nests::Nest;
@@ -285,9 +286,10 @@ impl Sim {
             let time = self.world.snowed(*pos).unwrap_or(self.time - YEAR);
             line(format_args!("caught_up {} {} {time}", pos.x, pos.z));
         }
-        for (pos, heats) in self.world.water_heat.iter().filter(|(pos, _)| self.world.changes.contains_key(pos)) {
-            let runs = heats.chunk_by(|a, b| a == b).map(|run| format!("{}*{}", run[0], run.len()));
-            line(format_args!("water {} {} {}", pos.x, pos.z, runs.collect::<Vec<_>>().join(" ")));
+        for (pos, waters) in self.world.waters.iter().filter(|(pos, _)| self.world.changes.contains_key(pos)) {
+            let runs = waters.chunk_by(|a, b| a == b);
+            let runs = runs.map(|run| format!("{},{},{}*{}", run[0].top, run[0].bottom, run[0].ice, run.len()));
+            line(format_args!("waters {} {} {}", pos.x, pos.z, runs.collect::<Vec<_>>().join(" ")));
         }
         // After the blocks that it's around.
         for pos in self.world.changes.keys() {
@@ -736,18 +738,24 @@ impl Sim {
                 }
                 self.world.notches.insert(p, Notch { side, progress });
             }
-            "water" => {
+            // Saved by an older version, which only knew its heat. The weather so far makes up for it.
+            "water" => {}
+            "waters" => {
                 let [x, z, runs] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
-                let mut heats = Vec::new();
+                let mut waters = Vec::new();
                 for run in runs.split(' ') {
-                    let (heat, count) = run.split_once('*')?;
-                    let heat = heat.parse().ok().filter(|h: &f32| h.is_finite())?;
-                    heats.extend(std::iter::repeat_n(heat, count.parse::<u16>().ok()?.into()));
+                    let (water, count) = run.split_once('*')?;
+                    let water: Vec<f32> = water.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                    let [top, bottom, ice] = water[..] else { return None };
+                    if ![top, bottom, ice].iter().all(|n| n.is_finite()) {
+                        return None;
+                    }
+                    waters.extend(std::iter::repeat_n(Water { top, bottom, ice }, count.parse::<u16>().ok()?.into()));
                 }
-                if heats.len() != (SIZE * SIZE) as usize {
+                if waters.len() != (SIZE * SIZE) as usize {
                     return None;
                 }
-                self.world.water_heat.insert(ChunkPos::new(x.parse().ok()?, z.parse().ok()?), heats);
+                self.world.waters.insert(ChunkPos::new(x.parse().ok()?, z.parse().ok()?), waters);
             }
             "buried" => {
                 let (p, layers) = place(rest)?;
