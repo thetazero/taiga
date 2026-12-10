@@ -83,7 +83,7 @@ impl Site {
 
     /// Where someone's head would be.
     fn inside(&self) -> IVec3 {
-        self.corner + IVec3::new(self.size.x / 2, 1, self.size.z / 2)
+        self.corner + IVec3::new(self.size.x / 2, 1.min(self.size.y - 1), self.size.z / 2)
     }
 
     fn pass(&mut self, seconds: u32, heat: f32) {
@@ -211,11 +211,36 @@ fn walls(out: &mut String) {
     }
 }
 
+/// Fires with walls close around them.
+fn walled_in(out: &mut String) {
+    let times: String = TIMES.iter().map(|&t| format!(" {} |", duration(t as f32))).collect();
+    let head = format!("| Walls |{times}\n|---|{}\n", "---|".repeat(TIMES.len()));
+    for (name, size) in [("1 block", IVec3::ONE), ("18 blocks", IVec3::new(3, 2, 3))] {
+        for holes in [false, true] {
+            let with = if holes { "a hole for smoke" } else { "no hole" };
+            *out += &format!("\n## Walled-in fire, {name} of air, {with}\n\n{head}");
+            for (wall, block) in
+                [("Clay", Block::Clay), ("Planks", PLANKS), ("Mud", Block::Mud), ("Stone", Block::Stone)]
+            {
+                let mut site = Site::new(size, &[block], &[block]);
+                if holes {
+                    site.light(1);
+                } else {
+                    site.fires = vec![site.corner];
+                    site.world.set(site.corner, Block::LitCampfire);
+                }
+                *out += &format!("| {wall} |{}\n", site.over_time());
+            }
+        }
+    }
+}
+
 /// The whole report, in Markdown.
 pub fn report() -> String {
     let mut out = format!("# How heat behaves\n\nIt's {OUTDOORS}°C outdoors.\n\n");
     blocks(&mut out);
     rooms(&mut out);
     walls(&mut out);
+    walled_in(&mut out);
     out
 }
