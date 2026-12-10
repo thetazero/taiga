@@ -33,6 +33,8 @@ pub enum Sound {
     /// Something is about to break under its load.
     Creak(Material),
     Door,
+    /// Something the player wears is worn out.
+    Tear,
     /// A spear is thrown.
     Throw,
     /// An arrow is shot.

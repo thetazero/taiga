@@ -70,6 +70,8 @@ pub struct Options {
     off_hand: Option<Item>,
     /// And wears.
     wear: Vec<Item>,
+    /// How many seconds ago the player was hurt, and how healthy that left them, 0 to 100.
+    hurt: Option<(f32, f32)>,
     settings: Settings,
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
@@ -211,6 +213,7 @@ impl Options {
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
+                "--hurt" => options.hurt = Some(pair(value)?),
                 "--wear" => options.wear = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--off-hand" => options.off_hand = Some(Item::named(value)?),
                 "--size" => {
@@ -502,6 +505,9 @@ pub fn take(options: &mut Options) {
     }
     if let Some(warmth) = options.warmth {
         sim.vitals.warmth = warmth;
+    }
+    if let Some((ago, health)) = options.hurt {
+        (sim.since_hurt, sim.vitals.health) = (ago, health);
     }
     if let Some(at) = options.flock {
         sim.add_flock(at, 11, true, None);

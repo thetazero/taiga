@@ -325,7 +325,10 @@ impl Sim {
         }
         // They last as long as they're of use.
         if self.ticks.is_multiple_of(TICK_RATE as u32) && self.heat.felt() < vitals::COMFORTABLE {
-            self.inventory.wear_clothes();
+            let tore = self.inventory.wear_clothes();
+            if tore {
+                self.make_noise(Sound::Tear, self.player.pos + glam::Vec3::Y);
+            }
         }
         let exertion = match input.walk {
             glam::Vec2::ZERO => 0.0,
