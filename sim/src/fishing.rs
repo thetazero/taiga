@@ -39,13 +39,16 @@ const FEEDS: f32 = 0.1;
 const PULL: f32 = 0.45;
 
 /// The line of a rod that's been cast, with a float on it.
+#[derive(crate::torus::Turn)]
 pub struct Line {
     /// Where the float is.
     pub pos: Vec3,
     /// Where it was a tick ago, for drawing in between.
     pub previous_pos: Vec3,
+    #[still]
     velocity: Vec3,
     /// The bait, or the fish that was caught.
+    #[still]
     pub on: Option<(Item, Batch)>,
     pub caught: bool,
     /// Whether it's in water.

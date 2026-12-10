@@ -6,3 +6,4 @@ description = "The simulation: the world and the player. No graphics."
 
 [dependencies]
 glam = "0.34"
+taiga-sim-derive = { path = "derive" }

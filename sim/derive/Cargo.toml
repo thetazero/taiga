@@ -1,0 +1,13 @@
+[package]
+name = "taiga-sim-derive"
+version = "0.1.0"
+edition = "2024"
+description = "Moves everything there is around the world, whatever that is."
+
+[lib]
+proc-macro = true
+
+[dependencies]
+quote = "1"
+proc-macro2 = "1"
+syn = "2"

@@ -61,10 +61,11 @@ pub(crate) const STUNG: &str = "Bees stung you to death.";
 
 const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, crate::torus::Turn)]
 pub struct Hive {
     pub place: IVec3,
     /// From there to the trunk.
+    #[still]
     pub side: IVec3,
     /// In combs.
     pub honey: f32,

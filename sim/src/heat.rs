@@ -126,6 +126,7 @@ fn unpack(stored: u32) -> f32 {
 }
 
 /// The temperature of everything in a cube of `SIZE`. Where there's air, what that was in the last sweep.
+#[derive(crate::torus::Turn)]
 struct Section {
     temperatures: Vec<u32>,
     /// Sweeps since it was last near a room.
@@ -150,8 +151,9 @@ fn cells(from: i32, to: i32) -> impl Iterator<Item = IVec3> {
 }
 
 /// The heat of blocks, wherever it's simulated.
-#[derive(Default)]
+#[derive(Default, crate::torus::Turn)]
 struct Blocks {
+    #[squares(SIZE)]
     sections: HashMap<IVec3, Section>,
 }
 
@@ -320,10 +322,11 @@ impl Blocks {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, crate::torus::Turn)]
 pub struct Room {
     pub cells: HashSet<IVec3>,
     /// Where it's open to the outdoors: cells of it, and a side of each that is.
+    #[still]
     pub holes: Vec<(IVec3, IVec3)>,
     /// Those with flames.
     pub fires: Vec<IVec3>,
@@ -556,6 +559,7 @@ pub(crate) struct Warm {
 }
 
 /// How warm it is where the player is, and why.
+#[derive(crate::torus::Turn)]
 pub struct Heat {
     /// Those with the player, or anything else that gives off heat, in them, and those still warm from that.
     rooms: Vec<Room>,
@@ -795,12 +799,6 @@ impl Heat {
     }
 
     /// Every simulated section, and the temperatures in it as runs of the same one, for saving.
-    /// Move what's known of sections elsewhere.
-    pub(crate) fn turn(&mut self, to: impl Fn(IVec3) -> IVec3) {
-        let sections = std::mem::take(&mut self.blocks.sections);
-        self.blocks.sections = sections.into_iter().map(|(s, section)| (to(s), section)).collect();
-    }
-
     pub(crate) fn saved(&self) -> impl Iterator<Item = (IVec3, String)> {
         self.blocks.sections.iter().map(|(&s, section)| {
             let runs = section.temperatures.chunk_by(|a, b| a == b);

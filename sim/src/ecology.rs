@@ -201,7 +201,7 @@ pub(crate) fn feast<'a>(hunter: Kind, (caught, life): (Kind, Life), eaters: impl
 }
 
 /// An animal that's too far away to be seen, or a stand-in for one that isn't.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, crate::torus::Turn)]
 pub struct Roamer {
     pub kind: Kind,
     /// Its x and z.
@@ -242,7 +242,8 @@ fn around((x, z): AreaPos, by: i32) -> impl Iterator<Item = AreaPos> {
 }
 
 /// How many of something grow in an area, and how many of those have been eaten.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, crate::torus::Turn)]
+#[still]
 pub(crate) struct Stock {
     grow: f32,
     pub eaten: f32,
@@ -267,6 +268,7 @@ impl Stock {
     }
 }
 
+#[derive(crate::torus::Turn)]
 pub(crate) struct Area {
     /// The middle of it, on the ground.
     middle: Vec3,
@@ -468,12 +470,14 @@ pub(crate) struct Eaten {
     pub tidbits: f32,
 }
 
+#[derive(crate::torus::Turn)]
 pub struct Ecology {
     land: Arc<Land>,
     /// How many of its edits are known.
     edits: usize,
     /// When the last step was.
     pub(crate) time: Option<f64>,
+    #[squares(AREA as i32)]
     pub(crate) areas: BTreeMap<AreaPos, Area>,
     pub roamers: Vec<Roamer>,
     pub lodges: Lodges,
@@ -482,6 +486,7 @@ pub struct Ecology {
     /// Where some were that fell apart.
     pub(crate) old_nests: Vec<IVec3>,
     /// Land that the player just came near.
+    #[squares(AREA as i32)]
     new: HashSet<AreaPos>,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
@@ -526,28 +531,6 @@ impl Ecology {
         area.water.eat(eaten.water);
         area.tidbits.eat(eaten.tidbits);
         self.areas.insert(pos, area);
-    }
-
-    /// Move everything to where it's the closest to the player: see `torus`.
-    pub(crate) fn turn(
-        &mut self,
-        point: impl Fn(Vec2) -> Vec2,
-        cell: impl Fn(IVec3) -> IVec3,
-        area: impl Fn(AreaPos) -> AreaPos,
-    ) {
-        self.roamers.iter_mut().for_each(|r| r.pos = point(r.pos));
-        self.arriving.iter_mut().for_each(|p| *p = point(*p));
-        for nest in &mut self.nests {
-            nest.pos = point(nest.pos);
-            nest.place = nest.place.map(&cell);
-        }
-        self.old_nests.iter_mut().for_each(|p| *p = cell(*p));
-        self.new = std::mem::take(&mut self.new).into_iter().map(&area).collect();
-        for (pos, mut a) in std::mem::take(&mut self.areas) {
-            let to = area(pos);
-            a.middle += Vec3::new((to.0 - pos.0) as f32, 0.0, (to.1 - pos.1) as f32) * AREA;
-            self.areas.insert(to, a);
-        }
     }
 
     /// For loading: how much moss in an area was eaten.

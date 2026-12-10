@@ -68,6 +68,7 @@ impl Block {
     }
 }
 
+#[derive(crate::torus::Turn)]
 pub struct Burrow {
     pub kind: Kind,
     /// The cells from just outside to where they sleep. Empty if it's only a tunnel.

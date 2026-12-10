@@ -57,10 +57,12 @@ const GNAW_TICKS: u32 = 21;
 /// How far off they flee into their lodge, in blocks.
 const FLEES_HOME: f32 = 30.0;
 
+#[derive(crate::torus::Turn)]
 pub struct Lodge {
     /// The bottom of the middle of the room.
     pub middle: IVec3,
     /// Which way its entrance is.
+    #[still]
     pub out: IVec3,
     /// How many blocks of branches are stored.
     pub pile: f32,
@@ -295,7 +297,7 @@ fn along(way: &[Vec3], mut far: f32) -> Vec3 {
 }
 
 /// Where a beaver is that's in its lodge, or on the way in or out.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, crate::torus::Turn)]
 pub(crate) struct Den {
     /// The lodge's `middle`.
     lodge: IVec3,
@@ -308,12 +310,14 @@ pub(crate) struct Den {
 }
 
 /// Beavers' colonies, as far as they can be known without the world.
-#[derive(Default)]
+#[derive(Default, crate::torus::Turn)]
 pub struct Lodges {
     pub all: Vec<Lodge>,
     /// Columns where the player built something.
+    #[squares(1)]
     pub(crate) built: HashSet<(i32, i32)>,
     /// Squares, 16 blocks wide, with no place for one near them.
+    #[squares(16)]
     barren: HashSet<(i32, i32)>,
     /// Whether the world has had them before, so that new ones don't turn up in sight.
     pub(crate) known: bool,
@@ -322,20 +326,6 @@ pub struct Lodges {
 }
 
 impl Lodges {
-    /// Move everything to where it's the closest to the player: see `torus`.
-    pub(crate) fn turn(&mut self, cell: impl Fn(IVec3) -> IVec3, column: impl Fn((i32, i32)) -> (i32, i32)) {
-        for lodge in &mut self.all {
-            let by = cell(lodge.middle) - lodge.middle;
-            lodge.middle += by;
-            lodge.felled.iter_mut().for_each(|p| *p += IVec2::new(by.x, by.z));
-            lodge.trees.iter_mut().chain(&mut lodge.stack).for_each(|p| *p += by);
-        }
-        self.dirty = std::mem::take(&mut self.dirty).into_iter().map(cell).collect();
-        self.built = std::mem::take(&mut self.built).into_iter().map(column).collect();
-        // They're found again.
-        self.barren.clear();
-    }
-
     fn is_built_near(&self, p: IVec3, by: i32) -> bool {
         let range = || -by..=by;
         !self.built.is_empty() && range().any(|x| range().any(|z| self.built.contains(&(p.x + x, p.z + z))))

@@ -37,11 +37,13 @@ pub struct Input {
     pub use_held: bool,
 }
 
+#[derive(crate::torus::Turn)]
 pub struct Player {
     /// The middle of the bottom of the player.
     pub pos: Vec3,
     /// Where they were a tick ago, for drawing in between.
     pub previous_pos: Vec3,
+    #[still]
     pub velocity: Vec3,
     /// Radians; 0 looks along -z, and more turns right.
     pub yaw: f32,

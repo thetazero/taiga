@@ -40,7 +40,7 @@ const GRIND_INTERVAL: f32 = SWING;
 /// The most a campfire holds, in seconds: more than a night.
 pub const MAX_FUEL: f32 = 960.0;
 
-#[derive(Default)]
+#[derive(Default, crate::torus::Turn)]
 pub struct Hands {
     digging: Option<IVec3>,
     /// How far along that is, 0 to 1.

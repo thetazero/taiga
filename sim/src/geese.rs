@@ -109,11 +109,13 @@ fn pass_south(time: f64) -> Option<bool> {
 }
 
 /// Geese that fly together, high up.
+#[derive(crate::torus::Turn)]
 pub struct Flock {
     /// The first one leads.
     pub geese: Vec<Animal>,
     /// Where the one that leads should be.
     lead: Vec3,
+    #[still]
     heading: Vec2,
     speed: f32,
     /// How high it flies.

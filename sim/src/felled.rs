@@ -25,9 +25,10 @@ const CLEARS: f32 = 2.0;
 const LEAVES_PER_STICK: u32 = 10;
 
 /// What chopping has cut out of a trunk.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
 pub struct Notch {
     /// The side it's on.
+    #[still]
     pub side: IVec3,
     /// How far through it is, 0 to 1.
     pub progress: f32,
@@ -77,6 +78,7 @@ impl World {
 }
 
 /// A tree that's coming down, or lies there for a moment.
+#[derive(crate::torus::Turn)]
 pub struct FallingTree {
     /// Where its blocks were, and the snow on them.
     pub blocks: Vec<(IVec3, Block)>,
@@ -84,6 +86,7 @@ pub struct FallingTree {
     /// What it turns over.
     pivot: Vec3,
     /// Which way it falls.
+    #[still]
     direction: Vec3,
     /// Whether it leaves logs and sticks.
     gives: bool,

@@ -11,6 +11,7 @@ use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::rivers::Stretch;
+use crate::torus::{Turn, Window};
 use crate::water::{Flow, Kind, PART};
 use crate::world::changed;
 use crate::{Block, Land, World};
@@ -737,6 +738,18 @@ pub(crate) struct Courses {
     todo: HashMap<ChunkPos, HashMap<Space, Todo>>,
     /// Where water was still moving when the player left.
     left: HashSet<Space>,
+}
+
+impl Turn for Courses {
+    /// If any are moved, all are followed anew, as after loading.
+    fn turn(&mut self, window: Window) {
+        let mut altered = self.altered.clone();
+        altered.turn(window);
+        if altered != self.altered {
+            let since = self.since.or(self.time).or(Some(0.0));
+            *self = Self { altered, since, ..Self::default() };
+        }
+    }
 }
 
 impl Courses {

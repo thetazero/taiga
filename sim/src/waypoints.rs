@@ -3,7 +3,8 @@
 use glam::IVec2;
 
 /// What a waypoint looks like.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, crate::torus::Turn)]
+#[still]
 pub enum Sign {
     #[default]
     Pin,
@@ -38,7 +39,7 @@ impl Sign {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, crate::torus::Turn)]
 pub struct Waypoint {
     /// Along x and z.
     pub at: IVec2,

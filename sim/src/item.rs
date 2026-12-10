@@ -6,7 +6,8 @@ use crate::food::{Batch, Pile};
 use crate::hash::HashMap;
 use crate::metal::{Metal, Tool};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, crate::torus::Turn)]
+#[still]
 pub enum Item {
     Block(Block),
     Stick,
@@ -368,7 +369,8 @@ pub const TORCH_LASTS: u32 = 240;
 
 /// Slots that stay as they are until the player moves things. A slot takes any number of an item,
 /// except for tools and clothes, which have one each. None are ever zero.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, crate::torus::Turn)]
+#[still]
 pub struct Inventory {
     slots: [Option<(Item, u32)>; WITH_CURSOR],
     /// Which slot of the hotbar is in hand.

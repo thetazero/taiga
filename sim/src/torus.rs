@@ -8,13 +8,22 @@
 //! - Everything else is where it's the closest to the player. When they've gone far enough, `Sim::turn` moves what's
 //!   on the other side of the world a lap over, long before they could get there.
 //!
-//! So what's new only has to be added to `Sim::turn` if it stays where it is while the player is far away, and to use
-//! `place_hash` and `noise_over` if it's to be random but always the same in a place.
+//! `Sim::turn` goes by the types of things: all that's in a `Sim` is `Turn`, which is derived, and moves every place that
+//! it finds. So what's new comes along by itself, or else doesn't compile until it's `Turn` too. What isn't a place,
+//! but looks like one, has to say so:
+//!
+//! - `#[still]`: a direction, a speed, or where something is in a boat, or numbers that aren't anywhere.
+//! - `#[squares(width)]`: places that are counted in squares that wide, not in blocks.
+//!
+//! What's random, but always the same in a place, uses `place_hash` and `noise_over`.
 
 use crate::hash::{HashMap, HashSet};
-use crate::{ChunkPos, Sim};
+use crate::{Chunk, ChunkPos, Land, Sim};
 use glam::{IVec2, IVec3, Vec2, Vec3};
+use std::collections::BTreeMap;
 use std::hash::Hash;
+use std::sync::Arc;
+pub(crate) use taiga_sim_derive::Turn;
 
 /// How far it is around the world, along x and z, in blocks.
 pub const AROUND: i32 = 32_000;
@@ -81,34 +90,6 @@ impl Window {
         let to = |v: i32, middle: i32| wrap(v - middle) + middle - v;
         IVec2::new(to(x, self.middle.x), to(z, self.middle.y))
     }
-
-    fn move_map<K: Place + Eq + Hash, V>(self, map: &mut HashMap<K, V>) {
-        if map.keys().any(|k| k.moved(self) != *k) {
-            *map = std::mem::take(map).into_iter().map(|(k, v)| (k.moved(self), v)).collect();
-        }
-    }
-
-    fn move_set<K: Place + Eq + Hash>(self, set: &mut HashSet<K>) {
-        if set.iter().any(|k| k.moved(self) != *k) {
-            *set = std::mem::take(set).into_iter().map(|k| k.moved(self)).collect();
-        }
-    }
-
-    /// The same for what's kept by chunk, and then by place.
-    fn move_maps<V>(self, chunks: &mut HashMap<ChunkPos, HashMap<IVec3, V>>) {
-        chunks.iter_mut().filter(|(pos, _)| pos.moved(self) != **pos).for_each(|(_, map)| self.move_map(map));
-        self.move_map(chunks);
-    }
-
-    fn move_all<K: Place>(self, places: &mut [K]) {
-        places.iter_mut().for_each(|p| *p = p.moved(self));
-    }
-
-    /// Together with the first of them.
-    fn move_together(self, first: IVec3, places: &mut [IVec3]) {
-        let by = first.moved(self) - first;
-        places.iter_mut().for_each(|p| *p += by);
-    }
 }
 
 trait Place: Copy + PartialEq {
@@ -151,10 +132,118 @@ impl Place for ChunkPos {
     }
 }
 
-/// What's counted in squares, with their width.
-fn moved_square((x, z): (i32, i32), width: i32, window: Window) -> (i32, i32) {
-    let by = window.shift(x * width, z * width) / width;
-    (x + by.x, z + by.y)
+/// What can be moved to where it's the closest to the player, with everything in it.
+pub(crate) trait Turn {
+    fn turn(&mut self, window: Window);
+}
+
+macro_rules! places {
+    ($($place:ty)*) => {$(
+        impl Turn for $place {
+            fn turn(&mut self, window: Window) {
+                *self = self.moved(window);
+            }
+        }
+    )*};
+}
+places!(IVec2 IVec3 Vec2 Vec3 ChunkPos);
+
+/// What isn't anywhere. `i32` isn't among them, since it may be a coordinate.
+macro_rules! nowhere {
+    ($($t:ty)*) => {$(
+        impl Turn for $t {
+            fn turn(&mut self, _: Window) {}
+        }
+    )*};
+}
+// Land is the same all the way around, and chunks don't know where they are.
+nowhere!(bool u8 u32 usize i64 f32 f64 String &'static str Arc<Land> Arc<Chunk>);
+
+impl<T: Turn> Turn for Option<T> {
+    fn turn(&mut self, window: Window) {
+        self.iter_mut().for_each(|v| v.turn(window));
+    }
+}
+
+impl<T: Turn> Turn for Vec<T> {
+    fn turn(&mut self, window: Window) {
+        self.iter_mut().for_each(|v| v.turn(window));
+    }
+}
+
+impl<T: Turn, const N: usize> Turn for [T; N] {
+    fn turn(&mut self, window: Window) {
+        self.iter_mut().for_each(|v| v.turn(window));
+    }
+}
+
+impl<A: Turn, B: Turn> Turn for (A, B) {
+    fn turn(&mut self, window: Window) {
+        self.0.turn(window);
+        self.1.turn(window);
+    }
+}
+
+fn turned<T: Turn>(mut v: T, window: Window) -> T {
+    v.turn(window);
+    v
+}
+
+impl<K: Turn + Eq + Hash, V: Turn> Turn for HashMap<K, V> {
+    fn turn(&mut self, window: Window) {
+        *self = std::mem::take(self).into_iter().map(|kv| turned(kv, window)).collect();
+    }
+}
+
+impl<K: Turn + Eq + Hash> Turn for HashSet<K> {
+    fn turn(&mut self, window: Window) {
+        *self = std::mem::take(self).into_iter().map(|k| turned(k, window)).collect();
+    }
+}
+
+/// The same for what's kept by the square that it's in, in squares.
+pub(crate) trait Squares {
+    fn turn_squares(&mut self, width: i32, window: Window);
+}
+
+trait Square {
+    fn moved_square(self, width: i32, window: Window) -> Self;
+}
+
+impl Square for (i32, i32) {
+    fn moved_square(self, width: i32, window: Window) -> Self {
+        debug_assert!(TOGETHER % width == 0);
+        let by = window.shift(self.0 * width, self.1 * width) / width;
+        (self.0 + by.x, self.1 + by.y)
+    }
+}
+
+/// Cubes, rather.
+impl Square for IVec3 {
+    fn moved_square(self, width: i32, window: Window) -> Self {
+        let (x, z) = (self.x, self.z).moved_square(width, window);
+        IVec3::new(x, self.y, z)
+    }
+}
+
+impl<K: Square + Eq + Hash, V: Turn> Squares for HashMap<K, V> {
+    fn turn_squares(&mut self, width: i32, window: Window) {
+        let all = std::mem::take(self).into_iter();
+        *self = all.map(|(k, v)| (k.moved_square(width, window), turned(v, window))).collect();
+    }
+}
+
+impl<K: Square + Ord, V: Turn> Squares for BTreeMap<K, V> {
+    fn turn_squares(&mut self, width: i32, window: Window) {
+        let all = std::mem::take(self).into_iter();
+        *self = all.map(|(k, v)| (k.moved_square(width, window), turned(v, window))).collect();
+    }
+}
+
+impl<K: Square + Eq + Hash> Squares for HashSet<K> {
+    fn turn_squares(&mut self, width: i32, window: Window) {
+        *self = std::mem::take(self).into_iter().map(|k| k.moved_square(width, window)).collect();
+    }
 }
 
 impl Sim {
@@ -177,91 +266,8 @@ impl Sim {
 
     fn turn_to(&mut self, window: Window) {
         self.window = window;
-        window.move_map(&mut self.fires);
-        window.move_map(&mut self.torches);
-        window.move_map(&mut self.crops);
-        window.move_map(&mut self.crates);
-        window.move_map(&mut self.chests);
-        for sled in &mut self.sleds {
-            let by = sled.pos.moved(window) - sled.pos;
-            (sled.pos, sled.previous_pos) = (sled.pos + by, sled.previous_pos + by);
-        }
-        for boat in &mut self.boats {
-            let by = boat.pos.moved(window) - boat.pos;
-            (boat.pos, boat.previous_pos) = (boat.pos + by, boat.previous_pos + by);
-        }
-        for hive in &mut self.hives {
-            let by = hive.place.moved(window) - hive.place;
-            hive.place += by;
-            hive.blossoms.iter_mut().for_each(|p| *p += by);
-        }
-        for drop in &mut self.drops {
-            let by = drop.pos.moved(window) - drop.pos;
-            (drop.pos, drop.previous_pos) = (drop.pos + by, drop.previous_pos + by);
-        }
-        self.bed = self.bed.map(|p| p.moved(window));
-        self.waypoints.iter_mut().for_each(|w| w.at = w.at.moved(window));
-        window.move_all(&mut self.deaths);
-        self.heat.turn(|section| {
-            let size = crate::chunk::SIZE;
-            let p = IVec3::new(section.x * size, 0, section.z * size);
-            section + (p.moved(window) - p) / size
-        });
-
-        let world = &mut self.world;
-        world.unload_far(self.player.pos);
-        window.move_maps(&mut world.changes);
-        window.move_maps(&mut world.buried);
-        window.move_maps(&mut world.fills);
-        window.move_maps(&mut world.beavers_work);
-        window.move_maps(&mut world.grown_blocks);
-        window.move_map(&mut world.grown);
-        window.move_map(&mut world.cut_grass);
-        window.move_map(&mut world.snowed);
-        window.move_map(&mut world.waters);
-        window.move_map(&mut world.melting);
-        window.move_map(&mut world.notches);
-        window.move_map(&mut world.stored);
-        window.move_map(&mut world.air_over_water);
-        window.move_map(&mut world.tended);
-        window.move_set(&mut world.unsurveyed);
-        window.move_set(&mut world.disturbed);
-        window.move_set(&mut world.unsettled);
-        world.growing.values_mut().flatten().for_each(|g| g.ground = g.ground.moved(window));
-        window.move_map(&mut world.growing);
-        for taken in world.forage.taken.values_mut() {
-            window.move_set(taken);
-        }
-        window.move_map(&mut world.forage.taken);
-        window.move_map(&mut world.forage.bitten);
-        world.forage.left_behind.iter_mut().for_each(|(p, _)| *p = p.moved(window));
-        if world.courses.altered.iter().any(|c| c.moved(window) != *c) {
-            // They're followed anew, as after loading.
-            let altered = std::mem::take(&mut world.courses).altered;
-            altered.into_iter().for_each(|c| world.courses.alter(c.moved(window), self.time));
-        }
-
-        for animal in &mut self.animals.all {
-            let by = animal.pos.moved(window) - animal.pos;
-            (animal.pos, animal.previous_pos) = (animal.pos + by, animal.previous_pos + by);
-        }
-        for burrow in &mut self.animals.burrows {
-            let Some(first) = burrow.way.first().copied().or_else(|| burrow.dug.first().map(|d| d.0)) else { continue };
-            window.move_together(first, &mut burrow.way);
-            let by = first.moved(window) - first;
-            burrow.dug.iter_mut().for_each(|d| d.0 += by);
-        }
-        let ecology = &mut self.animals.ecology;
-        ecology.turn(|p| p.moved(window), |p| p.moved(window), |area| moved_square(area, TOGETHER, window));
-        let lodges = &mut ecology.lodges;
-        lodges.turn(
-            |p| p.moved(window),
-            |(x, z)| {
-                let p = IVec2::new(x, z).moved(window);
-                (p.x, p.y)
-            },
-        );
-        self.world.forage.shares = self.animals.ecology.eaten();
+        self.world.unload_far(self.player.pos);
+        Turn::turn(self, window);
         self.keep_crops_loaded();
     }
 }
@@ -392,6 +398,9 @@ mod tests {
         lines
     }
 
+    /// What a save has that isn't in any place.
+    const NOWHERE: [&str; 9] = ["ecology", "end", "grass", "seed", "selected", "taiga", "time", "vitals", "winters"];
+
     #[test]
     fn everything_comes_along_around_the_world() {
         let mut sim = lived_in();
@@ -407,6 +416,7 @@ mod tests {
         {
             assert!(kinds(&sim).contains(&kind.to_string()), "{kind}");
         }
+        sim.player.velocity = Vec3::X;
         let before = lines(&sim);
         let start = sim.player.pos;
         for by in [Vec3::X * AROUND as f32, Vec3::NEG_Z * AROUND as f32] {
@@ -423,22 +433,12 @@ mod tests {
             assert!(sim.animals.ecology.roamers.iter().all(|r| r.pos.distance(Vec2::new(p.x, p.z)) < 2000.0));
             assert!(sim.bed.is_some_and(|b| b.as_vec3().distance(p) < 50.0));
             assert!(sim.sleds[0].pos.distance(p) < 50.0 && sim.fires.keys().all(|f| f.as_vec3().distance(p) < 50.0));
+            assert_eq!(sim.player.velocity, Vec3::X);
+            // Whatever is saved, unless it isn't anywhere.
             let far: Vec<_> = lines(&sim).into_iter().filter(|l| before.contains(l)).collect();
-            for kind in [
-                "area",
-                "block",
-                "chest_slot",
-                "bed",
-                "waypoint",
-                "died",
-                "sled",
-                "fire",
-                "altered",
-                "caught_up",
-                "burrow",
-            ] {
-                assert!(!far.iter().any(|l| l.split(' ').next() == Some(kind)), "{kind} stayed: {far:?}");
-            }
+            let nowhere = |l: &String| NOWHERE.contains(&l.split(' ').next().unwrap_or(""));
+            let stayed: Vec<_> = far.iter().filter(|l| !nowhere(l)).collect();
+            assert!(stayed.is_empty(), "{stayed:?}");
             moved(&mut sim, -by);
         }
         assert_eq!(sim.player.pos, start);

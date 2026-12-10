@@ -107,7 +107,8 @@ impl Item {
 }
 
 /// Some food that's about as old.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
+#[still]
 pub struct Batch {
     /// 0 is fresh, and 1 has gone bad.
     pub rot: f32,
@@ -211,7 +212,8 @@ impl Pile {
 }
 
 /// What's in a crate or on a rack: one kind of thing.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, crate::torus::Turn)]
+#[still]
 pub struct Stored {
     pub item: Item,
     pub pile: Pile,
@@ -228,7 +230,7 @@ pub struct Stored {
 }
 
 /// What things are stored in.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
 pub(crate) enum Holder {
     /// A crate or a rack.
     Block(IVec3),

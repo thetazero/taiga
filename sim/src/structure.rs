@@ -592,6 +592,7 @@ impl World {
 }
 
 /// Something creaks, as it's overloaded.
+#[derive(crate::torus::Turn)]
 pub struct Creak {
     /// What will break off.
     pub at: IVec3,
@@ -601,6 +602,7 @@ pub struct Creak {
 }
 
 /// A block that's coming down.
+#[derive(crate::torus::Turn)]
 pub struct FallingBlock {
     pub block: Block,
     /// Its lowest corner.

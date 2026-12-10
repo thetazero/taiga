@@ -20,7 +20,8 @@ const FADES: f32 = 20.0;
 const BARK: u32 = 3;
 
 /// A torch on the ground or on a wall.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
+#[still]
 pub struct Placed {
     /// How long it can still burn, in seconds.
     pub left: f32,

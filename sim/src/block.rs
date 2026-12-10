@@ -10,6 +10,8 @@ macro_rules! blocks {
     ($($(#[$doc:meta])* $block:ident = $name:literal,)*) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
         #[repr(u8)]
+        #[derive(crate::torus::Turn)]
+        #[still]
         pub enum Block {
             #[default]
             Air,

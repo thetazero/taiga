@@ -22,7 +22,8 @@ impl Block {
 }
 
 /// The kinds of plants that animals eat.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
+#[still]
 pub enum Plant {
     /// Grass, shrubs, sedge and mushrooms.
     Greens,
@@ -84,7 +85,7 @@ const FINDS_BERRIES_UP: f32 = 5.0;
 const CHUNKS_AT_A_TIME: usize = 2;
 
 /// A plant or a tree that animals eat.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, crate::torus::Turn)]
 struct Growth {
     /// Where it is: for a tree, the lowest block of the trunk.
     p: IVec3,
@@ -96,9 +97,10 @@ struct Growth {
 
 /// What's been eaten. Where the player isn't near, only how much is known; which plants those are follows from
 /// their ranks once they're loaded.
-#[derive(Default)]
+#[derive(Default, crate::torus::Turn)]
 pub(crate) struct Forage {
     /// How much of each of `Plant::ALL`, and of the trees, has been eaten, 0 to 1, by area.
+    #[squares(crate::ecology::AREA as i32)]
     pub shares: HashMap<(i32, i32), ([f32; 3], f32)>,
     /// What grows in the chunks that are loaded.
     plants: HashMap<ChunkPos, Vec<Growth>>,

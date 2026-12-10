@@ -117,6 +117,7 @@ pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 const HEAT_TICKS: u32 = 15;
 
 /// What's somewhere in the world, like fires and crates, has to be moved along with houses in `house.rs`.
+#[derive(crate::torus::Turn)]
 pub struct Sim {
     pub world: World,
     pub player: Player,
@@ -187,6 +188,7 @@ pub struct Sim {
     /// The loose snow under the player's feet.
     treading: Option<IVec3>,
     /// Where everything has the coordinates that are the closest to the player.
+    #[still]
     window: torus::Window,
     ticks: u32,
 }

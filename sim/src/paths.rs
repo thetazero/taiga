@@ -60,7 +60,7 @@ fn is_solid(world: &World, p: IVec3) -> bool {
 }
 
 /// From each cell, the next one on the way.
-#[derive(Default)]
+#[derive(Default, crate::torus::Turn)]
 pub(crate) struct Paths {
     next: HashMap<IVec3, IVec3>,
 }

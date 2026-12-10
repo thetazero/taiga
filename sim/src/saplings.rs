@@ -32,7 +32,8 @@ const SLOWEST: f32 = 0.04;
 /// Trees don't get bigger while someone is this close, in blocks.
 const IN_THE_WAY: f32 = 4.5;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug, crate::torus::Turn)]
+#[still]
 pub enum Stage {
     Sapling,
     Young,
@@ -40,7 +41,7 @@ pub enum Stage {
 }
 
 /// A tree that wasn't generated.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
 pub(crate) struct Growing {
     /// The ground it stands on.
     pub ground: IVec3,

@@ -22,7 +22,8 @@ const STAYS_CLOSE: f32 = 3.5;
 const LAGS: f32 = 6.0;
 
 /// How old an animal is, and whose young.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
+#[still]
 pub struct Life {
     /// In days.
     pub age: f32,

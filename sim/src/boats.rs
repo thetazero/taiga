@@ -83,7 +83,8 @@ const JUMPS: f32 = 2.0;
 /// How far it can be from a crate that's loaded into it, and from where one is unloaded.
 const LOADS_FROM: f32 = 4.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, crate::torus::Turn)]
+#[still]
 pub enum Hull {
     Hide,
     /// Hide that lets water in.
@@ -108,7 +109,7 @@ impl Hull {
 }
 
 /// What's in a block of a boat's room.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, crate::torus::Turn)]
 pub enum Fitting {
     Seat,
     Crate(Loaded),
@@ -124,7 +125,7 @@ impl Fitting {
 }
 
 /// A piece of keel, and what's on it.
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default, crate::torus::Turn)]
 pub struct Section {
     /// Of its ribs, in blocks. 0 is none.
     pub width: usize,
@@ -156,13 +157,14 @@ impl BoatPart {
 }
 
 /// How the player drags one.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, crate::torus::Turn)]
+#[still]
 pub enum Dragged {
     ByBow,
     ByStern,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, crate::torus::Turn)]
 pub struct Boat {
     /// The middle of its bottom.
     pub pos: Vec3,
@@ -179,6 +181,7 @@ pub struct Boat {
     /// How full of water it is, 0 to 1. At 1, it sinks.
     pub water: f32,
     /// How far it leans to the right, and to its stern, in radians.
+    #[still]
     pub lean: Vec2,
     /// How far along a stroke of the paddle is, 0 to 1, if the player is paddling.
     pub stroke: Option<f32>,
@@ -187,12 +190,14 @@ pub struct Boat {
     pub(crate) speed: f32,
     pub(crate) spin: f32,
     /// How fast the current carries it, and turns it.
+    #[still]
     pub(crate) drift: Vec3,
     pub(crate) drift_spin: f32,
     pub(crate) falling: f32,
     pub(crate) on_ground: bool,
     pub(crate) afloat: bool,
     /// The player in it, sitting or standing: where, and how heavy with what they carry.
+    #[still]
     pub(crate) bears_player: Option<(Vec3, f32)>,
 }
 

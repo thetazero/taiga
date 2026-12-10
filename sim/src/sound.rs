@@ -16,7 +16,8 @@ pub enum Material {
     Water,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, crate::torus::Turn)]
+#[still]
 pub enum Sound {
     /// The player's.
     Step(Material),
@@ -78,7 +79,7 @@ pub enum Sound {
     Buzz,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
 pub struct Noise {
     pub sound: Sound,
     pub at: Vec3,

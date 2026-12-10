@@ -39,7 +39,7 @@ const UNLOADING: f32 = 0.5;
 const FLOATS: f32 = 1.5;
 
 /// A crate on a sled.
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default, crate::torus::Turn)]
 pub struct Loaded {
     pub stored: Option<Stored>,
 }
@@ -50,7 +50,7 @@ impl Loaded {
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, crate::torus::Turn)]
 pub struct Sled {
     /// The middle of its bottom.
     pub pos: Vec3,

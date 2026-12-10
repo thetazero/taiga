@@ -107,7 +107,8 @@ const FOOD_REACH: f32 = 0.8;
 /// Seconds from an animal's death until only its meat is left.
 pub const DYING: f32 = 2.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, crate::torus::Turn)]
+#[still]
 pub enum Kind {
     Hare,
     Rat,
@@ -350,12 +351,14 @@ impl Kind {
     }
 }
 
+#[derive(crate::torus::Turn)]
 pub struct Animal {
     pub kind: Kind,
     /// The middle of its bottom.
     pub pos: Vec3,
     /// Where it was a tick ago, for drawing in between.
     pub previous_pos: Vec3,
+    #[still]
     pub velocity: Vec3,
     /// Radians, like the player's.
     pub yaw: f32,
@@ -403,6 +406,7 @@ pub struct Animal {
     pub leap: Option<f32>,
     pub(crate) until_leap: f32,
     /// How fast it leaps up or down a fall, forward and up, if that's why it does.
+    #[still]
     pub(crate) leap_speed: Option<Vec2>,
     /// Whether it's on its way up or down a river.
     pub(crate) travels: bool,
@@ -738,6 +742,8 @@ impl Animal {
     }
 }
 
+#[derive(crate::torus::Turn)]
+#[still]
 pub(crate) struct Random(pub u32);
 
 impl Random {
@@ -752,6 +758,7 @@ impl Random {
     }
 }
 
+#[derive(crate::torus::Turn)]
 pub struct Animals {
     pub all: Vec<Animal>,
     /// Whether there are others than these, and they live as populations.

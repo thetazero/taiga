@@ -32,7 +32,8 @@ pub(crate) fn fall_damage(fell: f32, snow: u32) -> f32 {
 }
 
 /// Each 0 to 100.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
+#[still]
 pub struct Vitals {
     pub health: f32,
     pub warmth: f32,

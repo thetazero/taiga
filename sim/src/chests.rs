@@ -12,7 +12,7 @@ pub const CHEST_HOLDS: f32 = 10.0;
 /// How far from an open one the player can get before it's closed, in blocks.
 const CLOSES: f32 = REACH + 1.5;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, crate::torus::Turn)]
 pub struct Chest {
     pub items: Inventory,
     /// As in `Stored`.

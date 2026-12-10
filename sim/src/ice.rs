@@ -90,7 +90,8 @@ impl Block {
 }
 
 /// A column of water.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
+#[still]
 pub struct Water {
     /// How warm its topmost block is, and the rest with the ground under it.
     pub top: f32,
@@ -439,7 +440,8 @@ fn frozen(thick: f32) -> Block {
 }
 
 /// Ice that isn't on water.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, crate::torus::Turn)]
+#[still]
 pub(crate) struct Melting {
     /// The heat that has gone into it since its last layer melted.
     pub heat: f32,

@@ -10,9 +10,11 @@ const EYES: f32 = 0.8;
 /// More layers of snow than this bury a bed.
 const BURIED: u8 = 4;
 
+#[derive(crate::torus::Turn)]
 pub struct Sleep {
     /// The head of the bed, and which way that is from its foot.
     head: IVec3,
+    #[still]
     way: IVec3,
     /// How long they've slept, in seconds.
     pub time: f32,

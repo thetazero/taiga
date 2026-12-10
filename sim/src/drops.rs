@@ -27,6 +27,7 @@ const RISES: f32 = 1.5;
 const MAX_SPEED: f32 = 40.0;
 
 /// Some of an item, lying in the world.
+#[derive(crate::torus::Turn)]
 pub struct Drop {
     pub item: Item,
     /// How many, and how bad they've gone.
@@ -40,9 +41,11 @@ pub struct Drop {
     /// Which way it's turned, in radians.
     pub yaw: f32,
     /// Which way its tip points, if it's a spear or an arrow that's flying, sinking or stuck in the ground.
+    #[still]
     pub points: Option<Vec3>,
     /// Whether it was thrown or shot and hasn't hit anything yet.
     pub flying: bool,
+    #[still]
     pub(crate) velocity: Vec3,
     /// Seconds it has been lying where it's loaded. Less than 0 is until it can be picked up, if it was thrown.
     pub(crate) age: f32,

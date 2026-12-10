@@ -19,7 +19,8 @@ const KEPT: i32 = 3;
 /// How many chunks a tick lose their berries and mushrooms to winter.
 const CHUNKS_PER_TICK: usize = 8;
 
-#[derive(Clone, Copy, PartialEq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Default, Debug, crate::torus::Turn)]
+#[still]
 pub struct Crop {
     /// For how long it has grown, and for how long it has been freezing, in seconds.
     pub growth: f32,

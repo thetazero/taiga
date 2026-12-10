@@ -13,16 +13,21 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 /// The loaded chunks around the player. Others are generated in the background.
+#[derive(crate::torus::Turn)]
 pub struct World {
     /// The land as it was generated, and what it's like from afar now.
     pub land: Arc<Land>,
     /// Chunks that `land` is yet to be told about.
     pub(crate) unsurveyed: HashSet<ChunkPos>,
+    #[still]
     load_radius: i32,
     pub(crate) chunks: HashMap<ChunkPos, Arc<Chunk>>,
     /// Asked of the generator threads, but not back yet.
+    #[still]
     pending: HashSet<ChunkPos>,
+    #[still]
     requests: Sender<ChunkPos>,
+    #[still]
     generated: Receiver<(ChunkPos, Chunk)>,
     pub(crate) center: Option<ChunkPos>,
     /// These stay loaded however far away the player is.
@@ -63,6 +68,7 @@ pub struct World {
     /// How full the topmost blocks of water are, in sixteenths, unless it's as usual. Kept like `buried`.
     pub(crate) fills: HashMap<ChunkPos, HashMap<IVec3, u8>>,
     /// The water near the player.
+    #[still]
     pub(crate) flow: Flow,
     /// And what rivers do farther off, where land was changed.
     pub(crate) courses: Courses,
@@ -87,7 +93,7 @@ pub struct World {
 }
 
 /// Somewhere that a block was changed.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, crate::torus::Turn)]
 pub struct Change {
     pub at: IVec3,
     /// Whether that also changes the light around it.

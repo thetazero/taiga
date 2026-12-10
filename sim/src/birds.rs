@@ -66,13 +66,14 @@ const SINGS: (f32, f32) = (5.0, 20.5);
 const SHORTER: f32 = 3.0;
 
 /// A jay's scream.
+#[derive(crate::torus::Turn)]
 pub(crate) struct Alarm {
     at: Vec3,
     /// Where the danger is.
     danger: Vec3,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, crate::torus::Turn)]
 pub(crate) struct Flight {
     pub to: Vec3,
     /// Seconds since it took off.
