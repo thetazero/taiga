@@ -67,13 +67,15 @@ const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 /// How many worlds are shown at once.
 const MAX_WORLDS: usize = 8;
+/// Which button creates a new world.
+const CREATE: usize = 2;
 
 impl Menu {
     pub fn new(page: Page, settings: Settings) -> Self {
         let worlds = if page == Page::Load { worlds::list(Path::new(worlds::FOLDER)) } else { Vec::new() };
         let globe = (page == Page::New).then(|| Globe::new(worlds::new_seed()));
         // Creating a world doesn't take picking a seed.
-        let selected = if page == Page::New { 2 } else { 0 };
+        let selected = if page == Page::New { CREATE } else { 0 };
         Self { page, worlds, globe, settings, dragged: None, selected, scrolled: 0, error: None }
     }
 
@@ -180,7 +182,11 @@ impl Menu {
     pub fn type_in(&mut self, text: &str) -> bool {
         let Some(globe) = &mut self.globe else { return false };
         let digits: Vec<_> = text.chars().map(|c| c.to_digit(10)).collect();
-        digits.iter().flatten().for_each(|&digit| globe.type_digit(digit));
+        for &digit in digits.iter().flatten() {
+            globe.type_digit(digit);
+            // That's what Enter is for now, wherever the mouse was left.
+            self.selected = CREATE;
+        }
         !digits.is_empty() && digits.iter().all(Option::is_some)
     }
 
@@ -392,6 +398,10 @@ mod tests {
         menu.release();
         menu.point((button + 5.0) * hud::scale(window), window);
         assert_eq!(menu.selected(), Action::Seed);
+        // Enter creates what was typed, even if it was clicked on first.
+        menu.erase();
+        menu.type_in("5");
+        assert_eq!(menu.selected(), Action::Create(499_999_995));
     }
 
     #[test]

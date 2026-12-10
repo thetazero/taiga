@@ -241,11 +241,11 @@ enum Spot {
 impl Editor {
     /// Beside a mark, but clear of the time and the vitals.
     fn new(layout: &Layout, mark: Vec2) -> Self {
-        let most = layout.size - EDITOR - Vec2::new(4.0, 68.0);
+        let most = layout.size - EDITOR - Vec2::new(4.0, hud::VITALS.y);
         let right = mark.x + 14.0;
         // On the other side, if there's no room.
         let x = if right > most.x { mark.x - 14.0 - EDITOR.x } else { right };
-        Self { corner: Vec2::new(x, mark.y - EDITOR.y / 2.0).min(most).max(Vec2::new(4.0, 28.0)).round() }
+        Self { corner: Vec2::new(x, mark.y - EDITOR.y / 2.0).min(most).max(Vec2::new(4.0, hud::TIME)).round() }
     }
 
     fn name(&self) -> Vec2 {
