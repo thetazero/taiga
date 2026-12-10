@@ -24,6 +24,8 @@ const LOST: f32 = 40.0;
 const GIVES_UP: f32 = 60.0;
 /// The same for one that's on the way to a cave.
 const LOST_TO_CAVE: f32 = 120.0;
+/// How far up in the snow over its burrow an animal can be, in blocks.
+const UP: i32 = 4;
 /// How far beside the way through a cave it can be, in blocks.
 const BESIDE: f32 = 2.5;
 /// How many blocks the heap by the entrance is, besides the dirt around it.
@@ -86,7 +88,7 @@ impl Burrow {
     }
 
     /// How far along the way something is, if it's in there.
-    fn index(&self, pos: Vec3) -> Option<usize> {
+    fn index(&self, world: &World, pos: Vec3) -> Option<usize> {
         if self.cave {
             // It's wider than the way.
             let to = |w: &IVec3| w.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - pos;
@@ -95,7 +97,12 @@ impl Burrow {
             return near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|n| n.0);
         }
         let p = cell(pos);
-        self.way.iter().position(|w| w.xz() == p.xz() && (w.y..=w.y + 1).contains(&p.y))
+        // Over it, there's only snow, or it's about to fall in.
+        let is_loose = |p: IVec3| world.at(p).is_some_and(|b| !b.is_solid() || b.is_snow());
+        self.way.iter().position(|w| {
+            let up = p.y - w.y;
+            w.xz() == p.xz() && (0..=UP).contains(&up) && (up <= 1 || (1..=up).all(|y| is_loose(*w + IVec3::Y * y)))
+        })
     }
 
     fn is_near(&self, pos: Vec3, distance: f32) -> bool {
@@ -432,7 +439,7 @@ impl Sim {
         if animal.shares_den() && animal.home == animal.mother_home {
             way.truncate(cub_sleeps(way.len()));
         }
-        let Some(at) = self.animals.burrows[i].index(animal.pos) else {
+        let Some(at) = self.animals.burrows[i].index(&self.world, animal.pos) else {
             animal.asleep = false;
             animal.lost += TICK;
             let cave = self.animals.burrows[i].cave;
@@ -467,9 +474,12 @@ impl Sim {
         }
         let near = |b: &Burrow| b.is_near(animal.pos, b.way.len().max(LONGEST as usize) as f32 + 3.0);
         let mut inside = self.animals.burrows.iter().enumerate().filter(|(_, b)| near(b));
-        let (i, at) = inside.find_map(|(i, b)| Some((i, b.index(animal.pos).filter(|&at| at > 0)?)))?;
+        let (i, at) = inside.find_map(|(i, b)| Some((i, b.index(&self.world, animal.pos).filter(|&at| at > 0)?)))?;
         let way = &self.animals.burrows[i].way;
         let (from, to) = (way[at], way[at - 1]);
+        // And then on that way, instead of back in.
+        let out = (to - from).as_vec3();
+        (animal.heading, animal.until_turn) = (out.x.atan2(-out.z), 2.0);
         Some(self.go_through(animal, i, from, to, speed))
     }
 

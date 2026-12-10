@@ -94,3 +94,17 @@ fn the_young_are_saved() {
     let lives: Vec<_> = loaded.animals.all.iter().map(|a| a.life).collect();
     assert_eq!(lives, [MOTHER, YOUNG]);
 }
+
+#[test]
+fn the_young_do_not_twitch() {
+    let (mut sim, middle) = flat(12.0, true);
+    add(&mut sim, Kind::Deer, middle, Life { id: 1, ..Life::default() });
+    add(&mut sim, Kind::Deer, middle + Vec3::X * 8.0, Life { id: 2, age: 0.0, mother: 1, ..Life::default() });
+    let mut turned = 0.0;
+    for _ in 0..40 * 60 {
+        let before = sim.animals.all[1].yaw;
+        wait(&mut sim, 1.0 / 60.0);
+        turned += (sim.animals.all[1].yaw - before).abs();
+    }
+    assert!(turned < 60.0, "{turned}");
+}

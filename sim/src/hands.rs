@@ -332,6 +332,21 @@ impl Sim {
         None
     }
 
+    /// Take in hand what the block that's looked at is made with, or what it gives, if the player has any.
+    pub fn pick_block(&mut self) {
+        if self.death.is_some() || self.won || self.sleep.is_some() {
+            return;
+        }
+        let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
+        let same = match block.torch() {
+            Some(torch) => [if torch.lit { LIT_TORCH } else { TORCH }, TORCH],
+            None => [Item::Block(block.upright()); 2],
+        };
+        // Of what it may give, too: that's not the same everywhere.
+        let gives = drops(block, pos).into_iter().map(|d| d.0);
+        let _ = same.into_iter().chain(gives).any(|item| self.inventory.take_in_hand(item));
+    }
+
     pub(crate) fn use_hands(&mut self, input: &Input) {
         // Any click pulls out a fishing line, and does nothing else.
         if self.line.is_some() {
@@ -675,10 +690,11 @@ impl Sim {
                     return;
                 }
             }
-            if block.is_litter() && pressed {
+            let in_sight = self.world.buried(pos) < 8;
+            if block.is_litter() && pressed && in_sight {
                 return self.pick_up(pos);
             }
-            if let Some(eggs) = block.eggs() {
+            if let Some(eggs) = block.eggs().filter(|_| in_sight) {
                 // The nest stays.
                 if pressed && eggs > 0 {
                     self.block_noise(Sound::PickUp, block, pos);
@@ -700,7 +716,7 @@ impl Sim {
                 }
                 return;
             }
-            if pressed && block.is_picked() {
+            if pressed && block.is_picked() && in_sight {
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.gather(pos, block) {
@@ -1022,16 +1038,14 @@ impl Sim {
         let Some((target, at)) = self.target().and_then(|t| Some((t, self.world.at(t.pos)?))) else {
             return Vec::new();
         };
-        let opens = (at.toggled().is_some() || at.holds_things()) && self.world.buried(target.pos) < 8;
+        let picked = at.is_litter() || at.is_picked() || at.is_nest();
+        let in_sight = self.world.buried(target.pos) < 8;
         // It's used instead.
-        if opens
+        if (at.toggled().is_some() || at.holds_things() || picked) && in_sight
             || at == Block::Bellows
             || at.bed().is_some()
             || at.is_campfire()
             || at.torch().is_some()
-            || at.is_litter()
-            || at.is_picked()
-            || at.is_nest()
             || at.is_hive()
         {
             return Vec::new();
