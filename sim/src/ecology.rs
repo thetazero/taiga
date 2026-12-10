@@ -8,7 +8,7 @@ use crate::climate::{Season, WINTER, YEAR, season};
 use crate::fish;
 use crate::forage::{self, Plant};
 use crate::geese;
-use crate::generate::{self, TREE_CELL};
+use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
 use crate::lodges::Lodges;
 use crate::nests::{CLUTCH, HATCHES, Nest, SPOILS};
@@ -76,7 +76,7 @@ const LEAVES: f32 = 0.1;
 const HEALS: f32 = 0.5;
 
 /// With how few berries left in an area an animal finds only half of what it could.
-const FEW_BERRIES: f32 = 20.0;
+const FEW_BERRIES: f32 = 5.0;
 /// A bear hunts when it's this much less fat than it usually is.
 const CRAVES: f32 = 0.1;
 /// How fat bears usually are on a day of the year. That's their food: it lasts them through winter.
@@ -299,11 +299,10 @@ impl Area {
         for plant in some(8).filter_map(|(x, z)| forage::grows(land, x, z)) {
             plants[plant as usize].grow += 64.0;
         }
-        let patches = some(8).filter(|&(x, z)| {
-            let (_, ground) = land.top(x, z);
-            !land.is_wet(x, z) && land.terrain.has_berries(x, z, ground)
-        });
-        plants[Plant::Berries as usize].grow = 64.0 * patches.count() as f32 * generate::BERRY_SHARE;
+        // Patches of them are small.
+        let berries = some(4).filter(|&(x, z)| !land.is_wet(x, z));
+        let berries = berries.map(|(x, z)| land.terrain.berries(x, z, land.top(x, z).1));
+        plants[Plant::Berries as usize].grow = 16.0 * berries.sum::<f32>();
         let cell = |v: i32| v.div_euclid(TREE_CELL);
         let trees = 4 * some(8).filter(|&(x, z)| forage::tree(land, cell(x), cell(z)).is_some()).count();
         let water = 64 * some(8).filter(|&(x, z)| fish::is_deep(land, x, z)).count();

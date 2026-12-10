@@ -45,7 +45,7 @@ impl Plant {
 
     /// How much one feeds. A hare needs a bit less than 1 a day.
     pub(crate) fn feeds(self) -> f32 {
-        if self == Plant::Berries { 0.12 } else { 0.08 }
+        if self == Plant::Berries { 0.48 } else { 0.08 }
     }
 
     /// How many warm days it takes to grow back.
@@ -78,8 +78,8 @@ fn has_bark(tree: &Tree) -> bool {
 const FINDS: f32 = 8.0;
 const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best.
-const FINDS_BERRIES: f32 = 16.0;
-const FINDS_BERRIES_UP: f32 = 4.0;
+const FINDS_BERRIES: f32 = 22.0;
+const FINDS_BERRIES_UP: f32 = 5.0;
 /// How many chunks are brought up to date at a time.
 const CHUNKS_AT_A_TIME: usize = 2;
 

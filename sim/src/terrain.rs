@@ -19,8 +19,8 @@ pub(crate) trait Terrain: Send + Sync {
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree>;
     /// What grows or lies in a column, given the top of the ground, and whether that's on a slope.
     fn plant(&self, x: i32, z: i32, top: (Block, i32), slopes: bool) -> Option<Block>;
-    /// Whether a column is in a patch of berries, given the top of the ground.
-    fn has_berries(&self, x: i32, z: i32, ground: Block) -> bool;
+    /// How likely a column has a berry bush, given the top of the ground.
+    fn berries(&self, x: i32, z: i32, ground: Block) -> f32;
     /// The caves that may reach into a square, given its lowest corner and its width.
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>>;
     /// The springs in the basins around a column, the nearest first.
@@ -67,8 +67,8 @@ impl Terrain for Generated {
         generate::plant(self.0, x, z, top, slopes)
     }
 
-    fn has_berries(&self, x: i32, z: i32, ground: Block) -> bool {
-        generate::has_berries(self.0, x, z, ground)
+    fn berries(&self, x: i32, z: i32, ground: Block) -> f32 {
+        generate::berries(self.0, x, z, ground)
     }
 
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
