@@ -201,7 +201,8 @@ impl Sim {
         if !self.player.on_ground && !in_water {
             return;
         }
-        let Some(material) = Material::underfoot(&self.world, at) else { return };
+        let aboard = self.player.aboard.then_some(Material::Wood);
+        let Some(material) = aboard.or_else(|| Material::underfoot(&self.world, at)) else { return };
         if falling > HEARD_FALL && !in_water {
             self.stride = 0.0;
             return self.make_noise(Sound::Land(material), at);

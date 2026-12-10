@@ -267,6 +267,7 @@ impl Sim {
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
         self.player.load = self.inventory.load();
         self.player.tick(&self.world, input);
+        self.step_into_boat(input);
         self.tick_sleds();
         self.tick_boats(input);
         self.since_hurt += TICK;

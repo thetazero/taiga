@@ -211,8 +211,8 @@ pub fn paint(
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
     } else if is_aiming {
         aim(&mut ui, sim, view_proj);
-        if let Some(text) = told.and_then(|told| told(sim)) {
-            temperature(&mut ui, &text);
+        if let Some(text) = told.and_then(|told| told(sim)).or_else(|| sim.boat_lacks()) {
+            beside_crosshair(&mut ui, &text);
         }
     }
     if let Screen::Map(map) = screen {
@@ -284,8 +284,8 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
     }
 }
 
-/// How warm what the crosshair is on is, beside it.
-fn temperature(ui: &mut Painter, text: &str) {
+/// Something about what the crosshair is on.
+fn beside_crosshair(ui: &mut Painter, text: &str) {
     let at = (ui.size / 2.0).floor() + Vec2::new(14.0, -4.0);
     ui.boxed(at - 4.0, Vec2::new(text.chars().count() as f32 * LETTER + 8.0, LETTER + 8.0), None, SHADE);
     ui.text(at.x, at.y, text, WHITE);
