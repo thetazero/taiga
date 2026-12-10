@@ -86,7 +86,7 @@ impl Sim {
         bird.until_meal -= TICK;
         // The young are fed by their mother.
         let hungry = would_hunt(bird.kind, bird.food, self.time) && !bird.is_young();
-        let hunts = hungry && bird.until_meal <= 0.0 && bird.fear <= 0.0;
+        let hunts = hungry && bird.until_meal <= 0.0 && bird.fear <= 0.0 && !self.hides(bird);
         let quarry = if hunts { self.quarry(bird, prey) } else { None };
         let Some((i, at)) = quarry else {
             self.tick_bird(bird, noise, feared);

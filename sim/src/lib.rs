@@ -387,6 +387,11 @@ impl Sim {
         self.weather().at(self.player.pos).storm
     }
 
+    /// How much worse than the mildest storms it is there, 0 to 1.
+    pub fn severity(&self) -> f32 {
+        self.weather().at(self.player.pos).severity
+    }
+
     /// For drawing while time stands still.
     pub fn hold_still(&mut self) {
         self.player.previous_pos = self.player.pos;

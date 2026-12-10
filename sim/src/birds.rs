@@ -371,7 +371,7 @@ impl Sim {
         {
             return;
         }
-        let tired = bird.food > RESTLESS && bird.kind.sleeps(self.hour(), bird.habit);
+        let tired = bird.food > RESTLESS && self.rests(bird);
         if !under_snow && wolf.is_none() && !heard && self.tick_nesting(bird, tired) {
             return;
         }
@@ -440,7 +440,7 @@ impl Sim {
             return;
         }
         let every = SONG_EVERY.0 + (SONG_EVERY.1 - SONG_EVERY.0) * winter;
-        if self.animals.voices.next() < TICK / every {
+        if self.animals.voices.next() < TICK / every && !self.is_hushed(bird) {
             bird.until_voice = SONG_GAP;
             self.make_noise(Sound::Song, bird.pos + Vec3::Y * 0.3);
         }
@@ -458,7 +458,9 @@ impl Sim {
         };
         if bird.until_voice <= 0.0 {
             bird.until_voice = self.animals.voices.between(least, most);
-            self.make_noise(sound, bird.pos);
+            if !self.is_hushed(bird) {
+                self.make_noise(sound, bird.pos);
+            }
         }
     }
 
