@@ -3,17 +3,21 @@
 use crate::light::Lights;
 use crate::mesh::Vertex;
 use glam::{IVec3, Vec3};
-use taiga_sim::heat::{Room, lets_air_by};
+use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
 use taiga_sim::{Block, Sim, TICK};
 
 /// Seconds between puffs from a fire, and how fast they go, in blocks per second.
-const EVERY: f64 = 0.16;
+const EVERY: f64 = 0.12;
 const SPEED: f32 = 1.3;
 /// How far they go before they're seen, which is above the flames, in blocks.
 const UNSEEN: f32 = 0.6;
 /// How far they go outdoors before they're gone, in blocks.
 const RISE: i32 = 12;
+/// How many cells outdoors are searched for a way up.
+const SEARCHED: usize = 600;
+/// How far from the end of their way they start to fade, in blocks.
+const FADE: f32 = 7.0;
 /// How far off smoke is drawn, in blocks.
 const SEEN: f32 = 160.0;
 /// Puffs in each block of air that's full of it.
@@ -38,10 +42,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     }
     let seen = |r: &&Room| r.cells.iter().any(|p| p.as_vec3().distance(eye) < SEEN);
     for room in sim.heat.rooms().iter().filter(seen) {
-        let thickness = room.smoke();
-        for p in &room.cells {
-            let thick = thickness[&p.y];
-            for i in 0..if thick > 0.0 { IN_CELL } else { 0 } {
+        for (p, thick) in room.smoke() {
+            for i in 0..IN_CELL {
                 let random = |n: i32| hash01(n as u32, p.x * 31 + p.z, p.y * IN_CELL + i);
                 let sway = |n: i32| 0.25 * (time as f32 % 1000.0 * (0.3 + 0.3 * random(n)) + 7.0 * random(n + 3)).sin();
                 let at = Vec3::new(random(0), random(1), random(2)) * 0.6 + 0.2;
@@ -69,34 +71,25 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     puffs.into_iter().flat_map(vertex).collect()
 }
 
-/// The way that smoke from a fire goes, from one point to the next.
+/// The way that smoke from a fire goes, from one point to the next. It never goes through anything.
 fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     let middle = |p: IVec3| p.as_vec3() + 0.5;
     let is_free = |p: IVec3| sim.world.at(p).is_some_and(lets_air_by);
-    let mut path = vec![middle(fire)];
-    let mut out = fire;
-    if let Some(room) = sim.heat.room_at(fire) {
-        // Up to the roof, and on to where it gets out.
-        let mut top = fire;
-        while room.cells.contains(&(top + IVec3::Y)) {
-            top.y += 1;
-        }
-        path.push(middle(top));
-        let Some((hole, side)) = room.outlet() else { return path };
-        if room.holes.iter().any(|&(p, side)| p == top && side == IVec3::Y) {
-            out = top;
-        } else {
-            path.extend([middle(hole), middle(hole + side)]);
-            out = hole + side;
-        }
+    let (mut way, gets_out) = sim.heat.room_at(fire).map_or((vec![fire], true), |room| room.smoke_way(fire));
+    if !gets_out {
+        return way.into_iter().map(middle).collect();
     }
-    let free = (1..=RISE).take_while(|&y| is_free(out + IVec3::Y * y)).count() as f32;
+    let out = way.pop().unwrap_or(fire);
+    let outdoors = spread(out, is_free, |p| p.y >= out.y + RISE, SEARCHED);
+    match outdoors.out {
+        Some(top) => way.extend(outdoors.way_to(top)),
+        None => way.extend((0..=RISE).map(|y| out + IVec3::Y * y).take_while(|&p| p == out || is_free(p))),
+    }
+    // The wind takes it once nothing's in the way any more, and it's above what's around.
+    let rises = way.windows(2).rev().take_while(|w| w[1] - w[0] == IVec3::Y).count();
+    let calm = way.len() - 1 - rises.saturating_sub(2);
     let wind = Vec3::new(0.25, 0.0, 0.06) * (1.0 + 4.0 * sim.storm());
-    // Above what's around before the wind takes it.
-    let calm = free.min(2.0);
-    path.push(middle(out) + Vec3::Y * calm);
-    path.push(middle(out) + Vec3::Y * free + wind * (free - calm));
-    path
+    way.iter().enumerate().map(|(i, &p)| middle(p) + wind * i.saturating_sub(calm) as f32).collect()
 }
 
 /// The puffs along a path, which are as thick as `thick`, 0 to 1.
@@ -119,10 +112,11 @@ fn rise(path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs: &mut Vec<Puff>
             left -= step;
         }
         let random = |n: u32| hash01(n, born as i64 as i32, fire.x * 31 + fire.z) - 0.5;
-        let size = 0.1 + 0.05 * went;
+        let size = 0.17 + 0.05 * went;
         let spread = (0.25 + 0.06 * went).min(0.8);
         pos += Vec3::new(random(0), random(1), random(2)) * spread;
-        let alpha = 0.6 * thick * ((went - UNSEEN) * 2.0).clamp(0.0, 1.0) * (1.0 - went / length).min(0.5) * 2.0;
+        let fade = ((length - went) / FADE.min(length / 2.0)).min(1.0);
+        let alpha = 0.9 * thick * ((went - UNSEEN) * 2.0).clamp(0.0, 1.0) * fade;
         puffs.push(Puff { pos, size, alpha });
     }
 }
