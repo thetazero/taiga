@@ -2,7 +2,8 @@
 
 use crate::DAY;
 use crate::generate::WATER_LEVEL;
-use crate::noise::{hash01, noise, smoothstep};
+use crate::noise::{hash01, noise, noise_around, smoothstep};
+use crate::torus::AROUND;
 use glam::Vec3;
 
 pub const YEAR: f64 = 16.0 * DAY;
@@ -10,6 +11,35 @@ pub const AUTUMN: f64 = 3.0 * DAY;
 pub const WINTER: f64 = 6.0 * DAY;
 /// Winter ends in the morning.
 pub const SPRING: f64 = (12.0 + 8.0 / 24.0) * DAY;
+
+/// How much warmer it is at the far south than where the player starts, and colder at the far north, in degrees.
+const SOUTH_WARMER: f32 = 22.0;
+const NORTH_COLDER: f32 = 18.0;
+/// How sharply the climate turns back there, 0 to 1.
+const TURNS: f32 = 0.98;
+
+/// How far north or south a place is, by its z: from -1 in the far north, over 0 where the player starts, to 1 in the far
+/// south. Past those it turns back, so it's 0 again halfway around the world.
+pub fn latitude(z: f32) -> f32 {
+    // Steadily, but for the ends.
+    (TURNS * (z / AROUND as f32 * std::f32::consts::TAU).sin()).asin() / TURNS.asin()
+}
+
+/// How much warmer it is there, in degrees.
+fn latitude_warmth(z: f32) -> f32 {
+    let latitude = latitude(z);
+    latitude * if latitude > 0.0 { SOUTH_WARMER } else { NORTH_COLDER }
+}
+
+/// How much of a winter there is at a place, 0 to 1. In the south, leaves don't fall.
+fn wintry(z: f32) -> f32 {
+    smoothstep(0.75, 0.45, latitude(z))
+}
+
+/// Whether plants die back in winter at a place.
+pub(crate) fn withers(z: f32) -> bool {
+    wintry(z) > 0.5
+}
 
 /// How wet it is on average.
 const WET: f32 = 0.1;
@@ -38,7 +68,7 @@ const CLEAR: f32 = 0.0;
 const OVERCAST: f32 = 0.15;
 const POURING: f32 = 0.45;
 const STORMY: [f32; 2] = [0.35, 0.45];
-/// How cold a storm needs it to be to start, and to be at its worst.
+/// How cold a storm needs it to be where the player starts for it to start, and to be at its worst.
 const STORM_COLD: [f32; 2] = [-7.0, -10.0];
 /// How much of the difference between day and night is left when it's overcast.
 const OVERCAST_SWING: f32 = 0.15;
@@ -106,16 +136,16 @@ pub fn is_night(time: f64) -> bool {
     !(6.0 + 2.5 * winter..20.0 - 2.5 * winter).contains(&hour)
 }
 
-/// How much leaves have turned, 0 to 1.
-pub fn leaf_turn(time: f64) -> f32 {
+/// How much leaves have turned at a z, 0 to 1.
+pub fn leaf_turn(time: f64, z: f32) -> f32 {
     let day = day_of_year(time);
-    smoothstep(2.2, 4.5, day) - smoothstep(12.4, 14.0, day)
+    (smoothstep(2.2, 4.5, day) - smoothstep(12.4, 14.0, day)) * wintry(z)
 }
 
-/// How much of their leaves birches and larches have dropped, 0 to 1.
-pub fn bareness(time: f64) -> f32 {
+/// How much of their leaves birches and larches have dropped at a z, 0 to 1.
+pub fn bareness(time: f64, z: f32) -> f32 {
     let day = day_of_year(time);
-    smoothstep(4.5, 6.0, day) - smoothstep(12.8, 14.0, day)
+    (smoothstep(4.5, 6.0, day) - smoothstep(12.8, 14.0, day)) * wintry(z)
 }
 
 /// The weather of the whole world at a time. `at` is what it's like in one place.
@@ -163,28 +193,32 @@ impl Weather {
 
     pub fn at(&self, p: Vec3) -> Local {
         // It comes with the wind, along x.
-        let x = ((f64::from(p.x) - self.time * DRIFT) / LOCAL) as f32;
-        let z = (f64::from(p.z) / LOCAL) as f32;
-        let wet = LOCAL_WET * noise(self.seed ^ 0x570A, x, z);
-        let warmth = LOCAL_WARMTH * noise(self.seed ^ 0x570B, x, z);
-        self.with(wet, warmth - altitude_chill(p.y))
+        let around = f64::from(AROUND);
+        let x = ((f64::from(p.x) - self.time * DRIFT).rem_euclid(around) / LOCAL) as f32;
+        let z = (f64::from(p.z).rem_euclid(around) / LOCAL) as f32;
+        let noise = |salt: u32| noise_around(self.seed ^ salt, x, z, AROUND / LOCAL as i32);
+        let (wet, warmth) = (LOCAL_WET * noise(0x570A), LOCAL_WARMTH * noise(0x570B));
+        self.with(wet, warmth - altitude_chill(p.y), latitude_warmth(p.z))
     }
 
-    /// What it's like in most places, in the lowlands.
-    pub fn typical(&self) -> Local {
-        self.with(0.0, 0.0)
+    /// What it's like in most places at a z, in the lowlands.
+    pub fn typical(&self, z: f32) -> Local {
+        self.with(0.0, 0.0, latitude_warmth(z))
     }
 
-    fn with(&self, wetter: f32, warmer: f32) -> Local {
+    /// Storms are the same at any latitude: they need it to be cold for there.
+    fn with(&self, wetter: f32, warmer: f32, latitude: f32) -> Local {
         let (wet, warmer) = (self.wet + wetter, self.warmth + warmer);
         // From -1 at 3:00 to 1 at 15:00.
         let sun = ((self.time.rem_euclid(DAY) / DAY - 15.0 / 24.0) as f32 * std::f32::consts::TAU).cos();
         // Clouds keep out the sun, and keep in the warmth.
         let clouds = smoothstep(CLEAR, OVERCAST, wet);
         let still = self.mean + self.swing * sun * (1.0 - (1.0 - OVERCAST_SWING) * clouds) + warmer;
+        let cold = smoothstep(STORM_COLD[0], STORM_COLD[1], still);
+        let still = still + latitude;
         let precipitation = smoothstep(OVERCAST, POURING, wet);
         let snowfall = precipitation * smoothstep(0.0, -ALL_SNOW, still);
-        let storm = smoothstep(STORMY[0], STORMY[1], wet) * smoothstep(STORM_COLD[0], STORM_COLD[1], still);
+        let storm = smoothstep(STORMY[0], STORMY[1], wet) * cold;
         Local {
             temperature: still - WIND_CHILL * storm,
             clouds,

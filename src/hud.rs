@@ -14,7 +14,7 @@ use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
     ALL_SLOTS, Block, CHEST_FROM, CHEST_HOLDS, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, HOTBAR, Inventory, Item, OFF_HAND,
-    ON_CURSOR, SLOTS, Sim,
+    ON_CURSOR, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -30,6 +30,8 @@ pub struct Vertex {
 /// The shader knows this too.
 const OUTLINE: u8 = 2;
 const MAP: u8 = 3;
+/// Marks what's only the shape of its texture, in one color.
+const SHAPE: u8 = 4;
 
 /// What the player has open.
 pub enum Screen {
@@ -69,6 +71,9 @@ pub const SHADE: Color = [10, 14, 18, 165];
 
 /// How long it takes a sleeper's eyes to fall shut, in seconds of the game, which go by fast.
 const SHUT: f32 = 24.0;
+
+/// How long being hurt shows, in seconds.
+const PAIN: f32 = 0.6;
 
 pub const LETTER: f32 = 8.0;
 
@@ -223,10 +228,9 @@ pub fn paint(
     if let Screen::Map(map) = screen {
         map::paint(&mut ui, sim, &layout, map);
     }
-    // A flash of red where a wolf bit.
-    let pain = (1.0 - sim.since_hurt / 0.5).max(0.0);
+    let pain = (1.0 - sim.since_hurt / PAIN).max(0.0);
     if pain > 0.0 && sim.death.is_none() {
-        ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [150, 0, 0, (pain * 110.0) as u8]);
+        red_edges(&mut ui, pain);
     }
     // With what's being dragged where it would go.
     let moved = open.map(|open| {
@@ -234,7 +238,8 @@ pub fn paint(
         open.clicks.preview(&now).unwrap_or(now)
     });
     let seen = moved.as_ref().unwrap_or(&sim.inventory);
-    vitals(&mut ui, sim);
+    vitals(&mut ui, sim, pain);
+    pelts(&mut ui, sim);
     time_and_air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if !matches!(screen, Screen::Map(_)) {
@@ -419,7 +424,46 @@ fn edge(ui: &mut Painter, a: Vec3, b: Vec3, view_proj: &Mat4) {
     }
 }
 
-fn vitals(ui: &mut Painter, sim: &Sim) {
+/// The edges of the screen turn red when the player is hurt, 0 to 1. The middle stays clear.
+fn red_edges(ui: &mut Painter, pain: f32) {
+    let (size, deep) = (ui.size, ui.size.y * 0.16);
+    let outer = [Vec2::ZERO, Vec2::new(size.x, 0.0), size, Vec2::new(0.0, size.y)];
+    let inner = outer.map(|p| p.clamp(Vec2::splat(deep), size - deep));
+    for i in 0..4 {
+        let next = (i + 1) % 4;
+        ui.quad([outer[i], outer[next], inner[next], inner[i]], None, [150, 0, 0, (pain * 100.0) as u8]);
+        let first = ui.out.len() - 2;
+        ui.out[first..].iter_mut().for_each(|vertex| vertex.color[3] = 0);
+    }
+}
+
+/// How much the player's clothes insulate: a row of pelts above the vitals, which the best clothes fill.
+fn pelts(ui: &mut Painter, sim: &Sim) {
+    let count = 9;
+    let filled = sim.inventory.insulation() * count as f32;
+    let top = ui.size.y - 80.0;
+    ui.rect(6.0, top, 136.0, 16.0, SHADE);
+    for i in 0..count {
+        let at = Vec2::new(11.0 + i as f32 * 14.0, top + 2.0);
+        pelt(ui, at, 16, SHAPE, [72, 77, 82, 255]);
+        // In whole pixels of the picture, which has 8.
+        let part = ((filled - i as f32).clamp(0.0, 1.0) * 8.0).round() as u8 * 2;
+        pelt(ui, at, part, 1, WHITE);
+    }
+}
+
+/// The left of a pelt, of 16 parts.
+fn pelt(ui: &mut Painter, at: Vec2, parts: u8, kind: u8, color: Color) {
+    let size = 12.0;
+    let layer = crate::textures::icon(Item::Leather);
+    ui.boxed(at, Vec2::new(size * f32::from(parts) / 16.0, size), Some(layer), color);
+    let first = ui.out.len() - 4;
+    for vertex in &mut ui.out[first..] {
+        (vertex.tex[0], vertex.tex[3]) = (vertex.tex[0].min(parts), kind);
+    }
+}
+
+fn vitals(ui: &mut Painter, sim: &Sim, pain: f32) {
     let v = sim.vitals;
     let bars = [("Health", v.health, RED), ("Warmth", v.warmth, ORANGE), ("Food", v.food, GREEN)];
     let top = ui.size.y - 59.0;
@@ -430,6 +474,8 @@ fn vitals(ui: &mut Painter, sim: &Sim) {
         ui.rect(66.0, y, 70.0, 8.0, [0, 0, 0, 160]);
         ui.rect(66.0, y, (70.0 * value / 100.0).ceil(), 8.0, color);
     }
+    // Health flashes when it's lost.
+    ui.rect(66.0, top, (70.0 * v.health / 100.0).ceil(), 8.0, [255, 255, 255, (pain * 200.0) as u8]);
     weight(ui, sim, top + bars.len() as f32 * 13.0);
 }
 
@@ -450,16 +496,25 @@ fn weight(ui: &mut Painter, sim: &Sim, y: f32) {
     ui.rect(left + notch, y - 1.0, 1.0, 10.0, WHITE);
 }
 
-/// The time of day, and how warm the air around the player is, in the top right corner.
+/// The season and the day, the time of day, and how warm the air around the player is, in the top right corner.
 fn time_and_air(ui: &mut Painter, sim: &Sim) {
     // To ten minutes, which take a few seconds: single ones would flicker by.
     let tens = (sim.hour() * 6.0) as u32 % (24 * 6);
     // A whole number, so that it's never -0.
-    let text = format!("{:02}:{}0  {}°C", tens / 6, tens % 6, sim.heat.air().round() as i32);
-    let width = text.chars().count() as f32 * LETTER;
-    let x = ui.size.x - width - 11.0;
-    ui.rect(x - 5.0, 6.0, width + 10.0, 18.0, SHADE);
-    ui.text(x, 11.0, &text, WHITE);
+    let time = format!("{:02}:{}0  {}°C", tens / 6, tens % 6, sim.heat.air().round() as i32);
+    let season = match sim.season() {
+        Season::LateSummer => "Late summer",
+        Season::Autumn => "Autumn",
+        Season::Winter => "Winter",
+        Season::Spring => "Spring",
+    };
+    let lines = [format!("{season}  Day {}", sim.day()), time];
+    let width = |line: &String| line.chars().count() as f32 * LETTER;
+    let widest = lines.iter().map(width).fold(0.0, f32::max);
+    ui.rect(ui.size.x - widest - 16.0, 6.0, widest + 10.0, 31.0, SHADE);
+    for (i, line) in lines.iter().enumerate() {
+        ui.text(ui.size.x - width(line) - 11.0, 11.0 + i as f32 * 13.0, line, WHITE);
+    }
 }
 
 /// A slot and the gap after it.

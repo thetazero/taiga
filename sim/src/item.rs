@@ -564,7 +564,7 @@ impl Inventory {
     }
 
     /// Returns whether there's something in the slot that wears.
-    pub(crate) fn set_worn_in(&mut self, slot: usize, uses: u32) -> bool {
+    pub fn set_worn_in(&mut self, slot: usize, uses: u32) -> bool {
         let durability = self.slots.get(slot).copied().flatten().and_then(|s| s.0.durability());
         if let Some(durability) = durability {
             self.worn[slot] = uses.min(durability - 1);
@@ -900,15 +900,23 @@ impl Inventory {
         1.0 - self.slots[CLOTHES_FROM..ALL_SLOTS].iter().flatten().map(|s| s.0.insulates()).sum::<f32>()
     }
 
-    /// Wear what's worn for a second. What that wears out is gone.
-    pub(crate) fn wear_clothes(&mut self) {
+    /// How much what's worn insulates, compared to the best clothes, 0 to 1.
+    pub fn insulation(&self) -> f32 {
+        (1.0 - self.heat_lost()) / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
+    }
+
+    /// Wear what's worn for a second. What that wears out is gone. Returns whether anything is.
+    pub(crate) fn wear_clothes(&mut self) -> bool {
+        let mut tore = false;
         for i in CLOTHES_FROM..ALL_SLOTS {
             let Some(durability) = self.slots[i].and_then(|s| s.0.durability()) else { continue };
             self.worn[i] += 1;
             if self.worn[i] >= durability {
                 (self.slots[i], self.worn[i]) = (None, 0);
+                tore = true;
             }
         }
+        tore
     }
 
     /// Forget how often the tool that's being used has been, because it's going elsewhere. Returns it.

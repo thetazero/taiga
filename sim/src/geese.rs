@@ -2,9 +2,9 @@
 
 use crate::animals::{Animal, FEARS_WOLF, Kind, RESTLESS};
 use crate::birds::Flight;
-use crate::climate::YEAR;
+use crate::climate::{YEAR, latitude};
 use crate::ecology::Roamer;
-use crate::noise::hash01;
+use crate::noise::place_hash01;
 use crate::{DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::BTreeMap;
@@ -20,6 +20,8 @@ const PASS_NORTH: (f64, f64) = (13.2, 15.2);
 const SETS_OFF: (f64, f64) = (0.35, 0.7);
 /// Those in a square this wide leave together, in blocks.
 const TOGETHER: f32 = 128.0;
+/// From this `latitude` on, they stay for the winter.
+const WARM: f32 = 0.65;
 /// About how many seconds it is from one that flies by to the next, and how many geese those have.
 const PASSES: f32 = 130.0;
 const PASSING: (f32, f32) = (7.0, 15.0);
@@ -76,11 +78,19 @@ fn square(p: Vec2) -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// Whether those that live here stay all year: that's where others fly to.
+pub(crate) fn winters_here(p: Vec2) -> bool {
+    latitude(p.y) > WARM
+}
+
 /// Whether those that live here have left.
 pub(crate) fn have_left(seed: u32, p: Vec2, time: f64) -> bool {
+    if winters_here(p) {
+        return false;
+    }
     let (x, z) = square(p);
     let year = time.div_euclid(YEAR) as u32;
-    let when = f64::from(hash01(seed ^ 0x6005E ^ year, x, z));
+    let when = f64::from(place_hash01(seed ^ 0x6005E ^ year, x * TOGETHER as i32, z * TOGETHER as i32));
     let when = LEAVE.0 + when * (LEAVE.1 - LEAVE.0);
     let when = when.floor() + SETS_OFF.0 + when.fract() * (SETS_OFF.1 - SETS_OFF.0);
     (when..RETURN.0).contains(&day_of_year(time))

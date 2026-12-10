@@ -9,7 +9,8 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::terrain::{Generated, Terrain};
-use glam::{IVec3, Vec2, Vec3Swizzles};
+use crate::torus::{laps, wrap_cell, wrap_chunk};
+use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
 
@@ -28,6 +29,7 @@ pub struct Land {
     kept: RwLock<Kept>,
 }
 
+/// All of it by where it is in the middle of the world: see `torus`.
 #[derive(Default)]
 struct Kept {
     /// As they were generated, packed.
@@ -39,7 +41,7 @@ struct Kept {
     /// The ways into caves.
     dens: Vec<Vec<IVec3>>,
     surveys: HashMap<ChunkPos, Arc<Survey>>,
-    /// Chunks that no longer look like they did from afar, oldest first.
+    /// Chunks that no longer look like they did from afar, oldest first. These are where they were said to be.
     edits: Vec<ChunkPos>,
 }
 
@@ -57,14 +59,14 @@ struct Column {
 
 /// What a chunk is like now.
 #[derive(Clone, PartialEq)]
-pub(crate) struct Survey {
+struct Survey {
     columns: Vec<Column>,
     /// The trees that grew there, and whether they still stand.
     trees: Vec<(Tree, bool)>,
     /// Those that have grown since.
     grown: Vec<Tree>,
     /// Where springs were.
-    pub springs: Vec<(IVec3, Block)>,
+    springs: Vec<(IVec3, Block)>,
 }
 
 /// Whether a block shows from afar as land, or as something built.
@@ -230,6 +232,12 @@ fn unpack(packed: &[u8]) -> Option<Chunk> {
     Some(Chunk::new(blocks, levels))
 }
 
+/// How far to move a column by whole laps around the world, to get it the closest to a point.
+fn laps_to(p: IVec2, to: Vec2) -> IVec2 {
+    let off = to.floor().as_ivec2() - p;
+    laps(off.x, off.y)
+}
+
 impl Land {
     pub fn new(seed: u32) -> Self {
         Self::on(seed, Box::new(Generated(seed)))
@@ -281,7 +289,8 @@ impl Land {
             let Some((x, z, len)) = header() else { break };
             let Some(packed) = read.bytes(len as usize) else { break };
             end = file.len() - read.0.len();
-            let pos = ChunkPos::new(x, z);
+            // Those of older worlds may be anywhere.
+            let pos = wrap_chunk(ChunkPos::new(x, z));
             kept.dens.extend(Reader(packed).dens().ok_or("it's damaged")?);
             if kept.chunks.insert(pos, packed.into()).is_none() {
                 kept.order.push(pos);
@@ -319,6 +328,7 @@ impl Land {
     }
 
     fn store(&self, pos: ChunkPos, chunk: &Chunk, dens: Vec<Vec<IVec3>>) {
+        let pos = wrap_chunk(pos);
         let packed = pack(chunk, &dens);
         let survey = Arc::new(Survey::new(pos, chunk));
         let kept = &mut *self.kept.write().unwrap();
@@ -332,6 +342,7 @@ impl Land {
     }
 
     fn kept_chunk(&self, pos: ChunkPos) -> Option<Chunk> {
+        let pos = wrap_chunk(pos);
         let packed = self.kept.read().unwrap().chunks.get(&pos).cloned()?;
         // If it can't be read, it's as good as gone.
         unpack(&packed)
@@ -339,6 +350,7 @@ impl Land {
 
     /// Whether a chunk has been generated.
     pub fn has(&self, pos: ChunkPos) -> bool {
+        let pos = wrap_chunk(pos);
         self.kept.read().unwrap().chunks.contains_key(&pos)
     }
 
@@ -355,6 +367,7 @@ impl Land {
     }
 
     fn make_blocks(&self, pos: ChunkPos) -> Chunk {
+        let pos = wrap_chunk(pos);
         if let Some(chunk) = self.kept_chunk(pos) {
             // It's quicker here than where it's needed.
             if !self.kept.read().unwrap().surveys.contains_key(&pos) {
@@ -370,13 +383,15 @@ impl Land {
     }
 
     fn add_survey(&self, pos: ChunkPos, chunk: &Chunk) -> Arc<Survey> {
+        let pos = wrap_chunk(pos);
         let survey = Arc::new(Survey::new(pos, chunk));
         // Not instead of one of what it's like now.
         self.kept.write().unwrap().surveys.entry(pos).or_insert(survey).clone()
     }
 
-    /// What a chunk is like now, if it's been generated.
-    pub(crate) fn survey(&self, pos: ChunkPos) -> Option<Arc<Survey>> {
+    /// What a chunk is like now, if it's been generated. What's in it is in the middle of the world.
+    fn survey(&self, pos: ChunkPos) -> Option<Arc<Survey>> {
+        let pos = wrap_chunk(pos);
         {
             let kept = self.kept.read().unwrap();
             if let Some(survey) = kept.surveys.get(&pos) {
@@ -396,10 +411,12 @@ impl Land {
         is_placed: impl Fn(i32, i32, i32) -> bool,
     ) {
         let Some(before) = self.survey(pos) else { return };
+        let laps = laps(pos.x * SIZE, pos.z * SIZE);
+        let grown = grown.into_iter().map(|t| t.moved(-laps)).collect();
         let now = before.changed(chunk, grown, is_placed);
         if now != *before {
             let kept = &mut *self.kept.write().unwrap();
-            kept.surveys.insert(pos, Arc::new(now));
+            kept.surveys.insert(wrap_chunk(pos), Arc::new(now));
             kept.edits.push(pos);
         }
     }
@@ -438,6 +455,8 @@ impl Land {
     }
 
     fn tree_if(&self, cell_x: i32, cell_z: i32, stands: bool) -> Option<Tree> {
+        let laps = laps(cell_x * TREE_CELL, cell_z * TREE_CELL);
+        let (cell_x, cell_z) = (wrap_cell(cell_x, TREE_CELL), wrap_cell(cell_z, TREE_CELL));
         let cell = |v: i32| v.div_euclid(TREE_CELL);
         match self.survey(ChunkPos::of_block(cell_x * TREE_CELL, cell_z * TREE_CELL)) {
             Some(survey) => {
@@ -447,6 +466,7 @@ impl Land {
             }
             None => self.terrain.tree(cell_x, cell_z),
         }
+        .map(|tree| tree.moved(laps))
     }
 
     /// The tree that stands in a tree cell, if there is one.
@@ -461,7 +481,15 @@ impl Land {
 
     /// All the trees that were generated in a chunk, if it's been made.
     pub(crate) fn generated_trees(&self, pos: ChunkPos) -> Vec<Tree> {
-        self.survey(pos).map_or_else(Vec::new, |s| s.trees.iter().map(|t| t.0).collect())
+        let laps = laps(pos.x * SIZE, pos.z * SIZE);
+        self.survey(pos).map_or_else(Vec::new, |s| s.trees.iter().map(|t| t.0.moved(laps)).collect())
+    }
+
+    /// Where springs were generated in a chunk, if it's been made.
+    pub(crate) fn springs(&self, pos: ChunkPos) -> Vec<(IVec3, Block)> {
+        let laps = laps(pos.x * SIZE, pos.z * SIZE);
+        let moved = |&(p, block): &(IVec3, Block)| (p + IVec3::new(laps.x, 0, laps.y), block);
+        self.survey(pos).map_or_else(Vec::new, |s| s.springs.iter().map(moved).collect())
     }
 
     /// Where a tree had leaves when it was generated, but for those that are more likely another tree's that stands.
@@ -511,8 +539,13 @@ impl Land {
         let far = |way: &Vec<IVec3>| way.last().map_or(f32::MAX, |p| p.as_vec3().xz().distance(at));
         let mut dens: Vec<_> = caves.iter().filter_map(|c| c.den()).filter(|way| far(way) < distance).collect();
         let kept = self.kept.read().unwrap();
-        dens.retain(|way| !kept.chunks.contains_key(&ChunkPos::of_block(way[0].x, way[0].z)));
-        dens.extend(kept.dens.iter().filter(|way| far(way) < distance).cloned());
+        dens.retain(|way| !kept.chunks.contains_key(&wrap_chunk(ChunkPos::of_block(way[0].x, way[0].z))));
+        let nearest = |way: &Vec<IVec3>| {
+            let first = way.first()?;
+            let by = laps_to(IVec2::new(first.x, first.z), at);
+            Some(way.iter().map(|p| p + IVec3::new(by.x, 0, by.y)).collect::<Vec<_>>())
+        };
+        dens.extend(kept.dens.iter().filter_map(nearest).filter(|way| far(way) < distance));
         dens.sort_by(|a, b| far(a).total_cmp(&far(b)));
         dens
     }

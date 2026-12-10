@@ -2,7 +2,7 @@
 
 use crate::common;
 use taiga_sim::{
-    ALL_SLOTS, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, RECIPES, SLOTS, Sim, vitals,
+    ALL_SLOTS, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, RECIPES, SLOTS, Sim, Sound, vitals,
 };
 
 fn dressed() -> Inventory {
@@ -156,4 +156,32 @@ fn clothes_wear_out_in_the_cold() {
     run(&mut sim, true);
     assert_eq!((sim.inventory.wears(Item::LeatherHat), sim.inventory.wears(Item::LeatherCoat)), (false, true));
     assert_eq!(sim.inventory.slots()[..SLOTS].iter().flatten().count(), 1);
+}
+
+#[test]
+fn clothes_are_heard_when_they_wear_out() {
+    let mut sim = common::new(1);
+    sim.animals.spawning = false;
+    sim.inventory = dressed();
+    sim.inventory.set_worn_in(CLOTHES_FROM + 1, Item::LeatherCoat.durability().unwrap() - 3);
+    let mut heard = 0;
+    for _ in 0..900 {
+        sim.vitals = Default::default();
+        let p = sim.player.pos.floor().as_ivec3();
+        (0..2).for_each(|y| {
+            sim.world.set(p + glam::IVec3::Y * y, taiga_sim::Block::Water);
+        });
+        sim.tick(&Input::default());
+        heard += sim.noises.iter().filter(|n| n.sound == Sound::Tear).count();
+    }
+    assert_eq!(heard, 1);
+    assert!(!sim.inventory.wears(Item::LeatherCoat));
+}
+
+#[test]
+fn insulation_is_full_in_furs() {
+    let close = |inventory: Inventory, to: f32| assert!((inventory.insulation() - to).abs() < 1e-4);
+    close(Inventory::default(), 0.0);
+    close(dressed(), 2.0 / 3.0);
+    close(dressed_in(FUR_CLOTHES), 1.0);
 }

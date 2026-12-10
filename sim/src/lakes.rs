@@ -6,8 +6,9 @@
 
 use crate::generate::{self, WATER_LEVEL};
 use crate::hash::HashMap;
-use crate::noise::{fractal, hash, hash01, smoothstep};
-use glam::Vec2;
+use crate::noise::{fractal, fractal_over, hash, hash01, smoothstep};
+use crate::torus::{laps, wrap_cell};
+use glam::{IVec2, Vec2};
 use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 use std::sync::{Arc, Mutex};
@@ -19,9 +20,9 @@ const AREAS: (f32, f32) = (450.0, 160_000.0);
 /// How much rarer bigger ones are: of those with twice the area, there are 2 to the power of this times fewer.
 const RARER: f32 = 0.8;
 /// How many there are in a square, on average, before those without room are left out.
-const COUNT: f32 = 20.0;
+const COUNT: f32 = 19.0;
 /// Width of the squares that they're scattered in, in blocks. It's not seen: they're anywhere in those.
-const SQUARE: f32 = 512.0;
+const SQUARE: f32 = 500.0;
 /// How much land there's at least between big lakes, and between smaller ones, in blocks.
 const BIG_APART: f32 = 85.0;
 const APART: f32 = 45.0;
@@ -43,6 +44,7 @@ struct Part {
     radii: [f32; 2],
 }
 
+#[derive(Clone)]
 struct Lake {
     middle: Vec2,
     parts: Vec<Part>,
@@ -69,7 +71,7 @@ impl Lake {
         let long = 1.0 + 3.0 * random().powf(1.5);
         let half = 0.8 * radius / long.sqrt();
         // Long ones mostly lie the same way as others around.
-        let lies = fractal(seed ^ 0x1A61, middle.x / 2600.0, middle.y / 2600.0, 2) * TAU;
+        let lies = fractal_over(seed ^ 0x1A61, middle.x, middle.y, 2600.0, 2) * TAU;
         let way = lies + (random() - 0.5) * 1.5;
         let mut parts = Vec::new();
         // Half of it each way from the middle, bending.
@@ -99,6 +101,14 @@ impl Lake {
         Self { middle, parts, extent, area, half, salt }
     }
 
+    /// The same one, from farther around the world.
+    fn moved(&self, by: Vec2) -> Self {
+        let mut lake = self.clone();
+        lake.middle += by;
+        lake.parts.iter_mut().flat_map(|p| &mut p.ends).for_each(|end| *end += by);
+        lake
+    }
+
     fn is_big(&self) -> bool {
         self.area >= BIG
     }
@@ -120,11 +130,13 @@ impl Lake {
             return smooth;
         }
         let scale = (self.half * 1.3).clamp(14.0, 150.0);
+        let p = p - self.middle;
         smooth + near * 0.75 * self.half * fractal(self.salt, p.x / scale, p.y / scale, 4)
     }
 }
 
 /// A smaller lake.
+#[derive(Clone)]
 struct Hollow {
     lake: Lake,
     /// The y of its surface.
@@ -132,6 +144,10 @@ struct Hollow {
 }
 
 impl Hollow {
+    fn moved(&self, by: Vec2) -> Self {
+        Self { lake: self.lake.moved(by), level: self.level }
+    }
+
     fn far(&self) -> f32 {
         self.lake.extent + self.lake.half * 0.5 + REACH
     }
@@ -150,6 +166,22 @@ impl Hollow {
         let lowest = self.level + 0.8 - 0.35 * (away - 10.0).max(0.0) - steeper;
         height.clamp(lowest, self.level + 1.2 + 0.35 * away + steeper)
     }
+}
+
+/// What `find` finds in one of the squares, which may be around the world.
+fn all_around<T>(
+    seed: u32,
+    (x, z): (i32, i32),
+    find: impl Fn(u32, i32, i32) -> Arc<Vec<Arc<T>>>,
+    moved: impl Fn(&T, Vec2) -> T,
+) -> Arc<Vec<Arc<T>>> {
+    let (near_x, near_z) = (wrap_cell(x, SQUARE as i32), wrap_cell(z, SQUARE as i32));
+    let found = find(seed, near_x, near_z);
+    if (near_x, near_z) == (x, z) {
+        return found;
+    }
+    let by = Vec2::new((x - near_x) as f32, (z - near_z) as f32) * SQUARE;
+    Arc::new(found.iter().map(|t| Arc::new(moved(t, by))).collect())
 }
 
 type Square<T> = HashMap<(u32, i32, i32), Arc<Vec<T>>>;
@@ -182,7 +214,9 @@ fn scattered(seed: u32, x: i32, z: i32) -> Vec<Lake> {
     let (least, power) = (AREAS.0.powf(-RARER), -1.0 / RARER);
     for _ in 0..most as usize {
         let at = (Vec2::new(x as f32, z as f32) + Vec2::new(random(), random())) * SQUARE;
-        let clump = fractal(seed ^ 0x1A7F, at.x / 1500.0, at.y / 1500.0, 3);
+        // So that it's exactly as far from things as seen from around the world.
+        let at = (at * 8.0).floor() / 8.0;
+        let clump = fractal_over(seed ^ 0x1A7F, at.x, at.y, 1500.0, 3);
         let (is_here, size) = (random() * CLUMPS < (clump * 5.0 - 0.6).exp(), random());
         if is_here {
             let area = (least - size * (least - AREAS.1.powf(-RARER))).powf(power);
@@ -202,13 +236,18 @@ fn around(x: i32, z: i32, far: i32) -> impl Iterator<Item = (i32, i32)> {
 
 /// The big lakes in a square.
 fn big(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Lake>>> {
+    all_around(seed, (x, z), big_here, Lake::moved)
+}
+
+fn big_here(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Lake>>> {
     static CANDIDATES: Mutex<Option<Square<Arc<Lake>>>> = Mutex::new(None);
     static BIG: Mutex<Option<Square<Arc<Lake>>>> = Mutex::new(None);
-    let candidates = |x, z| {
+    let find = |seed, x, z| {
         known(&CANDIDATES, (seed, x, z), || {
             scattered(seed, x, z).into_iter().filter(Lake::is_big).map(Arc::new).collect()
         })
     };
+    let candidates = |x, z| all_around(seed, (x, z), find, Lake::moved);
     known(&BIG, (seed, x, z), || {
         // Not the biggest come first, so as not to leave out mostly small ones.
         let others: Vec<_> = around(x, z, 3).flat_map(|(x, z)| candidates(x, z).to_vec()).collect();
@@ -227,14 +266,19 @@ fn big(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Lake>>> {
 
 /// The smaller lakes in a square.
 fn hollows(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Hollow>>> {
+    all_around(seed, (x, z), hollows_here, Hollow::moved)
+}
+
+fn hollows_here(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Hollow>>> {
     static CANDIDATES: Mutex<Option<Square<Arc<Hollow>>>> = Mutex::new(None);
     static HOLLOWS: Mutex<Option<Square<Arc<Hollow>>>> = Mutex::new(None);
-    let candidates = |x, z| {
+    let find = |seed, x, z| {
         known(&CANDIDATES, (seed, x, z), || {
             let small = scattered(seed, x, z).into_iter().filter(|l| !l.is_big());
             small.filter_map(|lake| hollow(seed, lake).map(Arc::new)).collect()
         })
     };
+    let candidates = |x, z| all_around(seed, (x, z), find, Hollow::moved);
     known(&HOLLOWS, (seed, x, z), || {
         let others: Vec<_> = around(x, z, 1).flat_map(|(x, z)| candidates(x, z).to_vec()).collect();
         let has_room = |hollow: &&Arc<Hollow>| {
@@ -290,7 +334,7 @@ pub(crate) struct Basin {
 }
 
 fn warp(seed: u32, p: Vec2) -> Vec2 {
-    let bend = |salt| fractal(seed ^ salt, p.x / 420.0, p.y / 420.0, 3) * 110.0;
+    let bend = |salt| fractal_over(seed ^ salt, p.x, p.y, 420.0, 3) * 110.0;
     Vec2::new(bend(0x2B), bend(0x2C))
 }
 
@@ -363,6 +407,15 @@ fn last<T>(last: &Last<T>, p: Vec2, seed: u32, find: fn(u32, i32, i32) -> Arc<Ve
 type Last<T> = RefCell<Vec<((u32, i32, i32), Arc<Vec<T>>)>>;
 
 pub(crate) fn basin(seed: u32, x: f32, z: f32) -> Basin {
+    let laps = laps(x.floor() as i32, z.floor() as i32);
+    if laps == IVec2::ZERO {
+        return basin_here(seed, x, z);
+    }
+    let basin = basin_here(seed, x - laps.x as f32, z - laps.y as f32);
+    Basin { id: (basin.id.0 + laps.x, basin.id.1 + laps.y), ..basin }
+}
+
+fn basin_here(seed: u32, x: f32, z: f32) -> Basin {
     thread_local! {
         static LAST: Last<Arc<Lake>> = RefCell::default();
     }

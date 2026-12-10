@@ -1214,6 +1214,9 @@ fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
     if in.textured == 1u {
         return in.color * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0);
     }
+    if in.textured == 4u {
+        return vec4f(in.color.rgb, in.color.a * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0).a);
+    }
     if in.textured == 3u {
         let size = vec2f(textureDimensions(map));
         let texel = clamp(in.uv * size, vec2f(0.0), size - 1.0);

@@ -8,8 +8,9 @@ use crate::Block;
 use crate::generate::{self, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::lakes::{self, Basin, basin};
-use crate::noise::{hash, hash01, noise};
-use glam::Vec2;
+use crate::noise::{hash, hash01, noise_over};
+use crate::torus;
+use glam::{IVec2, Vec2};
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -91,6 +92,12 @@ pub struct Spring {
     pub tier: Tier,
 }
 
+impl Spring {
+    fn moved(self, by: IVec2) -> Self {
+        Self { x: self.x + by.x, z: self.z + by.y, ..self }
+    }
+}
+
 /// Part of a river from one point to another, or of a pond, around one.
 #[derive(Clone, Copy)]
 struct Reach {
@@ -152,24 +159,37 @@ pub(crate) struct Stretch {
 
 /// All the rivers of a basin, from the springs down.
 pub(crate) fn stretches(seed: u32, id: (i32, i32)) -> Vec<Stretch> {
-    rivers(seed, id).stretches.clone()
+    with_stretches(seed, id, <[_]>::to_vec)
 }
 
 /// The same, without copying them.
 pub(crate) fn with_stretches<T>(seed: u32, id: (i32, i32), look: impl FnOnce(&[Stretch]) -> T) -> T {
-    look(&rivers(seed, id).stretches)
+    let (rivers, laps) = rivers(seed, id);
+    if laps == IVec2::ZERO {
+        return look(&rivers.stretches);
+    }
+    let by = laps.as_vec2();
+    let moved = |s: &Stretch| Stretch { from: s.from + by, to: s.to + by, ..*s };
+    look(&rivers.stretches.iter().map(moved).collect::<Vec<_>>())
 }
 
 /// Whether a column is in a pond, or the pool of a spring.
 pub(crate) fn in_pond(seed: u32, id: (i32, i32), x: i32, z: i32) -> bool {
-    let rivers = rivers(seed, id);
+    let (rivers, laps) = rivers(seed, id);
+    let (x, z) = (x - laps.x, z - laps.y);
     let reaches = rivers.squares.get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE)));
     let p = Vec2::new(x as f32, z as f32) + 0.5;
     reaches.into_iter().flatten().any(|r| r.flow == 0 && r.at(p).0 < 1.0)
 }
 
-/// All that's in a basin, by the id of it.
-fn rivers(seed: u32, id: (i32, i32)) -> Arc<Rivers> {
+/// All that's in a basin, by the id of it. It's known by where that is in the middle of the world: the rest is how far
+/// from there the basin is.
+fn rivers(seed: u32, id: (i32, i32)) -> (Arc<Rivers>, IVec2) {
+    let laps = torus::laps(id.0, id.1);
+    (rivers_here(seed, (id.0 - laps.x, id.1 - laps.y)), laps)
+}
+
+fn rivers_here(seed: u32, id: (i32, i32)) -> Arc<Rivers> {
     const MOST_KEPT: usize = 400;
     type Known = HashMap<(u32, i32, i32), Arc<OnceLock<Arc<Rivers>>>>;
     static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
@@ -600,9 +620,11 @@ pub(crate) fn shape(
     basin: Basin,
     is_lake: impl Fn(i32, i32) -> bool,
 ) -> Shaped {
+    let (rivers, laps) = rivers(seed, basin.id);
+    let (x, z) = (x - laps.x, z - laps.y);
+    let is_lake = |x: i32, z: i32| is_lake(x + laps.x, z + laps.y);
     let lake = is_lake(x, z);
     let dry = Shaped { height, level: None, away: f32::INFINITY, spring: None };
-    let rivers = rivers(seed, basin.id);
     let Some(reaches) = rivers.squares.get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE))) else { return dry };
     let here = wet(&rivers, reaches, seed, (x, z), height, lake);
     if here.spring.is_some() || here.away > 2.5 {
@@ -632,7 +654,7 @@ pub(crate) fn shape(
 
 fn wet(rivers: &Rivers, reaches: &[Reach], seed: u32, (x, z): Cell, height: f32, lake: bool) -> Shaped {
     let p = Vec2::new(x as f32, z as f32) + 0.5;
-    let ragged = noise(seed ^ 0x4A6, p.x / 6.0, p.y / 6.0);
+    let ragged = noise_over(seed ^ 0x4A6, p.x, p.y, 6.0);
     let spring = rivers.springs.get(&(x, z));
     let mut highest = f32::INFINITY;
     // How far the nearest water is, and its level. Where it's in several, the lowest.
@@ -685,9 +707,9 @@ fn wet(rivers: &Rivers, reaches: &[Reach], seed: u32, (x, z): Cell, height: f32,
 
 /// The springs within so many blocks of a column. Not those of other basins: none is close to the edge of its own.
 pub(crate) fn springs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Spring> {
-    let rivers = rivers(seed, basin(seed, x as f32, z as f32).id);
-    let near = |s: &&Spring| (s.x - x).abs().max((s.z - z).abs()) <= far;
-    rivers.springs.values().filter(near).copied().collect()
+    let (rivers, laps) = rivers(seed, basin(seed, x as f32, z as f32).id);
+    let near = |s: &Spring| (s.x - x).abs().max((s.z - z).abs()) <= far;
+    rivers.springs.values().map(|s| s.moved(laps)).filter(near).collect()
 }
 
 /// Part of a river.
@@ -706,10 +728,11 @@ pub(crate) fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
     let middle = |v: i32| (v * SQUARE + SQUARE / 2) as f32;
     let ids: HashSet<_> = squares.iter().map(|&(sx, sz)| basin(seed, middle(sx), middle(sz)).id).collect();
     for id in ids {
-        let rivers = rivers(seed, id);
+        let (rivers, laps) = rivers(seed, id);
+        let square = |s: &Cell| (s.0 - laps.x / SQUARE, s.1 - laps.y / SQUARE);
         let mut seen = HashSet::default();
-        for reach in squares.iter().filter_map(|s| rivers.squares.get(s)).flatten().filter(|r| r.flow > 0) {
-            let [from, to] = reach.ends;
+        for reach in squares.iter().filter_map(|s| rivers.squares.get(&square(s))).flatten().filter(|r| r.flow > 0) {
+            let [from, to] = reach.ends.map(|end| end + laps.as_vec2());
             // It's in all the squares that it's close to.
             if seen.insert([from.x, from.y, to.x, to.y].map(f32::to_bits)) {
                 runs.push(Run { from, to, flow: reach.flow });
@@ -734,11 +757,13 @@ pub struct Places {
 pub fn places(seed: u32, x: i32, z: i32) -> Places {
     let mut places = Places::default();
     for id in lakes::basins(seed, x, z) {
-        let rivers = rivers(seed, id);
-        places.springs.extend(rivers.springs.values());
+        let (rivers, laps) = rivers(seed, id);
+        let moved = |&(x, z): &Cell| (x + laps.x, z + laps.y);
+        places.springs.extend(rivers.springs.values().map(|s| s.moved(laps)));
         // Not the ones that a lake reaches into.
-        places.ponds.extend(rivers.ponds.iter().filter(|p| generate::level(seed, p.0, p.1) > generate::WATER_LEVEL));
-        places.mouths.extend(&rivers.mouths);
+        let ponds = rivers.ponds.iter().map(moved);
+        places.ponds.extend(ponds.filter(|p| generate::level(seed, p.0, p.1) > generate::WATER_LEVEL));
+        places.mouths.extend(rivers.mouths.iter().map(|(p, flow)| (moved(p), *flow)));
         let at = lakes::middle(seed, id);
         places.lakes.push((at.x as i32, at.y as i32));
     }

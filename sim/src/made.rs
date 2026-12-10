@@ -305,7 +305,7 @@ impl Terrain for Made {
             10..12 => Species::YoungSpruce,
             _ => Species::Spruce,
         };
-        Some(Tree { x, y, z, height: species.height((h >> 12) as i32 & 0xFF, y), species })
+        Some(Tree { x, y, z, height: species.height(SALT, (h >> 12) as i32 & 0xFF, (x, y, z)), species })
     }
 
     fn plant(&self, x: i32, z: i32, (ground, y): (Block, i32), _: bool) -> Option<Block> {

@@ -7,6 +7,7 @@ use glam::{IVec2, Vec2, Vec3};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use taiga_sim::generate::{self, TREE_CELL};
+use taiga_sim::torus::{AROUND, closest};
 use taiga_sim::{Block, Item, Land, Sign, Sim, Waypoint, climate};
 
 /// Of the picture of the land, in pixels.
@@ -88,6 +89,11 @@ impl Map {
         ZOOMS[self.zoom]
     }
 
+    /// Where something is on the screen, in units, wherever around the world that's the closest to the middle.
+    fn mark_on_screen(&self, layout: &Layout, p: Vec2) -> Vec2 {
+        self.on_screen(layout, Vec2::new(closest(p.x, self.center.x), closest(p.y, self.center.y)))
+    }
+
     /// Where a block is on the screen, in units.
     fn on_screen(&self, layout: &Layout, p: Vec2) -> Vec2 {
         (p - self.center) / self.scale() + layout.size / 2.0
@@ -138,7 +144,7 @@ impl Map {
 
     /// Where the middle of a mark with this icon is on the screen, in units.
     fn middle(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> Vec2 {
-        self.on_screen(layout, mark.as_vec2() + 0.5) - Vec2::Y * icon.up * PIXEL
+        self.mark_on_screen(layout, mark.as_vec2() + 0.5) - Vec2::Y * icon.up * PIXEL
     }
 
     fn is_pointed_at(&self, layout: &Layout, icon: &Icon, mark: IVec2) -> bool {
@@ -477,7 +483,7 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         let from = map.on_screen(layout, drawn.corner.as_vec2());
         ui.land(from, map.on_screen(layout, drawn.end().as_vec2()) - from);
     }
-    let on_screen = |p: IVec2| map.on_screen(layout, p.as_vec2() + 0.5);
+    let on_screen = |p: IVec2| map.mark_on_screen(layout, p.as_vec2() + 0.5);
     if let Some(p) = sim.bed() {
         let at = on_screen(IVec2::new(p.x, p.z)).round();
         ui.boxed(at - 11.0, Vec2::splat(22.0), None, DARK);
@@ -504,7 +510,7 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
     }
     let player = &sim.player;
     let ahead = Vec2::new(player.yaw.sin(), -player.yaw.cos());
-    arrow(ui, map.on_screen(layout, Vec2::new(player.pos.x, player.pos.z)), ahead);
+    arrow(ui, map.mark_on_screen(layout, Vec2::new(player.pos.x, player.pos.z)), ahead);
     if let (Some(editor), Some(i)) = (map.editor(layout, sim), map.editing) {
         editor.paint(ui, &sim.waypoints[i], map.cursor / layout.scale);
     }
@@ -624,7 +630,7 @@ fn draw_rows(land: &Land, area: Drawn, time: f64, snow: &cover::Map, first: i32,
                 && let Some(leaves) = far::leaves(tree.species)
             {
                 let layers = snow.snow(Vec3::new(tree.x as f32, tree.y as f32, tree.z as f32));
-                let color = tree_color(tree.species, leaves, layers, time);
+                let color = tree_color(&tree, leaves, layers, time);
                 let radius = if tree.height < far::FULL_GROWN { 0.6 } else { 1.6 };
                 let middle = Vec2::new(tree.x as f32, tree.z as f32) + 0.5 - start.as_vec2();
                 stamp(pixels, middle / texel as f32, radius / texel as f32, color);
@@ -632,6 +638,70 @@ fn draw_rows(land: &Land, area: Drawn, time: f64, snow: &cover::Map, first: i32,
         }
     }
 }
+
+/// The whole world, from the north, as a square this many pixels wide. Where the player starts is in the middle.
+pub fn draw_world(land: &Land, time: f64, width: usize) -> Vec<[u8; 4]> {
+    let texel = AROUND / width as i32;
+    let reach = AROUND.div_euclid(SNOWS as i32);
+    // It takes several to cover everything.
+    let corner = |i: usize| ((i as i32 * reach - AROUND / 2) as f32 / cover::SPACING).floor() as i32;
+    let snows: Vec<Vec<cover::Map>> = std::thread::scope(|scope| {
+        let of = |z: usize| {
+            move || (0..SNOWS).map(|x| cover::Map::new(land.seed, time, IVec2::new(corner(x), corner(z)))).collect()
+        };
+        let rows: Vec<_> = (0..SNOWS).map(|z| scope.spawn(of(z))).collect();
+        rows.into_iter().map(|row| row.join().expect("it can be drawn")).collect()
+    });
+    let pixel = |x: usize, z: usize| {
+        let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
+        let part = |v: i32| ((v + AROUND / 2) / reach).min(SNOWS as i32 - 1) as usize;
+        let snow = &snows[part(p.y)][part(p.x)];
+        let (y, top) = land.top(p.x, p.y);
+        let level = land.level(p.x, p.y);
+        if y < level {
+            return water_color(far::water(level - y, top), p, snow);
+        }
+        let layers = snow.snow(Vec3::new(p.x as f32, y as f32, p.y as f32));
+        if let Some(tree) = land.tree(p.x.div_euclid(TREE_CELL), p.y.div_euclid(TREE_CELL))
+            && let Some(leaves) = far::leaves(tree.species)
+        {
+            return tree_color(&tree, leaves, layers, time);
+        }
+        let slope = (y - land.ground(p.x, p.y - 8)) as f32 / 8.0;
+        rgb(far::color(top)).lerp(SNOW, layers.min(1.0)) * (1.0 + slope * 0.3).clamp(0.6, 1.15)
+    };
+    each_pixel(width, pixel)
+}
+
+/// How high the ground of the whole world is, as if there were no water: from black for the lowest to white.
+pub fn draw_heights(land: &Land, width: usize) -> Vec<[u8; 4]> {
+    let texel = AROUND / width as i32;
+    each_pixel(width, |x, z| {
+        let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
+        Vec3::splat(land.ground(p.x, p.y) as f32).clamp(Vec3::ZERO, Vec3::splat(255.0))
+    })
+}
+
+/// A square this many pixels wide, given the color of each.
+fn each_pixel(width: usize, pixel: impl Fn(usize, usize) -> Vec3 + Sync) -> Vec<[u8; 4]> {
+    let threads = std::thread::available_parallelism().map_or(THREADS, usize::from);
+    let mut pixels = vec![[255; 4]; width * width];
+    std::thread::scope(|scope| {
+        let rows = width.div_ceil(threads);
+        for (i, part) in pixels.chunks_mut(rows * width).enumerate() {
+            let pixel = &pixel;
+            scope.spawn(move || {
+                for (j, out) in part.iter_mut().enumerate() {
+                    *out = pixel(j % width, i * rows + j / width).extend(255.0).to_array().map(|c| c as u8);
+                }
+            });
+        }
+    });
+    pixels
+}
+
+/// How many maps of snow the world takes, along x and z.
+const SNOWS: usize = 4;
 
 /// A tree, as seen from above.
 fn stamp(pixels: &mut [[u8; 4]], middle: Vec2, radius: f32, color: Vec3) {
@@ -658,12 +728,12 @@ fn stamp(pixels: &mut [[u8; 4]], middle: Vec2, radius: f32, color: Vec3) {
     }
 }
 
-fn tree_color(species: generate::Species, leaves: [u8; 4], layers: f32, time: f64) -> Vec3 {
+fn tree_color(tree: &generate::Tree, leaves: [u8; 4], layers: f32, time: f64) -> Vec3 {
     let mut color = rgb(leaves) * 0.9;
     let mut snowy = (layers * 0.35).min(1.0) * ON_TREES;
     use generate::Species::{Birch, Larch, YoungBirch, YoungLarch};
-    if matches!(species, Birch | YoungBirch | Larch | YoungLarch) {
-        let (turn, bare) = (climate::leaf_turn(time), climate::bareness(time));
+    if matches!(tree.species, Birch | YoungBirch | Larch | YoungLarch) {
+        let (turn, bare) = (climate::leaf_turn(time, tree.z as f32), climate::bareness(time, tree.z as f32));
         let yellow = color.dot(Vec3::new(0.3, 0.6, 0.1)) * Vec3::new(1.5, 1.18, 0.53);
         color = color.lerp(yellow, turn).lerp(Vec3::new(90.0, 79.0, 68.0), bare);
         snowy *= 1.0 - 0.8 * bare;

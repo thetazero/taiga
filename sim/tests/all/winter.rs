@@ -327,7 +327,7 @@ fn seasons_pass() {
     assert_eq!(climate::season(WINTER), Season::Winter);
     assert_eq!(climate::season(SPRING), Season::Spring);
     assert_eq!(climate::season(YEAR), Season::LateSummer);
-    let warmest = |time: f64| Weather::new(7, time + 15.0 / 24.0 * DAY).typical().temperature;
+    let warmest = |time: f64| Weather::new(7, time + 15.0 / 24.0 * DAY).typical(0.0).temperature;
     assert!(warmest(0.0) > 15.0 && warmest(WINTER + 2.0 * DAY) < -5.0);
 }
 
@@ -436,7 +436,7 @@ fn storms_have_edges() {
 
 /// When it first snows in the lowlands.
 fn first_snow(seed: u32) -> f64 {
-    year().find(|&t| Weather::new(seed, t).typical().snowfall > 0.0).unwrap()
+    year().find(|&t| Weather::new(seed, t).typical(0.0).snowfall > 0.0).unwrap()
 }
 
 #[test]
@@ -445,7 +445,7 @@ fn the_first_snow_lasts() {
         let start = first_snow(seed);
         // Until shortly before winter's end.
         for time in year().filter(|t| (start..11.5 * DAY).contains(t)) {
-            let weather = Weather::new(seed, time).typical();
+            let weather = Weather::new(seed, time).typical(0.0);
             assert!(weather.temperature < 0.0, "{seed} {} {weather:?}", time / DAY);
         }
     }

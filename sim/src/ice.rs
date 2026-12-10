@@ -11,7 +11,7 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashMap;
 use crate::heat::{AIR_RESISTANCE, ICE_CONDUCTIVITY, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
-use crate::noise::noise;
+use crate::noise::noise_over;
 use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
 use crate::water::FLOODS;
@@ -174,7 +174,7 @@ impl World {
 
     /// How thick the ice is in one place, on this water.
     fn ice_at(&self, p: IVec3, water: Water) -> f32 {
-        let patch = noise(self.seed() ^ 0x1CED, p.x as f32 / 9.0, p.z as f32 / 9.0);
+        let patch = noise_over(self.seed() ^ 0x1CED, p.x as f32, p.z as f32, 9.0);
         // Some freezes a bit before the rest, so that chunks' edges don't show.
         (water.ice - water.top * EARLY / UNFROZEN) * (1.0 + PATCHY * patch) + EARLY * patch
     }
@@ -226,8 +226,7 @@ impl World {
         let mut waters = self.waters.remove(&pos).unwrap_or_default();
         let mut any = false;
         let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
-        let around: Vec<_> = around.filter_map(|pos| self.land.survey(pos)).collect();
-        let springs: Vec<_> = around.iter().flat_map(|s| &s.springs).collect();
+        let springs: Vec<_> = around.flat_map(|pos| self.land.springs(pos)).collect();
         for p in self.surface(pos) {
             let Some(depth) = self.open_water(p) else {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
@@ -243,7 +242,7 @@ impl World {
             let water = &mut waters[index(p.x, p.z)];
             *water = becomes(self, p, depth, *water, self.snow_on(p) as f32);
             // What has just come out of the ground doesn't freeze.
-            let from_spring = |(s, block): &&(IVec3, Block)| {
+            let from_spring = |(s, block): &(IVec3, Block)| {
                 let away = ((s.x - p.x) as f32).hypot((s.z - p.z) as f32);
                 let tier = Tier::ALL.into_iter().find(|t| t.block() == *block);
                 tier.is_some_and(|t| away < t.pool() + 2.0) && self.at(*s) == Some(*block)

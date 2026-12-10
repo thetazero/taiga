@@ -4,7 +4,7 @@ use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::ecology::{AREA, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
-use crate::noise::hash01;
+use crate::noise::place_hash01;
 use crate::{Block, DAY, Land, World, grass};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
@@ -170,7 +170,7 @@ impl World {
     /// Eat what should be from a chunk that was just generated.
     pub(crate) fn forage_in(&mut self, pos: ChunkPos, chunk: &mut Chunk) {
         let seed = self.seed();
-        let rank = |p: IVec3| hash01(seed ^ 0xEA7, p.x, p.z);
+        let rank = |p: IVec3| place_hash01(seed ^ 0xEA7, p.x, p.z);
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let mut plants = Vec::new();
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
@@ -223,7 +223,7 @@ impl World {
         let p = IVec3::new(tree.x, tree.y + 1, tree.z);
         let pos = ChunkPos::of_block(p.x, p.z);
         let is_eaten = has_bark(tree);
-        let growth = Growth { p, block: tree.species.log(), rank: hash01(self.seed() ^ 0xEA7, p.x, p.z) };
+        let growth = Growth { p, block: tree.species.log(), rank: place_hash01(self.seed() ^ 0xEA7, p.x, p.z) };
         let trees = self.forage.trees.entry(pos).or_default();
         trees.retain(|g| (g.p.x, g.p.z) != (p.x, p.z));
         if is_eaten {

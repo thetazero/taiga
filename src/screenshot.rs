@@ -70,6 +70,8 @@ pub struct Options {
     off_hand: Option<Item>,
     /// And wears.
     wear: Vec<Item>,
+    /// How many seconds ago the player was hurt, and how healthy that left them, 0 to 100.
+    hurt: Option<(f32, f32)>,
     settings: Settings,
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
@@ -211,6 +213,7 @@ impl Options {
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
+                "--hurt" => options.hurt = Some(pair(value)?),
                 "--wear" => options.wear = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--off-hand" => options.off_hand = Some(Item::named(value)?),
                 "--size" => {
@@ -503,6 +506,9 @@ pub fn take(options: &mut Options) {
     if let Some(warmth) = options.warmth {
         sim.vitals.warmth = warmth;
     }
+    if let Some((ago, health)) = options.hurt {
+        (sim.since_hurt, sim.vitals.health) = (ago, health);
+    }
     if let Some(at) = options.flock {
         sim.add_flock(at, 11, true, None);
     }
@@ -652,10 +658,30 @@ pub fn take(options: &mut Options) {
     device.poll(wgpu::PollType::wait_indefinitely()).expect("the GPU failed");
     let pixels = buffer.get_mapped_range(..).expect("couldn't read the picture back");
 
-    let file = std::fs::File::create(&options.file).expect("couldn't create the file");
+    write(&options.file, (width, height), &pixels);
+}
+
+/// How wide maps of the whole world are.
+const WORLD: u32 = 1000;
+
+/// Draw how high the ground is in the whole world.
+pub fn take_heights(file: &str, seed: u32) {
+    let pixels = crate::map::draw_heights(&taiga_sim::Land::new(seed), WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw a map of the whole world, after so many hours.
+pub fn take_world(file: &str, seed: u32, hour: f64) {
+    let land = taiga_sim::Land::new(seed);
+    let pixels = crate::map::draw_world(&land, hour / 24.0 * DAY, WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
+    let file = std::fs::File::create(file).expect("couldn't create the file");
     let mut encoder = png::Encoder::new(file, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().expect("couldn't write the file");
-    writer.write_image_data(&pixels).expect("couldn't write the file");
+    writer.write_image_data(pixels).expect("couldn't write the file");
 }
