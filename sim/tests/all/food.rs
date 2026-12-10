@@ -454,3 +454,62 @@ fn dried_grain_is_ground() {
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flour)), (2, 1));
 }
+
+/// On flat ground with a row of something to pick, looking at the first.
+fn row(block: Block) -> (Sim, [IVec3; 3]) {
+    let (mut sim, feet) = room(DAY / 2.0);
+    let cells = [0, 1, 2].map(|x| feet + IVec3::new(x, 0, 2));
+    for p in cells {
+        sim.world.set(p, block);
+    }
+    sim.world.set(feet + CRATE, Block::Air);
+    (sim, cells)
+}
+
+fn look_at(sim: &mut Sim, p: IVec3) {
+    let to = (p.as_vec3() + Vec3::new(0.5, 0.2, 0.5) - sim.player.eye(1.0)).normalize();
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+}
+
+#[test]
+fn a_long_click_picks_berries_without_building_over_the_bush() {
+    let (mut sim, [p, ..]) = row(Block::BerryBush);
+    sim.inventory.add(Item::Block(Block::Dirt), 5);
+    look_at(&mut sim, p);
+    for _ in 0..30 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
+    assert_eq!((sim.world.at(p), sim.inventory.count(Item::Berries)), (Some(Block::BareBush), 3));
+    // The next click does build.
+    sim.tick(&Input::default());
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    assert_eq!(sim.world.at(p), Some(Block::Dirt));
+}
+
+#[test]
+fn barley_is_harvested_with_the_button_held() {
+    let (mut sim, cells) = row(Block::RipeBarley);
+    for p in cells {
+        look_at(&mut sim, p);
+        for _ in 0..20 {
+            sim.tick(&Input { use_held: true, ..Default::default() });
+        }
+    }
+    assert_eq!(sim.inventory.count(Item::Grain), 9);
+}
+
+#[test]
+fn raw_meat_is_roasted_with_the_button_held_and_preserved_meat_by_the_piece() {
+    for (meat, roast) in [(RAW_MEAT, 4), (DRIED_MEAT, 1)] {
+        let (mut sim, feet) = room(DAY / 2.0);
+        let fire = feet + CRATE;
+        sim.world.set(fire, Block::LitCampfire);
+        sim.fires.insert(fire, 900.0);
+        sim.inventory.add(meat, 4);
+        look_at(&mut sim, fire);
+        for _ in 0..60 {
+            sim.tick(&Input { use_held: true, ..Default::default() });
+        }
+        assert_eq!(sim.inventory.count(ROAST_MEAT), roast);
+    }
+}
