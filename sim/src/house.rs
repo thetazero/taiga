@@ -708,7 +708,7 @@ mod tests {
         put(4, 1, 1, Block::Barley2);
         sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
-        sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, chill: 0.0, indoors: false });
+        sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, chill: 0.0, indoors: false, lit: true });
         for (x, item) in [(1, Item::Mushroom), (2, Item::Berries)] {
             let mut stored = Stored::new(item);
             stored.pile.add(Batch { rot: 0.25, count: 7 });

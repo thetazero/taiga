@@ -85,8 +85,8 @@ impl Sim {
             line(format_args!("torch {} {} {} {} {}", p.x, p.y, p.z, t.left, u8::from(t.lit)));
         }
         for (p, c) in &self.crops {
-            let indoors = u8::from(c.indoors);
-            line(format_args!("crop {} {} {} {} {} {indoors}", p.x, p.y, p.z, c.growth, c.chill));
+            let (indoors, lit) = (u8::from(c.indoors), u8::from(c.lit));
+            line(format_args!("crop {} {} {} {} {} {indoors} {lit}", p.x, p.y, p.z, c.growth, c.chill));
         }
         for (p, s) in &self.crates {
             let (name, room) = (s.item.name(), s.room.map_or("-".into(), |t| t.to_string()));
@@ -730,8 +730,13 @@ impl Sim {
             }
             "crop" => {
                 let (p, state) = place(rest)?;
-                let [growth, chill, indoors] = numbers(&state)?[..] else { return None };
-                self.crops.insert(p, Crop { growth, chill, indoors: indoors > 0.0 });
+                let (growth, chill, indoors, lit) = match numbers(&state)?[..] {
+                    [growth, chill, indoors, lit] => (growth, chill, indoors, lit),
+                    // Saved by an older version.
+                    [growth, chill, indoors] => (growth, chill, indoors, 1.0),
+                    _ => return None,
+                };
+                self.crops.insert(p, Crop { growth, chill, indoors: indoors > 0.0, lit: lit > 0.0 });
             }
             "winters" => self.winters = rest.parse().ok()?,
             "won" => self.won = true,
