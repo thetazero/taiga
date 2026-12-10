@@ -16,6 +16,7 @@ use crate::menu::Menu;
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::rain;
 use crate::settings::Settings;
+use crate::shelter::Shelter;
 use crate::sky::{self, Sky};
 use crate::sleds;
 use crate::smoke;
@@ -86,7 +87,7 @@ pub struct Camera {
     pub veil: f32,
     /// How overcast it is, 0 to 1.
     pub clouds: f32,
-    pub indoors: bool,
+    pub shelter: Shelter,
     /// The temperature outdoors.
     pub temperature: f32,
     pub weather: WeatherMap,
@@ -135,7 +136,7 @@ impl Camera {
             outdoors: lights.at(eye).sky,
             veil: veil(&here),
             clouds: here.clouds,
-            indoors: sim.heat.room().is_some(),
+            shelter: Shelter::around(sim, p),
             temperature: weather.outdoors(eye),
             weather: WeatherMap::around(&weather, eye, sim.time + f64::from(t * TICK)),
             bareness: climate::bareness(sim.time, eye.z),
@@ -239,7 +240,7 @@ struct Globals {
     cold: Vec4,
     /// The breath, and how far along it is.
     breath: Vec4,
-    /// How much leaves have turned, the texture that does, whether the eye is indoors, and clouds.
+    /// How much leaves have turned, the texture that does, and clouds.
     season: Vec4,
     /// Where the weather starts along x and z, how far clouds have drifted, and whether it rains or snows anywhere in it.
     weather_corner: Vec4,
@@ -264,6 +265,12 @@ struct Globals {
     glow: Vec4,
     /// How bright northern lights are, and how far along they are.
     aurora: Vec4,
+    /// Where `sheltered` starts, and from where up to where, from there, there's something in it.
+    shelter_corner: Vec4,
+    shelter_from: Vec4,
+    shelter_to: Vec4,
+    /// The cells that are indoors, as in `Shelter`.
+    sheltered: [[u32; 4]; 256],
 }
 
 #[derive(Default)]
@@ -655,12 +662,7 @@ impl Renderer {
             ],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
-            season: Vec4::new(
-                camera.leaf_turn,
-                f32::from(textures::TURNING),
-                f32::from(u8::from(camera.indoors)),
-                camera.clouds,
-            ),
+            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), 0.0, camera.clouds),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
             cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], textures::THIN_ICE.into(), 0.0),
             thermal: if self.flow.on {
@@ -679,6 +681,10 @@ impl Renderer {
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
             glow: camera.sky.glow.extend(0.0),
             aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, 0.0, 0.0),
+            shelter_corner: camera.shelter.corner.as_vec3().extend(0.0),
+            shelter_from: camera.shelter.from.as_vec3().extend(0.0),
+            shelter_to: camera.shelter.to.as_vec3().extend(0.0),
+            sheltered: camera.shelter.cells,
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         write_map(&self.queue, &self.weather, bytemuck::cast_slice(&camera.weather.places));
