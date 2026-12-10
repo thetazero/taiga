@@ -330,6 +330,11 @@ impl Block {
         self.is_stairs() || self == Block::Slab
     }
 
+    /// Whether what's put on it stands right on it, as its top is at the top of its cell.
+    pub(crate) fn is_level(self) -> bool {
+        self.is_solid() && !self.has_step() && self.standing_height() >= 1.0
+    }
+
     /// Whether it's like a whole block, but for a part that's cut out.
     pub fn is_cut(self) -> bool {
         self.is_stairs() || self.is_slab()
