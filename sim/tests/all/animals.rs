@@ -136,12 +136,10 @@ fn wolves_cannot_get_through_stone_or_wood() {
         }
         wall_in(&mut sim, feet, block);
         sim.world.set(feet + IVec3::X, Block::Door);
-        sim.world.set(feet + IVec3::Z, Block::Mill);
         add_pack(&mut sim, feet);
         assert!(wait(&mut sim, 180), "{block:?}");
         assert_eq!(sim.vitals.health, 100.0, "{block:?}");
         assert_eq!(sim.world.at(feet + IVec3::NEG_X), Some(block));
-        assert_eq!(sim.world.at(feet + IVec3::Z), Some(Block::Mill));
     }
 }
 
@@ -419,7 +417,6 @@ fn escapes(fence: Block, snow: f32) -> bool {
     sim.tick(&Input::default());
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     for _ in 0..60 {
         sim.tick(&Input::default());

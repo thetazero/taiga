@@ -141,6 +141,26 @@ fn a_fire_in_a_room_keeps_you_alive() {
     }
 }
 
+/// With the player outside.
+#[test]
+fn a_fire_walled_in_with_clay_gets_hottest() {
+    let inside = |wall: Block| {
+        let mut sim = at_hour(EVENING);
+        let fire = build(&mut sim, IVec3::ONE, wall, wall);
+        sim.player.pos.y += 2.0;
+        light_fire(&mut sim, fire);
+        wait(&mut sim, 1.0);
+        sim.heat.room_temperature(fire)
+    };
+    assert_eq!(inside(Block::Air), None, "an open fire is as cold as outdoors");
+    let clay = inside(Block::Clay).expect("it's a room");
+    assert!(clay > 500.0, "{clay}");
+    for wall in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Dirt, Block::Stone] {
+        let other = inside(wall).expect("it's a room");
+        assert!(clay > other * 1.1, "{wall:?}: {other}, clay: {clay}");
+    }
+}
+
 #[test]
 fn a_room_without_a_fire_is_not_enough_in_winter() {
     for wall in [Block::Planks, Block::Dirt] {
@@ -364,7 +384,26 @@ fn a_fire_in_a_closed_room_chokes() {
         light_fire(&mut sim, feet + IVec3::X);
         wait(&mut sim, 6.0);
         assert_eq!(sim.death, Some("You choked on smoke."), "{size}");
+        assert_eq!(sim.since_hurt, 0.0, "it's seen to hurt");
     }
+}
+
+#[test]
+fn a_campfire_that_is_out_shows_what_lights_it() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
+    sim.world.set(feet + IVec3::X, Block::Campfire);
+    let to = (feet + IVec3::X).as_vec3() + Vec3::new(0.5, 0.1, 0.5) - sim.player.eye(1.0);
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    let click = Input { use_held: true, ..Default::default() };
+    sim.tick(&click);
+    assert_eq!(sim.hands.needs, Some(Item::Stick));
+    sim.tick(&Input::default());
+    assert_eq!(sim.hands.needs, None);
+    sim.inventory.add(Item::Stick, 1);
+    hold(&mut sim, Item::Stick);
+    sim.tick(&click);
+    assert!(sim.hands.needs.is_none() && sim.fires.contains_key(&(feet + IVec3::X)));
 }
 
 #[test]
@@ -770,7 +809,7 @@ fn anything_made_of_wood_burns() {
         assert_eq!(sim.inventory.count(item), 0);
         sim.tick(&Input::default());
     }
-    let stony = [Block::PackedSnow, Block::Campfire, Block::Mill].map(Item::Block);
+    let stony = [Block::PackedSnow, Block::Campfire, Block::Mill, Block::Bellows].map(Item::Block);
     for item in [Item::Hatchet, Item::Spear, LIT_TORCH].into_iter().chain(stony) {
         assert_eq!(item.fuel(), None, "{item:?}");
     }
