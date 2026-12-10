@@ -9,7 +9,7 @@ use crate::noise::hash;
 use crate::shape::Part;
 use crate::sleds::SledPart;
 use crate::sound::Material;
-use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
+use crate::{Block, ChunkPos, Cure, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 
 /// How far the player can reach, in blocks.
@@ -64,6 +64,8 @@ pub struct Hands {
     lifted: bool,
     /// Whether a birch was peeled, for as long as the button is held.
     peeled: bool,
+    /// Whether something was picked, for as long as the button is held: more is, but nothing is placed there.
+    picking: bool,
     until_next_hit: f32,
     until_dig_sound: f32,
     /// Seconds since the arm began to swing, if it's swinging.
@@ -422,6 +424,7 @@ impl Sim {
         }
         let pressed = input.use_held && !self.hands.use_held;
         self.hands.use_held = input.use_held;
+        self.hands.picking &= input.use_held && !pressed;
         self.hands.until_next_use -= TICK;
         if pressed || (input.use_held && self.hands.until_next_use <= 0.0) {
             self.hands.until_next_use = PLACE_INTERVAL;
@@ -678,7 +681,8 @@ impl Sim {
                 }
             }
             let in_sight = self.world.buried(pos) < 8;
-            if block.is_litter() && pressed && in_sight {
+            if block.is_litter() && (pressed || self.hands.picking) && in_sight {
+                self.hands.picking = true;
                 return self.pick_up(pos);
             }
             if let Some(eggs) = block.eggs().filter(|_| in_sight) {
@@ -692,7 +696,8 @@ impl Sim {
                     return;
                 }
             }
-            if pressed && block.is_picked() && in_sight {
+            if (pressed || self.hands.picking) && block.is_picked() && in_sight {
+                self.hands.picking = true;
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.gather(pos, block) {
@@ -744,8 +749,9 @@ impl Sim {
     fn tend(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
         let Some((item, _)) = self.inventory.slots()[slot] else { return false };
         if let Some(roast) = item.roasted().filter(|_| block.fire() > 0.0) {
-            // There's a lot of dough to bake.
-            if (pressed || item == Item::Dough) && self.inventory.take(item, 1) {
+            // There's a lot to cook, but what was preserved isn't roasted by mistake.
+            let many = matches!(item, Item::Dough | Item::Egg | Item::Meat(_, Cure::Raw));
+            if (pressed || many) && self.inventory.take(item, 1) {
                 self.inventory.add(roast, 1);
             }
             return true;
@@ -828,7 +834,7 @@ impl Sim {
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             // Or else it would be planted again right after it's pulled up.
-            if pressed || !block.is_sapling() {
+            if pressed || !(block.is_sapling() || self.hands.picking) {
                 self.place(block, target);
             }
         } else {

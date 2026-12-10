@@ -1,6 +1,7 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees.
 
 use crate::chunk::{Chunk, ChunkPos, SIZE};
+use crate::climate::{Season, season};
 use crate::ecology::{AREA, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
@@ -251,6 +252,7 @@ impl World {
                 let eaten = self.forage.is_eaten(growth, is_tree);
                 let was = if is_tree { self.forage.is_stripped(growth.p) } else { self.forage.is_taken(growth.p) };
                 match (is_tree, eaten) {
+                    (false, false) if !was && self.is_withered(growth) => self.give_back(growth),
                     _ if eaten == was => {}
                     (true, _) => self.set_stripped(growth.p, eaten),
                     (false, true) => self.take(growth),
@@ -276,6 +278,17 @@ impl World {
 
     fn is_changed(&self, p: IVec3) -> bool {
         self.changes.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|c| c.contains_key(&p))
+    }
+
+    /// Whether a plant is missing only because of a winter that's over.
+    fn is_withered(&self, &Growth { p, block, .. }: &Growth) -> bool {
+        // What the player picked doesn't grow back.
+        let changes = self.changes.get(&ChunkPos::of_block(p.x, p.z));
+        let was_picked = changes.and_then(|c| c.get(&p)).is_some_and(|&b| b != block);
+        matches!(block, Block::BerryBush | Block::Mushroom)
+            && season(self.time) != Season::Winter
+            && self.at(p) == Some(leftover(block))
+            && !was_picked
     }
 
     /// Change a block without that counting as something the player did.
@@ -446,7 +459,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::{Animal, Input, Sim, made};
+    use crate::{Animal, Input, Sim, climate, made};
 
     fn settled() -> Sim {
         let mut sim = made::sim(1, 4);
@@ -498,6 +511,30 @@ mod tests {
         assert_eq!(standing(&sim.world), all);
         assert!(sim.world.forage.stripped.values().all(HashSet::is_empty));
         assert!(sim.world.changes().next().is_none(), "there's nothing to save");
+    }
+
+    #[test]
+    fn berries_and_mushrooms_are_back_in_spring_unless_they_were_picked() {
+        let mut sim = settled();
+        let all = standing(&sim.world);
+        let bushes = sim.world.forage.plants.values().flatten().filter(|g| g.block == Block::BerryBush);
+        let bushes: Vec<_> = bushes.map(|g| g.p).collect();
+        let picked = bushes[0];
+        sim.world.set(picked, Block::BareBush);
+        let berries = |world: &World| bushes.iter().filter(|p| world.at(**p) == Some(Block::BerryBush)).count();
+        // Each year.
+        for year in 0..2 {
+            let start = f64::from(year) * climate::YEAR;
+            sim.world.time = start + climate::WINTER + DAY;
+            (0..1000).for_each(|_| sim.world.wither());
+            (0..1000).for_each(|_| sim.world.tick_forage());
+            assert_eq!(berries(&sim.world), 0);
+            sim.world.time = start + climate::SPRING + DAY;
+            sim.world.withered.clear();
+            (0..1000).for_each(|_| sim.world.tick_forage());
+            assert_eq!((standing(&sim.world), berries(&sim.world)), (all - 1, bushes.len() - 1));
+            assert_eq!(sim.world.at(picked), Some(Block::BareBush));
+        }
     }
 
     #[test]
