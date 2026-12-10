@@ -789,7 +789,7 @@ mod tests {
 
     #[test]
     fn snow_leaves_the_house_whole() {
-        let (mut old, floor) = furnished(10.5 * DAY);
+        let (mut old, floor) = furnished(13.5 * DAY);
         let house = house_of(&old, floor);
         assert_eq!(old.season(), Season::Winter);
         let spot = house.find_spots(&made::world(7, 2), (0, 0), 60).remove(0);

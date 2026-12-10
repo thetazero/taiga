@@ -106,7 +106,7 @@ fn bears_and_deer_are_heard_from_where_they_are() {
         (Kind::Bear, 13.5, 0.5, Sound::Huff),
         (Kind::Bear, 9.0, 0.5, Sound::BearGrowl),
         (Kind::Deer, 13.0, 0.5, Sound::Grunt),
-        (Kind::Deer, 13.0, 4.5, Sound::Bellow),
+        (Kind::Deer, 13.0, 6.5, Sound::Bellow),
         (Kind::Deer, 4.0, 0.5, Sound::Bark),
     ] {
         let (mut sim, feet) = flat(Block::Dirt);

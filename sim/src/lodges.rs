@@ -37,7 +37,7 @@ const UNSEEN: f32 = 64.0;
 const STORES: f32 = 1.6;
 const TREE_GIVES: f32 = 6.0;
 const TWIGS: f32 = 0.03;
-const BRANCHES_FEED: f32 = 2.0;
+const BRANCHES_FEED: f32 = 3.25;
 /// The most blocks that a pile is.
 const BIGGEST_PILE: usize = 14;
 /// How far out the way into a lodge starts.
@@ -210,7 +210,7 @@ impl Lodge {
     /// Whether they need more branches before winter.
     pub(crate) fn lacks_branches(&self, time: f64) -> bool {
         let day = time.rem_euclid(YEAR);
-        (2.0 * DAY..WINTER).contains(&day)
+        (AUTUMN - DAY..WINTER).contains(&day)
             && self.residents > 0
             && self.pile < (self.residents as f32 * STORES).min(self.stack.len() as f32)
     }

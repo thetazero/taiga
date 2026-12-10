@@ -11,11 +11,11 @@ use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
 /// From which day of the year to which they leave, and come back, when lakes have thawed.
-const LEAVE: (f64, f64) = (3.0, 5.0);
-const RETURN: (f64, f64) = (13.9, 15.2);
+const LEAVE: (f64, f64) = (6.0, 8.0);
+const RETURN: (f64, f64) = (20.9, 22.5);
 /// The same for those that live elsewhere, and are only seen flying by.
-const PASS_SOUTH: (f64, f64) = (3.3, 5.8);
-const PASS_NORTH: (f64, f64) = (13.2, 15.2);
+const PASS_SOUTH: (f64, f64) = (6.3, 8.8);
+const PASS_NORTH: (f64, f64) = (20.2, 22.5);
 /// When in the day flocks leave, of 1.
 const SETS_OFF: (f64, f64) = (0.35, 0.7);
 /// Those in a square this wide leave together, in blocks.
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn they_fly_by_only_when_the_seasons_change() {
         let day = |day: f64| pass_south(YEAR + day * DAY);
-        assert_eq!([1.0, 4.5, 9.0, 14.0].map(day), [None, Some(true), None, Some(false)]);
+        assert_eq!([1.0, 7.5, 14.0, 21.0].map(day), [None, Some(true), None, Some(false)]);
     }
 
     #[test]

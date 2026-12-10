@@ -6,9 +6,9 @@ use taiga_sim::snow::Past;
 use taiga_sim::{Block, DAY, Input, Item, Sim, made};
 
 const LATE_SUMMER: f64 = 1.5;
-const WINTER: f64 = 8.0;
-const LATE_WINTER: f64 = 12.0;
-const SUMMER_AGAIN: f64 = 15.5;
+const WINTER: f64 = 11.0;
+const LATE_WINTER: f64 = 19.0;
+const SUMMER_AGAIN: f64 = 23.5;
 
 /// By the shore of a lake, where it's one block deep.
 fn shallows() -> IVec3 {
@@ -81,7 +81,7 @@ fn there_is_no_ice_in_summer() {
 #[test]
 fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
     let p = common::shallows();
-    let mut sim = on_day(4.0, p);
+    let mut sim = on_day(7.0, p);
     let beside = p + IVec3::X * 2;
     // On something that doesn't freeze.
     sim.world.set(p + IVec3::Y, Block::Planks);
@@ -95,14 +95,14 @@ fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
         }
     }
     assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
-    let later = 4.0 + (sim.time - start) / DAY + 1.0;
+    let later = 7.0 + (sim.time - start) / DAY + 1.0;
     assert!(at(&on_day(later, p), beside).is_ice());
 }
 
 #[test]
 fn snow_never_floats_on_water() {
     let p = shallows();
-    for day in [3.5, 4.0, 12.5, 13.0, 13.5, 14.0] {
+    for day in [6.5, 7.0, 19.5, 20.0, 20.5, 21.0] {
         let mut sim = on_day(day, p);
         // So that its snow is saved, and it thaws while it's away.
         sim.world.set(p + IVec3::Y * 20, Block::Planks);
@@ -270,10 +270,10 @@ fn waters(seed: u32, day: f64, depths: [i32; 3]) -> [Water; 3] {
 #[test]
 fn deep_water_freezes_last_and_stays_warm_below() {
     for seed in 1..=4 {
-        let days: Vec<_> = (30..90).map(|i| waters(seed, f64::from(i) / 10.0, [1, 3, 8])).collect();
+        let days: Vec<_> = (60..120).map(|i| waters(seed, f64::from(i) / 10.0, [1, 3, 8])).collect();
         let [one, three, eight] = [0, 1, 2].map(|i| days.iter().position(|w| w[i].ice > 0.02).expect("it freezes"));
         assert!(one <= three && three <= eight, "seed {seed}: {one}, {three}, {eight}");
-        let [.., deep] = waters(seed, 10.0, [1, 3, 8]);
+        let [.., deep] = waters(seed, 13.0, [1, 3, 8]);
         assert!(deep.ice > 0.25 && deep.top == 0.0 && deep.bottom > 2.0 && deep.bottom <= 4.1, "{deep:?}");
     }
 }
@@ -282,7 +282,7 @@ fn deep_water_freezes_last_and_stays_warm_below() {
 fn water_is_warmest_on_top_in_summer() {
     for seed in 1..=4 {
         // In the afternoon.
-        let [.., deep] = waters(seed, 1.6, [1, 3, 8]);
+        let [.., deep] = waters(seed, 2.6, [1, 3, 8]);
         assert!(deep.top > deep.bottom && deep.bottom > 3.9, "{deep:?}");
     }
 }

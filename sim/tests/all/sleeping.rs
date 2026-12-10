@@ -116,7 +116,7 @@ fn sleeping_lasts_until_morning_and_uses_up_fuel_and_food() {
     lie_down(&mut sim);
     let hours = sleep(&mut sim);
     assert!((8.9..9.1).contains(&hours), "{hours}");
-    assert!((sim.day() - 1) % 16 == 1 && (sim.hour() - 6.0).abs() < 0.1 && sim.death.is_none());
+    assert!((sim.day() - 1) % 24 == 1 && (sim.hour() - 6.0).abs() < 0.1 && sim.death.is_none());
     assert!((530.0..545.0).contains(&sim.fires[&fire]), "{}", sim.fires[&fire]);
     assert!((60.0..66.0).contains(&sim.vitals.food), "{:?}", sim.vitals);
 }
@@ -132,7 +132,7 @@ fn nobody_sleeps_by_day() {
 #[test]
 fn the_cold_wakes_before_it_kills() {
     let (mut sim, feet) = cabin(21.0);
-    sim.time += 7.0 * DAY;
+    sim.time += 10.0 * DAY;
     light_fire(&mut sim, feet + IVec3::new(3, 0, 3), 20.0);
     make_bed(&mut sim);
     lie_down(&mut sim);

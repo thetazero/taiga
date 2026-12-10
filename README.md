@@ -10,7 +10,7 @@ What it is and what v0 contains: [`docs/design.md`](docs/design.md).
 cargo run --release
 ```
 
-It starts in late summer. Winter comes after six days (a day is 16 minutes) and lasts six more; get through it alive. Grain comes from grass that's going to seed. Sow it on bare or grassy ground, fence it off from deer and hares, and bake what you harvest over a fire. The ground freezes late in autumn, and barley with it, except in a room with fires and a roof of leaves.
+It starts in late summer. Winter comes after nine days (a day is 16 minutes) and lasts ten more; get through it alive. Grain comes from grass that's going to seed. Sow it on bare or grassy ground, fence it off from deer and hares, and bake what you harvest over a fire. The ground freezes late in autumn, and barley with it, except in a room with fires and a roof of leaves.
 
 Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
 

@@ -135,7 +135,7 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
 
 #[test]
 fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
-    for day in [1.5, 9.5] {
+    for day in [1.5, 12.5] {
         let (mut sim, i) = lodge(day, 30.0);
         // It would break the ice to get in.
         sim.animals.all.clear();
@@ -154,14 +154,14 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
         }
         assert_eq!(at(l.middle + l.out - IVec3::Y), Block::Water, "{day}");
         assert!((1..=6).all(|i| at(l.middle + l.out * i - IVec3::Y * 2) == Block::Water));
-        assert_eq!(at(l.middle + l.out * 6 - IVec3::Y).is_ice(), day > 6.0);
+        assert_eq!(at(l.middle + l.out * 6 - IVec3::Y).is_ice(), day > 9.0);
         assert!(l.felled.len() >= 2);
         let stumps = l.felled.iter().filter(|t| {
             let p = IVec3::new(t.x, sim.world.land.ground(t.x, t.y) + 1, t.y);
             at(p) == Block::Stump && !at(p + IVec3::Y).is_log()
         });
         assert_eq!(stumps.count(), l.felled.len());
-        assert_eq!(l.pile > 0.0, day > 6.0);
+        assert_eq!(l.pile > 0.0, day > 9.0);
         let around = (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z)));
         let cells = around.flat_map(|(x, z)| (-9..0).map(move |y| IVec3::new(x, y, z)));
         let branches = cells.filter(|&d| at(l.middle + d) == Block::Branches).count();
@@ -177,14 +177,14 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
 
 #[test]
 fn beavers_stay_in_their_lodge_in_winter() {
-    let (mut sim, i) = lodge(9.5, 30.0);
+    let (mut sim, i) = lodge(12.5, 30.0);
     let middle = sim.animals.ecology.lodges.all[i].middle.as_vec3();
     for _ in 0..20 * 60 {
         tick(&mut sim);
     }
     let (mut left, mut back) = (false, false);
     for _ in 0..300 * 60 {
-        sim.time = 9.5 * DAY;
+        sim.time = 12.5 * DAY;
         tick(&mut sim);
         let pos = sim.animals.all[0].pos;
         left |= pos.y < middle.y - 1.0;
@@ -216,7 +216,7 @@ fn beavers_sleep_in_their_lodge_and_come_out() {
 
 #[test]
 fn beavers_fell_trees_in_autumn() {
-    let day = 4.5;
+    let day = 7.5;
     let (mut sim, i) = lodge(day, 45.0);
     let before = sim.animals.ecology.lodges.all[i].felled.len();
     sim.animals.ecology.lodges.all[i].pile = 0.0;
@@ -239,7 +239,7 @@ fn beavers_fell_trees_in_autumn() {
 #[test]
 fn beavers_get_around_their_lodge() {
     for (back, aside) in [(-5, 0), (-3, 4), (-3, -4), (0, 5)] {
-        let (mut sim, i) = lodge(9.5, 30.0);
+        let (mut sim, i) = lodge(12.5, 30.0);
         let l = &sim.animals.ecology.lodges.all[i];
         let (middle, side) = (l.middle.as_vec3(), IVec3::new(-l.out.z, 0, l.out.x));
         let p = l.middle + l.out * back + side * aside;

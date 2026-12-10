@@ -109,12 +109,12 @@ fn falls_through_ice_that_carries_them_without_it() {
         (0..60).for_each(|_| sim.tick(&Input::default()));
         sim.world.at(p).unwrap().is_water()
     };
-    let thin = (0..200).map(|i| 3.0 + f64::from(i) * 0.03);
+    let thin = (0..200).map(|i| 6.0 + f64::from(i) * 0.03);
     let thin = thin.into_iter().find(|&day| on_day(day).world.at(p) == Some(Block::Ice)).expect("ice");
     assert!(!falls_in(thin, 0));
     assert!(!falls_in(thin, 8));
     assert!(falls_in(thin, LOTS));
-    assert!(!falls_in(12.0, LOTS), "it's thick");
+    assert!(!falls_in(15.0, LOTS), "it's thick");
 }
 
 #[test]

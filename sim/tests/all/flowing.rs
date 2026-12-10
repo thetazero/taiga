@@ -175,7 +175,7 @@ fn floats_stay_at_the_end_of_the_line() {
 /// It flows on under the ice.
 #[test]
 fn rivers_flow_in_winter() {
-    let sim = by_river(9.0);
+    let sim = by_river(12.0);
     let ice = sim.world.surfaces().filter(|s| at(&sim, IVec3::new(s.x, s.y, s.z)).is_ice());
     let flowing = ice.filter(|s| s.velocity.length() > 0.2);
     assert!(flowing.count() > 30);
@@ -304,7 +304,7 @@ fn fish_look_for_deeper_water_when_it_drains() {
 
 #[test]
 fn hungry_bears_catch_salmon_while_they_run() {
-    for (day, food, catches) in [(4.5, 0.5, true), (4.5, 0.96, false), (2.5, 0.5, false)] {
+    for (day, food, catches) in [(7.5, 0.5, true), (7.5, 0.96, false), (2.5, 0.5, false)] {
         let mut sim = by_river(day);
         let (x, z) = (river_x(-52), -52);
         // Out of their way.

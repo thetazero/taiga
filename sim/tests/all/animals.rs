@@ -548,7 +548,8 @@ fn birds_sleep_in_trees() {
 /// A cold night with deep snow.
 fn snowy_night(sim: &Sim) -> f64 {
     let (seed, pos) = (sim.world.seed(), sim.player.pos);
-    let nights = (0..10).flat_map(|year| (7..13).map(move |day| f64::from(year) * YEAR + f64::from(day) * DAY + NIGHT));
+    let nights =
+        (0..10).flat_map(|year| (10..20).map(move |day| f64::from(year) * YEAR + f64::from(day) * DAY + NIGHT));
     let suits = |t: &f64| Weather::new(seed, *t).outdoors(pos) < -12.0 && Past::new(seed, *t).cover(pos) > 9.0;
     nights.into_iter().find(suits).expect("there's one")
 }
@@ -608,7 +609,7 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
 fn grouse_sleep_in_trees_without_deep_snow() {
     let (mut sim, start) = forest();
     // Before there's any snow.
-    sim.time = 8.0 * DAY + NIGHT;
+    sim.time = 11.0 * DAY + NIGHT;
     add_grouse(&mut sim, start);
     assert_eq!(under_snow(&sim), 0);
     assert!(sim.animals.all.iter().filter(|a| a.asleep && in_tree(&sim, a.pos)).count() >= 5);
@@ -639,7 +640,7 @@ fn songbirds_sing_by_day_and_less_in_winter() {
         }
         songs
     };
-    let (summer, night, winter) = (songs(DAYTIME), songs(NIGHT), songs(9.0 * DAY + DAYTIME));
+    let (summer, night, winter) = (songs(DAYTIME), songs(NIGHT), songs(14.0 * DAY + DAYTIME));
     assert!(summer >= 10 && night == 0 && winter * 4 < summer, "{summer} {night} {winter}");
 }
 
