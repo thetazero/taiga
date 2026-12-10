@@ -431,11 +431,15 @@ impl<'a> Frame<'a> {
 
     /// Of a run, the block that doesn't hold up any others: of a thick ceiling, that's the lowest.
     fn loosest(&self, run: &Run) -> IVec3 {
-        let cells: Vec<_> = self.cells(run).filter(|(_, b)| *b != Block::Snow).map(|(p, _)| p).collect();
+        // Neither loose snow nor plants in it come down by themselves.
+        let falls = |b: Block| b != Block::Snow && b.bearing().is_some();
+        let cells: Vec<_> = self.cells(run).filter(|(_, b)| falls(*b)).map(|(p, _)| p).collect();
         let (Some(&low), Some(&high)) = (cells.first(), cells.last()) else { return run.cell(run.bottom) };
         let rest = Run { bottom: low.y + 1, top: high.y, links: Vec::new(), ..*run };
         let held = run.links.iter().any(|l| self.grip(&rest, &self.runs[l.to], low.y + 1) > 0.0);
-        if cells.len() > 1 && held { low } else { high }
+        // On top of others, rubble would just land where it was.
+        let stays = self.at(high).rubble().is_some();
+        if held || stays { low } else { high }
     }
 
     /// For each run, the most stress there is in it and in what it rests on.
@@ -744,7 +748,7 @@ impl Sim {
         }
         let holds = |f: &mut FallingBlock| {
             let cell = f.pos.floor().as_ivec3();
-            world.at(cell).is_none() || cell.y < 0 || world.holds_items(cell) > 0.5
+            world.at(cell).is_none() || cell.y < 0 || world.holds_items(cell) >= 0.5
         };
         // The lowest first, so that they pile up.
         landed.extend(self.falling_blocks.extract_if(.., holds));
