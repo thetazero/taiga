@@ -3,7 +3,7 @@
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::food::Batch;
-use crate::item::{Item, OFF_HAND, SLOTS};
+use crate::item::{Item, SLOTS};
 use crate::species::Food;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
@@ -170,10 +170,12 @@ impl Line {
 }
 
 impl Sim {
-    /// Cast the rod that's in hand, with the bait that's in the other hand, or else the first there is.
+    /// Cast the rod that's in hand, with the bait that's in the other hand, or else the one that's least of a loss.
     pub(crate) fn cast(&mut self) {
-        let slots = std::iter::once(OFF_HAND).chain(0..SLOTS).filter_map(|i| self.inventory.slots()[i]);
-        let bait = slots.map(|s| s.0).find(|item| item.is_bait());
+        let in_hand = self.inventory.off_hand().filter(|item| item.is_bait());
+        let carried = self.inventory.slots()[..SLOTS].iter().flatten().map(|s| s.0).filter(|item| item.is_bait());
+        let filling = |item: &Item| item.food().unwrap_or(0.0);
+        let bait = in_hand.or_else(|| carried.min_by(|a, b| filling(a).total_cmp(&filling(b))));
         let on = bait.and_then(|item| Some((item, self.inventory.take_food(item, 1).first().copied()?)));
         let (eye, look) = (self.player.eye(1.0), self.player.look_direction());
         self.line = Some(Line {

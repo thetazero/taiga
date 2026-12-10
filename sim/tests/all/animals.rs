@@ -826,6 +826,21 @@ fn a_thrown_spear_hurts_and_can_be_fetched() {
 }
 
 #[test]
+fn a_spear_comes_back_to_the_hand() {
+    let (mut sim, _) = flat(DAYTIME, Block::Dirt);
+    sim.inventory.add(Item::Spear, 1);
+    // Another slot comes first.
+    sim.inventory.swap(0, 3);
+    sim.inventory.select(3);
+    hold(&mut sim, 0.5);
+    wait(&mut sim, 2);
+    assert!(sim.inventory.held().is_none());
+    sim.player.pos = sim.drops[0].pos;
+    sim.tick(&Input::default());
+    assert_eq!(sim.inventory.held(), Some(Item::Spear));
+}
+
+#[test]
 fn a_quick_click_stabs() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     sim.inventory.add(Item::Spear, 1);

@@ -475,6 +475,11 @@ impl Inventory {
 
     /// Add what lay in the world, if there's room for it. Returns whether there was.
     pub(crate) fn pick_up(&mut self, item: Item, batch: Batch, uses: u32) -> bool {
+        // A spear that was thrown comes back to the hand.
+        if item == Item::Spear && self.held().is_none() {
+            (self.slots[self.selected], self.worn[self.selected]) = (Some((item, 1)), uses);
+            return true;
+        }
         if item.is_single() {
             return self.add_tool(item, uses);
         }
