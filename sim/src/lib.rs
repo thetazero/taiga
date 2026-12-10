@@ -397,10 +397,6 @@ impl Sim {
 
     /// Hurt the player if they just landed too hard. Returns whether that killed them.
     fn land(&mut self) -> bool {
-        // However shallow the water is.
-        if self.player.in_water(&self.world) {
-            return false;
-        }
         let damage = vitals::fall_damage(self.player.fell, self.player.snow_depth(&self.world));
         if damage > 0.0 {
             self.vitals.health = (self.vitals.health - damage).max(0.0);

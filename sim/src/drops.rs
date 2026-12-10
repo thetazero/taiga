@@ -1,4 +1,4 @@
-//! Items that lie in the world. They fall, float, ride up on snow, and are picked up by walking to them.
+//! Items that lie in the world. They fall, float unless they're spears, ride up on snow, and are picked up by walking to them.
 
 use crate::body::GAP;
 use crate::food::Batch;
@@ -37,7 +37,7 @@ pub struct Drop {
     pub previous_pos: Vec3,
     /// Which way it's turned, in radians.
     pub yaw: f32,
-    /// Which way its tip points, if it's a spear that's flying or stuck in the ground.
+    /// Which way its tip points, if it's a spear that's flying, sinking or stuck in the ground.
     pub points: Option<Vec3>,
     /// Whether it was thrown and hasn't hit anything yet.
     pub flying: bool,
@@ -105,8 +105,10 @@ impl Drop {
         }
         self.come_out(world);
         let cell = self.pos.floor().as_ivec3();
-        if world.at(cell).is_some_and(Block::is_water) {
-            self.points = None;
+        let sinks = self.item == Item::Spear;
+        if sinks && world.is_in_water(self.pos) {
+            self.sink(world.current(self.pos));
+        } else if !sinks && world.at(cell).is_some_and(Block::is_water) {
             let deep = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
             let up = if deep { RISES } else { (cell.y as f32 + world.fill(cell) - UNDER - self.pos.y) * 4.0 };
             self.velocity += (world.current(self.pos) - self.velocity) * 0.1;
@@ -127,6 +129,9 @@ impl Drop {
             } else {
                 self.pos = to;
             }
+        }
+        if sinks && world.is_in_water(self.pos) {
+            self.tip_down();
         }
     }
 
