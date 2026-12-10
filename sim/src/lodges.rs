@@ -87,8 +87,11 @@ fn dislikes(species: Species) -> f32 {
     }
 }
 
-/// The trees around a lodge that beavers would fell, best first, and how many of those they like.
-fn trees_around(land: &Land, middle: IVec3) -> (Vec<IVec3>, usize) {
+/// From where on they don't really like a tree.
+const DISLIKED: f32 = 10.0;
+
+/// The trees around a lodge that beavers would fell, best first, or only those they like.
+fn trees_around(land: &Land, middle: IVec3, only_liked: bool) -> Vec<IVec3> {
     let cells = |v: i32| (v - FELLS).div_euclid(TREE_CELL)..=(v + FELLS).div_euclid(TREE_CELL);
     let mut trees = Vec::new();
     for (x, z) in cells(middle.x).flat_map(|x| cells(middle.z).map(move |z| (x, z))) {
@@ -96,7 +99,7 @@ fn trees_around(land: &Land, middle: IVec3) -> (Vec<IVec3>, usize) {
         let p = IVec3::new(tree.x, tree.y + 1, tree.z);
         let far = (p - middle).with_y(0).as_vec3().length();
         let (dislikes, up) = (dislikes(tree.species), p.y - middle.y);
-        if far > FELLS as f32 || far + dislikes > BOTHERS || up > 8 {
+        if far > FELLS as f32 || far + dislikes > BOTHERS || up > 8 || (only_liked && dislikes >= DISLIKED) {
             continue;
         }
         let wet = |dx: i32, dz: i32| land.is_wet(p.x + dx, p.z + dz);
@@ -105,12 +108,11 @@ fn trees_around(land: &Land, middle: IVec3) -> (Vec<IVec3>, usize) {
             [(d, 0), (-d, 0), (0, d), (0, -d), (d, d), (-d, -d), (d, -d), (-d, d)].iter().any(|d| wet(d.0, d.1))
         });
         if by_water {
-            trees.push((far + dislikes, p, dislikes < 10.0));
+            trees.push((far + dislikes, p));
         }
     }
     trees.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let liked = trees.iter().filter(|t| t.2).count();
-    (trees.into_iter().map(|t| t.1).collect(), liked)
+    trees.into_iter().map(|t| t.1).collect()
 }
 
 /// Whether there's still a tree in a column.
@@ -151,7 +153,7 @@ impl Lodge {
         stack.truncate(BIGGEST_PILE);
         self.stack = stack;
         self.look_at_water(land);
-        (self.trees, _) = trees_around(land, middle);
+        self.trees = trees_around(land, middle, false);
     }
 
     /// Find out whether there's still water to come and go by.
@@ -187,7 +189,7 @@ impl Lodge {
             let by_land = || (4..=10).any(|i| depth(middle - out * i) <= 0);
             open && wide() && by_land()
         })?;
-        let enough = trees_around(land, middle).1 >= ENOUGH_TREES;
+        let enough = trees_around(land, middle, true).len() >= ENOUGH_TREES;
         let mut lodge = enough.then(|| Self::new(middle, out))?;
         lodge.look_around(land);
         (lodge.stack.len() >= 5).then_some(lodge)

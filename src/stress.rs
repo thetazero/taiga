@@ -39,7 +39,6 @@ fn place(pos: ChunkPos) -> (i32, i32) {
 impl Stress {
     /// Catch up with the simulation.
     pub fn update(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture, sim: &Sim) {
-        let log = sim.world.log();
         if !self.on {
             // It's all out of date when it's next turned on.
             for (place, _) in self.held.drain() {
@@ -48,15 +47,20 @@ impl Stress {
             self.stale.clear();
             self.ghost.clear();
             self.ghost_of = Default::default();
-            self.log_seen = log.len();
+            self.log_seen = sim.world.changes_logged();
             return;
         }
-        for change in &log[self.log_seen.min(log.len())..] {
+        let changes = sim.world.log_since(self.log_seen);
+        if changes.is_none() {
+            // Too much changed to tell.
+            self.stale.extend(self.held.values());
+        }
+        for change in changes.unwrap_or_default() {
             for (dx, dz) in [(-REACH, -REACH), (-REACH, REACH), (REACH, -REACH), (REACH, REACH)] {
                 self.stale.insert(ChunkPos::of_block(change.at.x + dx, change.at.z + dz));
             }
         }
-        self.log_seen = log.len();
+        self.log_seen = sim.world.changes_logged();
 
         let here = ChunkPos::containing(sim.player.pos);
         self.center = IVec3::new(here.x, 0, here.z);
@@ -92,7 +96,7 @@ impl Stress {
 
     /// Returns whether that took a while.
     fn update_ghost(&mut self, sim: &Sim) -> bool {
-        let of = (sim.placing(), sim.world.log().len());
+        let of = (sim.placing(), sim.world.changes_logged());
         self.ghost_age += 1;
         if of == self.ghost_of && self.ghost_age < GHOST_FRAMES {
             return false;

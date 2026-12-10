@@ -33,8 +33,9 @@ pub struct World {
     wanted: Vec<ChunkPos>,
     /// What isn't as it was generated, loaded or not.
     pub(crate) changes: HashMap<ChunkPos, HashMap<IVec3, Block>>,
-    /// Everywhere a block was changed, oldest first.
+    /// Everywhere a block was changed lately, oldest first, and how many older changes were forgotten.
     log: Vec<Change>,
+    forgotten: usize,
     /// Layers of loose snow around things that stand in it. Kept for loaded chunks, and those in `changes`.
     pub(crate) buried: HashMap<ChunkPos, HashMap<IVec3, u8>>,
     /// For how long grass has been growing, in seconds.
@@ -106,6 +107,8 @@ pub(crate) fn changed(mut chunk: Chunk, changes: Option<&HashMap<IVec3, Block>>)
     chunk
 }
 
+/// How many changes of blocks are remembered, at least.
+const REMEMBERED: usize = 1 << 16;
 const GENERATOR_THREADS: usize = 3;
 /// How many changed chunks are looked at from afar at a time.
 const SURVEYS: usize = 2;
@@ -160,6 +163,7 @@ impl World {
             wanted: Vec::new(),
             changes: HashMap::default(),
             log: Vec::new(),
+            forgotten: 0,
             buried: HashMap::default(),
             grass_age: 0.0,
             grown: HashMap::default(),
@@ -371,12 +375,21 @@ impl World {
         self.changes.values().flatten().map(|(p, block)| (*p, *block))
     }
 
-    /// Everywhere that a loaded block was changed, oldest first. Only ever grows.
-    pub fn log(&self) -> &[Change] {
-        &self.log
+    /// How many times a loaded block was changed.
+    pub fn changes_logged(&self) -> usize {
+        self.forgotten + self.log.len()
+    }
+
+    /// Everywhere that one was, after this many of those, oldest first. `None` if some of that is forgotten.
+    pub fn log_since(&self, seen: usize) -> Option<&[Change]> {
+        Some(self.log.get(seen.checked_sub(self.forgotten)?..).unwrap_or_default())
     }
 
     pub(crate) fn log_change(&mut self, at: IVec3, relit: bool) {
+        if self.log.len() == 2 * REMEMBERED {
+            self.log.drain(..REMEMBERED);
+            self.forgotten += REMEMBERED;
+        }
         self.log.push(Change { at, relit });
     }
 

@@ -483,6 +483,13 @@ pub struct Ecology {
     pub(crate) old_nests: Vec<IVec3>,
     /// Land that the player just came near.
     new: HashSet<AreaPos>,
+    /// What land is like that the player will have come near by the next step, where the player was when it was last
+    /// listed, and what's left of that list.
+    scouted: HashMap<AreaPos, Area>,
+    scouted_from: Option<AreaPos>,
+    unscouted: Vec<AreaPos>,
+    /// Where beavers without a lodge are that are yet to look for a place for one, and whether that land is new.
+    homeless: Vec<(Vec2, bool)>,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
     /// Where geese that come back are about to land, near the player.
@@ -510,6 +517,10 @@ impl Ecology {
             nests: Vec::new(),
             old_nests: Vec::new(),
             new: HashSet::default(),
+            scouted: HashMap::default(),
+            scouted_from: None,
+            unscouted: Vec::new(),
+            homeless: Vec::new(),
             last_id: 0,
             arriving: Vec::new(),
             open: true,
@@ -543,6 +554,10 @@ impl Ecology {
         }
         self.old_nests.iter_mut().for_each(|p| *p = cell(*p));
         self.new = std::mem::take(&mut self.new).into_iter().map(&area).collect();
+        self.homeless.iter_mut().for_each(|h| h.0 = point(h.0));
+        self.scouted.clear();
+        self.unscouted.clear();
+        self.scouted_from = None;
         for (pos, mut a) in std::mem::take(&mut self.areas) {
             let to = area(pos);
             a.middle += Vec3::new((to.0 - pos.0) as f32, 0.0, (to.1 - pos.1) as f32) * AREA;
@@ -575,6 +590,10 @@ impl Ecology {
         self.notice_edits();
         self.discover(player, time);
         self.settle_beavers(player, time);
+        // It's scouted from anew.
+        self.scouted.clear();
+        self.unscouted.clear();
+        self.scouted_from = None;
         let last = self.time.get_or_insert(time);
         if time < *last || time > *last + YEAR {
             *last = time;
@@ -597,6 +616,7 @@ impl Ecology {
         let middle = |v: i32| (v * SIZE + SIZE / 2) as f32;
         let changed: HashSet<_> = edits.iter().map(|pos| area_of(Vec2::new(middle(pos.x), middle(pos.z)))).collect();
         for pos in changed {
+            self.scouted.remove(&pos);
             if let Some(area) = self.areas.get_mut(&pos) {
                 *area = area.changed(&self.land, pos);
             }
@@ -608,12 +628,37 @@ impl Ecology {
         self.time.is_none_or(|last| time < last || time >= last + STEP)
     }
 
+    /// Areas around the player that aren't known yet.
+    fn unknown(&self, player: AreaPos) -> impl Iterator<Item = AreaPos> {
+        let (x, z) = player;
+        let within = (-KNOWN..=KNOWN).flat_map(|dx| (-KNOWN..=KNOWN).map(move |dz| (dx, dz)));
+        let within = within.filter(|(dx, dz)| dx * dx + dz * dz <= KNOWN * KNOWN).map(move |(dx, dz)| (x + dx, z + dz));
+        within.filter(|pos| !self.areas.contains_key(pos))
+    }
+
+    /// Do a bit of what the next `advance` would, so that it isn't all in one tick.
+    pub(crate) fn prepare(&mut self, player: Vec2, time: f64) {
+        if let Some(homeless) = self.homeless.pop() {
+            self.house(&[homeless], player, time);
+            return;
+        }
+        // At first, it's all needed at once.
+        if self.areas.is_empty() {
+            return;
+        }
+        let here = area_of(player);
+        if self.scouted_from != Some(here) {
+            self.scouted_from = Some(here);
+            self.unscouted = self.unknown(here).filter(|pos| !self.scouted.contains_key(pos)).collect();
+        }
+        if let Some(pos) = self.unscouted.pop() {
+            self.scouted.insert(pos, Area::new(&self.land, pos));
+        }
+    }
+
     /// Give land around the player its animals, if it's new.
     fn discover(&mut self, player: Vec2, time: f64) {
-        let (x, z) = area_of(player);
-        let within = (-KNOWN..=KNOWN).flat_map(|dx| (-KNOWN..=KNOWN).map(move |dz| (dx, dz)));
-        let within = within.filter(|(dx, dz)| dx * dx + dz * dz <= KNOWN * KNOWN).map(|(dx, dz)| (x + dx, z + dz));
-        let new: Vec<_> = within.filter(|pos| !self.areas.contains_key(pos)).collect();
+        let new: Vec<_> = self.unknown(area_of(player)).collect();
         if new.is_empty() {
             return;
         }
@@ -629,7 +674,7 @@ impl Ecology {
             self.add_to_rivers(found, time);
         }
         for pos in new {
-            let mut area = Area::new(&self.land, pos);
+            let mut area = self.scouted.remove(&pos).unwrap_or_else(|| Area::new(&self.land, pos));
             area.snow = past.cover(area.middle);
             area.trees.eat(area.trees.grow * (1.0 - left));
             let suits = Kind::ALL.map(|kind| area.suits(kind) * present(kind, &area, time));
@@ -694,15 +739,30 @@ impl Ecology {
         self.roamers[i].pos = bed.unwrap_or(pos);
     }
 
-    /// Beavers get lodges, if they have none.
+    /// Beavers get lodges, if they have none. Looking for places is slow, so that's left to `prepare`, but for the first
+    /// time. Any that it didn't get to since the last step are first.
     fn settle_beavers(&mut self, player: Vec2, time: f64) {
+        let left = std::mem::take(&mut self.homeless);
+        if !left.is_empty() {
+            self.house(&left, player, time);
+        }
         let new = std::mem::take(&mut self.new);
         let beavers = self.roamers.iter().filter(|r| r.kind == Kind::Beaver);
         let homeless: Vec<_> = beavers
             .filter(|r| self.lodges.home(r.pos).is_none())
             .map(|r| (r.pos, new.contains(&area_of(r.pos))))
             .collect();
-        self.lodges.found(&self.land, time, &homeless, player);
+        if self.lodges.known {
+            self.homeless = homeless;
+            self.count_residents();
+        } else {
+            self.house(&homeless, player, time);
+        }
+    }
+
+    /// Have beavers without a lodge build one, if there's a place.
+    fn house(&mut self, homeless: &[(Vec2, bool)], player: Vec2, time: f64) {
+        self.lodges.found(&self.land, time, homeless, player);
         self.lodges.known = true;
         self.count_residents();
     }

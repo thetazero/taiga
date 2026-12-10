@@ -43,14 +43,15 @@ const HURTS: f32 = 1.0;
 /// Slow enough to fall less than a block each tick.
 const MAX_SPEED: f32 = 40.0;
 
+/// `Block::bearing` of each. It's asked all the time.
+static BEARINGS: LazyLock<Table<Option<(f32, f32)>>> = LazyLock::new(|| Block::table(Block::find_bearing));
+
 const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 impl Block {
     /// Its weight and strength, if it holds and has to be held.
     #[inline]
     pub(crate) fn bearing(self) -> Option<(f32, f32)> {
-        // It's asked all the time.
-        static BEARINGS: LazyLock<Table<Option<(f32, f32)>>> = LazyLock::new(|| Block::table(Block::find_bearing));
         BEARINGS[self as usize]
     }
 
@@ -203,11 +204,14 @@ impl<'a> Frame<'a> {
             column.to_mut()[p.y as usize] = *block;
         }
         let mut start = None;
-        for y in 0..=HEIGHT {
+        let bearings = &*BEARINGS;
+        // Most of what's above is air.
+        let top = column.iter().rposition(|&b| b != Block::Air).map_or(0, |y| y as i32 + 1);
+        for y in 0..=top {
             let block = column.get(y as usize).copied().unwrap_or(Block::Air);
             // Plants deep in snow have more of it on top.
             let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
-            match (start, block.bearing()) {
+            match (start, bearings[block as usize]) {
                 (None, Some(_)) => start = Some(y),
                 (Some(bottom), None) if !buried() => {
                     // Ice floats.
