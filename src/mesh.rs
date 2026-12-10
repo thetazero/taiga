@@ -477,8 +477,14 @@ fn pixels(last: bool) -> u8 {
 /// Snow that's a number of layers high.
 fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
     let height = block.height();
-    let half = Vec3::new(0.5, height / 2.0, 0.5);
-    let center = (origin + p).as_vec3() + half;
+    // Only what's above low ice, which is as wide: their sides would flicker.
+    let around = blocks.get(p);
+    let bottom = if around.is_low_ice() { around.height() } else { 0.0 };
+    if height <= bottom {
+        return;
+    }
+    let half = Vec3::new(0.5, (height - bottom) / 2.0, 0.5);
+    let center = (origin + p).as_vec3() + Vec3::Y * bottom + half;
     for (out, right, up, face_light) in FACES {
         let next = p + out;
         let front = blocks.get(next);

@@ -84,7 +84,11 @@ pub fn in_snow(mut parts: Vec<Part>, layers: u8) -> Vec<Part> {
         }
         let top = f32::from(layers) / 8.0;
         parts.retain(|part| part.max.y > top);
-        parts.push(Part::new(Vec3::ZERO, Vec3::new(1.0, top, 1.0)));
+        let snow = Part::new(Vec3::ZERO, Vec3::new(1.0, top, 1.0));
+        // Unless it's all inside of something, like low ice.
+        if !parts.iter().any(|part| part.around(snow) == Part { capped: false, ..*part }) {
+            parts.push(snow);
+        }
     }
     parts
 }
