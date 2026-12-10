@@ -1,6 +1,7 @@
 mod animals;
 mod app;
 mod audio;
+mod bees;
 mod boats;
 mod book;
 mod bow;

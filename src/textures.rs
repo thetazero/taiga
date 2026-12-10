@@ -179,6 +179,12 @@ enum Layer {
     ArrowIcon,
     Flour,
     Dough,
+    Fireweed,
+    Buttercup,
+    Harebell,
+    Hive,
+    Comb,
+    Honey,
 }
 
 use Layer::*;
@@ -192,7 +198,7 @@ pub const LAYER_COUNT: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 170] = [
+const LAYERS: [Layer; 176] = [
     Water,
     Stone,
     Gravel,
@@ -363,6 +369,12 @@ const LAYERS: [Layer; 170] = [
     ArrowIcon,
     Flour,
     Dough,
+    Fireweed,
+    Buttercup,
+    Harebell,
+    Hive,
+    Comb,
+    Honey,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -406,6 +418,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Branches => Branches,
         Block::Stump => Gnawed,
         _ if block.is_nest() => Nest,
+        _ if block.is_hive() => Hive,
         Block::RockSalt => RockSalt,
         Block::SmallSpring => pick(SmallSpring, WetStone, Stone),
         Block::Spring => pick(Spring, WetStone, Stone),
@@ -443,6 +456,9 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::TallGrass1 => TallGrass1,
         Block::TallGrass2 => TallGrass2,
         Block::TallGrass3 => TallGrass3,
+        Block::Fireweed => Fireweed,
+        Block::Buttercup => Buttercup,
+        Block::Harebell => Harebell,
         Block::TallGrass4 => TallGrass4,
         Block::TallGrass5 => TallGrass5,
         Block::TallGrassTop4 => TallGrassTop4,
@@ -530,6 +546,11 @@ pub const SHEDDING: u8 = BirchSapling as u8;
 
 /// Of the eggs in a nest.
 pub const EGGSHELL: u8 = Eggshell as u8;
+
+/// Of the honey in a bees' nest.
+pub const COMB: u8 = Comb as u8;
+/// Of bees: both kinds of stripes, and their wings.
+pub const BEE: [u8; 3] = [DarkFur as u8, Yellow as u8, PaleFur as u8];
 
 /// What beds are made of.
 pub const STRAW: u8 = Straw as u8;
@@ -630,6 +651,7 @@ pub fn icon(item: Item) -> u8 {
         Item::FurBoots => FurBootsIcon,
         Item::Egg => Egg,
         Item::RoastEgg => RoastEgg,
+        Item::Honey => Honey,
         Item::Feather => Feather,
         Item::Rotten => Rotten,
     };
@@ -727,6 +749,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Egg => ["", "   WW   ", "  WWWc  ", "  WWcW  ", " WWWWWc ", " WcWWcc ", "  WWcc  ", "   cc   "],
         RoastEgg => ["", "   tt   ", "  ttth  ", "  tttt  ", " ttHtth ", " tttthh ", "  tthh  ", "   hh   "],
         Feather => ["      sW", "    sWWS", "   sWSW ", "  sWSWS ", "  WSWS  ", " sSWS   ", " cS     ", "c       "],
+        Honey => ["", "  FyyF  ", " yFyFyy ", "yyFyyFyf", "yFyyFyyf", " yyFyff ", "  fyff  ", "    f   "],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         // Slices and wrinkled berries.
         DriedMushroom => ["", "  ccc   ", " cMMMc  ", "  ccc   ", "   cccc ", "  cMMMMc", "   cccc ", "    c   "],
@@ -1036,6 +1059,37 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     covering.min_by_key(|&(is_tip, _)| is_tip).map(|(_, color)| color)
 }
 
+/// What's at a pixel of a flower, from the roots up: its stems and blossoms, among short grass.
+fn flower(layer: Layer, x: i32, up: i32) -> Option<Option<[u8; 3]>> {
+    // Where each stem is, and how high.
+    let (stems, petals, middle): (&[(i32, i32)], [u8; 3], [u8; 3]) = match layer {
+        Fireweed => (&[(4, 15), (8, 13), (12, 14)], [196, 66, 148], [224, 112, 180]),
+        Buttercup => (&[(2, 10), (6, 14), (10, 11), (13, 14)], [246, 206, 48], [214, 150, 24]),
+        Harebell => (&[(2, 12), (6, 9), (9, 14), (13, 11)], [112, 122, 214], [160, 168, 240]),
+        _ => return None,
+    };
+    let blossom = stems.iter().find_map(|&(stem, high)| {
+        let (dx, down) = (x - stem, high - up);
+        match layer {
+            // A spike of them, narrower at the top.
+            Fireweed if (0..8).contains(&down) && dx.abs() <= (down + 1) / 3 => {
+                Some(if (dx + down) % 2 == 0 { petals } else { middle })
+            }
+            Fireweed => None,
+            _ if dx == 0 && down == 1 => Some(middle),
+            // Bells are open below.
+            Harebell if (dx == 0 && (0..3).contains(&down)) || (dx.abs() == 1 && (1..4).contains(&down)) => {
+                Some(petals)
+            }
+            Buttercup if dx.abs() + (down - 1).abs() <= 1 => Some(petals),
+            _ => None,
+        }
+    });
+    let is_stem = stems.iter().any(|&(stem, high)| x == stem && up < high);
+    let stem = || is_stem.then_some([84, 112, 56]);
+    Some(blossom.or_else(stem).or_else(|| blades(1, x, up, false)))
+}
+
 /// Rounded tufts, so many across so many blocks: how far it is from the middle of one, 0 to 1 in the gaps, and a
 /// random number for it. Seamless from block to block.
 fn tufts(seed: u32, x: i32, y: i32, across: i32, blocks: i32) -> (f32, f32) {
@@ -1129,6 +1183,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         let snowy = matches!(layer, SnowyGrass3 | SnowyGrass4 | SnowyGrass5);
         return blades(stage, x, up, snowy).map_or([0; 4], |[r, g, b]| [r, g, b, 255]);
     }
+    if let Some(flower) = flower(layer, x, SIZE as i32 - 1 - y) {
+        return flower.map_or([0; 4], |[r, g, b]| [r, g, b, 255]);
+    }
     if let Some(rows) = sprite(layer) {
         let letter = rows[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
         return sprite_color(letter).map_or([0; 4], |color| {
@@ -1159,6 +1216,15 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             }
         }
         Nest => shade(rough([112, 88, 58], 0.14), if hash01(seed + 3, x / 4, y) < 0.35 { 0.65 } else { 1.0 }),
+        // Papery, in bands.
+        Hive => {
+            let band = (y + (hash01(seed + 3, x / 4, 0) * 2.0) as i32) % 4;
+            shade(rough([164, 124, 74], 0.1), if band == 0 { 0.72 } else { 1.0 })
+        }
+        Comb => {
+            let cell = (x + y / 2 % 2) % 3 == 0 || y % 2 == 0;
+            rough(if cell { [226, 150, 34] } else { [255, 196, 64] }, 0.08)
+        }
         Eggshell => rough([226, 212, 184], 0.1),
         Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),
         Char => rough([44, 38, 35], 0.3),

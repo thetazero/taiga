@@ -67,6 +67,8 @@ pub enum Item {
     /// Out of nests.
     Egg,
     RoastEgg,
+    /// A comb of it, out of bees' nests.
+    Honey,
     /// Of birds.
     Feather,
     /// Any food that has gone bad.
@@ -122,6 +124,7 @@ impl Item {
             Item::FurBoots => "fur boots",
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
+            Item::Honey => "honey",
             Item::Feather => "feather",
             Item::Rotten => "rotten food",
         }
@@ -179,6 +182,7 @@ impl Item {
             Item::FurBoots,
             Item::Egg,
             Item::RoastEgg,
+            Item::Honey,
             Item::Feather,
             Item::Rotten,
         ];
@@ -248,6 +252,7 @@ impl Item {
             Item::Flatbread => Some(15.0),
             Item::Egg => Some(5.0),
             Item::RoastEgg => Some(12.0),
+            Item::Honey => Some(20.0),
             _ => None,
         }
     }

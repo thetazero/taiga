@@ -363,6 +363,15 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         }
         return;
     }
+    if let Some(combs) = block.combs() {
+        let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+        let (body, combs) = shape::hive(combs, |to| blocks.get(p + to));
+        let body = body.into_iter().map(|part| (part, textures::layer(block, 0)));
+        for (part, layer) in body.chain(combs.into_iter().map(|part| (part, textures::COMB))) {
+            add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        }
+        return;
+    }
     if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
             add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));

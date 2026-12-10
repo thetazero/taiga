@@ -3,6 +3,7 @@
 mod aiming;
 mod animals;
 mod beavers;
+mod bees;
 mod boats;
 mod burning;
 mod burrows;

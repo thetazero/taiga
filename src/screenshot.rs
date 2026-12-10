@@ -119,6 +119,8 @@ pub struct Options {
     flock: Option<glam::Vec3>,
     /// Look at the nest of such a bird, after waiting: the one with the most in it.
     nest: Option<Kind>,
+    /// Look at the nearest bees' nest from so many blocks away, after waiting, and for how many seconds its bees are angry.
+    hive: Option<(f32, f32)>,
     /// Dig a burrow for this kind near here, with one of them in it.
     burrow: Option<(Kind, (f32, f32))>,
 }
@@ -187,6 +189,7 @@ impl Options {
                 "--animals-leap" => options.animals_leap = Some(value.parse().ok()?),
                 "--animals-asleep" => options.animals_asleep = value.parse().ok()?,
                 "--nest" => options.nest = Some(Kind::named(value)?),
+                "--hive" => options.hive = Some(pair(value)?),
                 "--burrow" => {
                     let (kind, at) = value.split_once(',')?;
                     options.burrow = Some((Kind::named(kind)?, pair(at)?));
@@ -462,6 +465,20 @@ pub fn take(options: &mut Options) {
         let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");
         options.eye = Some(eye);
         (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
+    }
+    if let Some((far, robbed)) = options.hive {
+        let count = sim.hives.len();
+        let distance = |h: &taiga_sim::bees::Hive| h.middle().distance(sim.player.pos);
+        let hives = sim.hives.iter_mut().filter(|h| !h.gone && sim.world.at(h.place).is_some_and(Block::is_hive));
+        let hive = hives.min_by(|a, b| distance(a).total_cmp(&distance(b))).expect("there's no bees' nest");
+        println!("of {} bees' nests, one is at {}, with {} flowers near it", count, hive.place, hive.flowers);
+        hive.angry = robbed;
+        let away = -hive.side.as_vec3() + hive.side.as_vec3().cross(glam::Vec3::Y) * 0.5;
+        let eye = hive.middle() + away.normalize() * far - glam::Vec3::Y * 1.2;
+        let look = (hive.middle() - eye).normalize();
+        options.eye = Some(eye);
+        (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
+        pass(&mut sim, TICK);
     }
     if !options.then_put.is_empty() {
         put(&mut sim, &options.then_put);
