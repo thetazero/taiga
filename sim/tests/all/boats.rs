@@ -2,9 +2,10 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::boats::{Fitting, Hull, Section};
+use taiga_sim::animals::{Animal, Kind};
+use taiga_sim::boats::{Dragged, Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, Input, Item, Player, Sim, Sled, Sound};
+use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Sim, Sled, Sound};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -108,11 +109,15 @@ fn afloat(widths: &[usize], hull: Hull) -> Sim {
 }
 
 fn full_crate() -> Option<Fitting> {
+    crate_of(LOG)
+}
+
+fn crate_of(item: Item) -> Option<Fitting> {
     let (mut sim, middle) = shore();
     let p = middle + IVec3::new(0, 0, 6);
     sim.world.set(p, Block::Crate);
-    sim.inventory.add(LOG, 1000);
-    hold(&mut sim, Some(LOG));
+    sim.inventory.add(item, 1000);
+    hold(&mut sim, Some(item));
     look_at(&mut sim, p.as_vec3() + 0.5);
     press(&mut sim);
     Some(Fitting::Crate(Loaded { stored: sim.crates.remove(&p) }))
@@ -371,6 +376,55 @@ fn empty_ones_are_dragged_into_the_water() {
 }
 
 #[test]
+fn loaded_ones_are_not_dragged_out_of_the_water_for_good() {
+    let (mut sim, middle) = shore();
+    let mut boat = built(&[1; 4], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, -0.3, -2.0));
+    boat.sections[1].room[0] = full_crate();
+    sim.boats.push(boat);
+    wait(&mut sim, 2.0);
+    hold(&mut sim, None);
+    let drag = |sim: &mut Sim, by: Dragged, pos: Vec3, yaw: f32| {
+        (sim.player.pos, sim.player.previous_pos) = (pos, pos);
+        sim.boats[0].dragged = Some(by);
+        sim.player.yaw = yaw;
+        let start = sim.boats[0].pos;
+        row(sim, Vec2::Y, 4.0);
+        sim.boats[0].pos - start
+    };
+    // Up the bank.
+    let up = drag(&mut sim, Dragged::ByStern, middle.as_vec3() + Vec3::new(0.5, 0.01, 1.8), std::f32::consts::PI);
+    assert!(up.z > 0.5, "{up}");
+    let boat = sim.boats[0].pos;
+    assert!(boat.z < middle.z as f32 + 1.6, "{boat} {middle}");
+    // And back out.
+    let out = drag(&mut sim, Dragged::ByBow, boat + Vec3::new(0.0, 0.0, -3.0), 0.0);
+    assert!(out.z < -1.0, "{out}");
+}
+
+#[test]
+fn rats_do_not_dig_away_the_shore_to_get_at_food_in_them() {
+    let (mut sim, middle) = shore();
+    sim.time = 23.5 / 24.0 * DAY;
+    // Only below the water line is there a way through.
+    let shore = |y: i32, z: i32| (-14..=14).map(move |x| middle + IVec3::new(x, y, z));
+    for (y, z) in [(0, 1), (0, 2), (1, 1), (1, 2)] {
+        shore(y, z).for_each(|p| sim.world.set(p, Block::Stone));
+    }
+    let mut boat = built(&[1; 4], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, -0.3, 0.5));
+    boat.yaw = std::f32::consts::FRAC_PI_2;
+    boat.sections[2].room[0] = crate_of(Item::Flatbread);
+    sim.boats.push(boat);
+    sim.player.pos = middle.as_vec3() + Vec3::new(-11.5, 0.0, 15.5);
+    let mut rat = Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(0.5, 0.0, 5.5));
+    rat.food = 0.45;
+    sim.animals.all.push(rat);
+    wait(&mut sim, 60.0);
+    let is_dug = |p: &IVec3| !sim.world.at(*p).unwrap().is_solid();
+    let dug: Vec<_> = shore(-1, 1).filter(is_dug).map(|p| p - middle).collect();
+    assert!(dug.is_empty(), "{dug:?}");
+}
+
+#[test]
 fn loose_ones_stay_put_on_still_water() {
     let (mut sim, middle) = shore();
     // Walled off from what else flows around here.
@@ -494,7 +548,7 @@ fn they_come_out_of_deep_snow() {
 #[test]
 fn boats_that_carry_the_player_along_make_no_steps() {
     let mut sim = afloat(&[1, 2, 2, 2, 1], Hull::Wood);
-    row(&mut sim, Vec2::Y, 4.0);
+    row(&mut sim, Vec2::Y, 1.5);
     // Up, as it still moves.
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
     let (from, mut steps) = (sim.player.pos, 0);

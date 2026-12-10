@@ -813,9 +813,12 @@ impl Sim {
     /// Use an item that's in either hand. Returns whether it's of use here.
     fn use_item(&mut self, item: Item, target: Option<Target>, pressed: bool) -> bool {
         if let Some(food) = item.food() {
+            // At a fire that's out, it's meant to be roasted.
+            let to_roast =
+                item.roasted().is_some() && target.and_then(|t| self.world.at(t.pos)).is_some_and(Block::is_campfire);
             // Held, for as long as none of it goes to waste, and not what was only just roasted or picked.
             let more = self.hands.eating == Some(item) && self.vitals.food + food <= 100.0;
-            if ((pressed && self.vitals.food < 99.0) || more) && self.inventory.take(item, 1) {
+            if !to_roast && ((pressed && self.vitals.food < 99.0) || more) && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
                 self.make_noise(Sound::Eat, self.player.eye(1.0));
                 self.hands.eating = Some(item);

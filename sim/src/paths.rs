@@ -54,6 +54,11 @@ fn holds_up_hard(world: &World, p: IVec3) -> bool {
     above.next().is_some_and(is_hard)
 }
 
+/// Whether water, if only once it thaws, would get into a cell that's dug out.
+pub(crate) fn lets_water_in(world: &World, p: IVec3) -> bool {
+    AROUND.into_iter().chain([IVec3::Y]).any(|to| world.at(p + to).is_some_and(Block::is_wet))
+}
+
 /// Whether something fills a cell, if only snow.
 fn is_solid(world: &World, p: IVec3) -> bool {
     world.at(p).is_none_or(Block::is_solid) || world.buried(p) == 8
@@ -91,12 +96,15 @@ impl Paths {
         Self::search(world, &HashSet::from_iter([goal]), wolves, cost, (UP, DOWN), true)
     }
 
-    /// To whichever food is nearest, in any of these cells, through ground but nothing harder.
+    /// To whichever food is nearest, in any of these cells, through ground but nothing harder, and not where that
+    /// lets water in.
     pub fn to_food(world: &World, food: &HashSet<IVec3>, rats: &[Vec3]) -> Self {
         let cost = |p: IVec3| match world.at(p)? {
             _ if food.contains(&p) => Some(0),
             b if b.is_water() => None,
-            b if b.is_solid() || is_solid(world, p) => (b.is_diggable() || b.is_snow()).then_some(RAT_DIGS),
+            b if b.is_solid() || is_solid(world, p) => {
+                ((b.is_diggable() || b.is_snow()) && !lets_water_in(world, p)).then_some(RAT_DIGS)
+            }
             _ => Some(0),
         };
         Self::search(world, food, rats, cost, (RAT_UP, RAT_DOWN), false)

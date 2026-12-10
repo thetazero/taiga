@@ -127,6 +127,14 @@ fn too_late_the_bait_is_gone() {
 }
 
 #[test]
+fn berries_are_used_before_fish() {
+    let (mut sim, _) = fishing(DAYTIME, RAW_FISH);
+    sim.inventory.add(Item::Berries, 1);
+    click(&mut sim);
+    assert_eq!((sim.inventory.count(RAW_FISH), sim.inventory.count(Item::Berries)), (2, 0));
+}
+
+#[test]
 fn nothing_bites_without_fish_that_are_awake() {
     let (mut sim, _) = fishing(DAYTIME, Item::Berries);
     sim.animals.all.clear();

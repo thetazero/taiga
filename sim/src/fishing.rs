@@ -170,11 +170,12 @@ impl Line {
 }
 
 impl Sim {
-    /// Cast the rod that's in hand, with the bait that's in the other hand, or else the one that's least of a loss.
+    /// Cast the rod that's in hand, with the bait that's in the other hand, or else what makes the smallest
+    /// meal, roasted if it can be.
     pub(crate) fn cast(&mut self) {
         let in_hand = self.inventory.off_hand().filter(|item| item.is_bait());
         let carried = self.inventory.slots()[..SLOTS].iter().flatten().map(|s| s.0).filter(|item| item.is_bait());
-        let filling = |item: &Item| item.food().unwrap_or(0.0);
+        let filling = |item: &Item| item.roasted().unwrap_or(*item).food().unwrap_or(0.0);
         let bait = in_hand.or_else(|| carried.min_by(|a, b| filling(a).total_cmp(&filling(b))));
         let on = bait.and_then(|item| Some((item, self.inventory.take_food(item, 1).first().copied()?)));
         let (eye, look) = (self.player.eye(1.0), self.player.look_direction());

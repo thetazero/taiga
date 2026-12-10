@@ -665,7 +665,7 @@ impl Boat {
         if far > rope + LOST || to.y.abs() > 6.0 {
             self.dragged = None;
         }
-        // With things in it, it's too heavy to.
+        // With things in it, it's too heavy to, on land.
         if self.has_crates() && !self.afloat {
             return 0.0;
         }
@@ -677,7 +677,7 @@ impl Boat {
                 let yaw = self.yaw;
                 let turn = angle(wanted - yaw) * (1.0 - (-3.0 * TICK).exp());
                 self.yaw = (yaw + turn).rem_euclid(TAU);
-                if self.is_stuck(world) || !self.in_ice(world).is_empty() {
+                if self.is_stuck(world) || self.is_stranded(world) || !self.in_ice(world).is_empty() {
                     self.yaw = yaw;
                 }
             }
@@ -698,28 +698,41 @@ impl Boat {
         0.0
     }
 
-    /// Move across the ground, or the water, and up onto what's in the way.
+    /// Whether it's too heavy to be moved from here, out of the water.
+    fn is_stranded(&self, world: &World) -> bool {
+        self.has_crates() && !self.surface(world).is_some_and(|(_, enough)| enough)
+    }
+
+    /// Move across the ground, or the water, and up onto what's in the way, but not to where it would be stranded.
     fn go(&mut self, world: &World, by: Vec3) {
         let start = self.pos;
         for axis in [0, 2] {
-            let moved = self.free_distance(world, axis, by[axis]);
-            if moved != by[axis] && (self.on_ground || self.afloat) {
-                let low = self.pos;
-                self.pos.y += self.free_distance(world, 1, CLIMBS);
-                let further = self.free_distance(world, axis, by[axis]);
-                if further.abs() > moved.abs() {
-                    self.pos[axis] += further;
-                    self.pos.y += self.free_distance(world, 1, low.y - self.pos.y);
-                    self.lift -= self.pos.y - low.y;
-                    continue;
-                }
-                self.pos = low;
+            let before = (self.pos, self.lift);
+            self.go_along(world, axis, by[axis]);
+            if self.is_stranded(world) {
+                (self.pos, self.lift) = before;
             }
-            self.pos[axis] += moved;
         }
         if !self.in_ice(world).is_empty() {
             self.pos = start;
         }
+    }
+
+    fn go_along(&mut self, world: &World, axis: usize, by: f32) {
+        let moved = self.free_distance(world, axis, by);
+        if moved != by && (self.on_ground || self.afloat) {
+            let low = self.pos;
+            self.pos.y += self.free_distance(world, 1, CLIMBS);
+            let further = self.free_distance(world, axis, by);
+            if further.abs() > moved.abs() {
+                self.pos[axis] += further;
+                self.pos.y += self.free_distance(world, 1, low.y - self.pos.y);
+                self.lift -= self.pos.y - low.y;
+                return;
+            }
+            self.pos = low;
+        }
+        self.pos[axis] += moved;
     }
 
     /// How far along a ray it's hit, and where.
