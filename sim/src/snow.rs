@@ -227,7 +227,7 @@ impl World {
     /// Whether there's snow in a cell with nothing right under it. Full blocks of it may hang on to others, as
     /// over a tunnel, and fall like anything that's built.
     fn floats(&self, p: IVec3) -> bool {
-        let lies = self.snow_at(p).is_some() && !self.is_stairs(p);
+        let lies = self.snow_at(p).is_some() && !self.has_step(p);
         let full = self.at(p).is_some_and(|b| b.snow().is_some_and(|s| s.0 == 8));
         lies && !full && !self.carries_snow(p - IVec3::Y)
     }
