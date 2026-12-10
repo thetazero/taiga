@@ -46,7 +46,7 @@ pub struct Options {
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
-    /// Seconds that the button has been held, to throw a spear.
+    /// Seconds that the button has been held, to throw a spear or draw a bow.
     aim: Option<f32>,
     /// How many seconds ago that was let go of.
     throw: Option<f32>,

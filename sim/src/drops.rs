@@ -39,9 +39,9 @@ pub struct Drop {
     pub previous_pos: Vec3,
     /// Which way it's turned, in radians.
     pub yaw: f32,
-    /// Which way its tip points, if it's a spear that's flying, sinking or stuck in the ground.
+    /// Which way its tip points, if it's a spear or an arrow that's flying, sinking or stuck in the ground.
     pub points: Option<Vec3>,
-    /// Whether it was thrown and hasn't hit anything yet.
+    /// Whether it was thrown or shot and hasn't hit anything yet.
     pub flying: bool,
     pub(crate) velocity: Vec3,
     /// Seconds it has been lying where it's loaded. Less than 0 is until it can be picked up, if it was thrown.
@@ -282,7 +282,7 @@ impl Sim {
         for (item, batch) in self.inventory.take_spilled() {
             self.drop_item(item, batch, self.player.pos + Vec3::Y * 0.5);
         }
-        self.tick_spears();
+        self.tick_flying();
         for drop in self.drops.iter_mut().filter(|d| !d.flying) {
             let was_at_rest = drop.is_at_rest();
             drop.step(&self.world);

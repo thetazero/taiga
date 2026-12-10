@@ -1,5 +1,6 @@
 //! The player's arms, and what's in their hands.
 
+use crate::bow;
 use crate::fishing;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box, torch_boxes};
@@ -25,6 +26,13 @@ const SPEAR: Vec3 = Vec3::new(-0.3, 0.6, -0.75);
 const STAB: Vec3 = Vec3::new(-0.45, 0.2, -1.0);
 const STAB_REACH: f32 = 0.4;
 const SPEAR_GRIP: f32 = 1.15;
+
+/// How far the hand is moved to shoot, how a bow is turned, at rest and then, in degrees around the way it
+/// points and then up and left, and how much of the draw that takes.
+const SHOOTS: Vec3 = Vec3::new(-0.34, 0.2, -0.05);
+const BOW: Vec3 = Vec3::new(-20.0, 10.0, 35.0);
+const BOW_DRAWN: Vec3 = Vec3::new(-25.0, 8.0, 10.0);
+const BOW_RAISED: f32 = 0.3;
 
 /// Which way a fishing rod points.
 const ROD: Vec3 = Vec3::new(-0.3, 0.55, -0.8);
@@ -56,7 +64,9 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
             face.iter_mut().for_each(|vertex| vertex.pos[0] *= -1.0);
         }
     }
-    paint_arm(&mut out, sim.inventory.held(), sleeve, lit, sim.hands.swing(t), sim.hands.aim(t));
+    let held = sim.inventory.held();
+    let aim = if held == Some(Item::Bow) { sim.hands.draw(t) } else { sim.hands.aim(t) };
+    paint_arm(&mut out, held, sleeve, lit, sim.hands.swing(t), aim);
     out
 }
 
@@ -106,13 +116,15 @@ fn swung(swing: f32) -> (Vec3, Mat3) {
     (hand, rotate_y(22.0 * struck) * rotate_x(-65.0 * struck))
 }
 
-/// The right arm, in a sleeve this wide and of this, and what's in its hand. `aim` is how far it's raised to throw that, 0 to 1.
+/// The right arm, in a sleeve this wide and of this, and what's in its hand. `aim` is how far it's raised to throw
+/// that, or a bow is drawn, 0 to 1.
 fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: Lit, swing: f32, aim: f32) {
     let (hand, turn) = swung(swing);
     // A spear goes straight ahead.
     let stab = if held == Some(Item::Spear) { (swing.sqrt() * PI).sin() } else { 0.0 };
     let hand = if held == Some(Item::Spear) { HAND + STAB.normalize() * STAB_REACH * stab } else { hand };
-    let hand = hand + RAISED * aim;
+    let raised = (aim / BOW_RAISED).min(1.0);
+    let hand = hand + if held == Some(Item::Bow) { SHOOTS * raised } else { RAISED * aim };
     let start = out.len();
     let arm = Mat3::from_quat(Quat::from_rotation_arc(Vec3::NEG_Z, (hand - ELBOW).normalize()));
     let mut add = |wide: f32, from: f32, to: f32, layer: u8| {
@@ -138,6 +150,10 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
         let way = SPEAR.normalize().lerp(STAB.normalize(), stab).lerp(READY.normalize(), aim);
         let pose = Quat::from_rotation_arc(Vec3::Y, way.normalize());
         spear::paint(out, lit, |p| hand + pose * (p + Vec3::Y * SPEAR_GRIP));
+    } else if held == Some(Item::Bow) {
+        let angles = BOW.lerp(BOW_DRAWN, raised);
+        let pose = turn * rotate_y(angles.z) * rotate_x(angles.y) * Mat3::from_rotation_z(angles.x.to_radians());
+        bow::paint(out, lit, aim, |p| hand + pose * p);
     } else if held == Some(Item::FishingRod) {
         let pose = turn * rod_pose();
         fishing::paint_rod(out, lit, |p| hand + pose * p);
