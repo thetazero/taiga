@@ -145,7 +145,8 @@ fn sunward(direction: vec3f) -> f32 {
 // The sky with no clouds, in a haze that's as gray as it is cloudy here.
 fn haze(direction: vec3f) -> vec3f {
     if globals.underwater != 0u {
-        return WATER_FOG * globals.daylight.rgb;
+        // Under ice with deep snow on it, or in a flooded cave, there's nothing to light the water up. Squared like in `shade`.
+        return WATER_FOG * globals.daylight.rgb * globals.outdoors * globals.outdoors;
     }
     let up = clamp(direction.y, 0.0, 1.0);
     let strength = globals.sun.w;
