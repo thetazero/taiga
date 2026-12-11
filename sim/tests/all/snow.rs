@@ -2,7 +2,7 @@ use crate::common::{self, fetch};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, WINTER, YEAR};
 use taiga_sim::snow::Past;
-use taiga_sim::{Block, COALS, DAY, Input, Item, Sim, Weather, made};
+use taiga_sim::{Block, COALS, ChunkPos, DAY, Input, Item, Sim, Weather, made};
 
 /// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
 fn clear_year(sim: &Sim) -> f64 {
@@ -758,10 +758,10 @@ fn snow_under_eaves_melts_from_the_top() {
 fn floating_snow_in_a_save_falls() {
     let (mut sim, middle) = flat();
     let p = middle + IVec3::new(5, 2, 5);
-    let save = sim.save();
-    let end = save.rfind("end").unwrap();
-    let floats = format!("{}block {} {} {} 3 snow layers\n{}", &save[..end], p.x, p.y, p.z, &save[end..]);
-    sim = common::load(&floats, 4).unwrap();
+    let mut save = sim.save();
+    let pos = ChunkPos::of_block(p.x, p.z);
+    save.chunks.get_mut(&(pos.x, pos.z)).unwrap().set_block(p, "3 snow layers");
+    sim = common::load(&save, 4).unwrap();
     settle(&mut sim);
     assert_eq!(sim.world.at(p), Some(Block::of_snow(3, false)));
     run(&mut sim, 1900);

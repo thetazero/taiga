@@ -13,7 +13,7 @@ use crate::land::Land;
 use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Stretch, Tier};
 use crate::terrain::Terrain;
-use crate::{Block, Sim, World};
+use crate::{Block, Save, Sim, World};
 use glam::{IVec2, IVec3, Vec2};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -71,9 +71,8 @@ pub fn sim(seed: u32, load_radius: i32) -> Sim {
 }
 
 /// Load a save of a world on such land.
-pub fn load(save: &str, load_radius: i32) -> Result<Sim, String> {
-    let seed = save.lines().find_map(|l| l.strip_prefix("seed ")?.parse().ok()).ok_or("no seed")?;
-    let mut sim = Sim::load_on(save, load_radius, Some(land(seed)))?;
+pub fn load(save: &Save, load_radius: i32) -> Result<Sim, String> {
+    let mut sim = Sim::load_on(&save.reread()?, load_radius, Some(land(save.state.seed)))?;
     sim.world.waits = true;
     Ok(sim)
 }

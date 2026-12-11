@@ -1,12 +1,12 @@
 # Moving a house to another world
 
-A world keeps the land that was generated in it, in a `.land` file next to its save. Worlds from before that have none: they're a seed and what the player changed, so when world generation changes, the land moves under their house. The game doesn't adapt those. Instead, Claude moves the house, and the player, to a new world by hand when asked to. None of this opens a window, and none of it changes the old save: work on a copy anyway, outside of `saves/`.
+A world is a `.taiga` file, which also has the land that was generated in it. Older ones are a `.txt` file, and have their land in a `.land` file next to it. Those from before that have none: they're a seed and what the player changed, so when world generation changes, the land moves under their house. The game doesn't adapt those. Instead, Claude moves the house, and the player, to a new world by hand when asked to. None of this opens a window, and none of it changes the old save: work on a copy anyway, outside of `saves/`.
 
 `taiga` below is `cargo run --release --`.
 
 ## 1. Get the land that the world was played on
 
-If there's a `.land` file next to the save, that's used, and there's nothing to do. Copy both. But if the save is from before there were any, and was opened since, that file has land of then: leave it out of the copy.
+For a `.taiga` file, or if there's a `.land` file next to the save, there's nothing to do. Copy both. But if the save is from before there were any, and was opened since, that file has land of then: leave it out of the copy.
 
 World generation is what's in `sim/src/generate.rs`, `rivers.rs`, `noise.rs` and `caves.rs`. If it has changed since the save was last played (look at when the file was changed, and at `git log` for those files), generate its land with the last version it was played on:
 
@@ -50,8 +50,8 @@ taiga house move --save SAVE [--land land.txt] --from X,Z,X,Z [--seed SEED] --at
 - It's put level with most of the ground there. `--up` is for when that isn't right: how much higher than in the old world.
 - The ground is raised or lowered to meet it, and trees in the way are gone.
 - It brings the blocks, what's in crates and on racks, the bed, fires, torches, crops, items lying there and how warm it is, and the player, with their inventory, health and the date. Snow is as it should be in the new world, but never indoors. Animals, marks on the map, and things built or dropped elsewhere, stay behind.
-- `NEW` mustn't exist yet.
+- `NEW` mustn't exist yet, and ends in `.taiga`.
 
 To bring another house along, do it again with `--into NEW` instead of `--seed`, and another `--out`. Then the player and the date are already there.
 
-Take the same screenshots of the new world, compare them, and try another spot if it doesn't look right. Then put the new save and its `.land` file in `saves/`, under a name that isn't taken.
+Take the same screenshots of the new world, compare them, and try another spot if it doesn't look right. Then put the new save in `saves/`, under a name that isn't taken.

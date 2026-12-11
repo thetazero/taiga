@@ -4,6 +4,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::burrows::Burrow;
 use taiga_sim::climate::{SPRING, WINTER};
 use taiga_sim::ecology::Ecology;
+use taiga_sim::save::{Batch, Crate, Dropped, Stored};
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
 
 const NOON: f64 = 12.0 / 24.0 * DAY;
@@ -193,6 +194,12 @@ fn bears_dig_a_den_only_for_the_winter() {
     assert!(sim.animals.all[0].pos.y > bed.y as f32 + 0.9, "it's still in there");
 }
 
+/// Five of something in a crate.
+fn stored(at: IVec3, item: Item) -> Crate {
+    let batches = vec![Batch { rot: 0.0, count: 5 }];
+    Crate { at, stored: Stored { item: item.name().into(), batches, ..Stored::default() } }
+}
+
 #[test]
 fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
     for (floor, gets_in) in [(Block::Dirt, true), (Block::Planks, false), (Block::Stone, false)] {
@@ -213,8 +220,9 @@ fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
         }
         let meat = Item::Meat(Meat::Game, Cure::Raw);
         sim.world.set(middle, Block::Crate);
-        let stored = format!("stored {} {} {} - 0 5 {}\nend", middle.x, middle.y, middle.z, meat.name());
-        let mut sim = common::load(&sim.save().replace("\nend", &format!("\n{stored}")), 3).unwrap();
+        let mut save = sim.save();
+        save.state.crates.push(stored(middle, meat));
+        let mut sim = common::load(&save, 3).unwrap();
         sim.animals.spawning = false;
         let pos = middle.as_vec3() + Vec3::new(6.5, 0.0, 0.5);
         sim.animals.all.push(Animal::at(Kind::Rat, pos));
@@ -245,9 +253,10 @@ fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
         }
         let (store, lies) = (middle + IVec3::new(3, 1, 0), middle.as_vec3() + Vec3::new(-2.9, 0.1, 0.9));
         sim.world.set(store, Block::Crate);
-        let stored = format!("stored {} {} {} - 0 5 {}", store.x, store.y, store.z, Item::Grain.name());
-        let dropped = format!("dropped {} {} {} 0 3 {}", lies.x, lies.y, lies.z, item.name());
-        let mut sim = common::load(&sim.save().replace("\nend", &format!("\n{stored}\n{dropped}\nend")), 3).unwrap();
+        let mut save = sim.save();
+        save.state.crates.push(stored(store, Item::Grain));
+        save.state.drops.push(Dropped { item: item.name().into(), count: 3, pos: lies, ..Dropped::default() });
+        let mut sim = common::load(&save, 3).unwrap();
         sim.animals.spawning = false;
         let mut rat = Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(6.5, 0.0, 0.5));
         rat.food = food;
