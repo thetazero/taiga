@@ -1535,7 +1535,7 @@ impl Sim {
         let weapon = self.inventory.weapon();
         let (damage, _) = hit_with(weapon);
         if let Some(weapon) = weapon {
-            self.inventory.wear(weapon, 1);
+            self.wear_tool(weapon, 1);
         }
         self.hurt(i, damage, self.player.look_direction());
     }

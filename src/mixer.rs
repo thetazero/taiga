@@ -35,6 +35,8 @@ pub struct Scene {
     pub yaw: f32,
     /// 1 in a mild storm, and up to 2.
     pub wind: f32,
+    /// Whether walls keep it out.
+    pub indoors: bool,
     /// 0 to 1, and whether it's heard from under a roof.
     pub rain: f32,
     pub under_roof: bool,
@@ -132,6 +134,8 @@ impl Voice {
 struct Wind {
     random: Random,
     strength: f32,
+    /// How much of it walls keep out, 0 to 1.
+    muffled: f32,
     /// How hard it's gusting, and how hard it's about to, 0 to 1.
     gust: f32,
     next_gust: f32,
@@ -149,6 +153,7 @@ impl Wind {
         Self {
             random: Random::new(0x817D),
             strength: 0.0,
+            muffled: 0.0,
             gust: 0.5,
             next_gust: 0.5,
             until_gust: 0.0,
@@ -170,6 +175,7 @@ impl Wind {
         let towards = |seconds: f32| 1.0 - (-passed / seconds).exp();
         self.gust += (self.next_gust - self.gust) * towards(1.2);
         self.strength += (scene.wind - self.strength) * towards(1.0);
+        self.muffled += (f32::from(u8::from(scene.indoors)) - self.muffled) * towards(0.5);
         let (strength, gust) = (self.strength, self.gust);
         let storm = ((strength - 0.4) / 0.6).clamp(0.0, 2.0);
         // It whistles around things, up and down.
@@ -186,6 +192,9 @@ impl Wind {
         let gust = gust.max(0.6 * (strength - 1.0));
         let whistle = 1.6 * storm * gust * gust;
         let hiss = 0.14 * storm * swell;
+        // Walls let the low part of it through the most.
+        let through = |most: f32| 1.0 - (1.0 - most) * self.muffled;
+        let (body, whistle, hiss) = (body * through(0.4), whistle * through(0.25), hiss * through(0.0));
         for frame in out {
             for side in 0..2 {
                 let x = self.random.next();
@@ -338,6 +347,7 @@ mod tests {
         ears: Vec3::ZERO,
         yaw: 0.0,
         wind: 0.0,
+        indoors: false,
         rain: 0.0,
         under_roof: false,
         fires: [None; FIRES],
@@ -393,6 +403,13 @@ mod tests {
         let [out, _] = loudness(Scene { rain: 1.0, ..SCENE });
         let [under, _] = loudness(Scene { rain: 1.0, under_roof: true, ..SCENE });
         assert!(out > 1.5 * under && under > 1.2 * dry, "{out} {under} {dry}");
+    }
+
+    #[test]
+    fn walls_muffle_storms() {
+        let [out, _] = loudness(Scene { wind: 1.0, ..SCENE });
+        let [inside, _] = loudness(Scene { wind: 1.0, indoors: true, ..SCENE });
+        assert!((0.2..0.6).contains(&(inside / out)), "{out} {inside}");
     }
 
     #[test]
