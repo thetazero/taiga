@@ -103,6 +103,9 @@ impl Sim {
     /// Have all that's in a chest fall out of it.
     pub(crate) fn spill_chest(&mut self, p: IVec3) {
         let Some(mut chest) = self.chests.remove(&p) else { return };
+        for (item, batch) in chest.items.take_all_bait() {
+            self.drop_item(item, batch, p.as_vec3() + 0.5);
+        }
         for slot in 0..CHEST_SLOTS {
             let Some((item, batches, worn)) = chest.items.take_from(slot, u32::MAX) else { continue };
             for batch in batches {

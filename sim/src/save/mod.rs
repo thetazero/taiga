@@ -187,13 +187,12 @@ fn stored(s: &food::Stored) -> Stored {
 }
 
 fn slots(inventory: &Inventory) -> Slots {
-    let filled = inventory.slots().iter().zip(inventory.worn()).enumerate();
-    let filled = filled.filter_map(|(slot, (s, &worn))| s.map(|(item, count)| (slot as u32, item, count, worn)));
-    let old = inventory.old_food();
-    Slots {
-        slots: filled.map(|(slot, item, count, worn)| Slot { slot, item: item.name().into(), count, worn }).collect(),
-        old: old.map(|(item, b)| OldFood { item: item.name().into(), rot: b.rot, count: b.count }).collect(),
-    }
+    let food = |(item, b): (Item, food::Batch)| OldFood { item: item.name().into(), rot: b.rot, count: b.count };
+    let filled = inventory.slots().iter().zip(inventory.worn()).enumerate().filter_map(|(slot, (s, &worn))| {
+        let (item, count) = (*s)?;
+        Some(Slot { slot: slot as u32, item: item.name().into(), count, worn, bait: inventory.bait(slot).map(food) })
+    });
+    Slots { slots: filled.collect(), old: inventory.old_food().map(food).collect() }
 }
 
 fn life(life: young::Life) -> Life {
@@ -212,9 +211,12 @@ impl Sim {
             pos,
             ..Dropped::default()
         };
-        // What's on a fishing line too.
-        let on_line = self.line.as_ref().and_then(|line| line.on.as_ref());
-        drops.extend(self.inventory.spilled().iter().chain(on_line).map(|&(item, b)| dropped(item, b, p.pos)));
+        // As if the fishing line were taken in.
+        let mut inventory = self.inventory.clone();
+        if let Some(line) = &self.line {
+            inventory.take_off_line(line);
+        }
+        drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, p.pos)));
         drops.extend(self.drops.iter().map(|d| Dropped {
             age: d.age.max(0.0),
             worn: d.worn,
@@ -259,7 +261,7 @@ impl Sim {
             winters: self.winters,
             won: self.won,
             bed: self.bed,
-            inventory: slots(&self.inventory),
+            inventory: slots(&inventory),
             selected: self.inventory.selected() as u32,
             grass_age: world.grass_age,
             ecology_time: ecology.time,
@@ -662,6 +664,13 @@ fn fill(inventory: &mut Inventory, saved: &Slots, size: usize, unclear: &mut Vec
         if inventory.put(s.slot as usize, item, s.count) && s.worn > 0 {
             inventory.set_worn_in(s.slot as usize, s.worn);
         }
+        if let Some(b) = s.bait.as_ref().filter(|b| b.count > 0)
+            && let Some(bait) = known(Item::named(&b.item), &b.item, unclear)
+            && bait.is_bait()
+            && inventory.at(s.slot as usize).is_some_and(|s| s.0 == Item::FishingRod)
+        {
+            inventory.set_bait(s.slot as usize, Some((bait, food::Batch { rot: b.rot, count: b.count })));
+        }
     }
     for old in &saved.old {
         if let Some(item) = Item::named(&old.item) {
@@ -728,8 +737,8 @@ mod tests {
         let stored = Stored { item: n("berries"), batches: vec![Batch { rot: 0.25, count: 4 }], ..Stored::default() };
         let items = Slots {
             slots: vec![
-                Slot { slot: 0, item: n("hatchet"), count: 1, worn: 9 },
-                Slot { slot: 2, item: n("berries"), count: 7, worn: 0 },
+                Slot { slot: 0, item: n("hatchet"), count: 1, worn: 9, bait: None },
+                Slot { slot: 2, item: n("berries"), count: 7, worn: 0, bait: None },
             ],
             old: vec![OldFood { item: n("berries"), rot: 0.5, count: 3 }],
         };

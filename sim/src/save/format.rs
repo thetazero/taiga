@@ -119,7 +119,8 @@ saved! {
     }
 
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
-    Slot { slot: u32, item: Name, count: u32, worn: u32, }
+    Slot { slot: u32, item: Name, count: u32, worn: u32, bait: Option<OldFood>, }
+    /// Or bait on a fishing rod, which may be fresh.
     OldFood { item: Name, rot: f32, count: u32, }
     Waypoint { at: IVec2, sign: Name, name: String, }
     Fire { at: IVec3, fuel: f32, }

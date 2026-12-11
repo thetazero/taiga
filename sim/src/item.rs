@@ -375,6 +375,8 @@ pub struct Inventory {
     selected: usize,
     /// How often the tool in each slot has been used, or for how long clothes have. Of several torches, one is used until it's worn out.
     worn: [u32; WITH_CURSOR],
+    /// What's on the fishing rod in each slot.
+    pub(crate) bait: [Option<(Item, Batch)>; WITH_CURSOR],
     /// What there was no slot for. It's dropped in the next tick.
     spilled: Vec<(Item, Batch)>,
     /// How old the food in the slots is: as much of it as there is. Stacks of a kind share it.
@@ -391,6 +393,7 @@ impl Default for Inventory {
             slots: [None; WITH_CURSOR],
             selected: 0,
             worn: [0; WITH_CURSOR],
+            bait: [None; WITH_CURSOR],
             spilled: Vec::new(),
             food: HashMap::default(),
             size: SLOTS,
@@ -429,7 +432,7 @@ impl Inventory {
     }
 
     /// The slot of the one that's being used: in hand, if there's one.
-    fn in_use(&self, item: Item) -> Option<usize> {
+    pub(crate) fn in_use(&self, item: Item) -> Option<usize> {
         let hands = [self.selected, OFF_HAND].into_iter();
         hands.chain(self.find(item)).chain([ON_CURSOR]).find(|&i| self.slots[i].is_some_and(|s| s.0 == item))
     }
@@ -530,6 +533,7 @@ impl Inventory {
         let (Some(durability), Some(i)) = (tool.durability(), self.in_use(tool)) else { return };
         self.worn[i] += uses;
         if self.worn[i] >= durability {
+            let bait = self.bait[i].take();
             self.take_used(tool);
             let spare = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == tool));
             if let Some(spare) = spare.filter(|_| self.slots[i].is_none() && [self.selected, OFF_HAND].contains(&i)) {
@@ -538,6 +542,9 @@ impl Inventory {
             // Only now, or it'd be in the way of the spare one.
             if let Some(remains) = tool.remains() {
                 self.add(remains, 1);
+            }
+            if let Some((item, batch)) = bait {
+                self.add_food(item, batch);
             }
         }
     }
@@ -609,6 +616,7 @@ impl Inventory {
         if let Some(pile) = self.food.get_mut(&item) {
             pile.take(count);
         }
+        self.keep_bait();
         true
     }
 
@@ -625,7 +633,7 @@ impl Inventory {
     }
 
     /// Take as much as that of what's in a slot, or all of it, the one that has been used first. Returns what it is,
-    /// and how often that one has been.
+    /// and how often that one has been. What's on a fishing rod stays.
     pub(crate) fn take_from(&mut self, slot: usize, most: u32) -> Option<(Item, Vec<Batch>, u32)> {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
             return self.chest.as_mut()?.take_from(i, most);
@@ -640,11 +648,13 @@ impl Inventory {
             Some(pile) => pile.take(count),
             None => vec![Batch { rot: 0.0, count }],
         };
-        Some((item, batches, std::mem::take(&mut self.worn[slot])))
+        let worn = std::mem::take(&mut self.worn[slot]);
+        self.keep_bait();
+        Some((item, batches, worn))
     }
 
     /// Add what `take_from` gave to a slot that accepts it.
-    fn add_to(&mut self, slot: usize, item: Item, batches: Vec<Batch>, worn: u32) {
+    pub(crate) fn add_to(&mut self, slot: usize, item: Item, batches: Vec<Batch>, worn: u32) {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
             if let Some(chest) = &mut self.chest {
                 chest.add_to(i, in_chest(item), batches, worn);
@@ -672,6 +682,7 @@ impl Inventory {
             self.take(item, count);
             self.add(Item::Rotten, count);
         }
+        self.spoil_bait(temperature, dt);
     }
 
     /// How old the food of a kind is, the oldest first.
@@ -714,21 +725,28 @@ impl Inventory {
         }
         self.slots.swap(a, b);
         self.worn.swap(a, b);
+        self.bait.swap(a, b);
     }
 
     /// The same, for a slot of the player's and one of the open chest's.
     fn swap_with_chest(&mut self, own: usize, theirs: usize) {
         let Some(chest) = self.chest() else { return };
-        let weight = |slot| self.at(slot).map_or(0.0, |(item, count)| in_chest(item).weight() * count as f32);
+        let weight = |slot: usize| {
+            self.at(slot).map_or(0.0, |(item, count)| in_chest(item).weight() * count as f32) + self.bait_weight(slot)
+        };
         let heavier = weight(own) - weight(theirs);
         if heavier > 0.0 && chest.weight() + heavier > CHEST_HOLDS + 0.001 {
             return;
         }
+        let on_rods = [self.take_bait(own), self.take_bait(theirs)];
         let (put, taken) = (self.take_from(own, u32::MAX), self.take_from(theirs, u32::MAX));
         for (to, moved) in [(theirs, put), (own, taken)] {
             if let Some((item, batches, worn)) = moved {
                 self.add_to(to, item, batches, worn);
             }
+        }
+        for (to, bait) in [theirs, own].into_iter().zip(on_rods) {
+            self.set_bait(to, bait);
         }
     }
 
@@ -758,8 +776,14 @@ impl Inventory {
             }
             (_, into) => {
                 let count = if into.is_some() { count.min(self.room_in_chest(item)) } else { count };
+                let bait = self.bait_weight(from);
+                if into.is_some() && bait > 0.0 && bait + item.weight() > self.weight_left_in_chest() {
+                    return;
+                }
+                let bait = self.take_bait(from);
                 if let Some((item, batches, worn)) = self.take_from(from, count) {
                     self.add_to(to, item, batches, worn);
+                    self.set_bait(to, bait);
                 }
                 return;
             }
@@ -769,6 +793,7 @@ impl Inventory {
         if here == count {
             let uses = std::mem::take(&mut self.worn[from]);
             self.add_wear_in(to, uses);
+            self.bait.swap(from, to);
         }
     }
 
@@ -784,17 +809,21 @@ impl Inventory {
         self.slots[ON_CURSOR]
     }
 
-    /// Take what's in a slot on the empty cursor, or half of it, rounded up.
+    /// Take what's in a slot on the empty cursor, or half of it, rounded up. Instead of half a fishing rod, that's its bait.
     pub fn lift(&mut self, slot: usize, half: bool) {
         let count = self.at(slot).map_or(0, |s| s.1);
-        if self.on_cursor().is_none() {
+        if self.on_cursor().is_none() && !(half && self.lift_bait(slot)) {
             self.shift(slot, ON_CURSOR, if half { count.div_ceil(2) } else { count });
         }
     }
 
-    /// Put what the cursor holds in a slot, or only one of it. It's exchanged for something else that's there.
+    /// Put what the cursor holds in a slot, or only one of it. It's exchanged for something else that's there,
+    /// unless it's bait for a fishing rod, which goes on that.
     pub fn put_down(&mut self, slot: usize, one: bool) {
         let Some((item, count)) = self.on_cursor() else { return };
+        if self.put_bait(slot, one) {
+            return;
+        }
         if self.accepts(slot, item) {
             self.shift(ON_CURSOR, slot, if one { 1 } else { count });
         } else {
