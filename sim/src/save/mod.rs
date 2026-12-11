@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// All of a saved world, but for its land.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -78,15 +78,15 @@ struct Parts {
     tended: Option<i64>,
 }
 
-/// Where a block is in its chunk, as one number.
-fn within(p: IVec3) -> u16 {
-    ((p.x.rem_euclid(SIZE) << 12) | (p.z.rem_euclid(SIZE) << 8) | p.y) as u16
+/// Where a block is in its chunk, as one number. Those up to a height of 256 are as they were when the world was that high.
+fn within(p: IVec3) -> u32 {
+    ((p.y >> 8 << 16) | (p.x.rem_euclid(SIZE) << 12) | (p.z.rem_euclid(SIZE) << 8) | (p.y & 255)) as u32
 }
 
 /// The block that `within` is about.
-fn out_of(pos: ChunkPos, at: u16) -> IVec3 {
-    let at = i32::from(at);
-    IVec3::new(pos.x * SIZE + (at >> 12), at & 255, pos.z * SIZE + (at >> 8 & 15))
+fn out_of(pos: ChunkPos, at: u32) -> IVec3 {
+    let at = at as i32;
+    IVec3::new(pos.x * SIZE + (at >> 12 & 15), (at >> 16 << 8) | (at & 255), pos.z * SIZE + (at >> 8 & 15))
 }
 
 /// In the middle of the world, where chunks are when they're loaded.
@@ -96,7 +96,7 @@ fn wrapped(p: IVec3) -> IVec3 {
 
 impl Parts {
     fn chunk(&self) -> Chunk {
-        fn sorted<V: Copy>(map: &Option<Arc<HashMap<IVec3, V>>>) -> Vec<(u16, V)> {
+        fn sorted<V: Copy>(map: &Option<Arc<HashMap<IVec3, V>>>) -> Vec<(u32, V)> {
             let mut all: Vec<_> = map.iter().flat_map(|m| m.iter()).map(|(p, v)| (within(*p), *v)).collect();
             all.sort_unstable_by_key(|v| v.0);
             all
@@ -834,6 +834,15 @@ mod tests {
     }
 
     #[test]
+    fn places_are_known_by_one_number() {
+        let pos = ChunkPos::new(-2, 3);
+        for y in [0, 80, 255, 256, 300, 511] {
+            let p = IVec3::new(-2 * SIZE + 15, y, 3 * SIZE + 9);
+            assert_eq!(out_of(pos, within(p)), p);
+        }
+    }
+
+    #[test]
     fn the_game_can_change() {
         #[derive(serde::Serialize)]
         struct OtherChunk {
@@ -848,7 +857,7 @@ mod tests {
         let other = OtherChunk {
             changed: true,
             names: vec!["no such block".into(), "planks".into()],
-            places: vec![within(at), within(at + IVec3::Y)],
+            places: [at, at + IVec3::Y].map(|p| within(p) as u16).to_vec(),
             blocks: vec![0, 1],
             something_else: vec![Some("new".into()), None],
         };

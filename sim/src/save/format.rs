@@ -48,28 +48,29 @@ saved! {
         packed: Vec<u8>,
     }
 
-    /// A chunk that isn't as it was generated. Blocks in it are by `within`.
+    /// A chunk that isn't as it was generated. Blocks in it are by `within`. Numbers are saved
+    /// the same however big their type is, so that one can be made bigger.
     Chunk {
         /// If not, there's only what grows in it.
         changed: bool,
         /// The blocks that are there now, by their number in `names`.
         names: Vec<Name>,
-        places: Vec<u16>,
+        places: Vec<u32>,
         blocks: Vec<u16>,
         /// When it last had the snow it should have, unless it's in `State::caught_up`.
         snowed: Option<f64>,
         waters: Vec<Water>,
-        buried: Vec<(u16, u8)>,
-        fills: Vec<(u16, u8)>,
-        cut: Vec<(u16, f64)>,
-        taken: Vec<u16>,
+        buried: Vec<(u32, u8)>,
+        fills: Vec<(u32, u8)>,
+        cut: Vec<(u32, f64)>,
+        taken: Vec<u32>,
         growing: Vec<Growing>,
         tended: Option<i64>,
     }
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, }
-    Growing { ground: u16, species: Name, stage: u8, age: f64, }
+    Growing { ground: u32, species: Name, stage: u8, age: f64, }
 
     /// All but the chunks.
     State {

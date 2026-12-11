@@ -78,8 +78,9 @@ struct Globals {
 
 const WATER_FOG = vec3f(0.02, 0.07, 0.11);
 
-// How high clouds are, and how far off they're seen.
+// How high clouds are, at least how far over the eye, and how far off they're seen.
 const CLOUDS_Y = 400.0;
+const CLOUDS_OVER = 100.0;
 const CLOUDS_FAR = 2400.0;
 
 fn weather_at(pos: vec2f) -> vec4f {
@@ -286,7 +287,7 @@ fn sky(direction: vec3f) -> vec3f {
         return color;
     }
     color = add_lights(color, direction);
-    let reach = min((CLOUDS_Y - globals.eye.y) / max(direction.y, 0.001), CLOUDS_FAR);
+    let reach = min(max(CLOUDS_Y - globals.eye.y, CLOUDS_OVER) / max(direction.y, 0.001), CLOUDS_FAR);
     let seen = direction * reach;
     let distance = length(seen.xz);
     // In big squares, like everything.
@@ -437,7 +438,7 @@ fn surface_stress(pos: vec3f, normal: vec3f) -> f32 {
     }
     let cell = vec3i(floor(pos - normal * 0.02));
     let chunk = (cell.xz >> vec2u(4u)) - globals.thermal.xz;
-    if any(chunk < vec2i(-4)) || any(chunk >= vec2i(4)) || cell.y < 0 || cell.y > 255 {
+    if any(chunk < vec2i(-4)) || any(chunk >= vec2i(4)) || cell.y < 0 || cell.y > 511 {
         return 0.0;
     }
     return textureLoad(stresses, vec3i(cell.x & 127, cell.y, cell.z & 127), 0).r;
@@ -1321,7 +1322,6 @@ const GLOBE_RING = 1.0;
 const GLOBE_TUBE = 0.45;
 // How high a block is. It's exaggerated.
 const GLOBE_BLOCK = 0.0002;
-const GLOBE_SEA = 48.0;
 
 struct GlobeVertex {
     @builtin(position) clip: vec4f,
@@ -1367,7 +1367,7 @@ fn globe_vertex(@builtin(vertex_index) i: u32) -> GlobeVertex {
     out.uv = vec2f(corner) / vec2f(GLOBE_GRID);
     let normal = globe_axes(out.uv)[0];
     let around = (out.uv.x - 0.5) * 6.2831853;
-    let height = globe_at(out.uv).w * 255.0 - GLOBE_SEA;
+    let height = globe_at(out.uv).w * 255.0;
     out.pos = vec3f(sin(around), 0.0, cos(around)) * GLOBE_RING + normal * (GLOBE_TUBE + height * GLOBE_BLOCK);
     out.clip = globals.view_proj * vec4f(out.pos, 1.0);
     return out;

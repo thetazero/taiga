@@ -197,7 +197,8 @@ impl Padded {
                 blocks.extend_from_slice(column);
                 let top = chunk.top(x, z);
                 // Torches can be high up on a wall that's in another column.
-                let torch = (top + 1..HEIGHT).rev().find(|&y| column[y as usize].torch().is_some());
+                let torch =
+                    (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| column[y as usize].torch().is_some());
                 tops.push(torch.unwrap_or(top));
                 // What's over a slab is in the same cell.
                 let shades = |y: i32| Some(column[y as usize]).filter(|b| b.blocks_light());
