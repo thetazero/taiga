@@ -26,6 +26,8 @@ pub struct Crop {
     pub chill: f32,
     /// Whether it was in a heated room when it was last seen.
     pub indoors: bool,
+    /// Whether daylight got to it then.
+    pub lit: bool,
 }
 
 /// The chunks that stay loaded for a crop in a heated room.
@@ -59,7 +61,9 @@ impl Crop {
     }
 
     fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, dt: f32) {
-        let loaded = world.at(p).is_some();
+        if world.at(p).is_some() {
+            self.lit = world.is_lit(p);
+        }
         let room = heat.room_temperature(p);
         if room.is_none() && self.indoors && !kept_around(p).all(|pos| world.chunk(pos).is_some()) {
             // After loading a save, its room isn't all there yet.
@@ -71,7 +75,7 @@ impl Crop {
             self.chill += dt;
         } else if self.chill < FREEZES {
             self.chill = (self.chill - dt).max(0.0);
-            if !loaded || world.is_lit(p) {
+            if self.lit {
                 self.growth += dt;
             }
         }

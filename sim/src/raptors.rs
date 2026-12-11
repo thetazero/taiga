@@ -4,6 +4,7 @@ use crate::animals::{Animal, Kind, Random};
 use crate::ecology::would_hunt;
 use crate::generate::Tree;
 use crate::hands::march;
+use crate::senses::Creature;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{Vec2, Vec3};
 
@@ -79,8 +80,7 @@ impl Sim {
     pub(crate) fn tick_raptor(
         &mut self,
         bird: &mut Animal,
-        noise: f32,
-        feared: &[Vec3],
+        feared: &[Creature],
         prey: &[(usize, Vec3)],
     ) -> Option<usize> {
         bird.until_meal -= TICK;
@@ -89,7 +89,7 @@ impl Sim {
         let hunts = hungry && bird.until_meal <= 0.0 && bird.fear <= 0.0;
         let quarry = if hunts { self.quarry(bird, prey) } else { None };
         let Some((i, at)) = quarry else {
-            self.tick_bird(bird, noise, feared);
+            self.tick_bird(bird, feared);
             return None;
         };
         if bird.flight.take().is_some() {
