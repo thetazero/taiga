@@ -759,7 +759,7 @@ impl Sim {
             falling.pos.y -= falling.speed * TICK;
             let hurts = falling.block.weight() * falling.speed * HURTS;
             let animals = self.animals.all.iter().enumerate().filter(|(_, a)| falling.hits(a));
-            hit.extend(animals.map(|(i, _)| (i, hurts)));
+            hit.extend(animals.map(|(i, _)| (i, hurts, falling.middle())));
             if !falling.has_hurt && falling.touches(player) {
                 falling.has_hurt = true;
                 self.vitals.health = (self.vitals.health - hurts).max(0.0);
@@ -774,10 +774,11 @@ impl Sim {
         // The lowest first, so that they pile up.
         landed.extend(self.falling_blocks.extract_if(.., holds));
         landed.sort_by(|a: &FallingBlock, b| a.pos.y.total_cmp(&b.pos.y));
-        for (i, hurts) in hit {
+        for (i, hurts, at) in hit {
             // Others may have killed it.
             if !self.animals.all[i].is_dead() {
-                self.hurt(i, hurts, Vec3::ZERO);
+                // That's no one's fault.
+                self.hurt(i, hurts, Vec3::ZERO, None, at);
             }
         }
         for falling in landed {

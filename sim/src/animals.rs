@@ -728,12 +728,12 @@ impl Animal {
         way * speed
     }
 
-    /// It was hurt by someone who's here: it fights them, or runs.
-    fn blame(&mut self, who: Who, at: Vec3) {
+    /// It was hurt from here: it fights who did it, if someone did, or runs.
+    fn blame(&mut self, who: Option<Who>, at: Vec3) {
         self.since_hit = 0.0;
         self.warned_of = None;
         self.flees_from = at;
-        if self.fights() {
+        if let Some(who) = who.filter(|_| self.fights()) {
             self.anger_at(who, at, HURT_ANGRY);
         }
         self.fear = match self.kind {
@@ -1055,7 +1055,7 @@ impl Sim {
                 continue;
             }
             prey.health -= if hunter == Kind::Bear { BEAR_PREY_BITE } else { PREY_BITE };
-            prey.blame(who, at);
+            prey.blame(Some(who), at);
             // It only eats what it hunts, and leaves who just fought it.
             prey.eaten = prey.is_dead() && hunter.preys_on(prey.kind, &prey.life).is_some();
             let (caught, pos, eaten) = ((prey.kind, prey.life), prey.middle(), prey.eaten);
@@ -1638,15 +1638,20 @@ impl Sim {
         if let Some(weapon) = weapon {
             self.wear_tool(weapon, 1);
         }
-        self.hurt(i, damage, self.player.look_direction());
+        self.hurt_as_player(i, damage, self.player.look_direction());
     }
 
     /// Hurt an animal with something of the player's that comes from this direction.
-    pub(crate) fn hurt(&mut self, i: usize, damage: f32, direction: Vec3) {
+    pub(crate) fn hurt_as_player(&mut self, i: usize, damage: f32, direction: Vec3) {
+        self.hurt(i, damage, direction, Some(Who::Player), self.player.pos);
+    }
+
+    /// Hurt an animal with something that comes from this direction. It's because of someone or something that's here.
+    pub(crate) fn hurt(&mut self, i: usize, damage: f32, direction: Vec3, who: Option<Who>, at: Vec3) {
         let away = direction.with_y(0.0).normalize_or_zero();
         let animal = &mut self.animals.all[i];
         animal.health -= damage;
-        animal.blame(Who::Player, self.player.pos);
+        animal.blame(who, at);
         let push = if animal.kind == Kind::Bear { 0.4 } else { 1.0 };
         animal.velocity += (away * 5.0 + Vec3::Y * 3.0) * push;
         let (kind, at) = (animal.kind, animal.middle());
