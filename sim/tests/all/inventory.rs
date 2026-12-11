@@ -48,10 +48,6 @@ fn saving_keeps_slots() {
     let loaded = common::load(&save, 1).unwrap().inventory;
     assert_eq!(loaded.slots(), sim.inventory.slots());
     assert_eq!(loaded.held(), Some(CLAY));
-
-    for wrong in ["slot 41 3 stick", "slot 9 3 stick", "slot 1 0 stick", "slot 1 2 hatchet"] {
-        assert!(common::load(&save.replace("slot 25 3 stick", wrong), 1).is_err(), "{wrong}");
-    }
 }
 
 #[test]

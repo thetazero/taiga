@@ -43,6 +43,10 @@ const WEATHER_SPACING: f32 = 256.0;
 /// How much darker it gets under clouds, and in a storm besides.
 const CLOUDS_DARKEN: f32 = 0.2;
 const STORM_DARKENS: f32 = 0.2;
+/// And in the strongest storms.
+const SEVERITY_DARKENS: f32 = 0.2;
+/// How much more the snow of a mild storm hides in the strongest. The shader knows this too.
+const SEVERITY_VEIL: f32 = 4.0;
 /// How much of what snow would hide, rain does.
 const RAIN_VEIL: f32 = 0.4;
 /// Seconds until the ripples on water repeat. The shader knows this too.
@@ -130,7 +134,8 @@ impl Camera {
             eye,
             direction: sim.look_direction(),
             underwater: sim.world.is_in_water(eye),
-            daylight: sky.light * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm),
+            daylight: sky.light
+                * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm - SEVERITY_DARKENS * here.severity),
             sky,
             outdoors: lights.at(eye).sky,
             veil: veil(&here),
@@ -191,7 +196,7 @@ pub struct WeatherMap {
     corner: Vec3,
     /// How far clouds have drifted, in blocks.
     drift: f32,
-    /// How cloudy it is, how thick snow or rain is, how hard it's storming, and how dark the clouds are, each 0 to 1.
+    /// How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1.
     places: [[[u8; 4]; WEATHER_SIZE]; WEATHER_SIZE],
 }
 
@@ -203,7 +208,8 @@ impl WeatherMap {
             let p = corner + Vec3::new(x as f32, 0.0, z as f32) * WEATHER_SPACING;
             let there = weather.at(p.with_y(eye.y));
             let dark = smoothstep(0.0, 1.0, there.precipitation);
-            [there.clouds, veil(&there), there.storm, dark].map(|v| (v * 255.0).round() as u8)
+            let storm = (there.storm + (SEVERITY_VEIL - 1.0) * there.severity) / SEVERITY_VEIL;
+            [there.clouds, veil(&there), storm, dark].map(|v| (v * 255.0).round() as u8)
         };
         let places = std::array::from_fn(|z| std::array::from_fn(|x| at(x, z)));
         Self { corner, drift: (time * climate::DRIFT) as f32, places }

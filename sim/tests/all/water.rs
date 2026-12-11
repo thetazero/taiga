@@ -97,11 +97,12 @@ fn flooded_places_are_saved() {
 fn dry_holes_in_a_save_flood() {
     let (mut sim, p) = shore();
     dig(&mut sim, p);
-    let hole = |block| format!("block {} {} {} {block}\n", p.x, p.y, p.z);
-    let save = sim.save();
-    let dry = save.replace(&hole("water"), &hole("air"));
-    assert_ne!(save, dry);
-    let mut sim = common::load(&dry, 3).unwrap();
+    let mut save = sim.save();
+    let pos = ChunkPos::of_block(p.x, p.z);
+    let chunk = save.chunks.get_mut(&(pos.x, pos.z)).unwrap();
+    assert_eq!(chunk.block(p), Some("water"));
+    chunk.set_block(p, "air");
+    let mut sim = common::load(&save, 3).unwrap();
     flow(&mut sim);
     assert_eq!(at(&sim, p), Block::Water);
 }

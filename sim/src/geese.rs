@@ -260,7 +260,9 @@ impl Sim {
         goose.step(&self.world, wanted, true);
         if calls {
             goose.until_voice = self.animals.voices.between(CALLS.0, CALLS.1);
-            self.make_noise(Sound::Honk, goose.pos);
+            if !self.is_hushed(goose) {
+                self.make_noise(Sound::Honk, goose.pos);
+            }
         }
     }
 

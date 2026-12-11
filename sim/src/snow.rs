@@ -208,7 +208,7 @@ impl World {
         };
         let pos = ChunkPos::of_block(p.x, p.z);
         if layers > 0 {
-            self.buried.entry(pos).or_default().insert(p, layers);
+            self.buried.or_default(pos).insert(p, layers);
         } else if let Some(chunk) = self.buried.get_mut(&pos) {
             chunk.remove(&p);
         }
@@ -417,8 +417,14 @@ impl World {
         (-1..=1).all(|x| (-1..=1).all(|z| self.chunks.contains_key(&ChunkPos::new(pos.x + x, pos.z + z))))
     }
 
+    /// The time in ticks. It goes on where it was when a world is loaded, or else the same columns would get more each time.
+    fn snow_tick(&self) -> u32 {
+        (self.time * f64::from(TICK_RATE)).round() as u32
+    }
+
     /// Snow falls and melts.
-    pub(crate) fn change_snow(&mut self, weather: &Weather, tick: u32) {
+    pub(crate) fn change_snow(&mut self, weather: &Weather) {
+        let tick = self.snow_tick();
         if tick.is_multiple_of(GROUP_TURN) {
             for (pos, (blocks, buried)) in std::mem::take(&mut self.before_snow) {
                 self.log_changes_since(pos, &blocks, &buried);
@@ -497,11 +503,6 @@ impl World {
         }
     }
 
-    /// When a chunk last had the snow it should have, if ever.
-    pub(crate) fn snowed(&self, pos: ChunkPos) -> Option<f64> {
-        if self.is_snowed(pos) { Some(self.time) } else { self.snowed.get(&pos).copied() }
-    }
-
     /// Loaded chunks that don't have the snow they should, but can get it now.
     pub(crate) fn behind(&self) -> impl Iterator<Item = ChunkPos> {
         let can = |pos: &ChunkPos| !self.is_snowed(*pos) && self.is_grown(*pos) && self.is_surrounded(*pos);
@@ -548,7 +549,7 @@ impl World {
                 Some(from) => {
                     let spells = Past::since(self.seed(), from, self.time).spells(self.middle(pos));
                     // Turns that differ, so that it isn't always the same columns that get more.
-                    let mut turn = 0;
+                    let mut turn = self.snow_tick() / TURN;
                     for Spell { keep, change } in spells {
                         for i in 0..(change / step).ceil().max(1.0) as u32 {
                             let amount = if change < 0.0 { change } else { part(change, i) };

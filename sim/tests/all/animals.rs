@@ -576,6 +576,31 @@ fn under_snow(sim: &Sim) -> usize {
 }
 
 #[test]
+fn animals_are_quiet_in_storms() {
+    let (mut sim, start) = forest();
+    let wind = |sim: &Sim| sim.weather().at(sim.player.pos).wind;
+    for storm in [false, true] {
+        sim.time = 12.5 * DAY;
+        while if storm { wind(&sim) < 1.0 } else { wind(&sim) > 0.1 } {
+            sim.time += DAY;
+        }
+        sim.animals.all.clear();
+        for (i, kind) in [Kind::Deer, Kind::Jay, Kind::Songbird].into_iter().enumerate() {
+            sim.animals.all.push(Animal::at(kind, start + Vec3::new(18.0, 0.0, i as f32 * 3.0)));
+        }
+        sim.animals.all.iter_mut().for_each(|a| a.food = 0.8);
+        let mut heard = 0;
+        for _ in 0..40 * 60 {
+            sim.vitals = Default::default();
+            sim.tick(&Input::default());
+            let calls = |n: &&taiga_sim::Noise| matches!(n.sound, Sound::JayCall | Sound::Song | Sound::Grunt);
+            heard += sim.noises.iter().filter(calls).count();
+        }
+        assert_eq!(heard > 0, !storm, "{heard}");
+    }
+}
+
+#[test]
 fn grouse_sleep_under_deep_snow_on_cold_nights() {
     let (mut sim, start) = forest();
     sim.time = snowy_night(&sim);

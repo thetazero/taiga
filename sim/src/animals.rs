@@ -899,6 +899,12 @@ fn hit_with(weapon: Option<Item>) -> (f32, f32) {
 }
 
 impl Sim {
+    /// Whether the wind keeps an animal from calling this time: the harder it blows, the likelier.
+    pub(crate) fn is_hushed(&mut self, animal: &Animal) -> bool {
+        let wind = self.weather().at(animal.pos).wind;
+        self.animals.voices.next() < wind
+    }
+
     /// Whether wolves hunt now: at night, and in storms.
     pub fn wolves_hunt(&self) -> bool {
         self.is_night() || self.snowfall() > 0.6
@@ -1562,7 +1568,7 @@ impl Sim {
 
     /// Now and then, apart from when it would speak to the player.
     fn speak_idly(&mut self, animal: &Animal, sound: Sound, every: f32) {
-        if self.animals.voices.next() < TICK / every {
+        if self.animals.voices.next() < TICK / every && !self.is_hushed(animal) {
             self.make_noise(sound, animal.middle());
         }
     }
@@ -1687,6 +1693,7 @@ impl Sim {
                 false
             });
         }
+        self.animals.ecology.prepare(player, self.time);
         if self.ticks.is_multiple_of(COMES_TICKS) {
             self.tick_lodges();
         }
