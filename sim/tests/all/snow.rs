@@ -768,6 +768,44 @@ fn floating_snow_in_a_save_falls() {
     assert_eq!(floating(&sim, middle), []);
 }
 
+/// A time when it snows hard for minutes.
+fn storm(sim: &mut Sim) {
+    let snows = |time: f64| {
+        (0..20).all(|i| {
+            let here = Weather::new(sim.world.seed(), time + f64::from(i) * 15.0).at(sim.player.pos);
+            here.snowfall > 0.5 && here.temperature < -2.0
+        })
+    };
+    let times = (0..4000).map(|i| WINTER + f64::from(i % 160) * 60.0 + f64::from(i / 160) * YEAR);
+    sim.time = times.into_iter().find(|&time| snows(time)).expect("there's a storm at some time");
+}
+
+/// Loading doesn't have snow fall on the same columns again and again.
+#[test]
+fn snow_is_as_even_in_a_world_that_is_loaded_often() {
+    let rough = |reload: bool| {
+        let (mut sim, middle) = flat();
+        storm(&mut sim);
+        for _ in 0..12 {
+            while sim.snowfall() < 0.5 {
+                sim.time += 10.0;
+            }
+            run(&mut sim, 60 * 70);
+            if reload {
+                sim = common::load(&sim.save(), 4).unwrap();
+                sim.animals.spawning = false;
+                sim.collapses = false;
+                sim.flows = false;
+                settle(&mut sim);
+            }
+        }
+        let columns = || (-10..10).flat_map(|x| (-10..10).map(move |z| middle + IVec3::new(x, 0, z)));
+        columns().filter(|&p| depth(&sim, p).abs_diff(depth(&sim, p + IVec3::X)) >= 3).count()
+    };
+    let (kept, reloaded) = (rough(false), rough(true));
+    assert!(reloaded <= kept + 8, "{reloaded}, not {kept}");
+}
+
 /// They look like any other snow, so building there doesn't pick them.
 #[test]
 fn plants_deep_in_snow_are_built_over() {
