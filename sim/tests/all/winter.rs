@@ -294,6 +294,27 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
 }
 
 #[test]
+fn barley_in_the_dark_does_not_grow_while_the_player_is_away() {
+    let (mut sim, feet) = flat(NOON);
+    let (dark, lit) = (feet + IVec3::X * 3, feet - IVec3::X * 3);
+    for p in [dark, lit] {
+        sow(&mut sim, p, 100.0);
+    }
+    sim.world.set(dark + IVec3::Y * 2, Block::Planks);
+    run(&mut sim, 1.0);
+    leave(&mut sim);
+    run(&mut sim, 30.0);
+    // It's still so after loading.
+    let mut sim = common::load(&sim.save(), 4).unwrap();
+    sim.animals.spawning = false;
+    run(&mut sim, 30.0);
+    assert_eq!((sim.world.at(dark), sim.world.at(lit)), (None, None), "they're far away");
+    assert_eq!(sim.crops[&dark].growth, 100.0);
+    let grown = sim.crops[&lit].growth;
+    assert!((155.0..165.0).contains(&grown), "{grown}");
+}
+
+#[test]
 fn deer_eat_what_is_not_fenced_in() {
     for fenced in [false, true] {
         let (mut sim, feet) = flat(NOON);
