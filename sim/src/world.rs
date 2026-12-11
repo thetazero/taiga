@@ -3,6 +3,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
+use crate::ground::{Far, Ground};
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{Melting, Water};
 use crate::land::Land;
@@ -59,6 +60,9 @@ pub struct World {
     pub(crate) withered: HashSet<ChunkPos>,
     /// The columns of water in chunks, if there are any. Kept like `buried`.
     pub(crate) waters: ByChunk<Vec<Water>>,
+    /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
+    pub(crate) grounds: HashMap<ChunkPos, Ground>,
+    pub(crate) far_grounds: HashMap<(i32, i32), Far>,
     /// All ice that isn't on water.
     pub(crate) melting: HashMap<IVec3, Melting>,
     /// How warm the air is in rooms, in the cells where there may be water below.
@@ -170,6 +174,8 @@ impl World {
             before_snow: HashMap::default(),
             withered: HashSet::default(),
             waters: ByChunk::default(),
+            grounds: HashMap::default(),
+            far_grounds: HashMap::default(),
             melting: HashMap::default(),
             air_over_water: HashMap::default(),
             fills: ByChunk::default(),
@@ -238,8 +244,12 @@ impl World {
 
     /// The y of the highest ground in a column, if it's loaded.
     pub(crate) fn ground(&self, x: i32, z: i32) -> Option<i32> {
-        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        (0..HEIGHT).rev().find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
+        let chunk = self.chunks.get(&ChunkPos::of_block(x, z))?;
+        let (within_x, within_z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let column = chunk.column(within_x, within_z);
+        (0..=chunk.top(within_x, within_z))
+            .rev()
+            .find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
     }
 
     pub fn at(&self, p: IVec3) -> Option<Block> {
@@ -447,6 +457,7 @@ impl World {
             for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
                 self.fall_behind(pos);
             }
+            self.grounds.retain(|pos, _| self.chunks.contains_key(pos));
             self.grown.retain(|pos, _| self.chunks.contains_key(pos));
             self.buried.retain(|pos| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             self.fills.retain(|pos| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
@@ -474,6 +485,7 @@ impl World {
         let (center, near) = (ChunkPos::containing(player), (self.load_radius + 2).pow(2));
         self.chunks.retain(|pos, _| pos.distance_squared(center) <= near);
         self.kept.clear();
+        self.grounds.retain(|pos, _| self.chunks.contains_key(pos));
         for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
             self.fall_behind(pos);
         }

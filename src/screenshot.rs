@@ -8,6 +8,7 @@ use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
 use crate::stress::Stress;
+use crate::thermal::Thermal;
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
@@ -623,7 +624,13 @@ pub fn take(options: &mut Options) {
     (renderer.thermal.on, renderer.stress.on) = (options.thermal, options.stress);
     renderer.flow.on = options.flow;
     renderer.flow.renew();
-    for _ in 0..if options.stress { Stress::UPDATES } else { 1 } {
+    for _ in 0..if options.stress {
+        Stress::UPDATES
+    } else if options.thermal {
+        Thermal::UPDATES
+    } else {
+        1
+    } {
         renderer.update(&sim);
     }
     let lodges = sim.animals.ecology.lodges.all.iter().map(|l| (l.middle, l.out));

@@ -5,7 +5,7 @@
 use crate::boats::BoatPart;
 use crate::hash::HashMap;
 use crate::sleds::SledPart;
-use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Sim, TORCH};
+use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Sim, TORCH, Weather, World};
 use glam::{IVec3, Vec3};
 
 /// At this temperature, food lasts as long as `Item::keeps`.
@@ -329,8 +329,15 @@ impl Stored {
         smoked.into_iter().chain(dried).max_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    fn temperature(&mut self, p: IVec3, loaded: bool, heat: &Heat, fires: &HashMap<IVec3, f32>, outdoors: f32) -> f32 {
-        temperature(&mut self.room, p, loaded, heat, fires, outdoors)
+    fn temperature(
+        &mut self,
+        p: IVec3,
+        world: &World,
+        heat: &Heat,
+        fires: &HashMap<IVec3, f32>,
+        weather: &Weather,
+    ) -> f32 {
+        temperature(&mut self.room, p, world, heat, fires, weather)
     }
 }
 
@@ -338,18 +345,18 @@ impl Stored {
 pub(crate) fn temperature(
     room: &mut Option<f32>,
     p: IVec3,
-    loaded: bool,
+    world: &World,
     heat: &Heat,
     fires: &HashMap<IVec3, f32>,
-    outdoors: f32,
+    weather: &Weather,
 ) -> f32 {
-    if loaded {
+    if world.at(p).is_some() {
         *room = heat.room_temperature(p);
     } else if !fires.keys().any(|f| f.as_vec3().distance(p.as_vec3()) < SAME_ROOM) {
         // Whatever kept it warm has burned down.
         *room = None;
     }
-    room.unwrap_or(outdoors)
+    room.unwrap_or_else(|| world.unheated(weather, p))
 }
 
 impl Sim {
@@ -361,7 +368,7 @@ impl Sim {
         self.crates.retain(|&p, stored| {
             let block = world.at(p);
             let local = weather.at(p.as_vec3());
-            let temperature = stored.temperature(p, block.is_some(), heat, fires, local.temperature);
+            let temperature = stored.temperature(p, world, heat, fires, &weather);
             stored.pile.spoil(stored.item, temperature, dt);
             if block == Some(Block::Rack) {
                 stored.smoke(heat.smoke_passing(world, p), dt);
@@ -385,22 +392,19 @@ impl Sim {
         for sled in &mut self.sleds {
             let p = sled.cell();
             for stored in sled.crates.iter_mut().flatten().filter_map(|l| l.stored.as_mut()) {
-                let outdoors = weather.at(p.as_vec3()).temperature;
-                let temperature = stored.temperature(p, world.at(p).is_some(), heat, fires, outdoors);
+                let temperature = stored.temperature(p, world, heat, fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
         }
         for boat in &mut self.boats {
             let p = (boat.pos + Vec3::Y * 0.1).floor().as_ivec3();
-            let outdoors = weather.at(p.as_vec3()).temperature;
             for stored in boat.stored_mut() {
-                let temperature = stored.temperature(p, world.at(p).is_some(), heat, fires, outdoors);
+                let temperature = stored.temperature(p, world, heat, fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
         }
         for drop in &mut self.drops {
-            let room = heat.room_temperature(drop.pos.floor().as_ivec3());
-            drop.spoil(room.unwrap_or(weather.outdoors(drop.pos)), dt);
+            drop.spoil(heat.temperature(world, &weather, drop.pos.floor().as_ivec3()), dt);
         }
     }
 

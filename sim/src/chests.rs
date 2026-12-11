@@ -80,8 +80,7 @@ impl Sim {
         let mut spilled = Vec::new();
         self.chests.retain(|&p, chest| {
             let block = world.at(p);
-            let outdoors = weather.at(p.as_vec3()).temperature;
-            chest.items.spoil(temperature(&mut chest.room, p, block.is_some(), heat, fires, outdoors), dt);
+            chest.items.spoil(temperature(&mut chest.room, p, world, heat, fires, &weather), dt);
             // There may be no slot for what has gone bad.
             spilled.extend(chest.items.take_spilled().into_iter().map(|s| (p, s)));
             block.is_none_or(|b| b == Block::Chest) && !chest.is_empty()

@@ -72,9 +72,6 @@ const STORMY: [f32; 2] = [0.35, 0.45];
 const STORM_COLD: [f32; 2] = [-7.0, -10.0];
 /// How much of the difference between day and night is left when it's overcast.
 const OVERCAST_SWING: f32 = 0.15;
-/// How long the ground takes to follow the air, in days, and how many times a day it's worked out from that.
-const GROUND_LAG: f64 = 1.3;
-const GROUND_SAMPLES: u32 = 6;
 /// Degrees below freezing at which nothing falls as rain anymore.
 const ALL_SNOW: f32 = 1.0;
 /// How hard the wind blows, of 1, just before a storm.
@@ -255,18 +252,6 @@ impl Weather {
     pub fn outdoors(&self, p: Vec3) -> f32 {
         self.at(p).temperature
     }
-
-    /// The temperature of the ground, which follows that of the air.
-    pub fn ground(&self, p: Vec3) -> f32 {
-        let (mut sum, mut total) = (0.0, 0.0);
-        for i in 0..GROUND_SAMPLES * 4 {
-            let ago = f64::from(i) / f64::from(GROUND_SAMPLES);
-            let weight = (-ago / GROUND_LAG).exp() as f32;
-            sum += weight * Self::new(self.seed, self.time - ago * DAY).outdoors(p);
-            total += weight;
-        }
-        sum / total
-    }
 }
 
 /// How strong the storms of a front are, 0 to 1, by its number.
@@ -274,6 +259,7 @@ fn front_strength(seed: u32, front: i32) -> f32 {
     smoothstep(STRENGTH[0], STRENGTH[1], hash01(seed ^ 0x540B, front, 0))
 }
 
-fn altitude_chill(y: f32) -> f32 {
+/// How much colder it is this high up.
+pub(crate) fn altitude_chill(y: f32) -> f32 {
     0.06 * (y - WATER_LEVEL as f32 - 20.0).max(0.0)
 }

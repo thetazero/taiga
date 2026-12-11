@@ -1,5 +1,5 @@
 //! Barley: sown on tilled soil, it ripens in two days, unless it freezes or is eaten. The ground freezes
-//! at the end of autumn; from then on it only grows in a heated room, under a roof of leaves for light.
+//! at the end of autumn; from then on it only grows where a heated room keeps that warm, under a roof of leaves for light.
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Season, Weather, withers};
@@ -60,16 +60,14 @@ impl Crop {
 
     fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, dt: f32) {
         let loaded = world.at(p).is_some();
-        let ground = weather.ground(p.as_vec3());
         let room = heat.room_temperature(p);
         if room.is_none() && self.indoors && !kept_around(p).all(|pos| world.chunk(pos).is_some()) {
             // After loading a save, its room isn't all there yet.
             return;
         }
         self.indoors = room.is_some();
-        // The ground keeps it from getting colder than that in a room that's cold.
-        let temperature = room.map_or(ground, |t| t.max(ground));
-        if temperature < FREEZING {
+        // It's as warm as the soil.
+        if heat.temperature(world, weather, p - IVec3::Y) < FREEZING {
             self.chill += dt;
         } else if self.chill < FREEZES {
             self.chill = (self.chill - dt).max(0.0);

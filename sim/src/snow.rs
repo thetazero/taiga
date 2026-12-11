@@ -454,6 +454,7 @@ impl World {
                 (pos.z * SIZE + SIZE / 2) as f32,
             );
             self.change_ice(pos, weather.outdoors(over_water), seconds);
+            self.change_ground(pos);
             let change = self.by_height(pos, |p| rate(&weather.at(p)) * seconds);
             self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
             self.snow_on_chunk(pos, |p| change(p.y), 1.0 - SETTLE_RATE * seconds, tick / TURN);
@@ -534,6 +535,7 @@ impl World {
             let from = self.snowed.remove(&pos);
             // First, so that snow falls on it.
             self.catch_up_ice(pos, &past, from);
+            self.catch_up_ground(pos, &past);
             match from {
                 None => {
                     let cover = self.by_height(pos, |p| past.cover(p));

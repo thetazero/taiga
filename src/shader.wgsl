@@ -511,7 +511,7 @@ fn thermal_sky(direction: vec3f) -> vec3f {
 fn thermal_look(temperature: f32, detail: f32, from_eye: vec3f, veil: f32) -> vec3f {
     let color = thermal_color(temperature) * mix(0.4, 1.05, detail);
     if globals.underwater != 0u {
-        let around = thermal_color(max(outdoor_temperature(globals.eye.y), 0.0));
+        let around = thermal_color(temperature_in(globals.eye));
         return mix(color, around * 0.5, 1.0 - exp(-length(from_eye) * 0.16));
     }
     let distance = length(from_eye.xz) / globals.far_distance;
