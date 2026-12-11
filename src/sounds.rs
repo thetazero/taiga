@@ -716,6 +716,25 @@ fn bite(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// Something's chewed a few times.
+fn eat(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.8);
+    for i in 0..3 {
+        let chew = crunch(random, 0.09, 22, (500.0, 2200.0), 0.005);
+        add(&mut out, 0.2 * i as f32 + random.between(0.0, 0.03), &chew, 1.0 - 0.2 * i as f32);
+    }
+    out
+}
+
+/// A handle breaks.
+fn snap(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.4);
+    let pitch = random.between(380.0, 460.0);
+    add(&mut out, 0.0, &knock(random, pitch, 0.02), 1.0);
+    add(&mut out, 0.02, &crunch(random, 0.12, 25, (900.0, 4000.0), 0.005), 0.9);
+    out
+}
+
 /// Leather rips, seam by seam.
 fn tear(random: &mut Random) -> Vec<f32> {
     let length = 0.5;
@@ -860,8 +879,8 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        Door, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Howl, Growl, Yelp, Wings, JayCall, GrouseCall,
-        JayScream, Hoot, Scream, Song, Honk, Buzz,
+        Door, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp, Wings, JayCall,
+        GrouseCall, JayScream, Hoot, Scream, Song, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
     for m in Material::ALL {
@@ -890,6 +909,8 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Dip => splash(random, 0.3, 8),
         Sound::Strike => strike(random),
         Sound::Bite => bite(random),
+        Sound::Eat => eat(random),
+        Sound::Snap => snap(random),
         Sound::Howl => howl(random),
         Sound::Growl => growl(random),
         Sound::Yelp => yelp(random),
@@ -934,6 +955,8 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Dip => (0.5, 32.0),
         Sound::Strike => (0.6, 32.0),
         Sound::Bite => (0.9, 32.0),
+        Sound::Eat => (0.5, 16.0),
+        Sound::Snap => (0.6, 16.0),
         Sound::Howl => (0.8, 130.0),
         Sound::Growl => (0.7, 40.0),
         Sound::Yelp => (0.5, 60.0),

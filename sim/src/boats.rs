@@ -431,11 +431,18 @@ impl Boat {
             return;
         }
         let start = self.pos.y;
-        for i in 1..=16 {
+        let mut snowed_in = false;
+        for i in 1.. {
+            // Snow gets deep while nobody's there.
+            if i > 16 && !snowed_in {
+                break;
+            }
             self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
             if !self.is_stuck(world) {
                 return;
             }
+            let mut touched = self.bodies().into_iter().flat_map(|(_, b)| b.touched(world));
+            snowed_in = touched.any(|p| world.snow_at(p).is_some());
         }
         self.pos.y = start;
     }
