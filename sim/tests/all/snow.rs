@@ -328,6 +328,7 @@ fn lies_around_what_stands_in_it() {
         Block::Mill,
         Block::BareBush,
         Block::Pebbles,
+        Block::CopperNugget,
         Block::FrozenBarley,
         Block::Mushroom,
     ];

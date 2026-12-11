@@ -15,6 +15,7 @@ pub mod caves;
 pub mod chests;
 pub mod chunk;
 pub mod climate;
+pub mod copper;
 mod courses;
 pub mod crops;
 mod drops;

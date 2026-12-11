@@ -1,4 +1,4 @@
-//! The shape of the rocks and sticks lying on the ground: a few scattered pieces, chiselled out of a block.
+//! The shape of the rocks, nuggets and sticks lying on the ground: a few scattered pieces, chiselled out of a block.
 
 use crate::hands::march;
 use crate::noise::hash;
@@ -17,6 +17,13 @@ const STONES: &[Piece] = &[
     (IVec3::new(9, 0, 10), IVec3::new(13, 3, 14)),
     (IVec3::new(11, 0, 3), IVec3::new(14, 1, 5)),
     (IVec3::new(4, 0, 12), IVec3::new(6, 1, 14)),
+];
+
+/// One lump.
+const NUGGET: &[Piece] = &[
+    (IVec3::new(6, 0, 6), IVec3::new(10, 3, 9)),
+    (IVec3::new(5, 0, 7), IVec3::new(6, 1, 10)),
+    (IVec3::new(6, 0, 9), IVec3::new(9, 1, 11)),
 ];
 
 /// Two sticks, each a bit crooked and with a twig.
@@ -45,6 +52,7 @@ impl Litter {
     pub fn of(block: Block, below: Block, pos: IVec3) -> Option<Self> {
         let pieces = match block {
             Block::Pebbles => STONES,
+            Block::CopperNugget => NUGGET,
             Block::Sticks => STICKS,
             _ => return None,
         };
