@@ -109,7 +109,7 @@ impl Material {
             Block::Water => Material::Water,
             _ if block == Block::ThinIce || block.is_any_ice() => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
-            Block::Gravel | Block::Pebbles | Block::Mill => Material::Stone,
+            Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::Mill => Material::Stone,
             _ if block.is_spring() || block.is_rock() => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,

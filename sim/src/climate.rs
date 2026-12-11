@@ -79,8 +79,17 @@ const GROUND_SAMPLES: u32 = 6;
 const ALL_SNOW: f32 = 1.0;
 /// How hard the wind blows, of 1, just before a storm.
 const RISING_WIND: f32 = 0.35;
-/// How much colder the wind of a storm makes it.
-const WIND_CHILL: f32 = 10.0;
+/// How much colder a storm makes it, everywhere: one of the mildest, and one of the strongest.
+const STORM_CHILL: [f32; 2] = [10.0, 35.0];
+/// How hard the wind blows in the strongest storms. In the mildest, it's 1.
+pub const STRONGEST_WIND: f32 = 2.0;
+/// How much wetter a front is with the strongest storms, so that they last longer.
+const STRONG_WET: f32 = 0.45;
+/// How cold the season has to be for storms to be stronger than the mildest, and for the strongest.
+const STRONG_COLD: [f32; 2] = [-9.0, -12.0];
+/// Each front gets a random number, 0 to 1. Up to the first of these, its storms are the mildest, and from the second on,
+/// the strongest.
+const STRENGTH: [f32; 2] = [0.5, 0.9];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Season {
@@ -161,6 +170,8 @@ pub struct Weather {
     wet: f32,
     /// How much warmer than normal it is.
     warmth: f32,
+    /// How strong storms are, 0 to 1.
+    strength: f32,
 }
 
 /// The weather in one place.
@@ -170,7 +181,7 @@ pub struct Local {
     pub temperature: f32,
     /// How overcast it is, 0 to 1. It clouds over before anything falls.
     pub clouds: f32,
-    /// How hard the wind blows, 0 to 1. It rises before a storm.
+    /// How hard the wind blows: 1 in the mildest storms, up to `STRONGEST_WIND`. It rises before a storm.
     pub wind: f32,
     /// How hard it's raining or snowing, 0 to 1.
     pub precipitation: f32,
@@ -178,8 +189,10 @@ pub struct Local {
     pub snowfall: f32,
     /// How hard it's raining, 0 to 1.
     pub rain: f32,
-    /// How hard it's storming, 0 to 1.
+    /// How hard it's storming, 0 to 1, which is as hard as the mildest storms get.
     pub storm: f32,
+    /// How much worse than those it is, 0 to 1.
+    pub severity: f32,
 }
 
 impl Weather {
@@ -188,8 +201,12 @@ impl Weather {
         let over = |salt: u32, days: f64| noise(seed ^ salt, (time / (days * DAY)) as f32, 0.5);
         let turns = time / (FRONTS * DAY) + f64::from(hash01(seed ^ 0x540A, 0, 0));
         let front = (turns.fract() * std::f64::consts::TAU).sin() as f32;
-        let wet = WET + FRONT_WET * front + CHANGE_WET * over(0x5408, CHANGES);
-        Self { seed, time, mean, swing, wet, warmth: SPELL_WARMTH * over(0x5409, SPELL) }
+        // It's the driest between fronts, so that's where one's strength gives way to the next one's.
+        let between = smoothstep(-1.0, -0.2, front);
+        let season = smoothstep(STRONG_COLD[0], STRONG_COLD[1], mean);
+        let strength = front_strength(seed, (turns + 0.25).floor() as i32) * between * season;
+        let wet = WET + FRONT_WET * front + CHANGE_WET * over(0x5408, CHANGES) + STRONG_WET * strength;
+        Self { seed, time, mean, swing, wet, warmth: SPELL_WARMTH * over(0x5409, SPELL), strength }
     }
 
     pub fn at(&self, p: Vec3) -> Local {
@@ -202,9 +219,14 @@ impl Weather {
         self.with(wet, warmth - altitude_chill(p.y), latitude_warmth(p.z))
     }
 
-    /// The weather in most places that are so many degrees warmer than the lowlands where the player starts.
-    pub fn typical(&self, warmer: f32) -> Local {
-        self.with(0.0, 0.0, warmer)
+    /// What it's like in most places at a z, in the lowlands.
+    pub fn typical(&self, z: f32) -> Local {
+        self.with(0.0, 0.0, latitude_warmth(z))
+    }
+
+    /// The same for places by their `warmth`.
+    pub(crate) fn typical_of(&self, warmth: f32) -> Local {
+        self.with(0.0, 0.0, warmth)
     }
 
     /// Storms are the same at any latitude: they need it to be cold for there.
@@ -218,16 +240,19 @@ impl Weather {
         let cold = smoothstep(STORM_COLD[0], STORM_COLD[1], still);
         let still = still + latitude;
         let precipitation = smoothstep(OVERCAST, POURING, wet);
-        let snowfall = precipitation * smoothstep(0.0, -ALL_SNOW, still);
         let storm = smoothstep(STORMY[0], STORMY[1], wet) * cold;
+        let severity = storm * self.strength;
+        let temperature = still - STORM_CHILL[0] * storm - (STORM_CHILL[1] - STORM_CHILL[0]) * severity;
+        let snowfall = precipitation * smoothstep(0.0, -ALL_SNOW, temperature);
         Local {
-            temperature: still - WIND_CHILL * storm,
+            temperature,
             clouds,
-            wind: storm.max(RISING_WIND * smoothstep(CLEAR, STORMY[0], wet)),
+            wind: (storm + (STRONGEST_WIND - 1.0) * severity).max(RISING_WIND * smoothstep(CLEAR, STORMY[0], wet)),
             precipitation,
             snowfall,
             rain: precipitation - snowfall,
             storm,
+            severity,
         }
     }
 
@@ -252,6 +277,11 @@ impl Weather {
 /// How much warmer a place usually is than the lowlands where the player starts, in degrees.
 pub(crate) fn warmth(p: Vec3) -> f32 {
     latitude_warmth(p.z) - altitude_chill(p.y)
+}
+
+/// How strong the storms of a front are, 0 to 1, by its number.
+fn front_strength(seed: u32, front: i32) -> f32 {
+    smoothstep(STRENGTH[0], STRENGTH[1], hash01(seed ^ 0x540B, front, 0))
 }
 
 fn altitude_chill(y: f32) -> f32 {

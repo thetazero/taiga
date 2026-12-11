@@ -174,6 +174,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     save("scene-water", Scene { waters, ..calm }, 12.0, vec![])?;
     save("scene-calm", calm, 10.0, vec![])?;
     save("scene-storm", Scene { wind: 1.0, ..calm }, 15.0, vec![])?;
+    save("scene-worst-storm", Scene { wind: 2.0, ..calm }, 15.0, vec![])?;
     save("scene-rain", Scene { rain: 1.0, ..calm }, 10.0, vec![])?;
     save("scene-rain-indoors", Scene { rain: 1.0, under_roof: true, ..calm }, 10.0, vec![])?;
     save("scene-fire", Scene { fires, ..calm }, 12.0, vec![])

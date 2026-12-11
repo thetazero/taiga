@@ -1,0 +1,237 @@
+//! What's in a save, as it's written. See the top of `save` before changing anything here.
+
+use super::{Save, within};
+use glam::{IVec2, IVec3, Vec2, Vec3};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+
+/// Of a block, an item, a kind of animal and so on.
+pub type Name = Cow<'static, str>;
+
+/// How hard to compress it. More hardly makes it any smaller.
+const LEVEL: i32 = 3;
+
+pub(crate) fn to_bytes(saved: &impl Serialize) -> Result<Vec<u8>, String> {
+    let bytes = rmp_serde::to_vec_named(saved).map_err(|error| error.to_string())?;
+    zstd::encode_all(&bytes[..], LEVEL).map_err(|error| error.to_string())
+}
+
+pub(crate) fn from_bytes<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+    let bytes = zstd::decode_all(bytes).map_err(|error| error.to_string())?;
+    rmp_serde::from_slice(&bytes).map_err(|error| error.to_string())
+}
+
+macro_rules! saved {
+    ($($(#[$about:meta])* $name:ident { $($(#[$field_about:meta])* $field:ident: $kind:ty,)* })*) => {$(
+        $(#[$about])*
+        #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+        // What an older save doesn't have.
+        #[serde(default)]
+        pub struct $name {
+            $($(#[$field_about])* pub $field: $kind,)*
+        }
+    )*};
+}
+
+saved! {
+    /// What's shown of a world before it's loaded.
+    Summary {
+        day: u32,
+        /// When it was saved, in seconds since 1970.
+        saved_at: u64,
+    }
+
+    /// Some land as it was generated.
+    SavedLand {
+        /// As `land` packs it.
+        packed: Vec<u8>,
+    }
+
+    /// A chunk that isn't as it was generated. Blocks in it are by `within`.
+    Chunk {
+        /// If not, there's only what grows in it.
+        changed: bool,
+        /// The blocks that are there now, by their number in `names`.
+        names: Vec<Name>,
+        places: Vec<u16>,
+        blocks: Vec<u16>,
+        /// When it last had the snow it should have, unless it's in `State::caught_up`.
+        snowed: Option<f64>,
+        waters: Vec<Water>,
+        buried: Vec<(u16, u8)>,
+        fills: Vec<(u16, u8)>,
+        cut: Vec<(u16, f64)>,
+        taken: Vec<u16>,
+        growing: Vec<Growing>,
+        tended: Option<i64>,
+    }
+
+    /// For so many columns in a row.
+    Water { columns: u16, top: f32, bottom: f32, ice: f32, }
+    Growing { ground: u16, species: Name, stage: u8, age: f64, }
+
+    /// All but the chunks.
+    State {
+        version: u32,
+        seed: u32,
+        time: f64,
+        pos: Vec3,
+        yaw: f32,
+        pitch: f32,
+        falling: f32,
+        health: f32,
+        warmth: f32,
+        food: f32,
+        death: Option<Name>,
+        winters: u32,
+        won: bool,
+        bed: Option<IVec3>,
+        inventory: Slots,
+        selected: u32,
+        grass_age: f64,
+        /// How much longer plants have grown in each climate.
+        warm_age: Vec<f64>,
+        ecology_time: Option<f64>,
+        waypoints: Vec<Waypoint>,
+        deaths: Vec<IVec2>,
+        fires: Vec<Fire>,
+        torches: Vec<Torch>,
+        crops: Vec<Crop>,
+        crates: Vec<Crate>,
+        chests: Vec<Chest>,
+        sleds: Vec<Sled>,
+        boats: Vec<Boat>,
+        drops: Vec<Dropped>,
+        heat: Vec<Heat>,
+        animals: Vec<SavedAnimal>,
+        roamers: Vec<SavedRoamer>,
+        burrows: Vec<Burrow>,
+        areas: Vec<Area>,
+        lodges: Vec<Lodge>,
+        nests: Vec<Nest>,
+        hives: Vec<Hive>,
+        bitten: Vec<Bitten>,
+        notches: Vec<Notch>,
+        melting: Vec<Ice>,
+        altered: Vec<IVec2>,
+        /// The chunks that have the snow they should, and as of when.
+        caught_up: Vec<(i32, i32)>,
+        caught_up_at: f64,
+    }
+
+    Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
+    Slot { slot: u32, item: Name, count: u32, worn: u32, }
+    OldFood { item: Name, rot: f32, count: u32, }
+    Waypoint { at: IVec2, sign: Name, name: String, }
+    Fire { at: IVec3, fuel: f32, }
+    Torch { at: IVec3, left: f32, lit: bool, }
+    Crop { at: IVec3, growth: f32, chill: f32, indoors: bool, }
+    Crate { at: IVec3, stored: Stored, }
+    Stored {
+        item: Name,
+        batches: Vec<Batch>,
+        room: Option<f32>,
+        worn: Vec<u32>,
+        smoked: f32,
+        dried: f32,
+        hung_under_roof: Option<bool>,
+    }
+    Batch { rot: f32, count: u32, }
+    Chest { at: IVec3, items: Slots, room: Option<f32>, }
+    /// A crate that's on something.
+    Loaded { stored: Option<Stored>, }
+    Sled { pos: Vec3, yaw: f32, pulled: bool, crates: Vec<Option<Loaded>>, }
+    Boat {
+        pos: Vec3,
+        yaw: f32,
+        dragged_by_bow: Option<bool>,
+        water: f32,
+        sections: Vec<Section>,
+        rower: Option<(u32, u32)>,
+    }
+    Section { width: u32, hull: Option<Name>, room: Vec<Option<Fitting>>, }
+    /// A seat or a crate.
+    Fitting { seat: bool, loaded: Option<Loaded>, }
+    Dropped { item: Name, rot: f32, count: u32, pos: Vec3, age: f32, worn: u32, points: Option<Vec3>, }
+    Heat { section: IVec3, temperatures: Vec<u32>, }
+    SavedAnimal {
+        kind: Name,
+        pos: Vec3,
+        yaw: f32,
+        health: f32,
+        food: f32,
+        hibernating: bool,
+        asleep: bool,
+        life: Life,
+    }
+    SavedRoamer { kind: Name, pos: Vec2, food: f32, health: f32, hibernating: bool, life: Life, }
+    Life { age: f32, id: u32, mother: u32, }
+    Burrow { kind: Name, way: Vec<IVec3>, dug: Vec<Dug>, }
+    Dug { at: IVec3, was: Name, }
+    Area {
+        at: (i32, i32),
+        greens: f32,
+        berries: f32,
+        moss: f32,
+        trees: f32,
+        water: f32,
+        tidbits: f32,
+        snow: f32,
+    }
+    Lodge { middle: IVec3, out: IVec3, pile: f32, felled: Vec<IVec2>, }
+    Nest { kind: Name, mother: u32, pos: Vec2, y: Option<i32>, built: bool, eggs: Vec<f64>, }
+    Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
+    Bitten { at: IVec3, is_tree: bool, age: f64, }
+    Notch { at: IVec3, side: IVec3, progress: f32, }
+    /// That isn't on water.
+    Ice { at: IVec3, heat: f32, until: f64, }
+}
+
+impl Chunk {
+    /// The name of the block that's somewhere now, unless it's as it was generated.
+    pub fn block(&self, p: IVec3) -> Option<&str> {
+        let i = self.places.iter().position(|&at| at == within(p))?;
+        Some(&self.names[usize::from(self.blocks[i])])
+    }
+
+    pub fn set_block(&mut self, p: IVec3, name: &'static str) {
+        self.names.push(name.into());
+        self.places.push(within(p));
+        self.blocks.push(self.names.len() as u16 - 1);
+    }
+}
+
+impl Save {
+    /// As it'd be after writing and reading it.
+    pub fn reread(&self) -> Result<Self, String> {
+        let chunks = self.chunks.iter().map(|(pos, chunk)| Ok((*pos, from_bytes(&to_bytes(chunk)?)?)));
+        Ok(Self { state: from_bytes(&to_bytes(&self.state)?)?, chunks: chunks.collect::<Result<_, String>>()? })
+    }
+
+    /// All of it as text, in no order, to compare it.
+    pub fn lines(&self) -> Vec<String> {
+        let mut rest = self.state.clone();
+        rest.inventory.old.sort_by(|a, b| a.item.cmp(&b.item).then(a.rot.total_cmp(&b.rot)));
+        (rest.caught_up, rest.caught_up_at) = Default::default();
+        let mut lines = Vec::new();
+        macro_rules! list {
+            ($($field:ident)*) => {$(
+                lines.extend(rest.$field.drain(..).map(|x| format!("{} {x:?}", stringify!($field))));
+            )*};
+        }
+        list! {
+            waypoints deaths fires torches crops crates chests sleds boats drops heat animals roamers burrows areas
+            lodges nests hives bitten notches melting altered
+        }
+        lines.push(format!("state {rest:?}"));
+        for (pos, chunk) in &self.chunks {
+            // Either way, it's the same when it's loaded.
+            let caught_up = self.state.caught_up.contains(pos).then_some(self.state.caught_up_at);
+            let chunk = Chunk { snowed: caught_up.or(chunk.snowed), ..chunk.clone() };
+            lines.push(format!("chunk {pos:?} {chunk:?}"));
+        }
+        lines.sort();
+        lines
+    }
+}

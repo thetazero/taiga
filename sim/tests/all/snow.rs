@@ -2,7 +2,7 @@ use crate::common::{self, fetch};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, WINTER, YEAR};
 use taiga_sim::snow::Past;
-use taiga_sim::{Block, COALS, DAY, Input, Item, Sim, Weather, made};
+use taiga_sim::{Block, COALS, ChunkPos, DAY, Input, Item, Sim, Weather, made};
 
 /// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
 fn clear_year(sim: &Sim) -> f64 {
@@ -328,6 +328,7 @@ fn lies_around_what_stands_in_it() {
         Block::Mill,
         Block::BareBush,
         Block::Pebbles,
+        Block::CopperNugget,
         Block::FrozenBarley,
         Block::Mushroom,
     ];
@@ -757,14 +758,52 @@ fn snow_under_eaves_melts_from_the_top() {
 fn floating_snow_in_a_save_falls() {
     let (mut sim, middle) = flat();
     let p = middle + IVec3::new(5, 2, 5);
-    let save = sim.save();
-    let end = save.rfind("end").unwrap();
-    let floats = format!("{}block {} {} {} 3 snow layers\n{}", &save[..end], p.x, p.y, p.z, &save[end..]);
-    sim = common::load(&floats, 4).unwrap();
+    let mut save = sim.save();
+    let pos = ChunkPos::of_block(p.x, p.z);
+    save.chunks.get_mut(&(pos.x, pos.z)).unwrap().set_block(p, "3 snow layers");
+    sim = common::load(&save, 4).unwrap();
     settle(&mut sim);
     assert_eq!(sim.world.at(p), Some(Block::of_snow(3, false)));
     run(&mut sim, 1900);
     assert_eq!(floating(&sim, middle), []);
+}
+
+/// A time when it snows hard for minutes.
+fn storm(sim: &mut Sim) {
+    let snows = |time: f64| {
+        (0..20).all(|i| {
+            let here = Weather::new(sim.world.seed(), time + f64::from(i) * 15.0).at(sim.player.pos);
+            here.snowfall > 0.5 && here.temperature < -2.0
+        })
+    };
+    let times = (0..4000).map(|i| WINTER + f64::from(i % 160) * 60.0 + f64::from(i / 160) * YEAR);
+    sim.time = times.into_iter().find(|&time| snows(time)).expect("there's a storm at some time");
+}
+
+/// Loading doesn't have snow fall on the same columns again and again.
+#[test]
+fn snow_is_as_even_in_a_world_that_is_loaded_often() {
+    let rough = |reload: bool| {
+        let (mut sim, middle) = flat();
+        storm(&mut sim);
+        for _ in 0..12 {
+            while sim.snowfall() < 0.5 {
+                sim.time += 10.0;
+            }
+            run(&mut sim, 60 * 70);
+            if reload {
+                sim = common::load(&sim.save(), 4).unwrap();
+                sim.animals.spawning = false;
+                sim.collapses = false;
+                sim.flows = false;
+                settle(&mut sim);
+            }
+        }
+        let columns = || (-10..10).flat_map(|x| (-10..10).map(move |z| middle + IVec3::new(x, 0, z)));
+        columns().filter(|&p| depth(&sim, p).abs_diff(depth(&sim, p + IVec3::X)) >= 3).count()
+    };
+    let (kept, reloaded) = (rough(false), rough(true));
+    assert!(reloaded <= kept + 8, "{reloaded}, not {kept}");
 }
 
 /// They look like any other snow, so building there doesn't pick them.

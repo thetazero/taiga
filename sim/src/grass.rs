@@ -117,16 +117,25 @@ impl World {
     /// Let plants grow for a tick, but not in the cold.
     pub(crate) fn age_grass(&mut self, weather: &Weather) {
         for (i, age) in self.warm_age.iter_mut().enumerate() {
-            if weather.typical(i as f32 - USUAL_CLIMATE).temperature > 0.0 {
+            if weather.typical_of(i as f32 - USUAL_CLIMATE).temperature > 0.0 {
                 *age += f64::from(TICK);
             }
         }
     }
 
+    /// What's in `cut_grass` about a cell.
+    fn cut_at(&self, p: IVec3) -> Option<f64> {
+        self.cut_grass.get(&ChunkPos::of_block(p.x, p.z))?.get(&p).copied()
+    }
+
+    pub(crate) fn note_cut(&mut self, p: IVec3, age: f64) {
+        self.cut_grass.or_default(ChunkPos::of_block(p.x, p.z)).insert(p, age);
+    }
+
     /// Snow falls on a cell, or melts there: grass in it dies, and once there's room it's back, as a sprout.
     pub(crate) fn snow_kills_grass(&mut self, p: IVec3) {
         if self.grass_grows_at(p) {
-            self.cut_grass.insert(p, self.grass_age_at(p) - self.stage_time(p));
+            self.note_cut(p, self.grass_age_at(p) - self.stage_time(p));
             if let Some(last) = self.grown.get_mut(&ChunkPos::of_block(p.x, p.z)) {
                 *last = f64::NEG_INFINITY;
             }
@@ -188,21 +197,24 @@ impl World {
         let first = around
             .filter_map(|q| {
                 let rank = SPREADING.iter().position(|b| self.at(q) == Some(*b))?;
-                let since = self.cut_grass.get(&(q + IVec3::Y)).copied().unwrap_or(f64::NEG_INFINITY);
+                let since = self.cut_at(q + IVec3::Y).unwrap_or(f64::NEG_INFINITY);
                 // As old here as it is there.
                 Some((rank, now - (self.grass_age_at(q + IVec3::Y) - since)))
             })
             .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         let Some((rank, since)) = first else { return false };
         // What was bare before anyone looked only counts from now on.
-        let bare_since = *self.cut_grass.entry(p + IVec3::Y).or_insert(now);
+        let bare_since = self.cut_at(p + IVec3::Y).unwrap_or_else(|| {
+            self.note_cut(p + IVec3::Y, now);
+            now
+        });
         let then = bare_since.max(since) + self.stage_time(p);
         if then > now {
             return false;
         }
         self.set(p, SPREADING[rank]);
         // It grows tall from then on.
-        self.cut_grass.insert(p + IVec3::Y, then);
+        self.note_cut(p + IVec3::Y, then);
         true
     }
 
@@ -266,7 +278,7 @@ impl World {
     fn grass_stage(&self, p: IVec3) -> u8 {
         let seed = self.seed();
         let stage = self.stage_time(p);
-        let stages = match self.cut_grass.get(&p) {
+        let stages = match self.cut_at(p) {
             // Rounding mustn't make a fresh sprout of 0.999 stages.
             Some(cut) => (self.grass_age_at(p) - cut) / stage + 1e-6,
             // The world starts out with some of every stage.
@@ -285,10 +297,10 @@ impl World {
     pub(crate) fn cut_grass(&mut self, p: IVec3) {
         let uncovers_dirt = self.at(p - IVec3::Y) == Some(Block::Dirt) && !self.at(p).is_some_and(Block::is_solid);
         if self.grass_grows_at(p) || uncovers_dirt {
-            self.cut_grass.insert(p, self.grass_age_at(p));
+            self.note_cut(p, self.grass_age_at(p));
         }
         if self.at(p) == Some(Block::Dirt) {
-            self.cut_grass.insert(p + IVec3::Y, self.grass_age_at(p + IVec3::Y));
+            self.note_cut(p + IVec3::Y, self.grass_age_at(p + IVec3::Y));
         }
     }
 

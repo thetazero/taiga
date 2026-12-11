@@ -1,5 +1,6 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees.
 
+use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::ecology::{AREA, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
@@ -47,11 +48,6 @@ impl Plant {
     pub(crate) fn feeds(self) -> f32 {
         if self == Plant::Berries { 0.48 } else { 0.08 }
     }
-
-    /// About how many warm days it takes to grow back in an area where animals ate it.
-    pub(crate) fn regrows(self) -> f32 {
-        if self == Plant::Berries { 12.0 } else { 3.0 }
-    }
 }
 
 /// What animals eat that grows in a column, trees aside.
@@ -80,9 +76,9 @@ const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best.
 const FINDS_BERRIES: f32 = 22.0;
 const FINDS_BERRIES_UP: f32 = 5.0;
-/// How many warm days it takes for a plant to grow back, whether it was picked, eaten or frozen. That's soon enough for
+/// How many warm days it takes for a plant to grow back, whether it was picked, eaten or frozen, near or far away. That's soon enough for
 /// what winter took to be back in spring.
-const GROWS_BACK: f32 = 3.0;
+pub(crate) const GROWS_BACK: f32 = 3.0;
 /// How many chunks are brought up to date at a time.
 const CHUNKS_AT_A_TIME: usize = 2;
 
@@ -107,7 +103,7 @@ pub(crate) struct Forage {
     plants: HashMap<ChunkPos, Vec<Growth>>,
     trees: HashMap<ChunkPos, Vec<Growth>>,
     /// Plants that are missing because they were eaten. Kept like `World::buried`.
-    pub taken: HashMap<ChunkPos, HashSet<IVec3>>,
+    pub taken: ByChunk<HashSet<IVec3>>,
     /// Trees without bark.
     stripped: HashMap<ChunkPos, HashSet<IVec3>>,
     /// What was seen being eaten: whether it's a tree, and `World::grass_age_at` there then.
@@ -143,7 +139,7 @@ impl Forage {
     pub fn unload(&mut self, loaded: impl Fn(&ChunkPos) -> bool, changed: impl Fn(&ChunkPos) -> bool) {
         self.trees.retain(|pos, _| loaded(pos));
         self.stripped.retain(|pos, _| loaded(pos));
-        self.taken.retain(|pos, _| loaded(pos) || changed(pos));
+        self.taken.retain(|pos| loaded(pos) || changed(pos));
         let (left_behind, plants) = (&mut self.left_behind, &self.plants);
         self.bitten.retain(|p, (is_tree, _)| {
             let pos = ChunkPos::of_block(p.x, p.z);
@@ -192,9 +188,8 @@ impl World {
             };
             plants.push(Growth { p, block, rank: rank(p) });
         }
-        let taken = self.forage.taken.entry(pos).or_default();
         // To be looked up while the rest is changed.
-        let before = std::mem::take(taken);
+        let before = self.forage.taken.remove(&pos).unwrap_or_default();
         let mut taken = HashSet::default();
         let changes = self.changes.get(&pos);
         for growth in &plants {
@@ -320,7 +315,7 @@ impl World {
             Block::BerryBush => self.replace(p, leftover(block)),
             _ => self.set_snow(p, self.left_without(p)),
         }
-        self.forage.taken.entry(ChunkPos::of_block(p.x, p.z)).or_default().insert(p);
+        self.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
         self.log_change(p, false);
     }
 
@@ -445,7 +440,7 @@ impl World {
         let is_here = |g: &Growth| g.p == p && g.block.is_browsed() && self.at(p) == Some(g.block);
         if self.forage.plants.get(&pos).is_some_and(|all| all.iter().any(is_here)) {
             self.forage.bitten.insert(p, (false, self.grass_age_at(p)));
-            self.forage.taken.entry(pos).or_default().insert(p);
+            self.forage.taken.or_default(pos).insert(p);
         }
     }
 
@@ -568,7 +563,8 @@ mod tests {
                 tick(&mut sim);
                 assert_eq!(there(&sim.world), 0);
                 // It's the same after loading.
-                assert_eq!(made::load(&sim.save(), 4).unwrap().world.forage.bitten, sim.world.forage.bitten);
+                let loaded = made::load(&sim.save(), 4).unwrap().world;
+                assert_eq!((&loaded.forage.bitten, loaded.warm_age), (&sim.world.forage.bitten, sim.world.warm_age));
                 sim.world.grass_age += f64::from(GROWS_BACK) * DAY + 1.0;
                 tick(&mut sim);
                 assert_eq!((there(&sim.world), standing(&sim.world)), (growths.len(), all));
