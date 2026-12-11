@@ -43,6 +43,9 @@ pub struct Options {
     fuel: Option<f32>,
     /// Seconds that the bellows that are looked at have been pumped.
     pump: Option<f32>,
+    /// Blocks to put somewhere after that, as in `put`, and how many seconds to wait again.
+    pumped_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
+    pumped_wait: f32,
     /// Layers of snow on the ground.
     snow: Option<f32>,
     /// Hours that grass has been growing.
@@ -85,7 +88,9 @@ pub struct Options {
     flow: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
-    /// The same, after waiting, and then how many seconds to wait again.
+    /// Items to lay down somewhere after that: how many of each, and where.
+    lay: Vec<(Item, u32, glam::Vec3)>,
+    /// The same as `put`, after waiting, and then how many seconds to wait again.
     then_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     then_wait: f32,
     /// After each of those, how many days to be far away for.
@@ -170,6 +175,8 @@ impl Options {
                 "--still" => options.still = value.parse().ok()?,
                 "--fuel" => options.fuel = Some(value.parse().ok()?),
                 "--pump" => options.pump = Some(value.parse().ok()?),
+                "--pumped-put" => options.pumped_put = boxes(value)?,
+                "--pumped-wait" => options.pumped_wait = value.parse().ok()?,
                 "--snow" => options.snow = Some(value.parse().ok()?),
                 "--animals" => {
                     for animal in value.split(';') {
@@ -243,6 +250,15 @@ impl Options {
                 "--stress" => options.stress = value.parse().ok()?,
                 "--flow" => options.flow = value.parse().ok()?,
                 "--put" => options.put = boxes(value)?,
+                // Like `copper nugget,3,1.5,2,3.5;stick,1,4,5,6`.
+                "--lay" => {
+                    let item = |part: &str| {
+                        let [name, count, x, y, z] = part.split(',').collect::<Vec<_>>()[..] else { return None };
+                        let at = glam::Vec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
+                        Some((Item::named(name)?, count.parse().ok()?, at))
+                    };
+                    options.lay = value.split(';').map(item).collect::<Option<_>>()?;
+                }
                 "--then-put" => options.then_put = boxes(value)?,
                 "--away" => options.away = Some(value.parse().ok()?),
                 "--then-wait" => options.then_wait = value.parse().ok()?,
@@ -467,6 +483,9 @@ pub fn take(options: &mut Options) {
         }
     }
     put(&mut sim, &options.put);
+    for &(item, count, at) in &options.lay {
+        sim.lay_down(item, count, at);
+    }
     if let Some(seconds) = options.wait {
         sim.collapses = true;
         pass(&mut sim, seconds);
@@ -513,6 +532,8 @@ pub fn take(options: &mut Options) {
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input { use_held: true, ..Default::default() });
         }
+        put(&mut sim, &options.pumped_put);
+        pass(&mut sim, options.pumped_wait);
         settle(&mut renderer, &sim);
     }
     if let Some(progress) = options.dig {

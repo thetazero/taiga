@@ -18,6 +18,9 @@ const STAYS: f32 = 1.5;
 const LASTS: f32 = 300.0;
 /// Items of a kind this close together become one heap, in blocks.
 const HEAP: f32 = 0.6;
+/// How warm what was carried is, in degrees, and about how many seconds it takes to get as warm as the air.
+const CARRIED: f32 = 10.0;
+const WARMS: f32 = 10.0;
 /// How far up something that got stuck looks for a way out, in blocks.
 const WAY_UP: i32 = 16;
 /// How far below the surface something floats, and how fast it comes up.
@@ -33,6 +36,7 @@ pub struct Drop {
     pub batch: Batch,
     /// How often it has been used, if it's a tool or a torch. Tools are never several, and of torches, only one has.
     pub(crate) worn: u32,
+    temperature: f32,
     /// The middle of its bottom.
     pub pos: Vec3,
     /// Where it was a tick ago, for drawing in between.
@@ -86,6 +90,7 @@ impl Drop {
             item,
             batch,
             worn: 0,
+            temperature: CARRIED,
             pos,
             previous_pos: pos,
             yaw,
@@ -167,7 +172,11 @@ impl Drop {
 
     fn is_in_reach(&self, player: &Player) -> bool {
         let to = self.pos - player.pos;
-        !self.flying && self.age >= SETTLES && to.with_y(0.0).length() <= REACH && (-REACH..=HEIGHT).contains(&to.y)
+        !self.flying
+            && !self.is_molten()
+            && self.age >= SETTLES
+            && to.with_y(0.0).length() <= REACH
+            && (-REACH..=HEIGHT).contains(&to.y)
     }
 
     /// Whether another can be in one heap with it.
@@ -187,6 +196,19 @@ impl Drop {
         self.previous_pos = self.pos;
     }
 
+    /// Let it get closer to the temperature of the air, and melt if it's hot enough.
+    pub(crate) fn warm(&mut self, air: f32, dt: f32) {
+        self.temperature += (air - self.temperature) * (dt / WARMS).min(1.0);
+        if let Some((_, becomes)) = self.item.melts().filter(|m| self.temperature >= m.0) {
+            self.item = becomes;
+        }
+    }
+
+    /// Whether it's a puddle of metal. It can't be picked up until that has cooled.
+    pub fn is_molten(&self) -> bool {
+        self.item.melts().is_some_and(|m| self.temperature >= m.0)
+    }
+
     pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) {
         self.batch.spoil(self.item, temperature, dt);
         if self.item.keeps().is_some() && self.batch.rot >= 1.0 {
@@ -200,6 +222,11 @@ impl Sim {
     /// Have an item come out of a point in the world.
     pub(crate) fn drop_item(&mut self, item: Item, batch: Batch, from: Vec3) {
         self.drop_worn(item, batch, 0, from);
+    }
+
+    /// Lay an item down somewhere.
+    pub fn lay_down(&mut self, item: Item, count: u32, at: Vec3) {
+        self.drops.push(Drop::at(item, Batch { rot: 0.0, count }, at));
     }
 
     /// Drop all that the player carries where they are.
@@ -302,6 +329,9 @@ impl Sim {
             let heap = new.landed.then(|| (0..self.drops.len()).find(|&j| j != i && self.drops[j].goes_with(new)));
             if let Some(heap) = heap.flatten() {
                 let (batch, age) = (self.drops[i].batch, self.drops[i].age);
+                let (there, new) = (self.drops[heap].batch.count as f32, batch.count as f32);
+                self.drops[heap].temperature =
+                    (self.drops[heap].temperature * there + self.drops[i].temperature * new) / (there + new);
                 self.drops[heap].batch.merge(batch);
                 // It lasts as long as the newest of it.
                 self.drops[heap].age = self.drops[heap].age.min(age);

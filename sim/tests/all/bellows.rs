@@ -1,7 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::bellows::BLOWN;
-use taiga_sim::{Block, Input, Item, Sim};
+use taiga_sim::{Block, Input, Item, Metal, RECIPES, Sim, Tool};
 
 const COPPER_MELTS: f32 = 1085.0;
 const FUEL: f32 = 900.0;
@@ -100,4 +100,46 @@ fn only_a_small_forge_with_them_melts_copper() {
     let (small, big) = (IVec3::new(2, 1, 1), IVec3::new(4, 3, 4));
     let all = [gets(small, true), gets(small, false), gets(big, true)];
     assert!(all[0] > COPPER_MELTS && all[1] < COPPER_MELTS && all[2] < COPPER_MELTS / 2.0, "{all:?}");
+}
+
+const INGOT: Item = Item::Ingot(Metal::Copper);
+
+#[test]
+fn copper_melts_in_a_forge_and_cools_into_ingots_for_tools() {
+    let (mut sim, fire) = by_bellows();
+    wall_in(&mut sim, fire, IVec3::new(2, 1, 1));
+    // Thrown in through a hole in the roof.
+    let hole = fire + IVec3::new(1, 1, 0);
+    sim.world.set(hole, Block::Air);
+    let over = hole.as_vec3() + 0.5;
+    sim.lay_down(Item::Nugget(Metal::Copper), 2, over);
+    sim.lay_down(Item::Block(Block::CopperOre), 1, over);
+    sim.lay_down(Item::Rock, 1, over);
+    pass(&mut sim, 1.0, false);
+    sim.world.set(hole, Block::Clay);
+    // Not without the bellows.
+    pass(&mut sim, 60.0, false);
+    assert!(sim.drops.iter().all(|d| d.item != INGOT));
+    pass(&mut sim, 60.0, true);
+    let molten = |sim: &Sim| sim.drops.iter().filter(|d| d.is_molten()).map(|d| d.batch.count).sum::<u32>();
+    assert_eq!(molten(&sim), 3);
+    assert!(sim.drops.iter().any(|d| d.item == Item::Rock && !d.is_molten()));
+    // It's too hot to be picked up.
+    let outside = sim.player.pos;
+    sim.world.set(hole, Block::Air);
+    sim.player.pos = hole.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.tick(&Input::default());
+    assert_eq!((molten(&sim), sim.inventory.count(INGOT)), (3, 0));
+    sim.player.pos = outside;
+    pass(&mut sim, 30.0, false);
+    assert_eq!(molten(&sim), 0);
+    sim.vitals.health = 100.0;
+    sim.player.pos = hole.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    pass(&mut sim, 1.0, false);
+    assert_eq!(sim.inventory.count(INGOT), 3);
+    sim.inventory.add(Item::Stick, 2);
+    let pick = Item::Tool(Tool::Pick, Metal::Copper);
+    let recipe = RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one");
+    assert!(sim.inventory.craft(recipe));
+    assert_eq!((sim.inventory.count(pick), sim.inventory.count(INGOT)), (1, 0));
 }

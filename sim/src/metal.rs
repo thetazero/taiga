@@ -173,6 +173,16 @@ impl Item {
         Some(self.tool()?.lasts() << self.tier())
     }
 
+    /// At how many degrees it melts, and what it is once that has cooled.
+    pub(crate) fn melts(self) -> Option<(f32, Self)> {
+        match self {
+            Item::Nugget(Metal::Copper) | Item::Block(Block::CopperOre) | Item::Ingot(Metal::Copper) => {
+                Some((1085.0, Item::Ingot(Metal::Copper)))
+            }
+            _ => None,
+        }
+    }
+
     /// What's left of it when it's worn out.
     pub(crate) fn remains(self) -> Option<Self> {
         match self {

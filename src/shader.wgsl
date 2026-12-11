@@ -9,8 +9,8 @@ struct Globals {
     underwater: u32,
     // Where the far view ends.
     far_distance: f32,
-    // The first of the two textures that glow.
-    ember_layer: u32,
+    // The first of the two textures of embers, and in the upper half, that of molten metal.
+    glowing_layers: u32,
     // How much daylight there is where the eye is, 0 to 1.
     outdoors: f32,
     // The color of daylight now, and how thick the snow or rain in the air is.
@@ -523,10 +523,15 @@ fn brightness(rgb: vec3f) -> f32 {
     return sqrt(clamp(dot(rgb, vec3f(0.3, 0.6, 0.1)), 0.0, 1.0));
 }
 
+fn glows(layer: u32) -> bool {
+    let embers = globals.glowing_layers & 0xffffu;
+    return layer == embers || layer == embers + 1u || layer == globals.glowing_layers >> 16u;
+}
+
 // How a block, or something as small, looks in thermal vision.
 fn thermal_block(in: BlockVertex, pos: vec3f, normal: vec3f, rgb: vec3f) -> vec3f {
     var temperature = mix(surface_temperature(pos, normal), 34.0, in.heat);
-    if in.layer == globals.ember_layer || in.layer == globals.ember_layer + 1u {
+    if glows(in.layer) {
         temperature = 60.0;
     }
     return thermal_look(temperature, in.light * mix(0.45, 1.1, brightness(rgb)), in.from_eye, in.veil);
@@ -663,7 +668,7 @@ fn fire_level(level: f32, from_eye: vec3f) -> f32 {
 }
 
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {
-    if in.layer == globals.ember_layer || in.layer == globals.ember_layer + 1u {
+    if glows(in.layer) {
         // Each pixel glows brighter and dimmer by itself.
         let pixel = floor(in.uv * 16.0) + 0.5;
         let cycles = 20.0 + floor(hash(pixel) * 40.0);

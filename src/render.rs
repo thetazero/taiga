@@ -232,7 +232,8 @@ struct Globals {
     near_distance: f32,
     underwater: u32,
     far_distance: f32,
-    ember_layer: u32,
+    /// Embers, and molten metal in the upper half.
+    glowing_layers: u32,
     outdoors: f32,
     daylight: Vec4,
     /// Ripple time, and how bare trees are, the texture that is, and how far up and down hands are seen.
@@ -643,7 +644,7 @@ impl Renderer {
             near_distance: self.near_distance,
             underwater: camera.underwater.into(),
             far_distance: self.settings.view_distance(),
-            ember_layer: textures::EMBERS.into(),
+            glowing_layers: u32::from(textures::EMBERS) | u32::from(textures::MOLTEN) << 16,
             outdoors: camera.outdoors,
             daylight: camera.daylight.extend(camera.veil),
             ripples_and_leaves: Vec4::new(

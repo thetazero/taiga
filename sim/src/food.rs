@@ -400,7 +400,9 @@ impl Sim {
         }
         for drop in &mut self.drops {
             let room = heat.room_temperature(drop.pos.floor().as_ivec3());
-            drop.spoil(room.unwrap_or(weather.outdoors(drop.pos)), dt);
+            let temperature = room.unwrap_or_else(|| weather.outdoors(drop.pos));
+            drop.spoil(temperature, dt);
+            drop.warm(temperature, dt);
         }
     }
 
