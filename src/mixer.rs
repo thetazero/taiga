@@ -33,7 +33,7 @@ pub struct Play {
 pub struct Scene {
     pub ears: Vec3,
     pub yaw: f32,
-    /// 0 to 1, where a storm is 1.
+    /// 1 in a mild storm, and up to 2.
     pub wind: f32,
     /// 0 to 1, and whether it's heard from under a roof.
     pub rain: f32,
@@ -171,7 +171,7 @@ impl Wind {
         self.gust += (self.next_gust - self.gust) * towards(1.2);
         self.strength += (scene.wind - self.strength) * towards(1.0);
         let (strength, gust) = (self.strength, self.gust);
-        let storm = ((strength - 0.4) / 0.6).clamp(0.0, 1.0);
+        let storm = ((strength - 0.4) / 0.6).clamp(0.0, 2.0);
         // It whistles around things, up and down.
         let sway = (self.time * 0.9).sin() * 40.0;
         for side in 0..2 {
@@ -182,6 +182,8 @@ impl Wind {
         }
         let swell = 0.35 + 0.65 * gust;
         let body = (0.22 + 1.0 * strength) * swell;
+        // The strongest storms never let up.
+        let gust = gust.max(0.6 * (strength - 1.0));
         let whistle = 1.6 * storm * gust * gust;
         let hiss = 0.14 * storm * swell;
         for frame in out {
@@ -372,9 +374,10 @@ mod tests {
     #[test]
     fn storms_are_loud() {
         let wind = |wind| loudness(Scene { wind, ..SCENE })[0];
-        let (calm, storm) = (wind(0.0), wind(1.0));
+        let (calm, storm, worst) = (wind(0.0), wind(1.0), wind(2.0));
         assert!(calm > 0.001);
         assert!(storm > 5.0 * calm, "{storm} {calm}");
+        assert!(worst > 1.3 * storm, "{worst} {storm}");
     }
 
     #[test]
