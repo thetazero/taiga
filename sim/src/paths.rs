@@ -608,7 +608,7 @@ impl Animal {
     }
 
     /// Whether it's in the middle of a jump or a fall, and can't change its mind.
-    fn is_in_the_air(&self) -> bool {
+    pub(crate) fn is_in_the_air(&self) -> bool {
         self.airborne > 0.0
     }
 

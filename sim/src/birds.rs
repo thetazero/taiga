@@ -271,6 +271,8 @@ impl Animal {
     /// Fly for a tick.
     pub(crate) fn fly(&mut self, world: &World) {
         let Some(mut flight) = self.flight.take() else { return };
+        // Where it walked to is far off once it lands.
+        self.route = None;
         flight.time += TICK;
         let middle = self.middle();
         if flight.time >= CHECKS {
@@ -304,11 +306,14 @@ impl Animal {
         self.velocity += (wanted - self.velocity) * (1.0 - (-5.0 * TICK).exp());
         for axis in [1, 0, 2] {
             let mut body = self.body();
+            // It may sit in a block that isn't as wide as its cell, and gets out of that.
+            let (low, high) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
+            let is_in = |p: IVec3| p.cmpge(low).all() && p.cmple(high).all();
             body.pos[axis] += self.velocity[axis] * TICK;
             let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
             let mut cells = (lo.x..=hi.x)
                 .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
-            if !cells.any(|p| world.stops_birds(p)) {
+            if !cells.any(|p| world.stops_birds(p) && !is_in(p)) {
                 self.pos = body.pos;
                 continue;
             }

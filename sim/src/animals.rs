@@ -1464,10 +1464,10 @@ impl Sim {
         {
             bear.anger_at(heard.who, heard.pos, ANGRY);
         }
-        // Not through walls.
+        // Not through walls, nor while it jumps, or it would stop in front of what it jumps onto, over and over.
         let sees =
             |c: &Creature| c.pos.distance(bear.pos) < BEAR_WARNS && is_clear(&self.world, bear.middle(), c.seen_at);
-        let seen = if bear.asleep { None } else { bear.nearest(others, sees) };
+        let seen = if bear.asleep || bear.is_in_the_air() { None } else { bear.nearest(others, sees) };
         if let Some(close) = seen.filter(|c| c.pos.distance(bear.pos) < BEAR_CHARGES) {
             bear.anger_at(close.who, close.pos, ANGRY);
         }
