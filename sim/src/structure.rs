@@ -204,7 +204,9 @@ impl<'a> Frame<'a> {
             column.to_mut()[p.y as usize] = *block;
         }
         let mut start = None;
-        for y in 0..=HEIGHT {
+        // Most of what's above is air.
+        let top = column.iter().rposition(|&b| b != Block::Air).map_or(0, |y| y as i32 + 1);
+        for y in 0..=top {
             let block = column.get(y as usize).copied().unwrap_or(Block::Air);
             // Plants deep in snow have more of it on top.
             let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
