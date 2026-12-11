@@ -49,6 +49,8 @@ pub struct Options {
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
+    /// Seconds that the player has been eating what's in hand.
+    eat: Option<f32>,
     /// Seconds that the button has been held, to throw a spear or draw a bow.
     aim: Option<f32>,
     /// How many seconds ago that was let go of.
@@ -200,6 +202,7 @@ impl Options {
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
+                "--eat" => options.eat = Some(value.parse().ok()?),
                 "--aim" => options.aim = Some(value.parse().ok()?),
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
@@ -588,6 +591,13 @@ pub fn take(options: &mut Options) {
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
+    }
+    if let Some(seconds) = options.eat {
+        sim.vitals.food = 50.0;
+        // One more, to press it.
+        for _ in 0..=(seconds / TICK) as u32 {
+            sim.tick(&Input { use_held: true, ..Default::default() });
+        }
     }
     if let Some(seconds) = options.aim {
         // One more, to press it.

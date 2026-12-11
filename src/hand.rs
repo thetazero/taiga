@@ -34,6 +34,11 @@ const BOW: Vec3 = Vec3::new(-20.0, 10.0, 35.0);
 const BOW_DRAWN: Vec3 = Vec3::new(-25.0, 8.0, 10.0);
 const BOW_RAISED: f32 = 0.3;
 
+/// Where the hand is to eat, how far it goes to bite, and how far what's in it is turned then, in degrees, back and left.
+const MOUTH: Vec3 = Vec3::new(0.06, -0.42, -0.68);
+const BITE: Vec3 = Vec3::new(-0.01, 0.035, 0.03);
+const TO_MOUTH: (f32, f32) = (30.0, 20.0);
+
 /// Which way a fishing rod points.
 const ROD: Vec3 = Vec3::new(-0.3, 0.55, -0.8);
 
@@ -56,8 +61,15 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
         _ if sim.inventory.wears(Item::LeatherCoat) => (0.088, TANNED),
         _ => (0.078, CLOTH),
     };
-    if sim.inventory.off_hand().is_some() {
-        paint_arm(&mut out, sim.inventory.off_hand(), sleeve, lit, 0.0, 0.0);
+    // It may have been the last piece.
+    let eats = |off_hand: bool, item: Option<Item>| {
+        let is_it = sim.hands.eats_from_off_hand == off_hand && item.is_none_or(|item| item.food().is_some());
+        if is_it { (sim.hands.at_mouth(t), sim.hands.chew(t)) } else { (0.0, 0.0) }
+    };
+    let off_hand = sim.inventory.off_hand();
+    let eaten = eats(true, off_hand);
+    if off_hand.is_some() || eaten.0 > 0.0 {
+        paint_arm(&mut out, off_hand, sleeve, lit, Moves { eats: eaten, ..Moves::default() });
         // It's a mirror image, so the corners of faces go around the other way.
         for face in out.chunks_exact_mut(4) {
             face.reverse();
@@ -66,7 +78,7 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     }
     let held = sim.inventory.held();
     let aim = if held == Some(Item::Bow) { sim.hands.draw(t) } else { sim.hands.aim(t) };
-    paint_arm(&mut out, held, sleeve, lit, sim.hands.swing(t), aim);
+    paint_arm(&mut out, held, sleeve, lit, Moves { swing: sim.hands.swing(t), aim, eats: eats(false, held) });
     out
 }
 
@@ -125,10 +137,24 @@ fn swung(swing: f32) -> (Vec3, Mat3) {
     (hand, rotate_y(22.0 * struck) * rotate_x(-65.0 * struck))
 }
 
-/// The right arm, in a sleeve this wide and of this, and what's in its hand. `aim` is how far it's raised to throw
-/// that, or a bow is drawn, 0 to 1.
-fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: Lit, swing: f32, aim: f32) {
+/// What an arm is doing. All are 0 to 1.
+#[derive(Clone, Copy, Default)]
+struct Moves {
+    swing: f32,
+    /// How far it's raised to throw what's in hand, or a bow is drawn.
+    aim: f32,
+    /// How far it's raised to the mouth, and how far that bites.
+    eats: (f32, f32),
+}
+
+/// The right arm, in a sleeve this wide and of this, and what's in its hand.
+fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: Lit, moves: Moves) {
+    let Moves { swing, aim, eats: (at_mouth, bite) } = moves;
     let (hand, turn) = swung(swing);
+    // Slowly at first and at last.
+    let at_mouth = at_mouth * at_mouth * (3.0 - 2.0 * at_mouth);
+    let hand = hand.lerp(MOUTH + BITE * bite, at_mouth);
+    let turn = turn * rotate_y(TO_MOUTH.1 * at_mouth) * rotate_x(TO_MOUTH.0 * at_mouth);
     // A spear goes straight ahead.
     let spear = held.filter(|item| item.is_spear());
     let stab = if spear.is_some() { (swing.sqrt() * PI).sin() } else { 0.0 };
@@ -210,7 +236,7 @@ mod tests {
             for aim in [0.0, 1.0] {
                 for sleeve in [(0.075, crate::textures::CLOTH), (0.1, crate::textures::CLOTH)] {
                     let mut out = Vec::new();
-                    paint_arm(&mut out, held, sleeve, lit, 0.0, aim);
+                    paint_arm(&mut out, held, sleeve, lit, Moves { aim, ..Moves::default() });
                     let found = flicker::find_from_above(&out);
                     assert!(found.is_empty(), "{held:?} {aim}: {found:?}");
                 }
