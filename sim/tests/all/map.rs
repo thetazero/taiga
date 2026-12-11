@@ -26,16 +26,6 @@ fn deaths_and_waypoints_are_saved() {
 }
 
 #[test]
-fn waypoints_from_before_they_had_names_are_loaded() {
-    let mut sim = common::new(3);
-    sim.waypoints = vec![Waypoint::new(IVec2::new(-5, 1200))];
-    let save = sim.save();
-    assert!(save.contains("waypoint -5 1200 pin\n"));
-    let old = save.replace("waypoint -5 1200 pin\n", "waypoint -5 1200\n");
-    assert_eq!(common::load(&old, 3).unwrap().waypoints, sim.waypoints);
-}
-
-#[test]
 fn the_bed_is_known_while_it_is_there() {
     let mut sim = common::new(3);
     assert_eq!(sim.bed(), None);

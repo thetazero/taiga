@@ -68,7 +68,7 @@ struct Ground {
     land: Arc<Land>,
     loaded: HashMap<ChunkPos, Arc<Chunk>>,
     /// Of chunks that aren't.
-    changes: HashMap<ChunkPos, HashMap<IVec3, Block>>,
+    changes: HashMap<ChunkPos, Arc<HashMap<IVec3, Block>>>,
     known: HashMap<ChunkPos, Known>,
 }
 
@@ -85,7 +85,7 @@ impl Ground {
             let chunk = loaded.get(&pos).cloned().unwrap_or_else(|| {
                 let mut chunk = land.chunk(pos);
                 chunk.find_lakes();
-                Arc::new(changed(chunk, changes.get(&pos)))
+                Arc::new(changed(chunk, changes.get(&pos).map(|c| &**c)))
             });
             let all = || (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
             let spaces = all().map(|(x, z)| {
@@ -913,8 +913,8 @@ impl World {
             let (send, receive) = channel();
             self.courses.job = Some(receive);
             let (land, loaded, altered) = (self.land.clone(), self.chunks.clone(), self.courses.altered.clone());
-            let unloaded = self.changes.iter().filter(|(pos, _)| !self.chunks.contains_key(pos));
-            let changes = unloaded.map(|(pos, c)| (*pos, c.clone())).collect();
+            let unloaded = self.changes.keys().filter(|pos| !self.chunks.contains_key(pos));
+            let changes = unloaded.filter_map(|pos| Some((*pos, self.changes.shared(pos)?))).collect();
             let mut old = self.courses.model.spaces.clone();
             old.extend(self.courses.left.drain());
             std::thread::spawn(move || {

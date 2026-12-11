@@ -802,19 +802,15 @@ impl Heat {
         Some(unpack(temperatures[index(p)]))
     }
 
-    /// Every simulated section, and the temperatures in it as runs of the same one, for saving.
     /// Move what's known of sections elsewhere.
     pub(crate) fn turn(&mut self, to: impl Fn(IVec3) -> IVec3) {
         let sections = std::mem::take(&mut self.blocks.sections);
         self.blocks.sections = sections.into_iter().map(|(s, section)| (to(s), section)).collect();
     }
 
-    pub(crate) fn saved(&self) -> impl Iterator<Item = (IVec3, String)> {
-        self.blocks.sections.iter().map(|(&s, section)| {
-            let runs = section.temperatures.chunk_by(|a, b| a == b);
-            let runs: Vec<_> = runs.map(|run| format!("{}*{}", run[0], run.len())).collect();
-            (s, runs.join(" "))
-        })
+    /// Every simulated section, and the temperatures in it, for saving.
+    pub(crate) fn saved(&self) -> impl Iterator<Item = (IVec3, &[u32])> {
+        self.blocks.sections.iter().map(|(&s, section)| (s, &section.temperatures[..]))
     }
 
     /// Bring along what another world's `heat` has in the sections that a place is in. `to` is where a cell goes, and
@@ -843,13 +839,7 @@ impl Heat {
     }
 
     /// Put back a section that was saved. Returns whether it makes sense.
-    pub(crate) fn restore(&mut self, s: IVec3, runs: &str) -> bool {
-        let mut temperatures = Vec::with_capacity(CELLS);
-        for run in runs.split(' ') {
-            let run = run.split_once('*').and_then(|(t, n)| Some((t.parse().ok()?, n.parse::<u16>().ok()?)));
-            let Some((temperature, count)) = run else { return false };
-            temperatures.extend(std::iter::repeat_n::<u32>(temperature, count.into()));
-        }
+    pub(crate) fn restore(&mut self, s: IVec3, temperatures: Vec<u32>) -> bool {
         let fits = temperatures.len() == CELLS && (0..HEIGHT / SIZE).contains(&s.y);
         if fits {
             self.blocks.sections.insert(s, Section { temperatures, unused: 0 });

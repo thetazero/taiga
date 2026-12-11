@@ -126,7 +126,7 @@ fn clothes_wear_out_in_the_cold() {
     let mut sim = common::new(1);
     sim.animals.spawning = false;
     sim.inventory = dressed();
-    // A spare, which isn't worn.
+    // A spare, which isn't worn yet.
     sim.inventory.add(Item::LeatherHat, 1);
     let run = |sim: &mut Sim, in_water: bool| {
         for _ in 0..600 {
@@ -147,15 +147,14 @@ fn clothes_wear_out_in_the_cold() {
     assert_eq!(sim.inventory.condition_in(0), Some(1.0));
     assert_eq!(worn(&common::load(&sim.save(), 1).unwrap()), worn(&sim));
 
-    let save = sim.save();
-    let lines = save.lines().map(|l| match l.strip_prefix("worn_slot ") {
-        Some(rest) if rest.starts_with(&CLOTHES_FROM.to_string()) => format!("worn_slot {CLOTHES_FROM} 2399"),
-        _ => l.to_string(),
-    });
-    let mut sim = common::load(&(lines.collect::<Vec<_>>().join("\n") + "\n"), 1).unwrap();
+    let mut save = sim.save();
+    save.state.inventory.slots.iter_mut().find(|s| s.slot == CLOTHES_FROM as u32).unwrap().worn = 2399;
+    let mut sim = common::load(&save, 1).unwrap();
     run(&mut sim, true);
-    assert_eq!((sim.inventory.wears(Item::LeatherHat), sim.inventory.wears(Item::LeatherCoat)), (false, true));
-    assert_eq!(sim.inventory.slots()[..SLOTS].iter().flatten().count(), 1);
+    // The spare is put on.
+    assert!(sim.inventory.wears(Item::LeatherHat) && sim.inventory.wears(Item::LeatherCoat));
+    assert!(sim.inventory.condition_in(CLOTHES_FROM).is_some_and(|c| c > 0.9));
+    assert_eq!(sim.inventory.slots()[..SLOTS].iter().flatten().count(), 0);
 }
 
 #[test]

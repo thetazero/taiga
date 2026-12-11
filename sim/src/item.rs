@@ -524,12 +524,18 @@ impl Inventory {
         self.held().filter(|i| matches!(i.tool(), Some(Tool::Spear | Tool::Sword | Tool::Axe)))
     }
 
-    /// Use a tool this many times. If that wears it out, it's gone, but for an ingot of what took several.
+    /// Use a tool this many times. If that wears it out, it's gone, but for an ingot of what took several, and another
+    /// that's carried takes its place in hand.
     pub fn wear(&mut self, tool: Item, uses: u32) {
         let (Some(durability), Some(i)) = (tool.durability(), self.in_use(tool)) else { return };
         self.worn[i] += uses;
         if self.worn[i] >= durability {
             self.take_used(tool);
+            let spare = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == tool));
+            if let Some(spare) = spare.filter(|_| self.slots[i].is_none() && [self.selected, OFF_HAND].contains(&i)) {
+                self.swap(i, spare);
+            }
+            // Only now, or it'd be in the way of the spare one.
             if let Some(remains) = tool.remains() {
                 self.add(remains, 1);
             }
@@ -918,14 +924,18 @@ impl Inventory {
         (1.0 - self.heat_lost()) / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
     }
 
-    /// Wear what's worn for a second. What that wears out is gone. Returns whether anything is.
+    /// Wear what's worn for a second. What that wears out is gone, and another that's carried is put on. Returns whether
+    /// anything wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
         let mut tore = false;
         for i in CLOTHES_FROM..ALL_SLOTS {
-            let Some(durability) = self.slots[i].and_then(|s| s.0.durability()) else { continue };
+            let Some((item, durability)) = self.slots[i].and_then(|s| Some((s.0, s.0.durability()?))) else { continue };
             self.worn[i] += 1;
             if self.worn[i] >= durability {
                 (self.slots[i], self.worn[i]) = (None, 0);
+                if let Some(spare) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) {
+                    self.swap(i, spare);
+                }
                 tore = true;
             }
         }
@@ -1012,6 +1022,31 @@ impl Inventory {
             self.take(self.serving(item), count);
         }
         self.add(recipe.makes.0, recipe.makes.1);
+        true
+    }
+
+    /// As often as there's enough for, and room for what's made.
+    pub fn craft_all(&mut self, recipe: &Recipe) {
+        while self.craft(recipe) && self.has_room_for(recipe.makes.0) {}
+    }
+
+    /// Take something that's carried in hand: from the hotbar, or else it's moved there first. Returns whether there's any.
+    pub fn take_in_hand(&mut self, item: Item) -> bool {
+        if self.held() == Some(item) {
+            return true;
+        }
+        let Some(from) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) else { return false };
+        if from < HOTBAR {
+            self.selected = from;
+            return true;
+        }
+        // What's in hand only makes way if it has to.
+        if self.held().is_some()
+            && let Some(empty) = self.empty().filter(|&i| i < HOTBAR)
+        {
+            self.selected = empty;
+        }
+        self.swap(from, self.selected);
         true
     }
 }

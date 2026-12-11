@@ -69,14 +69,9 @@ pub fn open(save: &str, land: Option<&str>) -> Result<Sim, String> {
             }
             Some(Arc::new(land))
         }
-        None => worlds::land(Path::new(save))?,
+        None => None,
     };
-    let (sim, unclear) = Sim::load_old(&read(save)?, LOAD_RADIUS, land)?;
-    if !unclear.is_empty() {
-        eprintln!("left out {} lines of the save that don't make sense any more:", unclear.len());
-        unclear.iter().take(20).for_each(|line| eprintln!("  {line}"));
-    }
-    Ok(sim)
+    worlds::read(Path::new(save), land, LOAD_RADIUS)
 }
 
 /// Returns `None` if the arguments don't make sense.
@@ -143,7 +138,7 @@ fn prepare(options: &Options) -> Result<(Sim, House, Option<Sim>, u32), String> 
     if house.is_empty() {
         return Err("nothing was built there".into());
     }
-    let into = options.into.as_ref().map(|file| worlds::load(Path::new(file), LOAD_RADIUS)).transpose()?;
+    let into = options.into.as_ref().map(|file| worlds::read(Path::new(file), None, LOAD_RADIUS)).transpose()?;
     let seed = into.as_ref().map_or(options.seed.unwrap_or(old.world.seed()), |sim| sim.world.seed());
     Ok((old, house, into, seed))
 }
@@ -165,6 +160,9 @@ fn find(options: &Options) -> Result<(), String> {
 
 fn move_it(options: &Options) -> Result<(), String> {
     let out = Path::new(options.out.as_ref().expect("it was checked"));
+    if out.extension().is_none_or(|e| e != "taiga") {
+        return Err(format!("{} has to end in .taiga", out.display()));
+    }
     if out.exists() {
         return Err(format!("{} already exists", out.display()));
     }
@@ -177,7 +175,7 @@ fn move_it(options: &Options) -> Result<(), String> {
         spot
     };
     let left = old.drops.iter().filter(|d| !house.contains(d.pos.floor().as_ivec3())).count();
-    let sim = match into {
+    let mut sim = match into {
         Some(mut sim) => {
             let spot = spot_in(&sim.world);
             house.move_into(&old, &mut sim, &spot);
@@ -194,9 +192,9 @@ fn move_it(options: &Options) -> Result<(), String> {
     if left > 0 {
         println!("{left} heaps of items lying elsewhere were left behind");
     }
+    worlds::Saver::new(out.into(), None).finish(&mut sim)?;
     // That it loads is part of it having worked.
-    Sim::load(&sim.save(), LOAD_RADIUS)?;
-    worlds::save(out, &sim).map_err(|error| error.to_string())?;
+    worlds::read(out, None, LOAD_RADIUS)?;
     println!("wrote {}", out.display());
     Ok(())
 }

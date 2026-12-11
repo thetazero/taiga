@@ -8,14 +8,14 @@ use crate::map::Map;
 use crate::menu::{Action, Menu, Page};
 use crate::render::{Camera, Renderer};
 use crate::settings::{self, Settings};
-use crate::worlds;
+use crate::worlds::{self, Saver};
 use crate::{LOAD_RADIUS, SEED};
 use glam::Vec2;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use taiga_sim::{ChunkPos, HOTBAR, Input, Land, OFF_HAND, Sim, TICK};
+use taiga_sim::{ChunkPos, HOTBAR, Input, Land, OFF_HAND, ON_CURSOR, Sim, TICK};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -30,6 +30,8 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(60);
 /// How much faster time goes by while the player sleeps, and how long that may keep a frame, at most.
 const SLEEP_SPEED: usize = 40;
 const SLEEP_FRAME: Duration = Duration::from_millis(12);
+/// How many pixels a touchpad scrolls for one step.
+const SCROLL_STEP: f32 = 40.0;
 /// How fast the view behind the main menu turns, in radians per second.
 const MENU_TURN: f32 = 0.02;
 
@@ -41,13 +43,14 @@ pub fn run() {
         settings,
         saved_settings: settings,
         sim: Sim::new(SEED, LOAD_RADIUS),
-        file: None,
+        saver: None,
         audio: Audio::new(),
         screen: None,
         keys: HashSet::new(),
         buttons: HashSet::new(),
         modifiers: ModifiersState::empty(),
         mouse_captured: false,
+        scrolled: 0.0,
         mode: hud::Screen::Menu(Menu::new(Page::Main, settings)),
         book: Book::default(),
         cursor: Vec2::ZERO,
@@ -56,6 +59,24 @@ pub fn run() {
         unsimulated: 0.0,
     };
     event_loop.run_app(&mut app).expect("the window failed");
+}
+
+fn couldnt_save(error: String) -> String {
+    let error = format!("Couldn't save: {error}");
+    eprintln!("{error}");
+    error
+}
+
+/// Scroll by this much, which can be less than a step, on top of what's left over. Returns the whole steps.
+fn whole_steps(left_over: &mut f32, by: f32) -> i32 {
+    // Turning around starts over.
+    if *left_over * by < 0.0 {
+        *left_over = 0.0;
+    }
+    *left_over += by;
+    let steps = left_over.trunc();
+    *left_over -= steps;
+    steps as i32
 }
 
 struct Screen {
@@ -71,8 +92,8 @@ struct App {
     saved_settings: Settings,
     /// What's being played, or just the view behind the main menu.
     sim: Sim,
-    /// Where to save what's being played.
-    file: Option<PathBuf>,
+    /// Saves what's being played.
+    saver: Option<Saver>,
     audio: Audio,
     screen: Option<Screen>,
     keys: HashSet<KeyCode>,
@@ -86,6 +107,8 @@ struct App {
     /// Where the mouse is, in pixels.
     cursor: Vec2,
     mouse_captured: bool,
+    /// How far the mouse wheel has turned since the last whole step.
+    scrolled: f32,
     last_frame: Instant,
     /// Seconds that have passed but haven't been simulated yet.
     unsimulated: f32,
@@ -189,8 +212,8 @@ impl App {
             menu.release();
             return;
         }
-        let saved = self.save();
-        self.show(Page::Paused, saved.err());
+        self.save();
+        self.show(Page::Paused, None);
     }
 
     /// Open a page of the menu.
@@ -236,20 +259,21 @@ impl App {
             }
             Action::Create(seed) => {
                 let file = worlds::unused(Path::new(worlds::FOLDER));
-                self.enter(Sim::new(seed, LOAD_RADIUS), file);
+                self.enter(Sim::new(seed, LOAD_RADIUS), Saver::new(file, None));
                 // It's a saved world from the start. If it can't be, better to know before playing it.
-                if self.save().is_err() {
+                if let Err(error) = self.finish_saving() {
                     self.pause();
+                    self.show(Page::Paused, Some(error));
                 }
             }
-            Action::Load(file) => match worlds::load(&file, LOAD_RADIUS) {
-                Ok(sim) => self.enter(sim, file),
+            Action::Load(file) => match worlds::open(&file, LOAD_RADIUS) {
+                Ok((sim, saver)) => self.enter(sim, saver),
                 Err(error) => self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display()))),
             },
             Action::Resume => self.play(),
-            Action::Leave => match self.save() {
+            Action::Leave => match self.finish_saving() {
                 Ok(()) => {
-                    self.file = None;
+                    self.saver = None;
                     if let Some(screen) = &mut self.screen {
                         screen.renderer.see_plainly();
                     }
@@ -261,10 +285,10 @@ impl App {
         }
     }
 
-    /// Start playing a world, saved in this file.
-    fn enter(&mut self, sim: Sim, file: PathBuf) {
+    /// Start playing a world.
+    fn enter(&mut self, sim: Sim, saver: Saver) {
         self.sim = sim;
-        self.file = Some(file);
+        self.saver = Some(saver);
         self.last_save = Instant::now();
         self.unsimulated = 0.0;
         self.last_frame = Instant::now();
@@ -308,15 +332,31 @@ impl App {
         Some(hud::Layout { chest: self.sim.open_chest.is_some(), ..layout })
     }
 
-    /// Save what's being played, if anything is.
-    fn save(&mut self) -> Result<(), String> {
+    /// Save what's being played, if anything is. That goes on in the background.
+    fn save(&mut self) {
         self.last_save = Instant::now();
-        let Some(file) = &self.file else { return Ok(()) };
-        worlds::save(file, &self.sim).map_err(|error| {
-            let error = format!("Couldn't save: {error}");
-            eprintln!("{error}");
-            error
-        })
+        if let Some(saver) = &mut self.saver {
+            saver.start(&mut self.sim);
+        }
+    }
+
+    /// The same, but wait for it.
+    fn finish_saving(&mut self) -> Result<(), String> {
+        let Some(saver) = &mut self.saver else { return Ok(()) };
+        saver.finish(&mut self.sim).map_err(couldnt_save)
+    }
+
+    /// See how saving in the background is going.
+    fn watch_saving(&mut self) {
+        let saved = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim));
+        let Some(Err(error)) = saved else { return };
+        let error = couldnt_save(error);
+        // Otherwise, pausing or leaving will say so.
+        if let hud::Screen::Menu(menu) = &mut self.mode
+            && menu.page() == Page::Paused
+        {
+            menu.error = Some(error);
+        }
     }
 
     /// Down the recipes, right along the hotbar, or out of the map.
@@ -407,6 +447,10 @@ impl App {
         let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) else { return };
         let slot = layout.slot_at(open.cursor);
         if !pressed {
+            // Clicking outside throws what the cursor holds: all of it, or with the right button, one.
+            if open.clicks.is_idle(button) && layout.is_outside(open.cursor) {
+                self.sim.throw_from(ON_CURSOR, button == Button::Left);
+            }
             return self.sim.with_chest(|sim| open.clicks.release(&mut sim.inventory, button, slot));
         }
         let was_empty = self.sim.inventory.on_cursor().is_none();
@@ -417,7 +461,11 @@ impl App {
             && button == Button::Left
             && let Some(recipe) = open.book.click(&layout, open.cursor)
         {
-            self.sim.inventory.craft(recipe);
+            if shift {
+                self.sim.inventory.craft_all(recipe);
+            } else {
+                self.sim.inventory.craft(recipe);
+            }
         }
     }
 
@@ -490,6 +538,7 @@ impl App {
             hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(Button::Left, pressed),
             hud::Screen::Inventory(_) if button == MouseButton::Right => self.click_inventory(Button::Right, pressed),
             hud::Screen::Map(_) if button == MouseButton::Left => self.click_map(pressed),
+            hud::Screen::Playing if pressed && button == MouseButton::Middle => self.sim.pick_block(),
             hud::Screen::Playing if pressed => {
                 self.buttons.insert(button);
             }
@@ -523,7 +572,7 @@ impl App {
         // After a long stall, pick up from where it was instead of catching up.
         let passed = (now - self.last_frame).as_secs_f32().min(0.1);
         self.unsimulated += passed;
-        if self.file.is_none() {
+        if self.saver.is_none() {
             self.sim.player.look(passed * MENU_TURN, 0.0);
         }
         if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
@@ -558,9 +607,9 @@ impl App {
             _ => {}
         }
         self.audio.update(&self.sim, if in_menu { 0.0 } else { self.settings.volume() });
+        self.watch_saving();
         if !in_menu && self.last_save.elapsed() > SAVE_INTERVAL {
-            // If it can't be, pausing or leaving will say so.
-            let _ = self.save();
+            self.save();
         }
         let layout = self.layout();
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
@@ -569,7 +618,7 @@ impl App {
         if let Some(screen) = &mut self.screen {
             if let hud::Screen::Map(map) = &mut self.mode {
                 screen.renderer.update_map(map, self.sim.time);
-            } else if self.file.is_some() {
+            } else if self.saver.is_some() {
                 screen.renderer.prepare_map(self.sim.player.pos, self.sim.time);
             }
             screen.draw(&self.sim, &mut self.mode, self.unsimulated / TICK);
@@ -712,10 +761,11 @@ impl ApplicationHandler for App {
             WindowEvent::MouseWheel { delta, .. } => {
                 let up = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / SCROLL_STEP,
                 };
-                if up != 0.0 {
-                    self.scroll(if up > 0.0 { -1 } else { 1 });
+                let steps = whole_steps(&mut self.scrolled, up);
+                if steps != 0 {
+                    self.scroll(-steps);
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -732,7 +782,7 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         // It has printed what went wrong, if anything did.
-        let _ = self.save();
+        let _ = self.finish_saving();
         self.save_settings();
     }
 
@@ -746,5 +796,20 @@ impl ApplicationHandler for App {
             let turn = MOUSE_SENSITIVITY * self.settings.mouse();
             self.sim.player.look(x as f32 * turn, -y as f32 * turn);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_scrolls_add_up() {
+        let mut left_over = 0.0;
+        let steps: i32 = (0..8).map(|_| whole_steps(&mut left_over, 0.125)).sum();
+        assert_eq!((steps, left_over), (1, 0.0));
+        assert_eq!(whole_steps(&mut left_over, -2.5), -2);
+        assert_eq!(whole_steps(&mut left_over, 0.75), 0);
+        assert_eq!(whole_steps(&mut left_over, 0.25), 1);
     }
 }
