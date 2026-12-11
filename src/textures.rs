@@ -618,6 +618,9 @@ pub const FUR: [u8; 21] = [
     SalmonScales as u8,
 ];
 
+/// Of frost walkers.
+pub const SNOW: u8 = Snow as u8;
+
 /// What the player wears, of leather, of fur and underneath, and their skin.
 pub const TANNED: u8 = Tanned as u8;
 pub const WARM_FUR: u8 = BearFur as u8;

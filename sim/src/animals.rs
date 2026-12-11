@@ -550,6 +550,11 @@ impl Animal {
         self.kind.is_hunted() && !(self.asleep && self.home.is_some()) && self.den.is_none()
     }
 
+    /// Whether it's out in the open, rather than in a burrow, a lodge or the water.
+    pub(crate) fn is_exposed(&self) -> bool {
+        !(self.asleep && self.home.is_some()) && self.den.is_none() && !self.kind.swims()
+    }
+
     pub fn is_dead(&self) -> bool {
         self.health <= 0.0
     }

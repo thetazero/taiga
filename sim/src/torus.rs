@@ -242,6 +242,11 @@ impl Sim {
             let by = animal.pos.moved(window) - animal.pos;
             (animal.pos, animal.previous_pos) = (animal.pos + by, animal.previous_pos + by);
         }
+        for walker in &mut self.walkers {
+            let by = walker.pos.moved(window) - walker.pos;
+            (walker.pos, walker.previous_pos) = (walker.pos + by, walker.previous_pos + by);
+            walker.forget_way();
+        }
         for burrow in &mut self.animals.burrows {
             let Some(first) = burrow.way.first().copied().or_else(|| burrow.dug.first().map(|d| d.0)) else { continue };
             window.move_together(first, &mut burrow.way);

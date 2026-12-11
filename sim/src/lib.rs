@@ -67,6 +67,7 @@ pub mod torches;
 pub mod torus;
 mod trees;
 pub mod vitals;
+pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod world;
@@ -100,6 +101,7 @@ pub use sound::{Material, Noise, Sound};
 pub use store::Store;
 pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
+pub use walker::Walker;
 pub use waypoints::{Sign, Waypoint};
 pub use world::World;
 
@@ -135,6 +137,8 @@ pub struct Sim {
     pub heat: Heat,
     pub hands: Hands,
     pub animals: Animals,
+    /// Frost walkers.
+    pub walkers: Vec<Walker>,
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: HashMap<IVec3, f32>,
@@ -227,6 +231,7 @@ impl Sim {
             heat: Heat::default(),
             hands: Hands::default(),
             animals,
+            walkers: Vec::new(),
             fires: HashMap::default(),
             blown: HashMap::default(),
             torches: HashMap::default(),
@@ -321,6 +326,7 @@ impl Sim {
         }
         self.tick_fishing();
         self.tick_animals(input);
+        self.tick_walkers();
         self.tick_bees();
         self.tick_falling_trees();
         let crushed = self.tick_structures();
@@ -333,7 +339,8 @@ impl Sim {
             let warm: Vec<_> = self.warm().collect();
             let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
             let fires = fires.into_iter();
-            self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
+            let air = walker::Air { weather: &weather, walkers: &self.walkers };
+            self.heat.tick(&self.world, head, fires, &warm, &air, HEAT_TICKS as f32 * TICK);
             self.warm_water();
             self.melt_ice();
             for &fire in self.fires.keys() {
@@ -413,6 +420,7 @@ impl Sim {
     pub fn hold_still(&mut self) {
         self.player.previous_pos = self.player.pos;
         self.animals.hold_still();
+        self.walkers.iter_mut().for_each(Walker::hold_still);
         self.hands.hold_still();
         self.sleds.iter_mut().for_each(Sled::hold_still);
         self.line.iter_mut().for_each(Line::hold_still);

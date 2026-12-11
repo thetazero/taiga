@@ -606,12 +606,15 @@ impl Sim {
         SIDES.iter().map(from).sum()
     }
 
-    /// Rooms warm the water in them.
+    /// Rooms warm the water in them, and frost walkers freeze what's near them.
     pub(crate) fn warm_water(&mut self) {
         let rooms = self.heat.rooms().iter();
         let over = rooms.flat_map(|r| r.cells.iter().map(|&p| (p, r.temperature)));
         let world = &self.world;
-        let over = over.filter(|(p, _)| world.at(p - IVec3::Y).is_some_and(Block::is_wet)).collect();
+        let over = over
+            .filter(|(p, _)| world.at(p - IVec3::Y).is_some_and(Block::is_wet))
+            .chain(self.air_near_walkers())
+            .collect();
         self.world.air_over_water = over;
     }
 }

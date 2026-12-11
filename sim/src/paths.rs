@@ -91,6 +91,20 @@ impl Paths {
         Self::search(world, &HashSet::from_iter([goal]), wolves, cost, (UP, DOWN), true)
     }
 
+    /// Around things, for what's two blocks high and climbs one. Looks until it finds `walker`.
+    pub fn around(world: &World, to: Vec3, walker: Vec3) -> Self {
+        let mut goal = to.floor().as_ivec3();
+        for _ in 0..3 {
+            if !is_solid(world, goal - IVec3::Y) {
+                goal.y -= 1;
+            }
+        }
+        let is_fence = |p: IVec3| world.at(p).is_some_and(Block::is_fence);
+        let is_free = |p: IVec3| !is_solid(world, p) && !is_solid(world, p + IVec3::Y) && !is_fence(p - IVec3::Y);
+        let cost = |p: IVec3| (p == goal || is_free(p)).then_some(0);
+        Self::search(world, &HashSet::from_iter([goal]), &[walker], cost, (1, DOWN), false)
+    }
+
     /// To whichever food is nearest, in any of these cells, through ground but nothing harder.
     pub fn to_food(world: &World, food: &HashSet<IVec3>, rats: &[Vec3]) -> Self {
         let cost = |p: IVec3| match world.at(p)? {

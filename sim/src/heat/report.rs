@@ -93,7 +93,8 @@ impl Site {
         let warm = [Warm { pos: self.inside(), heat, in_burrow: false }];
         for _ in 0..seconds {
             let fires = self.fires.iter().map(|&p| (p, self.burns));
-            self.heat.tick(&self.world, self.inside(), fires, &warm, &self.weather, 1.0);
+            let air = crate::walker::Air { weather: &self.weather, walkers: &[] };
+            self.heat.tick(&self.world, self.inside(), fires, &warm, &air, 1.0);
         }
     }
 
