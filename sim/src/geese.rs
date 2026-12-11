@@ -1,7 +1,6 @@
 //! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring.
 
 use crate::animals::{Animal, Kind, RESTLESS};
-use crate::birds::Flight;
 use crate::climate::{YEAR, latitude};
 use crate::ecology::Roamer;
 use crate::hash::HashSet;
@@ -202,8 +201,8 @@ impl Sim {
 
     /// `others` is where geese are.
     pub(crate) fn tick_goose(&mut self, goose: &mut Animal, threats: &[Creature], others: &[Vec3]) {
-        if let Some(flight) = goose.flight {
-            return goose.fly(&self.world, flight);
+        if goose.flight.is_some() {
+            return goose.fly(&self.world);
         }
         let threat = goose.hears_any(threats, goose.hears());
         if let Some(threat) = threat {
@@ -223,10 +222,11 @@ impl Sim {
             if goose.until_flight <= 0.0 && !goose.is_chick() {
                 goose.until_flight = 3.0;
                 let water = self.world.water_to_land_on(goose.pos, from, || random.next());
-                if let Some(to) = water.or_else(|| self.world.landing(goose.pos, Some(from), false, random)) {
-                    goose.flight = Some(Flight::to(to));
+                let to = water.or_else(|| self.world.landing(goose.pos, Some(from), false, random));
+                goose.climb_out(&self.world);
+                goose.flight = to.and_then(|to| goose.plan_flight(&self.world, to));
+                if goose.flight.is_some() {
                     (goose.fear, goose.warned_of) = (0.0, None);
-                    goose.climb_out(&self.world);
                     goose.velocity.y = 3.0;
                     self.make_noise(Sound::Wings, goose.pos);
                     self.make_noise(Sound::Honk, goose.pos);
@@ -313,9 +313,9 @@ impl Sim {
                 // It may have frozen again.
                 self.world.place_to_float(at.xz()).or_else(|| self.world.place_to_stand(at))
             };
-            match (0..8).find_map(|_| spot()) {
-                Some(to) => {
-                    goose.flight = Some(Flight::to(to));
+            match (0..8).find_map(|_| goose.plan_flight(&self.world, spot()?)) {
+                Some(flight) => {
+                    goose.flight = Some(flight);
                     self.animals.all.push(goose);
                 }
                 None => {
