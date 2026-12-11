@@ -1,6 +1,6 @@
 # Moving a house to another world
 
-A world is a `.taiga` file, which also has the land that was generated in it. Older ones are a `.txt` file, and have their land in a `.land` file next to it. Those from before that have none: they're a seed and what the player changed, so when world generation changes, the land moves under their house. The game doesn't adapt those. Instead, Claude moves the house, and the player, to a new world by hand when asked to. None of this opens a window, and none of it changes the old save: work on a copy anyway, outside of `saves/`.
+A world is a `.taiga` file, which also has the land that was generated in it. Older ones are a `.txt` file, and have their land in a `.land` file next to it. Those from before that have none: they're a seed and what the player changed, so when world generation changes, the land moves under their house. The game doesn't adapt those. What's the house is what differs from the land, which is generated again to find out. Instead, Claude moves the house, and the player, to a new world by hand when asked to. None of this opens a window, and none of it changes the old save: work on a copy anyway, outside of `saves/`.
 
 `taiga` below is `cargo run --release --`.
 

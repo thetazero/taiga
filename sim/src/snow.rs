@@ -7,6 +7,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash, hash01, noise_over};
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 /// Layers per second, when it snows as hard as it can.
@@ -48,6 +49,10 @@ const BLOWS_IN: i32 = 4;
 const UNDER_ROOFS: [f32; 3] = [0.7, 0.45, 0.2];
 /// How far from an opening that goes in at least that far there are no drifts, as wind blows in and out.
 const WINDSWEPT: i32 = 3;
+/// How far from the player the weight of new snow is looked at, in chunks.
+const WEIGHS: i32 = 5;
+/// How many layers stay where it's steep.
+const STICKS: i32 = 2;
 /// The most layers by which snow that slid off a roof is higher than that next to it.
 pub(crate) const STEEPEST: i32 = 5;
 
@@ -165,6 +170,15 @@ impl Heights {
         let p = p - self.origin;
         self.heights[(p.x * Self::WIDTH + p.z) as usize]
     }
+}
+
+/// What's been found out about slopes, under any snow.
+#[derive(Default)]
+struct Slopes {
+    /// By column.
+    tops: RefCell<HashMap<(i32, i32), (IVec3, i32)>>,
+    /// Where snow slides from the top of a column.
+    slides: RefCell<HashMap<IVec3, Option<IVec3>>>,
 }
 
 /// Whether snow falls through or past it, to the ground, where it may bury it.
@@ -406,10 +420,10 @@ impl World {
         (1..8).map_while(|dy| self.covering(p + IVec3::Y * dy)).map(|(layers, _)| i32::from(layers)).sum()
     }
 
-    /// Whether the player put this block here.
-    pub(crate) fn is_placed(&self, p: IVec3) -> bool {
-        let changes = self.changes.get(&ChunkPos::of_block(p.x, p.z));
-        changes.and_then(|c| c.get(&p)).is_some_and(|&b| b.is_solid() && !b.is_snow() && !self.has_grown(p, b))
+    /// Whether a block has nothing on two opposite sides, so that it's like a pole or a rail.
+    fn is_narrow(&self, p: IVec3) -> bool {
+        let open = |p: IVec3| self.at(p).is_some_and(|b| !b.is_solid() || b.is_leaves() || b.is_snow());
+        [IVec3::X, IVec3::Z].iter().any(|&side| open(p + side) && open(p - side))
     }
 
     /// Whether all the chunks around one are loaded.
@@ -528,8 +542,7 @@ impl World {
             self.tend(pos);
             let before = (self.chunks[&pos].clone(), self.buried_in(pos));
             // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
-            // Roofs shed it layer by layer, but that's slow.
-            let step = if self.changes.contains_key(&pos) { 1.0 } else { 3.0 };
+            let step = 3.0;
             let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
             let from = self.snowed.remove(&pos);
             // First, so that snow falls on it.
@@ -582,16 +595,14 @@ impl World {
         if !self.is_grown(pos) || !self.is_surrounded(pos) {
             return;
         }
-        let touched = self.changes.contains_key(&pos);
-        if touched {
-            self.settle_chunk(pos);
-            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
-                self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
-            }
+        self.settle_chunk(pos);
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
         }
         let heights = Heights::new(self, pos);
         let (insides, windswept) = self.openings(pos, &heights);
         let mut melts = false;
+        let slopes = Slopes::default();
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
             for z in pos.z * SIZE..(pos.z + 1) * SIZE {
                 let top = IVec3::new(x, heights.at(IVec3::new(x, 0, z)), z);
@@ -600,7 +611,7 @@ impl World {
                 let share = (patch + turn as f32 * 0.618_034).rem_euclid(1.0);
                 let under = self.under_snow(top);
                 let Some(block) = self.at(under) else { continue };
-                let branches = block.is_leaves() && !self.is_placed(under);
+                let branches = block.is_leaves();
                 // Under a tree.
                 let ground = if branches { self.under_branches(under) } else { under };
                 let amount = change(ground);
@@ -637,7 +648,7 @@ impl World {
                     self.pile(ground, below);
                 } else if block.is_spring() {
                     // It melts.
-                } else if block == Block::RockSalt || (block.is_log() && !self.is_placed(under)) {
+                } else if block == Block::RockSalt || (block.is_log() && self.is_narrow(under)) {
                     // Hardly any stays on salt, dead trees and fallen logs.
                     let on_top = hardly(under);
                     self.pile(top, on_top);
@@ -649,13 +660,20 @@ impl World {
                     let lower = AROUND.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
                     let keeps_up = layers(1.0, under).min(room(under, MAX_COVER));
                     let layers = if lower { drifts.max(keeps_up) } else { drifts };
-                    if layers > 0 && touched && self.is_placed(under) {
+                    if layers > 0 && (self.is_steep(under, &slopes) || self.is_ledge(under, &slopes)) {
                         for _ in 0..layers {
-                            let mut to = self.slide(under);
+                            let mut to = self.slide(self.over_edge(under, &slopes).unwrap_or(under), &slopes);
                             if to != under {
-                                to = self.spread(to);
+                                to = self.spread(to, &slopes);
                             }
                             let top = IVec3::new(to.x, self.highest(to.x, to.z), to.z);
+                            // The wind keeps the ways into caves and houses open.
+                            if to != under && windswept.contains(&self.under_snow(top)) {
+                                continue;
+                            }
+                            if to != under && self.slid_room(to, &slopes) <= 0 {
+                                continue;
+                            }
                             self.pile(top, 1);
                             if ChunkPos::of_block(to.x, to.z) != pos {
                                 self.log_change(to, false);
@@ -668,8 +686,8 @@ impl World {
             }
         }
         melts |= self.snow_inside(&insides, change, keep, turn);
-        if touched {
-            // It's heavy.
+        // It's heavy. What's farther away is looked at once the player comes.
+        if self.center.is_none_or(|c| c.distance_squared(pos) <= WEIGHS * WEIGHS) {
             self.disturbed.insert(pos);
         }
         if melts {
@@ -719,7 +737,7 @@ impl World {
         let outside = |x: i32, z: i32| {
             let top = IVec3::new(x, heights.at(IVec3::new(x, 0, z)), z);
             let under = self.under_snow(top);
-            let branches = self.at(under).is_some_and(Block::is_leaves) && !self.is_placed(under);
+            let branches = self.at(under).is_some_and(Block::is_leaves);
             if !branches {
                 return (under, 1.0);
             }
@@ -827,10 +845,16 @@ impl World {
     fn drift(&self, under: IVec3) -> (f32, f32) {
         let wall = |p: IVec3| {
             self.at(p).is_some_and(|b| {
-                let tree = b.is_leaves() || b.is_log();
+                // The wind goes around a trunk.
+                let is_trunk = || {
+                    b.is_log() && self.is_narrow(p) && {
+                        let beside = |side: &IVec3| self.at(p + side).is_some_and(|b| b.is_solid() && !b.is_leaves());
+                        !AROUND.iter().any(beside)
+                    }
+                };
+                let passing = b.is_snow() || b.is_dug_out() || b.is_leaves() || b == Block::Lodge;
                 // An open gate too: drifts don't depend on whether it's open when they're added to, or melt.
-                (b.is_solid() && !b.is_snow() && !b.is_dug_out() && b != Block::Lodge && (!tree || self.is_placed(p)))
-                    || b == Block::OpenGate
+                (b.is_solid() && !passing && !is_trunk()) || b == Block::OpenGate
             })
         };
         let fenced = |p: IVec3| self.at(p + IVec3::Y).is_some_and(Block::in_fence);
@@ -878,34 +902,101 @@ impl World {
         most
     }
 
-    /// Where a layer that falls on a roof block ends up: steep roofs shed it.
-    fn slide(&self, mut p: IVec3) -> IVec3 {
-        let base = |p: IVec3| self.under_snow(IVec3::new(p.x, self.highest(p.x, p.z), p.z));
+    /// The top of a column, under any snow, and how high that is, in half blocks: where each is only a slab higher than
+    /// the last, it isn't steep.
+    fn slope_at(&self, x: i32, z: i32, slopes: &Slopes) -> (IVec3, i32) {
+        *slopes.tops.borrow_mut().entry((x, z)).or_insert_with(|| {
+            let p = self.under_snow(IVec3::new(x, self.highest(x, z), z));
+            (p, 2 * p.y - i32::from(self.at(p) == Some(Block::Slab)))
+        })
+    }
+
+    /// Whether snow slides off a block on top of its column: it goes down by a block or more at least twice in a row,
+    /// here or right next to it. Just a step isn't steep.
+    fn is_steep(&self, p: IVec3, slopes: &Slopes) -> bool {
+        self.slides_to(p, slopes).is_some()
+    }
+
+    /// Where snow on top of a column slides next, if that's steep.
+    fn slides_to(&self, p: IVec3, slopes: &Slopes) -> Option<IVec3> {
+        let known = slopes.slides.borrow().get(&p).copied();
+        known.unwrap_or_else(|| {
+            let to = self.find_slide(p, slopes);
+            slopes.slides.borrow_mut().insert(p, to);
+            to
+        })
+    }
+
+    fn find_slide(&self, p: IVec3, slopes: &Slopes) -> Option<IVec3> {
+        let block = self.at(p).filter(|b| b.is_solid() && !b.is_leaves())?;
+        let height = 2 * p.y - i32::from(block == Block::Slab);
+        // Trees don't make a slope, nor do things that stand on it.
+        let holds =
+            |p: IVec3| self.at(p).is_some_and(|b| b.is_solid() && !b.is_leaves() && !(b.is_log() && self.is_narrow(p)));
+        let falls = |from: i32, to: i32| (2..=4).contains(&(from - to));
+        let drops = |from: i32, to: i32| from - to >= 2;
+        let sides = AROUND.map(|side| (side, self.slope_at(p.x + side.x, p.z + side.z, slopes)));
+        let below = |side: IVec3, i: i32| self.slope_at(p.x + side.x * i, p.z + side.z * i, slopes);
+        let goes_on = |side: IVec3, next: i32| {
+            let (above, after) = (below(side, -1), below(side, 2));
+            (holds(above.0) && drops(above.1, height)) || next - after.1 >= 2
+        };
+        let down = sides.iter().find(|&&(side, (n, h))| holds(n) && drops(height, h) && goes_on(side, h));
+        down.map(|(_, (n, _))| *n).or_else(|| {
+            // The eaves: below a slope, and over the edge.
+            let below_slope = sides.iter().any(|&(side, (n, h))| {
+                let above = below(side, 2);
+                holds(n) && falls(h, height) && (falls(above.1, h) || below(side, -1).1 < height - 1)
+            });
+            let edges = sides.iter().filter(|(_, (_, h))| below_slope && *h < height - 4);
+            edges.map(|(_, (n, _))| *n).min_by_key(|n| n.y)
+        })
+    }
+
+    /// Where a layer that falls on a block ends up: steep roofs and hills shed it.
+    fn slide(&self, mut p: IVec3, slopes: &Slopes) -> IVec3 {
         for _ in 0..24 {
             // A bit sticks.
-            if !self.is_placed(p) || self.snow_on(p) == 0 {
+            if self.snow_on(p) == 0 {
                 break;
             }
-            let around = AROUND.map(|side| base(p + side));
-            // In half blocks. Where each is only a slab higher than the last, it isn't steep.
-            let height = |p: IVec3| 2 * p.y - i32::from(self.at(p) == Some(Block::Slab));
-            let step = |n: &IVec3, up: i32| self.is_placed(*n) && (2..=4).contains(&((height(*n) - height(p)) * up));
-            let next = around.iter().find(|n| step(n, -1)).or_else(|| {
-                // The eaves: below a slope, and over the edge.
-                let below_slope = around.iter().any(|n| step(n, 1));
-                around.iter().filter(|n| below_slope && height(**n) < height(p) - 1).min_by_key(|n| n.y)
-            });
-            let Some(&next) = next else { break };
+            let Some(next) = self.slides_to(p, slopes) else { break };
             p = next;
         }
         p
     }
 
+    /// Whether a block isn't steep, but one next to it is.
+    fn is_ledge(&self, p: IVec3, slopes: &Slopes) -> bool {
+        AROUND.iter().any(|side| self.is_steep(self.slope_at(p.x + side.x, p.z + side.z, slopes).0, slopes))
+    }
+
+    /// Where snow goes from a ledge that's too full to hold more: to the slope below.
+    fn over_edge(&self, p: IVec3, slopes: &Slopes) -> Option<IVec3> {
+        let sides = AROUND.map(|side| self.slope_at(p.x + side.x, p.z + side.z, slopes).0);
+        let full = |n: &IVec3| n.y <= p.y && self.snow_on(p) - self.snow_on(*n) >= STEEPEST;
+        sides.into_iter().filter(|n| full(n) && self.is_steep(*n, slopes)).min_by_key(|n| n.y)
+    }
+
+    /// How many more layers can come to lie on top of a column by sliding there. They fill it up to what's beside it, and
+    /// the rest is blown away: there are no towers.
+    fn slid_room(&self, p: IVec3, slopes: &Slopes) -> i32 {
+        let surface = |p: IVec3| {
+            let (under, height) = self.slope_at(p.x, p.z, slopes);
+            4 * height + self.snow_on(under)
+        };
+        if self.over_edge(p, slopes).is_some() {
+            return 0;
+        }
+        let beside = AROUND.map(|side| surface(p + side)).into_iter().max().expect("four");
+        let most = if self.is_steep(p, slopes) { STICKS } else { MAX_COVER as i32 };
+        (most - self.snow_on(p)).min(beside - surface(p))
+    }
+
     /// Where a layer that slid down here ends up: it spreads, rather than make a tower.
-    fn spread(&self, mut p: IVec3) -> IVec3 {
+    fn spread(&self, mut p: IVec3, slopes: &Slopes) -> IVec3 {
         let column = |p: IVec3| {
-            let top = IVec3::new(p.x, self.highest(p.x, p.z), p.z);
-            let under = self.under_snow(top);
+            let (under, _) = self.slope_at(p.x, p.z, slopes);
             let lower = if self.at(under) == Some(Block::Slab) { i32::from(LOWER_STEP) } else { 0 };
             (under.y * 8 - lower + self.snow_on(under), under)
         };

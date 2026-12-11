@@ -159,9 +159,9 @@ impl Paths {
                     }
                 }
             }
-            // Bring down what they stand on, or dig down to them.
+            // Bring down what they stand on, or what that hangs on to, or dig down to them.
             for from in [to - IVec3::Y, to + IVec3::Y] {
-                let in_column = by_column && goals.iter().any(|g| (to.x, to.z) == (g.x, g.z));
+                let in_column = by_column && goals.iter().any(|g| (to.x - g.x).abs() + (to.z - g.z).abs() <= 1);
                 let in_a_jump = (1..=UP).any(|down| solid(from - IVec3::Y * down));
                 let ways = from.y > to.y || solid(from) || in_a_jump;
                 if in_column && ways && cost(from).is_some() {

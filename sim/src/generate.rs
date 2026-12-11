@@ -750,18 +750,34 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     Some(Tree { x, y, z, height, species })
 }
 
+impl Species {
+    /// How much of the top of one is only leaves.
+    pub(crate) fn tip(self) -> i32 {
+        match self {
+            Species::Spruce => 2,
+            Species::Pine | Species::Dead => 0,
+            _ => 1,
+        }
+    }
+}
+
 impl Tree {
     /// The same one, as seen from elsewhere around the world.
     pub(crate) fn moved(self, by: glam::IVec2) -> Self {
         Self { x: self.x + by.x, z: self.z + by.y, ..self }
     }
 
+    /// The logs of its trunk.
+    pub(crate) fn trunk(&self) -> impl Iterator<Item = IVec3> {
+        let Self { x, y, z, height, species } = *self;
+        (1..=height - species.tip()).map(move |dy| IVec3::new(x, y + dy, z))
+    }
+
     /// `height` is where the trunk ends, or what hides its end.
     pub(crate) fn put(&self, seed: u32, put: &mut impl FnMut(i32, i32, i32, Block)) {
         let Self { x, y, z, height, species } = *self;
         let top = y + height;
-        // How much of the top is only leaves.
-        let mut tip = 0;
+        let tip = species.tip();
         if let Some(leaves) = species.leaves() {
             // A disk of leaves, as squares of the radius: 0 is one block, 1 a plus, 2 a square and so on.
             // Of those at its edge, some are missing.
@@ -784,7 +800,6 @@ impl Tree {
             match species {
                 Species::Spruce => {
                     // A spire of tiers that droop: each widens downwards, then starts over.
-                    tip = 2;
                     let bulk = place_hash(seed ^ 0xB01, x, z);
                     // In among others, the lower branches die.
                     let skirt = 2 + (bulk >> 8) as i32 % 4;
@@ -805,7 +820,6 @@ impl Tree {
                     }
                 }
                 Species::Birch => {
-                    tip = 1;
                     for (down, squared) in [(-1, 0), (0, 1), (1, 2), (2, 1), (3, 2), (4, 1)] {
                         disk(top - down, squared, 0.5);
                     }
@@ -825,7 +839,6 @@ impl Tree {
                 }
                 Species::Larch => {
                     // Ragged branches, with the trunk showing in between.
-                    tip = 1;
                     disk(top + 1, 0, 0.0);
                     disk(top, 0, 0.0);
                     for down in 1..height - 4 {
@@ -842,7 +855,6 @@ impl Tree {
                 }
                 Species::YoungSpruce => {
                     // A cone, down to the ground.
-                    tip = 1;
                     for down in -1..height {
                         let squared = match down {
                             ..=0 => 0,
@@ -854,20 +866,17 @@ impl Tree {
                 }
                 Species::YoungBirch => {
                     // A wisp of a crown.
-                    tip = 1;
                     for (down, squared) in [(-1, 0), (0, 1), (1, 1), (2, 1)] {
                         disk(top - down, squared, 0.0);
                     }
                 }
                 Species::YoungPine => {
                     // Bushy, but already bare at the bottom.
-                    tip = 1;
                     for (down, squared) in [(-1, 0), (0, 1), (1, 2), (2, 1)] {
                         disk(top - down, squared, 0.0);
                     }
                 }
                 Species::YoungLarch => {
-                    tip = 1;
                     disk(top + 1, 0, 0.0);
                     disk(top, 0, 0.0);
                     for down in 1..height - 1 {
@@ -880,7 +889,6 @@ impl Tree {
                 }
                 Species::BogSpruce => {
                     // A scrawny, ragged spike.
-                    tip = 1;
                     disk(top + 1, 0, 0.0);
                     disk(top, 0, 0.0);
                     for y in y + 2..top {

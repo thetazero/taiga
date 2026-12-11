@@ -89,8 +89,13 @@ impl<'a> View<'a> {
         chunk.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE))
     }
 
+    /// A block as it is, where that's saved.
     fn change(&self, p: IVec3) -> Option<Block> {
-        self.world.changes.get(&ChunkPos::of_block(p.x, p.z))?.get(&p).copied()
+        let pos = ChunkPos::of_block(p.x, p.z);
+        if !(0..HEIGHT).contains(&p.y) || !self.world.changed.contains_key(&pos) {
+            return None;
+        }
+        Some(self.world.known_chunk(pos)?.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)))
     }
 
     fn at(&mut self, p: IVec3) -> Block {
@@ -110,7 +115,8 @@ impl<'a> View<'a> {
     /// Whether the player put this here, rather than an animal, the weather or time.
     fn is_made(&mut self, p: IVec3, block: Block) -> bool {
         let was = self.land(p);
-        block != was && !block.is_wild() && !(block.is_soft_ground() && was.is_ground())
+        let grew = self.world.has_grown(p, block);
+        block != was && !grew && !block.is_wild() && !(block.is_soft_ground() && was.is_ground())
     }
 }
 

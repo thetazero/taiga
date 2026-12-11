@@ -17,7 +17,6 @@ use crate::snow::{MAX_COVER, Past, rate};
 use crate::water::FLOODS;
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
-use std::sync::Arc;
 
 /// Only this many blocks of water mix.
 pub const DEEPEST: i32 = 8;
@@ -318,8 +317,8 @@ impl World {
         let pos = ChunkPos::of_block(p.x, p.z);
         let before = self.at(p);
         let set = |world: &mut Self, p: IVec3, block: Block| {
-            if let Some(chunk) = world.chunks.get_mut(&pos) {
-                Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+            if world.chunks.contains_key(&pos) {
+                world.put(p, block);
                 // It may be at the edge of the chunk, where it hides what's in the next one.
                 world.log_change(p, false);
             }

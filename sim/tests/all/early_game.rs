@@ -158,11 +158,15 @@ fn from_nothing_to_logs() {
     assert_eq!((sim.inventory.count(kind), sim.hands.needs), (0, Some(Item::Hatchet)));
 
     sim.inventory.add(Item::Hatchet, 1);
-    run(&mut sim, 60 * 9, &DIG);
+    sim.collapses = true;
+    while sim.world.at(log).is_some_and(Block::is_log) {
+        run(&mut sim, 1, &DIG);
+    }
+    run(&mut sim, 60 * 5, &IDLE);
     fetch(&mut sim);
-    assert_eq!(sim.inventory.count(kind), of_tree, "the whole tree");
+    assert_eq!(sim.inventory.count(kind), of_tree - 1, "all but the stump");
     let left = find(&sim, Block::is_log).iter().filter(|p| (p.x, p.z) == (log.x, log.z)).count();
-    assert_eq!(left, 0);
+    assert_eq!(left, 1);
     assert!(others > 0 && find(&sim, Block::is_log).len() > 100, "the others still stand");
     assert!(sim.inventory.condition(Item::Hatchet).unwrap() < 1.0);
 }
@@ -300,14 +304,13 @@ fn dead_grass_gives_a_little_fiber() {
 
 /// The first night, without a hatchet.
 #[test]
-fn a_stick_fire_in_a_hut_of_leaves_lasts_a_night() {
+fn a_stick_fire_in_a_hut_of_dirt_lasts_a_night() {
     let mut sim = start();
     sim.time = 18.0 / 24.0 * DAY;
     let feet = sim.player.pos.floor().as_ivec3();
     for (x, y, z) in (-1..4).flat_map(|x| (-1..3).flat_map(move |y| (-1..4).map(move |z| (x, y, z)))) {
         let inside = (0..3).contains(&x) && (0..2).contains(&y) && (0..3).contains(&z);
-        let wall = if y < 0 { Block::Dirt } else { Block::SpruceLeaves };
-        sim.world.set(feet + IVec3::new(x, y, z), if inside { Block::Air } else { wall });
+        sim.world.set(feet + IVec3::new(x, y, z), if inside { Block::Air } else { Block::Dirt });
     }
     let fire = feet + IVec3::new(2, 0, 2);
     sim.world.set(fire, Block::LitCampfire);

@@ -9,7 +9,6 @@ use crate::flowers::flower;
 use crate::noise::{noise_over, place_hash01};
 use crate::{Block, DAY, World};
 use glam::IVec3;
-use std::sync::Arc;
 
 /// How many stages of growth there are.
 pub const STAGES: u8 = 5;
@@ -131,13 +130,10 @@ impl World {
         }
     }
 
-    /// The highest block in a column that isn't a tree's leaves, if it's dirt that something could grow on.
+    /// The highest block in a column that isn't leaves, if it's dirt that something could grow on.
     fn bare_dirt(&self, x: i32, z: i32) -> Option<IVec3> {
         let column = self.chunks.get(&ChunkPos::of_block(x, z))?.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        let shades = |y: &i32| {
-            let block = column[*y as usize];
-            block.is_solid() && (!block.is_leaves() || self.is_placed(IVec3::new(x, *y, z)))
-        };
+        let shades = |y: &i32| column[*y as usize].is_solid() && !column[*y as usize].is_leaves();
         let y = (0..HEIGHT - 1).rev().find(shades)?;
         let above = column[y as usize + 1];
         let free = above == Block::Air || above.is_leaves() || (above.is_plant() && above.snowy_grass().is_none());
@@ -202,7 +198,7 @@ impl World {
             let mut covered = false;
             while y > 0 && chunk.get(x, y, z) != Block::Grass {
                 let block = chunk.get(x, y, z);
-                covered |= block.is_solid() && (!block.is_leaves() || self.is_placed(column + IVec3::Y * y));
+                covered |= block.is_solid() && !block.is_leaves();
                 y -= 1;
             }
             y += 1;
@@ -228,8 +224,8 @@ impl World {
         if grown.is_empty() {
             return;
         }
-        // These aren't changes to save: it would grow the same again.
-        let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
+        // Not a reason to save it: it would grow the same again.
+        let chunk = self.chunk_mut(pos).expect("it's loaded");
         for (x, y, z, block) in grown {
             chunk.set(x, y, z, block);
         }
@@ -273,16 +269,8 @@ impl World {
     /// The top of tall grass goes when what's under it does.
     pub(crate) fn drop_grass_top(&mut self, p: IVec3) {
         let above = p + IVec3::Y;
-        let pos = ChunkPos::of_block(p.x, p.z);
-        if !self.at(p).is_some_and(Block::holds_grass_top)
-            && self.at(above).is_some_and(Block::is_grass_top)
-            && let Some(chunk) = self.chunks.get_mut(&pos)
-        {
-            // If it stood on snow, it was saved.
-            if let Some(saved) = self.changes.get_mut(&pos).and_then(|c| c.get_mut(&above)) {
-                *saved = Block::Air;
-            }
-            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), above.y, p.z.rem_euclid(SIZE), Block::Air);
+        if !self.at(p).is_some_and(Block::holds_grass_top) && self.at(above).is_some_and(Block::is_grass_top) {
+            self.put(above, Block::Air);
         }
     }
 }

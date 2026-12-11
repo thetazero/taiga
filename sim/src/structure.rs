@@ -25,6 +25,8 @@ pub(crate) const LAYER: f32 = 0.1;
 const UPRIGHT: f32 = 60.0;
 /// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
 pub const REACH: i32 = 11;
+/// The same for leaves, which are weak: what's left of a tree doesn't hang on to the next.
+const LEAVES_REACH: f32 = 3.0;
 /// How often to have loads settle, at most. Only what's about to fall anyway takes that long.
 const SWEEPS: u32 = 300;
 /// How much farther than needed to go each time, to get there sooner.
@@ -93,7 +95,14 @@ impl Block {
     /// How well it holds on to another that's beside it. Nothing else holds on to leaves and loose snow.
     fn grip(self, other: Block) -> f32 {
         let slips = |is: fn(Block) -> bool| is(other) && !is(self);
-        if slips(Block::is_leaves) || slips(|b| b == Block::Snow) { 0.0 } else { self.bearing().map_or(0.0, |b| b.1) }
+        // Nor does a trunk that was cut hang on to a bank beside it.
+        let is_trunk = self.is_log() && self.axis() == IVec3::Y;
+        let cut = is_trunk && (other.is_ground() || other.snow().is_some() || other.is_plant());
+        if cut || slips(Block::is_leaves) || slips(|b| b == Block::Snow) {
+            0.0
+        } else {
+            self.bearing().map_or(0.0, |b| b.1)
+        }
     }
 
     /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.
@@ -219,6 +228,11 @@ impl<'a> Frame<'a> {
             let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
             match (start, block.bearing()) {
                 (None, Some(_)) => start = Some(y),
+                // It's gnawed to a point, so nothing rests on it.
+                (Some(bottom), bears) if column[y as usize - 1] == Block::Stump => {
+                    add(bottom, y - 1, bottom == 0);
+                    start = bears.map(|_| y);
+                }
                 (Some(bottom), None) if !buried() => {
                     // Ice floats.
                     let floats = bottom > 0 && column[bottom as usize].is_any_ice() && {
@@ -298,6 +312,7 @@ impl<'a> Frame<'a> {
 
     /// Find how far each run is from the ground.
     fn find_ground(&mut self) {
+        let leaves: Vec<_> = self.runs.iter().map(|r| self.cells(r).all(|(_, b)| b.is_leaves())).collect();
         // What each could hold up.
         let mut above: Vec<Vec<(usize, f32)>> = vec![Vec::new(); self.runs.len()];
         for (i, run) in self.runs.iter().enumerate() {
@@ -310,7 +325,8 @@ impl<'a> Frame<'a> {
         while let Some(i) = queue.pop_front() {
             for &(next, lever) in &above[i] {
                 let reach = self.runs[i].reach + lever;
-                if reach < self.runs[next].reach - 0.001 {
+                let holds = reach <= LEAVES_REACH || !leaves[next];
+                if holds && reach < self.runs[next].reach - 0.001 {
                     self.runs[next].reach = reach;
                     queue.push_back(next);
                 }
@@ -558,7 +574,8 @@ impl World {
 
     /// Something changed, so others may fall.
     pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
-        if before.and_then(Block::bearing) != after.bearing() {
+        let is_stump = |b: Block| b == Block::Stump;
+        if before.and_then(Block::bearing) != after.bearing() || before.is_some_and(is_stump) != is_stump(after) {
             self.disturbed.insert(ChunkPos::of_block(p.x, p.z));
         }
     }
@@ -729,10 +746,6 @@ impl Sim {
 
     fn let_fall(&mut self, p: IVec3) {
         let Some(block) = self.world.at(p).filter(|b| b.bearing().is_some()) else { return };
-        if let Some(tree) = self.world.tree_at(p) {
-            self.fell(&tree);
-            return;
-        }
         self.crash(block, p);
         if let Some((layers, _)) = block.snow() {
             self.world.set(p, Block::Air);

@@ -31,8 +31,6 @@ const DIG_SOUND: f32 = 0.25;
 const BREAK_SOUND: f32 = 0.1;
 /// Seconds that a swing of the arm takes: one to each sound of digging.
 const SWING: f32 = DIG_SOUND;
-/// Seconds to chop through a tree, per block of its height.
-const FELL_TIME: f32 = 0.3;
 /// How much flour dough takes, for one flatbread. A grain gives one.
 const FLOUR_PER_DOUGH: u32 = 2;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
@@ -494,8 +492,8 @@ impl Sim {
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
         let (by_hand, tool) = dig_time(if buried > 0 { Block::Snow1 } else { block });
-        let tree = self.world.tree_at(pos);
-        let fells = tree.as_ref().filter(|_| buried == 0);
+        // A notch shows in what stands upright.
+        let notches = buried == 0 && block.is_log() && block.axis() == IVec3::Y;
         let with = tool.and_then(|(tool, time)| {
             let held = self.inventory.held().filter(|held| held.tool() == Some(tool))?;
             Some((held, time))
@@ -503,8 +501,8 @@ impl Sim {
         // Changing tools starts over, or else the last blow with another would save the wear.
         let tool_in_hand = with.map(|t| t.0);
         if self.hands.digging != Some(pos) || self.hands.with != tool_in_hand {
-            // Trees stay as they were left.
-            let notch = self.world.notch(pos).filter(|_| fells.is_some());
+            // They stay as they were left.
+            let notch = self.world.notch(pos).filter(|_| notches);
             (self.hands.digging, self.hands.progress) = (Some(pos), notch.map_or(0.0, |n| n.progress));
             self.hands.with = tool_in_hand;
         }
@@ -514,11 +512,10 @@ impl Sim {
         let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
         let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
         let stays = is_full_chest || (is_full && sled.is_none() && boat.is_none());
-        let time = match (with, fells) {
+        let time = match with {
             _ if stays => f32::INFINITY,
-            (Some((held, _)), Some(tree)) => FELL_TIME * tree.height as f32 / held.speed(),
-            (Some((held, time)), None) => time / held.speed(),
-            (None, _) => by_hand,
+            Some((held, time)) => time / held.speed(),
+            None => by_hand,
         };
         if time.is_infinite() && !stays {
             self.hands.needs = tool.and_then(|t| t.0.of_stone());
@@ -530,16 +527,13 @@ impl Sim {
             self.block_noise(Sound::Dig, sounds_like, pos);
         }
         self.hands.progress += TICK / time;
-        if with.is_some() && fells.is_some() {
+        if with.is_some() && notches {
             let side = self.side_of(target);
             self.world.chop(pos, side, self.hands.progress.min(1.0));
         }
         if self.hands.progress >= 1.0 {
             (self.hands.digging, self.hands.progress) = (None, 0.0);
-            let mut uses = 1;
-            if let Some(tree) = fells {
-                uses = self.fell(tree);
-            } else if let Some(sled) = sled {
+            if let Some(sled) = sled {
                 self.load_sled(sled, pos);
                 self.hands.lifted = true;
             } else if let Some(room) = boat {
@@ -551,13 +545,8 @@ impl Sim {
                 self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
                 self.world.bury(pos, buried - 1);
                 // So that it's drawn anew, and saved.
-                if tree.is_some() {
-                    // But it's still the tree that grew there.
-                    self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
-                    self.world.log_change(pos, false);
-                } else {
-                    self.world.set(pos, block);
-                }
+                self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
+                self.world.log_change(pos, false);
                 if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
                     self.world.set(pos + IVec3::Y, Block::Air);
                 }
@@ -566,7 +555,7 @@ impl Sim {
                 self.break_block(pos, block);
             }
             if let Some((tool, _)) = with {
-                self.inventory.wear(tool, uses);
+                self.inventory.wear(tool, 1);
             }
         }
     }
@@ -1108,18 +1097,11 @@ impl Sim {
             let on_step = self.world.at(p).is_some_and(Block::has_step);
             room && (on_step || self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
         });
-        if let Some(p) = around
-            && let Some(block) = self.world.at(p)
-        {
+        if let Some(p) = around {
             if self.inventory.take(Item::Block(Block::Snow1), 1) {
                 self.world.bury(p, self.world.buried(p) + 1);
-                if self.world.tree_at(p).is_some() {
-                    // Still the tree that grew there.
-                    self.world.keep_changes(ChunkPos::of_block(p.x, p.z));
-                    self.world.log_change(p, false);
-                } else {
-                    self.world.set(p, block);
-                }
+                self.world.keep_changes(ChunkPos::of_block(p.x, p.z));
+                self.world.log_change(p, false);
                 self.block_noise(Sound::Place, Block::Snow1, p);
             }
             return;

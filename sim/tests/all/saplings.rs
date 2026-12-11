@@ -179,7 +179,8 @@ fn shade_keeps_saplings_small() {
     for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
         sim.world.set(shaded + IVec3::new(x, 9, z), Block::SpruceLeaves);
     }
-    for (x, z) in [(-4, -4), (-4, 4), (4, -4), (4, 4)] {
+    let posts = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x * 2, z * 2)));
+    for (x, z) in posts.filter(|p| *p != (0, 0)) {
         (-3..=9).for_each(|y| sim.world.set(shaded + IVec3::new(x, y, z), Block::SpruceLog));
     }
     let sim = later(&sim, 3.0);
@@ -247,14 +248,16 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
             sim.player.pos = Vec3::new(g.x as f32 - 1.5, y, g.z as f32 + 0.5);
             (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
             tick(&mut sim, 1, &Input { dig: true, walk: Vec2::ZERO, ..Default::default() });
-            if !sim.falling_trees.is_empty() {
+            if sim.falling_blocks.iter().any(|f| f.block.is_log()) {
                 break;
             }
             assert!(i < 1499, "{sapling:?} {stage:?}");
         }
         tick(&mut sim, 400, &Input::default());
-        assert!(!sim.world.at(g + IVec3::Y).unwrap().is_log());
-        assert_eq!(sim.stage_at(g.x, g.z), None);
+        assert!(sim.world.at(g + IVec3::Y).unwrap().is_log(), "the stump stays");
+        assert!((3..20).all(|y| !sim.world.at(g + IVec3::Y * y).unwrap().is_log()));
+        sim.world.set(g + IVec3::Y, Block::Air);
+        sim.world.set(g + IVec3::Y * 2, Block::Air);
         let count = sim.drops.iter().filter(|d| d.item == Item::Block(log)).map(|d| d.batch.count).sum::<u32>();
         assert!(count + sim.inventory.count(Item::Block(log)) >= 2, "{sapling:?} {stage:?}");
     }

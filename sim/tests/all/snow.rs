@@ -835,3 +835,21 @@ fn plants_deep_in_snow_are_built_over() {
         assert_eq!(sim.inventory.count(Item::Block(Block::Planks)), u32::from(buried < 8));
     }
 }
+
+/// As much as off a roof.
+#[test]
+fn steep_hills_shed() {
+    for block in [Block::Dirt, Block::Stone, Block::Planks] {
+        let (mut sim, middle) = flat();
+        for (x, z) in (-5i32..=5).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+            (0..6 - x.abs()).for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), block));
+        }
+        snow(&mut sim, 8.0);
+        for x in -4i32..=4 {
+            let deep = depth(&sim, middle + IVec3::new(x, 6 - x.abs(), 0));
+            assert!(deep <= 3, "{block:?} {x}: {deep}");
+        }
+        let below: u32 = (6..10).map(|x| depth(&sim, middle + IVec3::X * x) + depth(&sim, middle - IVec3::X * x)).sum();
+        assert!(below > 8 * 9 + 8, "{block:?} {below}");
+    }
+}

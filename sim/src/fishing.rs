@@ -74,7 +74,6 @@ impl Sound {
     /// How far off it scares fish, in blocks.
     pub(crate) fn scares_fish(self) -> f32 {
         match self {
-            Sound::TreeFalls => 20.0,
             Sound::Break(_) | Sound::Land(_) => 10.0,
             Sound::Dig(_) | Sound::Place(_) | Sound::Door => 8.0,
             // Cast right at it.

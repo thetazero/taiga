@@ -79,6 +79,20 @@ impl Chunk {
         ((x * SIZE + z) * HEIGHT + y) as usize
     }
 
+    /// Where the block is that's so far into `blocks`.
+    pub(crate) fn cell(pos: ChunkPos, i: usize) -> glam::IVec3 {
+        let i = i as i32;
+        glam::IVec3::new(pos.x * SIZE + i / HEIGHT / SIZE, i % HEIGHT, pos.z * SIZE + i / HEIGHT % SIZE)
+    }
+
+    pub(crate) fn lakes(&self) -> &[u16] {
+        &self.lakes
+    }
+
+    pub(crate) fn set_lakes(&mut self, lakes: [u16; SIZE as usize]) {
+        self.lakes = lakes;
+    }
+
     /// Coordinates are relative to the chunk.
     pub fn get(&self, x: i32, y: i32, z: i32) -> Block {
         self.blocks[Self::index(x, y, z)]

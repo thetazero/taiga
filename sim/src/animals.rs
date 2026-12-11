@@ -25,7 +25,6 @@ use crate::species::Food;
 use crate::young::Life;
 use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
-use std::collections::VecDeque;
 use std::sync::Arc;
 
 pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
@@ -1514,9 +1513,8 @@ impl Sim {
         if after >= 1.0 {
             self.animals.chewed.remove(&p);
             self.animals.until_paths = 0;
-            let above = self.world.break_block(p);
+            self.world.break_block(p);
             self.fires.remove(&p);
-            self.world.topple(above);
         }
     }
 
@@ -1577,7 +1575,6 @@ impl Sim {
             for (p, plant) in self.world.forage.left_behind.drain(..) {
                 ecology.count_eaten(p, plant);
             }
-            self.note_what_was_built();
             let Animals { all, ecology, .. } = &mut self.animals;
             let before = ecology.time.unwrap_or(self.time);
             ecology.advance(player, self.time, hunted);
@@ -1708,63 +1705,19 @@ impl World {
         let y = (ground + 1..ground + 8).find(|&y| free(y) && free(y + 1))?;
         let on = self.block(x, y - 1, z)?;
         let under = IVec3::new(x, y - 1, z);
-        let built = self.is_placed(under) && !self.is_ground(under);
-        let natural = on.is_solid() && !on.is_leaves() && !on.is_log() && !built;
+        let natural = on.is_snow() || on.is_ice() || on.is_dug_out() || self.is_ground(under);
         let height = self.standing_height(x, y, z);
         natural.then(|| Vec3::new(x as f32 + 0.5, y as f32 + height, z as f32 + 0.5))
     }
 
-    /// Remove a block, and what lay on it. Returns the cell above.
-    fn break_block(&mut self, p: IVec3) -> IVec3 {
+    /// Remove a block, and what lay on it.
+    fn break_block(&mut self, p: IVec3) {
         self.set(p, self.left_without(p));
-        let above = p + IVec3::Y;
-        let mut lying = above;
+        let mut lying = p + IVec3::Y;
         // Grass can be two blocks high.
         while self.at(lying).is_some_and(|b| b.is_plant() || b.is_thin_snow()) {
             self.set(lying, Block::Air);
             lying += IVec3::Y;
-        }
-        above
-    }
-
-    /// Let what was built from here up come down by a block, if too little is left under it.
-    fn topple(&mut self, start: IVec3) {
-        const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
-        // Anything bigger is sturdy.
-        const MOST: usize = 64;
-        // How many blocks each one on the ground holds up.
-        const CARRIES: usize = 5;
-        if !self.is_placed(start) {
-            return;
-        }
-        let mut seen = HashSet::from_iter([start]);
-        let mut queue = VecDeque::from([start]);
-        while let Some(p) = queue.pop_front() {
-            for next in SIDES.map(|side| p + side) {
-                if next.y >= start.y && self.is_placed(next) && seen.insert(next) {
-                    queue.push_back(next);
-                }
-            }
-            if seen.len() > MOST {
-                return;
-            }
-        }
-        let stands = |p: &IVec3| {
-            let below = *p - IVec3::Y;
-            !seen.contains(&below) && self.at(below).is_none_or(Block::is_solid)
-        };
-        if seen.iter().filter(|p| stands(p)).count() * CARRIES >= seen.len() {
-            return;
-        }
-        let mut falling: Vec<_> = seen.into_iter().collect();
-        falling.sort_by_key(|p| p.y);
-        for p in falling {
-            let block = self.at(p).unwrap_or_default();
-            // What's already on the ground is crushed.
-            if !self.at(p - IVec3::Y).is_none_or(Block::is_solid) {
-                self.set(p - IVec3::Y, block);
-            }
-            self.set(p, Block::Air);
         }
     }
 }
