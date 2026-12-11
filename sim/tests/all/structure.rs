@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, ChunkPos, Input, Item, Sim};
+use taiga_sim::animals::Kind;
+use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Sim};
 
 fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
@@ -299,4 +300,87 @@ fn even_roofs_are_stressed_evenly() {
             }
         }
     }
+}
+
+#[test]
+fn whatever_is_solid_stops_what_falls() {
+    for floor in [Block::Slab, Block::Mill, Block::IceLayer1, Block::SpruceLeaves, Block::PackedSnow] {
+        let (mut sim, middle) = flat(Block::Dirt);
+        for (x, y) in [-1, 1].into_iter().flat_map(|x| (0..3).map(move |y| (x, y))) {
+            sim.world.set(middle + IVec3::new(x, y, 0), Block::Planks);
+        }
+        sim.world.set(middle + IVec3::Y * 2, floor);
+        sim.world.set(middle + IVec3::Y * 9, Block::Stone);
+        run(&mut sim, 4);
+        assert_eq!(sim.world.at(middle + IVec3::Y * 3), Some(Block::Stone), "{floor:?}");
+    }
+}
+
+/// A beam of this, with something on it, that's far too heavy.
+fn overload(beam: Block, long: i32, load: impl Fn(&mut Sim, IVec3)) {
+    let (mut sim, middle) = flat(Block::Dirt);
+    for y in 0..4 {
+        sim.world.set(middle + IVec3::Y * y, Block::Planks);
+    }
+    for x in 1..=long {
+        sim.world.set(middle + IVec3::new(x, 3, 0), beam);
+    }
+    load(&mut sim, middle + IVec3::new(long, 4, 0));
+    run(&mut sim, 40);
+    assert!(sim.creaks.is_empty(), "the rest holds");
+    assert_ne!(sim.world.at(middle + IVec3::new(long, 3, 0)), Some(beam));
+}
+
+#[test]
+fn bushes_in_snow_come_down_with_the_ground() {
+    overload(Block::Dirt, 5, |sim, tip| {
+        for x in 0..5 {
+            sim.world.set(tip - IVec3::X * x, Block::Shrub);
+        }
+        sim.world.add_snow(14.0);
+    });
+}
+
+#[test]
+fn heaps_break_through() {
+    overload(Block::Planks, 6, |sim, tip| {
+        for y in 0..4 {
+            sim.world.set(tip + IVec3::Y * y, Block::Dirt);
+        }
+    });
+}
+
+#[test]
+fn what_falls_goes_through_snow() {
+    for snow in [Block::Snow2, Block::Packed6, Block::Snow] {
+        let (mut sim, middle) = flat(Block::Dirt);
+        sim.world.set(middle, snow);
+        sim.world.set(middle + IVec3::Y * 9, Block::Stone);
+        run(&mut sim, 4);
+        assert_eq!(sim.world.at(middle), Some(Block::Stone), "{snow:?}");
+        assert_eq!(sim.world.at(middle + IVec3::Y), Some(Block::Air), "{snow:?}");
+    }
+}
+
+#[test]
+fn falling_blocks_hurt_animals() {
+    let lost = |block: Block, height: i32| {
+        let (mut sim, middle) = flat(Block::Dirt);
+        // It can't walk off.
+        for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            for y in 0..2 {
+                sim.world.set(middle + IVec3::new(x, y, z), Block::Dirt);
+            }
+        }
+        sim.animals.all.push(Animal::at(Kind::Bear, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+        sim.world.set(middle + IVec3::Y * height, block);
+        for _ in 0..180 {
+            sim.tick(&Input::default());
+        }
+        Kind::Bear.health() - sim.animals.all[0].health
+    };
+    let planks = lost(Block::Planks, 5);
+    assert!(planks > 1.0 && planks < 25.0, "once: {planks}");
+    assert!(lost(Block::Stone, 5) > planks);
+    assert!(lost(Block::Planks, 12) > planks);
 }

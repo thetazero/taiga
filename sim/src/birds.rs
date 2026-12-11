@@ -1,11 +1,12 @@
 //! Birds: they fly up into trees, to sleep and from whatever scares them, and come down to eat. On cold nights,
 //! grouse sleep under the snow. Jays warn of danger.
 
-use crate::animals::{Animal, FEARS_WOLF, Kind, RESTLESS, Random};
+use crate::animals::{Animal, Kind, RESTLESS, Random};
 use crate::body::GAP;
 use crate::chunk::SIZE;
 use crate::climate::winteriness;
 use crate::hands::march;
+use crate::senses::Creature;
 use crate::{ChunkPos, Material, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
@@ -339,8 +340,7 @@ impl Sim {
         true
     }
 
-    /// `noise` is how far off birds that are awake hear the player.
-    pub(crate) fn tick_bird(&mut self, bird: &mut Animal, noise: f32, wolves: &[Vec3]) {
+    pub(crate) fn tick_bird(&mut self, bird: &mut Animal, threats: &[Creature]) {
         if let Some(flight) = bird.flight {
             return bird.fly(&self.world, flight);
         }
@@ -353,30 +353,30 @@ impl Sim {
             return bird.step(&self.world, Vec3::ZERO, false);
         }
         let aloft = self.world.is_aloft(bird.pos);
-        let hears = bird.hears();
         let under_snow = self.world.is_under_snow(bird);
-        let (fears_wolf, fears_player) = match under_snow {
-            true => (BURSTS, BURSTS),
-            false => (FEARS_WOLF * hears, noise * hears * bird.kind.wary()),
+        let threat = match under_snow {
+            true => bird.nearest(threats, |c| c.pos.distance(bird.pos) < BURSTS),
+            false => bird.hears_any(threats, bird.hears()),
         };
-        let wolf = wolves.iter().copied().find(|w| !aloft && w.distance(bird.pos) < fears_wolf);
-        let player = self.player.pos;
+        if let Some(threat) = threat {
+            bird.flees_from = threat.pos;
+        }
         // A warning only makes those on the ground fly up.
         if aloft && bird.warned_of.take().is_some() {
             (bird.asleep, bird.fear) = (false, 0.0);
         }
-        let heard = bird.fear > 0.0 || player.distance(bird.pos) < fears_player;
-        if let Some(from) = wolf.or(bird.warned_of).or(heard.then_some(player))
+        let scared = bird.fear > 0.0 || threat.is_some();
+        let seen = threat.map(|t| t.pos);
+        if let Some(from) = seen.or(bird.warned_of).or(scared.then_some(bird.flees_from))
             && self.take_off(bird, Some(from), true)
         {
             return;
         }
         let tired = bird.food > RESTLESS && bird.kind.sleeps(self.hour(), bird.habit);
-        if !under_snow && wolf.is_none() && !heard && self.tick_nesting(bird, tired) {
+        if !under_snow && !scared && self.tick_nesting(bird, tired) {
             return;
         }
         if tired {
-            let scared = wolf.is_some() || heard;
             if under_snow && !scared {
                 // Without getting out of it.
                 bird.previous_pos = bird.pos;
@@ -393,7 +393,7 @@ impl Sim {
                 return;
             }
             // Here, then.
-            return self.tick_prey(bird, noise, wolves);
+            return self.tick_prey(bird, threats);
         }
         if bird.kind == Kind::Songbird {
             self.sing(bird, aloft);
@@ -427,7 +427,7 @@ impl Sim {
             bird.asleep = false;
             bird.step(&self.world, Vec3::ZERO, false);
         } else {
-            self.tick_prey(bird, noise, wolves);
+            self.tick_prey(bird, threats);
         }
     }
 
@@ -440,7 +440,7 @@ impl Sim {
             return;
         }
         let every = SONG_EVERY.0 + (SONG_EVERY.1 - SONG_EVERY.0) * winter;
-        if self.animals.voices.next() < TICK / every {
+        if self.animals.voices.next() < TICK / every && !self.is_hushed(bird) {
             bird.until_voice = SONG_GAP;
             self.make_noise(Sound::Song, bird.pos + Vec3::Y * 0.3);
         }
@@ -458,7 +458,9 @@ impl Sim {
         };
         if bird.until_voice <= 0.0 {
             bird.until_voice = self.animals.voices.between(least, most);
-            self.make_noise(sound, bird.pos);
+            if !self.is_hushed(bird) {
+                self.make_noise(sound, bird.pos);
+            }
         }
     }
 

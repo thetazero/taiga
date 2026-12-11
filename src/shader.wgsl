@@ -65,7 +65,7 @@ struct Globals {
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var texture_sampler: sampler;
-// How cloudy it is, how thick snow or rain is, how hard it's storming, and how dark the clouds are, each 0 to 1.
+// How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1.
 @group(0) @binding(3) var weather: texture_2d<f32>;
 @group(0) @binding(4) var weather_sampler: sampler;
 // How much snow lies on open ground, 0 to 1, at four heights; then, in the second half, how thick ice is on water of
@@ -159,7 +159,7 @@ fn snow_veil(from_eye: vec3f) -> f32 {
     for (var i = 1; i <= 10; i++) {
         let end = f32(i * i) / 100.0;
         let there = weather_at(globals.eye.xz + from_eye.xz * (start + end) * 0.5);
-        thickness += (end - start) * (0.009 * there.y + 0.035 * there.z);
+        thickness += (end - start) * (0.009 * there.y + 0.14 * there.z);
         start = end;
     }
     return 1.0 - exp(-thickness * (length(from_eye) - indoor_length(from_eye)));

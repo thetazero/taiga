@@ -88,10 +88,9 @@ fn trees_only_grow_in_spring_and_summer() {
     let (sim, all) = planted();
     let mut sim = later(&sim, 1.0);
     let ages = |sim: &Sim| {
-        let save = sim.save();
-        let mut ages: Vec<_> = save.lines().filter(|l| l.starts_with("tree ")).map(String::from).collect();
-        ages.sort();
-        ages
+        let chunks = sim.save().chunks;
+        let growing = chunks.iter().flat_map(|(pos, chunk)| chunk.growing.iter().map(move |g| (*pos, g.clone())));
+        growing.collect::<Vec<_>>()
     };
     sim.time = YEAR * 1.0 + AUTUMN + 0.1 * DAY;
     let autumn = later(&sim, 0.0);
@@ -155,14 +154,17 @@ fn a_clearing_grows_back() {
 /// Without anyone felling trees, woods hardly change.
 #[test]
 fn woods_hold_themselves_in_check() {
-    let count = |sim: &Sim| sim.save().lines().filter(|l| l.starts_with("tree ")).count();
+    let count = |sim: &Sim| sim.save().chunks.values().map(|chunk| chunk.growing.len()).sum::<usize>();
     let sim = start();
     // As if they had been seen when the world was new.
     let chunks = taiga_sim::ChunkPos::containing(sim.player.pos).within(5);
-    let seen: String = chunks.iter().map(|pos| format!("\ntended {} {} 0", pos.x, pos.z)).collect();
     let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.time += 3.0 * YEAR;
-    let mut sim = common::load(&sim.save().replace("\nend", &format!("{seen}\nend")), 5).unwrap();
+    let mut save = sim.save();
+    for pos in chunks {
+        save.chunks.entry((pos.x, pos.z)).or_default().tended = Some(0);
+    }
+    let mut sim = common::load(&save, 5).unwrap();
     sim.animals.spawning = false;
     settle(&mut sim);
     println!("{} trees grew in 80 chunks", count(&sim));

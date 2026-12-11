@@ -421,7 +421,7 @@ impl World {
         }
         let pos = ChunkPos::of_block(to.x, to.z);
         self.keep_changes(pos);
-        self.waters.entry(pos).or_default().resize((SIZE * SIZE) as usize, Water::default());
+        self.waters.or_default(pos).resize((SIZE * SIZE) as usize, Water::default());
         let Some(water) = self.water_at(to) else { return };
         *water = Water { top: 0.0, ice: water.ice + f32::from(layers) / 8.0, ..*water };
         let water = *water;

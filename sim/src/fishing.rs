@@ -216,7 +216,7 @@ impl Sim {
             self.inventory.add_food(item, batch);
         }
         if line.caught {
-            self.inventory.wear(Item::FishingRod, 1);
+            self.wear_tool(Item::FishingRod, 1);
         }
     }
 

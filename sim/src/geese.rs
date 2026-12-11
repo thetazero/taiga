@@ -1,10 +1,11 @@
 //! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring.
 
-use crate::animals::{Animal, FEARS_WOLF, Kind, RESTLESS};
+use crate::animals::{Animal, Kind, RESTLESS};
 use crate::birds::Flight;
 use crate::climate::{YEAR, latitude};
 use crate::ecology::Roamer;
 use crate::noise::place_hash01;
+use crate::senses::Creature;
 use crate::{DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::BTreeMap;
@@ -191,20 +192,18 @@ impl World {
 }
 
 impl Sim {
-    /// `noise` is how far off prey hears the player, and `others` is where geese are.
-    pub(crate) fn tick_goose(&mut self, goose: &mut Animal, noise: f32, wolves: &[Vec3], others: &[Vec3]) {
+    /// `others` is where geese are.
+    pub(crate) fn tick_goose(&mut self, goose: &mut Animal, threats: &[Creature], others: &[Vec3]) {
         if let Some(flight) = goose.flight {
             return goose.fly(&self.world, flight);
         }
-        let hears = goose.hears();
-        let player = self.player.pos;
-        let wolf = wolves.iter().copied().find(|w| w.distance(goose.pos) < FEARS_WOLF * hears);
-        let heard = player.distance(goose.pos) < noise * hears * goose.kind.wary();
-        if wolf.is_some() || heard {
+        let threat = goose.hears_any(threats, goose.hears());
+        if let Some(threat) = threat {
+            goose.flees_from = threat.pos;
             goose.fear = goose.fear.max(2.0);
         }
         goose.fear -= TICK;
-        if heard || goose.fear <= 0.0 {
+        if threat.is_some() || goose.fear <= 0.0 {
             goose.warned_of = None;
         }
         goose.until_flight -= TICK;
@@ -212,7 +211,7 @@ impl Sim {
         let random = &mut self.animals.random;
         if goose.fear > 0.0 {
             goose.asleep = false;
-            let from = wolf.or(goose.warned_of).unwrap_or(player);
+            let from = goose.warned_of.unwrap_or(goose.flees_from);
             if goose.until_flight <= 0.0 && !goose.is_chick() {
                 goose.until_flight = 3.0;
                 let water = self.world.water_to_land_on(goose.pos, from, || random.next());
@@ -261,7 +260,9 @@ impl Sim {
         goose.step(&self.world, wanted, true);
         if calls {
             goose.until_voice = self.animals.voices.between(CALLS.0, CALLS.1);
-            self.make_noise(Sound::Honk, goose.pos);
+            if !self.is_hushed(goose) {
+                self.make_noise(Sound::Honk, goose.pos);
+            }
         }
     }
 
