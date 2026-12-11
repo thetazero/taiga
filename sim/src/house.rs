@@ -824,15 +824,14 @@ mod tests {
         let land = format!("land 1\nchunk 0 0\n{}", column.repeat((SIZE * SIZE) as usize));
         let land = Arc::new(Land::parse(&land).unwrap());
         assert_eq!(land.unknown.len(), 1);
-        let mut save = made::sim(1, 2).save();
-        save = save.replace("\nend", "\nblock 3 61 3 planks\nblock 4 61 3 plonks\nend");
-        let (mut sim, unclear) = Sim::load_old(&save, 2, Some(land.clone())).unwrap();
+        let save = "taiga 1\nseed 1\nplayer 0 70 0 0 0\nblock 3 61 3 planks\nblock 4 61 3 plonks\nend\n";
+        let (mut sim, unclear) = Sim::load_old(save, 2, Some(land.clone())).unwrap();
         assert_eq!(unclear, ["block 4 61 3 plonks"]);
         sim.world.prepare(0, 0);
         assert_eq!(sim.world.block(3, 60, 3), Some(Block::Dirt));
         let built = sim.built();
         assert_eq!((built.len(), built[0].min), (1, IVec3::new(3, 61, 3)));
-        assert!(Sim::load(&save, 2).is_err());
-        assert!(Sim::load_old(&made::sim(2, 2).save(), 2, Some(land)).is_err());
+        assert!(Sim::load_old("taiga 1\nseed 2\nend\n", 2, Some(land.clone())).is_err());
+        assert!(Sim::load_old("taiga 1\nseed 1\n", 2, Some(land)).is_err(), "it's incomplete");
     }
 }

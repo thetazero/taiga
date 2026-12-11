@@ -438,21 +438,56 @@ fn storms_give_warning() {
     assert!(storms > 80, "{storms}");
 }
 
-/// You can walk out of most storms, or see them from where it's clear.
-#[test]
-fn storms_have_edges() {
-    let (mut storms, mut escapes) = (0, 0);
-    for (seed, time) in years() {
-        let weather = Weather::new(seed, time);
-        let storm = |x: f32, z: f32| weather.at(Vec3::new(x, 60.0, z)).storm;
-        if storm(0.0, 0.0) > 0.9 {
-            storms += 1;
-            let around = (0..16).map(|i| (i as f32 / 16.0 * std::f32::consts::TAU).sin_cos());
-            escapes += u32::from(around.into_iter().any(|(x, z)| storm(x * 800.0, z * 800.0) < 0.1));
+/// The storms of a winter: when each starts and ends, in days, and how cold it gets.
+fn storms(seed: u32) -> Vec<(f64, f64, f32)> {
+    let here = Vec3::new(37.0, 60.0, 21.0);
+    let mut storms: Vec<(f64, f64, f32)> = Vec::new();
+    for time in (0..(YEAR / 5.0) as u32).map(|i| f64::from(i) * 5.0) {
+        let weather = Weather::new(seed, time).at(here);
+        if weather.storm > 0.5 {
+            let day = time / DAY;
+            match storms.last_mut() {
+                // A lull is still the same storm.
+                Some(last) if day - last.1 < 0.25 => *last = (last.0, day, last.2.min(weather.temperature)),
+                _ => storms.push((day, day, weather.temperature)),
+            }
         }
     }
-    println!("{escapes} of {storms}");
-    assert!(escapes * 2 > storms, "{escapes} of {storms}");
+    storms
+}
+
+/// To see what they're like: `cargo test -p taiga-sim storms_differ -- --nocapture`.
+#[test]
+fn storms_differ_in_strength() {
+    let all: Vec<_> = (0..40).flat_map(storms).collect();
+    for seed in 0..4 {
+        println!("Seed {seed}");
+        for (start, end, coldest) in storms(seed) {
+            println!("| {start:.1} | {:.1} | {coldest:.0} |", (end - start) * 24.0);
+        }
+    }
+    let (strong, rest): (Vec<&(f64, f64, f32)>, Vec<_>) = all.iter().partition(|s| s.2 < -46.0);
+    println!("{} reach -49°C", all.iter().filter(|s| s.2 < -49.0).count());
+    let mild = rest.iter().filter(|s: &&&(f64, f64, f32)| s.2 > -32.0).count();
+    let length = |storms: &[&(f64, f64, f32)]| storms.iter().map(|s| s.1 - s.0).sum::<f64>() / storms.len() as f64;
+    let (strong_length, length) = (length(&strong), length(&rest));
+    let coldest = all.iter().map(|s| s.2).fold(0.0, f32::min);
+    let count = all.len();
+    println!("{} of {count}, {mild} mild, {strong_length} {length} days, {coldest}", strong.len());
+    assert!((0.1..0.23).contains(&(strong.len() as f32 / count as f32)));
+    assert!(mild * 2 > count);
+    assert!(strong_length > 1.5 * length);
+    assert!((-53.0..-49.0).contains(&coldest));
+}
+
+/// They make it colder by as much everywhere.
+#[test]
+fn storms_are_worse_in_the_north() {
+    for (seed, time) in years() {
+        let weather = Weather::new(seed, time);
+        let [here, north] = [0.0, -8000.0].map(|z| weather.typical(z));
+        assert!((here.temperature - north.temperature - 18.0).abs() < 0.01);
+    }
 }
 
 /// When it first snows in the lowlands.
@@ -492,6 +527,29 @@ fn storms_do_not_put_out_fires() {
     sim.fires.insert(open, 900.0);
     run(&mut sim, 1.0);
     assert!([fire, open].iter().all(|f| sim.fires.contains_key(f)));
+}
+
+/// The worst storm of a winter, at its worst.
+fn worst_storm(sim: &taiga_sim::Sim) -> f64 {
+    let at = |time: f64| Weather::new(sim.world.seed(), time).at(sim.player.pos).temperature;
+    let times = (0..((SPRING - WINTER) / 10.0) as u32).map(|i| WINTER + f64::from(i) * 10.0);
+    times.min_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap()
+}
+
+/// Outside is deadly, but a house with two fires in it isn't.
+#[test]
+fn the_worst_storms_can_be_waited_out() {
+    let (mut sim, feet) = flat(WINTER);
+    sim.time = worst_storm(&sim);
+    assert!(sim.weather().outdoors(sim.player.pos) < -46.0);
+    run(&mut sim, 20.0);
+    let outside = sim.warming();
+    assert!(outside < -1.5, "{outside}");
+    let fire = house(&mut sim, feet, Block::Planks, Block::Planks) + IVec3::X;
+    sim.world.set(fire, Block::LitCampfire);
+    sim.fires.insert(fire, 900.0);
+    run(&mut sim, 120.0);
+    assert!(sim.warming() > 0.0, "{}", sim.heat.felt());
 }
 
 #[test]
@@ -536,11 +594,11 @@ fn dying_changes_only_the_player() {
     sim.vitals.health = 0.0;
     sim.tick(&Input::default());
     let saved = |sim: &Sim| {
-        let player = ["player", "falling", "vitals", "dead"];
-        let mut lines: Vec<_> = sim.save().lines().map(String::from).collect();
-        lines.retain(|l| !player.iter().any(|p| l.starts_with(p)));
-        lines.sort();
-        lines
+        let mut save = sim.save();
+        let state = &mut save.state;
+        (state.pos, state.yaw, state.pitch, state.falling) = (Vec3::ZERO, 0.0, 0.0, 0.0);
+        (state.health, state.warmth, state.food, state.death) = (0.0, 0.0, 0.0, None);
+        save.lines()
     };
     let before = saved(&sim);
     sim.respawn();

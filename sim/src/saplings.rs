@@ -242,11 +242,6 @@ impl World {
         self.growing.get(&ChunkPos::of_block(x, z))?.iter().find(|g| g.column() == (x, z))
     }
 
-    /// All the trees that aren't as they were generated.
-    pub(crate) fn growing(&self) -> impl Iterator<Item = &Growing> {
-        self.growing.values().flatten()
-    }
-
     /// The tree in a column, if it isn't as it was generated and more than a sapling.
     pub(crate) fn grown_tree_in(&self, x: i32, z: i32) -> Option<Tree> {
         self.growing_in(x, z)?.tree(&self.land)
@@ -313,7 +308,7 @@ impl World {
         if growing.stage != Stage::Sapling {
             self.unsurveyed.insert(ChunkPos::of_block(x, z));
         }
-        self.growing.entry(ChunkPos::of_block(x, z)).or_default().push(growing);
+        self.growing.or_default(ChunkPos::of_block(x, z)).push(growing);
     }
 
     /// It's gone.
@@ -382,7 +377,7 @@ impl World {
     pub(crate) fn tend(&mut self, pos: ChunkPos) {
         let now = steps(self.time);
         // Where nothing ever was, it starts now.
-        let from = *self.tended.entry(pos).or_insert(now);
+        let from = *self.tended.or_insert(pos, now);
         for step in from + 1..=now {
             self.sprout(pos, step);
             self.notice_young(pos);
@@ -397,7 +392,8 @@ impl World {
     pub(crate) fn tend_some(&mut self) {
         let now = steps(self.time);
         let due = |(pos, at): &(&ChunkPos, &i64)| **at < now && self.is_snowed(**pos) && self.is_surrounded(**pos);
-        if let Some((&pos, _)) = self.tended.iter().find(due) {
+        let next = self.tended.iter().find(due).map(|(&pos, _)| pos);
+        if let Some(pos) = next {
             self.tend(pos);
         }
     }
@@ -470,7 +466,7 @@ impl World {
         let ground = foot - IVec3::Y;
         if let Some(species) = self.at(ground).and_then(|on| Species::of_sapling(sapling, on)) {
             self.add_growing(Growing { ground, species, stage: Stage::Sapling, age: 0.0 });
-            self.tended.entry(ChunkPos::of_block(foot.x, foot.z)).or_insert(steps(self.time));
+            self.tended.or_insert(ChunkPos::of_block(foot.x, foot.z), steps(self.time));
         }
     }
 
@@ -604,7 +600,7 @@ impl Sim {
         self.world.prepare(x, z);
         let now = steps(self.time);
         for pos in ChunkPos::of_block(x, z).within(2) {
-            self.world.tended.entry(pos).or_insert(now);
+            self.world.tended.or_insert(pos, now);
         }
         let mut trees = self.world.trees_around(x, z, reach);
         trees.extend(self.world.tree_in(x, z).filter(|t| self.world.stands(t)));

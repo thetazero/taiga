@@ -5,6 +5,7 @@ use crate::Block;
 use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::latitude;
+use crate::copper;
 use crate::lakes::{self, Basin};
 use crate::noise::{fractal_over, noise_over, place_hash, place_hash01, smoothstep};
 use crate::rivers::{self, Tier};
@@ -425,6 +426,11 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 };
                 chunk.set(x, y, z, block);
             }
+            for y in copper::ore(seed, ox + x, oz + z, top) {
+                if chunk.get(x, y, z) == Block::Stone {
+                    chunk.set(x, y, z, Block::CopperOre);
+                }
+            }
             let level = level(seed, ox + x, oz + z);
             chunk.set_level(x, z, level);
             for y in top + 1..=level {
@@ -449,7 +455,10 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 continue;
             }
             let (floor, lying) = caves::floor(seed, x, z);
-            chunk.set(cx, hollow.floor - 1, cz, floor);
+            // Where that's rock, so it was before.
+            if floor != Block::Stone || !chunk.get(cx, hollow.floor - 1, cz).is_ore() {
+                chunk.set(cx, hollow.floor - 1, cz, floor);
+            }
             if let Some(lying) = lying {
                 chunk.set(cx, hollow.floor, cz, lying);
             }
@@ -547,6 +556,18 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
     };
     match ground {
         _ if chance < berries(seed, x, z, ground) => Some(Block::BerryBush),
+        Block::Gravel
+        | Block::Grass
+        | Block::Needles
+        | Block::Moss
+        | Block::Lichen
+        | Block::Mud
+        | Block::Stone
+        | Block::CopperOre
+            if place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) =>
+        {
+            Some(Block::CopperNugget)
+        }
         _ if wooded && (0.06..0.068).contains(&chance) => Some(Block::Mushroom),
         Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::Mud | Block::Stone if chance > 0.99 => {
