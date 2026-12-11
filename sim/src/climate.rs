@@ -162,7 +162,7 @@ pub fn bareness(time: f64, z: f32) -> f32 {
 #[derive(Clone, Copy, Debug)]
 pub struct Weather {
     seed: u32,
-    time: f64,
+    pub(crate) time: f64,
     /// The average temperature, and how far it is from that at noon or at night.
     mean: f32,
     swing: f32,
@@ -181,7 +181,7 @@ pub struct Local {
     pub temperature: f32,
     /// How overcast it is, 0 to 1. It clouds over before anything falls.
     pub clouds: f32,
-    /// How hard the wind blows: 1 in the mildest storms, up to `STRONGEST_WIND`. It rises before a storm.
+    /// How hard the wind blows, on average over gusts (see `wind.rs`): 1 in the mildest storms, up to `STRONGEST_WIND`. It rises before a storm.
     pub wind: f32,
     /// How hard it's raining or snowing, 0 to 1.
     pub precipitation: f32,

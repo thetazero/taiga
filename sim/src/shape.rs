@@ -483,6 +483,21 @@ impl Hung {
         self.place(leaf(a), leaf(b))
     }
 
+    /// Which way its latch is from its hinges, when it's closed.
+    pub(crate) fn to_latch(&self) -> Vec3 {
+        self.along.as_vec3() * if self.mirrored { -1.0 } else { 1.0 }
+    }
+
+    /// Whether a leaf that swings shut turns from z to x, rather than from x to z.
+    pub(crate) fn turns_to_x(&self) -> bool {
+        (self.along == IVec3::X) != self.mirrored
+    }
+
+    /// Where the hinges are.
+    pub(crate) fn hinge(&self) -> Vec3 {
+        self.place_on_leaf(Vec3::ZERO, Vec3::ZERO).min
+    }
+
     /// How far from its frame's edges of the cell the leaf begins and ends, up.
     pub fn bottom_and_top(&self) -> (f32, f32) {
         (if self.is_top { 0.0 } else { 0.03 }, if self.has_top { 1.0 } else { 0.91 })

@@ -49,6 +49,8 @@ pub(crate) const ICE_CONDUCTIVITY: f32 = 2.2;
 /// The heat that a hole lets through per degree of difference. Each lets through that again for every other, as
 /// there's a draft.
 const HOLE: f32 = 4.0;
+/// How much more that is in wind of 1.
+const WIND_DRAFT: f32 = 1.0;
 /// The temperature deep in the ground.
 const GROUND: f32 = 1.0;
 /// Seconds between sweeps over the blocks.
@@ -403,7 +405,9 @@ impl Room {
         }
         let draft = HOLE * self.holes.len() as f32;
         for &(p, side) in &self.holes {
-            heat += draft * SWEEP * weather.outdoors((p + side).as_vec3());
+            let outside = (p + side).as_vec3();
+            let draft = draft * (1.0 + WIND_DRAFT * weather.blowing(outside));
+            heat += draft * SWEEP * weather.outdoors(outside);
             loss += draft * SWEEP;
         }
         self.temperature = heat / loss;
@@ -414,7 +418,7 @@ pub(crate) const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::N
 
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
 /// hole in it. Trees in the forest aren't walls.
-fn is_indoors(world: &World, p: IVec3) -> bool {
+pub(crate) fn is_indoors(world: &World, p: IVec3) -> bool {
     let is_wall = |p| {
         let Some(block) = world.at(p) else { return false };
         material(block).is_some() && (!(block.is_log() || block.is_leaves()) || world.is_placed(p))

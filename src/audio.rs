@@ -1,17 +1,23 @@
 //! Plays what there is to hear in the sim, if there's something to play it on.
 
-use crate::mixer::{FIRES, Message, Mixer, Play, Scene, WATERS};
+use crate::SEED;
+use crate::mixer::{FIRES, GAPS, Message, Mixer, Play, Scene, WATERS};
 use crate::sounds::{Library, RATE, Random, VARIANTS, loudness};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use glam::{IVec3, Vec3};
+use std::ops::Range;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use taiga_sim::{Sim, Sound};
+use taiga_sim::{Block, Input, Sim, Sound, TICK, climate};
 
 /// How many messages may wait. If nothing plays them anymore, more are dropped.
 const MESSAGES: usize = 256;
 /// Fires farther than this aren't heard.
 const FIRE_REACH: f32 = 16.0;
+/// Nor gaps in walls.
+const GAP_REACH: f32 = 14.0;
+/// How far to each side gusts are heard from, in blocks.
+const GUST_APART: f32 = 10.0;
 /// Ticks between looking for running water.
 const WATER_TICKS: u32 = 20;
 
@@ -65,7 +71,7 @@ fn noises(sim: &Sim, library: &Library, random: &mut Random) -> Vec<Play> {
             plays.push(Play {
                 samples: library.get(noise.sound, random.between(0.0, 100.0) as usize),
                 at: noise.at,
-                gain: gain * random.between(0.85, 1.0),
+                gain: gain * noise.loud * random.between(0.85, 1.0),
                 reach,
                 pitch: random.between(0.93, 1.07),
             });
@@ -91,7 +97,40 @@ fn scene(sim: &Sim, volume: f32) -> Scene {
     let weather = sim.weather().at(sim.player.pos);
     let (wind, rain, under_roof) = (weather.wind, weather.rain, sim.is_under_roof());
     let indoors = sim.heat.room().is_some();
-    Scene { ears, yaw: sim.player.yaw, wind, indoors, rain, under_roof, fires, volume, ..Scene::default() }
+    let (sin, cos) = sim.player.yaw.sin_cos();
+    let right = Vec3::new(cos, 0.0, sin) * GUST_APART;
+    let gust = [-right, right].map(|side| sim.weather().gust_part(ears + side));
+    let gaps = gaps(sim, ears);
+    Scene { ears, yaw: sim.player.yaw, wind, gust, gaps, indoors, rain, under_roof, fires, volume, ..Scene::default() }
+}
+
+/// The gaps in the walls of rooms that the wind whistles in. What's next to each other is one gap: the bigger it is, the
+/// lower it sounds, and the less.
+fn gaps(sim: &Sim, ears: Vec3) -> [Option<(IVec3, f32, f32)>; GAPS] {
+    let weather = sim.weather();
+    let mut found = Vec::new();
+    for room in sim.heat.rooms() {
+        let mut left: Vec<_> = room.holes.iter().map(|&(p, side)| p + side).collect();
+        while let Some(first) = left.pop() {
+            let mut gap = vec![first];
+            let mut i = 0;
+            while i < gap.len() {
+                let here = gap[i];
+                gap.extend(left.extract_if(.., |p| (*p - here).abs().element_sum() <= 1));
+                i += 1;
+            }
+            let nearest = gap.iter().copied().min_by(|&a, &b| distance(a, ears).total_cmp(&distance(b, ears)));
+            let at = nearest.unwrap_or(first);
+            let (wide, blowing) = ((gap.len() as f32).sqrt(), weather.blowing(at.as_vec3()));
+            // It takes some wind.
+            let loud = ((blowing - 0.25) / 1.75).clamp(0.0, 1.0) / wide;
+            if loud > 0.0 && distance(at, ears) < GAP_REACH {
+                found.push((at, loud, (0.7 + 0.35 * blowing.min(2.5)) / wide));
+            }
+        }
+    }
+    found.sort_by(|a, b| distance(a.0, ears).total_cmp(&distance(b.0, ears)));
+    std::array::from_fn(|i| found.get(i).copied())
 }
 
 fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String> {
@@ -100,7 +139,7 @@ fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String
     let (sender, receiver) = sync_channel(MESSAGES);
     let format = config.sample_format();
     let config: StreamConfig = config.into();
-    let mixer = Mixer::new(config.sample_rate as f32, library.fire.clone(), library.water.clone());
+    let mixer = Mixer::new(config.sample_rate as f32, library.fire.clone(), library.water.clone(), library.gap.clone());
     let stream = match format {
         SampleFormat::F32 => start::<f32>(&device, config, mixer, receiver),
         SampleFormat::F64 => start::<f64>(&device, config, mixer, receiver),
@@ -147,7 +186,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     let library = Library::new();
     let save = |name: &str, scene: Scene, seconds: f32, plays: Vec<Play>| {
-        let mut mixer = Mixer::new(RATE, library.fire.clone(), library.water.clone());
+        let mut mixer = Mixer::new(RATE, library.fire.clone(), library.water.clone(), library.gap.clone());
         mixer.tell(Message::Scene(scene));
         // Let the wind settle.
         (0..RATE as usize * 4).for_each(|_| _ = mixer.frame());
@@ -174,12 +213,70 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     waters[0] = Some((IVec3::new(0, -1, -2), 1.0));
     save("scene-water", Scene { waters, ..calm }, 12.0, vec![])?;
     save("scene-calm", calm, 10.0, vec![])?;
-    save("scene-storm", Scene { wind: 1.0, ..calm }, 15.0, vec![])?;
-    save("scene-storm-indoors", Scene { wind: 1.0, indoors: true, ..calm }, 15.0, vec![])?;
-    save("scene-worst-storm", Scene { wind: 2.0, ..calm }, 15.0, vec![])?;
     save("scene-rain", Scene { rain: 1.0, ..calm }, 10.0, vec![])?;
     save("scene-rain-indoors", Scene { rain: 1.0, under_roof: true, ..calm }, 10.0, vec![])?;
-    save("scene-fire", Scene { fires, ..calm }, 12.0, vec![])
+    save("scene-fire", Scene { fires, ..calm }, 12.0, vec![])?;
+    for (strength, wind) in [("mild", 0.9..1.2), ("worst", 1.8..9.0)] {
+        for indoors in [false, true] {
+            let place = if indoors { "indoors" } else { "outdoors" };
+            let frames = storm(&library, wind.clone(), indoors);
+            std::fs::write(format!("{folder}/storm-{strength}-{place}.wav"), wav(&frames))?;
+        }
+    }
+    Ok(())
+}
+
+/// How long storms are listened to, in seconds.
+const STORM: f32 = 40.0;
+
+/// What's heard in a storm in the forest, with wind about this strong. There's a house: with an open door as heard from
+/// outdoors; or from inside, with a closed one, and a hole in the roof for smoke.
+fn storm(library: &Library, wind: Range<f32>, indoors: bool) -> Vec<[f32; 2]> {
+    let mut sim = Sim::new(SEED, 4);
+    let here = sim.player.pos;
+    let mut times = (0..).map(|i| climate::WINTER + f64::from(i) * 20.0).take_while(|&t| t < climate::SPRING);
+    let blows = |t: f64| wind.contains(&taiga_sim::Weather::new(SEED, t).at(here).wind);
+    // For as long as it's listened to.
+    sim.time = times.find(|&t| [0.0, 30.0, 60.0].iter().all(|s| blows(t + s))).expect("there are such storms");
+    sim.animals.spawning = false;
+    let calmly = |sim: &mut Sim| {
+        sim.vitals = taiga_sim::Vitals::default();
+        sim.tick(&Input::default());
+    };
+    while !sim.world.is_settled() {
+        calmly(&mut sim);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let floor = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+    for (x, y, z) in (0..6 * 5 * 6).map(|i| (i / 30, i / 6 % 5, i % 6)) {
+        let is_inside = (1..5).contains(&x) && (1..4).contains(&y) && (1..5).contains(&z);
+        sim.world.set(floor + IVec3::new(x - 2, y, z - 2), if is_inside { Block::Air } else { Block::Planks });
+    }
+    let door = floor + IVec3::new(-2, 1, 0);
+    let halves = if indoors { [Block::Door, Block::DoorTop] } else { [Block::OpenDoor, Block::OpenDoorTop] };
+    sim.world.set(door, halves[0]);
+    sim.world.set(door + IVec3::Y, halves[1]);
+    if indoors {
+        sim.world.set(floor + IVec3::new(2, 4, 2), Block::Air);
+        let fire = floor + IVec3::new(2, 1, 2);
+        sim.world.set(fire, Block::LitCampfire);
+        sim.fires.insert(fire, 300.0);
+        sim.player.pos = (floor + IVec3::Y).as_vec3() + Vec3::new(0.5, 0.01, 0.5);
+    } else {
+        sim.player.pos = sim.world.prepare(door.x - 7, door.z + 3);
+    }
+    let mut mixer = Mixer::new(RATE, library.fire.clone(), library.water.clone(), library.gap.clone());
+    let mut random = Random::new(1);
+    let mut frames = Vec::new();
+    // Everything gets going first.
+    for tick in -(5.0 / TICK) as i32..(STORM / TICK) as i32 {
+        calmly(&mut sim);
+        mixer.tell(Message::Scene(scene(&sim, 1.0)));
+        noises(&sim, library, &mut random).into_iter().for_each(|play| mixer.tell(Message::Play(play)));
+        let heard = (0..(RATE * TICK) as usize).map(|_| mixer.frame());
+        if tick < 0 { heard.for_each(drop) } else { frames.extend(heard) }
+    }
+    frames
 }
 
 fn wav(frames: &[[f32; 2]]) -> Vec<u8> {
