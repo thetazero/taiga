@@ -454,7 +454,7 @@ impl World {
     pub(crate) fn set_fill(&mut self, p: IVec3, fill: Option<u8>) {
         let pos = ChunkPos::of_block(p.x, p.z);
         if let Some(fill) = fill {
-            self.fills.entry(pos).or_default().insert(p, fill);
+            self.fills.or_default(pos).insert(p, fill);
         } else if let Some(fills) = self.fills.get_mut(&pos) {
             fills.remove(&p);
         }

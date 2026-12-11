@@ -28,7 +28,7 @@ struct Globals {
     // How clearly the player's breath shows, in x, and how far along it is, in y;
     // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
     breath: vec4f,
-    // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether the eye is indoors in z; how cloudy it is here in w.
+    // How much leaves have turned, 0 to 1, in x; the texture that does in y; how cloudy it is here in w.
     season: vec4f,
     // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it rains or snows anywhere in it.
     weather_corner: vec4f,
@@ -54,12 +54,18 @@ struct Globals {
     glow: vec4f,
     // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y.
     aurora: vec4f,
+    // Where `sheltered` starts, and from where up to where, from there, there's something in it.
+    shelter_corner: vec4f,
+    shelter_from: vec4f,
+    shelter_to: vec4f,
+    // The cells around the eye that are indoors: a bit for each of 32 along x, then z, then y.
+    sheltered: array<vec4u, 256>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var texture_sampler: sampler;
-// How cloudy it is, how thick snow or rain is, how hard it's storming, and how dark the clouds are, each 0 to 1.
+// How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1.
 @group(0) @binding(3) var weather: texture_2d<f32>;
 @group(0) @binding(4) var weather_sampler: sampler;
 // How much snow lies on open ground, 0 to 1, at four heights; then, in the second half, how thick ice is on water of
@@ -103,22 +109,60 @@ fn ice_at(pos: vec2f) -> vec4f {
     return textureSampleLevel(cover, weather_sampler, uv, 0.0) * vec4f(1.0, 1.0, 1.0, 16.0);
 }
 
+// How many of the blocks between the eye and something are indoors.
+fn indoor_length(from_eye: vec3f) -> f32 {
+    let low = globals.shelter_from.xyz;
+    let high = globals.shelter_to.xyz;
+    let distance = length(from_eye);
+    if low.x == high.x || distance < 0.001 {
+        return 0.0;
+    }
+    let start = globals.eye - globals.shelter_corner.xyz;
+    let direction = from_eye / distance;
+    // Never 0, to divide by.
+    let way = select(vec3f(-1.0), vec3f(1.0), direction >= vec3f(0.0));
+    let inverse = way / max(abs(direction), vec3f(1e-5));
+    let a = (low - start) * inverse;
+    let b = (high - start) * inverse;
+    let enters = min(a, b);
+    let leaves = max(a, b);
+    var t = max(max(enters.x, max(enters.y, enters.z)), 0.0);
+    let end = min(min(leaves.x, min(leaves.y, leaves.z)), distance);
+    if t >= end {
+        return 0.0;
+    }
+    var cell = clamp(floor(start + direction * t + way * 1e-4), low, high - 1.0);
+    var indoors = 0.0;
+    // As many as there can be on the way through.
+    for (var i = 0; i < 96 && t < end; i++) {
+        let exits = (cell + max(way, vec3f(0.0)) - start) * inverse;
+        let next = min(exits.x, min(exits.y, exits.z));
+        let at = vec3u(cell);
+        let word = at.y * 32u + at.z;
+        if ((globals.sheltered[word / 4u][word % 4u] >> at.x) & 1u) != 0u {
+            indoors += max(min(next, end) - t, 0.0);
+        }
+        t = max(next, t);
+        cell = clamp(cell + select(vec3f(0.0), way, exits <= vec3f(next)), low, high - 1.0);
+    }
+    return indoors;
+}
+
 // How much falling snow or rain hides of what's this far, 0 to 1.
 fn snow_veil(from_eye: vec3f) -> f32 {
     if globals.weather_corner.w == 0.0 {
         return 0.0;
     }
-    let outside = 1.0 - globals.season.z;
     var thickness = 0.0;
     var start = 0.0;
     // Finer up close.
     for (var i = 1; i <= 10; i++) {
         let end = f32(i * i) / 100.0;
         let there = weather_at(globals.eye.xz + from_eye.xz * (start + end) * 0.5);
-        thickness += (end - start) * (0.009 * there.y + 0.035 * there.z * outside);
+        thickness += (end - start) * (0.009 * there.y + 0.14 * there.z);
         start = end;
     }
-    return 1.0 - exp(-thickness * length(from_eye));
+    return 1.0 - exp(-thickness * (length(from_eye) - indoor_length(from_eye)));
 }
 
 // Pale all around, but dark from outside of it.

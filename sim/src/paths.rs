@@ -134,6 +134,7 @@ pub(crate) enum Aim {
     Tree,
     Prey,
     Player,
+    Foe,
     Perch,
 }
 
@@ -646,6 +647,12 @@ impl Animal {
         reach.is_some_and(|r| r.found.is_some() || r.seen.len() >= MOST)
     }
 
+    /// Whether it would look for a way now, rather than go on with the one it's on or wait.
+    pub(crate) fn looks_again(&self, aim: Aim, ticks: u32) -> bool {
+        let on_it = self.route.as_ref().is_some_and(|r| r.aim == aim && ticks < r.until);
+        !on_it && ticks >= self.looked[aim as usize]
+    }
+
     pub(crate) fn is_under_way(&self, aim: Aim) -> bool {
         self.next_to(aim).is_some()
     }
@@ -672,7 +679,7 @@ impl Sim {
         (through, closer): (Through, bool),
         goals: impl FnOnce() -> HashSet<IVec3>,
     ) -> Option<bool> {
-        let quick = matches!(aim, Aim::Prey | Aim::Player);
+        let quick = matches!(aim, Aim::Prey | Aim::Player | Aim::Foe);
         // Not all at once.
         let apart = (animal.habit * LOOKS_QUICKLY as f32) as u32;
         let until = self.ticks + apart + if quick { LOOKS_QUICKLY } else { LOOKS };
