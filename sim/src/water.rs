@@ -36,10 +36,7 @@ pub const PART: f32 = 0.5;
 const GRAVITY: f32 = 9.0;
 const DRAG: f32 = 0.03;
 const THICK: f32 = 0.01;
-/// What does instead where it comes up out of a big lake on its own momentum, so that it doesn't slosh over the edge of
-/// what it fills.
-const SLOSH: f32 = 2.0;
-/// And anywhere else that it goes uphill on its momentum, so that waves die down.
+/// What does too where it goes uphill on its momentum, so that waves die down.
 const CALMS: f32 = 0.6;
 /// The more, the slower it has to be for that.
 const CALM_AT: f32 = 20.0;
@@ -107,6 +104,8 @@ pub(crate) struct Pool {
     ceiling: i32,
     /// How deep it is. If that's more than there's room for, it's under pressure.
     pub(crate) water: f32,
+    /// The same, evened out over time: waves come and go without changing blocks.
+    evened: f32,
     links: Vec<u32>,
     /// How many of its cells are seen to have water in them, and how full the topmost is.
     cells: i32,
@@ -298,6 +297,7 @@ impl Flow {
                 floor: i32::MAX,
                 ceiling: i32::MAX,
                 water: 0.0,
+                evened: 0.0,
                 links: Vec::new(),
                 cells: 0,
                 fill: 0,
@@ -337,12 +337,14 @@ impl Flow {
                 continue;
             }
             let uphill = speed * (levels[0] - levels[1]) < 0.0;
-            let thick = match from.kind {
-                Kind::Lake if uphill => SLOSH,
-                // Where it's as calm as in a pond: it rushes on over bumps in a river.
-                _ if uphill => CALMS * (1.0 - CALM_AT * speed * speed / (GRAVITY * depth)).max(0.0) + THICK,
-                _ => THICK,
-            };
+            // A big lake stands still, so no wave comes out of it.
+            if uphill && from.kind == Kind::Lake {
+                link.speed = 0.0;
+                continue;
+            }
+            // Where it's as calm as in a pond: it rushes on over bumps in a river.
+            let calms = CALMS * (1.0 - CALM_AT * speed * speed / (GRAVITY * depth)).max(0.0);
+            let thick = if uphill { calms + THICK } else { THICK };
             let speed = speed / (1.0 + STEP * (thick + DRAG * speed.abs() / depth));
             let depth = depth.min(DEEP);
             // As fast as waves go, like water that runs over an edge.
@@ -385,6 +387,7 @@ impl Flow {
         }
         for pool in pools.iter_mut() {
             pool.leaves = 0.0;
+            pool.evened += (pool.water - pool.evened) * EVENS_LEVEL;
             if pool.kind == Kind::Free && pool.water < SEEN && pool.through < 0.004 {
                 pool.water = (pool.water - SOAKS * STEP).max(0.0);
             }
@@ -406,6 +409,8 @@ impl Flow {
 
 /// How much of what's evened out over time is that of the last step.
 const EVENS: f32 = 0.08;
+/// And of how high it stands, as it's seen.
+const EVENS_LEVEL: f32 = 0.04;
 
 /// What's in any of these ranges, each once.
 fn merged(mut ranges: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
@@ -789,6 +794,7 @@ impl World {
                 floor,
                 ceiling: y,
                 water,
+                evened: water,
                 links: Vec::new(),
                 cells,
                 fill: (fill * 16.0) as u8,
@@ -854,6 +860,7 @@ impl World {
                     self.set_fill(IVec3::new(p.x, y, p.z), None);
                     self.set(IVec3::new(p.x, y, p.z), Block::Air);
                 }
+                self.show(pool);
             }
         }
         for &i in &here {
@@ -900,7 +907,7 @@ impl World {
             return;
         }
         let at = |y: i32| IVec3::new(pool.column.x, y, pool.column.y);
-        let water = pool.water.min(pool.room());
+        let water = pool.evened.min(pool.room());
         let full = water.floor() as i32;
         let part = water - full as f32;
         let mut cells = full + i32::from(part >= if pool.cells > full { STILL_SEEN } else { SEEN });
