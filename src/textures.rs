@@ -472,6 +472,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Fence | Block::Gate | Block::OpenGate => Planks,
         Block::Crate | Block::Rack | Block::Chest => Planks,
+        Block::Cast => Clay,
         _ if block.is_cut() => Planks,
         _ if block.is_door() => Door,
         _ if block.bed().is_some() => Blanket,

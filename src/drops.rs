@@ -2,9 +2,9 @@
 
 use crate::bow;
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_box};
+use crate::mesh::{Lit, Vertex};
 use crate::models::Model;
-use crate::{spear, textures};
+use crate::spear;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::noise::hash01;
@@ -17,8 +17,6 @@ pub const BLOCK: f32 = 0.28;
 const PICTURE: f32 = 0.5;
 /// How deep a spear or an arrow sticks in the ground.
 const STUCK: f32 = 0.15;
-/// How high a puddle of metal is.
-const PUDDLE: f32 = 0.06;
 /// How much farther than its length the tip of one that flies has to be to be drawn.
 const JUST_THROWN: f32 = 0.5;
 
@@ -61,19 +59,6 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: 
         let tip = if drop.flying { pos } else { pos + way * STUCK };
         let turn = Quat::from_rotation_arc(Vec3::Y, way);
         bow::paint_arrow(out, lit, |p| tip + turn * p);
-        return;
-    }
-    if drop.is_molten() {
-        let turn = Mat3::from_rotation_y(drop.yaw);
-        // More of it is bigger.
-        let wide = (0.2 + 0.03 * drop.batch.count as f32).min(0.4);
-        // A square without its corners. One part is higher, so that they don't flicker where they overlap, and
-        // so are some puddles.
-        let high = PUDDLE + 0.003 * drop.yaw;
-        for (x, z, high) in [(wide, wide * 0.6, high), (wide * 0.6, wide, high - 0.004)] {
-            let (min, max) = (Vec3::new(-x, 0.005, -z), Vec3::new(x, high, z));
-            add_box(out, min, max, textures::MOLTEN, lit, |p| pos + turn * p);
-        }
         return;
     }
     let model = Model::of(drop.item);

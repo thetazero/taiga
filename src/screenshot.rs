@@ -11,6 +11,7 @@ use crate::stress::Stress;
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
+use taiga_sim::food::{Batch, Stored};
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::Placed;
 use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sign, Sim, Stage, TICK, Waypoint};
@@ -88,8 +89,8 @@ pub struct Options {
     flow: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
-    /// Items to lay down somewhere after that: how many of each, and where.
-    lay: Vec<(Item, u32, glam::Vec3)>,
+    /// What to put in crates, racks and casts after that: how many of what, and where those are.
+    store: Vec<(Item, u32, glam::IVec3)>,
     /// The same as `put`, after waiting, and then how many seconds to wait again.
     then_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     then_wait: f32,
@@ -250,14 +251,14 @@ impl Options {
                 "--stress" => options.stress = value.parse().ok()?,
                 "--flow" => options.flow = value.parse().ok()?,
                 "--put" => options.put = boxes(value)?,
-                // Like `copper nugget,3,1.5,2,3.5;stick,1,4,5,6`.
-                "--lay" => {
+                // Like `copper nugget,3,1,2,3;stick,1,4,5,6`.
+                "--store" => {
                     let item = |part: &str| {
                         let [name, count, x, y, z] = part.split(',').collect::<Vec<_>>()[..] else { return None };
-                        let at = glam::Vec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
+                        let at = glam::IVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
                         Some((Item::named(name)?, count.parse().ok()?, at))
                     };
-                    options.lay = value.split(';').map(item).collect::<Option<_>>()?;
+                    options.store = value.split(';').map(item).collect::<Option<_>>()?;
                 }
                 "--then-put" => options.then_put = boxes(value)?,
                 "--away" => options.away = Some(value.parse().ok()?),
@@ -483,8 +484,10 @@ pub fn take(options: &mut Options) {
         }
     }
     put(&mut sim, &options.put);
-    for &(item, count, at) in &options.lay {
-        sim.lay_down(item, count, at);
+    for &(item, count, at) in &options.store {
+        let mut stored = Stored::new(item);
+        stored.pile.add(Batch { rot: 0.0, count });
+        sim.crates.insert(at, stored);
     }
     if let Some(seconds) = options.wait {
         sim.collapses = true;

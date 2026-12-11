@@ -108,6 +108,11 @@ metals! {
 }
 
 impl Metal {
+    /// At how many degrees, if it can be melted yet.
+    pub(crate) fn melts_at(self) -> Option<f32> {
+        (self == Metal::Copper).then_some(1085.0)
+    }
+
     /// The block it's found in. Steel has none, nor nuggets: it's made from iron.
     pub fn ore(self) -> Option<Block> {
         match self {
@@ -173,14 +178,14 @@ impl Item {
         Some(self.tool()?.lasts() << self.tier())
     }
 
-    /// At how many degrees it melts, and what it is once that has cooled.
-    pub(crate) fn melts(self) -> Option<(f32, Self)> {
-        match self {
-            Item::Nugget(Metal::Copper) | Item::Block(Block::CopperOre) | Item::Ingot(Metal::Copper) => {
-                Some((1085.0, Item::Ingot(Metal::Copper)))
-            }
+    /// The metal that it melts into in a cast, if anything gets hot enough for that.
+    pub fn melts_into(self) -> Option<Metal> {
+        let metal = match self {
+            Item::Nugget(metal) => Some(metal),
+            Item::Block(block) => Metal::ALL.into_iter().find(|m| m.ore() == Some(block)),
             _ => None,
-        }
+        };
+        metal.filter(|m| m.melts_at().is_some())
     }
 
     /// What's left of it when it's worn out.
