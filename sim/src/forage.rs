@@ -1,5 +1,6 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees.
 
+use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::ecology::{AREA, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
@@ -104,7 +105,7 @@ pub(crate) struct Forage {
     plants: HashMap<ChunkPos, Vec<Growth>>,
     trees: HashMap<ChunkPos, Vec<Growth>>,
     /// Plants that are missing because they were eaten. Kept like `World::buried`.
-    pub taken: HashMap<ChunkPos, HashSet<IVec3>>,
+    pub taken: ByChunk<HashSet<IVec3>>,
     /// Trees without bark.
     stripped: HashMap<ChunkPos, HashSet<IVec3>>,
     /// What was seen being eaten: whether it's a tree, and `World::grass_age` then.
@@ -140,7 +141,7 @@ impl Forage {
     pub fn unload(&mut self, loaded: impl Fn(&ChunkPos) -> bool, changed: impl Fn(&ChunkPos) -> bool) {
         self.trees.retain(|pos, _| loaded(pos));
         self.stripped.retain(|pos, _| loaded(pos));
-        self.taken.retain(|pos, _| loaded(pos) || changed(pos));
+        self.taken.retain(|pos| loaded(pos) || changed(pos));
         let (left_behind, plants) = (&mut self.left_behind, &self.plants);
         self.bitten.retain(|p, (is_tree, _)| {
             let pos = ChunkPos::of_block(p.x, p.z);
@@ -189,9 +190,8 @@ impl World {
             };
             plants.push(Growth { p, block, rank: rank(p) });
         }
-        let taken = self.forage.taken.entry(pos).or_default();
         // To be looked up while the rest is changed.
-        let before = std::mem::take(taken);
+        let before = self.forage.taken.remove(&pos).unwrap_or_default();
         let mut taken = HashSet::default();
         for growth in &plants {
             let Growth { p, block, .. } = *growth;
@@ -310,7 +310,7 @@ impl World {
             Block::BerryBush => self.replace(p, leftover(block)),
             _ => self.set_snow(p, self.left_without(p)),
         }
-        self.forage.taken.entry(ChunkPos::of_block(p.x, p.z)).or_default().insert(p);
+        self.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
         self.log_change(p, false);
     }
 

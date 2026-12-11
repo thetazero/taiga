@@ -88,7 +88,7 @@ fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     // The wind takes it once nothing's in the way any more, and it's above what's around.
     let rises = way.windows(2).rev().take_while(|w| w[1] - w[0] == IVec3::Y).count();
     let calm = way.len() - 1 - rises.saturating_sub(2);
-    let wind = Vec3::new(0.25, 0.0, 0.06) * (1.0 + 4.0 * sim.storm());
+    let wind = Vec3::new(0.25, 0.0, 0.06) * (1.0 + 4.0 * sim.weather().at(sim.player.pos).wind);
     way.iter().enumerate().map(|(i, &p)| middle(p) + wind * i.saturating_sub(calm) as f32).collect()
 }
 

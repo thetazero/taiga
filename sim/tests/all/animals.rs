@@ -576,6 +576,31 @@ fn under_snow(sim: &Sim) -> usize {
 }
 
 #[test]
+fn animals_are_quiet_in_storms() {
+    let (mut sim, start) = forest();
+    let wind = |sim: &Sim| sim.weather().at(sim.player.pos).wind;
+    for storm in [false, true] {
+        sim.time = 12.5 * DAY;
+        while if storm { wind(&sim) < 1.0 } else { wind(&sim) > 0.1 } {
+            sim.time += DAY;
+        }
+        sim.animals.all.clear();
+        for (i, kind) in [Kind::Deer, Kind::Jay, Kind::Songbird].into_iter().enumerate() {
+            sim.animals.all.push(Animal::at(kind, start + Vec3::new(18.0, 0.0, i as f32 * 3.0)));
+        }
+        sim.animals.all.iter_mut().for_each(|a| a.food = 0.8);
+        let mut heard = 0;
+        for _ in 0..40 * 60 {
+            sim.vitals = Default::default();
+            sim.tick(&Input::default());
+            let calls = |n: &&taiga_sim::Noise| matches!(n.sound, Sound::JayCall | Sound::Song | Sound::Grunt);
+            heard += sim.noises.iter().filter(calls).count();
+        }
+        assert_eq!(heard > 0, !storm, "{heard}");
+    }
+}
+
+#[test]
 fn grouse_sleep_under_deep_snow_on_cold_nights() {
     let (mut sim, start) = forest();
     sim.time = snowy_night(&sim);
@@ -1035,4 +1060,40 @@ fn fat_bears_give_more_meat() {
         sim.inventory.count(RAW_MEAT)
     };
     assert!(meat(1.0) >= 2 * meat(0.2), "{} {}", meat(1.0), meat(0.2));
+}
+
+#[test]
+fn geese_can_be_shot_out_of_a_flock() {
+    let (mut sim, feet) = archer();
+    let there = feet.as_vec3() + Vec3::new(0.5, 1.2, -7.5);
+    sim.add_flock(there, 3, true, None);
+    sim.player.look(0.0, 0.0);
+    hold(&mut sim, 1.2);
+    while sim.drops.iter().any(|d| d.flying) {
+        sim.animals.flocks[0].geese.iter_mut().for_each(|g| g.pos = there);
+        sim.tick(&Input::default());
+    }
+    assert_eq!(sim.animals.flocks[0].geese.len(), 2);
+    assert!(sim.animals.all.len() == 1 && sim.animals.all[0].is_dead());
+}
+
+#[test]
+fn full_animals_leave_crops_alone() {
+    let eats = |food: f32| {
+        let (mut sim, feet) = flat(DAYTIME, Block::Grass);
+        sim.player.pos += Vec3::new(13.0, 0.0, 13.0);
+        let field = feet - IVec3::new(8, 0, 8);
+        sim.world.set(field - IVec3::Y, Block::Soil);
+        sim.world.set(field, Block::Barley1);
+        sim.crops.insert(field, Default::default());
+        let mut deer = Animal::at(Kind::Deer, field.as_vec3() + Vec3::new(4.5, 0.0, 0.5));
+        deer.food = food;
+        sim.animals.all.push(deer);
+        (0..20).any(|_| {
+            wait(&mut sim, 1);
+            sim.world.at(field) == Some(Block::Air)
+        })
+    };
+    assert!(eats(0.5));
+    assert!(!eats(1.0));
 }

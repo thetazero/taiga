@@ -51,9 +51,10 @@ const CALLS: (f32, f32) = (15.0, 60.0);
 const FLEES: (f32, f32) = (16.0, 45.0);
 /// How many places it considers.
 const PLACES: u32 = 50;
-/// How near others are for it to go to them, and how near is near enough.
+/// How near others are for it to go to them, how near is near enough, and how near it comes once it goes.
 const KEEPS_TO: f32 = 30.0;
 const CLOSE: f32 = 6.0;
+const COMES_CLOSE: f32 = 3.5;
 const SWIMS: f32 = 1.0;
 const SWIMS_OFF: f32 = 3.5;
 
@@ -244,9 +245,13 @@ impl Sim {
         let distance = |p: &Vec3| p.xz().distance(goose.pos.xz());
         let near = others.iter().filter(|p| (0.01..KEEPS_TO).contains(&distance(p)));
         let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        let close = if goose.following { COMES_CLOSE } else { CLOSE };
+        let nearest = nearest.filter(|to| distance(to) > close).copied();
+        let follows = goose.follow();
+        goose.following |= nearest.is_some() && !goose.is_young();
         let wanted = match nearest {
-            _ if goose.strayed_from().is_some() => goose.follow().unwrap_or_default(),
-            Some(to) if distance(to) > CLOSE => goose.walk_around(*to - goose.pos, SWIMS),
+            _ if let Some(wanted) = follows => wanted,
+            Some(to) => goose.walk_around(to - goose.pos, SWIMS),
             _ => {
                 let wanted = goose.wander_by_water(&self.world, SWIMS, random);
                 // It rests about a third of the time.
@@ -256,7 +261,9 @@ impl Sim {
         goose.step(&self.world, wanted, true);
         if calls {
             goose.until_voice = self.animals.voices.between(CALLS.0, CALLS.1);
-            self.make_noise(Sound::Honk, goose.pos);
+            if !self.is_hushed(goose) {
+                self.make_noise(Sound::Honk, goose.pos);
+            }
         }
     }
 

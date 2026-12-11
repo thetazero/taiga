@@ -1,4 +1,4 @@
-//! Saving: the player, and what they changed in the world, as lines of text.
+//! Worlds as they were saved before: as lines of text, with the land in another file.
 
 use crate::animals::{Animal, KILLED_BY_BEAR, KILLED_BY_WOLVES, Kind};
 use crate::bees::{Hive, STUNG};
@@ -6,7 +6,6 @@ use crate::boats::{Boat, Dragged, Fitting, Hull, Section, WIDEST};
 use crate::burrows::Burrow;
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::SIZE;
-use crate::climate::YEAR;
 use crate::drops::Drop;
 use crate::ecology::{Eaten, Roamer};
 use crate::food::{Batch, Hung, Stored};
@@ -20,322 +19,23 @@ use crate::sleds::Loaded;
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 use crate::waypoints::Waypoint;
-use crate::young::Life;
-use crate::{Block, ChunkPos, Crop, FallingTree, Land, Notch, Player, Sim, Sled, World, day};
+use crate::{Block, ChunkPos, Crop, Land, Notch, Player, Sim, Sled, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
-use std::fmt::Write;
 use std::sync::Arc;
 
 const VERSION: &str = "taiga 1";
 
 /// The day that a save is on, without loading it.
-pub fn saved_day(save: &str) -> Option<u32> {
+pub fn old_day(save: &str) -> Option<u32> {
     let mut lines = save.lines();
     if lines.next() != Some(VERSION) {
         return None;
     }
-    let time: f64 = lines.find_map(|l| l.strip_prefix("time "))?.parse().ok()?;
-    Some(day(time))
+    Some(crate::day(lines.find_map(|l| l.strip_prefix("time "))?.parse().ok()?))
 }
 
 impl Sim {
-    pub fn save(&self) -> String {
-        let mut out = format!("{VERSION}\nseed {}\ntime {}\n", self.world.seed(), self.time);
-        let (p, v) = (&self.player, &self.vitals);
-        let mut line = |args: std::fmt::Arguments| writeln!(out, "{args}").expect("strings don't fail");
-        line(format_args!("player {} {} {} {} {}", p.pos.x, p.pos.y, p.pos.z, p.yaw, p.pitch));
-        // So that loading doesn't break a fall.
-        if p.velocity.y < 0.0 {
-            line(format_args!("falling {}", p.velocity.y));
-        }
-        if let Some(p) = self.bed {
-            line(format_args!("bed {} {} {}", p.x, p.y, p.z));
-        }
-        for waypoint in &self.waypoints {
-            line(format_args!("waypoint {waypoint}"));
-        }
-        for p in &self.deaths {
-            line(format_args!("died {} {}", p.x, p.y));
-        }
-        line(format_args!("vitals {} {} {}", v.health, v.warmth, v.food));
-        if let Some(death) = self.death {
-            line(format_args!("dead {death}"));
-        }
-        for (i, slot) in self.inventory.slots().iter().enumerate() {
-            if let Some((item, count)) = slot {
-                line(format_args!("slot {i} {count} {}", item.name()));
-            }
-        }
-        for (i, uses) in self.inventory.worn().iter().enumerate().filter(|(_, uses)| **uses > 0) {
-            line(format_args!("worn_slot {i} {uses}"));
-        }
-        // What's on a fishing line too.
-        let on_line = self.line.as_ref().and_then(|line| line.on.as_ref());
-        for (item, b) in self.inventory.spilled().iter().chain(on_line) {
-            line(format_args!("dropped {} {} {} {} {} {}", p.pos.x, p.pos.y, p.pos.z, b.rot, b.count, item.name()));
-        }
-        for (item, b) in self.inventory.old_food() {
-            line(format_args!("old {} {} {}", b.rot, b.count, item.name()));
-        }
-        line(format_args!("selected {}", self.inventory.selected()));
-        for (p, fuel) in &self.fires {
-            line(format_args!("fire {} {} {} {fuel}", p.x, p.y, p.z));
-        }
-        for (p, t) in &self.torches {
-            line(format_args!("torch {} {} {} {} {}", p.x, p.y, p.z, t.left, u8::from(t.lit)));
-        }
-        for (p, c) in &self.crops {
-            let indoors = u8::from(c.indoors);
-            line(format_args!("crop {} {} {} {} {} {indoors}", p.x, p.y, p.z, c.growth, c.chill));
-        }
-        for (p, s) in &self.crates {
-            let (name, room) = (s.item.name(), s.room.map_or("-".into(), |t| t.to_string()));
-            for b in s.pile.batches() {
-                line(format_args!("stored {} {} {} {room} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
-            }
-            for worn in &s.worn {
-                line(format_args!("stored_worn {} {} {} {worn}", p.x, p.y, p.z));
-            }
-            if s.smoked > 0.0 {
-                line(format_args!("smoked {} {} {} {}", p.x, p.y, p.z, s.smoked));
-            }
-            if let Some(hung) = s.hung {
-                let covered = u8::from(hung == Hung::UnderRoof);
-                line(format_args!("hung {} {} {} {} {covered}", p.x, p.y, p.z, s.dried));
-            }
-        }
-        for (p, chest) in &self.chests {
-            let (at, items) = (format!("{} {} {}", p.x, p.y, p.z), &chest.items);
-            for (i, (item, count)) in items.slots().iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
-                line(format_args!("chest_slot {at} {i} {count} {}", item.name()));
-            }
-            for (i, uses) in items.worn().iter().enumerate().filter(|(_, uses)| **uses > 0) {
-                line(format_args!("chest_worn {at} {i} {uses}"));
-            }
-            for (item, b) in items.old_food() {
-                line(format_args!("chest_old {at} {} {} {}", b.rot, b.count, item.name()));
-            }
-            if let Some(room) = chest.room {
-                line(format_args!("chest_room {at} {room}"));
-            }
-        }
-        for s in &self.sleds {
-            let p = s.pos;
-            line(format_args!("sled {} {} {} {} {}", p.x, p.y, p.z, s.yaw, u8::from(s.pulled)));
-            for (i, loaded) in s.crates.iter().enumerate() {
-                let Some(loaded) = loaded else { continue };
-                line(format_args!("sled_crate {i}"));
-                let Some(stored) = &loaded.stored else { continue };
-                let room = stored.room.map_or("-".into(), |t| t.to_string());
-                for b in stored.pile.batches() {
-                    line(format_args!("sled_stored {i} {room} {} {} {}", b.rot, b.count, stored.item.name()));
-                }
-                for worn in &stored.worn {
-                    line(format_args!("sled_worn {i} {worn}"));
-                }
-            }
-        }
-        for b in &self.boats {
-            let (p, dragged) = (b.pos, b.dragged.map_or(0, |d| if d == Dragged::ByBow { 1 } else { 2 }));
-            line(format_args!("boat {} {} {} {} {dragged} {}", p.x, p.y, p.z, b.yaw, b.water));
-            for s in &b.sections {
-                line(format_args!("boat_section {} {}", s.width, s.hull.map_or("-", Hull::name)));
-                for (n, fitting) in s.room.iter().enumerate() {
-                    let loaded = match fitting {
-                        None => continue,
-                        Some(Fitting::Seat) => {
-                            line(format_args!("boat_seat {n}"));
-                            continue;
-                        }
-                        Some(Fitting::Crate(loaded)) => loaded,
-                    };
-                    line(format_args!("boat_crate {n}"));
-                    let Some(stored) = &loaded.stored else { continue };
-                    let room = stored.room.map_or("-".into(), |t| t.to_string());
-                    for b in stored.pile.batches() {
-                        line(format_args!("boat_stored {n} {room} {} {} {}", b.rot, b.count, stored.item.name()));
-                    }
-                    for worn in &stored.worn {
-                        line(format_args!("boat_worn {n} {worn}"));
-                    }
-                }
-            }
-            if let Some((s, n)) = b.rower {
-                line(format_args!("boat_rower {s} {n}"));
-            }
-        }
-        for d in &self.drops {
-            let (p, b, name) = (d.pos, d.batch, d.item.name());
-            line(format_args!("dropped {} {} {} {} {} {name}", p.x, p.y, p.z, b.rot, b.count));
-            if d.age > 0.0 {
-                line(format_args!("dropped_age {}", d.age));
-            }
-            if d.worn > 0 {
-                line(format_args!("dropped_worn {}", d.worn));
-            }
-            if let Some(way) = d.points.filter(|_| !d.flying) {
-                line(format_args!("dropped_points {} {} {}", way.x, way.y, way.z));
-            }
-        }
-        // What trees that are falling will give.
-        for (item, p) in self.falling_trees.iter().flat_map(FallingTree::items) {
-            line(format_args!("dropped {} {} {} 0 1 {}", p.x, p.y, p.z, item.name()));
-        }
-        // And blocks that are.
-        for (f, (item, b)) in self.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f, g))) {
-            // Leaves may give no sticks.
-            if b.count == 0 {
-                continue;
-            }
-            let p = f.middle();
-            line(format_args!("dropped {} {} {} {} {} {}", p.x, p.y, p.z, b.rot, b.count, item.name()));
-        }
-        for (s, temperatures) in self.heat.saved() {
-            line(format_args!("heat {} {} {} {temperatures}", s.x, s.y, s.z));
-        }
-        line(format_args!("winters {}", self.winters));
-        if self.won {
-            line(format_args!("won"));
-        }
-        for a in &self.animals.all {
-            let (p, name) = (a.pos, a.kind.name());
-            let (hibernating, asleep) = (u8::from(a.hibernating), u8::from(a.asleep));
-            let (yaw, health, food) = (a.yaw, a.health, a.food);
-            let Life { age, id, mother } = a.life;
-            line(format_args!(
-                "animal {name} {} {} {} {yaw} {health} {food} {hibernating} {asleep} {age} {id} {mother}",
-                p.x, p.y, p.z
-            ));
-        }
-        let ecology = &self.animals.ecology;
-        for r in &ecology.roamers {
-            let (name, hibernating) = (r.kind.name(), u8::from(r.hibernating));
-            let (Vec2 { x, y: z }, food, health) = (r.pos, r.food, r.health);
-            let Life { age, id, mother } = r.life;
-            line(format_args!("roamer {name} {x} {z} {food} {health} {hibernating} {age} {id} {mother}"));
-        }
-        // Those on their way are there.
-        for flock in &self.animals.flocks {
-            for (at, g) in flock.lands().into_iter().flat_map(|at| flock.geese.iter().map(move |g| (at, g))) {
-                let (name, Life { age, id, mother }) = (g.kind.name(), g.life);
-                let (x, z, food, health) = (at.x, at.y, g.food, g.health);
-                line(format_args!("roamer {name} {x} {z} {food} {health} 0 {age} {id} {mother}"));
-            }
-        }
-        for b in &self.animals.burrows {
-            let way: String = b.way.iter().map(|p| format!(" {} {} {}", p.x, p.y, p.z)).collect();
-            line(format_args!("burrow {}{way}", b.kind.name()));
-            for (p, was) in &b.dug {
-                line(format_args!("dug {} {} {} {}", p.x, p.y, p.z, was.name()));
-            }
-        }
-        for ((x, z), area) in &ecology.areas {
-            let tidbits = area.tidbits.eaten;
-            let [greens, berries, moss] = area.plants;
-            line(format_args!(
-                "area {x} {z} {} {} {} {} {} {} {tidbits}",
-                greens.eaten, area.trees.eaten, area.snow, area.water.eaten, area.shore, berries.eaten
-            ));
-            line(format_args!("moss {x} {z} {}", moss.eaten));
-        }
-        for l in &ecology.lodges.all {
-            let (p, out) = (l.middle, l.out);
-            line(format_args!("lodge {} {} {} {} {} {}", p.x, p.y, p.z, out.x, out.z, l.pile));
-            for tree in &l.felled {
-                line(format_args!("felled {} {}", tree.x, tree.y));
-            }
-        }
-        for n in &ecology.nests {
-            let (kind, built) = (n.kind.name(), u8::from(n.built));
-            let y = n.place.map_or("-".to_string(), |p| p.y.to_string());
-            let eggs: String = n.eggs.iter().map(|laid| format!(" {laid}")).collect();
-            line(format_args!("nest {kind} {} {} {y} {} {built}{eggs}", n.pos.x, n.pos.y, n.mother));
-        }
-        for h in &self.hives {
-            let (p, side, bees, gone) = (h.place, h.side, u8::from(h.bees), u8::from(h.gone));
-            line(format_args!(
-                "hive {} {} {} {} {} {} {bees} {gone} {}",
-                p.x, p.y, p.z, side.x, side.z, h.honey, h.flowers
-            ));
-        }
-        if let Some(time) = ecology.time {
-            line(format_args!("ecology {time}"));
-        }
-        for (p, (is_tree, age)) in &self.world.forage.bitten {
-            line(format_args!("bitten {} {} {} {} {age}", p.x, p.y, p.z, u8::from(*is_tree)));
-        }
-        for (_, taken) in self.world.forage.taken.iter().filter(|(pos, _)| self.world.changes.contains_key(pos)) {
-            for p in taken {
-                line(format_args!("eaten {} {} {} -", p.x, p.y, p.z));
-            }
-        }
-        for g in self.world.growing() {
-            let (p, stage, name) = (g.ground, g.stage as u8, g.species.grown_name());
-            line(format_args!("tree {} {} {} {stage} {} {name}", p.x, p.y, p.z, g.age));
-        }
-        for (pos, step) in &self.world.tended {
-            if self.world.changes.contains_key(pos) || self.world.growing.contains_key(pos) {
-                line(format_args!("tended {} {} {step}", pos.x, pos.z));
-            }
-        }
-        line(format_args!("grass {}", self.world.grass_age));
-        let changed = |p: &IVec3| self.world.changes.contains_key(&ChunkPos::of_block(p.x, p.z));
-        for (p, age) in self.world.cut_grass.iter().filter(|(p, _)| changed(p)) {
-            line(format_args!("cut {} {} {} {age}", p.x, p.y, p.z));
-        }
-        for (p, block) in self.world.changes() {
-            line(format_args!("block {} {} {} {}", p.x, p.y, p.z, block.name()));
-        }
-        for (p, n) in &self.world.notches {
-            line(format_args!("notch {} {} {} {} {} {}", p.x, p.y, p.z, n.side.x, n.side.z, n.progress));
-        }
-        for pos in self.world.changes.keys() {
-            // Where it never was, a year makes up for it.
-            let time = self.world.snowed(*pos).unwrap_or(self.time - YEAR);
-            line(format_args!("caught_up {} {} {time}", pos.x, pos.z));
-        }
-        for (pos, waters) in self.world.waters.iter().filter(|(pos, _)| self.world.changes.contains_key(pos)) {
-            let runs = waters.chunk_by(|a, b| a == b);
-            let runs = runs.map(|run| format!("{},{},{}*{}", run[0].top, run[0].bottom, run[0].ice, run.len()));
-            line(format_args!("waters {} {} {}", pos.x, pos.z, runs.collect::<Vec<_>>().join(" ")));
-        }
-        for (p, ice) in &self.world.melting {
-            line(format_args!("melting {} {} {} {} {}", p.x, p.y, p.z, ice.heat, ice.until));
-        }
-        // After the blocks that it's around.
-        for pos in self.world.changes.keys() {
-            for (p, layers) in self.world.buried.get(pos).into_iter().flatten() {
-                line(format_args!("buried {} {} {} {layers}", p.x, p.y, p.z));
-            }
-        }
-        for pos in self.world.changes.keys() {
-            for (p, fill) in self.world.fills.get(pos).into_iter().flatten() {
-                line(format_args!("fill {} {} {} {fill}", p.x, p.y, p.z));
-            }
-        }
-        for p in &self.world.courses.altered {
-            line(format_args!("altered {} {}", p.x, p.y));
-        }
-        // So that a file that was cut short is noticed.
-        line(format_args!("end"));
-        out
-    }
-
-    pub fn load(save: &str, load_radius: i32) -> Result<Self, String> {
-        Self::load_on(save, load_radius, None)
-    }
-
-    /// The same, with the world's land. Without it, the land is generated anew.
-    pub fn load_on(save: &str, load_radius: i32, land: Option<Arc<Land>>) -> Result<Self, String> {
-        let (sim, unclear) = Self::load_old(save, load_radius, land)?;
-        match unclear.first() {
-            Some(line) => Err(format!("can't make sense of \"{line}\"")),
-            None => Ok(sim),
-        }
-    }
-
-    /// The same for a save of an older version of the game. Also returns what's in it that doesn't
-    /// make sense to this one, and is left out.
+    /// Also returns what's in it that doesn't make sense to this version of the game, and is left out.
     pub fn load_old(save: &str, load_radius: i32, land: Option<Arc<Land>>) -> Result<(Self, Vec<String>), String> {
         let mut lines = save.lines();
         if lines.next() != Some(VERSION) {
@@ -357,29 +57,8 @@ impl Sim {
         if !ended {
             return Err("it's incomplete".into());
         }
-        sim.world.time = sim.time;
-        sim.turn_to_player();
-        sim.clear_cursor();
-        sim.keep_crops_loaded();
-        // First what's been generated. The rest takes longer.
-        let land = sim.world.land.clone();
-        let later = sim.world.unsurveyed.extract_if(|pos| !land.has(*pos)).collect::<Vec<_>>();
-        sim.world.survey(usize::MAX);
-        sim.world.unsurveyed.extend(later);
-        sim.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
-        sim.show_lodges(false);
-        sim.world.forage.shares = sim.animals.ecology.eaten();
-        let p = sim.player.pos;
-        sim.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
+        sim.loaded();
         Ok((sim, unclear))
-    }
-
-    /// How old an animal is, and whose young.
-    fn load_life(&mut self, [age, id, mother]: [f32; 3]) -> Life {
-        let life = Life { age, id: id as u32, mother: mother as u32 };
-        let last = &mut self.animals.ecology.last_id;
-        *last = life.id.max(life.mother).max(*last);
-        life
     }
 
     fn load_line(&mut self, line: &str, ended: &mut bool) -> Option<()> {
@@ -398,6 +77,7 @@ impl Sim {
             let item = Item::named(name)?;
             Some((Batch { rot, count: count.parse().ok().filter(|&n| n > 0)? }, item))
         };
+        let saved = |age, id: f32, mother: f32| super::Life { age, id: id as u32, mother: mother as u32 };
         match kind {
             "time" => self.time = rest.parse().ok()?,
             "player" => {
@@ -438,7 +118,7 @@ impl Sim {
                 let pos = Vec3::new(x, y, z);
                 let mut animal = Animal::at(Kind::named(name)?, pos);
                 (animal.food, animal.hibernating, animal.asleep) = (food, hibernating > 0.0, asleep > 0.0);
-                animal.life = self.load_life([age, id, mother]);
+                animal.life = self.load_life(&saved(age, id, mother));
                 (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (pos, pos, yaw, health);
                 self.animals.all.push(animal);
             }
@@ -446,7 +126,7 @@ impl Sim {
                 let (name, rest) = rest.split_once(' ')?;
                 let [x, z, food, health, hibernating, age, id, mother] = numbers(rest)?[..] else { return None };
                 let (kind, pos, hibernating) = (Kind::named(name)?, Vec2::new(x, z), hibernating > 0.0);
-                let life = self.load_life([age, id, mother]);
+                let life = self.load_life(&saved(age, id, mother));
                 let roamer = Roamer { kind, pos, food, health, hibernating, life, near: None };
                 self.animals.ecology.roamers.push(roamer);
             }
@@ -527,7 +207,7 @@ impl Sim {
             }
             "eaten" => {
                 let (p, _) = place(rest)?;
-                self.world.forage.taken.entry(ChunkPos::of_block(p.x, p.z)).or_default().insert(p);
+                self.world.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
             }
             "tree" => {
                 let (ground, rest) = place(rest)?;
@@ -726,7 +406,15 @@ impl Sim {
             }
             "heat" => {
                 let (s, temperatures) = place(rest)?;
-                return self.heat.restore(s, &temperatures).then_some(());
+                let mut all = Vec::new();
+                for run in temperatures.split(' ') {
+                    let (temperature, count) = run.split_once('*')?;
+                    all.extend(std::iter::repeat_n::<u32>(
+                        temperature.parse().ok()?,
+                        count.parse::<u16>().ok()?.into(),
+                    ));
+                }
+                return self.heat.restore(s, all).then_some(());
             }
             "crop" => {
                 let (p, state) = place(rest)?;
@@ -740,7 +428,7 @@ impl Sim {
             "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
             "cut" => {
                 let (p, age) = place(rest)?;
-                self.world.cut_grass.insert(p, age.parse().ok()?);
+                self.world.note_cut(p, age.parse().ok()?);
             }
             "block" => {
                 let (p, name) = place(rest)?;
