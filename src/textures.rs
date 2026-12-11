@@ -1,7 +1,7 @@
 //! The block textures, painted in code.
 
 use std::sync::OnceLock;
-use taiga_sim::noise::hash01;
+use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::{Block, Cure, Item, Meat, Metal, Tool};
 
 pub const SIZE: usize = 16;
@@ -199,8 +199,8 @@ enum Layer {
 
 use Layer::*;
 
-/// After `LAYERS` come the rest of the pictures of planks, then of clay, then all `Item::meats`, then all `Item::metals`.
-const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 2;
+/// After `LAYERS` come the rest of the pictures of planks, of clay and of copper ore, then all `Item::meats`, then all `Item::metals`.
+const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 3;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools and, but for steel, a nugget.
 pub const LAYER_COUNT: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 2) - 1) as u32;
@@ -212,8 +212,8 @@ pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
     [u | high << 5, v, low]
 }
 
-/// The boards of planks and the cracks in clay run on from block to block, so those have a picture for each of this
-/// many blocks across and down, after which they repeat.
+/// The boards of planks, the cracks in clay and the veins in copper ore run on from block to block, so those have a
+/// picture for each of this many blocks across and down, after which they repeat.
 const RUN: i32 = 4;
 
 /// In order.
@@ -518,6 +518,7 @@ pub fn running(block: Block, across: i32, down: i32) -> Option<u8> {
     let (first, rest) = match block {
         Block::Planks => (Planks, LAYERS.len() as i32),
         Block::Clay => (Clay, LAYERS.len() as i32 + RUN * RUN - 1),
+        Block::CopperOre => (CopperOre, LAYERS.len() as i32 + (RUN * RUN - 1) * 2),
         _ => return None,
     };
     Some(match down.rem_euclid(RUN) * RUN + across.rem_euclid(RUN) {
@@ -950,6 +951,16 @@ fn in_ore(seed: u32, x: i32, y: i32) -> Option<f32> {
     (deepest > 0.0).then_some(deepest)
 }
 
+/// Smooth noise, -1 to 1, with blotches this many pixels across, which repeats after `RUN` blocks.
+fn blotches(seed: u32, x: i32, y: i32, across: i32) -> f32 {
+    let around = RUN * SIZE as i32 / across;
+    let corner = |dx, dy| hash01(seed, (x / across + dx) % around, (y / across + dy) % around);
+    let along = |n: i32| smoothstep(0.0, 1.0, (n % across) as f32 / across as f32);
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let row = |dy| mix(corner(0, dy), corner(1, dy), along(x));
+    2.0 * mix(row(0), row(1), along(y)) - 1.0
+}
+
 fn sprite_color(letter: u8) -> Option<[u8; 3]> {
     Some(match letter {
         b'f' => [240, 120, 30],
@@ -1016,7 +1027,7 @@ type Image = Vec<[u8; 4]>;
 /// Every layer, each with its mip levels from largest to smallest.
 pub fn paint() -> Vec<Vec<Image>> {
     let size = SIZE as i32;
-    let running = [Planks, Clay]
+    let running = [Planks, Clay, CopperOre]
         .into_iter()
         .flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
     let image = |pixel: &dyn Fn(i32, i32) -> [u8; 4]| (0..size * size).map(|i| pixel(i % size, i / size)).collect();
@@ -1531,10 +1542,24 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let color = if layers < 0.4 { [204, 160, 144] } else { [216, 192, 182] };
             if fine > 0.93 { [242, 234, 230] } else { rough(color, 0.07) }
         }
-        CopperOre | IronOre | TitaniumOre | MysteryOre => {
-            // Iron rusts, and copper turns green.
+        CopperOre => {
+            let [r, g, b, _] = pixel(Stone, x % SIZE as i32, y % SIZE as i32);
+            // Thin, broken veins that slant, hardly brighter than the stone, and have turned green in places.
+            let slant = std::f32::consts::TAU * (2 * x + 3 * y) as f32 / (RUN * SIZE as i32) as f32;
+            let from_vein = (slant + 1.8 * blotches(seed + 3, x, y, 8)).sin().abs();
+            let thick = 0.3 + 0.4 * blotches(seed + 4, x, y, 4);
+            let color = if blotches(seed + 5, x, y, 8) > 0.25 { [104, 128, 112] } else { [150, 112, 90] };
+            let part = match thick - from_vein {
+                inside if inside > 0.12 => 0.85,
+                inside if inside > 0.0 => 0.45,
+                _ => 0.0,
+            };
+            let ore = rough(color, 0.1);
+            std::array::from_fn(|c| ([r, g, b][c] as f32 * (1.0 - part) + ore[c] as f32 * part) as u8)
+        }
+        IronOre | TitaniumOre | MysteryOre => {
+            // Iron rusts.
             let [edge, inside] = match layer {
-                CopperOre => [[74, 128, 102], [206, 118, 72]],
                 IronOre => [[104, 56, 40], [156, 84, 54]],
                 TitaniumOre => [[84, 84, 92], [226, 226, 232]],
                 _ => [[72, 34, 124], [170, 108, 240]],
@@ -1636,4 +1661,19 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_picture_of_copper_ore_shows_some() {
+        let size = SIZE as i32;
+        for (left, top) in (0..RUN * RUN).map(|i| (i % RUN * size, i / RUN * size)) {
+            let is_ore = |&(x, y): &(i32, i32)| pixel(CopperOre, left + x, top + y) != pixel(Stone, x, y);
+            let ore = (0..size * size).map(|i| (i % size, i / size)).filter(is_ore).count();
+            assert!((20..130).contains(&ore), "{ore} pixels at {left}, {top}");
+        }
+    }
 }
