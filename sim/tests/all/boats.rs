@@ -457,3 +457,19 @@ fn the_player_gets_into_them_on_land() {
     wait(&mut sim, 0.5);
     assert!(height(&sim) < 0.05);
 }
+
+#[test]
+fn whatever_is_in_hand_they_can_be_sat_in() {
+    for item in [Item::Pick, Item::Shovel, Item::Hatchet] {
+        let (mut sim, middle) = shore();
+        let mut boat = built(&[1; 4], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0));
+        boat.sections[2].room[0] = Some(Fitting::Seat);
+        sim.boats.push(boat);
+        sim.inventory.add(item, 1);
+        hold(&mut sim, Some(item));
+        let seat = sim.boats[0].place(sim.boats[0].room_at(2, 0)) + Vec3::Y * 0.2;
+        look_at(&mut sim, seat);
+        press(&mut sim);
+        assert!(sim.player.seated, "{item:?}");
+    }
+}

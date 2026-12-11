@@ -272,7 +272,7 @@ impl Sim {
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let target = self.target_block();
-        target.filter(|_| self.sled_before(target, REACH).is_none() && self.boat_before(target, REACH).is_none())
+        target.filter(|_| self.sled_before(target, REACH).is_none() && self.boat_to_dig(target, REACH).is_none())
     }
 
     /// The sled that they're looking at, and what of it.
@@ -295,7 +295,7 @@ impl Sim {
         let distance = eye.distance(pos.as_vec3() + 0.5);
         let is_behind_animal = self.animals.all.iter().any(|a| a.body().hit(eye, dir).is_some_and(|at| at < distance));
         let is_behind_sled = self.sled_before(Some(target), distance).is_some();
-        let is_behind_boat = self.boat_before(Some(target), distance).is_some();
+        let is_behind_boat = self.boat_to_dig(Some(target), distance).is_some();
         (!is_behind_animal && !is_behind_sled && !is_behind_boat).then_some(pos)
     }
 
@@ -406,7 +406,7 @@ impl Sim {
         }
         self.hands.needs = None;
         let sled = self.sled_in_reach().filter(|_| dig && !aims);
-        let boat = self.boat_in_reach().filter(|_| dig && !aims);
+        let boat = self.boat_to_dig(self.target_block(), REACH).filter(|_| dig && !aims);
         match target {
             _ if animal.is_some() || self.hands.lifted => (self.hands.digging, self.hands.progress) = (None, 0.0),
             _ if sled.is_some() => {

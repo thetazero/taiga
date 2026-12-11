@@ -4,7 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::CRATE_HOLDS;
 use taiga_sim::sleds::CRATES;
-use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
+use taiga_sim::{Block, DAY, Input, Item, Player, Sim, Sled};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -270,4 +270,30 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     (sim.player.yaw, sim.player.pitch) = (std::f32::consts::PI, 0.0);
     walk(&mut sim, Vec2::Y, 2.0);
     assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y >= top, "{} of {top}", sim.sleds[0].pos.y);
+}
+
+#[test]
+fn they_float_without_bobbing() {
+    let (mut sim, middle) = flat(None);
+    sim.flows = false;
+    for (x, z) in (-12..=12).flat_map(|x| (-20..=0).map(move |z| (x, z))) {
+        sim.world.set(middle + IVec3::new(x, -1, z), Block::Water);
+        // Shallow to one side, and deep to the other.
+        if x > 0 {
+            (2..=3).for_each(|y| sim.world.set(middle + IVec3::new(x, -y, z), Block::Water));
+        }
+    }
+    for x in [-6.5, 6.5] {
+        sim.sleds.push(Sled::at(middle.as_vec3() + Vec3::new(x, 0.0, -8.5), 0.0));
+    }
+    walk(&mut sim, Vec2::ZERO, 4.0);
+    let start: Vec<_> = sim.sleds.iter().map(|s| s.pos).collect();
+    for _ in 0..60 {
+        sim.tick(&Input::default());
+        for (sled, start) in sim.sleds.iter().zip(&start) {
+            assert!(sled.pos.distance(*start) < 0.005, "from {start} to {}", sled.pos);
+            let deep = middle.y as f32 - 0.125 - sled.pos.y;
+            assert!((0.03..0.1).contains(&deep), "{deep}");
+        }
+    }
 }
