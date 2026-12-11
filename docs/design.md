@@ -5,8 +5,7 @@ An open world where you build because you need to. You survive winter in a huge 
 ## Principles
 
 - It's a block game: simple, block-based mechanics.
-- Building is quick. You build with wood, mud and clay. Leaves let air through, so they aren't walls.
-- Nothing knows or asks who placed a block. Only what it is and its shape matter.
+- Building is quick. You build with wood, mud, clay and leaves.
 - Harsh: storms and scarce food, always on top of hostile mobs.
 - Placing blocks must not make mobs trivial, and living in a hole must not be the best strategy. What's against holes is that stone is slow to mine; they aren't made cold on purpose.
 - Exploring is risky and hard while encumbered, with resources in different places, so infrastructure pays off.
