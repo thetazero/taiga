@@ -459,6 +459,19 @@ fn the_player_gets_into_them_on_land() {
 }
 
 #[test]
+fn they_come_out_of_deep_snow() {
+    let (mut sim, middle) = shore();
+    sim.boats.push(built(&[1, 1, 1], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, 0.01, 4.5)));
+    wait(&mut sim, 0.5);
+    for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (2..=6).map(move |z| (x, y, z)))) {
+        sim.world.set(middle + IVec3::new(x, y, z), Block::Snow);
+    }
+    wait(&mut sim, 0.5);
+    let y = sim.boats[0].pos.y;
+    assert!(y > middle.y as f32 + 2.5, "{y} of {}", middle.y);
+}
+
+#[test]
 fn whatever_is_in_hand_they_can_be_sat_in() {
     for item in [Item::Pick, Item::Shovel, Item::Hatchet] {
         let (mut sim, middle) = shore();
