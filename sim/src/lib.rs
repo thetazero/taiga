@@ -287,7 +287,7 @@ impl Sim {
         self.world.time = self.time;
         // Before the player moves, so that they're never left inside of it.
         let weather = self.weather();
-        self.world.change_snow(&weather, self.ticks);
+        self.world.change_snow(&weather);
         self.world.settle_snow();
         // Nothing grows in the cold.
         if weather.typical(self.player.pos.z).temperature > 0.0 {

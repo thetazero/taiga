@@ -37,6 +37,8 @@ const FELL_TIME: f32 = 0.3;
 const FLOUR_PER_DOUGH: u32 = 2;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
 const GRIND_INTERVAL: f32 = SWING;
+/// Seconds between bites while the button is held.
+const EAT_INTERVAL: f32 = 0.5;
 /// The most a campfire holds, in seconds: more than a night.
 pub const MAX_FUEL: f32 = 960.0;
 
@@ -65,6 +67,8 @@ pub struct Hands {
     lifted: bool,
     /// Whether a birch was peeled, for as long as the button is held.
     peeled: bool,
+    /// What's being eaten, for as long as the button is held.
+    eating: Option<Item>,
     until_next_hit: f32,
     until_dig_sound: f32,
     /// Seconds since the arm began to swing, if it's swinging.
@@ -268,7 +272,7 @@ impl Sim {
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let target = self.target_block();
-        target.filter(|_| self.sled_before(target, REACH).is_none() && self.boat_before(target, REACH).is_none())
+        target.filter(|_| self.sled_before(target, REACH).is_none() && self.boat_to_dig(target, REACH).is_none())
     }
 
     /// The sled that they're looking at, and what of it.
@@ -291,7 +295,7 @@ impl Sim {
         let distance = eye.distance(pos.as_vec3() + 0.5);
         let is_behind_animal = self.animals.all.iter().any(|a| a.body().hit(eye, dir).is_some_and(|at| at < distance));
         let is_behind_sled = self.sled_before(Some(target), distance).is_some();
-        let is_behind_boat = self.boat_before(Some(target), distance).is_some();
+        let is_behind_boat = self.boat_to_dig(Some(target), distance).is_some();
         (!is_behind_animal && !is_behind_sled && !is_behind_boat).then_some(pos)
     }
 
@@ -402,7 +406,7 @@ impl Sim {
         }
         self.hands.needs = None;
         let sled = self.sled_in_reach().filter(|_| dig && !aims);
-        let boat = self.boat_in_reach().filter(|_| dig && !aims);
+        let boat = self.boat_to_dig(self.target_block(), REACH).filter(|_| dig && !aims);
         match target {
             _ if animal.is_some() || self.hands.lifted => (self.hands.digging, self.hands.progress) = (None, 0.0),
             _ if sled.is_some() => {
@@ -428,6 +432,7 @@ impl Sim {
         }
         let pressed = input.use_held && !self.hands.use_held;
         self.hands.use_held = input.use_held;
+        self.hands.eating = self.hands.eating.filter(|_| input.use_held && !pressed);
         self.hands.until_next_use -= TICK;
         if pressed || (input.use_held && self.hands.until_next_use <= 0.0) {
             self.hands.until_next_use = PLACE_INTERVAL;
@@ -806,8 +811,12 @@ impl Sim {
     /// Use an item that's in either hand. Returns whether it's of use here.
     fn use_item(&mut self, item: Item, target: Option<Target>, pressed: bool) -> bool {
         if let Some(food) = item.food() {
-            if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
+            // Held, for as long as none of it goes to waste, and not what was only just roasted or picked.
+            let more = self.hands.eating == Some(item) && self.vitals.food + food <= 100.0;
+            if ((pressed && self.vitals.food < 99.0) || more) && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
+                self.hands.eating = Some(item);
+                self.hands.until_next_use = EAT_INTERVAL;
             }
         } else if item == Item::Flour && self.looks_at_water() {
             self.make_dough(None);

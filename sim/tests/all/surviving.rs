@@ -1,5 +1,5 @@
 use crate::common::{self, fetch};
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
@@ -621,6 +621,33 @@ fn hunger_kills_and_food_helps() {
         sim.tick(&Input::default());
     }
     assert_eq!(sim.death, Some("You starved."));
+}
+
+#[test]
+fn holding_the_button_eats_until_full_without_waste() {
+    const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, dig: false };
+    let eat = |sim: &mut Sim, ticks: u32| {
+        for _ in 0..ticks {
+            sim.vitals.warmth = 100.0;
+            sim.tick(&USE);
+        }
+    };
+    let mut sim = at_hour(12.0);
+    sim.player.pitch = 1.5;
+    sim.vitals.food = 80.0;
+    sim.inventory.add(Item::Berries, 10);
+    eat(&mut sim, 20);
+    assert_eq!(sim.inventory.count(Item::Berries), 9, "a click eats more than one");
+    eat(&mut sim, 200);
+    assert_eq!(sim.inventory.count(Item::Berries), 7);
+    // Nor what comes to be in hand while the button is held for something else.
+    let mut sim = at_hour(12.0);
+    sim.player.pitch = 1.5;
+    sim.vitals.food = 20.0;
+    eat(&mut sim, 1);
+    sim.inventory.add(Item::Berries, 10);
+    eat(&mut sim, 200);
+    assert_eq!(sim.inventory.count(Item::Berries), 10);
 }
 
 /// From nothing to a campfire and tools, with what's really gathered.
