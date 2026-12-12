@@ -269,3 +269,37 @@ fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
         assert_eq!(sim.crates[&store].pile.count(), 5);
     }
 }
+
+#[test]
+fn rats_go_in_by_the_door_rather_than_dig() {
+    for has_door in [true, false] {
+        let mut sim = new(NIGHT);
+        let middle = sim.player.pos.floor().as_ivec3() + IVec3::new(14, 0, 0);
+        let ground = (-9..=9).flat_map(|x: i32| (-9..=9).map(move |z: i32| middle + IVec3::new(x, -1, z)));
+        let ground: Vec<_> = ground.collect();
+        for p in &ground {
+            for y in -4..40 {
+                let at = *p - middle;
+                let out = at.x.abs().max(at.z.abs());
+                // The way in is on the far side, so digging would be quicker.
+                let is_door = has_door && at.x == -5 && at.z == 0 && y < 2;
+                let block = match y {
+                    ..0 => Block::Dirt,
+                    0..4 if !is_door && (out == 5 || y == 3 && out < 5) => Block::Planks,
+                    _ => Block::Air,
+                };
+                sim.world.set(p.with_y(middle.y + y), block);
+            }
+        }
+        sim.world.set(middle, Block::Crate);
+        let mut save = sim.save();
+        save.state.crates.push(stored(middle, Item::Grain));
+        let mut sim = common::load(&save, 3).unwrap();
+        sim.animals.spawning = false;
+        sim.animals.all.push(Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(7.5, 0.0, 0.5)));
+        wait(&mut sim, 60);
+        assert!(sim.crates.get(&middle).map_or(0, |s| s.pile.count()) < 5, "{has_door}");
+        let whole = ground.iter().all(|p| sim.world.at(*p) == Some(Block::Dirt));
+        assert_eq!(whole, has_door);
+    }
+}
