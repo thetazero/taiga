@@ -25,6 +25,8 @@ const MAX_UNSEEN: u64 = 120;
 /// would have to wait for those.
 const CHUNKS: usize = 4;
 const BUSY: u64 = 45;
+/// How many ticks apart those get one chunk anyway, or they'd walk out of what they know.
+const TRICKLE: u64 = 12;
 /// Steps that are there before they're needed make up for others that come late. If there were some to spare for this many
 /// ticks, from here or from afar, they're taken too. More than so many are never left.
 const SPARE_TICKS: (u32, u32) = (8, 45);
@@ -304,7 +306,7 @@ impl Connection {
         self.told += 1;
         let most = match self.client {
             HERE => usize::MAX,
-            _ if self.told > 1 && self.unseen() > BUSY => 0,
+            _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
             _ => CHUNKS,
         };
         let mut news = self.teller.tell(sim, noises.to_vec(), most);
@@ -312,6 +314,9 @@ impl Connection {
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
         news.opened = self.opened.take();
+        if self.client != HERE {
+            news.thin();
+        }
         self.news.send(news).is_ok()
     }
 }

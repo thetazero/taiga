@@ -395,6 +395,12 @@ impl Teller {
 }
 
 impl News {
+    /// Leave out what isn't seen, for a client elsewhere.
+    pub(crate) fn thin(&mut self) {
+        let geese = self.flocks.iter_mut().flat_map(|flock| &mut flock.geese);
+        self.animals.iter_mut().chain(geese).for_each(|animal| *animal = animal.shown());
+    }
+
     /// Bring a client's `seen` up to date.
     pub(crate) fn learn(self, seen: &mut Sim) {
         seen.world.land.learn(self.land);

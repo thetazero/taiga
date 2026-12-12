@@ -474,7 +474,26 @@ pub struct Animal {
     alarmed: bool,
 }
 
+/// For how many seconds after a hit it can be seen.
+const LOOKS_HIT: f32 = 5.0;
+
 impl Animal {
+    /// Only what's seen of it, and no more exactly than that, for those to whom each byte takes a while.
+    pub(crate) fn shown(&self) -> Self {
+        const STEPS: f32 = 256.0;
+        let round = |v: f32| (v * STEPS).round() / STEPS;
+        let place = |v: Vec3| (v * STEPS).round() / STEPS;
+        let Self { kind, tag, dead_for, asleep, hibernating, in_nest, leap, home, .. } = *self;
+        let (pos, previous_pos, velocity) = (place(self.pos), place(self.previous_pos), place(self.velocity));
+        let (yaw, walked, airborne) = (round(self.yaw), round(self.walked), round(self.airborne));
+        let since_hit = if self.since_hit < LOOKS_HIT { self.since_hit } else { f32::MAX };
+        // It's alive as long as there's any health left.
+        let (health, food) = ((self.health * STEPS).ceil() / STEPS, round(self.food));
+        let life = Life { age: round(self.life.age), ..self.life };
+        let animal = Self { tag, pos, previous_pos, velocity, yaw, walked, airborne, ..Self::at(kind, Vec3::ZERO) };
+        Self { health, food, life, since_hit, dead_for, asleep, hibernating, in_nest, leap, home, ..animal }
+    }
+
     pub fn at(kind: Kind, pos: Vec3) -> Self {
         let pos = pos + Vec3::Y * GAP;
         Self {
