@@ -242,7 +242,7 @@ fn pixel(seed: u32, snow: &WorldSnow, x: usize, z: usize) -> [u8; 4] {
     let at = |v: usize, size: usize| ((v as f32 + 0.5) / size as f32 * AROUND as f32) as i32 - AROUND / 2;
     let p = IVec2::new(at(x, map::WIDTH), at(z, map::HEIGHT));
     let glimpse = generate::glimpse(seed, p.x, p.y);
-    let height = glimpse.height.max(WATER_LEVEL as f32);
+    let height = (glimpse.height - WATER_LEVEL as f32).max(0.0);
     map::glimpse_color(&glimpse, p, snow).extend(height).to_array().map(|c| c as u8)
 }
 
@@ -264,7 +264,7 @@ mod tests {
         // White, and as low as the sea.
         assert!(share(-8000, |p| p[0] > 140) > 0.9);
         assert!(share(0, |p| p[0] > 140) < 0.3);
-        assert!(share(9500, |p| i32::from(p[3]) == WATER_LEVEL && p[2] > p[0]) > 0.9);
+        assert!(share(9500, |p| p[3] == 0 && p[2] > p[0]) > 0.9);
     }
 
     #[test]

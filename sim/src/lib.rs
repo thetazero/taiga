@@ -11,10 +11,12 @@ pub mod boats;
 mod body;
 mod bow;
 pub mod burrows;
+mod by_chunk;
 pub mod caves;
 pub mod chests;
 pub mod chunk;
 pub mod climate;
+pub mod copper;
 mod courses;
 pub mod crops;
 mod drops;
@@ -28,6 +30,7 @@ pub mod forage;
 mod geese;
 pub mod generate;
 pub mod grass;
+mod ground;
 pub mod hands;
 pub mod hash;
 pub mod heat;
@@ -49,7 +52,8 @@ mod raptors;
 pub mod rivers;
 mod salmon;
 pub mod saplings;
-mod save;
+pub mod save;
+mod senses;
 pub mod shape;
 pub mod sleds;
 mod sleep;
@@ -57,6 +61,7 @@ pub mod snow;
 pub mod sound;
 mod spear;
 pub mod species;
+mod store;
 pub mod structure;
 mod terrain;
 pub mod torches;
@@ -89,10 +94,11 @@ pub use land::Land;
 pub use metal::{Metal, Tool};
 pub use player::{Input, Player};
 pub use saplings::Stage;
-pub use save::saved_day;
+pub use save::{Save, Snapshot};
 pub use sleds::Sled;
 pub use sleep::Sleep;
 pub use sound::{Material, Noise, Sound};
+pub use store::Store;
 pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
 pub use waypoints::{Sign, Waypoint};
@@ -283,12 +289,9 @@ impl Sim {
         self.world.time = self.time;
         // Before the player moves, so that they're never left inside of it.
         let weather = self.weather();
-        self.world.change_snow(&weather, self.ticks);
+        self.world.change_snow(&weather, &self.heat);
         self.world.settle_snow();
-        // Nothing grows in the cold.
-        if weather.typical(self.player.pos.z).temperature > 0.0 {
-            self.world.grass_age += f64::from(TICK);
-        }
+        self.world.age_grass(&weather);
         if season == Season::Winter {
             self.world.wither();
         }
@@ -331,14 +334,15 @@ impl Sim {
             self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
             self.warm_water();
             self.melt_ice();
-            for &fire in self.fires.keys() {
-                self.world.melt_near(fire, self.ticks / HEAT_TICKS);
-            }
+            self.know_far_ground();
             self.tick_crops(HEAT_TICKS as f32 * TICK);
             self.spoil_food(HEAT_TICKS as f32 * TICK);
         }
         self.ticks = self.ticks.wrapping_add(1);
         self.heat.in_water = self.player.in_water(&self.world);
+        if self.heat.in_water {
+            self.heat.water = self.temperature(self.player.waist());
+        }
         self.heat.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
         let smoke = self.heat.chokes(self.player.pos.floor().as_ivec3() + IVec3::Y);
         let burning = self.player.in_fire(&self.world);
@@ -397,6 +401,11 @@ impl Sim {
     /// How hard it's storming where the player is, 0 to 1.
     pub fn storm(&self) -> f32 {
         self.weather().at(self.player.pos).storm
+    }
+
+    /// How much worse than the mildest storms it is there, 0 to 1.
+    pub fn severity(&self) -> f32 {
+        self.weather().at(self.player.pos).severity
     }
 
     /// For drawing while time stands still.

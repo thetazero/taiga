@@ -1,9 +1,11 @@
 //! Birds of prey. Owls hunt small animals at night, and live in old trees. Eagles hunt by day, fish too.
 
 use crate::animals::{Animal, Kind, Random};
+use crate::birds::Flight;
 use crate::ecology::would_hunt;
 use crate::generate::Tree;
 use crate::hands::march;
+use crate::senses::Creature;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{Vec2, Vec3};
 
@@ -20,8 +22,9 @@ const SHUNS_PLAYER: f32 = 8.0;
 const STRIKES: f32 = 1.3;
 /// How deep under the surface an eagle gets at fish, in blocks.
 const SHALLOW: f32 = 1.5;
-/// Seconds after which it gives up on prey, and until it hunts again after that, or after it caught something.
-const CHASES: f32 = 10.0;
+/// Seconds between looking for a way to prey that it can't fly straight at.
+const CHECKS: f32 = 0.3;
+/// Seconds until it hunts again after it caught something, or couldn't get to it.
 const RESTS: f32 = 15.0;
 
 impl Kind {
@@ -59,7 +62,7 @@ impl World {
         tops.get((random.next() * tops.len() as f32) as usize).copied()
     }
 
-    /// Whether a bird sees a point from another, and can fly there.
+    /// Whether a bird sees a point from another.
     fn can_swoop(&self, from: Vec3, to: Vec3) -> bool {
         let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
         !march(from, direction, distance).any(|s| self.stops_birds(s.pos))
@@ -79,8 +82,7 @@ impl Sim {
     pub(crate) fn tick_raptor(
         &mut self,
         bird: &mut Animal,
-        noise: f32,
-        feared: &[Vec3],
+        feared: &[Creature],
         prey: &[(usize, Vec3)],
     ) -> Option<usize> {
         bird.until_meal -= TICK;
@@ -88,26 +90,43 @@ impl Sim {
         let hungry = would_hunt(bird.kind, bird.food, self.time) && !bird.is_young();
         let hunts = hungry && bird.until_meal <= 0.0 && bird.fear <= 0.0;
         let quarry = if hunts { self.quarry(bird, prey) } else { None };
-        let Some((i, at)) = quarry else {
-            self.tick_bird(bird, noise, feared);
+        let way = quarry.and_then(|(i, at)| Some((i, at, self.swoop(bird, at)?)));
+        let Some((i, at, mut flight)) = way else {
+            bird.flight = bird.flight.take().filter(|f| !f.hunts);
+            self.tick_bird(bird, feared);
             return None;
         };
-        if bird.flight.take().is_some() {
-            // From now on it's after this.
-            bird.airborne = TICK;
-        } else if bird.airborne == 0.0 {
-            bird.climb_out(&self.world);
-            if bird.kind == Kind::Eagle {
-                self.make_noise(Sound::Wings, bird.pos);
-            }
+        if bird.airborne == 0.0 && bird.kind == Kind::Eagle {
+            self.make_noise(Sound::Wings, bird.pos);
         }
         bird.asleep = false;
-        let to = at - bird.middle();
-        bird.glide(&self.world, to.normalize_or_zero() * bird.speed());
-        let strikes = to.length() < STRIKES;
-        if strikes || bird.airborne > CHASES {
-            bird.until_meal = RESTS;
+        let middle = bird.middle();
+        flight.time += TICK;
+        bird.glide(&self.world, (flight.aim(middle) - middle).normalize_or_zero() * bird.speed());
+        bird.flight = Some(flight);
+        let strikes = at.distance(middle) < STRIKES;
+        if strikes {
+            (bird.until_meal, bird.flight) = (RESTS, None);
         }
         strikes.then_some(i)
+    }
+
+    /// The way to prey, if a bird of prey gets to it. Otherwise it leaves it alone for a while.
+    fn swoop(&self, bird: &mut Animal, prey: Vec3) -> Option<Flight> {
+        // Over it, as it may be on the ground.
+        let to = prey + Vec3::Y * bird.size().1 / 2.0;
+        // Not of the leaves that it flies through.
+        if bird.airborne == 0.0 {
+            bird.climb_out(&self.world);
+        }
+        let straight = self.world.is_open(bird.middle(), to, bird.size());
+        if !straight && let Some(flight) = bird.flight.take_if(|f| f.hunts && f.time < CHECKS) {
+            return Some(flight);
+        }
+        let Some(path) = bird.way_by_air(&self.world, to) else {
+            bird.until_meal = RESTS;
+            return None;
+        };
+        Some(Flight::along(to, bird.middle(), path, true))
     }
 }

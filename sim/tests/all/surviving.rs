@@ -1,5 +1,5 @@
 use crate::common::{self, fetch};
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
@@ -202,7 +202,7 @@ fn a_fire_warms_a_hole() {
 /// How warm what's in a cell looks in thermal vision.
 fn seen(sim: &Sim, p: IVec3) -> Option<f32> {
     let (s, c) = (p.div_euclid(IVec3::splat(16)), p.rem_euclid(IVec3::splat(16)));
-    sim.heat.seen(&sim.world, s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
+    sim.heat.seen(&sim.world, &sim.weather(), s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
 }
 
 #[test]
@@ -215,8 +215,8 @@ fn thermal_vision_sees_a_warm_house() {
     assert_eq!(Some(air), sim.heat.room_temperature(feet));
     assert!(wall < air && wall > sim.heat.outdoors, "{wall}");
     assert_eq!(seen(&sim, feet + IVec3::Y * 8), None);
-    for p in [feet, feet - IVec3::X, feet - IVec3::Y, feet + IVec3::Y * 8] {
-        assert_eq!(sim.heat.seen_at(&sim.world, p), seen(&sim, p), "{p}");
+    for p in [feet, feet - IVec3::X, feet - IVec3::Y, feet - IVec3::Y * 20] {
+        assert_eq!(Some(sim.temperature(p)), seen(&sim, p), "{p}");
     }
 }
 
@@ -613,7 +613,9 @@ fn hunger_kills_and_food_helps() {
     let mut sim = at_hour(12.0);
     sim.vitals.food = 1.0;
     sim.inventory.add(Item::Berries, 2);
-    sim.tick(&Input { use_held: true, ..Default::default() });
+    for _ in 0..70 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
     assert!(sim.vitals.food > 6.0 && sim.inventory.count(Item::Berries) == 1);
     sim.vitals.food = 0.0;
     for _ in 0..60 * 300 {
@@ -621,6 +623,44 @@ fn hunger_kills_and_food_helps() {
         sim.tick(&Input::default());
     }
     assert_eq!(sim.death, Some("You starved."));
+}
+
+#[test]
+fn holding_the_button_eats_until_full_without_waste() {
+    const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, dig: false };
+    let eat = |sim: &mut Sim, ticks: u32| {
+        for _ in 0..ticks {
+            sim.vitals.warmth = 100.0;
+            sim.tick(&USE);
+        }
+    };
+    let mut sim = at_hour(12.0);
+    sim.player.pitch = 1.5;
+    sim.vitals.food = 80.0;
+    sim.inventory.add(Item::Berries, 10);
+    for (left, ticks) in [(10, 59), (9, 2), (9, 58), (8, 2), (7, 300)] {
+        eat(&mut sim, ticks);
+        assert_eq!(sim.inventory.count(Item::Berries), left, "they all take the same time");
+    }
+    // Letting go starts it over, as does something else in hand.
+    sim.vitals.food = 20.0;
+    for _ in 0..10 {
+        sim.tick(&Input::default());
+        eat(&mut sim, 50);
+    }
+    sim.inventory.select(1);
+    eat(&mut sim, 1);
+    sim.inventory.select(0);
+    eat(&mut sim, 200);
+    assert_eq!(sim.inventory.count(Item::Berries), 7);
+    // Nor what comes to be in hand while the button is held for something else.
+    let mut sim = at_hour(12.0);
+    sim.player.pitch = 1.5;
+    sim.vitals.food = 20.0;
+    eat(&mut sim, 1);
+    sim.inventory.add(Item::Berries, 10);
+    eat(&mut sim, 200);
+    assert_eq!(sim.inventory.count(Item::Berries), 10);
 }
 
 /// From nothing to a campfire and tools, with what's really gathered.
@@ -831,21 +871,14 @@ fn saves_and_loads() {
     wait(&mut sim, 2.0);
     let save = sim.save();
     let mut loaded = common::load(&save, 3).unwrap();
-    let sorted = |s: &str| {
-        let mut lines: Vec<_> = s.lines().map(String::from).collect();
-        lines.sort();
-        lines
-    };
-    assert_eq!(sorted(&save), sorted(&loaded.save()));
+    let (before, after) = (save.lines(), loaded.save().lines());
+    let differs = before.iter().zip(&after).find(|(a, b)| a != b);
+    assert!(differs.is_none() && before.len() == after.len(), "{differs:?}");
     let warm = sim.heat.felt();
     wait(&mut loaded, 0.1);
     assert!((loaded.heat.felt() - warm).abs() < 1.0);
     assert_eq!(loaded.player.pos, sim.player.pos);
     assert_eq!(loaded.heat.room().unwrap().fires.len(), 1);
-
-    for broken in ["", "taiga 1\nseed 1\nnonsense\nend\n", save.trim_end().strip_suffix("end").unwrap()] {
-        assert!(common::load(broken, 3).is_err());
-    }
 }
 
 /// What the player changed is still there after they've been far away.

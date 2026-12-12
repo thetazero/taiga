@@ -297,7 +297,12 @@ fn off_hand_flour_leaves_the_main_hand_alone() {
     give_off_hand(&mut sim, Item::Flour, 4);
     sim.vitals.food = 50.0;
     click(&mut sim);
+    assert_eq!((sim.inventory.count(Item::Berries), sim.inventory.count(Item::Flour)), (1, 4), "a click does nothing");
+    for _ in 0..(2.0 * TICK_RATE) as u32 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
     assert_eq!((sim.inventory.count(Item::Berries), sim.inventory.count(Item::Flour)), (0, 4), "they're eaten");
+    sim.tick(&Input::default());
     // With nothing in it, dough is made.
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Dough), sim.inventory.count(Item::Flour)), (1, 2));
@@ -323,4 +328,16 @@ fn torches_and_fires_do_not_float_over_what_is_low() {
             assert_eq!(there, holds, "{item:?} on {under:?}");
         }
     }
+}
+
+#[test]
+fn eats_from_the_off_hand() {
+    let (mut sim, _) = in_room();
+    give_off_hand(&mut sim, Item::Berries, 1);
+    sim.vitals.food = 50.0;
+    for _ in 0..(1.1 * TICK_RATE) as u32 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
+    assert_eq!(sim.inventory.count(Item::Berries), 0);
+    assert!(sim.vitals.food > 55.0);
 }

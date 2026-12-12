@@ -663,12 +663,15 @@ pub fn draw_world(land: &Land, time: f64, width: usize) -> Vec<[u8; 4]> {
     each_pixel(width, pixel)
 }
 
+/// Mountains are lower than this.
+const PEAKS: f32 = 290.0;
+
 /// How high the ground of the whole world is, as if there were no water: from black for the lowest to white.
 pub fn draw_heights(land: &Land, width: usize) -> Vec<[u8; 4]> {
     let texel = AROUND / width as i32;
     each_pixel(width, |x, z| {
         let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
-        Vec3::splat(land.ground(p.x, p.y) as f32).clamp(Vec3::ZERO, Vec3::splat(255.0))
+        Vec3::splat((land.ground(p.x, p.y) as f32 / PEAKS).clamp(0.0, 1.0) * 255.0)
     })
 }
 

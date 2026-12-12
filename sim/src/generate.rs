@@ -5,6 +5,7 @@ use crate::Block;
 use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::latitude;
+use crate::copper;
 use crate::lakes::{self, Basin};
 use crate::noise::{fractal_over, noise_over, place_hash, place_hash01, smoothstep};
 use crate::rivers::{self, Tier};
@@ -221,16 +222,9 @@ fn hills(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
         let range = range * (1.0 - 0.5 * smoothstep(8.0, 50.0, sunk(z)));
         height += range * (25.0 + 150.0 * ridge * ridge);
     }
-    // The higher, the less steep, or the world's top would cut off peaks.
-    let over = (height - HIGH).max(0.0);
-    height = height.min(HIGH) + over * PEAKS / (PEAKS + over);
     // Only lakes are as low as lakes.
     height.max(0.5 + 0.1 * height.max(0.0))
 }
-
-/// From how high over the lakes on mountains flatten out, and how much higher than that they get at the very most.
-const HIGH: f32 = 130.0;
-const PEAKS: f32 = 53.0;
 
 fn smooth_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     let sunk = sunk(z);
@@ -432,6 +426,11 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 };
                 chunk.set(x, y, z, block);
             }
+            for y in copper::ore(seed, ox + x, oz + z, top) {
+                if chunk.get(x, y, z) == Block::Stone {
+                    chunk.set(x, y, z, Block::CopperOre);
+                }
+            }
             let level = level(seed, ox + x, oz + z);
             chunk.set_level(x, z, level);
             for y in top + 1..=level {
@@ -456,7 +455,10 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 continue;
             }
             let (floor, lying) = caves::floor(seed, x, z);
-            chunk.set(cx, hollow.floor - 1, cz, floor);
+            // Where that's rock, so it was before.
+            if floor != Block::Stone || !chunk.get(cx, hollow.floor - 1, cz).is_ore() {
+                chunk.set(cx, hollow.floor - 1, cz, floor);
+            }
             if let Some(lying) = lying {
                 chunk.set(cx, hollow.floor, cz, lying);
             }
@@ -498,7 +500,7 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             let beside = |x: i32, z: i32| tops[(x.clamp(0, SIZE - 1) * SIZE + z.clamp(0, SIZE - 1)) as usize];
             let slopes =
                 [beside(x - 1, z), beside(x + 1, z), beside(x, z - 1), beside(x, z + 1)].iter().any(|&b| b != y);
-            let under_tree = || (y + 2..HEIGHT).any(|y| chunk.get(x, y, z).is_leaves());
+            let under_tree = || chunk.under_sky(x, z).iter().skip(y as usize + 2).any(|b| b.is_leaves());
             let sticks =
                 || (place_hash01(seed ^ 0x57C, ox + x, oz + z) < STICKS && under_tree()).then_some(Block::Sticks);
             if let Some(plant) = plant(seed, ox + x, oz + z, (chunk.get(x, y, z), y), slopes).or_else(sticks)
@@ -554,6 +556,18 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
     };
     match ground {
         _ if chance < berries(seed, x, z, ground) => Some(Block::BerryBush),
+        Block::Gravel
+        | Block::Grass
+        | Block::Needles
+        | Block::Moss
+        | Block::Lichen
+        | Block::Mud
+        | Block::Stone
+        | Block::CopperOre
+            if place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) =>
+        {
+            Some(Block::CopperNugget)
+        }
         _ if wooded && (0.06..0.068).contains(&chance) => Some(Block::Mushroom),
         Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
         Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::Mud | Block::Stone if chance > 0.99 => {

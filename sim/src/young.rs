@@ -2,8 +2,10 @@
 
 use crate::animals::Kind;
 use crate::climate::YEAR;
+use crate::hash::HashSet;
 use crate::noise::hash01;
-use crate::{Animal, DAY};
+use crate::paths::{Aim, Through};
+use crate::{Animal, DAY, Sim};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
 /// How many days a year has.
@@ -17,8 +19,9 @@ const BORN_SPEED: f32 = 0.65;
 const SMALLEST: Vec2 = Vec2::new(0.3, 0.35);
 /// How much of what a grown one feeds whoever catches it.
 const YOUNG_FEEDS: f32 = 0.3;
-/// How far from its mother it gets, in blocks, and how much farther until it runs to her.
+/// How far from its mother it gets, in blocks, how close it comes then, and how much farther it gets until it runs to her.
 const STAYS_CLOSE: f32 = 3.5;
+const COMES_CLOSE: f32 = 2.0;
 const LAGS: f32 = 6.0;
 
 /// How old an animal is, and whose young.
@@ -104,13 +107,23 @@ impl Animal {
 
     /// Where its mother is, if it's young and too far from her.
     pub(crate) fn strayed_from(&self) -> Option<Vec3> {
-        self.mother_at.filter(|m| self.is_young() && m.xz().distance(self.pos.xz()) > STAYS_CLOSE)
+        let close = if self.following { COMES_CLOSE } else { STAYS_CLOSE };
+        self.mother_at.filter(|m| self.is_young() && m.xz().distance(self.pos.xz()) > close)
     }
+}
 
-    /// Go to its mother, if it's too far from her: how it moves.
-    pub(crate) fn follow(&mut self) -> Option<Vec3> {
-        let to = self.strayed_from()? - self.pos;
-        let speed = if to.xz().length() > STAYS_CLOSE + LAGS { 0.6 * self.speed() } else { 1.6 };
-        Some(self.walk_around(to, speed))
+impl Sim {
+    /// Go to its mother, if it's too far from her and can get closer: how it moves.
+    pub(crate) fn follow(&self, animal: &mut Animal) -> Option<Vec3> {
+        let mother = animal.strayed_from();
+        animal.following = mother.is_some();
+        let mother = mother?;
+        let goal = || HashSet::from_iter([self.world.cell_under(mother)]);
+        if self.finds_way(animal, Aim::Mother, (Through::Nothing, true), goal) != Some(true) {
+            return None;
+        }
+        let far = mother.xz().distance(animal.pos.xz()) > STAYS_CLOSE + LAGS;
+        let speed = if far { 0.6 * animal.speed() } else { 1.6 };
+        Some(animal.walk(&self.world, speed))
     }
 }

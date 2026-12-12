@@ -5,7 +5,9 @@
 //! others hang on to the runs beside them. They share what they carry between all of those, like a net that sags: the
 //! stress is how far it does, so it's the most in the middle of a roof and at the tip of a beam.
 
+use crate::animals::Animal;
 use crate::block::Table;
+use crate::body::Body;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::food::Batch;
 use crate::hash::HashMap;
@@ -62,7 +64,7 @@ impl Block {
             _ if self.is_ore() => (2.6, 100.0),
             RockSalt => (2.2, 60.0),
             Gravel => (1.8, 5.0),
-            Mud | Clay => (1.6, 15.0),
+            Mud | Clay | Cast => (1.6, 15.0),
             Planks => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
             PackedSnow => (8.0 * LAYER, 8.0),
@@ -92,6 +94,11 @@ impl Block {
     fn grip(self, other: Block) -> f32 {
         let slips = |is: fn(Block) -> bool| is(other) && !is(self);
         if slips(Block::is_leaves) || slips(|b| b == Block::Snow) { 0.0 } else { self.bearing().map_or(0.0, |b| b.1) }
+    }
+
+    /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.
+    fn stops_falling(self) -> bool {
+        self.is_solid() && self != Block::Snow
     }
 
     /// What it lies there as after it fell, if not as an item.
@@ -204,7 +211,9 @@ impl<'a> Frame<'a> {
             column.to_mut()[p.y as usize] = *block;
         }
         let mut start = None;
-        for y in 0..=HEIGHT {
+        // Most of what's above is air.
+        let top = column.iter().rposition(|&b| b != Block::Air).map_or(0, |y| y as i32 + 1);
+        for y in 0..=top {
             let block = column.get(y as usize).copied().unwrap_or(Block::Air);
             // Plants deep in snow have more of it on top.
             let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
@@ -432,11 +441,15 @@ impl<'a> Frame<'a> {
 
     /// Of a run, the block that doesn't hold up any others: of a thick ceiling, that's the lowest.
     fn loosest(&self, run: &Run) -> IVec3 {
-        let cells: Vec<_> = self.cells(run).filter(|(_, b)| *b != Block::Snow).map(|(p, _)| p).collect();
+        // Neither loose snow nor plants in it come down by themselves.
+        let falls = |b: Block| b != Block::Snow && b.bearing().is_some();
+        let cells: Vec<_> = self.cells(run).filter(|(_, b)| falls(*b)).map(|(p, _)| p).collect();
         let (Some(&low), Some(&high)) = (cells.first(), cells.last()) else { return run.cell(run.bottom) };
         let rest = Run { bottom: low.y + 1, top: high.y, links: Vec::new(), ..*run };
         let held = run.links.iter().any(|l| self.grip(&rest, &self.runs[l.to], low.y + 1) > 0.0);
-        if cells.len() > 1 && held { low } else { high }
+        // On top of others, rubble would just land where it was.
+        let stays = self.at(high).rubble().is_some();
+        if held || stays { low } else { high }
     }
 
     /// For each run, the most stress there is in it and in what it rests on.
@@ -622,6 +635,13 @@ impl FallingBlock {
         self.pos + 0.5
     }
 
+    /// Whether it only now hits an animal, so that it hurts each once.
+    fn hits(&self, animal: &Animal) -> bool {
+        let overlap = |pos: Vec3, body: Body| body.min().cmplt(pos + 1.0).all() && body.max().cmpgt(pos).all();
+        let before = Body { pos: animal.previous_pos, ..animal.body() };
+        !animal.is_dead() && overlap(self.pos, animal.body()) && !overlap(self.previous_pos, before)
+    }
+
     fn touches(&self, player: &player::Player) -> bool {
         let half = player::WIDTH / 2.0;
         let to = player.pos - self.pos;
@@ -731,25 +751,36 @@ impl Sim {
     fn tick_falling_blocks(&mut self) -> bool {
         let mut killed = false;
         let mut landed = Vec::new();
+        let mut hit = Vec::new();
         let (world, player) = (&self.world, &self.player);
         for falling in &mut self.falling_blocks {
             falling.hold_still();
             falling.speed = (falling.speed + GRAVITY * TICK).min(MAX_SPEED);
             falling.pos.y -= falling.speed * TICK;
+            let hurts = falling.block.weight() * falling.speed * HURTS;
+            let animals = self.animals.all.iter().enumerate().filter(|(_, a)| falling.hits(a));
+            hit.extend(animals.map(|(i, _)| (i, hurts, falling.middle())));
             if !falling.has_hurt && falling.touches(player) {
                 falling.has_hurt = true;
-                self.vitals.health = (self.vitals.health - falling.block.weight() * falling.speed * HURTS).max(0.0);
+                self.vitals.health = (self.vitals.health - hurts).max(0.0);
                 self.since_hurt = 0.0;
                 killed |= self.vitals.health <= 0.0;
             }
         }
         let holds = |f: &mut FallingBlock| {
             let cell = f.pos.floor().as_ivec3();
-            world.at(cell).is_none() || cell.y < 0 || world.holds_items(cell) > 0.5
+            cell.y < 0 || world.at(cell).is_none_or(Block::stops_falling)
         };
         // The lowest first, so that they pile up.
         landed.extend(self.falling_blocks.extract_if(.., holds));
         landed.sort_by(|a: &FallingBlock, b| a.pos.y.total_cmp(&b.pos.y));
+        for (i, hurts, at) in hit {
+            // Others may have killed it.
+            if !self.animals.all[i].is_dead() {
+                // That's no one's fault.
+                self.hurt(i, hurts, Vec3::ZERO, None, at);
+            }
+        }
         for falling in landed {
             self.land_block(falling);
         }
@@ -759,11 +790,14 @@ impl Sim {
     fn land_block(&mut self, falling: FallingBlock) {
         let mut p = falling.pos.floor().as_ivec3();
         // Out of others that just landed.
-        while p.y < HEIGHT - 1 && (p.y < 0 || self.world.at(p).is_some_and(|b| b.bearing().is_some())) {
+        let bears = |b: Block| b.bearing().is_some() && b != Block::Snow;
+        while p.y < HEIGHT - 1 && (p.y < 0 || self.world.at(p).is_some_and(bears)) {
             p.y += 1;
         }
-        let gives_way =
-            |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
+        let gives_way = |b: Block| {
+            let snow = b.is_thin_snow() || b == Block::Snow;
+            b == Block::Air || b.is_water() || b.is_plant() || snow || b == Block::LooseDirt
+        };
         let room = self.world.at(p).is_some_and(gives_way);
         self.crash(falling.block, p);
         match falling.block.rubble().filter(|&b| room && !self.is_occupied(p, b)) {

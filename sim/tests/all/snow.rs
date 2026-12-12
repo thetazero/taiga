@@ -2,7 +2,7 @@ use crate::common::{self, fetch};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, WINTER, YEAR};
 use taiga_sim::snow::Past;
-use taiga_sim::{Block, COALS, DAY, Input, Item, Sim, Weather, made};
+use taiga_sim::{Block, ChunkPos, DAY, Input, Item, Sim, Weather, made};
 
 /// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
 fn clear_year(sim: &Sim) -> f64 {
@@ -326,8 +326,10 @@ fn lies_around_what_stands_in_it() {
         Block::OpenDoor,
         Block::Campfire,
         Block::Mill,
+        Block::Cast,
         Block::BareBush,
         Block::Pebbles,
+        Block::CopperNugget,
         Block::FrozenBarley,
         Block::Mushroom,
     ];
@@ -404,34 +406,37 @@ fn light(sim: &mut Sim, p: IVec3) {
     sim.fires.insert(p, 1e6);
 }
 
+/// A fire in the open warms the air around it by a few degrees, so that's when it melts snow.
 #[test]
-fn fires_melt_snow_near_them() {
-    let (mut sim, middle) = flat();
-    // At night, so that only the fire melts it.
-    sim.time = DAY;
-    let fire = middle + IVec3::new(4, 0, 0);
-    snow(&mut sim, 10.0);
-    let far = depth(&sim, fire + IVec3::X * 7);
-    assert!(far >= 8);
-    light(&mut sim, fire);
-    run(&mut sim, 60 * 90);
-    let at = |sim: &Sim, x, z| depth(sim, fire + IVec3::new(x, 0, z));
-    for (x, z) in [(1, 0), (-1, 0), (0, 2), (1, -2), (2, 1)] {
-        assert_eq!(at(&sim, x, z), 0, "{x} {z}");
-    }
-    assert!(at(&sim, 3, 0) > 0 && at(&sim, 3, 0) < at(&sim, 4, 0) && at(&sim, 4, 0) < far);
-    // It only settles.
-    assert!(at(&sim, 7, 0) + 2 >= far);
-
-    // It doesn't pile up while the fire burns.
-    snow(&mut sim, 2.0);
-    run(&mut sim, 60 * 30);
-    assert_eq!(at(&sim, 1, 0), 0);
-    // It does once it's out.
-    sim.fires.insert(fire, -COALS);
-    run(&mut sim, 2);
-    snow(&mut sim, 3.0);
-    assert!(at(&sim, 1, 0) >= 2 && at(&sim, 0, 2) >= 2);
+fn fires_melt_snow_near_them_unless_it_is_too_cold() {
+    let melted = |cold: std::ops::Range<f32>| {
+        let (mut sim, middle) = flat();
+        let fire = middle + IVec3::new(4, 0, 0);
+        let here = |time: f64| Weather::new(sim.world.seed(), time).at(fire.as_vec3());
+        let is_so = |time: f64| {
+            (0..12)
+                .map(|i| here(time + f64::from(i) * 15.0))
+                .all(|h| h.snowfall == 0.0 && cold.contains(&h.temperature))
+        };
+        // It's never so for long.
+        let times: Vec<f64> = (0..20_000).map(|i| f64::from(i) * 60.0).filter(|&time| is_so(time)).take(8).collect();
+        assert_eq!(times.len(), 8);
+        snow(&mut sim, 6.0);
+        light(&mut sim, fire);
+        for time in times {
+            sim.time = time;
+            run(&mut sim, 60 * 160);
+        }
+        let outdoors = sim.weather().outdoors((fire + IVec3::X).as_vec3());
+        assert!(sim.temperature(fire + IVec3::X) > outdoors + 3.0);
+        let around = |d: i32| {
+            let sides = [(d, 0), (-d, 0), (0, d), (0, -d)];
+            sides.map(|(x, z)| depth(&sim, fire + IVec3::new(x, 0, z)) as i32).iter().sum::<i32>()
+        };
+        around(6) - around(1)
+    };
+    let (mild, cold) = (melted(-3.0..0.0), melted(-20.0..-6.0));
+    assert!(mild >= 4 && cold.abs() <= 3, "{mild} {cold}");
 }
 
 #[test]
@@ -447,11 +452,15 @@ fn fires_dont_melt_snow_through_walls() {
     let floor = middle + IVec3::new(2, 0, 2);
     sim.world.set(floor, Block::Snow3);
     light(&mut sim, middle + IVec3::X * 2);
+    // Out of the smoke.
+    sim.player.pos.x += 9.0;
     run(&mut sim, 60 * 60);
     // Some of it settles.
     let after = outside.map(|p| depth(&sim, p));
     assert!(after.iter().zip(before).all(|(a, b)| a.abs_diff(b) <= 1), "{before:?} {after:?}");
-    assert_eq!(depth(&sim, floor), 0);
+    // The room has to get warm.
+    run(&mut sim, 60 * 300);
+    assert_eq!(depth(&sim, floor), 0, "{:?}", sim.heat.room_temperature(floor));
 }
 
 #[test]
@@ -468,16 +477,82 @@ fn fires_leave_what_is_built_of_snow() {
 fn what_a_fire_melted_is_saved() {
     let (mut sim, middle) = flat();
     hold_weather(&mut sim);
-    let fire = middle + IVec3::new(4, 0, 0);
-    snow(&mut sim, 6.0);
-    light(&mut sim, fire);
-    run(&mut sim, 60 * 60);
-    sim.fires.insert(fire, -COALS);
-    run(&mut sim, 2);
-    let around: Vec<_> = (-6..=6).flat_map(|x| (-6..=6).map(move |z| fire + IVec3::new(x, 0, z))).collect();
+    house(&mut sim, middle, Block::SpruceLog);
+    let floor = || (-2..=2).flat_map(|x| (-2..=2).map(move |z| middle + IVec3::new(x, 0, z)));
+    floor().filter(|p| p.x != middle.x).for_each(|p| sim.world.set(p, Block::of_snow(6, false)));
+    light(&mut sim, middle + IVec3::Z);
+    // Out of the smoke.
+    sim.player.pos.x += 9.0;
+    let lying = |sim: &Sim| floor().map(|p| depth(sim, p)).sum::<u32>();
+    run(&mut sim, 60 * 120);
+    assert!((1..6 * 20).contains(&lying(&sim)));
     let mut loaded = common::load(&sim.save(), 4).unwrap();
-    run(&mut loaded, 60);
-    assert_same_snow(&sim, &loaded, around.into_iter());
+    run(&mut loaded, 2);
+    assert_same_snow(&sim, &loaded, floor());
+}
+
+/// A cellar this deep under the middle, with snow in it.
+fn cellar(sim: &mut Sim, middle: IVec3, deep: i32) -> IVec3 {
+    let floor = middle - IVec3::Y * deep;
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        sim.world.set(floor + IVec3::new(x, 0, z), Block::of_snow(5, false));
+        sim.world.set(floor + IVec3::new(x, 1, z), Block::Air);
+    }
+    floor
+}
+
+/// Be far away for a while.
+fn leave(sim: &mut Sim, seconds: f64) {
+    let pos = sim.player.pos;
+    sim.player.pos.x += 1000.0;
+    settle(sim);
+    sim.time += seconds;
+    sim.player.pos = pos;
+    settle(sim);
+}
+
+#[test]
+fn snow_melts_by_how_warm_it_is_where_it_lies() {
+    for away in [false, true] {
+        let (mut sim, middle) = flat();
+        // In the first summer after a winter.
+        sim.time = YEAR;
+        settle(&mut sim);
+        let deep = cellar(&mut sim, middle + IVec3::X * 3, 20);
+        // Under a floor, and deeper in than snow blows.
+        let over = middle + IVec3::new(-6, 0, 0);
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+            sim.world.set(over + IVec3::new(x, 0, z), Block::of_snow(5, false));
+            sim.world.set(over + IVec3::new(x, 1, z), Block::Planks);
+        }
+        if away {
+            leave(&mut sim, 1.5 * DAY);
+        } else {
+            run(&mut sim, (1.5 * DAY) as u32 * 60);
+        }
+        assert!(sim.temperature(deep) < 0.0);
+        assert_eq!((depth(&sim, deep), depth(&sim, over)), (5, 0), "{away}");
+    }
+}
+
+/// What's built on loose snow has nothing under it once that melts.
+#[test]
+fn what_is_built_on_snow_comes_down_when_it_melts() {
+    let (mut sim, middle) = flat();
+    sim.collapses = true;
+    let base = middle + IVec3::new(5, 0, 0);
+    let floor = || (0..3).flat_map(|x| (0..3).map(move |z| base + IVec3::new(x, 1, z)));
+    let stands = |sim: &Sim| floor().filter(|&p| sim.world.at(p) == Some(Block::Planks)).count();
+    hold_weather(&mut sim);
+    for p in floor() {
+        sim.world.set(p - IVec3::Y, Block::Snow);
+        sim.world.set(p, Block::Planks);
+    }
+    run(&mut sim, 60 * 60);
+    assert_eq!(stands(&sim), 9);
+    sim.time = YEAR + 0.5 * DAY;
+    run(&mut sim, 60 * 600);
+    assert_eq!(stands(&sim), 0);
 }
 
 /// Average layers on the ground of the chunk that the player is in, where nothing's above it.
@@ -757,12 +832,80 @@ fn snow_under_eaves_melts_from_the_top() {
 fn floating_snow_in_a_save_falls() {
     let (mut sim, middle) = flat();
     let p = middle + IVec3::new(5, 2, 5);
-    let save = sim.save();
-    let end = save.rfind("end").unwrap();
-    let floats = format!("{}block {} {} {} 3 snow layers\n{}", &save[..end], p.x, p.y, p.z, &save[end..]);
-    sim = common::load(&floats, 4).unwrap();
+    let mut save = sim.save();
+    let pos = ChunkPos::of_block(p.x, p.z);
+    save.chunks.get_mut(&(pos.x, pos.z)).unwrap().set_block(p, "3 snow layers");
+    sim = common::load(&save, 4).unwrap();
     settle(&mut sim);
     assert_eq!(sim.world.at(p), Some(Block::of_snow(3, false)));
     run(&mut sim, 1900);
     assert_eq!(floating(&sim, middle), []);
+}
+
+/// A time when it snows hard for minutes.
+fn storm(sim: &mut Sim) {
+    let snows = |time: f64| {
+        (0..20).all(|i| {
+            let here = Weather::new(sim.world.seed(), time + f64::from(i) * 15.0).at(sim.player.pos);
+            here.snowfall > 0.5 && here.temperature < -2.0
+        })
+    };
+    let times = (0..4000).map(|i| WINTER + f64::from(i % 160) * 60.0 + f64::from(i / 160) * YEAR);
+    sim.time = times.into_iter().find(|&time| snows(time)).expect("there's a storm at some time");
+}
+
+/// Loading doesn't have snow fall on the same columns again and again.
+#[test]
+fn snow_is_as_even_in_a_world_that_is_loaded_often() {
+    let rough = |reload: bool| {
+        let (mut sim, middle) = flat();
+        storm(&mut sim);
+        for _ in 0..12 {
+            while sim.snowfall() < 0.5 {
+                sim.time += 10.0;
+            }
+            run(&mut sim, 60 * 70);
+            if reload {
+                sim = common::load(&sim.save(), 4).unwrap();
+                sim.animals.spawning = false;
+                sim.collapses = false;
+                sim.flows = false;
+                settle(&mut sim);
+            }
+        }
+        let columns = || (-10..10).flat_map(|x| (-10..10).map(move |z| middle + IVec3::new(x, 0, z)));
+        columns().filter(|&p| depth(&sim, p).abs_diff(depth(&sim, p + IVec3::X)) >= 3).count()
+    };
+    let (kept, reloaded) = (rough(false), rough(true));
+    assert!(reloaded <= kept + 8, "{reloaded}, not {kept}");
+}
+
+/// They look like any other snow, so building there doesn't pick them.
+#[test]
+fn plants_deep_in_snow_are_built_over() {
+    for (layers, plant) in [4.0, 9.0].into_iter().flat_map(|l| [Block::Sedge, Block::Pebbles].map(|b| (l, b))) {
+        let (mut sim, middle) = flat();
+        let p = middle - IVec3::Z * 2;
+        sim.world.set(p, plant);
+        snow(&mut sim, layers);
+        let buried = sim.world.buried(p);
+        assert_eq!(buried == 8, layers > 8.0, "{buried}");
+        // Dig out all around it.
+        for (x, y, z) in (-3..=3).flat_map(|x| (0..3).flat_map(move |y| (-3..=3).map(move |z| (x, y, z)))) {
+            let cell = middle + IVec3::new(x, y, z);
+            if cell != p {
+                sim.world.set(cell, Block::Air);
+            }
+        }
+        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        sim.player.previous_pos = sim.player.pos;
+        let to = (p.as_vec3() + Vec3::new(0.5, 0.2, 0.9) - sim.player.eye(1.0)).normalize();
+        (sim.player.yaw, sim.player.pitch) = (0.0, to.y.asin());
+        assert_eq!(sim.target().unwrap().pos, p);
+        sim.inventory.add(Item::Block(Block::Planks), 1);
+        assert_eq!(sim.placing().is_empty(), buried < 8);
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        assert_eq!(sim.world.at(p) == Some(Block::Planks), buried == 8, "{plant:?}");
+        assert_eq!(sim.inventory.count(Item::Block(Block::Planks)), u32::from(buried < 8));
+    }
 }

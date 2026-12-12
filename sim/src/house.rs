@@ -606,7 +606,7 @@ impl House {
             around.0.contains(&p.x) && around.1.contains(&p.z)
         };
         let weather = Weather::new(sim.world.seed(), sim.time);
-        sim.heat.bring(&old.heat, near, |p| to(&p), |p| weather.outdoors(p.as_vec3()));
+        sim.heat.bring(&old.heat, near, |p| to(&p), |p| sim.world.unheated(&weather, p));
         sim.keep_crops_loaded();
     }
 
@@ -614,6 +614,7 @@ impl House {
     pub fn move_to_new(&self, old: &mut Sim, world: World, spot: &Spot) -> Sim {
         let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
         (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
+        sim.world.warm_age = old.world.warm_age;
         (sim.winters, sim.won, sim.death) = (old.winters, old.won, old.death);
         sim.vitals = old.vitals;
         self.put(old, &mut sim, spot);
@@ -708,7 +709,7 @@ mod tests {
         put(4, 1, 1, Block::Barley2);
         sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
-        sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, chill: 0.0, indoors: false });
+        sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, chill: 0.0, indoors: false, lit: true });
         for (x, item) in [(1, Item::Mushroom), (2, Item::Berries)] {
             let mut stored = Stored::new(item);
             stored.pile.add(Batch { rot: 0.25, count: 7 });
@@ -824,15 +825,14 @@ mod tests {
         let land = format!("land 1\nchunk 0 0\n{}", column.repeat((SIZE * SIZE) as usize));
         let land = Arc::new(Land::parse(&land).unwrap());
         assert_eq!(land.unknown.len(), 1);
-        let mut save = made::sim(1, 2).save();
-        save = save.replace("\nend", "\nblock 3 61 3 planks\nblock 4 61 3 plonks\nend");
-        let (mut sim, unclear) = Sim::load_old(&save, 2, Some(land.clone())).unwrap();
+        let save = "taiga 1\nseed 1\nplayer 0 70 0 0 0\nblock 3 61 3 planks\nblock 4 61 3 plonks\nend\n";
+        let (mut sim, unclear) = Sim::load_old(save, 2, Some(land.clone())).unwrap();
         assert_eq!(unclear, ["block 4 61 3 plonks"]);
         sim.world.prepare(0, 0);
         assert_eq!(sim.world.block(3, 60, 3), Some(Block::Dirt));
         let built = sim.built();
         assert_eq!((built.len(), built[0].min), (1, IVec3::new(3, 61, 3)));
-        assert!(Sim::load(&save, 2).is_err());
-        assert!(Sim::load_old(&made::sim(2, 2).save(), 2, Some(land)).is_err());
+        assert!(Sim::load_old("taiga 1\nseed 2\nend\n", 2, Some(land.clone())).is_err());
+        assert!(Sim::load_old("taiga 1\nseed 1\n", 2, Some(land)).is_err(), "it's incomplete");
     }
 }

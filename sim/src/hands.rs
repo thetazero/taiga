@@ -5,13 +5,14 @@ use crate::chunk::HEIGHT;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
 use crate::item::{ICE, Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
-use crate::metal::Tool;
+use crate::metal::{Metal, Tool};
 use crate::noise::hash;
 use crate::shape::Part;
 use crate::sleds::SledPart;
 use crate::sound::Material;
 use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
+use std::f32::consts::PI;
 
 /// How far the player can reach, in blocks.
 pub(crate) const REACH: f32 = 5.0;
@@ -37,6 +38,15 @@ const FELL_TIME: f32 = 0.3;
 const FLOUR_PER_DOUGH: u32 = 2;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
 const GRIND_INTERVAL: f32 = SWING;
+/// Seconds that the button is held to eat a piece of food, after how many of them it's chewed, and how long that takes each
+/// time, as it sounds.
+const EAT_TIME: f32 = 1.0;
+const CHEW_FROM: f32 = 0.25;
+const CHEW_TIME: f32 = 0.2;
+const CHEWS: f32 = 3.0;
+/// Seconds that it takes to raise a hand to the mouth, and to lower it.
+const TO_MOUTH: f32 = 0.2;
+const FROM_MOUTH: f32 = 0.3;
 /// The most a campfire holds, in seconds: more than a night.
 pub const MAX_FUEL: f32 = 960.0;
 
@@ -65,6 +75,16 @@ pub struct Hands {
     lifted: bool,
     /// Whether a birch was peeled, for as long as the button is held.
     peeled: bool,
+    /// Whether something was picked, for as long as the button is held: more is, but nothing is placed there.
+    picking: bool,
+    /// What's being eaten, and for how many seconds it has been.
+    eating: Option<(Item, f32)>,
+    /// Whether the button was pressed to eat. Then it does nothing else for as long as it's held.
+    pressed_to_eat: bool,
+    /// Whether what's eaten, or last was, is in the off-hand.
+    pub eats_from_off_hand: bool,
+    /// How far that hand is raised to the mouth, 0 to 1, at the last tick and at this one.
+    at_mouth: [f32; 2],
     until_next_hit: f32,
     until_dig_sound: f32,
     /// Seconds since the arm began to swing, if it's swinging.
@@ -90,6 +110,19 @@ impl Hands {
     /// How far the bow is drawn, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
     pub fn draw(&self, t: f32) -> f32 {
         self.aim.map_or(0.0, |time| ((time - TICK * (1.0 - t) - RAISE) / (DRAW - RAISE)).clamp(0.0, 1.0))
+    }
+
+    /// How far a hand is raised to the mouth, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn at_mouth(&self, t: f32) -> f32 {
+        let [from, to] = self.at_mouth;
+        from + (to - from) * t
+    }
+
+    /// How far what's being eaten is bitten into, 0 to 1 and back each time, `t` (0 to 1) of the way from the last tick to
+    /// this one.
+    pub fn chew(&self, t: f32) -> f32 {
+        let chews = self.eating.map_or(0.0, |(_, time)| (time - TICK * (1.0 - t) - CHEW_FROM) / CHEW_TIME);
+        if (0.0..CHEWS).contains(&chews) { (chews * PI).sin().abs() } else { 0.0 }
     }
 
     /// Don't throw or shoot after all.
@@ -123,6 +156,8 @@ impl Hands {
 
     pub(crate) fn hold_still(&mut self) {
         self.swing = None;
+        self.eating = None;
+        self.at_mouth = [0.0; 2];
         self.lower();
     }
 }
@@ -219,6 +254,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if let Some(combs) = block.combs() => vec![(Item::Honey, combs.into())],
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
+        Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::Sticks => vec![(Item::Stick, 2)],
         _ => vec![(Item::Block(block.upright()), 1)],
     }
@@ -267,7 +303,7 @@ impl Sim {
     /// The block the player is looking at, if they can reach it.
     pub fn target(&self) -> Option<Target> {
         let target = self.target_block();
-        target.filter(|_| self.sled_before(target, REACH).is_none() && self.boat_before(target, REACH).is_none())
+        target.filter(|_| self.sled_before(target, REACH).is_none() && self.boat_to_dig(target, REACH).is_none())
     }
 
     /// The sled that they're looking at, and what of it.
@@ -290,7 +326,7 @@ impl Sim {
         let distance = eye.distance(pos.as_vec3() + 0.5);
         let is_behind_animal = self.animals.all.iter().any(|a| a.body().hit(eye, dir).is_some_and(|at| at < distance));
         let is_behind_sled = self.sled_before(Some(target), distance).is_some();
-        let is_behind_boat = self.boat_before(Some(target), distance).is_some();
+        let is_behind_boat = self.boat_to_dig(Some(target), distance).is_some();
         (!is_behind_animal && !is_behind_sled && !is_behind_boat).then_some(pos)
     }
 
@@ -332,7 +368,50 @@ impl Sim {
         None
     }
 
+    /// Take in hand what the block that's looked at is made with, or what it gives, if the player has any.
+    pub fn pick_block(&mut self) {
+        if self.death.is_some() || self.won || self.sleep.is_some() {
+            return;
+        }
+        let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
+        let same = match block.torch() {
+            Some(torch) => [if torch.lit { LIT_TORCH } else { TORCH }, TORCH],
+            None => [Item::Block(block.upright()); 2],
+        };
+        // Of what it may give, too: that's not the same everywhere.
+        let gives = drops(block, pos).into_iter().map(|d| d.0);
+        let _ = same.into_iter().chain(gives).any(|item| self.inventory.take_in_hand(item));
+    }
+
+    /// Go on eating, for as long as the button is held and it's in hand.
+    fn eat(&mut self, input: &Input) {
+        let off_hand = self.hands.eats_from_off_hand;
+        let in_hand = if off_hand { self.inventory.off_hand() } else { self.inventory.held() };
+        let goes_on = input.use_held && !input.dig;
+        let eating = self.hands.eating.take().filter(|&(item, _)| goes_on && in_hand == Some(item));
+        if let Some((item, was)) = eating {
+            let time = was + TICK;
+            if was < CHEW_FROM && time >= CHEW_FROM {
+                self.make_noise(Sound::Eat, self.player.eye(1.0));
+            }
+            // Float sums fall a little short.
+            if time < EAT_TIME - TICK / 2.0 {
+                self.hands.eating = Some((item, time));
+            } else if let Some(food) = item.food().filter(|_| self.inventory.take(item, 1)) {
+                self.vitals.food = (self.vitals.food + food).min(100.0);
+                // More, for as long as none of it goes to waste.
+                self.hands.eating = (self.vitals.food + food <= 100.0).then_some((item, 0.0));
+            }
+        }
+        let chewed = CHEW_FROM + CHEW_TIME * CHEWS;
+        let raises = self.hands.eating.is_some_and(|(_, time)| time < chewed);
+        let by = if raises { TICK / TO_MOUTH } else { -TICK / FROM_MOUTH };
+        let was = self.hands.at_mouth[1];
+        self.hands.at_mouth = [was, (was + by).clamp(0.0, 1.0)];
+    }
+
     pub(crate) fn use_hands(&mut self, input: &Input) {
+        self.eat(input);
         // Any click pulls out a fishing line, and does nothing else.
         if self.line.is_some() {
             let pressed = (input.dig && !self.hands.dig_held) || (input.use_held && !self.hands.use_held);
@@ -386,7 +465,7 @@ impl Sim {
         }
         self.hands.needs = None;
         let sled = self.sled_in_reach().filter(|_| dig && !aims);
-        let boat = self.boat_in_reach().filter(|_| dig && !aims);
+        let boat = self.boat_to_dig(self.target_block(), REACH).filter(|_| dig && !aims);
         match target {
             _ if animal.is_some() || self.hands.lifted => (self.hands.digging, self.hands.progress) = (None, 0.0),
             _ if sled.is_some() => {
@@ -412,8 +491,11 @@ impl Sim {
         }
         let pressed = input.use_held && !self.hands.use_held;
         self.hands.use_held = input.use_held;
+        self.hands.pressed_to_eat &= input.use_held && !pressed;
+        self.hands.picking &= input.use_held && !pressed;
         self.hands.until_next_use -= TICK;
-        if pressed || (input.use_held && self.hands.until_next_use <= 0.0) {
+        let again = input.use_held && self.hands.until_next_use <= 0.0 && !self.hands.pressed_to_eat;
+        if pressed || again {
             self.hands.until_next_use = PLACE_INTERVAL;
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
@@ -503,8 +585,9 @@ impl Sim {
             self.hands.needs = tool.and_then(|t| t.0.of_stone());
         }
         let sounds_like = if buried > 0 { Block::Snow1 } else { block };
-        // What's dug at once only breaks.
-        if time > BREAK_SOUND && self.hands.until_dig_sound <= 0.0 {
+        // What's about to break, or does at once, only breaks.
+        let left = time * (1.0 - self.hands.progress);
+        if left > BREAK_SOUND + TICK && self.hands.until_dig_sound <= 0.0 {
             self.hands.until_dig_sound = DIG_SOUND;
             self.block_noise(Sound::Dig, sounds_like, pos);
         }
@@ -545,7 +628,7 @@ impl Sim {
                 self.break_block(pos, block);
             }
             if let Some((tool, _)) = with {
-                self.inventory.wear(tool, uses);
+                self.wear_tool(tool, uses);
             }
         }
     }
@@ -602,6 +685,7 @@ impl Sim {
         if block.is_hive() {
             self.break_hive(pos);
         }
+        self.world.pick(pos);
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves, and nests of bees hang on trunks.
@@ -675,10 +759,13 @@ impl Sim {
                     return;
                 }
             }
-            if block.is_litter() && pressed {
+            let in_sight = self.world.buried(pos) < 8;
+            let picks = (pressed || self.hands.picking) && in_sight;
+            if block.is_litter() && picks {
+                self.hands.picking = true;
                 return self.pick_up(pos);
             }
-            if let Some(eggs) = block.eggs() {
+            if let Some(eggs) = block.eggs().filter(|_| in_sight) {
                 // The nest stays.
                 if pressed && eggs > 0 {
                     self.block_noise(Sound::PickUp, block, pos);
@@ -700,7 +787,8 @@ impl Sim {
                 }
                 return;
             }
-            if pressed && block.is_picked() {
+            if block.is_picked() && picks {
+                self.hands.picking = true;
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.gather(pos, block) {
@@ -752,8 +840,7 @@ impl Sim {
     fn tend(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
         let Some((item, _)) = self.inventory.slots()[slot] else { return false };
         if let Some(roast) = item.roasted().filter(|_| block.fire() > 0.0) {
-            // There's a lot of dough to bake.
-            if (pressed || item == Item::Dough) && self.inventory.take(item, 1) {
+            if self.inventory.take(item, 1) {
                 self.inventory.add(roast, 1);
             }
             return true;
@@ -788,9 +875,12 @@ impl Sim {
 
     /// Use an item that's in either hand. Returns whether it's of use here.
     fn use_item(&mut self, item: Item, target: Option<Target>, pressed: bool) -> bool {
-        if let Some(food) = item.food() {
-            if pressed && self.vitals.food < 99.0 && self.inventory.take(item, 1) {
-                self.vitals.food = (self.vitals.food + food).min(100.0);
+        if item.food().is_some() {
+            // Not what was only just roasted or picked.
+            if pressed && self.vitals.food < 99.0 {
+                self.hands.eating = Some((item, 0.0));
+                self.hands.pressed_to_eat = true;
+                self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
             }
         } else if item == Item::Flour && self.looks_at_water() {
             self.make_dough(None);
@@ -811,7 +901,7 @@ impl Sim {
             if let Some(ground) = self.till(target.pos) {
                 self.hands.swing = Some(0.0);
                 self.hands.until_next_use = PLACE_INTERVAL / item.speed();
-                self.inventory.wear(item, 1);
+                self.wear_tool(item, 1);
                 self.block_noise(Sound::Dig, Block::Soil, ground);
             }
         } else if item.is_grain()
@@ -836,7 +926,7 @@ impl Sim {
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             // Or else it would be planted again right after it's pulled up.
-            if pressed || !block.is_sapling() {
+            if pressed || !(block.is_sapling() || self.hands.picking) {
                 self.place(block, target);
             }
         } else {
@@ -1022,16 +1112,14 @@ impl Sim {
         let Some((target, at)) = self.target().and_then(|t| Some((t, self.world.at(t.pos)?))) else {
             return Vec::new();
         };
-        let opens = (at.toggled().is_some() || at.holds_things()) && self.world.buried(target.pos) < 8;
+        let picked = at.is_litter() || at.is_picked() || at.is_nest();
+        let in_sight = self.world.buried(target.pos) < 8;
         // It's used instead.
-        if opens
+        if (at.toggled().is_some() || at.holds_things() || picked) && in_sight
             || at == Block::Bellows
             || at.bed().is_some()
             || at.is_campfire()
             || at.torch().is_some()
-            || at.is_litter()
-            || at.is_picked()
-            || at.is_nest()
             || at.is_hive()
         {
             return Vec::new();

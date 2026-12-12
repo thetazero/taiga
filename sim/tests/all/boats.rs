@@ -4,7 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, Input, Item, Player, Sim};
+use taiga_sim::{Block, Boat, Input, Item, Player, Sim, Sound};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -339,7 +339,7 @@ fn ice_holds_them() {
 }
 
 #[test]
-fn empty_ones_are_dragged_into_the_water() {
+fn they_are_pushed_into_the_water_and_dragged_out() {
     let (mut sim, middle) = shore();
     // From the shore to the pool, with the player at its bow.
     sim.boats.push(built(&[1; 4], Hull::Hide, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0)));
@@ -353,7 +353,8 @@ fn empty_ones_are_dragged_into_the_water() {
         start - sim.boats[0].pos.z
     };
     sim.boats[0].sections[1].room[0] = full_crate();
-    assert!(pushed(&mut sim) < 0.1, "not with a crate in it");
+    let loaded = pushed(&mut sim);
+    assert!(loaded > 0.5, "{loaded}");
     sim.boats[0].sections[1].room[0] = None;
     assert!(pushed(&mut sim) > 1.0);
     let start = sim.boats[0].pos;
@@ -368,6 +369,57 @@ fn empty_ones_are_dragged_into_the_water() {
     sim.player.yaw = std::f32::consts::PI;
     row(&mut sim, Vec2::Y, 2.0);
     assert!(sim.boats[0].pos.z > start.z + 0.5);
+}
+
+/// Take hold of its bow (-1) or stern (1), and walk away with it.
+fn drag(sim: &mut Sim, end: f32, seconds: f32) {
+    let boat = &sim.boats[0];
+    let half = boat.len() as f32 / 2.0;
+    // On land, which is level.
+    let pos = (boat.pos + Vec3::Z * end * (half + 1.2)).with_y(sim.player.pos.y);
+    let at = boat.place(Vec3::new(0.0, 0.05, end * (half - 0.5)));
+    (sim.player.pos, sim.player.previous_pos, sim.player.velocity) = (pos, pos, Vec3::ZERO);
+    sim.tick(&Input::default());
+    look_at(sim, at);
+    press(sim);
+    assert!(sim.boats[0].dragged.is_some());
+    (sim.player.yaw, sim.player.pitch) = (if end < 0.0 { 0.0 } else { std::f32::consts::PI }, 0.0);
+    row(sim, Vec2::Y, seconds);
+}
+
+#[test]
+fn heavier_ones_are_dragged_slower_on_land() {
+    let dragged = |hull, crates: usize| {
+        let (mut sim, middle) = shore();
+        let mut boat = built(&[1; 5], hull, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0));
+        (1..=crates).for_each(|i| boat.sections[i].room[0] = full_crate());
+        sim.boats.push(boat);
+        wait(&mut sim, 0.5);
+        let start = sim.boats[0].pos.z;
+        drag(&mut sim, 1.0, 1.5);
+        sim.boats[0].pos.z - start
+    };
+    let far = [dragged(Hull::Hide, 0), dragged(Hull::Wood, 0), dragged(Hull::Wood, 1), dragged(Hull::Wood, 3)];
+    assert!(far.is_sorted_by(|a, b| *a > *b + 0.05) && far[3] > 0.1, "{far:?}");
+}
+
+#[test]
+fn loaded_ones_are_dragged_ashore_and_back() {
+    let (mut sim, middle) = shore();
+    hold(&mut sim, None);
+    let mut boat = built(&[1; 5], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, -0.5, -2.0));
+    (1..=3).for_each(|i| boat.sections[i].room[0] = full_crate());
+    sim.boats.push(boat);
+    wait(&mut sim, 2.0);
+    // Up the bank, all of it.
+    drag(&mut sim, 1.0, 20.0);
+    let ashore = sim.boats[0].pos;
+    assert!(ashore.z > middle.z as f32 + 3.6 && ashore.y >= middle.y as f32, "{:?}", ashore - middle.as_vec3());
+    // And back, until it floats.
+    sim.boats[0].dragged = None;
+    drag(&mut sim, -1.0, 30.0);
+    let back = sim.boats[0].pos;
+    assert!(back.z < middle.z as f32 - 1.0 && back.y < middle.y as f32, "{:?}", back - middle.as_vec3());
 }
 
 #[test]
@@ -456,4 +508,56 @@ fn the_player_gets_into_them_on_land() {
     sim.boats[0].sections.iter_mut().for_each(|s| s.hull = None);
     wait(&mut sim, 0.5);
     assert!(height(&sim) < 0.05);
+}
+
+#[test]
+fn boats_that_carry_the_player_along_make_no_steps() {
+    let mut sim = afloat(&[1, 2, 2, 2, 1], Hull::Wood);
+    row(&mut sim, Vec2::Y, 1.0);
+    // Up, as it still moves.
+    run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
+    let (from, mut steps) = (sim.player.pos, 0);
+    for _ in 0..90 {
+        sim.tick(&Input::default());
+        steps += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Step(_))).count();
+    }
+    let drifted = sim.player.pos.distance(from);
+    assert!(!sim.player.seated && drifted > 2.0, "{drifted}");
+    assert_eq!(steps, 0);
+    // But walking in it does.
+    let mut walked = 0;
+    for _ in 0..60 {
+        sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
+        walked += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Step(_))).count();
+    }
+    assert!(walked > 0);
+}
+
+#[test]
+fn they_come_out_of_deep_snow() {
+    let (mut sim, middle) = shore();
+    sim.boats.push(built(&[1, 1, 1], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, 0.01, 4.5)));
+    wait(&mut sim, 0.5);
+    for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (2..=6).map(move |z| (x, y, z)))) {
+        sim.world.set(middle + IVec3::new(x, y, z), Block::Snow);
+    }
+    wait(&mut sim, 0.5);
+    let y = sim.boats[0].pos.y;
+    assert!(y > middle.y as f32 + 2.5, "{y} of {}", middle.y);
+}
+
+#[test]
+fn whatever_is_in_hand_they_can_be_sat_in() {
+    for item in [Item::Pick, Item::Shovel, Item::Hatchet] {
+        let (mut sim, middle) = shore();
+        let mut boat = built(&[1; 4], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0));
+        boat.sections[2].room[0] = Some(Fitting::Seat);
+        sim.boats.push(boat);
+        sim.inventory.add(item, 1);
+        hold(&mut sim, Some(item));
+        let seat = sim.boats[0].place(sim.boats[0].room_at(2, 0)) + Vec3::Y * 0.2;
+        look_at(&mut sim, seat);
+        press(&mut sim);
+        assert!(sim.player.seated, "{item:?}");
+    }
 }

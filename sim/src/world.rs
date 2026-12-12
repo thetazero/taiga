@@ -1,7 +1,9 @@
+use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
+use crate::ground::{Far, Ground};
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{Melting, Water};
 use crate::land::Land;
@@ -32,22 +34,24 @@ pub struct World {
     /// Still to be asked for, farthest first.
     wanted: Vec<ChunkPos>,
     /// What isn't as it was generated, loaded or not.
-    pub(crate) changes: HashMap<ChunkPos, HashMap<IVec3, Block>>,
+    pub(crate) changes: ByChunk<HashMap<IVec3, Block>>,
     /// Everywhere a block was changed, oldest first.
     log: Vec<Change>,
     /// Layers of loose snow around things that stand in it. Kept for loaded chunks, and those in `changes`.
-    pub(crate) buried: HashMap<ChunkPos, HashMap<IVec3, u8>>,
-    /// For how long grass has been growing, in seconds.
+    pub(crate) buried: ByChunk<HashMap<IVec3, u8>>,
+    /// For how long plants have been growing everywhere, in seconds. See `grass_age_at`.
     pub grass_age: f64,
-    /// What that was when loaded chunks last caught up with it.
+    /// For how much longer they have where it's warm enough, by `grass::climate`.
+    pub(crate) warm_age: [f64; crate::grass::CLIMATES],
+    /// How old grass was when loaded chunks last caught up with it.
     pub(crate) grown: HashMap<ChunkPos, f64>,
     /// What that was when grass was last cut somewhere, or dirt there was bared or overgrown, or a stage before snow last
     /// killed it. Kept like `buried`.
-    pub(crate) cut_grass: HashMap<IVec3, f64>,
+    pub(crate) cut_grass: ByChunk<HashMap<IVec3, f64>>,
     /// The `Sim`'s time, for snow.
     pub(crate) time: f64,
     /// When chunks that don't have the snow they should last had it. Kept like `buried`.
-    pub(crate) snowed: HashMap<ChunkPos, f64>,
+    pub(crate) snowed: ByChunk<f64>,
     /// Loaded chunks that have the snow they should.
     pub(crate) caught_up: HashSet<ChunkPos>,
     /// Chunks as they were before snow that isn't in the log yet: their blocks, and what was buried.
@@ -57,13 +61,16 @@ pub struct World {
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
     /// The columns of water in chunks, if there are any. Kept like `buried`.
-    pub(crate) waters: HashMap<ChunkPos, Vec<Water>>,
+    pub(crate) waters: ByChunk<Vec<Water>>,
+    /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
+    pub(crate) grounds: HashMap<ChunkPos, Ground>,
+    pub(crate) far_grounds: HashMap<(i32, i32), Far>,
     /// All ice that isn't on water.
     pub(crate) melting: HashMap<IVec3, Melting>,
     /// How warm the air is in rooms, in the cells where there may be water below.
     pub(crate) air_over_water: HashMap<IVec3, f32>,
     /// How full the topmost blocks of water are, in sixteenths, unless it's as usual. Kept like `buried`.
-    pub(crate) fills: HashMap<ChunkPos, HashMap<IVec3, u8>>,
+    pub(crate) fills: ByChunk<HashMap<IVec3, u8>>,
     /// The water near the player.
     pub(crate) flow: Flow,
     /// And what rivers do farther off, where land was changed.
@@ -77,11 +84,11 @@ pub struct World {
     /// What isn't as it was generated because of beavers, loaded or not. It's under what's in `changes`.
     pub(crate) beavers_work: HashMap<ChunkPos, HashMap<IVec3, Block>>,
     /// Trees that aren't as they were generated, by the chunk they stand in, loaded or not.
-    pub(crate) growing: HashMap<ChunkPos, Vec<Growing>>,
+    pub(crate) growing: ByChunk<Vec<Growing>>,
     /// Their blocks, by the chunk those are in.
     pub(crate) grown_blocks: HashMap<ChunkPos, HashMap<IVec3, Block>>,
     /// How far along trees were when they were last brought up to date. Kept like `buried`, and with `growing`.
-    pub(crate) tended: HashMap<ChunkPos, i64>,
+    pub(crate) tended: ByChunk<i64>,
     /// Where the player, animals and sleds are: trees don't grow into them.
     pub(crate) bodies: Vec<Vec3>,
     /// What animals ate.
@@ -156,31 +163,34 @@ impl World {
             center: None,
             kept: HashSet::default(),
             wanted: Vec::new(),
-            changes: HashMap::default(),
+            changes: ByChunk::default(),
             log: Vec::new(),
-            buried: HashMap::default(),
+            buried: ByChunk::default(),
             grass_age: 0.0,
+            warm_age: [0.0; crate::grass::CLIMATES],
             grown: HashMap::default(),
-            cut_grass: HashMap::default(),
+            cut_grass: ByChunk::default(),
             time: 0.0,
-            snowed: HashMap::default(),
+            snowed: ByChunk::default(),
             caught_up: HashSet::default(),
             unsettled: HashSet::default(),
             before_snow: HashMap::default(),
             withered: HashSet::default(),
-            waters: HashMap::default(),
+            waters: ByChunk::default(),
+            grounds: HashMap::default(),
+            far_grounds: HashMap::default(),
             melting: HashMap::default(),
             air_over_water: HashMap::default(),
-            fills: HashMap::default(),
+            fills: ByChunk::default(),
             flow: Flow::default(),
             courses: Courses::default(),
             notches: HashMap::default(),
             disturbed: HashSet::default(),
             stored: HashMap::default(),
             beavers_work: HashMap::default(),
-            growing: HashMap::default(),
+            growing: ByChunk::default(),
             grown_blocks: HashMap::default(),
-            tended: HashMap::default(),
+            tended: ByChunk::default(),
             bodies: Vec::new(),
             forage: Forage::default(),
         }
@@ -237,8 +247,8 @@ impl World {
 
     /// The y of the highest ground in a column, if it's loaded.
     pub(crate) fn ground(&self, x: i32, z: i32) -> Option<i32> {
-        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        (0..HEIGHT).rev().find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
+        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        (0..column.len() as i32).rev().find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
     }
 
     pub fn at(&self, p: IVec3) -> Option<Block> {
@@ -280,7 +290,7 @@ impl World {
         }
         let pos = ChunkPos::of_block(p.x, p.z);
         self.keep_changes(pos);
-        self.changes.entry(pos).or_default().insert(p, block);
+        self.changes.or_default(pos).insert(p, block);
         if let Some(chunk) = self.chunks.get_mut(&pos) {
             let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
             let relit = chunk.get(x, p.y, z).lit_differently(block);
@@ -446,20 +456,17 @@ impl World {
             for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
                 self.fall_behind(pos);
             }
+            self.grounds.retain(|pos, _| self.chunks.contains_key(pos));
             self.grown.retain(|pos, _| self.chunks.contains_key(pos));
-            self.buried.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
-            self.fills.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
-            self.snowed.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
-            self.waters.retain(|pos, _| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
-            let kept = |p: &IVec3| {
-                let pos = ChunkPos::of_block(p.x, p.z);
-                self.chunks.contains_key(&pos) || self.changes.contains_key(&pos)
-            };
-            self.cut_grass.retain(|p, _| kept(p));
+            self.buried.retain(|pos| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
+            self.fills.retain(|pos| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
+            self.snowed.retain(|pos| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
+            self.waters.retain(|pos| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
+            self.cut_grass.retain(|pos| self.chunks.contains_key(pos) || self.changes.contains_key(pos));
             let (chunks, changes) = (&self.chunks, &self.changes);
             self.forage.unload(|pos| chunks.contains_key(pos), |pos| changes.contains_key(pos));
             let growing = &self.growing;
-            self.tended.retain(|p, _| chunks.contains_key(p) || changes.contains_key(p) || growing.contains_key(p));
+            self.tended.retain(|p| chunks.contains_key(p) || changes.contains_key(p) || growing.contains_key(p));
             self.wanted = center.within(self.load_radius);
             self.wanted.extend(&self.kept);
             self.wanted.reverse();
@@ -477,6 +484,7 @@ impl World {
         let (center, near) = (ChunkPos::containing(player), (self.load_radius + 2).pow(2));
         self.chunks.retain(|pos, _| pos.distance_squared(center) <= near);
         self.kept.clear();
+        self.grounds.retain(|pos, _| self.chunks.contains_key(pos));
         for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
             self.fall_behind(pos);
         }

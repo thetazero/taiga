@@ -68,15 +68,20 @@ impl Sim {
         for _ in 0..STEPS {
             let from = drop.pos;
             let to = from + drop.velocity * TICK / STEPS as f32;
+            self.animals.single_out(from, to);
             if let Some(i) = self.animals.hit_between(from, to) {
                 let is_arrow = drop.item == Item::Arrow;
                 let damage = if is_arrow { arrow_damage(drop.velocity) } else { DAMAGE * drop.item.sharpness() };
-                self.hurt(i, damage, direction);
+                self.hurt_as_player(i, damage, direction);
                 drop.stop(direction * -1.5);
                 // Arrows don't wear.
                 let Some(most) = drop.item.durability() else { return true };
                 drop.worn += 1;
-                return drop.worn < most;
+                let is_whole = drop.worn < most;
+                if !is_whole {
+                    self.make_noise(Sound::Snap, drop.pos);
+                }
+                return is_whole;
             }
             if let Some(top) = self.world.top_of_item_holder(to) {
                 if from.y >= top {

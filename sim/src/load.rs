@@ -69,7 +69,8 @@ impl Item {
 impl Inventory {
     /// The weight of everything in it.
     pub fn weight(&self) -> f32 {
-        self.slots().iter().flatten().map(|&(item, count)| item.weight() * count as f32).sum()
+        let bait = self.bait.iter().flatten().map(|(item, batch)| (*item, batch.count));
+        self.slots().iter().flatten().copied().chain(bait).map(|(item, count)| item.weight() * count as f32).sum()
     }
 
     /// How much of that is too much to not notice.

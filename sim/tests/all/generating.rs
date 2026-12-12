@@ -68,6 +68,17 @@ fn every_block_is_near_the_start() {
     assert!(missing.is_empty(), "missing {missing:?}");
 }
 
+/// Mountains are as high as they grow, and there's room to build on them.
+#[test]
+fn mountains_are_not_cut_off() {
+    for seed in 0..4 {
+        let all = (-500..500).flat_map(|x| (-500..500).map(move |z| (x * 32, z * 32)));
+        let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
+        let highest = heights.fold(0.0, f32::max);
+        assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
+    }
+}
+
 #[test]
 fn rivers_have_clay_on_their_banks() {
     for seed in 0..5 {
@@ -442,4 +453,38 @@ fn a_glimpse_is_about_right() {
     assert!(places.filter(close).count() > 64 * 3 / 4);
     let around = taiga_sim::torus::AROUND;
     assert_eq!(generate::glimpse(1, 100, -200), generate::glimpse(1, 100 + around, -200 - around));
+}
+
+/// How much of the rock is copper ore, and how many nuggets there are, in a square of chunks.
+fn copper(seed: u32, from: ChunkPos, width: i32) -> (f32, u32) {
+    let (mut rock, mut ore, mut nuggets) = (0, 0, 0);
+    for (x, z) in (0..width).flat_map(|x| (0..width).map(move |z| (x, z))) {
+        let chunk = generate::generate(seed, ChunkPos::new(from.x + x, from.z + z));
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            for block in chunk.column(x, z) {
+                rock += u32::from(matches!(block, Block::Stone | Block::CopperOre));
+                ore += u32::from(*block == Block::CopperOre);
+                nuggets += u32::from(*block == Block::CopperNugget);
+            }
+        }
+    }
+    (ore as f32 / rock as f32, nuggets)
+}
+
+#[test]
+fn copper_is_almost_everywhere_but_more_in_some_regions() {
+    let seed = 1;
+    let mut squares: Vec<_> = (-8..8)
+        .flat_map(|x| (-8..4).map(move |z| (x * 800, z * 800)))
+        .map(|(x, z)| (taiga_sim::copper::richness(seed, x, z), ChunkPos::of_block(x, z)))
+        .collect();
+    squares.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let around = |squares: &[(f32, ChunkPos)]| {
+        let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 8)).collect();
+        (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
+    };
+    let (poor, rich) = (around(&squares[..8]), around(&squares[squares.len() - 8..]));
+    assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && rich.0 < 0.01, "ore: {poor:?}, {rich:?}");
+    // Over 130,000 columns each.
+    assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
 }

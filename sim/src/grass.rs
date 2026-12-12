@@ -5,11 +5,17 @@
 //! The ground itself is different: what grows on it spreads onto bare dirt, and that's a change like any other.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::climate::warmth;
 use crate::flowers::flower;
 use crate::noise::{noise_over, place_hash01};
-use crate::{Block, DAY, World};
+use crate::{Block, DAY, TICK, Weather, World};
 use glam::IVec3;
 use std::sync::Arc;
+
+/// How many climates plants grow in, each a degree warmer than the one before, and which is that of the lowlands where
+/// the player starts.
+pub(crate) const CLIMATES: usize = 64;
+const USUAL_CLIMATE: f32 = 32.0;
 
 /// How many stages of growth there are.
 pub const STAGES: u8 = 5;
@@ -92,11 +98,44 @@ fn grown(seed: u32, x: i32, z: i32) -> u8 {
     ONE_BLOCK + (place_hash01(seed ^ 0x6C, x, z) * f32::from(STAGES - ONE_BLOCK + 1)) as u8
 }
 
+/// The climate of a place.
+fn climate(p: IVec3) -> usize {
+    ((warmth(p.as_vec3()) + USUAL_CLIMATE).round() as usize).min(CLIMATES - 1)
+}
+
 impl World {
+    /// For how long plants have been growing at a place, in seconds.
+    pub(crate) fn grass_age_at(&self, p: IVec3) -> f64 {
+        self.grass_age + self.warm_age[climate(p)]
+    }
+
+    /// The same for a chunk, where it's the warmest.
+    fn grass_age_in(&self, pos: ChunkPos) -> f64 {
+        self.grass_age_at(IVec3::new(pos.x * SIZE, 0, pos.z * SIZE))
+    }
+
+    /// Let plants grow for a tick, but not in the cold.
+    pub(crate) fn age_grass(&mut self, weather: &Weather) {
+        for (i, age) in self.warm_age.iter_mut().enumerate() {
+            if weather.typical_of(i as f32 - USUAL_CLIMATE).temperature > 0.0 {
+                *age += f64::from(TICK);
+            }
+        }
+    }
+
+    /// What's in `cut_grass` about a cell.
+    fn cut_at(&self, p: IVec3) -> Option<f64> {
+        self.cut_grass.get(&ChunkPos::of_block(p.x, p.z))?.get(&p).copied()
+    }
+
+    pub(crate) fn note_cut(&mut self, p: IVec3, age: f64) {
+        self.cut_grass.or_default(ChunkPos::of_block(p.x, p.z)).insert(p, age);
+    }
+
     /// Snow falls on a cell, or melts there: grass in it dies, and once there's room it's back, as a sprout.
     pub(crate) fn snow_kills_grass(&mut self, p: IVec3) {
         if self.grass_grows_at(p) {
-            self.cut_grass.insert(p, self.grass_age - self.stage_time(p));
+            self.note_cut(p, self.grass_age_at(p) - self.stage_time(p));
             if let Some(last) = self.grown.get_mut(&ChunkPos::of_block(p.x, p.z)) {
                 *last = f64::NEG_INFINITY;
             }
@@ -113,7 +152,7 @@ impl World {
         let due = |pos: &ChunkPos| {
             let near = pos.distance_squared(center) <= NEAR * NEAR;
             let interval = if near { NEAR_INTERVAL } else { FAR_INTERVAL };
-            self.grown.get(pos).is_none_or(|last| self.grass_age - last >= interval)
+            self.grown.get(pos).is_none_or(|last| self.grass_age_in(*pos) - last >= interval)
         };
         let mut due: Vec<_> = self.chunks.keys().copied().filter(due).collect();
         due.sort_unstable_by_key(|pos| pos.distance_squared(center));
@@ -153,30 +192,35 @@ impl World {
     /// Let what's beside bare dirt grow over it, if it's time. Whether it did.
     fn overgrow(&mut self, p: IVec3) -> bool {
         let around = (0..27).map(|i| p + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1));
+        let now = self.grass_age_at(p + IVec3::Y);
         // Since when it's been there. Grass is the first to spread.
         let first = around
             .filter_map(|q| {
                 let rank = SPREADING.iter().position(|b| self.at(q) == Some(*b))?;
-                let since = self.cut_grass.get(&(q + IVec3::Y)).copied().unwrap_or(f64::NEG_INFINITY);
-                Some((rank, since))
+                let since = self.cut_at(q + IVec3::Y).unwrap_or(f64::NEG_INFINITY);
+                // As old here as it is there.
+                Some((rank, now - (self.grass_age_at(q + IVec3::Y) - since)))
             })
             .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         let Some((rank, since)) = first else { return false };
         // What was bare before anyone looked only counts from now on.
-        let bare_since = *self.cut_grass.entry(p + IVec3::Y).or_insert(self.grass_age);
+        let bare_since = self.cut_at(p + IVec3::Y).unwrap_or_else(|| {
+            self.note_cut(p + IVec3::Y, now);
+            now
+        });
         let then = bare_since.max(since) + self.stage_time(p);
-        if then > self.grass_age {
+        if then > now {
             return false;
         }
         self.set(p, SPREADING[rank]);
         // It grows tall from then on.
-        self.cut_grass.insert(p + IVec3::Y, then);
+        self.note_cut(p + IVec3::Y, then);
         true
     }
 
     pub(crate) fn grow(&mut self, pos: ChunkPos) {
         self.spread_grass(pos);
-        self.grown.insert(pos, self.grass_age);
+        self.grown.insert(pos, self.grass_age_in(pos));
         let room = |b: Block| b == Block::Air || b.is_tall_grass();
         let chunk = &self.chunks[&pos];
         let mut grown = Vec::new();
@@ -186,7 +230,7 @@ impl World {
                 continue;
             }
             // Down to the ground. Trees let enough light through, but roofs don't.
-            let mut y = HEIGHT - 1;
+            let mut y = chunk.under_sky(x, z).len() as i32 - 1;
             let mut covered = false;
             while y > 0 && chunk.get(x, y, z) != Block::Grass {
                 let block = chunk.get(x, y, z);
@@ -234,11 +278,13 @@ impl World {
     fn grass_stage(&self, p: IVec3) -> u8 {
         let seed = self.seed();
         let stage = self.stage_time(p);
-        let stages = match self.cut_grass.get(&p) {
+        let stages = match self.cut_at(p) {
             // Rounding mustn't make a fresh sprout of 0.999 stages.
-            Some(cut) => (self.grass_age - cut) / stage + 1e-6,
+            Some(cut) => (self.grass_age_at(p) - cut) / stage + 1e-6,
             // The world starts out with some of every stage.
-            None => self.grass_age / stage + f64::from(place_hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1),
+            None => {
+                self.grass_age_at(p) / stage + f64::from(place_hash01(seed ^ 0x6E, p.x, p.z)) * f64::from(STAGES + 1)
+            }
         };
         (stages.max(0.0) as u8).min(grown(seed, p.x, p.z))
     }
@@ -251,10 +297,10 @@ impl World {
     pub(crate) fn cut_grass(&mut self, p: IVec3) {
         let uncovers_dirt = self.at(p - IVec3::Y) == Some(Block::Dirt) && !self.at(p).is_some_and(Block::is_solid);
         if self.grass_grows_at(p) || uncovers_dirt {
-            self.cut_grass.insert(p, self.grass_age);
+            self.note_cut(p, self.grass_age_at(p));
         }
         if self.at(p) == Some(Block::Dirt) {
-            self.cut_grass.insert(p + IVec3::Y, self.grass_age);
+            self.note_cut(p + IVec3::Y, self.grass_age_at(p + IVec3::Y));
         }
     }
 

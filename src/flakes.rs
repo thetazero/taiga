@@ -2,6 +2,7 @@
 
 use crate::light::{Level, Lights};
 use crate::mesh::Vertex;
+use crate::sky::CLOUDS;
 use crate::textures;
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
@@ -17,6 +18,9 @@ const FALL: Vec3 = Vec3::new(2.2, -3.2, 0.5);
 /// The same, for what a storm adds.
 const STORM_COUNT: f32 = 9000.0;
 const STORM_FALL: Vec3 = Vec3::new(17.0, -5.0, 3.0);
+/// And for what the strongest add to that.
+const SEVERE_COUNT: f32 = 8000.0;
+const SEVERE_FALL: Vec3 = Vec3::new(32.0, -4.0, 6.0);
 const SIZE: f32 = 0.028;
 
 /// Finds where rain and snow don't get: in and under what they land on.
@@ -71,13 +75,15 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     let mut cover = Cover::new(sim);
     let mut out = Vec::new();
     let storm_count = (sim.storm() * STORM_COUNT) as i32;
-    for i in 0..count + storm_count {
-        let fall = if i < storm_count { STORM_FALL } else { FALL };
+    let severe_count = (sim.severity() * SEVERE_COUNT) as i32;
+    let kinds = [(FALL, count), (STORM_FALL, storm_count), (SEVERE_FALL, severe_count)];
+    let all = kinds.into_iter().flat_map(|(fall, count)| (0..count).map(move |_| fall));
+    for (i, fall) in (0..).zip(all) {
         let pace = 0.8 + 0.4 * hash01(3, i, 0);
         let sway = (time as f32 * 1.5 + i as f32).sin() * 0.3;
         let mut p = falling(i, time, fall * pace, BOX, eye);
         p.x += sway;
-        if (p - eye).dot(look) < 0.4 || cover.covers(p.floor().as_ivec3()) {
+        if p.y > CLOUDS.start || (p - eye).dot(look) < 0.4 || cover.covers(p.floor().as_ivec3()) {
             continue;
         }
         let level = if sim.fires.is_empty() { Level::OUTDOORS } else { lights.at(p) }.bytes();

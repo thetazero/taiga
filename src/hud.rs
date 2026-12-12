@@ -579,6 +579,26 @@ impl Layout {
         Vec2::new(left + (i % HOTBAR) as f32 * SLOT, top)
     }
 
+    /// The top left and the size of the panel of some slots.
+    fn slots_panel(&self, first: usize, count: usize) -> (Vec2, Vec2) {
+        let size = Vec2::new(HOTBAR as f32, (count / HOTBAR) as f32) * SLOT + Vec2::new(10.0, 24.0);
+        (self.slot(first) - Vec2::new(6.0, PANEL_TOP), size)
+    }
+
+    /// The same, of the player and what they wear.
+    fn clothes_panel(&self) -> (Vec2, Vec2) {
+        (self.slot(CLOTHES_FROM) - Vec2::new(FIGURE.x, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 4.0 + CLOTHES_EDGE))
+    }
+
+    /// Whether a pixel is outside of all that the open inventory consists of.
+    pub fn is_outside(&self, pixel: Vec2) -> bool {
+        let top = if self.chest { self.slots_panel(CHEST_FROM, CHEST_SLOTS) } else { (Vec2::ZERO, Vec2::ZERO) };
+        let panels = [self.slots_panel(HOTBAR, SLOTS - HOTBAR), self.clothes_panel(), top];
+        let on_panel = panels.into_iter().any(|(at, size)| is_in(pixel / self.scale, at, size));
+        let on_book = !self.chest && Book::covers(self, pixel);
+        !on_panel && !on_book && self.slot_at(pixel).is_none()
+    }
+
     /// The slot at a pixel.
     pub fn slot_at(&self, pixel: Vec2) -> Option<usize> {
         let chest = if self.chest { CHEST_FROM..CHEST_FROM + CHEST_SLOTS } else { 0..0 };
@@ -592,6 +612,11 @@ pub fn is_in(p: Vec2, at: Vec2, size: Vec2) -> bool {
 
 /// What food that's going bad looks like by the time it has.
 const STALE: Vec3 = Vec3::new(150.0, 180.0, 110.0);
+
+/// The color of food that's this bad, 0 to 1.
+fn stale(rot: f32) -> [u8; 3] {
+    Vec3::splat(255.0).lerp(STALE, rot).to_array().map(|c| c as u8)
+}
 
 /// Food that's less bad than this, out of 1, is fresh.
 const FRESH: f32 = 0.1;
@@ -633,13 +658,18 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
     }
 }
 
-/// What's in a crate or on a rack, above the hotbar.
+/// What's in a crate or a cast, or on a rack, above the hotbar.
 fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
     // Tools wear, and only food goes bad.
     let worn = stored.wear();
     let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { worn.batches() };
-    let becoming = stored.becoming().filter(|_| block == Block::Rack);
-    let title = format!("{} {}", stored.pile.count(), stored.item.name());
+    let becoming = match block {
+        Block::Rack => stored.becoming(),
+        Block::Cast => stored.melting(),
+        _ => None,
+    };
+    let molten = if stored.molten().is_some() { "molten " } else { "" };
+    let title = format!("{} {molten}{}", stored.pile.count(), stored.item.name());
     let left = 30.0;
     let wide = (title.len() as f32 * LETTER).max(ages_width(ages));
     let ages_high = ages.len() as f32 * AGE;
@@ -665,8 +695,12 @@ fn stack(ui: &mut Painter, inventory: &Inventory, at: Vec2, slot: usize) {
     let Some((item, count)) = inventory.slots()[slot] else { return };
     // How much is left of a tool, 0 to 1.
     let condition = inventory.condition_in(slot);
-    let color = Vec3::splat(255.0).lerp(STALE, inventory.rot(item)).to_array().map(|c| c as u8);
-    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, color);
+    ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, stale(inventory.rot(item)));
+    if let Some((bait, batch)) = inventory.bait(slot) {
+        // Where a rod's picture is empty.
+        ui.item(at + Vec2::splat(1.0), 11.0, bait, stale(batch.rot));
+        amount(ui, Vec2::new(at.x, at.y + 10.0), batch.count, WHITE);
+    }
     let rot = inventory.rot(item);
     let freshness = (rot >= FRESH).then_some(1.0 - rot);
     if let Some(left) = condition.filter(|&left| left < 1.0).or(freshness) {
@@ -744,8 +778,8 @@ fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Ope
 fn chest(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
     let Some(chest) = seen.chest() else { return };
     let first = layout.slot(CHEST_FROM);
-    let size = Vec2::new(HOTBAR as f32, (CHEST_SLOTS / HOTBAR) as f32) * SLOT + Vec2::new(10.0, 24.0);
-    ui.boxed(first - Vec2::new(6.0, PANEL_TOP), size, None, PANEL);
+    let (corner, size) = layout.slots_panel(CHEST_FROM, CHEST_SLOTS);
+    ui.boxed(corner, size, None, PANEL);
     ui.text(first.x, first.y - 13.0, "Chest", WHITE);
     let right = first.x + HOTBAR as f32 * SLOT - 2.0;
     let filled = (chest.weight() / CHEST_HOLDS).min(1.0);
@@ -767,8 +801,8 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
         open.book.paint(ui, sim, layout, pointed_at);
     }
     let first = layout.slot(HOTBAR);
-    let size = Vec2::new(HOTBAR as f32, (SLOTS / HOTBAR - 1) as f32) * SLOT + Vec2::new(10.0, 24.0);
-    ui.boxed(first - Vec2::new(6.0, PANEL_TOP), size, None, PANEL);
+    let (corner, size) = layout.slots_panel(HOTBAR, SLOTS - HOTBAR);
+    ui.boxed(corner, size, None, PANEL);
     ui.text(first.x, first.y - 13.0, "Inventory", WHITE);
     for i in HOTBAR..SLOTS {
         slot(ui, seen, layout, i, Some(open));
@@ -782,23 +816,34 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
         && let Some((item, _)) = seen.at(i)
     {
         let holder = seen.chest().filter(|_| i >= CHEST_FROM).unwrap_or(seen);
-        let ages = holder.ages(item);
-        let width = (item.name().len() as f32 * LETTER).max(ages_width(ages));
-        let size = Vec2::new(width + 12.0, 20.0 + ages.len() as f32 * AGE);
+        // What's on a fishing rod.
+        let bait = seen.bait(i);
+        let on_it = bait.map(|b| b.0.name()).or((item == Item::FishingRod).then_some("click it with bait"));
+        let bait = bait.map(|b| b.1);
+        let ages = if bait.is_some() { bait.as_slice() } else { holder.ages(item) };
+        let letters = item.name().len().max(on_it.map_or(0, str::len));
+        let width = (letters as f32 * LETTER).max(ages_width(ages));
+        let top = if on_it.is_some() { 32.0 } else { 19.0 };
+        let size = Vec2::new(width + 12.0, top + 1.0 + ages.len() as f32 * AGE);
         let at = tip(ui, layout, open.cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, item.name(), WHITE);
-        paint_ages(ui, at + Vec2::new(6.0, 19.0), ages);
+        if let Some(on_it) = on_it {
+            ui.text(at.x + 6.0, at.y + 19.0, on_it, GRAY);
+        }
+        paint_ages(ui, at + Vec2::new(6.0, top), ages);
     } else if let Some(spot) = pointed_at {
         open.book.describe(ui, sim, layout, spot, open.cursor);
     }
 }
 
+/// How big the player is in the inventory.
+const FIGURE: Vec2 = Vec2::new(60.0, CLOTHES.len() as f32 * SLOT);
+
 /// The player, and the slots of what they wear.
 fn clothes(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
-    const FIGURE: Vec2 = Vec2::new(60.0, CLOTHES.len() as f32 * SLOT);
-    let first = layout.slot(CLOTHES_FROM);
-    let corner = first - Vec2::new(FIGURE.x, 0.0);
-    ui.boxed(corner - Vec2::new(0.0, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 4.0 + CLOTHES_EDGE), None, PANEL);
+    let (panel, size) = layout.clothes_panel();
+    ui.boxed(panel, size, None, PANEL);
+    let corner = layout.slot(CLOTHES_FROM) - Vec2::new(FIGURE.x, 0.0);
     let turn = Mat3::from_rotation_x(0.15) * Mat3::from_rotation_y(-0.4);
     for faces in [figure::faces(seen), figure::eyes()] {
         ui.solid(&faces, corner + FIGURE / 2.0, turn, 50.0, [255; 3]);
@@ -831,6 +876,15 @@ mod tests {
                 assert!(is_in(layout.slot(i) + SLOT, Vec2::ZERO, layout.size), "{size:?}");
             }
             assert_eq!(layout.slot_at(Vec2::ZERO), None);
+            assert!(layout.is_outside(Vec2::ZERO));
+            for chest in [false, true] {
+                let layout = Layout { chest, ..Layout::new(size) };
+                for i in 0..ALL_SLOTS {
+                    assert!(!layout.is_outside(pixel(layout.slot(i))));
+                }
+                // Between the panel's title and its edge.
+                assert!(!layout.is_outside((layout.slot(HOTBAR) - Vec2::new(3.0, 5.0)) * layout.scale));
+            }
         }
     }
 }

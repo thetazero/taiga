@@ -2,14 +2,16 @@
 
 use glam::IVec3;
 use std::collections::{HashMap, HashSet};
+use taiga_sim::Sim;
 use taiga_sim::chunk::SIZE;
-use taiga_sim::{Block, Sim};
 
 /// How many sections around the player it sees, along each axis. Past them, things are as cold as outdoors.
 /// The shader knows this too.
 const SECTIONS: i32 = 8;
 /// How many sections it looks at again each frame.
 const PER_FRAME: usize = 2;
+/// And how many for the first time, at most.
+const NEW_PER_FRAME: usize = 16;
 
 /// How warm animals look, and the player's mittens, of 255.
 pub const BODY: u8 = 255;
@@ -33,6 +35,9 @@ pub struct Thermal {
 }
 
 impl Thermal {
+    /// How often it has to catch up to see everything.
+    pub const UPDATES: i32 = SECTIONS.pow(3) / NEW_PER_FRAME as i32;
+
     /// Catch up with the simulation.
     pub fn update(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture, sim: &Sim) {
         if !self.on {
@@ -43,11 +48,12 @@ impl Thermal {
             return;
         }
         self.center = sim.player.pos.floor().as_ivec3().div_euclid(IVec3::splat(SIZE));
-        let is_near =
-            |s: &IVec3| (s - self.center).to_array().iter().all(|d| (-SECTIONS / 2..SECTIONS / 2).contains(d));
         let is_loaded = |s: &IVec3| sim.world.chunk(taiga_sim::ChunkPos::new(s.x, s.z)).is_some();
-        let mut near: Vec<_> = sim.heat.sections().filter(is_near).filter(is_loaded).collect();
-        near.sort_by_key(|s| s.to_array());
+        let across = || -SECTIONS / 2..SECTIONS / 2;
+        let cube = across().flat_map(|x| across().flat_map(move |y| across().map(move |z| IVec3::new(x, y, z))));
+        let mut near: Vec<_> = cube.map(|d| self.center + d).filter(is_loaded).collect();
+        // The nearest first.
+        near.sort_by_key(|s| ((s - self.center).length_squared(), s.to_array()));
         let wanted: HashSet<_> = near.iter().copied().collect();
         self.held.retain(|&place, s| {
             let keep = wanted.contains(s);
@@ -56,15 +62,19 @@ impl Thermal {
             }
             keep
         });
+        let weather = sim.weather();
+        let mut new = 0;
         for (i, &s) in near.iter().enumerate() {
             let place = s.rem_euclid(IVec3::splat(SECTIONS));
             let turn = (i + near.len() - self.next % near.len()) % near.len() < PER_FRAME;
-            if (turn || !self.held.contains_key(&place))
-                && let Some(cells) = sim.heat.seen(&sim.world, s)
+            let is_new = !self.held.contains_key(&place) && new < NEW_PER_FRAME;
+            if (turn || is_new)
+                && let Some(cells) = sim.heat.seen(&sim.world, &weather, s)
             {
                 let cells: Vec<_> = cells.into_iter().map(texel).collect();
                 write(queue, texture, place, &cells);
                 self.held.insert(place, s);
+                new += usize::from(is_new);
             }
         }
         self.next = (self.next + PER_FRAME) % near.len().max(1);
@@ -78,13 +88,7 @@ pub fn looked_at(sim: &Sim) -> Option<String> {
     if block.glow() > 0.0 {
         return Some(format!("{FIRE}°C+"));
     }
-    let outdoors = || sim.weather().outdoors(p.as_vec3() + 0.5);
-    let found = sim.heat.seen_at(&sim.world, p).unwrap_or_else(outdoors);
-    let temperature = match block {
-        Block::ThinIce => found.min(0.0),
-        Block::Water => found.max(0.0),
-        _ => found,
-    };
+    let temperature = sim.temperature(p);
     // A whole number, so that it's never -0.
     Some(format!("{}°C", temperature.round() as i32))
 }

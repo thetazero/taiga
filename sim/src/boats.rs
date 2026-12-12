@@ -340,10 +340,6 @@ impl Boat {
         self.loads().map(uneven).sum()
     }
 
-    fn has_crates(&self) -> bool {
-        self.sections.iter().flat_map(|s| &s.room).any(|f| matches!(f, Some(Fitting::Crate(_))))
-    }
-
     /// How fast it's paddled.
     fn top_speed(&self) -> f32 {
         let widest = self.sections.iter().map(|s| s.width).max().unwrap_or(1) as f32;
@@ -431,11 +427,18 @@ impl Boat {
             return;
         }
         let start = self.pos.y;
-        for i in 1..=16 {
+        let mut snowed_in = false;
+        for i in 1.. {
+            // Snow gets deep while nobody's there.
+            if i > 16 && !snowed_in {
+                break;
+            }
             self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
             if !self.is_stuck(world) {
                 return;
             }
+            let mut touched = self.bodies().into_iter().flat_map(|(_, b)| b.touched(world));
+            snowed_in = touched.any(|p| world.snow_at(p).is_some());
         }
         self.pos.y = start;
     }
@@ -657,10 +660,6 @@ impl Boat {
         let rope = self.len() as f32 / 2.0 + ROPE;
         if far > rope + LOST || to.y.abs() > 6.0 {
             self.dragged = None;
-        }
-        // With things in it, it's too heavy to.
-        if self.has_crates() && !self.afloat {
-            return 0.0;
         }
         let felt = self.weight() * self.friction(world);
         if let Some(dragged) = self.dragged {
@@ -1042,11 +1041,14 @@ impl Sim {
         self.boat_before(self.target_block(), crate::hands::REACH)
     }
 
-    /// Which boat is in front of what's behind it, if it's in reach. Ice and snow are dug from under it.
-    pub(crate) fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
-        if matches!(self.inventory.held().and_then(Item::tool), Some(Tool::Pick | Tool::Shovel)) {
-            return None;
-        }
+    /// The same, if it's what would be dug. Ice and snow are dug from under it.
+    pub(crate) fn boat_to_dig(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
+        let digs_through = matches!(self.inventory.held().and_then(Item::tool), Some(Tool::Pick | Tool::Shovel));
+        self.boat_before(target, reach).filter(|_| !digs_through)
+    }
+
+    /// Which boat is in front of what's behind it, if it's in reach.
+    fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
         let hits = self.boats.iter().enumerate().filter_map(|(i, b)| Some((i, b.hit(eye, direction)?)));
         let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;

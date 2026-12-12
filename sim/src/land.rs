@@ -14,7 +14,7 @@ use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
 
-/// What a file of land starts with, before the seed.
+/// What a file of land started with, before the seed, when that had its own.
 const VERSION: &[u8] = b"taiga land 1\n";
 /// How far leaves are from the trunk, at most, and how far over the end of it.
 const REACH: i32 = 3;
@@ -34,10 +34,8 @@ pub struct Land {
 struct Kept {
     /// As they were generated, packed.
     chunks: HashMap<ChunkPos, Arc<[u8]>>,
-    /// In the order they were generated, which is also that of the file.
-    order: Vec<ChunkPos>,
-    /// How many of those are in the file, and how long that is.
-    written: (usize, u64),
+    /// Those that are yet to be saved.
+    unsaved: Vec<ChunkPos>,
     /// The ways into caves.
     dens: Vec<Vec<IVec3>>,
     surveys: HashMap<ChunkPos, Arc<Survey>>,
@@ -49,12 +47,12 @@ struct Kept {
 #[derive(Clone, Copy, PartialEq)]
 struct Column {
     /// The y of the highest block, and what that is.
-    y: u8,
+    y: u16,
     top: Block,
     /// The lowest that has been.
-    lowest: u8,
+    lowest: u16,
     /// As `Chunk::level`.
-    level: u8,
+    level: u16,
 }
 
 /// What a chunk is like now.
@@ -81,11 +79,13 @@ impl Survey {
         let all = (0..SIZE * SIZE).map(|i| (i / SIZE, i % SIZE));
         all.map(|(x, z)| {
             let column = chunk.column(x, z);
-            let y = (0..HEIGHT).rev().find(|&y| shows(column[y as usize], || is_placed(x, y, z))).unwrap_or(0);
+            let under_sky = chunk.under_sky(x, z);
+            let shown = |y: &i32| shows(under_sky[*y as usize], || is_placed(x, *y, z));
+            let y = (0..under_sky.len() as i32).rev().find(shown).unwrap_or(0);
             // A bed that ran dry isn't wet, whatever it was.
-            let dry = !column[y as usize + 1..].iter().any(|b| b.is_wet());
+            let dry = !under_sky.iter().skip(y as usize + 1).any(|b| b.is_wet());
             let level = if dry { chunk.level(x, z).min(y) } else { chunk.level(x, z) };
-            Column { y: y as u8, top: column[y as usize], lowest: y as u8, level: level as u8 }
+            Column { y: y as u16, top: column[y as usize], lowest: y as u16, level: level as u16 }
         })
         .collect()
     }
@@ -142,7 +142,7 @@ fn species(log: Block, ground: Block) -> Option<(Species, i32)> {
     })
 }
 
-/// Reads what `pack` and `Land::to_write` wrote.
+/// Reads what `pack` wrote.
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -175,8 +175,19 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// How high the world used to be.
+const OLD_HEIGHT: usize = 256;
+
+/// Runs of the same thing, by number.
+fn pack_runs<T: PartialEq>(all: &[T], out: &mut Vec<u8>, mut number: impl FnMut(&T) -> u8) {
+    for run in all.chunk_by(|a, b| a == b) {
+        let number = number(&run[0]);
+        out.extend(run.chunks(256).flat_map(|part| [number, (part.len() - 1) as u8]));
+    }
+}
+
 /// The ways into caves with their mouth in it, the names of the blocks that are in it, the levels of water, and then
-/// runs of the same block.
+/// runs of the same block. Last, if any of the levels doesn't fit a byte, how often that overflows.
 fn pack(chunk: &Chunk, dens: &[Vec<IVec3>]) -> Vec<u8> {
     let mut out = vec![dens.len() as u8];
     for way in dens {
@@ -186,38 +197,35 @@ fn pack(chunk: &Chunk, dens: &[Vec<IVec3>]) -> Vec<u8> {
     let mut numbers: HashMap<Block, u8> = HashMap::default();
     let mut names = Vec::new();
     let mut runs = Vec::new();
-    for run in chunk.blocks().chunk_by(|a, b| a == b) {
-        let number = *numbers.entry(run[0]).or_insert_with(|| {
-            names.push(run[0].name());
+    pack_runs(chunk.blocks(), &mut runs, |&block| {
+        *numbers.entry(block).or_insert_with(|| {
+            names.push(block.name());
             names.len() as u8 - 1
-        });
-        let mut left = run.len();
-        while left > 0 {
-            let part = left.min(256);
-            runs.extend([number, (part - 1) as u8]);
-            left -= part;
-        }
-    }
+        })
+    });
     out.push(names.len() as u8);
     for name in names {
         out.push(name.len() as u8);
         out.extend(name.as_bytes());
     }
-    for run in chunk.levels().chunk_by(|a, b| a == b) {
-        out.extend([run[0], (run.len() - 1) as u8]);
-    }
+    let [low, high] = [0, 1].map(|i| chunk.levels().iter().map(|l| l.to_le_bytes()[i]).collect::<Vec<_>>());
+    pack_runs(&low, &mut out, |&l| l);
     out.extend(runs);
+    if high.iter().any(|&l| l > 0) {
+        pack_runs(&high, &mut out, |&l| l);
+    }
     out
 }
 
 fn unpack(packed: &[u8]) -> Option<Chunk> {
-    fn runs<T: Copy>(read: &mut Reader, len: usize, of: impl Fn(u8) -> Option<T>) -> Option<Box<[T]>> {
+    fn runs<T: Copy>(read: &mut Reader, len: usize, of: impl Fn(u8) -> Option<T>) -> Option<Vec<T>> {
         let mut all = Vec::with_capacity(len);
-        while all.len() < len {
+        // Land from before the world was higher ends early.
+        while all.len() < len && !read.0.is_empty() {
             let (what, count) = (of(read.u8()?)?, usize::from(read.u8()?) + 1);
             all.extend(std::iter::repeat_n(what, count));
         }
-        (all.len() == len).then(|| all.into())
+        (all.len() <= len).then_some(all)
     }
     let mut read = Reader(packed);
     read.dens()?;
@@ -227,9 +235,20 @@ fn unpack(packed: &[u8]) -> Option<Chunk> {
         Some(Block::named(name).unwrap_or(Block::Dirt))
     });
     let names = names.collect::<Option<Vec<_>>>()?;
-    let levels = runs(&mut read, (SIZE * SIZE) as usize, Some)?;
-    let blocks = runs(&mut read, (SIZE * SIZE * HEIGHT) as usize, |i| names.get(usize::from(i)).copied())?;
-    Some(Chunk::new(blocks, levels))
+    let columns = (SIZE * SIZE) as usize;
+    let low = runs(&mut read, columns, Some)?;
+    let mut blocks = runs(&mut read, columns * HEIGHT as usize, |i| names.get(usize::from(i)).copied())?;
+    let mut high = runs(&mut read, columns, Some)?;
+    if blocks.len() == columns * OLD_HEIGHT {
+        let sky = [Block::Air; HEIGHT as usize - OLD_HEIGHT];
+        blocks = blocks.chunks(OLD_HEIGHT).flat_map(|column| [column, &sky]).flatten().copied().collect();
+    }
+    if high.is_empty() {
+        high = vec![0; columns];
+    }
+    let whole = low.len() == columns && high.len() == columns && blocks.len() == columns * HEIGHT as usize;
+    let levels = low.into_iter().zip(high).map(|(low, high)| u16::from_le_bytes([low, high])).collect();
+    whole.then(|| Chunk::new(blocks.into(), levels))
 }
 
 /// How far to move a column by whole laps around the world, to get it the closest to a point.
@@ -277,54 +296,38 @@ impl Land {
         Some(land)
     }
 
-    /// Land from the file that `to_write` made.
-    pub fn load(file: &[u8]) -> Result<Self, String> {
-        let mut read = Reader(file.strip_prefix(VERSION).ok_or("it isn't land of this version")?);
-        let land = Self::new(read.u32().ok_or("it has no seed")?);
+    /// Land that was saved: chunks, and what `take_unsaved` gave for them.
+    pub(crate) fn saved(seed: u32, chunks: impl IntoIterator<Item = (ChunkPos, Vec<u8>)>) -> Result<Self, String> {
         let mut kept = Kept::default();
-        let mut end = file.len() - read.0.len();
+        for (pos, packed) in chunks {
+            kept.dens.extend(Reader(&packed).dens().ok_or("the land is damaged")?);
+            kept.chunks.insert(pos, packed.into());
+        }
+        Ok(Self { kept: RwLock::new(kept), ..Self::new(seed) })
+    }
+
+    /// Land from a file of its own, as it was saved before.
+    pub fn load_old(file: &[u8]) -> Result<Self, String> {
+        let mut read = Reader(file.strip_prefix(VERSION).ok_or("it isn't land of this version")?);
+        let seed = read.u32().ok_or("it has no seed")?;
+        let mut chunks = Vec::new();
         loop {
             // What's cut short at the end is from a save that wasn't finished.
             let mut header = || Some((read.i32()?, read.i32()?, read.u32()?));
             let Some((x, z, len)) = header() else { break };
             let Some(packed) = read.bytes(len as usize) else { break };
-            end = file.len() - read.0.len();
             // Those of older worlds may be anywhere.
-            let pos = wrap_chunk(ChunkPos::new(x, z));
-            kept.dens.extend(Reader(packed).dens().ok_or("it's damaged")?);
-            if kept.chunks.insert(pos, packed.into()).is_none() {
-                kept.order.push(pos);
-            }
+            chunks.push((wrap_chunk(ChunkPos::new(x, z)), packed.to_vec()));
         }
-        kept.written = (kept.order.len(), end as u64);
-        Ok(Self { kept: RwLock::new(kept), ..land })
+        Self::saved(seed, chunks)
     }
 
-    /// What's to be written to the file, if it's this long now: to the end of it, or if that's true, instead of it.
-    /// Then call `wrote` with the last two.
-    pub fn to_write(&self, len: Option<u64>) -> (Vec<u8>, bool, (usize, u64)) {
-        let kept = self.kept.read().unwrap();
-        let anew = len.is_none() || len != Some(kept.written.1);
-        let (first, before) = if anew { (0, 0) } else { kept.written };
-        let mut out = Vec::new();
-        if anew {
-            out.extend(VERSION);
-            out.extend(self.seed.to_le_bytes());
-        }
-        for pos in &kept.order[first..] {
-            let packed = &kept.chunks[pos];
-            for n in [pos.x as u32, pos.z as u32, packed.len() as u32] {
-                out.extend(n.to_le_bytes());
-            }
-            out.extend(&packed[..]);
-        }
-        let len = before + out.len() as u64;
-        (out, anew, (kept.order.len(), len))
-    }
-
-    /// What `to_write` gave has been written.
-    pub fn wrote(&self, written: (usize, u64)) {
-        self.kept.write().unwrap().written = written;
+    /// The chunks that were generated since this was last asked, or all of them, packed.
+    pub(crate) fn take_unsaved(&self, everything: bool) -> Vec<(ChunkPos, Arc<[u8]>)> {
+        let kept = &mut *self.kept.write().unwrap();
+        let unsaved = std::mem::take(&mut kept.unsaved);
+        let all = if everything { kept.chunks.keys().copied().collect() } else { unsaved };
+        all.into_iter().map(|pos| (pos, kept.chunks[&pos].clone())).collect()
     }
 
     fn store(&self, pos: ChunkPos, chunk: &Chunk, dens: Vec<Vec<IVec3>>) {
@@ -336,7 +339,7 @@ impl Land {
             return;
         }
         kept.chunks.insert(pos, packed.into());
-        kept.order.push(pos);
+        kept.unsaved.push(pos);
         kept.dens.extend(dens);
         kept.surveys.insert(pos, survey);
     }
@@ -556,8 +559,16 @@ mod tests {
     use super::*;
     use crate::animals::Random;
     use crate::fish;
+    use crate::generate::{self, WATER_LEVEL};
     use crate::paths::chew_time;
     use crate::{Sim, made};
+
+    impl Land {
+        fn saved_and_loaded(&self) -> Arc<Land> {
+            let all = self.take_unsaved(true).into_iter().map(|(pos, packed)| (pos, packed.to_vec()));
+            Arc::new(Land::saved(self.seed, all).unwrap())
+        }
+    }
 
     fn start() -> (Sim, IVec3) {
         let sim = made::sim(1, 2);
@@ -599,31 +610,61 @@ mod tests {
         let odd = format!("land 1\nchunk 0 0\n{}", column.repeat((SIZE * SIZE) as usize));
         let land = Land::parse(&odd).unwrap();
         land.make(ChunkPos::new(1, 0));
-        let (file, anew, written) = land.to_write(None);
-        assert!(anew);
-        land.wrote(written);
+        let packed = |all: Vec<(ChunkPos, Arc<[u8]>)>| all.into_iter().map(|(pos, packed)| (pos, packed.to_vec()));
+        let mut saved: Vec<_> = packed(land.take_unsaved(false)).collect();
+        assert_eq!(saved.len(), 2);
         // Only what's new is added.
-        assert!(land.to_write(Some(file.len() as u64)).0.is_empty());
+        assert!(land.take_unsaved(false).is_empty());
         land.make(ChunkPos::new(5, -3));
-        let (more, anew, _) = land.to_write(Some(file.len() as u64));
-        assert!(!anew && !more.is_empty());
-        let all = [file.clone(), more].concat();
+        saved.extend(packed(land.take_unsaved(false)));
+        assert!(saved.len() == 3 && land.take_unsaved(true).len() == 3);
 
-        let loaded = Land::load(&all).unwrap();
+        let loaded = Land::saved(1, saved.clone()).unwrap();
         for pos in [ChunkPos::new(0, 0), ChunkPos::new(1, 0), ChunkPos::new(5, -3)] {
             assert!(loaded.has(pos) && loaded.chunk(pos).blocks() == land.chunk(pos).blocks());
             assert_eq!(loaded.chunk(pos).levels(), land.chunk(pos).levels());
         }
-        // One that was cut short loses only what was being added.
-        let short = Land::load(&all[..all.len() - 9]).unwrap();
+        assert!(loaded.take_unsaved(false).is_empty());
+
+        // As it was before worlds had one file. One that was cut short loses only what was being added.
+        let mut file = [VERSION, &1u32.to_le_bytes()].concat();
+        for (pos, packed) in &saved {
+            file.extend([pos.x as u32, pos.z as u32, packed.len() as u32].into_iter().flat_map(u32::to_le_bytes));
+            file.extend(packed);
+        }
+        let old = Land::load_old(&file).unwrap();
+        assert!(old.chunk(ChunkPos::new(5, -3)).blocks() == land.chunk(ChunkPos::new(5, -3)).blocks());
+        let short = Land::load_old(&file[..file.len() - 9]).unwrap();
         assert!(short.has(ChunkPos::new(1, 0)) && !short.has(ChunkPos::new(5, -3)));
-        assert!(short.to_write(Some(all.len() as u64 - 9)).1);
 
         // The world is on it, and so is what looks at it from afar.
         let mut sim = Sim::load_on(&made::sim(1, 2).save(), 2, Some(Arc::new(loaded))).unwrap();
         assert_eq!(sim.world.land.top(8, 8), (59, Block::Clay));
         sim.world.prepare(8, 8);
         assert_eq!(sim.world.block(8, 59, 8), Some(Block::Clay));
+    }
+
+    /// Land from when the world was 256 blocks high has more sky now.
+    #[test]
+    fn old_land_and_high_water_load() {
+        let mut chunk = generate::generate(1, ChunkPos::new(0, 0));
+        let mut old = vec![0, 2];
+        for name in [Block::Stone.name(), Block::Air.name()] {
+            old.push(name.len() as u8);
+            old.extend(name.as_bytes());
+        }
+        old.extend([WATER_LEVEL as u8, 255]);
+        (0..SIZE * SIZE).for_each(|i| old.extend([0, i as u8 / 2, 1, 254 - i as u8 / 2]));
+        let loaded = unpack(&old).unwrap();
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            assert_eq!((loaded.top(x, z), loaded.level(x, z)), ((x * SIZE + z) / 2, WATER_LEVEL));
+        }
+        assert!(unpack(&old[..old.len() - 2]).is_none());
+
+        chunk.set(3, 400, 5, Block::Water);
+        let loaded = unpack(&pack(&chunk, &[])).unwrap();
+        assert!(loaded.blocks() == chunk.blocks() && loaded.levels() == chunk.levels());
+        assert_eq!(loaded.level(3, 5), 400);
     }
 
     #[test]
@@ -647,7 +688,7 @@ mod tests {
         assert!(land.edits(0).contains(&ChunkPos::of_block(tree.x, tree.z)));
 
         // Also once it's been loaded.
-        let loaded = Sim::load_on(&sim.save(), 2, Some(Arc::new(Land::load(&land.to_write(None).0).unwrap())));
+        let loaded = Sim::load_on(&sim.save(), 2, Some(land.saved_and_loaded()));
         assert_eq!(loaded.unwrap().world.land.tree(cell.0, cell.1), None);
     }
 

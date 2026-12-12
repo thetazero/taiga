@@ -3,8 +3,8 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::CRATE_HOLDS;
-use taiga_sim::sleds::CRATES;
-use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
+use taiga_sim::sleds::{CRATES, Loaded};
+use taiga_sim::{Block, DAY, Input, Item, Player, Sim, Sled};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -256,18 +256,107 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     let sled = &sim.sleds[0];
     assert_eq!(sled.crates, thick.sleds[0].crates, "nothing is lost");
     let top = p.y as f32 + 1.0;
-    assert!(sled.pos.y < top && sled.pos.y > top - 0.5, "it floats: {} of {top}", sled.pos.y);
+    assert!(sled.pos.y < top - 0.5, "it sinks: {} of {top}", sled.pos.y);
 
-    // It comes out where the ice holds it.
+    // It floats once it's unloaded, and comes out where the ice holds it.
     for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
         let at = p + IVec3::new(x, 0, z);
         if sim.world.at(at) == Some(Block::Ice) {
             sim.world.set(at, Block::Planks);
         }
     }
+    sim.sleds[0].crates = Default::default();
+    walk(&mut sim, Vec2::ZERO, 3.0);
+    assert!(sim.sleds[0].pos.y > top - 0.5, "it floats: {} of {top}", sim.sleds[0].pos.y);
     take_rope(&mut sim);
     assert!(sim.sleds[0].pulled);
     (sim.player.yaw, sim.player.pitch) = (std::f32::consts::PI, 0.0);
     walk(&mut sim, Vec2::Y, 2.0);
     assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y >= top, "{} of {top}", sim.sleds[0].pos.y);
+}
+
+#[test]
+fn sleds_come_out_of_deep_snow() {
+    let (mut sim, middle) = flat(None);
+    place(&mut sim);
+    // As much as falls in days that the player is away.
+    for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (5..=7).map(move |z| (x, y, z)))) {
+        sim.world.set(middle + IVec3::new(x, y, z), Block::Snow);
+    }
+    walk(&mut sim, Vec2::ZERO, 0.5);
+    let y = sim.sleds[0].pos.y;
+    assert!(y > middle.y as f32 + 2.5, "{y} of {}", middle.y);
+}
+
+#[test]
+fn sleds_glide_over_the_edges_of_steps() {
+    let (mut sim, middle) = flat(Some(Block::of_snow(3, true)));
+    for (x, z) in (1..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+        sim.world.set(middle + IVec3::new(x, 0, z), Block::Air);
+        sim.world.set(middle + IVec3::new(x, -1, z), Block::of_snow(3, true));
+    }
+    place(&mut sim);
+    load(&mut sim);
+    take_rope(&mut sim);
+    let glides = sim.slows();
+    // Its middle is over the edge.
+    sim.sleds[0].pos.x = middle.x as f32 + 1.2;
+    walk(&mut sim, Vec2::ZERO, 0.1);
+    assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
+    assert!(sim.slows() < glides + 0.01, "{} and {glides}", sim.slows());
+}
+
+#[test]
+fn they_float_without_bobbing() {
+    let (mut sim, middle) = flat(None);
+    sim.flows = false;
+    for (x, z) in (-12..=12).flat_map(|x| (-20..=0).map(move |z| (x, z))) {
+        sim.world.set(middle + IVec3::new(x, -1, z), Block::Water);
+        // Shallow to one side, and deep to the other.
+        if x > 0 {
+            (2..=3).for_each(|y| sim.world.set(middle + IVec3::new(x, -y, z), Block::Water));
+        }
+    }
+    for x in [-6.5, 6.5] {
+        sim.sleds.push(Sled::at(middle.as_vec3() + Vec3::new(x, 0.0, -8.5), 0.0));
+    }
+    walk(&mut sim, Vec2::ZERO, 4.0);
+    let start: Vec<_> = sim.sleds.iter().map(|s| s.pos).collect();
+    for _ in 0..60 {
+        sim.tick(&Input::default());
+        for (sled, start) in sim.sleds.iter().zip(&start) {
+            assert!(sled.pos.distance(*start) < 0.005, "from {start} to {}", sled.pos);
+            let deep = middle.y as f32 - 0.125 - sled.pos.y;
+            assert!((0.03..0.1).contains(&deep), "{deep}");
+        }
+    }
+}
+
+#[test]
+fn loaded_ones_sink_and_come_up_when_emptied() {
+    let (mut sim, middle) = flat(None);
+    sim.flows = false;
+    for (x, y, z) in (-12..=12).flat_map(|x| (1..=3).flat_map(move |y| (-20..=0).map(move |z| (x, -y, z)))) {
+        sim.world.set(middle + IVec3::new(x, y, z), Block::Water);
+    }
+    place(&mut sim);
+    load(&mut sim);
+    let full = std::mem::take(&mut sim.sleds[0].crates);
+    let sled = |x: f32, crates| {
+        let mut sled = Sled::at(middle.as_vec3() + Vec3::new(x, 0.0, -8.5), 0.0);
+        sled.crates = crates;
+        sled
+    };
+    let just_crates = std::array::from_fn(|_| Some(Loaded::default()));
+    let one_full = [full[0].clone(), None, None, None];
+    sim.sleds = vec![sled(-6.5, Default::default()), sled(-2.5, just_crates), sled(2.5, one_full), sled(6.5, full)];
+    walk(&mut sim, Vec2::ZERO, 6.0);
+    let depth = |sim: &Sim, i: usize| middle.y as f32 - sim.sleds[i].pos.y;
+    for i in 0..4 {
+        let deep = depth(&sim, i);
+        assert!(if i < 2 { deep < 0.3 } else { deep > 2.9 }, "sled {i} is {deep} deep");
+    }
+    sim.sleds[3].crates = Default::default();
+    walk(&mut sim, Vec2::ZERO, 4.0);
+    assert!(depth(&sim, 3) < 0.3, "{}", depth(&sim, 3));
 }

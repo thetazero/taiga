@@ -42,7 +42,7 @@ fn find(sim: &Sim, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
         let chunk = sim.world.chunk(pos).unwrap();
         for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
             all.extend(
-                (0..256).filter(|&y| is(chunk.get(x, y, z))).map(|y| IVec3::new(pos.x * 16 + x, y, pos.z * 16 + z)),
+                (0..512).filter(|&y| is(chunk.get(x, y, z))).map(|y| IVec3::new(pos.x * 16 + x, y, pos.z * 16 + z)),
             );
         }
     }
@@ -224,7 +224,7 @@ fn sticks_keep_falling() {
     let sticks = fallen(&mut sim, 300);
     assert!(sticks.len() > 4, "{}", sticks.len());
     for p in sticks {
-        let sky = (p.y + 1..256).any(|y| sim.world.block(p.x, y, p.z).unwrap().is_leaves());
+        let sky = (p.y + 1..512).any(|y| sim.world.block(p.x, y, p.z).unwrap().is_leaves());
         assert!(sky && sim.world.at(p - IVec3::Y).unwrap().is_solid());
     }
 }

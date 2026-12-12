@@ -1,7 +1,8 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::bellows::BLOWN;
-use taiga_sim::{Block, Input, Item, Sim};
+use taiga_sim::food::CAST_HOLDS;
+use taiga_sim::{Block, Input, Item, Metal, RECIPES, Sim, Tool};
 
 const COPPER_MELTS: f32 = 1085.0;
 const FUEL: f32 = 900.0;
@@ -100,4 +101,70 @@ fn only_a_small_forge_with_them_melts_copper() {
     let (small, big) = (IVec3::new(2, 1, 1), IVec3::new(4, 3, 4));
     let all = [gets(small, true), gets(small, false), gets(big, true)];
     assert!(all[0] > COPPER_MELTS && all[1] < COPPER_MELTS && all[2] < COPPER_MELTS / 2.0, "{all:?}");
+}
+
+const NUGGET: Item = Item::Nugget(Metal::Copper);
+const INGOT: Item = Item::Ingot(Metal::Copper);
+
+/// A forge with a cast in it, open at the front of that, and the player there.
+fn at_cast() -> (Sim, IVec3, IVec3) {
+    let (mut sim, fire) = by_bellows();
+    wall_in(&mut sim, fire, IVec3::new(2, 1, 1));
+    let (cast, front) = (fire + IVec3::X, fire + IVec3::new(1, 0, 1));
+    sim.world.set(cast, Block::Cast);
+    sim.world.set(front, Block::Air);
+    (sim, cast, front)
+}
+
+/// Press the button at a cell, from a few blocks in front of it, and then go back to pump.
+fn use_at(sim: &mut Sim, at: IVec3) {
+    let before = (sim.player.pos, sim.player.yaw, sim.player.pitch);
+    sim.player.pos = at.as_vec3() + Vec3::new(0.5, 0.0, 3.6);
+    let to = at.as_vec3() + Vec3::new(0.5, 0.3, 0.5) - sim.player.eye(1.0);
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    sim.tick(&Input::default());
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.tick(&Input::default());
+    (sim.player.pos, sim.player.yaw, sim.player.pitch) = before;
+}
+
+#[test]
+fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
+    for (item, count) in [(NUGGET, CAST_HOLDS + 2), (Item::Block(Block::CopperOre), 3)] {
+        let (mut sim, cast, front) = at_cast();
+        let melts = count.min(CAST_HOLDS);
+        sim.inventory.add(item, count);
+        use_at(&mut sim, cast);
+        assert_eq!((sim.crates[&cast].item, sim.crates[&cast].pile.count()), (item, melts));
+        assert_eq!(sim.inventory.count(item), count - melts);
+        sim.inventory.take(item, count - melts);
+        sim.world.set(front, Block::Clay);
+        // Not without the bellows.
+        pass(&mut sim, 60.0, false);
+        assert_eq!(sim.crates[&cast].item, item);
+        pass(&mut sim, 60.0, true);
+        assert_eq!(sim.crates[&cast].molten(), Some(Metal::Copper));
+        // It's too hot to be taken out.
+        sim.world.set(front, Block::Air);
+        use_at(&mut sim, cast);
+        assert_eq!((sim.crates[&cast].pile.count(), sim.inventory.count(INGOT)), (melts, 0));
+        pass(&mut sim, 30.0, false);
+        assert_eq!(sim.crates[&cast].molten(), None);
+        use_at(&mut sim, cast);
+        assert_eq!((sim.crates.len(), sim.inventory.count(INGOT)), (0, melts));
+        sim.inventory.add(Item::Stick, 2);
+        let pick = Item::Tool(Tool::Pick, Metal::Copper);
+        let recipe = RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one");
+        assert!(sim.inventory.craft(recipe));
+    }
+}
+
+#[test]
+fn only_copper_goes_in_a_cast() {
+    for item in [Item::Rock, INGOT, Item::Nugget(Metal::Iron), Item::Block(Block::Stone)] {
+        let (mut sim, cast, _) = at_cast();
+        sim.inventory.add(item, 1);
+        use_at(&mut sim, cast);
+        assert_eq!((sim.crates.len(), sim.inventory.count(item)), (0, 1), "{item:?}");
+    }
 }

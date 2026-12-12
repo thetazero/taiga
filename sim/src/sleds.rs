@@ -35,8 +35,13 @@ const ON_GROUND: f32 = 1.2;
 const LOADS_FROM: f32 = 4.0;
 /// Seconds to unload a crate, or to take the sled.
 const UNLOADING: f32 = 0.5;
-/// How fast it floats up, in blocks per second.
+/// How deep it's in the water when it floats, in blocks, and how fast it comes up, in blocks per second.
+const UNDER: f32 = 0.06;
 const FLOATS: f32 = 1.5;
+/// How fast it sinks, in blocks per second.
+const SINKS: f32 = 0.8;
+/// How many times its weight in water wood pushes aside.
+const BUOYANCY: f32 = 2.0;
 
 /// A crate on a sled.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -118,7 +123,14 @@ impl Sled {
         Item::Sled.weight() + self.crates.iter().flatten().map(Loaded::weight).sum::<f32>()
     }
 
-    /// How much of that strains ice: as much as if the player carried it.
+    /// Whether it's too heavy to float. It has no sides to keep water out, so only its wood and the crates' bears it.
+    fn sinks(&self) -> bool {
+        let crates = self.crates.iter().flatten().count() as f32;
+        let wood = Item::Sled.weight() + crates * Item::Block(Block::Crate).weight();
+        self.weight() > BUOYANCY * wood
+    }
+
+    /// How much of its weight strains ice: as much as if the player carried it.
     pub(crate) fn load(&self) -> f32 {
         too_heavy(self.weight())
     }
@@ -162,13 +174,23 @@ impl Sled {
 
     /// How much of its weight is felt here.
     fn friction(&self, world: &World) -> f32 {
-        let below = (self.pos - Vec3::Y * 0.1).floor().as_ivec3();
-        match [self.cell(), below].into_iter().find_map(|p| world.layers_at(p)) {
-            Some((_, true)) => ON_PACKED,
-            Some((_, false)) => ON_LOOSE,
-            None if world.at(below).is_some_and(Block::is_any_ice) => ON_PACKED,
-            None => ON_GROUND,
-        }
+        let (cell, below) = (self.cell(), (self.pos - Vec3::Y * 0.1).floor().as_ivec3());
+        let on = |x: i32, z: i32| {
+            let at = |p: IVec3| IVec3::new(x, p.y, z);
+            match [at(cell), at(below)].into_iter().find_map(|p| world.layers_at(p)) {
+                Some((_, true)) => Some(ON_PACKED),
+                Some((_, false)) => Some(ON_LOOSE),
+                None if world.at(at(below)).is_some_and(Block::is_any_ice) => Some(ON_PACKED),
+                None => world.at(at(below)).is_some_and(Block::is_solid).then_some(ON_GROUND),
+            }
+        };
+        // At the edge of a step, its middle hangs in the air.
+        let around = || {
+            let (lo, hi) = (self.body().min().floor().as_ivec3(), self.body().max().floor().as_ivec3());
+            let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+            columns.filter_map(|(x, z)| on(x, z)).max_by(f32::total_cmp)
+        };
+        on(cell.x, cell.z).or_else(around).unwrap_or(ON_GROUND)
     }
 
     /// How far it would sink into loose snow.
@@ -184,9 +206,15 @@ impl Sled {
             return;
         }
         let start = self.pos.y;
-        for i in 1..=16 {
+        let mut touched = Vec::new();
+        for i in 1.. {
+            // Snow gets deep while nobody's there.
+            if i > 16 && !touched.iter().any(|&p| world.snow_at(p).is_some()) {
+                break;
+            }
             self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
-            if self.body().touched(world).is_empty() {
+            touched = self.body().touched(world);
+            if touched.is_empty() {
                 return;
             }
         }
@@ -202,15 +230,22 @@ impl Sled {
         self.rise *= (-14.0 * TICK).exp();
         self.rise_out(world);
         self.lift += (self.snow_over(world) - self.lift) * (1.0 - (-14.0 * TICK).exp());
-        if world.at((self.pos + Vec3::Y * 0.2).floor().as_ivec3()).is_some_and(Block::is_water) {
-            self.falling = -FLOATS;
+        let surface = (self.pos + Vec3::Y * UNDER).floor().as_ivec3();
+        let in_water = world.at(surface).is_some_and(Block::is_water);
+        let floats = in_water && !self.sinks();
+        if floats {
+            let up = (surface.y as f32 + world.fill(surface) - UNDER - self.pos.y) * 4.0;
+            let deep = world.at(surface + IVec3::Y).is_some_and(Block::is_water);
+            self.falling = if deep { -FLOATS } else { -up.clamp(-FLOATS, FLOATS) };
+        } else if in_water {
+            self.falling = SINKS;
         } else {
             self.falling = (self.falling + GRAVITY * TICK).min(50.0);
         }
         let wanted = -self.falling * TICK;
         let moved = self.body().free_distance(world, 1, wanted);
         self.pos.y += moved;
-        self.on_ground = self.falling < 0.0 || moved != wanted;
+        self.on_ground = floats || moved != wanted;
         if moved != wanted {
             self.falling = 0.0;
         }

@@ -286,25 +286,6 @@ fn water_is_warmest_on_top_in_summer() {
     }
 }
 
-/// Saves from before water had layers only have its heat.
-#[test]
-fn old_lakes_are_worked_out_anew() {
-    let p = common::shallows();
-    let mut sim = on_day(WINTER, p);
-    sim.world.set(p + IVec3::Y * 20, Block::Planks);
-    let old = |l: &str| {
-        l.strip_prefix("waters ").map(|l| {
-            let place: Vec<_> = l.splitn(3, ' ').take(2).collect();
-            format!("water {} 500*256", place.join(" "))
-        })
-    };
-    let save: String = sim.save().lines().map(|l| old(l).unwrap_or(l.into()) + "\n").collect();
-    assert!(save.contains("\nwater "));
-    let mut sim = common::load(&save, 3).unwrap();
-    sim.world.prepare(p.x, p.z);
-    assert!(at(&sim, p).is_ice());
-}
-
 const LAYER: Item = Item::Block(Block::IceLayer1);
 
 /// Look straight down, from over a block.
@@ -464,7 +445,7 @@ fn half_melted_ice_is_saved() {
     later.animals.spawning = false;
     later.collapses = false;
     assert_eq!(at(&later, p), at(&sim, p));
-    let saved = |sim: &Sim| sim.save().lines().find(|l| l.starts_with("melting")).map(str::to_string);
+    let saved = |sim: &Sim| sim.save().state.melting.first().cloned();
     assert!(saved(&sim).is_some() && saved(&sim) == saved(&later));
 }
 
@@ -516,7 +497,7 @@ fn ice_is_placed_by_the_block_and_starts_at_zero() {
     let placed = ice(&sim);
     assert_eq!(placed.len(), 1);
     assert_eq!((at(&sim, placed[0]), sim.inventory.count(LAYER)), (Block::IceBlock, 3));
-    let temperature = sim.heat.seen_at(&sim.world, placed[0]).expect("it's simulated");
+    let temperature = sim.temperature(placed[0]);
     assert!(temperature.abs() < 0.3, "{temperature}");
 }
 

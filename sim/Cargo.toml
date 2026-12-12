@@ -5,4 +5,8 @@ edition = "2024"
 description = "The simulation: the world and the player. No graphics."
 
 [dependencies]
-glam = "0.34"
+glam = { version = "0.34", features = ["serde"] }
+redb = "4.6.0"
+rmp-serde = "1.3.1"
+serde = { version = "1.0.230", features = ["derive"] }
+zstd = "0.14.5"

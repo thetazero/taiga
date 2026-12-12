@@ -8,9 +8,11 @@ use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
 use crate::stress::Stress;
+use crate::thermal::Thermal;
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
+use taiga_sim::food::{Batch, Stored};
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::Placed;
 use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sign, Sim, Stage, TICK, Waypoint};
@@ -43,12 +45,17 @@ pub struct Options {
     fuel: Option<f32>,
     /// Seconds that the bellows that are looked at have been pumped.
     pump: Option<f32>,
+    /// Blocks to put somewhere after that, as in `put`, and how many seconds to wait again.
+    pumped_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
+    pumped_wait: f32,
     /// Layers of snow on the ground.
     snow: Option<f32>,
     /// Hours that grass has been growing.
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
+    /// Seconds that the player has been eating what's in hand.
+    eat: Option<f32>,
     /// Seconds that the button has been held, to throw a spear or draw a bow.
     aim: Option<f32>,
     /// How many seconds ago that was let go of.
@@ -69,6 +76,8 @@ pub struct Options {
     asleep: Option<f32>,
     /// What the player has, starting with what they hold.
     carry: Vec<Item>,
+    /// What's on the fishing rod they hold, and how much.
+    bait: Option<(Item, u32)>,
     /// And in the off-hand.
     off_hand: Option<Item>,
     /// And wears.
@@ -85,7 +94,9 @@ pub struct Options {
     flow: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
-    /// The same, after waiting, and then how many seconds to wait again.
+    /// What to put in crates, racks and casts after that: how many of what, and where those are.
+    store: Vec<(Item, u32, glam::IVec3)>,
+    /// The same as `put`, after waiting, and then how many seconds to wait again.
     then_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     then_wait: f32,
     /// After each of those, how many days to be far away for.
@@ -170,6 +181,8 @@ impl Options {
                 "--still" => options.still = value.parse().ok()?,
                 "--fuel" => options.fuel = Some(value.parse().ok()?),
                 "--pump" => options.pump = Some(value.parse().ok()?),
+                "--pumped-put" => options.pumped_put = boxes(value)?,
+                "--pumped-wait" => options.pumped_wait = value.parse().ok()?,
                 "--snow" => options.snow = Some(value.parse().ok()?),
                 "--animals" => {
                     for animal in value.split(';') {
@@ -200,6 +213,7 @@ impl Options {
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
+                "--eat" => options.eat = Some(value.parse().ok()?),
                 "--aim" => options.aim = Some(value.parse().ok()?),
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
@@ -229,6 +243,11 @@ impl Options {
                     options.size = Some((width as u32, height as u32)).filter(|s| s.0 % 64 == 0);
                     options.size?;
                 }
+                // Like `berries,5`.
+                "--bait" => {
+                    let (name, count) = value.split_once(',')?;
+                    options.bait = Some((Item::named(name)?, count.parse().ok()?));
+                }
                 // Like `stick,20;hatchet,1`.
                 "--chest" => {
                     let item = |part: &str| {
@@ -243,6 +262,15 @@ impl Options {
                 "--stress" => options.stress = value.parse().ok()?,
                 "--flow" => options.flow = value.parse().ok()?,
                 "--put" => options.put = boxes(value)?,
+                // Like `copper nugget,3,1,2,3;stick,1,4,5,6`.
+                "--store" => {
+                    let item = |part: &str| {
+                        let [name, count, x, y, z] = part.split(',').collect::<Vec<_>>()[..] else { return None };
+                        let at = glam::IVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
+                        Some((Item::named(name)?, count.parse().ok()?, at))
+                    };
+                    options.store = value.split(';').map(item).collect::<Option<_>>()?;
+                }
                 "--then-put" => options.then_put = boxes(value)?,
                 "--away" => options.away = Some(value.parse().ok()?),
                 "--then-wait" => options.then_wait = value.parse().ok()?,
@@ -402,8 +430,8 @@ pub fn take(options: &mut Options) {
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
         // With the snow there is by then.
-        let reloaded = Sim::load_old(&sim.save(), LOAD_RADIUS, Some(sim.world.land.clone()));
-        (sim, _) = reloaded.expect("couldn't load what was just saved");
+        let reloaded = Sim::load_on(&sim.save(), LOAD_RADIUS, Some(sim.world.land.clone()));
+        sim = reloaded.expect("couldn't load what was just saved");
         let p = sim.player.pos.floor();
         if options.save.is_none() {
             sim.player.pos = sim.world.prepare(p.x as i32, p.z as i32);
@@ -429,6 +457,13 @@ pub fn take(options: &mut Options) {
     }
     for &item in &options.carry {
         sim.inventory.add(item, 1);
+    }
+    if let Some((item, count)) = options.bait {
+        sim.inventory.add(item, count);
+        let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("there's room");
+        sim.inventory.lift(slot, false);
+        sim.inventory.put_down(sim.inventory.selected(), false);
+        sim.clear_cursor();
     }
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
 
@@ -467,6 +502,11 @@ pub fn take(options: &mut Options) {
         }
     }
     put(&mut sim, &options.put);
+    for &(item, count, at) in &options.store {
+        let mut stored = Stored::new(item);
+        stored.pile.add(Batch { rot: 0.0, count });
+        sim.crates.insert(at, stored);
+    }
     if let Some(seconds) = options.wait {
         sim.collapses = true;
         pass(&mut sim, seconds);
@@ -513,6 +553,8 @@ pub fn take(options: &mut Options) {
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input { use_held: true, ..Default::default() });
         }
+        put(&mut sim, &options.pumped_put);
+        pass(&mut sim, options.pumped_wait);
         settle(&mut renderer, &sim);
     }
     if let Some(progress) = options.dig {
@@ -589,6 +631,13 @@ pub fn take(options: &mut Options) {
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
     }
+    if let Some(seconds) = options.eat {
+        sim.vitals.food = 50.0;
+        // One more, to press it.
+        for _ in 0..=(seconds / TICK) as u32 {
+            sim.tick(&Input { use_held: true, ..Default::default() });
+        }
+    }
     if let Some(seconds) = options.aim {
         // One more, to press it.
         for _ in 0..=(seconds / TICK) as u32 {
@@ -623,7 +672,13 @@ pub fn take(options: &mut Options) {
     (renderer.thermal.on, renderer.stress.on) = (options.thermal, options.stress);
     renderer.flow.on = options.flow;
     renderer.flow.renew();
-    for _ in 0..if options.stress { Stress::UPDATES } else { 1 } {
+    for _ in 0..if options.stress {
+        Stress::UPDATES
+    } else if options.thermal {
+        Thermal::UPDATES
+    } else {
+        1
+    } {
         renderer.update(&sim);
     }
     let lodges = sim.animals.ecology.lodges.all.iter().map(|l| (l.middle, l.out));

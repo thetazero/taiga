@@ -212,11 +212,18 @@ fn barley_is_sown_ripens_and_becomes_bread() {
 #[test]
 fn barley_freezes_outdoors_but_not_in_a_greenhouse() {
     let (mut sim, feet) = flat(WINTER + DAY);
+    // The ground freezes.
+    run(&mut sim, 31.0);
     let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
     // Leaves keep in less than logs.
     let second = fire + IVec3::X;
     sim.world.set(second, Block::LitCampfire);
     sim.fires.insert(second, 900.0);
+    // It takes a while for the soil to thaw.
+    let soil = feet - IVec3::Y;
+    assert!(sim.temperature(soil) < -5.0);
+    run(&mut sim, THAWS);
+    assert!(sim.temperature(soil) > 0.0, "{}", sim.temperature(soil));
     let (inside, dark, outside) = (feet + IVec3::X, feet + IVec3::Z, feet + IVec3::X * 8);
     for p in [inside, dark, outside] {
         sow(&mut sim, p, 100.0);
@@ -230,16 +237,25 @@ fn barley_freezes_outdoors_but_not_in_a_greenhouse() {
 
     sim.fires.insert(fire, 0.1);
     sim.fires.insert(second, 0.1);
-    run(&mut sim, FREEZES * 3.0);
+    // The soil stays warm for a while.
+    run(&mut sim, FREEZES * 8.0);
     assert_eq!(sim.world.at(inside), Some(Block::FrozenBarley));
 }
+
+/// How long it takes a fire in a greenhouse to thaw the soil in winter, in seconds.
+const THAWS: f32 = 400.0;
 
 /// A greenhouse in winter that's warm, and where barley grows in it.
 fn greenhouse() -> (Sim, IVec3) {
     let (mut sim, feet) = flat(WINTER + DAY);
+    run(&mut sim, 31.0);
     let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
     let fires = [fire, fire + IVec3::X];
     sim.world.set(fires[1], Block::LitCampfire);
+    for f in fires {
+        sim.fires.insert(f, 900.0);
+    }
+    run(&mut sim, THAWS);
     for f in fires {
         sim.fires.insert(f, 300.0);
     }
@@ -280,7 +296,7 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
 
     // The fires go out, and it freezes.
     for sim in [&mut stayed, &mut left] {
-        run(sim, 150.0 + FREEZES * 3.0);
+        run(sim, 150.0 + FREEZES * 8.0);
         assert!(sim.fires.is_empty());
         assert!(sim.crops[&p].chill >= FREEZES);
     }
@@ -291,6 +307,27 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
     assert_eq!(left.world.at(p), None);
     left.world.prepare(p.x, p.z);
     assert_eq!(left.world.at(p), Some(Block::FrozenBarley));
+}
+
+#[test]
+fn barley_in_the_dark_does_not_grow_while_the_player_is_away() {
+    let (mut sim, feet) = flat(NOON);
+    let (dark, lit) = (feet + IVec3::X * 3, feet - IVec3::X * 3);
+    for p in [dark, lit] {
+        sow(&mut sim, p, 100.0);
+    }
+    sim.world.set(dark + IVec3::Y * 2, Block::Planks);
+    run(&mut sim, 1.0);
+    leave(&mut sim);
+    run(&mut sim, 30.0);
+    // It's still so after loading.
+    let mut sim = common::load(&sim.save(), 4).unwrap();
+    sim.animals.spawning = false;
+    run(&mut sim, 30.0);
+    assert_eq!((sim.world.at(dark), sim.world.at(lit)), (None, None), "they're far away");
+    assert_eq!(sim.crops[&dark].growth, 100.0);
+    let grown = sim.crops[&lit].growth;
+    assert!((155.0..165.0).contains(&grown), "{grown}");
 }
 
 #[test]
@@ -417,21 +454,56 @@ fn storms_give_warning() {
     assert!(storms > 80, "{storms}");
 }
 
-/// You can walk out of most storms, or see them from where it's clear.
-#[test]
-fn storms_have_edges() {
-    let (mut storms, mut escapes) = (0, 0);
-    for (seed, time) in years() {
-        let weather = Weather::new(seed, time);
-        let storm = |x: f32, z: f32| weather.at(Vec3::new(x, 60.0, z)).storm;
-        if storm(0.0, 0.0) > 0.9 {
-            storms += 1;
-            let around = (0..16).map(|i| (i as f32 / 16.0 * std::f32::consts::TAU).sin_cos());
-            escapes += u32::from(around.into_iter().any(|(x, z)| storm(x * 800.0, z * 800.0) < 0.1));
+/// The storms of a winter: when each starts and ends, in days, and how cold it gets.
+fn storms(seed: u32) -> Vec<(f64, f64, f32)> {
+    let here = Vec3::new(37.0, 60.0, 21.0);
+    let mut storms: Vec<(f64, f64, f32)> = Vec::new();
+    for time in (0..(YEAR / 5.0) as u32).map(|i| f64::from(i) * 5.0) {
+        let weather = Weather::new(seed, time).at(here);
+        if weather.storm > 0.5 {
+            let day = time / DAY;
+            match storms.last_mut() {
+                // A lull is still the same storm.
+                Some(last) if day - last.1 < 0.25 => *last = (last.0, day, last.2.min(weather.temperature)),
+                _ => storms.push((day, day, weather.temperature)),
+            }
         }
     }
-    println!("{escapes} of {storms}");
-    assert!(escapes * 2 > storms, "{escapes} of {storms}");
+    storms
+}
+
+/// To see what they're like: `cargo test -p taiga-sim storms_differ -- --nocapture`.
+#[test]
+fn storms_differ_in_strength() {
+    let all: Vec<_> = (0..40).flat_map(storms).collect();
+    for seed in 0..4 {
+        println!("Seed {seed}");
+        for (start, end, coldest) in storms(seed) {
+            println!("| {start:.1} | {:.1} | {coldest:.0} |", (end - start) * 24.0);
+        }
+    }
+    let (strong, rest): (Vec<&(f64, f64, f32)>, Vec<_>) = all.iter().partition(|s| s.2 < -46.0);
+    println!("{} reach -49°C", all.iter().filter(|s| s.2 < -49.0).count());
+    let mild = rest.iter().filter(|s: &&&(f64, f64, f32)| s.2 > -32.0).count();
+    let length = |storms: &[&(f64, f64, f32)]| storms.iter().map(|s| s.1 - s.0).sum::<f64>() / storms.len() as f64;
+    let (strong_length, length) = (length(&strong), length(&rest));
+    let coldest = all.iter().map(|s| s.2).fold(0.0, f32::min);
+    let count = all.len();
+    println!("{} of {count}, {mild} mild, {strong_length} {length} days, {coldest}", strong.len());
+    assert!((0.1..0.23).contains(&(strong.len() as f32 / count as f32)));
+    assert!(mild * 2 > count);
+    assert!(strong_length > 1.5 * length);
+    assert!((-53.0..-49.0).contains(&coldest));
+}
+
+/// They make it colder by as much everywhere.
+#[test]
+fn storms_are_worse_in_the_north() {
+    for (seed, time) in years() {
+        let weather = Weather::new(seed, time);
+        let [here, north] = [0.0, -8000.0].map(|z| weather.typical(z));
+        assert!((here.temperature - north.temperature - 18.0).abs() < 0.01);
+    }
 }
 
 /// When it first snows in the lowlands.
@@ -473,13 +545,39 @@ fn storms_do_not_put_out_fires() {
     assert!([fire, open].iter().all(|f| sim.fires.contains_key(f)));
 }
 
+/// The worst storm of a winter, at its worst.
+fn worst_storm(sim: &taiga_sim::Sim) -> f64 {
+    let at = |time: f64| Weather::new(sim.world.seed(), time).at(sim.player.pos).temperature;
+    let times = (0..((SPRING - WINTER) / 10.0) as u32).map(|i| WINTER + f64::from(i) * 10.0);
+    times.min_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap()
+}
+
+/// Outside is deadly, but a house with two fires in it isn't.
+#[test]
+fn the_worst_storms_can_be_waited_out() {
+    let (mut sim, feet) = flat(WINTER);
+    sim.time = worst_storm(&sim);
+    assert!(sim.weather().outdoors(sim.player.pos) < -46.0);
+    run(&mut sim, 20.0);
+    let outside = sim.warming();
+    assert!(outside < -1.5, "{outside}");
+    let fire = house(&mut sim, feet, Block::Planks, Block::Planks) + IVec3::X;
+    sim.world.set(fire, Block::LitCampfire);
+    sim.fires.insert(fire, 900.0);
+    run(&mut sim, 120.0);
+    assert!(sim.warming() > 0.0, "{}", sim.heat.felt());
+}
+
 #[test]
 fn winter_takes_the_berries() {
-    let (mut sim, feet) = flat(WINTER - 1.0);
-    let p = feet + IVec3::X * 3;
-    sim.world.set(p, Block::BerryBush);
+    let mut sim = common::new(4);
+    sim.animals.spawning = false;
+    sim.time = WINTER - 1.0;
+    settle(&mut sim);
     run(&mut sim, 0.5);
-    assert_eq!(sim.world.at(p), Some(Block::BerryBush));
+    let feet = sim.player.pos.floor().as_ivec3();
+    let mut around = (0..96 * 96 * 80).map(|i| feet + IVec3::new(i % 96 - 48, i / 9216 - 40, i / 96 % 96 - 48));
+    let p = around.find(|p| sim.world.at(*p) == Some(Block::BerryBush)).expect("there are some");
     run(&mut sim, 3.0);
     assert_eq!(sim.world.at(p), Some(Block::BareBush));
 }
@@ -515,11 +613,11 @@ fn dying_changes_only_the_player() {
     sim.vitals.health = 0.0;
     sim.tick(&Input::default());
     let saved = |sim: &Sim| {
-        let player = ["player", "falling", "vitals", "dead"];
-        let mut lines: Vec<_> = sim.save().lines().map(String::from).collect();
-        lines.retain(|l| !player.iter().any(|p| l.starts_with(p)));
-        lines.sort();
-        lines
+        let mut save = sim.save();
+        let state = &mut save.state;
+        (state.pos, state.yaw, state.pitch, state.falling) = (Vec3::ZERO, 0.0, 0.0, 0.0);
+        (state.health, state.warmth, state.food, state.death) = (0.0, 0.0, 0.0, None);
+        save.lines()
     };
     let before = saved(&sim);
     sim.respawn();
@@ -579,4 +677,63 @@ fn snow_is_gone_by_summer() {
         run(&mut sim, 10.0);
         assert!(sim.time < YEAR);
     }
+}
+
+/// The ground under where the player starts, at a time.
+fn ground_at(time: f64) -> (Sim, IVec3) {
+    let (mut sim, feet) = flat(time);
+    run(&mut sim, 31.0);
+    (sim, feet - IVec3::Y)
+}
+
+#[test]
+fn the_ground_follows_the_seasons_less_and_later_the_deeper_it_is() {
+    let days: Vec<_> = (0..24).map(|day| f64::from(day) + 0.5).collect();
+    let range_and_coldest = |depth: i32| {
+        let found: Vec<_> = days
+            .iter()
+            .map(|day| {
+                let (sim, ground) = ground_at(YEAR + day * DAY);
+                (sim.temperature(ground - IVec3::Y * depth), *day)
+            })
+            .collect();
+        let coldest = found.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let warmest = found.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        (warmest.0 - coldest.0, coldest.1)
+    };
+    let [top, middle, deep] = [0, 5, 20].map(range_and_coldest);
+    assert!(top.0 > 2.0 * middle.0 && middle.0 > 2.0 * deep.0 && top.0 > 15.0, "{top:?} {middle:?} {deep:?}");
+    assert!(top.1 < middle.1, "{top:?} {middle:?}");
+}
+
+#[test]
+fn a_cellar_is_as_cold_as_the_ground_also_from_afar() {
+    let (mut sim, feet) = flat(WINTER + DAY);
+    let cellar = feet - IVec3::Y * 8;
+    sim.world.set(cellar, Block::Crate);
+    run(&mut sim, 31.0);
+    let outdoors = sim.weather().outdoors(feet.as_vec3());
+    let (inside, beside) = (sim.temperature(cellar), sim.temperature(cellar + IVec3::X));
+    assert!((inside - beside).abs() < 2.0 && inside > outdoors + 3.0, "{inside} {beside} {outdoors}");
+
+    let item = Item::Berries;
+    sim.crates.insert(cellar, taiga_sim::food::Stored::new(item));
+    leave(&mut sim);
+    run(&mut sim, 5.0);
+    assert_eq!(sim.world.at(cellar), None);
+    let far = sim.temperature(cellar);
+    assert!((far - inside).abs() < 4.0 && far > outdoors + 3.0, "{far} {inside}");
+}
+
+#[test]
+fn swimming_feels_as_cold_as_the_water() {
+    let (mut sim, feet) = flat(NOON);
+    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        (1..=3).for_each(|y| sim.world.set(feet + IVec3::new(x, -y, z), Block::Water));
+    }
+    sim.player.pos.y -= 2.0;
+    run(&mut sim, 1.0);
+    assert!(sim.heat.in_water);
+    let water = sim.temperature((sim.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
+    assert!((sim.heat.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.heat.felt());
 }

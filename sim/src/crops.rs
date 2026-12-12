@@ -1,12 +1,11 @@
 //! Barley: sown on tilled soil, it ripens in two days, unless it freezes or is eaten. The ground freezes
-//! at the end of autumn; from then on it only grows in a heated room, under a roof of leaves for light.
+//! at the end of autumn; from then on it only grows where a heated room keeps that warm, under a roof of leaves for light.
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Season, Weather, withers};
 use crate::hash::HashSet;
 use crate::{Block, ChunkPos, DAY, Heat, Sim, World};
 use glam::{IVec3, Vec3};
-use std::sync::Arc;
 
 /// How long it takes to ripen, in seconds.
 pub const RIPENS: f32 = 2.0 * DAY as f32;
@@ -26,6 +25,8 @@ pub struct Crop {
     pub chill: f32,
     /// Whether it was in a heated room when it was last seen.
     pub indoors: bool,
+    /// Whether daylight got to it then.
+    pub lit: bool,
 }
 
 /// The chunks that stay loaded for a crop in a heated room.
@@ -59,21 +60,21 @@ impl Crop {
     }
 
     fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, dt: f32) {
-        let loaded = world.at(p).is_some();
-        let ground = weather.ground(p.as_vec3());
+        if world.at(p).is_some() {
+            self.lit = world.is_lit(p);
+        }
         let room = heat.room_temperature(p);
         if room.is_none() && self.indoors && !kept_around(p).all(|pos| world.chunk(pos).is_some()) {
             // After loading a save, its room isn't all there yet.
             return;
         }
         self.indoors = room.is_some();
-        // The ground keeps it from getting colder than that in a room that's cold.
-        let temperature = room.map_or(ground, |t| t.max(ground));
-        if temperature < FREEZING {
+        // It's as warm as the soil.
+        if heat.temperature(world, weather, p - IVec3::Y) < FREEZING {
             self.chill += dt;
         } else if self.chill < FREEZES {
             self.chill = (self.chill - dt).max(0.0);
-            if !loaded || world.is_lit(p) {
+            if self.lit {
                 self.growth += dt;
             }
         }
@@ -87,47 +88,15 @@ impl World {
         (p.y + 1..HEIGHT).all(|y| self.block(p.x, y, p.z).is_none_or(lets_light_by))
     }
 
-    /// Winter takes berries and mushrooms, in a few chunks at a time. These aren't changes to save.
+    /// Winter takes berries and mushrooms, in a few chunks at a time.
     pub(crate) fn wither(&mut self) {
         let new: Vec<_> =
             self.chunks.keys().copied().filter(|p| !self.withered.contains(p)).take(CHUNKS_PER_TICK).collect();
         for pos in new {
             self.withered.insert(pos);
-            if !withers((pos.z * SIZE) as f32) {
-                continue;
+            if withers((pos.z * SIZE) as f32) {
+                self.freeze_plants(pos);
             }
-            let chunk = &self.chunks[&pos];
-            let mut taken = Vec::new();
-            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
-                for y in 0..HEIGHT {
-                    match chunk.get(x, y, z) {
-                        Block::BerryBush => taken.push((x, y, z, Block::BareBush)),
-                        Block::Mushroom => taken.push((x, y, z, Block::Air)),
-                        _ => {}
-                    }
-                }
-            }
-            if taken.is_empty() {
-                continue;
-            }
-            let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
-            for &(x, y, z, block) in &taken {
-                if block != Block::Air {
-                    chunk.set(x, y, z, block);
-                }
-            }
-            for (x, y, z, _) in taken.into_iter().filter(|t| t.3 == Block::Air) {
-                let p = IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z);
-                match self.left_without(p) {
-                    Block::Air => {
-                        let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
-                        chunk.set(x, y, z, Block::Air);
-                    }
-                    snow => self.set_snow(p, snow),
-                }
-            }
-            // One for all of it: the middle, as chunks around it needn't be drawn anew.
-            self.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), false);
         }
     }
 }
@@ -191,11 +160,10 @@ impl Sim {
         true
     }
 
-    /// The nearest barley that an animal would eat.
-    pub(crate) fn crop_near(&self, pos: Vec3, within: f32) -> Option<IVec3> {
-        let distance = |p: &IVec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(pos);
+    /// The barley around here that an animal would eat.
+    pub(crate) fn crops_near(&self, pos: Vec3, within: f32) -> impl Iterator<Item = IVec3> {
+        let distance = move |p: &IVec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(pos);
         let edible = |p: &IVec3| self.world.at(*p).is_some_and(|b| b.is_crop() && b != Block::FrozenBarley);
-        let near = self.crops.keys().copied().filter(|p| distance(p) < within && edible(p));
-        near.min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        self.crops.keys().copied().filter(move |p| distance(p) < within && edible(p))
     }
 }

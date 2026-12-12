@@ -153,6 +153,8 @@ blocks! {
     LarchSapling = "larch sapling",
     /// Loose stones lying on the ground.
     Pebbles = "pebbles",
+    /// The same, of copper. The item is `Item::Nugget`.
+    CopperNugget = "loose copper nugget",
     /// Fallen from trees. On snow that's less than a block, they're in the cell above, but lie on it.
     Sticks = "sticks",
     /// Less than a full block of snow. In order, as are those of packed snow.
@@ -245,6 +247,8 @@ blocks! {
     Hive3 = "bees' nest with 3 combs",
     /// What makes fires next to it burn faster while it's pumped.
     Bellows = "bellows",
+    /// What metal is melted in, to become ingots.
+    Cast = "clay cast",
 }
 
 /// Logs: upright, along x and along z.
@@ -446,7 +450,7 @@ impl Block {
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
             // Low enough to walk onto.
-            None if matches!(self, Block::Mound | Block::Stump | Block::Slab | Block::Mill) => 0.5,
+            None if matches!(self, Block::Mound | Block::Stump | Block::Slab | Block::Mill | Block::Cast) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_low_ice() => self.height(),
@@ -542,7 +546,7 @@ impl Block {
 
     /// Whether things can be put in or on it.
     pub fn holds_things(self) -> bool {
-        matches!(self, Block::Crate | Block::Rack | Block::Chest)
+        matches!(self, Block::Crate | Block::Rack | Block::Chest | Block::Cast)
     }
 
     pub fn is_campfire(self) -> bool {
@@ -581,7 +585,7 @@ impl Block {
     /// Small things that lie or grow on the ground, and nests.
     pub fn is_plant(self) -> bool {
         matches!(self, Block::BerryBush | Block::BareBush | Block::Shrub | Block::Sedge)
-            || matches!(self, Block::Mushroom | Block::Pebbles | Block::Sticks)
+            || matches!(self, Block::Mushroom | Block::Pebbles | Block::CopperNugget | Block::Sticks)
             || self.is_sapling()
             || self.is_nest()
             || self.is_hive()
@@ -595,9 +599,9 @@ impl Block {
         matches!(self, Block::Mound | Block::LooseDirt)
     }
 
-    /// Rocks or sticks lying on the ground.
+    /// Rocks, nuggets or sticks lying on the ground.
     pub fn is_litter(self) -> bool {
-        matches!(self, Block::Pebbles | Block::Sticks)
+        matches!(self, Block::Pebbles | Block::CopperNugget | Block::Sticks)
     }
 
     /// Whether snow lies around it, in the same cell. It also falls past it, unless it `has_step`. Sticks it buries for good.
@@ -611,7 +615,7 @@ impl Block {
             || self.is_dug_out()
             || self == Block::Stump
             || self.is_low_ice()
-            || matches!(self, Block::Campfire | Block::Rack | Block::Mill)
+            || matches!(self, Block::Campfire | Block::Rack | Block::Mill | Block::Cast)
             || self.torch().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
