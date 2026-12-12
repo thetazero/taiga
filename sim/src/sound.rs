@@ -4,9 +4,10 @@ use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::{Block, Item, Sim, TICK, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// What something sounds like when it's walked on, dug or placed.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Material {
     Snow,
     Earth,
@@ -17,7 +18,7 @@ pub enum Material {
     Water,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Sound {
     /// The player's.
     Step(Material),
@@ -85,7 +86,7 @@ pub enum Sound {
     Buzz,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Noise {
     pub sound: Sound,
     pub at: Vec3,

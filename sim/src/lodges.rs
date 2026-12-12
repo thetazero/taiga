@@ -15,6 +15,7 @@ use crate::paths::{self, Aim, Through};
 use crate::senses::Creature;
 use crate::{Block, ChunkPos, DAY, Land, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock};
 
@@ -312,7 +313,7 @@ fn along(way: &[Vec3], mut far: f32) -> Vec3 {
 }
 
 /// Where a beaver is that's in its lodge, or on the way in or out.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Den {
     /// The lodge's `middle`.
     lodge: IVec3,

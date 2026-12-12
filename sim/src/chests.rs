@@ -4,6 +4,7 @@ use crate::food::temperature;
 use crate::hands::REACH;
 use crate::{Block, Inventory, Item, Sim};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How many slots one has.
 pub const CHEST_SLOTS: usize = 30;
@@ -12,7 +13,7 @@ pub const CHEST_HOLDS: f32 = 10.0;
 /// How far from an open one the player can get before it's closed, in blocks.
 const CLOSES: f32 = REACH + 1.5;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Chest {
     pub items: Inventory,
     /// As in `Stored`.

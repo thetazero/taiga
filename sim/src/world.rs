@@ -11,6 +11,7 @@ use crate::saplings::Growing;
 use crate::water::Flow;
 use crate::{Block, Notch};
 use glam::{IVec2, IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -96,7 +97,7 @@ pub struct World {
 }
 
 /// Somewhere that a block was changed.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Change {
     pub at: IVec3,
     /// Whether that also changes the light around it.
@@ -137,11 +138,10 @@ impl World {
     }
 
     pub(crate) fn on_land(land: Arc<Land>, load_radius: i32) -> Self {
-        let (requests, request_rx) = channel::<ChunkPos>();
-        let (generated_tx, generated) = channel();
+        let (world, request_rx, generated_tx) = Self::unmade(land, load_radius);
         let request_rx = Arc::new(Mutex::new(request_rx));
         for _ in 0..GENERATOR_THREADS {
-            let (rx, tx, land) = (request_rx.clone(), generated_tx.clone(), land.clone());
+            let (rx, tx, land) = (request_rx.clone(), generated_tx.clone(), world.land.clone());
             std::thread::spawn(move || {
                 loop {
                     let Ok(pos) = rx.lock().unwrap().recv() else { break };
@@ -151,7 +151,19 @@ impl World {
                 }
             });
         }
-        Self {
+        world
+    }
+
+    /// One that a client is told about. Nothing is ever loaded in it.
+    pub(crate) fn seen(land: Arc<Land>, load_radius: i32) -> Self {
+        Self::unmade(land, load_radius).0
+    }
+
+    /// Also returns what it asks of generators, and where those send it.
+    fn unmade(land: Arc<Land>, load_radius: i32) -> (Self, Receiver<ChunkPos>, Sender<(ChunkPos, Chunk)>) {
+        let (requests, request_rx) = channel();
+        let (generated_tx, generated) = channel();
+        let world = Self {
             land,
             unsurveyed: HashSet::default(),
             load_radius,
@@ -193,7 +205,8 @@ impl World {
             tended: ByChunk::default(),
             bodies: Vec::new(),
             forage: Forage::default(),
-        }
+        };
+        (world, request_rx, generated_tx)
     }
 
     pub fn seed(&self) -> u32 {

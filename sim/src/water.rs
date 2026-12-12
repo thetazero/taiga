@@ -17,6 +17,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::rivers::Tier;
 use crate::{Block, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How far from the player it moves, in chunks.
 const NEAR: i32 = 6;
@@ -188,7 +189,7 @@ pub(crate) struct Flow {
 }
 
 /// The water in a cell.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Flowing {
     /// In blocks per second.
     pub velocity: Vec3,
@@ -197,7 +198,7 @@ pub struct Flowing {
 }
 
 /// The water in a column, as it's seen.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Surface {
     pub x: i32,
     /// The topmost cell.

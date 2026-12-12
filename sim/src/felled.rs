@@ -8,6 +8,7 @@ use crate::item::Item;
 use crate::noise::hash;
 use crate::{Block, ChunkPos, Sim, TICK, World};
 use glam::{IVec3, Mat3, Vec3};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::FRAC_PI_2;
 
 /// Seconds that a tree takes to fall flat. The sound of it knows this too.
@@ -25,7 +26,7 @@ const CLEARS: f32 = 2.0;
 const LEAVES_PER_STICK: u32 = 10;
 
 /// What chopping has cut out of a trunk.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Notch {
     /// The side it's on.
     pub side: IVec3,
@@ -77,6 +78,7 @@ impl World {
 }
 
 /// A tree that's coming down, or lies there for a moment.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct FallingTree {
     /// Where its blocks were, and the snow on them.
     pub blocks: Vec<(IVec3, Block)>,

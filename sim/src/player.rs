@@ -1,6 +1,7 @@
 use crate::body::{Body, GAP, STEP};
 use crate::{Block, TICK, World, load};
 use glam::{IVec3, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 
 pub const WIDTH: f32 = 0.6;
 pub const HEIGHT: f32 = 1.8;
@@ -27,7 +28,7 @@ const CLIMB_OUT: f32 = 2.5;
 const FIRE_EDGE: f32 = 0.2;
 
 /// What the player is trying to do this tick.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Input {
     /// x is right and y is forward, relative to where they look; each -1 to 1.
     pub walk: Vec2,
@@ -39,6 +40,7 @@ pub struct Input {
     pub use_held: bool,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     /// The middle of the bottom of the player.
     pub pos: Vec3,

@@ -26,6 +26,7 @@ use crate::species::Food;
 use crate::young::Life;
 use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -123,7 +124,7 @@ const SUBMERGED: f32 = 0.4;
 /// Seconds from an animal's death until only its meat is left.
 pub const DYING: f32 = 2.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Kind {
     Hare,
     Rat,
@@ -366,6 +367,7 @@ impl Kind {
     }
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Animal {
     pub kind: Kind,
     /// What others know it by, once it isn't 0.

@@ -11,6 +11,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
 
@@ -34,7 +35,8 @@ pub struct Land {
 struct Kept {
     /// As they were generated, packed.
     chunks: HashMap<ChunkPos, Arc<[u8]>>,
-    /// Those that are yet to be saved.
+    /// All of those, oldest first, and those that are yet to be saved.
+    made: Vec<ChunkPos>,
     unsaved: Vec<ChunkPos>,
     /// The ways into caves.
     dens: Vec<Vec<IVec3>>,
@@ -43,8 +45,38 @@ struct Kept {
     edits: Vec<ChunkPos>,
 }
 
+/// How much of its land a client was told of.
+#[derive(Default)]
+pub(crate) struct LandTold {
+    made: usize,
+    edits: usize,
+}
+
+/// Chunks as they were generated, packed, with what they look like from afar if that's known. And what others look like now.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct LandNews {
+    made: Vec<(ChunkPos, Arc<[u8]>, Option<Arc<Survey>>)>,
+    edited: Vec<(ChunkPos, Arc<Survey>)>,
+}
+
+/// A chunk turned into bytes and back, as it's kept here.
+pub(crate) mod packed {
+    use super::*;
+    use serde::de::Error;
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(chunk: &Arc<Chunk>, to: S) -> Result<S::Ok, S::Error> {
+        pack(chunk, &[]).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<Chunk>, D::Error> {
+        let chunk = unpack(&Vec::deserialize(from)?).ok_or_else(|| D::Error::custom("the chunk is damaged"))?;
+        Ok(Arc::new(chunk))
+    }
+}
+
 /// A column of land, as seen from above, without trees, snow and ice.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Column {
     /// The y of the highest block, and what that is.
     y: u16,
@@ -56,7 +88,7 @@ struct Column {
 }
 
 /// What a chunk is like now.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Survey {
     columns: Vec<Column>,
     /// The trees that grew there, and whether they still stand.
@@ -301,7 +333,9 @@ impl Land {
         let mut kept = Kept::default();
         for (pos, packed) in chunks {
             kept.dens.extend(Reader(&packed).dens().ok_or("the land is damaged")?);
-            kept.chunks.insert(pos, packed.into());
+            if kept.chunks.insert(pos, packed.into()).is_none() {
+                kept.made.push(pos);
+            }
         }
         Ok(Self { kept: RwLock::new(kept), ..Self::new(seed) })
     }
@@ -339,6 +373,7 @@ impl Land {
             return;
         }
         kept.chunks.insert(pos, packed.into());
+        kept.made.push(pos);
         kept.unsaved.push(pos);
         kept.dens.extend(dens);
         kept.surveys.insert(pos, survey);
@@ -420,6 +455,34 @@ impl Land {
         if now != *before {
             let kept = &mut *self.kept.write().unwrap();
             kept.surveys.insert(wrap_chunk(pos), Arc::new(now));
+            kept.edits.push(pos);
+        }
+    }
+
+    /// What a client doesn't know yet, if this is how much it was told before: chunks that were made, and what those that
+    /// changed look like from afar.
+    pub(crate) fn news(&self, told: &mut LandTold) -> LandNews {
+        let kept = self.kept.read().unwrap();
+        let made = kept.made[told.made..].iter();
+        let made = made.map(|pos| (*pos, kept.chunks[pos].clone(), kept.surveys.get(pos).cloned())).collect();
+        let edited = kept.edits[told.edits..].iter();
+        let edited = edited.map(|pos| (*pos, kept.surveys[&wrap_chunk(*pos)].clone())).collect();
+        *told = LandTold { made: kept.made.len(), edits: kept.edits.len() };
+        LandNews { made, edited }
+    }
+
+    /// What a server told.
+    pub(crate) fn learn(&self, LandNews { made, edited }: LandNews) {
+        if made.is_empty() && edited.is_empty() {
+            return;
+        }
+        let kept = &mut *self.kept.write().unwrap();
+        for (pos, packed, survey) in made {
+            kept.chunks.insert(pos, packed);
+            kept.surveys.extend(survey.map(|survey| (pos, survey)));
+        }
+        for (pos, survey) in edited {
+            kept.surveys.insert(wrap_chunk(pos), survey);
             kept.edits.push(pos);
         }
     }

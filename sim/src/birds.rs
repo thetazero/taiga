@@ -10,6 +10,7 @@ use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
 use crate::{ChunkPos, Material, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 /// How far it flies, in blocks: the least and the most, and the same if it's scared.
@@ -76,6 +77,7 @@ pub(crate) struct Alarm {
     danger: Vec3,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Flight {
     pub to: Vec3,
     /// Whether it's after prey.

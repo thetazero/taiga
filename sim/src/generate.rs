@@ -11,6 +11,7 @@ use crate::noise::{fractal_over, noise_over, place_hash, place_hash01, smoothste
 use crate::rivers::{self, Tier};
 use crate::torus::{self, AROUND, wrap};
 use glam::IVec3;
+use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
 /// The y of the highest water block of big lakes. Rivers and ponds are higher: see `level`.
@@ -580,7 +581,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Species {
     Spruce,
     Birch,
@@ -648,7 +649,7 @@ impl Species {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Tree {
     pub x: i32,
     /// The ground it stands on.

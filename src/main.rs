@@ -44,7 +44,6 @@ mod stress;
 mod textures;
 mod thermal;
 mod trees;
-mod worlds;
 
 const SEED: u32 = 1;
 /// How far the world is loaded, in chunks.

@@ -163,8 +163,8 @@ impl Book {
         }
     }
 
-    /// Returns what to make, if it's a recipe that was clicked.
-    pub fn click(&mut self, layout: &Layout, pixel: Vec2) -> Option<&'static Recipe> {
+    /// Returns which of `RECIPES` to make, if one was clicked.
+    pub fn click(&mut self, layout: &Layout, pixel: Vec2) -> Option<usize> {
         let spot = self.at(layout, pixel);
         self.typing = spot == Some(Spot::Search);
         match spot? {
@@ -178,7 +178,7 @@ impl Book {
                 self.scrolled = 0;
             }
             Spot::Search => {}
-            Spot::Recipe(i) => return Some(&RECIPES[i]),
+            Spot::Recipe(i) => return Some(i),
         }
         None
     }
@@ -372,7 +372,7 @@ mod tests {
         assert!(book.click(&layout, pixel(&layout, place.toggle())).is_none());
         book.update(&inventory, &layout, Vec2::ZERO);
         let on_spear = pixel(&layout, place.cell(0));
-        let spear = book.click(&layout, on_spear).expect("it can be made");
+        let spear = &RECIPES[book.click(&layout, on_spear).expect("it can be made")];
         assert!(spear.makes.0 == Item::Spear && book.listed().len() == 1);
         assert!(inventory.craft(spear));
         book.update(&inventory, &layout, on_spear);

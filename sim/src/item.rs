@@ -5,8 +5,9 @@ use crate::chests::{CHEST_HOLDS, CHEST_SLOTS};
 use crate::food::{Batch, Pile};
 use crate::hash::HashMap;
 use crate::metal::{Metal, Tool};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Item {
     Block(Block),
     Stick,
@@ -281,7 +282,7 @@ impl Item {
 }
 
 /// How meat is prepared.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Cure {
     Raw,
     Roast,
@@ -299,7 +300,7 @@ impl Cure {
 macro_rules! meats {
     ($($(#[$doc:meta])* $meat:ident: $raw:literal, $name:literal, $food:literal, $roast:literal;)*) => {
         /// What meat is of.
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
         pub enum Meat {
             $($(#[$doc])* $meat,)*
         }
@@ -368,14 +369,17 @@ pub const TORCH_LASTS: u32 = 240;
 
 /// Slots that stay as they are until the player moves things. A slot takes any number of an item,
 /// except for tools and clothes, which have one each. None are ever zero.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inventory {
+    #[serde(with = "crate::wire::array")]
     slots: [Option<(Item, u32)>; WITH_CURSOR],
     /// Which slot of the hotbar is in hand.
     selected: usize,
     /// How often the tool in each slot has been used, or for how long clothes have. Of several torches, one is used until it's worn out.
+    #[serde(with = "crate::wire::array")]
     worn: [u32; WITH_CURSOR],
     /// What's on the fishing rod in each slot.
+    #[serde(with = "crate::wire::array")]
     pub(crate) bait: [Option<(Item, Batch)>; WITH_CURSOR],
     /// What there was no slot for. It's dropped in the next tick.
     spilled: Vec<(Item, Batch)>,
