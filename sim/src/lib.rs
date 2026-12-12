@@ -46,6 +46,7 @@ mod load;
 pub mod lodges;
 pub mod made;
 mod metal;
+mod mountains;
 pub mod nests;
 pub(crate) mod net;
 pub mod news;

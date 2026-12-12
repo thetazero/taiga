@@ -238,6 +238,9 @@ fn hollows(seed: u32, parts: &[Part], mouth: Vec2) -> Option<HashMap<(i32, i32),
         let top = ground(seed, x, z);
         let at_mouth = mouth.distance(Vec2::new(x as f32, z as f32)) < MOUTH;
         hollow.open = top <= hollow.ceiling;
+        if generate::under_bridge(seed, x, z).is_some() {
+            return None;
+        }
         let wet = |x: i32, z: i32| generate::is_wet(seed, x, z);
         if wet(x, z) || AROUND.iter().any(|(dx, dz)| wet(x + dx, z + dz)) {
             return None;

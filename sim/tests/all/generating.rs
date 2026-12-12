@@ -79,6 +79,62 @@ fn mountains_are_not_cut_off() {
     }
 }
 
+/// The highest places in the middle of a world, each on a mountain of its own.
+fn tops(seed: u32) -> Vec<(i32, i32)> {
+    let all = (-300..300).flat_map(|x| (-300..300).map(move |z| (x * 10, z * 10)));
+    let mut high: Vec<_> = all.map(|(x, z)| (ground(seed, x, z), x, z)).filter(|&(y, ..)| y > 200).collect();
+    high.sort_by_key(|&(y, ..)| -y);
+    let mut tops: Vec<(i32, i32)> = vec![];
+    for (_, x, z) in high {
+        if tops.len() < 10 && tops.iter().all(|t| (t.0 - x).abs().max((t.1 - z).abs()) > 250) {
+            tops.push((x, z));
+        }
+    }
+    tops
+}
+
+/// There's room to stand and build on top of mountains, and cliffs on the way there.
+#[test]
+fn mountains_have_tops_and_cliffs() {
+    for seed in 0..4 {
+        let tops = tops(seed);
+        assert!(tops.len() >= 5, "seed {seed}: {tops:?}");
+        for (x, z) in tops {
+            let around = |far: i32| (-far..=far).flat_map(move |a| (-far..=far).map(move |b| (x + a, z + b)));
+            let y = ground(seed, x, z);
+            let room = around(6).filter(|&(a, b)| (ground(seed, a, b) - y).abs() <= 3).count();
+            let cliffs = around(60).filter(|&(a, b)| (ground(seed, a, b) - ground(seed, a + 1, b)).abs() >= 8).count();
+            assert!(room >= 25, "seed {seed}: only {room} of 169 blocks around {x} {y} {z} are about as high");
+            assert!(cliffs >= 20, "seed {seed}: there are hardly any cliffs around {x} {y} {z}: {cliffs}");
+        }
+    }
+}
+
+/// Some mountains have bridges of rock, which hold, also with as much snow as there ever is.
+#[test]
+fn bridges_hold() {
+    for seed in 0..3 {
+        let all = (-300..300).flat_map(|x| (-300..300).map(move |z| (x * 5, z * 5)));
+        let mut bridges: Vec<(i32, i32)> = vec![];
+        for (x, z) in all.filter(|&(x, z)| generate::under_bridge(seed, x, z).is_some()) {
+            if bridges.iter().all(|b| (b.0 - x).abs().max((b.1 - z).abs()) > 40) {
+                bridges.push((x, z));
+            }
+        }
+        assert!(bridges.len() > 2, "seed {seed}: {bridges:?}");
+        let mut sim = Sim::new(seed, 3);
+        for (x, z) in bridges.into_iter().step_by(5) {
+            for snow in [0.0, 16.0] {
+                sim.world.prepare(x, z);
+                sim.world.add_snow(snow);
+                let failing = sim.world.failing(ChunkPos::of_block(x, z));
+                let stands = failing.next.is_none() && failing.floating.is_empty();
+                assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn rivers_have_clay_on_their_banks() {
     for seed in 0..5 {
