@@ -13,6 +13,8 @@ const TILT: f32 = 11.4;
 const NOON: f64 = 13.0 / 24.0;
 /// Days from one full moon to the next. There's one as the first day starts, and one in the middle of winter.
 const MONTH: f64 = 8.0;
+/// From where up to where clouds are. Rain and snow fall from there.
+pub const CLOUDS: std::ops::Range<f32> = 400.0..412.0;
 /// How much of the moon's light clouds keep out.
 const CLOUDS_HIDE_MOON: f32 = 0.7;
 
@@ -125,6 +127,11 @@ fn direction(turn: f32, north: f32) -> Vec3 {
     let south = Vec3::new(0.0, -pole.z, pole.y);
     let around = south * turn.cos() - Vec3::X * turn.sin();
     around * north.cos() + pole * north.sin()
+}
+
+/// How much the weather is seen at a height, 0 to 1. Over the clouds, there's none.
+pub fn under_clouds(y: f32) -> f32 {
+    1.0 - smoothstep(CLOUDS.start, CLOUDS.end, y)
 }
 
 #[cfg(test)]

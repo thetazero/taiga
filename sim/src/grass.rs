@@ -230,7 +230,7 @@ impl World {
                 continue;
             }
             // Down to the ground. Trees let enough light through, but roofs don't.
-            let mut y = HEIGHT - 1;
+            let mut y = chunk.under_sky(x, z).len() as i32 - 1;
             let mut covered = false;
             while y > 0 && chunk.get(x, y, z) != Block::Grass {
                 let block = chunk.get(x, y, z);

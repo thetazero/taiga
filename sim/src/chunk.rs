@@ -5,7 +5,7 @@ use glam::Vec3;
 /// Width of a chunk along x and z, in blocks.
 pub const SIZE: i32 = 16;
 /// Height of the world, in blocks.
-pub const HEIGHT: i32 = 256;
+pub const HEIGHT: i32 = 512;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ChunkPos {
@@ -46,7 +46,7 @@ impl ChunkPos {
 pub struct Chunk {
     blocks: Box<[Block]>,
     /// As `level`.
-    levels: Box<[u8]>,
+    levels: Box<[u16]>,
     /// The columns of big lakes, as they were generated: a bit for each z, by x.
     lakes: [u16; SIZE as usize],
 }
@@ -55,14 +55,14 @@ impl Default for Chunk {
     fn default() -> Self {
         Self {
             blocks: vec![Block::Air; (SIZE * SIZE * HEIGHT) as usize].into(),
-            levels: vec![WATER_LEVEL as u8; (SIZE * SIZE) as usize].into(),
+            levels: vec![WATER_LEVEL as u16; (SIZE * SIZE) as usize].into(),
             lakes: [0; SIZE as usize],
         }
     }
 }
 
 impl Chunk {
-    pub(crate) fn new(blocks: Box<[Block]>, levels: Box<[u8]>) -> Self {
+    pub(crate) fn new(blocks: Box<[Block]>, levels: Box<[u16]>) -> Self {
         Self { blocks, levels, lakes: [0; SIZE as usize] }
     }
 
@@ -70,7 +70,7 @@ impl Chunk {
         &self.blocks
     }
 
-    pub(crate) fn levels(&self) -> &[u8] {
+    pub(crate) fn levels(&self) -> &[u16] {
         &self.levels
     }
 
@@ -91,7 +91,7 @@ impl Chunk {
     }
 
     pub(crate) fn set_level(&mut self, x: i32, z: i32, y: i32) {
-        self.levels[(x * SIZE + z) as usize] = y as u8;
+        self.levels[(x * SIZE + z) as usize] = y as u16;
     }
 
     /// Note which columns are of big lakes.
@@ -109,7 +109,7 @@ impl Chunk {
 
     /// The y of the topmost water in a column, frozen or not, or where there'd be some as generated.
     pub fn water_top(&self, x: i32, z: i32) -> i32 {
-        let top = self.column(x, z).iter().rposition(|b| b.is_wet());
+        let top = self.under_sky(x, z).iter().rposition(|b| b.is_wet());
         top.map_or_else(|| self.level(x, z), |y| y as i32)
     }
 
@@ -122,6 +122,15 @@ impl Chunk {
     pub fn column(&self, x: i32, z: i32) -> &[Block] {
         let start = Self::index(x, 0, z);
         &self.blocks[start..start + HEIGHT as usize]
+    }
+
+    /// The same, without most of the air on top. Most of a column is that, so this is quicker to look through.
+    pub fn under_sky(&self, x: i32, z: i32) -> &[Block] {
+        let column = self.column(x, z);
+        // In big steps.
+        let is_air = |part: &&[Block]| part.iter().fold(true, |air, &b| air & (b == Block::Air));
+        let sky = column.rchunks(32).take_while(is_air).count() * 32;
+        &column[..column.len() - sky]
     }
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, block: Block) {
@@ -143,10 +152,6 @@ impl Chunk {
 
     /// The y of the highest block in a column that isn't air or water.
     pub fn top(&self, x: i32, z: i32) -> i32 {
-        let column = self.column(x, z);
-        // Most of it is sky, which is skipped in big steps.
-        let is_air = |part: &&[Block]| part.iter().fold(true, |air, &b| air & (b == Block::Air));
-        let sky = column.rchunks(16).take_while(is_air).count() * 16;
-        column[..column.len() - sky].iter().rposition(|b| b.is_solid()).map_or(0, |y| y as i32)
+        self.under_sky(x, z).iter().rposition(|b| b.is_solid()).map_or(0, |y| y as i32)
     }
 }
