@@ -111,6 +111,15 @@ const SMELLS_FOOD: f32 = 20.0;
 const EATS_FOOD: f32 = 6.0;
 const FOOD_FEEDS: f32 = 0.1;
 const FOOD_REACH: f32 = 0.8;
+/// How far off rats get at food in a sled or a boat, from beside it.
+const REACHES_IN: f32 = 1.3;
+/// How fast they go to it, in blocks per second.
+pub(crate) const RAIDS: f32 = 2.0;
+/// How fast animals swim that aren't made for it, of how fast they walk.
+pub(crate) const SWIMS: f32 = 0.35;
+/// How deep they're in the water then, in blocks, and how much of a small one is at most.
+const DEEP: f32 = 0.3;
+const SUBMERGED: f32 = 0.4;
 /// Seconds from an animal's death until only its meat is left.
 pub const DYING: f32 = 2.0;
 
@@ -588,7 +597,7 @@ impl Animal {
             return;
         }
         self.climb_out(world);
-        let swimming = world.is_in_water(self.pos + Vec3::Y * 0.3);
+        let swimming = world.is_in_water(self.pos + Vec3::Y * DEEP.min(SUBMERGED * self.size().1));
         let layers = [self.pos, self.pos - Vec3::Y * 0.1]
             .iter()
             .find_map(|p| world.snow_at(p.floor().as_ivec3()).filter(|s| !s.1))
@@ -597,7 +606,7 @@ impl Animal {
         let slow = if floats {
             1.0
         } else if swimming {
-            0.35
+            SWIMS
         } else {
             1.0 - self.kind.slowed() * layers
         };
@@ -1233,7 +1242,7 @@ impl Sim {
         if let Some(i) = self.drops.iter().position(in_reach) {
             let to = (self.drops[i].pos - rat.pos).with_y(0.0);
             if to.length() > FOOD_REACH {
-                return Some(to.normalize_or_zero() * 2.0);
+                return Some(to.normalize_or_zero() * RAIDS);
             }
             rat.turn_to(to);
             if self.finishes_piece(rat) {
@@ -1244,11 +1253,16 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        let in_reach = |p: IVec3| p == here || Some(p) == next;
-        let on_sled = |(i, s): (usize, &Sled)| Some((Holder::Sled(i, s.food()?), s.pos)).filter(|_| in_reach(s.cell()));
+        let pos = rat.pos;
+        // The next cell may be many blocks ahead.
+        let in_reach =
+            |p: IVec3, at: Vec3| p == here || Some(p) == next && (at - pos).with_y(0.0).length() < REACHES_IN;
+        let on_sled =
+            |(i, s): (usize, &Sled)| Some((Holder::Sled(i, s.food()?), s.pos)).filter(|_| in_reach(s.cell(), s.pos));
         let in_boat = |(i, b): (usize, &Boat)| {
             let (s, n) = b.food()?;
-            Some((Holder::Boat(i, s, n), b.place(b.room_at(s, n)))).filter(|_| in_reach(b.room_cell((s, n))))
+            let at = b.place(b.room_at(s, n));
+            Some((Holder::Boat(i, s, n), at)).filter(|_| in_reach(b.room_cell((s, n)), at))
         };
         let on_sled = self.sleds.iter().enumerate().find_map(on_sled);
         if let Some((holder, at)) = on_sled.or_else(|| self.boats.iter().enumerate().find_map(in_boat)) {
@@ -1277,12 +1291,13 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        if let Some(p) = self.obstacle(rat, Through::Digging, next)
+        let through = rat.route.as_ref().map_or(Through::Nothing, |r| r.through);
+        if let Some(p) = self.obstacle(rat, through, next)
             && !self.tunnel(rat, p)
         {
             return Some(Vec3::ZERO);
         }
-        Some(rat.walk(&self.world, 2.0))
+        Some(rat.walk(&self.world, RAIDS))
     }
 
     /// Whether a rat that's eating is done with a piece of food, which then feeds it.
