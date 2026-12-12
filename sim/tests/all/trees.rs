@@ -164,7 +164,13 @@ fn hardly_any_snow_lies_on_trunks() {
                 let layers = |y: i32| at(y).snow().map_or(0, |s| s.0);
                 if at(y).is_log() && !at(y + 1).is_log() {
                     logs += 1;
-                    assert!(layers(y + 1) <= 2, "{species:?} {x} {y} {z}");
+                    // A stump may be deep in it.
+                    let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| {
+                        let at = |y: i32| sim.world.block(x + dx, y, z + dz).unwrap();
+                        (1..250).rev().find(|&y| at(y).is_solid() || at(y).snow().is_some()).unwrap()
+                    });
+                    let buried = beside.iter().all(|&top| top > y);
+                    assert!(layers(y + 1) <= 2 || buried, "{species:?} {x} {y} {z}");
                 }
                 let floats = layers(y) > 0 && !at(y - 1).is_solid() && sim.world.buried(IVec3::new(x, y - 1, z)) < 8;
                 assert!(!floats, "{species:?} {x} {y} {z}: on {:?}", at(y - 1));

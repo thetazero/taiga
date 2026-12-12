@@ -59,6 +59,10 @@ pub struct World {
     /// Snow that may have nothing under it any more.
     pub(crate) unsettled: HashSet<IVec3>,
     pub(crate) before_snow: HashMap<ChunkPos, (Arc<Chunk>, HashMap<IVec3, u8>)>,
+    /// Loaded chunks where snow is yet to slide off steep ground.
+    pub(crate) unslid: HashSet<ChunkPos>,
+    /// The ground in front of openings in and around loaded chunks, as of when it last snowed. See `World::openings`.
+    pub(crate) windswept: HashMap<ChunkPos, HashSet<IVec3>>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
     /// The columns of water in chunks, if there are any. Kept like `buried`.
@@ -130,6 +134,8 @@ const _: fn(World) = |world| {
         warm_age: _,
         cut_grass: _,
         snowed: _,
+        unslid: _,
+        windswept: _,
         unsettled: _,
         before_snow: _,
         withered: _,
@@ -241,6 +247,8 @@ impl World {
             caught_up: HashSet::default(),
             unsettled: HashSet::default(),
             before_snow: HashMap::default(),
+            unslid: HashSet::default(),
+            windswept: HashMap::default(),
             withered: HashSet::default(),
             waters: ByChunk::default(),
             grounds: HashMap::default(),
@@ -521,6 +529,8 @@ impl World {
             self.center = Some(center);
             self.chunks.retain(|pos, _| pos.distance_squared(center) <= keep || self.kept.contains(pos));
             self.withered.retain(|pos| self.chunks.contains_key(pos));
+            self.windswept.retain(|pos, _| self.chunks.contains_key(pos));
+            self.unslid.retain(|pos| self.chunks.contains_key(pos));
             for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
                 self.fall_behind(pos);
             }
@@ -558,6 +568,8 @@ impl World {
         }
         self.before_snow.retain(|pos, _| self.chunks.contains_key(pos));
         self.withered.retain(|pos| self.chunks.contains_key(pos));
+        self.windswept.retain(|pos, _| self.chunks.contains_key(pos));
+        self.unslid.retain(|pos| self.chunks.contains_key(pos));
         // So that they're asked for anew.
         self.center = None;
     }

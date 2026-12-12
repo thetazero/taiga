@@ -61,6 +61,7 @@ pub mod server;
 pub mod shape;
 pub mod sleds;
 mod sleep;
+mod slides;
 pub mod snow;
 pub mod sound;
 mod spear;
