@@ -393,7 +393,7 @@ impl Sim {
     /// If anything but their own steps moved the player, they have to be told.
     pub(crate) fn notice_move(&mut self) {
         let now = (self.player.pos, self.player.velocity);
-        if self.left_at.replace(now).is_some_and(|before| before != now) {
+        if self.left_at.replace(now) != Some(now) {
             self.moves += 1;
         }
     }
@@ -425,4 +425,150 @@ impl Crowd {
 /// How far a chunk is from the closest of some others, squared.
 pub(crate) fn chunks_from(centers: &[ChunkPos], pos: ChunkPos) -> i32 {
     centers.iter().map(|center| pos.distance_squared(*center)).min().unwrap_or(i32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animals::{Animal, Kind};
+    use crate::{Block, DAY, Item, made};
+
+    const FRIEND: PlayerId = PlayerId(5);
+
+    /// Two on flat land, this far from each other.
+    fn two(apart: f32) -> Sim {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        sim.tick(&Input::default());
+        sim.join(FRIEND);
+        let to = sim.player.pos + Vec3::X * apart;
+        sim.as_player(FRIEND, |sim| {
+            sim.player.pos = sim.world.prepare(to.x as i32, to.z as i32) + Vec3::Y * 0.01;
+        });
+        ticks(&mut sim, 60);
+        sim
+    }
+
+    fn ticks(sim: &mut Sim, count: u32) {
+        (0..count).for_each(|_| sim.pass());
+    }
+
+    fn friend<T>(sim: &mut Sim, what: impl FnOnce(&mut Sim) -> T) -> T {
+        sim.as_player(FRIEND, what).expect("they're here")
+    }
+
+    #[test]
+    fn everyone_has_their_own_things() {
+        let mut sim = two(3.0);
+        sim.inventory.add(Item::Stick, 3);
+        friend(&mut sim, |sim| {
+            sim.inventory.add(Item::Berries, 2);
+            (sim.vitals.food, sim.vitals.warmth) = (30.0, 20.0);
+        });
+        ticks(&mut sim, 120);
+        assert!(sim.inventory.count(Item::Stick) == 3 && sim.inventory.count(Item::Berries) == 0);
+        assert!(sim.vitals.food > 90.0 && sim.id == OWNER);
+        let theirs = friend(&mut sim, |sim| (sim.inventory.count(Item::Berries), sim.vitals.food, sim.id));
+        assert!(theirs.0 == 2 && theirs.1 < 31.0 && theirs.2 == FRIEND);
+    }
+
+    #[test]
+    fn one_dies_and_the_others_go_on() {
+        let mut sim = two(3.0);
+        friend(&mut sim, |sim| sim.hurt_player(1000.0, vitals::FELL));
+        ticks(&mut sim, 30);
+        assert_eq!(friend(&mut sim, |sim| sim.death), Some(vitals::FELL));
+        assert!(sim.death.is_none() && sim.those_up().count() == 1);
+        let time = sim.time;
+        ticks(&mut sim, 30);
+        assert!(sim.time > time);
+        friend(&mut sim, Sim::respawn);
+        ticks(&mut sim, 5);
+        assert_eq!(sim.those_up().count(), 2);
+    }
+
+    #[test]
+    fn time_only_goes_by_faster_once_everyone_sleeps() {
+        let mut sim = two(6.0);
+        while !sim.is_night() {
+            sim.time += DAY / 24.0;
+        }
+        let go_to_bed = |sim: &mut Sim| {
+            let foot = sim.player.pos.floor().as_ivec3() + IVec3::Z * 2;
+            sim.world.set(foot, Block::Bed);
+            sim.world.set(foot - IVec3::Z, Block::BedHead);
+            sim.go_to_sleep(foot);
+            assert!(sim.sleep.is_some());
+        };
+        go_to_bed(&mut sim);
+        assert!(!sim.all_sleep());
+        friend(&mut sim, go_to_bed);
+        assert!(sim.all_sleep());
+        ticks(&mut sim, 10);
+        assert!(sim.all_sleep(), "they sleep on");
+        // Whoever is dead isn't waited for.
+        friend(&mut sim, |sim| (sim.sleep, sim.death) = (None, Some(vitals::FROZE)));
+        assert!(sim.all_sleep());
+    }
+
+    #[test]
+    fn wolves_go_for_whoever_is_closest() {
+        let mut sim = two(16.0);
+        while !sim.is_night() {
+            sim.time += DAY / 24.0;
+        }
+        let at = friend(&mut sim, |sim| sim.player.pos);
+        let mut wolf = Animal::at(Kind::Wolf, at + Vec3::X * 8.0);
+        wolf.food = 0.2;
+        sim.animals.all.push(wolf);
+        assert!(sim.wolves_hunt());
+        let mut seconds = 0;
+        while friend(&mut sim, |sim| sim.vitals.health) > 99.0 {
+            ticks(&mut sim, 60);
+            seconds += 1;
+            assert!(seconds < 20, "it never bit them");
+        }
+        assert!(sim.vitals.health > 99.0);
+        // Once they're dead, it's the other's turn.
+        friend(&mut sim, |sim| sim.hurt_player(1000.0, vitals::FROZE));
+        ticks(&mut sim, 1200);
+        assert!(sim.vitals.health < 99.0);
+    }
+
+    #[test]
+    fn friends_are_saved_and_come_back() {
+        let mut sim = two(4.0);
+        let bed = IVec3::new(4, 70, 9);
+        friend(&mut sim, |sim| {
+            sim.inventory.add(Item::Berries, 2);
+            (sim.vitals.food, sim.bed, sim.winters) = (30.0, Some(bed), 2);
+        });
+        let at = friend(&mut sim, |sim| sim.player.pos);
+        // Both while they're here, and after they left.
+        for parts in [false, true] {
+            if parts {
+                sim.part(FRIEND);
+                assert!(sim.is_alone());
+            }
+            let mut loaded = Sim::load_on(&sim.save(), 2, Some(made::land(1))).unwrap();
+            assert!(loaded.is_alone());
+            loaded.join(FRIEND);
+            let same = friend(&mut loaded, |sim| {
+                let near = sim.player.pos.distance(at) < 0.1;
+                near && sim.inventory.count(Item::Berries) == 2 && sim.vitals.food < 31.0 && sim.bed == Some(bed)
+            });
+            assert!(same && loaded.others.len() == 1 && loaded.away.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_boat_is_paddled_by_all_in_it() {
+        let mut sim = two(3.0);
+        let mut boat = crate::Boat::at(sim.player.pos, 0.0);
+        boat.sections = vec![crate::boats::Section { width: 1, ..Default::default() }; 2];
+        boat.rowers = vec![(OWNER, (0, 0)), (FRIEND, (1, 0))];
+        sim.boats.push(boat);
+        sim.part(FRIEND);
+        assert_eq!(sim.boats[0].rowers, [(OWNER, (0, 0))]);
+    }
 }

@@ -881,4 +881,327 @@ mod tests {
         let moved = played.server.sim.player.pos.distance(before);
         assert!(moved < 3.0 * speed * TICK, "{moved} blocks");
     }
+
+    /// A friend, or the one whose world it is, whose connection takes this long each way, and up to that much longer.
+    struct Friend {
+        id: u64,
+        client: Client,
+        delay: f64,
+        uneven: f64,
+        sent: Receiver<Request>,
+        here: Receiver<Heard>,
+        told: Receiver<News>,
+        news: Sender<News>,
+        to_server: VecDeque<(f64, Heard)>,
+        to_client: VecDeque<(f64, News)>,
+        input: Input,
+        paused: bool,
+        /// Where they were in each frame, where the others were, and how many seconds a frame takes.
+        drawn: Vec<Vec3>,
+        others: Vec<Vec<Vec3>>,
+    }
+
+    impl Friend {
+        /// When something that's sent now gets there. Nothing overtakes anything.
+        fn arrives(&self, now: f64, after: f64) -> f64 {
+            let luck = crate::noise::hash01(7, (now * 1e4) as i32, self.id as i32);
+            (now + self.delay + self.uneven * f64::from(luck)).max(after)
+        }
+
+        fn at(&self) -> Vec3 {
+            self.client.player.previous_pos.lerp(self.client.player.pos, self.client.between())
+        }
+    }
+
+    /// Several who play together, by a made-up clock.
+    struct Party {
+        server: Server,
+        all: Vec<Friend>,
+        now: f64,
+    }
+
+    impl Party {
+        fn new(mut sim: Sim) -> Self {
+            while !sim.world.is_settled() {
+                sim.tick(&Input::default());
+            }
+            let (telling, told) = channel();
+            let mut server = Server::of(sim, None, telling);
+            server.tell(&[]);
+            let mut party = Self { server, all: Vec::new(), now: 0.0 };
+            party.add(HERE, told, 0.0, 0.0);
+            party
+        }
+
+        fn add(&mut self, id: u64, told: Receiver<News>, delay: f64, uneven: f64) {
+            let (link, sent, here, news) = Link::new(id != HERE);
+            news.send(told.recv().unwrap()).unwrap();
+            let world = &self.server.sim.world;
+            let client = Client::of(link, world.seed(), world.load_radius()).unwrap();
+            self.all.push(Friend {
+                id,
+                client,
+                delay,
+                uneven,
+                sent,
+                here,
+                told,
+                news,
+                to_server: VecDeque::new(),
+                to_client: VecDeque::new(),
+                input: Input::default(),
+                paused: false,
+                drawn: Vec::new(),
+                others: Vec::new(),
+            });
+        }
+
+        fn join(&mut self, id: u64, delay: f64, uneven: f64) {
+            let (news, told) = channel();
+            self.server.hear(Heard::Joined { client: id, player: PlayerId(id), news });
+            self.add(id, told, delay, uneven);
+        }
+
+        fn leave(&mut self, id: u64) {
+            self.all.retain(|f| f.id != id);
+            self.server.hear(Heard::Gone(id));
+        }
+
+        /// Everyone draws 60 frames a second, not at the same time as the server's ticks.
+        fn play(&mut self, seconds: f64) {
+            let frame = 1.0 / 60.0;
+            for _ in 0..(seconds / frame) as u32 {
+                self.now += frame;
+                for friend in &mut self.all {
+                    while friend.to_server.front().is_some_and(|r| r.0 <= self.now) {
+                        self.server.hear(friend.to_server.pop_front().unwrap().1);
+                    }
+                }
+                while self.server.pass(std::time::Duration::from_secs_f64(self.now)) {}
+                for friend in &mut self.all {
+                    for news in friend.told.try_iter() {
+                        let after = friend.to_client.back().map_or(0.0, |n| n.0);
+                        friend.to_client.push_back((friend.arrives(self.now, after), news));
+                    }
+                    while friend.to_client.front().is_some_and(|n| n.0 <= self.now) {
+                        friend.news.send(friend.to_client.pop_front().unwrap().1).unwrap();
+                    }
+                    friend.client.frame(friend.input, friend.paused, frame as f32, |_| ());
+                    let id = friend.id;
+                    let said = friend.sent.try_iter().map(|request| Heard::Said(id, request));
+                    for heard in said.chain(friend.here.try_iter()).collect::<Vec<_>>() {
+                        let after = friend.to_server.back().map_or(0.0, |r| r.0);
+                        friend.to_server.push_back((friend.arrives(self.now, after), heard));
+                    }
+                    let between = friend.client.between();
+                    friend.drawn.push(friend.at());
+                    let others = friend.client.others();
+                    let others = others.map(|o| o.player.previous_pos.lerp(o.player.pos, between));
+                    friend.others.push(others.collect());
+                }
+            }
+        }
+
+        /// Where the server has someone.
+        fn pos(&self, id: u64) -> Vec3 {
+            self.server.sim.someone(PlayerId(id)).unwrap().player.pos
+        }
+
+        fn put(&mut self, id: u64, pos: Vec3) {
+            let sim = &mut self.server.sim;
+            sim.as_player(PlayerId(id), |sim| {
+                sim.player.pos = sim.world.prepare(pos.x.floor() as i32, pos.z.floor() as i32) + Vec3::Y * 0.01;
+                sim.player.previous_pos = sim.player.pos;
+            });
+        }
+    }
+
+    /// The most that something moved from one frame to the next, along the ground.
+    fn fastest(places: &[Vec3]) -> f32 {
+        places.windows(2).map(|w| (w[1] - w[0]).with_y(0.0).length()).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn friends_move_right_away_however_slow_the_connection() {
+        for (delay, uneven) in [(0.0, 0.0), (0.05, 0.01), (0.15, 0.03), (0.5, 0.1)] {
+            let mut party = Party::new(made::sim(1, 2));
+            party.join(1, delay, uneven);
+            party.play(2.0 + 4.0 * delay);
+            let from = party.all[1].drawn.len() - 1;
+            party.all[1].input = Input { run: true, ..WALK };
+            party.play(6.0);
+            let friend = &party.all[1];
+            let drawn = &friend.drawn[from..];
+            // They set off at once, and nothing ever puts them back or ahead.
+            assert!(drawn[10].distance(drawn[0]) > 0.2, "{delay}: {} after 10 frames", drawn[10].distance(drawn[0]));
+            assert!(drawn.windows(2).all(|w| w[1].z < w[0].z + 1e-3), "{delay}: they go back");
+            let step = fastest(&drawn[120..]);
+            let usual = drawn[120].distance(drawn[300]) / 180.0;
+            assert!(step < usual * 1.6, "{delay}: {step} in a frame, {usual} usually");
+            // Everyone else sees them where they were not long ago.
+            party.all[1].input = Input::default();
+            party.play(2.0 + 4.0 * delay);
+            let at = party.all[1].client.player.pos;
+            let seen = party.all[0].client.others().next().unwrap().player.pos;
+            assert!(at.distance(party.pos(1)) < 1e-3 && at.distance(seen) < 1e-3, "{delay}: {at} {seen}");
+            // And moving evenly, but for what comes unevenly.
+            let seen: Vec<_> = party.all[0].others[from + 120..].iter().map(|o| o[0]).collect();
+            assert!(fastest(&seen) < usual * 4.0, "{delay}: {} in a frame, {usual} usually", fastest(&seen));
+        }
+    }
+
+    #[test]
+    fn what_moves_a_friend_gets_to_them_later() {
+        let mut party = Party::new(made::sim(1, 2));
+        party.join(1, 0.1, 0.02);
+        party.play(1.0);
+        party.all[1].input = WALK;
+        party.play(1.0);
+        // As a wolf does.
+        party.server.sim.as_player(PlayerId(1), |sim| sim.player.velocity += Vec3::new(8.0, 3.0, 0.0));
+        let before = party.pos(1).x;
+        party.play(1.0);
+        assert!(party.pos(1).x > before + 0.5, "{} from {before}", party.pos(1).x);
+        party.all[1].input = Input::default();
+        party.play(1.5);
+        assert!(party.all[1].client.player.pos.distance(party.pos(1)) < 1e-3);
+    }
+
+    #[test]
+    fn the_world_is_there_around_everyone_however_far_apart() {
+        let mut party = Party::new(made::sim(1, 2));
+        party.join(1, 0.05, 0.0);
+        party.join(2, 0.05, 0.0);
+        let home = party.pos(0);
+        let places = [(1, Vec3::new(3000.0, 0.0, -2000.0)), (2, Vec3::new(-9000.0, 0.0, 5000.0))];
+        places.iter().for_each(|&(id, by)| party.put(id, home + by));
+        party.play(4.0);
+        for (id, by) in places {
+            let friend = &party.all[id as usize].client;
+            let apart = (friend.player.pos - home - by).with_y(0.0).length();
+            assert!(apart < 20.0, "{id} is {apart} blocks from there");
+            assert!(friend.world.chunks.len() > 12 && friend.world.chunk(ChunkPos::containing(friend.player.pos)).is_some());
+            // They only hear of what's around them.
+            let far = |pos: &ChunkPos| pos.distance_squared(ChunkPos::containing(friend.player.pos)) > 25;
+            assert!(!friend.world.chunks.keys().any(far));
+            // What they do shows there, and they walk there.
+            let p = party.pos(id).floor().as_ivec3() + IVec3::new(2, -1, 0);
+            party.server.sim.world.set(p, Block::Planks);
+            party.all[id as usize].input = WALK;
+            let from = party.pos(id);
+            party.play(2.0);
+            assert!(party.pos(id).distance(from) > 4.0);
+            assert_eq!(party.all[id as usize].client.world.at(p), Some(Block::Planks));
+        }
+        assert!(party.pos(0).distance(home) < 1.0);
+    }
+
+    #[test]
+    fn friends_meet_across_the_seam_of_the_coordinates() {
+        let around = crate::torus::AROUND as f32;
+        let mut party = Party::new(made::sim(1, 2));
+        party.join(1, 0.05, 0.0);
+        // One goes on and on to the east, and the other to the west, until they're at the same place.
+        let home = party.pos(0);
+        for part in 1..=12 {
+            let by = around / 2.0 * part as f32 / 12.0;
+            let (a, b) = (party.pos(0), party.pos(1));
+            party.put(0, home.with_x(a.x - around / 24.0));
+            party.put(1, home.with_x(b.x + around / 24.0));
+            party.play(0.5);
+            let apart = (party.pos(1).x - party.pos(0).x).abs();
+            let wanted = (2.0 * by).min(around - 2.0 * by);
+            assert!((crate::torus::closest(party.pos(1).x, party.pos(0).x) - party.pos(0).x).abs() < wanted + 20.0);
+            assert!(part < 12 || apart < 20.0, "they're {apart} apart");
+        }
+        party.play(1.0);
+        let seen = party.all[1].client.others().next().unwrap().player.pos;
+        assert!(seen.distance(party.all[1].client.player.pos) < 20.0);
+        assert!(party.all.iter().all(|f| f.client.world.chunk(ChunkPos::containing(f.client.player.pos)).is_some()));
+    }
+
+    #[test]
+    fn it_only_pauses_for_someone_alone() {
+        let mut party = Party::new(made::sim(1, 2));
+        party.play(0.5);
+        party.all[0].paused = true;
+        party.play(0.5);
+        let time = party.server.sim.time;
+        party.play(1.0);
+        assert_eq!(party.server.sim.time, time);
+        party.join(1, 0.05, 0.0);
+        party.play(1.0);
+        assert!(party.server.sim.time > time + 0.9, "it goes on");
+        party.leave(1);
+        party.play(0.2);
+        let time = party.server.sim.time;
+        party.play(1.0);
+        assert_eq!(party.server.sim.time, time);
+    }
+
+    #[test]
+    fn the_world_goes_on_when_one_of_several_stalls() {
+        let mut party = Party::new(made::sim(1, 2));
+        party.join(1, 0.02, 0.0);
+        party.play(1.0);
+        let host = party.all.remove(0);
+        let time = party.server.sim.time;
+        party.play(5.0);
+        assert!(party.server.sim.time > time + 4.9);
+        // It wasn't told of all that.
+        assert!(host.told.try_iter().count() < 130);
+    }
+
+    #[test]
+    fn friends_join_over_the_network_and_find_their_things_again() {
+        let folder = std::env::temp_dir().join(format!("taiga-friends-{}", std::process::id()));
+        let file = crate::worlds::unused(&folder);
+        let mut host = Client::start(Start::New(file.clone(), 1), 2).unwrap();
+        host.open();
+        play(&mut host, Input::default(), false, |host| host.opened().is_some());
+        host.opened().unwrap().clone().unwrap();
+
+        let friend = |id: u64| Client::join("127.0.0.1", PlayerId(id)).unwrap();
+        let (mut a, mut b) = (friend(11), friend(12));
+        let play = |all: &mut [&mut Client], input: Input, until: &dyn Fn(&[&mut Client]) -> bool| {
+            for _ in 0..2000 {
+                all.iter_mut().for_each(|client| client.frame(input, false, TICK, |_| ()));
+                if until(all) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
+            }
+            panic!("it never happened");
+        };
+        play(&mut [&mut host, &mut a, &mut b], Input::default(), &|all| {
+            all.iter().all(|c| c.others().count() == 2 && c.world.chunk(ChunkPos::containing(c.player.pos)).is_some())
+        });
+        a.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
+        a.act(Action::Move(Move::Select(4)));
+        let from = a.player.pos;
+        play(&mut [&mut host, &mut a, &mut b], WALK, &|all| all[1].player.pos.distance(from) > 3.0);
+        let (at, warmth) = (a.player.pos, a.vitals.warmth);
+        assert!(warmth < 100.0);
+        // Whoever leaves is gone for the others.
+        drop(a);
+        play(&mut [&mut host, &mut b], Input::default(), &|all| all.iter().all(|c| c.others().count() == 1));
+        let mut a = friend(11);
+        assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
+        assert!(a.waypoints == [Waypoint::new(IVec2::new(3, 4))] && a.inventory.selected() == 4);
+        assert!((a.vitals.warmth - warmth).abs() < 2.0 && b.waypoints.is_empty() && host.waypoints.is_empty());
+
+        // The host goes, so they can't stay.
+        host.leave().unwrap();
+        play(&mut [&mut a, &mut b], Input::default(), &|all| all.iter().all(|c| c.is_lost()));
+        let at = a.player.pos;
+        drop((host, a, b));
+        assert!(Client::join("127.0.0.1", PlayerId(11)).is_err());
+        let mut host = Client::start(Start::Load(file), 2).unwrap();
+        host.open();
+        play(&mut [&mut host], Input::default(), &|all| all[0].opened().is_some());
+        let a = friend(11);
+        assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1, "{} from {at}", a.player.pos);
+        drop((host, a));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

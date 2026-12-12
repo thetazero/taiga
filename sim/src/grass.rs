@@ -11,7 +11,6 @@ use crate::noise::{noise_over, place_hash01};
 use crate::players::chunks_from;
 use crate::{Block, DAY, TICK, Weather, World};
 use glam::IVec3;
-use std::sync::Arc;
 
 /// How many climates plants grow in, each a degree warmer than the one before, and which is that of the lowlands where
 /// the player starts.
@@ -258,8 +257,8 @@ impl World {
         if grown.is_empty() {
             return;
         }
-        // These aren't changes to save: it would grow the same again.
-        let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
+        // Not a reason to save it: it would grow the same again.
+        let chunk = self.chunk_mut(pos).expect("it's loaded");
         for (x, y, z, block) in grown {
             chunk.set(x, y, z, block);
         }
@@ -305,16 +304,8 @@ impl World {
     /// The top of tall grass goes when what's under it does.
     pub(crate) fn drop_grass_top(&mut self, p: IVec3) {
         let above = p + IVec3::Y;
-        let pos = ChunkPos::of_block(p.x, p.z);
-        if !self.at(p).is_some_and(Block::holds_grass_top)
-            && self.at(above).is_some_and(Block::is_grass_top)
-            && let Some(chunk) = self.chunks.get_mut(&pos)
-        {
-            // If it stood on snow, it was saved.
-            if let Some(saved) = self.changes.get_mut(&pos).and_then(|c| c.get_mut(&above)) {
-                *saved = Block::Air;
-            }
-            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), above.y, p.z.rem_euclid(SIZE), Block::Air);
+        if !self.at(p).is_some_and(Block::holds_grass_top) && self.at(above).is_some_and(Block::is_grass_top) {
+            self.put(above, Block::Air);
         }
     }
 }

@@ -2,11 +2,10 @@
 //! again.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::chunk::SIZE;
 use crate::ecology::KNOWS_CAVE;
 use crate::hash::HashSet;
 use crate::paths::{self, Aim, Through};
-use crate::{Block, ChunkPos, DAY, Sim, Sound, TICK, World};
+use crate::{Block, DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// How far off animals look for a burrow of their kind, in blocks, and how many share one.
@@ -254,14 +253,6 @@ impl World {
             self.set(p, was);
         } else {
             return;
-        }
-        // It's as if it had never been dug.
-        let pos = ChunkPos::of_block(p.x, p.z);
-        let first = self.land.chunk(pos).get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
-        if (first == was || (first.is_soft_ground() && was.is_soft_ground()))
-            && let Some(changes) = self.changes.get_mut(&pos)
-        {
-            changes.remove(&p);
         }
     }
 
