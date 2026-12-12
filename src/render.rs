@@ -127,6 +127,7 @@ impl Camera {
     pub fn of_player(sim: &Sim, lights: &Lights, field_of_view: f32, t: f32, playing: bool) -> Self {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let eye = sim.eye(t);
+        let underwater = sim.world.is_in_water(eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
         let here = weather.at(sim.player.pos);
@@ -137,7 +138,7 @@ impl Camera {
         Self {
             eye,
             direction: sim.look_direction(),
-            underwater: sim.world.is_in_water(eye),
+            underwater,
             daylight: sky.light
                 * (1.0
                     - CLOUDS_DARKEN * clouds
@@ -153,9 +154,10 @@ impl Camera {
             leaf_turn: climate::leaf_turn(sim.time, eye.z),
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
-            flakes: flakes::paint(sim, lights, eye, t),
+            // Seen from below, they'd be as clear as if there were no water in between.
+            flakes: if underwater { Vec::new() } else { flakes::paint(sim, lights, eye, t) },
             flames: flames::paint(sim, eye, wider, t),
-            rain: rain::paint(sim, lights, eye, t),
+            rain: if underwater { Vec::new() } else { rain::paint(sim, lights, eye, t) },
             smoke: smoke::paint(sim, lights, eye, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
