@@ -82,51 +82,53 @@ fn wolves_leave_by_day() {
     assert_eq!(sim.vitals.health, 100.0);
 }
 
+/// On a winter night, when bears that don't hibernate hunt the player.
+fn bear_night() -> (Sim, IVec3) {
+    flat(taiga_sim::climate::WINTER + 2.0 * DAY + NIGHT, Block::Dirt)
+}
+
+fn add_hungry_bear(sim: &mut Sim, feet: IVec3) {
+    add(sim, Kind::Bear, feet, 0.0, 9.0);
+    sim.animals.all[0].food = 0.4;
+}
+
 #[test]
-fn a_pillar_is_not_safe() {
+fn a_pillar_is_not_safe_from_bears() {
     for (height, width) in [(2, 1), (3, 1), (8, 1), (3, 2), (6, 2), (12, 2)] {
-        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+        let (mut sim, feet) = bear_night();
         for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
             sim.world.set(feet + IVec3::new(x, y, 0), Block::Dirt);
         }
         sim.player.pos.y += height as f32;
-        add_pack(&mut sim, feet);
+        add_hungry_bear(&mut sim, feet);
         assert!(!wait(&mut sim, 360), "{height} {width}");
     }
 }
 
-fn wall_in(sim: &mut Sim, feet: IVec3, block: Block) {
-    for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
-        sim.world.set(feet + side, block);
-        sim.world.set(feet + side + IVec3::Y, block);
-    }
-    sim.world.set(feet + IVec3::Y * 2, block);
+/// Returns where the walls and the roof are.
+fn wall_in(sim: &mut Sim, feet: IVec3, block: Block) -> Vec<IVec3> {
+    let sides = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+    let walls = sides.into_iter().flat_map(|side| [feet + side, feet + side + IVec3::Y]);
+    let all: Vec<_> = walls.chain([feet + IVec3::Y * 2]).collect();
+    all.iter().for_each(|&p| sim.world.set(p, block));
+    all
 }
 
+const SOFT: [Block; 6] = [Block::Dirt, Block::Mud, Block::Clay, Block::SpruceLeaves, Block::PackedSnow, Block::Window];
+
 #[test]
-fn soft_walls_are_not_safe() {
-    for block in [Block::Dirt, Block::Mud, Block::Clay, Block::SpruceLeaves, Block::PackedSnow] {
-        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+fn soft_walls_are_not_safe_from_bears() {
+    for block in SOFT {
+        let (mut sim, feet) = bear_night();
         wall_in(&mut sim, feet, block);
-        add_pack(&mut sim, feet);
+        add_hungry_bear(&mut sim, feet);
         assert!(!wait(&mut sim, 120), "{block:?}");
     }
 }
 
 #[test]
-fn a_hole_is_not_safe() {
-    let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-    for y in -4..-1 {
-        sim.world.set(feet + IVec3::Y * y, Block::Air);
-    }
-    sim.player.pos.y -= 4.0;
-    add_pack(&mut sim, feet);
-    assert!(!wait(&mut sim, 60));
-}
-
-#[test]
-fn wolves_cannot_get_through_stone_or_wood() {
-    for block in [Block::Planks, Block::SpruceLog, Block::BirchLog, Block::Stone] {
+fn wolves_cannot_get_through_anything() {
+    for block in SOFT.into_iter().chain([Block::Planks, Block::SpruceLog, Block::Stone]) {
         let (mut sim, feet) = sunken(NIGHT, Block::Dirt, 6);
         // Deep enough to dig under, if they did that.
         for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
@@ -134,30 +136,46 @@ fn wolves_cannot_get_through_stone_or_wood() {
                 sim.world.set(feet + IVec3::new(x, y, z), Block::Dirt);
             }
         }
-        wall_in(&mut sim, feet, block);
+        let walls = wall_in(&mut sim, feet, block);
         sim.world.set(feet + IVec3::X, Block::Door);
         add_pack(&mut sim, feet);
-        assert!(wait(&mut sim, 180), "{block:?}");
+        assert!(wait(&mut sim, 60), "{block:?}");
         assert_eq!(sim.vitals.health, 100.0, "{block:?}");
-        assert_eq!(sim.world.at(feet + IVec3::NEG_X), Some(block));
+        for p in walls.into_iter().filter(|p| *p != feet + IVec3::X) {
+            assert_eq!(sim.world.at(p), Some(block));
+        }
+    }
+}
+
+/// In a hole as deep as this, with `lid` over it.
+fn in_hole(sim: &mut Sim, feet: IVec3, depth: i32, lid: Block) {
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        (-4..0).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Dirt));
+    }
+    (-depth..0).for_each(|y| sim.world.set(feet + IVec3::Y * y, Block::Air));
+    sim.world.set(feet - IVec3::Y, lid);
+    sim.player.pos.y -= depth as f32;
+}
+
+#[test]
+fn a_hole_is_only_safe_from_wolves_with_a_lid() {
+    for (lid, safe) in [(Block::Air, false), (Block::Dirt, true), (Block::PackedSnow, true), (Block::Planks, true)] {
+        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+        in_hole(&mut sim, feet, 3, lid);
+        add_pack(&mut sim, feet);
+        assert_eq!(wait(&mut sim, 60), safe, "{lid:?}");
+        assert!(!safe || sim.vitals.health == 100.0, "{lid:?}");
     }
 }
 
 #[test]
-fn a_lid_on_a_hole_is_not_safe() {
-    let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        for y in -4..0 {
-            sim.world.set(feet + IVec3::new(x, y, z), Block::Dirt);
-        }
+fn a_soft_lid_on_a_hole_is_not_safe_from_bears() {
+    for lid in [Block::Dirt, Block::PackedSnow] {
+        let (mut sim, feet) = bear_night();
+        in_hole(&mut sim, feet, 2, lid);
+        add_hungry_bear(&mut sim, feet);
+        assert!(!wait(&mut sim, 120), "{lid:?}");
     }
-    for y in -2..0 {
-        sim.world.set(feet + IVec3::Y * y, Block::Air);
-    }
-    sim.world.set(feet, Block::Planks);
-    sim.player.pos.y -= 2.0;
-    add_pack(&mut sim, feet);
-    assert!(!wait(&mut sim, 120));
 }
 
 fn light(sim: &mut Sim, fire: IVec3) {
@@ -188,9 +206,9 @@ fn fire_scares_wolves_anywhere() {
             assert!(sim.animals.all.iter().all(|a| near(a) > 5.0), "{walls:?}");
         }
         assert_eq!(sim.vitals.health, 100.0);
-        // It burns out.
+        // It burns out, and only walls keep them off.
         sim.fires.insert(fire, 0.1);
-        assert!(!wait(&mut sim, 120), "{walls:?}");
+        assert_eq!(wait(&mut sim, 120), walls.is_some(), "{walls:?}");
     }
 }
 

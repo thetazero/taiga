@@ -50,7 +50,7 @@ pub(crate) const FEARS_FIRE: f32 = 6.0;
 
 const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
-/// Seconds for a wolf to get through a block, if it can.
+/// Seconds for a bear to get through a block, if it can.
 pub(crate) fn chew_time(world: &World, p: IVec3) -> Option<f32> {
     match world.at(p)? {
         b if !b.is_solid() || is_hard(b) => None,
