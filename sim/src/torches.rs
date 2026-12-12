@@ -7,6 +7,7 @@ use crate::food::Batch;
 use crate::item::{LIT_TORCH, OFF_HAND, TORCH, TORCH_LASTS};
 use crate::{Block, Item, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How much rain or snow it takes to put a torch out.
 const WET: f32 = 0.05;
@@ -20,7 +21,7 @@ const FADES: f32 = 20.0;
 const BARK: u32 = 3;
 
 /// A torch on the ground or on a wall.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Placed {
     /// How long it can still burn, in seconds.
     pub left: f32,

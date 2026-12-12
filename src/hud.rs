@@ -202,13 +202,7 @@ impl Painter {
 }
 
 /// `told` is what's told about what's looked at.
-pub fn paint(
-    sim: &Sim,
-    screen: &Screen,
-    size: (u32, u32),
-    view_proj: &Mat4,
-    told: Option<fn(&Sim) -> Option<String>>,
-) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, told: Option<String>) -> Vec<Vertex> {
     let layout = Layout { chest: sim.open_chest.is_some(), ..Layout::new(size) };
     let mut ui = Painter::new(size);
     if let Screen::Menu(menu) = screen
@@ -225,7 +219,7 @@ pub fn paint(
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [4, 5, 10, (shut * 215.0) as u8]);
     } else if is_aiming {
         aim(&mut ui, sim, view_proj);
-        if let Some(text) = told.and_then(|told| told(sim)).or_else(|| sim.boat_lacks()) {
+        if let Some(text) = told.or_else(|| sim.boat_lacks()) {
             beside_crosshair(&mut ui, &text);
         }
     }

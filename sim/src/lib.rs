@@ -1,6 +1,7 @@
 //! The simulation: blocks, the world and the player, and what keeps them alive. It knows nothing about
 //! graphics; the renderer reads it.
 
+pub mod action;
 pub mod animals;
 mod beavers;
 pub mod bees;
@@ -15,6 +16,7 @@ mod by_chunk;
 pub mod caves;
 pub mod chests;
 pub mod chunk;
+pub mod client;
 pub mod climate;
 pub mod copper;
 mod courses;
@@ -45,6 +47,7 @@ pub mod lodges;
 pub mod made;
 mod metal;
 pub mod nests;
+pub mod news;
 pub mod noise;
 mod paths;
 pub mod player;
@@ -54,6 +57,7 @@ mod salmon;
 pub mod saplings;
 pub mod save;
 mod senses;
+pub mod server;
 pub mod shape;
 pub mod sleds;
 mod sleep;
@@ -71,14 +75,18 @@ mod trees;
 pub mod vitals;
 pub mod water;
 mod waypoints;
+mod wire;
 pub mod world;
+pub mod worlds;
 pub mod young;
 
+pub use action::{Action, Move};
 pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use boats::Boat;
 pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest};
 pub use chunk::{Chunk, ChunkPos};
+pub use client::Client;
 pub use climate::{Season, Weather};
 pub use crops::Crop;
 pub use drops::Drop;
@@ -294,8 +302,7 @@ impl Sim {
             self.world.wither();
         }
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
-        self.player.load = self.inventory.load();
-        self.player.tick(&self.world, input);
+        self.walk(input);
         self.turn();
         self.step_into_boat(input);
         self.tick_sleds();
@@ -375,6 +382,12 @@ impl Sim {
             self.won = true;
         }
         self.wake(health);
+    }
+
+    /// All of a tick that a client does too, before it's told: move the player, unless they sit in a boat.
+    pub(crate) fn walk(&mut self, input: &Input) {
+        self.player.load = self.inventory.load();
+        self.player.tick(&self.world, input);
     }
 
     /// After getting through a winter: keep playing.

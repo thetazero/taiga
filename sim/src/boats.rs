@@ -9,6 +9,7 @@ use crate::shape::Part;
 use crate::sleds::{Loaded, angle};
 use crate::{Block, Input, Material, Player, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Quat, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// The most pieces of keel, each a block long, and the most blocks of width.
@@ -83,7 +84,7 @@ const JUMPS: f32 = 2.0;
 /// How far it can be from a crate that's loaded into it, and from where one is unloaded.
 const LOADS_FROM: f32 = 4.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Hull {
     Hide,
     /// Hide that lets water in.
@@ -108,7 +109,7 @@ impl Hull {
 }
 
 /// What's in a block of a boat's room.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Fitting {
     Seat,
     Crate(Loaded),
@@ -124,7 +125,7 @@ impl Fitting {
 }
 
 /// A piece of keel, and what's on it.
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Section {
     /// Of its ribs, in blocks. 0 is none.
     pub width: usize,
@@ -156,13 +157,13 @@ impl BoatPart {
 }
 
 /// How the player drags one.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Dragged {
     ByBow,
     ByStern,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Boat {
     /// The middle of its bottom.
     pub pos: Vec3,

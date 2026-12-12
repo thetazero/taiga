@@ -12,6 +12,7 @@ use crate::sleds::SledPart;
 use crate::sound::Material;
 use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 
 /// How far the player can reach, in blocks.
@@ -48,7 +49,7 @@ const FROM_MOUTH: f32 = 0.3;
 /// The most a campfire holds, in seconds: more than a night.
 pub const MAX_FUEL: f32 = 960.0;
 
-#[derive(Default)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hands {
     digging: Option<IVec3>,
     /// How far along that is, 0 to 1.
@@ -62,7 +63,7 @@ pub struct Hands {
     pub(crate) use_held: bool,
     pub(crate) until_next_use: f32,
     /// Whether the other button was down.
-    dig_held: bool,
+    pub(crate) dig_held: bool,
     /// Seconds that a spear has been held ready to throw, or a bow has been drawn, if it is.
     aim: Option<f32>,
     /// Which of those it is.

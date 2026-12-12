@@ -4,9 +4,10 @@ use crate::chunk::SIZE;
 use crate::hash::HashMap;
 use crate::{ChunkPos, World};
 use glam::IVec3;
+use serde::{Deserialize, Serialize};
 
 /// What chopping has cut out of a trunk.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Notch {
     /// The side it's on.
     pub side: IVec3,

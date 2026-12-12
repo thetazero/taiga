@@ -2,6 +2,7 @@
 
 use crate::{Block, ChunkPos, Input, Player, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// Colder than this, and getting colder, the player doesn't sleep.
 const TOO_COLD: f32 = 30.0;
@@ -10,6 +11,7 @@ const EYES: f32 = 0.8;
 /// More layers of snow than this bury a bed.
 const BURIED: u8 = 4;
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sleep {
     /// The head of the bed, and which way that is from its foot.
     head: IVec3,

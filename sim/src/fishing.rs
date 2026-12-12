@@ -8,6 +8,7 @@ use crate::item::{CHEST_FROM, Inventory, Item, ON_CURSOR};
 use crate::species::Food;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How fast the float is cast, how fast it falls, in blocks per second and per second squared, and how much of the former
 /// is upward, so that up close it lands where one looks.
@@ -40,6 +41,7 @@ const FEEDS: f32 = 0.1;
 const PULL: f32 = 0.45;
 
 /// The line of a rod that's been cast, with a float on it.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     /// Where the float is.
     pub pos: Vec3,

@@ -3,15 +3,16 @@
 use glam::IVec3;
 use std::collections::{HashMap, HashSet};
 use taiga_sim::Sim;
-use taiga_sim::chunk::SIZE;
+use taiga_sim::chunk::{HEIGHT, SIZE};
+use taiga_sim::news::{Answer, Question};
 
 /// How many sections around the player it sees, along each axis. Past them, things are as cold as outdoors.
 /// The shader knows this too.
 const SECTIONS: i32 = 8;
-/// How many sections it looks at again each frame.
-const PER_FRAME: usize = 2;
+/// How many sections it asks about again at a time.
+const AT_A_TIME: usize = 4;
 /// And how many for the first time, at most.
-const NEW_PER_FRAME: usize = 16;
+const NEW_AT_A_TIME: usize = 40;
 
 /// How warm animals look, and the player's mittens, of 255.
 pub const BODY: u8 = 255;
@@ -32,23 +33,28 @@ pub struct Thermal {
     held: HashMap<IVec3, IVec3>,
     /// Which is next to be looked at again.
     next: usize,
+    /// How warm the block that was looked at is.
+    looked_at: Option<f32>,
 }
 
 impl Thermal {
     /// How often it has to catch up to see everything.
-    pub const UPDATES: i32 = SECTIONS.pow(3) / NEW_PER_FRAME as i32;
+    pub const UPDATES: i32 = SECTIONS.pow(3) / NEW_AT_A_TIME as i32 + 1;
 
-    /// Catch up with the simulation.
-    pub fn update(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture, sim: &Sim) {
+    /// Returns what to ask to catch up with the simulation.
+    pub fn ask(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture, sim: &Sim) -> Vec<Question> {
         if !self.on {
             // It's all out of date when it's next turned on.
             for (place, _) in self.held.drain() {
                 write(queue, texture, place, &vec![[0; 4]; (SIZE * SIZE * SIZE) as usize]);
             }
-            return;
+            self.looked_at = None;
+            return Vec::new();
         }
         self.center = sim.player.pos.floor().as_ivec3().div_euclid(IVec3::splat(SIZE));
-        let is_loaded = |s: &IVec3| sim.world.chunk(taiga_sim::ChunkPos::new(s.x, s.z)).is_some();
+        let is_loaded = |s: &IVec3| {
+            (0..HEIGHT / SIZE).contains(&s.y) && sim.world.chunk(taiga_sim::ChunkPos::new(s.x, s.z)).is_some()
+        };
         let across = || -SECTIONS / 2..SECTIONS / 2;
         let cube = across().flat_map(|x| across().flat_map(move |y| across().map(move |z| IVec3::new(x, y, z))));
         let mut near: Vec<_> = cube.map(|d| self.center + d).filter(is_loaded).collect();
@@ -62,35 +68,44 @@ impl Thermal {
             }
             keep
         });
-        let weather = sim.weather();
-        let mut new = 0;
-        for (i, &s) in near.iter().enumerate() {
-            let place = s.rem_euclid(IVec3::splat(SECTIONS));
-            let turn = (i + near.len() - self.next % near.len()) % near.len() < PER_FRAME;
-            let is_new = !self.held.contains_key(&place) && new < NEW_PER_FRAME;
-            if (turn || is_new)
-                && let Some(cells) = sim.heat.seen(&sim.world, &weather, s)
-            {
-                let cells: Vec<_> = cells.into_iter().map(texel).collect();
-                write(queue, texture, place, &cells);
-                self.held.insert(place, s);
-                new += usize::from(is_new);
+        let is_turn = |i: &usize| (i + near.len() - self.next % near.len()) % near.len() < AT_A_TIME;
+        let is_new = |s: &IVec3| !self.held.contains_key(&place(*s));
+        let turns = near.iter().enumerate().filter(|(i, _)| is_turn(i)).map(|(_, s)| *s);
+        let new = near.iter().copied().filter(is_new).take(NEW_AT_A_TIME);
+        let sections: HashSet<_> = turns.chain(new).collect();
+        self.next = (self.next + AT_A_TIME) % near.len().max(1);
+        let looked_at = sim.looked_at(TOLD).map(Question::Temperature);
+        sections.into_iter().map(Question::Warmth).chain(looked_at).collect()
+    }
+
+    pub fn learn(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture, answer: &Answer) {
+        match answer {
+            Answer::Warmth(s, Some(cells)) if self.on => {
+                let cells: Vec<_> = cells.iter().copied().map(texel).collect();
+                write(queue, texture, place(*s), &cells);
+                self.held.insert(place(*s), *s);
             }
+            Answer::Temperature(temperature) => self.looked_at = Some(*temperature),
+            _ => {}
         }
-        self.next = (self.next + PER_FRAME) % near.len().max(1);
+    }
+
+    /// How warm the block that's looked at is, as its color shows.
+    pub fn told(&self, sim: &Sim) -> Option<String> {
+        let block = sim.world.at(sim.looked_at(TOLD)?)?;
+        if block.glow() > 0.0 {
+            return Some(format!("{FIRE}°C+"));
+        }
+        // Until there's an answer, that's still of what was looked at before.
+        let temperature = self.looked_at?;
+        // A whole number, so that it's never -0.
+        Some(format!("{}°C", temperature.round() as i32))
     }
 }
 
-/// How warm the block that's looked at is, as its color shows.
-pub fn looked_at(sim: &Sim) -> Option<String> {
-    let p = sim.looked_at(TOLD)?;
-    let block = sim.world.at(p)?;
-    if block.glow() > 0.0 {
-        return Some(format!("{FIRE}°C+"));
-    }
-    let temperature = sim.temperature(p);
-    // A whole number, so that it's never -0.
-    Some(format!("{}°C", temperature.round() as i32))
+/// Where a section is in the texture.
+fn place(s: IVec3) -> IVec3 {
+    s.rem_euclid(IVec3::splat(SECTIONS))
 }
 
 /// The temperature in two bytes, in steps of 1/256 of a degree from -128, then whether there is one.

@@ -1,8 +1,9 @@
 //! The metals, each better than the one before, and the tools made of them.
 
 use crate::{Block, Item};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Tool {
     Axe,
     Pick,
@@ -62,7 +63,7 @@ impl Tool {
 /// Each metal, the worst first, and what it's called.
 macro_rules! metals {
     ($($(#[$doc:meta])* $metal:ident = $name:literal,)*) => {
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
         pub enum Metal {
             $($(#[$doc])* $metal,)*
         }

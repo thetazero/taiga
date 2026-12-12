@@ -12,6 +12,7 @@ use crate::generate::{Species, Tree};
 use crate::noise::{hash01, place_hash01};
 use crate::{Block, DAY, Item, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// The most combs of honey in a nest.
 pub const COMBS: u8 = 3;
@@ -61,7 +62,7 @@ pub(crate) const STUNG: &str = "Bees stung you to death.";
 
 const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Hive {
     pub place: IVec3,
     /// From there to the trunk.

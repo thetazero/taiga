@@ -7,6 +7,7 @@ use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
 use crate::{Block, LIT_TORCH, ON_CURSOR, Player, Sim, TICK, TORCH, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How far from the player items are picked up: sideways, and below their feet.
 const REACH: f32 = 1.5;
@@ -27,6 +28,7 @@ const RISES: f32 = 1.5;
 const MAX_SPEED: f32 = 40.0;
 
 /// Some of an item, lying in the world.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Drop {
     pub item: Item,
     /// How many, and how bad they've gone.
