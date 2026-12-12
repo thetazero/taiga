@@ -3,7 +3,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::climate::{self, SPRING, WINTER, YEAR};
+use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
 use taiga_sim::crops::{FREEZES, RIPENS};
 use taiga_sim::made;
 use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, RECIPES, Season, Sim, Weather};
@@ -429,6 +429,23 @@ fn winters_are_harsh() {
     let (winter, snowy) = (stormy(WINTER, SPRING), share(WINTER, SPRING, |w| w.snowfall > 0.1));
     assert!((0.1..0.4).contains(&winter) && (0.3..0.6).contains(&snowy), "{winter} {snowy}");
     assert_eq!(stormy(0.0, 4.5 * DAY) + stormy(20.0 * DAY, YEAR), 0.0);
+}
+
+/// It falls as hard right under the clouds as on the ground, if it's as cold there, and it's as cold over them.
+#[test]
+fn nothing_falls_over_the_clouds() {
+    let (mut snows, mut rains) = (false, false);
+    for time in year() {
+        let weather = Weather::new(common::seed(), time);
+        let [ground, under, over] =
+            [100.0, CLOUDS.start, CLOUDS.start + 0.1].map(|y| weather.at(Vec3::new(300.0, y, 300.0)));
+        assert_eq!((over.precipitation, over.snowfall, over.rain), (0.0, 0.0, 0.0));
+        assert_eq!(under.precipitation, ground.precipitation);
+        assert!((over.temperature - under.temperature).abs() < 0.1);
+        snows |= under.snowfall > 0.5;
+        rains |= ground.rain > 0.5;
+    }
+    assert!(snows && rains);
 }
 
 /// Before a storm, it clouds over and the wind rises.

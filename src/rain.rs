@@ -3,8 +3,8 @@
 use crate::flakes::{Cover, falling};
 use crate::light::{Level, Lights};
 use crate::mesh::Vertex;
-use crate::sky::CLOUDS;
 use glam::{IVec3, Vec3};
+use taiga_sim::climate::{CLOUDS, under_clouds};
 use taiga_sim::noise::hash01;
 use taiga_sim::{Sim, TICK};
 
@@ -25,7 +25,8 @@ const SPLASH_TIME: f64 = 0.25;
 
 /// Where the rain is, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
-    let rain = sim.rain();
+    // Over the clouds, what falls under them is still seen.
+    let rain = sim.weather().at(under_clouds(sim.player.pos)).rain;
     if rain <= 0.0 {
         return Vec::new();
     }

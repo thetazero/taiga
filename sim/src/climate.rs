@@ -12,6 +12,9 @@ pub const WINTER: f64 = 9.0 * DAY;
 /// Winter ends in the morning.
 pub const SPRING: f64 = (19.0 + 8.0 / 24.0) * DAY;
 
+/// From where up to where clouds are. Rain and snow fall from there, so over that there's none.
+pub const CLOUDS: std::ops::Range<f32> = 400.0..412.0;
+
 /// How much warmer it is at the far south than where the player starts, and colder at the far north, in degrees.
 const SOUTH_WARMER: f32 = 22.0;
 const NORTH_COLDER: f32 = 18.0;
@@ -213,7 +216,8 @@ impl Weather {
         let z = (f64::from(p.z).rem_euclid(around) / LOCAL) as f32;
         let noise = |salt: u32| noise_around(self.seed ^ salt, x, z, AROUND / LOCAL as i32);
         let (wet, warmth) = (LOCAL_WET * noise(0x570A), LOCAL_WARMTH * noise(0x570B));
-        self.with(wet, warmth - altitude_chill(p.y), latitude_warmth(p.z))
+        let here = self.with(wet, warmth - altitude_chill(p.y), latitude_warmth(p.z));
+        if p.y > CLOUDS.start { Local { precipitation: 0.0, snowfall: 0.0, rain: 0.0, ..here } } else { here }
     }
 
     /// What it's like in most places at a z, in the lowlands.
@@ -257,6 +261,11 @@ impl Weather {
     pub fn outdoors(&self, p: Vec3) -> f32 {
         self.at(p).temperature
     }
+}
+
+/// The same place, or if it's over where rain and snow fall from, the one under it where they do.
+pub fn under_clouds(p: Vec3) -> Vec3 {
+    p.with_y(p.y.min(CLOUDS.start))
 }
 
 /// How much warmer a place usually is than the lowlands where the player starts, in degrees.
