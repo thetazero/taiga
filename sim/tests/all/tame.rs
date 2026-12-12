@@ -60,7 +60,7 @@ fn tame(animal: &mut Animal) {
 
 #[test]
 fn one_that_is_fed_once_is_tame() {
-    for (kind, item) in [(Kind::Deer, Item::Berries), (Kind::Goose, Item::Grain), (Kind::Deer, Item::Fiber)] {
+    for (kind, item) in [(Kind::Deer, common::BERRIES), (Kind::Goose, Item::Grain), (Kind::Deer, Item::Fiber)] {
         let (mut sim, _) = with(kind, NOON, 2.0);
         sim.inventory.add(item, 5);
         (sim.vitals.food, sim.animals.all[0].food) = (50.0, 0.5);
@@ -81,7 +81,7 @@ fn one_that_is_fed_once_is_tame() {
 
 #[test]
 fn wild_ones_only_let_those_near_who_hold_out_food() {
-    for (item, stays) in [(Item::Berries, true), (Item::Rock, false)] {
+    for (item, stays) in [(common::BERRIES, true), (Item::Rock, false)] {
         let (mut sim, _) = with(Kind::Deer, NOON, 4.0);
         sim.inventory.add(item, 1);
         wait(&mut sim, 2.0);
@@ -93,7 +93,7 @@ fn wild_ones_only_let_those_near_who_hold_out_food() {
 #[test]
 fn wolves_are_not_tamed() {
     let (mut sim, _) = with(Kind::Wolf, NOON, 2.0);
-    sim.inventory.add(Item::Berries, 1);
+    sim.inventory.add(common::BERRIES, 1);
     sim.tick(&Input { use_held: true, ..Input::default() });
     assert!(!sim.animals.all[0].life.tame);
 }

@@ -1,12 +1,12 @@
 //! Farming, the seasons, and getting through a winter.
 
-use crate::common;
+use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
-use taiga_sim::crops::{FREEZES, RIPENS};
+use taiga_sim::crops::FREEZES;
 use taiga_sim::made;
-use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, RECIPES, Season, Sim, Weather};
+use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, RECIPES, Season, Sim, Sown, Weather};
 
 const NOON: f64 = DAY / 2.0;
 
@@ -151,7 +151,7 @@ fn barley_is_sown_ripens_and_becomes_bread() {
 
     let mut seen = vec![Block::Barley1];
     for _ in 0..4 {
-        sim.crops.get_mut(&p).unwrap().growth += RIPENS / 4.0;
+        sim.crops.get_mut(&p).unwrap().growth += Sown::Barley.ripens() / 4.0;
         run(&mut sim, 0.6);
         let block = sim.world.at(p).unwrap();
         if seen.last() != Some(&block) {
@@ -594,9 +594,9 @@ fn winter_takes_the_berries() {
     run(&mut sim, 0.5);
     let feet = sim.player.pos.floor().as_ivec3();
     let mut around = (0..96 * 96 * 80).map(|i| feet + IVec3::new(i % 96 - 48, i / 9216 - 40, i / 96 % 96 - 48));
-    let p = around.find(|p| sim.world.at(*p) == Some(Block::BerryBush)).expect("there are some");
+    let p = around.find(|p| sim.world.at(*p).is_some_and(Block::is_ripe_bush)).expect("there are some");
     run(&mut sim, 3.0);
-    assert_eq!(sim.world.at(p), Some(Block::BareBush));
+    assert!(sim.world.at(p).is_some_and(|b| b.is_bush() && !b.is_ripe_bush()));
 }
 
 #[test]
@@ -733,7 +733,7 @@ fn a_cellar_is_as_cold_as_the_ground_also_from_afar() {
     let (inside, beside) = (sim.temperature(cellar), sim.temperature(cellar + IVec3::X));
     assert!((inside - beside).abs() < 2.0 && inside > outdoors + 3.0, "{inside} {beside} {outdoors}");
 
-    let item = Item::Berries;
+    let item = BERRIES;
     sim.crates.insert(cellar, taiga_sim::food::Stored::new(item));
     leave(&mut sim);
     run(&mut sim, 5.0);

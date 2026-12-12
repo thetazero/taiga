@@ -52,13 +52,22 @@ impl Item {
             Item::LeatherHat | Item::LeatherBoots => 0.05,
             Item::LeatherTrousers => 0.1,
             Item::LeatherCoat => 0.15,
+            Item::LinenHat | Item::LinenShoes | Item::Linen => 0.02,
+            Item::LinenTrousers => 0.04,
+            Item::LinenShirt => 0.06,
+            Item::Cabbage | Item::Sauerkraut => 0.1,
+            Item::Turnip | Item::RoastTurnip => 0.05,
             Item::Stick | Item::Arrow => 0.05,
-            Item::Berries | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
+            Item::Berries(_) | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
             Item::Flour => 0.02,
             Item::Egg | Item::RoastEgg => 0.02,
             Item::Feather
             | Item::DriedMushroom
-            | Item::DriedBerries
+            | Item::DriedBerries(_)
+            | Item::Flax
+            | Item::TurnipSeeds
+            | Item::CabbageSeeds
+            | Item::FlaxSeeds
             | Item::DriedGrain
             | Item::Fiber
             | Item::BirchBark => 0.01,

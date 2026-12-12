@@ -140,9 +140,14 @@ blocks! {
     DyingCampfire = "dying campfire",
     Coals = "coals",
     DyingCoals = "dying coals",
-    BerryBush = "berry bush",
-    /// Without its berries, picked or in winter. It keeps its leaves.
-    BareBush = "bare bush",
+    /// Bushes of each `Berry`, in order: without berries, as when they're picked or in winter, and with. The first is also
+    /// the item, to plant.
+    BlueberryBush = "blueberry bush",
+    RipeBlueberryBush = "ripe blueberry bush",
+    LingonberryBush = "lingonberry bush",
+    RipeLingonberryBush = "ripe lingonberry bush",
+    RaspberryBush = "raspberry bush",
+    RipeRaspberryBush = "ripe raspberry bush",
     Mushroom = "mushroom",
     /// Low, without any berries yet.
     Shrub = "low shrub",
@@ -183,6 +188,10 @@ blocks! {
     Fireweed = "fireweed",
     Buttercup = "buttercup",
     Harebell = "harebell",
+    /// Crops that grow by themselves. They're only good for their seeds.
+    WildTurnip = "wild turnip",
+    WildCabbage = "wild cabbage",
+    WildFlax = "wild flax",
     TallGrass4 = "taller grass",
     TallGrass5 = "seeding grass",
     TallGrassTop4 = "top of taller grass",
@@ -200,12 +209,27 @@ blocks! {
     /// What animals dug out of a burrow: the heap, and what's strewn around it.
     Mound = "mound of dirt",
     LooseDirt = "loose dirt",
-    /// Stages of growth, in order.
+    /// Stages of growth, in order, and frozen: as many of each crop that's sown, in the order of `Sown::FIELD`.
     Barley1 = "sprouting barley",
     Barley2 = "young barley",
     Barley3 = "green barley",
     RipeBarley = "ripe barley",
     FrozenBarley = "frozen barley",
+    Turnip1 = "sprouting turnip",
+    Turnip2 = "young turnip",
+    Turnip3 = "green turnip",
+    RipeTurnip = "ripe turnip",
+    FrozenTurnip = "frozen turnip",
+    Cabbage1 = "sprouting cabbage",
+    Cabbage2 = "young cabbage",
+    Cabbage3 = "green cabbage",
+    RipeCabbage = "ripe cabbage",
+    FrozenCabbage = "frozen cabbage",
+    Flax1 = "sprouting flax",
+    Flax2 = "young flax",
+    Flax3 = "flax in bloom",
+    RipeFlax = "ripe flax",
+    FrozenFlax = "frozen flax",
     /// A torch, by where what it's on is: below, or to one of the `WAYS`. The first is also the item. How long it still
     /// burns is in `Sim::torches`.
     Torch = "torch",
@@ -371,6 +395,12 @@ impl Block {
     }
 
     pub fn named(name: &str) -> Option<Self> {
+        // From before there were kinds of berries.
+        let name = match name {
+            "berry bush" => Block::RipeBlueberryBush.name(),
+            "bare bush" => Block::BlueberryBush.name(),
+            _ => name,
+        };
         Self::ALL.iter().copied().find(|b| b.name() == name)
     }
 
@@ -595,7 +625,8 @@ impl Block {
 
     /// Small things that lie or grow on the ground, and nests.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::BerryBush | Block::BareBush | Block::Shrub | Block::Sedge)
+        matches!(self, Block::Shrub | Block::Sedge)
+            || self.is_bush()
             || matches!(self, Block::Mushroom | Block::Pebbles | Block::CopperNugget | Block::Sticks)
             || self.is_sapling()
             || self.is_nest()

@@ -1,6 +1,6 @@
 //! Chests hold many kinds of things, up to a low weight.
 
-use crate::common;
+use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
 use taiga_sim::{Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, OFF_HAND, Sim, TORCH};
 
@@ -103,22 +103,22 @@ fn a_chest_keeps_what_is_in_it_as_it_was() {
     let (mut sim, p) = opened();
     sim.inventory.add(Item::Hatchet, 1);
     sim.inventory.wear(Item::Hatchet, 7);
-    sim.inventory.add(Item::Berries, 10);
+    sim.inventory.add(BERRIES, 10);
     sim.inventory.spoil(15.0, 500.0);
     sim.inventory.add(LIT_TORCH, 2);
-    let (worn, rot) = (sim.inventory.condition_in(0), sim.inventory.rot(Item::Berries));
+    let (worn, rot) = (sim.inventory.condition_in(0), sim.inventory.rot(BERRIES));
     assert!(rot > 0.1);
     (0..3).for_each(|slot| send(&mut sim, slot));
     // It goes out.
     assert_eq!(in_chest(&sim, p, 2), Some((TORCH, 2)));
     let mut sim = common::load(&sim.save(), 2).expect("it loads");
     let items = &sim.chests[&p].items;
-    assert_eq!((items.condition_in(0), items.slots()[1]), (worn, Some((Item::Berries, 10))));
-    assert!((items.rot(Item::Berries) - rot).abs() < 0.01);
+    assert_eq!((items.condition_in(0), items.slots()[1]), (worn, Some((BERRIES, 10))));
+    assert!((items.rot(BERRIES) - rot).abs() < 0.01);
     sim.open_chest = Some(p);
     (0..3).for_each(|i| send(&mut sim, CHEST_FROM + i));
     assert_eq!((sim.inventory.condition_in(0), sim.chests.len()), (worn, 0));
-    assert!((sim.inventory.rot(Item::Berries) - rot).abs() < 0.01);
+    assert!((sim.inventory.rot(BERRIES) - rot).abs() < 0.01);
 }
 
 #[test]

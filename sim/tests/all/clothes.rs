@@ -2,7 +2,8 @@
 
 use crate::common;
 use taiga_sim::{
-    ALL_SLOTS, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, RECIPES, SLOTS, Sim, Sound, vitals,
+    ALL_SLOTS, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, LINEN_CLOTHES, RECIPES, SLOTS, Sim,
+    Sound, vitals,
 };
 
 fn dressed() -> Inventory {
@@ -25,15 +26,17 @@ fn click(sim: &mut Sim) {
 }
 
 #[test]
-fn a_set_is_made_of_a_few_leather_or_fur() {
+fn a_set_is_made_of_a_few_leather_fur_or_linen() {
     let mut inventory = Inventory::default();
     inventory.add(Item::Leather, 7);
     inventory.add(Item::Fur, 7);
-    for recipe in RECIPES.iter().filter(|r| r.group == Group::Clothes) {
+    inventory.add(Item::Flax, 14);
+    inventory.craft_all(RECIPES.iter().find(|r| r.makes.0 == Item::Linen).unwrap());
+    for recipe in RECIPES.iter().filter(|r| r.group == Group::Clothes && r.makes.0 != Item::Linen) {
         assert!(inventory.craft(recipe));
     }
-    assert!(CLOTHES.iter().chain(&FUR_CLOTHES).all(|&item| inventory.count(item) == 1));
-    assert_eq!((inventory.count(Item::Leather), inventory.count(Item::Fur)), (0, 0));
+    assert!(CLOTHES.iter().chain(&FUR_CLOTHES).chain(&LINEN_CLOTHES).all(|&item| inventory.count(item) == 1));
+    assert_eq!([Item::Leather, Item::Fur, Item::Linen].map(|i| inventory.count(i)), [0; 3]);
 }
 
 #[test]
@@ -69,6 +72,16 @@ fn fur_is_warmer_than_leather_and_enough_above_minus_7() {
         assert_eq!(fur.worn_in(), leather.worn_in());
         assert!(fur.durability() >= leather.durability());
     }
+}
+
+#[test]
+fn linen_helps_but_less_than_leather() {
+    let [none, linen, leather] =
+        [Inventory::default(), dressed_in(LINEN_CLOTHES), dressed()].map(|inventory| inventory.heat_lost());
+    assert!(leather < linen && linen < none - 0.1, "{linen}");
+    // It lasts clearly longer in the cold, if not for long.
+    let lasts = |lost: f32| 1.0 / -vitals::warming(-5.0, lost);
+    assert!(lasts(linen) > lasts(none) * 1.1, "{} {}", lasts(linen), lasts(none));
 }
 
 #[test]

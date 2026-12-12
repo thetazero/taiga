@@ -42,7 +42,8 @@ impl Kind {
 
     /// Whether it can be fed an item. Fiber is hay.
     pub fn likes(self, item: Item) -> bool {
-        let any = matches!(item, Item::Fiber | Item::Grain | Item::DriedGrain | Item::Berries | Item::DriedBerries);
+        let any =
+            matches!(item, Item::Fiber | Item::Grain | Item::DriedGrain | Item::Berries(_) | Item::DriedBerries(_));
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
         self.is_tamable() && any || self == Kind::Deer && browses
     }
