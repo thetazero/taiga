@@ -8,6 +8,7 @@ use crate::far::{self, Far};
 use crate::flakes;
 use crate::flames;
 use crate::flow::{self, Flow};
+use crate::friends;
 use crate::globe;
 use crate::hud;
 use crate::light::{self, Lights};
@@ -24,14 +25,16 @@ use crate::stress::{self, Stress};
 use crate::textures;
 use crate::thermal::{self, Thermal};
 use crate::walker;
-use crate::{animals, crates, drops, falling, fishing, hand, trees};
+use crate::{animals, crates, drops, falling, fishing, hand};
 use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
+use taiga_sim::wind::{self, Leaf};
 use taiga_sim::{Block, ChunkPos, Land, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
@@ -55,6 +58,8 @@ const RAIN_VEIL: f32 = 0.4;
 const RIPPLE_PERIOD: f64 = 64.0;
 /// What's behind a whole world.
 const SPACE: wgpu::Color = wgpu::Color { r: 0.004, g: 0.006, b: 0.011, a: 1.0 };
+/// The most doors that swing at once. The shader knows this too.
+const DOORS: usize = 16;
 const MESH_THREADS: usize = 4;
 const MAX_MESHING: usize = 24;
 /// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
@@ -103,6 +108,11 @@ pub struct Camera {
     /// How far along the ripples on water are, in seconds.
     pub ripple_time: f32,
     pub cold: Cold,
+    /// How hard the wind blows, on average, and the waves that gusts are made of.
+    pub wind: f32,
+    pub gusts: [[f32; 4]; 5],
+    /// Doors that the wind has swung.
+    pub doors: Vec<Leaf>,
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
     pub flames: Vec<Vertex>,
@@ -111,8 +121,8 @@ pub struct Camera {
     /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
     pub in_smoke: f32,
     pub firelight: f32,
-    /// How bright the torch in the player's hand is, 0 to 1.
-    pub torch: f32,
+    /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
+    pub torches: [Vec4; friends::TORCHES],
     pub animals: Vec<Vertex>,
     /// What's in crates, and lying around, and sparks, and trees that are falling.
     pub items: Vec<Vertex>,
@@ -128,9 +138,10 @@ impl Camera {
     pub fn of_player(sim: &Sim, lights: &Lights, field_of_view: f32, t: f32, playing: bool) -> Self {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let eye = sim.eye(t);
+        let underwater = sim.world.is_in_water(eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
-        let here = weather.at(sim.player.pos);
+        let here = weather.at(climate::under_clouds(sim.player.pos));
         // Over the clouds, it's always clear.
         let under = sky::under_clouds(eye.y);
         let clouds = here.clouds * under;
@@ -138,7 +149,7 @@ impl Camera {
         Self {
             eye,
             direction: sim.look_direction(),
-            underwater: sim.world.is_in_water(eye),
+            underwater,
             daylight: sky.light
                 * (1.0
                     - CLOUDS_DARKEN * clouds
@@ -154,22 +165,31 @@ impl Camera {
             leaf_turn: climate::leaf_turn(sim.time, eye.z),
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
-            flakes: flakes::paint(sim, lights, eye, t),
+            wind: here.wind,
+            gusts: wind::waves(sim.time + f64::from(t * TICK)),
+            doors: sim.swung_doors(t),
+            // Seen from below, they'd be as clear as if there were no water in between.
+            flakes: if underwater { Vec::new() } else { flakes::paint(sim, lights, eye, t) },
             flames: flames::paint(sim, eye, wider, t),
-            rain: rain::paint(sim, lights, eye, t),
+            rain: if underwater { Vec::new() } else { rain::paint(sim, lights, eye, t) },
             smoke: smoke::paint(sim, lights, eye, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
-            torch: if playing { sim.held_flame() } else { 0.0 },
-            animals: [animals::paint(sim, lights, t), walker::paint(sim, lights, t)].concat(),
+            torches: friends::torches(sim, eye, playing, t),
+            animals: [
+                animals::paint(sim, lights, t),
+                friends::paint(sim, lights, eye, t),
+                walker::paint(sim, lights, t),
+            ]
+            .concat(),
             items: [
                 crates::paint(sim, lights, eye),
                 drops::paint(sim, lights, eye, t),
                 sleds::paint(sim, lights, eye, t),
                 if playing { fishing::paint(sim, lights, eye, wider, t) } else { Vec::new() },
+                friends::lines(sim, lights, t),
                 boats::paint(sim, lights, eye, t),
                 flames::sparks(sim, eye, t),
-                trees::paint(sim, lights, t),
                 falling::paint(sim, lights, eye, t),
                 bees::paint(sim, lights, eye, t),
             ]
@@ -213,7 +233,7 @@ impl WeatherMap {
             - Vec3::splat((WEATHER_SIZE / 2 - 1) as f32 * WEATHER_SPACING);
         let at = |x: usize, z: usize| {
             let p = corner + Vec3::new(x as f32, 0.0, z as f32) * WEATHER_SPACING;
-            let there = weather.at(p.with_y(eye.y));
+            let there = weather.at(climate::under_clouds(p.with_y(eye.y)));
             let dark = smoothstep(0.0, 1.0, there.precipitation);
             let storm = (there.storm + (SEVERITY_VEIL - 1.0) * there.severity) / SEVERITY_VEIL;
             [there.clouds, veil(&there), storm, dark].map(|v| (v * 255.0).round() as u8)
@@ -263,8 +283,7 @@ struct Globals {
     thermal: [i32; 4],
     /// The temperature outdoors, and the height above which it gets colder.
     outdoor_heat: Vec4,
-    /// How bright the torch in the player's hand is.
-    torch: Vec4,
+    torches: [Vec4; friends::TORCHES],
     /// Which way the sun is, and how strong a sunrise or sunset is.
     sun: Vec4,
     /// Which way the moon is, and how well stars are seen.
@@ -278,6 +297,12 @@ struct Globals {
     glow: Vec4,
     /// How bright northern lights are, and how far along they are.
     aurora: Vec4,
+    /// How hard the wind blows, on average, and how many of `doors` there are.
+    wind: Vec4,
+    gusts: [[f32; 4]; 5],
+    /// Doors that the wind has swung: their lower cell and how many cells high they are, then where their hinges are,
+    /// along x and z, and how far they're turned.
+    doors: [[Vec4; 2]; DOORS],
     /// Where `sheltered` starts, and from where up to where, from there, there's something in it.
     shelter_corner: Vec4,
     shelter_from: Vec4,
@@ -486,10 +511,10 @@ impl Renderer {
     }
 
     /// What's told about what's looked at, if anything is.
-    pub fn told(&self) -> Option<fn(&Sim) -> Option<String>> {
+    pub fn told(&self, sim: &Sim) -> Option<String> {
         match () {
-            _ if self.thermal.on => Some(thermal::looked_at),
-            _ if self.flow.on => Some(flow::looked_at),
+            _ if self.thermal.on => self.thermal.told(sim),
+            _ if self.flow.on => self.flow.told(sim),
             _ => None,
         }
     }
@@ -532,11 +557,6 @@ impl Renderer {
         if let Some(map) = self.cover.update(sim.time, player.pos) {
             write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&map.places));
             self.cover_corner = map.corner();
-        }
-        self.thermal.update(&self.queue, &self.thermal_texture, sim);
-        self.stress.update(&self.queue, &self.stress_texture, sim);
-        if let Some(columns) = self.flow.update(sim) {
-            write_map(&self.queue, &self.flow_texture, bytemuck::cast_slice(&columns));
         }
         let Self { device, indices, index_faces, .. } = self;
         self.far.update(here, self.settings.view_distance(), |vertices| upload(device, indices, index_faces, vertices));
@@ -592,6 +612,23 @@ impl Renderer {
                 self.meshing.insert(pos);
                 self.mesh_requests.send((pos, neighborhood)).expect("the mesh threads outlive the renderer");
             }
+        }
+    }
+
+    /// What to ask about the world, for the views of what can't be seen. Only once the answers to the last questions are
+    /// there: see `learn`.
+    pub fn ask(&mut self, sim: &Sim) -> Vec<Question> {
+        let mut questions = self.thermal.ask(&self.queue, &self.thermal_texture, sim);
+        questions.extend(self.stress.ask(&self.queue, &self.stress_texture, sim));
+        questions.extend(self.flow.ask(sim));
+        questions
+    }
+
+    pub fn learn(&mut self, answer: &Answer) {
+        self.thermal.learn(&self.queue, &self.thermal_texture, answer);
+        self.stress.learn(&self.queue, &self.stress_texture, answer);
+        if let Some(columns) = self.flow.learn(answer) {
+            write_map(&self.queue, &self.flow_texture, bytemuck::cast_slice(&columns));
         }
     }
 
@@ -686,14 +723,20 @@ impl Renderer {
                 self.thermal.center.extend(self.thermal.on.into()).to_array()
             },
             outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
-            torch: Vec4::new(camera.torch, 0.0, 0.0, 0.0),
+            torches: camera.torches,
             sun: camera.sky.sun.extend(camera.sky.glow_strength),
             moon: camera.sky.moon.extend(camera.sky.stars),
             pole: sky::pole().extend(camera.sky.turn),
             horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
             glow: camera.sky.glow.extend(0.0),
-            aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, sky::CLOUDS.start, sky::CLOUDS.end),
+            wind: Vec4::new(camera.wind, camera.doors.len().min(DOORS) as f32, 0.0, 0.0),
+            gusts: camera.gusts,
+            doors: std::array::from_fn(|i| {
+                let Some(door) = camera.doors.get(i) else { return [Vec4::ZERO; 2] };
+                [door.at.as_vec3().extend(door.high as f32), Vec4::new(door.hinge.x, door.hinge.y, door.turn, 0.0)]
+            }),
+            aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, climate::CLOUDS.start, climate::CLOUDS.end),
             shelter_corner: camera.shelter.corner.as_vec3().extend(0.0),
             shelter_from: camera.shelter.from.as_vec3().extend(0.0),
             shelter_to: camera.shelter.to.as_vec3().extend(0.0),

@@ -8,5 +8,5 @@ description = "The simulation: the world and the player. No graphics."
 glam = { version = "0.34", features = ["serde"] }
 redb = "4.6.0"
 rmp-serde = "1.3.1"
-serde = { version = "1.0.230", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 zstd = "0.14.5"

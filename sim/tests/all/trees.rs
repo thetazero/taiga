@@ -3,7 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::generate::{Species, TREE_CELL, Tree};
-use taiga_sim::{Block, Input, Inventory, Item, RECIPES, Sim};
+use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, RECIPES, Sim};
 
 const DIG: Input = Input { walk: Vec2::ZERO, jump: false, run: false, dig: true, use_held: false };
 
@@ -138,10 +138,10 @@ fn a_birch_in_snow_is_still_a_tree() {
     look_at(&mut sim, (base + IVec3::Y).as_vec3() + 0.5);
     run(&mut sim, 60 * 6, &DIG);
     fetch(&mut sim);
-    assert!(sim.inventory.count(Item::Block(Block::ThinBirchLog)) > 5, "the whole tree");
-    // Some may have settled.
-    let left = [buried, buried - 1].map(|n| Some(Block::of_snow(n, false)));
-    assert!(left.contains(&sim.world.at(base)));
+    assert!(sim.inventory.count(Item::Block(Block::ThinBirchLog)) > 4, "the rest of the tree");
+    // But for the stump. Some snow may have settled, and some fell off the branches.
+    assert_eq!(sim.world.at(base), Some(Block::ThinBirchLog));
+    assert!(sim.world.buried(base) + 1 >= buried);
 }
 
 /// Above all no towers of it: on dead trees, on bare larches, or in the air.
@@ -164,7 +164,13 @@ fn hardly_any_snow_lies_on_trunks() {
                 let layers = |y: i32| at(y).snow().map_or(0, |s| s.0);
                 if at(y).is_log() && !at(y + 1).is_log() {
                     logs += 1;
-                    assert!(layers(y + 1) <= 2, "{species:?} {x} {y} {z}");
+                    // A stump may be deep in it.
+                    let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| {
+                        let at = |y: i32| sim.world.block(x + dx, y, z + dz).unwrap();
+                        (1..250).rev().find(|&y| at(y).is_solid() || at(y).snow().is_some()).unwrap()
+                    });
+                    let buried = beside.iter().all(|&top| top > y);
+                    assert!(layers(y + 1) <= 2 || buried, "{species:?} {x} {y} {z}");
                 }
                 let floats = layers(y) > 0 && !at(y - 1).is_solid() && sim.world.buried(IVec3::new(x, y - 1, z)) < 8;
                 assert!(!floats, "{species:?} {x} {y} {z}: on {:?}", at(y - 1));
@@ -197,7 +203,7 @@ fn at_a_birch(sim: &mut Sim) -> IVec3 {
 fn a_tree_stays_as_damaged_as_it_was_left() {
     let mut sim = start();
     let log = at_a_birch(&mut sim);
-    run(&mut sim, 60, &DIG);
+    run(&mut sim, 20, &DIG);
     let notch = sim.world.notch(log).unwrap();
     assert!(notch.side == IVec3::X && notch.progress > 0.2, "{notch:?}");
     run(&mut sim, 60, &Input::default());
@@ -209,27 +215,62 @@ fn a_tree_stays_as_damaged_as_it_was_left() {
 }
 
 #[test]
-fn a_felled_tree_falls_before_it_is_items() {
+fn a_chopped_tree_comes_down_but_for_its_stump() {
     let mut sim = start();
     let log = at_a_birch(&mut sim);
-    while sim.falling_trees.is_empty() {
-        run(&mut sim, 1, &DIG);
-    }
-    assert!(sim.world.notch(log).is_none() && sim.drops.is_empty());
-    let tree = &sim.falling_trees[0];
-    let logs = tree.blocks.iter().filter(|(_, b)| b.is_log()).count() as u32;
-    let top =
-        tree.blocks.iter().filter(|(_, b)| b.is_log()).map(|(p, _)| p.as_vec3()).max_by(|a, b| a.y.total_cmp(&b.y));
-    let top = top.unwrap();
-    let count = |sim: &Sim| {
-        let logs = sim.drops.iter().filter(|d| d.item == Item::Block(Block::ThinBirchLog));
-        logs.map(|d| d.batch.count).sum::<u32>()
+    let is_log = |sim: &Sim, p: IVec3| sim.world.at(p).is_some_and(Block::is_log);
+    let logs = (0..20).take_while(|&y| is_log(&sim, log + IVec3::Y * y)).count() as u32;
+    let leaves = |sim: &Sim| {
+        let cells = (-2..=2).flat_map(|x| (-2..=2).flat_map(move |z| (1..14).map(move |y| IVec3::new(x, y, z))));
+        cells.filter(|&d| sim.world.at(log + d).is_some_and(Block::is_leaves)).count()
     };
-    run(&mut sim, 70, &Input::default());
-    let now = sim.falling_trees[0].placed(1.0).1(top);
-    assert!(now.y < top.y - 0.3 && now.x < top.x - 1.0, "away from the player: {top} {now}");
-    assert_eq!(count(&common::load(&sim.save(), 1).unwrap()), logs, "nothing is lost");
-    run(&mut sim, 120, &Input::default());
-    assert!(sim.falling_trees.is_empty());
-    assert_eq!(count(&sim), logs);
+    let before = leaves(&sim);
+    assert!(logs > 2 && before > 4);
+    for i in 0.. {
+        run(&mut sim, 1, &DIG);
+        if !is_log(&sim, log) {
+            break;
+        }
+        assert!(i < 300);
+    }
+    run(&mut sim, 3600, &Input::default());
+    assert!(is_log(&sim, log - IVec3::Y), "the stump stays");
+    assert!((1..20).all(|y| !is_log(&sim, log + IVec3::Y * y)));
+    // Some hang on to the next tree.
+    assert!(leaves(&sim) * 2 < before, "{} of {before}", leaves(&sim));
+    let item = Item::Block(Block::ThinBirchLog);
+    let count = sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+    assert_eq!(count + sim.inventory.count(item), logs);
+}
+
+/// Not even under all the snow there could be.
+#[test]
+fn trees_hold_themselves_up() {
+    let mut sim = start();
+    while !sim.world.is_settled() {
+        run(&mut sim, 1, &Input::default());
+    }
+    sim.world.add_snow(16.0);
+    for pos in ChunkPos::containing(sim.player.pos).within(2) {
+        let failing = sim.world.failing(pos);
+        assert!(failing.floating.is_empty() && failing.next.is_none(), "{failing:?}");
+    }
+}
+
+/// Its leaves go down to where it's cut.
+#[test]
+fn a_spruce_does_not_leave_its_leaves_standing() {
+    let mut sim = start();
+    let spruce = near(&sim, Species::Spruce);
+    sim.player.pos = sim.world.prepare(spruce.x + 6, spruce.z);
+    run(&mut sim, 60, &Input::default());
+    let foot = IVec3::new(spruce.x, spruce.y + 1, spruce.z);
+    let leaves = |sim: &Sim| {
+        let cells = (-1..=1).flat_map(|x| (-1..=1).flat_map(move |z| (0..40).map(move |y| IVec3::new(x, y, z))));
+        cells.filter(|&d| sim.world.at(foot + d).is_some_and(Block::is_leaves)).count()
+    };
+    let before = leaves(&sim);
+    sim.world.set(foot + IVec3::Y * 2, Block::Air);
+    run(&mut sim, 60 * 10, &Input::default());
+    assert!(before > 20 && leaves(&sim) * 4 <= before, "{} of {before}", leaves(&sim));
 }

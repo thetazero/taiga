@@ -39,8 +39,8 @@ struct Globals {
     thermal: vec4i,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
-    // How bright the torch in the player's hand is, 0 to 1, in x.
-    torch: vec4f,
+    // Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
+    torches: array<vec4f, 4>,
     // Which way the sun is, and how strong a sunrise or sunset is, 0 to 1.
     sun: vec4f,
     // Which way the moon is, and how well stars are seen, 0 to 1.
@@ -55,6 +55,13 @@ struct Globals {
     // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y; from where up
     // to where clouds are in z and w.
     aurora: vec4f,
+    // How hard the wind blows, on average, in x, and how many of `doors` there are, in y.
+    wind: vec4f,
+    // The waves that gusts are made of, as in `wind::waves`.
+    gusts: array<vec4f, 5>,
+    // Doors that the wind has swung, two for each: their lower cell and how many cells high they are; then where their
+    // hinges are, along x and z, and how far they're turned.
+    doors: array<vec4f, 32>,
     // Where `sheltered` starts, and from where up to where, from there, there's something in it.
     shelter_corner: vec4f,
     shelter_from: vec4f,
@@ -682,9 +689,56 @@ struct BlockVertex {
     @location(7) @interpolate(flat) heat: f32,
 }
 
+// How hard the wind blows at a place now, in gusts, as in `wind.rs`.
+fn blowing(pos: vec2f) -> f32 {
+    var sum = 0.0;
+    for (var i = 0; i < 5; i++) {
+        let wave = globals.gusts[i];
+        sum += wave.w * sin(dot(wave.xy, pos) + wave.z);
+    }
+    return globals.wind.x * mix(0.45, 1.6, smoothstep(-0.5, 0.7, sum));
+}
+
+// Where something so high up in a tree is in the wind.
+fn swayed(pos: vec3f, high: f32) -> vec3f {
+    let wind = blowing(pos.xz);
+    // It leans, and sways back and forth, each tree at another time. It goes by a whole number of times before time repeats.
+    let phase = globals.ripples_and_leaves.x * 6.2831853 / 64.0;
+    let sway = sin(phase * 19.0 + pos.x * 0.31 + pos.z * 0.23) + 0.5 * sin(phase * 31.0 + pos.z * 0.37 - pos.x * 0.19);
+    let shiver = sin(phase * 150.0 + pos.x * 1.7 + pos.y * 1.1 + pos.z * 1.3);
+    // It's stiff at the bottom.
+    let bends = 0.0022 * high * high;
+    let along = bends * wind * (0.55 * wind + 0.3 * sway) + 0.012 * wind * shiver * min(high / 6.0, 1.0);
+    return pos + vec3f(0.984, 0.0, 0.178) * along + vec3f(-0.178, 0.0, 0.984) * 0.15 * bends * wind * sway;
+}
+
+// Where something on the leaf of a door is.
+fn swung(pos: vec3f) -> vec3f {
+    for (var i = 0; i < i32(globals.wind.y); i++) {
+        let cell = globals.doors[2 * i];
+        let off = pos - cell.xyz;
+        if all(off >= vec3f(0.0)) && all(off <= vec3f(1.0, cell.w, 1.0)) {
+            let door = globals.doors[2 * i + 1];
+            let arm = pos.xz - door.xy;
+            let c = cos(door.z);
+            let s = sin(door.z);
+            return vec3f(door.x + arm.x * c + arm.y * s, pos.y, door.y - arm.x * s + arm.y * c);
+        }
+    }
+    return pos;
+}
+
 @vertex
-fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) level: vec4f) -> BlockVertex {
+fn block_vertex(@location(0) at: vec3f, @location(1) tex: vec4u, @location(2) level: vec4f) -> BlockVertex {
     var out: BlockVertex;
+    // As in `mesh.rs`.
+    let moves = tex.y >> 5u;
+    var pos = at;
+    if moves == 1u {
+        pos = swayed(at, level.z * 25.5);
+    } else if moves == 2u {
+        pos = swung(at);
+    }
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
     out.uv = vec2f(tex.xy & vec2u(31u)) / 16.0;
@@ -692,7 +746,7 @@ fn block_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) l
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
     out.veil = snow_veil(out.from_eye);
-    out.alpha = level.z;
+    out.alpha = select(level.z, 0.0, moves == 1u);
     out.heat = level.w;
     return out;
 }
@@ -788,10 +842,15 @@ fn normal_of(from_eye: vec3f) -> vec3f {
     return select(n, -n, dot(n, from_eye) > 0.0);
 }
 
-// How much firelight reaches something, 0 to 1, with that of a torch in the player's hand. It's so near the eye that
-// whatever is seen is lit by it.
+// How much firelight reaches something, 0 to 1, with that of torches in hands. The player's own is so near the eye that
+// whatever is seen is lit by it. The others' go through walls.
 fn fire_level(level: f32, from_eye: vec3f) -> f32 {
-    return max(level, sqrt(globals.torch.x) * 0.9 * max(1.0 - length(from_eye) / 12.0, 0.0));
+    var most = level;
+    for (var i = 0; i < 4; i++) {
+        let torch = globals.torches[i];
+        most = max(most, sqrt(torch.w) * 0.9 * max(1.0 - distance(from_eye, torch.xyz) / 12.0, 0.0));
+    }
+    return most;
 }
 
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {
@@ -1275,20 +1334,22 @@ fn far_fragment(in: FarVertex) -> Sampled {
     if in.color.a < 0.5 {
         // It freezes over in stages.
         let ice = ice_at((globals.eye + in.from_eye).xz);
-        let thickness = ice[min(kind, 2u)];
+        let thickness = ice[min(kind & 3u, 2u)];
+        // Where it steps down, it's darker, like the sides of the land.
+        let light = select(1.0, 0.7, kind >= 4u);
         let thin = smoothstep(0.015, 0.03, thickness);
         let carries = smoothstep(0.2, 0.3, thickness);
-        rgb = mix(rgb, vec3f(0.12, 0.21, 0.26), thin);
-        rgb = mix(rgb, vec3f(0.16, 0.29, 0.38), carries);
-        rgb = mix(rgb, vec3f(0.38, 0.52, 0.61), smoothstep(0.55, 0.85, thickness));
+        rgb = mix(rgb, vec3f(0.12, 0.21, 0.26) * light, thin);
+        rgb = mix(rgb, vec3f(0.16, 0.29, 0.38) * light, carries);
+        rgb = mix(rgb, vec3f(0.38, 0.52, 0.61) * light, smoothstep(0.55, 0.85, thickness));
         let snow = carries * min(ice.w, 1.0);
-        rgb = mix(rgb, vec3f(0.82, 0.86, 0.92), snow);
+        rgb = mix(rgb, vec3f(0.82, 0.86, 0.92) * light, snow);
         let frozen = rgb * SUNLIGHT * globals.daylight.rgb;
         color = mix(mirror_sky(frozen, normalize(in.from_eye), 1.0), frozen, carries);
     }
     if is_thermal() {
         var temperature = outdoor_temperature(globals.eye.y + in.from_eye.y);
-        if in.color.a < 0.5 && ice_at((globals.eye + in.from_eye).xz)[min(kind, 2u)] < 0.02 {
+        if in.color.a < 0.5 && ice_at((globals.eye + in.from_eye).xz)[min(kind & 3u, 2u)] < 0.02 {
             temperature = max(temperature, 0.0);
         }
         // Like blocks, whose sides are darker too.

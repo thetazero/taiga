@@ -2,11 +2,10 @@
 //! again.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::chunk::SIZE;
 use crate::ecology::KNOWS_CAVE;
 use crate::hash::HashSet;
 use crate::paths::{self, Aim, Through};
-use crate::{Block, ChunkPos, DAY, Sim, Sound, TICK, World};
+use crate::{Block, DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// How far off animals look for a burrow of their kind, in blocks, and how many share one.
@@ -146,14 +145,15 @@ enum Dug {
 }
 
 impl World {
-    /// Where the ground is in a column, if it's natural, nothing stands on it and it can be dug.
+    /// Where the ground is in a column, if nothing is on or over it and it can be dug.
     fn open_ground(&self, p: IVec3) -> Option<i32> {
         let y = self.ground(p.x, p.z)?;
         let top = p.with_y(y);
         let on = self.at(top + IVec3::Y)?;
-        let natural = (1..8).all(|dy| !self.is_placed(top + IVec3::Y * dy));
+        let roof = |b: Block| b.is_solid() && !b.is_leaves() && !b.is_snow();
+        let under_sky = (1..8).all(|dy| !self.at(top + IVec3::Y * dy).is_some_and(roof));
         let open = (!on.is_solid() || on.is_snow()) && !on.is_water() && !on.is_campfire();
-        (y > self.level(p.x, p.z) && natural && open && self.at(top)?.is_diggable()).then_some(y)
+        (y > self.level(p.x, p.z) && under_sky && open && self.at(top)?.is_diggable()).then_some(y)
     }
 
     /// The way that a burrow dug from a column could go.
@@ -254,14 +254,6 @@ impl World {
         } else {
             return;
         }
-        // It's as if it had never been dug.
-        let pos = ChunkPos::of_block(p.x, p.z);
-        let first = self.land.chunk(pos).get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
-        if (first == was || (first.is_soft_ground() && was.is_soft_ground()))
-            && let Some(changes) = self.changes.get_mut(&pos)
-        {
-            changes.remove(&p);
-        }
     }
 
     /// Cover ground that was filled in with as much snow as there is around it.
@@ -284,15 +276,18 @@ impl Sim {
     fn dig_for(&mut self, burrow: usize, p: IVec3) {
         let Some(block) = self.world.at(p) else { return };
         self.world.hollow_out(p);
-        let burrow = &mut self.animals.burrows[burrow];
+        let i = burrow;
+        let burrow = &mut self.animals.burrows[i];
         if block.is_diggable() && burrow.dug.iter().all(|d| d.0 != p) {
             burrow.dug.push((p, block));
         }
         let holes = burrow.dug.iter().filter(|d| d.1 != Block::Air).count();
+        let way = burrow.way.clone();
         // The more was dug, the more lies there.
-        for (p, block) in self.world.mound(&burrow.way).into_iter().take(holes) {
+        for (p, block) in self.world.mound(&way).into_iter().take(holes) {
             let there = self.world.at(p) == Some(block);
-            if !there && !(block.is_solid() && self.player.body().overlaps(p)) {
+            if !there && !(block.is_solid() && self.someone_overlaps(p)) {
+                let burrow = &mut self.animals.burrows[i];
                 // What lay there doesn't end up on top.
                 self.world.clear_off(p);
                 self.world.set(p, block);
@@ -550,9 +545,8 @@ impl Sim {
     /// Let a burrow cave in, but not on anyone.
     pub fn cave_in(&mut self, burrow: usize) {
         let dug = std::mem::take(&mut self.animals.burrows[burrow].dug);
-        let player = self.player.body();
         let middle = |p: IVec3| p.as_vec3() + 0.5;
-        let spared = dug.iter().any(|d| middle(d.0).distance(player.pos) < SPARES);
+        let spared = dug.iter().any(|d| self.far_from_players(middle(d.0)) < SPARES);
         if spared || dug.iter().any(|d| self.world.at(d.0).is_none()) {
             self.animals.burrows[burrow].dug = dug;
             return;

@@ -2,6 +2,7 @@
 
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
+use taiga_sim::climate::CLOUDS;
 use taiga_sim::noise::{hash01, noise, smoothstep};
 use taiga_sim::{DAY, climate};
 
@@ -13,8 +14,6 @@ const TILT: f32 = 11.4;
 const NOON: f64 = 13.0 / 24.0;
 /// Days from one full moon to the next. There's one as the first day starts, and one in the middle of winter.
 const MONTH: f64 = 8.0;
-/// From where up to where clouds are. Rain and snow fall from there.
-pub const CLOUDS: std::ops::Range<f32> = 400.0..412.0;
 /// How much of the moon's light clouds keep out.
 const CLOUDS_HIDE_MOON: f32 = 0.7;
 

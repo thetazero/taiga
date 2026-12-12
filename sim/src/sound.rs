@@ -4,9 +4,10 @@ use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::{Block, Item, Sim, TICK, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// What something sounds like when it's walked on, dug or placed.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Material {
     Snow,
     Earth,
@@ -17,7 +18,7 @@ pub enum Material {
     Water,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Sound {
     /// The player's.
     Step(Material),
@@ -30,10 +31,13 @@ pub enum Sound {
     Place(Material),
     /// Rocks or sticks are taken off the ground.
     PickUp(Material),
-    TreeFalls,
     /// Something is about to break under its load.
     Creak(Material),
     Door,
+    /// The wind knocks one against its frame.
+    Knock,
+    /// A tree bends in the wind.
+    Groan,
     /// Bellows blow.
     Pump,
     /// Something the player wears is worn out.
@@ -85,10 +89,12 @@ pub enum Sound {
     Buzz,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Noise {
     pub sound: Sound,
     pub at: Vec3,
+    /// Next to how loud it usually is.
+    pub loud: f32,
 }
 
 /// How far the player gets with a step, in blocks, walking and running.
@@ -115,7 +121,7 @@ impl Material {
             _ if block == Block::ThinIce || block.is_any_ice() => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
             Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::Mill | Block::Cast => Material::Stone,
-            _ if block.is_spring() || block.is_rock() => Material::Stone,
+            _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => {
@@ -168,7 +174,7 @@ const LEVEL_WATER: f32 = 0.06;
 
 impl World {
     /// Where water can be heard running around a point: at springs and in rivers, unless they're frozen. With how loud
-    /// it is, 0 to 1. Each is for all that's close to it.
+    /// it is, 0 to 1. Each is for all that's close to it. Clients don't know, and ask `Question::RunningWater`.
     pub fn running_water(&self, around: Vec3) -> Vec<(IVec3, f32)> {
         let (x, z) = (around.x.floor() as i32, around.z.floor() as i32);
         let squares = |at: i32| (at.div_euclid(SQUARE) - SQUARES)..=(at.div_euclid(SQUARE) + SQUARES);
@@ -202,7 +208,11 @@ impl World {
 
 impl Sim {
     pub(crate) fn make_noise(&mut self, sound: Sound, at: Vec3) {
-        self.noises.push(Noise { sound, at });
+        self.make_noise_as_loud(sound, at, 1.0);
+    }
+
+    pub(crate) fn make_noise_as_loud(&mut self, sound: Sound, at: Vec3, loud: f32) {
+        self.noises.push(Noise { sound, at, loud });
     }
 
     /// Use a tool or weapon, which may be the last time.
@@ -220,13 +230,14 @@ impl Sim {
         }
     }
 
-    /// After the player has moved. `falling` is how fast they fell before, or 0 on the ground.
-    pub(crate) fn hear_steps(&mut self, falling: f32, running: bool) {
+    /// After the player has moved.
+    pub(crate) fn hear_steps(&mut self) {
+        let (falling, running) = (self.falling, self.doing.run);
         if self.player.seated {
             return;
         }
         let at = self.player.pos;
-        let was_in_water = self.heat.in_water;
+        let was_in_water = self.heat.here.in_water;
         let in_water = self.player.in_water(&self.world);
         if in_water && !was_in_water && falling > HEARD_FALL {
             self.make_noise(Sound::Break(Material::Water), at);

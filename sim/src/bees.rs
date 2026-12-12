@@ -4,14 +4,15 @@
 //! Nests go on while nobody's there. Their blocks aren't saved: they're put there again. Bees that fly around are only
 //! drawn.
 
-use crate::chunk::ChunkPos;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::flowers::{bloom, flower};
 use crate::food::Batch;
 use crate::generate::{Species, Tree};
 use crate::noise::{hash01, place_hash01};
+use crate::players::chunks_from;
 use crate::{Block, DAY, Item, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// The most combs of honey in a nest.
 pub const COMBS: u8 = 3;
@@ -61,7 +62,7 @@ pub(crate) const STUNG: &str = "Bees stung you to death.";
 
 const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Hive {
     pub place: IVec3,
     /// From there to the trunk.
@@ -165,7 +166,7 @@ impl World {
             let p = log + side;
             // With room to fly, and to be seen.
             let free = air(p) && air(p - IVec3::Y) && air(p + side);
-            let grew = self.at(log).is_some_and(Block::is_full_log) && !self.is_placed(log);
+            let grew = self.at(log).is_some_and(Block::is_full_log);
             (free && grew).then_some((p, -side))
         })
     }
@@ -223,31 +224,35 @@ impl Sim {
         self.hives = hives;
     }
 
-    /// Bees that are angry sting the player.
+    /// Bees that are angry sting players.
     fn sting(&mut self) {
-        let player = self.player.pos + Vec3::Y;
-        let mut stung = false;
+        let mut stinging = Vec::new();
         for hive in self.hives.iter_mut().filter(|h| h.angry > 0.0) {
             hive.angry = (hive.angry - TICK).max(0.0);
             let due = (hive.angry / STING_INTERVAL).floor() != ((hive.angry + TICK) / STING_INTERVAL).floor();
-            stung |= due && hive.middle().distance(player) < FOLLOW;
+            stinging.extend(due.then(|| hive.middle()));
         }
-        // Nor do they follow anyone under water.
-        if stung && !self.world.is_in_water(self.player.eye(1.0)) {
-            self.vitals.health = (self.vitals.health - STING).max(0.0);
-            self.animals.bitten_by = STUNG;
-            self.since_hurt = 0.0;
-            self.make_noise(Sound::Buzz, player);
+        if stinging.is_empty() {
+            return;
         }
+        self.each_up(|sim| {
+            let player = sim.player.pos + Vec3::Y;
+            let stung = stinging.iter().any(|hive| hive.distance(player) < FOLLOW);
+            // Nor do they follow anyone under water.
+            if stung && !sim.world.is_in_water(sim.player.eye(1.0)) {
+                sim.hurt_player(STING, STUNG);
+                sim.make_noise(Sound::Buzz, player);
+            }
+        });
     }
 
     /// Find the nests in chunks that weren't searched yet.
     fn find_hives(&mut self) {
-        let world = &self.world;
+        let (world, centers) = (&self.world, self.centers());
         let new = world.chunks.keys().filter(|p| !self.searched.contains(*p) && world.is_surrounded(**p));
         let mut new: Vec<_> = new.copied().collect();
         // The same whichever were loaded first.
-        new.sort_unstable_by_key(|pos| (pos.distance_squared(ChunkPos::containing(self.player.pos)), pos.x, pos.z));
+        new.sort_unstable_by_key(|pos| (chunks_from(&centers, *pos), pos.x, pos.z));
         for pos in new.into_iter().take(CHUNKS) {
             self.searched.insert(pos);
             for tree in self.world.land.generated_trees(pos) {
@@ -300,7 +305,7 @@ impl Sim {
             flowers = flowers.into_iter().step_by(every).collect();
             hive.blossoms = flowers;
         }
-        let heard = hive.out && hive.middle().distance(self.player.pos) < HEARD;
+        let heard = hive.out && self.far_from_players(hive.middle()) < HEARD;
         if heard && turn.is_multiple_of(BUZZ_INTERVAL) {
             self.make_noise(Sound::Buzz, hive.middle());
         }

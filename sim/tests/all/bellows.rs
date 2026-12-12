@@ -80,13 +80,20 @@ fn only_a_fire_next_to_them_does() {
 
 #[test]
 fn an_open_fire_is_felt_more_but_melts_nothing() {
-    let (mut sim, _) = by_bellows();
+    let (mut sim, fire) = by_bellows();
     pass(&mut sim, 1.0, false);
-    let before = sim.heat.fire_warmth;
+    assert_eq!(sim.heat.here.radiation, 0.0, "the bellows are in between");
+    // Next to them, looking at their side.
+    let beside = fire + IVec3::new(0, 0, 2);
+    sim.player.pos = beside.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    let to = (fire - IVec3::X).as_vec3() + 0.5 - sim.player.eye(1.0);
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    pass(&mut sim, 1.0, false);
+    let before = sim.heat.here.radiation;
     pass(&mut sim, 5.0, true);
-    let pumped = sim.heat.fire_warmth;
+    let pumped = sim.heat.here.radiation;
     assert!((pumped / before - BLOWN).abs() < 0.1, "{before} {pumped}");
-    assert!(sim.heat.air() < 60.0, "{}", sim.heat.air());
+    assert_eq!(sim.heat.air(), sim.heat.here.outdoors);
 }
 
 /// Nothing is made to come out like this.

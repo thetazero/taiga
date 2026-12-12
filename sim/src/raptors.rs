@@ -70,10 +70,10 @@ impl World {
 }
 
 impl Sim {
-    /// The nearest prey that a bird of prey sees, unless the player is close to it.
+    /// The nearest prey that a bird of prey sees, unless a player is close to it.
     fn quarry(&self, bird: &Animal, prey: &[(usize, Vec3)]) -> Option<(usize, Vec3)> {
-        let (from, player) = (bird.middle(), self.player.pos);
-        let near = prey.iter().filter(|p| p.1.distance(from) < SEES && p.1.distance(player) > SHUNS_PLAYER);
+        let from = bird.middle();
+        let near = prey.iter().filter(|p| p.1.distance(from) < SEES && self.far_from_players(p.1) > SHUNS_PLAYER);
         let seen = near.filter(|p| self.world.can_swoop(from, p.1));
         seen.min_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from))).copied()
     }

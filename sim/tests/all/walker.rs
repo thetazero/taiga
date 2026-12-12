@@ -2,8 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, ChunkPos, DAY, Input, Sim, Walker, Weather};
+use taiga_sim::{Block, ChunkPos, DAY, Input, Sim, Walker, Weather};
 
 /// When it's the closest to this cold where the player starts, and for a while after.
 fn when(sim: &Sim, temperature: f32) -> f64 {
@@ -27,7 +26,7 @@ fn flat(temperature: f32) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     (sim.collapses, sim.flows) = (false, false);
     loop {
-        sim.world.stream(ChunkPos::containing(sim.player.pos));
+        sim.world.stream(&[ChunkPos::containing(sim.player.pos)]);
         if sim.world.is_settled() {
             break;
         }
@@ -65,21 +64,6 @@ fn away(sim: &Sim, p: IVec3) -> f32 {
 }
 
 #[test]
-fn it_appears_in_the_worst_storms() {
-    for (temperature, appears) in [(-50.0, true), (-25.0, false)] {
-        let mut sim = common::new(4);
-        sim.time = when(&sim, temperature);
-        let mut sim = common::load(&sim.save(), 4).expect("it was just saved");
-        let mut seen = false;
-        for _ in 0..60 {
-            run(&mut sim, 1.0);
-            seen |= !sim.walkers.is_empty();
-        }
-        assert_eq!(seen, appears, "at {temperature}");
-    }
-}
-
-#[test]
 fn it_melts_when_it_gets_warmer() {
     let (mut sim, feet) = flat(-20.0);
     add(&mut sim, feet + IVec3::X * 15);
@@ -98,40 +82,6 @@ fn it_comes_to_the_player_and_freezes_them() {
     run(&mut sim, 9.0);
     assert!(away(&sim, feet) < 3.0, "{}", away(&sim, feet));
     assert!(sim.warming() < before * 1.5, "{} {before}", sim.warming());
-}
-
-#[test]
-fn it_freezes_animals() {
-    let (mut sim, feet) = flat(-50.0);
-    let deer = feet + IVec3::X * 12;
-    sim.animals.all.push(Animal::at(Kind::Deer, middle(deer)));
-    let health = sim.animals.all[0].health;
-    add(&mut sim, deer + IVec3::Z * 2);
-    run(&mut sim, 1.0);
-    assert!(sim.animals.all[0].health < health);
-    assert!(sim.animals.all[0].pos.distance(sim.walkers[0].pos) > 3.0);
-}
-
-#[test]
-fn a_fire_draws_it_and_keeps_it_away() {
-    let mut near = Vec::new();
-    for count in [1, 4] {
-        let (mut sim, feet) = flat(-50.0);
-        for i in 0..count {
-            let fire = feet + IVec3::new(i % 2, 0, i / 2);
-            sim.world.set(fire, Block::LitCampfire);
-            sim.fires.insert(fire, 500.0);
-        }
-        // So that it isn't after them, and doesn't burn them.
-        sim.player.pos -= Vec3::X * 4.0;
-        add(&mut sim, feet + IVec3::X * 20);
-        run(&mut sim, 15.0);
-        assert_eq!(sim.walkers[0].formed, 1.0);
-        near.push(away(&sim, feet));
-    }
-    assert!((4.0..9.0).contains(&near[0]), "{near:?}");
-    // Bigger ones keep it farther away.
-    assert!((near[0] + 2.0..16.0).contains(&near[1]), "{near:?}");
 }
 
 #[test]
@@ -215,21 +165,71 @@ fn a_fire_indoors_draws_it_up_to_the_wall() {
     run(&mut sim, 15.0);
     assert_eq!(sim.walkers[0].formed, 1.0);
     assert!((3.0..5.0).contains(&away(&sim, feet)), "{}", away(&sim, feet));
-    // It feels the fire once the door is open.
-    sim.world.set(feet + IVec3::X * 3, Block::OpenDoor);
-    sim.world.set(feet + IVec3::new(3, 1, 0), Block::OpenDoorTop);
-    run(&mut sim, 4.0);
-    assert!(sim.walkers.first().is_none_or(|w| w.pos.distance(middle(feet)) > 5.0), "{}", away(&sim, feet));
 }
 
 #[test]
-fn walls_keep_its_cold_from_animals() {
-    let (mut sim, feet) = flat(-50.0);
-    house(&mut sim, feet);
-    sim.animals.all.push(Animal::at(Kind::Deer, middle(feet)));
-    let health = sim.animals.all[0].health;
-    add(&mut sim, feet + IVec3::X * 5);
-    run(&mut sim, 2.0);
-    assert!(away(&sim, feet) < 6.0, "{}", away(&sim, feet));
-    assert!(sim.animals.all[0].health > health - 1.0, "{} {health}", sim.animals.all[0].health);
+fn they_appear_in_the_worst_storms_and_stay_when_saved() {
+    for (cold, appears) in [(-60.0..-41.0, true), (-39.0..-20.0, false)] {
+        let mut sim = common::new(4);
+        let (seed, at) = (sim.world.seed(), sim.player.pos);
+        // Every second that it's that cold, in a few winters.
+        let seconds = (0..(24.0 * DAY * 4.0) as i32).map(f64::from);
+        let mut times = seconds.filter(|t| cold.contains(&Weather::new(seed, *t).outdoors(at)));
+        sim.time = times.next().expect("it's that cold at some time");
+        let mut sim = common::load(&sim.save(), 4).expect("it was just saved");
+        for time in times.take(if appears { 3000 } else { 200 }) {
+            sim.time = time;
+            run(&mut sim, 1.0);
+            if !sim.walkers.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(!sim.walkers.is_empty(), appears, "at {cold:?}");
+        let loaded = common::load(&sim.save(), 4).expect("it was just saved");
+        let seen = |sim: &Sim| sim.walkers.iter().map(|w| (w.pos, w.yaw, w.formed)).collect::<Vec<_>>();
+        assert_eq!(seen(&sim), seen(&loaded));
+    }
+}
+
+#[test]
+fn a_fire_draws_it_and_a_bigger_one_keeps_it_farther_away() {
+    let mut near = Vec::new();
+    for across in [1, 3] {
+        let (mut sim, feet) = flat(-50.0);
+        for (x, z) in (0..across).flat_map(|x| (0..across).map(move |z| (x, z))) {
+            let fire = feet + IVec3::new(-x, 0, z - across / 2);
+            sim.world.set(fire, Block::LitCampfire);
+            sim.fires.insert(fire, 500.0);
+        }
+        // So that it isn't after them, and doesn't burn them.
+        sim.player.pos -= Vec3::X * 6.0;
+        add(&mut sim, feet + IVec3::X * 20);
+        run(&mut sim, 15.0);
+        assert_eq!(sim.walkers[0].formed, 1.0);
+        near.push(away(&sim, feet));
+    }
+    assert!((0.9..4.0).contains(&near[0]), "{near:?}");
+    assert!((near[0] + 1.0..10.0).contains(&near[1]), "{near:?}");
+}
+
+#[test]
+fn it_takes_heat_from_rooms_it_is_in_and_through_walls() {
+    let after = |walker: Option<IVec3>| {
+        let (mut sim, feet) = flat(-50.0);
+        house(&mut sim, feet);
+        for _ in 0..60 {
+            // So that it stays there.
+            sim.walkers.clear();
+            walker.iter().for_each(|&at| add(&mut sim, feet + at));
+            run(&mut sim, 1.0);
+        }
+        let wall = feet + IVec3::new(0, 1, 3);
+        (sim.heat.room_temperature(feet).expect("it's a room"), sim.temperature(wall))
+    };
+    let (room, wall) = after(None);
+    let (with_it, _) = after(Some(IVec3::new(1, 0, 1)));
+    assert!(with_it < room - 10.0, "{with_it} {room}");
+    let (beside_it, wall_beside_it) = after(Some(IVec3::Z * 4));
+    assert!(wall_beside_it < wall - 1.0, "{wall_beside_it} {wall}");
+    assert!(beside_it < room, "{beside_it} {room}");
 }

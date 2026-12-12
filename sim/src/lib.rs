@@ -1,6 +1,7 @@
 //! The simulation: blocks, the world and the player, and what keeps them alive. It knows nothing about
 //! graphics; the renderer reads it.
 
+pub mod action;
 pub mod animals;
 mod beavers;
 pub mod bees;
@@ -15,6 +16,7 @@ mod by_chunk;
 pub mod caves;
 pub mod chests;
 pub mod chunk;
+pub mod client;
 pub mod climate;
 pub mod copper;
 mod courses;
@@ -44,19 +46,25 @@ mod load;
 pub mod lodges;
 pub mod made;
 mod metal;
+mod mountains;
 pub mod nests;
+pub(crate) mod net;
+pub mod news;
 pub mod noise;
 mod paths;
 pub mod player;
+pub mod players;
 mod raptors;
 pub mod rivers;
 mod salmon;
 pub mod saplings;
 pub mod save;
 mod senses;
+pub mod server;
 pub mod shape;
 pub mod sleds;
 mod sleep;
+mod slides;
 pub mod snow;
 pub mod sound;
 mod spear;
@@ -71,18 +79,23 @@ pub mod vitals;
 pub mod walker;
 pub mod water;
 mod waypoints;
+pub mod wind;
+mod wire;
 pub mod world;
+pub mod worlds;
 pub mod young;
 
+pub use action::{Action, Move};
 pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use boats::Boat;
 pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest};
 pub use chunk::{Chunk, ChunkPos};
+pub use client::Client;
 pub use climate::{Season, Weather};
 pub use crops::Crop;
 pub use drops::Drop;
-pub use felled::{FallingTree, Notch};
+pub use felled::Notch;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
@@ -94,6 +107,7 @@ pub use item::{
 pub use land::Land;
 pub use metal::{Metal, Tool};
 pub use player::{Input, Player};
+pub use players::{Crowd, OWNER, Person, PlayerId, Someone};
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};
 pub use sleds::Sled;
@@ -124,16 +138,26 @@ pub const COALS: f32 = 60.0;
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
 const HEAT_TICKS: u32 = 15;
+/// The middle of the player's body, from their feet.
+const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 
 /// What's somewhere in the world, like fires and crates, has to be moved along with houses in `house.rs`.
 pub struct Sim {
     pub world: World,
+    /// Whose turn it is. What's their own is here: see `players`.
+    pub id: PlayerId,
+    /// Everyone else who's here.
+    pub(crate) others: Vec<Person>,
+    /// Those who were here before, and may come back.
+    pub(crate) away: Vec<Person>,
     pub player: Player,
     /// Seconds since midnight before the first day.
     pub time: f64,
     pub vitals: Vitals,
     /// Seconds since the player was last bitten, or hurt by a fall, a fire, smoke or what fell on them.
     pub since_hurt: f32,
+    /// What they die of if that was too much.
+    pub(crate) hurt_by: &'static str,
     pub inventory: Inventory,
     pub heat: Heat,
     pub hands: Hands,
@@ -163,12 +187,8 @@ pub struct Sim {
     /// The line of the fishing rod, while it's cast.
     pub line: Option<Line>,
     pub boats: Vec<Boat>,
-    /// How far along a stroke of the paddle is, 0 to 1.
-    paddled: f32,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
-    /// Trees that were felled and aren't items yet.
-    pub falling_trees: Vec<FallingTree>,
     /// Blocks that nothing held up anymore, until they land.
     pub falling_blocks: Vec<FallingBlock>,
     /// What's overloaded.
@@ -181,7 +201,7 @@ pub struct Sim {
     pub flows: bool,
     /// How many winters the player got through.
     pub winters: u32,
-    /// Whether they only just did. Time stands still until they `carry_on`.
+    /// Whether they only just did. They do nothing until they `carry_on`, and if they're alone, time stands still.
     pub won: bool,
     /// What the player died of, if they're dead.
     pub death: Option<&'static str>,
@@ -199,8 +219,21 @@ pub struct Sim {
     pub deaths: Vec<IVec2>,
     /// The loose snow under the player's feet.
     treading: Option<IVec3>,
-    /// Where everything has the coordinates that are the closest to the player.
+    /// What the player did since the last tick, what they did in the last of those steps, and what that all comes to for
+    /// this tick.
+    steps: Vec<players::Step>,
+    held: Input,
+    doing: Input,
+    /// How fast they fell before this tick.
+    falling: f32,
+    /// How often they were moved by anything but their own steps.
+    moves: u64,
+    /// Where those took them, and how fast they were then.
+    left_at: Option<(glam::Vec3, glam::Vec3)>,
+    /// Where everything has the coordinates that are the closest to the players.
     window: torus::Window,
+    /// What the wind moves.
+    moved: wind::Moved,
     ticks: u32,
 }
 
@@ -224,10 +257,14 @@ impl Sim {
         let animals = Animals::new(world.land.clone());
         Self {
             world,
+            id: OWNER,
+            others: Vec::new(),
+            away: Vec::new(),
             player,
             time: MORNING,
             vitals: Vitals::default(),
             since_hurt: f32::MAX,
+            hurt_by: vitals::FROZE,
             inventory: Inventory::default(),
             heat: Heat::default(),
             hands: Hands::default(),
@@ -245,9 +282,7 @@ impl Sim {
             searched: HashSet::default(),
             line: None,
             boats: Vec::new(),
-            paddled: 0.0,
             drops: Vec::new(),
-            falling_trees: Vec::new(),
             falling_blocks: Vec::new(),
             creaks: Vec::new(),
             last_fall: None,
@@ -263,7 +298,14 @@ impl Sim {
             waypoints: Vec::new(),
             deaths: Vec::new(),
             treading: None,
+            steps: Vec::new(),
+            held: Input::default(),
+            doing: Input::default(),
+            falling: 0.0,
+            moves: 0,
+            left_at: None,
             window: torus::Window::default(),
+            moved: wind::Moved::default(),
             ticks: 0,
         }
     }
@@ -278,21 +320,28 @@ impl Sim {
         day(self.time)
     }
 
-    /// Advance by one `TICK`.
+    /// Advance by one `TICK`, in which the player does this.
     pub fn tick(&mut self, input: &Input) {
+        self.steps = vec![players::Step { input: *input, went: None }];
+        self.pass();
+    }
+
+    /// Advance by one `TICK`, in which everyone does what's in their `steps`.
+    pub(crate) fn pass(&mut self) {
         self.noises.clear();
-        self.tick_chest();
-        if self.death.is_some() || self.won {
+        self.each(Self::tick_chest);
+        self.each(Self::add_up_input);
+        if self.is_alone() && !self.is_up() {
+            self.steps.clear();
             self.hold_still();
-            self.world.stream(ChunkPos::containing(self.player.pos));
+            self.world.stream(&self.centers());
             return;
         }
-        let input = &self.rest(input);
-        let health = self.vitals.health;
+        self.each(|sim| if sim.is_up() { sim.rest() } else { sim.lie_still() });
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
-        // Before the player moves, so that they're never left inside of it.
+        // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
         self.world.change_snow(&weather, &self.heat);
         self.world.settle_snow();
@@ -300,79 +349,97 @@ impl Sim {
         if season == Season::Winter {
             self.world.wither();
         }
-        let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
-        self.player.load = self.inventory.load();
-        self.player.tick(&self.world, input);
+        self.each_up(|sim| {
+            sim.falling = if sim.player.on_ground { 0.0 } else { -sim.player.velocity.y };
+            sim.take_steps();
+        });
         self.turn();
-        self.step_into_boat(input);
+        self.each_up(Self::step_into_boat);
         self.tick_sleds();
-        self.tick_boats(input);
-        self.since_hurt += TICK;
+        self.tick_boats();
+        self.each(|sim| sim.since_hurt += TICK);
         self.fall_through_ice();
         self.strain_ice();
-        let fell_to_death = self.land();
-        self.hear_steps(falling, input.run);
-        self.world.stream(ChunkPos::containing(self.player.pos));
+        self.each_up(Self::land);
+        self.each_up(Self::hear_steps);
+        let centers = self.centers();
+        self.world.stream(&centers);
         if self.flows {
-            self.world.tick_water(ChunkPos::containing(self.player.pos), self.ticks);
+            self.world.tick_water(&centers, self.ticks);
         }
-        self.drop_sticks();
+        self.each(Self::drop_sticks);
         self.tick_trees();
-        self.tread();
-        if self.sleep.is_none() {
-            self.use_hands(input);
-        }
-        self.tick_fishing();
-        self.tick_animals(input);
+        self.each_up(Self::tread);
+        self.each_up(|sim| {
+            if sim.sleep.is_none() {
+                sim.use_hands(&sim.doing.clone());
+            }
+        });
+        self.each(Self::tick_fishing);
+        self.tick_animals();
         self.tick_walkers();
         self.tick_bees();
-        self.tick_falling_trees();
-        let crushed = self.tick_structures();
+        self.tick_structures();
         self.tick_drops();
+        self.tick_wind();
         self.burn();
         self.tick_torches();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
-            let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
-            let weather = self.weather();
-            let warm: Vec<_> = self.warm().collect();
-            let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
-            let fires = fires.into_iter();
-            let air = walker::Air { weather: &weather, walkers: &self.walkers };
-            self.heat.tick(&self.world, head, fires, &warm, &air, HEAT_TICKS as f32 * TICK);
-            self.warm_water();
-            self.melt_ice();
-            self.know_far_ground();
-            self.tick_crops(HEAT_TICKS as f32 * TICK);
-            self.spoil_food(HEAT_TICKS as f32 * TICK);
+            self.tick_heat(HEAT_TICKS as f32 * TICK);
         }
         self.ticks = self.ticks.wrapping_add(1);
-        self.heat.in_water = self.player.in_water(&self.world);
-        if self.heat.in_water {
-            self.heat.water = self.temperature(self.player.waist());
+        let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
+        let spring = season == Season::Winter && self.season() == Season::Spring;
+        self.each_up(|sim| {
+            sim.live(wears);
+            if sim.death.is_none() && spring {
+                sim.winters += 1;
+                sim.won = true;
+            }
+            sim.wake();
+        });
+        self.each(Self::notice_move);
+    }
+
+    fn tick_heat(&mut self, dt: f32) {
+        let heads: Vec<_> = self.everyone().map(|p| p.player.head()).collect();
+        let weather = self.weather();
+        let warm: Vec<_> = self.warm().collect();
+        let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
+        self.heat.tick(&self.world, &heads, fires.into_iter(), &warm, &weather, dt);
+        self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
+        self.warm_water();
+        self.melt_ice();
+        self.know_far_ground();
+        self.tick_crops(dt);
+        self.spoil_food(dt);
+    }
+
+    /// What the world does to the player. `wears` is whether clothes wear now, if they're of use.
+    fn live(&mut self, wears: bool) {
+        self.heat.here.in_water = self.player.in_water(&self.world);
+        if self.heat.here.in_water {
+            self.heat.here.water = self.temperature(self.player.waist());
         }
-        self.heat.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
-        let smoke = self.heat.chokes(self.player.pos.floor().as_ivec3() + IVec3::Y);
+        self.heat.here.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
+        let smoke = self.heat.chokes(self.player.head());
         let burning = self.player.in_fire(&self.world);
         if burning || smoke {
             self.since_hurt = 0.0;
         }
         // They last as long as they're of use.
-        if self.ticks.is_multiple_of(TICK_RATE as u32) && self.heat.felt() < vitals::COMFORTABLE {
+        if wears && self.heat.felt() < vitals::COMFORTABLE {
             let tore = self.inventory.wear_clothes();
             if tore {
                 self.make_noise(Sound::Tear, self.player.pos + glam::Vec3::Y);
             }
         }
-        let exertion = match input.walk {
+        let exertion = match self.doing.walk {
             glam::Vec2::ZERO => 0.0,
-            _ => load::effort(self.player.load + self.player.pull) + if input.run { 0.8 } else { 0.0 },
+            _ => load::effort(self.player.load + self.player.pull) + if self.doing.run { 0.8 } else { 0.0 },
         };
-        self.death = if fell_to_death {
-            Some(vitals::FELL)
-        } else if crushed {
-            Some(vitals::CRUSHED)
-        } else if self.vitals.health <= 0.0 {
-            Some(self.animals.bitten_by)
+        self.death = if self.vitals.health <= 0.0 {
+            Some(self.hurt_by)
         } else {
             self.vitals.tick(self.warming(), burning, smoke, exertion)
         };
@@ -380,11 +447,18 @@ impl Sim {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
         }
-        if self.death.is_none() && season == Season::Winter && self.season() == Season::Spring {
-            self.winters += 1;
-            self.won = true;
-        }
-        self.wake(health);
+    }
+
+    /// Hurt the player. If that's too much for them, this is what they died of.
+    pub(crate) fn hurt_player(&mut self, damage: f32, by: &'static str) {
+        self.vitals.health = (self.vitals.health - damage).max(0.0);
+        (self.hurt_by, self.since_hurt) = (by, 0.0);
+    }
+
+    /// All of a tick that a client does too, before it's told: move the player, unless they sit in a boat.
+    pub(crate) fn walk(&mut self, input: &Input) {
+        self.player.load = self.inventory.load();
+        self.player.tick(&self.world, input);
     }
 
     /// After getting through a winter: keep playing.
@@ -415,18 +489,24 @@ impl Sim {
         self.weather().at(self.player.pos).severity
     }
 
+    /// What someone does who died, or looks at the end of the winter, while the world goes on without them.
+    fn lie_still(&mut self) {
+        self.steps.clear();
+        self.player.previous_pos = self.player.pos;
+        self.hands.hold_still();
+        self.line.iter_mut().for_each(Line::hold_still);
+    }
+
     /// For drawing while time stands still.
     pub fn hold_still(&mut self) {
-        self.player.previous_pos = self.player.pos;
+        self.each(Self::lie_still);
         self.animals.hold_still();
         self.walkers.iter_mut().for_each(Walker::hold_still);
-        self.hands.hold_still();
         self.sleds.iter_mut().for_each(Sled::hold_still);
-        self.line.iter_mut().for_each(Line::hold_still);
         self.boats.iter_mut().for_each(Boat::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
-        self.falling_trees.iter_mut().for_each(FallingTree::hold_still);
         self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
+        self.moved.hold_still();
     }
 
     /// How hard it's snowing where the player is, 0 to 1.
@@ -441,7 +521,7 @@ impl Sim {
 
     /// Whether something over the player's head keeps rain off them. Trees do too.
     pub fn is_under_roof(&self) -> bool {
-        self.is_covered(self.player.pos.floor().as_ivec3() + IVec3::Y)
+        self.is_covered(self.player.head())
     }
 
     /// Whether something over a cell keeps rain out of it.
@@ -451,14 +531,12 @@ impl Sim {
         chunk.is_some_and(|c| c.top(within(p.x), within(p.z)) > p.y)
     }
 
-    /// Hurt the player if they just landed too hard. Returns whether that killed them.
-    fn land(&mut self) -> bool {
+    /// Hurt the player if they just landed too hard.
+    fn land(&mut self) {
         let damage = vitals::fall_damage(self.player.fell, self.player.snow_depth(&self.world));
         if damage > 0.0 {
-            self.vitals.health = (self.vitals.health - damage).max(0.0);
-            self.since_hurt = 0.0;
+            self.hurt_player(damage, vitals::FELL);
         }
-        damage > 0.0 && self.vitals.health <= 0.0
     }
 
     /// Pack the snow that the player walks over, as they step off it.
@@ -491,19 +569,27 @@ impl Sim {
         });
     }
 
-    /// What gives off heat, besides fires.
+    /// What gives off heat, besides fires, or takes it.
     fn warm(&self) -> impl Iterator<Item = Warm> {
-        let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
-        let player = (head, heat::PLAYER_HEAT + heat::TORCH_HEAT * self.held_flame());
-        let torches = self.torches.iter().map(|(&p, t)| (p, heat::TORCH_HEAT * t.flame()));
-        let warm = std::iter::once(player).chain(torches);
-        let warm = warm.map(|(pos, heat)| Warm { pos, heat, in_burrow: false });
+        let players = self.those_up().flat_map(|p| {
+            let head = p.player.head();
+            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, in_burrow: false };
+            // Held up next to the head.
+            let at = p.player.pos + glam::Vec3::Y * 1.5;
+            let held = Warm { heat: heat::TORCH_HEAT * p.inventory.flame(), flame: Some(at), ..body };
+            [body, held]
+        });
+        let torches = self.torches.iter().map(|(&p, t)| {
+            let flame = Some(p.as_vec3() + 0.5);
+            Warm { pos: p, heat: heat::TORCH_HEAT * t.flame(), flame, in_burrow: false }
+        });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
-            Warm { pos, heat: a.kind.heat() * a.life.size(), in_burrow }
+            Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, in_burrow }
         });
-        warm.chain(animals).filter(|w| w.heat > 0.0)
+        let walkers = self.walkers.iter().map(Walker::cold);
+        players.chain(torches).chain(animals).chain(walkers).filter(|w| w.heat != 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.
@@ -521,8 +607,9 @@ impl Sim {
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
         self.hands = Hands::default();
-        self.sleds.iter_mut().for_each(|sled| sled.pulled = false);
-        self.boats.iter_mut().for_each(|boat| (boat.dragged, boat.rower) = (None, None));
+        self.let_go();
+        let id = self.id;
+        self.boats.iter_mut().for_each(|boat| boat.rowers.retain(|r| r.0 != id));
         self.death = None;
         self.sleep = None;
         self.treading = None;

@@ -1,0 +1,532 @@
+//! The server: runs a world and saves it, in a thread of its own. `client` is what it talks to: the one here, and
+//! friends' through `net`.
+
+use crate::net::{self, Door, Joined};
+use crate::news::{News, Question, Teller};
+use crate::worlds::{self, Saver};
+use crate::{Action, Noise, OWNER, PlayerId, Sim, TICK};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const SAVE_INTERVAL: Duration = Duration::from_secs(60);
+/// How much faster time goes by while everyone sleeps, and how long that may take each tick, at most.
+const SLEEP_SPEED: usize = 40;
+const SLEEP_TICK: Duration = Duration::from_millis(12);
+/// How many ticks the client of someone alone can be behind before the world waits for it. So if either of them stalls, it
+/// goes on from where it was instead of catching up.
+pub(crate) const MAX_BEHIND: u64 = 6;
+/// With others, the world goes on. A client that's this much behind is told nothing until it has caught up a bit.
+const MAX_UNSEEN: u64 = 120;
+/// How many chunks that a friend doesn't have to tell them of in a tick, unless they're this much behind. Or all else
+/// would have to wait for those.
+const CHUNKS: usize = 4;
+const BUSY: u64 = 45;
+/// How many ticks apart those get one chunk anyway, or they'd walk out of what they know.
+const TRICKLE: u64 = 12;
+/// Steps that are there before they're needed make up for others that come late. If there were some to spare for this many
+/// ticks, from here or from afar, they're taken too. More than so many are never left.
+const SPARE_TICKS: (u32, u32) = (8, 45);
+const MAX_LEFT: usize = 30;
+/// As much as the main thread has on most systems.
+const STACK: usize = 8 << 20;
+
+/// What a client sends.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Request {
+    /// For each frame, if it's different.
+    Frame {
+        /// Whether time stands still, if they're alone.
+        paused: bool,
+        /// How much `News` it has taken in.
+        seen: u64,
+    },
+    Act(Action),
+    Ask(Question),
+    /// Save in the background.
+    Save,
+    /// Save, and say how that went.
+    Finish {
+        /// Whether the file isn't needed after that, if it went well. The world goes on, but it's no longer saved, and
+        /// friends have to leave.
+        leave: bool,
+    },
+    /// Let friends in.
+    Open,
+}
+
+/// Which client it is: `HERE`, or a friend's.
+pub(crate) type ClientId = u64;
+pub(crate) const HERE: ClientId = 0;
+
+pub(crate) enum Heard {
+    Said(ClientId, Request),
+    Joined { client: ClientId, player: PlayerId, news: Sender<News> },
+    Gone(ClientId),
+}
+
+/// The world that a server is to run.
+pub enum Start {
+    /// One that isn't saved.
+    Unsaved(u32),
+    /// A new one, from this seed.
+    New(PathBuf, u32),
+    Load(PathBuf),
+}
+
+/// How long to wait for a server elsewhere to say that it has heard everything.
+const PATIENCE: Duration = Duration::from_secs(3);
+
+/// How a client reaches its server. Once it's dropped, the server is done with it, and if it's here, altogether, after what
+/// it's still saving.
+pub(crate) struct Link {
+    /// None once it's dropped.
+    to: Option<To>,
+    news: Receiver<News>,
+    thread: Option<JoinHandle<()>>,
+    is_lost: bool,
+}
+
+enum To {
+    Here(Sender<Heard>),
+    Far(Sender<Request>),
+}
+
+impl Link {
+    /// Join a friend's world. Also returns its seed, and how far around players it's loaded.
+    pub fn join(address: &str, player: PlayerId) -> Result<(Self, u32, i32), String> {
+        let Joined { seed, load_radius, requests, news, thread } = net::join(address, player)?;
+        let link = Self { to: Some(To::Far(requests)), news, thread: Some(thread), is_lost: false };
+        Ok((link, seed, load_radius))
+    }
+
+    pub fn is_far(&self) -> bool {
+        matches!(self.to, Some(To::Far(_)))
+    }
+
+    /// Whether a server elsewhere is gone, or can't be reached any more.
+    pub fn is_lost(&self) -> bool {
+        self.is_lost
+    }
+
+    pub fn send(&mut self, request: Request) {
+        match &self.to {
+            Some(To::Here(to)) => {
+                if to.send(Heard::Said(HERE, request)).is_err() {
+                    self.fail();
+                }
+            }
+            // If it's lost, that's noticed when no news comes.
+            Some(To::Far(to)) => drop(to.send(request)),
+            None => {}
+        }
+    }
+
+    /// What has come since the last time.
+    pub fn receive(&mut self) -> Vec<News> {
+        let mut all = Vec::new();
+        loop {
+            match self.news.try_recv() {
+                Ok(news) => all.push(news),
+                Err(TryRecvError::Empty) => return all,
+                Err(TryRecvError::Disconnected) => {
+                    if !self.is_far() {
+                        self.fail();
+                    }
+                    self.is_lost = true;
+                    return all;
+                }
+            }
+        }
+    }
+
+    /// Wait for some. None if it's lost.
+    pub fn wait(&mut self) -> Option<News> {
+        match self.news.recv() {
+            Ok(news) => Some(news),
+            Err(_) if self.is_far() => {
+                self.is_lost = true;
+                None
+            }
+            Err(_) => self.fail(),
+        }
+    }
+
+    /// The same, but not for long if it's from elsewhere.
+    pub fn wait_a_bit(&mut self) -> Option<News> {
+        if self.is_far() { self.news.recv_timeout(PATIENCE).ok() } else { self.wait() }
+    }
+
+    /// Be done with a server elsewhere. What it was told last still gets there.
+    pub fn hang_up(&mut self) {
+        if self.is_far() {
+            (self.to, self.is_lost) = (None, true);
+        }
+    }
+
+    /// The server here is gone, so go down with it.
+    fn fail(&mut self) -> ! {
+        match self.thread.take().map(JoinHandle::join) {
+            Some(Err(panic)) => std::panic::resume_unwind(panic),
+            _ => unreachable!("a server goes on until its client is gone"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Link {
+    /// One to a server that a test runs, as if that were elsewhere or not.
+    pub fn new(is_far: bool) -> (Self, Receiver<Request>, Receiver<Heard>, Sender<News>) {
+        let ((requests, asked), (here, heard), (told, news)) = (channel(), channel(), channel());
+        let to = if is_far { To::Far(requests) } else { To::Here(here) };
+        (Self { to: Some(to), news, thread: None, is_lost: false }, asked, heard, told)
+    }
+}
+
+impl Drop for Link {
+    /// Lets it finish, so that the world can be opened again.
+    fn drop(&mut self) {
+        let Some(To::Here(to)) = self.to.take() else { return };
+        let _ = to.send(Heard::Gone(HERE));
+        drop(to);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Run a world from now on. Waits until it's there, and returns its seed. The first news is all that's known of it.
+pub(crate) fn start(start: Start, load_radius: i32) -> Result<(Link, u32), String> {
+    let (requests, heard) = channel();
+    let (told, news) = channel();
+    let (opened, opening) = channel();
+    let door = requests.clone();
+    let run = move || match Server::open(start, load_radius, told) {
+        Ok(mut server) => {
+            server.heard = Some(door);
+            server.tell(&[]);
+            let _ = opened.send(Ok(server.sim.world.seed()));
+            server.run(&heard);
+        }
+        Err(error) => {
+            let _ = opened.send(Err(error));
+        }
+    };
+    let thread = std::thread::Builder::new().name("server".into()).stack_size(STACK).spawn(run);
+    let thread = thread.map_err(|error| error.to_string())?;
+    let mut link = Link { to: Some(To::Here(requests)), news, thread: Some(thread), is_lost: false };
+    match opening.recv() {
+        Ok(seed) => Ok((link, seed?)),
+        Err(_) => link.fail(),
+    }
+}
+
+/// What a server knows of a client.
+struct Connection {
+    client: ClientId,
+    player: PlayerId,
+    news: Sender<News>,
+    teller: Teller,
+    /// What the player does that's yet to be done.
+    todo: VecDeque<Action>,
+    /// How many actions have been done.
+    heard: u64,
+    /// How many steps were left at least in the last so many ticks, and how many to take besides the next.
+    least: usize,
+    ticks: u32,
+    spare: usize,
+    paused: bool,
+    questions: Vec<Question>,
+    /// How much news there was, and how much of that the client has taken in.
+    told: u64,
+    seen: Option<u64>,
+    /// What else to tell.
+    not_saved: Option<String>,
+    finished: Option<Result<(), String>>,
+    opened: Option<Result<String, String>>,
+}
+
+impl Connection {
+    fn new(client: ClientId, player: PlayerId, news: Sender<News>) -> Self {
+        Self {
+            client,
+            player,
+            news,
+            teller: Teller::default(),
+            todo: VecDeque::new(),
+            heard: 0,
+            least: usize::MAX,
+            ticks: 0,
+            spare: 0,
+            paused: false,
+            questions: Vec::new(),
+            told: 0,
+            seen: None,
+            not_saved: None,
+            finished: None,
+            opened: None,
+        }
+    }
+
+    fn unseen(&self) -> u64 {
+        self.told - self.seen.unwrap_or(0)
+    }
+
+    fn steps_left(&self) -> usize {
+        self.todo.iter().filter(|action| matches!(action, Action::Step { .. })).count()
+    }
+
+    /// Do what the player did up to and with their next so many steps. They take those in the next tick.
+    fn act(&mut self, sim: &mut Sim, mut steps: usize) {
+        while steps > 0
+            && let Some(action) = self.todo.pop_front()
+        {
+            self.heard += 1;
+            steps -= usize::from(matches!(action, Action::Step { .. }));
+            sim.act(&action);
+        }
+    }
+
+    /// The same for a tick.
+    fn take_steps(&mut self, sim: &mut Sim) {
+        let steps = (1 + std::mem::take(&mut self.spare)).max(self.steps_left().saturating_sub(MAX_LEFT));
+        self.act(sim, steps);
+        self.least = self.least.min(self.steps_left());
+        self.ticks += 1;
+        if self.ticks == if self.client == HERE { SPARE_TICKS.0 } else { SPARE_TICKS.1 } {
+            (self.spare, self.least, self.ticks) = (self.least, usize::MAX, 0);
+        }
+    }
+
+    /// Returns whether they're still there.
+    fn tell(&mut self, sim: &Sim, noises: &[Noise]) -> bool {
+        self.told += 1;
+        let most = match self.client {
+            HERE => usize::MAX,
+            _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
+            _ => CHUNKS,
+        };
+        let mut news = self.teller.tell(sim, noises.to_vec(), most);
+        news.heard = self.heard;
+        news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
+        (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
+        news.opened = self.opened.take();
+        if self.client != HERE {
+            news.thin();
+        }
+        self.news.send(news).is_ok()
+    }
+}
+
+pub(crate) struct Server {
+    pub sim: Sim,
+    /// Unless the world isn't saved, or no longer.
+    saver: Option<Saver>,
+    last_save: Instant,
+    /// When the next tick is due, since the start.
+    pub next: Duration,
+    /// The first is the one here.
+    connections: Vec<Connection>,
+    /// How friends' clients can say something.
+    heard: Option<Sender<Heard>>,
+    door: Option<Door>,
+}
+
+impl Server {
+    /// `news` is for the client here.
+    pub fn open(start: Start, load_radius: i32, news: Sender<News>) -> Result<Self, String> {
+        let (sim, saver) = match start {
+            Start::Unsaved(seed) => (Sim::new(seed, load_radius), None),
+            Start::New(file, seed) => (Sim::new(seed, load_radius), Some(Saver::new(file, None))),
+            Start::Load(file) => worlds::open(&file, load_radius).map(|(sim, saver)| (sim, Some(saver)))?,
+        };
+        Ok(Self::of(sim, saver, news))
+    }
+
+    pub fn of(sim: Sim, saver: Option<Saver>, news: Sender<News>) -> Self {
+        let connections = vec![Connection::new(HERE, OWNER, news)];
+        Self { sim, saver, last_save: Instant::now(), next: Duration::ZERO, connections, heard: None, door: None }
+    }
+
+    /// Until the client here is gone.
+    fn run(mut self, heard: &Receiver<Heard>) {
+        let start = Instant::now();
+        loop {
+            let first = match heard.recv_timeout(self.wait(start.elapsed())) {
+                Ok(heard) => Some(heard),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
+            // All that a tick goes by is to be as new as can be.
+            for heard in first.into_iter().chain(heard.try_iter()) {
+                if matches!(heard, Heard::Gone(HERE)) {
+                    return;
+                }
+                self.hear(heard);
+            }
+            self.pass(start.elapsed());
+        }
+    }
+
+    /// How long there's nothing to do for, unless a client says something.
+    fn wait(&self, now: Duration) -> Duration {
+        if self.waits() { Duration::MAX } else { self.next.saturating_sub(now) }
+    }
+
+    /// It's this long since the start. If that's time for a tick, do it, and tell of it. Returns whether it was.
+    pub fn pass(&mut self, now: Duration) -> bool {
+        if !self.wait(now).is_zero() {
+            return false;
+        }
+        let tick = Duration::from_secs_f32(TICK);
+        self.tick();
+        self.next += tick;
+        if now > self.next + tick * MAX_BEHIND as u32 {
+            // Only as far as the client here has already gone.
+            self.next = now.saturating_sub(tick * self.steps_left() as u32);
+        }
+        true
+    }
+
+    /// Whether the client here is too far behind, or hasn't drawn anything yet. With others, that's no reason to wait.
+    pub fn waits(&self) -> bool {
+        let here = &self.connections[0];
+        self.sim.is_alone() && (here.seen.is_none() || here.unseen() >= MAX_BEHIND)
+    }
+
+    pub fn steps_left(&self) -> usize {
+        self.connections[0].steps_left()
+    }
+
+    pub fn hear(&mut self, heard: Heard) {
+        match heard {
+            Heard::Said(client, request) => {
+                if let Some(i) = self.connections.iter().position(|c| c.client == client) {
+                    self.answer(i, request);
+                }
+            }
+            Heard::Joined { client, player, news } => {
+                // They may come back before it's known that they were gone.
+                self.connections.retain(|c| c.client == HERE || c.player != player);
+                self.sim.join(player);
+                self.connections.push(Connection::new(client, player, news));
+                self.tell_one(self.connections.len() - 1, &[]);
+            }
+            Heard::Gone(client) => self.part(client),
+        }
+    }
+
+    /// A friend is gone.
+    fn part(&mut self, client: ClientId) {
+        let Some(i) = self.connections.iter().position(|c| c.client == client && client != HERE) else { return };
+        let mut connection = self.connections.remove(i);
+        self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
+        self.sim.part(connection.player);
+    }
+
+    /// The client with this number here says something.
+    fn answer(&mut self, i: usize, request: Request) {
+        let connection = &mut self.connections[i];
+        let is_here = connection.client == HERE;
+        match request {
+            Request::Frame { paused, seen } => (connection.paused, connection.seen) = (paused, Some(seen)),
+            Request::Act(action) => connection.todo.push_back(action),
+            Request::Ask(question) => connection.questions.push(question),
+            Request::Finish { .. } if !is_here => {
+                connection.finished = Some(Ok(()));
+                self.tell_one(i, &[]);
+            }
+            Request::Save if is_here => self.save(),
+            Request::Finish { leave } => {
+                self.last_save = Instant::now();
+                // Whatever they did before that is to be saved too.
+                for connection in &mut self.connections {
+                    self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
+                }
+                let finished = self.saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut self.sim));
+                if leave && finished.is_ok() {
+                    // So that it can be opened again.
+                    self.saver = None;
+                    self.door = None;
+                    let friends: Vec<_> = self.connections[1..].iter().map(|c| c.client).collect();
+                    friends.into_iter().for_each(|client| self.part(client));
+                }
+                self.connections[0].finished = Some(finished);
+                self.tell_one(0, &[]);
+            }
+            Request::Open if is_here => {
+                if self.door.is_none()
+                    && let Some(heard) = &self.heard
+                {
+                    let world = (self.sim.world.seed(), self.sim.world.load_radius());
+                    match Door::open(net::PORT, world, heard.clone()) {
+                        Ok(door) => self.door = Some(door),
+                        Err(error) => self.connections[0].opened = Some(Err(error)),
+                    }
+                }
+                if let Some(door) = &self.door {
+                    self.connections[0].opened = Some(Ok(door.address.clone()));
+                }
+            }
+            Request::Save | Request::Open => {}
+        }
+    }
+
+    pub fn tick(&mut self) {
+        for connection in &mut self.connections {
+            self.sim.as_player(connection.player, |sim| connection.take_steps(sim));
+        }
+        let mut noises = Vec::new();
+        if self.sim.is_alone() && self.connections[0].paused && !self.sim.has_steps() {
+            self.sim.pause();
+        } else {
+            let start = Instant::now();
+            self.sim.pass();
+            noises.extend_from_slice(&self.sim.noises);
+            for _ in 1..SLEEP_SPEED {
+                if !self.sim.all_sleep() || start.elapsed() > SLEEP_TICK {
+                    break;
+                }
+                self.sim.pass();
+                // Asleep, it would all be heard at once.
+                if !self.sim.all_sleep() {
+                    noises.extend_from_slice(&self.sim.noises);
+                }
+            }
+            if self.last_save.elapsed() > SAVE_INTERVAL {
+                self.save();
+            }
+        }
+        if let Some(Err(error)) = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim)) {
+            self.connections[0].not_saved = Some(error);
+        }
+        self.tell(&noises);
+    }
+
+    /// Tell everyone what's new, but those who are still busy with what was.
+    pub fn tell(&mut self, noises: &[Noise]) {
+        for i in (0..self.connections.len()).rev() {
+            if self.connections[i].unseen() < MAX_UNSEEN {
+                self.tell_one(i, noises);
+            }
+        }
+    }
+
+    fn tell_one(&mut self, i: usize, noises: &[Noise]) {
+        let connection = &mut self.connections[i];
+        let is_there = self.sim.as_player(connection.player, |sim| connection.tell(sim, noises));
+        if is_there != Some(true) {
+            self.part(self.connections[i].client);
+        }
+    }
+
+    fn save(&mut self) {
+        self.last_save = Instant::now();
+        if let Some(saver) = &mut self.saver {
+            saver.start(&mut self.sim);
+        }
+    }
+}

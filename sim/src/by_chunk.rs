@@ -29,16 +29,20 @@ impl<V: Clone> ByChunk<V> {
         self.all.get(pos).cloned()
     }
 
+    /// What a server told of a chunk. That's nothing to save.
+    pub fn share(&mut self, pos: ChunkPos, v: Option<Arc<V>>) {
+        match v {
+            Some(v) => self.all.insert(pos, v),
+            None => self.all.remove(&pos),
+        };
+    }
+
     pub fn contains_key(&self, pos: &ChunkPos) -> bool {
         self.all.contains_key(pos)
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &ChunkPos> {
         self.all.keys()
-    }
-
-    pub fn values(&self) -> impl Iterator<Item = &V> {
-        self.all.values().map(|v| &**v)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&ChunkPos, &V)> {

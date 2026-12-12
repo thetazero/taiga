@@ -249,6 +249,7 @@ mod tests {
     use super::*;
     use crate::climate::{AUTUMN, WINTER};
     use crate::ecology::Ecology;
+    use crate::players::Crowd;
     use crate::{Input, generate};
 
     /// The mouth of a river that's wide enough.
@@ -263,7 +264,7 @@ mod tests {
             let (x, z) = mouth(seed);
             let mut e = Ecology::new(seed);
             let mut in_rivers = |time: f64| {
-                e.advance(Vec2::new(x as f32, z as f32), time, false);
+                e.advance(&Vec2::new(x as f32, z as f32).into(), time, &Crowd::default());
                 let is_up = |p: Vec2| generate::level(seed, p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL;
                 let salmon = e.roamers.iter().filter(|r| r.kind == Kind::Salmon);
                 let up: Vec<_> = salmon.map(|r| r.pos).filter(|&p| is_up(p)).collect();
@@ -273,12 +274,14 @@ mod tests {
             };
             assert_eq!(in_rivers(0.0).0, 0);
             assert_eq!(in_rivers(AUTUMN).0, 0);
+            let mut ran = 0;
             for day in [7.2, 8.0, 8.6] {
                 let (all, most) = in_rivers(day * DAY);
                 assert!(all >= 20 && most >= 6, "seed {seed}, day {day}: {all} {most}");
+                ran = ran.max(all);
             }
             let (left, _) = in_rivers(WINTER + DAY);
-            assert!(left < 12, "seed {seed}: {left}");
+            assert!(left * 10 < ran, "seed {seed}: {left} of {ran}");
         };
         std::thread::scope(|scope| {
             for seed in [1, 7, 8] {

@@ -12,13 +12,17 @@ use crate::thermal::Thermal;
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
+use taiga_sim::client::Seen;
 use taiga_sim::food::{Batch, Stored};
+use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::Placed;
-use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sign, Sim, Stage, TICK, Walker, Waypoint};
+use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Stage, TICK, Walker, Waypoint};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
+/// For how many ticks other players do what they do, one after another.
+const FRIENDS_DO: u32 = 12;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Default)]
@@ -64,8 +68,6 @@ pub struct Options {
     cast: Option<f32>,
     /// Degrees to turn by after that, to see it from the side, with `--at` and `--eye`.
     turn: Option<(f32, f32)>,
-    /// How many seconds ago the tree that's looked at was felled.
-    fell: Option<f32>,
     /// Where all trees within so many blocks are felled, before it's `hour`.
     clear: Option<[i32; 3]>,
     /// Trees to grow before then: from which saplings, where, and to which stage.
@@ -118,6 +120,8 @@ pub struct Options {
     animals: Vec<(Kind, [f32; 5])>,
     /// Where a frost walker is, along x and z, which way it looks, in degrees, and how much of it there is, 0 to 1.
     walker: Option<[f32; 4]>,
+    /// Other players: where, which way they look, in degrees, what they're doing, and what they have on and hold.
+    friends: Vec<([f32; 4], Input, Vec<Item>)>,
     /// How many days old those are that are called young, like `young deer`.
     animals_age: Option<f32>,
     young: Vec<bool>,
@@ -205,6 +209,23 @@ impl Options {
                     let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
                     options.walker = Some(numbers.try_into().ok()?);
                 }
+                // Like `3,5,180,0,walk,fur coat,stone axe;4,5,0,-10,use,bow`.
+                "--friends" => {
+                    for friend in value.split(';') {
+                        let parts: Vec<_> = friend.split(',').collect();
+                        let [at @ .., _] = parts.first_chunk::<5>()?;
+                        let numbers: Vec<f32> = at.iter().map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                        let input = match parts[4] {
+                            "stand" => Input::default(),
+                            "walk" => Input { walk: glam::Vec2::Y, ..Default::default() },
+                            "dig" => Input { dig: true, ..Default::default() },
+                            "use" => Input { use_held: true, ..Default::default() },
+                            _ => return None,
+                        };
+                        let has = parts[5..].iter().copied().map(Item::named).collect::<Option<_>>()?;
+                        options.friends.push((numbers.try_into().ok()?, input, has));
+                    }
+                }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
@@ -224,7 +245,6 @@ impl Options {
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
                 "--cast" => options.cast = Some(value.parse().ok()?),
-                "--fell" => options.fell = Some(value.parse().ok()?),
                 "--clear" => {
                     let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
                     options.clear = Some(numbers.try_into().ok()?);
@@ -303,6 +323,16 @@ impl Options {
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
+                        "join" => {
+                            let mut menu = Menu::new(Page::Join, Settings::default());
+                            menu.address = "192.168.1.24".into();
+                            Screen::Menu(menu)
+                        }
+                        "open" => {
+                            let mut menu = Menu::new(Page::Paused, Settings::default());
+                            (menu.opened, menu.is_alone) = (Some("192.168.1.24".into()), false);
+                            Screen::Menu(menu)
+                        }
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
                         "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
                         "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
@@ -351,7 +381,7 @@ fn pass(sim: &mut Sim, seconds: f32) {
 }
 
 /// Let time pass with the player far away. Then they come back.
-fn go_away(renderer: &mut Renderer, sim: &mut Sim, days: f64) {
+fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
     let settle = |sim: &mut Sim| {
         pass(sim, 1.0);
         while !sim.world.is_settled() {
@@ -377,7 +407,7 @@ fn go_away(renderer: &mut Renderer, sim: &mut Sim, days: f64) {
     pass(sim, 12.0);
     settle(sim);
     // What's drawn is no longer seen, and is drawn anew.
-    renderer.update(sim);
+    viewer.update(sim);
     stand(sim, 0);
     settle(sim);
 }
@@ -403,14 +433,31 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
     views.max_by_key(|v| v.0).map(|v| (v.1, v.2))
 }
 
-/// Wait until everything is drawn as it is now.
-fn settle(renderer: &mut Renderer, sim: &Sim) {
-    loop {
-        renderer.update(sim);
-        if renderer.is_settled() {
-            break;
+/// What draws the pictures. It's told of the world like in the game.
+struct Viewer {
+    renderer: Renderer,
+    teller: Teller,
+    seen: Seen,
+}
+
+impl Viewer {
+    fn update(&mut self, sim: &Sim) {
+        self.seen.learn(self.teller.tell(sim, Vec::new(), usize::MAX));
+        self.renderer.update(&self.seen);
+        for question in self.renderer.ask(&self.seen) {
+            self.renderer.learn(&sim.answer(&question));
         }
-        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    /// Wait until everything is drawn as it is now.
+    fn settle(&mut self, sim: &Sim) {
+        loop {
+            self.update(sim);
+            if self.renderer.is_settled() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }
 
@@ -476,12 +523,14 @@ pub fn take(options: &mut Options) {
     sim.collapses = !options.still;
 
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
-    let mut renderer = Renderer::new(device.clone(), queue.clone(), &sim.world.land, FORMAT, width, height);
+    let seen = Seen::new(sim.world.seed(), LOAD_RADIUS);
+    let mut renderer = Renderer::new(device.clone(), queue.clone(), &seen.world.land, FORMAT, width, height);
     renderer.settings = options.settings;
+    let mut viewer = Viewer { renderer, teller: Teller::default(), seen };
     loop {
         sim.tick(&Input::default());
-        renderer.update(&sim);
-        if sim.world.is_settled() && renderer.is_settled() {
+        viewer.update(&sim);
+        if sim.world.is_settled() && viewer.renderer.is_settled() {
             break;
         }
         std::thread::sleep(Duration::from_millis(2));
@@ -494,14 +543,14 @@ pub fn take(options: &mut Options) {
         (animal.asleep, animal.hibernating) = (true, true);
         animal.food = options.animals_fed.unwrap_or(animal.food);
         sim.animals.all.push(animal);
-        settle(&mut renderer, &sim);
+        viewer.settle(&sim);
     }
     if let Some(layers) = options.snow {
         sim.world.add_snow(layers);
         loop {
             sim.tick(&Input::default());
-            renderer.update(&sim);
-            if renderer.is_settled() {
+            viewer.update(&sim);
+            if viewer.renderer.is_settled() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -516,8 +565,8 @@ pub fn take(options: &mut Options) {
     if let Some(seconds) = options.wait {
         sim.collapses = true;
         pass(&mut sim, seconds);
-        options.away.into_iter().for_each(|days| go_away(&mut renderer, &mut sim, days));
-        settle(&mut renderer, &sim);
+        options.away.into_iter().for_each(|days| go_away(&mut viewer, &mut sim, days));
+        viewer.settle(&sim);
     }
     if let Some(kind) = options.nest {
         let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");
@@ -541,19 +590,13 @@ pub fn take(options: &mut Options) {
     if !options.then_put.is_empty() {
         put(&mut sim, &options.then_put);
         pass(&mut sim, options.then_wait);
-        options.away.into_iter().for_each(|days| go_away(&mut renderer, &mut sim, days));
-        settle(&mut renderer, &sim);
+        options.away.into_iter().for_each(|days| go_away(&mut viewer, &mut sim, days));
+        viewer.settle(&sim);
     }
     if let Some(fuel) = options.fuel {
         sim.fires.values_mut().for_each(|left| *left = fuel);
         sim.tick(&Input::default());
-        loop {
-            renderer.update(&sim);
-            if renderer.is_settled() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        viewer.settle(&sim);
     }
     if let Some(seconds) = options.pump {
         for _ in 0..(seconds / TICK) as u32 {
@@ -561,7 +604,7 @@ pub fn take(options: &mut Options) {
         }
         put(&mut sim, &options.pumped_put);
         pass(&mut sim, options.pumped_wait);
-        settle(&mut renderer, &sim);
+        viewer.settle(&sim);
     }
     if let Some(progress) = options.dig {
         while sim.hands.progress < progress {
@@ -569,24 +612,14 @@ pub fn take(options: &mut Options) {
             assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
         }
         // Cutting into a tree changes it.
-        settle(&mut renderer, &sim);
-    }
-    if let Some(seconds) = options.fell {
-        while sim.falling_trees.is_empty() {
-            sim.tick(&Input { dig: true, ..Default::default() });
-            assert!(sim.hands.progress > 0.0 || !sim.falling_trees.is_empty(), "there's no tree to fell");
-        }
-        for _ in 0..(seconds / TICK) as u32 {
-            sim.tick(&Input::default());
-        }
-        settle(&mut renderer, &sim);
+        viewer.settle(&sim);
     }
     if let Some(seconds) = options.asleep {
         sim.tick(&Input { use_held: true, ..Default::default() });
         while sim.sleep.as_ref().expect("the player can't sleep").time < seconds {
             sim.tick(&Input::default());
         }
-        renderer.update(&sim);
+        viewer.update(&sim);
     }
     // However long that took.
     if let Some(hour) = options.hour {
@@ -647,6 +680,28 @@ pub fn take(options: &mut Options) {
     for walker in &sim.walkers {
         println!("a frost walker is at {}", walker.pos);
     }
+    for (n, ([x, z, yaw, pitch], _, has)) in options.friends.iter().enumerate() {
+        let id = PlayerId(n as u64 + 1);
+        sim.join(id);
+        sim.as_player(id, |sim| {
+            let ground = sim.world.prepare(x.floor() as i32, z.floor() as i32);
+            sim.player = Player::at(glam::Vec3::new(*x, ground.y, *z));
+            sim.player.look(yaw.to_radians(), pitch.to_radians());
+            for &item in has {
+                let slot = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
+                sim.inventory.add(item, 1);
+                if item.worn_in().is_some() {
+                    sim.inventory.send_across(slot);
+                }
+            }
+        });
+    }
+    for (n, (_, input, _)) in options.friends.iter().enumerate() {
+        sim.as_player(PlayerId(n as u64 + 1), |sim| (0..FRIENDS_DO).for_each(|_| sim.tick(input)));
+    }
+    if !options.friends.is_empty() {
+        viewer.settle(&sim);
+    }
     if let Some(seconds) = options.eat {
         sim.vitals.food = 50.0;
         // One more, to press it.
@@ -685,6 +740,7 @@ pub fn take(options: &mut Options) {
         sim.player.pos = eye - glam::Vec3::Y * EYE_HEIGHT;
         sim.player.previous_pos = sim.player.pos;
     }
+    let renderer = &mut viewer.renderer;
     (renderer.thermal.on, renderer.stress.on) = (options.thermal, options.stress);
     renderer.flow.on = options.flow;
     renderer.flow.renew();
@@ -695,7 +751,7 @@ pub fn take(options: &mut Options) {
     } else {
         1
     } {
-        renderer.update(&sim);
+        viewer.update(&sim);
     }
     let lodges = sim.animals.ecology.lodges.all.iter().map(|l| (l.middle, l.out));
     let nearest = lodges.min_by_key(|l| l.0.distance_squared(sim.player.pos.as_ivec3()));
@@ -726,12 +782,15 @@ pub fn take(options: &mut Options) {
         if let Some(i) = options.edit_waypoint {
             map.edit(i);
         }
-        while !renderer.update_map(map, sim.time) {
+        map.bed = sim.bed();
+        while !viewer.renderer.update_map(map, sim.time) {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
+    viewer.update(&sim);
+    let Viewer { mut renderer, seen, .. } = viewer;
     let mut camera = Camera::of_player(
-        &sim,
+        &seen,
         renderer.lights(),
         renderer.settings.field_of_view(),
         1.0,
@@ -741,9 +800,9 @@ pub fn take(options: &mut Options) {
         // It isn't the player who's looking.
         camera.cold = Cold::default();
     }
-    let told = renderer.told();
+    let told = renderer.told(&seen);
     renderer.draw(&texture.create_view(&Default::default()), &camera, |size, view| {
-        options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&sim, screen, size, view, told))
+        options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&seen, screen, size, view, told))
     });
 
     develop(&options.file, &device, &queue, &texture);

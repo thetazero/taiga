@@ -7,7 +7,7 @@ use crate::mesh::{Lit, Vertex, add_box};
 use crate::models::Model;
 use crate::textures;
 use glam::{Quat, Vec3};
-use taiga_sim::{Block, Sim};
+use taiga_sim::{Block, Line, Sim};
 
 /// How far its tip is from where it's held, in blocks.
 pub const TIP: f32 = 1.35;
@@ -49,11 +49,17 @@ fn paint_string(out: &mut Vec<Vertex>, lit: Lit, a: Vec3, b: Vec3) {
     add_box(out, -half, half, textures::LINEN, lit, |p| (a + b) / 2.0 + turn * p);
 }
 
-/// The line that's out, `t` (0 to 1) of the way from the last tick to this one.
+/// The player's line, if it's out, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
+    let from = || hand::in_world(sim, eye, hand::rod_tip(sim, t), wider);
+    let line = sim.line.as_ref().filter(|_| sim.death.is_none());
+    line.map(|line| paint_line(sim, lights, line, from(), t)).unwrap_or_default()
+}
+
+/// A line that's out, from the tip of its rod.
+pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -> Vec<Vertex> {
     const PIECES: u32 = 10;
     let mut out = Vec::new();
-    let Some(line) = sim.line.as_ref().filter(|_| sim.death.is_none()) else { return out };
     let mut pos = line.previous_pos.lerp(line.pos, t);
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.3) };
@@ -71,7 +77,6 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, wider: f32, t: f32) -> Vec<V
         let scale = if line.caught { 0.6 } else { BLOCK };
         Model::of(item).paint(&mut out, lit, |p| pos - Vec3::Y * (0.2 + scale / 2.0) + p * scale);
     }
-    let from = hand::in_world(sim, eye, hand::rod_tip(sim, t), wider);
     let to = pos + turn * Vec3::Y * 0.3;
     // It's slack, unless something pulls at it.
     let slack = if line.floats && line.bitten.is_none() { (0.05 * from.distance(to)).min(0.35) } else { 0.0 };

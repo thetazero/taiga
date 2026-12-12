@@ -7,7 +7,7 @@ use std::sync::Arc;
 /// The most sounds at once. Any more aren't heard.
 const VOICES: usize = 48;
 /// More of them, for what goes on and on. Some are still fading out.
-const STEADY: usize = 2 * (FIRES + WATERS);
+const STEADY: usize = 2 * (FIRES + WATERS + GAPS);
 /// The most fires at once.
 pub const FIRES: usize = 4;
 /// How loud a fire is, and how far it can be heard.
@@ -15,6 +15,9 @@ const FIRE: (f32, f32) = (0.35, 16.0);
 /// The same for running water.
 pub const WATERS: usize = 6;
 const WATER: (f32, f32) = (0.25, 24.0);
+/// And for wind in gaps in walls.
+pub const GAPS: usize = 4;
+const GAP: (f32, f32) = (0.24, 14.0);
 /// Frames between changes to how things are heard.
 const BLOCK: usize = 64;
 
@@ -33,8 +36,10 @@ pub struct Play {
 pub struct Scene {
     pub ears: Vec3,
     pub yaw: f32,
-    /// 1 in a mild storm, and up to 2.
+    /// 1 in a mild storm, and up to 2, on average.
     pub wind: f32,
+    /// How hard it's blowing right now, 0 to 1, on the left and on the right.
+    pub gust: [f32; 2],
     /// Whether walls keep it out.
     pub indoors: bool,
     /// 0 to 1, and whether it's heard from under a roof.
@@ -43,10 +48,14 @@ pub struct Scene {
     /// Where they are, and how loud: up to 1, or more if bellows blow on them.
     pub fires: [Option<(IVec3, f32)>; FIRES],
     pub waters: [Option<(IVec3, f32)>; WATERS],
+    /// Gaps in walls that the wind blows through: where they are, how loud, and how fast it plays.
+    pub gaps: [Option<(IVec3, f32, f32)>; GAPS],
     /// How loud all of it is, 0 to 1.
     pub volume: f32,
 }
 
+// Scenes are big, but nothing is to be freed on the thread that plays sound.
+#[allow(clippy::large_enum_variant)]
 pub enum Message {
     Play(Play),
     Scene(Scene),
@@ -57,12 +66,16 @@ pub enum Message {
 enum Steady {
     Fire,
     Water,
+    Gap,
 }
 
 impl Scene {
-    fn steady(&self) -> impl Iterator<Item = (Steady, IVec3, f32)> {
-        let fires = self.fires.into_iter().flatten().map(|(p, loud)| (Steady::Fire, p, loud));
-        fires.chain(self.waters.into_iter().flatten().map(|(p, loud)| (Steady::Water, p, loud)))
+    fn steady(&self) -> impl Iterator<Item = (Steady, IVec3, f32, f32)> {
+        // A fire that's blown on roars and crackles faster.
+        let fires = self.fires.into_iter().flatten().map(|(p, loud)| (Steady::Fire, p, loud, loud.max(1.0).powf(0.3)));
+        let waters = self.waters.into_iter().flatten().map(|(p, loud)| (Steady::Water, p, loud, 1.0));
+        let gaps = self.gaps.into_iter().flatten().map(|(p, loud, pitch)| (Steady::Gap, p, loud, pitch));
+        fires.chain(waters).chain(gaps)
     }
 }
 
@@ -84,7 +97,9 @@ struct Voice {
     pitch: f32,
     /// How far along it is, in samples.
     position: f32,
-    /// The fire or water that it's of.
+    /// How much faster than that it plays now.
+    faster: f32,
+    /// The fire, water or gap that it's of.
     steady: Option<(Steady, IVec3)>,
     /// For each ear. Not known before it starts.
     gains: Option<[f32; 2]>,
@@ -102,23 +117,24 @@ impl Voice {
 
     /// Add it to a block of frames. Returns whether it goes on.
     fn mix(&mut self, scene: &Scene, rate: f32, out: &mut [[f32; 2]]) -> bool {
-        let loud = self.steady.map(|s| scene.steady().find(|o| (o.0, o.1) == s).map(|o| o.2));
+        let loud = self.steady.map(|s| scene.steady().find(|o| (o.0, o.1) == s).map(|o| (o.2, o.3)));
         let goes_on = loud != Some(None);
-        let target = hear(scene, self.at, self.loudness).map(|gain| gain * loud.map_or(1.0, |l| l.unwrap_or(0.0)));
+        let target =
+            hear(scene, self.at, self.loudness).map(|gain| gain * loud.map_or(1.0, |l| l.map_or(0.0, |l| l.0)));
         // These start softly.
         let mut gains = self.gains.unwrap_or(if self.steady.is_some() { [0.0; 2] } else { target });
         // Water that's farther than the rest comes and goes as the player walks.
-        let quick = if matches!(self.steady, Some((Steady::Water, _))) { 4.0 } else { 60.0 };
+        let quick = if matches!(self.steady, Some((Steady::Water | Steady::Gap, _))) { 4.0 } else { 60.0 };
         let blend = 1.0 - (-quick / rate).exp();
-        // A fire that's blown on roars and crackles faster.
-        let faster = loud.flatten().map_or(1.0, |loud| loud.max(1.0).powf(0.3));
+        let faster = loud.flatten().map_or(self.faster, |l| l.1);
         for frame in out {
             let x = self.sample();
             for ((out, gain), target) in frame.iter_mut().zip(&mut gains).zip(target) {
                 *gain += (target - *gain) * blend;
                 *out += x * *gain;
             }
-            self.position += self.pitch * faster * RATE / rate;
+            self.faster += (faster - self.faster) * blend;
+            self.position += self.pitch * self.faster * RATE / rate;
             if self.steady.is_some() {
                 self.position %= self.samples.len() as f32;
             }
@@ -136,10 +152,8 @@ struct Wind {
     strength: f32,
     /// How much of it walls keep out, 0 to 1.
     muffled: f32,
-    /// How hard it's gusting, and how hard it's about to, 0 to 1.
-    gust: f32,
-    next_gust: f32,
-    until_gust: f32,
+    /// How hard it's gusting, 0 to 1, for each ear.
+    gust: [f32; 2],
     /// Seconds.
     time: f32,
     /// For each ear.
@@ -154,9 +168,7 @@ impl Wind {
             random: Random::new(0x817D),
             strength: 0.0,
             muffled: 0.0,
-            gust: 0.5,
-            next_gust: 0.5,
-            until_gust: 0.0,
+            gust: [0.5; 2],
             time: 0.0,
             body: Default::default(),
             whistle: Default::default(),
@@ -167,36 +179,36 @@ impl Wind {
     fn mix(&mut self, scene: &Scene, rate: f32, out: &mut [[f32; 2]]) {
         let passed = out.len() as f32 / rate;
         self.time = (self.time + passed) % 1000.0;
-        self.until_gust -= passed;
-        if self.until_gust <= 0.0 {
-            self.until_gust = self.random.between(0.7, 3.5);
-            self.next_gust = self.random.between(0.0, 1.0);
-        }
         let towards = |seconds: f32| 1.0 - (-passed / seconds).exp();
-        self.gust += (self.next_gust - self.gust) * towards(1.2);
+        for (gust, to) in self.gust.iter_mut().zip(scene.gust) {
+            *gust += (to - *gust) * towards(0.3);
+        }
         self.strength += (scene.wind - self.strength) * towards(1.0);
         self.muffled += (f32::from(u8::from(scene.indoors)) - self.muffled) * towards(0.5);
-        let (strength, gust) = (self.strength, self.gust);
+        let strength = self.strength;
         let storm = ((strength - 0.4) / 0.6).clamp(0.0, 2.0);
         // It whistles around things, up and down.
         let sway = (self.time * 0.9).sin() * 40.0;
+        let gusts = self.gust;
         for side in 0..2 {
+            let gust = gusts[side];
             let apart = 1.0 + 0.04 * side as f32;
             self.body[side].tune(rate, (180.0 + 320.0 * gust * (0.4 + strength)) * apart, 0.7);
             self.whistle[side].tune(rate, (430.0 + 420.0 * gust + sway) * apart, 14.0);
             self.hiss[side].tune(rate, 3800.0, 0.7);
         }
-        let swell = 0.35 + 0.65 * gust;
-        let body = (0.22 + 1.0 * strength) * swell;
-        // The strongest storms never let up.
-        let gust = gust.max(0.6 * (strength - 1.0));
-        let whistle = 1.6 * storm * gust * gust;
-        let hiss = 0.14 * storm * swell;
         // Walls let the low part of it through the most.
         let through = |most: f32| 1.0 - (1.0 - most) * self.muffled;
-        let (body, whistle, hiss) = (body * through(0.4), whistle * through(0.25), hiss * through(0.0));
+        let gains = gusts.map(|gust| {
+            let swell = 0.35 + 0.65 * gust;
+            // The strongest storms never let up.
+            let howls = gust.max(0.6 * (strength - 1.0));
+            let body = (0.22 + 1.0 * strength) * swell * through(0.4);
+            (body, 1.6 * storm * howls * howls * through(0.25), 0.14 * storm * swell * through(0.0))
+        });
         for frame in out {
             for side in 0..2 {
+                let (body, whistle, hiss) = gains[side];
                 let x = self.random.next();
                 let [low, band, _] = self.body[side].split(x);
                 let high = self.hiss[side].split(x)[2];
@@ -247,6 +259,7 @@ pub struct Mixer {
     scene: Scene,
     fire: Arc<[f32]>,
     water: Arc<[f32]>,
+    gap: Arc<[f32]>,
     voices: Vec<Voice>,
     wind: Wind,
     rain: Rain,
@@ -258,7 +271,7 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    pub fn new(rate: f32, fire: Arc<[f32]>, water: Arc<[f32]>) -> Self {
+    pub fn new(rate: f32, fire: Arc<[f32]>, water: Arc<[f32]>, gap: Arc<[f32]>) -> Self {
         let scene = Scene::default();
         let voices = Vec::with_capacity(VOICES + STEADY);
         Self {
@@ -266,6 +279,7 @@ impl Mixer {
             scene,
             fire,
             water,
+            gap,
             voices,
             wind: Wind::new(),
             rain: Rain::new(),
@@ -284,19 +298,21 @@ impl Mixer {
                     loudness: (gain, reach),
                     pitch,
                     position: 0.0,
+                    faster: 1.0,
                     steady: None,
                     gains: None,
                 });
             }
             Message::Scene(scene) => {
                 self.scene = scene;
-                for (kind, p, _) in scene.steady() {
+                for (kind, p, _, faster) in scene.steady() {
                     if self.voices.iter().any(|v| v.steady == Some((kind, p))) {
                         continue;
                     }
                     let (samples, loudness) = match kind {
                         Steady::Fire => (self.fire.clone(), FIRE),
                         Steady::Water => (self.water.clone(), WATER),
+                        Steady::Gap => (self.gap.clone(), GAP),
                     };
                     // Each is somewhere else in the same recording.
                     let start = (p.x * 31 + p.z * 17).rem_euclid(97) as f32 / 97.0;
@@ -306,6 +322,7 @@ impl Mixer {
                         pitch: 1.0,
                         position: samples.len() as f32 * start,
                         samples,
+                        faster,
                         steady: Some((kind, p)),
                         gains: None,
                     });
@@ -347,17 +364,24 @@ mod tests {
         ears: Vec3::ZERO,
         yaw: 0.0,
         wind: 0.0,
+        gust: [0.5; 2],
         indoors: false,
         rain: 0.0,
         under_roof: false,
         fires: [None; FIRES],
         waters: [None; WATERS],
+        gaps: [None; GAPS],
         volume: 1.0,
     };
 
     /// How loud each ear hears a scene, once it has settled.
     fn loudness(scene: Scene) -> [f32; 2] {
-        let mut mixer = Mixer::new(48000.0, crate::sounds::fire().into(), crate::sounds::water().into());
+        let mut mixer = Mixer::new(
+            48000.0,
+            crate::sounds::fire().into(),
+            crate::sounds::water().into(),
+            crate::sounds::gap().into(),
+        );
         mixer.tell(Message::Scene(scene));
         (0..48000 * 4).for_each(|_| _ = mixer.frame());
         let mut sums = [0.0; 2];
@@ -419,7 +443,12 @@ mod tests {
         let [left, right] = loudness(Scene { fires, ..SCENE });
         let [calm, _] = loudness(SCENE);
         assert!(right > left && left > calm, "{left} {right} {calm}");
-        let mut mixer = Mixer::new(48000.0, crate::sounds::fire().into(), crate::sounds::water().into());
+        let mut mixer = Mixer::new(
+            48000.0,
+            crate::sounds::fire().into(),
+            crate::sounds::water().into(),
+            crate::sounds::gap().into(),
+        );
         for fires in [fires, [None; FIRES]] {
             mixer.tell(Message::Scene(Scene { fires, ..SCENE }));
             (0..48000).for_each(|_| _ = mixer.frame());
@@ -437,8 +466,24 @@ mod tests {
     }
 
     #[test]
+    fn gaps_whistle() {
+        let mut gaps = [None; GAPS];
+        gaps[0] = Some((IVec3::new(3, 0, 0), 1.0, 1.0));
+        let [left, right] = loudness(Scene { gaps, ..SCENE });
+        let [calm, _] = loudness(SCENE);
+        assert!(right > left && right > 1.2 * calm, "{left} {right} {calm}");
+    }
+
+    /// Gusts are heard from the side that they come from.
+    #[test]
+    fn gusts_are_heard() {
+        let [left, right] = loudness(Scene { wind: 1.0, gust: [1.0, 0.0], ..SCENE });
+        assert!(left > 1.5 * right, "{left} {right}");
+    }
+
+    #[test]
     fn sounds_end_and_menus_are_silent() {
-        let mut mixer = Mixer::new(44100.0, vec![0.0; 10].into(), vec![0.0; 10].into());
+        let mut mixer = Mixer::new(44100.0, vec![0.0; 10].into(), vec![0.0; 10].into(), vec![0.0; 10].into());
         mixer.tell(Message::Scene(SCENE));
         for _ in 0..1000 {
             let samples = vec![0.5; 1000].into();

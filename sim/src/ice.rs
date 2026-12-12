@@ -10,7 +10,7 @@ use crate::body::Body;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashMap;
-use crate::heat::{AIR_RESISTANCE, ICE_CONDUCTIVITY, SIDES, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
+use crate::heat::{AIR_RESISTANCE, Heat, ICE_CONDUCTIVITY, SIDES, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
 use crate::noise::noise_over;
 use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
@@ -128,6 +128,15 @@ impl Water {
         self.ice = self.ice.clamp(0.0, most);
     }
 
+    /// Take in heat from above, or lose it if that's less than 0.
+    fn soak(&mut self, heat: f32) {
+        if self.ice > 0.0 {
+            self.ice = (self.ice - heat / MELTING).clamp(0.0, self.ice.max(1.0));
+        } else {
+            self.top += heat / WATER_MASS;
+        }
+    }
+
     fn mix(&mut self, depth: i32, seconds: f32) {
         let below = WATER_MASS * ((depth.min(DEEPEST) - 1) as f32 + BED);
         let all = WATER_MASS + below;
@@ -226,13 +235,14 @@ impl World {
         }
     }
 
-    /// Water in a chunk freezes or thaws, by the air outdoors or in a room over it.
-    pub(crate) fn change_ice(&mut self, pos: ChunkPos, air: f32, seconds: f32) {
+    /// Water in a chunk freezes or thaws, by the air outdoors or in a room over it, and by the flames in sight of it.
+    pub(crate) fn change_ice(&mut self, pos: ChunkPos, air: f32, heat: &Heat, seconds: f32) {
         self.change_water(pos, |world, p, depth, mut water, snow| {
             let above = p + IVec3::Y;
             let room = world.air_over_water.get(&above).copied();
             let air = room.or_else(|| world.air_underground(above)).unwrap_or(air);
             water.pass(air, depth, snow, seconds);
+            water.soak(heat.caught(p) * seconds);
             water
         });
     }
@@ -458,12 +468,12 @@ fn surface_under(world: &World, body: &Body) -> Vec<IVec3> {
 }
 
 impl Sim {
-    /// The player falls through thin ice, and none forms around them. Nor is any left where sleds move through it.
+    /// Players fall through thin ice, and none forms around them. Nor is any left where sleds move through it.
     pub(crate) fn fall_through_ice(&mut self) {
         let moves = |s: &&Sled| s.falling > 1.0 || (s.pos - s.previous_pos).with_y(0.0) != Vec3::ZERO;
         let sleds = self.sleds.iter().filter(moves).map(Sled::body);
-        let bodies: Vec<_> =
-            sleds.chain((!self.player.seated && !self.player.aboard).then(|| self.player.body())).collect();
+        let players = self.those_up().map(|p| p.player).filter(|p| !p.seated && !p.aboard);
+        let bodies: Vec<_> = sleds.chain(players.map(Player::body)).collect();
         for body in bodies {
             let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
             for p in surface_under(&self.world, &body) {
@@ -477,13 +487,12 @@ impl Sim {
         }
     }
 
-    /// Ice that isn't thick creaks and then breaks under what the player carries, and under sleds. Call it after they
+    /// Ice that isn't thick creaks and then breaks under what players carry, and under sleds. Call it after they
     /// moved.
     pub(crate) fn strain_ice(&mut self) {
-        let Player { previous_pos, load, on_ground, .. } = self.player;
         let sleds = self.sleds.iter().filter(|s| s.on_ground).map(|s| (s.body(), s.previous_pos, s.load()));
-        let player = (on_ground && !self.player.aboard).then(|| (self.player.body(), previous_pos, load));
-        let resting: Vec<_> = sleds.chain(player).collect();
+        let players = self.those_up().map(|p| p.player).filter(|p| p.on_ground && !p.aboard);
+        let resting: Vec<_> = sleds.chain(players.map(|p| (p.body(), p.previous_pos, p.load))).collect();
         for (body, previous_pos, load) in resting {
             self.strain_under(&body, previous_pos, load);
         }
@@ -538,7 +547,8 @@ impl Sim {
             let seconds = self.time - until;
             heat += if seconds < AWAY {
                 let cold = self.temperature(p) < -0.05;
-                if cold { 0.0 } else { self.heat_into_ice(p, None).max(0.0) * seconds as f32 }
+                let into = || self.heat_into_ice(p, None) + self.heat.caught(p);
+                if cold { 0.0 } else { into().max(0.0) * seconds as f32 }
             } else {
                 let seed = self.world.seed();
                 let past = pasts.entry(until.to_bits()).or_insert_with(|| Past::since(seed, until, self.time));
@@ -609,15 +619,12 @@ impl Sim {
         SIDES.iter().map(from).sum()
     }
 
-    /// Rooms warm the water in them, and frost walkers freeze what's near them.
+    /// Rooms warm the water in them.
     pub(crate) fn warm_water(&mut self) {
         let rooms = self.heat.rooms().iter();
         let over = rooms.flat_map(|r| r.cells.iter().map(|&p| (p, r.temperature)));
         let world = &self.world;
-        let over = over
-            .filter(|(p, _)| world.at(p - IVec3::Y).is_some_and(Block::is_wet))
-            .chain(self.air_near_walkers())
-            .collect();
+        let over = over.filter(|(p, _)| world.at(p - IVec3::Y).is_some_and(Block::is_wet)).collect();
         self.world.air_over_water = over;
     }
 }

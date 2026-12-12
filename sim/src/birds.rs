@@ -10,6 +10,7 @@ use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
 use crate::{ChunkPos, Material, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 /// How far it flies, in blocks: the least and the most, and the same if it's scared.
@@ -76,6 +77,7 @@ pub(crate) struct Alarm {
     danger: Vec3,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Flight {
     pub to: Vec3,
     /// Whether it's after prey.
@@ -120,9 +122,9 @@ impl Kind {
 }
 
 impl World {
-    /// Whether a bird can't fly through a cell. It gets through the leaves of trees.
+    /// Whether a bird can't fly through a cell. It gets through leaves.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
-        self.at(p).is_none_or(|b| b.is_solid() && (!b.is_leaves() || self.is_placed(p)))
+        self.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves())
     }
 
     /// Whether something of this size, which is less than a block, flies straight from one point to another.
@@ -136,7 +138,7 @@ impl World {
         })
     }
 
-    /// Whether a bird sees something: leaves of trees don't keep it from that either.
+    /// Whether a bird sees something: leaves don't keep it from that either.
     fn bird_sees(&self, from: Vec3, to: Vec3) -> bool {
         let distance = from.distance(to);
         distance < SEES && !march(from, (to - from).normalize_or_zero(), distance).any(|s| self.stops_birds(s.pos))
@@ -156,7 +158,7 @@ impl World {
         let is_tree = self.block(x, on, z).is_some_and(|b| b.is_leaves() || b.is_log());
         let tall = on >= self.ground(x, z)? + ALOFT;
         let y = top as f32 + 1.0 + self.standing_height(x, top + 1, z);
-        (is_tree && tall && !self.is_placed(IVec3::new(x, on, z))).then(|| Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5))
+        (is_tree && tall).then(|| Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5))
     }
 
     /// The top of the loose snow in a column, if it's deep enough for a grouse to sleep in.
@@ -183,12 +185,12 @@ impl World {
         (deep >= UNDER && free).then(|| Vec3::new(x as f32 + 0.5, top, z as f32 + 0.5))
     }
 
-    /// The same, near a bird, and away from the player.
-    pub(crate) fn snow_bed_near(&self, pos: Vec3, player: Vec3, random: &mut Random) -> Option<Vec3> {
+    /// The same, near a bird, and away from players.
+    pub(crate) fn snow_bed_near(&self, pos: Vec3, players: &[Vec3], random: &mut Random) -> Option<Vec3> {
         (0..PLACES).find_map(|_| {
             let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
             let at = Vec2::new(pos.x, pos.z) + way * random.between(0.0, FLIES.1);
-            self.snow_bed(at).filter(|bed| bed.distance(player) > SHUNS)
+            self.snow_bed(at).filter(|bed| players.iter().all(|p| bed.distance(*p) > SHUNS))
         })
     }
 
@@ -332,11 +334,12 @@ impl Sim {
         if from.is_some() && self.ticks < bird.looked[Aim::Perch as usize] {
             return false;
         }
+        let player = self.nearest(bird.pos).player.pos;
         let random = &mut self.animals.random;
         let roost =
             if from.is_none() && bird.kind.is_raptor() { self.world.roost(bird.kind, bird.pos, random) } else { None };
         // An owl with no old trees around goes elsewhere.
-        let from = from.or_else(|| (roost.is_none() && bird.kind == Kind::Owl).then_some(self.player.pos));
+        let from = from.or_else(|| (roost.is_none() && bird.kind == Kind::Owl).then_some(player));
         let mut to = roost.or_else(|| self.world.landing(bird.pos, from, in_tree, random));
         if from.is_some() {
             to = to.or_else(|| self.world.landing(bird.pos, from, !in_tree, random));
@@ -399,7 +402,7 @@ impl Sim {
 
     /// Whether a bird that's tired would sleep under the snow now.
     pub(crate) fn sleeps_in_snow(&self, bird: &Animal) -> bool {
-        bird.kind == Kind::Grouse && self.weather().outdoors(bird.pos) < COLD
+        bird.kind == Kind::Grouse && self.feels(bird.pos + Vec3::Y * bird.size().1 / 2.0) < COLD
     }
 
     /// Go to sleep under the snow, if it's cold, and deep enough somewhere near. Returns whether it's busy with that.
@@ -419,7 +422,8 @@ impl Sim {
             bird.step(&self.world, Vec3::ZERO, false);
             return true;
         }
-        let Some(to) = self.world.snow_bed_near(bird.pos, self.player.pos, &mut self.animals.random) else {
+        let players = self.positions();
+        let Some(to) = self.world.snow_bed_near(bird.pos, &players, &mut self.animals.random) else {
             return false;
         };
         self.fly_to(bird, to, SITS.0, false)
@@ -549,7 +553,7 @@ impl Sim {
         }
     }
 
-    /// A jay screams if it sees one of `hunters`, the player, or one of `sitting`, which are birds of prey.
+    /// A jay screams if it sees one of `hunters`, a player, or one of `sitting`, which are birds of prey.
     pub(crate) fn keep_watch(&mut self, jay: &mut Animal, hunters: &[Vec3], sitting: &[Vec3]) {
         jay.until_scream = jay.until_scream.map(|t| t - TICK);
         if jay.asleep {
@@ -557,8 +561,8 @@ impl Sim {
         }
         let eye = jay.middle();
         let mut danger = None;
-        let player = [self.player.eye(1.0)];
-        for (i, calm) in [(2, sitting), (1, &player[..])] {
+        let players: Vec<_> = self.those_up().map(|p| p.player.eye(1.0)).collect();
+        for (i, calm) in [(2, sitting), (1, &players[..])] {
             if let Some(seen) = calm.iter().copied().find(|c| self.world.bird_sees(eye, *c)) {
                 if jay.until_scream[i] <= 0.0 {
                     danger = Some(seen);

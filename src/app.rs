@@ -5,17 +5,20 @@ use crate::book::Book;
 use crate::clicks::Button;
 use crate::hud;
 use crate::map::Map;
-use crate::menu::{Action, Menu, Page};
+use crate::menu::{self, Menu, Page};
 use crate::render::{Camera, Renderer};
-use crate::settings::{self, Settings};
-use crate::worlds::{self, Saver};
+use crate::settings::{self, Friends, Settings};
 use crate::{LOAD_RADIUS, SEED};
 use glam::Vec2;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use taiga_sim::{ChunkPos, HOTBAR, Input, Land, OFF_HAND, ON_CURSOR, Sim, TICK};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Instant;
+use taiga_sim::news::{Answer, Question};
+use taiga_sim::server::Start;
+use taiga_sim::worlds;
+use taiga_sim::{Action, Client, HOTBAR, Input, Land, Move, OFF_HAND, ON_CURSOR, Sim};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -26,10 +29,6 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 /// Radians per unit of mouse movement, unless it's set to more or less.
 const MOUSE_SENSITIVITY: f32 = 0.0022;
 
-const SAVE_INTERVAL: Duration = Duration::from_secs(60);
-/// How much faster time goes by while the player sleeps, and how long that may keep a frame, at most.
-const SLEEP_SPEED: usize = 40;
-const SLEEP_FRAME: Duration = Duration::from_millis(12);
 /// How many pixels a touchpad scrolls for one step.
 const SCROLL_STEP: f32 = 40.0;
 /// How fast the view behind the main menu turns, in radians per second.
@@ -42,8 +41,10 @@ pub fn run() {
     let mut app = App {
         settings,
         saved_settings: settings,
-        sim: Sim::new(SEED, LOAD_RADIUS),
-        saver: None,
+        friends: Friends::load(Path::new(settings::FRIENDS_FILE)),
+        joining: None,
+        client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS).expect("couldn't start a world"),
+        is_playing: false,
         audio: Audio::new(),
         screen: None,
         keys: HashSet::new(),
@@ -54,9 +55,7 @@ pub fn run() {
         mode: hud::Screen::Menu(Menu::new(Page::Main, settings)),
         book: Book::default(),
         cursor: Vec2::ZERO,
-        last_save: Instant::now(),
         last_frame: Instant::now(),
-        unsimulated: 0.0,
     };
     event_loop.run_app(&mut app).expect("the window failed");
 }
@@ -90,10 +89,13 @@ struct App {
     settings: Settings,
     /// As they are in the file.
     saved_settings: Settings,
+    friends: Friends,
+    /// The friend's world that the player is about to be in, once it's there, if they're joining one.
+    joining: Option<Receiver<Result<Client, String>>>,
     /// What's being played, or just the view behind the main menu.
-    sim: Sim,
-    /// Saves what's being played.
-    saver: Option<Saver>,
+    client: Client,
+    /// Whether it's the former, which is saved.
+    is_playing: bool,
     audio: Audio,
     screen: Option<Screen>,
     keys: HashSet<KeyCode>,
@@ -103,15 +105,12 @@ struct App {
     mode: hud::Screen,
     /// As it was left when the inventory was closed.
     book: Book,
-    last_save: Instant,
     /// Where the mouse is, in pixels.
     cursor: Vec2,
     mouse_captured: bool,
     /// How far the mouse wheel has turned since the last whole step.
     scrolled: f32,
     last_frame: Instant,
-    /// Seconds that have passed but haven't been simulated yet.
-    unsimulated: f32,
 }
 
 impl Screen {
@@ -146,9 +145,25 @@ impl Screen {
         }
     }
 
-    fn draw(&mut self, sim: &Sim, mode: &mut hud::Screen, t: f32) {
+    fn draw(&mut self, client: &mut Client, mode: &mut hud::Screen, audio: &mut Audio) {
         use wgpu::CurrentSurfaceTexture as Frame;
-        self.renderer.update(sim);
+        self.renderer.update(client);
+        for answer in client.answers() {
+            if let (Answer::Bed(bed), hud::Screen::Map(map)) = (&answer, &mut *mode) {
+                map.bed = *bed;
+            }
+            self.renderer.learn(&answer);
+            audio.learn(&answer, client);
+        }
+        if client.is_answered() {
+            let mut questions = self.renderer.ask(client);
+            if matches!(mode, hud::Screen::Map(_)) {
+                questions.push(Question::Bed);
+            }
+            questions.extend(audio.ask());
+            client.ask(questions);
+        }
+        let sim: &Sim = client;
         let frame = match self.surface.get_current_texture() {
             Frame::Success(frame) | Frame::Suboptimal(frame) => frame,
             Frame::Outdated | Frame::Lost => return self.resize(self.config.width, self.config.height),
@@ -167,10 +182,10 @@ impl Screen {
             sim,
             self.renderer.lights(),
             self.renderer.settings.field_of_view(),
-            t,
+            client.between(),
             mode.is_in_world(),
         );
-        let told = self.renderer.told();
+        let told = self.renderer.told(sim);
         self.renderer.draw(&view, &camera, |size, view| hud::paint(sim, mode, size, view, told));
         self.window.pre_present_notify();
         self.renderer.queue().present(frame);
@@ -199,8 +214,7 @@ impl App {
         if let hud::Screen::Inventory(open) = std::mem::replace(&mut self.mode, mode) {
             self.book = open.book;
             self.book.close();
-            self.sim.clear_cursor();
-            self.sim.open_chest = None;
+            self.client.act(Action::CloseInventory);
         }
     }
 
@@ -220,7 +234,23 @@ impl App {
     fn show(&mut self, page: Page, error: Option<String>) {
         let mut menu = Menu::new(page, self.settings);
         menu.error = error;
+        menu.address = self.friends.address.clone();
+        self.joining = None;
+        self.tell_menu(&mut menu);
         self.set_mode(hud::Screen::Menu(menu));
+    }
+
+    /// Who's here may change while it's open.
+    fn tell_menu(&self, menu: &mut Menu) {
+        (menu.is_guest, menu.is_alone) = (self.client.is_guest(), self.client.is_alone());
+        menu.is_joining = self.joining.is_some();
+        match self.client.opened() {
+            Some(Ok(address)) => menu.opened = Some(address.clone()),
+            Some(Err(error)) if menu.page() == Page::Paused && menu.error.is_none() => {
+                menu.error = Some(format!("Friends can't join: {error}"));
+            }
+            _ => {}
+        }
     }
 
     /// Do what's set in the menu.
@@ -245,55 +275,106 @@ impl App {
         Some(error)
     }
 
-    fn act(&mut self, action: Action, event_loop: &ActiveEventLoop) {
+    fn act(&mut self, action: menu::Action, event_loop: &ActiveEventLoop) {
         match action {
-            Action::Show(page) => {
+            menu::Action::Show(page) => {
                 let error = self.save_settings();
                 self.show(page, error);
             }
-            Action::Slide(_) | Action::Seed => {}
-            Action::Reseed => {
+            menu::Action::Slide(_) | menu::Action::Seed | menu::Action::Address | menu::Action::Opened => {}
+            menu::Action::Reseed => {
                 if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
                     globe.reseed(worlds::new_seed());
                 }
             }
-            Action::Create(seed) => {
+            menu::Action::Create(seed) => {
                 let file = worlds::unused(Path::new(worlds::FOLDER));
-                self.enter(Sim::new(seed, LOAD_RADIUS), Saver::new(file, None));
+                if let Err(error) = self.start(Start::New(file, seed)) {
+                    self.show(Page::New, Some(error));
+                    return;
+                }
                 // It's a saved world from the start. If it can't be, better to know before playing it.
                 if let Err(error) = self.finish_saving() {
                     self.pause();
                     self.show(Page::Paused, Some(error));
                 }
             }
-            Action::Load(file) => match worlds::open(&file, LOAD_RADIUS) {
-                Ok((sim, saver)) => self.enter(sim, saver),
-                Err(error) => self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display()))),
-            },
-            Action::Resume => self.play(),
-            Action::Leave => match self.finish_saving() {
-                Ok(()) => {
-                    self.saver = None;
-                    if let Some(screen) = &mut self.screen {
-                        screen.renderer.see_plainly();
-                    }
-                    self.show(Page::Main, None);
+            menu::Action::Load(file) => {
+                if let Err(error) = self.start(Start::Load(file.clone())) {
+                    self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display())));
                 }
+            }
+            menu::Action::Join => self.join(),
+            menu::Action::Open => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.error = None;
+                }
+                self.client.open();
+            }
+            menu::Action::Resume => self.play(),
+            menu::Action::Leave => match self.client.leave().map_err(couldnt_save) {
+                Ok(()) => self.stop_playing(None),
                 Err(error) => self.show(Page::Paused, Some(error)),
             },
-            Action::Quit => event_loop.exit(),
+            menu::Action::Quit => event_loop.exit(),
         }
     }
 
-    /// Start playing a world.
-    fn enter(&mut self, sim: Sim, saver: Saver) {
-        self.sim = sim;
-        self.saver = Some(saver);
-        self.last_save = Instant::now();
-        self.unsimulated = 0.0;
+    /// Go to the main menu, and say what went wrong, if something did.
+    fn stop_playing(&mut self, error: Option<String>) {
+        self.is_playing = false;
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.see_plainly();
+        }
+        self.show(Page::Main, error);
+    }
+
+    /// Go to the world of the friend whose address is in the menu. That takes a while, and goes on in the background.
+    fn join(&mut self) {
+        let hud::Screen::Menu(menu) = &mut self.mode else { return };
+        if menu.is_joining || menu.address.is_empty() {
+            return;
+        }
+        (menu.is_joining, menu.error) = (true, None);
+        self.friends.address = menu.address.clone();
+        if let Err(error) = self.friends.save(Path::new(settings::FRIENDS_FILE)) {
+            // They'd be someone else the next time, so it's better not to go.
+            (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
+            return;
+        }
+        let (joined, joining) = channel();
+        let Friends { player, address } = self.friends.clone();
+        std::thread::spawn(move || drop(joined.send(Client::join(&address, player))));
+        self.joining = Some(joining);
+    }
+
+    /// See how that's going, and whether whoever's world it is is still there.
+    fn watch_friends(&mut self) {
+        match self.joining.as_ref().map(Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => {}
+            Some(Ok(Ok(client))) => self.enter(client),
+            Some(Ok(Err(error))) => self.show(Page::Join, Some(format!("Couldn't join: {error}"))),
+            Some(Err(TryRecvError::Disconnected)) => self.show(Page::Join, Some("Couldn't join".into())),
+        }
+        if self.is_playing && self.client.is_lost() {
+            let _ = self.client.leave();
+            self.stop_playing(Some("The connection to that world was lost".into()));
+        }
+    }
+
+    /// Start a world here, if it can be, and play it.
+    fn start(&mut self, world: Start) -> Result<(), String> {
+        self.enter(Client::start(world, LOAD_RADIUS)?);
+        Ok(())
+    }
+
+    fn enter(&mut self, client: Client) {
+        self.client = client;
+        self.joining = None;
+        self.is_playing = true;
         self.last_frame = Instant::now();
         if let Some(screen) = &mut self.screen {
-            screen.renderer.change_world(&self.sim.world.land);
+            screen.renderer.change_world(&self.client.world.land);
         }
         self.play();
     }
@@ -304,7 +385,7 @@ impl App {
 
     /// Stop what the player is doing, for what's opened over it. Returns where the cursor is now: in the middle.
     fn let_go(&mut self) -> Vec2 {
-        self.sim.hands.lower();
+        self.client.act(Action::LowerHands);
         // Or they'd still be held down afterwards.
         self.keys.clear();
         self.buttons.clear();
@@ -318,38 +399,35 @@ impl App {
     fn open_inventory(&mut self) {
         let cursor = self.let_go();
         let book = std::mem::take(&mut self.book);
-        let chest = self.sim.open_chest.is_some();
+        let chest = self.client.open_chest.is_some();
         self.set_mode(hud::Screen::Inventory(hud::Open { book, cursor, chest, ..Default::default() }));
     }
 
     fn open_map(&mut self) {
         let cursor = self.let_go();
-        self.set_mode(hud::Screen::Map(Map::new(self.sim.player.pos, cursor)));
+        self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos, cursor)));
     }
 
     fn layout(&self) -> Option<hud::Layout> {
         let layout = self.screen.as_ref().map(|s| hud::Layout::new((s.config.width, s.config.height)))?;
-        Some(hud::Layout { chest: self.sim.open_chest.is_some(), ..layout })
+        Some(hud::Layout { chest: self.client.open_chest.is_some(), ..layout })
     }
 
     /// Save what's being played, if anything is. That goes on in the background.
     fn save(&mut self) {
-        self.last_save = Instant::now();
-        if let Some(saver) = &mut self.saver {
-            saver.start(&mut self.sim);
+        if self.is_playing {
+            self.client.save();
         }
     }
 
     /// The same, but wait for it.
     fn finish_saving(&mut self) -> Result<(), String> {
-        let Some(saver) = &mut self.saver else { return Ok(()) };
-        saver.finish(&mut self.sim).map_err(couldnt_save)
+        if self.is_playing { self.client.finish_saving().map_err(couldnt_save) } else { Ok(()) }
     }
 
     /// See how saving in the background is going.
     fn watch_saving(&mut self) {
-        let saved = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim));
-        let Some(Err(error)) = saved else { return };
+        let Some(error) = self.client.take_save_error() else { return };
         let error = couldnt_save(error);
         // Otherwise, pausing or leaving will say so.
         if let hud::Screen::Menu(menu) = &mut self.mode
@@ -378,7 +456,7 @@ impl App {
                 // There's another world under the cursor now.
                 self.point();
             }
-            hud::Screen::Playing => self.sim.inventory.scroll(by),
+            hud::Screen::Playing => self.client.act(Action::Move(Move::Scroll(by))),
         }
     }
 
@@ -395,12 +473,15 @@ impl App {
             if !map.is_editing() || !event.state.is_pressed() {
                 return false;
             }
-            match &event.logical_key {
-                Key::Named(NamedKey::Backspace) => map.erase(&mut self.sim),
-                Key::Named(NamedKey::Enter | NamedKey::Escape) => map.stop_editing(),
-                _ => return event.text.as_ref().is_some_and(|text| map.type_in(&mut self.sim, text)),
-            }
-            return true;
+            let action = match &event.logical_key {
+                Key::Named(NamedKey::Backspace) => map.erase(&self.client),
+                Key::Named(NamedKey::Enter | NamedKey::Escape) => {
+                    map.stop_editing();
+                    return true;
+                }
+                _ => event.text.as_ref().and_then(|text| map.type_in(&self.client, text)),
+            };
+            return action.map(|action| self.client.act(action)).is_some();
         }
         let hud::Screen::Inventory(open) = &mut self.mode else { return false };
         if !open.book.is_typing() || !event.state.is_pressed() {
@@ -429,7 +510,7 @@ impl App {
             hud::Screen::Inventory(open) => {
                 open.cursor = to;
                 if let Some(layout) = layout {
-                    self.sim.with_chest(|sim| open.clicks.drag_to(&sim.inventory, layout.slot_at(to)));
+                    open.clicks.drag_to(&self.client.inventory_and_chest(), layout.slot_at(to));
                 }
             }
             hud::Screen::Map(map) => {
@@ -449,59 +530,62 @@ impl App {
         if !pressed {
             // Clicking outside throws what the cursor holds: all of it, or with the right button, one.
             if open.clicks.is_idle(button) && layout.is_outside(open.cursor) {
-                self.sim.throw_from(ON_CURSOR, button == Button::Left);
+                self.client.act(Action::ThrowFrom { slot: ON_CURSOR, all: button == Button::Left });
             }
-            return self.sim.with_chest(|sim| open.clicks.release(&mut sim.inventory, button, slot));
+            let step = open.clicks.release(button, slot);
+            step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
+            return;
         }
-        let was_empty = self.sim.inventory.on_cursor().is_none();
+        let was_empty = self.client.inventory.on_cursor().is_none();
         let shift = self.modifiers.shift_key();
-        self.sim.with_chest(|sim| open.clicks.press(&mut sim.inventory, button, slot, shift, Instant::now()));
+        let step = open.clicks.press(&self.client.inventory_and_chest(), button, slot, shift, Instant::now());
+        step.into_iter().for_each(|step| self.client.act(Action::Move(step)));
         if was_empty
             && !layout.chest
             && button == Button::Left
             && let Some(recipe) = open.book.click(&layout, open.cursor)
         {
-            if shift {
-                self.sim.inventory.craft_all(recipe);
-            } else {
-                self.sim.inventory.craft(recipe);
-            }
+            self.client.act(Action::Move(Move::Craft { recipe, all: shift }));
         }
     }
 
     fn click_map(&mut self, pressed: bool) {
         let layout = self.layout();
         let (hud::Screen::Map(map), Some(layout)) = (&mut self.mode, layout) else { return };
-        if pressed {
-            if !map.press_editor(&layout, &mut self.sim) {
+        let action = if pressed {
+            map.press_editor(&layout, &self.client).unwrap_or_else(|| {
                 map.press();
-            }
+                None
+            })
         } else if map.release() {
-            map.mark(&layout, &mut self.sim);
-        }
+            map.mark(&layout, &self.client)
+        } else {
+            None
+        };
+        action.into_iter().for_each(|action| self.client.act(action));
     }
 
     /// The slot that's pointed at in the open inventory, if the cursor holds nothing.
     fn pointed_at(&self) -> Option<usize> {
         let hud::Screen::Inventory(open) = &self.mode else { return None };
-        self.layout()?.slot_at(open.cursor).filter(|_| self.sim.inventory.on_cursor().is_none())
+        self.layout()?.slot_at(open.cursor).filter(|_| self.client.inventory.on_cursor().is_none())
     }
 
     /// One of the keys 1 to 0: take that in hand, or exchange what's pointed at in the inventory with it.
     fn digit(&mut self, i: usize) {
         if let Some(from) = self.pointed_at() {
-            self.sim.with_chest(|sim| sim.inventory.swap(from, i));
-        } else if self.sim.inventory.on_cursor().is_none() {
-            self.sim.inventory.select(i);
+            self.client.act(Action::Move(Move::Swap(from, i)));
+        } else if self.client.inventory.on_cursor().is_none() {
+            self.client.act(Action::Move(Move::Select(i)));
         }
     }
 
     /// Exchange what's in the two hands, or with the inventory open, put what's pointed at in the off-hand.
     fn swap_hands(&mut self) {
         if let Some(from) = self.pointed_at() {
-            self.sim.with_chest(|sim| sim.inventory.swap(from, OFF_HAND));
+            self.client.act(Action::Move(Move::Swap(from, OFF_HAND)));
         } else if matches!(self.mode, hud::Screen::Playing) {
-            self.sim.inventory.swap_hands();
+            self.client.act(Action::Move(Move::SwapHands));
         }
     }
 
@@ -509,9 +593,9 @@ impl App {
     fn throw(&mut self) {
         let all = self.modifiers.control_key();
         if let Some(slot) = self.pointed_at() {
-            self.sim.with_chest(|sim| sim.throw_from(slot, all));
+            self.client.act(Action::ThrowFrom { slot, all });
         } else if matches!(self.mode, hud::Screen::Playing) {
-            self.sim.throw(all);
+            self.client.act(Action::Throw { all });
         }
     }
 
@@ -538,7 +622,7 @@ impl App {
             hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(Button::Left, pressed),
             hud::Screen::Inventory(_) if button == MouseButton::Right => self.click_inventory(Button::Right, pressed),
             hud::Screen::Map(_) if button == MouseButton::Left => self.click_map(pressed),
-            hud::Screen::Playing if pressed && button == MouseButton::Middle => self.sim.pick_block(),
+            hud::Screen::Playing if pressed && button == MouseButton::Middle => self.client.act(Action::PickBlock),
             hud::Screen::Playing if pressed => {
                 self.buttons.insert(button);
             }
@@ -565,63 +649,48 @@ impl App {
     fn frame(&mut self) {
         let in_menu = matches!(self.mode, hud::Screen::Menu(_));
         let is_open = matches!(self.mode, hud::Screen::Inventory(_) | hud::Screen::Map(_));
-        if (self.sim.death.is_some() || self.sim.won) && is_open {
+        if (self.client.death.is_some() || self.client.won) && is_open {
             self.play();
         }
         let now = Instant::now();
         // After a long stall, pick up from where it was instead of catching up.
         let passed = (now - self.last_frame).as_secs_f32().min(0.1);
-        self.unsimulated += passed;
-        if self.saver.is_none() {
-            self.sim.player.look(passed * MENU_TURN, 0.0);
+        if !self.is_playing {
+            self.client.act(Action::Look { right: passed * MENU_TURN, up: 0.0 });
         }
         if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
             globe.pass(passed);
         }
         self.last_frame = now;
         let input = self.input();
-        while self.unsimulated >= TICK {
-            self.unsimulated -= TICK;
-            if in_menu {
-                self.sim.hold_still();
-                self.sim.world.stream(ChunkPos::containing(self.sim.player.pos));
-            } else {
-                self.sim.tick(&input);
-                self.audio.play(&self.sim);
-                for _ in 1..SLEEP_SPEED {
-                    if self.sim.sleep.is_none() || now.elapsed() > SLEEP_FRAME {
-                        break;
-                    }
-                    self.sim.tick(&input);
-                    // Asleep, it would all be heard at once.
-                    if self.sim.sleep.is_none() {
-                        self.audio.play(&self.sim);
-                    }
-                }
-            }
+        self.client.frame(input, in_menu, passed, |sim| self.audio.play(sim));
+        self.watch_friends();
+        let mut mode = std::mem::replace(&mut self.mode, hud::Screen::Playing);
+        if let hud::Screen::Menu(menu) = &mut mode {
+            self.tell_menu(menu);
         }
+        self.mode = mode;
         // The player opened a chest, or it's gone.
         match &self.mode {
-            hud::Screen::Playing if self.sim.open_chest.is_some() => self.open_inventory(),
-            hud::Screen::Inventory(open) if open.chest && self.sim.open_chest.is_none() => self.play(),
+            hud::Screen::Playing if self.client.open_chest.is_some() => self.open_inventory(),
+            hud::Screen::Inventory(open) if open.chest && self.client.open_chest.is_none() => self.play(),
             _ => {}
         }
-        self.audio.update(&self.sim, if in_menu { 0.0 } else { self.settings.volume() });
+        // With others, the world goes on behind the menu.
+        let is_heard = self.is_playing && (!in_menu || !self.client.is_alone());
+        self.audio.update(&self.client, if is_heard { self.settings.volume() } else { 0.0 });
         self.watch_saving();
-        if !in_menu && self.last_save.elapsed() > SAVE_INTERVAL {
-            self.save();
-        }
         let layout = self.layout();
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {
-            open.book.update(&self.sim.inventory, &layout, open.cursor);
+            open.book.update(&self.client.inventory, &layout, open.cursor);
         }
         if let Some(screen) = &mut self.screen {
             if let hud::Screen::Map(map) = &mut self.mode {
-                screen.renderer.update_map(map, self.sim.time);
-            } else if self.saver.is_some() {
-                screen.renderer.prepare_map(self.sim.player.pos, self.sim.time);
+                screen.renderer.update_map(map, self.client.time);
+            } else if self.is_playing {
+                screen.renderer.prepare_map(self.client.player.pos, self.client.time);
             }
-            screen.draw(&self.sim, &mut self.mode, self.unsimulated / TICK);
+            screen.draw(&mut self.client, &mut self.mode, &mut self.audio);
             screen.window.request_redraw();
         }
     }
@@ -687,7 +756,7 @@ impl App {
         ];
         let open = matches!(self.mode, hud::Screen::Inventory(_));
         let on_map = matches!(self.mode, hud::Screen::Map(_));
-        let can_open = self.sim.death.is_none() && !self.sim.won && self.sim.sleep.is_none();
+        let can_open = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
         match key {
             KeyCode::Escape | KeyCode::KeyM if on_map => self.play(),
             // The rest would be unseen.
@@ -695,8 +764,8 @@ impl App {
             KeyCode::KeyM if !open && can_open => self.open_map(),
             KeyCode::Escape | KeyCode::KeyE if open => self.play(),
             KeyCode::Escape => self.pause(),
-            KeyCode::Enter | KeyCode::NumpadEnter if self.sim.death.is_some() => self.sim.respawn(),
-            KeyCode::Enter | KeyCode::NumpadEnter if self.sim.won => self.sim.carry_on(),
+            KeyCode::Enter | KeyCode::NumpadEnter if self.client.death.is_some() => self.client.act(Action::Respawn),
+            KeyCode::Enter | KeyCode::NumpadEnter if self.client.won => self.client.act(Action::CarryOn),
             KeyCode::KeyT => {
                 if let Some(Screen { renderer, .. }) = &mut self.screen {
                     let on = !renderer.thermal.on;
@@ -735,7 +804,7 @@ impl App {
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.screen.is_none() {
-            self.screen = Some(Screen::open(event_loop, &self.sim.world.land));
+            self.screen = Some(Screen::open(event_loop, &self.client.world.land));
             self.apply_settings();
             self.capture_mouse(false);
             self.last_frame = Instant::now();
@@ -790,11 +859,11 @@ impl ApplicationHandler for App {
         if let DeviceEvent::MouseMotion { delta: (x, y) } = event
             && self.mouse_captured
             && matches!(self.mode, hud::Screen::Playing)
-            && self.sim.death.is_none()
-            && self.sim.sleep.is_none()
+            && self.client.death.is_none()
+            && self.client.sleep.is_none()
         {
             let turn = MOUSE_SENSITIVITY * self.settings.mouse();
-            self.sim.player.look(x as f32 * turn, -y as f32 * turn);
+            self.client.act(Action::Look { right: x as f32 * turn, up: -y as f32 * turn });
         }
     }
 }
