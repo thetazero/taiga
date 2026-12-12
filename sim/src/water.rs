@@ -36,13 +36,14 @@ pub const PART: f32 = 0.5;
 const GRAVITY: f32 = 9.0;
 const DRAG: f32 = 0.03;
 const THICK: f32 = 0.01;
-/// What does instead where it comes up out of a big lake on its own momentum, so that it doesn't slosh over the edge of
-/// what it fills.
-const SLOSH: f32 = 2.0;
-/// And anywhere else that it goes uphill on its momentum, so that waves die down.
+/// What does too where it goes uphill on its momentum, so that waves die down.
 const CALMS: f32 = 0.6;
 /// The more, the slower it has to be for that.
 const CALM_AT: f32 = 20.0;
+/// How much water resists gathering in one place and leaving another, as it does in waves, in square blocks per second.
+/// So those a few blocks long are gone in about a second, but rivers aren't held back. With more than about 3, rivers
+/// would waver.
+const RESISTS: f32 = 2.0;
 /// Past this, deep water doesn't move any faster for being deeper, in blocks.
 const DEEP: f32 = 6.0;
 /// How much higher water that fills a space to the ceiling stands, for each block more that's pressed into it.
@@ -121,6 +122,8 @@ pub(crate) struct Pool {
     white: f32,
     /// What leaves it, in this step.
     leaves: f32,
+    /// How fast water comes in from all sides, less how fast it leaves, in blocks per second.
+    gathers: f32,
 }
 
 impl Pool {
@@ -307,6 +310,7 @@ impl Flow {
                 through: 0.0,
                 white: 0.0,
                 leaves: 0.0,
+                gathers: 0.0,
             };
             removed.push(std::mem::replace(&mut self.pools[i as usize], gone));
             self.unused_pools.push(i);
@@ -317,6 +321,14 @@ impl Flow {
     /// Move water for a step.
     fn step(&mut self) {
         let Self { pools, links, .. } = self;
+        for link in links.iter().filter(|l| l.ends[0] != NONE) {
+            pools[link.ends[0] as usize].gathers -= link.speed;
+            pools[link.ends[1] as usize].gathers += link.speed;
+        }
+        // Others take any, without rising.
+        for pool in pools.iter_mut().filter(|p| p.kind != Kind::Free) {
+            pool.gathers = 0.0;
+        }
         for link in links.iter_mut().filter(|l| l.ends[0] != NONE) {
             let [a, b] = link.ends.map(|i| &pools[i as usize]);
             let levels = [a.level(), b.level()].map(|level| level.max(link.bottom));
@@ -337,13 +349,19 @@ impl Flow {
                 continue;
             }
             let uphill = speed * (levels[0] - levels[1]) < 0.0;
-            let thick = match from.kind {
-                Kind::Lake if uphill => SLOSH,
-                // Where it's as calm as in a pond: it rushes on over bumps in a river.
-                _ if uphill => CALMS * (1.0 - CALM_AT * speed * speed / (GRAVITY * depth)).max(0.0) + THICK,
-                _ => THICK,
-            };
+            // A big lake stands still, so no wave comes out of it.
+            if uphill && from.kind == Kind::Lake {
+                link.speed = 0.0;
+                continue;
+            }
+            // Where it's as calm as in a pond: it rushes on over bumps in a river.
+            let calms = CALMS * (1.0 - CALM_AT * speed * speed / (GRAVITY * depth)).max(0.0);
+            let thick = if uphill { calms + THICK } else { THICK };
             let speed = speed / (1.0 + STEP * (thick + DRAG * speed.abs() / depth));
+            // What this link itself adds is as of now, not of a step ago, or it'd overshoot.
+            let free = [a, b].iter().filter(|p| p.kind == Kind::Free).count() as f32;
+            let others = a.gathers - b.gathers + free * link.speed;
+            let speed = (speed + STEP * RESISTS * others) / (1.0 + STEP * RESISTS * free);
             let depth = depth.min(DEEP);
             // As fast as waves go, like water that runs over an edge.
             let most = (GRAVITY * depth).sqrt();
@@ -384,7 +402,7 @@ impl Flow {
             }
         }
         for pool in pools.iter_mut() {
-            pool.leaves = 0.0;
+            (pool.leaves, pool.gathers) = (0.0, 0.0);
             if pool.kind == Kind::Free && pool.water < SEEN && pool.through < 0.004 {
                 pool.water = (pool.water - SOAKS * STEP).max(0.0);
             }
@@ -798,6 +816,7 @@ impl World {
                 through: 0.0,
                 white: 0.0,
                 leaves: 0.0,
+                gathers: 0.0,
             });
             flow.link(i);
         }
@@ -854,6 +873,7 @@ impl World {
                     self.set_fill(IVec3::new(p.x, y, p.z), None);
                     self.set(IVec3::new(p.x, y, p.z), Block::Air);
                 }
+                self.show(pool);
             }
         }
         for &i in &here {
