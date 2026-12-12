@@ -195,6 +195,7 @@ enum Layer {
     Hive,
     Comb,
     Honey,
+    Molten,
 }
 
 use Layer::*;
@@ -217,7 +218,7 @@ pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 186] = [
+const LAYERS: [Layer; 187] = [
     Water,
     Stone,
     Gravel,
@@ -404,6 +405,7 @@ const LAYERS: [Layer; 186] = [
     Hive,
     Comb,
     Honey,
+    Molten,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -470,6 +472,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Fence | Block::Gate | Block::OpenGate => Planks,
         Block::Crate | Block::Rack | Block::Chest => Planks,
+        Block::Cast => Clay,
         _ if block.is_cut() => Planks,
         _ if block.is_door() => Door,
         _ if block.bed().is_some() => Blanket,
@@ -558,6 +561,8 @@ pub fn snowy_grass(above: Block) -> u8 {
 /// The textures that glow, one after the other.
 pub const EMBERS: u8 = Embers as u8;
 pub const COALS: u8 = Coals as u8;
+/// Metal, which glows too.
+pub const MOLTEN: u8 = Molten as u8;
 /// Burnt wood.
 pub const CHAR: u8 = Char as u8;
 
@@ -1379,6 +1384,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             f if f < 0.25 => [120, 28, 10],
             f if f < 0.45 => [66, 20, 12],
             _ => rough([34, 25, 23], 0.3),
+        },
+        Molten => match fine {
+            f if f < 0.2 => [255, 206, 96],
+            f if f < 0.65 => [255, 158, 44],
+            _ => [246, 122, 28],
         },
         Linen => rough([214, 204, 178], 0.05),
         Blanket => {

@@ -34,6 +34,7 @@ mod rain;
 mod render;
 mod screenshot;
 mod settings;
+mod shelter;
 mod sky;
 mod sleds;
 mod smoke;

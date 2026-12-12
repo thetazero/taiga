@@ -212,7 +212,7 @@ fn changed_chunks_are_saved_whole() {
     assert!(!saved.is_empty());
     for chunk in saved {
         assert!(chunk.places.is_empty(), "nothing is saved as a difference");
-        assert_eq!(chunk.runs.iter().map(|r| u32::from(r.1)).sum::<u32>(), 16 * 16 * 256);
+        assert_eq!(chunk.runs.iter().map(|r| u32::from(r.1)).sum::<u32>(), 16 * 16 * 512);
     }
     let loaded = common::load(&save, 3).unwrap();
     for d in (-5..=5).flat_map(|x| (-12..8).flat_map(move |y| (-5..=5).map(move |z| IVec3::new(x, y, z)))) {

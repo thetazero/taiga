@@ -107,6 +107,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         Block::Stump => stump(),
         Block::Mill => mill(),
+        Block::Cast => cast(),
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
         _ if let Some(combs) = block.combs() => {
             let (body, combs) = hive(combs, next);
@@ -353,6 +354,31 @@ pub fn mill() -> Vec<Part> {
         part(0.23, 0.34, 0.22, 0.415),
         part(0.07, 0.07, 0.4, 0.425),
         handle,
+    ]
+}
+
+/// Where the hollows of a cast are: their bottom and top, and the middles of two in a row and half their width.
+pub const HOLLOW: (f32, f32) = (0.28, 0.4);
+pub const HOLLOWS: [f32; 2] = [0.32, 0.68];
+pub const HOLLOW_HALF: f32 = 0.14;
+
+/// Four hollows, each for an ingot.
+fn cast() -> Vec<Part> {
+    let part =
+        |x: (f32, f32), y: (f32, f32), z: (f32, f32)| Part::new(Vec3::new(x.0, y.0, z.0), Vec3::new(x.1, y.1, z.1));
+    let (bottom, top) = HOLLOW;
+    let (edges, inside) = ((0.08, 0.92), (0.18, 0.82));
+    let (first, middle, last) = ((0.18, 0.46), (0.46, 0.54), (0.54, 0.82));
+    let (near, far) = ((0.08, 0.18), (0.82, 0.92));
+    vec![
+        part(inside, (0.0, bottom), inside),
+        part(near, (0.0, top + 0.02), edges),
+        part(far, (0.0, top + 0.02), edges),
+        part(inside, (0.0, top + 0.02), near),
+        part(inside, (0.0, top + 0.02), far),
+        part(inside, (bottom, top), middle),
+        part(middle, (bottom, top), first),
+        part(middle, (bottom, top), last),
     ]
 }
 

@@ -421,7 +421,7 @@ impl Sim {
             "crop" => {
                 let (p, state) = place(rest)?;
                 let [growth, chill, indoors] = numbers(&state)?[..] else { return None };
-                self.crops.insert(p, Crop { growth, chill, indoors: indoors > 0.0 });
+                self.crops.insert(p, Crop { growth, chill, indoors: indoors > 0.0, lit: true });
             }
             "winters" => self.winters = rest.parse().ok()?,
             "won" => self.won = true,

@@ -2,6 +2,7 @@
 
 use super::{Save, within};
 use crate::Block;
+use crate::chunk::SIZE;
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -49,37 +50,36 @@ saved! {
         packed: Vec<u8>,
     }
 
-    /// A chunk that isn't as it was generated. Places in it are by `within`.
+    /// A chunk that isn't as it was generated. Places in it are by `within`. Numbers are saved
+    /// the same however big their type is, so that one can be made bigger.
     Chunk {
         /// If not, there's only what grows in it.
         changed: bool,
         names: Vec<Name>,
-        /// All of its blocks, by their number in `names`: that, and how many in a row, by `within`.
+        /// All of its blocks, by their number in `names`: that, and how many in a row, column by column.
         runs: Vec<(u16, u16)>,
         /// As `Chunk::level`, by column.
-        levels: Vec<u8>,
+        levels: Vec<u16>,
         /// The columns of big lakes.
         lakes: Vec<u16>,
         /// Of these places, what's there instead, by its number in `names`. Older saves only have what isn't as it was
         /// generated.
-        places: Vec<u16>,
+        places: Vec<u32>,
         blocks: Vec<u16>,
         /// When it last had the snow it should have, unless it's in `State::caught_up`.
         snowed: Option<f64>,
         waters: Vec<Water>,
-        buried: Vec<(u16, u8)>,
-        fills: Vec<(u16, u8)>,
-        cut: Vec<(u16, f64)>,
-        taken: Vec<u16>,
-        /// What winter took, by its number in `names`.
-        withered: Vec<(u16, u16)>,
+        buried: Vec<(u32, u8)>,
+        fills: Vec<(u32, u8)>,
+        cut: Vec<(u32, f64)>,
+        taken: Vec<u32>,
         growing: Vec<Growing>,
         tended: Option<i64>,
     }
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, }
-    Growing { ground: u16, species: Name, stage: u8, age: f64, }
+    Growing { ground: u32, species: Name, stage: u8, age: f64, }
 
     /// All but the chunks.
     State {
@@ -100,6 +100,8 @@ saved! {
         inventory: Slots,
         selected: u32,
         grass_age: f64,
+        /// How much longer plants have grown in each climate.
+        warm_age: Vec<f64>,
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
@@ -129,12 +131,13 @@ saved! {
     }
 
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }
-    Slot { slot: u32, item: Name, count: u32, worn: u32, }
+    Slot { slot: u32, item: Name, count: u32, worn: u32, bait: Option<OldFood>, }
+    /// Or bait on a fishing rod, which may be fresh.
     OldFood { item: Name, rot: f32, count: u32, }
     Waypoint { at: IVec2, sign: Name, name: String, }
     Fire { at: IVec3, fuel: f32, }
     Torch { at: IVec3, left: f32, lit: bool, }
-    Crop { at: IVec3, growth: f32, chill: f32, indoors: bool, }
+    Crop { at: IVec3, growth: f32, chill: f32, indoors: bool, dark: bool, }
     Crate { at: IVec3, stored: Stored, }
     Stored {
         item: Name,
@@ -204,7 +207,7 @@ impl Chunk {
     /// The name of the block that's somewhere now, unless it's as it was generated.
     pub fn block(&self, p: IVec3) -> Option<&str> {
         let instead = self.places.iter().position(|&at| at == within(p)).map(|i| self.blocks[i]);
-        let mut left = usize::from(within(p));
+        let mut left = crate::chunk::Chunk::index(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
         let run = self.runs.iter().find(|r| {
             let here = left < usize::from(r.1);
             left = left.saturating_sub(r.1.into());

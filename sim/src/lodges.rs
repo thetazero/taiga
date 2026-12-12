@@ -11,6 +11,7 @@ use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash01};
+use crate::paths::{self, Aim, Through};
 use crate::senses::Creature;
 use crate::{Block, ChunkPos, DAY, Land, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -31,8 +32,7 @@ const FROM_WATER: i32 = 12;
 const BOTHERS: f32 = 40.0;
 /// How many trees they like there have to be around a new lodge.
 const ENOUGH_TREES: usize = 6;
-/// They don't build this close to what the player built, nor fell trees this close to it, in blocks.
-/// Nor do lodges turn up this close to the player.
+/// Lodges don't turn up this close to the player.
 const UNSEEN: f32 = 64.0;
 /// How many blocks of branches a beaver stores for the winter, how many a tree gives, and the twigs
 /// they gather in a step, and how much one feeds.
@@ -50,9 +50,9 @@ const DARTS: f32 = 4.0;
 /// Seconds that they stay by the pile, and in between, in winter: the least and the most.
 const EATS: f32 = 5.0;
 const RESTS: (f32, f32) = (40.0, 120.0);
-/// Seconds to gnaw through a tree, until they give up on getting to one, and between two.
+/// Seconds to gnaw through a tree, how far from its middle they do, in blocks, and seconds between two.
 const GNAWS: f32 = 25.0;
-const GIVES_UP: f32 = 60.0;
+const GNAWS_FROM: f32 = 1.4;
 const UNTIL_NEXT: f32 = 45.0;
 /// Ticks between sounds of gnawing.
 const GNAW_TICKS: u32 = 21;
@@ -580,12 +580,12 @@ impl World {
         self.touch_water(p, Some(here), block);
     }
 
-    /// The log near a lodge that a beaver would rather gnaw through than any other, in a tree or in a house: the lowest
-    /// of those on top of each other, where it can get to it, and that no other beaver is at.
-    fn log_to_gnaw(&self, middle: IVec3) -> Option<IVec3> {
+    /// The logs near a lodge that a beaver would gnaw through, in a tree or in a house: the lowest of those on top of
+    /// each other, where it can get to it, and that no other beaver is at.
+    fn logs_to_gnaw(&self, middle: IVec3) -> Vec<IVec3> {
         let at = |p: IVec3| self.at(p).unwrap_or(Block::Stone);
         let range = || -FELLS..=FELLS;
-        let mut best: Option<(f32, IVec3)> = None;
+        let mut logs = Vec::new();
         for (dx, dz) in range().flat_map(|x| range().map(move |z| (x, z))) {
             let far = IVec2::new(dx, dz).as_vec2().length();
             if far > FELLS as f32 {
@@ -604,17 +604,16 @@ impl World {
                     !at(beside).is_solid() && at(beside - IVec3::Y).is_solid()
                 };
                 if cost <= BOTHERS
-                    && best.is_none_or(|b| cost < b.0)
                     && stands
                     && self.notch(p).is_none()
                     && [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].iter().any(reached)
                     && is_by_water(&self.land, p)
                 {
-                    best = Some((cost, p));
+                    logs.push(p);
                 }
             }
         }
-        best.map(|b| b.1)
+        logs
     }
 
     /// Put a lodge, its pile and its stumps into the world, or change them.
@@ -800,20 +799,18 @@ impl Sim {
         let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
         self.alarm(animal, Sound::Slap, swims);
         let home = self.animals.ecology.lodges.home(animal.pos.xz());
-        animal.until_home -= TICK;
         if let Some(i) = home
-            && animal.until_home <= 0.0
             && let Some(wanted) = self.go_home(animal, i)
         {
             animal.asleep = false;
             animal.fear -= TICK;
-            return animal.step(&self.world, wanted, true);
+            return animal.step(&self.world, wanted, animal.hops);
         }
         if let Some(i) = home
             && let Some(wanted) = self.fell_for(animal, i)
         {
             animal.asleep = false;
-            return animal.step(&self.world, wanted, true);
+            return animal.step(&self.world, wanted, animal.hops);
         }
         self.tick_prey(animal, threats);
     }
@@ -828,18 +825,11 @@ impl Sim {
         let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
         let winter = self.season() == Season::Winter && animal.fear <= 0.0;
         if !(flees || tired || winter) || !self.is_open(lodge) {
-            animal.lost = 0.0;
-            return None;
-        }
-        animal.lost += TICK;
-        if animal.lost > GIVES_UP {
-            (animal.lost, animal.until_home) = (0.0, GIVES_UP / 2.0);
             return None;
         }
         if to.length() < 0.9 && (animal.pos.y - surface.y as f32).abs() < 2.5 {
             let far = length(&lodge.way(animal.habit, false));
             animal.den = Some(Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
-            animal.lost = 0.0;
             if self.world.at(surface).is_some_and(Block::is_ice) {
                 self.block_noise(Sound::Break, Block::Ice, surface);
                 self.world.break_ice(surface);
@@ -847,17 +837,11 @@ impl Sim {
             return Some(Vec3::ZERO);
         }
         let speed = if flees { animal.speed() } else { 2.0 };
-        // Around the lodge, if that's in the way.
-        let (out, from) = (lodge.out.as_vec3(), (animal.pos.xz() - lodge.xz()).extend(0.0).xzy());
-        let side = Vec3::new(-out.z, 0.0, out.x);
-        let (ahead, aside) = (from.dot(out), from.dot(side));
-        let around = side * 6.5_f32.copysign(aside);
-        let to = match () {
-            _ if ahead > 4.0 || from.length() > 16.0 => to,
-            _ if aside.abs() < 5.5 && ahead > -6.0 => out * ahead + around - from,
-            _ => out * 5.0 + around - from,
-        };
-        Some(animal.walk_around(to, speed))
+        let goals = || paths::columns([surface], 2, 2);
+        if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
+            return None;
+        }
+        Some(animal.walk(&self.world, speed))
     }
 
     /// Fell a tree for the pile, if it should: how it moves.
@@ -876,22 +860,29 @@ impl Sim {
                 return None;
             }
             animal.until_fell = UNTIL_NEXT * (0.5 + animal.habit);
-            animal.felling = self.world.log_to_gnaw(lodge.middle).map(|p| (p, 0.0));
+            let logs = self.world.logs_to_gnaw(lodge.middle);
+            let goals = || logs.iter().flat_map(|p| paths::beside(*p)).collect();
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
+                return None;
+            }
+            let end = animal.route.as_ref()?.end()?;
+            animal.felling = logs.iter().copied().find(|p| paths::beside(*p).contains(&end));
         }
-        let (tree, mut time) = animal.felling?;
-        time += TICK;
+        let tree = animal.felling?;
         let to = (tree.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
-        if to.length() > 1.1 {
-            animal.felling = (time < GIVES_UP).then_some((tree, time));
+        if to.length() > GNAWS_FROM {
             animal.gnawed = 0.0;
-            return Some(animal.walk_around(to, 1.5));
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, true), || paths::beside(tree)) != Some(true) {
+                animal.felling = None;
+                return None;
+            }
+            return Some(animal.walk(&self.world, 1.5));
         }
         let Some(log) = self.world.at(tree).filter(|b| b.is_log()) else {
             animal.felling = None;
             return None;
         };
         animal.turn_to(to);
-        animal.felling = Some((tree, 0.0));
         animal.gnawed += TICK / GNAWS;
         let side = match to.x.abs() > to.z.abs() {
             true => IVec3::new(-to.x.signum() as i32, 0, 0),

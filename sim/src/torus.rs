@@ -213,7 +213,6 @@ impl Sim {
         let to = |pos: ChunkPos| pos.moved(window);
         world.changed.turn(to, |()| {});
         window.move_map(&mut world.unloaded);
-        world.wintered.turn(to, |all| all.iter_mut().for_each(|w| w.0 = w.0.moved(window)));
         world.buried.turn(to, |buried| window.move_map(buried));
         world.fills.turn(to, |fills| window.move_map(fills));
         world.cut_grass.turn(to, |cut| window.move_map(cut));

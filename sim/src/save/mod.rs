@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// All of a saved world, but for its land.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -74,20 +74,19 @@ struct Parts {
     fills: Option<Arc<HashMap<IVec3, u8>>>,
     cut: Option<Arc<HashMap<IVec3, f64>>>,
     taken: Option<Arc<HashSet<IVec3>>>,
-    withered: Option<Arc<Vec<(IVec3, Block)>>>,
     growing: Option<Arc<Vec<saplings::Growing>>>,
     tended: Option<i64>,
 }
 
-/// Where a block is in its chunk, as one number.
-fn within(p: IVec3) -> u16 {
-    ((p.x.rem_euclid(SIZE) << 12) | (p.z.rem_euclid(SIZE) << 8) | p.y) as u16
+/// Where a block is in its chunk, as one number. Those up to a height of 256 are as they were when the world was that high.
+fn within(p: IVec3) -> u32 {
+    ((p.y >> 8 << 16) | (p.x.rem_euclid(SIZE) << 12) | (p.z.rem_euclid(SIZE) << 8) | (p.y & 255)) as u32
 }
 
 /// The block that `within` is about.
-fn out_of(pos: ChunkPos, at: u16) -> IVec3 {
-    let at = i32::from(at);
-    IVec3::new(pos.x * SIZE + (at >> 12), at & 255, pos.z * SIZE + (at >> 8 & 15))
+fn out_of(pos: ChunkPos, at: u32) -> IVec3 {
+    let at = at as i32;
+    IVec3::new(pos.x * SIZE + (at >> 12 & 15), (at >> 16 << 8) | (at & 255), pos.z * SIZE + (at >> 8 & 15))
 }
 
 /// In the middle of the world, where chunks are when they're loaded.
@@ -97,7 +96,7 @@ fn wrapped(p: IVec3) -> IVec3 {
 
 impl Parts {
     fn chunk(&self) -> Chunk {
-        fn sorted<V: Copy>(map: &Option<Arc<HashMap<IVec3, V>>>) -> Vec<(u16, V)> {
+        fn sorted<V: Copy>(map: &Option<Arc<HashMap<IVec3, V>>>) -> Vec<(u32, V)> {
             let mut all: Vec<_> = map.iter().flat_map(|m| m.iter()).map(|(p, v)| (within(*p), *v)).collect();
             all.sort_unstable_by_key(|v| v.0);
             all
@@ -117,9 +116,6 @@ impl Parts {
             }
             chunk.levels = blocks.levels().to_vec();
             chunk.lakes = blocks.lakes().to_vec();
-        }
-        for &(p, block) in self.withered.iter().flat_map(|w| w.iter()) {
-            chunk.withered.push((within(p), number(block, &mut chunk.names)));
         }
         for run in self.waters.iter().flat_map(|w| w.chunk_by(|a, b| a == b)) {
             let ice::Water { top, bottom, ice } = run[0];
@@ -155,7 +151,6 @@ impl World {
             fills: self.fills.shared(&pos).filter(|_| changed),
             cut: self.cut_grass.shared(&pos).filter(|_| changed),
             taken: self.forage.taken.shared(&pos).filter(|_| changed),
-            withered: self.wintered.shared(&pos).filter(|_| changed),
             growing: self.growing.shared(&pos),
             tended: self.tended.get(&pos).copied(),
         })
@@ -170,7 +165,6 @@ impl World {
         dirty.extend(self.fills.take_dirty());
         dirty.extend(self.cut_grass.take_dirty());
         dirty.extend(self.forage.taken.take_dirty());
-        dirty.extend(self.wintered.take_dirty());
         dirty.extend(self.growing.take_dirty());
         dirty.extend(self.tended.take_dirty());
         dirty
@@ -199,13 +193,12 @@ fn stored(s: &food::Stored) -> Stored {
 }
 
 fn slots(inventory: &Inventory) -> Slots {
-    let filled = inventory.slots().iter().zip(inventory.worn()).enumerate();
-    let filled = filled.filter_map(|(slot, (s, &worn))| s.map(|(item, count)| (slot as u32, item, count, worn)));
-    let old = inventory.old_food();
-    Slots {
-        slots: filled.map(|(slot, item, count, worn)| Slot { slot, item: item.name().into(), count, worn }).collect(),
-        old: old.map(|(item, b)| OldFood { item: item.name().into(), rot: b.rot, count: b.count }).collect(),
-    }
+    let food = |(item, b): (Item, food::Batch)| OldFood { item: item.name().into(), rot: b.rot, count: b.count };
+    let filled = inventory.slots().iter().zip(inventory.worn()).enumerate().filter_map(|(slot, (s, &worn))| {
+        let (item, count) = (*s)?;
+        Some(Slot { slot: slot as u32, item: item.name().into(), count, worn, bait: inventory.bait(slot).map(food) })
+    });
+    Slots { slots: filled.collect(), old: inventory.old_food().map(food).collect() }
 }
 
 fn life(life: young::Life) -> Life {
@@ -224,9 +217,12 @@ impl Sim {
             pos,
             ..Dropped::default()
         };
-        // What's on a fishing line too.
-        let on_line = self.line.as_ref().and_then(|line| line.on.as_ref());
-        drops.extend(self.inventory.spilled().iter().chain(on_line).map(|&(item, b)| dropped(item, b, p.pos)));
+        // As if the fishing line were taken in.
+        let mut inventory = self.inventory.clone();
+        if let Some(line) = &self.line {
+            inventory.take_off_line(line);
+        }
+        drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, p.pos)));
         drops.extend(self.drops.iter().map(|d| Dropped {
             age: d.age.max(0.0),
             worn: d.worn,
@@ -268,9 +264,10 @@ impl Sim {
             winters: self.winters,
             won: self.won,
             bed: self.bed,
-            inventory: slots(&self.inventory),
+            inventory: slots(&inventory),
             selected: self.inventory.selected() as u32,
             grass_age: world.grass_age,
+            warm_age: world.warm_age.to_vec(),
             ecology_time: ecology.time,
             waypoints: self
                 .waypoints
@@ -283,7 +280,7 @@ impl Sim {
             crops: self
                 .crops
                 .iter()
-                .map(|(&at, c)| Crop { at, growth: c.growth, chill: c.chill, indoors: c.indoors })
+                .map(|(&at, c)| Crop { at, growth: c.growth, chill: c.chill, indoors: c.indoors, dark: !c.lit })
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
             chests: self.chests.iter().map(|(&at, c)| Chest { at, items: slots(&c.items), room: c.room }).collect(),
@@ -473,6 +470,9 @@ impl Sim {
         fill(&mut self.inventory, &state.inventory, usize::MAX, unclear);
         self.inventory.select(state.selected as usize);
         self.world.grass_age = state.grass_age;
+        for (age, saved) in self.world.warm_age.iter_mut().zip(&state.warm_age) {
+            *age = *saved;
+        }
         for w in &state.waypoints {
             let sign = crate::Sign::named(&w.sign).unwrap_or_default();
             self.waypoints.push(crate::Waypoint { at: w.at, sign, name: w.name.clone() });
@@ -480,7 +480,7 @@ impl Sim {
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.torches.extend(state.torches.iter().map(|t| (t.at, crate::torches::Placed { left: t.left, lit: t.lit })));
-        let crop = |c: &Crop| crate::Crop { growth: c.growth, chill: c.chill, indoors: c.indoors };
+        let crop = |c: &Crop| crate::Crop { growth: c.growth, chill: c.chill, indoors: c.indoors, lit: !c.dark };
         self.crops.extend(state.crops.iter().map(|c| (c.at, crop(c))));
         for c in &state.crates {
             self.crates.extend(unstored(&c.stored, unclear).map(|stored| (c.at, stored)));
@@ -605,8 +605,6 @@ impl Sim {
                 world.changed.insert(pos, ());
                 world.unsurveyed.insert(pos);
                 world.disturbed.insert(pos);
-                let gone = chunk.withered.iter().filter_map(|&(at, b)| Some((out_of(pos, at), block(b)?)));
-                world.wintered.insert(pos, gone.collect());
             } else {
                 world.keep_changes(pos);
                 world.unworked.insert(pos);
@@ -696,6 +694,13 @@ fn fill(inventory: &mut Inventory, saved: &Slots, size: usize, unclear: &mut Vec
         if inventory.put(s.slot as usize, item, s.count) && s.worn > 0 {
             inventory.set_worn_in(s.slot as usize, s.worn);
         }
+        if let Some(b) = s.bait.as_ref().filter(|b| b.count > 0)
+            && let Some(bait) = known(Item::named(&b.item), &b.item, unclear)
+            && bait.is_bait()
+            && inventory.at(s.slot as usize).is_some_and(|s| s.0 == Item::FishingRod)
+        {
+            inventory.set_bait(s.slot as usize, Some((bait, food::Batch { rot: b.rot, count: b.count })));
+        }
     }
     for old in &saved.old {
         if let Some(item) = Item::named(&old.item) {
@@ -762,8 +767,8 @@ mod tests {
         let stored = Stored { item: n("berries"), batches: vec![Batch { rot: 0.25, count: 4 }], ..Stored::default() };
         let items = Slots {
             slots: vec![
-                Slot { slot: 0, item: n("hatchet"), count: 1, worn: 9 },
-                Slot { slot: 2, item: n("berries"), count: 7, worn: 0 },
+                Slot { slot: 0, item: n("hatchet"), count: 1, worn: 9, bait: None },
+                Slot { slot: 2, item: n("berries"), count: 7, worn: 0, bait: None },
             ],
             old: vec![OldFood { item: n("berries"), rot: 0.5, count: 3 }],
         };
@@ -790,12 +795,13 @@ mod tests {
             inventory: items.clone(),
             selected: 2,
             grass_age: 900.0,
+            warm_age: Vec::new(),
             ecology_time: Some(12_300.0),
             waypoints: vec![Waypoint { at: at.truncate(), sign: n("house"), name: "home sweet home".into() }],
             deaths: vec![at.truncate()],
             fires: vec![Fire { at, fuel: 100.0 }],
             torches: vec![Torch { at, left: 50.0, lit: true }],
-            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false }],
+            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
             sleds: vec![Sled { pos: at.as_vec3(), yaw: 1.0, pulled: false, crates: vec![Some(loaded), None] }],
@@ -870,6 +876,15 @@ mod tests {
     }
 
     #[test]
+    fn places_are_known_by_one_number() {
+        let pos = ChunkPos::new(-2, 3);
+        for y in [0, 80, 255, 256, 300, 511] {
+            let p = IVec3::new(-2 * SIZE + 15, y, 3 * SIZE + 9);
+            assert_eq!(out_of(pos, within(p)), p);
+        }
+    }
+
+    #[test]
     fn the_game_can_change() {
         #[derive(serde::Serialize)]
         struct OtherChunk {
@@ -884,7 +899,7 @@ mod tests {
         let other = OtherChunk {
             changed: true,
             names: vec!["no such block".into(), "planks".into()],
-            places: vec![within(at), within(at + IVec3::Y)],
+            places: [at, at + IVec3::Y].map(|p| within(p) as u16).to_vec(),
             blocks: vec![0, 1],
             something_else: vec![Some("new".into()), None],
         };
