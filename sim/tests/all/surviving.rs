@@ -589,14 +589,14 @@ fn coals_warm_less_than_flames_and_catch_fire_again() {
     let p = feet + IVec3::new(2, 0, 2);
     light_fire(&mut sim, p);
     wait(&mut sim, 0.1);
-    let lit = sim.heat.fire_warmth;
+    let lit = sim.heat.radiation;
     sim.fires.insert(p, -1.0);
     for _ in 0..60 {
         sim.tick(&Input::default());
     }
     let room = sim.heat.room().unwrap();
     assert_eq!((sim.world.at(p), room.fires.len()), (Some(Block::Coals), 0));
-    assert!(sim.heat.fire_warmth > 0.0 && sim.heat.fire_warmth < lit);
+    assert!(sim.heat.radiation > 0.0 && sim.heat.radiation < lit);
 
     // What's put on them burns for as long as ever.
     sim.inventory.add(Item::Block(Block::SpruceLog), 1);
@@ -1054,7 +1054,7 @@ fn torches_the_player_and_animals_give_heat() {
     // Shown by `--nocapture`.
     println!("{numbers}");
     assert!(0.0 < hare && hare < player && 1.0 < player && player < deer && deer < deers, "{numbers}");
-    assert!(torch > deer && held > torch && fire > 3.0 * torch, "{numbers}");
+    assert!(torch > player && held > torch && fire > 3.0 * torch, "{numbers}");
     // A pen keeps them warmer, but it's no match for a fire.
     assert!(deers > 3.0 && deers < fire, "{numbers}");
 }

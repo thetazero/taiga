@@ -406,37 +406,24 @@ fn light(sim: &mut Sim, p: IVec3) {
     sim.fires.insert(p, 1e6);
 }
 
-/// A fire in the open warms the air around it by a few degrees, so that's when it melts snow.
 #[test]
-fn fires_melt_snow_near_them_unless_it_is_too_cold() {
-    let melted = |cold: std::ops::Range<f32>| {
-        let (mut sim, middle) = flat();
-        let fire = middle + IVec3::new(4, 0, 0);
-        let here = |time: f64| Weather::new(sim.world.seed(), time).at(fire.as_vec3());
-        let is_so = |time: f64| {
-            (0..12)
-                .map(|i| here(time + f64::from(i) * 15.0))
-                .all(|h| h.snowfall == 0.0 && cold.contains(&h.temperature))
-        };
-        // It's never so for long.
-        let times: Vec<f64> = (0..20_000).map(|i| f64::from(i) * 60.0).filter(|&time| is_so(time)).take(8).collect();
-        assert_eq!(times.len(), 8);
-        snow(&mut sim, 6.0);
-        light(&mut sim, fire);
-        for time in times {
-            sim.time = time;
-            run(&mut sim, 60 * 160);
-        }
-        let outdoors = sim.weather().outdoors((fire + IVec3::X).as_vec3());
-        assert!(sim.temperature(fire + IVec3::X) > outdoors + 3.0);
-        let around = |d: i32| {
-            let sides = [(d, 0), (-d, 0), (0, d), (0, -d)];
-            sides.map(|(x, z)| depth(&sim, fire + IVec3::new(x, 0, z)) as i32).iter().sum::<i32>()
-        };
-        around(6) - around(1)
-    };
-    let (mild, cold) = (melted(-3.0..0.0), melted(-20.0..-6.0));
-    assert!(mild >= 4 && cold.abs() <= 3, "{mild} {cold}");
+fn campfires_melt_the_snow_they_see_in_freezing_air() {
+    let (mut sim, middle) = flat();
+    hold_weather(&mut sim);
+    let fire = middle + IVec3::new(5, 0, 0);
+    for (y, z) in (0..3).flat_map(|y| (-3..=3).map(move |z| (y, z))) {
+        sim.world.set(fire + IVec3::new(2, y, z), Block::Planks);
+    }
+    // Drifts are deeper by the wall, so each place is compared with itself.
+    snow(&mut sim, 6.0);
+    let (near, behind) = (IVec3::NEG_X, IVec3::X * 3);
+    let [before_near, before_far, before_behind] = [near, IVec3::NEG_X * 6, behind].map(|p| depth(&sim, fire + p));
+    light(&mut sim, fire);
+    run(&mut sim, 60 * 200);
+    assert!(sim.heat.outdoors < 0.0 && sim.heat.air() == sim.heat.outdoors, "{}", sim.heat.outdoors);
+    let melted = [(near, before_near), (IVec3::NEG_X * 6, before_far), (behind, before_behind)]
+        .map(|(p, before)| before as i32 - depth(&sim, fire + p) as i32);
+    assert!(melted[0] >= 4 && melted[1] <= 1 && melted[2] <= 1, "{melted:?}");
 }
 
 #[test]
