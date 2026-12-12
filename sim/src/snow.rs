@@ -2,7 +2,7 @@
 //! by how warm it is where it lies. Those that weren't loaded catch up once they are, because weather follows from the time.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
-use crate::climate::{Local, YEAR};
+use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
 use crate::hash::{HashMap, HashSet};
 use crate::heat::Heat;
 use crate::noise::{hash, hash01, noise_over};
@@ -452,7 +452,7 @@ impl World {
             );
             self.change_ice(pos, weather.outdoors(over_water), seconds);
             self.change_ground(pos);
-            let falls = self.by_height(pos, |p| weather.at(p).snowfall * SNOW_RATE * seconds);
+            let falls = self.by_height(pos, |p| weather.at(under_clouds(p)).snowfall * SNOW_RATE * seconds);
             let outdoors = self.by_height(pos, |p| weather.outdoors(p));
             let melts =
                 |world: &Self, p: IVec3| heat.temperature_by(world, || outdoors(p.y), p).max(0.0) * MELT_RATE * seconds;
@@ -538,7 +538,7 @@ impl World {
             self.catch_up_ground(pos, &past);
             match from {
                 None => {
-                    let cover = self.by_height(pos, |p| past.cover(p));
+                    let cover = self.by_height(pos, |p| past.cover(under_clouds(p)));
                     let most = (0..HEIGHT).map(&cover).fold(0.0, f32::max);
                     let on_ice = self.snow_on_ice(pos, &past);
                     let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover(p.y));
@@ -549,7 +549,8 @@ impl World {
                 // It isn't its turn yet.
                 Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
                 Some(from) => {
-                    let spells = Past::since(self.seed(), from, self.time).spells(self.middle(pos));
+                    let middle = under_clouds(self.middle(pos));
+                    let spells = Past::since(self.seed(), from, self.time).spells(middle);
                     // Turns that differ, so that it isn't always the same columns that get more.
                     let mut turn = self.snow_tick() / TURN;
                     let ground = past.ground(self.ground_height(pos), false);
@@ -574,7 +575,7 @@ impl World {
         }
     }
 
-    /// Add this many layers of snow everywhere that's loaded, or melt them if it's negative.
+    /// Add this many layers of snow everywhere under the clouds that's loaded, or melt them if it's negative.
     pub fn add_snow(&mut self, layers: f32) {
         let steps = layers.abs().ceil() as u32;
         for pos in self.chunks.keys().copied().collect::<Vec<_>>() {
@@ -601,6 +602,9 @@ impl World {
                 self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
             }
         }
+        // None lands over the clouds.
+        let gets_snow = |ground: IVec3| (ground.y + 1) as f32 <= CLOUDS.start;
+        let falls = |ground: IVec3| if gets_snow(ground) { falls(ground) } else { 0.0 };
         let heights = Heights::new(self, pos);
         let (insides, windswept) = self.openings(pos, &heights);
         let mut melts = false;
@@ -624,8 +628,10 @@ impl World {
                 let more = |amount: f32, under: IVec3| {
                     (amount - (1.0 - keep) * self.snow_on(under) as f32 + share).floor() as i32
                 };
-                let layers = |factor: f32, under: IVec3| more(amount * factor, under);
-                let on_top = amount - melted(top);
+                // A tree can reach over the clouds from ground under them.
+                let amount_on = |under: IVec3| if gets_snow(under) { amount } else { 0.0 };
+                let layers = |factor: f32, under: IVec3| more(amount_on(under) * factor, under);
+                let on_top = amount_on(under) - melted(top);
                 let below = if branches { amount - melted(ground) } else { on_top };
                 if on_top < 0.0 || below < 0.0 {
                     melts = true;

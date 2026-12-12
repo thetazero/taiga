@@ -129,7 +129,7 @@ impl Camera {
         let eye = sim.eye(t);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
-        let here = weather.at(sim.player.pos);
+        let here = weather.at(climate::under_clouds(sim.player.pos));
         // Over the clouds, it's always clear.
         let under = sky::under_clouds(eye.y);
         let clouds = here.clouds * under;
@@ -212,7 +212,7 @@ impl WeatherMap {
             - Vec3::splat((WEATHER_SIZE / 2 - 1) as f32 * WEATHER_SPACING);
         let at = |x: usize, z: usize| {
             let p = corner + Vec3::new(x as f32, 0.0, z as f32) * WEATHER_SPACING;
-            let there = weather.at(p.with_y(eye.y));
+            let there = weather.at(climate::under_clouds(p.with_y(eye.y)));
             let dark = smoothstep(0.0, 1.0, there.precipitation);
             let storm = (there.storm + (SEVERITY_VEIL - 1.0) * there.severity) / SEVERITY_VEIL;
             [there.clouds, veil(&there), storm, dark].map(|v| (v * 255.0).round() as u8)
@@ -692,7 +692,7 @@ impl Renderer {
             horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
             glow: camera.sky.glow.extend(0.0),
-            aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, sky::CLOUDS.start, sky::CLOUDS.end),
+            aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, climate::CLOUDS.start, climate::CLOUDS.end),
             shelter_corner: camera.shelter.corner.as_vec3().extend(0.0),
             shelter_from: camera.shelter.from.as_vec3().extend(0.0),
             shelter_to: camera.shelter.to.as_vec3().extend(0.0),
