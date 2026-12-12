@@ -73,6 +73,8 @@ pub struct Options {
     asleep: Option<f32>,
     /// What the player has, starting with what they hold.
     carry: Vec<Item>,
+    /// What's on the fishing rod they hold, and how much.
+    bait: Option<(Item, u32)>,
     /// And in the off-hand.
     off_hand: Option<Item>,
     /// And wears.
@@ -236,6 +238,11 @@ impl Options {
                     // The rows of 4-byte pixels must be a multiple of 256 bytes.
                     options.size = Some((width as u32, height as u32)).filter(|s| s.0 % 64 == 0);
                     options.size?;
+                }
+                // Like `berries,5`.
+                "--bait" => {
+                    let (name, count) = value.split_once(',')?;
+                    options.bait = Some((Item::named(name)?, count.parse().ok()?));
                 }
                 // Like `stick,20;hatchet,1`.
                 "--chest" => {
@@ -446,6 +453,13 @@ pub fn take(options: &mut Options) {
     }
     for &item in &options.carry {
         sim.inventory.add(item, 1);
+    }
+    if let Some((item, count)) = options.bait {
+        sim.inventory.add(item, count);
+        let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("there's room");
+        sim.inventory.lift(slot, false);
+        sim.inventory.put_down(sim.inventory.selected(), false);
+        sim.clear_cursor();
     }
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
 
