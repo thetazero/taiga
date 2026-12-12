@@ -4,6 +4,7 @@ use crate::news::{News, Question, Teller};
 use crate::worlds::{self, Saver};
 use crate::{Action, ChunkPos, Input, Sim, TICK};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
@@ -24,7 +25,6 @@ const STACK: usize = 8 << 20;
 pub enum Request {
     /// For each frame.
     Frame {
-        input: Input,
         /// Whether time stands still.
         paused: bool,
         /// How much `News` it has taken in.
@@ -124,12 +124,15 @@ pub(crate) struct Server {
     saver: Option<Saver>,
     last_save: Instant,
     teller: Teller,
-    /// What the player does now, with what they've done since the last tick, however shortly.
-    input: Input,
-    /// What they do now.
+    /// What the player does that's yet to be done.
+    todo: VecDeque<Action>,
+    /// What they did in the last step that came, and what they pressed in those that came too late.
     held: Input,
+    late: Input,
     paused: bool,
+    /// How many actions and steps have been done.
     heard: u64,
+    steps: u64,
     questions: Vec<Question>,
     not_saved: Option<String>,
     /// How much news there was, and how much of that the client has taken in.
@@ -153,11 +156,13 @@ impl Server {
             saver,
             last_save: Instant::now(),
             teller: Teller::default(),
-            input: Input::default(),
+            todo: VecDeque::new(),
             held: Input::default(),
+            late: Input::default(),
             // Until the client's first frame.
             paused: true,
             heard: 0,
+            steps: 0,
             questions: Vec::new(),
             not_saved: None,
             told: 0,
@@ -188,7 +193,8 @@ impl Server {
                     told = Some(self.tick());
                     next += tick;
                     if now > next + tick * MAX_BEHIND as u32 {
-                        next = now;
+                        // Only as far as the client has already gone.
+                        next = now - tick * self.steps_left() as u32;
                     }
                 }
             }
@@ -206,23 +212,14 @@ impl Server {
     /// Returns what's to be told right away.
     pub fn hear(&mut self, request: Request) -> Option<News> {
         match request {
-            Request::Frame { input, paused, seen } => {
-                self.input = Input {
-                    jump: input.jump || self.input.jump,
-                    dig: input.dig || self.input.dig,
-                    use_held: input.use_held || self.input.use_held,
-                    ..input
-                };
-                (self.held, self.paused, self.seen) = (input, paused, seen);
-            }
-            Request::Act(action) => {
-                self.sim.act(&action);
-                self.heard += 1;
-            }
+            Request::Frame { paused, seen } => (self.paused, self.seen) = (paused, seen),
+            Request::Act(action) => self.todo.push_back(action),
             Request::Ask(question) => self.questions.push(question),
             Request::Save => self.save(),
             Request::Finish => {
                 self.last_save = Instant::now();
+                // Whatever they did before that is to be saved too.
+                while self.next_step().is_some() {}
                 let finished = self.saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut self.sim));
                 let mut news = self.tell(Vec::new());
                 news.finished = Some(finished);
@@ -232,14 +229,49 @@ impl Server {
         None
     }
 
+    /// Do what the player did up to their next step, and return that. None if it isn't there yet.
+    fn next_step(&mut self) -> Option<Input> {
+        while let Some(action) = self.todo.pop_front() {
+            self.heard += 1;
+            let Action::Step { number, input } = action else {
+                self.sim.act(&action);
+                continue;
+            };
+            let pressed = Input {
+                jump: input.jump || self.late.jump,
+                dig: input.dig || self.late.dig,
+                use_held: input.use_held || self.late.use_held,
+                ..input
+            };
+            self.held = input;
+            if number <= self.steps {
+                // It went on without this one. But a click isn't lost.
+                self.late = pressed;
+                continue;
+            }
+            (self.steps, self.late) = (number, Input::default());
+            return Some(pressed);
+        }
+        None
+    }
+
+    fn steps_left(&self) -> usize {
+        self.todo.iter().filter(|action| matches!(action, Action::Step { .. })).count()
+    }
+
     pub fn tick(&mut self) -> News {
-        let input = std::mem::replace(&mut self.input, self.held);
+        let step = self.next_step();
         let mut noises = Vec::new();
-        if self.paused {
+        if step.is_none() && self.paused {
             self.sim.hold_still();
             self.sim.world.stream(ChunkPos::containing(self.sim.player.pos));
         } else {
             let start = Instant::now();
+            // If it isn't there yet, it's most likely like the last one. The world doesn't wait.
+            let input = step.unwrap_or_else(|| {
+                self.steps += 1;
+                self.held
+            });
             self.sim.tick(&input);
             noises.extend_from_slice(&self.sim.noises);
             for _ in 1..SLEEP_SPEED {
@@ -265,7 +297,7 @@ impl Server {
     fn tell(&mut self, noises: Vec<crate::Noise>) -> News {
         self.told += 1;
         let mut news = self.teller.tell(&self.sim, noises);
-        news.heard = self.heard;
+        (news.heard, news.steps, news.early) = (self.heard, self.steps, self.steps_left());
         news.answers = self.questions.drain(..).map(|question| self.sim.answer(&question)).collect();
         news.not_saved = self.not_saved.take();
         news

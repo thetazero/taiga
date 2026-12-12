@@ -15,7 +15,7 @@ use crate::{
     Animal, Block, Boat, Chest, ChunkPos, Drop, Hands, Inventory, Land, Line, Noise, Player, Sim, Sled, Sleep, Vitals,
     Waypoint, World, food, torches,
 };
-use glam::{IVec2, IVec3};
+use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -254,8 +254,11 @@ impl Sim {
 
 #[derive(Serialize, Deserialize)]
 pub struct News {
-    /// How many of the client's actions have been done.
+    /// How many of the client's actions have been done, and of its steps, also counting those that were guessed.
     pub(crate) heard: u64,
+    pub(crate) steps: u64,
+    /// How many steps were there before they were needed.
+    pub(crate) early: usize,
     pub answers: Vec<Answer>,
     /// What went wrong with saving in the background.
     pub(crate) not_saved: Option<String>,
@@ -266,6 +269,8 @@ pub struct News {
     chest: Option<Option<(IVec3, Chest)>>,
     rooms: Option<Rooms>,
     here: Option<Here>,
+    /// How fast the water goes where the player is.
+    current: Vec3,
     /// These hardly ever stay the same.
     animals: Vec<Animal>,
     flocks: Vec<Flock>,
@@ -301,6 +306,8 @@ impl Teller {
         let (chunks, unloaded, changes) = self.tell_chunks(&sim.world);
         News {
             heard: 0,
+            steps: 0,
+            early: 0,
             answers: Vec::new(),
             not_saved: None,
             finished: None,
@@ -308,6 +315,7 @@ impl Teller {
             chest: self.chest.news(&chest),
             rooms: self.rooms.news(sim.heat.shared_rooms()),
             here: self.here.news(&sim.heat.here()),
+            current: sim.player.current(&sim.world),
             animals: sim.animals.all.clone(),
             flocks: sim.animals.flocks.clone(),
             noises,
@@ -373,6 +381,7 @@ impl News {
             seen.chests = chest.into_iter().collect();
         }
         seen.heat.learn(self.rooms, self.here);
+        seen.world.told_current = self.current;
         (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals, self.flocks, self.noises);
     }
 }

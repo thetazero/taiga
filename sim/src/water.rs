@@ -501,7 +501,7 @@ impl World {
         if !self.is_in_water(at) {
             return Vec3::ZERO;
         }
-        self.flowing(at.floor().as_ivec3()).map_or(Vec3::ZERO, |f| f.velocity)
+        self.flowing(at.floor().as_ivec3()).map_or(self.told_current, |f| f.velocity)
     }
 
     /// All the water that moves.

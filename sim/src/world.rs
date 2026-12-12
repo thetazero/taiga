@@ -94,6 +94,8 @@ pub struct World {
     pub(crate) bodies: Vec<Vec3>,
     /// What animals ate.
     pub(crate) forage: Forage,
+    /// How fast the water goes where the player is, if a server told. Only it knows the rest.
+    pub(crate) told_current: Vec3,
 }
 
 /// Somewhere that a block was changed.
@@ -205,6 +207,7 @@ impl World {
             tended: ByChunk::default(),
             bodies: Vec::new(),
             forage: Forage::default(),
+            told_current: Vec3::ZERO,
         };
         (world, request_rx, generated_tx)
     }

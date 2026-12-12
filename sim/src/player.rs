@@ -113,6 +113,11 @@ impl Player {
         !self.seated && !self.aboard && world.is_in_water(self.pos + Vec3::Y * SWIMS)
     }
 
+    /// How fast the water at their feet goes.
+    pub(crate) fn current(&self, world: &World) -> Vec3 {
+        world.current(self.pos + Vec3::Y * 0.15)
+    }
+
     /// The cell that has to be water for them to be in it.
     pub(crate) fn waist(&self) -> IVec3 {
         (self.pos + Vec3::Y * SWIMS).floor().as_ivec3()
@@ -169,7 +174,7 @@ impl Player {
         };
         let blend = 1.0 - (-grip * TICK).exp();
         // Wading counts too.
-        let current = if self.aboard { Vec3::ZERO } else { world.current(self.pos + Vec3::Y * 0.15) };
+        let current = if self.aboard { Vec3::ZERO } else { self.current(world) };
         let target = direction * speed + current * if swimming { 1.0 } else { 0.6 };
         self.velocity.x += (target.x - self.velocity.x) * blend;
         self.velocity.z += (target.z - self.velocity.z) * blend;

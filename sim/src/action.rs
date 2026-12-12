@@ -1,13 +1,18 @@
-//! What the player does besides moving and using their hands, which is `Input`. A client sends it to the server.
+//! What the player does. A client sends it to the server, which does it in the same order.
 //!
 //! Some of it, the client does to what it knows too, so that it shows at once: see `foresee`.
 
-use crate::{CHEST_FROM, CHEST_SLOTS, Inventory, RECIPES, Sign, Sim, Waypoint};
+use crate::{CHEST_FROM, CHEST_SLOTS, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
 use glam::IVec2;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Action {
+    /// Move, and use the hands, for a tick. They're counted, as the server may have gone on without one that's late.
+    Step {
+        number: u64,
+        input: Input,
+    },
     /// Turn the head, in radians.
     Look {
         right: f32,
@@ -124,14 +129,23 @@ impl Sim {
             Action::Respawn if self.death.is_some() => self.respawn(),
             Action::Respawn => {}
             Action::CarryOn => self.carry_on(),
+            // The rest of the world moves along with it: see `Server::tick`.
+            Action::Step { .. } => {}
             _ => self.foresee(action),
         }
+    }
+
+    /// Whether only the player's own steps move them. A boat also does.
+    pub(crate) fn walks(&self) -> bool {
+        let is_in_boat = self.player.seated || self.player.aboard;
+        !is_in_boat && self.sleep.is_none() && self.death.is_none() && !self.won
     }
 
     /// Do as much of it as only changes what's the player's own, and is the same wherever it's done. The rest waits for
     /// the server.
     pub(crate) fn foresee(&mut self, action: &Action) {
         match *action {
+            Action::Step { ref input, .. } if self.walks() => self.walk(input),
             Action::Look { right, up } => self.player.look(right, up),
             Action::Move(ref step) if step.is_possible(self.open_chest.is_some()) => {
                 self.with_chest(|sim| step.make(&mut sim.inventory));

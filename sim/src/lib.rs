@@ -304,8 +304,7 @@ impl Sim {
             self.world.wither();
         }
         let falling = if self.player.on_ground { 0.0 } else { -self.player.velocity.y };
-        self.player.load = self.inventory.load();
-        self.player.tick(&self.world, input);
+        self.walk(input);
         self.turn();
         self.step_into_boat(input);
         self.tick_sleds();
@@ -386,6 +385,12 @@ impl Sim {
             self.won = true;
         }
         self.wake(health);
+    }
+
+    /// All of a tick that a client does too, before it's told: move the player, unless they sit in a boat.
+    pub(crate) fn walk(&mut self, input: &Input) {
+        self.player.load = self.inventory.load();
+        self.player.tick(&self.world, input);
     }
 
     /// After getting through a winter: keep playing.
