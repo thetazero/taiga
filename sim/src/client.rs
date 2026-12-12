@@ -376,7 +376,7 @@ mod tests {
     use super::*;
     use crate::news::Teller;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
-    use crate::{Block, ChunkPos, Item, Move, made};
+    use crate::{Block, ChunkPos, Item, Move, climate, made};
     use std::sync::mpsc::{Receiver, Sender, channel};
 
     /// A server and a client with nothing between them, and one that's told everything in bytes.
@@ -480,6 +480,33 @@ mod tests {
                 test.check();
             }
         }
+    }
+
+    #[test]
+    fn clients_see_doors_swing_in_the_wind() {
+        let mut sim = made::sim(1, 2);
+        let blows = |sim: &Sim| sim.weather().at(sim.player.pos).wind > 1.0;
+        sim.time = climate::WINTER;
+        while !blows(&sim) {
+            sim.time += 20.0;
+        }
+        let door = sim.player.pos.floor().as_ivec3() + IVec3::X * 4;
+        for (up, half) in [(0, Block::OpenDoor), (1, Block::OpenDoorTop)] {
+            let at = door + IVec3::Y * up;
+            sim.world.set(at, half);
+            sim.world.set(at + IVec3::Z, Block::Planks);
+            sim.world.set(at - IVec3::Z, Block::Planks);
+        }
+        let mut test = Test::new(sim);
+        let mut swung = 0;
+        for _ in 0..600 {
+            test.tick(Input::default());
+            let turns = |sim: &Sim| sim.swung_doors(0.5).iter().map(|leaf| (leaf.at, leaf.turn)).collect::<Vec<_>>();
+            let real = turns(&test.server.sim);
+            swung += real.len();
+            assert_eq!((turns(&test.seen), turns(&test.far)), (real.clone(), real));
+        }
+        assert!(swung > 100, "{swung}");
     }
 
     #[test]

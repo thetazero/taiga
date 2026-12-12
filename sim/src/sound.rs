@@ -34,6 +34,10 @@ pub enum Sound {
     /// Something is about to break under its load.
     Creak(Material),
     Door,
+    /// The wind knocks one against its frame.
+    Knock,
+    /// A tree bends in the wind.
+    Groan,
     /// Bellows blow.
     Pump,
     /// Something the player wears is worn out.
@@ -89,6 +93,8 @@ pub enum Sound {
 pub struct Noise {
     pub sound: Sound,
     pub at: Vec3,
+    /// Next to how loud it usually is.
+    pub loud: f32,
 }
 
 /// How far the player gets with a step, in blocks, walking and running.
@@ -202,7 +208,11 @@ impl World {
 
 impl Sim {
     pub(crate) fn make_noise(&mut self, sound: Sound, at: Vec3) {
-        self.noises.push(Noise { sound, at });
+        self.make_noise_as_loud(sound, at, 1.0);
+    }
+
+    pub(crate) fn make_noise_as_loud(&mut self, sound: Sound, at: Vec3, loud: f32) {
+        self.noises.push(Noise { sound, at, loud });
     }
 
     /// Use a tool or weapon, which may be the last time.
