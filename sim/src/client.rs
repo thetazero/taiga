@@ -208,6 +208,11 @@ impl Steps {
         is_due
     }
 
+    /// If the next one is still due, it can't be taken yet, so the player stands still at the end of the last.
+    fn hold(&mut self) {
+        self.since = self.since.min(TICK);
+    }
+
     /// `mine` is the last step that was taken here, and `theirs` the last that the server is done with.
     fn learn(&mut self, mine: u64, theirs: u64, guessed: bool, early: usize) {
         // Those that it guessed before they were taken here aren't due any more.
@@ -295,12 +300,11 @@ impl Client {
             hear(&self.seen);
         }
         if !paused {
-            while self.steps.take() {
-                if self.seen.steps_ahead() < MAX_AHEAD {
-                    let step = self.seen.step(input);
-                    self.act(step);
-                }
+            while self.seen.steps_ahead() < MAX_AHEAD && self.steps.take() {
+                let step = self.seen.step(input);
+                self.act(step);
             }
+            self.steps.hold();
             self.seen.show(self.steps.since / TICK, self.between());
         }
         self.link.send(Request::Frame { paused, seen: self.count });
@@ -373,7 +377,7 @@ mod tests {
     use super::*;
     use crate::news::Teller;
     use crate::server::{MAX_BEHIND, Server};
-    use crate::{Block, Item, Move, made};
+    use crate::{Block, ChunkPos, Item, Move, made};
     use std::sync::mpsc::{Receiver, Sender};
 
     /// A server and a client with nothing between them, and one that's told everything in bytes.
@@ -700,6 +704,8 @@ mod tests {
         news: Sender<News>,
         to_server: VecDeque<(f64, Request)>,
         to_client: VecDeque<(f64, News)>,
+        /// The server's tick takes until then.
+        busy: f64,
         /// How far north the player was drawn in each frame, and when that was.
         drawn: Vec<(f64, f32)>,
     }
@@ -719,14 +725,14 @@ mod tests {
             let client = Client::of(link, seed, radius);
             let queues = (VecDeque::new(), VecDeque::new());
             let (to_server, to_client) = queues;
-            Self { server, client, now: 0.0, delay, sent, news, to_server, to_client, drawn: Vec::new() }
+            Self { server, client, now: 0.0, delay, sent, news, to_server, to_client, busy: 0.0, drawn: Vec::new() }
         }
 
         fn frame(&mut self, seconds: f64, input: Input, paused: bool) {
             let end = self.now + seconds;
             loop {
                 // Whatever is first: something gets to the server, or it's time for a tick.
-                let due = self.server.next.as_secs_f64().max(self.now);
+                let due = self.server.next.as_secs_f64().max(self.now).max(self.busy);
                 let heard = self.to_server.front().map_or(f64::INFINITY, |r| r.0);
                 let ticks = !self.server.waits() && due < heard;
                 let at = if ticks { due } else { heard };
@@ -803,6 +809,49 @@ mod tests {
                 assert!(least > least_allowed - stall as f32 / TICK, "{least} ticks");
             }
         }
+    }
+
+    #[test]
+    fn the_player_stands_still_while_the_server_stalls() {
+        for rate in [60.0, 144.0] {
+            let mut played = Played::new(0.0);
+            played.frames(rate, 3.0, WALK);
+            let from = played.drawn.len() - 1;
+            played.busy = played.now + 0.5;
+            played.frames(rate, 1.5, WALK);
+            let back = played.drawn[from..].windows(2).filter(|w| w[1].1 < w[0].1 - 1e-3).count();
+            assert_eq!(back, 0, "at {rate} Hz");
+            // They did stop, and went on.
+            let (most, least) = played.ahead(from);
+            assert!(most < 1.1 && (-25.0..-12.0).contains(&least), "{least} to {most} ticks ahead at {rate} Hz");
+        }
+    }
+
+    #[test]
+    fn whats_around_a_chunk_that_comes_back_is_drawn_anew() {
+        let mut sim = made::sim(1, 4);
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        let mut test = Test::new(sim);
+        test.tick(Input::default());
+        let known = |test: &Test| test.seen.world.chunks.keys().copied().collect::<crate::hash::HashSet<_>>();
+        let mut go = |by: f32| {
+            test.server.sim.player.pos.x += by;
+            test.tick(Input::default());
+            while !test.server.sim.world.is_settled() {
+                test.tick(Input::default());
+            }
+            (0..5).for_each(|_| test.tick(Input::default()));
+            (known(&test), test.seen.world.log().to_vec())
+        };
+        let before = go(0.0).0;
+        let (away, log) = go(96.0);
+        let (after, now) = go(-96.0);
+        let back: Vec<_> = after.iter().filter(|pos| before.contains(pos) && !away.contains(pos)).collect();
+        let is_told = |pos: &&&ChunkPos| now[log.len()..].iter().any(|c| ChunkPos::of_block(c.at.x, c.at.z) == ***pos);
+        assert!(back.len() > 9);
+        assert_eq!(back.iter().filter(is_told).count(), back.len());
     }
 
     #[test]
