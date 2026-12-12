@@ -18,7 +18,7 @@ use crate::{Block, ChunkPos, DAY, Item, Land, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 /// How far from a lodge its beavers live, and how far apart lodges are, in blocks.
 pub(crate) const HOME: f32 = 48.0;
@@ -550,8 +550,8 @@ impl World {
         self.beavers_work.get(&ChunkPos::of_block(p.x, p.z)).and_then(|w| w.get(&p)) == Some(&Block::Stump)
     }
 
-    /// Beavers change a block, whether it's loaded or not. That doesn't count as something the player did.
-    fn rework(&mut self, p: IVec3, block: Block) {
+    /// Beavers change a block, whether it's loaded or not. Chunks aren't saved because of it. `now` as in `show_lodges`.
+    fn rework(&mut self, p: IVec3, block: Block, now: bool) {
         let pos = ChunkPos::of_block(p.x, p.z);
         self.beavers_work.entry(pos).or_default().insert(p, block);
         if self.land.has(pos) {
@@ -562,29 +562,24 @@ impl World {
         if grown && matches!(block, Block::Air | Block::Stump) {
             return;
         }
-        if let Some(changes) = self.changes.get_mut(&pos) {
-            if let Some(change) = changes.get_mut(&p) {
-                if !gives_way(*change, block) {
-                    return;
-                }
-                *change = block;
-            }
-            // Not to be left floating.
-            if block == Block::Air
-                && let Some(snow) = changes.get_mut(&(p + IVec3::Y)).filter(|b| b.is_snow())
-            {
-                *snow = Block::Air;
-            }
+        // It's saved as it was left.
+        if !now && self.changed.contains_key(&pos) && !self.unworked.contains(&pos) {
+            return;
         }
-        let Some(here) = self.at(p).filter(|&b| gives_way(b, block)) else { return };
-        let Some(chunk) = self.chunks.get_mut(&pos) else { return };
-        let chunk = Arc::make_mut(chunk);
         let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+        let Some(here) = self.known_chunk(pos).map(|c| c.get(x, p.y, z)).filter(|&b| gives_way(b, block)) else {
+            return;
+        };
+        let loaded = self.chunks.contains_key(&pos);
+        let Some(chunk) = self.chunk_mut(pos) else { return };
         chunk.set(x, p.y, z, block);
         let mut above = p + IVec3::Y;
         while block != Block::Lodge && here != Block::Branches && chunk.get(x, above.y, z).is_snow() {
             chunk.set(x, above.y, z, Block::Air);
             above.y += 1;
+        }
+        if !loaded {
+            return;
         }
         self.log_change(p, here.lit_differently(block));
         self.touch_water(p, Some(here), block);
@@ -631,14 +626,14 @@ impl World {
         let land = self.land.clone();
         if is_new {
             for (p, block) in lodge.blocks(&land) {
-                self.rework(p, block);
+                self.rework(p, block, now);
             }
         }
         for (i, &p) in lodge.stack.iter().enumerate() {
             let there = i < lodge.stacked();
             let known = self.beavers_work.get(&ChunkPos::of_block(p.x, p.z)).and_then(|w| w.get(&p)).copied();
             if there || known.is_some() {
-                self.rework(p, if there { Block::Branches } else { Block::Water });
+                self.rework(p, if there { Block::Branches } else { Block::Water }, now);
             }
         }
         for tree in &lodge.felled {
@@ -659,7 +654,7 @@ impl World {
                 cells.insert(p, Block::Stump);
             }
             for (p, block) in cells {
-                self.rework(p, block);
+                self.rework(p, block, now);
             }
         }
     }

@@ -8,7 +8,6 @@ use crate::hash::{HashMap, HashSet};
 use crate::noise::place_hash01;
 use crate::{Block, DAY, Land, World, grass};
 use glam::{IVec3, Vec3};
-use std::sync::Arc;
 
 impl Block {
     /// Ground that animals eat.
@@ -135,7 +134,7 @@ impl Forage {
         self.stripped.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|t| t.contains(&p))
     }
 
-    /// Forget what isn't loaded. `changed` is whether a chunk isn't as it was generated.
+    /// Forget what isn't loaded. `changed` is whether a chunk is saved.
     pub fn unload(&mut self, loaded: impl Fn(&ChunkPos) -> bool, changed: impl Fn(&ChunkPos) -> bool) {
         self.trees.retain(|pos, _| loaded(pos));
         self.stripped.retain(|pos, _| loaded(pos));
@@ -166,15 +165,15 @@ fn leftover(block: Block) -> Block {
 }
 
 impl World {
-    /// Eat what should be from a chunk that was just generated.
-    pub(crate) fn forage_in(&mut self, pos: ChunkPos, chunk: &mut Chunk) {
+    /// Eat what should be from a chunk. What grows there goes by how it was generated.
+    pub(crate) fn forage_in(&mut self, pos: ChunkPos, generated: &Chunk, chunk: &mut Chunk) {
         let seed = self.seed();
         let rank = |p: IVec3| place_hash01(seed ^ 0xEA7, p.x, p.z);
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let mut plants = Vec::new();
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
             // Under any tree.
-            let column = chunk.column(x, z);
+            let column = generated.column(x, z);
             let top = column.iter().rposition(|b| *b != Block::Air && !b.is_leaves() && !b.is_log());
             let Some(y) = top else { continue };
             let (block, mut p) = (column[y], corner + IVec3::new(x, y as i32, z));
@@ -191,14 +190,14 @@ impl World {
         // To be looked up while the rest is changed.
         let before = self.forage.taken.remove(&pos).unwrap_or_default();
         let mut taken = HashSet::default();
-        let changes = self.changes.get(&pos);
         for growth in &plants {
             let Growth { p, block, .. } = *growth;
             // As in worlds from when what was picked didn't grow back.
-            let picked = block.is_browsed() && changes.and_then(|c| c.get(&p)) == Some(&leftover(block));
+            let here = chunk.get(p.x - corner.x, p.y, p.z - corner.z);
+            let picked = block.is_browsed() && here == leftover(block);
             if self.forage.is_eaten(growth, false) || before.contains(&p) || picked {
                 taken.insert(p);
-                if !block.is_tall_grass() {
+                if !block.is_tall_grass() && here == block {
                     chunk.set(p.x - corner.x, p.y, p.z - corner.z, leftover(block));
                 }
             }
@@ -275,21 +274,6 @@ impl World {
         self.forage.stripped.get(&pos).into_iter().flatten().flat_map(|&p| [p, p + IVec3::Y]).collect()
     }
 
-    fn is_changed(&self, p: IVec3) -> bool {
-        self.changes.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|c| c.contains_key(&p))
-    }
-
-    /// Change a block without that counting as something the player did.
-    fn replace(&mut self, p: IVec3, block: Block) {
-        if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(p.x, p.z)) {
-            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
-        }
-        // Or else what was saved would be back after loading.
-        if let Some(saved) = self.changes.get_mut(&ChunkPos::of_block(p.x, p.z)).and_then(|c| c.get_mut(&p)) {
-            *saved = block;
-        }
-    }
-
     /// Remove a plant that was eaten, if it's there.
     fn take(&mut self, &Growth { p, block, .. }: &Growth) {
         let Some(here) = self.at(p) else { return };
@@ -307,12 +291,12 @@ impl World {
             _ if here != block => return,
             _ if block.is_grazed() => {
                 // What grows on it stays.
-                if self.is_changed(p) || self.at(p + IVec3::Y).is_some_and(Block::is_plant) {
+                if self.at(p + IVec3::Y).is_some_and(Block::is_plant) {
                     return;
                 }
-                self.replace(p, leftover(block));
+                self.put(p, leftover(block));
             }
-            Block::BerryBush => self.replace(p, leftover(block)),
+            Block::BerryBush => self.put(p, leftover(block)),
             _ => self.set_snow(p, self.left_without(p)),
         }
         self.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
@@ -329,8 +313,8 @@ impl World {
                 *last = f64::NEG_INFINITY;
             }
         } else if block.is_grazed() {
-            if here == leftover(block) && !self.is_changed(p) {
-                self.replace(p, block);
+            if here == leftover(block) {
+                self.put(p, block);
             }
         } else if self.snow_at(p).is_some() {
             return;

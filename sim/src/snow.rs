@@ -405,12 +405,6 @@ impl World {
         (1..=DEEPEST).map_while(|dy| self.covering(p + IVec3::Y * dy)).map(|(layers, _)| i32::from(layers)).sum()
     }
 
-    /// Whether the player put this block here.
-    pub(crate) fn is_placed(&self, p: IVec3) -> bool {
-        let changes = self.changes.get(&ChunkPos::of_block(p.x, p.z));
-        changes.and_then(|c| c.get(&p)).is_some_and(|&b| b.is_solid() && !b.is_snow() && !self.has_grown(p, b))
-    }
-
     /// Whether all the chunks around one are loaded.
     pub(crate) fn is_surrounded(&self, pos: ChunkPos) -> bool {
         (-1..=1).all(|x| (-1..=1).all(|z| self.chunks.contains_key(&ChunkPos::new(pos.x + x, pos.z + z))))
@@ -538,7 +532,7 @@ impl World {
             let before = (self.chunks[&pos].clone(), self.buried_in(pos));
             // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
             // Roofs shed it layer by layer, but that's slow.
-            let step = if self.changes.contains_key(&pos) { 1.0 } else { 3.0 };
+            let step = if self.changed.contains_key(&pos) { 1.0 } else { 3.0 };
             let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
             let from = self.snowed.remove(&pos);
             // First, so that snow falls on it.
@@ -616,7 +610,7 @@ impl World {
         if !self.is_grown(pos) || !self.is_surrounded(pos) {
             return;
         }
-        let touched = self.changes.contains_key(&pos);
+        let touched = self.changed.contains_key(&pos);
         if touched {
             self.settle_chunk(pos);
             for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
@@ -711,7 +705,7 @@ impl World {
             self.put_slid(slopes);
         }
         // What slid out or in may have changed it.
-        let touched = self.changes.contains_key(&pos);
+        let touched = self.changed.contains_key(&pos);
         self.snow_inside(&insides, falls, keep, turn);
         // Elsewhere, there's nothing that snow could be under.
         if let Some(melt) = melt.filter(|_| touched || !insides.is_empty()) {

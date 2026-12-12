@@ -230,7 +230,7 @@ impl World {
             self.pile_on(column.under, layers);
         }
         // It's heavy.
-        self.disturbed.extend(changed.into_iter().filter(|pos| self.changes.contains_key(pos)));
+        self.disturbed.extend(changed.into_iter().filter(|pos| self.changed.contains_key(pos)));
     }
 
     /// Have snow slide that fell while chunks weren't loaded, where those around them have theirs by now.

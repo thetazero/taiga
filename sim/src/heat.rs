@@ -926,11 +926,10 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::by_chunk::ByChunk;
     use crate::made;
 
     #[test]
-    fn logs_and_leaves_are_walls_whoever_put_them_there() {
+    fn logs_and_leaves_are_walls() {
         for wall in [Block::SpruceLog, Block::SpruceLeaves] {
             let mut world = made::world(1, 2);
             let middle = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
@@ -939,9 +938,6 @@ mod tests {
                 let is_wall = d.abs().max_element() == 2;
                 world.set(middle + d, if is_wall { wall } else { Block::Air });
             }
-            // As if it had always been there.
-            world.changes = ByChunk::default();
-            assert!(!world.is_placed(middle + IVec3::X * 2));
             let room = survey(&world, middle).unwrap_or_else(|_| panic!("{wall:?} is a wall"));
             assert_eq!((room.cells.len(), room.holes.len()), (27, 0), "{wall:?}");
         }
