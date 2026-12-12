@@ -139,7 +139,7 @@ impl Screen {
         }
     }
 
-    fn draw(&mut self, client: &mut Client, mode: &mut hud::Screen) {
+    fn draw(&mut self, client: &mut Client, mode: &mut hud::Screen, audio: &mut Audio) {
         use wgpu::CurrentSurfaceTexture as Frame;
         self.renderer.update(client);
         for answer in client.answers() {
@@ -147,12 +147,14 @@ impl Screen {
                 map.bed = *bed;
             }
             self.renderer.learn(&answer);
+            audio.learn(&answer, client);
         }
         if client.is_answered() {
             let mut questions = self.renderer.ask(client);
             if matches!(mode, hud::Screen::Map(_)) {
                 questions.push(Question::Bed);
             }
+            questions.extend(audio.ask());
             client.ask(questions);
         }
         let sim: &Sim = client;
@@ -281,7 +283,7 @@ impl App {
                 }
             }
             menu::Action::Resume => self.play(),
-            menu::Action::Leave => match self.finish_saving() {
+            menu::Action::Leave => match self.client.leave().map_err(couldnt_save) {
                 Ok(()) => {
                     self.is_playing = false;
                     if let Some(screen) = &mut self.screen {
@@ -610,7 +612,7 @@ impl App {
             } else if self.is_playing {
                 screen.renderer.prepare_map(self.client.player.pos, self.client.time);
             }
-            screen.draw(&mut self.client, &mut self.mode);
+            screen.draw(&mut self.client, &mut self.mode, &mut self.audio);
             screen.window.request_redraw();
         }
     }

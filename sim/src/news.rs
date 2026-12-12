@@ -1,6 +1,7 @@
 //! What a server tells a client after each tick, so that it knows as much of the world as it takes to draw and hear it:
 //! what changed since the last time.
 
+use crate::action::Taken;
 use crate::bees::Hive;
 use crate::chunk::Chunk;
 use crate::felled::Notch;
@@ -214,6 +215,8 @@ pub enum Question {
     Surfaces,
     /// What the water in a cell does, or else in one of the two below.
     Flowing(IVec3),
+    /// Where water can be heard running around the player, and how loud it is, 0 to 1.
+    RunningWater,
     /// Where the player's bed is.
     Bed,
 }
@@ -226,6 +229,7 @@ pub enum Answer {
     StressOfPlacing(Vec<(IVec3, Block)>, f32),
     Surfaces(Vec<Surface>),
     Flowing(Option<Flowing>),
+    RunningWater(Vec<(IVec3, f32)>),
     Bed(Option<IVec3>),
 }
 
@@ -245,6 +249,7 @@ impl Sim {
                 // Snow may lie on the ice.
                 Answer::Flowing((0..3).find_map(|down| self.world.flowing(p - IVec3::Y * down)))
             }
+            Question::RunningWater => Answer::RunningWater(self.world.running_water(self.player.pos)),
             Question::Bed => Answer::Bed(self.bed()),
         }
     }
@@ -252,9 +257,11 @@ impl Sim {
 
 #[derive(Serialize, Deserialize)]
 pub struct News {
-    /// How many of the client's actions have been done, and of its steps, also counting those that were guessed.
+    /// How many of the client's actions have been done.
     pub(crate) heard: u64,
-    pub(crate) steps: u64,
+    pub(crate) taken: Taken,
+    /// Whether this tick's step was guessed, as it wasn't there yet.
+    pub(crate) guessed: bool,
     /// How many steps were there before they were needed.
     pub(crate) early: usize,
     pub answers: Vec<Answer>,
@@ -304,7 +311,8 @@ impl Teller {
         let (chunks, unloaded, changes) = self.tell_chunks(&sim.world);
         News {
             heard: 0,
-            steps: 0,
+            taken: Taken::default(),
+            guessed: false,
             early: 0,
             answers: Vec::new(),
             not_saved: None,

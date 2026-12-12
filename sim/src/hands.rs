@@ -63,7 +63,7 @@ pub struct Hands {
     pub(crate) use_held: bool,
     pub(crate) until_next_use: f32,
     /// Whether the other button was down.
-    dig_held: bool,
+    pub(crate) dig_held: bool,
     /// Seconds that a spear has been held ready to throw, or a bow has been drawn, if it is.
     aim: Option<f32>,
     /// Which of those it is.

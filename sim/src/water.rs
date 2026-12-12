@@ -489,7 +489,8 @@ impl World {
         chunk.water_top(x.rem_euclid(SIZE), z.rem_euclid(SIZE))
     }
 
-    /// What the water in a cell does, if it's near the player and not a big lake.
+    /// What the water in a cell does, if it's near the player and not a big lake. Clients don't know, and ask
+    /// `Question::Flowing`.
     pub fn flowing(&self, p: IVec3) -> Option<Flowing> {
         let pool = &self.flow.pools[self.flow.pool_at(p)? as usize];
         let wet = pool.kind == Kind::Free && p.y < pool.floor + pool.cells;

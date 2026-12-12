@@ -72,6 +72,31 @@ pub enum Move {
     },
 }
 
+/// Which steps are done with. When one is late, the server guesses it, and then it's spent: neither the server nor the
+/// client takes it any more. Both go by this, so that they agree.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Taken {
+    /// The last one's number.
+    pub number: u64,
+    /// What was pressed in those that were spent before they came. The next one does it.
+    pub late: Input,
+}
+
+impl Taken {
+    /// What to do in a step, unless it's spent.
+    pub fn take(&mut self, number: u64, input: Input) -> Option<Input> {
+        let Input { jump, dig, use_held, .. } = self.late;
+        let input =
+            Input { jump: input.jump || jump, dig: input.dig || dig, use_held: input.use_held || use_held, ..input };
+        if number <= self.number {
+            self.late = input;
+            return None;
+        }
+        *self = Self { number, late: Input::default() };
+        Some(input)
+    }
+}
+
 impl Move {
     pub fn make(&self, inventory: &mut Inventory) {
         match *self {

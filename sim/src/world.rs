@@ -98,6 +98,58 @@ pub struct World {
     pub(crate) told_current: Vec3,
 }
 
+/// A field of `World` that's new has to be told of in `News` too, unless clients needn't know it. Then it goes to the latter
+/// here, and nothing that clients call may go by it: they'd have to ask a `Question`.
+const _: fn(World) = |world| {
+    let World {
+        // Told.
+        land: _,
+        chunks: _,
+        center: _,
+        log: _,
+        buried: _,
+        grown: _,
+        time: _,
+        caught_up: _,
+        fills: _,
+        notches: _,
+        forage: _,
+        told_current: _,
+        // The client's own.
+        load_radius: _,
+        // Not at all.
+        unsurveyed: _,
+        pending: _,
+        requests: _,
+        generated: _,
+        waits: _,
+        kept: _,
+        wanted: _,
+        changes: _,
+        grass_age: _,
+        warm_age: _,
+        cut_grass: _,
+        snowed: _,
+        unsettled: _,
+        before_snow: _,
+        withered: _,
+        waters: _,
+        grounds: _,
+        far_grounds: _,
+        melting: _,
+        air_over_water: _,
+        flow: _,
+        courses: _,
+        disturbed: _,
+        stored: _,
+        beavers_work: _,
+        growing: _,
+        grown_blocks: _,
+        tended: _,
+        bodies: _,
+    } = world;
+};
+
 /// Somewhere that a block was changed.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Change {

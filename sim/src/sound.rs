@@ -168,7 +168,7 @@ const LEVEL_WATER: f32 = 0.06;
 
 impl World {
     /// Where water can be heard running around a point: at springs and in rivers, unless they're frozen. With how loud
-    /// it is, 0 to 1. Each is for all that's close to it.
+    /// it is, 0 to 1. Each is for all that's close to it. Clients don't know, and ask `Question::RunningWater`.
     pub fn running_water(&self, around: Vec3) -> Vec<(IVec3, f32)> {
         let (x, z) = (around.x.floor() as i32, around.z.floor() as i32);
         let squares = |at: i32| (at.div_euclid(SQUARE) - SQUARES)..=(at.div_euclid(SQUARE) + SQUARES);
