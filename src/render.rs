@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::noise::smoothstep;
+use taiga_sim::wind::{self, Leaf};
 use taiga_sim::{Block, ChunkPos, Land, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
@@ -54,6 +55,8 @@ const RAIN_VEIL: f32 = 0.4;
 const RIPPLE_PERIOD: f64 = 64.0;
 /// What's behind a whole world.
 const SPACE: wgpu::Color = wgpu::Color { r: 0.004, g: 0.006, b: 0.011, a: 1.0 };
+/// The most doors that swing at once. The shader knows this too.
+const DOORS: usize = 16;
 const MESH_THREADS: usize = 4;
 const MAX_MESHING: usize = 24;
 /// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
@@ -102,6 +105,11 @@ pub struct Camera {
     /// How far along the ripples on water are, in seconds.
     pub ripple_time: f32,
     pub cold: Cold,
+    /// How hard the wind blows, on average, and the waves that gusts are made of.
+    pub wind: f32,
+    pub gusts: [[f32; 4]; 5],
+    /// Doors that the wind has swung.
+    pub doors: Vec<Leaf>,
     /// The snow in the air.
     pub flakes: Vec<Vertex>,
     pub flames: Vec<Vertex>,
@@ -153,6 +161,9 @@ impl Camera {
             leaf_turn: climate::leaf_turn(sim.time, eye.z),
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
+            wind: here.wind,
+            gusts: wind::waves(sim.time + f64::from(t * TICK)),
+            doors: sim.swung_doors(t),
             flakes: flakes::paint(sim, lights, eye, t),
             flames: flames::paint(sim, eye, wider, t),
             rain: rain::paint(sim, lights, eye, t),
@@ -277,6 +288,12 @@ struct Globals {
     glow: Vec4,
     /// How bright northern lights are, and how far along they are.
     aurora: Vec4,
+    /// How hard the wind blows, on average, and how many of `doors` there are.
+    wind: Vec4,
+    gusts: [[f32; 4]; 5],
+    /// Doors that the wind has swung: their lower cell and how many cells high they are, then where their hinges are,
+    /// along x and z, and how far they're turned.
+    doors: [[Vec4; 2]; DOORS],
     /// Where `sheltered` starts, and from where up to where, from there, there's something in it.
     shelter_corner: Vec4,
     shelter_from: Vec4,
@@ -693,6 +710,12 @@ impl Renderer {
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
             glow: camera.sky.glow.extend(0.0),
             aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, sky::CLOUDS.start, sky::CLOUDS.end),
+            wind: Vec4::new(camera.wind, camera.doors.len().min(DOORS) as f32, 0.0, 0.0),
+            gusts: camera.gusts,
+            doors: std::array::from_fn(|i| {
+                let Some(door) = camera.doors.get(i) else { return [Vec4::ZERO; 2] };
+                [door.at.as_vec3().extend(door.high as f32), Vec4::new(door.hinge.x, door.hinge.y, door.turn, 0.0)]
+            }),
             shelter_corner: camera.shelter.corner.as_vec3().extend(0.0),
             shelter_from: camera.shelter.from.as_vec3().extend(0.0),
             shelter_to: camera.shelter.to.as_vec3().extend(0.0),

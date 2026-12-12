@@ -52,6 +52,8 @@ pub(crate) const ICE_CONDUCTIVITY: f32 = 2.2;
 /// The heat that a hole lets through per degree of difference. Each lets through that again for every other, as
 /// there's a draft.
 const HOLE: f32 = 4.0;
+/// How much more that is in wind of 1.
+const WIND_DRAFT: f32 = 1.0;
 /// The same of earth, like most things are.
 pub(crate) const EARTH_CONDUCTIVITY: f32 = 0.4;
 pub(crate) const EARTH_MASS: f32 = 150.0;
@@ -403,7 +405,9 @@ impl Room {
         }
         let draft = HOLE * self.holes.len() as f32;
         for &(p, side) in &self.holes {
-            heat += draft * SWEEP * world.unheated(weather, p + side);
+            let outside = p + side;
+            let draft = draft * (1.0 + WIND_DRAFT * weather.blowing(outside.as_vec3()));
+            heat += draft * SWEEP * world.unheated(weather, outside);
             loss += draft * SWEEP;
         }
         self.temperature = heat / loss;

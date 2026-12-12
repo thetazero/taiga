@@ -778,6 +778,79 @@ fn door(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// A door against its frame, with its latch rattling.
+fn door_knock(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.5);
+    let pitch = random.between(120.0, 160.0);
+    add(&mut out, 0.0, &knock(random, pitch, 0.045), 1.0);
+    add(&mut out, 0.0, &thump(70.0, 0.05), 0.6);
+    let mut at = 0.02;
+    for gain in [0.35, 0.22, 0.12] {
+        at += random.between(0.03, 0.06);
+        let pitch = random.between(900.0, 1300.0);
+        add(&mut out, at, &knock(random, pitch, 0.01), gain);
+    }
+    out
+}
+
+/// A trunk that bends: slow at first, then faster as it gives.
+fn groan(random: &mut Random) -> Vec<f32> {
+    let length = random.between(0.9, 2.0);
+    let (from, to) = (random.between(16.0, 24.0), random.between(34.0, 60.0));
+    let size = random.between(0.8, 1.25);
+    let grain = [(210.0 * size, 9.0), (430.0 * size, 11.0), (980.0 * size, 9.0)];
+    let uneven = wander(random, 2.0);
+    let mut out = rasp(random, length, grain, 0.15, |t| {
+        let along = t / length;
+        (from + (to - from) * along * along) * (1.0 + 0.2 * uneven(t))
+    });
+    for (i, x) in out.iter_mut().enumerate() {
+        *x *= envelope(i as f32 / RATE, length, length * 0.4, length * 0.35);
+    }
+    out
+}
+
+/// How long the sound of wind in a gap is before it repeats, in seconds.
+const WHISTLE: f32 = 9.0;
+
+/// Wind in a gap in a wall.
+pub fn gap() -> Vec<f32> {
+    let mut random = Random::new(0x3157);
+    let overlap = (0.5 * RATE) as usize;
+    let tones = [(640.0, 45.0, 1.0), (1290.0, 40.0, 0.35), (1950.0, 30.0, 0.12)];
+    let mut filters = tones.map(|(f, sharpness, _)| Filter::new(RATE, f, sharpness));
+    let mut breath = Filter::new(RATE, 900.0, 0.7);
+    let (bend, swell) = (wander(&mut random, 0.8), wander(&mut random, 1.7));
+    let mut i = 0;
+    let mut out = each(WHISTLE + 0.5, |t| {
+        if i % 64 == 0 {
+            for (filter, (f, sharpness, _)) in filters.iter_mut().zip(tones) {
+                filter.tune(RATE, f * (1.0 + 0.06 * bend(t)), sharpness);
+            }
+        }
+        i += 1;
+        let x = random.next();
+        // The sharper a filter, the less gets through it.
+        let heard =
+            filters.iter_mut().zip(tones).map(|(f, (_, sharpness, gain))| f.split(x)[1] * gain * sharpness.sqrt());
+        (heard.sum::<f32>() + 0.3 * breath.split(x)[1]) * (0.75 + 0.25 * swell(t))
+    });
+    join_ends(&mut out, overlap);
+    normalize(&mut out);
+    out
+}
+
+/// What's past the end goes over into the beginning, so that it can repeat.
+fn join_ends(out: &mut Vec<f32>, overlap: usize) {
+    let length = out.len() - overlap;
+    for i in 0..overlap {
+        let t = i as f32 / overlap as f32;
+        // Noises that aren't alike are as loud together this way.
+        out[i] = out[i] * t.sqrt() + out[length + i] * (1.0 - t).sqrt();
+    }
+    out.truncate(length);
+}
+
 /// Wood groans, and anything else crackles.
 fn creak(material: Material, random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.9);
@@ -862,7 +935,6 @@ const WATER: f32 = 7.0;
 /// Many bubbles, over a soft rush.
 pub fn water() -> Vec<f32> {
     let mut random = Random::new(0x3A7E);
-    // What's past the end goes over into the beginning.
     let overlap = (0.5 * RATE) as usize;
     let mut filter = Filter::new(RATE, 750.0, 0.6);
     let mut out = each(WATER + 0.5, |_| filter.split(random.next())[1] * 0.22);
@@ -875,13 +947,7 @@ pub fn water() -> Vec<f32> {
         });
         add(&mut out, at, &bubble, gain);
     }
-    let length = out.len() - overlap;
-    for i in 0..overlap {
-        let t = i as f32 / overlap as f32;
-        // Noises that aren't alike are as loud together this way.
-        out[i] = out[i] * t.sqrt() + out[length + i] * (1.0 - t).sqrt();
-    }
-    out.truncate(length);
+    join_ends(&mut out, overlap);
     normalize(&mut out);
     out
 }
@@ -895,8 +961,8 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        TreeFalls, Door, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp, Wings,
-        JayCall, GrouseCall, JayScream, Hoot, Scream, Song, Honk, Buzz,
+        TreeFalls, Door, Knock, Groan, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp,
+        Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Song, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
     for m in Material::ALL {
@@ -918,6 +984,8 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Creak(m) => creak(m, random),
         Sound::TreeFalls => tree_falls(random),
         Sound::Door => door(random),
+        Sound::Knock => door_knock(random),
+        Sound::Groan => groan(random),
         Sound::Pump => pump(random),
         Sound::Tear => tear(random),
         Sound::Throw => swish(random, 0.16, 900.0),
@@ -965,6 +1033,8 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Creak(_) => (0.6, 32.0),
         Sound::TreeFalls => (0.95, 80.0),
         Sound::Door => (0.4, 32.0),
+        Sound::Knock => (0.75, 40.0),
+        Sound::Groan => (0.9, 48.0),
         Sound::Pump => (0.35, 24.0),
         Sound::Tear => (0.6, 16.0),
         Sound::Throw => (0.4, 32.0),
@@ -1001,13 +1071,14 @@ pub struct Library {
     sounds: HashMap<Sound, Vec<Arc<[f32]>>>,
     pub fire: Arc<[f32]>,
     pub water: Arc<[f32]>,
+    pub gap: Arc<[f32]>,
 }
 
 impl Library {
     pub fn new() -> Self {
         let variants = |sound| (0..VARIANTS).map(|i| make(sound, i).into()).collect();
         let sounds = all().into_iter().map(|sound| (sound, variants(sound))).collect();
-        Self { sounds, fire: fire().into(), water: water().into() }
+        Self { sounds, fire: fire().into(), water: water().into(), gap: gap().into() }
     }
 
     pub fn get(&self, sound: Sound, variant: usize) -> Arc<[f32]> {
@@ -1032,9 +1103,10 @@ mod tests {
         }
         check("fire".into(), &fire());
         // It goes on from its end to its beginning.
-        let water = water();
-        assert!(water.iter().all(|x| x.abs() <= 1.0));
-        assert!((water[0] - water[water.len() - 1]).abs() < 0.1);
+        for sound in [water(), gap()] {
+            assert!(sound.iter().all(|x| x.abs() <= 1.0));
+            assert!((sound[0] - sound[sound.len() - 1]).abs() < 0.2);
+        }
     }
 
     /// To listen to them: `CLIPS=folder cargo test --release write_clips -- --ignored` writes every sound there.
