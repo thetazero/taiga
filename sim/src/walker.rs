@@ -154,9 +154,12 @@ impl Walker {
             let move_by = wanted[axis] * TICK;
             let free = self.body().free_distance(world, axis, move_by);
             if free != move_by {
-                let mut above = self.body();
-                above.pos.y += above.free_distance(world, 1, CLIMBS);
-                climbs |= above.free_distance(world, axis, move_by).abs() > free.abs();
+                // No higher than it has to, as there may be something right over it.
+                climbs |= [CLIMBS / 4.0, CLIMBS / 2.0, CLIMBS].into_iter().any(|by| {
+                    let mut above = self.body();
+                    above.pos.y += above.free_distance(world, 1, by);
+                    above.free_distance(world, axis, move_by).abs() > free.abs()
+                });
             }
             self.pos[axis] += free;
         }

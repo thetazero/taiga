@@ -159,3 +159,36 @@ fn walls_and_closed_doors_stop_it() {
         assert_eq!(got_in, gets_in, "{bottom:?}");
     }
 }
+
+#[test]
+fn it_gets_over_low_snow_under_branches() {
+    let (mut sim, feet) = flat(-50.0);
+    // The only way to the player is between walls.
+    for (x, y) in (3..=14).flat_map(|x| (0..4).map(move |y| (x, y))) {
+        for z in [-1, 1] {
+            sim.world.set(feet + IVec3::new(x, y, z), Block::Planks);
+        }
+    }
+    sim.world.set(feet + IVec3::X * 8, Block::Snow4);
+    sim.world.set(feet + IVec3::new(8, 3, 0), Block::SpruceLeaves);
+    add(&mut sim, feet + IVec3::X * 13);
+    run(&mut sim, 6.0);
+    assert!(away(&sim, feet) < 4.0, "{}", away(&sim, feet));
+}
+
+#[test]
+fn it_goes_around_where_its_head_would_get_stuck() {
+    let (mut sim, feet) = flat(-50.0);
+    // Down from a bit of snow, right under branches.
+    for x in 9..=20 {
+        for z in -2..=2 {
+            sim.world.set(feet + IVec3::new(x, 0, z), Block::Snow4);
+        }
+    }
+    for z in -2..=2 {
+        sim.world.set(feet + IVec3::new(8, 2, z), Block::SpruceLeaves);
+    }
+    add(&mut sim, feet + IVec3::X * 14);
+    run(&mut sim, 10.0);
+    assert!(away(&sim, feet) < 4.0, "{}", away(&sim, feet));
+}

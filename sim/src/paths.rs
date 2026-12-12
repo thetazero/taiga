@@ -333,7 +333,8 @@ impl<'a> Ground<'a> {
                 let before = last.map_or(h, |l| l.1);
                 *last = Some((p, h));
                 let same = (h - before).abs() <= STEP && self.is_water(p) == wet && self.cost(p).is_some();
-                same && self.has_room(p, h, &column)
+                // With its head where it was, as it steps down.
+                same && self.has_room(p, h.max(before), &column)
             })
         })
     }
@@ -584,7 +585,7 @@ impl Ground<'_> {
             let there = self.column(to);
             if let Some(h) = there.floor(to.y).filter(|h| (h - height).abs() <= STEP)
                 && let Some(cost) = self.cost(to)
-                && self.has_room(to, h, &there)
+                && self.has_room(to, h.max(height), &there)
             {
                 go(to, h, 14 + cost);
             }
