@@ -119,10 +119,10 @@ fn tame_ones_are_still_there_after_the_player_was_away_and_after_loading() {
 }
 
 /// Whether one is alive some days later, and how much of its fodder is left.
-fn winters(kind: Kind, sheltered: bool, fire: bool, count: usize) -> (bool, u32, Sim, IVec3) {
+fn winters(kind: Kind, fire: bool, count: usize) -> (bool, u32, Sim, IVec3) {
     let (mut sim, feet) = with(kind, MIDWINTER, 0.0);
     let store = shelter(&mut sim, feet, Item::Fiber);
-    let at = if sheltered { feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5) } else { feet.as_vec3() + Vec3::X * 8.0 };
+    let at = feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
     sim.animals.all.clear();
     for i in 0..count {
         sim.animals.all.push(Animal::at(kind, at + Vec3::X * (i as f32 * 0.4 - 0.4)));
@@ -143,15 +143,14 @@ fn winters(kind: Kind, sheltered: bool, fire: bool, count: usize) -> (bool, u32,
 }
 
 #[test]
-fn a_deer_gets_through_winter_in_a_shed_with_fodder_but_not_outdoors() {
-    let (lives, left, ..) = winters(Kind::Deer, true, false, 1);
+fn a_deer_gets_through_winter_in_a_shed_with_fodder() {
+    let (lives, left, ..) = winters(Kind::Deer, false, 1);
     assert!(lives && (40..60).contains(&left), "{left}");
-    assert!(!winters(Kind::Deer, false, false, 1).0);
 }
 
 #[test]
 fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
-    let (lives, left, sim, feet) = winters(Kind::Goose, true, true, 3);
+    let (lives, left, sim, feet) = winters(Kind::Goose, true, 3);
     assert!(lives && left < 60, "{left}");
     let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
     let at = |d: &IVec3| sim.world.at(feet + *d).and_then(Block::eggs);
@@ -166,5 +165,4 @@ fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
     sim.tick(&Input { use_held: true, ..Input::default() });
     assert_eq!(sim.world.at(nest), Some(Block::Nest));
     assert_eq!([Item::Egg, Item::Feather].map(|item| sim.inventory.count(item)), [eggs; 2]);
-    assert!(!winters(Kind::Goose, true, false, 1).0);
 }

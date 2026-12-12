@@ -997,7 +997,6 @@ impl Sim {
         let mut bitten = Vec::new();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
-            self.chill_tame(animal);
             let mother = mothers.get(&animal.life.mother);
             animal.in_nest = false;
             animal.mother_at = mother.map(|m| m.0);

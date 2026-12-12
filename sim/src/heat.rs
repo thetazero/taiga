@@ -103,9 +103,12 @@ fn find_material(block: Block) -> Option<Material> {
         Block::Slab | Block::TopSlab => (0.44, 50.0),
         Block::Planks | Block::Door | Block::DoorTop | Block::Bellows => (0.22, 100.0),
         // Nearly twice what planks let through, with the air at its faces.
-        Block::Window => (2.0, 20.0),
+        Block::Window | Block::Glass => (2.0, 20.0),
         // The best there is.
         Block::Clay => (0.15, 150.0),
+        // They hold as much heat as stone, but keep it in better.
+        Block::ClayBricks => (0.4, 250.0),
+        Block::StoneBricks => (0.8, 250.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
         _ if block.is_leaves() => (1.1, 20.0),

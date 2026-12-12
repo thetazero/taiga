@@ -227,7 +227,7 @@ fn fence(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let mut parts = vec![Part { capped: !stacked, ..post }];
     for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
         let next = next(side);
-        if next.in_fence() || next.is_opaque() {
+        if next.in_fence() || next.is_wall() {
             let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
             for y in [0.33, 0.73] {
                 let (a, b) = (Vec3::new(0.5, y, 0.5) + side * 0.125, Vec3::new(0.5, y + 0.15, 0.5) + side * 0.5);
@@ -248,7 +248,7 @@ fn gate(open: bool, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     // The fence it's in runs along x if that's where most of it is. Or the wall, but snow comes and goes.
     let joins = |side: IVec3| match next(side) {
         next if next.in_fence() => 2,
-        next => u8::from(next.is_opaque() && !next.is_snow()),
+        next => u8::from(next.is_wall() && !next.is_snow()),
     };
     let along_x = joins(IVec3::X) + joins(IVec3::NEG_X) >= joins(IVec3::Z) + joins(IVec3::NEG_Z);
     let mut parts = Vec::new();
@@ -496,7 +496,7 @@ impl Hung {
         // The wall it's in runs along x if that's where most of it is. Snow comes and goes.
         let walls = |side: IVec3| {
             let cells = [side, -side, side + other, other - side].into_iter().map(&next);
-            cells.filter(|b| b.is_door() || (b.is_opaque() && !b.is_snow())).count()
+            cells.filter(|b| b.is_door() || (b.is_wall() && !b.is_snow())).count()
         };
         let along_x = walls(IVec3::X) >= walls(IVec3::Z);
         let (along, out) = if along_x { (IVec3::X, IVec3::Z) } else { (IVec3::Z, IVec3::X) };

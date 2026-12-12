@@ -479,12 +479,13 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         // Where it's a step down to other water, that's a bit lower than its block.
         let steps = is_water && out.y == 0 && is_surface(blocks, p + out) && !is_surface(blocks, p);
         // And where it runs over an edge, down to whatever is below that.
-        let falls = is_water && out.y == 0 && !front.is_water() && !front.is_opaque();
+        let falls = is_water && out.y == 0 && !front.is_water() && !front.is_wall();
         let lowest = if falls { (1..p.y).find(|&y| blocks.get(p + out - IVec3::Y * y) != Block::Air) } else { None };
         let into = lowest.filter(|&y| blocks.get(p + out - IVec3::Y * y).is_water());
         // Water would flicker on the trunk that it's against.
         let hidden = if is_water { front.is_opaque() } else { blocks.hides(p, out) };
-        if hidden || (is_water && front.is_water() && !steps) {
+        let in_pane = block == Block::Glass && front == Block::Glass;
+        if hidden || in_pane || (is_water && front.is_water() && !steps) {
             continue;
         }
         // The surface goes on over there.
@@ -516,6 +517,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
                 if falls {
                     // Not in the side of what it runs over, which would flicker.
                     pos += out.as_vec3() * 0.004;
+                }
+                if front == Block::Glass {
+                    // Nor in the side of that.
+                    pos -= out.as_vec3() * 0.004;
                 }
                 if is_bottom && let Some(down) = into {
                     pos.y -= down as f32 - water_height(blocks, p + out - IVec3::Y * down, right * r - out);

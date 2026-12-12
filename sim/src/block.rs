@@ -250,6 +250,11 @@ blocks! {
     Bellows = "bellows",
     /// What metal is melted in, to become ingots.
     Cast = "clay cast",
+    /// Made in a fire, like stone bricks and glass.
+    ClayBricks = "clay bricks",
+    StoneBricks = "stone bricks",
+    /// It can be seen through, and lets all light by.
+    Glass = "glass",
     /// Built for bees, by how many combs of honey are in it. The first is also the item.
     Beehive = "beehive",
     Beehive1 = "beehive with a comb",
@@ -627,7 +632,7 @@ impl Block {
     }
 
     /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds and mills too low, what
-    /// holds things isn't a whole block, mounds in the open, and ice is clear. How much gets through a window is up to
+    /// holds things isn't a whole block, mounds in the open, and ice and glass are clear. How much gets through a window is up to
     /// `light.rs`.
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
@@ -638,6 +643,7 @@ impl Block {
             && !self.holds_things()
             && !self.is_beehive()
             && !self.is_any_ice()
+            && self != Block::Glass
     }
 
     /// Whether it makes a difference to the light around if one becomes the other.
@@ -647,6 +653,20 @@ impl Block {
             || (self == Block::Window) != (other == Block::Window)
             || ((self.is_cut() || other.is_cut()) && self != other)
             || self.glow() != other.glow()
+    }
+
+    /// Whether grass and trees don't grow under it, for want of daylight.
+    pub(crate) fn shades(self) -> bool {
+        self.is_solid() && !self.is_leaves() && self != Block::Glass
+    }
+
+    pub fn is_bricks(self) -> bool {
+        matches!(self, Block::ClayBricks | Block::StoneBricks)
+    }
+
+    /// Whether it's a whole block that fences, doors and torches can be joined to, also if it's clear.
+    pub fn is_wall(self) -> bool {
+        self.is_opaque() || self == Block::Glass
     }
 
     /// Whether it completely hides what's behind it.

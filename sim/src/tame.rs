@@ -2,7 +2,6 @@
 //! those that hold out something to eat. It has to be looked after:
 //!
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to.
-//! - It doesn't know where to shelter from the cold, so it has to be somewhere warm enough.
 //! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter.
 //! - Nothing but walls and fences keeps it from walking off, and predators out.
 //!
@@ -15,7 +14,7 @@ use crate::hash::HashSet;
 use crate::nests::{CLUTCH, Nest};
 use crate::paths::{self, Aim, Through};
 use crate::senses::Creature;
-use crate::{Block, DAY, Item, Sim, Sound, TICK, TICK_RATE};
+use crate::{Block, DAY, Item, Sim, Sound, TICK};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks.
@@ -25,8 +24,6 @@ const COMES: f32 = 3.2;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;
-/// How many degrees too cold it is to die of it in a day.
-const FREEZES: f32 = 8.0;
 /// About how many days it is from one egg of a goose that's fed to the next.
 const EGGS: f32 = 1.0;
 /// A goose lays as long as it has at least this much food in it.
@@ -48,11 +45,6 @@ impl Kind {
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
         self.is_tamable() && any || self == Kind::Deer && browses
     }
-
-    /// How cold a place can be for a tame one to stay well, in degrees.
-    fn endures_cold(self) -> f32 {
-        if self == Kind::Deer { -15.0 } else { -8.0 }
-    }
 }
 
 impl Sim {
@@ -72,18 +64,6 @@ impl Sim {
             self.keep_loaded();
         }
         true
-    }
-
-    /// A tame animal that's too cold gets weaker.
-    pub(crate) fn chill_tame(&self, animal: &mut Animal) {
-        let is_due = self.ticks.wrapping_add(animal.tag).is_multiple_of(TICK_RATE as u32);
-        // What isn't loaded yet may be a warm room.
-        if !is_due || !animal.life.tame || animal.is_dead() || !self.is_home_loaded(animal) {
-            return;
-        }
-        let lacks = animal.kind.endures_cold() - self.feels(animal.middle());
-        let seconds = TICK_RATE as f32 * TICK;
-        animal.health -= animal.life.health(animal.kind) * (lacks / FREEZES).max(0.0) * seconds / DAY as f32;
     }
 
     /// Whether all that stays loaded around a tame animal already is.

@@ -369,6 +369,7 @@ mod tests {
         };
         assert!(inside(Block::Window) > 0.4);
         assert!(inside(Block::Window) < inside(Block::Air));
+        assert_eq!(inside(Block::Glass), inside(Block::Air));
 
         let lit = light(|c| {
             room(c, Block::Planks);
