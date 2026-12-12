@@ -176,7 +176,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
-        Block::RockSalt => (6.0, Some((Tool::Pick, 1.5))),
+        Block::RockSalt | Block::ClayBricks | Block::StoneBricks => (6.0, Some((Tool::Pick, 1.5))),
+        Block::Glass => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
@@ -836,7 +837,7 @@ impl Sim {
         }
     }
 
-    /// Grind what's in a slot, cook it at a fire, feed the fire with it, or light a torch. Returns whether it's for that.
+    /// Grind what's in a slot, cook or fire it at a fire, feed the fire with it, or light a torch. Returns whether it's for that.
     fn tend(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
         let Some((item, _)) = self.inventory.slots()[slot] else { return false };
         if let Some(roast) = item.roasted().filter(|_| block.fire() > 0.0) {

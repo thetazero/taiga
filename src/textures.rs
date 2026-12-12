@@ -212,6 +212,9 @@ enum Layer {
     Comb,
     Honey,
     Molten,
+    ClayBricks,
+    StoneBricks,
+    Glass,
 }
 
 use Layer::*;
@@ -235,7 +238,7 @@ pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 203] = [
+const LAYERS: [Layer; 206] = [
     Water,
     Stone,
     Gravel,
@@ -439,6 +442,9 @@ const LAYERS: [Layer; 203] = [
     Comb,
     Honey,
     Molten,
+    ClayBricks,
+    StoneBricks,
+    Glass,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -478,6 +484,9 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Mud => Mud,
         Block::Clay => Clay,
         Block::Window => Window,
+        Block::ClayBricks => ClayBricks,
+        Block::StoneBricks => StoneBricks,
+        Block::Glass => Glass,
         Block::Bellows => pick(Planks, Bellows, Planks),
         Block::Lodge => Lodge,
         Block::Branches => Branches,
@@ -1175,7 +1184,7 @@ pub fn paint() -> Vec<Vec<Image>> {
         .flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
     let image = |pixel: &dyn Fn(i32, i32) -> [u8; 4]| (0..size * size).map(|i| pixel(i % size, i / size)).collect();
     let layers = LAYERS.iter().map(|&layer| (layer, 0, 0)).chain(running).map(|(layer, left, top)| {
-        let thin = tall_grass(layer).is_some() || layer == LarchTwigs;
+        let thin = tall_grass(layer).is_some() || matches!(layer, LarchTwigs | Glass);
         mips(image(&|x, y| pixel(layer, left + x, top + y)), thin)
     });
     let meats = Item::meats().map(|meat| mips(image(&|x, y| meat_pixel(meat, x, y)), false));
@@ -1499,6 +1508,34 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 }
             }
         }
+        ClayBricks => {
+            // Four rows, whose joints meet those of the next block.
+            let (row, along) = (y / 4, (x + y / 4 % 2 * 4) % 16);
+            if y % 4 == 3 || along % 8 == 7 {
+                rough([168, 152, 134], 0.07)
+            } else {
+                let fired = hash01(seed + 3, along / 8, row);
+                shade(rough([154, 94, 72], 0.07), 0.84 + 0.28 * fired)
+            }
+        }
+        StoneBricks => {
+            // Two rows, of a long and a short one each.
+            let (row, along) = (y / 8, (x + y / 8 * 5) % 16);
+            let (brick, from, to) = if along < 9 { (0, 0, 8) } else { (1, 9, 15) };
+            if y % 8 == 7 || along == to {
+                rough([84, 85, 86], 0.08)
+            } else {
+                let [r, g, b, _] = pixel(Stone, x, y);
+                let edge = if y % 8 == 0 || along == from { 1.12 } else { 1.0 };
+                shade([r, g, b], edge * (0.94 + 0.16 * hash01(seed + 3, brick, row)))
+            }
+        }
+        // Clear, but for its edges and where it glints.
+        Glass => match x.min(y).min(15 - x).min(15 - y) {
+            0 => rough([176, 198, 200], 0.04),
+            _ if matches!((x + y, x - y), (9, -3..=3) | (11, -1..=1)) => [222, 236, 238],
+            _ => return [0; 4],
+        },
         // Folds of leather, nailed between two boards.
         Bellows => match y.min(15 - y) {
             0..3 => {

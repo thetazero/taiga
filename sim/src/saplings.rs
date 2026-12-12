@@ -413,7 +413,9 @@ impl World {
         let is_open = |x: i32, z: i32, roof: bool| {
             let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return true };
             let above = &chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE))[p.y.clamp(0, HEIGHT) as usize..];
-            !above.iter().any(|b| *b != Block::Air && b.is_solid() && !(roof && (b.is_leaves() || b.is_snow())))
+            !above
+                .iter()
+                .any(|b| *b != Block::Air && (b.shades() || b.is_leaves()) && !(roof && (b.is_leaves() || b.is_snow())))
         };
         // Not in a house.
         if !is_open(p.x, p.z, true) {

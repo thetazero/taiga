@@ -92,12 +92,15 @@ impl Item {
         }
     }
 
-    /// What it becomes over a fire, if it's dough, meat, an egg or a turnip.
+    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, and clay, stone and gravel are to build with.
     pub(crate) fn roasted(self) -> Option<Self> {
         match self {
             Item::Dough => Some(Item::Flatbread),
             Item::Egg => Some(Item::RoastEgg),
             Item::Turnip => Some(Item::RoastTurnip),
+            Item::Block(Block::Clay) => Some(Item::Block(Block::ClayBricks)),
+            Item::Block(Block::Stone) => Some(Item::Block(Block::StoneBricks)),
+            Item::Block(Block::Gravel) => Some(Item::Block(Block::Glass)),
             Item::Meat(_, Cure::Roast) => None,
             Item::Meat(meat, _) => Some(Item::Meat(meat, Cure::Roast)),
             _ => None,

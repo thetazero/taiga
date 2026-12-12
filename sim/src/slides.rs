@@ -77,7 +77,11 @@ impl Slopes {
         }
         let steep = AROUND.into_iter().any(|side| {
             let [behind, next, after] = [-side, side, side * 2].map(|d| here.ground - self.at(world, p + d).ground);
-            next >= STEEPEST && (behind >= STEEPEST || (behind <= -STEEPEST && next.max(after) >= STEEP))
+            // Where a wall that's a block wide turns, as on a chimney.
+            let turn = side.cross(IVec3::Y);
+            let [beside, within] = [turn, -side - turn].map(|d| here.ground - self.at(world, p + d).ground);
+            let is_corner = beside >= STEEPEST && within >= STEEPEST;
+            next >= STEEPEST && (behind >= STEEPEST || is_corner || (behind <= -STEEPEST && next.max(after) >= STEEP))
         });
         self.put(p, Column { steep: Some(steep), ..here });
         steep

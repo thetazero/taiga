@@ -1010,7 +1010,14 @@ fn no_towers_on_what_is_narrow() {
         for z in -6..=0 {
             (0..3).for_each(|y| sim.world.set(middle + IVec3::new(-6, y, z), block));
         }
+        // A chimney.
+        let chimney = middle + IVec3::new(5, 0, -5);
+        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|&p| p != IVec3::ZERO);
+        for side in around.clone() {
+            (0..4).for_each(|y| sim.world.set(chimney + side + IVec3::Y * y, block));
+        }
         snow(&mut sim, 8.0);
+        assert!(around.clone().all(|side| depth(&sim, chimney + side + IVec3::Y * 4) <= 2), "{block:?}");
         let (post, wall) = (middle + IVec3::new(5, 3, 5), middle + IVec3::new(-6, 3, -3));
         assert!(depth(&sim, post) <= 2 && depth(&sim, wall) <= 2, "{block:?}");
         let open = depth(&sim, middle + IVec3::new(8, 0, -8));

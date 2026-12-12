@@ -6,6 +6,7 @@ mod beavers;
 mod bees;
 mod bellows;
 mod boats;
+mod bricks;
 mod building;
 mod burning;
 mod burrows;
