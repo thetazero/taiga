@@ -202,7 +202,7 @@ fn a_fire_warms_a_hole() {
 /// How warm what's in a cell looks in thermal vision.
 fn seen(sim: &Sim, p: IVec3) -> Option<f32> {
     let (s, c) = (p.div_euclid(IVec3::splat(16)), p.rem_euclid(IVec3::splat(16)));
-    sim.heat.seen(&sim.world, s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
+    sim.heat.seen(&sim.world, &sim.weather(), s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
 }
 
 #[test]
@@ -215,8 +215,8 @@ fn thermal_vision_sees_a_warm_house() {
     assert_eq!(Some(air), sim.heat.room_temperature(feet));
     assert!(wall < air && wall > sim.heat.outdoors, "{wall}");
     assert_eq!(seen(&sim, feet + IVec3::Y * 8), None);
-    for p in [feet, feet - IVec3::X, feet - IVec3::Y, feet + IVec3::Y * 8] {
-        assert_eq!(sim.heat.seen_at(&sim.world, p), seen(&sim, p), "{p}");
+    for p in [feet, feet - IVec3::X, feet - IVec3::Y, feet - IVec3::Y * 20] {
+        assert_eq!(Some(sim.temperature(p)), seen(&sim, p), "{p}");
     }
 }
 
@@ -613,7 +613,9 @@ fn hunger_kills_and_food_helps() {
     let mut sim = at_hour(12.0);
     sim.vitals.food = 1.0;
     sim.inventory.add(Item::Berries, 2);
-    sim.tick(&Input { use_held: true, ..Default::default() });
+    for _ in 0..70 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
     assert!(sim.vitals.food > 6.0 && sim.inventory.count(Item::Berries) == 1);
     sim.vitals.food = 0.0;
     for _ in 0..60 * 300 {
@@ -636,8 +638,19 @@ fn holding_the_button_eats_until_full_without_waste() {
     sim.player.pitch = 1.5;
     sim.vitals.food = 80.0;
     sim.inventory.add(Item::Berries, 10);
-    eat(&mut sim, 20);
-    assert_eq!(sim.inventory.count(Item::Berries), 9, "a click eats more than one");
+    for (left, ticks) in [(10, 59), (9, 2), (9, 58), (8, 2), (7, 300)] {
+        eat(&mut sim, ticks);
+        assert_eq!(sim.inventory.count(Item::Berries), left, "they all take the same time");
+    }
+    // Letting go starts it over, as does something else in hand.
+    sim.vitals.food = 20.0;
+    for _ in 0..10 {
+        sim.tick(&Input::default());
+        eat(&mut sim, 50);
+    }
+    sim.inventory.select(1);
+    eat(&mut sim, 1);
+    sim.inventory.select(0);
     eat(&mut sim, 200);
     assert_eq!(sim.inventory.count(Item::Berries), 7);
     // Nor what comes to be in hand while the button is held for something else.

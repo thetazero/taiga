@@ -47,12 +47,12 @@ struct Kept {
 #[derive(Clone, Copy, PartialEq)]
 struct Column {
     /// The y of the highest block, and what that is.
-    y: u8,
+    y: u16,
     top: Block,
     /// The lowest that has been.
-    lowest: u8,
+    lowest: u16,
     /// As `Chunk::level`.
-    level: u8,
+    level: u16,
 }
 
 /// What a chunk is like now.
@@ -79,11 +79,13 @@ impl Survey {
         let all = (0..SIZE * SIZE).map(|i| (i / SIZE, i % SIZE));
         all.map(|(x, z)| {
             let column = chunk.column(x, z);
-            let y = (0..HEIGHT).rev().find(|&y| shows(column[y as usize], || is_placed(x, y, z))).unwrap_or(0);
+            let under_sky = chunk.under_sky(x, z);
+            let shown = |y: &i32| shows(under_sky[*y as usize], || is_placed(x, *y, z));
+            let y = (0..under_sky.len() as i32).rev().find(shown).unwrap_or(0);
             // A bed that ran dry isn't wet, whatever it was.
-            let dry = !column[y as usize + 1..].iter().any(|b| b.is_wet());
+            let dry = !under_sky.iter().skip(y as usize + 1).any(|b| b.is_wet());
             let level = if dry { chunk.level(x, z).min(y) } else { chunk.level(x, z) };
-            Column { y: y as u8, top: column[y as usize], lowest: y as u8, level: level as u8 }
+            Column { y: y as u16, top: column[y as usize], lowest: y as u16, level: level as u16 }
         })
         .collect()
     }
@@ -173,8 +175,19 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// How high the world used to be.
+const OLD_HEIGHT: usize = 256;
+
+/// Runs of the same thing, by number.
+fn pack_runs<T: PartialEq>(all: &[T], out: &mut Vec<u8>, mut number: impl FnMut(&T) -> u8) {
+    for run in all.chunk_by(|a, b| a == b) {
+        let number = number(&run[0]);
+        out.extend(run.chunks(256).flat_map(|part| [number, (part.len() - 1) as u8]));
+    }
+}
+
 /// The ways into caves with their mouth in it, the names of the blocks that are in it, the levels of water, and then
-/// runs of the same block.
+/// runs of the same block. Last, if any of the levels doesn't fit a byte, how often that overflows.
 fn pack(chunk: &Chunk, dens: &[Vec<IVec3>]) -> Vec<u8> {
     let mut out = vec![dens.len() as u8];
     for way in dens {
@@ -184,38 +197,35 @@ fn pack(chunk: &Chunk, dens: &[Vec<IVec3>]) -> Vec<u8> {
     let mut numbers: HashMap<Block, u8> = HashMap::default();
     let mut names = Vec::new();
     let mut runs = Vec::new();
-    for run in chunk.blocks().chunk_by(|a, b| a == b) {
-        let number = *numbers.entry(run[0]).or_insert_with(|| {
-            names.push(run[0].name());
+    pack_runs(chunk.blocks(), &mut runs, |&block| {
+        *numbers.entry(block).or_insert_with(|| {
+            names.push(block.name());
             names.len() as u8 - 1
-        });
-        let mut left = run.len();
-        while left > 0 {
-            let part = left.min(256);
-            runs.extend([number, (part - 1) as u8]);
-            left -= part;
-        }
-    }
+        })
+    });
     out.push(names.len() as u8);
     for name in names {
         out.push(name.len() as u8);
         out.extend(name.as_bytes());
     }
-    for run in chunk.levels().chunk_by(|a, b| a == b) {
-        out.extend([run[0], (run.len() - 1) as u8]);
-    }
+    let [low, high] = [0, 1].map(|i| chunk.levels().iter().map(|l| l.to_le_bytes()[i]).collect::<Vec<_>>());
+    pack_runs(&low, &mut out, |&l| l);
     out.extend(runs);
+    if high.iter().any(|&l| l > 0) {
+        pack_runs(&high, &mut out, |&l| l);
+    }
     out
 }
 
 fn unpack(packed: &[u8]) -> Option<Chunk> {
-    fn runs<T: Copy>(read: &mut Reader, len: usize, of: impl Fn(u8) -> Option<T>) -> Option<Box<[T]>> {
+    fn runs<T: Copy>(read: &mut Reader, len: usize, of: impl Fn(u8) -> Option<T>) -> Option<Vec<T>> {
         let mut all = Vec::with_capacity(len);
-        while all.len() < len {
+        // Land from before the world was higher ends early.
+        while all.len() < len && !read.0.is_empty() {
             let (what, count) = (of(read.u8()?)?, usize::from(read.u8()?) + 1);
             all.extend(std::iter::repeat_n(what, count));
         }
-        (all.len() == len).then(|| all.into())
+        (all.len() <= len).then_some(all)
     }
     let mut read = Reader(packed);
     read.dens()?;
@@ -225,9 +235,20 @@ fn unpack(packed: &[u8]) -> Option<Chunk> {
         Some(Block::named(name).unwrap_or(Block::Dirt))
     });
     let names = names.collect::<Option<Vec<_>>>()?;
-    let levels = runs(&mut read, (SIZE * SIZE) as usize, Some)?;
-    let blocks = runs(&mut read, (SIZE * SIZE * HEIGHT) as usize, |i| names.get(usize::from(i)).copied())?;
-    Some(Chunk::new(blocks, levels))
+    let columns = (SIZE * SIZE) as usize;
+    let low = runs(&mut read, columns, Some)?;
+    let mut blocks = runs(&mut read, columns * HEIGHT as usize, |i| names.get(usize::from(i)).copied())?;
+    let mut high = runs(&mut read, columns, Some)?;
+    if blocks.len() == columns * OLD_HEIGHT {
+        let sky = [Block::Air; HEIGHT as usize - OLD_HEIGHT];
+        blocks = blocks.chunks(OLD_HEIGHT).flat_map(|column| [column, &sky]).flatten().copied().collect();
+    }
+    if high.is_empty() {
+        high = vec![0; columns];
+    }
+    let whole = low.len() == columns && high.len() == columns && blocks.len() == columns * HEIGHT as usize;
+    let levels = low.into_iter().zip(high).map(|(low, high)| u16::from_le_bytes([low, high])).collect();
+    whole.then(|| Chunk::new(blocks.into(), levels))
 }
 
 /// How far to move a column by whole laps around the world, to get it the closest to a point.
@@ -538,6 +559,7 @@ mod tests {
     use super::*;
     use crate::animals::Random;
     use crate::fish;
+    use crate::generate::{self, WATER_LEVEL};
     use crate::paths::chew_time;
     use crate::{Sim, made};
 
@@ -620,6 +642,29 @@ mod tests {
         assert_eq!(sim.world.land.top(8, 8), (59, Block::Clay));
         sim.world.prepare(8, 8);
         assert_eq!(sim.world.block(8, 59, 8), Some(Block::Clay));
+    }
+
+    /// Land from when the world was 256 blocks high has more sky now.
+    #[test]
+    fn old_land_and_high_water_load() {
+        let mut chunk = generate::generate(1, ChunkPos::new(0, 0));
+        let mut old = vec![0, 2];
+        for name in [Block::Stone.name(), Block::Air.name()] {
+            old.push(name.len() as u8);
+            old.extend(name.as_bytes());
+        }
+        old.extend([WATER_LEVEL as u8, 255]);
+        (0..SIZE * SIZE).for_each(|i| old.extend([0, i as u8 / 2, 1, 254 - i as u8 / 2]));
+        let loaded = unpack(&old).unwrap();
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            assert_eq!((loaded.top(x, z), loaded.level(x, z)), ((x * SIZE + z) / 2, WATER_LEVEL));
+        }
+        assert!(unpack(&old[..old.len() - 2]).is_none());
+
+        chunk.set(3, 400, 5, Block::Water);
+        let loaded = unpack(&pack(&chunk, &[])).unwrap();
+        assert!(loaded.blocks() == chunk.blocks() && loaded.levels() == chunk.levels());
+        assert_eq!(loaded.level(3, 5), 400);
     }
 
     #[test]

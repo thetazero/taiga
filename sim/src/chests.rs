@@ -80,8 +80,7 @@ impl Sim {
         let mut spilled = Vec::new();
         self.chests.retain(|&p, chest| {
             let block = world.at(p);
-            let outdoors = weather.at(p.as_vec3()).temperature;
-            chest.items.spoil(temperature(&mut chest.room, p, block.is_some(), heat, fires, outdoors), dt);
+            chest.items.spoil(temperature(&mut chest.room, p, world, heat, fires, &weather), dt);
             // There may be no slot for what has gone bad.
             spilled.extend(chest.items.take_spilled().into_iter().map(|s| (p, s)));
             block.is_none_or(|b| b == Block::Chest) && !chest.is_empty()
@@ -103,6 +102,9 @@ impl Sim {
     /// Have all that's in a chest fall out of it.
     pub(crate) fn spill_chest(&mut self, p: IVec3) {
         let Some(mut chest) = self.chests.remove(&p) else { return };
+        for (item, batch) in chest.items.take_all_bait() {
+            self.drop_item(item, batch, p.as_vec3() + 0.5);
+        }
         for slot in 0..CHEST_SLOTS {
             let Some((item, batches, worn)) = chest.items.take_from(slot, u32::MAX) else { continue };
             for batch in batches {

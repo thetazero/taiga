@@ -212,11 +212,18 @@ fn barley_is_sown_ripens_and_becomes_bread() {
 #[test]
 fn barley_freezes_outdoors_but_not_in_a_greenhouse() {
     let (mut sim, feet) = flat(WINTER + DAY);
+    // The ground freezes.
+    run(&mut sim, 31.0);
     let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
     // Leaves keep in less than logs.
     let second = fire + IVec3::X;
     sim.world.set(second, Block::LitCampfire);
     sim.fires.insert(second, 900.0);
+    // It takes a while for the soil to thaw.
+    let soil = feet - IVec3::Y;
+    assert!(sim.temperature(soil) < -5.0);
+    run(&mut sim, THAWS);
+    assert!(sim.temperature(soil) > 0.0, "{}", sim.temperature(soil));
     let (inside, dark, outside) = (feet + IVec3::X, feet + IVec3::Z, feet + IVec3::X * 8);
     for p in [inside, dark, outside] {
         sow(&mut sim, p, 100.0);
@@ -230,16 +237,25 @@ fn barley_freezes_outdoors_but_not_in_a_greenhouse() {
 
     sim.fires.insert(fire, 0.1);
     sim.fires.insert(second, 0.1);
-    run(&mut sim, FREEZES * 3.0);
+    // The soil stays warm for a while.
+    run(&mut sim, FREEZES * 8.0);
     assert_eq!(sim.world.at(inside), Some(Block::FrozenBarley));
 }
+
+/// How long it takes a fire in a greenhouse to thaw the soil in winter, in seconds.
+const THAWS: f32 = 400.0;
 
 /// A greenhouse in winter that's warm, and where barley grows in it.
 fn greenhouse() -> (Sim, IVec3) {
     let (mut sim, feet) = flat(WINTER + DAY);
+    run(&mut sim, 31.0);
     let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
     let fires = [fire, fire + IVec3::X];
     sim.world.set(fires[1], Block::LitCampfire);
+    for f in fires {
+        sim.fires.insert(f, 900.0);
+    }
+    run(&mut sim, THAWS);
     for f in fires {
         sim.fires.insert(f, 300.0);
     }
@@ -280,7 +296,7 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
 
     // The fires go out, and it freezes.
     for sim in [&mut stayed, &mut left] {
-        run(sim, 150.0 + FREEZES * 3.0);
+        run(sim, 150.0 + FREEZES * 8.0);
         assert!(sim.fires.is_empty());
         assert!(sim.crops[&p].chill >= FREEZES);
     }
@@ -554,11 +570,14 @@ fn the_worst_storms_can_be_waited_out() {
 
 #[test]
 fn winter_takes_the_berries() {
-    let (mut sim, feet) = flat(WINTER - 1.0);
-    let p = feet + IVec3::X * 3;
-    sim.world.set(p, Block::BerryBush);
+    let mut sim = common::new(4);
+    sim.animals.spawning = false;
+    sim.time = WINTER - 1.0;
+    settle(&mut sim);
     run(&mut sim, 0.5);
-    assert_eq!(sim.world.at(p), Some(Block::BerryBush));
+    let feet = sim.player.pos.floor().as_ivec3();
+    let mut around = (0..96 * 96 * 80).map(|i| feet + IVec3::new(i % 96 - 48, i / 9216 - 40, i / 96 % 96 - 48));
+    let p = around.find(|p| sim.world.at(*p) == Some(Block::BerryBush)).expect("there are some");
     run(&mut sim, 3.0);
     assert_eq!(sim.world.at(p), Some(Block::BareBush));
 }
@@ -658,4 +677,63 @@ fn snow_is_gone_by_summer() {
         run(&mut sim, 10.0);
         assert!(sim.time < YEAR);
     }
+}
+
+/// The ground under where the player starts, at a time.
+fn ground_at(time: f64) -> (Sim, IVec3) {
+    let (mut sim, feet) = flat(time);
+    run(&mut sim, 31.0);
+    (sim, feet - IVec3::Y)
+}
+
+#[test]
+fn the_ground_follows_the_seasons_less_and_later_the_deeper_it_is() {
+    let days: Vec<_> = (0..24).map(|day| f64::from(day) + 0.5).collect();
+    let range_and_coldest = |depth: i32| {
+        let found: Vec<_> = days
+            .iter()
+            .map(|day| {
+                let (sim, ground) = ground_at(YEAR + day * DAY);
+                (sim.temperature(ground - IVec3::Y * depth), *day)
+            })
+            .collect();
+        let coldest = found.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let warmest = found.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        (warmest.0 - coldest.0, coldest.1)
+    };
+    let [top, middle, deep] = [0, 5, 20].map(range_and_coldest);
+    assert!(top.0 > 2.0 * middle.0 && middle.0 > 2.0 * deep.0 && top.0 > 15.0, "{top:?} {middle:?} {deep:?}");
+    assert!(top.1 < middle.1, "{top:?} {middle:?}");
+}
+
+#[test]
+fn a_cellar_is_as_cold_as_the_ground_also_from_afar() {
+    let (mut sim, feet) = flat(WINTER + DAY);
+    let cellar = feet - IVec3::Y * 8;
+    sim.world.set(cellar, Block::Crate);
+    run(&mut sim, 31.0);
+    let outdoors = sim.weather().outdoors(feet.as_vec3());
+    let (inside, beside) = (sim.temperature(cellar), sim.temperature(cellar + IVec3::X));
+    assert!((inside - beside).abs() < 2.0 && inside > outdoors + 3.0, "{inside} {beside} {outdoors}");
+
+    let item = Item::Berries;
+    sim.crates.insert(cellar, taiga_sim::food::Stored::new(item));
+    leave(&mut sim);
+    run(&mut sim, 5.0);
+    assert_eq!(sim.world.at(cellar), None);
+    let far = sim.temperature(cellar);
+    assert!((far - inside).abs() < 4.0 && far > outdoors + 3.0, "{far} {inside}");
+}
+
+#[test]
+fn swimming_feels_as_cold_as_the_water() {
+    let (mut sim, feet) = flat(NOON);
+    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        (1..=3).for_each(|y| sim.world.set(feet + IVec3::new(x, -y, z), Block::Water));
+    }
+    sim.player.pos.y -= 2.0;
+    run(&mut sim, 1.0);
+    assert!(sim.heat.in_water);
+    let water = sim.temperature((sim.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
+    assert!((sim.heat.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.heat.felt());
 }

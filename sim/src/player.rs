@@ -9,6 +9,8 @@ pub const EYE_HEIGHT: f32 = 1.62;
 const WALK_SPEED: f32 = 4.5;
 const RUN_SPEED: f32 = 7.0;
 const SWIM_SPEED: f32 = 1.5;
+/// How deep in water they have to be to swim, in blocks.
+const SWIMS: f32 = 0.4;
 pub(crate) const GRAVITY: f32 = 28.0;
 /// Clears one block, not two.
 const JUMP_SPEED: f32 = 8.6;
@@ -106,7 +108,12 @@ impl Player {
     }
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
-        !self.seated && !self.aboard && world.is_in_water(self.pos + Vec3::Y * 0.4)
+        !self.seated && !self.aboard && world.is_in_water(self.pos + Vec3::Y * SWIMS)
+    }
+
+    /// The cell that has to be water for them to be in it.
+    pub(crate) fn waist(&self) -> IVec3 {
+        (self.pos + Vec3::Y * SWIMS).floor().as_ivec3()
     }
 
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.

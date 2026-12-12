@@ -130,17 +130,22 @@ impl Camera {
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
         let here = weather.at(sim.player.pos);
-        let sky = Sky::at(sim.world.seed(), sim.time + f64::from(t * TICK), here.clouds);
+        // Over the clouds, it's always clear.
+        let under = sky::under_clouds(eye.y);
+        let clouds = here.clouds * under;
+        let sky = Sky::at(sim.world.seed(), sim.time + f64::from(t * TICK), clouds);
         Self {
             eye,
             direction: sim.look_direction(),
             underwater: sim.world.is_in_water(eye),
             daylight: sky.light
-                * (1.0 - CLOUDS_DARKEN * here.clouds - STORM_DARKENS * here.storm - SEVERITY_DARKENS * here.severity),
+                * (1.0
+                    - CLOUDS_DARKEN * clouds
+                    - (STORM_DARKENS * here.storm + SEVERITY_DARKENS * here.severity) * under),
             sky,
             outdoors: lights.at(eye).sky,
-            veil: veil(&here),
-            clouds: here.clouds,
+            veil: veil(&here) * under,
+            clouds,
             shelter: Shelter::around(sim, p),
             temperature: weather.outdoors(eye),
             weather: WeatherMap::around(&weather, eye, sim.time + f64::from(t * TICK)),
@@ -233,7 +238,8 @@ struct Globals {
     near_distance: f32,
     underwater: u32,
     far_distance: f32,
-    ember_layer: u32,
+    /// Embers, and molten metal in the upper half.
+    glowing_layers: u32,
     outdoors: f32,
     daylight: Vec4,
     /// Ripple time, and how bare trees are, the texture that is, and how far up and down hands are seen.
@@ -650,7 +656,7 @@ impl Renderer {
             near_distance: self.near_distance,
             underwater: camera.underwater.into(),
             far_distance: self.settings.view_distance(),
-            ember_layer: textures::EMBERS.into(),
+            glowing_layers: u32::from(textures::EMBERS) | u32::from(textures::MOLTEN) << 16,
             outdoors: camera.outdoors,
             daylight: camera.daylight.extend(camera.veil),
             ripples_and_leaves: Vec4::new(
@@ -686,7 +692,7 @@ impl Renderer {
             horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
             glow: camera.sky.glow.extend(0.0),
-            aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, 0.0, 0.0),
+            aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, sky::CLOUDS.start, sky::CLOUDS.end),
             shelter_corner: camera.shelter.corner.as_vec3().extend(0.0),
             shelter_from: camera.shelter.from.as_vec3().extend(0.0),
             shelter_to: camera.shelter.to.as_vec3().extend(0.0),

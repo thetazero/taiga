@@ -606,7 +606,7 @@ impl House {
             around.0.contains(&p.x) && around.1.contains(&p.z)
         };
         let weather = Weather::new(sim.world.seed(), sim.time);
-        sim.heat.bring(&old.heat, near, |p| to(&p), |p| weather.outdoors(p.as_vec3()));
+        sim.heat.bring(&old.heat, near, |p| to(&p), |p| sim.world.unheated(&weather, p));
         sim.keep_crops_loaded();
     }
 
@@ -614,6 +614,7 @@ impl House {
     pub fn move_to_new(&self, old: &mut Sim, world: World, spot: &Spot) -> Sim {
         let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
         (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
+        sim.world.warm_age = old.world.warm_age;
         (sim.winters, sim.won, sim.death) = (old.winters, old.won, old.death);
         sim.vitals = old.vitals;
         self.put(old, &mut sim, spot);
