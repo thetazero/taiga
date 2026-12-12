@@ -5,7 +5,7 @@ use crate::animals::Kind;
 use crate::young::Life;
 use std::fmt::Write;
 
-const HEAD: [&str; 6] = ["Animal", "Eats", "Eaten by", "Young", "Lives, at most", "Faked"];
+const HEAD: [&str; 7] = ["Animal", "Eats", "Eaten by", "Young", "Lives, at most", "Stands", "Faked"];
 
 const NOTES: &str = "
 * marks food that isn't really in the world.
@@ -107,8 +107,8 @@ pub fn table() -> String {
     let mut rows = vec![HEAD.map(String::from)];
     for kind in Kind::ALL {
         let s = kind.species();
-        let lives = format!("{} years", s.lives);
-        rows.push([kind.name().into(), eats(s), eaters(kind).join(", "), young(s), lives, fakes(s)]);
+        let (lives, stands) = (format!("{} years", s.lives), format!("{} °C", s.stands));
+        rows.push([kind.name().into(), eats(s), eaters(kind).join(", "), young(s), lives, stands, fakes(s)]);
     }
     let widths: [usize; HEAD.len()] = std::array::from_fn(|i| rows.iter().map(|r| r[i].len()).max().unwrap_or(0));
     rows.insert(1, widths.map(|w| "-".repeat(w)));

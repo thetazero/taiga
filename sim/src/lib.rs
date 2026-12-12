@@ -18,6 +18,7 @@ pub mod chests;
 pub mod chunk;
 pub mod client;
 pub mod climate;
+mod cold;
 pub mod copper;
 mod courses;
 pub mod crops;
