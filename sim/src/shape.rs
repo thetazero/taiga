@@ -193,7 +193,9 @@ pub fn plant_height(block: Block) -> f32 {
 fn plant(block: Block, at: IVec3, above: Block) -> Part {
     // How far from its middle, and how high, its picture is filled, of 8 and 16 pixels.
     let (wide, high) = match block {
-        Block::BerryBush | Block::BareBush => (8.0, 10.0),
+        Block::LingonberryBush | Block::RipeLingonberryBush => (8.0, 8.0),
+        Block::RaspberryBush | Block::RipeRaspberryBush => (8.0, 14.0),
+        _ if block.is_bush() => (8.0, 10.0),
         Block::Mushroom => (6.0, 10.0),
         Block::Shrub => (8.0, 6.0),
         Block::Sedge => (7.0, 12.0),
@@ -206,12 +208,22 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
         Block::Barley2 => (7.0, 9.0),
         Block::Barley3 => (7.0, 14.0),
         Block::FrozenBarley => (6.0, 15.0),
+        Block::Turnip1 | Block::Cabbage1 => (6.0, 4.0),
+        Block::Turnip2 => (6.0, 8.0),
+        Block::Cabbage2 => (8.0, 8.0),
+        Block::Turnip3 | Block::WildTurnip => (8.0, 12.0),
+        Block::FrozenTurnip | Block::Cabbage3 | Block::WildCabbage | Block::FrozenCabbage => (8.0, 10.0),
+        Block::RipeCabbage => (8.0, 14.0),
+        Block::Flax1 => (6.0, 5.0),
+        Block::Flax2 => (7.0, 10.0),
+        Block::RipeFlax => (7.0, 16.0),
+        Block::FrozenFlax => (7.0, 15.0),
         _ if block.snowy_grass().is_some() && !above.is_grass_top() => (7.0, 16.0),
         _ => (8.0, 16.0),
     };
     let wide = match block {
         // The flat pictures that are seen from above.
-        Block::Shrub | Block::BerryBush | Block::BareBush => 0.5,
+        _ if block.is_bush() || block == Block::Shrub => 0.5,
         _ => CROSS * wide / 8.0,
     };
     let high = plant_height(block) * high / 16.0;

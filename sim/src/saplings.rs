@@ -67,7 +67,12 @@ impl Block {
         matches!(self, SpruceSapling | BirchSapling | PineSapling | LarchSapling)
     }
 
-    /// Whether trees grow on it.
+    /// Whether it can only be planted where there's enough soil for its roots.
+    pub(crate) fn has_to_root(self) -> bool {
+        self.is_sapling() || self.is_bush()
+    }
+
+    /// Whether trees and bushes grow on it.
     fn is_soil(self) -> bool {
         use Block::*;
         matches!(self, Grass | Dirt | Needles | Moss | Lichen | BogMoss | Peat | Soil)
@@ -460,7 +465,7 @@ impl World {
         }
     }
 
-    /// Whether a tree could grow from here.
+    /// Whether a tree or a bush could grow from here.
     pub(crate) fn can_root(&self, foot: IVec3) -> bool {
         let below = |by: i32| self.at(foot - IVec3::Y * by);
         below(1).is_some_and(Block::is_soil) && below(2).is_some_and(Block::has_roots)

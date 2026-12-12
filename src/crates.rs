@@ -143,10 +143,10 @@ impl Lying {
     fn of(item: Item) -> Self {
         match item {
             // Some are leaves or stalks: the second, so that there's one even among a few.
-            Item::Berries | Item::DriedBerries => {
+            Item::Berries(_) | Item::DriedBerries(_) => {
                 let patches =
                     &[[1, 4, 1, 1], [4, 1, 1, 1], [3, 4, 1, 1], [1, 4, 1, 1], [2, 4, 1, 1], [1, 4, 1, 1], [1, 4, 1, 1]];
-                let size = if item == Item::Berries { 0.95 } else { 0.8 };
+                let size = if matches!(item, Item::Berries(_)) { 0.95 } else { 0.8 };
                 Lying::Loose { row: 7, high: 2, size: Vec3::new(size, 1.0, size), patches }
             }
             Item::Grain | Item::DriedGrain => {
@@ -156,7 +156,8 @@ impl Lying {
             Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom => {
                 Lying::Flat { row: 2, high: 3, size: Vec3::new(0.54, 0.54, 0.08) }
             }
-            Item::Hide | Item::Rawhide | Item::Leather | Item::Fur => {
+            Item::Cabbage | Item::Turnip => Lying::Flat { row: 2, high: 2, size: Vec3::new(0.4, 0.4, 0.16) },
+            Item::Hide | Item::Rawhide | Item::Leather | Item::Fur | Item::Linen => {
                 Lying::Flat { row: 1, high: 8, size: Vec3::new(0.74, 0.74, 0.028) }
             }
             Item::Block(block) if block.is_log() => {
@@ -318,6 +319,7 @@ fn heap(row: u32, high: u32, count: u32, uneven: impl Fn(u32) -> f32) -> Vec<(u3
 mod tests {
     use super::*;
     use crate::flicker;
+    use taiga_sim::Berry;
 
     #[test]
     fn heaps_have_as_much_as_there_is() {
@@ -340,7 +342,8 @@ mod tests {
 
     #[test]
     fn pieces_are_where_pictures_have_something() {
-        for item in [Item::Berries, Item::DriedBerries, Item::Grain, Item::DriedGrain] {
+        let berries = Berry::ALL.into_iter().flat_map(|b| [Item::Berries(b), Item::DriedBerries(b)]);
+        for item in berries.chain([Item::Grain, Item::DriedGrain]) {
             let patches = match Lying::of(item) {
                 Lying::Loose { patches, .. } => patches,
                 _ => panic!("{item:?} isn't loose"),
@@ -362,7 +365,12 @@ mod tests {
         let made = taiga_sim::RECIPES.iter().flat_map(|r| r.needs.iter().chain([&r.makes])).map(|made| made.0);
         let blocks = [Block::SpruceLog, Block::BirchLog, Block::Planks, Block::Stone, Block::Dirt].map(Item::Block);
         let mut failed = Vec::new();
-        for item in made.chain(blocks).chain(Item::meats()).chain([Item::Berries, Item::Grain]) {
+        for item in made.chain(blocks).chain(Item::meats()).chain(Berry::ALL.map(Item::Berries)).chain([
+            Item::Grain,
+            Item::Turnip,
+            Item::Cabbage,
+            Item::Sauerkraut,
+        ]) {
             for count in [1, 3, 10, 40, 500] {
                 let mut stored = Stored::new(item);
                 stored.pile.add(taiga_sim::food::Batch { rot: 0.0, count });

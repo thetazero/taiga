@@ -17,7 +17,7 @@ impl Block {
 
     /// What grows on the ground that animals eat, besides tall grass.
     fn is_browsed(self) -> bool {
-        matches!(self, Block::BerryBush | Block::Mushroom | Block::Shrub | Block::Sedge)
+        self.is_ripe_bush() || matches!(self, Block::Mushroom | Block::Shrub | Block::Sedge)
     }
 }
 
@@ -37,7 +37,7 @@ impl Plant {
     /// Which of them a block is that animals eat.
     fn of(block: Block) -> Self {
         match block {
-            Block::BerryBush => Plant::Berries,
+            _ if block.is_ripe_bush() => Plant::Berries,
             _ if block.is_grazed() => Plant::Moss,
             _ => Plant::Greens,
         }
@@ -159,7 +159,7 @@ fn leftover(block: Block) -> Block {
     match block {
         Block::Moss | Block::Lichen => Block::Needles,
         Block::BogMoss => Block::Peat,
-        Block::BerryBush => Block::BareBush,
+        _ if let Some((berry, true)) = block.bush() => berry.bush(false),
         _ => Block::Air,
     }
 }
@@ -296,7 +296,7 @@ impl World {
                 }
                 self.put(p, leftover(block));
             }
-            Block::BerryBush => self.put(p, leftover(block)),
+            _ if block.is_ripe_bush() => self.put(p, leftover(block)),
             _ => self.set_snow(p, self.left_without(p)),
         }
         self.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
@@ -412,7 +412,7 @@ impl World {
     /// Winter takes berries and mushrooms in a chunk. They grow back like those that were eaten.
     pub(crate) fn freeze_plants(&mut self, pos: ChunkPos) {
         let plants = self.forage.plants.get(&pos).into_iter().flatten();
-        let plants = plants.filter(|g| matches!(g.block, Block::BerryBush | Block::Mushroom));
+        let plants = plants.filter(|g| g.block.is_ripe_bush() || g.block == Block::Mushroom);
         // Also what's gone already, so that it doesn't grow back in winter.
         let frozen = plants.filter(|g| self.at(g.p) == Some(g.block) || self.forage.is_taken(g.p));
         for p in frozen.map(|g| g.p).collect::<Vec<_>>() {
@@ -504,9 +504,9 @@ mod tests {
             let mut sim = settled();
             let all = standing(&sim.world);
             let growths = sim.world.forage.plants.values().flatten();
-            let growths = growths.filter(|g| matches!(g.block, Block::BerryBush | Block::Mushroom));
+            let growths = growths.filter(|g| g.block.is_ripe_bush() || g.block == Block::Mushroom);
             let growths: Vec<_> = growths.filter(|g| sim.world.at(g.p) == Some(g.block)).copied().collect();
-            assert!([Block::BerryBush, Block::Mushroom].iter().all(|b| growths.iter().any(|g| g.block == *b)));
+            assert!([true, false].iter().all(|b| growths.iter().any(|g| g.block.is_ripe_bush() == *b)));
             let there = |world: &World| growths.iter().filter(|g| world.at(g.p) == Some(g.block)).count();
             // Each year.
             for _ in 0..2 {

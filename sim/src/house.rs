@@ -590,7 +590,13 @@ impl House {
         let to = |p: &IVec3| self.to_cell(spot, *p);
         sim.fires.extend(old.fires.iter().filter(|(p, _)| here(p)).map(|(p, fuel)| (to(p), *fuel)));
         sim.torches.extend(old.torches.iter().filter(|(p, _)| here(p)).map(|(p, torch)| (to(p), *torch)));
-        sim.crops.extend(old.crops.iter().filter(|(p, _)| here(p)).map(|(p, crop)| (to(p), *crop)));
+        for (p, crop) in old.crops.iter().filter(|(p, _)| here(p)) {
+            sim.crops.insert(to(p), *crop);
+            // Unlike other crops, they look like wild ones, which stay behind.
+            if crop.block().is_bush() {
+                sim.world.set(to(p), crop.block());
+            }
+        }
         sim.crates.extend(old.crates.iter().filter(|(p, _)| here(p)).map(|(p, food)| (to(p), food.clone())));
         sim.chests.extend(old.chests.iter().filter(|(p, _)| here(p)).map(|(p, chest)| (to(p), chest.clone())));
         for drop in old.drops.iter().filter(|d| here(&d.pos.floor().as_ivec3())) {
@@ -715,8 +721,8 @@ mod tests {
         put(4, 1, 1, Block::Barley2);
         sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
-        sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, chill: 0.0, indoors: false, lit: true });
-        for (x, item) in [(1, Item::Mushroom), (2, Item::Berries)] {
+        sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, lit: true, ..Crop::default() });
+        for (x, item) in [(1, Item::Mushroom), (2, Item::Berries(crate::Berry::Blueberry))] {
             let mut stored = Stored::new(item);
             stored.pile.add(Batch { rot: 0.25, count: 7 });
             if x == 1 {

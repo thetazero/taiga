@@ -176,7 +176,7 @@ fn there_is_something_to_forage() {
             for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
                 for y in 48..160 {
                     match chunk.get(x, y, z) {
-                        Block::BerryBush => food += 18.0,
+                        block if block.is_ripe_bush() => food += 18.0,
                         Block::Mushroom => food += 9.0,
                         Block::Pebbles => rocks += 2,
                         Block::Sticks => sticks += 2,
@@ -433,8 +433,7 @@ fn berries_grow_in_rich_patches() {
     for (seed, x, z) in (1..=12).flat_map(|seed| (-8..8).flat_map(move |x| (-8..8).map(move |z| (seed, x, z)))) {
         let chunk = generate::generate(seed, ChunkPos::new(x * 4, z * 4));
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
-        let is_bush =
-            |(x, z): &(i32, i32)| (0..taiga_sim::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z) == Block::BerryBush);
+        let is_bush = |(x, z): &(i32, i32)| (0..taiga_sim::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z).is_ripe_bush());
         bushes.push(columns.filter(is_bush).count());
     }
     bushes.sort_unstable_by(|a, b| b.cmp(a));

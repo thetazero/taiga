@@ -15,6 +15,7 @@ mod chests;
 mod clothes;
 mod common;
 mod crates;
+mod crops;
 mod drops;
 mod early_game;
 mod falling;

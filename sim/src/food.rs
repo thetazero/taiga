@@ -5,7 +5,7 @@
 use crate::boats::BoatPart;
 use crate::hash::HashMap;
 use crate::sleds::SledPart;
-use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Sim, TORCH, Weather, World};
+use crate::{Berry, Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Sim, TORCH, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -44,23 +44,29 @@ impl Item {
     pub fn keeps(self) -> Option<f32> {
         let days = match self {
             Item::Meat(_, Cure::Raw) | Item::Mushroom | Item::Dough => 1.0,
-            Item::Berries | Item::RoastEgg | Item::Meat(_, Cure::Roast) => 2.0,
+            // As sour as they are, they keep for long.
+            Item::Berries(Berry::Lingonberry) => 6.0,
+            Item::Turnip => 10.0,
+            Item::Cabbage => 5.0,
+            Item::RoastTurnip => 2.0,
+            Item::Berries(_) | Item::RoastEgg | Item::Meat(_, Cure::Roast) => 2.0,
             Item::Egg => 3.0,
             Item::Grain | Item::Flour => 6.0,
             Item::Meat(_, Cure::Smoked) | Item::SmokedMushroom => 12.0,
-            Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries => 12.0,
+            Item::Meat(_, Cure::Dried) | Item::DriedMushroom | Item::DriedBerries(_) => 12.0,
             // Longer than a year.
             Item::DriedGrain | Item::Flatbread | Item::Honey => 30.0,
             // Longer than a winter.
-            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom => 15.0,
+            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom | Item::Sauerkraut => 15.0,
             _ => return None,
         };
         Some(days * DAY as f32)
     }
 
-    /// Whether it can be hung on a rack: food that isn't flour, dough or honey, and hides, which don't go bad. Crates hold anything.
+    /// Whether it can be hung on a rack: food that isn't flour, dough, honey or sauerkraut, and hides, which don't go bad. Crates hold anything.
     pub fn can_hang(self) -> bool {
-        let is_food = self.keeps().is_some() && !matches!(self, Item::Flour | Item::Dough | Item::Honey);
+        let is_food =
+            self.keeps().is_some() && !matches!(self, Item::Flour | Item::Dough | Item::Honey | Item::Sauerkraut);
         is_food || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
     }
 
@@ -79,25 +85,26 @@ impl Item {
         match self {
             Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Dried)),
             Item::Mushroom => Some(Item::DriedMushroom),
-            Item::Berries => Some(Item::DriedBerries),
+            Item::Berries(berry) => Some(Item::DriedBerries(berry)),
             Item::Grain => Some(Item::DriedGrain),
             Item::Hide => Some(Item::Rawhide),
             _ => None,
         }
     }
 
-    /// What it becomes over a fire, if it's dough, meat or an egg.
+    /// What it becomes over a fire, if it's dough, meat, an egg or a turnip.
     pub(crate) fn roasted(self) -> Option<Self> {
         match self {
             Item::Dough => Some(Item::Flatbread),
             Item::Egg => Some(Item::RoastEgg),
+            Item::Turnip => Some(Item::RoastTurnip),
             Item::Meat(_, Cure::Roast) => None,
             Item::Meat(meat, _) => Some(Item::Meat(meat, Cure::Roast)),
             _ => None,
         }
     }
 
-    /// Whether it can be sown and ground.
+    /// Whether it can be ground.
     pub fn is_grain(self) -> bool {
         matches!(self, Item::Grain | Item::DriedGrain)
     }
@@ -107,6 +114,7 @@ impl Item {
         match self {
             Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Salted)),
             Item::Mushroom => Some(Item::SaltedMushroom),
+            Item::Cabbage => Some(Item::Sauerkraut),
             _ => None,
         }
     }

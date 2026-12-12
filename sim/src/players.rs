@@ -400,7 +400,7 @@ impl Sim {
     }
 
     /// If anything but their own steps moved the player, they have to be told.
-    pub(crate) fn notice_move(&mut self) {
+    pub fn notice_move(&mut self) {
         let now = (self.player.pos, self.player.velocity);
         if self.left_at.replace(now) != Some(now) {
             self.moves += 1;
@@ -471,13 +471,17 @@ mod tests {
         let mut sim = two(3.0);
         sim.inventory.add(Item::Stick, 3);
         friend(&mut sim, |sim| {
-            sim.inventory.add(Item::Berries, 2);
+            sim.inventory.add(Item::Berries(crate::Berry::Blueberry), 2);
             (sim.vitals.food, sim.vitals.warmth) = (30.0, 20.0);
         });
         ticks(&mut sim, 120);
-        assert!(sim.inventory.count(Item::Stick) == 3 && sim.inventory.count(Item::Berries) == 0);
+        assert!(
+            sim.inventory.count(Item::Stick) == 3 && sim.inventory.count(Item::Berries(crate::Berry::Blueberry)) == 0
+        );
         assert!(sim.vitals.food > 90.0 && sim.id == OWNER);
-        let theirs = friend(&mut sim, |sim| (sim.inventory.count(Item::Berries), sim.vitals.food, sim.id));
+        let theirs = friend(&mut sim, |sim| {
+            (sim.inventory.count(Item::Berries(crate::Berry::Blueberry)), sim.vitals.food, sim.id)
+        });
         assert!(theirs.0 == 2 && theirs.1 < 31.0 && theirs.2 == FRIEND);
     }
 
@@ -549,7 +553,7 @@ mod tests {
         let mut sim = two(4.0);
         let bed = IVec3::new(4, 70, 9);
         friend(&mut sim, |sim| {
-            sim.inventory.add(Item::Berries, 2);
+            sim.inventory.add(Item::Berries(crate::Berry::Blueberry), 2);
             (sim.vitals.food, sim.bed, sim.winters) = (30.0, Some(bed), 2);
         });
         let at = friend(&mut sim, |sim| sim.player.pos);
@@ -564,7 +568,9 @@ mod tests {
             loaded.join(FRIEND);
             let same = friend(&mut loaded, |sim| {
                 let near = sim.player.pos.distance(at) < 0.1;
-                near && sim.inventory.count(Item::Berries) == 2 && sim.vitals.food < 31.0 && sim.bed == Some(bed)
+                near && sim.inventory.count(Item::Berries(crate::Berry::Blueberry)) == 2
+                    && sim.vitals.food < 31.0
+                    && sim.bed == Some(bed)
             });
             assert!(same && loaded.others.len() == 1 && loaded.away.is_empty());
         }

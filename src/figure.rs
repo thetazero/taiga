@@ -2,9 +2,9 @@
 
 use crate::light::Level;
 use crate::mesh::{Lit, Vertex, add_box};
-use crate::textures::{CLOTH, FACE, FUR, TANNED, WARM_FUR};
+use crate::textures::{CLOTH, FACE, FUR, LINEN, TANNED, WARM_FUR};
 use glam::Vec3;
-use taiga_sim::{Inventory, Item};
+use taiga_sim::{CLOTHES, FUR_CLOTHES, Inventory, LINEN_CLOTHES};
 
 /// How high the middle is, in blocks.
 const MIDDLE: f32 = 0.92;
@@ -35,8 +35,8 @@ pub fn faces(inventory: &Inventory) -> Vec<Vertex> {
 pub fn paint(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Limb, Vec3) -> Vec3) {
     let (mitten, cuff, dark) = (FUR[0], FUR[3], FUR[4]);
     let mut add = |limb: Limb, min: [f32; 3], max: [f32; 3], layer: u8| {
-        // So that pieces of the same leather or fur can be told apart.
-        let shade = if [TANNED, WARM_FUR].contains(&layer) && max[1] < 0.8 { 0.75 } else { 1.0 };
+        // So that pieces of the same leather, fur or linen can be told apart.
+        let shade = if [TANNED, WARM_FUR, LINEN].contains(&layer) && max[1] < 0.8 { 0.75 } else { 1.0 };
         add_box(out, min.into(), max.into(), layer, lit.times(shade), |p| place(limb, p));
     };
     // Both sides of something, from how far out to how far out.
@@ -44,24 +44,25 @@ pub fn paint(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl
         add(limbs[0], [from, bottom, back], [to, top, front], layer);
         add(limbs[1], [-to, bottom, back], [-from, top, front], layer);
     };
-    // What's worn of these two is made of, if one is.
-    let worn = |leather, fur| match () {
-        _ if inventory.wears(fur) => Some(WARM_FUR),
-        _ if inventory.wears(leather) => Some(TANNED),
+    // What the piece that's worn there is made of, if there's one: hat, coat, trousers or boots.
+    let worn = |i: usize| match () {
+        _ if inventory.wears(FUR_CLOTHES[i]) => Some(WARM_FUR),
+        _ if inventory.wears(CLOTHES[i]) => Some(TANNED),
+        _ if inventory.wears(LINEN_CLOTHES[i]) => Some(LINEN),
         _ => None,
     };
 
-    let boots = worn(Item::LeatherBoots, Item::FurBoots);
+    let boots = worn(3);
     if let Some(boots) = boots {
         pair(LEGS, [0.005, 0.265], [0.0, 0.34], [-0.14, 0.15], boots);
         pair(LEGS, [0.01, 0.26], [0.0, 0.12], [0.15, 0.25], boots);
     } else {
         pair(LEGS, [0.02, 0.24], [0.0, 0.1], [-0.12, 0.2], dark);
     }
-    let trousers = worn(Item::LeatherTrousers, Item::FurTrousers).unwrap_or(CLOTH);
+    let trousers = worn(2).unwrap_or(CLOTH);
     pair(LEGS, [0.015, 0.245], [if boots.is_some() { 0.34 } else { 0.1 }, 0.76], [-0.12, 0.12], trousers);
 
-    let coat = worn(Item::LeatherCoat, Item::FurCoat);
+    let coat = worn(1);
     let (sleeve, wide) = coat.map_or((CLOTH, 0.0), |coat| (coat, 0.03));
     pair(ARMS, [0.3 + wide, 0.46 + wide], [0.7, 0.8], [-0.08, 0.08], mitten);
     pair(ARMS, [0.29 + wide, 0.47 + wide], [0.8, 0.85], [-0.1, 0.1], cuff);
@@ -80,7 +81,7 @@ pub fn paint(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl
     }
     // Hair, down the back.
     add(Limb::Head, [-0.2, 1.42, -0.23], [0.2, 1.65, -0.2], dark);
-    let hat = worn(Item::LeatherHat, Item::FurHat);
+    let hat = worn(0);
     add(Limb::Head, [-0.2, 1.38, -0.2], [0.2, if hat.is_some() { 1.66 } else { 1.7 }, 0.2], FACE);
     if let Some(hat) = hat {
         add(Limb::Head, [-0.24, 1.66, -0.24], [0.24, 1.72, 0.24], cuff);
@@ -116,10 +117,7 @@ mod tests {
 
     #[test]
     fn the_player_does_not_flicker() {
-        let sets = [
-            [Item::LeatherHat, Item::LeatherCoat, Item::LeatherTrousers, Item::LeatherBoots],
-            [Item::FurHat, Item::FurCoat, Item::FurTrousers, Item::FurBoots],
-        ];
+        let sets = [CLOTHES, FUR_CLOTHES, LINEN_CLOTHES];
         for (worn, set) in (0..16).flat_map(|worn| sets.map(|set| (worn, set))) {
             let mut inventory = Inventory::default();
             for item in (0..4).filter(|i| worn >> i & 1 > 0).map(|i| set[i]) {

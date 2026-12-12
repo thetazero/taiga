@@ -1153,7 +1153,7 @@ impl Sim {
                 animal.walk(&self.world, 1.2)
             } else {
                 if random.next() < TICK / EATS_CROP {
-                    self.world.set(crop, self.world.left_without(crop));
+                    self.eat_crop(crop);
                     animal.food = (animal.food + CROP_FEEDS).min(1.0);
                 }
                 Vec3::ZERO
@@ -1187,7 +1187,7 @@ impl Sim {
         animal.step(&self.world, wanted, animal.hops);
     }
 
-    /// The barley that an animal goes to eat, if it gets to any.
+    /// The crop that an animal goes to eat, if it gets to any.
     fn find_crop(&self, animal: &mut Animal) -> Option<IVec3> {
         let at = animal.pos;
         let near = || paths::columns(self.crops_near(at, SMELLS_CROPS), 0, 1);

@@ -151,7 +151,7 @@ impl World {
         match site {
             Site::Ground => {
                 // Hidden beside something.
-                let hides = |b: Block| b.is_log() || matches!(b, Block::Shrub | Block::BerryBush | Block::BareBush);
+                let hides = |b: Block| b.is_log() || b.is_bush() || b == Block::Shrub;
                 (on_ground() && SIDES.iter().any(|&side| self.is(p + side, hides))).then_some(p)
             }
             Site::Shore => {

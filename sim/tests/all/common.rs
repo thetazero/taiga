@@ -1,7 +1,10 @@
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, OnceLock};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Block, DAY, Land, Save, Sim, made};
+use taiga_sim::{Berry, Block, DAY, Item, Land, Save, Sim, made};
+
+pub const BERRIES: Item = Item::Berries(Berry::Blueberry);
+pub const DRIED_BERRIES: Item = Item::DriedBerries(Berry::Blueberry);
 
 /// What the tests run with, except for those of how worlds are generated. They're to pass with any: `SEED=7 cargo test`.
 pub fn seed() -> u32 {

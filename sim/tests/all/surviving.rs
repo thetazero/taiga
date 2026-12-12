@@ -1,4 +1,4 @@
-use crate::common::{self, fetch};
+use crate::common::{self, BERRIES, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
@@ -612,11 +612,11 @@ fn coals_warm_less_than_flames_and_catch_fire_again() {
 fn hunger_kills_and_food_helps() {
     let mut sim = at_hour(12.0);
     sim.vitals.food = 1.0;
-    sim.inventory.add(Item::Berries, 2);
+    sim.inventory.add(BERRIES, 2);
     for _ in 0..70 {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
-    assert!(sim.vitals.food > 6.0 && sim.inventory.count(Item::Berries) == 1);
+    assert!(sim.vitals.food > 6.0 && sim.inventory.count(BERRIES) == 1);
     sim.vitals.food = 0.0;
     for _ in 0..60 * 300 {
         sim.vitals.warmth = 100.0;
@@ -637,10 +637,10 @@ fn holding_the_button_eats_until_full_without_waste() {
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
     sim.vitals.food = 80.0;
-    sim.inventory.add(Item::Berries, 10);
+    sim.inventory.add(BERRIES, 10);
     for (left, ticks) in [(10, 59), (9, 2), (9, 58), (8, 2), (7, 300)] {
         eat(&mut sim, ticks);
-        assert_eq!(sim.inventory.count(Item::Berries), left, "they all take the same time");
+        assert_eq!(sim.inventory.count(BERRIES), left, "they all take the same time");
     }
     // Letting go starts it over, as does something else in hand.
     sim.vitals.food = 20.0;
@@ -652,15 +652,15 @@ fn holding_the_button_eats_until_full_without_waste() {
     eat(&mut sim, 1);
     sim.inventory.select(0);
     eat(&mut sim, 200);
-    assert_eq!(sim.inventory.count(Item::Berries), 7);
+    assert_eq!(sim.inventory.count(BERRIES), 7);
     // Nor what comes to be in hand while the button is held for something else.
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
     sim.vitals.food = 20.0;
     eat(&mut sim, 1);
-    sim.inventory.add(Item::Berries, 10);
+    sim.inventory.add(BERRIES, 10);
     eat(&mut sim, 200);
-    assert_eq!(sim.inventory.count(Item::Berries), 10);
+    assert_eq!(sim.inventory.count(BERRIES), 10);
 }
 
 /// From nothing to a campfire and tools, with what's really gathered.
