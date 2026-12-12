@@ -206,6 +206,9 @@ impl Sim {
         if goose.flight.is_some() {
             return goose.fly(&self.world);
         }
+        if goose.life.tame {
+            return self.tick_tame_goose(goose, threats);
+        }
         let threat = goose.hears_any(threats, goose.hears());
         if let Some(threat) = threat {
             goose.flees_from = threat.pos;
@@ -370,12 +373,12 @@ impl Sim {
         if self.is_night() && !all_left(time) {
             return;
         }
-        let leaves = |kind: Kind, p: Vec2| kind == Kind::Goose && have_left(seed, p, time);
+        let leaves = |kind: Kind, p: Vec2, tame: bool| kind == Kind::Goose && !tame && have_left(seed, p, time);
         let mut flocks: BTreeMap<_, Vec<Animal>> = BTreeMap::new();
-        let near = self.animals.all.extract_if(.., |a| !a.is_dead() && leaves(a.kind, a.pos.xz()));
+        let near = self.animals.all.extract_if(.., |a| !a.is_dead() && leaves(a.kind, a.pos.xz(), a.life.tame));
         near.for_each(|goose| flocks.entry(square(goose.pos.xz())).or_default().push(goose));
         let players = self.whereabouts();
-        let far = |r: &mut Roamer| leaves(r.kind, r.pos) && players.distance(r.pos) < SEEN;
+        let far = |r: &mut Roamer| leaves(r.kind, r.pos, r.life.tame) && players.distance(r.pos) < SEEN;
         for r in self.animals.ecology.roamers.extract_if(.., far) {
             let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.y.floor() as i32);
             let mut goose = Animal::at(Kind::Goose, Vec3::new(r.pos.x, level as f32 + 1.0, r.pos.y));

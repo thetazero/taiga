@@ -184,6 +184,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.is_beehive() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
@@ -251,7 +252,10 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_nest() => {
             vec![(Item::Stick, 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
         }
-        _ if let Some(combs) = block.combs() => vec![(Item::Honey, combs.into())],
+        _ if let Some(combs) = block.combs() => {
+            let built = u32::from(block.is_beehive());
+            vec![(Item::Block(Block::Beehive), built), (Item::Honey, combs.into())]
+        }
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
         Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
@@ -677,7 +681,7 @@ impl Sim {
             let count = self.world.mine_ice(pos).into();
             return vec![(ICE, Batch { rot: 0.0, count })];
         }
-        if block.is_hive() {
+        if block.combs().is_some() {
             self.break_hive(pos);
         }
         self.world.pick(pos);
@@ -711,6 +715,9 @@ impl Sim {
     /// `pressed` is whether the button was only just pressed, rather than held.
     fn use_held(&mut self, target: Option<Target>, pressed: bool) {
         let held = self.inventory.held();
+        if self.feed(pressed) {
+            return;
+        }
         if let Some((i, part)) = self.sled_in_reach() {
             return self.use_sled(i, part, pressed);
         }
@@ -764,14 +771,15 @@ impl Sim {
                 // The nest stays.
                 if pressed && eggs > 0 {
                     self.block_noise(Sound::PickUp, block, pos);
-                    let eggs = self.take_eggs(pos);
+                    let (eggs, feathers) = self.take_eggs(pos);
                     self.inventory.add(Item::Egg, eggs);
+                    self.inventory.add(Item::Feather, feathers);
                 }
                 if eggs > 0 || !pressed {
                     return;
                 }
             }
-            if block.is_hive() {
+            if block.combs().is_some() {
                 // So does this.
                 if pressed {
                     let honey = self.take_honey(pos);
@@ -980,6 +988,9 @@ impl Sim {
             if block.is_sapling() {
                 self.world.plant(pos, block);
             }
+            if block == Block::Beehive {
+                self.put_beehive(pos);
+            }
             if block == Block::Bed {
                 self.bed = blocks.last().map(|b| b.0);
             }
@@ -1115,7 +1126,7 @@ impl Sim {
             || at.bed().is_some()
             || at.is_campfire()
             || at.torch().is_some()
-            || at.is_hive()
+            || at.combs().is_some()
         {
             return Vec::new();
         }

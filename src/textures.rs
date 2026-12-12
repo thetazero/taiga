@@ -199,6 +199,7 @@ enum Layer {
     ClayBricks,
     StoneBricks,
     Glass,
+    BeehiveIcon,
 }
 
 use Layer::*;
@@ -221,7 +222,7 @@ pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 190] = [
+const LAYERS: [Layer; 191] = [
     Water,
     Stone,
     Gravel,
@@ -412,6 +413,7 @@ const LAYERS: [Layer; 190] = [
     ClayBricks,
     StoneBricks,
     Glass,
+    BeehiveIcon,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -481,6 +483,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Fence | Block::Gate | Block::OpenGate => Planks,
         Block::Crate | Block::Rack | Block::Chest => Planks,
+        _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
         _ if block.is_cut() => Planks,
         _ if block.is_door() => Door,
@@ -668,6 +671,7 @@ pub fn icon(item: Item) -> u16 {
         Item::Block(Block::ThinPineLog) => ThinPineIcon,
         Item::Block(Block::ThinLarchLog) => ThinLarchIcon,
         Item::Block(Block::Crate) => CrateIcon,
+        Item::Block(Block::Beehive) => BeehiveIcon,
         Item::Block(Block::Torch) => TorchIcon,
         Item::Block(Block::LitTorch) => LitTorchIcon,
         Item::Block(block) => return layer(block, 0).into(),
@@ -800,6 +804,7 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         FenceIcon => [" bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB ", "BBBBBBBB", " bB  bB ", " bB  bB "],
         BedIcon => ["", "b       ", "b       ", "bcc    b", "bccGgGgb", "bMMgGgGb", "bBBBBBBb", "b      b"],
         CrateIcon => ["", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB", "bMMbbMMb", "BBBBBBBB"],
+        BeehiveIcon => ["BBBBBBBB", " MMMMMM ", " yyyyyy ", " MMMMMM ", " yyyyyy ", " MMMMMM ", " MbbbbM ", " BBBBBB "],
         // With the fur on, scraped and dried, and smoked.
         Hide => ["bb    bb", "bBBbbBBb", " BBBBBB ", "  BbBB  ", " BBBBbB ", " BbBBBB ", "bBBbbBBb", "bb    bb"],
         Rawhide => ["tt    tt", "tccttcct", " cccccc ", "  ctcc  ", " cccctc ", " ctcccc ", "tccttcct", "tt    tt"],

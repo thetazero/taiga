@@ -110,7 +110,7 @@ const BURROW_HEARS: f32 = 0.25;
 const SMELLS_FOOD: f32 = 20.0;
 /// About how long one takes to eat a piece, in seconds, how full that makes it, and from how far off it eats.
 const EATS_FOOD: f32 = 6.0;
-const FOOD_FEEDS: f32 = 0.1;
+pub(crate) const FOOD_FEEDS: f32 = 0.1;
 const FOOD_REACH: f32 = 0.8;
 /// How far off rats get at food in a sled or a boat, from beside it.
 const REACHES_IN: f32 = 1.3;
@@ -1084,7 +1084,8 @@ impl Sim {
             if a.is_dead() {
                 return a.dead_for < DYING;
             }
-            let stays = crowd.distance(a.pos.xz()) < GONE;
+            // The land around tame ones stays loaded.
+            let stays = a.life.tame || crowd.distance(a.pos.xz()) < GONE;
             if !stays && spawning {
                 far.push(a.roamer());
             }
@@ -1096,7 +1097,10 @@ impl Sim {
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, threats: &[Creature]) {
         let eats_crops = animal.kind.eats(Food::Crops);
         let wants_crops = eats_crops && animal.food < appetite(animal.kind, self.time);
-        let threat = animal.hears_any(threats, animal.hears());
+        let threat = match animal.life.tame {
+            true => animal.hears_any(&self.in_sight(animal, threats), animal.hears()),
+            false => animal.hears_any(threats, animal.hears()),
+        };
         if let Some(threat) = threat {
             animal.fear = animal.fear.max(3.0);
             animal.flees_from = threat.pos;
@@ -1123,12 +1127,15 @@ impl Sim {
         }
         let speed = if animal.fear > 0.0 { animal.speed() } else { 1.5 };
         let leaving = self.turn_out(animal, speed);
-        let follows = if animal.fear <= 0.0 && leaving.is_none() { self.follow(animal) } else { None };
+        let calm = animal.fear <= 0.0 && leaving.is_none();
+        let follows = if calm { self.follow_feeder(animal, threats).or_else(|| self.follow(animal)) } else { None };
         let wants_crops = wants_crops && animal.fear <= 0.0 && leaving.is_none() && follows.is_none();
         let crop = if wants_crops { self.find_crop(animal) } else { None };
         let idle = animal.fear <= 0.0 && crop.is_none() && leaving.is_none() && follows.is_none();
         let raid = if idle && animal.kind.eats(Food::Stores) && animal.food < appetite(animal.kind, self.time) {
             self.raid(animal)
+        } else if idle && animal.life.tame {
+            self.eat_fodder(animal)
         } else {
             None
         };
@@ -1329,11 +1336,11 @@ impl Sim {
         Some(rat.walk(&self.world, RAIDS))
     }
 
-    /// Whether a rat that's eating is done with a piece of food, which then feeds it.
-    fn finishes_piece(&mut self, rat: &mut Animal) -> bool {
+    /// Whether an animal that's eating is done with a piece of food, which then feeds it.
+    pub(crate) fn finishes_piece(&mut self, animal: &mut Animal) -> bool {
         let done = self.animals.random.next() < TICK / EATS_FOOD;
         if done {
-            rat.food = (rat.food + FOOD_FEEDS).min(1.0);
+            animal.food = (animal.food + FOOD_FEEDS).min(1.0);
         }
         done
     }
@@ -1649,7 +1656,7 @@ impl Sim {
     }
 
     /// Now and then, apart from when it would speak to the player.
-    fn speak_idly(&mut self, animal: &Animal, sound: Sound, every: f32) {
+    pub(crate) fn speak_idly(&mut self, animal: &Animal, sound: Sound, every: f32) {
         if self.animals.voices.next() < TICK / every && !self.is_hushed(animal) {
             self.make_noise(sound, animal.middle());
         }
@@ -1797,6 +1804,10 @@ impl Sim {
 
     /// Put an animal where it is, if it's close to a player, and there's room. Returns whether it was.
     fn comes(&mut self, r: &Roamer, players: &Crowd) -> bool {
+        // The young of tame ones are by them, and not just anywhere near.
+        if r.life.tame {
+            return self.bear_tame(r);
+        }
         // However close that is.
         if let Some(at) = self.in_nest(r).filter(|at| players.distance(at.xz()) < COMES) {
             let Roamer { kind, food, health, life, .. } = *r;

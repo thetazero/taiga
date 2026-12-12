@@ -29,8 +29,8 @@ pub struct Crop {
     pub lit: bool,
 }
 
-/// The chunks that stay loaded for a crop in a heated room.
-fn kept_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
+/// The chunks that stay loaded for a crop in a heated room, or for a tame animal.
+pub(crate) fn kept_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
     ChunkPos::of_block(p.x, p.z).within(KEPT).into_iter()
 }
 
@@ -117,16 +117,17 @@ impl Sim {
             }
             true
         });
-        self.keep_crops_loaded();
+        self.keep_loaded();
         if self.season() != Season::Winter {
             self.world.withered.clear();
         }
     }
 
-    /// Keep heated rooms with crops simulated while the player is away.
-    pub(crate) fn keep_crops_loaded(&mut self) {
-        let alive = self.crops.iter().filter(|(_, c)| c.indoors && c.chill < FREEZES);
-        let chunks: HashSet<_> = alive.map(|(p, _)| ChunkPos::of_block(p.x, p.z)).collect();
+    /// Keep heated rooms with crops, and tame animals, simulated while the player is away.
+    pub(crate) fn keep_loaded(&mut self) {
+        let alive = self.crops.iter().filter(|(_, c)| c.indoors && c.chill < FREEZES).map(|(p, _)| *p);
+        let tame = self.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
+        let chunks: HashSet<_> = alive.chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
         self.world.kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
     }
 

@@ -293,7 +293,7 @@ impl Sim {
         let lodges = &mut ecology.lodges;
         lodges.turn(|p| p.moved(window), |p| p.moved(window));
         self.world.forage.shares = self.animals.ecology.eaten();
-        self.keep_crops_loaded();
+        self.keep_loaded();
     }
 }
 
