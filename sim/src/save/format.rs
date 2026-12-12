@@ -90,6 +90,8 @@ saved! {
         inventory: Slots,
         selected: u32,
         grass_age: f64,
+        /// How much longer plants have grown in each climate.
+        warm_age: Vec<f64>,
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,

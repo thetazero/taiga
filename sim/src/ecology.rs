@@ -826,9 +826,7 @@ impl Ecology {
             area.water.regrow(unseen);
             area.tidbits.regrow(unseen);
             if here.temperature > 0.0 && area.snow < 1.0 {
-                for (stock, plant) in area.plants.iter_mut().zip(Plant::ALL) {
-                    stock.regrow(plant.regrows());
-                }
+                area.plants.iter_mut().for_each(|stock| stock.regrow(forage::GROWS_BACK));
                 area.trees.regrow(TREE_REGROWS);
             }
         }

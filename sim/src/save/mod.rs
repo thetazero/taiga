@@ -262,6 +262,7 @@ impl Sim {
             inventory: slots(&self.inventory),
             selected: self.inventory.selected() as u32,
             grass_age: world.grass_age,
+            warm_age: world.warm_age.to_vec(),
             ecology_time: ecology.time,
             waypoints: self
                 .waypoints
@@ -463,6 +464,9 @@ impl Sim {
         fill(&mut self.inventory, &state.inventory, usize::MAX, unclear);
         self.inventory.select(state.selected as usize);
         self.world.grass_age = state.grass_age;
+        for (age, saved) in self.world.warm_age.iter_mut().zip(&state.warm_age) {
+            *age = *saved;
+        }
         for w in &state.waypoints {
             let sign = crate::Sign::named(&w.sign).unwrap_or_default();
             self.waypoints.push(crate::Waypoint { at: w.at, sign, name: w.name.clone() });
@@ -756,6 +760,7 @@ mod tests {
             inventory: items.clone(),
             selected: 2,
             grass_age: 900.0,
+            warm_age: Vec::new(),
             ecology_time: Some(12_300.0),
             waypoints: vec![Waypoint { at: at.truncate(), sign: n("house"), name: "home sweet home".into() }],
             deaths: vec![at.truncate()],
