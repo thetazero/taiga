@@ -185,12 +185,12 @@ impl World {
         (deep >= UNDER && free).then(|| Vec3::new(x as f32 + 0.5, top, z as f32 + 0.5))
     }
 
-    /// The same, near a bird, and away from the player.
-    pub(crate) fn snow_bed_near(&self, pos: Vec3, player: Vec3, random: &mut Random) -> Option<Vec3> {
+    /// The same, near a bird, and away from players.
+    pub(crate) fn snow_bed_near(&self, pos: Vec3, players: &[Vec3], random: &mut Random) -> Option<Vec3> {
         (0..PLACES).find_map(|_| {
             let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
             let at = Vec2::new(pos.x, pos.z) + way * random.between(0.0, FLIES.1);
-            self.snow_bed(at).filter(|bed| bed.distance(player) > SHUNS)
+            self.snow_bed(at).filter(|bed| players.iter().all(|p| bed.distance(*p) > SHUNS))
         })
     }
 
@@ -334,11 +334,12 @@ impl Sim {
         if from.is_some() && self.ticks < bird.looked[Aim::Perch as usize] {
             return false;
         }
+        let player = self.nearest(bird.pos).player.pos;
         let random = &mut self.animals.random;
         let roost =
             if from.is_none() && bird.kind.is_raptor() { self.world.roost(bird.kind, bird.pos, random) } else { None };
         // An owl with no old trees around goes elsewhere.
-        let from = from.or_else(|| (roost.is_none() && bird.kind == Kind::Owl).then_some(self.player.pos));
+        let from = from.or_else(|| (roost.is_none() && bird.kind == Kind::Owl).then_some(player));
         let mut to = roost.or_else(|| self.world.landing(bird.pos, from, in_tree, random));
         if from.is_some() {
             to = to.or_else(|| self.world.landing(bird.pos, from, !in_tree, random));
@@ -421,7 +422,8 @@ impl Sim {
             bird.step(&self.world, Vec3::ZERO, false);
             return true;
         }
-        let Some(to) = self.world.snow_bed_near(bird.pos, self.player.pos, &mut self.animals.random) else {
+        let players = self.positions();
+        let Some(to) = self.world.snow_bed_near(bird.pos, &players, &mut self.animals.random) else {
             return false;
         };
         self.fly_to(bird, to, SITS.0, false)
@@ -551,7 +553,7 @@ impl Sim {
         }
     }
 
-    /// A jay screams if it sees one of `hunters`, the player, or one of `sitting`, which are birds of prey.
+    /// A jay screams if it sees one of `hunters`, a player, or one of `sitting`, which are birds of prey.
     pub(crate) fn keep_watch(&mut self, jay: &mut Animal, hunters: &[Vec3], sitting: &[Vec3]) {
         jay.until_scream = jay.until_scream.map(|t| t - TICK);
         if jay.asleep {
@@ -559,8 +561,8 @@ impl Sim {
         }
         let eye = jay.middle();
         let mut danger = None;
-        let player = [self.player.eye(1.0)];
-        for (i, calm) in [(2, sitting), (1, &player[..])] {
+        let players: Vec<_> = self.those_up().map(|p| p.player.eye(1.0)).collect();
+        for (i, calm) in [(2, sitting), (1, &players[..])] {
             if let Some(seen) = calm.iter().copied().find(|c| self.world.bird_sees(eye, *c)) {
                 if jay.until_scream[i] <= 0.0 {
                     danger = Some(seen);

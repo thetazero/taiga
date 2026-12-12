@@ -459,15 +459,16 @@ impl Land {
         }
     }
 
-    /// What a client doesn't know yet, if this is how much it was told before: chunks that were made, and what those that
-    /// changed look like from afar.
-    pub(crate) fn news(&self, told: &mut LandTold) -> LandNews {
+    /// What a client doesn't know yet, if this is how much it was told before, but no more than `most` of each: chunks
+    /// that were made, and what those that changed look like from afar.
+    pub(crate) fn news(&self, told: &mut LandTold, most: usize) -> LandNews {
         let kept = self.kept.read().unwrap();
-        let made = kept.made[told.made..].iter();
-        let made = made.map(|pos| (*pos, kept.chunks[pos].clone(), kept.surveys.get(pos).cloned())).collect();
-        let edited = kept.edits[told.edits..].iter();
-        let edited = edited.map(|pos| (*pos, kept.surveys[&wrap_chunk(*pos)].clone())).collect();
-        *told = LandTold { made: kept.made.len(), edits: kept.edits.len() };
+        let made = kept.made[told.made..].iter().take(most);
+        let made: Vec<_> =
+            made.map(|pos| (*pos, kept.chunks[pos].clone(), kept.surveys.get(pos).cloned())).collect();
+        let edited = kept.edits[told.edits..].iter().take(most);
+        let edited: Vec<_> = edited.map(|pos| (*pos, kept.surveys[&wrap_chunk(*pos)].clone())).collect();
+        (told.made, told.edits) = (told.made + made.len(), told.edits + edited.len());
         LandNews { made, edited }
     }
 

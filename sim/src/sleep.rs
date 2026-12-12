@@ -14,12 +14,14 @@ const BURIED: u8 = 4;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sleep {
     /// The head of the bed, and which way that is from its foot.
-    head: IVec3,
+    pub(crate) head: IVec3,
     way: IVec3,
     /// How long they've slept, in seconds.
     pub time: f32,
     /// Whether the keys that get them up are still down from before.
     restless: bool,
+    /// What their health was in the last tick.
+    health: f32,
 }
 
 impl Sim {
@@ -58,32 +60,39 @@ impl Sim {
         let head = if bed.is_head { pos } else { pos + bed.to_other };
         self.bed = Some(head);
         if self.can_sleep(head) {
-            self.sleep = Some(Sleep { head, way: bed.way, time: 0.0, restless: true });
+            self.sleep = Some(Sleep { head, way: bed.way, time: 0.0, restless: true, health: self.vitals.health });
         }
     }
 
-    /// What the player does this tick, which is nothing if they're asleep. Trying to do anything wakes them.
-    pub(crate) fn rest(&mut self, input: &Input) -> Input {
-        let Some(sleep) = &mut self.sleep else { return *input };
+    /// The player does nothing this tick if they're asleep. Trying to do anything wakes them.
+    pub(crate) fn rest(&mut self) {
+        let Some(sleep) = &mut self.sleep else { return };
+        let input = &self.doing;
         // So that a click to get up doesn't go right back to bed, and a later one works.
         self.hands.use_held = input.use_held;
         let moves = input.walk != Vec2::ZERO || input.jump || input.dig || input.use_held;
         if moves && !sleep.restless {
             self.sleep = None;
-            return *input;
+            return;
         }
         sleep.restless &= moves;
         sleep.time += TICK;
-        Input::default()
+        self.doing = Input::default();
     }
 
-    /// Wake up in the morning, or when something's wrong. `health` is what it was before this tick.
-    pub(crate) fn wake(&mut self, health: f32) {
-        let Some(sleep) = &self.sleep else { return };
-        let hurt = self.vitals.health < health;
-        if hurt || self.death.is_some() || self.won || !self.can_sleep(sleep.head) {
+    /// Wake up in the morning, or when something's wrong.
+    pub(crate) fn wake(&mut self) {
+        let Some(sleep) = &mut self.sleep else { return };
+        let hurt = self.vitals.health < std::mem::replace(&mut sleep.health, self.vitals.health);
+        let head = sleep.head;
+        if hurt || self.death.is_some() || self.won || !self.can_sleep(head) {
             self.sleep = None;
         }
+    }
+
+    /// Whether everyone who's up is asleep, so that time may go by faster.
+    pub(crate) fn all_sleep(&self) -> bool {
+        self.those_up().next().is_some() && self.those_up().all(|p| p.sleep.is_some())
     }
 
     /// A bed here, its foot first, with its head away from the player, if there's room.
@@ -92,7 +101,7 @@ impl Sim {
         let head = foot + way;
         let fits = [foot, head].into_iter().all(|p| {
             let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();
-            let someone = self.player.overlaps(p) || self.animals.overlap(p);
+            let someone = self.someone_overlaps(p) || self.animals.overlap(p);
             self.world.at(p).is_some_and(room) && self.world.at(p - IVec3::Y).is_some_and(Block::is_solid) && !someone
         });
         if fits { vec![(foot, Block::of_bed(false, way)), (head, Block::of_bed(true, way))] } else { Vec::new() }

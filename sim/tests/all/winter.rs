@@ -32,7 +32,7 @@ fn flat(time: f64) -> (Sim, IVec3) {
 /// Wait until everything is loaded.
 fn settle(sim: &mut Sim) {
     loop {
-        sim.world.stream(taiga_sim::ChunkPos::containing(sim.player.pos));
+        sim.world.stream(&[taiga_sim::ChunkPos::containing(sim.player.pos)]);
         if sim.world.is_settled() {
             break;
         }
@@ -750,7 +750,7 @@ fn swimming_feels_as_cold_as_the_water() {
     }
     sim.player.pos.y -= 2.0;
     run(&mut sim, 1.0);
-    assert!(sim.heat.in_water);
+    assert!(sim.heat.here.in_water);
     let water = sim.temperature((sim.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
     assert!((sim.heat.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.heat.felt());
 }

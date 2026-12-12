@@ -93,7 +93,8 @@ impl Site {
         let warm = [Warm { pos: self.inside(), heat, in_burrow: false }];
         for _ in 0..seconds {
             let fires = self.fires.iter().map(|&p| (p, self.burns));
-            self.heat.tick(&self.world, self.inside(), fires, &warm, &self.weather, 1.0);
+            self.heat.tick(&self.world, &[self.inside()], fires, &warm, &self.weather, 1.0);
+            self.heat.feel(&self.world, self.inside(), &self.weather);
         }
     }
 
@@ -197,7 +198,7 @@ fn walls(out: &mut String) {
             heat = f32::max(heat + off, 0.0);
             site.pass(1, (heat + 100.0 * off).max(0.0));
         }
-        let outdoors = site.heat.outdoors;
+        let outdoors = site.heat.here.outdoors;
         let warm = site.temperature() - outdoors;
         let middle = site.corner + IVec3::new(-1, 3, 3);
         let m = material(layers[0]).expect("it holds heat");

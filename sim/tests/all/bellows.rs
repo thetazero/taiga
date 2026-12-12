@@ -82,9 +82,9 @@ fn only_a_fire_next_to_them_does() {
 fn an_open_fire_is_felt_more_but_melts_nothing() {
     let (mut sim, _) = by_bellows();
     pass(&mut sim, 1.0, false);
-    let before = sim.heat.fire_warmth;
+    let before = sim.heat.here.fire_warmth;
     pass(&mut sim, 5.0, true);
-    let pumped = sim.heat.fire_warmth;
+    let pumped = sim.heat.here.fire_warmth;
     assert!((pumped / before - BLOWN).abs() < 0.1, "{before} {pumped}");
     assert!(sim.heat.air() < 60.0, "{}", sim.heat.air());
 }

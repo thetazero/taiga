@@ -862,6 +862,15 @@ impl Inventory {
         }
     }
 
+    /// Only what others see of it: what's in the hands, and clothes.
+    pub(crate) fn shown(&self) -> Self {
+        let mut shown = Self { selected: self.selected, ..Self::default() };
+        for i in [self.selected, OFF_HAND].into_iter().chain(CLOTHES_FROM..ALL_SLOTS) {
+            (shown.slots[i], shown.worn[i], shown.bait[i]) = (self.slots[i], self.worn[i], self.bait[i]);
+        }
+        shown
+    }
+
     /// Put what the cursor holds back in the slots, if there's room.
     pub(crate) fn clear_cursor(&mut self) {
         let Some((item, count)) = self.on_cursor() else { return };

@@ -1,36 +1,38 @@
 //! The client's side: what it knows of a world, and what it tells the server that runs it. What's drawn and heard goes by
 //! this.
 
-use crate::action::Taken;
 use crate::hash::HashMap;
 use crate::news::{Answer, News, Question};
+use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
-use crate::{Action, Chest, Input, Inventory, Player, Sim, TICK, Waypoint};
+use crate::{Action, Chest, Input, Inventory, Player, PlayerId, Sim, TICK, Waypoint};
 use glam::{IVec2, IVec3, Vec3};
 use std::collections::VecDeque;
 use std::ops::Deref;
 
+const LOST: &str = "the connection broke";
 /// How much of the time to catch up by for each tick that the client is behind the news.
 const CATCHES_UP: f32 = 0.05;
-/// How many steps the player can be ahead of the news. If it's any later, they stop until it comes.
+/// For how much news to look at how much was always left. Only that's caught up with, or what's more than so much: less of
+/// it may be needed, if it comes unevenly.
+const LEFT_NEWS: u32 = 30;
+const MAX_LEFT: usize = 8;
+/// How many steps the player can be ahead of the news. If it's any later, they stop until it comes. A server elsewhere may
+/// take long, and others play on meanwhile, so that's only for when it's gone.
 const MAX_AHEAD: usize = 12;
-/// For how much news to look at how early steps were, and how much slower to take them if none had to be as early.
-const EARLY_NEWS: u32 = 30;
-const SLOWER: f32 = 0.02;
+const MAX_AHEAD_FAR: usize = 300;
 
 /// What's known of a world: a `Sim` of which only what's drawn and heard is there, and that's only changed by news.
 ///
 /// What the player does to what's their own shows right away, as the server will do the same. News that comes before it
-/// has heard of that has it done over again.
+/// has heard of that has it done over again. But where their steps take them is for this side to say, unless something else
+/// moved them too.
 pub struct Seen {
     sim: Sim,
     /// What the server hasn't done yet, as far as known, and the number of each.
     unheard: VecDeque<(u64, Action)>,
     /// How many actions there were.
     actions: u64,
-    /// Which steps are done with, as far as the server has told, and with those in `unheard`.
-    told: u64,
-    taken: Taken,
     /// What `unheard` was done to.
     own: Option<Own>,
     /// How far from where the player really is they are for now, to be drawn: see `show`.
@@ -81,8 +83,6 @@ impl Seen {
             sim: Sim::unknown(seed, load_radius),
             unheard: VecDeque::new(),
             actions: 0,
-            told: 0,
-            taken: Taken::default(),
             own: None,
             shift: Vec3::ZERO,
         }
@@ -90,40 +90,51 @@ impl Seen {
 
     pub fn learn(&mut self, news: News) {
         self.move_by(-self.shift);
+        let before = (self.sim.moves, Motion::of(&self.sim.player), self.sim.player.previous_pos);
         if let Some(own) = self.own.take() {
             own.put_back(&mut self.sim);
         }
         while self.unheard.front().is_some_and(|(number, _)| *number <= news.heard) {
             self.unheard.pop_front();
         }
-        (self.told, self.taken) = (news.taken.number, news.taken.clone());
         news.learn(&mut self.sim);
+        let stays = self.sim.moves == before.0 && self.sim.walks();
         if !self.unheard.is_empty() {
             self.own = Some(Own::of(&self.sim));
             for (_, action) in &self.unheard {
-                foresee(&mut self.sim, &mut self.taken, action);
+                if !(stays && matches!(action, Action::Step { .. })) {
+                    self.sim.foresee(action);
+                }
             }
+        }
+        if stays {
+            before.1.give(&mut self.sim.player);
+            self.sim.player.previous_pos = before.2;
         }
     }
 
-    /// Do as much of this as can be foreseen, until the server does it.
-    fn act(&mut self, action: Action) {
+    /// Do as much of this as can be foreseen, until the server does it. Returns what to tell that.
+    fn act(&mut self, mut action: Action) -> Action {
         self.move_by(-self.shift);
         if self.own.is_none() {
             self.own = Some(Own::of(&self.sim));
         }
-        foresee(&mut self.sim, &mut self.taken, &action);
+        self.sim.foresee(&action);
+        if let Action::Step { went, moves, .. } = &mut action {
+            (*went, *moves) = (Motion::of(&self.sim.player), self.sim.moves);
+        }
         self.actions += 1;
-        self.unheard.push_back((self.actions, action));
+        self.unheard.push_back((self.actions, action.clone()));
+        action
     }
 
-    /// The next step that the player takes.
+    /// The next step that the player takes. `act` finds out where that goes.
     fn step(&self, input: Input) -> Action {
-        Action::Step { number: self.taken.number + 1, input }
+        Action::Step { input, went: Motion::of(&self.sim.player), moves: self.sim.moves }
     }
 
     fn steps_ahead(&self) -> usize {
-        (self.taken.number - self.told) as usize
+        self.unheard.iter().filter(|(_, action)| matches!(action, Action::Step { .. })).count()
     }
 
     /// Steps don't come at the same time as the news. Have the player be where they are this far from one step to the
@@ -143,23 +154,15 @@ impl Seen {
     }
 }
 
-/// Do as much of an action as can be, as the server will.
-fn foresee(sim: &mut Sim, taken: &mut Taken, action: &Action) {
-    match *action {
-        Action::Step { number, input } => {
-            if let Some(input) = taken.take(number, input) {
-                sim.foresee(&Action::Step { number, input });
-            }
-        }
-        _ => sim.foresee(action),
-    }
-}
-
 /// When to take in news, so that everything moves evenly, although it doesn't come quite evenly.
 #[derive(Default)]
 struct Pace {
     /// Seconds since the last tick that was taken in.
     since: f32,
+    /// How much was left at least in the last so much news, and in the same before that.
+    least: usize,
+    news: u32,
+    spare: usize,
 }
 
 impl Pace {
@@ -171,62 +174,14 @@ impl Pace {
         // It's late, so everything holds still until it's there.
         self.since = self.since.min(TICK);
         let left = waiting - ticks;
+        self.least = if self.news == 0 { left } else { self.least.min(left) };
+        self.news += ticks as u32;
+        if self.news >= LEFT_NEWS {
+            (self.spare, self.news) = (self.least, 0);
+        }
         // Rather than always be behind after it once came late.
-        self.since += seconds * CATCHES_UP * left as f32;
+        self.since += seconds * CATCHES_UP * self.spare.min(left).max(left.saturating_sub(MAX_LEFT)) as f32;
         ticks
-    }
-}
-
-/// When to take steps: at the same rate as the server's ticks, and just so early that it has each of them in time.
-struct Steps {
-    /// Seconds since the last.
-    since: f32,
-    /// The least that any has been early by, in ticks, in the last so much news.
-    early: usize,
-    news: u32,
-    slower: bool,
-    /// The last step that was due when they were last taken earlier. How late it and those before were says nothing about
-    /// the ones since.
-    changed: u64,
-}
-
-impl Steps {
-    fn new() -> Self {
-        Self { since: 0.0, early: usize::MAX, news: 0, slower: false, changed: 0 }
-    }
-
-    fn pass(&mut self, seconds: f32) {
-        self.since += seconds * if self.slower { 1.0 - SLOWER } else { 1.0 };
-    }
-
-    /// Whether it's time for one.
-    fn take(&mut self) -> bool {
-        let is_due = self.since >= TICK;
-        if is_due {
-            self.since -= TICK;
-        }
-        is_due
-    }
-
-    /// If the next one is still due, it can't be taken yet, so the player stands still at the end of the last.
-    fn hold(&mut self) {
-        self.since = self.since.min(TICK);
-    }
-
-    /// `mine` is the last step that was taken here, and `theirs` the last that the server is done with.
-    fn learn(&mut self, mine: u64, theirs: u64, guessed: bool, early: usize) {
-        // Those that it guessed before they were taken here aren't due any more.
-        self.since = (self.since - theirs.saturating_sub(mine) as f32 * TICK).max(0.0);
-        if guessed && theirs > self.changed {
-            // From now on, take them a tick earlier.
-            self.since += TICK;
-            self.changed = mine.max(theirs) + (self.since / TICK) as u64;
-        }
-        self.early = self.early.min(early);
-        self.news += 1;
-        if self.news == EARLY_NEWS {
-            *self = Self { slower: self.early > 0, since: self.since, changed: self.changed, ..Self::new() };
-        }
     }
 }
 
@@ -236,13 +191,17 @@ pub struct Client {
     link: Link,
     waiting: VecDeque<News>,
     pace: Pace,
-    steps: Steps,
+    /// Seconds since the player's last step.
+    since_step: f32,
     /// How much news was taken in.
     count: u64,
+    /// What the server was last told of that, and whether it was paused.
+    told: Option<(bool, u64)>,
     answers: Vec<Answer>,
     /// How many questions there's no answer to yet.
     asked: usize,
     not_saved: Option<String>,
+    opened: Option<Result<String, String>>,
 }
 
 impl Deref for Client {
@@ -257,57 +216,90 @@ impl Client {
     /// Have a server run a world here, and play it. Waits until it's there.
     pub fn start(start: Start, load_radius: i32) -> Result<Self, String> {
         let (link, seed) = server::start(start, load_radius)?;
-        Ok(Self::of(link, seed, load_radius))
+        Self::of(link, seed, load_radius)
     }
 
-    fn of(mut link: Link, seed: u32, load_radius: i32) -> Self {
-        let first = link.wait();
+    /// Play a friend's world, by the address that they let friends in at. Waits until it's there, or it's clear that it
+    /// isn't. `player` is who to be there, so that they find their things again.
+    pub fn join(address: &str, player: PlayerId) -> Result<Self, String> {
+        let (link, seed, load_radius) = Link::join(address, player)?;
+        Self::of(link, seed, load_radius)
+    }
+
+    fn of(mut link: Link, seed: u32, load_radius: i32) -> Result<Self, String> {
+        let first = link.wait().ok_or(LOST)?;
         let mut client = Self {
             seen: Seen::new(seed, load_radius),
             link,
             waiting: VecDeque::new(),
             pace: Pace::default(),
-            steps: Steps::new(),
+            since_step: 0.0,
             count: 0,
+            told: None,
             answers: Vec::new(),
             asked: 0,
             not_saved: None,
+            opened: None,
         };
         client.learn(first);
-        client
+        Ok(client)
     }
 
     fn learn(&mut self, mut news: News) {
         self.asked -= news.answers.len();
         self.answers.append(&mut news.answers);
         self.not_saved = news.not_saved.take().or(self.not_saved.take());
-        self.steps.learn(self.seen.taken.number, news.taken.number, news.guessed, news.early);
+        self.opened = news.opened.take().or(self.opened.take());
         self.seen.learn(news);
         self.count += 1;
     }
 
-    /// For each frame: what the player does, and how many seconds it has been. `hear` is called after each tick that was
-    /// taken in, to play what's heard in it.
+    /// For each frame: what the player does, and how many seconds it has been. With others, the world goes on even if it's
+    /// `paused`. `hear` is called after each tick that was taken in, to play what's heard in it.
     pub fn frame(&mut self, input: Input, paused: bool, seconds: f32, mut hear: impl FnMut(&Sim)) {
         self.waiting.extend(self.link.receive());
-        if !paused {
-            // First, as the news may be that the server has already guessed what's due.
-            self.steps.pass(seconds);
-        }
         for _ in 0..self.pace.pass(seconds, self.waiting.len()) {
             let news = self.waiting.pop_front().expect("there's as much as that");
             self.learn(news);
             hear(&self.seen);
         }
-        if !paused {
-            while self.seen.steps_ahead() < MAX_AHEAD && self.steps.take() {
+        let stands = paused && self.seen.is_alone();
+        if !stands {
+            let input = if paused { Input::default() } else { input };
+            let most = if self.link.is_far() { MAX_AHEAD_FAR } else { MAX_AHEAD };
+            self.since_step += seconds;
+            while self.since_step >= TICK && self.seen.steps_ahead() < most {
+                self.since_step -= TICK;
                 let step = self.seen.step(input);
                 self.act(step);
             }
-            self.steps.hold();
-            self.seen.show(self.steps.since / TICK, self.between());
+            // If one is still due, it can't be taken yet, so the player stands still at the end of the last.
+            self.since_step = self.since_step.min(TICK);
+            self.seen.show(self.since_step / TICK, self.between());
         }
-        self.link.send(Request::Frame { paused, seen: self.count });
+        if self.told.replace((stands, self.count)) != Some((stands, self.count)) {
+            self.link.send(Request::Frame { paused: stands, seen: self.count });
+        }
+    }
+
+    /// Whether the world can't be reached any more, as whoever it belongs to left it, or the connection broke. It's as it
+    /// was then.
+    pub fn is_lost(&self) -> bool {
+        self.link.is_lost() && self.waiting.is_empty()
+    }
+
+    /// Whether it's a friend's world.
+    pub fn is_guest(&self) -> bool {
+        self.link.is_far()
+    }
+
+    /// Let friends join. Where they can, or why not, is in `opened` after some later frame.
+    pub fn open(&mut self) {
+        self.link.send(Request::Open);
+    }
+
+    pub fn opened(&self) -> Option<&Result<String, String>> {
+        self.opened.as_ref()
     }
 
     /// How far it is from the last tick to the one that was taken in last, 0 to 1, for drawing in between.
@@ -316,7 +308,7 @@ impl Client {
     }
 
     pub fn act(&mut self, action: Action) {
-        self.seen.act(action.clone());
+        let action = self.seen.act(action);
         self.link.send(Request::Act(action));
     }
 
@@ -357,7 +349,8 @@ impl Client {
     fn finish(&mut self, leave: bool) -> Result<(), String> {
         self.link.send(Request::Finish { leave });
         loop {
-            let mut news = self.waiting.pop_front().unwrap_or_else(|| self.link.wait());
+            // Nothing of a friend's world is saved here, so there's nothing to lose.
+            let Some(mut news) = self.waiting.pop_front().or_else(|| self.link.wait()) else { return Ok(()) };
             let finished = news.finished.take();
             self.learn(news);
             if let Some(finished) = finished {
@@ -376,13 +369,15 @@ impl Client {
 mod tests {
     use super::*;
     use crate::news::Teller;
-    use crate::server::{MAX_BEHIND, Server};
+    use crate::server::{HERE, Heard, MAX_BEHIND, Server};
     use crate::{Block, ChunkPos, Item, Move, made};
-    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::mpsc::{Receiver, Sender, channel};
 
     /// A server and a client with nothing between them, and one that's told everything in bytes.
     struct Test {
         server: Server,
+        news: Receiver<News>,
+        ticks: u64,
         seen: Seen,
         far: Seen,
     }
@@ -390,23 +385,35 @@ mod tests {
     impl Test {
         fn new(sim: Sim) -> Self {
             let (seed, radius) = (sim.world.seed(), sim.world.load_radius());
-            Self { server: Server::of(sim, None), seen: Seen::new(seed, radius), far: Seen::new(seed, radius) }
+            let (told, news) = channel();
+            Self { server: Server::of(sim, None, told), news, ticks: 0, seen: Seen::new(seed, radius), far: Seen::new(seed, radius) }
+        }
+
+        fn hear(&mut self, request: Request) {
+            self.server.hear(Heard::Said(HERE, request));
+        }
+
+        /// What the server tells after another tick, as if all before had been seen.
+        fn news(&mut self) -> News {
+            self.hear(Request::Frame { paused: false, seen: self.ticks });
+            self.ticks += 1;
+            self.server.tick();
+            self.news.recv().unwrap()
         }
 
         fn tick(&mut self, input: Input) {
-            self.server.hear(Request::Frame { paused: false, seen: 0 });
             let step = self.seen.step(input);
             self.act(step);
-            let news = self.server.tick();
+            let news = self.news();
             let bytes = rmp_serde::to_vec(&news).unwrap();
             self.far.learn(rmp_serde::from_slice(&bytes).unwrap());
             self.seen.learn(news);
         }
 
         fn act(&mut self, action: Action) {
-            self.server.hear(Request::Act(action.clone()));
-            self.seen.act(action.clone());
-            self.far.act(action);
+            let action = self.seen.act(action);
+            self.far.act(action.clone());
+            self.hear(Request::Act(action));
         }
 
         /// Everything that's drawn is the same for both clients as on the server.
@@ -470,7 +477,6 @@ mod tests {
         let mut test = Test::new(sim);
         (0..5).for_each(|_| test.tick(Input::default()));
         let yaw = test.seen.player.yaw;
-        test.server.hear(Request::Frame { paused: true, seen: 0 });
 
         // The server only hears of it after it has told of another tick.
         let actions = [
@@ -487,14 +493,14 @@ mod tests {
             (seen.player.yaw - yaw - 0.5).abs() < 1e-5 && counts == [Some(3), Some(4)] && seen.inventory.selected() == 3
         };
         assert!(is_done(&test.seen));
-        let news = test.server.tick();
+        let news = test.news();
         test.seen.learn(news);
         assert!(is_done(&test.seen) && test.seen.unheard.len() == 4);
 
         // Even when it has only heard of some.
         for (i, action) in actions.iter().enumerate() {
-            test.server.hear(Request::Act(action.clone()));
-            let news = test.server.tick();
+            test.hear(Request::Act(action.clone()));
+            let news = test.news();
             test.seen.learn(news);
             assert!(is_done(&test.seen) && test.seen.unheard.len() == 3 - i);
         }
@@ -607,7 +613,7 @@ mod tests {
         let mut client = Client::start(Start::Unsaved(1), 1).unwrap();
         client.link.send(Request::Frame { paused: false, seen: 1 });
         for _ in 0..MAX_BEHIND {
-            let news = client.link.wait();
+            let news = client.link.wait().unwrap();
             client.learn(news);
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -621,11 +627,11 @@ mod tests {
             sim.tick(&Input::default());
         }
         let mut teller = Teller::default();
-        let first = rmp_serde::to_vec(&teller.tell(&sim, Vec::new())).unwrap().len();
+        let first = rmp_serde::to_vec(&teller.tell(&sim, Vec::new(), usize::MAX)).unwrap().len();
         sim.tick(&Input::default());
-        teller.tell(&sim, Vec::new());
+        teller.tell(&sim, Vec::new(), usize::MAX);
         sim.tick(&Input::default());
-        let next = rmp_serde::to_vec(&teller.tell(&sim, Vec::new())).unwrap().len();
+        let next = rmp_serde::to_vec(&teller.tell(&sim, Vec::new(), usize::MAX)).unwrap().len();
         assert!(next * 20 < first, "{next} bytes after {first}");
     }
 
@@ -648,14 +654,13 @@ mod tests {
             let look = Action::Look { right: 0.02 * (i as f32 * 0.05).sin(), up: 0.0 };
             let step = test.seen.step(Input { walk: glam::Vec2::Y, run, jump: i % 70 < 5, ..Input::default() });
             for action in [look, step] {
-                test.seen.act(action.clone());
-                to_server.push_back(action);
+                to_server.push_back(test.seen.act(action));
             }
             if to_server.len() > 2 * ticks {
                 for action in to_server.drain(..2) {
-                    test.server.hear(Request::Act(action));
+                    test.hear(Request::Act(action));
                 }
-                to_client.push_back(Some(test.server.tick()));
+                to_client.push_back(Some(test.news()));
             }
             if let Some(news) = to_client.pop_front().flatten() {
                 let before = test.seen.player.pos;
@@ -677,19 +682,21 @@ mod tests {
     }
 
     #[test]
-    fn a_step_that_comes_too_late_is_only_taken_once() {
+    fn a_step_that_comes_late_still_counts() {
         let mut test = Test::new(made::sim(1, 2));
         (0..60).for_each(|_| test.tick(Input { walk: glam::Vec2::Y, ..Input::default() }));
-        // The server guesses that they walk on. It still counts that they jumped, if late.
         let late = test.seen.step(Input { walk: glam::Vec2::Y, jump: true, ..Input::default() });
-        test.seen.act(late.clone());
-        let news = test.server.tick();
+        let late = test.seen.act(late);
+        // The world goes on without it.
+        let (time, ticks) = (test.server.sim.time, test.server.sim.ticks);
+        let news = test.news();
         test.seen.learn(news);
-        test.server.hear(Request::Act(late));
-        let ticks = test.server.sim.time;
+        assert!(test.server.sim.time > time && test.server.sim.ticks == ticks + 1);
+        test.hear(Request::Act(late));
         test.tick(Input { walk: glam::Vec2::Y, ..Input::default() });
-        assert!(test.server.sim.player.velocity.y > 5.0 && test.server.sim.time - ticks < 1.5 * f64::from(TICK));
-        assert!(test.seen.unheard.is_empty() && test.seen.player == test.server.sim.player);
+        (0..40).for_each(|_| test.tick(Input { walk: glam::Vec2::Y, ..Input::default() }));
+        // In the end it took both, as one that was there early was to spare.
+        assert!(test.seen.unheard.is_empty() && test.seen.player.pos == test.server.sim.player.pos);
     }
 
     /// A client and its server by a made-up clock, and what they've sent that isn't there yet.
@@ -700,9 +707,10 @@ mod tests {
         now: f64,
         /// How long everything that's sent takes.
         delay: f64,
-        sent: Receiver<Request>,
+        sent: Receiver<Heard>,
+        told: Receiver<News>,
         news: Sender<News>,
-        to_server: VecDeque<(f64, Request)>,
+        to_server: VecDeque<(f64, Heard)>,
         to_client: VecDeque<(f64, News)>,
         /// The server's tick takes until then.
         busy: f64,
@@ -719,13 +727,15 @@ mod tests {
                 sim.tick(&Input::default());
             }
             let (seed, radius) = (sim.world.seed(), sim.world.load_radius());
-            let mut server = Server::of(sim, None);
-            let (link, sent, news) = Link::new();
-            news.send(server.hear(Request::Finish { leave: false }).unwrap()).unwrap();
-            let client = Client::of(link, seed, radius);
+            let (telling, told) = channel();
+            let mut server = Server::of(sim, None, telling);
+            let (link, _, sent, news) = Link::new(false);
+            server.tell(&[]);
+            news.send(told.recv().unwrap()).unwrap();
+            let client = Client::of(link, seed, radius).unwrap();
             let queues = (VecDeque::new(), VecDeque::new());
             let (to_server, to_client) = queues;
-            Self { server, client, now: 0.0, delay, sent, news, to_server, to_client, busy: 0.0, drawn: Vec::new() }
+            Self { server, client, now: 0.0, delay, sent, told, news, to_server, to_client, busy: 0.0, drawn: Vec::new() }
         }
 
         fn frame(&mut self, seconds: f64, input: Input, paused: bool) {
@@ -742,8 +752,8 @@ mod tests {
                 self.now = self.now.max(at);
                 if ticks {
                     // Rounded up, or it could be just before it's due.
-                    let news = self.server.pass(std::time::Duration::from_secs_f64(at + 1e-7)).unwrap();
-                    self.to_client.push_back((at + self.delay, news));
+                    assert!(self.server.pass(std::time::Duration::from_secs_f64(at + 1e-7)));
+                    self.to_client.push_back((at + self.delay, self.told.recv().unwrap()));
                 } else {
                     self.server.hear(self.to_server.pop_front().unwrap().1);
                 }
@@ -767,6 +777,7 @@ mod tests {
         /// from this frame on: the most and the least.
         fn ahead(&self, from: usize) -> (f32, f32) {
             let speed = -self.server.sim.player.velocity.z;
+            assert!(speed > 1.0, "they walk");
             let start = self.drawn[from];
             let ahead =
                 self.drawn[from..].iter().map(|d| (d.1 - start.1) / speed / TICK - ((d.0 - start.0) as f32) / TICK);
@@ -869,30 +880,5 @@ mod tests {
         // They only slide to a halt.
         let moved = played.server.sim.player.pos.distance(before);
         assert!(moved < 3.0 * speed * TICK, "{moved} blocks");
-    }
-
-    #[test]
-    fn steps_are_taken_just_in_time() {
-        // How early they'd be in the end, if they were this early at first.
-        for at_first in [0.0, 0.3, 2.5, 6.0_f32] {
-            let mut steps = Steps::new();
-            let mut lead = at_first;
-            let (mut mine, mut theirs) = (at_first as u64, 0);
-            for _ in 0..6000 {
-                steps.pass(TICK);
-                let mut taken = 0.0;
-                while steps.take() {
-                    taken += 1.0;
-                }
-                // The server takes one each tick.
-                (mine, theirs) = (mine + taken as u64, theirs + 1);
-                lead += taken - 1.0;
-                steps.learn(mine, theirs, lead < 0.0, lead.max(0.0) as usize);
-                if theirs > mine {
-                    (mine, lead) = (theirs, 0.0);
-                }
-            }
-            assert!((0.0..2.0).contains(&lead), "{lead} ticks early after {at_first}");
-        }
     }
 }

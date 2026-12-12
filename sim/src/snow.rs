@@ -6,6 +6,7 @@ use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
 use crate::hash::{HashMap, HashSet};
 use crate::heat::Heat;
 use crate::noise::{hash, hash01, noise_over};
+use crate::players::chunks_from;
 use crate::slides::Slopes;
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -492,10 +493,7 @@ impl World {
 
     /// Whether it has its own, or won't get it, as not all around it will be loaded.
     fn has_own_if_ever(&self, pos: ChunkPos) -> bool {
-        let loads = |p: ChunkPos| {
-            let near = self.center.is_some_and(|c| p.distance_squared(c) <= self.load_radius().pow(2));
-            near || self.chunks.contains_key(&p)
-        };
+        let loads = |p: ChunkPos| self.is_near(p) || self.chunks.contains_key(&p);
         let around = || (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
         self.is_snowed(pos) || !around().all(loads)
     }
@@ -519,9 +517,9 @@ impl World {
     }
 
     /// Let chunks catch up with the snow that fell and melted while they weren't loaded, the nearest first.
-    pub(crate) fn catch_up_near(&mut self, center: ChunkPos) {
+    pub(crate) fn catch_up_near(&mut self, centers: &[ChunkPos]) {
         let mut behind: Vec<_> = self.behind().collect();
-        behind.sort_unstable_by_key(|pos| pos.distance_squared(center));
+        behind.sort_unstable_by_key(|pos| chunks_from(centers, *pos));
         behind.truncate(CATCH_UP);
         self.catch_up(&behind);
     }

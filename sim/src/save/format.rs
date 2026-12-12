@@ -119,6 +119,28 @@ saved! {
         /// The chunks that have the snow they should, and as of when.
         caught_up: Vec<(i32, i32)>,
         caught_up_at: f64,
+        /// All but the one whose world it is, who's right here.
+        guests: Vec<Guest>,
+    }
+
+    /// A friend who has played here.
+    Guest {
+        id: u64,
+        pos: Vec3,
+        yaw: f32,
+        pitch: f32,
+        falling: f32,
+        health: f32,
+        warmth: f32,
+        food: f32,
+        death: Option<Name>,
+        winters: u32,
+        won: bool,
+        bed: Option<IVec3>,
+        inventory: Slots,
+        selected: u32,
+        waypoints: Vec<Waypoint>,
+        deaths: Vec<IVec2>,
     }
 
     Slots { slots: Vec<Slot>, old: Vec<OldFood>, }

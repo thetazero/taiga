@@ -400,7 +400,7 @@ pub(crate) fn temperature(
 impl Sim {
     pub(crate) fn spoil_food(&mut self, dt: f32) {
         self.spoil_chests(dt);
-        self.inventory.spoil(self.heat.air(), dt);
+        self.each(|sim| sim.inventory.spoil(sim.heat.air(), dt));
         let weather = self.weather();
         let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
         self.crates.retain(|&p, stored| {

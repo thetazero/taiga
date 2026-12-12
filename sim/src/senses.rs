@@ -1,9 +1,10 @@
-//! What animals notice of each other, and of the player, who is just another animal to them.
+//! What animals notice of each other, and of players, who are just other animals to them.
 
 use crate::animals::{Animal, Kind, SEES_PREY, is_clear};
 use crate::chunk::SIZE;
-use crate::{Block, ChunkPos, Sim, TICK, World};
-use glam::Vec3;
+use crate::players::PlayerId;
+use crate::{Block, ChunkPos, Sim, Someone, TICK, World};
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How far off predators smell prey that's in the open, in blocks, and how much less far for each block over it.
@@ -14,7 +15,7 @@ pub(crate) const HUNTER_NOISE: f32 = 9.0;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Who {
-    Player,
+    Player(PlayerId),
     /// Its `tag`.
     Animal(u32),
 }
@@ -23,9 +24,9 @@ pub(crate) enum Who {
 #[derive(Clone, Copy)]
 pub(crate) struct Creature {
     pub who: Who,
-    /// None is the player's.
+    /// None is a player's.
     pub kind: Option<Kind>,
-    /// Which of all animals it is, if it isn't the player.
+    /// Which of all animals it is, if it isn't a player.
     pub index: Option<usize>,
     pub pos: Vec3,
     /// What others see of it.
@@ -35,6 +36,23 @@ pub(crate) struct Creature {
 }
 
 impl Creature {
+    pub fn player(someone: Someone) -> Self {
+        // It's heard from farther when it runs.
+        let noise = match someone.input {
+            input if input.walk == Vec2::ZERO => 5.0,
+            input if input.run => 14.0,
+            _ => HUNTER_NOISE,
+        };
+        let Someone { id, player, .. } = someone;
+        let (who, seen_at) = (Who::Player(id), player.eye(1.0));
+        Self { who, kind: None, index: None, pos: player.pos, seen_at, noise }
+    }
+
+    /// Which player it is, if it's one.
+    pub fn as_player(&self) -> Option<PlayerId> {
+        if let Who::Player(id) = self.who { Some(id) } else { None }
+    }
+
     pub fn animal(index: usize, animal: &Animal) -> Self {
         Self {
             who: Who::Animal(animal.tag),

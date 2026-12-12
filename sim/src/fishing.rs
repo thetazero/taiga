@@ -5,6 +5,7 @@ use crate::body::GAP;
 use crate::chests::CHEST_HOLDS;
 use crate::food::Batch;
 use crate::item::{CHEST_FROM, Inventory, Item, ON_CURSOR};
+use crate::players::PlayerId;
 use crate::species::Food;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
@@ -91,6 +92,11 @@ impl Line {
         self.previous_pos = self.pos;
     }
 
+    pub(crate) fn shift(&mut self, by: Vec3) {
+        (self.pos, self.previous_pos) = (self.pos + by, self.previous_pos + by);
+        self.pulled.iter_mut().for_each(|p| p.0 += by);
+    }
+
     /// Where the bait is, if it's in water.
     fn bait(&self, world: &World) -> Option<(Item, Vec3)> {
         let (item, _) = self.on.filter(|_| self.floats && self.pulled.is_none())?;
@@ -101,15 +107,15 @@ impl Line {
         Some((item, self.pos.with_y(y)))
     }
 
-    /// Have a fish that isn't scared go for the bait, or bite. Returns which way it swims then.
-    pub(crate) fn tempt(&mut self, world: &World, fish: &mut Animal, middle: Vec3) -> Option<Vec3> {
+    /// Have a fish that isn't scared go for this bait, or bite. Returns which way it swims then.
+    fn tempt(&mut self, world: &World, who: PlayerId, fish: &mut Animal, middle: Vec3) -> Option<Vec3> {
         // Those too small to have any meat leave it alone.
         let big = fish.gives()[0].1 > 0;
         let (_, at) = self.bait(world).filter(|(item, _)| big && fish.kind.takes(*item))?;
         let to = at - middle;
         // A current may carry the bait along.
         let drift = (self.pos - self.previous_pos).with_y(0.0) / TICK;
-        if fish.bites {
+        if fish.bites.is_some() {
             return Some(to * 3.0 + drift);
         }
         let ahead = Vec3::new(fish.yaw.sin(), 0.0, -fish.yaw.cos());
@@ -118,7 +124,7 @@ impl Line {
             return None;
         }
         if to.length() < BITES.max(fish.size().0 * BITES_OF_WIDTH) {
-            fish.bites = true;
+            fish.bites = Some(who);
             self.bitten = Some(0.0);
         }
         Some((to * 3.0).clamp_length_max(COMES) + drift)
@@ -313,13 +319,18 @@ impl Sim {
         self.make_noise(Sound::Throw, eye);
     }
 
+    /// Have a fish that isn't scared go for the player's bait, or bite. Returns which way it swims then.
+    pub(crate) fn tempt(&mut self, fish: &mut Animal, middle: Vec3) -> Option<Vec3> {
+        self.line.as_mut()?.tempt(&self.world, self.id, fish, middle)
+    }
+
     /// Pull out the line, with the fish that's biting, if one is.
     pub(crate) fn pull_line(&mut self) {
         let Some(line) = self.line.as_mut().filter(|line| line.pulled.is_none()) else { return };
         line.pulled = Some((line.pos, 0.0));
         let (at, floats) = (line.pos, line.floats);
         if line.bitten.take().is_some()
-            && let Some(i) = self.animals.all.iter().position(|a| a.bites && !a.is_dead())
+            && let Some(i) = self.animals.all.iter().position(|a| a.bites == Some(self.id) && !a.is_dead())
         {
             let fish = self.animals.all.remove(i);
             let [(item, count), ..] = fish.gives();
@@ -362,7 +373,7 @@ impl Sim {
         let fell_in = line.step(&self.world, eye);
         let at = line.pos;
         // It may have let go, or been speared.
-        let biter = self.animals.all.iter_mut().find(|a| a.bites && !a.is_dead());
+        let biter = self.animals.all.iter_mut().find(|a| a.bites == Some(self.id) && !a.is_dead());
         if biter.is_none() || !line.floats {
             line.bitten = None;
         }

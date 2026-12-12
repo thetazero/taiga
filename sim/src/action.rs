@@ -2,16 +2,19 @@
 //!
 //! Some of it, the client does to what it knows too, so that it shows at once: see `foresee`.
 
+use crate::players::{Motion, Step};
 use crate::{CHEST_FROM, CHEST_SLOTS, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
 use glam::IVec2;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Action {
-    /// Move, and use the hands, for a tick. They're counted, as the server may have gone on without one that's late.
+    /// Move, and use the hands, for a tick.
     Step {
-        number: u64,
         input: Input,
+        /// Where that took the player, as their client has it, and the `Sim::moves` that it knew of.
+        went: Motion,
+        moves: u64,
     },
     /// Turn the head, in radians.
     Look {
@@ -72,31 +75,6 @@ pub enum Move {
     },
 }
 
-/// Which steps are done with. When one is late, the server guesses it, and then it's spent: neither the server nor the
-/// client takes it any more. Both go by this, so that they agree.
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub(crate) struct Taken {
-    /// The last one's number.
-    pub number: u64,
-    /// What was pressed in those that were spent before they came. The next one does it.
-    pub late: Input,
-}
-
-impl Taken {
-    /// What to do in a step, unless it's spent.
-    pub fn take(&mut self, number: u64, input: Input) -> Option<Input> {
-        let Input { jump, dig, use_held, .. } = self.late;
-        let input =
-            Input { jump: input.jump || jump, dig: input.dig || dig, use_held: input.use_held || use_held, ..input };
-        if number <= self.number {
-            self.late = input;
-            return None;
-        }
-        *self = Self { number, late: Input::default() };
-        Some(input)
-    }
-}
-
 impl Move {
     pub fn make(&self, inventory: &mut Inventory) {
         match *self {
@@ -154,8 +132,8 @@ impl Sim {
             Action::Respawn if self.death.is_some() => self.respawn(),
             Action::Respawn => {}
             Action::CarryOn => self.carry_on(),
-            // The rest of the world moves along with it: see `Server::tick`.
-            Action::Step { .. } => {}
+            // For the next tick.
+            Action::Step { input, went, moves } => self.steps.push(Step { input, went: Some((went, moves)) }),
             _ => self.foresee(action),
         }
     }

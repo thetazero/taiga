@@ -247,6 +247,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::players::Crowd;
     use crate::climate::{AUTUMN, WINTER};
     use crate::ecology::Ecology;
     use crate::{Input, generate};
@@ -263,7 +264,7 @@ mod tests {
             let (x, z) = mouth(seed);
             let mut e = Ecology::new(seed);
             let mut in_rivers = |time: f64| {
-                e.advance(Vec2::new(x as f32, z as f32), time, false);
+                e.advance(&Vec2::new(x as f32, z as f32).into(), time, &Crowd::default());
                 let is_up = |p: Vec2| generate::level(seed, p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL;
                 let salmon = e.roamers.iter().filter(|r| r.kind == Kind::Salmon);
                 let up: Vec<_> = salmon.map(|r| r.pos).filter(|&p| is_up(p)).collect();

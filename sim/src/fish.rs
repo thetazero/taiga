@@ -6,6 +6,8 @@ use crate::ecology::would_hunt;
 use crate::generate::WATER_LEVEL;
 use crate::paths::Aim;
 use crate::player::GRAVITY;
+use crate::players::PlayerId;
+use crate::senses::Creature;
 use crate::{Block, Land, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 
@@ -222,12 +224,12 @@ impl Animal {
 }
 
 impl Sim {
-    /// `noise` is how far off prey hears the player, `others` is what fish there are, where, and whether they're
+    /// `others` is what fish there are, where, and whether they're
     /// grown and awake, and `prey` is what pike hunt. Returns which of those it bit, if it did.
     pub(crate) fn tick_fish(
         &mut self,
         fish: &mut Animal,
-        noise: f32,
+        players: &[Creature],
         others: &[(Kind, Vec3, bool)],
         prey: &[(usize, Vec3)],
     ) -> Option<usize> {
@@ -267,9 +269,10 @@ impl Sim {
                 return None;
             }
         }
-        let from = self.player.pos;
-        let from = from.with_y(middle.y.clamp(from.y, from.y + 1.8));
-        if middle.distance(from) < noise * fish.hears() * fish.kind.wary() {
+        let beside = |p: &Creature| p.pos.with_y(middle.y.clamp(p.pos.y, p.pos.y + 1.8));
+        let heard = players.iter().map(|p| (beside(p), p.noise * fish.hears() * fish.kind.wary()));
+        let heard = heard.map(|(p, far)| (p, p.distance(middle), far)).filter(|(_, at, far)| at < far);
+        if let Some((from, ..)) = heard.min_by(|a, b| a.1.total_cmp(&b.1)) {
             fish.fear = fish.fear.max(1.5);
             fish.flees_from = from;
         }
@@ -294,9 +297,13 @@ impl Sim {
         fish.asleep = !scared && !hunts && fish.food > RESTLESS && fish.kind.sleeps(self.hour(), fish.habit);
 
         // Until the bait is gone, or it's scared.
-        fish.bites &= !scared && self.line.as_ref().is_some_and(|line| line.bitten.is_some());
-        let line = self.line.as_mut().filter(|_| !scared && !fish.asleep);
-        if let Some(wanted) = line.and_then(|line| line.tempt(world, fish, middle)) {
+        let holds = |id: &PlayerId| self.someone(*id).and_then(|p| p.line).is_some_and(|line| line.bitten.is_some());
+        fish.bites = fish.bites.filter(|id| !scared && holds(id));
+        let mut lines: Vec<_> = self.everyone().filter(|p| p.line.is_some()).map(|p| p.id).collect();
+        lines.retain(|id| !scared && !fish.asleep && fish.bites.is_none_or(|by| by == *id));
+        let wanted = lines.into_iter().find_map(|id| self.as_player(id, |sim| sim.tempt(fish, middle)).flatten());
+        let world = &self.world;
+        if let Some(wanted) = wanted {
             fish.swim(world, wanted);
             // Once it's done, it goes on the way it came.
             fish.heading = fish.yaw;
