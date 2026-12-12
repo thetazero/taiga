@@ -40,6 +40,10 @@ const THICK: f32 = 0.01;
 const CALMS: f32 = 0.6;
 /// The more, the slower it has to be for that.
 const CALM_AT: f32 = 20.0;
+/// How much water resists gathering in one place and leaving another, as it does in waves, in square blocks per second.
+/// So those a few blocks long are gone in about a second, but rivers aren't held back. With more than about 3, rivers
+/// would waver.
+const RESISTS: f32 = 2.0;
 /// Past this, deep water doesn't move any faster for being deeper, in blocks.
 const DEEP: f32 = 6.0;
 /// How much higher water that fills a space to the ceiling stands, for each block more that's pressed into it.
@@ -104,8 +108,6 @@ pub(crate) struct Pool {
     ceiling: i32,
     /// How deep it is. If that's more than there's room for, it's under pressure.
     pub(crate) water: f32,
-    /// The same, evened out over time: waves come and go without changing blocks.
-    evened: f32,
     links: Vec<u32>,
     /// How many of its cells are seen to have water in them, and how full the topmost is.
     cells: i32,
@@ -120,6 +122,8 @@ pub(crate) struct Pool {
     white: f32,
     /// What leaves it, in this step.
     leaves: f32,
+    /// How fast water comes in from all sides, less how fast it leaves, in blocks per second.
+    gathers: f32,
 }
 
 impl Pool {
@@ -297,7 +301,6 @@ impl Flow {
                 floor: i32::MAX,
                 ceiling: i32::MAX,
                 water: 0.0,
-                evened: 0.0,
                 links: Vec::new(),
                 cells: 0,
                 fill: 0,
@@ -307,6 +310,7 @@ impl Flow {
                 through: 0.0,
                 white: 0.0,
                 leaves: 0.0,
+                gathers: 0.0,
             };
             removed.push(std::mem::replace(&mut self.pools[i as usize], gone));
             self.unused_pools.push(i);
@@ -317,6 +321,14 @@ impl Flow {
     /// Move water for a step.
     fn step(&mut self) {
         let Self { pools, links, .. } = self;
+        for link in links.iter().filter(|l| l.ends[0] != NONE) {
+            pools[link.ends[0] as usize].gathers -= link.speed;
+            pools[link.ends[1] as usize].gathers += link.speed;
+        }
+        // Others take any, without rising.
+        for pool in pools.iter_mut().filter(|p| p.kind != Kind::Free) {
+            pool.gathers = 0.0;
+        }
         for link in links.iter_mut().filter(|l| l.ends[0] != NONE) {
             let [a, b] = link.ends.map(|i| &pools[i as usize]);
             let levels = [a.level(), b.level()].map(|level| level.max(link.bottom));
@@ -346,6 +358,10 @@ impl Flow {
             let calms = CALMS * (1.0 - CALM_AT * speed * speed / (GRAVITY * depth)).max(0.0);
             let thick = if uphill { calms + THICK } else { THICK };
             let speed = speed / (1.0 + STEP * (thick + DRAG * speed.abs() / depth));
+            // What this link itself adds is as of now, not of a step ago, or it'd overshoot.
+            let free = [a, b].iter().filter(|p| p.kind == Kind::Free).count() as f32;
+            let others = a.gathers - b.gathers + free * link.speed;
+            let speed = (speed + STEP * RESISTS * others) / (1.0 + STEP * RESISTS * free);
             let depth = depth.min(DEEP);
             // As fast as waves go, like water that runs over an edge.
             let most = (GRAVITY * depth).sqrt();
@@ -386,8 +402,7 @@ impl Flow {
             }
         }
         for pool in pools.iter_mut() {
-            pool.leaves = 0.0;
-            pool.evened += (pool.water - pool.evened) * EVENS_LEVEL;
+            (pool.leaves, pool.gathers) = (0.0, 0.0);
             if pool.kind == Kind::Free && pool.water < SEEN && pool.through < 0.004 {
                 pool.water = (pool.water - SOAKS * STEP).max(0.0);
             }
@@ -409,8 +424,6 @@ impl Flow {
 
 /// How much of what's evened out over time is that of the last step.
 const EVENS: f32 = 0.08;
-/// And of how high it stands, as it's seen.
-const EVENS_LEVEL: f32 = 0.04;
 
 /// What's in any of these ranges, each once.
 fn merged(mut ranges: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
@@ -794,7 +807,6 @@ impl World {
                 floor,
                 ceiling: y,
                 water,
-                evened: water,
                 links: Vec::new(),
                 cells,
                 fill: (fill * 16.0) as u8,
@@ -804,6 +816,7 @@ impl World {
                 through: 0.0,
                 white: 0.0,
                 leaves: 0.0,
+                gathers: 0.0,
             });
             flow.link(i);
         }
@@ -907,7 +920,7 @@ impl World {
             return;
         }
         let at = |y: i32| IVec3::new(pool.column.x, y, pool.column.y);
-        let water = pool.evened.min(pool.room());
+        let water = pool.water.min(pool.room());
         let full = water.floor() as i32;
         let part = water - full as f32;
         let mut cells = full + i32::from(part >= if pool.cells > full { STILL_SEEN } else { SEEN });
