@@ -192,3 +192,44 @@ fn it_goes_around_where_its_head_would_get_stuck() {
     run(&mut sim, 10.0);
     assert!(away(&sim, feet) < 4.0, "{}", away(&sim, feet));
 }
+
+/// A closed house around a cell, 7 blocks wide, with a door.
+fn house(sim: &mut Sim, feet: IVec3) {
+    for (x, y, z) in (-3i32..=3).flat_map(|x| (0..=3).flat_map(move |y| (-3i32..=3).map(move |z| (x, y, z)))) {
+        if x.abs() == 3 || z.abs() == 3 || y == 3 {
+            sim.world.set(feet + IVec3::new(x, y, z), Block::Planks);
+        }
+    }
+    sim.world.set(feet + IVec3::X * 3, Block::Door);
+    sim.world.set(feet + IVec3::new(3, 1, 0), Block::DoorTop);
+}
+
+#[test]
+fn a_fire_indoors_draws_it_up_to_the_wall() {
+    let (mut sim, feet) = flat(-50.0);
+    house(&mut sim, feet);
+    sim.world.set(feet, Block::LitCampfire);
+    sim.fires.insert(feet, 500.0);
+    sim.player.pos -= Vec3::X * 1.5;
+    add(&mut sim, feet + IVec3::X * 15);
+    run(&mut sim, 15.0);
+    assert_eq!(sim.walkers[0].formed, 1.0);
+    assert!((3.0..5.0).contains(&away(&sim, feet)), "{}", away(&sim, feet));
+    // It feels the fire once the door is open.
+    sim.world.set(feet + IVec3::X * 3, Block::OpenDoor);
+    sim.world.set(feet + IVec3::new(3, 1, 0), Block::OpenDoorTop);
+    run(&mut sim, 4.0);
+    assert!(sim.walkers.first().is_none_or(|w| w.pos.distance(middle(feet)) > 5.0), "{}", away(&sim, feet));
+}
+
+#[test]
+fn walls_keep_its_cold_from_animals() {
+    let (mut sim, feet) = flat(-50.0);
+    house(&mut sim, feet);
+    sim.animals.all.push(Animal::at(Kind::Deer, middle(feet)));
+    let health = sim.animals.all[0].health;
+    add(&mut sim, feet + IVec3::X * 5);
+    run(&mut sim, 2.0);
+    assert!(away(&sim, feet) < 6.0, "{}", away(&sim, feet));
+    assert!(sim.animals.all[0].health > health - 1.0, "{} {health}", sim.animals.all[0].health);
+}

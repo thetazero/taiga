@@ -5,6 +5,8 @@
 
 use crate::body::{Body, GAP};
 use crate::chunk::SIZE;
+use crate::hands::march;
+use crate::heat::lets_air_by;
 use crate::noise::hash01;
 use crate::paths::{self, Route};
 use crate::player::GRAVITY;
@@ -51,7 +53,8 @@ const COLD: f32 = -150.0;
 const TAKES: f32 = 20.0;
 
 /// How much warmer something that gives off heat makes it for the walker, a block away, per heat. It's less with the square
-/// of the distance, and walls don't matter. So at -50 degrees, a fire keeps it about 6 blocks away.
+/// of the distance, and none gets through walls or closed doors. So at -50 degrees, a fire in the open keeps it about 6
+/// blocks away.
 const WARMS: f32 = 1.0;
 /// Closer than this, in blocks, nothing draws it more.
 const DRAWN: f32 = 4.0;
@@ -112,6 +115,11 @@ impl Walker {
 
     fn middle(&self) -> Vec3 {
         self.pos + Vec3::Y * STOOPS / 2.0
+    }
+
+    /// What can be warmed: its middle, and its head as it stands now, which may be over a low wall or a bump.
+    fn warmed(&self) -> [Vec3; 2] {
+        [self.middle(), self.pos + Vec3::Y * (self.height - 0.3)]
     }
 
     fn cell(&self) -> IVec3 {
@@ -212,11 +220,17 @@ impl Air<'_> {
     }
 }
 
+/// Whether heat or cold gets straight from one point to another: nothing that keeps air in is between them.
+fn gets_through(world: &World, from: Vec3, to: Vec3) -> bool {
+    let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
+    !march(from, direction, distance).any(|s| world.at(s.pos).is_some_and(|b| !lets_air_by(b)))
+}
+
 /// Something that gives off heat: where it is, and how much.
 type Source = (Vec3, f32);
 
 impl Sim {
-    /// What draws walkers.
+    /// What draws walkers, also through walls.
     fn sources(&self) -> Vec<Source> {
         let middle = |p: IVec3| p.as_vec3() + 0.5;
         let fires = self.fires.keys().map(|&p| (middle(p), self.fire_heat(p)));
@@ -225,11 +239,14 @@ impl Sim {
         fires.chain(others).filter(|s| s.1 > 0.0).collect()
     }
 
-    /// How warm it is for a walker.
-    fn warmth_for(&self, weather: &Weather, sources: &[Source], at: Vec3) -> f32 {
+    /// How warm it is for a walker with its middle and its head there.
+    fn warmth_for(&self, weather: &Weather, sources: &[Source], [at, head]: [Vec3; 2]) -> f32 {
         let air = self.heat.room_temperature(at.floor().as_ivec3()).unwrap_or_else(|| weather.outdoors(at));
         let warms = |s: &Source| WARMS * s.1 / s.0.distance_squared(at).max(1.0);
-        air + sources.iter().map(warms).sum::<f32>()
+        let reaches = |s: &&Source| [at, head].iter().any(|&p| gets_through(&self.world, s.0, p));
+        // Those that hardly matter aren't worth looking for what's in between.
+        let felt = sources.iter().filter(|s| warms(s) > 0.01).filter(reaches);
+        air + felt.map(warms).sum::<f32>()
     }
 
     pub(crate) fn tick_walkers(&mut self) {
@@ -244,7 +261,7 @@ impl Sim {
         let sources = self.sources();
         let mut walkers = std::mem::take(&mut self.walkers);
         for walker in &mut walkers {
-            let warmth = self.warmth_for(&weather, &sources, walker.middle());
+            let warmth = self.warmth_for(&weather, &sources, walker.warmed());
             let change = if warmth > MELTS { -TICK / MELTING } else { TICK / RISES };
             walker.formed = (walker.formed + change).min(1.0);
             let draws = |s: &Source| s.1 / s.0.distance_squared(walker.middle()).max(DRAWN * DRAWN);
@@ -252,7 +269,7 @@ impl Sim {
             let mut wanted = Vec3::ZERO;
             if let Some(goal) = goal.filter(|_| walker.formed >= 1.0 || warmth > MELTS) {
                 let way = walker.way_to(&self.world, goal);
-                let ahead = self.warmth_for(&weather, &sources, walker.middle() + way);
+                let ahead = self.warmth_for(&weather, &sources, walker.warmed().map(|p| p + way));
                 if warmth > MELTS - UNEASY {
                     wanted = (walker.pos - goal).with_y(0.0).normalize_or_zero() * SPEED;
                 } else if ahead < MELTS - WARY {
@@ -276,7 +293,7 @@ impl Sim {
             }
             for animal in self.animals.all.iter_mut().filter(|a| !a.is_dead() && a.is_exposed()) {
                 let chill = walker.chill(animal.middle());
-                if chill > 0.0 {
+                if chill > 0.0 && gets_through(&self.world, walker.middle(), animal.middle()) {
                     animal.health -= HURTS * chill / CHILL * TICK;
                     animal.fear = animal.fear.max(3.0);
                     (animal.flees_from, animal.warned_of) = (walker.pos, None);
@@ -303,7 +320,7 @@ impl Sim {
             let at = self.player.pos.xz() + way * (AWAY[0] + (AWAY[1] - AWAY[0]) * random(2 + 2 * i));
             let place = self.open_snow(at.x.floor() as i32, at.y.floor() as i32)?;
             let cold = weather.outdoors(place) < APPEARS;
-            (cold && self.warmth_for(weather, &sources, place + Vec3::Y) < MELTS - WARY).then_some(place)
+            (cold && self.warmth_for(weather, &sources, Walker::at(place).warmed()) < MELTS - WARY).then_some(place)
         });
         self.walkers.extend(place.map(Walker::at));
     }
@@ -317,7 +334,7 @@ impl Sim {
         (is_open && snowy).then(|| (top + IVec3::Y).as_vec3() + Vec3::new(0.5, 0.0, 0.5))
     }
 
-    /// Water near walkers freezes: how cold the air over it is.
+    /// Water near walkers freezes: how cold the air over it is. In a room, only if they're in there too.
     pub(crate) fn air_near_walkers(&self) -> Vec<(IVec3, f32)> {
         let weather = self.weather();
         let air = Air { weather: &weather, walkers: &self.walkers };
@@ -332,6 +349,11 @@ impl Sim {
             is(p - IVec3::Y, Block::is_wet) && !is(*p, Block::is_wet)
         };
         let cells = self.walkers.iter().flat_map(around).filter(is_over);
-        cells.map(|p| (p, air.outdoors(p.as_vec3() + 0.5))).collect()
+        let cold = |p: IVec3| {
+            let at = p.as_vec3() + 0.5;
+            let room = self.heat.room_at(p);
+            room.map_or_else(|| air.outdoors(at), |r| r.temperature - air.chill_in(|c| r.cells.contains(&c), at))
+        };
+        cells.map(|p| (p, cold(p))).collect()
     }
 }
