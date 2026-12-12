@@ -70,6 +70,7 @@ mod spear;
 pub mod species;
 mod store;
 pub mod structure;
+mod tame;
 mod terrain;
 pub mod torches;
 pub mod torus;

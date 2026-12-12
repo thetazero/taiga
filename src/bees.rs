@@ -51,7 +51,9 @@ fn foraging(hive: &Hive, i: i32, time: f64) -> Option<Vec3> {
     // A few only fly around it.
     if i % 4 == 0 || hive.blossoms.is_empty() {
         let angle = (time * 1.3).rem_euclid(f64::from(TAU)) as f32 + i as f32;
-        return Some(home + Vec3::new(angle.cos(), 0.0, angle.sin()) * 0.35 + wobble(i, time));
+        // Not through the boards of one that was built.
+        let far = if hive.is_built() { 0.85 } else { 0.35 };
+        return Some(home + Vec3::new(angle.cos(), 0.0, angle.sin()) * far + wobble(i, time));
     }
     let takes = 16.0 + 8.0 * f64::from(hash01(0xB, i, hive.place.x));
     let trips = time / takes + f64::from(hash01(0xC, i, hive.place.z));

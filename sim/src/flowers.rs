@@ -17,7 +17,7 @@ impl Block {
 }
 
 /// The flower that the grass in a column is, if it's one that blooms.
-pub(crate) fn flower(seed: u32, x: i32, z: i32) -> Option<Block> {
+pub fn flower(seed: u32, x: i32, z: i32) -> Option<Block> {
     let noise = |salt: u32, across: f32| noise_over(seed ^ salt, x as f32, z as f32, across);
     let chance = SPARSE + (RICH - SPARSE) * smoothstep(0.0, 0.4, noise(0xF10, 16.0));
     // A patch is mostly of one kind.

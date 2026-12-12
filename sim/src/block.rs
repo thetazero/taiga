@@ -250,6 +250,11 @@ blocks! {
     Bellows = "bellows",
     /// What metal is melted in, to become ingots.
     Cast = "clay cast",
+    /// Built for bees, by how many combs of honey are in it. The first is also the item.
+    Beehive = "beehive",
+    Beehive1 = "beehive with a comb",
+    Beehive2 = "beehive with 2 combs",
+    Beehive3 = "beehive with 3 combs",
 }
 
 /// Logs: upright, along x and along z.
@@ -627,7 +632,12 @@ impl Block {
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
         let thin = low || self.is_fence() || self.is_thin_log() || self.is_shed();
-        self.is_solid() && !thin && self.bed().is_none() && !self.holds_things() && !self.is_any_ice()
+        self.is_solid()
+            && !thin
+            && self.bed().is_none()
+            && !self.holds_things()
+            && !self.is_beehive()
+            && !self.is_any_ice()
     }
 
     /// Whether it makes a difference to the light around if one becomes the other.

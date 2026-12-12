@@ -141,3 +141,81 @@ fn flowers_bloom_in_the_warm_seasons() {
     let (summer, winter) = (flowers(SUMMER), flowers(MIDWINTER));
     assert!(summer > 5 && winter == 0, "{summer} {winter}");
 }
+
+/// A hive that the player just put down, with this many flowers around it.
+fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
+    let mut sim = common::new(2);
+    sim.time = time;
+    let mut sim = load(&sim.save(), 2).unwrap();
+    (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
+    sim.animals.all.clear();
+    let feet = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-18..=18).flat_map(|x| (-18..=18).map(move |z| (x, z))) {
+        for y in -3..8 {
+            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
+        }
+    }
+    sim.player.pitch = -0.6;
+    sim.inventory.add(Item::Block(Block::Beehive), 1);
+    click(&mut sim);
+    let p = sim.hives.iter().find(|h| h.is_built()).expect("it was built").place;
+    assert_eq!((sim.world.at(p), sim.inventory.count(Item::Block(Block::Beehive))), (Some(Block::Beehive), 0));
+    let seed = sim.world.seed();
+    let near = (-14..=14).flat_map(|x| (-14..=14).map(move |z| feet + IVec3::new(x, 0, z)));
+    let blooms = near.filter(|f| taiga_sim::flowers::flower(seed, f.x, f.z).is_some() && f.x != p.x);
+    for f in blooms.take(flowers as usize).collect::<Vec<_>>() {
+        sim.world.set(f, Block::Buttercup);
+    }
+    (sim, p)
+}
+
+/// Let bright days pass, as rain keeps bees in.
+fn bright(sim: &mut Sim, seconds: f32, until: impl Fn(&Sim) -> bool) -> bool {
+    let mut left = seconds;
+    while left > 0.0 && !until(sim) {
+        (sim.vitals.health, sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0, 100.0);
+        wait(sim, 1.0);
+        left -= 1.0;
+    }
+    until(sim)
+}
+
+#[test]
+fn wild_bees_move_into_a_hive_near_enough_flowers_and_make_honey() {
+    let (mut sim, p) = built(0.4 * DAY, 60);
+    let hive = move |sim: &Sim| sim.hives.iter().find(|h| h.place == p).unwrap().clone();
+    assert!(!hive(&sim).bees);
+    assert!(bright(&mut sim, 4.0 * DAY as f32, |sim| hive(sim).bees), "{:?}", hive(&sim));
+    assert!(bright(&mut sim, 4.0 * DAY as f32, |sim| hive(sim).honey > 0.05), "{:?}", hive(&sim));
+    let i = sim.hives.iter().position(|h| h.place == p).unwrap();
+    sim.hives[i].honey = 1.5;
+    wait(&mut sim, 2.0);
+    assert_eq!(sim.world.at(p), Some(Block::Beehive1));
+    let mut loaded = load(&sim.save().reread().unwrap(), 2).unwrap();
+    assert!(hive(&loaded).is_built() && hive(&loaded).bees && hive(&loaded).honey > 1.0);
+    (loaded.player.pitch, loaded.player.yaw) = (sim.player.pitch, sim.player.yaw);
+    wait(&mut loaded, 1.5);
+    click(&mut loaded);
+    assert_eq!((loaded.inventory.count(Item::Honey), loaded.world.at(p)), (1, Some(Block::Beehive)));
+    assert!(hive(&loaded).bees);
+}
+
+#[test]
+fn bees_do_not_move_in_without_flowers() {
+    let (mut sim, p) = built(0.4 * DAY, 5);
+    let moved = move |sim: &Sim| sim.hives.iter().any(|h| h.place == p && h.bees);
+    assert!(!bright(&mut sim, 1.5 * DAY as f32, moved));
+}
+
+#[test]
+fn a_hive_can_be_taken_along() {
+    let (mut sim, p) = built(0.4 * DAY, 0);
+    for _ in 0..120 {
+        sim.tick(&Input { dig: true, ..Input::default() });
+    }
+    common::fetch(&mut sim);
+    wait(&mut sim, 1.5);
+    assert_ne!(sim.world.at(p), Some(Block::Beehive));
+    assert_eq!(sim.inventory.count(Item::Block(Block::Beehive)), 1);
+    assert!(!sim.hives.iter().any(|h| h.is_built()));
+}

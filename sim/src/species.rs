@@ -326,7 +326,8 @@ const EAGLE: Species = Species {
 const SONGBIRD: Species = Species { eats: &[Food::Tidbits], needs: 0.1, young: hatched(Site::Branch, 0.7), ..USUAL };
 
 const GOOSE: Species = Species {
-    eats: &[Food::Plenty],
+    // Only tame ones need any but the first.
+    eats: &[Food::Plenty, Food::Greens],
     needs: 0.1,
     young: hatched(Site::Shore, 0.25),
     lives: 12.0,

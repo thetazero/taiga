@@ -42,6 +42,7 @@ mod sound;
 mod structure;
 mod surviving;
 mod swinging;
+mod tame;
 mod torches;
 mod trees;
 mod waiting;

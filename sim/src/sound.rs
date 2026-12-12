@@ -127,7 +127,14 @@ impl Material {
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => {
                 Material::Wood
             }
-            _ if block.is_door() || block.is_log() || block.is_campfire() || block.bed().is_some() => Material::Wood,
+            _ if block.is_beehive()
+                || block.is_door()
+                || block.is_log()
+                || block.is_campfire()
+                || block.bed().is_some() =>
+            {
+                Material::Wood
+            }
             _ if block.torch().is_some() || block.is_cut() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,

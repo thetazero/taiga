@@ -110,7 +110,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Cast => cast(),
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
         _ if let Some(combs) = block.combs() => {
-            let (body, combs) = hive(combs, next);
+            let (body, combs) = if block.is_beehive() { beehive(combs) } else { hive(combs, next) };
             body.into_iter().chain(combs).collect()
         }
         // Its corners. The boards between them are a bit further in.
@@ -418,6 +418,21 @@ pub fn hive(combs: u8, next: impl Fn(IVec3) -> Block) -> (Vec<Part>, Vec<Part>) 
     let combs =
         places.take(combs.into()).map(|(along, low)| part((0.06, 0.44), (low, 0.3), (along - 0.05, along + 0.05)));
     (body, combs.collect())
+}
+
+/// A box for bees under a roof, and the combs of honey that are seen through gaps between its boards.
+pub fn beehive(combs: u8) -> (Vec<Part>, Vec<Part>) {
+    let around = |from: f32, to: f32, inset: f32| {
+        Part::new(Vec3::new(inset, from, inset), Vec3::new(1.0 - inset, to, 1.0 - inset))
+    };
+    // The way in is under the lowest board.
+    let mut body = vec![around(0.0, 0.1, 0.06), around(0.86, 0.99, 0.01)];
+    let floors = [0.1, 0.35, 0.6];
+    body.extend(floors.map(|y| around(y + 0.06, y + 0.26, 0.1)));
+    let gaps = floors.into_iter().enumerate();
+    let (full, empty): (Vec<_>, Vec<_>) = gaps.partition(|(i, _)| *i < combs.into());
+    body.extend(empty.into_iter().map(|(_, y)| around(y, y + 0.06, 0.16)));
+    (body, full.into_iter().map(|(_, y)| around(y, y + 0.06, 0.13)).collect())
 }
 
 /// Those in a nest.
