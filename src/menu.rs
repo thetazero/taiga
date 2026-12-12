@@ -3,9 +3,9 @@
 use crate::globe::Globe;
 use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
 use crate::settings::{Setting, Settings};
-use crate::worlds::{self, Saved};
 use glam::Vec2;
 use std::path::{Path, PathBuf};
+use taiga_sim::worlds::{self, Saved};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -378,7 +378,10 @@ mod tests {
     use super::*;
 
     fn with_worlds(count: usize) -> Menu {
-        let world = |i| Saved::test(&format!("World {i}"));
+        let world = |i| {
+            let name = format!("World {i}");
+            Saved { path: name.clone().into(), name, day: None, changed: None }
+        };
         Menu {
             worlds: (0..count).map(world).collect(),
             ..Menu { page: Page::Load, ..Menu::new(Page::Main, Settings::default()) }

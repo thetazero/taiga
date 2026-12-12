@@ -199,8 +199,8 @@ fn eating_is_heard() {
     let (mut sim, _) = flat(Block::Dirt);
     sim.vitals.food = 50.0;
     sim.inventory.add(Item::Berries, 1);
-    sim.tick(&Input { use_held: true, ..Input::default() });
-    assert!(sim.noises.iter().any(|n| n.sound == Sound::Eat));
+    let heard = hear(&mut sim, Input { use_held: true, ..Input::default() }, 1.5);
+    assert_eq!(heard, [Sound::Eat]);
 }
 
 #[test]

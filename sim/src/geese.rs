@@ -9,6 +9,7 @@ use crate::paths::{Aim, Through};
 use crate::senses::Creature;
 use crate::{DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
@@ -112,6 +113,7 @@ fn pass_south(time: f64) -> Option<bool> {
 }
 
 /// Geese that fly together, high up.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Flock {
     /// The first one leads.
     pub geese: Vec<Animal>,

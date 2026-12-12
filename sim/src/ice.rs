@@ -10,7 +10,7 @@ use crate::body::Body;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashMap;
-use crate::heat::{AIR_RESISTANCE, ICE_CONDUCTIVITY, SIDES, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
+use crate::heat::{AIR_RESISTANCE, Heat, ICE_CONDUCTIVITY, SIDES, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
 use crate::noise::noise_over;
 use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
@@ -128,6 +128,15 @@ impl Water {
         self.ice = self.ice.clamp(0.0, most);
     }
 
+    /// Take in heat from above.
+    fn soak(&mut self, heat: f32) {
+        if self.ice > 0.0 {
+            self.ice = (self.ice - heat / MELTING).max(0.0);
+        } else {
+            self.top += heat / WATER_MASS;
+        }
+    }
+
     fn mix(&mut self, depth: i32, seconds: f32) {
         let below = WATER_MASS * ((depth.min(DEEPEST) - 1) as f32 + BED);
         let all = WATER_MASS + below;
@@ -226,13 +235,14 @@ impl World {
         }
     }
 
-    /// Water in a chunk freezes or thaws, by the air outdoors or in a room over it.
-    pub(crate) fn change_ice(&mut self, pos: ChunkPos, air: f32, seconds: f32) {
+    /// Water in a chunk freezes or thaws, by the air outdoors or in a room over it, and by the flames in sight of it.
+    pub(crate) fn change_ice(&mut self, pos: ChunkPos, air: f32, heat: &Heat, seconds: f32) {
         self.change_water(pos, |world, p, depth, mut water, snow| {
             let above = p + IVec3::Y;
             let room = world.air_over_water.get(&above).copied();
             let air = room.or_else(|| world.air_underground(above)).unwrap_or(air);
             water.pass(air, depth, snow, seconds);
+            water.soak(heat.caught(p) * seconds);
             water
         });
     }
@@ -538,7 +548,8 @@ impl Sim {
             let seconds = self.time - until;
             heat += if seconds < AWAY {
                 let cold = self.temperature(p) < -0.05;
-                if cold { 0.0 } else { self.heat_into_ice(p, None).max(0.0) * seconds as f32 }
+                let into = || self.heat_into_ice(p, None) + self.heat.caught(p);
+                if cold { 0.0 } else { into().max(0.0) * seconds as f32 }
             } else {
                 let seed = self.world.seed();
                 let past = pasts.entry(until.to_bits()).or_insert_with(|| Past::since(seed, until, self.time));

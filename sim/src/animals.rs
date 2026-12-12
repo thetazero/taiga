@@ -26,8 +26,8 @@ use crate::species::Food;
 use crate::young::Life;
 use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use serde::{Deserialize, Serialize};
 use std::cell::Cell;
-use std::collections::VecDeque;
 use std::sync::Arc;
 
 pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
@@ -98,7 +98,7 @@ const GRUNTS: f32 = 40.0;
 const BELLOWS: f32 = 45.0;
 /// How far a wolf gets with a step that's heard, in blocks.
 const WOLF_STRIDE: f32 = 1.5;
-/// Seconds between the sounds of a wolf gnawing.
+/// Seconds between the sounds of a bear gnawing.
 const GNAW_SOUND: f32 = 0.35;
 /// An animal with less food in it than this is too hungry to sleep.
 pub(crate) const RESTLESS: f32 = 0.25;
@@ -111,10 +111,19 @@ const SMELLS_FOOD: f32 = 20.0;
 const EATS_FOOD: f32 = 6.0;
 const FOOD_FEEDS: f32 = 0.1;
 const FOOD_REACH: f32 = 0.8;
+/// How far off rats get at food in a sled or a boat, from beside it.
+const REACHES_IN: f32 = 1.3;
+/// How fast they go to it, in blocks per second.
+pub(crate) const RAIDS: f32 = 2.0;
+/// How fast animals swim that aren't made for it, of how fast they walk.
+pub(crate) const SWIMS: f32 = 0.35;
+/// How deep they're in the water then, in blocks, and how much of a small one is at most.
+const DEEP: f32 = 0.3;
+const SUBMERGED: f32 = 0.4;
 /// Seconds from an animal's death until only its meat is left.
 pub const DYING: f32 = 2.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Kind {
     Hare,
     Rat,
@@ -357,6 +366,7 @@ impl Kind {
     }
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Animal {
     pub kind: Kind,
     /// What others know it by, once it isn't 0.
@@ -588,7 +598,7 @@ impl Animal {
             return;
         }
         self.climb_out(world);
-        let swimming = world.is_in_water(self.pos + Vec3::Y * 0.3);
+        let swimming = world.is_in_water(self.pos + Vec3::Y * DEEP.min(SUBMERGED * self.size().1));
         let layers = [self.pos, self.pos - Vec3::Y * 0.1]
             .iter()
             .find_map(|p| world.snow_at(p.floor().as_ivec3()).filter(|s| !s.1))
@@ -597,7 +607,7 @@ impl Animal {
         let slow = if floats {
             1.0
         } else if swimming {
-            0.35
+            SWIMS
         } else {
             1.0 - self.kind.slowed() * layers
         };
@@ -796,7 +806,7 @@ pub struct Animals {
     pub(crate) bitten_by: &'static str,
     /// How many cells were looked at for ways in this tick.
     pub(crate) looks: Cell<usize>,
-    /// How far through blocks wolves and bears are, 0 to 1.
+    /// How far through blocks bears are, 0 to 1.
     chewed: HashMap<IVec3, f32>,
 }
 
@@ -1233,7 +1243,7 @@ impl Sim {
         if let Some(i) = self.drops.iter().position(in_reach) {
             let to = (self.drops[i].pos - rat.pos).with_y(0.0);
             if to.length() > FOOD_REACH {
-                return Some(to.normalize_or_zero() * 2.0);
+                return Some(to.normalize_or_zero() * RAIDS);
             }
             rat.turn_to(to);
             if self.finishes_piece(rat) {
@@ -1244,11 +1254,16 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        let in_reach = |p: IVec3| p == here || Some(p) == next;
-        let on_sled = |(i, s): (usize, &Sled)| Some((Holder::Sled(i, s.food()?), s.pos)).filter(|_| in_reach(s.cell()));
+        let pos = rat.pos;
+        // The next cell may be many blocks ahead.
+        let in_reach =
+            |p: IVec3, at: Vec3| p == here || Some(p) == next && (at - pos).with_y(0.0).length() < REACHES_IN;
+        let on_sled =
+            |(i, s): (usize, &Sled)| Some((Holder::Sled(i, s.food()?), s.pos)).filter(|_| in_reach(s.cell(), s.pos));
         let in_boat = |(i, b): (usize, &Boat)| {
             let (s, n) = b.food()?;
-            Some((Holder::Boat(i, s, n), b.place(b.room_at(s, n)))).filter(|_| in_reach(b.room_cell((s, n))))
+            let at = b.place(b.room_at(s, n));
+            Some((Holder::Boat(i, s, n), at)).filter(|_| in_reach(b.room_cell((s, n)), at))
         };
         let on_sled = self.sleds.iter().enumerate().find_map(on_sled);
         if let Some((holder, at)) = on_sled.or_else(|| self.boats.iter().enumerate().find_map(in_boat)) {
@@ -1277,12 +1292,13 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        if let Some(p) = self.obstacle(rat, Through::Digging, next)
+        let through = rat.route.as_ref().map_or(Through::Nothing, |r| r.through);
+        if let Some(p) = self.obstacle(rat, through, next)
             && !self.tunnel(rat, p)
         {
             return Some(Vec3::ZERO);
         }
-        Some(rat.walk(&self.world, 2.0))
+        Some(rat.walk(&self.world, RAIDS))
     }
 
     /// Whether a rat that's eating is done with a piece of food, which then feeds it.
@@ -1536,11 +1552,12 @@ impl Sim {
         let around = Vec3::new(-direction.z, 0.0, direction.x);
         let around = if wolf.heading.sin() > 0.0 { around } else { -around };
         let goal = || HashSet::from_iter([self.world.cell_under(player)]);
-        let gets_there = self.finds_way(wolf, Aim::Player, (Through::Chewing, true), goal);
+        let through = if wolf.kind.species().breaks_in { Through::Chewing } else { Through::Nothing };
+        let gets_there = self.finds_way(wolf, Aim::Player, (through, true), goal);
         let mut wanted = match wolf.next_to(Aim::Player) {
             _ if wolf.fear > 0.0 => (around - direction * 0.8) * speed * 0.6,
             Some(next) => {
-                let obstacle = self.obstacle(wolf, Through::Chewing, next);
+                let obstacle = self.obstacle(wolf, through, next);
                 if let Some(p) = obstacle.filter(|p| wolf.middle().distance(p.as_vec3() + 0.5) < 1.9) {
                     self.chew(p);
                 }
@@ -1654,9 +1671,8 @@ impl Sim {
         }
         if after >= 1.0 {
             self.animals.chewed.remove(&p);
-            let above = self.world.break_block(p);
+            self.world.break_block(p);
             self.fires.remove(&p);
-            self.world.topple(above);
         }
     }
 
@@ -1721,7 +1737,6 @@ impl Sim {
             for (p, plant) in self.world.forage.left_behind.drain(..) {
                 ecology.count_eaten(p, plant);
             }
-            self.note_what_was_built();
             let Animals { all, ecology, .. } = &mut self.animals;
             let before = ecology.time.unwrap_or(self.time);
             ecology.advance(player, self.time, hunted);
@@ -1852,63 +1867,19 @@ impl World {
         let y = (ground + 1..ground + 8).find(|&y| free(y) && free(y + 1))?;
         let on = self.block(x, y - 1, z)?;
         let under = IVec3::new(x, y - 1, z);
-        let built = self.is_placed(under) && !self.is_ground(under);
-        let natural = on.is_solid() && !on.is_leaves() && !on.is_log() && !built;
+        let natural = on.is_snow() || on.is_ice() || on.is_dug_out() || self.is_ground(under);
         let height = self.standing_height(x, y, z);
         natural.then(|| Vec3::new(x as f32 + 0.5, y as f32 + height, z as f32 + 0.5))
     }
 
-    /// Remove a block, and what lay on it. Returns the cell above.
-    fn break_block(&mut self, p: IVec3) -> IVec3 {
+    /// Remove a block, and what lay on it.
+    fn break_block(&mut self, p: IVec3) {
         self.set(p, self.left_without(p));
-        let above = p + IVec3::Y;
-        let mut lying = above;
+        let mut lying = p + IVec3::Y;
         // Grass can be two blocks high.
         while self.at(lying).is_some_and(|b| b.is_plant() || b.is_thin_snow()) {
             self.set(lying, Block::Air);
             lying += IVec3::Y;
-        }
-        above
-    }
-
-    /// Let what was built from here up come down by a block, if too little is left under it.
-    fn topple(&mut self, start: IVec3) {
-        const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
-        // Anything bigger is sturdy.
-        const MOST: usize = 64;
-        // How many blocks each one on the ground holds up.
-        const CARRIES: usize = 5;
-        if !self.is_placed(start) {
-            return;
-        }
-        let mut seen = HashSet::from_iter([start]);
-        let mut queue = VecDeque::from([start]);
-        while let Some(p) = queue.pop_front() {
-            for next in SIDES.map(|side| p + side) {
-                if next.y >= start.y && self.is_placed(next) && seen.insert(next) {
-                    queue.push_back(next);
-                }
-            }
-            if seen.len() > MOST {
-                return;
-            }
-        }
-        let stands = |p: &IVec3| {
-            let below = *p - IVec3::Y;
-            !seen.contains(&below) && self.at(below).is_none_or(Block::is_solid)
-        };
-        if seen.iter().filter(|p| stands(p)).count() * CARRIES >= seen.len() {
-            return;
-        }
-        let mut falling: Vec<_> = seen.into_iter().collect();
-        falling.sort_by_key(|p| p.y);
-        for p in falling {
-            let block = self.at(p).unwrap_or_default();
-            // What's already on the ground is crushed.
-            if !self.at(p - IVec3::Y).is_none_or(Block::is_solid) {
-                self.set(p - IVec3::Y, block);
-            }
-            self.set(p, Block::Air);
         }
     }
 }

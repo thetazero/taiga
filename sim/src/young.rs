@@ -7,6 +7,7 @@ use crate::noise::hash01;
 use crate::paths::{Aim, Through};
 use crate::{Animal, DAY, Sim};
 use glam::{Vec2, Vec3, Vec3Swizzles};
+use serde::{Deserialize, Serialize};
 
 /// How many days a year has.
 const YEAR_DAYS: f32 = (YEAR / DAY) as f32;
@@ -25,7 +26,7 @@ const COMES_CLOSE: f32 = 2.0;
 const LAGS: f32 = 6.0;
 
 /// How old an animal is, and whose young.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Life {
     /// In days.
     pub age: f32,

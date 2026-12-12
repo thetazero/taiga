@@ -8,6 +8,7 @@ use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use glam::{IVec3, Vec3};
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use taiga_sim::news::{Answer, Question};
 use taiga_sim::{Block, Input, Sim, Sound, TICK, climate};
 
 /// How many messages may wait. If nothing plays them anymore, more are dropped.
@@ -46,12 +47,24 @@ impl Audio {
 
     /// After each tick: play what made a sound.
     pub fn play(&mut self, sim: &Sim) {
-        self.until_water = self.until_water.checked_sub(1).unwrap_or(WATER_TICKS);
-        if self.until_water == 0 {
-            self.waters = nearest(sim.world.running_water(sim.player.pos), sim.player.eye(1.0));
-        }
+        self.until_water = self.until_water.saturating_sub(1);
         for message in noises(sim, &self.library, &mut self.random) {
             self.tell(Message::Play(message));
+        }
+    }
+
+    /// What to ask the server now, if anything.
+    pub fn ask(&mut self) -> Option<Question> {
+        let is_due = self.until_water == 0;
+        is_due.then(|| {
+            self.until_water = WATER_TICKS;
+            Question::RunningWater
+        })
+    }
+
+    pub fn learn(&mut self, answer: &Answer, sim: &Sim) {
+        if let Answer::RunningWater(all) = answer {
+            self.waters = nearest(all.clone(), sim.player.eye(1.0));
         }
     }
 
@@ -315,5 +328,15 @@ mod tests {
         };
         audio.play(&sim);
         audio.update(&sim, 1.0);
+
+        // It asks for running water now and then, and hears what it's told of.
+        assert_eq!(audio.ask(), Some(Question::RunningWater));
+        assert_eq!(audio.ask(), None);
+        let near = sim.player.pos.floor().as_ivec3();
+        let answer = Answer::RunningWater(vec![(near + IVec3::X * 9, 0.2), (near, 0.5)]);
+        audio.learn(&answer, &sim);
+        assert_eq!(audio.waters[..2], [Some((near, 0.5)), Some((near + IVec3::X * 9, 0.2))]);
+        (0..WATER_TICKS).for_each(|_| audio.play(&sim));
+        assert_eq!(audio.ask(), Some(Question::RunningWater));
     }
 }

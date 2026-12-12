@@ -1,7 +1,7 @@
 //! What clicking and dragging in the inventory does, as in Minecraft.
 
 use std::time::{Duration, Instant};
-use taiga_sim::Inventory;
+use taiga_sim::{Inventory, Move};
 
 /// How soon after a click another makes it a double one.
 const DOUBLE: Duration = Duration::from_millis(250);
@@ -23,23 +23,32 @@ pub struct Clicks {
 }
 
 impl Clicks {
-    pub fn press(&mut self, inventory: &mut Inventory, button: Button, slot: Option<usize>, shift: bool, now: Instant) {
+    /// Returns what that does right away.
+    pub fn press(
+        &mut self,
+        inventory: &Inventory,
+        button: Button,
+        slot: Option<usize>,
+        shift: bool,
+        now: Instant,
+    ) -> Option<Move> {
         // Pressing another button stops dragging.
         if self.drag.take().is_some() {
-            return;
+            return None;
         }
         let here = slot.filter(|_| button == Button::Left && !shift);
         self.double = self.last.is_some_and(|(i, at)| here == Some(i) && now - at < DOUBLE);
         // A third click isn't a double one again.
         self.last = here.filter(|_| !self.double).map(|i| (i, now));
         match slot {
-            Some(slot) if shift => inventory.send_across(slot),
+            Some(slot) if shift => Some(Move::SendAcross(slot)),
             _ if inventory.on_cursor().is_some() => {
                 self.drag = Some((button, Vec::new()));
                 self.drag_to(inventory, slot);
+                None
             }
-            Some(slot) => inventory.lift(slot, button == Button::Right),
-            None => {}
+            Some(slot) => Some(Move::Lift { slot, half: button == Button::Right }),
+            None => None,
         }
     }
 
@@ -52,19 +61,16 @@ impl Clicks {
         }
     }
 
-    pub fn release(&mut self, inventory: &mut Inventory, button: Button, slot: Option<usize>) {
+    /// Returns what that does.
+    pub fn release(&mut self, button: Button, slot: Option<usize>) -> Option<Move> {
         let double = std::mem::take(&mut self.double) && button == Button::Left;
         let drag = self.drag.take_if(|d| d.0 == button).map(|d| d.1);
         let one = button == Button::Right;
         match drag {
-            Some(over) if over.len() > 1 => inventory.spread(&over, one),
-            _ if double => inventory.gather(),
-            Some(over) => {
-                if let Some(slot) = over.first().copied().or(slot) {
-                    inventory.put_down(slot, one);
-                }
-            }
-            None => {}
+            Some(slots) if slots.len() > 1 => Some(Move::Spread { slots, one }),
+            _ if double => Some(Move::Gather),
+            Some(over) => over.first().copied().or(slot).map(|slot| Move::PutDown { slot, one }),
+            None => None,
         }
     }
 
@@ -110,11 +116,21 @@ mod tests {
         }
 
         fn drag_now(&mut self, button: Button, over: &[usize]) {
-            self.clicks.press(&mut self.inventory, button, Some(over[0]), false, self.now);
+            self.press(button, over[0], false);
             for &slot in over {
                 self.clicks.drag_to(&self.inventory, Some(slot));
             }
-            self.clicks.release(&mut self.inventory, button, over.last().copied());
+            self.release(button, *over.last().unwrap());
+        }
+
+        fn press(&mut self, button: Button, slot: usize, shift: bool) {
+            let step = self.clicks.press(&self.inventory, button, Some(slot), shift, self.now);
+            step.into_iter().for_each(|step| step.make(&mut self.inventory));
+        }
+
+        fn release(&mut self, button: Button, slot: usize) {
+            let step = self.clicks.release(button, Some(slot));
+            step.into_iter().for_each(|step| step.make(&mut self.inventory));
         }
 
         fn counts(&self) -> [u32; 4] {
@@ -160,13 +176,13 @@ mod tests {
         let mut t = Test::new(&[(Stick, 6)]);
         t.drag(Left, &[0]);
         t.now += Duration::from_secs(1);
-        t.clicks.press(&mut t.inventory, Left, Some(0), false, t.now);
+        t.press(Left, 0, false);
         t.clicks.drag_to(&t.inventory, Some(1));
         let seen = t.clicks.preview(&t.inventory).unwrap();
         assert_eq!((seen.slots()[1], seen.on_cursor()), (Some((Stick, 3)), None));
-        t.clicks.press(&mut t.inventory, Right, Some(1), false, t.now);
-        t.clicks.release(&mut t.inventory, Right, Some(1));
-        t.clicks.release(&mut t.inventory, Left, Some(1));
+        t.press(Right, 1, false);
+        t.release(Right, 1);
+        t.release(Left, 1);
         assert_eq!((t.on_cursor(), t.counts()), (6, [0; 4]));
     }
 
@@ -197,8 +213,8 @@ mod tests {
     #[test]
     fn a_shift_click_sends_across() {
         let mut t = Test::new(&[(Stick, 6)]);
-        t.clicks.press(&mut t.inventory, Left, Some(0), true, t.now);
-        t.clicks.release(&mut t.inventory, Left, Some(0));
+        t.press(Left, 0, true);
+        t.release(Left, 0);
         assert_eq!((t.on_cursor(), t.inventory.slots()[taiga_sim::HOTBAR]), (0, Some((Stick, 6))));
     }
 }

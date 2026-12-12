@@ -16,6 +16,7 @@ use crate::player::{self, GRAVITY};
 use crate::snow::STEEPEST;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -77,7 +78,7 @@ impl Block {
             Mill => (2.6, 15.0),
             _ if self.is_thin_log() => (0.4, 15.0),
             _ if self.is_log() => (1.2, 40.0),
-            _ if self.is_leaves() => (0.05, 8.0),
+            _ if self.is_leaves() => (0.05, 2.5),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
             Window | Crate | Chest | Bellows => (0.5, 10.0),
             _ if self.is_door() || self.bed().is_some() => (0.5, 10.0),
@@ -90,10 +91,12 @@ impl Block {
         self.bearing().map_or(0.0, |b| b.0)
     }
 
-    /// How well it holds on to another that's beside it. Nothing else holds on to leaves and loose snow.
+    /// How well it holds on to another that's beside it: as well as the weaker of them does. Nothing else holds on to
+    /// leaves and loose snow.
     fn grip(self, other: Block) -> f32 {
         let slips = |is: fn(Block) -> bool| is(other) && !is(self);
-        if slips(Block::is_leaves) || slips(|b| b == Block::Snow) { 0.0 } else { self.bearing().map_or(0.0, |b| b.1) }
+        let strength = |b: Block| b.bearing().map_or(0.0, |b| b.1);
+        if slips(Block::is_leaves) || slips(|b| b == Block::Snow) { 0.0 } else { strength(self).min(strength(other)) }
     }
 
     /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.
@@ -219,6 +222,11 @@ impl<'a> Frame<'a> {
             let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
             match (start, block.bearing()) {
                 (None, Some(_)) => start = Some(y),
+                // It's gnawed to a point, so nothing rests on it.
+                (Some(bottom), bears) if column[y as usize - 1] == Block::Stump => {
+                    add(bottom, y - 1, bottom == 0);
+                    start = bears.map(|_| y);
+                }
                 (Some(bottom), None) if !buried() => {
                     // Ice floats.
                     let floats = bottom > 0 && column[bottom as usize].is_any_ice() && {
@@ -286,7 +294,9 @@ impl<'a> Frame<'a> {
                     let strength = self.grip(run, other, 0);
                     // Arches and steep roofs lean on what's lower.
                     let lower = if other.grounded { run.bottom - other.top } else { run.bottom - other.bottom };
-                    let lever = 1.0 / (1 + lower.max(0)) as f32;
+                    // What's held by its foot tips over, the more the higher it goes past what holds it.
+                    let higher = run.top - other.top - 1;
+                    let lever = (1 + higher.max(0)) as f32 / (1 + lower.max(0)) as f32;
                     if strength > 0.0 {
                         links.push(Link { to, lever, strength });
                     }
@@ -558,7 +568,8 @@ impl World {
 
     /// Something changed, so others may fall.
     pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
-        if before.and_then(Block::bearing) != after.bearing() {
+        let is_stump = |b: Block| b == Block::Stump;
+        if before.and_then(Block::bearing) != after.bearing() || before.is_some_and(is_stump) != is_stump(after) {
             self.disturbed.insert(ChunkPos::of_block(p.x, p.z));
         }
     }
@@ -605,6 +616,7 @@ impl World {
 }
 
 /// Something creaks, as it's overloaded.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Creak {
     /// What will break off.
     pub at: IVec3,
@@ -614,6 +626,7 @@ pub struct Creak {
 }
 
 /// A block that's coming down.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct FallingBlock {
     pub block: Block,
     /// Its lowest corner.
@@ -729,10 +742,6 @@ impl Sim {
 
     fn let_fall(&mut self, p: IVec3) {
         let Some(block) = self.world.at(p).filter(|b| b.bearing().is_some()) else { return };
-        if let Some(tree) = self.world.tree_at(p) {
-            self.fell(&tree);
-            return;
-        }
         self.crash(block, p);
         if let Some((layers, _)) = block.snow() {
             self.world.set(p, Block::Air);

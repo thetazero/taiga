@@ -9,6 +9,7 @@ use crate::shape::Hung;
 use crate::torus::AROUND;
 use crate::{Block, Chunk, ChunkPos, Sim, Sound, TICK, Weather, World};
 use glam::{IVec3, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
 
 /// Which way it blows.
@@ -87,7 +88,8 @@ impl Weather {
 }
 
 /// Where a door is, and how it moves.
-struct Door {
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Door {
     open: bool,
     /// Whether it's between the outdoors and something else.
     exposed: bool,
@@ -144,6 +146,20 @@ fn hung(world: &World, p: IVec3, block: Block) -> Hung {
 }
 
 impl Moved {
+    /// All that a client is told of: the doors that aren't where they'd be without wind.
+    pub(crate) fn swung(&self) -> Vec<(IVec3, Door)> {
+        let is_swung = |door: &Door| door.angle != 0.0 || door.previous_angle != 0.0;
+        self.doors.iter().filter(|(_, door)| is_swung(door)).map(|(&p, door)| (p, door.clone())).collect()
+    }
+
+    pub(crate) fn learn(&mut self, swung: Vec<(IVec3, Door)>) {
+        self.doors = swung.into_iter().collect();
+    }
+
+    pub(crate) fn hold_still(&mut self) {
+        self.doors.values_mut().for_each(|door| door.previous_angle = door.angle);
+    }
+
     /// Find what there is to move in a chunk.
     fn look_through(&mut self, world: &World, pos: ChunkPos, chunk: &Chunk) {
         let is_here = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == pos;

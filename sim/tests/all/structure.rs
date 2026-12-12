@@ -22,6 +22,8 @@ fn flat(ground: Block) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     let middle = sim.player.pos.floor().as_ivec3();
+    // Whole ones, rather than leave halves at the edge.
+    sim.clear_trees(middle.x, middle.z, 30);
     for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
         for y in -12..30 {
             sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { ground } else { Block::Air });
@@ -59,12 +61,25 @@ fn failing(sim: &Sim, p: IVec3) -> taiga_sim::structure::Failing {
 
 #[test]
 fn small_houses_hold_any_snow() {
-    for block in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay, Block::SpruceLeaves] {
+    for block in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay] {
         let (mut sim, middle) = flat(Block::Dirt);
         house(&mut sim, middle, (5, 9), block);
         sim.world.add_snow(16.0);
         let failing = failing(&sim, middle);
         assert!(failing.next.is_none() && failing.floating.is_empty(), "{block:?} {failing:?}");
+    }
+}
+
+/// Hardly any stays on them, and none gets in.
+#[test]
+fn roofs_of_leaves_hold_any_snow() {
+    let (mut sim, middle) = flat(Block::Dirt);
+    house(&mut sim, middle, (5, 9), Block::SpruceLeaves);
+    sim.world.add_snow(16.0);
+    let failing = failing(&sim, middle);
+    assert!(failing.next.is_none() && failing.floating.is_empty(), "{failing:?}");
+    for (x, z) in (-2..=2).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+        assert!(sim.world.snow_at(middle + IVec3::new(x, 0, z)).is_none(), "{x} {z}");
     }
 }
 
@@ -212,7 +227,7 @@ fn trees_fall_when_dug_out() {
     for _ in 0..30 {
         sim.tick(&Input::default());
     }
-    assert_eq!(sim.falling_trees.len(), 1);
+    assert!(sim.falling_blocks.iter().any(|f| f.block.is_log()));
     assert_eq!(sim.world.at(foot), Some(Block::Air));
 }
 

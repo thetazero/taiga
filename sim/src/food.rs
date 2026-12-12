@@ -7,6 +7,7 @@ use crate::hash::HashMap;
 use crate::sleds::SledPart;
 use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Sim, TORCH, Weather, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// At this temperature, food lasts as long as `Item::keeps`.
 const WARM: f32 = 15.0;
@@ -112,7 +113,7 @@ impl Item {
 }
 
 /// Some food that's about as old.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Batch {
     /// 0 is fresh, and 1 has gone bad.
     pub rot: f32,
@@ -140,7 +141,7 @@ impl Batch {
 }
 
 /// All of a kind of food in one place, the oldest first.
-#[derive(Clone, PartialEq, Default, Debug)]
+#[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct Pile(Vec<Batch>);
 
 impl Pile {
@@ -216,7 +217,7 @@ impl Pile {
 }
 
 /// What's in a crate or a cast, or on a rack: one kind of thing.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Stored {
     pub item: Item,
     pub pile: Pile,
@@ -235,7 +236,7 @@ pub struct Stored {
 }
 
 /// What things are stored in.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Holder {
     /// A crate, a rack or a cast.
     Block(IVec3),
@@ -245,7 +246,7 @@ pub(crate) enum Holder {
     Boat(usize, usize, usize),
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Hung {
     UnderRoof,
     InTheOpen,

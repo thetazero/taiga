@@ -1,10 +1,10 @@
-//! What trees give: sticks that fall from them, and logs when they're felled.
+//! Trees that stand, and the sticks that fall from them.
 
 use crate::chunk::HEIGHT;
 use crate::generate::Tree;
 use crate::noise::{hash, hash01};
-use crate::{Block, DAY, Sim, Sound, TICK, Weather, World};
-use glam::{IVec3, Vec3};
+use crate::{Block, DAY, Sim, TICK, Weather, World};
+use glam::IVec3;
 
 /// How far from the player sticks fall, in blocks along x and z.
 const FALL_REACH: i32 = 48;
@@ -32,11 +32,11 @@ impl World {
         let mut tree = false;
         loop {
             let block = self.at(p)?;
-            let leaves = |p| self.at(p).is_some_and(Block::is_leaves) && !self.is_placed(p);
+            let leaves = |p| self.at(p).is_some_and(Block::is_leaves);
             tree |= leaves(p);
             let passes = block == Block::Air || leaves(p) || (block.is_snow() && leaves(p - IVec3::Y));
             if !passes || p.y == 0 {
-                let lands = tree && block.holds_sticks() && !block.is_log() && !self.is_placed(p);
+                let lands = tree && block.holds_sticks() && !block.is_log();
                 let above = p + IVec3::Y;
                 return (lands && self.at(above) == Some(Block::Air)).then_some(above);
             }
@@ -65,17 +65,33 @@ impl World {
         }
     }
 
-    /// The tree that a log is the trunk of, if it grew there.
+    /// The tree that a log is the trunk of, if it's one.
     pub(crate) fn tree_at(&self, p: IVec3) -> Option<Tree> {
-        if !self.at(p)?.is_log() || self.is_placed(p) {
+        if !self.at(p)?.is_log() {
             return None;
         }
         self.tree_in(p.x, p.z).filter(|t| p.y > t.y)
     }
 
-    /// Whether any of a tree's trunk is left.
+    /// Whether a tree has all of its trunk, rather than being a stump.
     pub(crate) fn stands(&self, tree: &Tree) -> bool {
-        (1..=tree.height).any(|y| self.tree_at(IVec3::new(tree.x, tree.y + y, tree.z)).is_some())
+        tree.trunk().all(|p| self.at(p).is_some_and(Block::is_log))
+    }
+
+    /// Have a whole tree be gone.
+    pub(crate) fn take_away(&mut self, tree: &Tree) {
+        let logs = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
+        let cells: Vec<_> = logs.chain(self.leaves_of(tree)).collect();
+        for p in cells {
+            if self.at(p).is_some_and(|b| b.is_log() || b.is_leaves()) {
+                self.set(p, self.left_without(p));
+                // The snow on its branches.
+                if self.at(p + IVec3::Y).is_some_and(Block::is_snow) {
+                    self.set(p + IVec3::Y, Block::Air);
+                }
+            }
+        }
+        self.forget_tree(tree.x, tree.z);
     }
 }
 
@@ -103,36 +119,5 @@ impl Sim {
             self.world.set_snow(p, Block::Sticks);
             self.world.log_change(p, false);
         }
-    }
-
-    /// Have a whole tree fall away from the player. Returns how many logs it has.
-    pub(crate) fn fell(&mut self, tree: &Tree) -> u32 {
-        let away = IVec3::new(tree.x, 0, tree.z).as_vec3() + 0.5 - self.player.pos;
-        self.fell_toward(tree, away, true)
-    }
-
-    /// Have it fall that way. `gives` is whether it leaves logs and sticks, which beavers take.
-    pub(crate) fn fell_toward(&mut self, tree: &Tree, away: Vec3, gives: bool) -> u32 {
-        self.make_noise(Sound::TreeFalls, IVec3::new(tree.x, tree.y + 2, tree.z).as_vec3() + 0.5);
-        let trunk = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
-        let logs: Vec<_> =
-            trunk.filter(|&p| self.world.at(p).is_some_and(Block::is_log) && !self.world.is_placed(p)).collect();
-        let mut leaves = self.world.leaves_of(tree);
-        leaves.retain(|&p| self.world.at(p).is_some_and(Block::is_leaves) && !self.world.is_placed(p));
-        let notches = logs.iter().filter_map(|&p| Some((p, self.world.notch(p)?))).collect();
-        let mut fallen = Vec::new();
-        for &p in logs.iter().chain(&leaves) {
-            fallen.extend(self.world.at(p).map(|block| (p, block)));
-            self.world.set(p, self.world.left_without(p));
-            // The snow on its branches.
-            let above = p + IVec3::Y;
-            if let Some(snow) = self.world.at(above).filter(|b| b.is_snow()) {
-                fallen.push((above, snow));
-                self.world.set(above, Block::Air);
-            }
-        }
-        self.world.forget_tree(tree.x, tree.z);
-        self.topple(fallen, notches, away, gives);
-        logs.len() as u32
     }
 }

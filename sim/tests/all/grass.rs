@@ -136,14 +136,16 @@ fn growth_is_saved() {
 }
 
 #[test]
-fn does_not_grow_under_a_roof() {
-    let mut sim = start();
-    // Nothing holds the roof up.
-    sim.collapses = false;
-    let p = tallest(&sim);
-    sim.world.set(p + IVec3::Y * 4, Block::SpruceLeaves);
-    age(&mut sim, 0.1);
-    assert_eq!(stage(&sim, p), 0);
+fn does_not_grow_under_a_roof_unless_its_leaves() {
+    for (roof, grows) in [(Block::Planks, false), (Block::SpruceLeaves, true)] {
+        let mut sim = start();
+        // Nothing holds the roof up.
+        sim.collapses = false;
+        let p = tallest(&sim);
+        sim.world.set(p + IVec3::Y * 4, roof);
+        age(&mut sim, 0.1);
+        assert_eq!(stage(&sim, p) > 0, grows, "{roof:?}");
+    }
 }
 
 /// Add layers, or melt them.

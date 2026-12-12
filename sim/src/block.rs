@@ -1,5 +1,6 @@
 use crate::{COALS, FADES};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 /// As many as a `u8` has values, so that looking one up is quick.
@@ -8,7 +9,7 @@ pub(crate) type Table<T> = [T; 256];
 /// Defines `Block`, with a name for each: what the player and save files call it.
 macro_rules! blocks {
     ($($(#[$doc:meta])* $block:ident = $name:literal,)*) => {
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
         #[repr(u8)]
         pub enum Block {
             #[default]

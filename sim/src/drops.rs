@@ -7,6 +7,7 @@ use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
 use crate::{Block, LIT_TORCH, ON_CURSOR, Player, Sim, TICK, TORCH, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How far from the player items are picked up: sideways, and below their feet.
 const REACH: f32 = 1.5;
@@ -27,6 +28,7 @@ const RISES: f32 = 1.5;
 const MAX_SPEED: f32 = 40.0;
 
 /// Some of an item, lying in the world.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Drop {
     pub item: Item,
     /// How many, and how bad they've gone.
@@ -52,9 +54,9 @@ pub struct Drop {
 
 impl World {
     /// How much of a cell items lie on top of, from the bottom. They don't sink into snow, but they do fall
-    /// through the branches of trees, where they'd be out of reach.
+    /// through leaves, as they'd be out of reach in a tree.
     pub(crate) fn holds_items(&self, p: IVec3) -> f32 {
-        let branch = |p| self.at(p).is_some_and(Block::is_leaves) && !self.is_placed(p);
+        let branch = |p| self.at(p).is_some_and(Block::is_leaves);
         if branch(p) || (self.at(p).is_some_and(Block::is_snow) && branch(p - IVec3::Y)) {
             return 0.0;
         }
@@ -152,7 +154,7 @@ impl Drop {
         }
     }
 
-    fn is_at_rest(&self) -> bool {
+    pub(crate) fn is_at_rest(&self) -> bool {
         self.pos.distance(self.previous_pos) < 0.001
     }
 

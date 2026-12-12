@@ -21,7 +21,7 @@ Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` 
 | Left Shift | Run |
 | Space | Jump, or swim up |
 | Left mouse button | Dig, held down, hit an animal, throw a spear or draw a bow, held down and let go, or pick up rocks and sticks |
-| Right mouse button | Place, eat, pick, open a door, feed a fire, roast meat, bake grain or light a torch on one, sow grain, or peel a birch |
+| Right mouse button | Place, eat (hold), pick, open a door, feed a fire, roast meat, bake grain or light a torch on one, sow grain, or peel a birch |
 | Middle mouse button | Take in hand what you look at, if you have some |
 | Scroll, or 1 to 0 | Choose what's in hand from the hotbar |
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Shift-click a thing to move it to or from the hotbar at once. Click outside to throw it, or with the right button, one of it. Click a recipe to make it, or Shift-click to make as many as you can. The check mark hides those you can't make |

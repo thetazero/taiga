@@ -108,7 +108,9 @@ fn eggs_are_taken_and_eaten() {
     sim.tick(&Input::default());
     sim.vitals.food = 50.0;
     sim.player.look(0.0, 3.0);
-    sim.tick(&Input { use_held: true, ..Default::default() });
+    for _ in 0..70 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
     assert_eq!(sim.inventory.count(Item::Egg), 2);
     assert!(sim.vitals.food > 54.0);
 }

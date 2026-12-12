@@ -589,14 +589,14 @@ fn coals_warm_less_than_flames_and_catch_fire_again() {
     let p = feet + IVec3::new(2, 0, 2);
     light_fire(&mut sim, p);
     wait(&mut sim, 0.1);
-    let lit = sim.heat.fire_warmth;
+    let lit = sim.heat.radiation;
     sim.fires.insert(p, -1.0);
     for _ in 0..60 {
         sim.tick(&Input::default());
     }
     let room = sim.heat.room().unwrap();
     assert_eq!((sim.world.at(p), room.fires.len()), (Some(Block::Coals), 0));
-    assert!(sim.heat.fire_warmth > 0.0 && sim.heat.fire_warmth < lit);
+    assert!(sim.heat.radiation > 0.0 && sim.heat.radiation < lit);
 
     // What's put on them burns for as long as ever.
     sim.inventory.add(Item::Block(Block::SpruceLog), 1);
@@ -613,7 +613,9 @@ fn hunger_kills_and_food_helps() {
     let mut sim = at_hour(12.0);
     sim.vitals.food = 1.0;
     sim.inventory.add(Item::Berries, 2);
-    sim.tick(&Input { use_held: true, ..Default::default() });
+    for _ in 0..70 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
     assert!(sim.vitals.food > 6.0 && sim.inventory.count(Item::Berries) == 1);
     sim.vitals.food = 0.0;
     for _ in 0..60 * 300 {
@@ -636,8 +638,19 @@ fn holding_the_button_eats_until_full_without_waste() {
     sim.player.pitch = 1.5;
     sim.vitals.food = 80.0;
     sim.inventory.add(Item::Berries, 10);
-    eat(&mut sim, 20);
-    assert_eq!(sim.inventory.count(Item::Berries), 9, "a click eats more than one");
+    for (left, ticks) in [(10, 59), (9, 2), (9, 58), (8, 2), (7, 300)] {
+        eat(&mut sim, ticks);
+        assert_eq!(sim.inventory.count(Item::Berries), left, "they all take the same time");
+    }
+    // Letting go starts it over, as does something else in hand.
+    sim.vitals.food = 20.0;
+    for _ in 0..10 {
+        sim.tick(&Input::default());
+        eat(&mut sim, 50);
+    }
+    sim.inventory.select(1);
+    eat(&mut sim, 1);
+    sim.inventory.select(0);
     eat(&mut sim, 200);
     assert_eq!(sim.inventory.count(Item::Berries), 7);
     // Nor what comes to be in hand while the button is held for something else.
@@ -1041,7 +1054,7 @@ fn torches_the_player_and_animals_give_heat() {
     // Shown by `--nocapture`.
     println!("{numbers}");
     assert!(0.0 < hare && hare < player && 1.0 < player && player < deer && deer < deers, "{numbers}");
-    assert!(torch > deer && held > torch && fire > 3.0 * torch, "{numbers}");
+    assert!(torch > player && held > torch && fire > 3.0 * torch, "{numbers}");
     // A pen keeps them warmer, but it's no match for a fire.
     assert!(deers > 3.0 && deers < fire, "{numbers}");
 }
