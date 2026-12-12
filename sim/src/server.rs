@@ -137,7 +137,7 @@ pub(crate) struct Server {
     not_saved: Option<String>,
     /// How much news there was, and how much of that the client has taken in.
     told: u64,
-    seen: u64,
+    seen: Option<u64>,
 }
 
 impl Server {
@@ -159,14 +159,13 @@ impl Server {
             todo: VecDeque::new(),
             held: Input::default(),
             late: Input::default(),
-            // Until the client's first frame.
-            paused: true,
+            paused: false,
             heard: 0,
             steps: 0,
             questions: Vec::new(),
             not_saved: None,
             told: 0,
-            seen: 0,
+            seen: None,
         }
     }
 
@@ -204,15 +203,15 @@ impl Server {
         }
     }
 
-    /// Whether the client is too far behind.
+    /// Whether the client is too far behind, or hasn't drawn anything yet.
     fn waits(&self) -> bool {
-        self.told - self.seen >= MAX_BEHIND
+        self.seen.is_none_or(|seen| self.told - seen >= MAX_BEHIND)
     }
 
     /// Returns what's to be told right away.
     pub fn hear(&mut self, request: Request) -> Option<News> {
         match request {
-            Request::Frame { paused, seen } => (self.paused, self.seen) = (paused, seen),
+            Request::Frame { paused, seen } => (self.paused, self.seen) = (paused, Some(seen)),
             Request::Act(action) => self.todo.push_back(action),
             Request::Ask(question) => self.questions.push(question),
             Request::Save => self.save(),
