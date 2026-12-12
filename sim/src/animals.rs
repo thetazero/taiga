@@ -98,7 +98,7 @@ const GRUNTS: f32 = 40.0;
 const BELLOWS: f32 = 45.0;
 /// How far a wolf gets with a step that's heard, in blocks.
 const WOLF_STRIDE: f32 = 1.5;
-/// Seconds between the sounds of a wolf gnawing.
+/// Seconds between the sounds of a bear gnawing.
 const GNAW_SOUND: f32 = 0.35;
 /// An animal with less food in it than this is too hungry to sleep.
 pub(crate) const RESTLESS: f32 = 0.25;
@@ -796,7 +796,7 @@ pub struct Animals {
     pub(crate) bitten_by: &'static str,
     /// How many cells were looked at for ways in this tick.
     pub(crate) looks: Cell<usize>,
-    /// How far through blocks wolves and bears are, 0 to 1.
+    /// How far through blocks bears are, 0 to 1.
     chewed: HashMap<IVec3, f32>,
 }
 
@@ -1536,11 +1536,12 @@ impl Sim {
         let around = Vec3::new(-direction.z, 0.0, direction.x);
         let around = if wolf.heading.sin() > 0.0 { around } else { -around };
         let goal = || HashSet::from_iter([self.world.cell_under(player)]);
-        let gets_there = self.finds_way(wolf, Aim::Player, (Through::Chewing, true), goal);
+        let through = if wolf.kind.species().breaks_in { Through::Chewing } else { Through::Nothing };
+        let gets_there = self.finds_way(wolf, Aim::Player, (through, true), goal);
         let mut wanted = match wolf.next_to(Aim::Player) {
             _ if wolf.fear > 0.0 => (around - direction * 0.8) * speed * 0.6,
             Some(next) => {
-                let obstacle = self.obstacle(wolf, Through::Chewing, next);
+                let obstacle = self.obstacle(wolf, through, next);
                 if let Some(p) = obstacle.filter(|p| wolf.middle().distance(p.as_vec3() + 0.5) < 1.9) {
                     self.chew(p);
                 }

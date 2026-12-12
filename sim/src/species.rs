@@ -137,6 +137,8 @@ pub struct Species {
     pub(crate) full: f32,
     /// How many layers of snow keep it from all food on the ground.
     pub(crate) digs: f32,
+    /// Whether it breaks through soft blocks to get at the player.
+    pub(crate) breaks_in: bool,
     /// Whether it finds nothing but animals in winter.
     pub(crate) fasts: bool,
     /// Whether greens and moss only keep it going, and don't make it fat.
@@ -165,6 +167,7 @@ const USUAL: Species = Species {
     endures: 4.0,
     full: 0.97,
     digs: 6.5,
+    breaks_in: false,
     fasts: false,
     lean: false,
     hunts: None,
@@ -258,6 +261,7 @@ const BEAR: Species = Species {
     eats: &[Food::Berries, prey(Kind::Salmon, 0.05), prey(Kind::Deer, 0.4), Food::Greens, Food::Crops, Food::Player],
     needs: 1.5,
     endures: 6.0,
+    breaks_in: true,
     fasts: true,
     lean: true,
     hunts: Some(Hunt { catches: 0.002, hours: Hours::All, pack: false }),

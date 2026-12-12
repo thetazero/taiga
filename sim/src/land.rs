@@ -735,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn wolves_do_not_dig_under_walls_on_raised_ground() {
+    fn bears_do_not_dig_under_walls_on_raised_ground() {
         let (mut sim, ground) = start();
         for p in square(ground, 5) {
             (1..=8).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
