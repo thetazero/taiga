@@ -72,7 +72,7 @@ impl Sim {
             if let Some(i) = self.animals.hit_between(from, to) {
                 let is_arrow = drop.item == Item::Arrow;
                 let damage = if is_arrow { arrow_damage(drop.velocity) } else { DAMAGE * drop.item.sharpness() };
-                self.hurt(i, damage, direction);
+                self.hurt_as_player(i, damage, direction);
                 drop.stop(direction * -1.5);
                 // Arrows don't wear.
                 let Some(most) = drop.item.durability() else { return true };

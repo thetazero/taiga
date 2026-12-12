@@ -149,7 +149,7 @@ impl Moved {
         let is_here = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == pos;
         let (mut doors, mut trunks) = (Vec::new(), HashMap::default());
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
-            let column = &chunk.column(x, z)[..=chunk.top(x, z) as usize + 1];
+            let column = chunk.under_sky(x, z);
             let at = |y: usize| IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z);
             trunks.extend(trunk(column).map(|(y, logs)| (at(y), logs)));
             doors.extend((0..column.len()).filter(|&y| column[y].is_door() && !column[y].is_door_top()).map(at));

@@ -384,3 +384,28 @@ fn falling_blocks_hurt_animals() {
     assert!(lost(Block::Stone, 5) > planks);
     assert!(lost(Block::Planks, 12) > planks);
 }
+
+#[test]
+fn animals_do_not_blame_the_player_for_what_falls_on_them() {
+    for kind in [Kind::Bear, Kind::Wolf] {
+        let (mut sim, middle) = flat(Block::Dirt);
+        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.1, 18.5);
+        sim.animals.all.push(Animal::at(kind, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+        sim.animals.all[0].food = 1.0;
+        let walls = [(-1, 0), (1, 0), (0, -1), (0, 1)].map(|(x, z)| middle + IVec3::new(x, 0, z));
+        let walls: Vec<_> = walls.into_iter().flat_map(|p| [p, p + IVec3::Y]).collect();
+        walls.iter().for_each(|&p| sim.world.set(p, Block::Dirt));
+        sim.world.set(middle + IVec3::Y * 5, Block::Planks);
+        for _ in 0..180 {
+            sim.tick(&Input::default());
+            if sim.animals.all[0].health < kind.health() {
+                break;
+            }
+        }
+        assert!(sim.animals.all[0].health < kind.health());
+        // Now it could get at them.
+        walls.iter().for_each(|&p| sim.world.set(p, Block::Air));
+        run(&mut sim, 15);
+        assert_eq!(sim.vitals.health, 100.0, "{kind:?}");
+    }
+}
