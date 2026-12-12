@@ -4,6 +4,7 @@ use crate::animals::{Animal, Kind, SEES_PREY, is_clear};
 use crate::chunk::SIZE;
 use crate::{Block, ChunkPos, Sim, TICK, World};
 use glam::Vec3;
+use serde::{Deserialize, Serialize};
 
 /// How far off predators smell prey that's in the open, in blocks, and how much less far for each block over it.
 pub(crate) const SMELLS: f32 = 60.0;
@@ -11,7 +12,7 @@ const MUFFLES: f32 = 8.0;
 /// How far off grown predators are heard, in blocks: as far as the player when they walk.
 pub(crate) const HUNTER_NOISE: f32 = 9.0;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Who {
     Player,
     /// Its `tag`.
@@ -47,7 +48,7 @@ impl Creature {
 }
 
 /// Whom an animal fights, or runs from if it's too weak.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Foe {
     pub who: Who,
     /// Where it was when it was last noticed.

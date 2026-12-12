@@ -1,13 +1,14 @@
 use crate::Block;
 use crate::generate::WATER_LEVEL;
 use glam::Vec3;
+use serde::{Deserialize, Serialize};
 
 /// Width of a chunk along x and z, in blocks.
 pub const SIZE: i32 = 16;
 /// Height of the world, in blocks.
 pub const HEIGHT: i32 = 512;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct ChunkPos {
     pub x: i32,
     pub z: i32,

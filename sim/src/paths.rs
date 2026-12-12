@@ -9,6 +9,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::player::GRAVITY;
 use crate::{Block, Sim, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -106,7 +107,7 @@ pub(crate) struct Gait {
 }
 
 /// What it gets through on its way.
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Through {
     #[default]
     Nothing,
@@ -123,7 +124,7 @@ impl Gait {
 }
 
 /// What an animal is on its way to.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Aim {
     Away,
     Anywhere,
@@ -144,6 +145,7 @@ pub(crate) enum Aim {
 pub(crate) const AIMS: usize = Aim::Perch as usize + 1;
 
 /// The way an animal goes.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Route {
     pub aim: Aim,
     /// What it gets through on it.

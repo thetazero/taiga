@@ -13,8 +13,7 @@ mod old;
 pub use format::*;
 pub use old::old_day;
 
-use crate::animals::{Animal, KILLED_BY_BEAR, KILLED_BY_WOLVES, Kind};
-use crate::bees::STUNG;
+use crate::animals::{Animal, Kind};
 use crate::boats::{Dragged, Hull, WIDEST};
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::SIZE;
@@ -26,7 +25,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::ice::{self, Melting};
 use crate::saplings::{self, Stage};
 use crate::torus::{wrap, wrap_chunk};
-use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
+use crate::vitals::death_named;
 use crate::{Block, ChunkPos, Inventory, Item, Land, Player, Sim, World, felled, young};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
@@ -456,8 +455,7 @@ impl Sim {
         (self.vitals.health, self.vitals.warmth, self.vitals.food) = (state.health, state.warmth, state.food);
         if let Some(death) = &state.death {
             self.vitals.health = 0.0;
-            let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR, STUNG];
-            self.death = Some(deaths.into_iter().find(|d| d == death).unwrap_or(FROZE));
+            self.death = Some(death_named(death));
         }
         (self.winters, self.won, self.bed) = (state.winters, state.won, state.bed);
         fill(&mut self.inventory, &state.inventory, usize::MAX, unclear);

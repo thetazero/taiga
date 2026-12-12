@@ -1,4 +1,7 @@
 use crate::TICK;
+use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
+use crate::bees::STUNG;
+use serde::{Deserialize, Serialize};
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
 pub const COMFORTABLE: f32 = 6.0;
@@ -17,6 +20,12 @@ pub(crate) const FELL: &str = "You fell to your death.";
 pub(crate) const CRUSHED: &str = "You were crushed.";
 pub(crate) const STARVED: &str = "You starved.";
 
+/// What the player died of, from a save or a server. If it's no longer in the game, they froze.
+pub(crate) fn death_named(death: &str) -> &'static str {
+    let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR, STUNG];
+    deaths.into_iter().find(|d| *d == death).unwrap_or(FROZE)
+}
+
 /// How much health standing in a fire takes, per second.
 const BURNING_HURTS: f32 = 10.0;
 /// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
@@ -32,7 +41,7 @@ pub(crate) fn fall_damage(fell: f32, snow: u32) -> f32 {
 }
 
 /// Each 0 to 100.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Vitals {
     pub health: f32,
     pub warmth: f32,

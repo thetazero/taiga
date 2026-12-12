@@ -30,6 +30,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
+use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
 use taiga_sim::{Block, ChunkPos, Land, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
@@ -486,10 +487,10 @@ impl Renderer {
     }
 
     /// What's told about what's looked at, if anything is.
-    pub fn told(&self) -> Option<fn(&Sim) -> Option<String>> {
+    pub fn told(&self, sim: &Sim) -> Option<String> {
         match () {
-            _ if self.thermal.on => Some(thermal::looked_at),
-            _ if self.flow.on => Some(flow::looked_at),
+            _ if self.thermal.on => self.thermal.told(sim),
+            _ if self.flow.on => self.flow.told(sim),
             _ => None,
         }
     }
@@ -532,11 +533,6 @@ impl Renderer {
         if let Some(map) = self.cover.update(sim.time, player.pos) {
             write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&map.places));
             self.cover_corner = map.corner();
-        }
-        self.thermal.update(&self.queue, &self.thermal_texture, sim);
-        self.stress.update(&self.queue, &self.stress_texture, sim);
-        if let Some(columns) = self.flow.update(sim) {
-            write_map(&self.queue, &self.flow_texture, bytemuck::cast_slice(&columns));
         }
         let Self { device, indices, index_faces, .. } = self;
         self.far.update(here, self.settings.view_distance(), |vertices| upload(device, indices, index_faces, vertices));
@@ -592,6 +588,23 @@ impl Renderer {
                 self.meshing.insert(pos);
                 self.mesh_requests.send((pos, neighborhood)).expect("the mesh threads outlive the renderer");
             }
+        }
+    }
+
+    /// What to ask about the world, for the views of what can't be seen. Only once the answers to the last questions are
+    /// there: see `learn`.
+    pub fn ask(&mut self, sim: &Sim) -> Vec<Question> {
+        let mut questions = self.thermal.ask(&self.queue, &self.thermal_texture, sim);
+        questions.extend(self.stress.ask(&self.queue, &self.stress_texture, sim));
+        questions.extend(self.flow.ask(sim));
+        questions
+    }
+
+    pub fn learn(&mut self, answer: &Answer) {
+        self.thermal.learn(&self.queue, &self.thermal_texture, answer);
+        self.stress.learn(&self.queue, &self.stress_texture, answer);
+        if let Some(columns) = self.flow.learn(answer) {
+            write_map(&self.queue, &self.flow_texture, bytemuck::cast_slice(&columns));
         }
     }
 

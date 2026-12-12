@@ -105,7 +105,7 @@ pub(crate) struct Forage {
     /// Plants that are missing because they were eaten. Kept like `World::buried`.
     pub taken: ByChunk<HashSet<IVec3>>,
     /// Trees without bark.
-    stripped: HashMap<ChunkPos, HashSet<IVec3>>,
+    pub(crate) stripped: HashMap<ChunkPos, HashSet<IVec3>>,
     /// What was seen being eaten: whether it's a tree, and `World::grass_age_at` there then.
     pub bitten: HashMap<IVec3, (bool, f64)>,
     /// What of that isn't loaded anymore, which is a tree if it isn't a plant. It's to be counted among the rest.

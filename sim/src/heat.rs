@@ -12,8 +12,9 @@ use crate::chunk::{HEIGHT, SIZE};
 use crate::hash::{HashMap, HashSet};
 use crate::{Block, ChunkPos, Sim, Weather, World};
 use glam::IVec3;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// Any bigger, and it's not a room.
 const MAX_ROOM: usize = 512;
@@ -320,7 +321,7 @@ impl Blocks {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Room {
     pub cells: HashSet<IVec3>,
     /// Where it's open to the outdoors: cells of it, and a side of each that is.
@@ -552,10 +553,40 @@ pub(crate) struct Warm {
     pub in_burrow: bool,
 }
 
+/// They're made anew each time, so these are the same only if it's the same ones.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Rooms(Arc<Vec<Room>>);
+
+impl std::ops::Deref for Rooms {
+    type Target = [Room];
+
+    fn deref(&self) -> &[Room] {
+        &self.0
+    }
+}
+
+impl PartialEq for Rooms {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What a client is told of `Heat`, besides rooms.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Here {
+    place: Option<usize>,
+    outdoors: f32,
+    unheated: f32,
+    fire_warmth: f32,
+    in_water: bool,
+    water: f32,
+    rained_on: f32,
+}
+
 /// How warm it is where the player is, and why.
 pub struct Heat {
     /// Those with the player, or anything else that gives off heat, in them, and those still warm from that.
-    rooms: Vec<Room>,
+    rooms: Rooms,
     /// How many of those there are. The rest are behind their walls, which heat gets through, so they're found again
     /// for each sweep, from a cell in each.
     main_rooms: usize,
@@ -582,7 +613,7 @@ pub struct Heat {
 impl Default for Heat {
     fn default() -> Self {
         Self {
-            rooms: Vec::new(),
+            rooms: Rooms::default(),
             main_rooms: 0,
             behind: Vec::new(),
             blocks: Blocks::default(),
@@ -607,6 +638,26 @@ fn warmth_of(fires: impl Iterator<Item = (IVec3, f32)>, p: IVec3) -> f32 {
 }
 
 impl Heat {
+    pub(crate) fn shared_rooms(&self) -> &Rooms {
+        &self.rooms
+    }
+
+    pub(crate) fn here(&self) -> Here {
+        let Self { place, outdoors, unheated, fire_warmth, in_water, water, rained_on, .. } = *self;
+        Here { place, outdoors, unheated, fire_warmth, in_water, water, rained_on }
+    }
+
+    /// What a server told. The rooms come first, as it says which of them the player is in.
+    pub(crate) fn learn(&mut self, rooms: Option<Rooms>, here: Option<Here>) {
+        if let Some(rooms) = rooms {
+            self.rooms = rooms;
+        }
+        if let Some(Here { place, outdoors, unheated, fire_warmth, in_water, water, rained_on }) = here {
+            (self.place, self.outdoors, self.unheated, self.fire_warmth) = (place, outdoors, unheated, fire_warmth);
+            (self.in_water, self.water, self.rained_on) = (in_water, water, rained_on);
+        }
+    }
+
     /// The one the player is in.
     pub fn room(&self) -> Option<&Room> {
         self.place.map(|i| &self.rooms[i])
@@ -748,7 +799,7 @@ impl Heat {
             self.unswept -= SWEEP;
             self.blocks.sweep(world, &mut rooms, weather);
         }
-        self.rooms = rooms;
+        self.rooms = Rooms(Arc::new(rooms));
         let fires = fires.map(|(f, burns)| (f, FIRE_WARMTH * burns * world.at(f).map_or(0.0, Block::fire)));
         let (open, indoors): (Vec<_>, Vec<_>) = fires.partition(|(f, _)| self.room_at(*f).is_none());
         let here = self.room();
@@ -799,7 +850,7 @@ impl Heat {
         let origin = s * SIZE;
         let in_here = |p: &IVec3| section_of(*p) == s;
         let mut indoors = HashMap::default();
-        for room in &self.rooms {
+        for room in self.rooms.iter() {
             indoors.extend(room.cells.iter().copied().filter(in_here).map(|p| (p, room.temperature)));
         }
         let see = |c: IVec3| {

@@ -16,6 +16,7 @@ use crate::player::{self, GRAVITY};
 use crate::snow::STEEPEST;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -615,6 +616,7 @@ impl World {
 }
 
 /// Something creaks, as it's overloaded.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Creak {
     /// What will break off.
     pub at: IVec3,
@@ -624,6 +626,7 @@ pub struct Creak {
 }
 
 /// A block that's coming down.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct FallingBlock {
     pub block: Block,
     /// Its lowest corner.

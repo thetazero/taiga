@@ -1,12 +1,12 @@
 //! The saved worlds: a file each, named after the world.
 
+use crate::save::old_day;
+use crate::{Land, Sim, Snapshot, Store};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
-use taiga_sim::save::old_day;
-use taiga_sim::{Land, Sim, Snapshot, Store};
 
 pub const FOLDER: &str = "saves";
 const EXTENSION: &str = "taiga";
@@ -19,14 +19,7 @@ pub struct Saved {
     pub name: String,
     /// The day it has got to, unless the file doesn't say.
     pub day: Option<u32>,
-    changed: Option<SystemTime>,
-}
-
-#[cfg(test)]
-impl Saved {
-    pub fn test(name: &str) -> Self {
-        Self { path: name.into(), name: name.into(), day: None, changed: None }
-    }
+    pub changed: Option<SystemTime>,
 }
 
 fn is(path: &Path, extension: &str) -> bool {
@@ -234,7 +227,7 @@ fn write(path: &Path, store: &mut Option<Store>, snapshot: &Snapshot) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taiga_sim::{Block, ChunkPos};
+    use crate::{Block, ChunkPos};
 
     fn folder(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("taiga-{name}-{}", std::process::id()))
@@ -315,7 +308,7 @@ mod tests {
         assert!(worlds.len() == 1 && is(&worlds[0].path, EXTENSION) && worlds[0].day == Some(2));
         let sim = read(&worlds[0].path, None, 2).unwrap();
         assert!(sim.world.changes().any(|(_, b)| b == Block::Planks));
-        assert_eq!(sim.inventory.count(taiga_sim::Item::Stick), 3);
+        assert_eq!(sim.inventory.count(crate::Item::Stick), 3);
         // It's still there, and doesn't replace what's been played since.
         assert!(path.exists() && open(&path, 2).is_err());
         assert!(!unused(&folder).ends_with("World 1.taiga"));

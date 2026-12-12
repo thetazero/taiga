@@ -1,9 +1,10 @@
 //! What the player marks on the map.
 
 use glam::IVec2;
+use serde::{Deserialize, Serialize};
 
 /// What a waypoint looks like.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Sign {
     #[default]
     Pin,
@@ -38,7 +39,7 @@ impl Sign {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct Waypoint {
     /// Along x and z.
     pub at: IVec2,

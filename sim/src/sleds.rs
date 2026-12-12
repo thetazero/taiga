@@ -8,6 +8,7 @@ use crate::player::GRAVITY;
 use crate::shape::Part;
 use crate::{Block, Player, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Quat, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How many crates fit on one.
 pub const CRATES: usize = 4;
@@ -44,7 +45,7 @@ const SINKS: f32 = 0.8;
 const BUOYANCY: f32 = 2.0;
 
 /// A crate on a sled.
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Loaded {
     pub stored: Option<Stored>,
 }
@@ -55,7 +56,7 @@ impl Loaded {
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Sled {
     /// The middle of its bottom.
     pub pos: Vec3,

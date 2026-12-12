@@ -4,9 +4,10 @@ use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::{Block, Item, Sim, TICK, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// What something sounds like when it's walked on, dug or placed.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Material {
     Snow,
     Earth,
@@ -17,7 +18,7 @@ pub enum Material {
     Water,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Sound {
     /// The player's.
     Step(Material),
@@ -84,7 +85,7 @@ pub enum Sound {
     Buzz,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Noise {
     pub sound: Sound,
     pub at: Vec3,
@@ -167,7 +168,7 @@ const LEVEL_WATER: f32 = 0.06;
 
 impl World {
     /// Where water can be heard running around a point: at springs and in rivers, unless they're frozen. With how loud
-    /// it is, 0 to 1. Each is for all that's close to it.
+    /// it is, 0 to 1. Each is for all that's close to it. Clients don't know, and ask `Question::RunningWater`.
     pub fn running_water(&self, around: Vec3) -> Vec<(IVec3, f32)> {
         let (x, z) = (around.x.floor() as i32, around.z.floor() as i32);
         let squares = |at: i32| (at.div_euclid(SQUARE) - SQUARES)..=(at.div_euclid(SQUARE) + SQUARES);
