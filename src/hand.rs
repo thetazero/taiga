@@ -25,7 +25,7 @@ const READY: Vec3 = Vec3::new(-0.3, 0.05, -1.0);
 const SPEAR: Vec3 = Vec3::new(-0.3, 0.6, -0.75);
 const STAB: Vec3 = Vec3::new(-0.45, 0.2, -1.0);
 const STAB_REACH: f32 = 0.4;
-const SPEAR_GRIP: f32 = 1.15;
+pub const SPEAR_GRIP: f32 = 1.15;
 
 /// How far the hand is moved to shoot, how a bow is turned, at rest and then, in degrees around the way it
 /// points and then up and left, and how much of the draw that takes.
@@ -43,8 +43,8 @@ const TO_MOUTH: (f32, f32) = (30.0, 20.0);
 const ROD: Vec3 = Vec3::new(-0.3, 0.55, -0.8);
 
 /// How far up its stick a torch is held, and how much smaller it's drawn.
-const GRIP: f32 = 0.14;
-const TORCH_SCALE: f32 = 0.7;
+pub const GRIP: f32 = 0.14;
+pub const TORCH_SCALE: f32 = 0.7;
 
 /// `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
@@ -195,7 +195,6 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
         fishing::paint_rod(out, lit, |p| hand + pose * p);
     } else if let Some(item) = held {
         let model = Model::of(item);
-        let is_long = (item.durability().is_some() && item.worn_in().is_none()) || item == Item::Stick;
         let (pose, scale, at) = match () {
             // On top of the hand.
             _ if !model.is_flat => {
@@ -203,7 +202,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
                 (rotate_x(8.0) * rotate_y(8.0), scale, Vec3::new(-0.03, 0.06 + model.size.y * scale / 2.0, -0.03))
             }
             // By the end of its handle, at the bottom left of the picture, with the blade to the front.
-            _ if is_long => {
+            _ if is_long(item) => {
                 let flip = Mat3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0).normalize(), PI);
                 let pose = rotate_y(118.0) * Mat3::from_rotation_z(0.25) * flip;
                 (pose, 0.62, pose * Vec3::new(0.32, 0.32, 0.0) * 0.62)
@@ -212,6 +211,11 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
         };
         model.paint(out, lit, |p| hand + turn * (at + pose * p * scale));
     }
+}
+
+/// Whether it's held by the end of its handle.
+pub fn is_long(item: Item) -> bool {
+    (item.durability().is_some() && item.worn_in().is_none()) || item == Item::Stick
 }
 
 fn rotate_x(degrees: f32) -> Mat3 {

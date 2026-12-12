@@ -36,8 +36,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
                 crates::fill(&mut out, stored, IVec3::new(n as i32, 0, i as i32), lit, on);
             }
         }
-        if sled.pulled && sim.death.is_none() {
-            let hand = sim.player.previous_pos.lerp(sim.player.pos, t) + Vec3::Y * HELD;
+        if let Some(who) = sled.pulled.and_then(|id| sim.someone(id)).filter(|p| !p.is_dead) {
+            let hand = who.player.previous_pos.lerp(who.player.pos, t) + Vec3::Y * HELD;
             rope(&mut out, lit, place(TIED), hand);
         }
     }

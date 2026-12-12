@@ -8,6 +8,7 @@ use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::warmth;
 use crate::flowers::flower;
 use crate::noise::{noise_over, place_hash01};
+use crate::players::chunks_from;
 use crate::{Block, DAY, TICK, Weather, World};
 use glam::IVec3;
 
@@ -147,14 +148,14 @@ impl World {
     }
 
     /// Let chunks catch up with the age of grass, the nearest first.
-    pub(crate) fn grow_grass(&mut self, center: ChunkPos) {
+    pub(crate) fn grow_grass(&mut self, centers: &[ChunkPos]) {
         let due = |pos: &ChunkPos| {
-            let near = pos.distance_squared(center) <= NEAR * NEAR;
+            let near = chunks_from(centers, *pos) <= NEAR * NEAR;
             let interval = if near { NEAR_INTERVAL } else { FAR_INTERVAL };
             self.grown.get(pos).is_none_or(|last| self.grass_age_in(*pos) - last >= interval)
         };
         let mut due: Vec<_> = self.chunks.keys().copied().filter(due).collect();
-        due.sort_unstable_by_key(|pos| pos.distance_squared(center));
+        due.sort_unstable_by_key(|pos| chunks_from(centers, *pos));
         for pos in due.into_iter().take(CHUNKS_PER_STEP) {
             self.grow(pos);
         }

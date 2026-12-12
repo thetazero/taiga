@@ -14,7 +14,7 @@
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
-use crate::rivers::Tier;
+use crate::rivers::{Run, Tier};
 use crate::{Block, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -171,7 +171,8 @@ pub(crate) struct Flow {
     unused_links: Vec<u32>,
     columns: HashMap<IVec2, Vec<u32>>,
     pub(crate) near: HashSet<ChunkPos>,
-    center: Option<ChunkPos>,
+    /// The chunks that the players are in.
+    centers: Vec<ChunkPos>,
     sources: Vec<Source>,
     /// Where rivers are just past what's near, and whether they come in.
     crossings: Vec<(Vec2, bool)>,
@@ -518,15 +519,15 @@ impl World {
     }
 
     /// Move the water near the player for a tick.
-    pub(crate) fn tick_water(&mut self, center: ChunkPos, tick: u32) {
+    pub(crate) fn tick_water(&mut self, centers: &[ChunkPos], tick: u32) {
         if !tick.is_multiple_of(STEP_TICKS) {
             return;
         }
         let mut flow = std::mem::take(&mut self.flow);
         // What's changed meanwhile is by the water.
         self.flow.busy = true;
-        if flow.center != Some(center) || flow.steps.is_multiple_of(LOOK_STEPS) {
-            self.come_near(&mut flow, center);
+        if flow.centers != centers || flow.steps.is_multiple_of(LOOK_STEPS) {
+            self.come_near(&mut flow, centers);
         }
         for p in std::mem::take(&mut flow.altered) {
             if flow.is_by_water(p) {
@@ -566,13 +567,12 @@ impl World {
     }
 
     /// Catch up with which chunks are near.
-    fn come_near(&mut self, flow: &mut Flow, center: ChunkPos) {
+    fn come_near(&mut self, flow: &mut Flow, centers: &[ChunkPos]) {
         let around = |pos: ChunkPos| SIDES.map(|s| ChunkPos::new(pos.x + s.x, pos.z + s.y));
         let is_loaded = |pos: &ChunkPos| self.chunks.contains_key(pos);
-        let mut near = center.within(NEAR);
+        let mut near: HashSet<_> = centers.iter().flat_map(|center| center.within(NEAR)).collect();
         near.retain(|pos| is_loaded(pos) && around(*pos).iter().all(is_loaded));
-        let near: HashSet<_> = near.into_iter().collect();
-        flow.center = Some(center);
+        flow.centers = centers.to_vec();
         if near == flow.near {
             return;
         }
@@ -641,16 +641,23 @@ impl World {
     pub(crate) fn find_sources(&self, flow: &mut Flow) {
         flow.sources.clear();
         flow.crossings.clear();
-        let Some(center) = flow.center else { return };
         let middle = |v: i32| v * SIZE + SIZE / 2;
-        let (x, z) = (middle(center.x), middle(center.z));
         let is_near = |p: Vec2| flow.near.contains(&ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32));
         for (p, block) in flow.near.iter().flat_map(|&pos| self.land.springs(pos)) {
             if let Some(tier) = Tier::ALL.into_iter().find(|t| t.block() == block) {
                 flow.sources.push(Source::Spring(p, tier.gives() as f32 * PART));
             }
         }
-        for run in self.land.terrain.runs_near(x, z, (NEAR + 1) * SIZE) {
+        let mut runs = Vec::new();
+        for center in &flow.centers {
+            for run in self.land.terrain.runs_near(middle(center.x), middle(center.z), (NEAR + 1) * SIZE) {
+                // It may be near several players.
+                if !runs.iter().any(|r: &Run| (r.from, r.to) == (run.from, run.to)) {
+                    runs.push(run);
+                }
+            }
+        }
+        for run in runs {
             let flows = self.courses.flow(run.from, run.to).unwrap_or(run.flow as f32);
             match (is_near(run.from), is_near(run.to)) {
                 (false, true) if flows > 0.0 => {

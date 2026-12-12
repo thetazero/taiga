@@ -113,6 +113,11 @@ impl Player {
         !self.seated && !self.aboard && world.is_in_water(self.pos + Vec3::Y * SWIMS)
     }
 
+    /// The cell that their head is in.
+    pub(crate) fn head(&self) -> IVec3 {
+        self.pos.floor().as_ivec3() + IVec3::Y
+    }
+
     /// How fast the water at their feet goes.
     pub(crate) fn current(&self, world: &World) -> Vec3 {
         world.current(self.pos + Vec3::Y * 0.15)

@@ -1,6 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, Input, Sim, Sound, Vitals, Weather, climate};
+use taiga_sim::{Block, Input, PlayerId, Sim, Sound, Vitals, Weather, climate};
 
 /// On a wide floor in wind about as hard as this, with nothing else around.
 fn windy(wind: std::ops::Range<f32>) -> (Sim, IVec3) {
@@ -95,10 +95,28 @@ fn wind_blows_in_through_holes() {
         sim.world.set(fire, Block::LitCampfire);
         sim.fires.insert(fire, 960.0);
         count(&mut sim, Sound::Knock, 60);
-        sim.heat.room().expect("it's a room").temperature - sim.heat.outdoors
+        sim.heat.room().expect("it's a room").temperature - sim.heat.here.outdoors
     };
     let part = |hole: bool| warmer(STORM, hole) / warmer(0.0..0.02, hole);
     let (hole, closed) = (part(true), part(false));
     println!("{hole} {closed}");
     assert!(hole < 0.85 && hole < 0.9 * closed, "{hole} {closed}");
+}
+
+#[test]
+fn wind_blows_around_everyone() {
+    let (mut sim, feet) = windy(STORM);
+    for i in 0..2 {
+        let up = feet + IVec3::new(4, i, 0);
+        sim.world.set(up, [Block::OpenDoor, Block::OpenDoorTop][i as usize]);
+        sim.world.set(up + IVec3::Z, Block::Planks);
+        sim.world.set(up - IVec3::Z, Block::Planks);
+    }
+    // A friend stays by the door, and the one whose world it is goes far away.
+    let friend = PlayerId(5);
+    sim.join(friend);
+    let at = sim.player.pos;
+    sim.as_player(friend, |sim| sim.player.pos = at);
+    sim.player.pos = sim.world.prepare(feet.x + 300, feet.z);
+    assert!(count(&mut sim, Sound::Knock, 30) >= 3);
 }

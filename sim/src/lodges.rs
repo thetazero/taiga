@@ -13,6 +13,7 @@ use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
+use crate::players::Crowd;
 use crate::senses::Creature;
 use crate::{Block, ChunkPos, DAY, Item, Land, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -34,7 +35,7 @@ const FROM_WATER: i32 = 12;
 const BOTHERS: f32 = 40.0;
 /// How many trees they like there have to be around a new lodge.
 const ENOUGH_TREES: usize = 6;
-/// Lodges don't turn up this close to the player.
+/// Lodges don't turn up this close to a player.
 const UNSEEN: f32 = 64.0;
 /// How many blocks of branches a beaver stores for the winter, how many a log makes, how many a tree that nobody sees
 /// them fell does, the twigs they gather in a step, and how much one feeds.
@@ -400,7 +401,7 @@ impl Lodges {
     }
 
     /// Let the next beaver that searches look for a bit. If it finds a place, it builds a lodge.
-    pub(crate) fn search(&mut self, land: &Land, time: f64, player: Vec2) {
+    pub(crate) fn search(&mut self, land: &Land, time: f64, players: &Crowd) {
         let Some(mut search) = self.searches.pop_front() else { return };
         if self.home(search.pos).is_some() {
             return;
@@ -412,7 +413,7 @@ impl Lodges {
             let far = self.all.iter().all(|l| l.dry || l.xz().distance(p.as_vec2()) > APART);
             let Some(fits) = far.then(|| Lodge::fits(land, p.x, p.y)).flatten() else { continue };
             if let Some(lodge) = Lodge::at(land, fits) {
-                if !self.known || lodge.xz().distance(player) >= UNSEEN {
+                if !self.known || players.distance(lodge.xz()) >= UNSEEN {
                     self.build(land, time, lodge, search.old);
                 }
                 return;
@@ -426,10 +427,10 @@ impl Lodges {
     }
 
     /// The same at once, for many.
-    pub(crate) fn search_all(&mut self, land: &Land, time: f64, searches: Vec<Search>, player: Vec2) {
+    pub(crate) fn search_all(&mut self, land: &Land, time: f64, searches: Vec<Search>, players: &Crowd) {
         self.searches.extend(searches);
         while !self.searches.is_empty() {
-            self.search(land, time, player);
+            self.search(land, time, players);
         }
     }
 
@@ -690,11 +691,11 @@ impl Sim {
         }
     }
 
-    /// Notice what the player took from piles, and show what changed.
+    /// Notice what players took from piles, and show what changed.
     pub(crate) fn tick_lodges(&mut self) {
-        let player = self.player.pos.xz();
+        let players = self.whereabouts();
         for i in 0..self.animals.ecology.lodges.all.len() {
-            if self.animals.ecology.lodges.all[i].xz().distance(player) < 24.0 {
+            if players.distance(self.animals.ecology.lodges.all[i].xz()) < 24.0 {
                 self.check_pile(i);
             }
         }
@@ -707,7 +708,7 @@ impl Sim {
         lodge.tunnel().into_iter().all(clear) && clear(lodge.middle) && clear(lodge.middle + lodge.out)
     }
 
-    /// Where a beaver that's come near the player is, if it's in its lodge: which it is if it's asleep, and in winter.
+    /// Where a beaver that's come near a player is, if it's in its lodge: which it is if it's asleep, and in winter.
     pub(crate) fn in_lodge(&self, animal: &Animal) -> Option<(Den, Vec3)> {
         let lodges = &self.animals.ecology.lodges;
         let lodge = &lodges.all[lodges.home(animal.pos.xz())?];
@@ -969,13 +970,13 @@ mod tests {
         let land = sim.world.land.clone();
         let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
         let mut lodges = Lodges::default();
-        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake, false)], Vec2::ZERO);
+        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake, false)], &Vec2::ZERO.into());
         let pos = lodges.all[0].xz();
         assert!(lodges.home(pos).is_some());
 
         let builds = |lodges: &mut Lodges| {
             let before = lodges.all.len();
-            lodges.search_all(&land, 1.5 * DAY, vec![Search::new(pos, false)], Vec2::ZERO);
+            lodges.search_all(&land, 1.5 * DAY, vec![Search::new(pos, false)], &Vec2::ZERO.into());
             lodges.all.len() > before
         };
         let known = land.edits(0).len();

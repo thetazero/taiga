@@ -284,9 +284,11 @@ impl Sim {
     }
 
     pub(crate) fn tick_drops(&mut self) {
-        for (item, batch) in self.inventory.take_spilled() {
-            self.drop_item(item, batch, self.player.pos + Vec3::Y * 0.5);
-        }
+        self.each(|sim| {
+            for (item, batch) in sim.inventory.take_spilled() {
+                sim.drop_item(item, batch, sim.player.pos + Vec3::Y * 0.5);
+            }
+        });
         self.tick_flying();
         for drop in self.drops.iter_mut().filter(|d| !d.flying) {
             let was_at_rest = drop.is_at_rest();
@@ -295,9 +297,11 @@ impl Sim {
             drop.landed = drop.is_at_rest() && !was_at_rest;
         }
         self.heap_up();
-        let (player, inventory) = (&self.player, &mut self.inventory);
         self.drops.retain(|drop| drop.age < LASTS);
-        self.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
+        self.each_up(|sim| {
+            let (player, inventory) = (&sim.player, &mut sim.inventory);
+            sim.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
+        });
     }
 
     fn heap_up(&mut self) {

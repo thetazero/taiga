@@ -5,7 +5,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::caves::{self, Cave};
 use taiga_sim::climate::{SPRING, WINTER, YEAR};
 use taiga_sim::ecology::{Ecology, Roamer};
-use taiga_sim::{Animal, Block, DAY, Input, Sim, made};
+use taiga_sim::{Animal, Block, Crowd, DAY, Input, Sim, made};
 
 fn at(sim: &Sim, p: IVec3) -> Block {
     sim.world.at(p).expect("it's loaded")
@@ -111,14 +111,14 @@ fn bears_hibernate_in_caves() {
 #[test]
 fn bears_far_away_hibernate_in_caves_one_in_each() {
     let mut e = Ecology::on(common::land());
-    e.advance(Vec2::ZERO, WINTER - 100.0, false);
+    e.advance(&Vec2::ZERO.into(), WINTER - 100.0, &Crowd::default());
     let cave = made::cave();
     let mouth = cave.mouth.as_vec3().xz();
     let mut bears: Vec<_> = e.roamers.iter_mut().filter(|r| r.kind == Kind::Bear).collect();
     for (i, bear) in bears.iter_mut().enumerate() {
         (bear.food, bear.pos) = (0.95, mouth + Vec2::X * 4.0 * i as f32);
     }
-    e.advance(Vec2::ZERO, WINTER + 100.0, false);
+    e.advance(&Vec2::ZERO.into(), WINTER + 100.0, &Crowd::default());
     let in_cave = |r: &&Roamer| {
         let p = (r.pos.x.floor() as i32, r.pos.y.floor() as i32);
         r.hibernating && cave.hollows.get(&p).is_some_and(|h| !h.open) && r.pos.fract().x.abs() == 0.5

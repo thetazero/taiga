@@ -186,10 +186,12 @@ impl Sim {
         let site = nest.kind.nests()?;
         let (x, z) = (nest.pos.x.floor() as i32, nest.pos.y.floor() as i32);
         self.world.chunk(ChunkPos::of_block(x, z))?;
-        let (world, random, player) = (&self.world, &mut self.animals.random, self.player.pos);
+        let players = self.positions();
+        let (world, random) = (&self.world, &mut self.animals.random);
         let fits = |p: &IVec3| {
             let at = middle(*p);
-            at.distance(player) > SHUNS_PLAYER && others.iter().all(|o| middle(*o).distance(at) > APART)
+            players.iter().all(|p| at.distance(*p) > SHUNS_PLAYER)
+                && others.iter().all(|o| middle(*o).distance(at) > APART)
         };
         if site == Site::Treetop {
             let mut trees = world.trees_around(x, z, LOOKS as i32);
@@ -206,7 +208,7 @@ impl Sim {
         })
     }
 
-    /// See to all nests, and which birds near the player have one.
+    /// See to all nests, and which birds near players have one.
     pub(crate) fn tick_nests(&mut self) {
         if !self.ticks.is_multiple_of(TICKS) {
             return;

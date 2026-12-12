@@ -105,15 +105,16 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
                 }
             }
         }
-        if let Some((i, k)) = boat.rower {
+        for &(_, (i, k)) in &boat.rowers {
             // Or it's held out of the water.
             let stroke = boat.stroke.unwrap_or(0.25);
             let side = boat.sections[i].width as f32 / 2.0 + 0.15;
             paddle(&mut out, boat.room_at(i, k), side, stroke, lit, place);
         }
-        if let Some(dragged) = boat.dragged.filter(|_| sim.death.is_none()) {
+        let dragged = boat.dragged.and_then(|(id, dragged)| Some((sim.someone(id)?, dragged)));
+        if let Some((who, dragged)) = dragged.filter(|(who, _)| !who.is_dead) {
             let end = boat.len() as f32 / 2.0 * if dragged == Dragged::ByBow { -1.0 } else { 1.0 };
-            let hand = sim.player.previous_pos.lerp(sim.player.pos, t) + Vec3::Y * HELD;
+            let hand = who.player.previous_pos.lerp(who.player.pos, t) + Vec3::Y * HELD;
             let tied = place(Vec3::new(0.0, DEPTH, end * 0.96));
             add_beam(&mut out, tied, hand, 0.015, textures::STRAW, lit, |p| p);
         }

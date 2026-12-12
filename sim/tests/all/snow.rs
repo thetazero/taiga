@@ -420,7 +420,7 @@ fn campfires_melt_the_snow_they_see_in_freezing_air() {
     let [before_near, before_far, before_behind] = [near, IVec3::NEG_X * 6, behind].map(|p| depth(&sim, fire + p));
     light(&mut sim, fire);
     run(&mut sim, 60 * 200);
-    assert!(sim.heat.outdoors < 0.0 && sim.heat.air() == sim.heat.outdoors, "{}", sim.heat.outdoors);
+    assert!(sim.heat.here.outdoors < 0.0 && sim.heat.air() == sim.heat.here.outdoors, "{}", sim.heat.here.outdoors);
     let melted = [(near, before_near), (IVec3::NEG_X * 6, before_far), (behind, before_behind)]
         .map(|(p, before)| before as i32 - depth(&sim, fire + p) as i32);
     assert!(melted[0] >= 4 && melted[1] <= 1 && melted[2] <= 1, "{melted:?}");

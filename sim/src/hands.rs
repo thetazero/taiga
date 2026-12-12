@@ -10,7 +10,7 @@ use crate::noise::hash;
 use crate::shape::Part;
 use crate::sleds::SledPart;
 use crate::sound::Material;
-use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
+use crate::{Block, ChunkPos, Input, Player, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -1150,7 +1150,7 @@ impl Sim {
         cells.into_iter().flatten().any(|p| {
             let sled = self.sleds.iter().any(|s| s.body().overlaps(p));
             let boat = self.boats.iter().any(|b| b.overlaps(p));
-            self.player.overlaps(p) || self.animals.overlap(p) || sled || boat
+            self.someone_overlaps(p) || self.animals.overlap(p) || sled || boat
         })
     }
 
@@ -1190,7 +1190,8 @@ impl Sim {
             }
             _ => return,
         };
-        let in_the_way = self.player.overlaps(pos) && self.player.pos.y < pos.y as f32 + block.standing_height();
+        let is_stood_in = |p: &Player| p.overlaps(pos) && p.pos.y < pos.y as f32 + block.standing_height();
+        let in_the_way = self.everyone().any(|p| is_stood_in(p.player));
         if (0..HEIGHT).contains(&pos.y) && !in_the_way && self.inventory.take(Item::Block(Block::Snow1), 1) {
             self.world.set(pos, block);
             self.chill(pos);
