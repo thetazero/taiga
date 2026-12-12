@@ -93,10 +93,27 @@ fn index(x: i32, z: i32) -> usize {
 }
 
 /// How warm ground is at each depth, where it's dry, and where it's under water. And the layers of snow on it.
-struct PastGround {
+pub(crate) struct PastGround {
     dry: [f32; LAYERS],
     wet: [f32; LAYERS],
     snow: f32,
+    /// What it was like after each step of the last year, where it's dry, and how many seconds those are.
+    history: Vec<[f32; LAYERS]>,
+    step: f32,
+}
+
+impl PastGround {
+    /// How warm it was over a stretch of time, which began and ended so many seconds ago: degrees above freezing, times
+    /// seconds, by how deep it is.
+    pub fn thaw(&self, began: f64, ended: f64) -> impl Fn(f32) -> f32 + use<> {
+        let mut layers = [0.0; LAYERS];
+        for (i, then) in self.history.iter().rev().enumerate() {
+            if (ended..began).contains(&((i as f64 + 0.5) * f64::from(self.step))) {
+                (0..LAYERS).for_each(|l| layers[l] += then[l].max(0.0) * self.step);
+            }
+        }
+        move |depth| Column { top: 0, layers }.at_depth(depth)
+    }
 }
 
 /// Ground that isn't loaded.
@@ -109,7 +126,7 @@ pub(crate) struct Far {
 
 impl Past {
     /// What has become of ground with its top at `p`. Under water, only if there's any.
-    fn ground(&self, p: Vec3, any_wet: bool) -> PastGround {
+    pub(crate) fn ground(&self, p: Vec3, any_wet: bool) -> PastGround {
         let here: Vec<_> = self.weather.iter().map(|w| w.at(p)).collect();
         let (mut snow, mut water) = (0.0, Water::default());
         let mut steps = Vec::new();
@@ -127,13 +144,18 @@ impl Past {
         let mean = |of: fn(&(f32, f32, f32)) -> f32| steps.iter().map(of).sum::<f32>() / steps.len().max(1) as f32;
         let start = |t| Column { top: 0, layers: [t; LAYERS] };
         let (mut dry, mut wet) = (start(mean(|s| s.0)), start(mean(|s| s.2)));
-        for &(air, snow, water) in std::iter::repeat_n(&steps, YEARS).flatten() {
-            dry.pass_air(air, snow, self.step);
-            if any_wet {
-                wet.pass(water, TOUCHING, self.step);
+        let mut history = Vec::with_capacity(steps.len());
+        for _ in 0..YEARS {
+            history.clear();
+            for &(air, snow, water) in &steps {
+                dry.pass_air(air, snow, self.step);
+                if any_wet {
+                    wet.pass(water, TOUCHING, self.step);
+                }
+                history.push(dry.layers);
             }
         }
-        PastGround { dry: dry.layers, wet: wet.layers, snow }
+        PastGround { dry: dry.layers, wet: wet.layers, snow, history, step: self.step }
     }
 }
 
@@ -148,6 +170,10 @@ impl World {
 
     /// How warm the ground is in a place, if there is any. In a cliff or a boulder, it's as deep as it's far from the side.
     pub(crate) fn ground_at(&self, p: IVec3) -> Option<f32> {
+        Some(self.column(p.x, p.z)?.at_depth(self.ground_depth(p)?))
+    }
+
+    fn ground_depth(&self, p: IVec3) -> Option<f32> {
         let column = self.column(p.x, p.z).filter(|c| p.y <= c.top)?;
         let is_open = |d: i32| {
             let around = [(d, 0), (-d, 0), (0, d), (0, -d)];
@@ -155,13 +181,25 @@ impl World {
         };
         let depth = column.top - p.y;
         let depth = (1..=depth.min(ASIDE)).find(|&d| is_open(d)).map_or(depth, |d| d - 1);
-        Some(column.at_depth(depth as f32 + 0.5))
+        Some(depth as f32 + 0.5)
     }
 
     /// Where there's air underground, how warm that is, unless something heats it.
     pub(crate) fn air_underground(&self, p: IVec3) -> Option<f32> {
         let ground = self.column(p.x, p.z)?.at(p.y)?;
         (self.at(p).is_none() || is_indoors(self, p)).then_some(ground)
+    }
+
+    /// How deep in the ground a place is, if it's as warm as that is when nothing heats it.
+    pub(crate) fn depth(&self, p: IVec3) -> Option<f32> {
+        match self.at(p) {
+            Some(block) if block.is_water() || block.is_ice() => None,
+            Some(block) if !lets_air_by(block) => self.ground_depth(p),
+            block => {
+                let depth = self.column(p.x, p.z)?.top - p.y;
+                (depth >= 0 && (block.is_none() || is_indoors(self, p))).then_some(depth as f32 + 0.5)
+            }
+        }
     }
 
     /// The column of water at a place. Where it isn't known, it's as water is at first.
@@ -172,7 +210,11 @@ impl World {
 
     /// How warm it is in a place that nothing heats. `Heat::temperature` is the same for any place.
     pub(crate) fn unheated(&self, weather: &Weather, p: IVec3) -> f32 {
-        let outdoors = || weather.outdoors(p.as_vec3());
+        self.unheated_by(|| weather.outdoors(p.as_vec3()), p)
+    }
+
+    /// The same, by how warm it is outdoors there.
+    pub(crate) fn unheated_by(&self, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
         match self.at(p) {
             Some(block) if block.is_water() => {
                 let water = self.water_in(p);
@@ -214,7 +256,7 @@ impl World {
     }
 
     /// The middle of a chunk, as high as the ground is there.
-    fn ground_height(&self, pos: ChunkPos) -> Vec3 {
+    pub(crate) fn ground_height(&self, pos: ChunkPos) -> Vec3 {
         let (x, z) = (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2);
         IVec3::new(x, self.ground(x, z).unwrap_or(0), z).as_vec3()
     }
@@ -268,7 +310,7 @@ impl World {
                 Far { until: self.time, ..far }
             } else {
                 let past = all_past.get_or_insert_with(|| Past::new(self.seed(), self.time));
-                let PastGround { dry, wet: under_water, snow } = past.ground(p, wet);
+                let PastGround { dry, wet: under_water, snow, .. } = past.ground(p, wet);
                 let column = Column { top, layers: if wet { under_water } else { dry } };
                 Far { column, snow, until: self.time }
             };

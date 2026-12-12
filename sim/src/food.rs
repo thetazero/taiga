@@ -393,7 +393,7 @@ pub(crate) fn temperature(
         // Whatever kept it warm has burned down.
         *room = None;
     }
-    room.unwrap_or_else(|| world.unheated(weather, p))
+    room.unwrap_or_else(|| heat.temperature(world, weather, p))
 }
 
 impl Sim {

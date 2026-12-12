@@ -571,6 +571,8 @@ pub struct Heat {
     unheated: f32,
     /// What a fire nearby adds to the air outdoors, or at a hole in a room.
     pub fire_warmth: f32,
+    /// Fires that aren't in rooms, and how much warmer each makes it right next to it.
+    open_fires: Vec<(IVec3, f32)>,
     pub in_water: bool,
     /// How warm that is.
     pub(crate) water: f32,
@@ -591,12 +593,20 @@ impl Default for Heat {
             outdoors: 10.0,
             unheated: 10.0,
             fire_warmth: 0.0,
+            open_fires: Vec::new(),
             in_water: false,
             water: 0.0,
             rained_on: 0.0,
             unswept: 0.0,
         }
     }
+}
+
+/// How much warmer fires make the air in a place. Only the one that's felt the most, or a ring of them would do instead of a
+/// house.
+fn warmth_of(fires: impl Iterator<Item = (IVec3, f32)>, p: IVec3) -> f32 {
+    let warmth = |(f, warmth): (IVec3, f32)| warmth * (1.0 - f.as_vec3().distance(p.as_vec3()) / FIRE_REACH);
+    fires.map(warmth).fold(0.0, f32::max)
 }
 
 impl Heat {
@@ -742,17 +752,12 @@ impl Heat {
             self.blocks.sweep(world, &mut rooms, weather);
         }
         self.rooms = rooms;
-        // Only the one that's felt the most, or a ring of them would do instead of a house.
+        let fires = fires.map(|(f, burns)| (f, FIRE_WARMTH * burns * world.at(f).map_or(0.0, Block::fire)));
+        let (open, indoors): (Vec<_>, Vec<_>) = fires.partition(|(f, _)| self.room_at(*f).is_none());
         let here = self.room();
-        let open = fires.filter(|(f, _)| {
-            let in_here = here.is_some_and(|r| r.cells.contains(f));
-            in_here || self.room_at(*f).is_none()
-        });
-        let warmth = |(f, burns): (IVec3, f32)| {
-            let distance = f.as_vec3().distance(head.as_vec3() - glam::Vec3::Y);
-            FIRE_WARMTH * burns * world.at(f).map_or(0.0, Block::fire) * (1.0 - distance / FIRE_REACH)
-        };
-        self.fire_warmth = open.map(warmth).fold(0.0, f32::max);
+        let in_here = indoors.into_iter().filter(|(f, _)| here.is_some_and(|r| r.cells.contains(f)));
+        self.fire_warmth = warmth_of(open.iter().copied().chain(in_here), head - IVec3::Y);
+        self.open_fires = open;
     }
 
     /// Make what was just put in a cell as cold as outdoors, or as what was there if that's colder: the room's air, or a
@@ -774,12 +779,21 @@ impl Heat {
 
     /// How warm a place is.
     pub fn temperature(&self, world: &World, weather: &Weather, p: IVec3) -> f32 {
-        let known = match world.at(p) {
-            Some(block) if block.is_water() => None,
-            Some(block) if !lets_air_by(block) => self.blocks.at(p),
-            _ => self.room_temperature(p),
+        self.temperature_by(world, || weather.outdoors(p.as_vec3()), p)
+    }
+
+    /// The same, by how warm it is outdoors there.
+    pub(crate) fn temperature_by(&self, world: &World, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
+        let (known, by_fire) = match world.at(p) {
+            Some(block) if block.is_water() || block.is_ice() => (self.blocks.at(p).filter(|_| block.is_ice()), false),
+            // What isn't in the ground is as warm as the air.
+            Some(block) if !lets_air_by(block) => (self.blocks.at(p), world.ground_at(p).is_none()),
+            _ => (self.room_temperature(p), true),
         };
-        known.unwrap_or_else(|| world.unheated(weather, p))
+        known.unwrap_or_else(|| {
+            let warmth = if by_fire { warmth_of(self.open_fires.iter().copied(), p) } else { 0.0 };
+            world.unheated_by(outdoors, p) + warmth
+        })
     }
 
     /// How warm what's in each cell of a cube of `SIZE` is, along x, then y, then z. `None` is air that isn't in a room.

@@ -289,7 +289,7 @@ impl Sim {
         self.world.time = self.time;
         // Before the player moves, so that they're never left inside of it.
         let weather = self.weather();
-        self.world.change_snow(&weather);
+        self.world.change_snow(&weather, &self.heat);
         self.world.settle_snow();
         self.world.age_grass(&weather);
         if season == Season::Winter {
@@ -334,9 +334,6 @@ impl Sim {
             self.heat.tick(&self.world, head, fires, &warm, &weather, HEAT_TICKS as f32 * TICK);
             self.warm_water();
             self.melt_ice();
-            for &fire in self.fires.keys() {
-                self.world.melt_near(fire, self.ticks / HEAT_TICKS);
-            }
             self.know_far_ground();
             self.tick_crops(HEAT_TICKS as f32 * TICK);
             self.spoil_food(HEAT_TICKS as f32 * TICK);
