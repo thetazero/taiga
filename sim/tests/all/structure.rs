@@ -22,6 +22,8 @@ fn flat(ground: Block) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     let middle = sim.player.pos.floor().as_ivec3();
+    // Whole ones, rather than leave halves at the edge.
+    sim.clear_trees(middle.x, middle.z, 30);
     for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
         for y in -12..30 {
             sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { ground } else { Block::Air });
@@ -212,7 +214,7 @@ fn trees_fall_when_dug_out() {
     for _ in 0..30 {
         sim.tick(&Input::default());
     }
-    assert!(sim.falling_blocks.iter().any(|f| f.block.is_log()));
+    assert_eq!(sim.falling_trees.len(), 1);
     assert_eq!(sim.world.at(foot), Some(Block::Air));
 }
 

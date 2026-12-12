@@ -219,20 +219,26 @@ fn beavers_fell_trees_in_autumn() {
     let day = 7.5;
     let (mut sim, i) = lodge(day, 45.0);
     sim.animals.ecology.lodges.all[i].pile = 0.0;
-    let mut fell = false;
+    let middle = sim.animals.ecology.lodges.all[i].middle;
+    let stumps = |sim: &Sim| -> Vec<IVec3> {
+        let columns = (-34..=34).flat_map(|x| (-34..=34).map(move |z| (x, z)));
+        let cells = columns.flat_map(|(x, z)| (-4..12).map(move |y| middle + IVec3::new(x, y, z)));
+        cells.filter(|p| sim.world.at(*p) == Some(Block::Stump)).collect()
+    };
+    let before = stumps(&sim);
     for _ in 0..600 * 60 {
         sim.time = day * DAY;
         sim.animals.all[0].food = 0.9;
         tick(&mut sim);
-        fell |= sim.falling_blocks.iter().any(|f| f.block.is_log());
-        if fell {
+        if sim.animals.ecology.lodges.all[i].pile > 1.0 {
             break;
         }
     }
-    let l = &sim.animals.ecology.lodges.all[i];
-    assert!(fell && l.pile > 1.0);
-    let log = sim.falling_blocks.iter().find(|f| f.block.is_log()).unwrap().pos.floor().as_ivec3();
-    assert!((0..20).any(|y| sim.world.at(log - IVec3::Y * y) == Some(Block::Stump)));
+    let stump = stumps(&sim).into_iter().find(|p| !before.contains(p)).expect("it felled one");
+    // It creaks first.
+    (0..20 * 60).for_each(|_| tick(&mut sim));
+    let log = |y: i32| sim.world.at(stump + IVec3::Y * y).is_some_and(Block::is_log);
+    assert!(!(1..20).any(log), "the tree came down");
 }
 
 #[test]

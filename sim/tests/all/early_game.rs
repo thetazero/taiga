@@ -158,15 +158,11 @@ fn from_nothing_to_logs() {
     assert_eq!((sim.inventory.count(kind), sim.hands.needs), (0, Some(Item::Hatchet)));
 
     sim.inventory.add(Item::Hatchet, 1);
-    sim.collapses = true;
-    while sim.world.at(log).is_some_and(Block::is_log) {
-        run(&mut sim, 1, &DIG);
-    }
-    run(&mut sim, 60 * 5, &IDLE);
+    run(&mut sim, 60 * 9, &DIG);
     fetch(&mut sim);
-    assert_eq!(sim.inventory.count(kind), of_tree - 1, "all but the stump");
+    assert_eq!(sim.inventory.count(kind), of_tree, "the whole tree");
     let left = find(&sim, Block::is_log).iter().filter(|p| (p.x, p.z) == (log.x, log.z)).count();
-    assert_eq!(left, 1);
+    assert_eq!(left, 0);
     assert!(others > 0 && find(&sim, Block::is_log).len() > 100, "the others still stand");
     assert!(sim.inventory.condition(Item::Hatchet).unwrap() < 1.0);
 }
