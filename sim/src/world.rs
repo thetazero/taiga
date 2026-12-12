@@ -247,12 +247,8 @@ impl World {
 
     /// The y of the highest ground in a column, if it's loaded.
     pub(crate) fn ground(&self, x: i32, z: i32) -> Option<i32> {
-        let chunk = self.chunks.get(&ChunkPos::of_block(x, z))?;
-        let (within_x, within_z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        let column = chunk.column(within_x, within_z);
-        (0..=chunk.top(within_x, within_z))
-            .rev()
-            .find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
+        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        (0..column.len() as i32).rev().find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
     }
 
     pub fn at(&self, p: IVec3) -> Option<Block> {
