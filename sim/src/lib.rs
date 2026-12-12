@@ -75,6 +75,7 @@ mod trees;
 pub mod vitals;
 pub mod water;
 mod waypoints;
+pub mod wind;
 mod wire;
 pub mod world;
 pub mod worlds;
@@ -206,6 +207,8 @@ pub struct Sim {
     treading: Option<IVec3>,
     /// Where everything has the coordinates that are the closest to the player.
     window: torus::Window,
+    /// What the wind moves.
+    moved: wind::Moved,
     ticks: u32,
 }
 
@@ -267,6 +270,7 @@ impl Sim {
             deaths: Vec::new(),
             treading: None,
             window: torus::Window::default(),
+            moved: wind::Moved::default(),
             ticks: 0,
         }
     }
@@ -329,6 +333,7 @@ impl Sim {
         self.tick_bees();
         let crushed = self.tick_structures();
         self.tick_drops();
+        self.tick_wind();
         self.burn();
         self.tick_torches();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
@@ -431,6 +436,7 @@ impl Sim {
         self.boats.iter_mut().for_each(Boat::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
         self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
+        self.moved.hold_still();
     }
 
     /// How hard it's snowing where the player is, 0 to 1.

@@ -11,6 +11,7 @@ use crate::heat::{Here, Rooms};
 use crate::land::{LandNews, LandTold};
 use crate::structure::{Creak, FallingBlock};
 use crate::water::{Flowing, Surface};
+use crate::wind::Door;
 use crate::world::Change;
 use crate::{
     Animal, Block, Boat, Chest, ChunkPos, Drop, Hands, Inventory, Land, Line, Noise, Player, Sim, Sled, Sleep, Vitals,
@@ -106,6 +107,7 @@ const _: fn(Sim) = |sim| {
         animals: _,
         noises: _,
         chests: _,
+        moved: _,
         // As they are.
         time: _,
         player: _,
@@ -280,6 +282,8 @@ pub struct News {
     animals: Vec<Animal>,
     flocks: Vec<Flock>,
     noises: Vec<Noise>,
+    /// Doors that the wind has swung.
+    swung: Vec<(IVec3, Door)>,
     /// Where the middle of what's loaded is.
     center: Option<ChunkPos>,
     chunks: Vec<ChunkNews>,
@@ -325,6 +329,7 @@ impl Teller {
             animals: sim.animals.all.clone(),
             flocks: sim.animals.flocks.clone(),
             noises,
+            swung: sim.moved.swung(),
             center: sim.world.center,
             chunks,
             unloaded,
@@ -394,6 +399,7 @@ impl News {
         seen.heat.learn(self.rooms, self.here);
         seen.world.told_current = self.current;
         (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals, self.flocks, self.noises);
+        seen.moved.learn(self.swung);
     }
 }
 
