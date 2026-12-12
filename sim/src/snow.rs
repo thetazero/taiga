@@ -446,12 +446,14 @@ impl World {
                 self.chunks[&pos].highest_level() as f32,
                 (pos.z * SIZE + SIZE / 2) as f32,
             );
-            self.change_ice(pos, weather.outdoors(over_water), seconds);
+            self.change_ice(pos, weather.outdoors(over_water), heat, seconds);
             self.change_ground(pos);
             let falls = self.by_height(pos, |p| weather.at(under_clouds(p)).snowfall * SNOW_RATE * seconds);
             let outdoors = self.by_height(pos, |p| weather.outdoors(p));
-            let melts =
-                |world: &Self, p: IVec3| heat.temperature_by(world, || outdoors(p.y), p).max(0.0) * MELT_RATE * seconds;
+            let melts = |world: &Self, p: IVec3| {
+                let warmth = heat.temperature_by(world, || outdoors(p.y), p) + heat.radiation_on_snow(world, p);
+                warmth.max(0.0) * MELT_RATE * seconds
+            };
             self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
             self.snow_on_chunk(pos, |p| falls(p.y), Some(&melts), 1.0 - SETTLE_RATE * seconds, tick / TURN, true);
         }
