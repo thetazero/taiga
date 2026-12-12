@@ -218,22 +218,21 @@ fn beavers_sleep_in_their_lodge_and_come_out() {
 fn beavers_fell_trees_in_autumn() {
     let day = 7.5;
     let (mut sim, i) = lodge(day, 45.0);
-    let before = sim.animals.ecology.lodges.all[i].felled.len();
     sim.animals.ecology.lodges.all[i].pile = 0.0;
     let mut fell = false;
     for _ in 0..600 * 60 {
         sim.time = day * DAY;
         sim.animals.all[0].food = 0.9;
         tick(&mut sim);
-        fell |= !sim.falling_trees.is_empty();
-        if sim.animals.ecology.lodges.all[i].felled.len() > before {
+        fell |= sim.falling_blocks.iter().any(|f| f.block.is_log());
+        if fell {
             break;
         }
     }
     let l = &sim.animals.ecology.lodges.all[i];
-    let t = l.felled.get(before).expect("it felled one");
     assert!(fell && l.pile > 1.0);
-    assert_eq!(sim.world.at(IVec3::new(t.x, sim.world.land.ground(t.x, t.y) + 1, t.y)), Some(Block::Stump));
+    let log = sim.falling_blocks.iter().find(|f| f.block.is_log()).unwrap().pos.floor().as_ivec3();
+    assert!((0..20).any(|y| sim.world.at(log - IVec3::Y * y) == Some(Block::Stump)));
 }
 
 #[test]
@@ -275,4 +274,29 @@ fn trees_grow_back_where_beavers_felled_them() {
         tick(&mut loaded);
     }
     assert_eq!(tree(&loaded), before);
+}
+
+#[test]
+fn beavers_gnaw_at_houses() {
+    let day = 7.5;
+    let (mut sim, i) = lodge(day, 45.0);
+    sim.animals.ecology.lodges.all[i].pile = 0.0;
+    let middle = sim.animals.ecology.lodges.all[i].middle;
+    sim.clear_trees(middle.x, middle.z, 50);
+    // Posts, wherever there's ground by the water.
+    let mut posts = Vec::new();
+    for (x, z) in (-20..=20).step_by(3).flat_map(|x| (-20..=20).step_by(3).map(move |z| (middle.x + x, middle.z + z))) {
+        let p = IVec3::new(x, sim.world.land.ground(x, z) + 1, z);
+        if !sim.world.land.is_wet(x, z) && sim.world.at(p - IVec3::Y).is_some_and(Block::is_solid) {
+            (0..3).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::BirchLog));
+            posts.push(p);
+        }
+    }
+    let gnawed = (0..600 * 60).any(|_| {
+        sim.time = day * DAY;
+        sim.animals.all[0].food = 0.9;
+        tick(&mut sim);
+        posts.iter().any(|&p| sim.world.at(p) == Some(Block::Stump))
+    });
+    assert!(gnawed, "{} posts", posts.len());
 }

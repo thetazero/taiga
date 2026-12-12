@@ -228,6 +228,11 @@ impl<'a> Frame<'a> {
             let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
             match (start, block.bearing()) {
                 (None, Some(_)) => start = Some(y),
+                // It's gnawed to a point, so nothing rests on it.
+                (Some(bottom), bears) if column[y as usize - 1] == Block::Stump => {
+                    add(bottom, y - 1, bottom == 0);
+                    start = bears.map(|_| y);
+                }
                 (Some(bottom), None) if !buried() => {
                     // Ice floats.
                     let floats = bottom > 0 && column[bottom as usize].is_any_ice() && {
@@ -573,7 +578,8 @@ impl World {
 
     /// Something changed, so others may fall.
     pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
-        if before.and_then(Block::bearing) != after.bearing() {
+        let is_stump = |b: Block| b == Block::Stump;
+        if before.and_then(Block::bearing) != after.bearing() || before.is_some_and(is_stump) != is_stump(after) {
             self.disturbed.insert(ChunkPos::of_block(p.x, p.z));
         }
     }

@@ -251,14 +251,7 @@ impl Sim {
         let ecology = &mut self.animals.ecology;
         ecology.turn(|p| p.moved(window), |p| p.moved(window), |area| moved_square(area, TOGETHER, window));
         let lodges = &mut ecology.lodges;
-        lodges.turn(
-            |p| p.moved(window),
-            |p| p.moved(window),
-            |(x, z)| {
-                let p = IVec2::new(x, z).moved(window);
-                (p.x, p.y)
-            },
-        );
+        lodges.turn(|p| p.moved(window), |p| p.moved(window));
         self.world.forage.shares = self.animals.ecology.eaten();
         self.keep_crops_loaded();
     }

@@ -603,10 +603,8 @@ impl Sim {
         let mut trees = self.world.trees_around(x, z, reach);
         trees.extend(self.world.tree_in(x, z).filter(|t| self.world.stands(t)));
         for tree in trees.iter().filter(|t| (t.x - x).pow(2) + (t.z - z).pow(2) <= reach * reach) {
-            self.fell(tree);
+            self.world.take_away(tree);
         }
-        self.falling_trees.clear();
-        self.noises.clear();
     }
 
     /// Have a tree of that kind grow here at once, for screenshots and tests. Returns whether it has room.

@@ -64,8 +64,6 @@ pub struct Options {
     cast: Option<f32>,
     /// Degrees to turn by after that, to see it from the side, with `--at` and `--eye`.
     turn: Option<(f32, f32)>,
-    /// How many seconds ago the tree that's looked at was felled.
-    fell: Option<f32>,
     /// Where all trees within so many blocks are felled, before it's `hour`.
     clear: Option<[i32; 3]>,
     /// Trees to grow before then: from which saplings, where, and to which stage.
@@ -218,7 +216,6 @@ impl Options {
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
                 "--cast" => options.cast = Some(value.parse().ok()?),
-                "--fell" => options.fell = Some(value.parse().ok()?),
                 "--clear" => {
                     let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
                     options.clear = Some(numbers.try_into().ok()?);
@@ -563,19 +560,6 @@ pub fn take(options: &mut Options) {
             assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
         }
         // Cutting into a tree changes it.
-        settle(&mut renderer, &sim);
-    }
-    if let Some(seconds) = options.fell {
-        let log = sim.target().map(|t| t.pos);
-        let is_log = |sim: &Sim| log.and_then(|p| sim.world.at(p)).is_some_and(Block::is_log);
-        assert!(is_log(&sim), "there's no tree to fell");
-        while is_log(&sim) {
-            sim.tick(&Input { dig: true, ..Default::default() });
-            assert!(sim.hands.progress > 0.0 || !is_log(&sim), "it can't be chopped");
-        }
-        for _ in 0..(seconds / TICK) as u32 {
-            sim.tick(&Input::default());
-        }
         settle(&mut renderer, &sim);
     }
     if let Some(seconds) = options.asleep {
