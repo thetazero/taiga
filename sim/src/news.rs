@@ -3,7 +3,7 @@
 
 use crate::action::Taken;
 use crate::bees::Hive;
-use crate::chunk::Chunk;
+use crate::chunk::{Chunk, SIZE};
 use crate::felled::Notch;
 use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
@@ -375,6 +375,11 @@ impl News {
             seen.world.forget_chunk(pos);
         }
         for chunk in self.chunks {
+            let pos = chunk.pos;
+            if !seen.world.chunks.contains_key(&pos) {
+                // What's around it may have been drawn when it was here before, and it was different then.
+                seen.world.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), true);
+            }
             seen.world.learn_chunk(chunk);
         }
         for change in self.changes {
