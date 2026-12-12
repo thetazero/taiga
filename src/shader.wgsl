@@ -9,8 +9,8 @@ struct Globals {
     underwater: u32,
     // Where the far view ends.
     far_distance: f32,
-    // The first of the two textures that glow.
-    ember_layer: u32,
+    // The first of the two textures of embers, and in the upper half, that of molten metal.
+    glowing_layers: u32,
     // How much daylight there is where the eye is, 0 to 1.
     outdoors: f32,
     // The color of daylight now, and how thick the snow or rain in the air is.
@@ -28,7 +28,7 @@ struct Globals {
     // How clearly the player's breath shows, in x, and how far along it is, in y;
     // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
     breath: vec4f,
-    // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether the eye is indoors in z; how cloudy it is here in w.
+    // How much leaves have turned, 0 to 1, in x; the texture that does in y; how cloudy it is here in w.
     season: vec4f,
     // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it rains or snows anywhere in it.
     weather_corner: vec4f,
@@ -54,6 +54,12 @@ struct Globals {
     glow: vec4f,
     // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y.
     aurora: vec4f,
+    // Where `sheltered` starts, and from where up to where, from there, there's something in it.
+    shelter_corner: vec4f,
+    shelter_from: vec4f,
+    shelter_to: vec4f,
+    // The cells around the eye that are indoors: a bit for each of 32 along x, then z, then y.
+    sheltered: array<vec4u, 256>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -103,22 +109,60 @@ fn ice_at(pos: vec2f) -> vec4f {
     return textureSampleLevel(cover, weather_sampler, uv, 0.0) * vec4f(1.0, 1.0, 1.0, 16.0);
 }
 
+// How many of the blocks between the eye and something are indoors.
+fn indoor_length(from_eye: vec3f) -> f32 {
+    let low = globals.shelter_from.xyz;
+    let high = globals.shelter_to.xyz;
+    let distance = length(from_eye);
+    if low.x == high.x || distance < 0.001 {
+        return 0.0;
+    }
+    let start = globals.eye - globals.shelter_corner.xyz;
+    let direction = from_eye / distance;
+    // Never 0, to divide by.
+    let way = select(vec3f(-1.0), vec3f(1.0), direction >= vec3f(0.0));
+    let inverse = way / max(abs(direction), vec3f(1e-5));
+    let a = (low - start) * inverse;
+    let b = (high - start) * inverse;
+    let enters = min(a, b);
+    let leaves = max(a, b);
+    var t = max(max(enters.x, max(enters.y, enters.z)), 0.0);
+    let end = min(min(leaves.x, min(leaves.y, leaves.z)), distance);
+    if t >= end {
+        return 0.0;
+    }
+    var cell = clamp(floor(start + direction * t + way * 1e-4), low, high - 1.0);
+    var indoors = 0.0;
+    // As many as there can be on the way through.
+    for (var i = 0; i < 96 && t < end; i++) {
+        let exits = (cell + max(way, vec3f(0.0)) - start) * inverse;
+        let next = min(exits.x, min(exits.y, exits.z));
+        let at = vec3u(cell);
+        let word = at.y * 32u + at.z;
+        if ((globals.sheltered[word / 4u][word % 4u] >> at.x) & 1u) != 0u {
+            indoors += max(min(next, end) - t, 0.0);
+        }
+        t = max(next, t);
+        cell = clamp(cell + select(vec3f(0.0), way, exits <= vec3f(next)), low, high - 1.0);
+    }
+    return indoors;
+}
+
 // How much falling snow or rain hides of what's this far, 0 to 1.
 fn snow_veil(from_eye: vec3f) -> f32 {
     if globals.weather_corner.w == 0.0 {
         return 0.0;
     }
-    let outside = 1.0 - globals.season.z;
     var thickness = 0.0;
     var start = 0.0;
     // Finer up close.
     for (var i = 1; i <= 10; i++) {
         let end = f32(i * i) / 100.0;
         let there = weather_at(globals.eye.xz + from_eye.xz * (start + end) * 0.5);
-        thickness += (end - start) * (0.009 * there.y + 0.14 * there.z * outside);
+        thickness += (end - start) * (0.009 * there.y + 0.14 * there.z);
         start = end;
     }
-    return 1.0 - exp(-thickness * length(from_eye));
+    return 1.0 - exp(-thickness * (length(from_eye) - indoor_length(from_eye)));
 }
 
 // Pale all around, but dark from outside of it.
@@ -523,10 +567,15 @@ fn brightness(rgb: vec3f) -> f32 {
     return sqrt(clamp(dot(rgb, vec3f(0.3, 0.6, 0.1)), 0.0, 1.0));
 }
 
+fn glows(layer: u32) -> bool {
+    let embers = globals.glowing_layers & 0xffffu;
+    return layer == embers || layer == embers + 1u || layer == globals.glowing_layers >> 16u;
+}
+
 // How a block, or something as small, looks in thermal vision.
 fn thermal_block(in: BlockVertex, pos: vec3f, normal: vec3f, rgb: vec3f) -> vec3f {
     var temperature = mix(surface_temperature(pos, normal), 34.0, in.heat);
-    if in.layer == globals.ember_layer || in.layer == globals.ember_layer + 1u {
+    if glows(in.layer) {
         temperature = 60.0;
     }
     return thermal_look(temperature, in.light * mix(0.45, 1.1, brightness(rgb)), in.from_eye, in.veil);
@@ -663,7 +712,7 @@ fn fire_level(level: f32, from_eye: vec3f) -> f32 {
 }
 
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {
-    if in.layer == globals.ember_layer || in.layer == globals.ember_layer + 1u {
+    if glows(in.layer) {
         // Each pixel glows brighter and dimmer by itself.
         let pixel = floor(in.uv * 16.0) + 0.5;
         let cycles = 20.0 + floor(hash(pixel) * 40.0);

@@ -5,7 +5,7 @@
 use crate::boats::BoatPart;
 use crate::hash::HashMap;
 use crate::sleds::SledPart;
-use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Sim, TORCH, Weather, World};
+use crate::{Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Sim, TORCH, Weather, World};
 use glam::{IVec3, Vec3};
 
 /// At this temperature, food lasts as long as `Item::keeps`.
@@ -17,6 +17,11 @@ pub const RACK_HOLDS: u32 = 10;
 /// How much is taken from one at a time, and what part of it once the button is held, if that's more.
 pub const HANDFUL: u32 = 5;
 pub(crate) const ARMFUL: u32 = 8;
+/// How many ingots a cast makes at a time.
+pub const CAST_HOLDS: u32 = 4;
+/// How warm what's put in one is, in degrees, and about how many seconds it takes to get as warm as the air.
+const COLD: f32 = 0.0;
+const WARMS: f32 = 10.0;
 /// Seconds it takes to smoke food, in the thickest smoke.
 const SMOKING: f32 = 160.0;
 /// Seconds it takes to dry food. However warm it is: frozen food dries too.
@@ -210,7 +215,7 @@ impl Pile {
     }
 }
 
-/// What's in a crate or on a rack: one kind of thing.
+/// What's in a crate or a cast, or on a rack: one kind of thing.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Stored {
     pub item: Item,
@@ -223,6 +228,8 @@ pub struct Stored {
     pub dried: f32,
     /// How it hung when last seen, if it's on a rack.
     pub(crate) hung: Option<Hung>,
+    /// How warm it is itself, if it's in a cast.
+    pub(crate) temperature: f32,
     /// How often those that have been used were, the most used first, if they're tools. Of torches, only one has been.
     pub worn: Vec<u32>,
 }
@@ -230,7 +237,7 @@ pub struct Stored {
 /// What things are stored in.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Holder {
-    /// A crate or a rack.
+    /// A crate, a rack or a cast.
     Block(IVec3),
     /// Which crate on which sled.
     Sled(usize, usize),
@@ -246,15 +253,25 @@ pub(crate) enum Hung {
 
 impl Stored {
     pub fn new(item: Item) -> Self {
-        Self { item, pile: Pile::default(), room: None, smoked: 0.0, dried: 0.0, hung: None, worn: Vec::new() }
+        Self {
+            item,
+            pile: Pile::default(),
+            room: None,
+            smoked: 0.0,
+            dried: 0.0,
+            hung: None,
+            temperature: COLD,
+            worn: Vec::new(),
+        }
     }
 
-    /// What's added hasn't been drying or in the smoke yet.
+    /// What's added hasn't been drying, in the smoke or in the heat yet.
     fn add(&mut self, batch: Batch) {
         let before = self.pile.count() as f32;
         let share = before / (before + batch.count as f32);
         self.smoked *= share;
         self.dried *= share;
+        self.temperature = COLD + (self.temperature - COLD) * share;
         self.pile.add(batch);
     }
 
@@ -322,6 +339,26 @@ impl Stored {
         }
     }
 
+    /// Leave it in a cast for a while, where the air is this warm.
+    fn heat(&mut self, air: f32, dt: f32) {
+        self.temperature += (air - self.temperature) * (dt / WARMS).min(1.0);
+        if let Some(metal) = self.item.melts_into().filter(|m| m.melts_at().is_some_and(|t| self.temperature >= t)) {
+            self.item = Item::Ingot(metal);
+        }
+    }
+
+    /// The metal that it is, if it's molten. Once that has cooled, it's ingots.
+    pub fn molten(&self) -> Option<Metal> {
+        let Item::Ingot(metal) = self.item else { return None };
+        metal.melts_at().is_some_and(|t| self.temperature >= t).then_some(metal)
+    }
+
+    /// What it's becoming in a cast, and how close to melting it is, 0 to 1.
+    pub fn melting(&self) -> Option<(Item, f32)> {
+        let metal = self.item.melts_into()?;
+        Some((Item::Ingot(metal), (self.temperature / metal.melts_at()?).clamp(0.0, 1.0)))
+    }
+
     /// What it's becoming, and how far along that is, 0 to 1.
     pub fn becoming(&self) -> Option<(Item, f32)> {
         let smoked = self.item.smoked().map(|item| (item, self.smoked));
@@ -372,6 +409,9 @@ impl Sim {
             stored.pile.spoil(stored.item, temperature, dt);
             if block == Some(Block::Rack) {
                 stored.smoke(heat.smoke_passing(world, p), dt);
+            }
+            if block == Some(Block::Cast) {
+                stored.heat(temperature, dt);
             }
             if let Some(block) = block {
                 let hung = if world.sees_sky(p) { Hung::InTheOpen } else { Hung::UnderRoof };
@@ -465,17 +505,27 @@ impl Sim {
         }
     }
 
-    /// Put what's in hand in a crate or on a rack: of tools, only that one. Returns whether it's for that, even if it's full.
+    /// Put what's in hand in a crate or a cast, or on a rack: of tools, only that one. Returns whether it's for that, even if it's full.
     pub(crate) fn store(&mut self, holder: Holder) -> bool {
         let Some(held) = self.inventory.held() else { return false };
         // It goes out.
         let item = if held == LIT_TORCH { TORCH } else { held };
-        let on_rack = matches!(holder, Holder::Block(p) if self.world.at(p) == Some(Block::Rack));
-        if (on_rack && !item.can_hang()) || self.stored_in(holder).is_some_and(|s| s.item != item) {
+        // Sleds and boats have crates.
+        let block = if let Holder::Block(p) = holder { self.world.at(p) } else { None };
+        let fits = match block {
+            Some(Block::Rack) => item.can_hang(),
+            Some(Block::Cast) => item.melts_into().is_some(),
+            _ => true,
+        };
+        if !fits || self.stored_in(holder).is_some_and(|s| s.item != item) {
             return false;
         }
         let mut stored = self.take_all(holder).unwrap_or_else(|| Stored::new(item));
-        let room = if on_rack { RACK_HOLDS.saturating_sub(stored.pile.count()) } else { stored.room() };
+        let room = match block {
+            Some(Block::Rack) => RACK_HOLDS.saturating_sub(stored.pile.count()),
+            Some(Block::Cast) => CAST_HOLDS.saturating_sub(stored.pile.count()),
+            _ => stored.room(),
+        };
         if room > 0 {
             let taken = self.inventory.take_from(self.inventory.selected(), room);
             if let Some((_, batches, worn)) = taken {
@@ -489,7 +539,7 @@ impl Sim {
         true
     }
 
-    /// What's in the crate or on the rack that the player is looking at, and which of those it is, if they can reach it.
+    /// What's in the crate or the cast, or on the rack, that the player is looking at, and which of those it is, if they can reach it.
     pub fn stored_in_reach(&self) -> Option<(Block, &Stored)> {
         if self.animal_in_reach().is_some() {
             return None;
@@ -513,10 +563,10 @@ impl Sim {
         }
     }
 
-    /// Take this much out of a crate or off a rack, and all that's gone bad. Tools are taken one by one. Returns whether there was any, and
+    /// Take this much out of a crate or a cast, or off a rack, and all that's gone bad, but nothing molten. Tools are taken one by one. Returns whether there was any, and
     /// room for it.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
-        if !self.stored_in(holder).is_some_and(|s| self.inventory.has_room_for(s.item)) {
+        if !self.stored_in(holder).is_some_and(|s| s.molten().is_none() && self.inventory.has_room_for(s.item)) {
             return false;
         }
         let Some(mut stored) = self.take_all(holder) else { return false };

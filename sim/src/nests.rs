@@ -305,8 +305,7 @@ impl Sim {
         let random = &mut self.animals.random;
         bird.until_nest = random.between(RETURNS.0, RETURNS.1);
         let sits = random.between(SITS.0, SITS.1);
-        self.fly_to(bird, at, sits, false);
-        true
+        self.fly_to(bird, at, sits, false)
     }
 
     /// A chick sits in its nest, or is on the ground.

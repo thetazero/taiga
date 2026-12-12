@@ -570,11 +570,14 @@ fn the_worst_storms_can_be_waited_out() {
 
 #[test]
 fn winter_takes_the_berries() {
-    let (mut sim, feet) = flat(WINTER - 1.0);
-    let p = feet + IVec3::X * 3;
-    sim.world.set(p, Block::BerryBush);
+    let mut sim = common::new(4);
+    sim.animals.spawning = false;
+    sim.time = WINTER - 1.0;
+    settle(&mut sim);
     run(&mut sim, 0.5);
-    assert_eq!(sim.world.at(p), Some(Block::BerryBush));
+    let feet = sim.player.pos.floor().as_ivec3();
+    let mut around = (0..96 * 96 * 80).map(|i| feet + IVec3::new(i % 96 - 48, i / 9216 - 40, i / 96 % 96 - 48));
+    let p = around.find(|p| sim.world.at(*p) == Some(Block::BerryBush)).expect("there are some");
     run(&mut sim, 3.0);
     assert_eq!(sim.world.at(p), Some(Block::BareBush));
 }
