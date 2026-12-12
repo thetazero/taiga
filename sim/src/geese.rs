@@ -1,10 +1,11 @@
 //! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring.
 
 use crate::animals::{Animal, Kind, RESTLESS};
-use crate::birds::Flight;
 use crate::climate::{YEAR, latitude};
 use crate::ecology::Roamer;
+use crate::hash::HashSet;
 use crate::noise::place_hash01;
+use crate::paths::{Aim, Through};
 use crate::senses::Creature;
 use crate::{DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -192,10 +193,16 @@ impl World {
 }
 
 impl Sim {
+    /// Whether a goose gets to another.
+    fn joins(&self, goose: &mut Animal, other: Vec3) -> bool {
+        let goal = || HashSet::from_iter([self.world.cell_under(other)]);
+        self.finds_way(goose, Aim::Flock, (Through::Nothing, true), goal) == Some(true)
+    }
+
     /// `others` is where geese are.
     pub(crate) fn tick_goose(&mut self, goose: &mut Animal, threats: &[Creature], others: &[Vec3]) {
-        if let Some(flight) = goose.flight {
-            return goose.fly(&self.world, flight);
+        if goose.flight.is_some() {
+            return goose.fly(&self.world);
         }
         let threat = goose.hears_any(threats, goose.hears());
         if let Some(threat) = threat {
@@ -215,10 +222,11 @@ impl Sim {
             if goose.until_flight <= 0.0 && !goose.is_chick() {
                 goose.until_flight = 3.0;
                 let water = self.world.water_to_land_on(goose.pos, from, || random.next());
-                if let Some(to) = water.or_else(|| self.world.landing(goose.pos, Some(from), false, random)) {
-                    goose.flight = Some(Flight::to(to));
+                let to = water.or_else(|| self.world.landing(goose.pos, Some(from), false, random));
+                goose.climb_out(&self.world);
+                goose.flight = to.and_then(|to| goose.plan_flight(&self.world, to));
+                if goose.flight.is_some() {
                     (goose.fear, goose.warned_of) = (0.0, None);
-                    goose.climb_out(&self.world);
                     goose.velocity.y = 3.0;
                     self.make_noise(Sound::Wings, goose.pos);
                     self.make_noise(Sound::Honk, goose.pos);
@@ -227,12 +235,11 @@ impl Sim {
             }
             let away = goose.pos - from;
             let wanted = goose.flee_to_water(&self.world, away, SWIMS_OFF, random);
-            return goose.step(&self.world, wanted, true);
+            return goose.step(&self.world, wanted, goose.hops);
         }
         if self.tick_nesting(goose, tired) {
             return;
         }
-        let random = &mut self.animals.random;
         goose.until_flight = goose.until_flight.min(0.0);
         goose.asleep = tired;
         if goose.asleep {
@@ -242,22 +249,19 @@ impl Sim {
         let calls = goose.until_voice <= 0.0;
         // Not itself.
         let distance = |p: &Vec3| p.xz().distance(goose.pos.xz());
-        let near = others.iter().filter(|p| (0.01..KEEPS_TO).contains(&distance(p)));
-        let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        let near: Vec<_> = others.iter().filter(|p| (0.01..KEEPS_TO).contains(&distance(p))).collect();
+        // To all of them, so that they don't part in pairs.
+        let middle = near.iter().copied().sum::<Vec3>() / near.len().max(1) as f32;
         let close = if goose.following { COMES_CLOSE } else { CLOSE };
-        let nearest = nearest.filter(|to| distance(to) > close).copied();
-        let follows = goose.follow();
-        goose.following |= nearest.is_some() && !goose.is_young();
-        let wanted = match nearest {
+        let flock = Some(middle).filter(|to| !near.is_empty() && distance(to) > close);
+        let follows = self.follow(goose);
+        goose.following |= flock.is_some() && !goose.is_young();
+        let wanted = match flock {
             _ if let Some(wanted) = follows => wanted,
-            Some(to) => goose.walk_around(to - goose.pos, SWIMS),
-            _ => {
-                let wanted = goose.wander_by_water(&self.world, SWIMS, random);
-                // It rests about a third of the time.
-                if (goose.heading * 7.0).sin() > 0.5 { Vec3::ZERO } else { wanted }
-            }
+            Some(to) if self.joins(goose, to) => goose.walk(&self.world, SWIMS),
+            _ => goose.wander_by_water(&self.world, SWIMS, &mut self.animals.random),
         };
-        goose.step(&self.world, wanted, true);
+        goose.step(&self.world, wanted, goose.hops);
         if calls {
             goose.until_voice = self.animals.voices.between(CALLS.0, CALLS.1);
             if !self.is_hushed(goose) {
@@ -309,9 +313,9 @@ impl Sim {
                 // It may have frozen again.
                 self.world.place_to_float(at.xz()).or_else(|| self.world.place_to_stand(at))
             };
-            match (0..8).find_map(|_| spot()) {
-                Some(to) => {
-                    goose.flight = Some(Flight::to(to));
+            match (0..8).find_map(|_| goose.plan_flight(&self.world, spot()?)) {
+                Some(flight) => {
+                    goose.flight = Some(flight);
                     self.animals.all.push(goose);
                 }
                 None => {

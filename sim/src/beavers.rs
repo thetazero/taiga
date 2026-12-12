@@ -2,6 +2,7 @@
 
 use crate::animals::{Animal, Kind, Random};
 use crate::fish;
+use crate::paths::{self, Aim};
 use crate::{Block, Land, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -16,8 +17,7 @@ const EATS: f32 = 10.0;
 const LOOKS: [f32; 4] = [2.0, 5.0, 10.0, 20.0];
 /// In how many directions.
 const WAYS: usize = 16;
-/// Seconds until they go another way: the least and the most, and while they flee.
-const TURNS: (f32, f32) = (3.0, 7.0);
+/// Seconds until they go another way while they flee.
 const FLEEING_TURNS: f32 = 0.6;
 
 /// How high they jump, in blocks: they push through loose snow that's higher, and take this many ticks for each layer.
@@ -123,25 +123,15 @@ impl Animal {
         deep
     }
 
-    /// The way that scores the most, if it isn't the one that's blocked.
-    fn best_way(&self, score: impl Fn(f32) -> f32, random: &mut Random) -> f32 {
-        let score = |way: f32| {
-            let blocked = self.blocked && ahead(way).dot(ahead(self.heading)) > 0.3;
-            score(way) + if blocked { -10.0 } else { 0.0 }
-        };
+    /// The way that scores the most.
+    fn best_way(score: impl Fn(f32) -> f32, random: &mut Random) -> Option<f32> {
         let scored = ways().map(|way| (score(way) + random.next(), way));
-        scored.max_by(|a, b| a.0.total_cmp(&b.0)).map_or(self.heading, |best| best.1)
-    }
-
-    /// Whether it's time to go another way.
-    fn turns(&mut self, least: f32) -> bool {
-        self.until_turn -= TICK;
-        self.until_turn <= 0.0 || (self.blocked && self.until_turn < least)
+        scored.max_by(|a, b| a.0.total_cmp(&b.0)).map(|best| best.1)
     }
 
     /// Go in and out of the water.
     pub(crate) fn wander_by_water(&mut self, world: &World, speed: f32, random: &mut Random) -> Vec3 {
-        if self.turns(TURNS.0 - 1.0) {
+        if self.sets_off() {
             let here = world.is_lake(self.pos);
             let near = |far: f32| ways().any(|way| world.is_lake(self.pos + ahead(way) * far) != here);
             // Where it's far from the shore, it goes back there.
@@ -151,26 +141,30 @@ impl Animal {
             let to_water = if strayed { !here || self.kind == Kind::Goose } else { random.next() < wet };
             let score = |way: f32| {
                 let there = LOOKS.iter().filter(|&&far| world.is_lake(self.pos + ahead(way) * far) == to_water);
-                there.count() as f32 + 0.5 * ahead(way).dot(ahead(self.heading))
+                2.0 * there.count() as f32 + 0.5 * ahead(way).dot(ahead(self.heading))
             };
-            self.heading = self.best_way(score, random);
-            self.until_turn = random.between(TURNS.0, TURNS.1);
+            self.heading = Self::best_way(score, random).unwrap_or(self.heading);
+            self.stroll(world, random);
         }
-        ahead(self.heading) * speed
+        self.walk(world, speed)
     }
 
     /// Get into water, or farther out, and away from something.
     pub(crate) fn flee_to_water(&mut self, world: &World, away: Vec3, speed: f32, random: &mut Random) -> Vec3 {
-        if self.until_turn > FLEEING_TURNS || self.turns(FLEEING_TURNS - 0.2) {
-            let away = away.with_y(0.0).normalize_or_zero();
+        self.until_turn -= TICK;
+        if !self.is_under_way(Aim::Away) || self.until_turn <= 0.0 {
+            let way_off = away.with_y(0.0).normalize_or_zero();
             let score = |way: f32| {
                 let wet = LOOKS.iter().filter(|&&far| world.is_lake(self.pos + ahead(way) * far)).count();
-                wet as f32 + 2.5 * ahead(way).dot(away)
+                wet as f32 + 2.5 * ahead(way).dot(way_off)
             };
-            self.heading = self.best_way(score, random);
+            self.heading = Self::best_way(score, random).unwrap_or(self.heading);
+            let (pos, way) = (self.pos, ahead(self.heading));
+            let gait = self.gait().fleeing(pos - away, pos);
+            self.pick(world, &gait, Aim::Away, u32::MAX, |p, far| (paths::center(p) - pos).dot(way) - 0.3 * far);
             self.until_turn = FLEEING_TURNS;
         }
-        ahead(self.heading) * speed
+        self.walk(world, speed)
     }
 }
 
@@ -192,7 +186,7 @@ impl Sim {
         if deep.is_empty() {
             return;
         }
-        // It neither jumps at it nor turns away.
+        // It doesn't jump at it.
         beaver.blocked = false;
         if self.ticks.is_multiple_of(PRESS_TICKS) {
             deep.into_iter().for_each(|p| self.world.press_snow(p));

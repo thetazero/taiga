@@ -240,10 +240,7 @@ fn wolves_hunt_deer_and_hares() {
             }
         }
         // Out of the way.
-        for y in 0..20 {
-            sim.world.set(feet + IVec3::Y * y, Block::Stone);
-        }
-        sim.player.pos.y += 20.0;
+        sim.player.pos = sim.world.prepare(feet.x + 40, feet.z);
         add(&mut sim, kind, feet, 8.0, 4.0);
         add(&mut sim, Kind::Wolf, feet, 8.0, -4.0);
         let wolf = |sim: &Sim| sim.animals.all.iter().find(|a| a.kind == Kind::Wolf).map(|a| a.food);
@@ -1101,6 +1098,121 @@ fn full_animals_leave_crops_alone() {
     };
     assert!(eats(0.5));
     assert!(!eats(1.0));
+}
+
+/// Put a wall here.
+fn wall(sim: &mut Sim, feet: IVec3, height: i32, columns: impl IntoIterator<Item = (i32, i32)>) {
+    for (x, z) in columns {
+        (0..height).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Planks));
+    }
+}
+
+#[test]
+fn wolves_and_bears_get_out_of_a_dead_end_to_the_player() {
+    for kind in [Kind::Wolf, Kind::Bear] {
+        let (mut sim, feet) = flat(NIGHT, Block::Stone);
+        add(&mut sim, kind, feet, 0.0, 4.0);
+        // It's hungry, or angry as it saw the player so close.
+        sim.animals.all[0].food = 0.1;
+        sim.tick(&Input::default());
+        // It's open away from the player.
+        let sides = (3..=9).flat_map(|z| [(-3, z), (3, z)]);
+        wall(&mut sim, feet, 4, (-3..=3).map(|x| (x, 3)).chain(sides));
+        assert!((0..15).any(|_| !wait(&mut sim, 1) || sim.vitals.health < 100.0), "{kind:?}");
+    }
+}
+
+#[test]
+fn wolves_and_bears_run_around_corners() {
+    for kind in [Kind::Wolf, Kind::Bear] {
+        let (mut sim, feet) = flat(NIGHT, Block::Stone);
+        add(&mut sim, kind, feet, 0.4, 4.0);
+        // It's hungry, or angry as it saw the player so close.
+        sim.animals.all[0].food = 0.1;
+        sim.tick(&Input::default());
+        // A passage that's as wide as a bear, nearly.
+        wall(&mut sim, feet, 4, (-2..=2).flat_map(|x| [(x, -2), (x, 6)]));
+        wall(&mut sim, feet, 4, (-2..=6).flat_map(|z| [(-3, z), (3, z)]));
+        wall(&mut sim, feet, 4, (-2..=1).map(|x| (x, 3)));
+        wall(&mut sim, feet, 4, (-1..=2).map(|x| (x, 1)));
+        assert!((0..6).any(|_| !wait(&mut sim, 1) || sim.vitals.health < 100.0), "{kind:?}");
+    }
+}
+
+#[test]
+fn wolves_run_around_a_wall_to_fight_a_bear() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+    go_down(&mut sim, feet);
+    add(&mut sim, Kind::Bear, feet, 0.0, 4.0);
+    add(&mut sim, Kind::Wolf, feet, 0.0, 7.0);
+    sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
+    // They're angry at each other by now.
+    sim.tick(&Input::default());
+    wall(&mut sim, feet, 4, (-4..=4).map(|x| (x, 5)));
+    assert!((0..8).any(|_| {
+        wait(&mut sim, 1);
+        sim.animals.all.iter().any(|a| a.health < a.kind.health())
+    }));
+}
+
+#[test]
+fn birds_fly_out_of_a_house_by_the_door() {
+    for open in [true, false] {
+        let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+        sim.player.pos = sim.world.prepare(feet.x + 4, feet.z);
+        let sides = (-2i32..=2).flat_map(|x| (-2i32..=2).map(move |z| (x, z)));
+        for (x, z) in sides {
+            let edge = x.abs().max(z.abs()) == 2;
+            (0..=3).filter(|y| edge || *y == 3).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Planks));
+        }
+        if open {
+            // Toward the player, who it flies away from.
+            (0..2).for_each(|y| sim.world.set(feet + IVec3::new(2, y, 0), Block::Air));
+        }
+        add(&mut sim, Kind::Grouse, feet, 0.0, 0.0);
+        let mut out = false;
+        for _ in 0..20 * 60 {
+            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+            sim.tick(&Input::default());
+            let bird = &sim.animals.all[0];
+            out |= (bird.pos - feet.as_vec3()).xz().abs().max_element() > 4.0;
+        }
+        assert_eq!(out, open);
+    }
+}
+
+#[test]
+fn animals_know_which_crops_they_can_get_to() {
+    for kind in [Kind::Deer, Kind::Hare] {
+        for fence in [Block::Fence, Block::OpenGate] {
+            let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+            sim.player.pos = sim.world.prepare(feet.x + 40, feet.z);
+            for (x, z) in (-2i32..=2).flat_map(|x| (-2i32..=2).map(move |z| (x, z))) {
+                if x.abs().max(z.abs()) == 2 {
+                    // Open only on the far side.
+                    let block = if (x, z) == (0, -2) { fence } else { Block::Fence };
+                    sim.world.set(feet + IVec3::new(x, 0, z), block);
+                }
+            }
+            sim.world.set(feet, Block::Barley1);
+            sim.crops.insert(feet, Default::default());
+            add(&mut sim, kind, feet, 0.0, 4.0);
+            sim.animals.all[0].food = 0.3;
+            let (mut farthest, mut jumps, mut eaten): (f32, _, _) = (0.0, 0, false);
+            for _ in 0..40 * 60 {
+                (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+                sim.animals.all[0].food = 0.3;
+                sim.tick(&Input::default());
+                let animal = &sim.animals.all[0];
+                farthest = farthest.max((animal.pos - feet.as_vec3()).xz().length());
+                jumps += usize::from(animal.velocity.y > 8.0);
+                eaten |= !sim.world.at(feet).unwrap().is_crop();
+            }
+            assert_eq!(eaten, fence == Block::OpenGate, "{kind:?} {fence:?}");
+            assert!(eaten || farthest > 7.0, "{kind:?} stays at the fence: {farthest}");
+            assert!(eaten || jumps == 0, "{kind:?} jumps at the fence");
+        }
+    }
 }
 
 /// Put the player in a mine, far below.

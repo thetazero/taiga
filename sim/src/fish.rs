@@ -4,6 +4,7 @@
 use crate::animals::{Animal, Kind, PREY_REACH, RESTLESS, Random, SEES_PREY, is_clear};
 use crate::ecology::would_hunt;
 use crate::generate::WATER_LEVEL;
+use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::{Block, Land, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -330,13 +331,14 @@ impl Sim {
         }
         if hunts && !scared {
             // Not those in other water, or on land.
-            let in_reach = |p: &Vec3| p.distance(middle) < SEES_PREY && world.is_wet(*p) && is_clear(world, middle, *p);
-            let prey: Vec<_> = prey.iter().copied().filter(|p| in_reach(&p.1)).collect();
-            if let Some((i, at)) = self.prey_for(fish, &prey) {
-                let to = at - middle;
+            let near = |p: &Vec3| p.distance(middle) < SEES_PREY && world.is_wet(*p);
+            let prey: Vec<_> = prey.iter().copied().filter(|p| near(&p.1)).collect();
+            if let Some((i, at)) = self.prey_in_reach(fish, &prey, SEES_PREY) {
+                let around = fish.next_to(Aim::Prey).filter(|_| !is_clear(world, middle, at));
+                let to = around.map_or(at, |p| p.as_vec3() + 0.5) - middle;
                 fish.heading = to.x.atan2(-to.z);
                 fish.swim(world, to.normalize_or_zero() * fish.speed());
-                return (to.length() < PREY_REACH).then_some(i);
+                return (at.distance(middle) < PREY_REACH && around.is_none()).then_some(i);
             }
         }
         if fish.kind == Kind::Salmon {

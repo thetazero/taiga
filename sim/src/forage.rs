@@ -338,62 +338,43 @@ impl World {
         self.log_change(p, false);
     }
 
-    /// What's nearest of some that grow, within so far, and so far up or down.
-    fn nearest_growth(
+    /// All of some that grow, within so far, and so far up or down.
+    fn growth_near(
         &self,
         all: &HashMap<ChunkPos, Vec<Growth>>,
         at: Vec3,
         (far, up): (f32, f32),
         is_there: impl Fn(&Growth) -> bool,
-    ) -> Option<IVec3> {
+    ) -> Vec<IVec3> {
         let range = |v: f32| ((v - far).floor() as i32).div_euclid(SIZE)..=((v + far) as i32).div_euclid(SIZE);
         let chunks = range(at.x).flat_map(|x| range(at.z).map(move |z| ChunkPos::new(x, z)));
         let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
-        // Not all in a row.
-        let rough = |g: &Growth| distance(g) + 2.0 * g.rank;
         let all = chunks.filter_map(|pos| all.get(&pos)).flatten();
-        let near = all.filter(|g| distance(g) < far && (g.p.y as f32 - at.y).abs() < up && is_there(g));
-        near.min_by(|a, b| rough(a).total_cmp(&rough(b))).map(|g| g.p)
+        all.filter(|g| distance(g) < far && (g.p.y as f32 - at.y).abs() < up && is_there(g)).map(|g| g.p).collect()
     }
 
-    /// The nearest berries, which some animals go far for.
-    pub(crate) fn berries_near(&self, at: Vec3, deepest: u8) -> Option<IVec3> {
+    /// The berries around here, which some animals go far for.
+    pub(crate) fn berries_near(&self, at: Vec3, deepest: u8) -> Vec<IVec3> {
         let berries = |g: &Growth| Plant::of(g.block) == Plant::Berries && self.is_edible(g, deepest);
-        self.nearest_growth(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries)
+        self.growth_near(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries)
     }
 
-    /// The nearest thing for an animal to eat, and whether it's a tree, or a plant that it eats and that isn't under more
-    /// than so many layers of snow.
-    pub(crate) fn forage_near(
-        &self,
-        at: Vec3,
-        deepest: u8,
-        eats: impl Fn(Plant) -> bool,
-        bark: bool,
-    ) -> Option<(IVec3, bool)> {
-        let reach = (FINDS, FINDS_UP);
+    /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
+    pub(crate) fn plants_near(&self, at: Vec3, deepest: u8, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
         let edible = |g: &Growth| eats(Plant::of(g.block)) && self.is_edible(g, deepest);
-        let plant = self.nearest_growth(&self.forage.plants, at, reach, edible);
-        let is_bark = |g: &Growth| !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
-        let tree = || self.nearest_growth(&self.forage.trees, at, reach, is_bark).filter(|_| bark);
-        plant.map(|p| (p, false)).or_else(|| Some((tree()?, true)))
+        self.growth_near(&self.forage.plants, at, (FINDS, FINDS_UP), edible)
+    }
+
+    /// The trees around here with bark, or just those that beavers like.
+    pub(crate) fn bark_near(&self, at: Vec3, best: bool) -> Vec<IVec3> {
+        let liked = |g: &Growth| !best || matches!(g.block, Block::ThinBirchLog | Block::LarchLog);
+        let is_bark = |g: &Growth| liked(g) && !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
+        self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), is_bark)
     }
 
     /// Which plant grows here that an animal found.
     pub(crate) fn plant_at(&self, p: IVec3) -> Plant {
         Plant::of(self.at(p).unwrap_or_default())
-    }
-
-    /// The nearest tree with bark that beavers like.
-    pub(crate) fn bark_near(&self, at: Vec3) -> Option<IVec3> {
-        let range = |v: f32| ((v - FINDS) as i32).div_euclid(SIZE)..=((v + FINDS) as i32).div_euclid(SIZE);
-        let chunks = range(at.x).flat_map(|x| range(at.z).map(move |z| ChunkPos::new(x, z)));
-        let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
-        let trees = chunks.filter_map(|pos| self.forage.trees.get(&pos)).flatten();
-        let liked = trees.filter(|g| matches!(g.block, Block::ThinBirchLog | Block::LarchLog));
-        let near = liked.filter(|g| distance(g) < FINDS && (g.p.y as f32 - at.y).abs() < FINDS_UP);
-        let bark = near.filter(|g| !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block));
-        bark.min_by(|a, b| distance(a).total_cmp(&distance(b))).map(|g| g.p)
     }
 
     fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: u8) -> bool {
@@ -429,7 +410,7 @@ impl World {
         true
     }
 
-    /// Eat what `forage_near` found.
+    /// Eat what was found near an animal.
     pub(crate) fn eat(&mut self, p: IVec3, is_tree: bool) {
         self.forage.bitten.insert(p, (is_tree, self.grass_age));
         if is_tree {

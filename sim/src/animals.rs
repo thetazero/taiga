@@ -18,14 +18,15 @@ use crate::item::{Cure, Item, Meat};
 use crate::lodges::Den;
 use crate::metal::Tool;
 use crate::noise::hash01;
-use crate::paths::{FEARS_FIRE, Paths, chew_time};
+use crate::paths::{self, AIMS, Aim, FEARS_FIRE, Route, Through, chew_time};
 use crate::player::{GRAVITY, Input};
 use crate::salmon;
-use crate::senses::{Creature, Foe, Who};
+use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::species::Food;
 use crate::young::Life;
 use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -75,9 +76,15 @@ const CROP_FEEDS: f32 = 0.1;
 /// The same for a plant and for the bark of a tree.
 const EATS_PLANT: f32 = 2.5;
 const EATS_BARK: f32 = 8.0;
-/// Seconds that it tries to get to something to eat, and after it ate, until it looks for more.
-const MEAL: f32 = 20.0;
-const LOOKS: f32 = 1.5;
+/// Ticks after it ate until it looks for more.
+const SWALLOWS: u32 = 90;
+/// Seconds between looking for a better way to flee.
+const FLEEING_TURNS: f32 = 0.3;
+/// How far it goes at a time with nothing to do, in blocks, and how many seconds it may stay there.
+const STROLLS: (f32, f32) = (3.0, 8.0);
+const RESTS: (f32, f32) = (2.2, 5.0);
+/// How far from the player those that can't get to them wait.
+const PROWLS: f32 = 6.0;
 /// Seconds that prey can run before it tires.
 const STAMINA: f32 = 6.0;
 /// A wolf this close to the player growls; farther off, it howls.
@@ -93,16 +100,13 @@ const BELLOWS: f32 = 45.0;
 const WOLF_STRIDE: f32 = 1.5;
 /// Seconds between the sounds of a wolf gnawing.
 const GNAW_SOUND: f32 = 0.35;
-/// Ticks between looking for a way to the player.
-const PATH_TICKS: u32 = 40;
 /// An animal with less food in it than this is too hungry to sleep.
 pub(crate) const RESTLESS: f32 = 0.25;
 /// How much of what it would hear wakes an animal that's asleep, and one that's in its burrow.
 const ASLEEP_HEARS: f32 = 0.5;
 const BURROW_HEARS: f32 = 0.25;
-/// How far off rats smell food that's stored or lies around, in blocks, and ticks between looking for a way to it.
+/// How far off rats smell food that's stored or lies around, in blocks.
 const SMELLS_FOOD: f32 = 20.0;
-const RAID_TICKS: u32 = 180;
 /// About how long one takes to eat a piece, in seconds, how full that makes it, and from how far off it eats.
 const EATS_FOOD: f32 = 6.0;
 const FOOD_FEEDS: f32 = 0.1;
@@ -313,7 +317,7 @@ impl Kind {
     }
 
     /// Wolves and bears get two blocks up; others one, but not over a fence.
-    fn jump_speed(self) -> f32 {
+    pub(crate) fn jump_speed(self) -> f32 {
         if self.fights() { 11.0 } else { 8.6 }
     }
 
@@ -385,9 +389,8 @@ pub struct Animal {
     pub(crate) mother_home: Option<IVec3>,
     /// The start of its burrow. If it's asleep and has one, it's in there.
     pub(crate) home: Option<IVec3>,
-    /// Seconds until it looks for a burrow, and that it's been on the way to it.
+    /// Seconds until it looks for a burrow.
     pub(crate) until_home: f32,
-    pub(crate) lost: f32,
     /// Whether it couldn't get to a cave.
     pub(crate) shuns_caves: bool,
     /// How late in the day it does everything, 0 to 1.
@@ -424,7 +427,7 @@ pub struct Animal {
     pub(crate) blocked: bool,
     /// Where it's going, if it isn't after or away from something.
     pub(crate) heading: f32,
-    /// Seconds until it picks another heading.
+    /// Seconds until it goes another way.
     pub(crate) until_turn: f32,
     /// Seconds that it keeps running away, or for a wolf, backs off.
     pub(crate) fear: f32,
@@ -441,15 +444,17 @@ pub struct Animal {
     meal: Option<(IVec3, bool)>,
     /// How much more of what doesn't make it fat it ate than it has used up since.
     pub(crate) grazed: f32,
-    /// Seconds until it looks for something else to eat.
+    /// Seconds until a bird of prey hunts again.
     pub(crate) until_meal: f32,
-    /// Where a wolf goes next on its way to the player, or a rat to food, and for how many seconds it has.
-    next: Option<(IVec3, f32)>,
+    /// The way it's on; for each `Aim` that it can't get to, until which tick it knows that; and whether it has to
+    /// jump next.
+    pub(crate) route: Option<Route>,
+    pub(crate) looked: [u32; AIMS],
+    pub(crate) hops: bool,
     /// Where a beaver is in its lodge, if it is.
     pub(crate) den: Option<Den>,
-    /// The tree that it's felling, and for how many seconds it's been on the way there; how far through it is, 0 to 1;
-    /// and seconds until it looks for one.
-    pub(crate) felling: Option<(IVec3, f32)>,
+    /// The tree that it's felling; how far through it is, 0 to 1; and seconds until it looks for one.
+    pub(crate) felling: Option<IVec3>,
     pub(crate) gnawed: f32,
     pub(crate) until_fell: f32,
     /// Seconds until a wolf howls or growls, or a bird calls.
@@ -481,7 +486,6 @@ impl Animal {
             mother_home: None,
             home: None,
             until_home: 0.0,
-            lost: 0.0,
             shuns_caves: false,
             habit: hash01(0x51EE, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
             digging: None,
@@ -512,7 +516,9 @@ impl Animal {
             meal: None,
             grazed: 0.0,
             until_meal: 0.0,
-            next: None,
+            route: None,
+            looked: [0; AIMS],
+            hops: false,
             den: None,
             felling: None,
             gnawed: 0.0,
@@ -612,9 +618,10 @@ impl Animal {
         let moving = self.velocity * TICK;
         self.on_ground = false;
         self.blocked = false;
+        self.hops = false;
         for axis in [1, 0, 2] {
             let mut free = self.body().free_distance(world, axis, moving[axis]);
-            if axis != 1 && free != moving[axis] && (self.on_ground || floats) {
+            if axis != 1 && free != moving[axis] && (self.on_ground || swimming) {
                 free = self.step_up(world, axis, moving[axis], free);
             }
             self.pos[axis] += free;
@@ -668,64 +675,44 @@ impl Animal {
         self.yaw += turn * (1.0 - (-10.0 * TICK).exp());
     }
 
-    /// What it goes to eat, if anything. With `full` in it, it doesn't.
-    fn meal(&mut self, world: &World, full: f32) -> Option<(IVec3, bool)> {
-        self.until_meal -= TICK;
-        // Also if it can't get there.
-        if self.until_meal <= 0.0 || (self.meal.is_none() && self.until_meal < MEAL - LOOKS) {
-            let was = self.meal.take();
-            self.until_meal = MEAL;
-            if self.food < full {
-                let deepest = (self.kind.species().digs / 2.0) as u8;
-                let wants_bark = self.kind.wants_bark(self.food);
-                let wants = |plant: Plant| {
-                    let food = Food::of(plant);
-                    self.kind.eats(food) && (self.grazed <= 0.0 || self.kind.fattens_on(food))
-                };
-                let forage = || world.forage_near(self.pos, deepest, wants, wants_bark);
-                let berries = || world.berries_near(self.pos, deepest).map(|p| (p, false));
-                let bark = || world.bark_near(self.pos).filter(|m| world.is_by_water(*m)).map(|p| (p, true));
-                let found = match self.kind {
-                    kind if kind.prefers_berries() => berries().or_else(forage),
-                    kind if kind.prefers_bark() && wants_bark => bark().or_else(forage),
-                    _ => forage(),
-                };
-                self.meal = found.filter(|m| self.kind != Kind::Beaver || world.is_by_water(m.0));
-            }
-            // It gives up on it for a while.
-            if was.is_some() && was == self.meal {
-                self.meal = None;
-            }
-        }
-        self.meal
-    }
-
-    /// Go the way it's heading, turning where it can't go on or at water.
+    /// Go about, now this way, now that, and rest in between.
     pub(crate) fn wander(&mut self, world: &World, speed: f32, random: &mut Random) -> Vec3 {
         if self.kind == Kind::Beaver {
             return self.wander_by_water(world, speed, random);
         }
-        let ahead = |heading: f32| Vec3::new(heading.sin(), 0.0, -heading.cos());
-        let next = (self.pos + ahead(self.heading) * 1.2).floor().as_ivec3();
-        let wet = (-1..=0).any(|dy| world.at(next + IVec3::Y * dy).is_some_and(Block::is_water));
-        self.until_turn -= TICK;
-        if self.until_turn <= 0.0 || ((self.blocked && self.on_ground) || wet) && self.until_turn < 2.0 {
-            self.heading += if self.until_turn <= 0.0 { random.between(-1.5, 1.5) } else { random.between(1.0, 2.5) };
-            self.until_turn = random.between(2.2, 5.0);
+        if self.sets_off() {
+            self.heading += random.between(-1.5, 1.5);
+            self.stroll(world, random);
         }
-        ahead(self.heading) * speed
+        self.walk(world, speed)
     }
 
-    /// Go some way, or around what it can't get over.
-    pub(crate) fn walk_around(&mut self, to: Vec3, speed: f32) -> Vec3 {
-        let direction = to.with_y(0.0).normalize_or_zero();
-        let around = Vec3::new(-direction.z, 0.0, direction.x) * self.heading.sin().signum();
-        if self.blocked && self.on_ground {
-            self.until_turn = 0.6;
+    /// Whether it has been where it went for long enough.
+    pub(crate) fn sets_off(&mut self) -> bool {
+        if self.is_under_way(Aim::Anywhere) {
+            return false;
         }
         self.until_turn -= TICK;
-        let way = if self.until_turn > 0.0 { (around + direction * 0.5).normalize_or_zero() } else { direction };
-        way * speed
+        self.until_turn <= 0.0
+    }
+
+    /// Set off about the way it's heading.
+    pub(crate) fn stroll(&mut self, world: &World, random: &mut Random) {
+        let far = random.between(STROLLS.0, STROLLS.1);
+        let (from, ahead) = (self.pos, Vec3::new(self.heading.sin(), 0.0, -self.heading.cos()));
+        let gait = self.gait();
+        // Of water, those that don't mind it have seen to that.
+        let dreads = !matches!(self.kind, Kind::Beaver | Kind::Goose);
+        self.pick(world, &gait, Aim::Anywhere, u32::MAX, |p, way| {
+            let to = (paths::center(p) - from).with_y(0.0);
+            let wet = dreads && world.at(p).is_some_and(Block::is_water);
+            -to.distance(ahead * far) - 0.3 * way - if wet { 20.0 } else { 0.0 }
+        });
+        if let Some(end) = self.route.as_ref().and_then(Route::end) {
+            let to = paths::center(end) - self.pos;
+            self.heading = to.x.atan2(-to.z);
+        }
+        self.until_turn = if random.next() < 0.5 { 0.0 } else { random.between(RESTS.0, RESTS.1) };
     }
 
     /// It was hurt by someone who's here: it fights them, or runs.
@@ -746,23 +733,17 @@ impl Animal {
 
     /// Run from a point.
     fn flee(&mut self, world: &World, from: Vec3, speed: f32, random: &mut Random) -> Vec3 {
-        let away = self.pos - from;
         if self.kind == Kind::Beaver {
-            return self.flee_to_water(world, away, speed, random);
+            return self.flee_to_water(world, self.pos - from, speed, random);
         }
-        // Something in the way has priority for a moment.
-        if self.until_turn <= 2.0 || self.until_turn > 2.8 {
-            self.heading = away.x.atan2(-away.z) + random.between(-0.3, 0.3);
-            self.until_turn = 2.0;
+        self.until_turn -= TICK;
+        if !self.is_under_way(Aim::Away) || self.until_turn <= 0.0 {
+            let gait = self.gait().fleeing(from, self.pos);
+            let score = |p: IVec3, way: f32| paths::center(p).xz().distance(from.xz()) - 0.3 * way;
+            self.pick(world, &gait, Aim::Away, u32::MAX, score);
+            self.until_turn = FLEEING_TURNS;
         }
-        if self.blocked && self.velocity.y < 1.0 && self.until_turn <= 2.0 {
-            self.heading += if random.next() < 0.5 { 1.3 } else { -1.3 };
-            self.until_turn = 2.8;
-        }
-        let until_turn = self.until_turn - TICK;
-        let wanted = self.wander(world, speed, random);
-        self.until_turn = until_turn;
-        wanted
+        self.walk(world, speed)
     }
 }
 
@@ -810,13 +791,11 @@ pub struct Animals {
     pub(crate) voices: Random,
     /// The screams of jays in this tick.
     pub(crate) alarms: Vec<Alarm>,
-    paths: Paths,
-    until_paths: u32,
-    /// The ways of rats to food.
-    raids: Paths,
     until_comes: u32,
     /// What the player died of, if a bite kills them.
     pub(crate) bitten_by: &'static str,
+    /// How many cells were looked at for ways in this tick.
+    pub(crate) looks: Cell<usize>,
     /// How far through blocks wolves and bears are, 0 to 1.
     chewed: HashMap<IVec3, f32>,
 }
@@ -833,11 +812,9 @@ impl Animals {
             random: Random(0),
             voices: Random(0),
             alarms: Vec::new(),
-            paths: Paths::default(),
-            until_paths: 0,
-            raids: Paths::default(),
             until_comes: 0,
             bitten_by: KILLED_BY_WOLVES,
+            looks: Cell::default(),
             chewed: HashMap::default(),
         }
     }
@@ -911,7 +888,7 @@ impl Sim {
     }
 
     /// The bottoms of the fires and torches that wolves fear. Coals aren't.
-    fn burning(&self) -> impl Iterator<Item = Vec3> {
+    pub(crate) fn burning(&self) -> impl Iterator<Item = Vec3> {
         let fires = self.fires.iter().filter(|f| *f.1 > 0.0).map(|(f, _)| f.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         fires.chain(self.lit_torches())
     }
@@ -923,21 +900,9 @@ impl Sim {
         self.tick_flocks();
         self.tick_burrows();
         self.tick_nests();
-        if self.ticks.is_multiple_of(RAID_TICKS) {
-            self.plan_raids();
-        }
+        self.animals.looks.set(0);
         let player = self.player.pos;
         let hunting = self.wolves_hunt();
-        if self.animals.until_paths == 0 {
-            self.animals.until_paths = PATH_TICKS;
-            let near = |a: &&Animal| a.fights() && !a.asleep && a.pos.distance(player) < 24.0;
-            let hunters: Vec<_> = self.animals.living().filter(near).map(|a| a.pos).collect();
-            let fires: Vec<_> = self.burning().collect();
-            self.animals.paths =
-                if hunters.is_empty() { Paths::default() } else { Paths::to(&self.world, player, &hunters, &fires) };
-        }
-        self.animals.until_paths -= 1;
-
         // Prey hears running from farther.
         let noise = match () {
             _ if input.walk == glam::Vec2::ZERO => 5.0,
@@ -1093,7 +1058,6 @@ impl Sim {
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, threats: &[Creature]) {
         let eats_crops = animal.kind.eats(Food::Crops);
         let wants_crops = eats_crops && animal.food < appetite(animal.kind, self.time);
-        let crop = self.crop_near(animal.pos, SMELLS_CROPS).filter(|_| animal.fear <= 0.0 && wants_crops);
         let threat = animal.hears_any(threats, animal.hears());
         if let Some(threat) = threat {
             animal.fear = animal.fear.max(3.0);
@@ -1111,7 +1075,7 @@ impl Sim {
         if animal.fear <= 0.0 && (tired || animal.hibernating) {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             let wanted = self.turn_in(animal);
-            return animal.step(&self.world, wanted, true);
+            return animal.step(&self.world, wanted, animal.hops);
         }
         animal.asleep = false;
         if animal.kind == Kind::Deer && animal.fear <= 0.0 {
@@ -1121,21 +1085,23 @@ impl Sim {
         }
         let speed = if animal.fear > 0.0 { animal.speed() } else { 1.5 };
         let leaving = self.turn_out(animal, speed);
-        let follows = if animal.fear <= 0.0 && leaving.is_none() { animal.follow() } else { None };
+        let follows = if animal.fear <= 0.0 && leaving.is_none() { self.follow(animal) } else { None };
+        let wants_crops = wants_crops && animal.fear <= 0.0 && leaving.is_none() && follows.is_none();
+        let crop = if wants_crops { self.find_crop(animal) } else { None };
         let idle = animal.fear <= 0.0 && crop.is_none() && leaving.is_none() && follows.is_none();
         let raid = if idle && animal.kind.eats(Food::Stores) && animal.food < appetite(animal.kind, self.time) {
             self.raid(animal)
         } else {
             None
         };
-        let random = &mut self.animals.random;
         let full = match animal.kind {
             // In winter, nothing that it eats is left.
             kind if kind.species().fasts && season(self.time) == Season::Winter => 0.0,
             kind if !kind.forages() => 0.0,
             kind => appetite(kind, self.time),
         };
-        let meal = if idle && raid.is_none() { animal.meal(&self.world, full) } else { None };
+        let meal = if idle && raid.is_none() && animal.food < full { self.find_meal(animal) } else { None };
+        let random = &mut self.animals.random;
         let wanted = if let Some(wanted) = leaving.or(raid).or(follows) {
             wanted
         } else if animal.fear > 0.0 {
@@ -1145,9 +1111,8 @@ impl Sim {
             animal.flee(&self.world, animal.warned_of.unwrap_or(animal.flees_from), speed, random)
         } else if let Some(crop) = crop {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
-            let to = crop.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos;
-            if to.length() > 0.9 {
-                to.with_y(0.0).normalize_or_zero() * 1.2
+            if (paths::center(crop) - animal.pos).with_y(0.0).length() > 0.9 {
+                animal.walk(&self.world, 1.2)
             } else {
                 if random.next() < TICK / EATS_CROP {
                     self.world.set(crop, self.world.left_without(crop));
@@ -1160,7 +1125,7 @@ impl Sim {
             let to = (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
             let (reach, time) = if is_tree { (1.4, EATS_BARK) } else { (0.8, EATS_PLANT) };
             if to.length() > reach {
-                to.normalize_or_zero() * 1.2
+                animal.walk(&self.world, 1.2)
             } else {
                 animal.turn_to(to);
                 if random.next() < TICK / time {
@@ -1173,50 +1138,96 @@ impl Sim {
                     }
                     animal.food = (animal.food + feeds / needs).min(1.0);
                     animal.meal = None;
+                    animal.looked[Aim::Meal as usize] = self.ticks + SWALLOWS;
                 }
                 Vec3::ZERO
             }
         } else {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
-            // It grazes about half of the time.
-            let grazing = (animal.heading * 7.0).sin() > 0.0;
-            let wanted = animal.wander(&self.world, 1.2, random);
-            if grazing { Vec3::ZERO } else { wanted }
+            animal.wander(&self.world, 1.2, random)
         };
-        animal.step(&self.world, wanted, true);
+        animal.step(&self.world, wanted, animal.hops);
     }
 
-    /// Find the ways of rats to the food that's nearest to each.
-    fn plan_raids(&mut self) {
-        let hungry = |a: &&Animal| !a.asleep && a.food < appetite(a.kind, self.time);
-        let rats = self.animals.living().filter(|a| a.kind.eats(Food::Stores)).filter(hungry);
-        let rats: Vec<_> = rats.map(|a| a.pos).collect();
-        let smelled = |from: Vec3| rats.iter().any(|r| r.distance(from) < SMELLS_FOOD);
+    /// The barley that an animal goes to eat, if it gets to any.
+    fn find_crop(&self, animal: &mut Animal) -> Option<IVec3> {
+        let at = animal.pos;
+        let near = || paths::columns(self.crops_near(at, SMELLS_CROPS), 0, 1);
+        if self.finds_way(animal, Aim::Crop, (Through::Nothing, false), near) != Some(true) {
+            return None;
+        }
+        let end = animal.route.as_ref()?.end()?;
+        self.crops_near(at, SMELLS_CROPS).find(|p| p.xz() == end.xz() && (end.y - p.y).abs() <= 1)
+    }
+
+    /// What an animal goes to eat, if it gets to anything, and whether that's a tree.
+    fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, bool)> {
+        let on_it = animal.route.as_ref().is_some_and(|r| r.aim == Aim::Meal && self.ticks < r.until);
+        if on_it && animal.meal.is_some() {
+            return animal.meal;
+        }
+        animal.meal = None;
+        if self.ticks < animal.looked[Aim::Meal as usize] {
+            return None;
+        }
+        let (world, kind, pos) = (&self.world, animal.kind, animal.pos);
+        let deepest = (kind.species().digs / 2.0) as u8;
+        let grazed = animal.grazed;
+        let wants = |plant: Plant| {
+            let food = Food::of(plant);
+            kind.eats(food) && (grazed <= 0.0 || kind.fattens_on(food))
+        };
+        let by_water = |p: &IVec3| kind != Kind::Beaver || world.is_by_water(*p);
+        let wants_bark = kind.wants_bark(animal.food);
+        let plants = || world.plants_near(pos, deepest, wants);
+        let berries = || world.berries_near(pos, deepest);
+        let bark = || world.bark_near(pos, false);
+        let best_bark = || world.bark_near(pos, true);
+        type Search<'a> = &'a dyn Fn() -> Vec<IVec3>;
+        // What it likes best comes first.
+        let choices: [(bool, bool, Search); 4] = [
+            (kind.prefers_berries(), false, &berries),
+            (kind.prefers_bark() && wants_bark, true, &best_bark),
+            (true, false, &plants),
+            (wants_bark, true, &bark),
+        ];
+        for (_, is_tree, find) in choices.into_iter().filter(|c| c.0) {
+            let found: Vec<_> = find().into_iter().filter(by_water).collect();
+            animal.looked[Aim::Meal as usize] = 0;
+            let goals = || match is_tree {
+                true => found.iter().flat_map(|p| paths::beside(*p)).collect(),
+                false => paths::columns(found.iter().copied(), 1, 1),
+            };
+            if self.finds_way(animal, Aim::Meal, (Through::Nothing, false), goals)? {
+                let end = animal.route.as_ref()?.end()?;
+                let reach = i32::from(is_tree);
+                let is_there =
+                    |p: &&IVec3| (p.xz() - end.xz()).abs().element_sum() == reach && (p.y - end.y).abs() <= 1;
+                animal.meal = found.iter().find(is_there).map(|p| (*p, is_tree));
+                return animal.meal;
+            }
+        }
+        None
+    }
+
+    /// The food around a rat.
+    fn stores_near(&self, rat: Vec3) -> HashSet<IVec3> {
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
         let chests = self.chests.iter().filter(|(_, c)| c.food().is_some()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
         let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
         let boats = self.boats.iter().filter_map(|b| Some(b.room_cell(b.food()?)));
-        let food: HashSet<_> = stores
-            .chain(chests)
-            .chain(lying)
-            .chain(sleds)
-            .chain(boats)
-            .filter(|p| smelled(p.as_vec3() + 0.5))
-            .collect();
-        let near = |r: &Vec3| food.iter().any(|p| r.distance(p.as_vec3() + 0.5) < SMELLS_FOOD);
-        let rats: Vec<_> = rats.iter().copied().filter(near).collect();
-        self.animals.raids = if food.is_empty() { Paths::default() } else { Paths::to_food(&self.world, &food, &rats) };
+        let all = stores.chain(chests).chain(lying).chain(sleds).chain(boats);
+        all.filter(|p| rat.distance(p.as_vec3() + 0.5) < SMELLS_FOOD).collect()
     }
 
     /// Get to food and eat it, if there's a way: how a rat moves. It digs through ground.
     fn raid(&mut self, rat: &mut Animal) -> Option<Vec3> {
-        // Over an edge, it goes on to where it was going.
-        rat.next = match self.animals.raids.next(rat.pos) {
-            Some(next) => Some((next, 0.0)),
-            None => rat.next.map(|(next, time)| (next, time + TICK)).filter(|n| n.1 < 1.5),
-        };
-        let next = rat.next.map(|n| n.0);
+        let at = rat.pos;
+        if self.finds_way(rat, Aim::Store, (Through::Digging, false), || self.stores_near(at)) != Some(true) {
+            return None;
+        }
+        let next = rat.route.as_ref().and_then(|r| r.next().or(r.end()));
         let here = (rat.pos + Vec3::Y * 0.1).floor().as_ivec3();
         let in_reach = |d: &Drop| d.is_food() && (d.cell() == here || Some(d.cell()) == next);
         if let Some(i) = self.drops.iter().position(in_reach) {
@@ -1266,11 +1277,12 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        let blocked = self.world.at(next).is_some_and(Block::is_solid) || self.world.buried(next) == 8;
-        if blocked && !self.tunnel(rat, next) {
+        if let Some(p) = self.obstacle(rat, Through::Digging, next)
+            && !self.tunnel(rat, p)
+        {
             return Some(Vec3::ZERO);
         }
-        Some(to.normalize_or_zero() * 2.0)
+        Some(rat.walk(&self.world, 2.0))
     }
 
     /// Whether a rat that's eating is done with a piece of food, which then feeds it.
@@ -1305,14 +1317,14 @@ impl Sim {
         wolf.asleep = false;
         if let Some(fire) = scary {
             let wanted = wolf.flee(&self.world, fire, speed, &mut self.animals.random);
-            wolf.step(&self.world, wanted, true);
+            wolf.step(&self.world, wanted, wolf.hops);
             return None;
         }
         let gives_up = wolf.health < WOLF_GIVES_UP;
         let tired = wolf.food >= PECKISH && wolf.kind.sleeps(self.hour(), wolf.habit);
         if tired && danger.is_none() && !hunting && !gives_up && wolf.foe.is_none() {
             let wanted = self.turn_in(wolf);
-            wolf.step(&self.world, wanted, true);
+            wolf.step(&self.world, wanted, wolf.hops);
             return None;
         }
         if !gives_up && wolf.foe.is_some() {
@@ -1337,7 +1349,7 @@ impl Sim {
             // There may be something to hunt elsewhere.
             wolf.wander(&self.world, if wolf.food < PECKISH { 3.0 } else { 1.8 }, random)
         };
-        wolf.step(&self.world, wanted, true);
+        wolf.step(&self.world, wanted, wolf.hops);
         None
     }
 
@@ -1349,51 +1361,87 @@ impl Sim {
         fire: Option<Vec3>,
         pack: &[Vec3],
     ) -> Option<usize> {
-        match foe {
-            Some(Creature { index: Some(i), seen_at, .. }) => {
-                self.speak(animal, seen_at.distance(animal.pos));
-                return self.chase(animal, seen_at).then_some(i);
-            }
-            Some(_) => self.attack(animal, fire, pack),
-            None => {
-                let to = animal.foe.map_or(Vec3::ZERO, |f| f.at - animal.pos);
-                // It isn't here any more, or out of reach.
-                if to.with_y(0.0).length() < LOOKED {
-                    animal.foe = None;
-                }
-                let wanted = animal.walk_around(to, animal.speed());
-                animal.step(&self.world, wanted, true);
+        if let Some(Creature { index: None, .. }) = foe {
+            self.attack(animal, fire, pack);
+            return None;
+        }
+        let at = foe.map(|f| f.pos).or(animal.foe.map(|f| f.at))?;
+        // It isn't here any more, or out of reach.
+        if foe.is_none() && (at - animal.pos).with_y(0.0).length() < LOOKED {
+            animal.foe = None;
+        }
+        let goal = || HashSet::from_iter([self.world.cell_under(at)]);
+        let gets_there = self.finds_way(animal, Aim::Foe, (Through::Nothing, true), goal);
+        if let Some(foe) = foe {
+            self.speak(animal, foe.seen_at.distance(animal.pos));
+            let in_reach = foe.seen_at.distance(animal.middle()) < PREY_REACH;
+            if in_reach || gets_there == Some(true) {
+                return if self.chase(animal, foe.seen_at) { foe.index } else { None };
             }
         }
+        let wanted = match gets_there {
+            Some(true) => animal.walk(&self.world, animal.speed()),
+            _ => self.prowl(animal, at),
+        };
+        animal.step(&self.world, wanted, animal.hops);
         None
     }
 
-    /// The nearest prey that a predator notices, or none of those if it's the player, if it would hunt them.
+    /// Wait around someone it can't get to: how it moves.
+    fn prowl(&self, animal: &mut Animal, around: Vec3) -> Vec3 {
+        if !animal.is_under_way(Aim::Around) {
+            let (gait, seed) = (animal.gait(), self.ticks);
+            animal.pick(&self.world, &gait, Aim::Around, u32::MAX, |p, _| {
+                let apart = (paths::center(p) - around).with_y(0.0).length();
+                6.0 * hash01(seed, p.x, p.z) - (apart - PROWLS).abs()
+            });
+        }
+        animal.walk(&self.world, 2.5)
+    }
+
+    /// The prey that a predator is after, of what it notices and gets to, and that's nearer than `within`.
+    pub(crate) fn prey_in_reach(
+        &self,
+        hunter: &mut Animal,
+        prey: &[(usize, Vec3)],
+        within: f32,
+    ) -> Option<(usize, Vec3)> {
+        let from = hunter.middle();
+        let within = within.min(SMELLS);
+        // Those by a fire are safe, but for those under water.
+        let swims = hunter.kind.swims();
+        let is_safe = |at: Vec3| !swims && self.burning().any(|f| f.distance(at) < FEARS_FIRE);
+        let near: Vec<_> = prey.iter().copied().filter(|p| p.1.distance(from) < within && !is_safe(p.1)).collect();
+        if near.is_empty() {
+            return None;
+        }
+        let cell = |at: Vec3| if swims { at.floor().as_ivec3() } else { self.world.cell_under(at) };
+        let noticed: Vec<_> = match hunter.looks_again(Aim::Prey, self.ticks) {
+            true => near.iter().filter(|p| self.notices(hunter, p.1, 0.0)).map(|p| cell(p.1)).collect(),
+            false => Vec::new(),
+        };
+        // It can't tell yet whether it gets to those far off.
+        let far = near.iter().all(|p| p.1.distance(from) > SEES_PREY);
+        let goals = || noticed.into_iter().collect();
+        if self.finds_way(hunter, Aim::Prey, (Through::Nothing, far), goals) != Some(true) {
+            return None;
+        }
+        // It has moved on a bit since.
+        let end = paths::center(hunter.route.as_ref()?.end()?);
+        near.into_iter().min_by(|a, b| a.1.distance(end).total_cmp(&b.1.distance(end)))
+    }
+
+    /// The prey that a predator is after, or none of those if it's the player, if it would hunt them.
     fn quarry_of(
         &self,
-        hunter: &Animal,
+        hunter: &mut Animal,
         prey: &[(usize, Vec3)],
         player: Option<&Creature>,
     ) -> Option<(Option<usize>, Vec3)> {
-        let from = hunter.middle();
         let player = player.filter(|p| self.notices(hunter, p.seen_at, p.noise)).map(|p| p.seen_at);
-        let nearest = self.prey_for(hunter, prey);
-        match (nearest, player) {
-            (Some((i, at)), Some(p)) if at.distance(from) < p.distance(from) => Some((Some(i), at)),
-            (_, Some(p)) => Some((None, p)),
-            (nearest, None) => nearest.map(|(i, at)| (Some(i), at)),
-        }
-    }
-
-    /// The nearest prey to a predator that it notices.
-    pub(crate) fn prey_for(&self, hunter: &Animal, prey: &[(usize, Vec3)]) -> Option<(usize, Vec3)> {
-        let from = hunter.middle();
-        let mut prey: Vec<_> = prey.iter().collect();
-        prey.sort_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from)));
-        let nearest = prey.into_iter().find(|p| self.notices(hunter, p.1, 0.0))?;
-        // Those by a fire are safe too, but for those under water.
-        let safe = !hunter.kind.swims() && self.burning().any(|f| f.distance(nearest.1) < FEARS_FIRE);
-        (!safe).then_some(*nearest)
+        let within = player.map_or(f32::INFINITY, |p| p.distance(hunter.middle()));
+        let nearest = self.prey_in_reach(hunter, prey, within);
+        nearest.map(|(i, at)| (Some(i), at)).or(player.map(|p| (None, p)))
     }
 
     /// Returns which animal it bit, if it did.
@@ -1416,10 +1464,10 @@ impl Sim {
         {
             bear.anger_at(heard.who, heard.pos, ANGRY);
         }
-        // Not through walls.
+        // Not through walls, nor while it jumps, or it would stop in front of what it jumps onto, over and over.
         let sees =
             |c: &Creature| c.pos.distance(bear.pos) < BEAR_WARNS && is_clear(&self.world, bear.middle(), c.seen_at);
-        let seen = if bear.asleep { None } else { bear.nearest(others, sees) };
+        let seen = if bear.asleep || bear.is_in_the_air() { None } else { bear.nearest(others, sees) };
         if let Some(close) = seen.filter(|c| c.pos.distance(bear.pos) < BEAR_CHARGES) {
             bear.anger_at(close.who, close.pos, ANGRY);
         }
@@ -1434,7 +1482,7 @@ impl Sim {
             if let Some(from) = flees_from {
                 let leaving = self.turn_out(bear, speed);
                 let wanted = leaving.unwrap_or_else(|| bear.flee(&self.world, from, speed, &mut self.animals.random));
-                bear.step(&self.world, wanted, true);
+                bear.step(&self.world, wanted, bear.hops);
                 return None;
             }
             if bear.foe.is_some_and(|f| f.at.distance(bear.pos) < SHUNS) {
@@ -1449,7 +1497,7 @@ impl Sim {
                 if at.distance(bear.pos) > BEAR_WARNS
                     && let Some(wanted) = self.turn_out(bear, speed)
                 {
-                    bear.step(&self.world, wanted, true);
+                    bear.step(&self.world, wanted, bear.hops);
                     return None;
                 }
                 if let Some(i) = prey {
@@ -1487,39 +1535,26 @@ impl Sim {
         let direction = to.normalize_or_zero();
         let around = Vec3::new(-direction.z, 0.0, direction.x);
         let around = if wolf.heading.sin() > 0.0 { around } else { -around };
-        let mut may_jump = true;
-        // In the middle of a jump, or over an edge, it goes on to where it was going.
-        wolf.next = match self.animals.paths.next(wolf.pos) {
-            Some(next) => Some((next, 0.0)),
-            None => wolf.next.map(|(next, time)| (next, time + TICK)).filter(|n| n.1 < 1.5),
-        };
-        let mut wanted = match wolf.next.map(|n| n.0) {
+        let goal = || HashSet::from_iter([self.world.cell_under(player)]);
+        let gets_there = self.finds_way(wolf, Aim::Player, (Through::Chewing, true), goal);
+        let mut wanted = match wolf.next_to(Aim::Player) {
             _ if wolf.fear > 0.0 => (around - direction * 0.8) * speed * 0.6,
             Some(next) => {
-                let center = next.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-                if self.world.at(next).is_some_and(Block::is_solid) {
-                    may_jump = next.y as f32 > wolf.pos.y + 0.9;
-                    if wolf.middle().distance(center + Vec3::Y * 0.5) < 1.9 {
-                        self.chew(next);
-                    }
+                let obstacle = self.obstacle(wolf, Through::Chewing, next);
+                if let Some(p) = obstacle.filter(|p| wolf.middle().distance(p.as_vec3() + 0.5) < 1.9) {
+                    self.chew(p);
                 }
-                let to = (center - wolf.pos).with_y(0.0);
+                let wanted = wolf.walk(&self.world, speed);
+                let to = (paths::center(next) - wolf.pos).with_y(0.0);
+                wolf.hops &= obstacle.is_none() || next.y as f32 > wolf.pos.y + 0.9;
                 // Right up.
-                wolf.blocked |= to.length() < 0.5 && center.y > wolf.pos.y + 0.9;
-                // All the way to the player, not the middle of where they stand.
-                if to.length() < 0.3 && distance < 1.5 { direction * speed } else { to.normalize_or_zero() * speed }
+                wolf.blocked |= to.length() < 0.5 && next.y as f32 > wolf.pos.y + 0.9;
+                wanted
             }
+            // All the way to the player, not the middle of where they stand.
+            None if gets_there == Some(true) => direction * speed,
             // It can't get there, so it prowls around, waiting.
-            None if distance < 9.0 => {
-                (around + direction * (distance - 6.0).clamp(-1.0, 1.0) * 0.5).normalize_or_zero() * 2.5
-            }
-            None => {
-                if wolf.blocked && wolf.on_ground {
-                    wolf.until_turn = 1.0;
-                }
-                wolf.until_turn -= TICK;
-                if wolf.until_turn > 0.0 { (around + direction * 0.3) * speed } else { direction * speed }
-            }
+            None => self.prowl(wolf, player),
         };
         if distance < 0.8 && (player.y - wolf.pos.y).abs() < 1.0 && wolf.fear <= 0.0 {
             wanted = Vec3::ZERO;
@@ -1536,15 +1571,20 @@ impl Sim {
             let inward = (fire - wolf.pos).with_y(0.0).normalize_or_zero();
             wanted -= inward * wanted.dot(inward).max(0.0);
         }
-        wolf.step(&self.world, wanted, may_jump);
+        wolf.step(&self.world, wanted, wolf.hops);
     }
 
     /// Run after prey whose middle is here. Returns whether it got to bite it.
     fn chase(&mut self, wolf: &mut Animal, prey: Vec3) -> bool {
         let to = prey - wolf.middle();
-        let wanted = wolf.walk_around(to, wolf.speed());
-        wolf.step(&self.world, wanted, true);
-        let bites = wolf.fear <= 0.0 && to.length() < PREY_REACH && is_clear(&self.world, wolf.middle(), prey);
+        let sees = is_clear(&self.world, wolf.middle(), prey);
+        let speed = wolf.speed();
+        let wanted = match sees && to.length() < PREY_REACH {
+            true => to.with_y(0.0).normalize_or_zero() * speed,
+            false => wolf.walk(&self.world, speed),
+        };
+        wolf.step(&self.world, wanted, wolf.hops);
+        let bites = wolf.fear <= 0.0 && to.length() < PREY_REACH && sees;
         if bites {
             wolf.fear = BACK_OFF;
         }
@@ -1614,7 +1654,6 @@ impl Sim {
         }
         if after >= 1.0 {
             self.animals.chewed.remove(&p);
-            self.animals.until_paths = 0;
             let above = self.world.break_block(p);
             self.fires.remove(&p);
             self.world.topple(above);
