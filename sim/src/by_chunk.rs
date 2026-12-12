@@ -37,10 +37,6 @@ impl<V: Clone> ByChunk<V> {
         self.all.keys()
     }
 
-    pub fn values(&self) -> impl Iterator<Item = &V> {
-        self.all.values().map(|v| &**v)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = (&ChunkPos, &V)> {
         self.all.iter().map(|(pos, v)| (pos, &**v))
     }

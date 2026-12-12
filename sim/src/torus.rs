@@ -211,12 +211,14 @@ impl Sim {
         let world = &mut self.world;
         world.unload_far(self.player.pos);
         let to = |pos: ChunkPos| pos.moved(window);
-        world.changes.turn(to, |changes| window.move_map(changes));
+        world.changed.turn(to, |()| {});
+        window.move_map(&mut world.unloaded);
         world.buried.turn(to, |buried| window.move_map(buried));
         world.fills.turn(to, |fills| window.move_map(fills));
         world.cut_grass.turn(to, |cut| window.move_map(cut));
         world.snowed.turn(to, |_| {});
         world.waters.turn(to, |_| {});
+        world.slid.turn(to, |_| {});
         world.tended.turn(to, |_| {});
         world.growing.turn(to, |all| all.iter_mut().for_each(|g| g.ground = g.ground.moved(window)));
         world.forage.taken.turn(to, |taken| window.move_set(taken));
@@ -251,14 +253,7 @@ impl Sim {
         let ecology = &mut self.animals.ecology;
         ecology.turn(|p| p.moved(window), |p| p.moved(window), |area| moved_square(area, TOGETHER, window));
         let lodges = &mut ecology.lodges;
-        lodges.turn(
-            |p| p.moved(window),
-            |p| p.moved(window),
-            |(x, z)| {
-                let p = IVec2::new(x, z).moved(window);
-                (p.x, p.y)
-            },
-        );
+        lodges.turn(|p| p.moved(window), |p| p.moved(window));
         self.world.forage.shares = self.animals.ecology.eaten();
         self.keep_crops_loaded();
     }
@@ -410,7 +405,7 @@ mod tests {
             };
             moved(&mut sim, by);
             let p = sim.player.pos;
-            for pos in sim.world.changes.keys() {
+            for pos in sim.world.changed.keys() {
                 assert!(pos.distance_squared(ChunkPos::containing(p)) < 100);
             }
             assert!(sim.world.changes().all(|(q, _)| q.as_vec3().distance(p) < 1500.0));

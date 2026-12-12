@@ -82,9 +82,9 @@ impl Crop {
 }
 
 impl World {
-    /// Whether enough daylight gets to a cell for crops: through leaves and snow, but not through a roof.
+    /// Whether enough daylight gets to a cell for crops: through leaves, windows and snow, but not through a roof.
     fn is_lit(&self, p: IVec3) -> bool {
-        let lets_light_by = |b: Block| !(b.is_opaque() || b.is_cut()) || b.is_snow();
+        let lets_light_by = |b: Block| !(b.is_opaque() || b.is_cut()) || b.is_snow() || b == Block::Window;
         (p.y + 1..HEIGHT).all(|y| self.block(p.x, y, p.z).is_none_or(lets_light_by))
     }
 

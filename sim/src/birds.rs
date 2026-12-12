@@ -122,7 +122,7 @@ impl Kind {
 impl World {
     /// Whether a bird can't fly through a cell. It gets through the leaves of trees.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
-        self.at(p).is_none_or(|b| b.is_solid() && (!b.is_leaves() || self.is_placed(p)))
+        self.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves())
     }
 
     /// Whether something of this size, which is less than a block, flies straight from one point to another.
@@ -156,7 +156,7 @@ impl World {
         let is_tree = self.block(x, on, z).is_some_and(|b| b.is_leaves() || b.is_log());
         let tall = on >= self.ground(x, z)? + ALOFT;
         let y = top as f32 + 1.0 + self.standing_height(x, top + 1, z);
-        (is_tree && tall && !self.is_placed(IVec3::new(x, on, z))).then(|| Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5))
+        (is_tree && tall).then(|| Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5))
     }
 
     /// The top of the loose snow in a column, if it's deep enough for a grouse to sleep in.

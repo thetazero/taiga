@@ -3,7 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::generate::{Species, TREE_CELL, Tree};
-use taiga_sim::{Block, Input, Inventory, Item, RECIPES, Sim};
+use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, RECIPES, Sim};
 
 const DIG: Input = Input { walk: Vec2::ZERO, jump: false, run: false, dig: true, use_held: false };
 
@@ -138,10 +138,10 @@ fn a_birch_in_snow_is_still_a_tree() {
     look_at(&mut sim, (base + IVec3::Y).as_vec3() + 0.5);
     run(&mut sim, 60 * 6, &DIG);
     fetch(&mut sim);
-    assert!(sim.inventory.count(Item::Block(Block::ThinBirchLog)) > 5, "the whole tree");
-    // Some may have settled.
-    let left = [buried, buried - 1].map(|n| Some(Block::of_snow(n, false)));
-    assert!(left.contains(&sim.world.at(base)));
+    assert!(sim.inventory.count(Item::Block(Block::ThinBirchLog)) > 4, "the rest of the tree");
+    // But for the stump. Some snow may have settled, and some fell off the branches.
+    assert_eq!(sim.world.at(base), Some(Block::ThinBirchLog));
+    assert!(sim.world.buried(base) + 1 >= buried);
 }
 
 /// Above all no towers of it: on dead trees, on bare larches, or in the air.
@@ -197,7 +197,7 @@ fn at_a_birch(sim: &mut Sim) -> IVec3 {
 fn a_tree_stays_as_damaged_as_it_was_left() {
     let mut sim = start();
     let log = at_a_birch(&mut sim);
-    run(&mut sim, 60, &DIG);
+    run(&mut sim, 20, &DIG);
     let notch = sim.world.notch(log).unwrap();
     assert!(notch.side == IVec3::X && notch.progress > 0.2, "{notch:?}");
     run(&mut sim, 60, &Input::default());
@@ -209,27 +209,43 @@ fn a_tree_stays_as_damaged_as_it_was_left() {
 }
 
 #[test]
-fn a_felled_tree_falls_before_it_is_items() {
+fn a_chopped_tree_comes_down_but_for_its_stump() {
     let mut sim = start();
     let log = at_a_birch(&mut sim);
-    while sim.falling_trees.is_empty() {
-        run(&mut sim, 1, &DIG);
-    }
-    assert!(sim.world.notch(log).is_none() && sim.drops.is_empty());
-    let tree = &sim.falling_trees[0];
-    let logs = tree.blocks.iter().filter(|(_, b)| b.is_log()).count() as u32;
-    let top =
-        tree.blocks.iter().filter(|(_, b)| b.is_log()).map(|(p, _)| p.as_vec3()).max_by(|a, b| a.y.total_cmp(&b.y));
-    let top = top.unwrap();
-    let count = |sim: &Sim| {
-        let logs = sim.drops.iter().filter(|d| d.item == Item::Block(Block::ThinBirchLog));
-        logs.map(|d| d.batch.count).sum::<u32>()
+    let is_log = |sim: &Sim, p: IVec3| sim.world.at(p).is_some_and(Block::is_log);
+    let logs = (0..20).take_while(|&y| is_log(&sim, log + IVec3::Y * y)).count() as u32;
+    let leaves = |sim: &Sim| {
+        let cells = (-2..=2).flat_map(|x| (-2..=2).flat_map(move |z| (1..14).map(move |y| IVec3::new(x, y, z))));
+        cells.filter(|&d| sim.world.at(log + d).is_some_and(Block::is_leaves)).count()
     };
-    run(&mut sim, 70, &Input::default());
-    let now = sim.falling_trees[0].placed(1.0).1(top);
-    assert!(now.y < top.y - 0.3 && now.x < top.x - 1.0, "away from the player: {top} {now}");
-    assert_eq!(count(&common::load(&sim.save(), 1).unwrap()), logs, "nothing is lost");
-    run(&mut sim, 120, &Input::default());
-    assert!(sim.falling_trees.is_empty());
-    assert_eq!(count(&sim), logs);
+    let before = leaves(&sim);
+    assert!(logs > 2 && before > 4);
+    for i in 0.. {
+        run(&mut sim, 1, &DIG);
+        if !is_log(&sim, log) {
+            break;
+        }
+        assert!(i < 300);
+    }
+    run(&mut sim, 300, &Input::default());
+    assert!(is_log(&sim, log - IVec3::Y), "the stump stays");
+    assert!((1..20).all(|y| !is_log(&sim, log + IVec3::Y * y)));
+    assert!(leaves(&sim) * 4 <= before, "{} of {before}", leaves(&sim));
+    let item = Item::Block(Block::ThinBirchLog);
+    let count = sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+    assert_eq!(count + sim.inventory.count(item), logs);
+}
+
+/// Not even under all the snow there could be.
+#[test]
+fn trees_hold_themselves_up() {
+    let mut sim = start();
+    while !sim.world.is_settled() {
+        run(&mut sim, 1, &Input::default());
+    }
+    sim.world.add_snow(16.0);
+    for pos in ChunkPos::containing(sim.player.pos).within(2) {
+        let failing = sim.world.failing(pos);
+        assert!(failing.floating.is_empty() && failing.next.is_none(), "{failing:?}");
+    }
 }

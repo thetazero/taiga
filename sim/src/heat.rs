@@ -83,6 +83,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
+        _ if block.is_leaves() => return None,
         Block::Stump | Block::Branches | Block::Mill => return None,
         _ if block.is_log() || block.is_stairs() => (0.22, 100.0),
         // Half as thick as planks.
@@ -94,7 +95,6 @@ fn find_material(block: Block) -> Option<Material> {
         Block::Clay => (0.15, 150.0),
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
-        _ if block.is_leaves() => (1.1, 20.0),
         _ if block.is_spring() => (0.8, 250.0),
         _ if block.is_rock() => (0.8, 250.0),
         _ => (EARTH_CONDUCTIVITY, EARTH_MASS),
@@ -413,11 +413,11 @@ impl Room {
 pub(crate) const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y];
 
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
-/// hole in it. Trees in the forest aren't walls.
+/// hole in it.
 pub(crate) fn is_indoors(world: &World, p: IVec3) -> bool {
     let is_wall = |p| {
         let Some(block) = world.at(p) else { return false };
-        material(block).is_some() && (!(block.is_log() || block.is_leaves()) || world.is_placed(p))
+        material(block).is_some()
     };
     let walled = |side: &&IVec3| (1..=WALL_REACH).any(|i| is_wall(p + **side * i));
     SIDES.iter().filter(walled).count() >= WALLS

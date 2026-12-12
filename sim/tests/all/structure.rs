@@ -212,7 +212,7 @@ fn trees_fall_when_dug_out() {
     for _ in 0..30 {
         sim.tick(&Input::default());
     }
-    assert_eq!(sim.falling_trees.len(), 1);
+    assert!(sim.falling_blocks.iter().any(|f| f.block.is_log()));
     assert_eq!(sim.world.at(foot), Some(Block::Air));
 }
 

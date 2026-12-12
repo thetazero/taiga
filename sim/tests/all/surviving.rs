@@ -132,13 +132,24 @@ fn an_open_fire_is_not_enough() {
 
 #[test]
 fn a_fire_in_a_room_keeps_you_alive() {
-    for wall in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay, Block::SpruceLeaves] {
+    for wall in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay] {
         let mut sim = at_hour(EVENING);
         let feet = build(&mut sim, CABIN, wall, Block::Dirt);
         light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
         wait(&mut sim, 16.0);
         assert!(sim.death.is_none() && sim.vitals.warmth > 90.0, "{wall:?}: {:?}", sim.vitals);
     }
+}
+
+/// They let air through, so a forest isn't a house.
+#[test]
+fn leaves_are_no_walls() {
+    let mut sim = at_hour(EVENING);
+    let feet = build(&mut sim, CABIN, Block::SpruceLeaves, Block::Dirt);
+    sim.collapses = false;
+    light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
+    wait(&mut sim, 0.5);
+    assert!(sim.heat.room().is_none());
 }
 
 /// With the player outside.
@@ -482,7 +493,7 @@ fn smoke_clears() {
 fn holes_let_out_heat() {
     let warmer = |holes: &[IVec3]| {
         let mut sim = at_hour(23.0);
-        let feet = build(&mut sim, CABIN, Block::SpruceLeaves, Block::Dirt);
+        let feet = build(&mut sim, CABIN, Block::Mud, Block::Dirt);
         for (x, z) in (-8..12).flat_map(|x| (-8..12).map(move |z| (x, z))) {
             let outside = !(-1..4).contains(&x) || !(-1..4).contains(&z);
             open_above(&mut sim, feet + IVec3::new(x, if outside { -1 } else { 2 }, z));

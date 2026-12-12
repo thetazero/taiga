@@ -1,6 +1,8 @@
 //! What's in a save, as it's written. See the top of `save` before changing anything here.
 
 use super::{Save, within};
+use crate::Block;
+use crate::chunk::SIZE;
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -48,18 +50,27 @@ saved! {
         packed: Vec<u8>,
     }
 
-    /// A chunk that isn't as it was generated. Blocks in it are by `within`. Numbers are saved
+    /// A chunk that isn't as it was generated. Places in it are by `within`. Numbers are saved
     /// the same however big their type is, so that one can be made bigger.
     Chunk {
         /// If not, there's only what grows in it.
         changed: bool,
-        /// The blocks that are there now, by their number in `names`.
         names: Vec<Name>,
+        /// All of its blocks, by their number in `names`: that, and how many in a row, column by column.
+        runs: Vec<(u16, u16)>,
+        /// As `Chunk::level`, by column.
+        levels: Vec<u16>,
+        /// The columns of big lakes.
+        lakes: Vec<u16>,
+        /// Of these places, what's there instead, by its number in `names`. Older saves only have what isn't as it was
+        /// generated.
         places: Vec<u32>,
         blocks: Vec<u16>,
         /// When it last had the snow it should have, unless it's in `State::caught_up`.
         snowed: Option<f64>,
         waters: Vec<Water>,
+        /// As `Slid`, if any snow did.
+        slid: Option<Slid>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
         cut: Vec<(u32, f64)>,
@@ -67,6 +78,8 @@ saved! {
         growing: Vec<Growing>,
         tended: Option<i64>,
     }
+
+    Slid { out: Vec<f32>, into: [f32; 4], cover: f32, covers: [f32; 4], }
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, }
@@ -190,11 +203,21 @@ saved! {
     Ice { at: IVec3, heat: f32, until: f64, }
 }
 
+fn is_grass(name: &str) -> bool {
+    Block::named(name).is_some_and(|b| b.is_tall_grass() || b.is_grass_top())
+}
+
 impl Chunk {
     /// The name of the block that's somewhere now, unless it's as it was generated.
     pub fn block(&self, p: IVec3) -> Option<&str> {
-        let i = self.places.iter().position(|&at| at == within(p))?;
-        Some(&self.names[usize::from(self.blocks[i])])
+        let instead = self.places.iter().position(|&at| at == within(p)).map(|i| self.blocks[i]);
+        let mut left = crate::chunk::Chunk::index(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
+        let run = self.runs.iter().find(|r| {
+            let here = left < usize::from(r.1);
+            left = left.saturating_sub(r.1.into());
+            here
+        });
+        Some(&self.names[usize::from(instead.or(run.map(|r| r.0))?)])
     }
 
     pub fn set_block(&mut self, p: IVec3, name: &'static str) {
@@ -231,7 +254,18 @@ impl Save {
             // Either way, it's the same when it's loaded.
             let caught_up = self.state.caught_up.contains(pos).then_some(self.state.caught_up_at);
             let chunk = Chunk { snowed: caught_up.or(chunk.snowed), ..chunk.clone() };
-            lines.push(format!("chunk {pos:?} {chunk:?}"));
+            // Grass grows as it's loaded.
+            let grass: Vec<_> = chunk.names.iter().map(|n| is_grass(n)).collect();
+            let mut blocks: Vec<(&str, u32)> = Vec::new();
+            for &(number, count) in &chunk.runs {
+                let name = if grass[usize::from(number)] { "air" } else { &*chunk.names[usize::from(number)] };
+                match blocks.last_mut().filter(|last| last.0 == name) {
+                    Some(last) => last.1 += u32::from(count),
+                    None => blocks.push((name, count.into())),
+                }
+            }
+            let rest = Chunk { names: Vec::new(), runs: Vec::new(), ..chunk.clone() };
+            lines.push(format!("chunk {pos:?} {rest:?} {blocks:?}"));
         }
         lines.sort();
         lines

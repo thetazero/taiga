@@ -797,22 +797,6 @@ fn creak(material: Material, random: &mut Random) -> Vec<f32> {
     out
 }
 
-fn tree_falls(random: &mut Random) -> Vec<f32> {
-    // It hits the ground when the sim says a tree on level ground does.
-    let mut out = silence(2.8);
-    for _ in 0..9 {
-        let (at, frequency) = (random.between(0.0, 0.9), random.between(250.0, 600.0));
-        add(&mut out, at, &knock(random, frequency, 0.025), random.between(0.2, 0.6));
-    }
-    // It rushes down faster and faster.
-    let mut filter = Filter::new(RATE, 1800.0, 0.7);
-    let rush = each(1.5, |t| filter.split(random.next())[1] * (t / 1.4).powi(3).min(1.0) * envelope(t, 1.5, 0.1, 0.1));
-    add(&mut out, 0.0, &rush, 0.9);
-    add(&mut out, 1.4, &thump(48.0, 0.16), 1.6);
-    add(&mut out, 1.4, &crunch(random, 0.7, 160, (800.0, 6000.0), 0.006), 0.8);
-    out
-}
-
 /// A long breath of air, as leather folds up.
 fn pump(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.55);
@@ -895,8 +879,8 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        TreeFalls, Door, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp, Wings,
-        JayCall, GrouseCall, JayScream, Hoot, Scream, Song, Honk, Buzz,
+        Door, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp, Wings, JayCall,
+        GrouseCall, JayScream, Hoot, Scream, Song, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
     for m in Material::ALL {
@@ -916,7 +900,6 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Place(m) => touch(m, 0.9, random),
         Sound::PickUp(m) => pick_up(m, random),
         Sound::Creak(m) => creak(m, random),
-        Sound::TreeFalls => tree_falls(random),
         Sound::Door => door(random),
         Sound::Pump => pump(random),
         Sound::Tear => tear(random),
@@ -963,7 +946,6 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Place(_) => (0.5, 32.0),
         Sound::PickUp(_) => (0.5, 16.0),
         Sound::Creak(_) => (0.6, 32.0),
-        Sound::TreeFalls => (0.95, 80.0),
         Sound::Door => (0.4, 32.0),
         Sound::Pump => (0.35, 24.0),
         Sound::Tear => (0.6, 16.0),

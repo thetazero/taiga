@@ -200,3 +200,23 @@ fn trodden(chunks: i32) -> Sim {
     }
     sim
 }
+
+/// Even what's just as it was generated, so that it stays if generation changes.
+#[test]
+fn changed_chunks_are_saved_whole() {
+    let mut sim = common::new(3);
+    let p = sim.player.pos.floor().as_ivec3() + IVec3::Y * 5;
+    sim.world.set(p, Block::Planks);
+    let save = sim.save();
+    let saved: Vec<_> = save.chunks.values().filter(|c| c.changed).collect();
+    assert!(!saved.is_empty());
+    for chunk in saved {
+        assert!(chunk.places.is_empty(), "nothing is saved as a difference");
+        assert_eq!(chunk.runs.iter().map(|r| u32::from(r.1)).sum::<u32>(), 16 * 16 * 512);
+    }
+    let loaded = common::load(&save, 3).unwrap();
+    for d in (-5..=5).flat_map(|x| (-12..8).flat_map(move |y| (-5..=5).map(move |z| IVec3::new(x, y, z)))) {
+        let grass = |b: Option<Block>| b.filter(|b| b.is_solid());
+        assert_eq!(grass(loaded.world.at(p + d)), grass(sim.world.at(p + d)), "{d}");
+    }
+}

@@ -12,7 +12,6 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::rivers::Stretch;
 use crate::water::{Flow, Kind, PART};
-use crate::world::changed;
 use crate::{Block, Land, World};
 use glam::{IVec2, IVec3, Vec2};
 use std::cmp::Reverse;
@@ -67,8 +66,8 @@ fn passes(block: Block) -> bool {
 struct Ground {
     land: Arc<Land>,
     loaded: HashMap<ChunkPos, Arc<Chunk>>,
-    /// Of chunks that aren't.
-    changes: HashMap<ChunkPos, Arc<HashMap<IVec3, Block>>>,
+    /// Those that aren't, but are saved.
+    unloaded: HashMap<ChunkPos, Arc<Chunk>>,
     known: HashMap<ChunkPos, Known>,
 }
 
@@ -80,12 +79,12 @@ struct Known {
 
 impl Ground {
     fn known(&mut self, pos: ChunkPos) -> &Known {
-        let Self { land, loaded, changes, known } = self;
+        let Self { land, loaded, unloaded, known } = self;
         known.entry(pos).or_insert_with(|| {
-            let chunk = loaded.get(&pos).cloned().unwrap_or_else(|| {
+            let chunk = loaded.get(&pos).or_else(|| unloaded.get(&pos)).cloned().unwrap_or_else(|| {
                 let mut chunk = land.chunk(pos);
                 chunk.find_lakes();
-                Arc::new(changed(chunk, changes.get(&pos).map(|c| &**c)))
+                Arc::new(chunk)
             });
             let all = || (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
             let spaces = all().map(|(x, z)| {
@@ -913,12 +912,11 @@ impl World {
             let (send, receive) = channel();
             self.courses.job = Some(receive);
             let (land, loaded, altered) = (self.land.clone(), self.chunks.clone(), self.courses.altered.clone());
-            let unloaded = self.changes.keys().filter(|pos| !self.chunks.contains_key(pos));
-            let changes = unloaded.filter_map(|pos| Some((*pos, self.changes.shared(pos)?))).collect();
+            let unloaded = self.unloaded.clone();
             let mut old = self.courses.model.spaces.clone();
             old.extend(self.courses.left.drain());
             std::thread::spawn(move || {
-                let ground = Ground { land, loaded, changes, known: HashMap::default() };
+                let ground = Ground { land, loaded, unloaded, known: HashMap::default() };
                 // Nobody may be waiting for it anymore.
                 let _ = send.send(Builder::build(ground, &altered, old));
             });
@@ -991,11 +989,7 @@ impl World {
         ready.sort_by_key(|pos| (pos.x, pos.z));
         for pos in ready.into_iter().take(CHUNKS) {
             let Some(todo) = self.courses.todo.remove(&pos) else { continue };
-            let chunk = self.chunks.get(&pos).cloned().unwrap_or_else(|| {
-                let mut chunk = self.land.make(pos);
-                self.add_beavers_work(pos, &mut chunk);
-                Arc::new(changed(chunk, self.changes.get(&pos)))
-            });
+            let chunk = self.chunks.get(&pos).cloned().unwrap_or_else(|| self.chunk_now(pos));
             let mut made = None;
             for (s, todo) in todo {
                 if chunk.is_lake(s.x.rem_euclid(SIZE), s.z.rem_euclid(SIZE)) {

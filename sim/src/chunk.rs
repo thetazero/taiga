@@ -74,9 +74,23 @@ impl Chunk {
         &self.levels
     }
 
-    fn index(x: i32, y: i32, z: i32) -> usize {
+    pub(crate) fn index(x: i32, y: i32, z: i32) -> usize {
         debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
         ((x * SIZE + z) * HEIGHT + y) as usize
+    }
+
+    /// Where the block is that's so far into `blocks`.
+    pub(crate) fn cell(pos: ChunkPos, i: usize) -> glam::IVec3 {
+        let i = i as i32;
+        glam::IVec3::new(pos.x * SIZE + i / HEIGHT / SIZE, i % HEIGHT, pos.z * SIZE + i / HEIGHT % SIZE)
+    }
+
+    pub(crate) fn lakes(&self) -> &[u16] {
+        &self.lakes
+    }
+
+    pub(crate) fn set_lakes(&mut self, lakes: [u16; SIZE as usize]) {
+        self.lakes = lakes;
     }
 
     /// Coordinates are relative to the chunk.

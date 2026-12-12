@@ -8,7 +8,6 @@ use crate::hash::{HashMap, HashSet};
 use crate::noise::{place_hash, place_hash01};
 use crate::{Block, DAY, Land, Sim, World};
 use glam::{IVec3, Vec3};
-use std::sync::Arc;
 
 /// Trees grow this many seconds of a year: in spring and summer.
 const SEASON: f64 = AUTUMN + YEAR - SPRING;
@@ -264,7 +263,7 @@ impl World {
         grown.filter_map(|g| g.tree(&self.land)).chain(generated).filter(|t| near(t) && self.stands(t)).collect()
     }
 
-    /// Whether a block is part of a tree that grew, even though it's among the changes.
+    /// Whether a block is part of a tree that grew since the land was generated, for moving houses.
     pub(crate) fn has_grown(&self, p: IVec3, block: Block) -> bool {
         (block.is_log() || block.is_leaves())
             && self.grown_blocks.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|b| b.get(&p) == Some(&block))
@@ -331,11 +330,10 @@ impl World {
         }
     }
 
-    /// Put trees that grew in a chunk that was just generated.
-    pub(crate) fn grown_in(&mut self, pos: ChunkPos, chunk: &mut Chunk) {
-        // Moved along with a house.
-        let planted = self.changes.get(&pos).into_iter().flatten().filter(|(_, b)| b.is_sapling());
-        let planted: Vec<_> = planted.map(|(p, b)| (*p, *b)).collect();
+    /// Have the saplings in a saved chunk grow. Some may have been moved along with a house.
+    pub(crate) fn root_saplings(&mut self, pos: ChunkPos, chunk: &Chunk) {
+        let cells = chunk.blocks().iter().enumerate().filter(|(_, b)| b.is_sapling());
+        let planted: Vec<_> = cells.map(|(i, &b)| (Chunk::cell(pos, i), b)).collect();
         for (p, block) in planted {
             if self.growing_in(p.x, p.z).is_none() {
                 let ground = p - IVec3::Y;
@@ -344,6 +342,13 @@ impl World {
                 self.add_growing(Growing { ground, species, stage: Stage::Sapling, age: 0.0 });
             }
         }
+        for tree in self.grown_trees(pos) {
+            self.forage_on(&tree);
+        }
+    }
+
+    /// Put trees that grew in a chunk that was just generated.
+    pub(crate) fn grown_in(&mut self, pos: ChunkPos, chunk: &mut Chunk) {
         let inside = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == pos && (0..HEIGHT).contains(&p.y);
         let within = |v: i32| v.rem_euclid(SIZE);
         let near: Vec<_> = around(pos).filter_map(|pos| self.growing.get(&pos)).flatten().copied().collect();
@@ -524,7 +529,7 @@ impl World {
         let own = from.blocks(&self.land);
         let free = |(p, block): (&IVec3, &Block)| {
             let Some(old) = self.at(*p) else { return false };
-            let soft = old.is_plant() || old.is_thin_snow() || (old.is_leaves() && !self.is_placed(*p));
+            let soft = old.is_plant() || old.is_thin_snow() || old.is_leaves();
             p.y < HEIGHT && (!block.is_log() || old == Block::Air || soft || own.contains_key(p))
         };
         let full = |t: &Tree| t.species.sapling().is_some() && t.height > 3;
@@ -539,9 +544,7 @@ impl World {
         // Not the leaves of those around it.
         let others: HashSet<_> =
             self.trees_around(x, z, 2 * TREE_CELL).iter().flat_map(|t| blocks_of(seed, t).into_keys()).collect();
-        let is_own = |world: &World, p: &IVec3, block: &Block| {
-            world.at(*p) == Some(*block) && !world.is_placed(*p) && !others.contains(p)
-        };
+        let is_own = |world: &World, p: &IVec3, block: &Block| world.at(*p) == Some(*block) && !others.contains(p);
         let own: Vec<_> = old.iter().filter(|(p, b)| is_own(self, p, b)).map(|(p, _)| *p).collect();
         self.add_growing(to);
         for &p in own.iter().filter(|p| !new.contains_key(p)) {
@@ -562,7 +565,7 @@ impl World {
         }
     }
 
-    /// Change a block because a tree grew. It's only saved where something else was changed before.
+    /// Change a block because a tree grew. Chunks aren't saved because of it.
     fn grow_block(&mut self, p: IVec3, block: Block) {
         let Some(old) = self.at(p) else { return };
         self.notches.remove(&p);
@@ -571,13 +574,7 @@ impl World {
             _ if !block.stands_in_snow() => self.bury(p, 0),
             _ => {}
         }
-        let pos = ChunkPos::of_block(p.x, p.z);
-        if let Some(saved) = self.changes.get_mut(&pos).and_then(|c| c.get_mut(&p)) {
-            *saved = block;
-        }
-        if let Some(chunk) = self.chunks.get_mut(&pos) {
-            Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
-        }
+        self.put(p, block);
         self.log_change(p, old.lit_differently(block));
         self.unsettle(p);
         self.drop_grass_top(p);
@@ -605,10 +602,8 @@ impl Sim {
         let mut trees = self.world.trees_around(x, z, reach);
         trees.extend(self.world.tree_in(x, z).filter(|t| self.world.stands(t)));
         for tree in trees.iter().filter(|t| (t.x - x).pow(2) + (t.z - z).pow(2) <= reach * reach) {
-            self.fell(tree);
+            self.world.take_away(tree);
         }
-        self.falling_trees.clear();
-        self.noises.clear();
     }
 
     /// Have a tree of that kind grow here at once, for screenshots and tests. Returns whether it has room.

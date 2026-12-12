@@ -1,5 +1,6 @@
 //! Sleeping in a bed. The game only goes by faster meanwhile: everything in it still happens.
 
+use crate::chunk::SIZE;
 use crate::{Block, ChunkPos, Input, Player, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 
@@ -100,11 +101,12 @@ impl Sim {
     pub fn bed(&self) -> Option<IVec3> {
         // It may be too far away to be loaded.
         let is_head = |p: &IVec3| {
-            let changes = self.world.changes.get(&ChunkPos::of_block(p.x, p.z));
-            changes.and_then(|c| c.get(p)?.bed()).is_some_and(|b| b.is_head)
+            let chunk = self.world.known_chunk(ChunkPos::of_block(p.x, p.z));
+            let block = chunk.map(|c| c.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)));
+            block.and_then(Block::bed).is_some_and(|b| b.is_head)
         };
         let here = self.player.pos.floor().as_ivec3().as_i64vec3();
-        let others = self.world.changes().map(|(p, _)| p).filter(is_head);
+        let others = self.world.saved_blocks().filter(|(_, b)| b.bed().is_some()).map(|(p, _)| p).filter(is_head);
         let nearest = || others.min_by_key(|p| p.as_i64vec3().distance_squared(here));
         self.bed.filter(is_head).or_else(nearest)
     }

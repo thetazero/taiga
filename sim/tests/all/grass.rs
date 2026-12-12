@@ -141,7 +141,7 @@ fn does_not_grow_under_a_roof() {
     // Nothing holds the roof up.
     sim.collapses = false;
     let p = tallest(&sim);
-    sim.world.set(p + IVec3::Y * 4, Block::SpruceLeaves);
+    sim.world.set(p + IVec3::Y * 4, Block::Planks);
     age(&mut sim, 0.1);
     assert_eq!(stage(&sim, p), 0);
 }

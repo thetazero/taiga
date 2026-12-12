@@ -74,7 +74,7 @@ fn house(sim: &mut Sim, feet: IVec3, roof: Block, floor: Block) -> IVec3 {
         for z in -3i32..=3 {
             sim.world.set(feet + IVec3::new(x, -1, z), floor);
             // A greenhouse is low, to keep warm.
-            let top = if roof.is_leaves() { 2 } else { 6 - x.abs() };
+            let top = if roof == Block::Window { 2 } else { 6 - x.abs() };
             for y in 0..top {
                 if x.abs() == 3 || z.abs() == 3 {
                     sim.world.set(feet + IVec3::new(x, y, z), Block::SpruceLog);
@@ -85,7 +85,7 @@ fn house(sim: &mut Sim, feet: IVec3, roof: Block, floor: Block) -> IVec3 {
     }
     let fire = feet + IVec3::new(0, 0, -2);
     // A hole for the smoke.
-    sim.world.set(fire + IVec3::Y * if roof.is_leaves() { 2 } else { 6 }, Block::Air);
+    sim.world.set(fire + IVec3::Y * if roof == Block::Window { 2 } else { 6 }, Block::Air);
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 900.0);
     fire
@@ -214,8 +214,8 @@ fn barley_freezes_outdoors_but_not_in_a_greenhouse() {
     let (mut sim, feet) = flat(WINTER + DAY);
     // The ground freezes.
     run(&mut sim, 31.0);
-    let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
-    // Leaves keep in less than logs.
+    let fire = house(&mut sim, feet, Block::Window, Block::Soil);
+    // Windows keep in less than logs.
     let second = fire + IVec3::X;
     sim.world.set(second, Block::LitCampfire);
     sim.fires.insert(second, 900.0);
@@ -249,7 +249,7 @@ const THAWS: f32 = 400.0;
 fn greenhouse() -> (Sim, IVec3) {
     let (mut sim, feet) = flat(WINTER + DAY);
     run(&mut sim, 31.0);
-    let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
+    let fire = house(&mut sim, feet, Block::Window, Block::Soil);
     let fires = [fire, fire + IVec3::X];
     sim.world.set(fires[1], Block::LitCampfire);
     for f in fires {

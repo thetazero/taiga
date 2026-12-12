@@ -67,20 +67,33 @@ struct Survey {
     springs: Vec<(IVec3, Block)>,
 }
 
-/// Whether a block shows from afar as land, or as something built.
-fn shows(block: Block, is_placed: impl Fn() -> bool) -> bool {
-    let passing = block.is_snow() || block.is_ice() || block.is_dug_out();
-    let beavers = matches!(block, Block::Lodge | Block::Branches | Block::Stump);
-    block.is_solid() && !passing && !beavers && (!(block.is_leaves() || block.is_log()) || is_placed())
+/// Whether a block shows from afar as land, or as something that stands on it.
+fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
+    let block = chunk.get(x, y, z);
+    let passing = |b: Block| b.is_snow() || b.is_ice() || b.is_dug_out() || b.is_leaves();
+    let beavers = |b: Block| matches!(b, Block::Lodge | Block::Branches | Block::Stump);
+    let stays = |b: Block| b.is_solid() && !passing(b) && !beavers(b);
+    if !block.is_log() {
+        return stays(block);
+    }
+    // Trunks stand alone, and so do logs that lie in the forest. Trees are known separately.
+    let lies = block.axis() != IVec3::Y && y > 0 && chunk.get(x, y - 1, z).is_ground();
+    !lies
+        && !is_tree
+        && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+            let (x, z) = (x + dx, z + dz);
+            let inside = (0..SIZE).contains(&x) && (0..SIZE).contains(&z);
+            inside && stays(chunk.get(x, y, z)) && !chunk.get(x, y, z).is_ground()
+        })
 }
 
 impl Survey {
-    fn columns(chunk: &Chunk, is_placed: impl Fn(i32, i32, i32) -> bool) -> Vec<Column> {
+    fn columns(chunk: &Chunk, is_tree: impl Fn(i32, i32) -> bool) -> Vec<Column> {
         let all = (0..SIZE * SIZE).map(|i| (i / SIZE, i % SIZE));
         all.map(|(x, z)| {
             let column = chunk.column(x, z);
             let under_sky = chunk.under_sky(x, z);
-            let shown = |y: &i32| shows(under_sky[*y as usize], || is_placed(x, *y, z));
+            let shown = |y: &i32| under_sky[*y as usize] != Block::Air && shows(chunk, x, *y, z, is_tree(x, z));
             let y = (0..under_sky.len() as i32).rev().find(shown).unwrap_or(0);
             // A bed that ran dry isn't wet, whatever it was.
             let dry = !under_sky.iter().skip(y as usize + 1).any(|b| b.is_wet());
@@ -92,7 +105,7 @@ impl Survey {
 
     /// Of a chunk as it was generated.
     fn new(pos: ChunkPos, chunk: &Chunk) -> Self {
-        let columns = Self::columns(chunk, |_, _, _| false);
+        let columns = Self::columns(chunk, |_, _| true);
         let (mut trees, mut springs) = (Vec::new(), Vec::new());
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         for (i, column) in (0..).zip(&columns) {
@@ -110,16 +123,20 @@ impl Survey {
     }
 
     /// Of the same chunk after it changed.
-    fn changed(&self, chunk: &Chunk, grown: Vec<Tree>, is_placed: impl Fn(i32, i32, i32) -> bool) -> Self {
-        let mut columns = Self::columns(chunk, is_placed);
+    fn changed(&self, chunk: &Chunk, grown: Vec<Tree>) -> Self {
+        let stands = |t: &Tree| {
+            let column = chunk.column(t.x.rem_euclid(SIZE), t.z.rem_euclid(SIZE));
+            t.trunk().all(|p| column.get(p.y as usize) == Some(&t.species.log()))
+        };
+        let trees: Vec<_> = self.trees.iter().map(|(t, _)| (*t, stands(t))).collect();
+        let is_tree = |x: i32, z: i32| {
+            let here = |t: &Tree| (t.x.rem_euclid(SIZE), t.z.rem_euclid(SIZE)) == (x, z);
+            trees.iter().any(|(t, stands)| *stands && here(t)) || grown.iter().any(here)
+        };
+        let mut columns = Self::columns(chunk, is_tree);
         for (now, was) in columns.iter_mut().zip(&self.columns) {
             now.lowest = now.lowest.min(was.lowest);
         }
-        let stands = |t: &Tree| {
-            let column = chunk.column(t.x.rem_euclid(SIZE), t.z.rem_euclid(SIZE));
-            (t.y + 1..=t.y + t.height).any(|y| column.get(y as usize) == Some(&t.species.log()))
-        };
-        let trees = self.trees.iter().map(|(t, _)| (*t, stands(t))).collect();
         Self { columns, trees, grown, springs: self.springs.clone() }
     }
 
@@ -406,17 +423,11 @@ impl Land {
     }
 
     /// A chunk has changed, and is like this now, with these trees that grew.
-    pub(crate) fn resurvey(
-        &self,
-        pos: ChunkPos,
-        chunk: &Chunk,
-        grown: Vec<Tree>,
-        is_placed: impl Fn(i32, i32, i32) -> bool,
-    ) {
+    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, grown: Vec<Tree>) {
         let Some(before) = self.survey(pos) else { return };
         let laps = laps(pos.x * SIZE, pos.z * SIZE);
         let grown = grown.into_iter().map(|t| t.moved(-laps)).collect();
-        let now = before.changed(chunk, grown, is_placed);
+        let now = before.changed(chunk, grown);
         if now != *before {
             let kept = &mut *self.kept.write().unwrap();
             kept.surveys.insert(wrap_chunk(pos), Arc::new(now));
@@ -682,7 +693,7 @@ mod tests {
         let tree = trees.find(|t| t.species == Species::Spruce).expect("there's one");
         let cell = (tree.x.div_euclid(TREE_CELL), tree.z.div_euclid(TREE_CELL));
         let land = sim.world.land.clone();
-        sim.fell(&tree);
+        sim.world.take_away(&tree);
         sim.world.survey(usize::MAX);
         assert_eq!(land.tree(cell.0, cell.1), None);
         assert!(land.edits(0).contains(&ChunkPos::of_block(tree.x, tree.z)));

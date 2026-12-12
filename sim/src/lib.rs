@@ -57,6 +57,7 @@ mod senses;
 pub mod shape;
 pub mod sleds;
 mod sleep;
+mod slides;
 pub mod snow;
 pub mod sound;
 mod spear;
@@ -81,7 +82,7 @@ pub use chunk::{Chunk, ChunkPos};
 pub use climate::{Season, Weather};
 pub use crops::Crop;
 pub use drops::Drop;
-pub use felled::{FallingTree, Notch};
+pub use felled::Notch;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
@@ -163,8 +164,6 @@ pub struct Sim {
     paddled: f32,
     /// Items lying in the world.
     pub drops: Vec<Drop>,
-    /// Trees that were felled and aren't items yet.
-    pub falling_trees: Vec<FallingTree>,
     /// Blocks that nothing held up anymore, until they land.
     pub falling_blocks: Vec<FallingBlock>,
     /// What's overloaded.
@@ -242,7 +241,6 @@ impl Sim {
             boats: Vec::new(),
             paddled: 0.0,
             drops: Vec::new(),
-            falling_trees: Vec::new(),
             falling_blocks: Vec::new(),
             creaks: Vec::new(),
             last_fall: None,
@@ -320,7 +318,6 @@ impl Sim {
         self.tick_fishing();
         self.tick_animals(input);
         self.tick_bees();
-        self.tick_falling_trees();
         let crushed = self.tick_structures();
         self.tick_drops();
         self.burn();
@@ -417,7 +414,6 @@ impl Sim {
         self.line.iter_mut().for_each(Line::hold_still);
         self.boats.iter_mut().for_each(Boat::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
-        self.falling_trees.iter_mut().for_each(FallingTree::hold_still);
         self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
     }
 
