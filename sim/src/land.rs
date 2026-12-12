@@ -475,8 +475,7 @@ impl Land {
     pub(crate) fn news(&self, told: &mut LandTold, most: usize) -> LandNews {
         let kept = self.kept.read().unwrap();
         let made = kept.made[told.made..].iter().take(most);
-        let made: Vec<_> =
-            made.map(|pos| (*pos, kept.chunks[pos].clone(), kept.surveys.get(pos).cloned())).collect();
+        let made: Vec<_> = made.map(|pos| (*pos, kept.chunks[pos].clone(), kept.surveys.get(pos).cloned())).collect();
         let edited = kept.edits[told.edits..].iter().take(most);
         let edited: Vec<_> = edited.map(|pos| (*pos, kept.surveys[&wrap_chunk(*pos)].clone())).collect();
         (told.made, told.edits) = (told.made + made.len(), told.edits + edited.len());

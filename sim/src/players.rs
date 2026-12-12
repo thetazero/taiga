@@ -145,7 +145,16 @@ impl Look {
     fn of(someone: Someone) -> Self {
         let Someone { id, player, inventory, hands, line, sleep, is_up, is_dead, .. } = someone;
         let (player, hands, inventory) = (player.clone(), hands.clone(), inventory.shown());
-        Self { id, player, hands, inventory, line: line.cloned(), sleep: sleep.cloned(), is_dead, won: !is_up && !is_dead }
+        Self {
+            id,
+            player,
+            hands,
+            inventory,
+            line: line.cloned(),
+            sleep: sleep.cloned(),
+            is_dead,
+            won: !is_up && !is_dead,
+        }
     }
 
     /// Someone of whom no more than this is known.
@@ -247,7 +256,7 @@ impl Sim {
     }
 
     /// Do something as if it were someone's turn. None if they aren't here.
-    pub(crate) fn as_player<T>(&mut self, id: PlayerId, what: impl FnOnce(&mut Self) -> T) -> Option<T> {
+    pub fn as_player<T>(&mut self, id: PlayerId, what: impl FnOnce(&mut Self) -> T) -> Option<T> {
         if self.id == id {
             return Some(what(self));
         }
@@ -268,7 +277,7 @@ impl Sim {
     }
 
     /// Someone comes: back to where they left, or for the first time, near the one whose world it is.
-    pub(crate) fn join(&mut self, id: PlayerId) {
+    pub fn join(&mut self, id: PlayerId) {
         if self.someone(id).is_some() {
             return;
         }

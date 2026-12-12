@@ -20,6 +20,7 @@ mod flames;
 #[cfg(test)]
 mod flicker;
 mod flow;
+mod friends;
 mod globe;
 mod hand;
 mod house;
@@ -50,7 +51,7 @@ const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--hud play|inventory|map|pause|menu|new|load|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--size WIDTH,HEIGHT] [--animals KIND,X,Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--hud play|inventory|map|pause|menu|new|load|join|open|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--size WIDTH,HEIGHT] [--animals KIND,X,Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--friends X,Z,YAW,PITCH,stand|walk|dig|use[,ITEM...];...]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
        (writes every sound to a file)

@@ -2,7 +2,7 @@
 
 use crate::light::Level;
 use crate::mesh::{FACES, Lit, Vertex, add_box};
-use crate::{hand, textures};
+use crate::{friends, hand, textures};
 use glam::{IVec3, Vec3};
 use std::cmp::Reverse;
 use taiga_sim::heat::lets_air_by;
@@ -61,6 +61,9 @@ pub fn paint(sim: &Sim, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
             let tip = p.as_vec3() + foot + turn * Vec3::Y * shape::TORCH_TIP;
             flames.push(Flame::of_torch(tip, placed.flame(), TORCH_SIZE, false));
         }
+    }
+    for (tip, high) in friends::torch_tips(sim, t).filter(|(tip, _)| tip.distance(eye) < SEEN) {
+        flames.push(Flame::of_torch(tip, high, TORCH_SIZE * hand::TORCH_SCALE, false));
     }
     // Farthest first, so that nearer ones go on top.
     flames.sort_by_key(|f| Reverse((f.corner.distance_squared(eye) * 16.0) as i32));

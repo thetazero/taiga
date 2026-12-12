@@ -312,7 +312,10 @@ fn they_lean_to_where_the_player_stands_but_dont_tip() {
         sim.player.pos = sim.boats[0].place(Vec3::new(x, 0.3, 0.0));
         sim.player.velocity = Vec3::ZERO;
         wait(&mut sim, 3.0);
-        assert!(sim.player.on_ground && !sim.heat.here.in_water && sim.boats[0].water == 0.0, "{widths:?}, {x}, {logs}");
+        assert!(
+            sim.player.on_ground && !sim.heat.here.in_water && sim.boats[0].water == 0.0,
+            "{widths:?}, {x}, {logs}"
+        );
         sim.boats[0].lean.x
     };
     let canoe = [1; 5];

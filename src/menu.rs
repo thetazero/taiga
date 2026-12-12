@@ -13,6 +13,8 @@ pub enum Page {
     /// Where a seed is picked, by looking at its world.
     New,
     Load,
+    /// Where a friend's address is typed.
+    Join,
     /// Opened from the pause menu, or else from the main one.
     Settings {
         paused: bool,
@@ -37,6 +39,14 @@ pub enum Action {
     /// Start a world of this seed.
     Create(u32),
     Load(PathBuf),
+    /// Nothing at once: it's where the address is typed.
+    Address,
+    /// Play in the world of whoever's at that address.
+    Join,
+    /// Let friends join this world.
+    Open,
+    /// Nothing: it only tells the address.
+    Opened,
     Resume,
     /// Save, and go to the main menu.
     Leave,
@@ -55,6 +65,16 @@ pub struct Menu {
     selected: usize,
     /// How many worlds are scrolled past.
     scrolled: usize,
+    /// Of the friend to join.
+    pub address: String,
+    /// Whether that's being done.
+    pub is_joining: bool,
+    /// Whether the world that's played is a friend's.
+    pub is_guest: bool,
+    /// Whether the player is alone there, so that the game is paused.
+    pub is_alone: bool,
+    /// The address that friends can join this world at, if they can.
+    pub opened: Option<String>,
     /// What went wrong, if something did.
     pub error: Option<String>,
 }
@@ -96,16 +116,38 @@ const CONTROLS_ROW: f32 = 14.0;
 const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many worlds are shown at once.
 const MAX_WORLDS: usize = 8;
-/// Which button creates a new world.
+/// Which button creates a new world, and which joins a friend's.
 const CREATE: usize = 2;
+const JOIN: usize = 1;
+/// How long an address can be, and how much of its end is shown.
+const ADDRESS: usize = 100;
+const ADDRESS_SHOWN: usize = 22;
 
 impl Menu {
     pub fn new(page: Page, settings: Settings) -> Self {
         let worlds = if page == Page::Load { worlds::list(Path::new(worlds::FOLDER)) } else { Vec::new() };
         let globe = (page == Page::New).then(|| Globe::new(worlds::new_seed()));
         // Creating a world doesn't take picking a seed.
-        let selected = if page == Page::New { CREATE } else { 0 };
-        Self { page, worlds, globe, settings, dragged: None, selected, scrolled: 0, error: None }
+        let selected = match page {
+            Page::New => CREATE,
+            Page::Join => JOIN,
+            _ => 0,
+        };
+        Self {
+            page,
+            worlds,
+            globe,
+            settings,
+            dragged: None,
+            selected,
+            scrolled: 0,
+            address: String::new(),
+            is_joining: false,
+            is_guest: false,
+            is_alone: true,
+            opened: None,
+            error: None,
+        }
     }
 
     pub fn page(&self) -> Page {
@@ -118,6 +160,7 @@ impl Menu {
             Page::Main => vec![
                 button("New world", Action::Show(Page::New)),
                 button("Load world", Action::Show(Page::Load)),
+                button("Join a friend", Action::Show(Page::Join)),
                 button("Controls", Action::Show(Page::Controls { paused: false })),
                 button("Settings", Action::Show(Page::Settings { paused: false })),
                 button("Quit", Action::Quit),
@@ -140,6 +183,15 @@ impl Menu {
                 let back = button("Back", Action::Show(Page::Main));
                 self.worlds.iter().map(world).chain([back]).collect()
             }
+            Page::Join => {
+                let letters = self.address.chars().count();
+                let address = self.address.chars().skip(letters.saturating_sub(ADDRESS_SHOWN)).collect();
+                vec![
+                    Button { label: "Address".into(), note: address, action: Action::Address },
+                    button(if self.is_joining { "Joining..." } else { "Join" }, Action::Join),
+                    button("Back", Action::Show(Page::Main)),
+                ]
+            }
             Page::Settings { paused } => {
                 let slider = |s: Setting| Button {
                     label: s.name().into(),
@@ -150,12 +202,25 @@ impl Menu {
                 Setting::ALL.into_iter().map(slider).chain([back]).collect()
             }
             Page::Controls { paused } => vec![button("Back", Action::Show(Self::before_settings(paused)))],
-            Page::Paused => vec![
-                button("Keep playing", Action::Resume),
-                button("Controls", Action::Show(Page::Controls { paused: true })),
-                button("Settings", Action::Show(Page::Settings { paused: true })),
-                button("Save and go to main menu", Action::Leave),
-            ],
+            Page::Paused => {
+                let friends = match &self.opened {
+                    Some(address) => {
+                        Button { label: "Friends join at".into(), note: address.clone(), action: Action::Opened }
+                    }
+                    None => button("Let friends join", Action::Open),
+                };
+                let leave = if self.is_guest { "Go to main menu" } else { "Save and go to main menu" };
+                let mut buttons = vec![
+                    button("Keep playing", Action::Resume),
+                    friends,
+                    button("Controls", Action::Show(Page::Controls { paused: true })),
+                    button("Settings", Action::Show(Page::Settings { paused: true })),
+                    button(leave, Action::Leave),
+                ];
+                // That's up to whose world it is.
+                buttons.retain(|b| !self.is_guest || b.action != Action::Open);
+                buttons
+            }
         }
     }
 
@@ -167,7 +232,7 @@ impl Menu {
     pub fn back(&self) -> Option<Action> {
         match self.page {
             Page::Main => None,
-            Page::New | Page::Load => Some(Action::Show(Page::Main)),
+            Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
             Page::Settings { paused } | Page::Controls { paused } => Some(Action::Show(Self::before_settings(paused))),
             Page::Paused => Some(Action::Resume),
         }
@@ -210,8 +275,20 @@ impl Menu {
         }
     }
 
-    /// Type in the seed, if there is one. Returns whether that can be typed.
+    /// Type in the seed or the address, if there is one. Returns whether that can be typed.
     pub fn type_in(&mut self, text: &str) -> bool {
+        if self.page == Page::Join {
+            let fits = |c: char| c.is_ascii_alphanumeric() || ".:-[]%_".contains(c);
+            if text.is_empty() || !text.chars().all(fits) {
+                return false;
+            }
+            if !self.is_joining && self.address.len() + text.len() <= ADDRESS {
+                self.address += text;
+                // That's what Enter is for now.
+                self.selected = JOIN;
+            }
+            return true;
+        }
         let Some(globe) = &mut self.globe else { return false };
         let digits: Vec<_> = text.chars().map(|c| c.to_digit(10)).collect();
         for &digit in digits.iter().flatten() {
@@ -222,8 +299,14 @@ impl Menu {
         !digits.is_empty() && digits.iter().all(Option::is_some)
     }
 
-    /// Returns whether there's a seed to erase from.
+    /// Returns whether there's something to erase from.
     pub fn erase(&mut self) -> bool {
+        if self.page == Page::Join {
+            if !self.is_joining {
+                self.address.pop();
+            }
+            return true;
+        }
         self.globe.as_mut().map(Globe::erase_digit).is_some()
     }
 
@@ -312,9 +395,11 @@ impl Menu {
             Page::Main => ("TAIGA", 6.0),
             Page::New => ("New world", 2.0),
             Page::Load => ("Load world", 2.0),
+            Page::Join => ("Join a friend", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
-            Page::Paused => ("Paused", 2.0),
+            Page::Paused if self.is_alone => ("Paused", 2.0),
+            Page::Paused => ("Not paused", 2.0),
         };
         let x = ((size.x - title.len() as f32 * LETTER * letter) / 2.0).round();
         let y = if self.page == Page::New { 10.0 } else { top - 24.0 - LETTER * letter };
@@ -338,13 +423,14 @@ impl Menu {
             } else {
                 false
             };
-            let is_seed = *action == Action::Seed;
-            if is_seed {
+            let is_typed = [Action::Seed, Action::Address].contains(action);
+            let is_told = *action == Action::Opened;
+            if is_typed {
                 // Where typing goes.
                 ui.rect(p.x + WIDTH - 9.0, p.y + 6.0, 1.0, LETTER + 2.0, WHITE);
             }
-            // Worlds, sliders and the seed are a list; the rest are in the middle.
-            let indent = if i < self.worlds.len() || is_slider || is_seed {
+            // Worlds, sliders and the like are a list; the rest are in the middle.
+            let indent = if i < self.worlds.len() || is_slider || is_typed || is_told {
                 10.0
             } else {
                 (WIDTH - label.len() as f32 * LETTER) / 2.0
@@ -355,7 +441,7 @@ impl Menu {
                 p.x + WIDTH - 10.0 - note.len() as f32 * LETTER,
                 y,
                 note,
-                if is_slider || is_seed { WHITE } else { GRAY },
+                if is_slider || is_typed || is_told { WHITE } else { GRAY },
             );
         }
         if self.worlds.len() > MAX_WORLDS {
@@ -469,6 +555,31 @@ mod tests {
         menu.erase();
         menu.type_in("5");
         assert_eq!(menu.selected(), Action::Create(499_999_995));
+    }
+
+    #[test]
+    fn an_address_is_typed() {
+        let mut menu = Menu::new(Page::Join, Settings::default());
+        // Also letters that move through other pages.
+        assert!("wasd.example:24543".chars().all(|c| menu.type_in(&c.to_string())) && !menu.type_in(" "));
+        assert!(menu.erase());
+        assert_eq!((menu.address.as_str(), menu.selected()), ("wasd.example:2454", Action::Join));
+        assert_eq!(menu.back(), Some(Action::Show(Page::Main)));
+        // It's not changed while that's where the player is going.
+        menu.is_joining = true;
+        assert!(menu.type_in("3") && menu.erase());
+        assert_eq!(menu.address, "wasd.example:2454");
+    }
+
+    #[test]
+    fn only_whose_world_it_is_lets_friends_in() {
+        let mut menu = Menu::new(Page::Paused, Settings::default());
+        let has = |menu: &Menu, action| menu.buttons().iter().any(|b| b.action == action);
+        assert!(has(&menu, Action::Open));
+        menu.opened = Some("192.168.1.5".into());
+        assert!(has(&menu, Action::Opened) && !has(&menu, Action::Open));
+        (menu.opened, menu.is_guest) = (None, true);
+        assert!(!has(&menu, Action::Open) && has(&menu, Action::Leave));
     }
 
     #[test]

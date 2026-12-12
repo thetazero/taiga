@@ -58,7 +58,7 @@ impl World {
 
 impl Inventory {
     /// How high the flame of a torch that's in hand is, 0 to 1.
-    pub(crate) fn flame(&self) -> f32 {
+    pub fn flame(&self) -> f32 {
         if self.holds(LIT_TORCH) { flame((TORCH_LASTS - self.uses(LIT_TORCH)) as f32) } else { 0.0 }
     }
 }

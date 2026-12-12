@@ -1457,12 +1457,7 @@ impl Sim {
     }
 
     /// Whom a predator is after, of some prey and `others`, of whom it's after players: the closest that it notices.
-    fn quarry_of(
-        &self,
-        hunter: &mut Animal,
-        prey: &[(usize, Vec3)],
-        others: &[Creature],
-    ) -> Option<(Quarry, Vec3)> {
+    fn quarry_of(&self, hunter: &mut Animal, prey: &[(usize, Vec3)], others: &[Creature]) -> Option<(Quarry, Vec3)> {
         let players = others.iter().filter_map(|c| Some((c.as_player()?, c)));
         let noticed = players.filter(|(_, c)| self.notices(hunter, c.seen_at, c.noise));
         let noticed = noticed.map(|(id, c)| (Quarry::Player(id), c.seen_at, c.seen_at.distance(hunter.middle())));

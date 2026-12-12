@@ -75,6 +75,9 @@ pub enum Start {
     Load(PathBuf),
 }
 
+/// How long to wait for a server elsewhere to say that it has heard everything.
+const PATIENCE: Duration = Duration::from_secs(3);
+
 /// How a client reaches its server. Once it's dropped, the server is done with it, and if it's here, altogether, after what
 /// it's still saving.
 pub(crate) struct Link {
@@ -150,6 +153,18 @@ impl Link {
         }
     }
 
+    /// The same, but not for long if it's from elsewhere.
+    pub fn wait_a_bit(&mut self) -> Option<News> {
+        if self.is_far() { self.news.recv_timeout(PATIENCE).ok() } else { self.wait() }
+    }
+
+    /// Be done with a server elsewhere. What it was told last still gets there.
+    pub fn hang_up(&mut self) {
+        if self.is_far() {
+            (self.to, self.is_lost) = (None, true);
+        }
+    }
+
     /// The server here is gone, so go down with it.
     fn fail(&mut self) -> ! {
         match self.thread.take().map(JoinHandle::join) {
@@ -172,9 +187,9 @@ impl Link {
 impl Drop for Link {
     /// Lets it finish, so that the world can be opened again.
     fn drop(&mut self) {
-        if let Some(To::Here(to)) = self.to.take() {
-            let _ = to.send(Heard::Gone(HERE));
-        }
+        let Some(To::Here(to)) = self.to.take() else { return };
+        let _ = to.send(Heard::Gone(HERE));
+        drop(to);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

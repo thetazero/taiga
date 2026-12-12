@@ -8,6 +8,7 @@ use crate::far::{self, Far};
 use crate::flakes;
 use crate::flames;
 use crate::flow::{self, Flow};
+use crate::friends;
 use crate::globe;
 use crate::hud;
 use crate::light::{self, Lights};
@@ -111,8 +112,8 @@ pub struct Camera {
     /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
     pub in_smoke: f32,
     pub firelight: f32,
-    /// How bright the torch in the player's hand is, 0 to 1.
-    pub torch: f32,
+    /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
+    pub torches: [Vec4; friends::TORCHES],
     pub animals: Vec<Vertex>,
     /// What's in crates, and lying around, and sparks, and trees that are falling.
     pub items: Vec<Vertex>,
@@ -162,13 +163,14 @@ impl Camera {
             smoke: smoke::paint(sim, lights, eye, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
-            torch: if playing { sim.held_flame() } else { 0.0 },
-            animals: animals::paint(sim, lights, t),
+            torches: friends::torches(sim, eye, playing, t),
+            animals: [animals::paint(sim, lights, t), friends::paint(sim, lights, eye, t)].concat(),
             items: [
                 crates::paint(sim, lights, eye),
                 drops::paint(sim, lights, eye, t),
                 sleds::paint(sim, lights, eye, t),
                 if playing { fishing::paint(sim, lights, eye, wider, t) } else { Vec::new() },
+                friends::lines(sim, lights, t),
                 boats::paint(sim, lights, eye, t),
                 flames::sparks(sim, eye, t),
                 falling::paint(sim, lights, eye, t),
@@ -264,8 +266,7 @@ struct Globals {
     thermal: [i32; 4],
     /// The temperature outdoors, and the height above which it gets colder.
     outdoor_heat: Vec4,
-    /// How bright the torch in the player's hand is.
-    torch: Vec4,
+    torches: [Vec4; friends::TORCHES],
     /// Which way the sun is, and how strong a sunrise or sunset is.
     sun: Vec4,
     /// Which way the moon is, and how well stars are seen.
@@ -699,7 +700,7 @@ impl Renderer {
                 self.thermal.center.extend(self.thermal.on.into()).to_array()
             },
             outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
-            torch: Vec4::new(camera.torch, 0.0, 0.0, 0.0),
+            torches: camera.torches,
             sun: camera.sky.sun.extend(camera.sky.glow_strength),
             moon: camera.sky.moon.extend(camera.sky.stars),
             pole: sky::pole().extend(camera.sky.turn),

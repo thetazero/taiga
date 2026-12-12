@@ -247,9 +247,9 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::players::Crowd;
     use crate::climate::{AUTUMN, WINTER};
     use crate::ecology::Ecology;
+    use crate::players::Crowd;
     use crate::{Input, generate};
 
     /// The mouth of a river that's wide enough.

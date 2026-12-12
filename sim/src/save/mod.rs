@@ -26,9 +26,7 @@ use crate::ice::{self, Melting};
 use crate::saplings::{self, Stage};
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
-use crate::{
-    Block, ChunkPos, Inventory, Item, Land, Line, OWNER, Person, Player, PlayerId, Sim, World, felled, young,
-};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, OWNER, Person, Player, PlayerId, Sim, World, felled, young};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;

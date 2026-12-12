@@ -1,10 +1,13 @@
 //! What the player can set in the menu. It's the same for all worlds.
 
 use crate::far;
+use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::Path;
+use taiga_sim::{OWNER, PlayerId};
 
 pub const FILE: &str = "settings.txt";
+pub const FRIENDS_FILE: &str = "friends.txt";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Setting {
@@ -132,9 +135,46 @@ impl Settings {
     }
 }
 
+/// Who the player is in friends' worlds, and which they were in last.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Friends {
+    /// Their things there are found by this, so nobody else may have the same.
+    pub player: PlayerId,
+    pub address: String,
+}
+
+impl Friends {
+    /// Someone new, if there's no file.
+    pub fn load(file: &Path) -> Self {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        let find = |name: &str| text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(": "));
+        let player = find("Player").and_then(|id| u64::from_str_radix(id.trim(), 16).ok()).map(PlayerId);
+        let new = || PlayerId(RandomState::new().hash_one(0).max(1));
+        Self {
+            player: player.filter(|id| *id != OWNER).unwrap_or_else(new),
+            address: find("Address").unwrap_or_default().trim().into(),
+        }
+    }
+
+    pub fn save(&self, file: &Path) -> io::Result<()> {
+        std::fs::write(file, format!("Player: {:016x}\nAddress: {}\n", self.player.0, self.address))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn friends_know_the_player_again() {
+        let file = std::env::temp_dir().join(format!("taiga-friends-{}.txt", std::process::id()));
+        let mut friends = Friends::load(&file);
+        assert!(friends.player != OWNER && friends.player != Friends::load(&file).player);
+        friends.address = "192.168.1.5".into();
+        friends.save(&file).unwrap();
+        assert_eq!(Friends::load(&file), friends);
+        std::fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn they_are_kept() {

@@ -15,8 +15,8 @@ const BURIED: u8 = 4;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sleep {
     /// The head of the bed, and which way that is from its foot.
-    pub(crate) head: IVec3,
-    way: IVec3,
+    pub head: IVec3,
+    pub way: IVec3,
     /// How long they've slept, in seconds.
     pub time: f32,
     /// Whether the keys that get them up are still down from before.

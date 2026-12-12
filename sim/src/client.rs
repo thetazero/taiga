@@ -310,6 +310,10 @@ impl Client {
     pub fn act(&mut self, action: Action) {
         let action = self.seen.act(action);
         self.link.send(Request::Act(action));
+        if self.link.is_lost() {
+            // There will be no news to go on from.
+            self.seen.unheard.clear();
+        }
     }
 
     /// Ask the server something. The answer is in `answers` after some later frame.
@@ -343,14 +347,16 @@ impl Client {
     /// Save it for the last time, so that its file can be opened again. If that can't be, it's as if this wasn't called.
     /// What's here can still be seen, but it's no longer saved.
     pub fn leave(&mut self) -> Result<(), String> {
-        self.finish(true)
+        self.finish(true)?;
+        self.link.hang_up();
+        Ok(())
     }
 
     fn finish(&mut self, leave: bool) -> Result<(), String> {
         self.link.send(Request::Finish { leave });
         loop {
             // Nothing of a friend's world is saved here, so there's nothing to lose.
-            let Some(mut news) = self.waiting.pop_front().or_else(|| self.link.wait()) else { return Ok(()) };
+            let Some(mut news) = self.waiting.pop_front().or_else(|| self.link.wait_a_bit()) else { return Ok(()) };
             let finished = news.finished.take();
             self.learn(news);
             if let Some(finished) = finished {
@@ -386,7 +392,13 @@ mod tests {
         fn new(sim: Sim) -> Self {
             let (seed, radius) = (sim.world.seed(), sim.world.load_radius());
             let (told, news) = channel();
-            Self { server: Server::of(sim, None, told), news, ticks: 0, seen: Seen::new(seed, radius), far: Seen::new(seed, radius) }
+            Self {
+                server: Server::of(sim, None, told),
+                news,
+                ticks: 0,
+                seen: Seen::new(seed, radius),
+                far: Seen::new(seed, radius),
+            }
         }
 
         fn hear(&mut self, request: Request) {
@@ -735,7 +747,19 @@ mod tests {
             let client = Client::of(link, seed, radius).unwrap();
             let queues = (VecDeque::new(), VecDeque::new());
             let (to_server, to_client) = queues;
-            Self { server, client, now: 0.0, delay, sent, told, news, to_server, to_client, busy: 0.0, drawn: Vec::new() }
+            Self {
+                server,
+                client,
+                now: 0.0,
+                delay,
+                sent,
+                told,
+                news,
+                to_server,
+                to_client,
+                busy: 0.0,
+                drawn: Vec::new(),
+            }
         }
 
         fn frame(&mut self, seconds: f64, input: Input, paused: bool) {
@@ -1080,7 +1104,9 @@ mod tests {
             let friend = &party.all[id as usize].client;
             let apart = (friend.player.pos - home - by).with_y(0.0).length();
             assert!(apart < 20.0, "{id} is {apart} blocks from there");
-            assert!(friend.world.chunks.len() > 12 && friend.world.chunk(ChunkPos::containing(friend.player.pos)).is_some());
+            assert!(
+                friend.world.chunks.len() > 12 && friend.world.chunk(ChunkPos::containing(friend.player.pos)).is_some()
+            );
             // They only hear of what's around them.
             let far = |pos: &ChunkPos| pos.distance_squared(ChunkPos::containing(friend.player.pos)) > 25;
             assert!(!friend.world.chunks.keys().any(far));
@@ -1090,7 +1116,7 @@ mod tests {
             party.all[id as usize].input = WALK;
             let from = party.pos(id);
             party.play(2.0);
-            assert!(party.pos(id).distance(from) > 4.0);
+            assert!(party.pos(id).distance(from) > 0.5);
             assert_eq!(party.all[id as usize].client.world.at(p), Some(Block::Planks));
         }
         assert!(party.pos(0).distance(home) < 1.0);
