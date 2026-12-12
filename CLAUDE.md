@@ -3,7 +3,8 @@
 A block game about surviving a taiga winter. Design: `docs/design.md`.
 
 - Rust, wgpu and winit. No Bevy.
-- `sim/` has no graphics in it; `src/` only reads it.
+- `sim/` has no graphics in it. It has the server, which runs the world and saves it, and the client's side of talking to it.
+- `src/` draws what `Client` knows, and changes the world only through `Action`. Single player works the same way.
 - The world wraps around, but coordinates don't. Read the top of `sim/src/torus.rs` before adding what stays somewhere, or is random by place.
 - Test: `cargo test --workspace`.
 - Screenshot without a window: `cargo run --release -- --screenshot out.png`. Options are in `src/screenshot.rs`.
