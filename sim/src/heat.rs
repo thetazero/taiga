@@ -15,7 +15,7 @@ use crate::chunk::{HEIGHT, SIZE};
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::snow::DEEPEST;
-use crate::{Block, ChunkPos, Sim, Weather, World};
+use crate::{BODY, Block, ChunkPos, Sim, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -570,6 +570,7 @@ fn behind_walls(world: &World, rooms: &[Room]) -> HashSet<IVec3> {
 }
 
 /// What gives off heat, besides fires.
+#[derive(Clone, Copy)]
 pub(crate) struct Warm {
     pub pos: IVec3,
     /// How much, per second.
@@ -648,42 +649,51 @@ impl Flame {
     }
 }
 
-/// What a client is told of `Heat`, besides rooms.
+/// How warm it is where a player is, and why.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Here {
+pub struct Here {
+    /// Their room, in `Heat::rooms`.
     place: Option<usize>,
-    outdoors: f32,
+    pub outdoors: f32,
+    /// How warm it is where they are, if that isn't in a room.
     unheated: f32,
-    radiation: f32,
-    in_water: bool,
-    water: f32,
-    rained_on: f32,
+    /// How much warmer they feel because of flames they're in sight of. See `radiation_at`.
+    pub radiation: f32,
+    pub in_water: bool,
+    /// How warm that is.
+    pub(crate) water: f32,
+    /// How hard it's raining on them, 0 to 1.
+    pub rained_on: f32,
 }
 
-/// How warm it is where the player is, and why.
+impl Default for Here {
+    fn default() -> Self {
+        Self {
+            place: None,
+            outdoors: 10.0,
+            unheated: 10.0,
+            radiation: 0.0,
+            in_water: false,
+            water: 0.0,
+            rained_on: 0.0,
+        }
+    }
+}
+
+/// How warm it is around the players.
 pub struct Heat {
-    /// Those with the player, or anything else that gives off heat, in them, and those still warm from that.
+    /// Those with players, or anything else that gives off heat, in them, and those still warm from that.
     rooms: Rooms,
     /// How many of those there are. The rest are behind their walls, which heat gets through, so they're found again
     /// for each sweep, from a cell in each.
     main_rooms: usize,
     behind: Vec<IVec3>,
     blocks: Blocks,
-    /// The player's, in `rooms`.
-    place: Option<usize>,
-    pub outdoors: f32,
-    /// How warm it is where they are, if that isn't in a room.
-    unheated: f32,
-    /// How much warmer the player feels because of flames they're in sight of. See `radiation_at`.
-    pub radiation: f32,
+    /// Where the player is.
+    pub here: Here,
     flames: Vec<Flame>,
     /// The heat that blocks, ice and snow got from those in the last sweep, per second.
     caught: HashMap<IVec3, f32>,
-    pub in_water: bool,
-    /// How warm that is.
-    pub(crate) water: f32,
-    /// How hard it's raining on the player, 0 to 1.
-    pub rained_on: f32,
     /// Seconds since the last sweep.
     unswept: f32,
 }
@@ -695,15 +705,9 @@ impl Default for Heat {
             main_rooms: 0,
             behind: Vec::new(),
             blocks: Blocks::default(),
-            place: None,
-            outdoors: 10.0,
-            unheated: 10.0,
-            radiation: 0.0,
+            here: Here::default(),
             flames: Vec::new(),
             caught: HashMap::default(),
-            in_water: false,
-            water: 0.0,
-            rained_on: 0.0,
             unswept: 0.0,
         }
     }
@@ -714,25 +718,15 @@ impl Heat {
         &self.rooms
     }
 
-    pub(crate) fn here(&self) -> Here {
-        let Self { place, outdoors, unheated, radiation, in_water, water, rained_on, .. } = *self;
-        Here { place, outdoors, unheated, radiation, in_water, water, rained_on }
-    }
-
     /// What a server told. The rooms come first, as it says which of them the player is in.
     pub(crate) fn learn(&mut self, rooms: Option<Rooms>, here: Option<Here>) {
-        if let Some(rooms) = rooms {
-            self.rooms = rooms;
-        }
-        if let Some(Here { place, outdoors, unheated, radiation, in_water, water, rained_on }) = here {
-            (self.place, self.outdoors, self.unheated, self.radiation) = (place, outdoors, unheated, radiation);
-            (self.in_water, self.water, self.rained_on) = (in_water, water, rained_on);
-        }
+        self.rooms = rooms.unwrap_or(std::mem::take(&mut self.rooms));
+        self.here = here.unwrap_or(self.here);
     }
 
     /// The one the player is in.
     pub fn room(&self) -> Option<&Room> {
-        self.place.map(|i| &self.rooms[i])
+        self.here.place.map(|i| &self.rooms[i])
     }
 
     /// Those that are simulated.
@@ -770,7 +764,7 @@ impl Heat {
 
     /// The temperature of the air around the player.
     pub fn air(&self) -> f32 {
-        self.room().map_or(self.unheated, |room| room.temperature)
+        self.room().map_or(self.here.unheated, |room| room.temperature)
     }
 
     /// How much warmer a body feels there because of flames it's in sight of, in degrees: the air would have to be that
@@ -826,21 +820,21 @@ impl Heat {
 
     /// The temperature the player feels.
     pub fn felt(&self) -> f32 {
-        if self.in_water { self.water } else { self.air() + self.radiation - RAIN_CHILL * self.rained_on }
+        let Here { in_water, water, radiation, rained_on, .. } = self.here;
+        if in_water { water } else { self.air() + radiation - RAIN_CHILL * rained_on }
     }
 
+    /// `heads` are where the players' are. Call `feel` for each of them afterwards.
     pub(crate) fn tick(
         &mut self,
         world: &World,
-        head: IVec3,
+        heads: &[IVec3],
         // With how many times as fast as usual each burns.
         fires: impl Iterator<Item = (IVec3, f32)>,
         warm: &[Warm],
         weather: &Weather,
         dt: f32,
     ) {
-        self.outdoors = weather.outdoors(head.as_vec3());
-        self.unheated = world.unheated(weather, head);
         // Those that were left may still be warm.
         let left: Vec<_> = self.rooms[..self.main_rooms]
             .iter()
@@ -858,7 +852,9 @@ impl Heat {
             Some(rooms.len() - 1)
         };
         let mut rooms = Vec::new();
-        self.place = find(head, &mut rooms);
+        for &head in heads {
+            find(head, &mut rooms);
+        }
         self.flames.clear();
         let mut open_fires = Vec::new();
         for (fire, burns) in fires {
@@ -933,6 +929,14 @@ impl Heat {
             self.blocks.sweep(world, &mut rooms, &self.caught, weather);
         }
         self.rooms = Rooms(Arc::new(rooms));
+    }
+
+    /// How warm it is where a player is, who stands here and whose head is in this cell.
+    pub(crate) fn feel(&mut self, world: &World, feet: Vec3, head: IVec3, weather: &Weather) {
+        let place = self.rooms.iter().position(|r| r.cells.contains(&head));
+        let (outdoors, unheated) = (weather.outdoors(head.as_vec3()), world.unheated(weather, head));
+        let radiation = self.radiation_at(world, feet + BODY);
+        self.here = Here { place, outdoors, unheated, radiation, ..self.here };
     }
 
     /// Make what was just put in a cell as cold as outdoors, or as what was there if that's colder: the room's air, or a

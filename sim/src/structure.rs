@@ -13,7 +13,9 @@ use crate::food::Batch;
 use crate::hash::HashMap;
 use crate::item::Item;
 use crate::player::{self, GRAVITY};
+use crate::players::chunks_from;
 use crate::snow::STEEPEST;
+use crate::vitals::CRUSHED;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -664,15 +666,14 @@ impl FallingBlock {
 }
 
 impl Sim {
-    /// Returns whether something that fell killed the player.
-    pub(crate) fn tick_structures(&mut self) -> bool {
+    pub(crate) fn tick_structures(&mut self) {
         if !self.collapses {
-            return false;
+            return;
         }
         if self.ticks.is_multiple_of(CHECK_TICKS) {
             self.weigh_stored();
-            let here = ChunkPos::containing(self.player.pos);
-            let nearest = |p: &&ChunkPos| (p.distance_squared(here), p.x, p.z);
+            let centers = self.centers();
+            let nearest = |p: &&ChunkPos| (chunks_from(&centers, **p), p.x, p.z);
             if let Some(pos) = self.world.disturbed.iter().min_by_key(nearest).copied() {
                 self.world.disturbed.remove(&pos);
                 if self.world.chunk(pos).is_some() {
@@ -704,7 +705,7 @@ impl Sim {
             }
             self.world.disturbed.insert(ChunkPos::of_block(creak.at.x, creak.at.z));
         }
-        self.tick_falling_blocks()
+        self.tick_falling_blocks();
     }
 
     /// What's put in crates and chests weighs on what holds them.
@@ -757,11 +758,12 @@ impl Sim {
         self.falling_blocks.push(FallingBlock { block, pos, previous_pos: pos, speed: 0.0, gives, has_hurt: false });
     }
 
-    fn tick_falling_blocks(&mut self) -> bool {
-        let mut killed = false;
+    fn tick_falling_blocks(&mut self) {
         let mut landed = Vec::new();
         let mut hit = Vec::new();
-        let (world, player) = (&self.world, &self.player);
+        let mut hit_players = Vec::new();
+        let players: Vec<_> = self.those_up().map(|p| (p.id, p.player.clone())).collect();
+        let world = &self.world;
         for falling in &mut self.falling_blocks {
             falling.hold_still();
             falling.speed = (falling.speed + GRAVITY * TICK).min(MAX_SPEED);
@@ -769,11 +771,10 @@ impl Sim {
             let hurts = falling.block.weight() * falling.speed * HURTS;
             let animals = self.animals.all.iter().enumerate().filter(|(_, a)| falling.hits(a));
             hit.extend(animals.map(|(i, _)| (i, hurts, falling.middle())));
-            if !falling.has_hurt && falling.touches(player) {
-                falling.has_hurt = true;
-                self.vitals.health = (self.vitals.health - hurts).max(0.0);
-                self.since_hurt = 0.0;
-                killed |= self.vitals.health <= 0.0;
+            if !falling.has_hurt {
+                let before = hit_players.len();
+                hit_players.extend(players.iter().filter(|p| falling.touches(&p.1)).map(|p| (p.0, hurts)));
+                falling.has_hurt = hit_players.len() > before;
             }
         }
         let holds = |f: &mut FallingBlock| {
@@ -790,10 +791,12 @@ impl Sim {
                 self.hurt(i, hurts, Vec3::ZERO, None, at);
             }
         }
+        for (id, hurts) in hit_players {
+            self.as_player(id, |sim| sim.hurt_player(hurts, CRUSHED));
+        }
         for falling in landed {
             self.land_block(falling);
         }
-        killed
     }
 
     fn land_block(&mut self, falling: FallingBlock) {

@@ -110,7 +110,7 @@ struct Trunk {
     gave: f32,
 }
 
-/// What the wind moves near the player. By its lowest block.
+/// What the wind moves near players. By its lowest block.
 #[derive(Default)]
 pub(crate) struct Moved {
     doors: HashMap<IVec3, Door>,
@@ -188,27 +188,36 @@ impl Moved {
 impl Sim {
     pub(crate) fn tick_wind(&mut self) {
         let mut moved = std::mem::take(&mut self.moved);
-        let here = ChunkPos::containing(self.player.pos);
+        let centers = self.centers();
         let across = 2 * REACH + 1;
         moved.next = (moved.next + 1) % (across * across);
-        let pos = ChunkPos::new(here.x + moved.next / across - REACH, here.z + moved.next % across - REACH);
-        if let Some(chunk) = self.world.chunk(pos) {
-            moved.look_through(&self.world, pos, chunk);
+        for here in &centers {
+            let pos = ChunkPos::new(here.x + moved.next / across - REACH, here.z + moved.next % across - REACH);
+            if let Some(chunk) = self.world.chunk(pos) {
+                moved.look_through(&self.world, pos, chunk);
+            }
         }
         let is_near = |p: &IVec3| {
             let pos = ChunkPos::of_block(p.x, p.z);
-            (pos.x - here.x).abs().max((pos.z - here.z).abs()) <= REACH && self.world.chunk(pos).is_some()
+            let reaches = |here: &ChunkPos| (pos.x - here.x).abs().max((pos.z - here.z).abs()) <= REACH;
+            centers.iter().any(reaches) && self.world.chunk(pos).is_some()
         };
         moved.trunks.retain(|p, _| is_near(p));
         moved.doors.retain(|p, _| is_near(p) && self.world.at(*p).is_some_and(|b| b.is_door() && !b.is_door_top()));
 
-        let wind = self.weather().at(self.player.pos).wind;
+        let weather = self.weather();
+        let winds: Vec<_> = self.positions().into_iter().map(|at| (at, weather.at(at).wind)).collect();
         let waves = waves(self.time);
-        let blowing = |p: IVec3| wind * gust(&waves, p.x as f32, p.z as f32);
+        let blowing = |p: IVec3| {
+            // That of whoever is the closest.
+            let far = |at: Vec3| at.distance_squared(p.as_vec3());
+            let wind = winds.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0))).map_or(0.0, |w| w.1);
+            wind * gust(&waves, p.x as f32, p.z as f32)
+        };
         let mut noises = Vec::new();
         for (&p, door) in &mut moved.doors {
             let push = if door.exposed { self.push(p, blowing(p)) } else { Vec3::ZERO };
-            if let Some(hit) = door.tick(&self.world, p, push, self.player.overlaps(p)) {
+            if let Some(hit) = door.tick(&self.world, p, push, self.someone_overlaps(p)) {
                 let loud = (hit / LOUD).sqrt().min(1.0);
                 noises.push((Sound::Knock, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5), loud));
             }

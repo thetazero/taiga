@@ -278,7 +278,7 @@ impl Sim {
             self.send_off_geese();
             self.pass_geese();
         }
-        let player = self.player.pos;
+        let players = self.whereabouts();
         let mut flocks = std::mem::take(&mut self.animals.flocks);
         for flock in &mut flocks {
             if self.ticks.is_multiple_of(60) {
@@ -295,7 +295,7 @@ impl Sim {
             }
         }
         for flock in std::mem::take(&mut flocks) {
-            let off = flock.lead.xz().distance(player.xz()) > SEEN * 1.2;
+            let off = players.distance(flock.lead.xz()) > SEEN * 1.2;
             match flock.goal {
                 Some(goal) if off || goal.xz().distance(flock.lead.xz()) < LANDS => self.land_flock(flock.geese, goal),
                 None if off => {}
@@ -351,19 +351,20 @@ impl Sim {
         self.world.land.ground(x, z).max(self.world.land.level(x, z)) as f32 + HIGH
     }
 
-    /// Let those fly in that come back to water near the player.
+    /// Let those fly in that come back to water near a player.
     fn welcome_geese(&mut self) {
         for at in std::mem::take(&mut self.animals.ecology.arriving) {
+            let player = self.whereabouts().nearest(at).unwrap_or(at);
             let aside = self.animals.random.between(-60.0, 60.0);
             // From out of sight.
-            let from = Vec2::new(at.x + aside, at.y.max(self.player.pos.z) + SEEN * 0.8);
+            let from = Vec2::new(at.x + aside, at.y.max(player.y) + SEEN * 0.8);
             let level = self.world.land.level(at.x.floor() as i32, at.y.floor() as i32);
             let goal = Vec3::new(at.x, level as f32 + 1.0, at.y);
             self.add_flock(Vec3::new(from.x, self.flock_height(from), from.y), FLOCK, false, Some(goal));
         }
     }
 
-    /// Let those near the player leave, when it's time.
+    /// Let those near players leave, when it's time.
     fn send_off_geese(&mut self) {
         let (seed, time) = (self.world.seed(), self.time);
         if self.is_night() && !all_left(time) {
@@ -373,8 +374,8 @@ impl Sim {
         let mut flocks: BTreeMap<_, Vec<Animal>> = BTreeMap::new();
         let near = self.animals.all.extract_if(.., |a| !a.is_dead() && leaves(a.kind, a.pos.xz()));
         near.for_each(|goose| flocks.entry(square(goose.pos.xz())).or_default().push(goose));
-        let player = self.player.pos.xz();
-        let far = |r: &mut Roamer| leaves(r.kind, r.pos) && r.pos.distance(player) < SEEN;
+        let players = self.whereabouts();
+        let far = |r: &mut Roamer| leaves(r.kind, r.pos) && players.distance(r.pos) < SEEN;
         for r in self.animals.ecology.roamers.extract_if(.., far) {
             let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.y.floor() as i32);
             let mut goose = Animal::at(Kind::Goose, Vec3::new(r.pos.x, level as f32 + 1.0, r.pos.y));
@@ -394,13 +395,15 @@ impl Sim {
         if self.is_night() || self.storm() > 0.2 {
             return;
         }
+        let players = self.whereabouts();
         let random = &mut self.animals.random;
         if random.next() > 1.0 / PASSES {
             return;
         }
         let count = random.between(PASSING.0, PASSING.1) as usize;
         let aside = random.between(-ASIDE, ASIDE);
-        let from = self.player.pos.xz() + Vec2::new(aside, if south { -SEEN } else { SEEN });
+        let seen_by = players.0[(random.next() * players.0.len() as f32) as usize % players.0.len()];
+        let from = seen_by + Vec2::new(aside, if south { -SEEN } else { SEEN });
         self.add_flock(Vec3::new(from.x, self.flock_height(from), from.y), count, south, None);
     }
 }

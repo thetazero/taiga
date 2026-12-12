@@ -39,8 +39,8 @@ struct Globals {
     thermal: vec4i,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
-    // How bright the torch in the player's hand is, 0 to 1, in x.
-    torch: vec4f,
+    // Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
+    torches: array<vec4f, 4>,
     // Which way the sun is, and how strong a sunrise or sunset is, 0 to 1.
     sun: vec4f,
     // Which way the moon is, and how well stars are seen, 0 to 1.
@@ -842,10 +842,15 @@ fn normal_of(from_eye: vec3f) -> vec3f {
     return select(n, -n, dot(n, from_eye) > 0.0);
 }
 
-// How much firelight reaches something, 0 to 1, with that of a torch in the player's hand. It's so near the eye that
-// whatever is seen is lit by it.
+// How much firelight reaches something, 0 to 1, with that of torches in hands. The player's own is so near the eye that
+// whatever is seen is lit by it. The others' go through walls.
 fn fire_level(level: f32, from_eye: vec3f) -> f32 {
-    return max(level, sqrt(globals.torch.x) * 0.9 * max(1.0 - length(from_eye) / 12.0, 0.0));
+    var most = level;
+    for (var i = 0; i < 4; i++) {
+        let torch = globals.torches[i];
+        most = max(most, sqrt(torch.w) * 0.9 * max(1.0 - distance(from_eye, torch.xyz) / 12.0, 0.0));
+    }
+    return most;
 }
 
 fn shade(in: BlockVertex, color: vec3f) -> vec3f {

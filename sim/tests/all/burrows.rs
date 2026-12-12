@@ -5,7 +5,7 @@ use taiga_sim::burrows::Burrow;
 use taiga_sim::climate::{SPRING, WINTER};
 use taiga_sim::ecology::Ecology;
 use taiga_sim::save::{Batch, Crate, Dropped, Stored};
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Animal, Block, Crowd, Cure, DAY, Input, Item, Meat, Sim};
 
 const NOON: f64 = 12.0 / 24.0 * DAY;
 const NIGHT: f64 = 23.5 / 24.0 * DAY;
@@ -142,13 +142,13 @@ fn empty_burrows_go_away_and_holes_of_the_player_stay() {
 #[test]
 fn chipmunks_and_bears_hibernate_if_they_are_fat() {
     let mut e = Ecology::on(common::land());
-    e.advance(Vec2::ZERO, WINTER - 100.0, false);
+    e.advance(&Vec2::ZERO.into(), WINTER - 100.0, &Crowd::default());
     let mut fat = false;
     for chipmunk in e.roamers.iter_mut().filter(|r| matches!(r.kind, Kind::Chipmunk | Kind::Bear)) {
         fat = !fat;
         chipmunk.food = if fat { 0.95 } else { 0.4 };
     }
-    e.advance(Vec2::ZERO, WINTER + 100.0, false);
+    e.advance(&Vec2::ZERO.into(), WINTER + 100.0, &Crowd::default());
     let sleeping = |e: &Ecology| e.roamers.iter().filter(|r| r.hibernating).count();
     let before = sleeping(&e);
     assert!(before > 5);
@@ -156,9 +156,9 @@ fn chipmunks_and_bears_hibernate_if_they_are_fat() {
         let hibernates = matches!(r.kind, Kind::Chipmunk | Kind::Bear);
         assert!(!r.hibernating || (hibernates && r.food > 0.65), "{r:?}");
     }
-    e.advance(Vec2::ZERO, SPRING - 100.0, false);
+    e.advance(&Vec2::ZERO.into(), SPRING - 100.0, &Crowd::default());
     assert!(sleeping(&e) >= before, "they live on their fat");
-    e.advance(Vec2::ZERO, SPRING + 100.0, false);
+    e.advance(&Vec2::ZERO.into(), SPRING + 100.0, &Crowd::default());
     assert_eq!(sleeping(&e), 0);
 }
 

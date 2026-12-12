@@ -7,12 +7,13 @@ use crate::hud;
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
 use crate::render::{Camera, Renderer};
-use crate::settings::{self, Settings};
+use crate::settings::{self, Friends, Settings};
 use crate::{LOAD_RADIUS, SEED};
 use glam::Vec2;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::server::Start;
@@ -40,6 +41,8 @@ pub fn run() {
     let mut app = App {
         settings,
         saved_settings: settings,
+        friends: Friends::load(Path::new(settings::FRIENDS_FILE)),
+        joining: None,
         client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS).expect("couldn't start a world"),
         is_playing: false,
         audio: Audio::new(),
@@ -86,6 +89,9 @@ struct App {
     settings: Settings,
     /// As they are in the file.
     saved_settings: Settings,
+    friends: Friends,
+    /// The friend's world that the player is about to be in, once it's there, if they're joining one.
+    joining: Option<Receiver<Result<Client, String>>>,
     /// What's being played, or just the view behind the main menu.
     client: Client,
     /// Whether it's the former, which is saved.
@@ -228,7 +234,23 @@ impl App {
     fn show(&mut self, page: Page, error: Option<String>) {
         let mut menu = Menu::new(page, self.settings);
         menu.error = error;
+        menu.address = self.friends.address.clone();
+        self.joining = None;
+        self.tell_menu(&mut menu);
         self.set_mode(hud::Screen::Menu(menu));
+    }
+
+    /// Who's here may change while it's open.
+    fn tell_menu(&self, menu: &mut Menu) {
+        (menu.is_guest, menu.is_alone) = (self.client.is_guest(), self.client.is_alone());
+        menu.is_joining = self.joining.is_some();
+        match self.client.opened() {
+            Some(Ok(address)) => menu.opened = Some(address.clone()),
+            Some(Err(error)) if menu.page() == Page::Paused && menu.error.is_none() => {
+                menu.error = Some(format!("Friends can't join: {error}"));
+            }
+            _ => {}
+        }
     }
 
     /// Do what's set in the menu.
@@ -259,7 +281,7 @@ impl App {
                 let error = self.save_settings();
                 self.show(page, error);
             }
-            menu::Action::Slide(_) | menu::Action::Seed => {}
+            menu::Action::Slide(_) | menu::Action::Seed | menu::Action::Address | menu::Action::Opened => {}
             menu::Action::Reseed => {
                 if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
                     globe.reseed(worlds::new_seed());
@@ -267,7 +289,7 @@ impl App {
             }
             menu::Action::Create(seed) => {
                 let file = worlds::unused(Path::new(worlds::FOLDER));
-                if let Err(error) = self.enter(Start::New(file, seed)) {
+                if let Err(error) = self.start(Start::New(file, seed)) {
                     self.show(Page::New, Some(error));
                     return;
                 }
@@ -278,35 +300,83 @@ impl App {
                 }
             }
             menu::Action::Load(file) => {
-                if let Err(error) = self.enter(Start::Load(file.clone())) {
+                if let Err(error) = self.start(Start::Load(file.clone())) {
                     self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display())));
                 }
             }
+            menu::Action::Join => self.join(),
+            menu::Action::Open => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.error = None;
+                }
+                self.client.open();
+            }
             menu::Action::Resume => self.play(),
             menu::Action::Leave => match self.client.leave().map_err(couldnt_save) {
-                Ok(()) => {
-                    self.is_playing = false;
-                    if let Some(screen) = &mut self.screen {
-                        screen.renderer.see_plainly();
-                    }
-                    self.show(Page::Main, None);
-                }
+                Ok(()) => self.stop_playing(None),
                 Err(error) => self.show(Page::Paused, Some(error)),
             },
             menu::Action::Quit => event_loop.exit(),
         }
     }
 
-    /// Start playing a world, if it can be.
-    fn enter(&mut self, world: Start) -> Result<(), String> {
-        self.client = Client::start(world, LOAD_RADIUS)?;
+    /// Go to the main menu, and say what went wrong, if something did.
+    fn stop_playing(&mut self, error: Option<String>) {
+        self.is_playing = false;
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.see_plainly();
+        }
+        self.show(Page::Main, error);
+    }
+
+    /// Go to the world of the friend whose address is in the menu. That takes a while, and goes on in the background.
+    fn join(&mut self) {
+        let hud::Screen::Menu(menu) = &mut self.mode else { return };
+        if menu.is_joining || menu.address.is_empty() {
+            return;
+        }
+        (menu.is_joining, menu.error) = (true, None);
+        self.friends.address = menu.address.clone();
+        if let Err(error) = self.friends.save(Path::new(settings::FRIENDS_FILE)) {
+            // They'd be someone else the next time, so it's better not to go.
+            (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
+            return;
+        }
+        let (joined, joining) = channel();
+        let Friends { player, address } = self.friends.clone();
+        std::thread::spawn(move || drop(joined.send(Client::join(&address, player))));
+        self.joining = Some(joining);
+    }
+
+    /// See how that's going, and whether whoever's world it is is still there.
+    fn watch_friends(&mut self) {
+        match self.joining.as_ref().map(Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => {}
+            Some(Ok(Ok(client))) => self.enter(client),
+            Some(Ok(Err(error))) => self.show(Page::Join, Some(format!("Couldn't join: {error}"))),
+            Some(Err(TryRecvError::Disconnected)) => self.show(Page::Join, Some("Couldn't join".into())),
+        }
+        if self.is_playing && self.client.is_lost() {
+            let _ = self.client.leave();
+            self.stop_playing(Some("The connection to that world was lost".into()));
+        }
+    }
+
+    /// Start a world here, if it can be, and play it.
+    fn start(&mut self, world: Start) -> Result<(), String> {
+        self.enter(Client::start(world, LOAD_RADIUS)?);
+        Ok(())
+    }
+
+    fn enter(&mut self, client: Client) {
+        self.client = client;
+        self.joining = None;
         self.is_playing = true;
         self.last_frame = Instant::now();
         if let Some(screen) = &mut self.screen {
             screen.renderer.change_world(&self.client.world.land);
         }
         self.play();
-        Ok(())
     }
 
     fn play(&mut self) {
@@ -594,13 +664,21 @@ impl App {
         self.last_frame = now;
         let input = self.input();
         self.client.frame(input, in_menu, passed, |sim| self.audio.play(sim));
+        self.watch_friends();
+        let mut mode = std::mem::replace(&mut self.mode, hud::Screen::Playing);
+        if let hud::Screen::Menu(menu) = &mut mode {
+            self.tell_menu(menu);
+        }
+        self.mode = mode;
         // The player opened a chest, or it's gone.
         match &self.mode {
             hud::Screen::Playing if self.client.open_chest.is_some() => self.open_inventory(),
             hud::Screen::Inventory(open) if open.chest && self.client.open_chest.is_none() => self.play(),
             _ => {}
         }
-        self.audio.update(&self.client, if in_menu { 0.0 } else { self.settings.volume() });
+        // With others, the world goes on behind the menu.
+        let is_heard = self.is_playing && (!in_menu || !self.client.is_alone());
+        self.audio.update(&self.client, if is_heard { self.settings.volume() } else { 0.0 });
         self.watch_saving();
         let layout = self.layout();
         if let (hud::Screen::Inventory(open), Some(layout)) = (&mut self.mode, layout) {

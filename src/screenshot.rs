@@ -17,10 +17,12 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::Placed;
-use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sign, Sim, Stage, TICK, Waypoint};
+use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Stage, TICK, Waypoint};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
+/// For how many ticks other players do what they do, one after another.
+const FRIENDS_DO: u32 = 12;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Default)]
@@ -116,6 +118,8 @@ pub struct Options {
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit.
     animals: Vec<(Kind, [f32; 5])>,
+    /// Other players: where, which way they look, in degrees, what they're doing, and what they have on and hold.
+    friends: Vec<([f32; 4], Input, Vec<Item>)>,
     /// How many days old those are that are called young, like `young deer`.
     animals_age: Option<f32>,
     young: Vec<bool>,
@@ -197,6 +201,23 @@ impl Options {
                         let kind = young.unwrap_or(kind);
                         options.young.push(young.is_some());
                         options.animals.push((Kind::named(kind)?, numbers));
+                    }
+                }
+                // Like `3,5,180,0,walk,fur coat,stone axe;4,5,0,-10,use,bow`.
+                "--friends" => {
+                    for friend in value.split(';') {
+                        let parts: Vec<_> = friend.split(',').collect();
+                        let [at @ .., _] = parts.first_chunk::<5>()?;
+                        let numbers: Vec<f32> = at.iter().map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                        let input = match parts[4] {
+                            "stand" => Input::default(),
+                            "walk" => Input { walk: glam::Vec2::Y, ..Default::default() },
+                            "dig" => Input { dig: true, ..Default::default() },
+                            "use" => Input { use_held: true, ..Default::default() },
+                            _ => return None,
+                        };
+                        let has = parts[5..].iter().copied().map(Item::named).collect::<Option<_>>()?;
+                        options.friends.push((numbers.try_into().ok()?, input, has));
                     }
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
@@ -296,6 +317,16 @@ impl Options {
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
+                        "join" => {
+                            let mut menu = Menu::new(Page::Join, Settings::default());
+                            menu.address = "192.168.1.24".into();
+                            Screen::Menu(menu)
+                        }
+                        "open" => {
+                            let mut menu = Menu::new(Page::Paused, Settings::default());
+                            (menu.opened, menu.is_alone) = (Some("192.168.1.24".into()), false);
+                            Screen::Menu(menu)
+                        }
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
                         "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
                         "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
@@ -405,7 +436,7 @@ struct Viewer {
 
 impl Viewer {
     fn update(&mut self, sim: &Sim) {
-        self.seen.learn(self.teller.tell(sim, Vec::new()));
+        self.seen.learn(self.teller.tell(sim, Vec::new(), usize::MAX));
         self.renderer.update(&self.seen);
         for question in self.renderer.ask(&self.seen) {
             self.renderer.learn(&sim.answer(&question));
@@ -632,6 +663,28 @@ pub fn take(options: &mut Options) {
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
+    }
+    for (n, ([x, z, yaw, pitch], _, has)) in options.friends.iter().enumerate() {
+        let id = PlayerId(n as u64 + 1);
+        sim.join(id);
+        sim.as_player(id, |sim| {
+            let ground = sim.world.prepare(x.floor() as i32, z.floor() as i32);
+            sim.player = Player::at(glam::Vec3::new(*x, ground.y, *z));
+            sim.player.look(yaw.to_radians(), pitch.to_radians());
+            for &item in has {
+                let slot = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
+                sim.inventory.add(item, 1);
+                if item.worn_in().is_some() {
+                    sim.inventory.send_across(slot);
+                }
+            }
+        });
+    }
+    for (n, (_, input, _)) in options.friends.iter().enumerate() {
+        sim.as_player(PlayerId(n as u64 + 1), |sim| (0..FRIENDS_DO).for_each(|_| sim.tick(input)));
+    }
+    if !options.friends.is_empty() {
+        viewer.settle(&sim);
     }
     if let Some(seconds) = options.eat {
         sim.vitals.food = 50.0;

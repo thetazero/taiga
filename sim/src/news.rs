@@ -1,7 +1,6 @@
 //! What a server tells a client after each tick, so that it knows as much of the world as it takes to draw and hear it:
 //! what changed since the last time.
 
-use crate::action::Taken;
 use crate::bees::Hive;
 use crate::chunk::{Chunk, SIZE};
 use crate::felled::Notch;
@@ -9,6 +8,7 @@ use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Here, Rooms};
 use crate::land::{LandNews, LandTold};
+use crate::players::{Look, PlayerId, chunks_from};
 use crate::structure::{Creak, FallingBlock};
 use crate::water::{Flowing, Surface};
 use crate::wind::Door;
@@ -72,6 +72,8 @@ macro_rules! same {
 
 same! {
     time: f64,
+    id: PlayerId,
+    moves: u64,
     player: Player,
     vitals: Vitals,
     since_hurt: f32,
@@ -107,9 +109,12 @@ const _: fn(Sim) = |sim| {
         animals: _,
         noises: _,
         chests: _,
+        others: _,
         moved: _,
         // As they are.
         time: _,
+        id: _,
+        moves: _,
         player: _,
         vitals: _,
         since_hurt: _,
@@ -136,7 +141,13 @@ const _: fn(Sim) = |sim| {
         // Not at all.
         crops: _,
         searched: _,
-        paddled: _,
+        away: _,
+        hurt_by: _,
+        steps: _,
+        held: _,
+        doing: _,
+        falling: _,
+        left_at: _,
         last_fall: _,
         collapses: _,
         flows: _,
@@ -261,16 +272,13 @@ impl Sim {
 pub struct News {
     /// How many of the client's actions have been done.
     pub(crate) heard: u64,
-    pub(crate) taken: Taken,
-    /// Whether this tick's step was guessed, as it wasn't there yet.
-    pub(crate) guessed: bool,
-    /// How many steps were there before they were needed.
-    pub(crate) early: usize,
     pub answers: Vec<Answer>,
     /// What went wrong with saving in the background.
     pub(crate) not_saved: Option<String>,
     /// How saving went that the client waits for.
     pub(crate) finished: Option<Result<(), String>>,
+    /// Where friends can join now, or why they can't.
+    pub(crate) opened: Option<Result<String, String>>,
     same: Same,
     /// What's in the open chest, if there's anything.
     chest: Option<Option<(IVec3, Chest)>>,
@@ -282,10 +290,12 @@ pub struct News {
     animals: Vec<Animal>,
     flocks: Vec<Flock>,
     noises: Vec<Noise>,
+    /// Other players.
+    others: Vec<Look>,
     /// Doors that the wind has swung.
     swung: Vec<(IVec3, Door)>,
     /// Where the middle of what's loaded is.
-    center: Option<ChunkPos>,
+    centers: Vec<ChunkPos>,
     chunks: Vec<ChunkNews>,
     unloaded: Vec<ChunkPos>,
     changes: Vec<Change>,
@@ -307,30 +317,36 @@ pub struct Teller {
 }
 
 impl Teller {
-    /// `noises` is what's been heard since the last time.
-    pub fn tell(&mut self, sim: &Sim, noises: Vec<Noise>) -> News {
+    /// Tell the client of the player whose turn it is. `noises` is what's been heard since the last time, and `most` is how
+    /// many chunks it can be told of that it doesn't have yet.
+    pub fn tell(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize) -> News {
         let chest = sim.open_chest.and_then(|p| Some((p, sim.chests.get(&p)?.clone())));
+        // None are loaded before the world has run.
+        let is_first = sim.world.centers.is_empty();
+        let centers = if is_first { Vec::new() } else { vec![ChunkPos::containing(sim.player.pos)] };
+        let near = (sim.world.load_radius() + 2).pow(2);
+        let is_near = |pos: ChunkPos| is_first || chunks_from(&centers, pos) <= near;
+        let is_seen = |p: Vec3| is_near(ChunkPos::containing(p));
         // First, or what a client learns of a chunk could be older than its land.
-        let land = sim.world.land.news(&mut self.land);
-        let (chunks, unloaded, changes) = self.tell_chunks(&sim.world);
+        let land = sim.world.land.news(&mut self.land, most);
+        let (chunks, unloaded, changes) = self.tell_chunks(&sim.world, &centers, is_near, most);
         News {
             heard: 0,
-            taken: Taken::default(),
-            guessed: false,
-            early: 0,
             answers: Vec::new(),
             not_saved: None,
             finished: None,
+            opened: None,
             same: self.same.news(sim),
             chest: self.chest.news(&chest),
             rooms: self.rooms.news(sim.heat.shared_rooms()),
-            here: self.here.news(&sim.heat.here()),
+            here: self.here.news(&sim.heat.here),
             current: sim.player.current(&sim.world),
-            animals: sim.animals.all.clone(),
+            animals: sim.animals.all.iter().filter(|a| is_seen(a.pos)).cloned().collect(),
             flocks: sim.animals.flocks.clone(),
             noises,
+            others: sim.looks(),
+            centers,
             swung: sim.moved.swung(),
-            center: sim.world.center,
             chunks,
             unloaded,
             changes,
@@ -342,13 +358,16 @@ impl Teller {
     ///
     /// Only what's in the log counts as a change: it's what has to be drawn anew. So snow that's still falling on a chunk
     /// isn't told of right away, just like it isn't drawn.
-    fn tell_chunks(&mut self, world: &World) -> (Vec<ChunkNews>, Vec<ChunkPos>, Vec<Change>) {
-        let is_near = |pos: &ChunkPos| {
-            // Others are loaded for what's in them, not to be seen.
-            world.center.is_none_or(|center| pos.distance_squared(center) <= (world.load_radius() + 2).pow(2))
-        };
+    fn tell_chunks(
+        &mut self,
+        world: &World,
+        centers: &[ChunkPos],
+        // Others are loaded for what's in them, or for other players.
+        is_near: impl Fn(ChunkPos) -> bool,
+        most: usize,
+    ) -> (Vec<ChunkNews>, Vec<ChunkPos>, Vec<Change>) {
         let unloaded: Vec<_> =
-            self.chunks.keys().copied().filter(|pos| !world.chunks.contains_key(pos) || !is_near(pos)).collect();
+            self.chunks.keys().copied().filter(|pos| !world.chunks.contains_key(pos) || !is_near(*pos)).collect();
         for pos in &unloaded {
             self.chunks.remove(pos);
         }
@@ -356,23 +375,37 @@ impl Teller {
         let changes: Vec<_> = world.log()[self.log..].iter().filter(known).copied().collect();
         self.log = world.log().len();
         let changed: HashSet<_> = changes.iter().map(|c| ChunkPos::of_block(c.at.x, c.at.z)).collect();
-        let mut chunks = Vec::new();
-        for &pos in world.chunks.keys().filter(|pos| is_near(pos)) {
+        let (mut chunks, mut new) = (Vec::new(), Vec::new());
+        for &pos in world.chunks.keys().filter(|pos| is_near(**pos)) {
             let is_news = match self.chunks.get(&pos) {
                 Some(&snowed) => changed.contains(&pos) || snowed != world.is_snowed(pos),
                 // It would soon be told anew once it gets its grass and snow.
                 None => world.is_grown(pos) && world.is_snowed_if_ever(pos),
             };
-            if is_news {
-                self.chunks.insert(pos, world.is_snowed(pos));
-                chunks.extend(world.tell_chunk(pos));
+            if is_news && self.chunks.contains_key(&pos) {
+                chunks.push(pos);
+            } else if is_news {
+                new.push(pos);
             }
         }
+        if new.len() > most {
+            new.sort_unstable_by_key(|pos| (chunks_from(centers, *pos), pos.x, pos.z));
+            new.truncate(most);
+        }
+        chunks.extend(new);
+        self.chunks.extend(chunks.iter().map(|pos| (*pos, world.is_snowed(*pos))));
+        let chunks = chunks.into_iter().filter_map(|pos| world.tell_chunk(pos)).collect();
         (chunks, unloaded, changes)
     }
 }
 
 impl News {
+    /// Leave out what isn't seen, for a client elsewhere.
+    pub(crate) fn thin(&mut self) {
+        let geese = self.flocks.iter_mut().flat_map(|flock| &mut flock.geese);
+        self.animals.iter_mut().chain(geese).for_each(|animal| *animal = animal.shown());
+    }
+
     /// Bring a client's `seen` up to date.
     pub(crate) fn learn(self, seen: &mut Sim) {
         seen.world.land.learn(self.land);
@@ -390,7 +423,8 @@ impl News {
         for change in self.changes {
             seen.world.log_change(change.at, change.relit);
         }
-        seen.world.center = self.center;
+        seen.world.centers = self.centers;
+        seen.others = self.others.into_iter().map(Look::person).collect();
         self.same.learn(seen);
         seen.world.time = seen.time;
         if let Some(chest) = self.chest {
@@ -407,6 +441,9 @@ impl Sim {
     /// What a client knows before it's told anything: whose land it is.
     pub(crate) fn unknown(seed: u32, load_radius: i32) -> Self {
         let land = Arc::new(Land::new(seed));
-        Self::empty(World::seen(land, load_radius), Player::at(glam::Vec3::ZERO))
+        let mut sim = Self::empty(World::seen(land, load_radius), Player::at(glam::Vec3::ZERO));
+        // Not where the server has them, whatever it says.
+        sim.moves = u64::MAX;
+        sim
     }
 }

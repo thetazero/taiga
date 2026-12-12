@@ -14,6 +14,8 @@ It starts in late summer. Winter comes after nine days (a day is 16 minutes) and
 
 Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
 
+To play together, choose “Let friends join” in the pause menu, and have them type in the address it shows under “Join a friend”. They need the same version of the game, and to be on the same network, or for TCP port 24543 to be forwarded to your computer.
+
 | | |
 |---|---|
 | Mouse | Look |

@@ -114,12 +114,12 @@ fn loaded_sleds_are_easier_than_carrying_but_not_in_summer() {
         let logs = load(&mut sim);
         assert!(logs as f32 * LOG.weight() > 3.8 * CRATE_HOLDS, "{logs}");
         take_rope(&mut sim);
-        assert!(sim.sleds[0].pulled);
+        assert!(sim.sleds[0].pulled.is_some());
         // Away from it.
         (sim.player.yaw, sim.player.pitch) = (std::f32::consts::FRAC_PI_2, 0.0);
         let start = sim.sleds[0].pos;
         let far = walk(&mut sim, Vec2::Y, 4.0);
-        assert!(sim.sleds[0].pulled && sim.sleds[0].pos.distance(start) > 0.3);
+        assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.distance(start) > 0.3);
         (far, logs)
     };
     let carried = |snow, logs| {
@@ -200,7 +200,7 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
         sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
     }
     let sled = &sim.sleds[0];
-    assert!(sled.pulled && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
+    assert!(sled.pulled.is_some() && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
     assert!(sled.pos.z < middle.z as f32);
 }
 
@@ -269,10 +269,10 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     walk(&mut sim, Vec2::ZERO, 3.0);
     assert!(sim.sleds[0].pos.y > top - 0.5, "it floats: {} of {top}", sim.sleds[0].pos.y);
     take_rope(&mut sim);
-    assert!(sim.sleds[0].pulled);
+    assert!(sim.sleds[0].pulled.is_some());
     (sim.player.yaw, sim.player.pitch) = (std::f32::consts::PI, 0.0);
     walk(&mut sim, Vec2::Y, 2.0);
-    assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y >= top, "{} of {top}", sim.sleds[0].pos.y);
+    assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.y >= top, "{} of {top}", sim.sleds[0].pos.y);
 }
 
 #[test]
@@ -302,7 +302,7 @@ fn sleds_glide_over_the_edges_of_steps() {
     // Its middle is over the edge.
     sim.sleds[0].pos.x = middle.x as f32 + 1.2;
     walk(&mut sim, Vec2::ZERO, 0.1);
-    assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
+    assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
     assert!(sim.slows() < glides + 0.01, "{} and {glides}", sim.slows());
 }
 

@@ -468,12 +468,12 @@ fn surface_under(world: &World, body: &Body) -> Vec<IVec3> {
 }
 
 impl Sim {
-    /// The player falls through thin ice, and none forms around them. Nor is any left where sleds move through it.
+    /// Players fall through thin ice, and none forms around them. Nor is any left where sleds move through it.
     pub(crate) fn fall_through_ice(&mut self) {
         let moves = |s: &&Sled| s.falling > 1.0 || (s.pos - s.previous_pos).with_y(0.0) != Vec3::ZERO;
         let sleds = self.sleds.iter().filter(moves).map(Sled::body);
-        let bodies: Vec<_> =
-            sleds.chain((!self.player.seated && !self.player.aboard).then(|| self.player.body())).collect();
+        let players = self.those_up().map(|p| p.player).filter(|p| !p.seated && !p.aboard);
+        let bodies: Vec<_> = sleds.chain(players.map(Player::body)).collect();
         for body in bodies {
             let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
             for p in surface_under(&self.world, &body) {
@@ -487,13 +487,12 @@ impl Sim {
         }
     }
 
-    /// Ice that isn't thick creaks and then breaks under what the player carries, and under sleds. Call it after they
+    /// Ice that isn't thick creaks and then breaks under what players carry, and under sleds. Call it after they
     /// moved.
     pub(crate) fn strain_ice(&mut self) {
-        let Player { previous_pos, load, on_ground, .. } = self.player;
         let sleds = self.sleds.iter().filter(|s| s.on_ground).map(|s| (s.body(), s.previous_pos, s.load()));
-        let player = (on_ground && !self.player.aboard).then(|| (self.player.body(), previous_pos, load));
-        let resting: Vec<_> = sleds.chain(player).collect();
+        let players = self.those_up().map(|p| p.player).filter(|p| p.on_ground && !p.aboard);
+        let resting: Vec<_> = sleds.chain(players.map(|p| (p.body(), p.previous_pos, p.load))).collect();
         for (body, previous_pos, load) in resting {
             self.strain_under(&body, previous_pos, load);
         }

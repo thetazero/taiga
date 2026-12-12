@@ -7,6 +7,7 @@ use crate::ground::{Far, Ground};
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{Melting, Water};
 use crate::land::Land;
+use crate::players::chunks_from;
 use crate::saplings::Growing;
 use crate::water::Flow;
 use crate::{Block, Notch};
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-/// The loaded chunks around the player. Others are generated in the background.
+/// The loaded chunks around the players. Others are generated in the background.
 pub struct World {
     /// The land as it was generated, and what it's like from afar now.
     pub land: Arc<Land>,
@@ -29,8 +30,9 @@ pub struct World {
     generated: Receiver<(ChunkPos, Chunk)>,
     /// Wait for what other threads do, so that what happens doesn't depend on how fast they are. For tests.
     pub waits: bool,
-    pub(crate) center: Option<ChunkPos>,
-    /// These stay loaded however far away the player is.
+    /// The chunks that the players are in. None of them are there until it's first streamed.
+    pub(crate) centers: Vec<ChunkPos>,
+    /// These stay loaded however far away the players are.
     pub(crate) kept: HashSet<ChunkPos>,
     /// Still to be asked for, farthest first.
     wanted: Vec<ChunkPos>,
@@ -98,7 +100,7 @@ pub struct World {
     pub(crate) grown_blocks: HashMap<ChunkPos, HashMap<IVec3, Block>>,
     /// How far along trees were when they were last brought up to date. Kept like `buried`, and with `growing`.
     pub(crate) tended: ByChunk<i64>,
-    /// Where the player, animals and sleds are: trees don't grow into them.
+    /// Where players, animals and sleds are: trees don't grow into them.
     pub(crate) bodies: Vec<Vec3>,
     /// What animals ate.
     pub(crate) forage: Forage,
@@ -113,7 +115,7 @@ const _: fn(World) = |world| {
         // Told.
         land: _,
         chunks: _,
-        center: _,
+        centers: _,
         log: _,
         buried: _,
         grown: _,
@@ -230,7 +232,7 @@ impl World {
             requests,
             generated,
             waits: false,
-            center: None,
+            centers: Vec::new(),
             kept: HashSet::default(),
             wanted: Vec::new(),
             changed: ByChunk::default(),
@@ -535,8 +537,13 @@ impl World {
         self.at(p).filter(|_| self.buried(p) == 0).map_or(Vec3::ZERO, Block::inset)
     }
 
-    /// Load and unload chunks around the player. Doesn't block, unless it `waits`.
-    pub fn stream(&mut self, center: ChunkPos) {
+    /// Whether some player is so close to a chunk that it's loaded.
+    pub(crate) fn is_near(&self, pos: ChunkPos) -> bool {
+        chunks_from(&self.centers, pos) <= self.load_radius.pow(2)
+    }
+
+    /// Load and unload chunks around the players, who are in these. Doesn't block, unless it `waits`.
+    pub fn stream(&mut self, centers: &[ChunkPos]) {
         // A margin, so that going back and forth doesn't regenerate chunks.
         let keep = (self.load_radius + 2).pow(2);
         let mut generated: Vec<_> = if self.waits {
@@ -544,10 +551,10 @@ impl World {
         } else {
             self.generated.try_iter().collect()
         };
-        generated.sort_by_key(|(pos, _)| (pos.distance_squared(center), pos.x, pos.z));
+        generated.sort_by_key(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
         for (pos, chunk) in generated {
             self.pending.remove(&pos);
-            let wanted = pos.distance_squared(center) <= keep || self.kept.contains(&pos);
+            let wanted = chunks_from(centers, pos) <= keep || self.kept.contains(&pos);
             if wanted && !self.chunks.contains_key(&pos) {
                 self.add_chunk(pos, chunk);
                 if self.beavers_work.contains_key(&pos) {
@@ -560,12 +567,12 @@ impl World {
             }
         }
         self.survey(SURVEYS);
-        self.grow_grass(center);
-        self.catch_up_near(center);
-        if self.center != Some(center) {
-            self.center = Some(center);
+        self.grow_grass(centers);
+        self.catch_up_near(centers);
+        if self.centers != centers {
+            self.centers = centers.to_vec();
             let kept = std::mem::take(&mut self.kept);
-            self.unload(|pos| pos.distance_squared(center) <= keep || kept.contains(pos));
+            self.unload(|pos| chunks_from(centers, *pos) <= keep || kept.contains(pos));
             self.kept = kept;
             self.windswept.retain(|pos, _| self.chunks.contains_key(pos));
             self.unslid.retain(|pos| self.chunks.contains_key(pos));
@@ -584,7 +591,10 @@ impl World {
             self.forage.unload(|pos| chunks.contains_key(pos), |pos| changed.contains_key(pos));
             let growing = &self.growing;
             self.tended.retain(|p| chunks.contains_key(p) || changed.contains_key(p) || growing.contains_key(p));
-            self.wanted = center.within(self.load_radius);
+            self.wanted = centers.iter().flat_map(|center| center.within(self.load_radius)).collect();
+            if centers.len() > 1 {
+                self.wanted.sort_by_key(|pos| chunks_from(centers, *pos));
+            }
             self.wanted.extend(&self.kept);
             self.wanted.reverse();
         }
@@ -596,10 +606,11 @@ impl World {
         }
     }
 
-    /// Let go of chunks far from the player that are only loaded because they're `kept`. They come back.
-    pub(crate) fn unload_far(&mut self, player: Vec3) {
-        let (center, near) = (ChunkPos::containing(player), (self.load_radius + 2).pow(2));
-        self.unload(|pos| pos.distance_squared(center) <= near);
+    /// Let go of chunks far from the players, who are in these, that are only loaded because they're `kept`. They come
+    /// back.
+    pub(crate) fn unload_far(&mut self, centers: &[ChunkPos]) {
+        let near = (self.load_radius + 2).pow(2);
+        self.unload(|pos| chunks_from(centers, *pos) <= near);
         self.kept.clear();
         self.grounds.retain(|pos, _| self.chunks.contains_key(pos));
         for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
@@ -610,13 +621,13 @@ impl World {
         self.windswept.retain(|pos, _| self.chunks.contains_key(pos));
         self.unslid.retain(|pos| self.chunks.contains_key(pos));
         // So that they're asked for anew.
-        self.center = None;
+        self.centers.clear();
     }
 
     /// Whether everything within the load radius is loaded, and has its snow.
     pub fn is_settled(&self) -> bool {
         // Until it's first streamed, nothing is wanted yet.
-        let asked = self.center.is_some() && self.wanted.is_empty();
+        let asked = !self.centers.is_empty() && self.wanted.is_empty();
         asked
             && self.pending.is_empty()
             && self.unsurveyed.is_empty()

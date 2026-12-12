@@ -276,15 +276,18 @@ impl Sim {
     fn dig_for(&mut self, burrow: usize, p: IVec3) {
         let Some(block) = self.world.at(p) else { return };
         self.world.hollow_out(p);
-        let burrow = &mut self.animals.burrows[burrow];
+        let i = burrow;
+        let burrow = &mut self.animals.burrows[i];
         if block.is_diggable() && burrow.dug.iter().all(|d| d.0 != p) {
             burrow.dug.push((p, block));
         }
         let holes = burrow.dug.iter().filter(|d| d.1 != Block::Air).count();
+        let way = burrow.way.clone();
         // The more was dug, the more lies there.
-        for (p, block) in self.world.mound(&burrow.way).into_iter().take(holes) {
+        for (p, block) in self.world.mound(&way).into_iter().take(holes) {
             let there = self.world.at(p) == Some(block);
-            if !there && !(block.is_solid() && self.player.body().overlaps(p)) {
+            if !there && !(block.is_solid() && self.someone_overlaps(p)) {
+                let burrow = &mut self.animals.burrows[i];
                 // What lay there doesn't end up on top.
                 self.world.clear_off(p);
                 self.world.set(p, block);
@@ -542,9 +545,8 @@ impl Sim {
     /// Let a burrow cave in, but not on anyone.
     pub fn cave_in(&mut self, burrow: usize) {
         let dug = std::mem::take(&mut self.animals.burrows[burrow].dug);
-        let player = self.player.body();
         let middle = |p: IVec3| p.as_vec3() + 0.5;
-        let spared = dug.iter().any(|d| middle(d.0).distance(player.pos) < SPARES);
+        let spared = dug.iter().any(|d| self.far_from_players(middle(d.0)) < SPARES);
         if spared || dug.iter().any(|d| self.world.at(d.0).is_none()) {
             self.animals.burrows[burrow].dug = dug;
             return;

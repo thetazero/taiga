@@ -230,13 +230,14 @@ impl Sim {
         }
     }
 
-    /// After the player has moved. `falling` is how fast they fell before, or 0 on the ground.
-    pub(crate) fn hear_steps(&mut self, falling: f32, running: bool) {
+    /// After the player has moved.
+    pub(crate) fn hear_steps(&mut self) {
+        let (falling, running) = (self.falling, self.doing.run);
         if self.player.seated {
             return;
         }
         let at = self.player.pos;
-        let was_in_water = self.heat.in_water;
+        let was_in_water = self.heat.here.in_water;
         let in_water = self.player.in_water(&self.world);
         if in_water && !was_in_water && falling > HEARD_FALL {
             self.make_noise(Sound::Break(Material::Water), at);

@@ -5,6 +5,7 @@ use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
 use crate::load::too_heavy;
 use crate::player::GRAVITY;
+use crate::players::PlayerId;
 use crate::shape::Part;
 use crate::{Block, Player, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Quat, Vec3};
@@ -65,8 +66,8 @@ pub struct Sled {
     /// Which way its front is, like the player's.
     pub yaw: f32,
     pub previous_yaw: f32,
-    /// Whether the player holds its rope.
-    pub pulled: bool,
+    /// Who holds its rope.
+    pub pulled: Option<PlayerId>,
     pub crates: [Option<Loaded>; CRATES],
     pub(crate) falling: f32,
     pub(crate) on_ground: bool,
@@ -90,7 +91,7 @@ impl Sled {
             previous_pos: pos,
             yaw,
             previous_yaw: yaw,
-            pulled: false,
+            pulled: None,
             crates: Default::default(),
             falling: 0.0,
             on_ground: false,
@@ -222,11 +223,11 @@ impl Sled {
         self.pos.y = start;
     }
 
-    /// Returns how much weight the player feels of it.
-    fn tick(&mut self, world: &World, player: &Player) -> f32 {
+    /// What it does by itself.
+    fn tick(&mut self, world: &World) {
         self.hold_still();
         if world.at(self.cell()).is_none() {
-            return 0.0;
+            return;
         }
         self.rise *= (-14.0 * TICK).exp();
         self.rise_out(world);
@@ -250,14 +251,20 @@ impl Sled {
         if moved != wanted {
             self.falling = 0.0;
         }
+    }
 
+    /// Let a player pull or push it. Returns how much weight they feel of it.
+    fn be_moved(&mut self, world: &World, who: PlayerId, player: &Player) -> f32 {
+        if world.at(self.cell()).is_none() {
+            return 0.0;
+        }
         let to = player.pos - self.pos;
         let across = to.with_y(0.0);
         let (far, way) = (across.length(), across.normalize_or_zero());
-        if self.pulled && to.length() > LOST {
-            self.pulled = false;
+        if self.pulled == Some(who) && to.length() > LOST {
+            self.pulled = None;
         }
-        if self.pulled {
+        if self.pulled == Some(who) {
             if far > ROPE {
                 self.go(world, way * (far - ROPE).min(FASTEST), player.pos != player.previous_pos);
                 let turn = angle(way.x.atan2(-way.z) - self.yaw);
@@ -312,7 +319,11 @@ pub(crate) fn angle(a: f32) -> f32 {
 
 impl Sim {
     pub(crate) fn tick_sleds(&mut self) {
-        self.player.pull = self.sleds.iter_mut().map(|sled| sled.tick(&self.world, &self.player)).sum();
+        self.sleds.iter_mut().for_each(|sled| sled.tick(&self.world));
+        self.each_up(|sim| {
+            let (world, player) = (&sim.world, &sim.player);
+            sim.player.pull = sim.sleds.iter_mut().map(|sled| sled.be_moved(world, sim.id, player)).sum();
+        });
     }
 
     /// Which sled is in front of what's behind it, if it's in reach.
@@ -331,7 +342,7 @@ impl Sim {
     pub(crate) fn place_sled(&mut self, target: Target) {
         let mut sled = Sled::at(target.front.as_vec3() + Vec3::new(0.5, GAP, 0.5), self.player.yaw);
         sled.rise_out(&self.world);
-        let is_free = sled.body().touched(&self.world).is_empty() && !self.player.overlaps(target.front);
+        let is_free = sled.body().touched(&self.world).is_empty() && !self.someone_overlaps(target.front);
         if is_free && self.inventory.take(Item::Sled, 1) {
             self.block_noise(Sound::Place, Block::Planks, sled.cell());
             self.sleds.push(sled);
@@ -354,10 +365,10 @@ impl Sim {
         match part {
             SledPart::Crate(n) => self.use_stored(Holder::Sled(i, n), Block::Crate, self.sleds[i].cell(), pressed),
             SledPart::Frame if pressed => {
-                let pulled = !self.sleds[i].pulled;
-                self.boats.iter_mut().for_each(|boat| boat.dragged = None);
-                for (j, sled) in self.sleds.iter_mut().enumerate() {
-                    sled.pulled = pulled && i == j;
+                let drops = self.sleds[i].pulled == Some(self.id);
+                self.let_go();
+                if !drops {
+                    self.sleds[i].pulled = Some(self.id);
                 }
             }
             SledPart::Frame => {}
