@@ -25,6 +25,7 @@ use crate::generate::Species;
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{self, Melting};
 use crate::saplings::{self, Stage};
+use crate::slides;
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 use crate::{Block, ChunkPos, Inventory, Item, Land, Player, Sim, World, felled, young};
@@ -70,6 +71,7 @@ struct Parts {
     blocks: Option<Arc<crate::chunk::Chunk>>,
     snowed: Option<f64>,
     waters: Option<Arc<Vec<ice::Water>>>,
+    slid: Option<Arc<slides::Slid>>,
     buried: Option<Arc<HashMap<IVec3, u8>>>,
     fills: Option<Arc<HashMap<IVec3, u8>>>,
     cut: Option<Arc<HashMap<IVec3, f64>>>,
@@ -121,6 +123,12 @@ impl Parts {
             let ice::Water { top, bottom, ice } = run[0];
             chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice });
         }
+        chunk.slid = self.slid.as_ref().filter(|s| s.out.iter().chain(&s.into).any(|&l| l > 0.0)).map(|s| Slid {
+            out: s.out.clone(),
+            into: s.into,
+            cover: s.cover,
+            covers: s.covers,
+        });
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);
         chunk.cut = sorted(&self.cut);
@@ -147,6 +155,7 @@ impl World {
             blocks: self.known_chunk(pos).filter(|_| changed).cloned(),
             snowed: self.snowed.get(&pos).copied().filter(|_| changed),
             waters: self.waters.shared(&pos).filter(|_| changed),
+            slid: self.slid.shared(&pos).filter(|_| changed),
             buried: self.buried.shared(&pos).filter(|_| changed),
             fills: self.fills.shared(&pos).filter(|_| changed),
             cut: self.cut_grass.shared(&pos).filter(|_| changed),
@@ -161,6 +170,7 @@ impl World {
         let mut dirty = self.changed.take_dirty();
         dirty.extend(self.snowed.take_dirty());
         dirty.extend(self.waters.take_dirty());
+        dirty.extend(self.slid.take_dirty());
         dirty.extend(self.buried.take_dirty());
         dirty.extend(self.fills.take_dirty());
         dirty.extend(self.cut_grass.take_dirty());
@@ -623,6 +633,11 @@ impl Sim {
             let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
             if waters.len() == (SIZE * SIZE) as usize {
                 world.waters.insert(pos, waters);
+            }
+            let slid = slides::Slid::default();
+            if let Some(s) = chunk.slid.as_ref().filter(|s| s.out.len() == slid.out.len()) {
+                let Slid { out, into, cover, covers } = s.clone();
+                world.slid.insert(pos, slides::Slid { out, into, cover, covers });
             }
         }
         for n in save.state.notches.iter().filter(|n| n.side.length_squared() == 1) {

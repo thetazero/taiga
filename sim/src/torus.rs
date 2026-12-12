@@ -218,6 +218,7 @@ impl Sim {
         world.cut_grass.turn(to, |cut| window.move_map(cut));
         world.snowed.turn(to, |_| {});
         world.waters.turn(to, |_| {});
+        world.slid.turn(to, |_| {});
         world.tended.turn(to, |_| {});
         world.growing.turn(to, |all| all.iter_mut().for_each(|g| g.ground = g.ground.moved(window)));
         world.forage.taken.turn(to, |taken| window.move_set(taken));

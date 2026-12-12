@@ -8,6 +8,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::ice::{Melting, Water};
 use crate::land::Land;
 use crate::saplings::Growing;
+use crate::slides::Slid;
 use crate::water::Flow;
 use crate::{Block, Notch};
 use glam::{IVec2, IVec3, Vec3};
@@ -62,6 +63,8 @@ pub struct World {
     pub(crate) before_snow: HashMap<ChunkPos, (Arc<Chunk>, HashMap<IVec3, u8>)>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
+    /// The snow that slid out of chunks, and into them. Kept like `buried`.
+    pub(crate) slid: ByChunk<Slid>,
     /// The columns of water in chunks, if there are any. Kept like `buried`.
     pub(crate) waters: ByChunk<Vec<Water>>,
     /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
@@ -173,6 +176,7 @@ impl World {
             unsettled: HashSet::default(),
             before_snow: HashMap::default(),
             withered: HashSet::default(),
+            slid: ByChunk::default(),
             waters: ByChunk::default(),
             grounds: HashMap::default(),
             far_grounds: HashMap::default(),
@@ -499,6 +503,7 @@ impl World {
             self.snowed.retain(|pos| self.chunks.contains_key(pos) || self.changed.contains_key(pos));
             self.withered.retain(|pos| self.chunks.contains_key(pos));
             self.waters.retain(|pos| self.chunks.contains_key(pos) || self.changed.contains_key(pos));
+            self.slid.retain(|pos| self.chunks.contains_key(pos) || self.changed.contains_key(pos));
             self.cut_grass.retain(|pos| self.chunks.contains_key(pos) || self.changed.contains_key(pos));
             let (chunks, changed) = (&self.chunks, &self.changed);
             self.forage.unload(|pos| chunks.contains_key(pos), |pos| changed.contains_key(pos));

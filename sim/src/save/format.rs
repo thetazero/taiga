@@ -69,6 +69,8 @@ saved! {
         /// When it last had the snow it should have, unless it's in `State::caught_up`.
         snowed: Option<f64>,
         waters: Vec<Water>,
+        /// As `Slid`, if any snow did.
+        slid: Option<Slid>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
         cut: Vec<(u32, f64)>,
@@ -76,6 +78,8 @@ saved! {
         growing: Vec<Growing>,
         tended: Option<i64>,
     }
+
+    Slid { out: Vec<f32>, into: [f32; 4], cover: f32, covers: [f32; 4], }
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, }
