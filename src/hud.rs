@@ -653,13 +653,18 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
     }
 }
 
-/// What's in a crate or on a rack, above the hotbar.
+/// What's in a crate or a cast, or on a rack, above the hotbar.
 fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
     // Tools wear, and only food goes bad.
     let worn = stored.wear();
     let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { worn.batches() };
-    let becoming = stored.becoming().filter(|_| block == Block::Rack);
-    let title = format!("{} {}", stored.pile.count(), stored.item.name());
+    let becoming = match block {
+        Block::Rack => stored.becoming(),
+        Block::Cast => stored.melting(),
+        _ => None,
+    };
+    let molten = if stored.molten().is_some() { "molten " } else { "" };
+    let title = format!("{} {molten}{}", stored.pile.count(), stored.item.name());
     let left = 30.0;
     let wide = (title.len() as f32 * LETTER).max(ages_width(ages));
     let ages_high = ages.len() as f32 * AGE;

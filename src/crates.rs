@@ -1,4 +1,4 @@
-//! What's in crates and on racks. In crates, it lies in a heap.
+//! What's in crates and casts, and on racks. In crates, it lies in a heap.
 
 use crate::light::Lights;
 use crate::mesh::{FACES, Lit, Vertex, add_box};
@@ -8,7 +8,7 @@ use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use taiga_sim::food::{CRATE_HOLDS, RACK_HOLDS, Stored};
 use taiga_sim::noise::hash01;
-use taiga_sim::shape::{BAR, is_rack_along_x};
+use taiga_sim::shape::{BAR, HOLLOW, HOLLOW_HALF, HOLLOWS, is_rack_along_x};
 use taiga_sim::{Block, Cure, Item, Sim};
 
 /// How far away it's drawn, in blocks.
@@ -30,6 +30,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3) -> Vec<Vertex> {
         if sim.world.at(p) == Some(Block::Rack) {
             let along_x = is_rack_along_x(|side| sim.world.at(p + side).unwrap_or(Block::Air));
             hang(&mut out, stored, p, along_x, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
+        } else if sim.world.at(p) == Some(Block::Cast) {
+            fill_cast(&mut out, stored, p, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.
             let lit = Lit { shade, level: lights.at(above.as_vec3() + 0.5) };
@@ -74,6 +76,31 @@ fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Li
         Model::of(item).paint(out, lit, |v| at_height + turn * v * HUNG_SIZE);
         let (half, top) = (Vec3::new(0.012, 0.0, 0.012), Vec3::Y * BAR);
         add_box(out, Vec3::Y * HUNG_AT - half, top + half, textures::STRAW, lit, |v| at + v);
+    }
+}
+
+/// One in each hollow.
+fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
+    let (bottom, top) = HOLLOW;
+    let hollows = HOLLOWS.into_iter().flat_map(|z| HOLLOWS.map(|x| Vec3::new(x, bottom, z)));
+    for at in hollows.take(stored.pile.count() as usize) {
+        let at = p.as_vec3() + at;
+        if stored.molten().is_some() {
+            let half = Vec3::new(HOLLOW_HALF - 0.002, 0.0, HOLLOW_HALF - 0.002);
+            let max = half.with_y((top - bottom) * 0.8);
+            add_box(out, -half.with_y(0.0), max, textures::MOLTEN, lit, |v| at + v);
+            continue;
+        }
+        let model = Model::of(stored.item);
+        let (turn, scale, height) = if model.is_flat {
+            // Thick, as ingots are.
+            let size = Vec3::new(1.0, 1.0, 0.08 / model.size.z / (HOLLOW_HALF * 2.0)) * HOLLOW_HALF * 2.0;
+            (Mat3::from_rotation_x(-FRAC_PI_2), size, 0.04)
+        } else {
+            let size = HOLLOW_HALF * 1.4;
+            (Mat3::IDENTITY, Vec3::splat(size), size * model.size.y / 2.0)
+        };
+        model.paint(out, lit, |v| at + turn * (v * scale) + Vec3::Y * (height + 0.003));
     }
 }
 

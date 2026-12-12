@@ -64,7 +64,7 @@ impl Block {
             _ if self.is_ore() => (2.6, 100.0),
             RockSalt => (2.2, 60.0),
             Gravel => (1.8, 5.0),
-            Mud | Clay => (1.6, 15.0),
+            Mud | Clay | Cast => (1.6, 15.0),
             Planks => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
             PackedSnow => (8.0 * LAYER, 8.0),
