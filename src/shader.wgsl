@@ -52,7 +52,8 @@ struct Globals {
     zenith: vec4f,
     // The color of a sunrise or sunset.
     glow: vec4f,
-    // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y.
+    // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y; from where up
+    // to where clouds are in z and w.
     aurora: vec4f,
     // Where `sheltered` starts, and from where up to where, from there, there's something in it.
     shelter_corner: vec4f,
@@ -77,17 +78,18 @@ struct Globals {
 @group(0) @binding(7) var stresses: texture_3d<f32>;
 // The land on the map.
 @group(0) @binding(8) var map: texture_2d<f32>;
-// How fast water goes along x and z in each column, how white it is, and the y of the topmost block of it, or 0.
+// How fast water goes along x and z in each column, how white it is, and the y of the topmost block of it, or 0, whose
+// highest bit is that of how white it is.
 @group(0) @binding(9) var flows: texture_2d<f32>;
 // What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: texture_depth_multisampled_2d;
 
 const WATER_FOG = vec3f(0.02, 0.07, 0.11);
 
-// How high clouds are, at least how far over the eye, and how far off they're seen.
-const CLOUDS_Y = 400.0;
-const CLOUDS_OVER = 100.0;
+// How far off clouds are seen, how wide the squares are that they're in, and how much a block of one hides.
 const CLOUDS_FAR = 2400.0;
+const CLOUDS_SQUARE = 24.0;
+const CLOUDS_HIDE = 0.19;
 
 fn weather_at(pos: vec2f) -> vec4f {
     let uv = ((pos - globals.weather_corner.xy) / 256.0 + 0.5) / 16.0;
@@ -149,21 +151,39 @@ fn indoor_length(from_eye: vec3f) -> f32 {
     return indoors;
 }
 
+// To divide by.
+fn not_zero(x: f32) -> f32 {
+    return select(min(x, -1e-4), max(x, 1e-4), x >= 0.0);
+}
+
 // How much falling snow or rain hides of what's this far, 0 to 1.
 fn snow_veil(from_eye: vec3f) -> f32 {
     if globals.weather_corner.w == 0.0 {
         return 0.0;
     }
+    // Only under the clouds.
+    let crosses = clamp((globals.aurora.z - globals.eye.y) / not_zero(from_eye.y), 0.0, 1.0);
+    let is_over = globals.eye.y > globals.aurora.z;
+    if is_over && from_eye.y >= 0.0 {
+        return 0.0;
+    }
+    let enters = select(0.0, crosses, is_over);
+    let leaves = select(select(1.0, crosses, from_eye.y > 0.0), 1.0, is_over);
+    let ray = from_eye * (leaves - enters);
     var thickness = 0.0;
     var start = 0.0;
     // Finer up close.
     for (var i = 1; i <= 10; i++) {
         let end = f32(i * i) / 100.0;
-        let there = weather_at(globals.eye.xz + from_eye.xz * (start + end) * 0.5);
+        let there = weather_at(globals.eye.xz + from_eye.xz * enters + ray.xz * (start + end) * 0.5);
         thickness += (end - start) * (0.009 * there.y + 0.14 * there.z);
         start = end;
     }
-    return 1.0 - exp(-thickness * (length(from_eye) - indoor_length(from_eye)));
+    var distance = length(ray);
+    if !is_over {
+        distance -= indoor_length(ray);
+    }
+    return 1.0 - exp(-thickness * distance);
 }
 
 // Pale all around, but dark from outside of it.
@@ -325,34 +345,94 @@ fn aurora(direction: vec3f) -> vec3f {
     return 0.6 * globals.aurora.x * north * smoothstep(0.06, 0.2, direction.y) * color;
 }
 
+// The clouds between the eye and something: their color, times how much they hide, 0 to 1, and that.
+fn clouds(from_eye: vec3f) -> vec4f {
+    let low = globals.aurora.z;
+    let high = globals.aurora.w;
+    let rise = not_zero(from_eye.y);
+    let a = (low - globals.eye.y) / rise;
+    let b = (high - globals.eye.y) / rise;
+    var t = max(min(a, b), 0.0);
+    let end = min(max(a, b), 1.0);
+    if t >= end {
+        return vec4f(0.0);
+    }
+    // They don't get into what's built up there.
+    var indoors = 0.0;
+    if t == 0.0 {
+        indoors = indoor_length(from_eye);
+    }
+    let distance = length(from_eye);
+    let direction = from_eye / distance;
+    let side = sunward(direction) * (1.0 - 0.5 * clamp(direction.y, 0.0, 1.0));
+    let sunlit = mix(vec3f(0.5, 0.24, 0.3), vec3f(1.0, 0.4, 0.2), side * side) * mix(0.4, 1.0, globals.glow.r);
+
+    // In big squares, like everything.
+    let drift = vec2f(globals.weather_corner.z, 0.0);
+    let start = (globals.eye.xz - drift) / CLOUDS_SQUARE;
+    let ray = from_eye.xz / CLOUDS_SQUARE;
+    let way = select(vec2f(-1.0), vec2f(1.0), ray >= vec2f(0.0));
+    let inverse = way / max(abs(ray), vec2f(1e-6));
+    var square = floor(start + ray * t + way * 1e-4);
+    var color = vec3f(0.0);
+    var through = 1.0;
+    // How high up its side a cloud is entered, 0 to 1, if it has been.
+    var up = -1.0;
+    // As many as there can be on the way.
+    for (var i = 0; i < 150 && t < end && through > 0.01; i++) {
+        let exits = (square + max(way, vec2f(0.0)) - start) * inverse;
+        let next = clamp(min(exits.x, exits.y), t, end);
+        let there = weather_at((square + 0.5) * CLOUDS_SQUARE + drift);
+        let shape = 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
+        let blocks = (next - t) * distance;
+        // Scattered at first, then closed.
+        if shape <= there.x * 1.05 {
+            let far = 1.0 - smoothstep(0.6, 1.0, t * length(from_eye.xz) / CLOUDS_FAR);
+            let hidden = (1.0 - exp(-CLOUDS_HIDE * max(blocks - indoors, 0.0))) * far;
+            // Dark below, if it rains or snows, but always white on top.
+            if up < 0.0 {
+                up = clamp((globals.eye.y + from_eye.y * t - low) / (high - low), 0.0, 1.0);
+            }
+            let below = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w);
+            var cloud = mix(below, vec3f(0.82, 0.85, 0.89), up) * (0.92 + 0.16 * shape) * globals.daylight.rgb;
+            // A low sun lights them from below: the most on its side, and where they're thin.
+            let thin = 1.0 - smoothstep(0.0, 0.35, there.x * 1.05 - shape);
+            let lit = globals.sun.w * mix(0.2, 0.9, side) * mix(0.45, 1.0, thin) * (1.0 - 0.7 * there.w);
+            cloud = mix(cloud, sunlit, lit);
+            color += through * hidden * cloud;
+            through *= 1.0 - hidden;
+        } else {
+            up = -1.0;
+        }
+        indoors = max(indoors - blocks, 0.0);
+        t = next;
+        square += select(vec2f(0.0), way, exits <= vec2f(next));
+    }
+    return vec4f(color, 1.0 - through);
+}
+
+// The clouds, and the snow or rain under them, between the eye and something. `veil` is how much of it that hides.
+fn add_weather(color: vec3f, from_eye: vec3f, veil: f32) -> vec3f {
+    let clouds = clouds(from_eye);
+    if globals.eye.y > globals.aurora.z {
+        return mix(color, snow_color(), veil) * (1.0 - clouds.a) + clouds.rgb;
+    }
+    return mix(color * (1.0 - clouds.a) + clouds.rgb, snow_color(), veil);
+}
+
 fn sky(direction: vec3f) -> vec3f {
     var color = haze(direction);
     if globals.underwater != 0u {
         return color;
     }
     color = add_lights(color, direction);
-    let reach = min(max(CLOUDS_Y - globals.eye.y, CLOUDS_OVER) / max(direction.y, 0.001), CLOUDS_FAR);
-    let seen = direction * reach;
-    let distance = length(seen.xz);
-    // In big squares, like everything.
-    let pos = globals.eye.xz + seen.xz;
-    let square = floor((pos - vec2f(globals.weather_corner.z, 0.0)) / 24.0);
-    let there = weather_at(pos);
-    // Also behind clouds that are too far to be seen.
-    color += aurora(direction) * (1.0 - there.x);
-    let shape = 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
-    var cloud = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w) * (0.92 + 0.16 * shape);
-    cloud *= globals.daylight.rgb;
-    // A low sun lights them from below: the most on its side, and where they're thin.
-    let thin = 1.0 - smoothstep(0.0, 0.35, there.x * 1.05 - shape);
-    let side = sunward(direction) * (1.0 - 0.5 * clamp(direction.y, 0.0, 1.0));
-    let under = mix(vec3f(0.5, 0.24, 0.3), vec3f(1.0, 0.4, 0.2), side * side) * mix(0.4, 1.0, globals.glow.r);
-    let lit = globals.sun.w * mix(0.2, 0.9, side) * mix(0.45, 1.0, thin) * (1.0 - 0.7 * there.w);
-    cloud = mix(cloud, under, lit);
-    // Scattered at first, then closed.
-    let covered = step(shape, there.x * 1.05) * (1.0 - smoothstep(0.6, 1.0, distance / CLOUDS_FAR));
-    color = mix(color, cloud, covered * 0.9);
-    return mix(color, snow_color(), snow_veil(seen));
+    let seen = direction * CLOUDS_FAR;
+    // Also behind clouds that are too far to be seen. There are none over an eye that's above them.
+    let up = max(globals.aurora.z - globals.eye.y, 0.0) / max(direction.y, 0.001);
+    let hidden = weather_at(globals.eye.xz + direction.xz * min(up, CLOUDS_FAR)).x;
+    let is_under = 1.0 - smoothstep(globals.aurora.z, globals.aurora.w, globals.eye.y);
+    color += aurora(direction) * (1.0 - hidden * is_under);
+    return add_weather(color, seen, snow_veil(seen));
 }
 
 fn is_thermal() -> bool {
@@ -375,7 +455,9 @@ fn flow_in(column: vec2i) -> vec4f {
     let velocity = (found.xy * 255.0 - 128.0) / 127.0 * 4.0;
     // Those farther off are of other water.
     let near = all(abs(vec2f(column) - globals.eye.xz) < vec2f(127.0));
-    return select(vec4f(0.0), vec4f(velocity, found.z, found.w * 255.0), near && found.w > 0.0);
+    let white = u32(round(found.z * 255.0));
+    let y = f32(((white >> 7u) << 8u) + u32(round(found.w * 255.0)));
+    return select(vec4f(0.0), vec4f(velocity, f32(white & 127u) / 127.0, y), near && y > 0.0);
 }
 
 // In between columns.
@@ -675,7 +757,7 @@ fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32, veil: f32) -> vec3f {
         let lit = max(sky_level, globals.outdoors);
         let hazy = mix(color, haze(normalize(from_eye)), fog * lit);
         // Falling snow hides what's far away.
-        return add_smoke(mix(hazy, snow_color(), veil * lit), length(from_eye));
+        return add_smoke(add_weather(hazy, from_eye, veil * lit), length(from_eye));
     }
     return add_smoke(mix(color, haze(normalize(from_eye)), fog), length(from_eye));
 }
@@ -718,7 +800,8 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
         let pixel = floor(in.uv * 16.0) + 0.5;
         let cycles = 20.0 + floor(hash(pixel) * 40.0);
         let glow = sin(6.2831853 * (hash(pixel.yx + 9.0) + globals.ripples_and_leaves.x * cycles / 64.0));
-        return add_smoke(color * (1.0 + 0.35 * glow), length(in.from_eye));
+        let clouds = clouds(in.from_eye);
+        return add_smoke(color * (1.0 + 0.35 * glow) * (1.0 - clouds.a) + clouds.rgb, length(in.from_eye));
     }
     // Squared because the light values were chosen by eye, not linear.
     let fire = fire_level(in.level.y, in.from_eye);
@@ -1014,7 +1097,7 @@ fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u, @location
     out.from_eye = pos - globals.eye;
     out.block = block;
     out.high = f32(corner.w) / 255.0;
-    out.veil = snow_veil(block - globals.eye);
+    out.veil = 1.0 - (1.0 - snow_veil(block - globals.eye)) * (1.0 - clouds(block - globals.eye).a);
     return out;
 }
 

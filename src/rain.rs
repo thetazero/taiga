@@ -3,6 +3,7 @@
 use crate::flakes::{Cover, falling};
 use crate::light::{Level, Lights};
 use crate::mesh::Vertex;
+use crate::sky::CLOUDS;
 use glam::{IVec3, Vec3};
 use taiga_sim::noise::hash01;
 use taiga_sim::{Sim, TICK};
@@ -42,7 +43,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         let fall = FALL * (0.85 + 0.3 * hash01(3, i, 0));
         let p = falling(i, time, fall, BOX, eye);
         // Those up close would be bars across the screen.
-        if (p - eye).dot(look) < 2.0 || cover.covers(p.floor().as_ivec3()) {
+        if p.y > CLOUDS.start || (p - eye).dot(look) < 2.0 || cover.covers(p.floor().as_ivec3()) {
             continue;
         }
         let along = fall.normalize();
@@ -67,7 +68,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         let age = turns.fract() as f32;
         let size = SPLASH_SIZE * (0.4 + 0.6 * age);
         let p = Vec3::new(x, y as f32 + height + size, z);
-        if (p - eye).dot(look) > 1.0 {
+        if p.y < CLOUDS.start && (p - eye).dot(look) > 1.0 {
             let right = look.cross(Vec3::Y).normalize_or_zero();
             quad(p, right * size, Vec3::Y * size * 0.6, 0.5 * (1.0 - age));
         }
