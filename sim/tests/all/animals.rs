@@ -1277,3 +1277,19 @@ fn a_bear_that_a_wolf_bit_does_not_blame_the_player() {
     assert!(bitten);
     assert_eq!(sim.vitals.health, 100.0);
 }
+
+#[test]
+fn a_bear_that_the_player_hurt_from_afar_goes_for_them() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    sim.inventory.add(Item::Spear, 1);
+    add(&mut sim, Kind::Bear, feet, 0.0, -10.0);
+    sim.animals.all[0].food = 1.0;
+    sim.player.look(0.0, -0.05);
+    hold(&mut sim, 1.0);
+    for _ in 0..60 {
+        sim.tick(&Input::default());
+    }
+    assert!(sim.animals.all[0].health < Kind::Bear.health());
+    wait(&mut sim, 10);
+    assert!(sim.vitals.health < 100.0);
+}
