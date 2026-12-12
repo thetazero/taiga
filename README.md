@@ -6,13 +6,15 @@ What it is and what v0 contains: [`docs/design.md`](docs/design.md).
 
 ## Play
 
+Download it for Windows, Mac or Linux from [Releases](https://github.com/thetazero/taiga/releases), or build it:
+
 ```
 cargo run --release
 ```
 
 It starts in late summer. Winter comes after nine days (a day is 16 minutes) and lasts ten more; get through it alive. Grain comes from grass that's going to seed. Sow it on bare or grassy ground, fence it off from deer and hares, and bake what you harvest over a fire. The ground freezes late in autumn, and barley with it, except in a room with fires and a roof of leaves.
 
-Needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
+Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
 
 To play together, choose “Let friends join” in the pause menu, and have them type in the address it shows under “Join a friend”. They need the same version of the game, and to be on the same network, or for TCP port 24543 to be forwarded to your computer.
 
@@ -35,6 +37,10 @@ To play together, choose “Let friends join” in the pause menu, and have them
 | G | Stress view, on or off: gray blocks carry nothing, then they're green, yellow, and red when about to fall |
 | Esc | Pause, or close or leave what's open |
 | F11 | Full screen |
+
+## Release
+
+On GitHub, Actions → Release → Run workflow, and type in a new version. It builds the game for Windows, Mac and Linux, and publishes them if all three work.
 
 ## Sound
 

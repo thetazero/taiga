@@ -1,0 +1,134 @@
+name: Release
+
+# Only by hand: Actions → Release → Run workflow, or `gh workflow run release.yml -f version=0.1.0`.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, like 0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Through the environment, so that nothing in it is run.
+  VERSION: ${{ inputs.version }}
+  TAG: v${{ inputs.version }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Before the builds, as they take a while.
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: The version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo '::error::The version has to be three numbers, like 0.1.0.'
+            exit 1
+          fi
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name')
+          if grep -qxF "$TAG" <<< "$tags"; then
+            echo "::error::There's already a $TAG."
+            exit 1
+          fi
+
+  build:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { system: windows, runner: windows-2025, targets: x86_64-pc-windows-msvc }
+          # One program for both Apple's own processors and Intel's.
+          - { system: mac, runner: macos-15, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          - { system: linux, runner: ubuntu-24.04, targets: x86_64-unknown-linux-gnu }
+    name: build (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      TARGETS: ${{ matrix.targets }}
+      FOLDER: taiga-${{ inputs.version }}-${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add $TARGETS
+      - name: Install ALSA headers, and a GPU in software
+        if: matrix.system == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers
+      - name: Build
+        env:
+          # Otherwise it only starts where Visual C++'s libraries have been installed.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+        run: for target in $TARGETS; do cargo build --release --locked --target "$target"; done
+      - name: Pack
+        run: |
+          # The game saves in here, wherever it's started from, because there's a `saves` next to it.
+          mkdir -p "$FOLDER/saves"
+          case "$RUNNER_OS" in
+            Windows)
+              cp target/x86_64-pc-windows-msvc/release/taiga.exe "$FOLDER"
+              7z a "$FOLDER.zip" "$FOLDER"
+              ;;
+            macOS)
+              lipo -create target/*-apple-darwin/release/taiga -output "$FOLDER/taiga"
+              zip -r "$FOLDER.zip" "$FOLDER"
+              ;;
+            Linux)
+              cp target/x86_64-unknown-linux-gnu/release/taiga "$FOLDER"
+              tar -czf "$FOLDER.tar.gz" "$FOLDER"
+              ;;
+          esac
+      - name: It draws a picture
+        run: |
+          "$FOLDER/taiga" --screenshot "$FOLDER.png"
+          test -s "$FOLDER.png"
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@v4
+        with:
+          name: download-${{ matrix.system }}
+          path: ${{ env.FOLDER }}.[zt]*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: picture-${{ matrix.system }}
+          path: ${{ env.FOLDER }}.png
+
+  # Only when all of them have been built.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: download-*
+          merge-multiple: true
+          path: downloads
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: |
+            Unpack it and start `taiga` in its folder. Worlds are saved in `saves`, next to it: to update, move that folder, `settings.txt` and `friends.txt` to the new version's.
+
+            - **Windows:** if it says that it protected your PC, choose “More info”, then “Run anyway”.
+            - **Mac:** it won't open at first, as Apple hasn't checked it. Try once, then choose “Open Anyway” in System Settings → Privacy & Security.
+            - **Linux:** for x86-64, and as new as Ubuntu 24.04.
+
+            To play together, everyone needs the same version.
+        run: |
+          ls -l downloads
+          test "$(ls downloads | wc -l)" = 3
+          gh release create "$TAG" downloads/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "taiga $VERSION" --notes "$NOTES"
