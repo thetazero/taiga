@@ -380,7 +380,7 @@ impl World {
             block != Block::Air
                 && (!lets_snow_by(block) || (block.stands_in_snow() && self.buried(IVec3::new(x, y as i32, z)) > 0))
         };
-        let mut down = chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE)).iter().enumerate().rev();
+        let mut down = chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE)).iter().enumerate().rev();
         down.find(|&at| stops(at)).map_or(0, |(y, _)| y as i32)
     }
 

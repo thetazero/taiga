@@ -6,7 +6,6 @@ use crate::climate::{Season, Weather, withers};
 use crate::hash::HashSet;
 use crate::{Block, ChunkPos, DAY, Heat, Sim, World};
 use glam::{IVec3, Vec3};
-use std::sync::Arc;
 
 /// How long it takes to ripen, in seconds.
 pub const RIPENS: f32 = 2.0 * DAY as f32;
@@ -91,47 +90,15 @@ impl World {
         (p.y + 1..HEIGHT).all(|y| self.block(p.x, y, p.z).is_none_or(lets_light_by))
     }
 
-    /// Winter takes berries and mushrooms, in a few chunks at a time. These aren't changes to save.
+    /// Winter takes berries and mushrooms, in a few chunks at a time.
     pub(crate) fn wither(&mut self) {
         let new: Vec<_> =
             self.chunks.keys().copied().filter(|p| !self.withered.contains(p)).take(CHUNKS_PER_TICK).collect();
         for pos in new {
             self.withered.insert(pos);
-            if !withers((pos.z * SIZE) as f32) {
-                continue;
+            if withers((pos.z * SIZE) as f32) {
+                self.freeze_plants(pos);
             }
-            let chunk = &self.chunks[&pos];
-            let mut taken = Vec::new();
-            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
-                for y in 0..HEIGHT {
-                    match chunk.get(x, y, z) {
-                        Block::BerryBush => taken.push((x, y, z, Block::BareBush)),
-                        Block::Mushroom => taken.push((x, y, z, Block::Air)),
-                        _ => {}
-                    }
-                }
-            }
-            if taken.is_empty() {
-                continue;
-            }
-            let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
-            for &(x, y, z, block) in &taken {
-                if block != Block::Air {
-                    chunk.set(x, y, z, block);
-                }
-            }
-            for (x, y, z, _) in taken.into_iter().filter(|t| t.3 == Block::Air) {
-                let p = IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z);
-                match self.left_without(p) {
-                    Block::Air => {
-                        let chunk = Arc::make_mut(self.chunks.get_mut(&pos).expect("it's loaded"));
-                        chunk.set(x, y, z, Block::Air);
-                    }
-                    snow => self.set_snow(p, snow),
-                }
-            }
-            // One for all of it: the middle, as chunks around it needn't be drawn anew.
-            self.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), false);
         }
     }
 }

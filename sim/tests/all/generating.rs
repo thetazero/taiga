@@ -68,6 +68,17 @@ fn every_block_is_near_the_start() {
     assert!(missing.is_empty(), "missing {missing:?}");
 }
 
+/// Mountains are as high as they grow, and there's room to build on them.
+#[test]
+fn mountains_are_not_cut_off() {
+    for seed in 0..4 {
+        let all = (-500..500).flat_map(|x| (-500..500).map(move |z| (x * 32, z * 32)));
+        let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
+        let highest = heights.fold(0.0, f32::max);
+        assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
+    }
+}
+
 #[test]
 fn rivers_have_clay_on_their_banks() {
     for seed in 0..5 {

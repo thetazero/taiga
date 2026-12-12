@@ -295,10 +295,7 @@ impl Sim {
         let weather = self.weather();
         self.world.change_snow(&weather);
         self.world.settle_snow();
-        // Nothing grows in the cold.
-        if weather.typical(self.player.pos.z).temperature > 0.0 {
-            self.world.grass_age += f64::from(TICK);
-        }
+        self.world.age_grass(&weather);
         if season == Season::Winter {
             self.world.wither();
         }
