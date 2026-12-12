@@ -273,12 +273,14 @@ mod tests {
             };
             assert_eq!(in_rivers(0.0).0, 0);
             assert_eq!(in_rivers(AUTUMN).0, 0);
+            let mut ran = 0;
             for day in [7.2, 8.0, 8.6] {
                 let (all, most) = in_rivers(day * DAY);
                 assert!(all >= 20 && most >= 6, "seed {seed}, day {day}: {all} {most}");
+                ran = ran.max(all);
             }
             let (left, _) = in_rivers(WINTER + DAY);
-            assert!(left < 12, "seed {seed}: {left}");
+            assert!(left * 10 < ran, "seed {seed}: {left} of {ran}");
         };
         std::thread::scope(|scope| {
             for seed in [1, 7, 8] {

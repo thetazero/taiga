@@ -28,7 +28,7 @@ enum Kind {
     Unknown,
 }
 
-/// The highest block somewhere, whatever it is, and the snow on it.
+/// The highest block somewhere that isn't leaves, whatever it is, and the snow on it.
 #[derive(Clone, Copy)]
 struct Column {
     kind: Kind,
@@ -105,11 +105,12 @@ impl Slopes {
             Kind::Wall | Kind::Unknown => false,
         });
         let (to, next) = open.min_by_key(|(_, c)| c.ground + c.snow)?;
-        if here.ground + here.snow - next.ground - next.snow < STEEPEST {
+        let down = here.ground + here.snow - next.ground - next.snow;
+        if down < STEEPEST {
             return None;
         }
-        // Where it isn't steep, it only goes to where there's less of it.
-        let goes = self.is_steep(world, p) || here.snow >= next.snow + STEEPEST;
+        // Where it isn't steep, it only goes to where there's less of it, or if it's a wall of snow itself.
+        let goes = self.is_steep(world, p) || here.snow >= next.snow + STEEPEST || down.min(here.snow) > STEEP;
         goes.then_some(to)
     }
 
@@ -149,6 +150,21 @@ impl Slopes {
         0
     }
 
+    /// Let layers on level ground go on from where they're piled up higher than what's beside them, as where wind blew them
+    /// against a wall at the edge of a cliff. Returns whether any did.
+    fn slump(&mut self, world: &World, p: IVec3) -> bool {
+        let start = self.at(world, p).snow;
+        while self.at(world, p).snow > self.at(world, p).built && self.next(world, p).is_some() {
+            let before = self.at(world, p).snow;
+            self.add(world, p, -1);
+            self.fall(world, p, 1);
+            if self.at(world, p).snow == before {
+                break;
+            }
+        }
+        self.at(world, p).snow < start
+    }
+
     fn add(&mut self, world: &World, p: IVec3, layers: i32) {
         let column = self.at(world, p);
         self.put(p, Column { snow: column.snow + layers, ..column });
@@ -171,12 +187,35 @@ impl Slopes {
                 self.fall(world, p, loose);
             }
         }
+        // What leaned on that, also in the chunks beside it, until it all holds.
+        let mut leaning: Vec<_> =
+            (-1..=SIZE).flat_map(|x| (-1..=SIZE).map(move |z| corner + IVec3::new(x, 0, z))).collect();
+        leaning.retain(|&p| self.at(world, p).kind == Kind::Ground);
+        leaning.sort_unstable_by_key(|&p| (self.at(world, p).ground, p.x, p.z));
+        loop {
+            let mut slumped = false;
+            for &p in &leaning {
+                if self.slump(world, p) {
+                    slumped = true;
+                    let beside = ChunkPos::of_block(p.x, p.z);
+                    if beside != pos {
+                        self.crossed.extend([pos, beside]);
+                    }
+                }
+            }
+            if !slumped {
+                break;
+            }
+        }
     }
 }
 
 impl World {
     fn snow_column(&self, x: i32, z: i32) -> Column {
-        let under = self.under_snow(IVec3::new(x, self.highest(x, z), z));
+        // Branches wouldn't carry what slides there, so it goes in under them.
+        let top = self.under_snow(IVec3::new(x, self.highest(x, z), z));
+        let is_branch = self.at(top).is_some_and(Block::is_leaves);
+        let under = if is_branch { self.under_snow(self.under_branches(top)) } else { top };
         let pos = ChunkPos::of_block(x, z);
         let kind = match self.at(under) {
             _ if !self.is_snowed(pos) => Kind::Unknown,
@@ -247,5 +286,37 @@ impl World {
             slopes.shed(self, pos);
             self.put_slid(slopes);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DAY, Input, Player, Sim};
+
+    /// Nor does it at the edge of a cliff, or on narrow ledges.
+    #[test]
+    fn snow_does_not_stand_in_towers_in_mountains() {
+        let mut sim = Sim::new(1, 9);
+        sim.time = 0.5 * DAY;
+        sim.player = Player::at(sim.world.prepare(700, -620));
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        let world = &sim.world;
+        let mut slopes = Slopes::default();
+        let (mut deep, mut towers) = (0, Vec::new());
+        for p in (640..760).flat_map(|x| (-680..-560).map(move |z| IVec3::new(x, 0, z))) {
+            if slopes.at(world, p).snow <= STEEP || world.unslid.contains(&ChunkPos::of_block(p.x, p.z)) {
+                continue;
+            }
+            deep += 1;
+            let height = |c: Column| c.ground + c.snow;
+            let here = height(slopes.at(world, p));
+            if slopes.next(world, p).is_some_and(|next| here - height(slopes.at(world, next)) > STEEP + STEEPEST) {
+                towers.push(p);
+            }
+        }
+        assert!(deep > 100 && towers.len() * 100 < deep, "of {deep}: {towers:?}");
     }
 }

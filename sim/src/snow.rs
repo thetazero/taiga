@@ -744,7 +744,7 @@ impl World {
     }
 
     /// The ground under a tree's branches, or the snow on it.
-    fn under_branches(&self, mut p: IVec3) -> IVec3 {
+    pub(crate) fn under_branches(&self, mut p: IVec3) -> IVec3 {
         while p.y > 0 && self.snow_at(p).is_none() && self.at(p).is_some_and(|b| lets_snow_by(b) || b.is_leaves()) {
             p.y -= 1;
         }
