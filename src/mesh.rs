@@ -197,7 +197,8 @@ impl Padded {
                 blocks.extend_from_slice(column);
                 let top = chunk.top(x, z);
                 // Torches can be high up on a wall that's in another column.
-                let torch = (top + 1..HEIGHT).rev().find(|&y| column[y as usize].torch().is_some());
+                let torch =
+                    (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| column[y as usize].torch().is_some());
                 tops.push(torch.unwrap_or(top));
                 // What's over a slab is in the same cell.
                 let shades = |y: i32| Some(column[y as usize]).filter(|b| b.blocks_light());
@@ -398,7 +399,12 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Mill {
         return add_mill(mesh, blocks, origin, p);
     }
-    if block == Block::Rack || block.in_fence() || block.is_dug_out() || block == Block::Stump || block.is_low_ice() {
+    if matches!(block, Block::Rack | Block::Cast)
+        || block.in_fence()
+        || block.is_dug_out()
+        || block == Block::Stump
+        || block.is_low_ice()
+    {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
     if block.is_thin_log() {

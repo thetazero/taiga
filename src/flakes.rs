@@ -2,6 +2,7 @@
 
 use crate::light::{Level, Lights};
 use crate::mesh::Vertex;
+use crate::sky::CLOUDS;
 use crate::textures;
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
@@ -82,7 +83,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         let sway = (time as f32 * 1.5 + i as f32).sin() * 0.3;
         let mut p = falling(i, time, fall * pace, BOX, eye);
         p.x += sway;
-        if (p - eye).dot(look) < 0.4 || cover.covers(p.floor().as_ivec3()) {
+        if p.y > CLOUDS.start || (p - eye).dot(look) < 0.4 || cover.covers(p.floor().as_ivec3()) {
             continue;
         }
         let level = if sim.fires.is_empty() { Level::OUTDOORS } else { lights.at(p) }.bytes();

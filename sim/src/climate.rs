@@ -224,6 +224,11 @@ impl Weather {
         self.with(0.0, 0.0, latitude_warmth(z))
     }
 
+    /// The same for places by their `warmth`.
+    pub(crate) fn typical_of(&self, warmth: f32) -> Local {
+        self.with(0.0, 0.0, warmth)
+    }
+
     /// Storms are the same at any latitude: they need it to be cold for there.
     fn with(&self, wetter: f32, warmer: f32, latitude: f32) -> Local {
         let (wet, warmer) = (self.wet + wetter, self.warmth + warmer);
@@ -267,6 +272,11 @@ impl Weather {
         }
         sum / total
     }
+}
+
+/// How much warmer a place usually is than the lowlands where the player starts, in degrees.
+pub(crate) fn warmth(p: Vec3) -> f32 {
+    latitude_warmth(p.z) - altitude_chill(p.y)
 }
 
 /// How strong the storms of a front are, 0 to 1, by its number.

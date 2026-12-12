@@ -38,6 +38,10 @@ const UNLOADING: f32 = 0.5;
 /// How deep it's in the water when it floats, in blocks, and how fast it comes up, in blocks per second.
 const UNDER: f32 = 0.06;
 const FLOATS: f32 = 1.5;
+/// How fast it sinks, in blocks per second.
+const SINKS: f32 = 0.8;
+/// How many times its weight in water wood pushes aside.
+const BUOYANCY: f32 = 2.0;
 
 /// A crate on a sled.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -119,7 +123,14 @@ impl Sled {
         Item::Sled.weight() + self.crates.iter().flatten().map(Loaded::weight).sum::<f32>()
     }
 
-    /// How much of that strains ice: as much as if the player carried it.
+    /// Whether it's too heavy to float. It has no sides to keep water out, so only its wood and the crates' bears it.
+    fn sinks(&self) -> bool {
+        let crates = self.crates.iter().flatten().count() as f32;
+        let wood = Item::Sled.weight() + crates * Item::Block(Block::Crate).weight();
+        self.weight() > BUOYANCY * wood
+    }
+
+    /// How much of its weight strains ice: as much as if the player carried it.
     pub(crate) fn load(&self) -> f32 {
         too_heavy(self.weight())
     }
@@ -220,11 +231,14 @@ impl Sled {
         self.rise_out(world);
         self.lift += (self.snow_over(world) - self.lift) * (1.0 - (-14.0 * TICK).exp());
         let surface = (self.pos + Vec3::Y * UNDER).floor().as_ivec3();
-        let floats = world.at(surface).is_some_and(Block::is_water);
+        let in_water = world.at(surface).is_some_and(Block::is_water);
+        let floats = in_water && !self.sinks();
         if floats {
             let up = (surface.y as f32 + world.fill(surface) - UNDER - self.pos.y) * 4.0;
             let deep = world.at(surface + IVec3::Y).is_some_and(Block::is_water);
             self.falling = if deep { -FLOATS } else { -up.clamp(-FLOATS, FLOATS) };
+        } else if in_water {
+            self.falling = SINKS;
         } else {
             self.falling = (self.falling + GRAVITY * TICK).min(50.0);
         }

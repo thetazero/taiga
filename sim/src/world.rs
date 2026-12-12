@@ -38,9 +38,11 @@ pub struct World {
     log: Vec<Change>,
     /// Layers of loose snow around things that stand in it. Kept for loaded chunks, and those in `changes`.
     pub(crate) buried: ByChunk<HashMap<IVec3, u8>>,
-    /// For how long grass has been growing, in seconds.
+    /// For how long plants have been growing everywhere, in seconds. See `grass_age_at`.
     pub grass_age: f64,
-    /// What that was when loaded chunks last caught up with it.
+    /// For how much longer they have where it's warm enough, by `grass::climate`.
+    pub(crate) warm_age: [f64; crate::grass::CLIMATES],
+    /// How old grass was when loaded chunks last caught up with it.
     pub(crate) grown: HashMap<ChunkPos, f64>,
     /// What that was when grass was last cut somewhere, or dirt there was bared or overgrown, or a stage before snow last
     /// killed it. Kept like `buried`.
@@ -161,6 +163,7 @@ impl World {
             log: Vec::new(),
             buried: ByChunk::default(),
             grass_age: 0.0,
+            warm_age: [0.0; crate::grass::CLIMATES],
             grown: HashMap::default(),
             cut_grass: ByChunk::default(),
             time: 0.0,
@@ -238,8 +241,8 @@ impl World {
 
     /// The y of the highest ground in a column, if it's loaded.
     pub(crate) fn ground(&self, x: i32, z: i32) -> Option<i32> {
-        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        (0..HEIGHT).rev().find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
+        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        (0..column.len() as i32).rev().find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
     }
 
     pub fn at(&self, p: IVec3) -> Option<Block> {

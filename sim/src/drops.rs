@@ -210,6 +210,9 @@ impl Sim {
         for (item, batch) in carried.take_spilled() {
             self.drop_item(item, batch, from);
         }
+        for (item, batch) in carried.take_all_bait() {
+            self.drop_item(item, batch, from);
+        }
         let slots = carried.slots().iter().copied().zip(*carried.worn()).collect::<Vec<_>>();
         for (item, count, worn) in slots.into_iter().filter_map(|(slot, worn)| slot.map(|s| (s.0, s.1, worn))) {
             if item.keeps().is_some() {
