@@ -147,7 +147,7 @@ impl World {
         let ground = self.ground(x, z)?;
         let p = IVec3::new(x, ground + 1, z);
         let on_ground = || free(p) && free(p + IVec3::Y) && self.is(p - IVec3::Y, Block::is_soft_ground);
-        let in_tree = |p: IVec3| self.is(p, |b| b.is_leaves() || b.is_log()) && !self.is_placed(p);
+        let in_tree = |p: IVec3| self.is(p, |b| b.is_leaves() || b.is_log());
         match site {
             Site::Ground => {
                 // Hidden beside something.
