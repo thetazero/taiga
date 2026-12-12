@@ -61,13 +61,25 @@ fn failing(sim: &Sim, p: IVec3) -> taiga_sim::structure::Failing {
 
 #[test]
 fn small_houses_hold_any_snow() {
-    for block in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay, Block::SpruceLeaves] {
+    for block in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay] {
         let (mut sim, middle) = flat(Block::Dirt);
         house(&mut sim, middle, (5, 9), block);
         sim.world.add_snow(16.0);
         let failing = failing(&sim, middle);
         assert!(failing.next.is_none() && failing.floating.is_empty(), "{block:?} {failing:?}");
     }
+}
+
+/// They're weak.
+#[test]
+fn leaves_hold_only_some_snow() {
+    let (mut sim, middle) = flat(Block::Dirt);
+    house(&mut sim, middle, (5, 9), Block::SpruceLeaves);
+    sim.world.add_snow(4.0);
+    let light = failing(&sim, middle);
+    assert!(light.next.is_none() && light.floating.is_empty(), "{light:?}");
+    sim.world.add_snow(12.0);
+    assert!(failing(&sim, middle).next.is_some());
 }
 
 #[test]

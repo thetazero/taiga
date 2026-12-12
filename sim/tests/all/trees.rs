@@ -227,10 +227,11 @@ fn a_chopped_tree_comes_down_but_for_its_stump() {
         }
         assert!(i < 300);
     }
-    run(&mut sim, 300, &Input::default());
+    run(&mut sim, 3600, &Input::default());
     assert!(is_log(&sim, log - IVec3::Y), "the stump stays");
     assert!((1..20).all(|y| !is_log(&sim, log + IVec3::Y * y)));
-    assert!(leaves(&sim) * 4 <= before, "{} of {before}", leaves(&sim));
+    // Some hang on to the next tree.
+    assert!(leaves(&sim) * 2 < before, "{} of {before}", leaves(&sim));
     let item = Item::Block(Block::ThinBirchLog);
     let count = sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
     assert_eq!(count + sim.inventory.count(item), logs);

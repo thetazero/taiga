@@ -77,7 +77,7 @@ impl Block {
             Mill => (2.6, 15.0),
             _ if self.is_thin_log() => (0.4, 15.0),
             _ if self.is_log() => (1.2, 40.0),
-            _ if self.is_leaves() => (0.05, 8.0),
+            _ if self.is_leaves() => (0.05, 2.5),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
             Window | Crate | Chest | Bellows => (0.5, 10.0),
             _ if self.is_door() || self.bed().is_some() => (0.5, 10.0),
