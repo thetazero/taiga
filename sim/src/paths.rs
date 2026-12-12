@@ -1,7 +1,7 @@
 //! How animals find their way: around things, over them, or through them. All kinds do it the same way, each with its own
 //! `Gait`. They look for where they want to go from where they are, so they also find out if they can't get there.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::block::Table;
 use crate::body::STEP;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
@@ -90,6 +90,10 @@ pub(crate) struct Gait {
     through: Through,
     /// How much worse than land it finds water, in tenths of blocks, if it goes in at all.
     wet: Option<u32>,
+    /// How fast water can run for it to go in, in blocks per second, if that matters.
+    stems: Option<f32>,
+    /// Whether it gets at what it wants also where it couldn't stand, like food in a crate.
+    reaches_in: bool,
     /// Whether it lives under water, and whether it's a bird in the air.
     swims: bool,
     flies: bool,
@@ -142,6 +146,8 @@ pub(crate) const AIMS: usize = Aim::Perch as usize + 1;
 /// The way an animal goes.
 pub(crate) struct Route {
     pub aim: Aim,
+    /// What it gets through on it.
+    pub through: Through,
     /// The cells where it turns, jumps or works, up to where it ends.
     points: Vec<IVec3>,
     at: usize,
@@ -288,7 +294,12 @@ impl<'a> Ground<'a> {
             return None;
         }
         let nears = self.gait.flees.is_some_and(|(from, far)| from.distance(at) < far - 1.0);
-        let wet = if self.is_water(p) { self.gait.wet? } else { 0 };
+        let is_wet = self.is_water(p);
+        let runs = || self.world.flowing(p).map_or(0.0, |f| f.velocity.length());
+        if is_wet && self.gait.stems.is_some_and(|most| runs() > most) {
+            return None;
+        }
+        let wet = if is_wet { self.gait.wet? } else { 0 };
         Some(wet + if nears { NEARS } else { 0 })
     }
 
@@ -473,7 +484,7 @@ impl Reach {
         // From right here, if nothing is in the way.
         let here = self.pos.with_y(self.start.y as f32);
         let from = if ground.is_level(here, points[0]) { here } else { center(self.start) };
-        Route { aim, points, at: 0, from, arrives: self.found == Some(to), until }
+        Route { aim, through: gait.through, points, at: 0, from, arrives: self.found == Some(to), until }
     }
 }
 
@@ -504,8 +515,8 @@ impl Ground<'_> {
             return;
         }
         let chews = self.gait.through == Through::Chewing;
-        // Those that work their way to something may also get at it where they couldn't stand.
         let works = self.gait.through != Through::Nothing;
+        let reaches_in = self.gait.reaches_in;
         // Those it brings down, or digs up, whoever is over or under it.
         let in_column = |p: IVec3| chews && goals.iter().any(|g| (p.x, p.z) == (g.x, g.z));
         let here = self.column(from);
@@ -517,7 +528,7 @@ impl Ground<'_> {
             let there = self.column(from + side);
             for dy in -DOWN..=up {
                 let to = from + side + IVec3::Y * dy;
-                let is_goal = works && goals.contains(&to);
+                let is_goal = reaches_in && goals.contains(&to);
                 let floor = there.floor(to.y);
                 let h = match floor {
                     Some(h) => h,
@@ -532,8 +543,9 @@ impl Ground<'_> {
                     continue;
                 }
                 let Some(mut cost) = self.cost(to) else { continue };
-                let in_the_way =
-                    self.in_the_way((from, height, &here), (to, h, &there)).filter(|p| !(works && goals.contains(p)));
+                let in_the_way = self
+                    .in_the_way((from, height, &here), (to, h, &there))
+                    .filter(|p| !(reaches_in && goals.contains(p)));
                 let mut work = Some(0);
                 for p in in_the_way {
                     work = work.zip(self.work(p)).filter(|_| dy >= -1).map(|(a, b)| a + b);
@@ -593,14 +605,19 @@ impl Animal {
         let wet = match self.kind {
             Kind::Beaver | Kind::Goose => Some(0),
             // They're swept off.
-            Kind::Rat | Kind::Chipmunk if self.on_ground => None,
+            Kind::Chipmunk if self.on_ground => None,
+            // Only as much as it's slower.
+            Kind::Rat => Some((10.0 / SWIMS) as u32 - 10),
             _ => Some(30),
         };
+        // Nor do rats go in where they would be. Those that are in it already get out wherever they can.
+        let stems = (self.kind == Kind::Rat && self.on_ground).then_some(RAIDS * SWIMS);
         Gait {
             tall: self.size().1,
             leaps: jump * jump / (2.0 * GRAVITY) - 0.1,
             leaps_out: (jump - SLOWED).powi(2) / (2.0 * GRAVITY),
             wet,
+            stems,
             swims: self.kind.swims(),
             presses: self.kind.has_lodge(),
             ..Gait::default()
@@ -741,9 +758,25 @@ impl Sim {
         animal.looked[aim as usize] = self.ticks + apart + LOOKS;
         let goals = goals();
         let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
-        let gait = Gait { through, fires, ..animal.gait() };
-        let reach = if goals.is_empty() { None } else { Reach::look(&self.world, &gait, animal, &goals, MOST) };
-        looks.set(looks.get() + reach.as_ref().map_or(0, |r| r.seen.len()));
+        // Those that would work their way to something also get at it without.
+        let reaches_in = through != Through::Nothing;
+        let mut gait = Gait { through, fires, reaches_in, ..animal.gait() };
+        let look = |gait: &Gait| {
+            let reach = if goals.is_empty() { None } else { Reach::look(&self.world, gait, animal, &goals, MOST) };
+            looks.set(looks.get() + reach.as_ref().map_or(0, |r| r.seen.len()));
+            reach
+        };
+        // Nobody digs if there's a way without.
+        let open = if through == Through::Digging {
+            gait.through = Through::Nothing;
+            look(&gait).filter(|r| r.found.is_some())
+        } else {
+            None
+        };
+        let reach = open.or_else(|| {
+            gait.through = through;
+            look(&gait)
+        });
         let to = reach.as_ref().and_then(|reach| {
             let far = |p: IVec3| goals.iter().map(|g| (*g - p).as_vec3().length()).fold(f32::INFINITY, f32::min);
             let closest = || reach.best(|p, way| -far(p) - 0.01 * way).filter(|p| far(*p) < far(reach.start) - 1.0);
