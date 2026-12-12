@@ -134,6 +134,8 @@ const _: fn(World) = |world| {
         warm_age: _,
         cut_grass: _,
         snowed: _,
+        unslid: _,
+        windswept: _,
         unsettled: _,
         before_snow: _,
         withered: _,

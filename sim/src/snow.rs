@@ -464,7 +464,7 @@ impl World {
     }
 
     /// The top of the middle of a chunk.
-    pub(crate) fn middle(&self, pos: ChunkPos) -> Vec3 {
+    fn middle(&self, pos: ChunkPos) -> Vec3 {
         let (x, z) = (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2);
         IVec3::new(x, self.highest(x, z), z).as_vec3()
     }
@@ -748,7 +748,7 @@ impl World {
     }
 
     /// The ground under a tree's branches, or the snow on it.
-    pub(crate) fn under_branches(&self, mut p: IVec3) -> IVec3 {
+    fn under_branches(&self, mut p: IVec3) -> IVec3 {
         while p.y > 0 && self.snow_at(p).is_none() && self.at(p).is_some_and(|b| lets_snow_by(b) || b.is_leaves()) {
             p.y -= 1;
         }
