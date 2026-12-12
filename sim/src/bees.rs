@@ -165,7 +165,7 @@ impl World {
             let p = log + side;
             // With room to fly, and to be seen.
             let free = air(p) && air(p - IVec3::Y) && air(p + side);
-            let grew = self.at(log).is_some_and(Block::is_full_log) && !self.is_placed(log);
+            let grew = self.at(log).is_some_and(Block::is_full_log);
             (free && grew).then_some((p, -side))
         })
     }
