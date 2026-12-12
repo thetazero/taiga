@@ -1,0 +1,119 @@
+//! What animals notice of each other, and of the player, who is just another animal to them.
+
+use crate::animals::{Animal, Kind, SEES_PREY, is_clear};
+use crate::chunk::SIZE;
+use crate::{Block, ChunkPos, Sim, TICK, World};
+use glam::Vec3;
+
+/// How far off predators smell prey that's in the open, in blocks, and how much less far for each block over it.
+pub(crate) const SMELLS: f32 = 60.0;
+const MUFFLES: f32 = 8.0;
+/// How far off grown predators are heard, in blocks: as far as the player when they walk.
+pub(crate) const HUNTER_NOISE: f32 = 9.0;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Who {
+    Player,
+    /// Its `tag`.
+    Animal(u32),
+}
+
+/// Someone others may have to fear.
+#[derive(Clone, Copy)]
+pub(crate) struct Creature {
+    pub who: Who,
+    /// None is the player's.
+    pub kind: Option<Kind>,
+    /// Which of all animals it is, if it isn't the player.
+    pub index: Option<usize>,
+    pub pos: Vec3,
+    /// What others see of it.
+    pub seen_at: Vec3,
+    /// How far off it's heard, in blocks.
+    pub noise: f32,
+}
+
+impl Creature {
+    pub fn animal(index: usize, animal: &Animal) -> Self {
+        Self {
+            who: Who::Animal(animal.tag),
+            kind: Some(animal.kind),
+            index: Some(index),
+            pos: animal.pos,
+            seen_at: animal.middle(),
+            noise: HUNTER_NOISE,
+        }
+    }
+}
+
+/// Whom an animal fights, or runs from if it's too weak.
+#[derive(Clone, Copy)]
+pub(crate) struct Foe {
+    pub who: Who,
+    /// Where it was when it was last noticed.
+    pub at: Vec3,
+    /// Seconds until it's forgotten.
+    pub left: f32,
+}
+
+impl Animal {
+    /// The nearest that it hears, if it hears this well, of 1. It doesn't mind its own kind.
+    pub(crate) fn hears_any(&self, threats: &[Creature], hears: f32) -> Option<Creature> {
+        let near = |c: &Creature| c.pos.distance(self.pos) < c.noise * hears * self.kind.wary();
+        self.nearest(threats, near)
+    }
+
+    /// The nearest that's like this, and not of its own kind.
+    pub(crate) fn nearest(&self, others: &[Creature], is: impl Fn(&Creature) -> bool) -> Option<Creature> {
+        let others = others.iter().filter(|c| c.kind != Some(self.kind) && is(c));
+        others.min_by(|a, b| a.pos.distance(self.pos).total_cmp(&b.pos.distance(self.pos))).copied()
+    }
+
+    /// Be angry at someone for at least this many seconds.
+    pub(crate) fn anger_at(&mut self, who: Who, at: Vec3, seconds: f32) {
+        let left = self.foe.filter(|f| f.who == who).map_or(0.0, |f| f.left);
+        self.foe = Some(Foe { who, at, left: left.max(seconds) });
+    }
+}
+
+impl World {
+    /// How far off something here is smelled, in blocks. What's over it keeps the smell in.
+    pub(crate) fn scent(&self, at: Vec3) -> f32 {
+        let p = at.floor().as_ivec3();
+        let Some(chunk) = self.chunk(ChunkPos::of_block(p.x, p.z)) else { return SMELLS };
+        let top = chunk.top(p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+        let covers = |b: Block| b.is_solid() && !b.is_leaves() && !b.is_log();
+        let over = (p.y + 1..=top).filter(|&y| self.at(p.with_y(y)).is_some_and(covers));
+        let most = (SMELLS / MUFFLES).ceil() as usize;
+        (SMELLS - MUFFLES * over.take(most).count() as f32).max(0.0)
+    }
+}
+
+impl Sim {
+    /// Whether a predator notices something that's heard this far: it hears, smells or sees it.
+    pub(crate) fn notices(&self, hunter: &Animal, at: Vec3, noise: f32) -> bool {
+        let from = hunter.middle();
+        let distance = from.distance(at);
+        let heard = distance < noise * hunter.hears() * hunter.kind.wary();
+        let seen = || distance < SEES_PREY && is_clear(&self.world, from, at);
+        let smelled = || distance < SMELLS && distance < self.world.scent(at);
+        heard || !hunter.asleep && (smelled() || seen())
+    }
+
+    /// Keep an eye on whom it's angry at. Returns it if it's noticed.
+    pub(crate) fn watch_foe(&self, animal: &mut Animal, others: &[Creature]) -> Option<Creature> {
+        let mut foe = animal.foe?;
+        foe.left -= TICK;
+        let there = others.iter().find(|c| c.who == foe.who).copied();
+        let Some(there) = there.filter(|_| foe.left > 0.0) else {
+            animal.foe = None;
+            return None;
+        };
+        let noticed = self.notices(animal, there.seen_at, there.noise);
+        if noticed {
+            foe.at = there.pos;
+        }
+        animal.foe = Some(foe);
+        noticed.then_some(there)
+    }
+}

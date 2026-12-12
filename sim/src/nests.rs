@@ -6,6 +6,7 @@
 use crate::animals::{Animal, Kind};
 use crate::ecology::Roamer;
 use crate::raptors;
+use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Sim, TICK, World};
@@ -304,12 +305,11 @@ impl Sim {
         let random = &mut self.animals.random;
         bird.until_nest = random.between(RETURNS.0, RETURNS.1);
         let sits = random.between(SITS.0, SITS.1);
-        self.fly_to(bird, at, sits, false);
-        true
+        self.fly_to(bird, at, sits, false)
     }
 
     /// A chick sits in its nest, or is on the ground.
-    pub(crate) fn tick_chick(&mut self, chick: &mut Animal, noise: f32, wolves: &[Vec3]) {
+    pub(crate) fn tick_chick(&mut self, chick: &mut Animal, threats: &[Creature]) {
         let nest = chick.nest.filter(|p| self.world.is(*p, Block::is_nest) && middle(*p).distance(chick.pos) < IN);
         if chick.kind.chicks_stay() && nest.is_some() {
             chick.nestle();
@@ -317,7 +317,7 @@ impl Sim {
             return;
         }
         chick.flight = None;
-        self.tick_prey(chick, noise, wolves);
+        self.tick_prey(chick, threats);
     }
 
     /// Where a chick is in its nest, if that's loaded.

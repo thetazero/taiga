@@ -67,6 +67,8 @@ pub struct Hands {
     lifted: bool,
     /// Whether a birch was peeled, for as long as the button is held.
     peeled: bool,
+    /// Whether something was picked, for as long as the button is held: more is, but nothing is placed there.
+    picking: bool,
     /// What's being eaten, for as long as the button is held.
     eating: Option<Item>,
     until_next_hit: f32,
@@ -432,6 +434,7 @@ impl Sim {
         }
         let pressed = input.use_held && !self.hands.use_held;
         self.hands.use_held = input.use_held;
+        self.hands.picking &= input.use_held && !pressed;
         self.hands.eating = self.hands.eating.filter(|_| input.use_held && !pressed);
         self.hands.until_next_use -= TICK;
         if pressed || (input.use_held && self.hands.until_next_use <= 0.0) {
@@ -524,8 +527,9 @@ impl Sim {
             self.hands.needs = tool.and_then(|t| t.0.of_stone());
         }
         let sounds_like = if buried > 0 { Block::Snow1 } else { block };
-        // What's dug at once only breaks.
-        if time > BREAK_SOUND && self.hands.until_dig_sound <= 0.0 {
+        // What's about to break, or does at once, only breaks.
+        let left = time * (1.0 - self.hands.progress);
+        if left > BREAK_SOUND + TICK && self.hands.until_dig_sound <= 0.0 {
             self.hands.until_dig_sound = DIG_SOUND;
             self.block_noise(Sound::Dig, sounds_like, pos);
         }
@@ -566,7 +570,7 @@ impl Sim {
                 self.break_block(pos, block);
             }
             if let Some((tool, _)) = with {
-                self.inventory.wear(tool, uses);
+                self.wear_tool(tool, uses);
             }
         }
     }
@@ -623,6 +627,7 @@ impl Sim {
         if block.is_hive() {
             self.break_hive(pos);
         }
+        self.world.pick(pos);
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves, and nests of bees hang on trunks.
@@ -697,7 +702,9 @@ impl Sim {
                 }
             }
             let in_sight = self.world.buried(pos) < 8;
-            if block.is_litter() && pressed && in_sight {
+            let picks = (pressed || self.hands.picking) && in_sight;
+            if block.is_litter() && picks {
+                self.hands.picking = true;
                 return self.pick_up(pos);
             }
             if let Some(eggs) = block.eggs().filter(|_| in_sight) {
@@ -722,7 +729,8 @@ impl Sim {
                 }
                 return;
             }
-            if pressed && block.is_picked() && in_sight {
+            if block.is_picked() && picks {
+                self.hands.picking = true;
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.gather(pos, block) {
@@ -774,8 +782,7 @@ impl Sim {
     fn tend(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
         let Some((item, _)) = self.inventory.slots()[slot] else { return false };
         if let Some(roast) = item.roasted().filter(|_| block.fire() > 0.0) {
-            // There's a lot of dough to bake.
-            if (pressed || item == Item::Dough) && self.inventory.take(item, 1) {
+            if self.inventory.take(item, 1) {
                 self.inventory.add(roast, 1);
             }
             return true;
@@ -815,6 +822,7 @@ impl Sim {
             let more = self.hands.eating == Some(item) && self.vitals.food + food <= 100.0;
             if ((pressed && self.vitals.food < 99.0) || more) && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
+                self.make_noise(Sound::Eat, self.player.eye(1.0));
                 self.hands.eating = Some(item);
                 self.hands.until_next_use = EAT_INTERVAL;
             }
@@ -837,7 +845,7 @@ impl Sim {
             if let Some(ground) = self.till(target.pos) {
                 self.hands.swing = Some(0.0);
                 self.hands.until_next_use = PLACE_INTERVAL / item.speed();
-                self.inventory.wear(item, 1);
+                self.wear_tool(item, 1);
                 self.block_noise(Sound::Dig, Block::Soil, ground);
             }
         } else if item.is_grain()
@@ -862,7 +870,7 @@ impl Sim {
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             // Or else it would be planted again right after it's pulled up.
-            if pressed || !block.is_sapling() {
+            if pressed || !(block.is_sapling() || self.hands.picking) {
                 self.place(block, target);
             }
         } else {

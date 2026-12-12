@@ -91,6 +91,8 @@ saved! {
         inventory: Slots,
         selected: u32,
         grass_age: f64,
+        /// How much longer plants have grown in each climate.
+        warm_age: Vec<f64>,
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
@@ -125,7 +127,7 @@ saved! {
     Waypoint { at: IVec2, sign: Name, name: String, }
     Fire { at: IVec3, fuel: f32, }
     Torch { at: IVec3, left: f32, lit: bool, }
-    Crop { at: IVec3, growth: f32, chill: f32, indoors: bool, }
+    Crop { at: IVec3, growth: f32, chill: f32, indoors: bool, dark: bool, }
     Crate { at: IVec3, stored: Stored, }
     Stored {
         item: Name,

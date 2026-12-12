@@ -294,6 +294,27 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
 }
 
 #[test]
+fn barley_in_the_dark_does_not_grow_while_the_player_is_away() {
+    let (mut sim, feet) = flat(NOON);
+    let (dark, lit) = (feet + IVec3::X * 3, feet - IVec3::X * 3);
+    for p in [dark, lit] {
+        sow(&mut sim, p, 100.0);
+    }
+    sim.world.set(dark + IVec3::Y * 2, Block::Planks);
+    run(&mut sim, 1.0);
+    leave(&mut sim);
+    run(&mut sim, 30.0);
+    // It's still so after loading.
+    let mut sim = common::load(&sim.save(), 4).unwrap();
+    sim.animals.spawning = false;
+    run(&mut sim, 30.0);
+    assert_eq!((sim.world.at(dark), sim.world.at(lit)), (None, None), "they're far away");
+    assert_eq!(sim.crops[&dark].growth, 100.0);
+    let grown = sim.crops[&lit].growth;
+    assert!((155.0..165.0).contains(&grown), "{grown}");
+}
+
+#[test]
 fn deer_eat_what_is_not_fenced_in() {
     for fenced in [false, true] {
         let (mut sim, feet) = flat(NOON);
@@ -533,11 +554,14 @@ fn the_worst_storms_can_be_waited_out() {
 
 #[test]
 fn winter_takes_the_berries() {
-    let (mut sim, feet) = flat(WINTER - 1.0);
-    let p = feet + IVec3::X * 3;
-    sim.world.set(p, Block::BerryBush);
+    let mut sim = common::new(4);
+    sim.animals.spawning = false;
+    sim.time = WINTER - 1.0;
+    settle(&mut sim);
     run(&mut sim, 0.5);
-    assert_eq!(sim.world.at(p), Some(Block::BerryBush));
+    let feet = sim.player.pos.floor().as_ivec3();
+    let mut around = (0..96 * 96 * 80).map(|i| feet + IVec3::new(i % 96 - 48, i / 9216 - 40, i / 96 % 96 - 48));
+    let p = around.find(|p| sim.world.at(*p) == Some(Block::BerryBush)).expect("there are some");
     run(&mut sim, 3.0);
     assert_eq!(sim.world.at(p), Some(Block::BareBush));
 }

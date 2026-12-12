@@ -1,13 +1,16 @@
 //! Birds: they fly up into trees, to sleep and from whatever scares them, and come down to eat. On cold nights,
 //! grouse sleep under the snow. Jays warn of danger.
 
-use crate::animals::{Animal, FEARS_WOLF, Kind, RESTLESS, Random};
+use crate::animals::{Animal, Kind, RESTLESS, Random};
 use crate::body::GAP;
 use crate::chunk::SIZE;
 use crate::climate::winteriness;
 use crate::hands::march;
+use crate::paths::{Aim, LOOKS_QUICKLY, along};
+use crate::senses::Creature;
 use crate::{ChunkPos, Material, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
+use std::collections::VecDeque;
 
 /// How far it flies, in blocks: the least and the most, and the same if it's scared.
 const FLIES: (f32, f32) = (6.0, 20.0);
@@ -18,10 +21,11 @@ const ASIDE: f32 = 0.9;
 const PLACES: u32 = 40;
 /// How many blocks over the ground a bird in a tree is, at least.
 const ALOFT: i32 = 3;
-/// Seconds after which it comes down wherever it is.
-const LONGEST: f32 = 12.0;
-/// How fast it climbs when something is in its way, in blocks per second.
-const CLIMBS: f32 = 5.0;
+/// Seconds between making sure that nothing is in its way.
+const CHECKS: f32 = 0.5;
+/// How close it comes to where it turns before it flies on, and how far ahead on its way it aims, in blocks.
+const FLIES_BY: f32 = 0.6;
+const AHEAD: f32 = 1.5;
 /// Seconds that it stays in a tree, and on the ground.
 const SITS: (f32, f32) = (8.0, 30.0);
 const FEEDS: (f32, f32) = (30.0, 90.0);
@@ -72,16 +76,40 @@ pub(crate) struct Alarm {
     danger: Vec3,
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct Flight {
     pub to: Vec3,
-    /// Seconds since it took off.
+    /// Whether it's after prey.
+    pub hunts: bool,
+    /// Where its middle has yet to get, and where the line to the first of that starts.
+    path: VecDeque<Vec3>,
+    from: Vec3,
+    /// Seconds since it made sure of its way.
     pub time: f32,
 }
 
 impl Flight {
-    pub(crate) fn to(to: Vec3) -> Self {
-        Self { to, time: 0.0 }
+    pub(crate) fn along(to: Vec3, from: Vec3, path: Vec<Vec3>, hunts: bool) -> Self {
+        Self { to, hunts, path: path.into(), from, time: 0.0 }
+    }
+
+    /// Where it turns next, from here.
+    fn next(&mut self, middle: Vec3) -> Vec3 {
+        while self.path.len() > 1 {
+            let to = self.path[0];
+            let past = (middle - to).dot(to - self.from) >= 0.0;
+            if !past && middle.distance(to) > FLIES_BY {
+                break;
+            }
+            self.from = to;
+            self.path.pop_front();
+        }
+        self.path.front().copied().unwrap_or(middle)
+    }
+
+    /// Where to aim.
+    pub(crate) fn aim(&mut self, middle: Vec3) -> Vec3 {
+        let next = self.next(middle);
+        along(self.from, next, middle, AHEAD)
     }
 }
 
@@ -95,6 +123,17 @@ impl World {
     /// Whether a bird can't fly through a cell. It gets through the leaves of trees.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
         self.at(p).is_none_or(|b| b.is_solid() && (!b.is_leaves() || self.is_placed(p)))
+    }
+
+    /// Whether something of this size, which is less than a block, flies straight from one point to another.
+    pub(crate) fn is_open(&self, from: Vec3, to: Vec3, (width, height): (f32, f32)) -> bool {
+        let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
+        let half = Vec3::new(width, height, width) / 2.0 - 0.005;
+        (0..8).all(|corner| {
+            let side = |bit: i32| if corner & bit == 0 { -1.0 } else { 1.0 };
+            let from = from + half * Vec3::new(side(1), side(2), side(4));
+            !march(from, direction, distance).any(|s| self.stops_birds(s.pos))
+        })
     }
 
     /// Whether a bird sees something: leaves of trees don't keep it from that either.
@@ -206,20 +245,56 @@ impl Animal {
         (self.velocity, self.airborne, self.asleep) = (Vec3::ZERO, 0.0, true);
     }
 
+    /// Where its middle is when it sits somewhere.
+    fn middle_at(&self, to: Vec3) -> Vec3 {
+        to + Vec3::Y * (GAP + self.size().1 / 2.0)
+    }
+
+    /// A flight to somewhere, if it gets there: in an arc, if that's free.
+    pub(crate) fn plan_flight(&self, world: &World, to: Vec3) -> Option<Flight> {
+        let (from, end) = (self.middle(), self.middle_at(to));
+        let highest = if self.kind == Kind::Eagle { 10.0 } else { 4.0 };
+        let next = |at: &Vec3| {
+            let left = end - *at;
+            let far = left.with_y(0.0).length();
+            let way = (left + Vec3::Y * (far * 0.35).min(highest)).normalize_or_zero();
+            (far > 1.0).then(|| *at + way)
+        };
+        let mut arc: Vec<_> = std::iter::successors(Some(from), next).skip(1).collect();
+        arc.push(end);
+        let mut legs = std::iter::once(&from).chain(&arc).zip(&arc);
+        let is_free = legs.all(|(a, b)| world.is_open(*a, *b, self.size()));
+        let path = if is_free { Some(arc) } else { self.way_by_air(world, end) };
+        Some(Flight::along(to, from, path?, false))
+    }
+
     /// Fly for a tick.
-    pub(crate) fn fly(&mut self, world: &World, flight: Flight) {
-        let to = flight.to - self.pos;
-        let far = to.with_y(0.0).length();
-        // In an arc.
-        let aim = to + Vec3::Y * (far * 0.35).min(if self.kind == Kind::Eagle { 10.0 } else { 4.0 });
-        let speed = self.speed().min(1.5 + to.length() * 1.5);
-        self.glide(world, aim.normalize_or_zero() * speed);
-        self.flight = Some(Flight { time: flight.time + TICK, ..flight });
-        if to.length() < 0.4 {
+    pub(crate) fn fly(&mut self, world: &World) {
+        let Some(mut flight) = self.flight.take() else { return };
+        // Where it walked to is far off once it lands.
+        self.route = None;
+        flight.time += TICK;
+        let middle = self.middle();
+        if flight.time >= CHECKS {
+            flight.time = 0.0;
+            // Something may be in its way by now.
+            if !world.is_open(middle, flight.next(middle), self.size()) {
+                let Some(other) = self.plan_flight(world, flight.to) else {
+                    // It comes down here.
+                    return self.step(world, Vec3::ZERO, false);
+                };
+                flight = other;
+            }
+        }
+        let aim = flight.aim(middle);
+        let left = self.middle_at(flight.to) - middle;
+        let speed = self.speed().min(1.5 + left.length() * 1.5);
+        self.glide(world, (aim - middle).normalize_or_zero() * speed);
+        if left.length() < 0.4 {
             (self.pos, self.velocity) = (flight.to + Vec3::Y * GAP, Vec3::ZERO);
-            (self.flight, self.airborne) = (None, 0.0);
-        } else if flight.time > LONGEST {
-            self.flight = None;
+            self.airborne = 0.0;
+        } else {
+            self.flight = Some(flight);
         }
     }
 
@@ -231,18 +306,18 @@ impl Animal {
         self.velocity += (wanted - self.velocity) * (1.0 - (-5.0 * TICK).exp());
         for axis in [1, 0, 2] {
             let mut body = self.body();
+            // It may sit in a block that isn't as wide as its cell, and gets out of that.
+            let (low, high) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
+            let is_in = |p: IVec3| p.cmpge(low).all() && p.cmple(high).all();
             body.pos[axis] += self.velocity[axis] * TICK;
             let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
             let mut cells = (lo.x..=hi.x)
                 .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
-            if !cells.any(|p| world.stops_birds(p)) {
+            if !cells.any(|p| world.stops_birds(p) && !is_in(p)) {
                 self.pos = body.pos;
                 continue;
             }
             self.velocity[axis] = 0.0;
-            if axis != 1 {
-                self.velocity.y = CLIMBS;
-            }
         }
         if self.velocity.with_y(0.0).length() > 0.5 {
             self.turn_to(self.velocity);
@@ -253,6 +328,10 @@ impl Animal {
 impl Sim {
     /// Set off to somewhere, if there's anywhere to go. Returns whether there is.
     pub(crate) fn take_off(&mut self, bird: &mut Animal, from: Option<Vec3>, in_tree: bool) -> bool {
+        // It just found out that it can't.
+        if from.is_some() && self.ticks < bird.looked[Aim::Perch as usize] {
+            return false;
+        }
         let random = &mut self.animals.random;
         let roost =
             if from.is_none() && bird.kind.is_raptor() { self.world.roost(bird.kind, bird.pos, random) } else { None };
@@ -265,12 +344,14 @@ impl Sim {
         let Some(to) = to else { return false };
         let (least, most) = if in_tree { SITS } else { FEEDS };
         let stays = random.between(least, most);
-        self.fly_to(bird, to, stays, from.is_some());
-        true
+        self.fly_to(bird, to, stays, from.is_some())
     }
 
     /// Fly to near a chick's mother, if there's a place. Returns whether there is.
     fn fly_after(&mut self, bird: &mut Animal, mother: Vec3) -> bool {
+        if self.ticks < bird.looked[Aim::Perch as usize] {
+            return false;
+        }
         let in_tree = self.world.is_aloft(mother);
         let random = &mut self.animals.random;
         let to = match bird.kind {
@@ -284,20 +365,25 @@ impl Sim {
         }
         let (least, most) = if in_tree { SITS } else { FEEDS };
         let stays = self.animals.random.between(least, most);
-        self.fly_to(bird, to, stays, false);
-        true
+        self.fly_to(bird, to, stays, false)
     }
 
-    /// Set off to a point, and stay there for some seconds, or a songbird for less.
-    pub(crate) fn fly_to(&mut self, bird: &mut Animal, to: Vec3, stays: f32, hurries: bool) {
-        if self.world.is_under_snow(bird) {
-            self.make_noise(Sound::Break(Material::Snow), bird.pos);
-        }
-        bird.flight = Some(Flight::to(to));
-        bird.until_flight = stays * if bird.kind == Kind::Songbird { FIDGETS } else { 1.0 };
-        (bird.asleep, bird.fear, bird.warned_of) = (false, 0.0, None);
+    /// Set off to a point, and stay there for some seconds, or a songbird for less. Returns whether it gets there.
+    pub(crate) fn fly_to(&mut self, bird: &mut Animal, to: Vec3, stays: f32, hurries: bool) -> bool {
+        let (start, under_snow) = (bird.pos, self.world.is_under_snow(bird));
         // Of snow that fell on it.
         bird.climb_out(&self.world);
+        bird.flight = bird.plan_flight(&self.world, to);
+        if bird.flight.is_none() {
+            bird.pos = start;
+            bird.looked[Aim::Perch as usize] = self.ticks + LOOKS_QUICKLY;
+            return false;
+        }
+        if under_snow {
+            self.make_noise(Sound::Break(Material::Snow), bird.pos);
+        }
+        bird.until_flight = stays * if bird.kind == Kind::Songbird { FIDGETS } else { 1.0 };
+        (bird.asleep, bird.fear, bird.warned_of) = (false, 0.0, None);
         bird.velocity.y = 3.0;
         // Owls are silent, and a small one is only heard if it's in a hurry.
         let heard = match bird.kind {
@@ -308,6 +394,7 @@ impl Sim {
         if heard {
             self.make_noise(Sound::Wings, bird.pos);
         }
+        true
     }
 
     /// Whether a bird that's tired would sleep under the snow now.
@@ -335,14 +422,12 @@ impl Sim {
         let Some(to) = self.world.snow_bed_near(bird.pos, self.player.pos, &mut self.animals.random) else {
             return false;
         };
-        self.fly_to(bird, to, SITS.0, false);
-        true
+        self.fly_to(bird, to, SITS.0, false)
     }
 
-    /// `noise` is how far off birds that are awake hear the player.
-    pub(crate) fn tick_bird(&mut self, bird: &mut Animal, noise: f32, wolves: &[Vec3]) {
-        if let Some(flight) = bird.flight {
-            return bird.fly(&self.world, flight);
+    pub(crate) fn tick_bird(&mut self, bird: &mut Animal, threats: &[Creature]) {
+        if bird.flight.is_some() {
+            return bird.fly(&self.world);
         }
         // Whatever it sat on is gone.
         if bird.airborne > 0.3 {
@@ -353,30 +438,30 @@ impl Sim {
             return bird.step(&self.world, Vec3::ZERO, false);
         }
         let aloft = self.world.is_aloft(bird.pos);
-        let hears = bird.hears();
         let under_snow = self.world.is_under_snow(bird);
-        let (fears_wolf, fears_player) = match under_snow {
-            true => (BURSTS, BURSTS),
-            false => (FEARS_WOLF * hears, noise * hears * bird.kind.wary()),
+        let threat = match under_snow {
+            true => bird.nearest(threats, |c| c.pos.distance(bird.pos) < BURSTS),
+            false => bird.hears_any(threats, bird.hears()),
         };
-        let wolf = wolves.iter().copied().find(|w| !aloft && w.distance(bird.pos) < fears_wolf);
-        let player = self.player.pos;
+        if let Some(threat) = threat {
+            bird.flees_from = threat.pos;
+        }
         // A warning only makes those on the ground fly up.
         if aloft && bird.warned_of.take().is_some() {
             (bird.asleep, bird.fear) = (false, 0.0);
         }
-        let heard = bird.fear > 0.0 || player.distance(bird.pos) < fears_player;
-        if let Some(from) = wolf.or(bird.warned_of).or(heard.then_some(player))
+        let scared = bird.fear > 0.0 || threat.is_some();
+        let seen = threat.map(|t| t.pos);
+        if let Some(from) = seen.or(bird.warned_of).or(scared.then_some(bird.flees_from))
             && self.take_off(bird, Some(from), true)
         {
             return;
         }
         let tired = bird.food > RESTLESS && bird.kind.sleeps(self.hour(), bird.habit);
-        if !under_snow && wolf.is_none() && !heard && self.tick_nesting(bird, tired) {
+        if !under_snow && !scared && self.tick_nesting(bird, tired) {
             return;
         }
         if tired {
-            let scared = wolf.is_some() || heard;
             if under_snow && !scared {
                 // Without getting out of it.
                 bird.previous_pos = bird.pos;
@@ -393,7 +478,7 @@ impl Sim {
                 return;
             }
             // Here, then.
-            return self.tick_prey(bird, noise, wolves);
+            return self.tick_prey(bird, threats);
         }
         if bird.kind == Kind::Songbird {
             self.sing(bird, aloft);
@@ -427,7 +512,7 @@ impl Sim {
             bird.asleep = false;
             bird.step(&self.world, Vec3::ZERO, false);
         } else {
-            self.tick_prey(bird, noise, wolves);
+            self.tick_prey(bird, threats);
         }
     }
 

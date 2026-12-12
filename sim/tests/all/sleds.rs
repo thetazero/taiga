@@ -273,6 +273,37 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
 }
 
 #[test]
+fn sleds_come_out_of_deep_snow() {
+    let (mut sim, middle) = flat(None);
+    place(&mut sim);
+    // As much as falls in days that the player is away.
+    for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (5..=7).map(move |z| (x, y, z)))) {
+        sim.world.set(middle + IVec3::new(x, y, z), Block::Snow);
+    }
+    walk(&mut sim, Vec2::ZERO, 0.5);
+    let y = sim.sleds[0].pos.y;
+    assert!(y > middle.y as f32 + 2.5, "{y} of {}", middle.y);
+}
+
+#[test]
+fn sleds_glide_over_the_edges_of_steps() {
+    let (mut sim, middle) = flat(Some(Block::of_snow(3, true)));
+    for (x, z) in (1..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+        sim.world.set(middle + IVec3::new(x, 0, z), Block::Air);
+        sim.world.set(middle + IVec3::new(x, -1, z), Block::of_snow(3, true));
+    }
+    place(&mut sim);
+    load(&mut sim);
+    take_rope(&mut sim);
+    let glides = sim.slows();
+    // Its middle is over the edge.
+    sim.sleds[0].pos.x = middle.x as f32 + 1.2;
+    walk(&mut sim, Vec2::ZERO, 0.1);
+    assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
+    assert!(sim.slows() < glides + 0.01, "{} and {glides}", sim.slows());
+}
+
+#[test]
 fn they_float_without_bobbing() {
     let (mut sim, middle) = flat(None);
     sim.flows = false;

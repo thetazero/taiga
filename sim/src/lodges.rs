@@ -11,6 +11,8 @@ use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash01};
+use crate::paths::{self, Aim, Through};
+use crate::senses::Creature;
 use crate::{Block, ChunkPos, DAY, Land, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::VecDeque;
@@ -51,9 +53,9 @@ const DARTS: f32 = 4.0;
 /// Seconds that they stay by the pile, and in between, in winter: the least and the most.
 const EATS: f32 = 5.0;
 const RESTS: (f32, f32) = (40.0, 120.0);
-/// Seconds to gnaw through a tree, until they give up on getting to one, and between two.
+/// Seconds to gnaw through a tree, how far from its middle they do, in blocks, and seconds between two.
 const GNAWS: f32 = 25.0;
-const GIVES_UP: f32 = 60.0;
+const GNAWS_FROM: f32 = 1.4;
 const UNTIL_NEXT: f32 = 45.0;
 /// Ticks between sounds of gnawing.
 const GNAW_TICKS: u32 = 21;
@@ -214,7 +216,12 @@ impl Lodge {
 
     /// The next tree they'd fell.
     fn next_tree(&self, spared: impl Fn(IVec3) -> bool) -> Option<IVec3> {
-        self.trees.iter().copied().find(|p| !self.felled.contains(&IVec2::new(p.x, p.z)) && !spared(*p))
+        self.standing(spared).next()
+    }
+
+    /// All that they might.
+    fn standing(&self, spared: impl Fn(IVec3) -> bool) -> impl Iterator<Item = IVec3> {
+        self.trees.iter().copied().filter(move |p| !self.felled.contains(&IVec2::new(p.x, p.z)) && !spared(*p))
     }
 
     /// Whether they need more branches before winter.
@@ -757,11 +764,11 @@ impl Sim {
         true
     }
 
-    pub(crate) fn tick_beaver(&mut self, animal: &mut Animal, noise: f32, wolves: &[Vec3]) {
+    pub(crate) fn tick_beaver(&mut self, animal: &mut Animal, threats: &[Creature]) {
         let hidden = animal.den.is_some();
-        let hears = animal.kind.wary() * if hidden { 0.25 } else { animal.hears() };
-        let wolf = wolves.iter().any(|w| w.distance(animal.pos) < crate::animals::FEARS_WOLF) && !hidden;
-        if wolf || self.player.pos.distance(animal.pos) < noise * hears {
+        let hears = if hidden { 0.25 } else { animal.hears() };
+        if let Some(threat) = animal.hears_any(threats, hears) {
+            animal.flees_from = threat.pos;
             animal.fear = animal.fear.max(3.0);
         }
         if hidden {
@@ -774,22 +781,20 @@ impl Sim {
         let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
         self.alarm(animal, Sound::Slap, swims);
         let home = self.animals.ecology.lodges.home(animal.pos.xz());
-        animal.until_home -= TICK;
         if let Some(i) = home
-            && animal.until_home <= 0.0
             && let Some(wanted) = self.go_home(animal, i)
         {
             animal.asleep = false;
             animal.fear -= TICK;
-            return animal.step(&self.world, wanted, true);
+            return animal.step(&self.world, wanted, animal.hops);
         }
         if let Some(i) = home
             && let Some(wanted) = self.fell_for(animal, i)
         {
             animal.asleep = false;
-            return animal.step(&self.world, wanted, true);
+            return animal.step(&self.world, wanted, animal.hops);
         }
-        self.tick_prey(animal, noise, wolves);
+        self.tick_prey(animal, threats);
     }
 
     /// Get to its lodge, if it should: how it moves.
@@ -802,18 +807,11 @@ impl Sim {
         let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
         let winter = self.season() == Season::Winter && animal.fear <= 0.0;
         if !(flees || tired || winter) || !self.is_open(lodge) {
-            animal.lost = 0.0;
-            return None;
-        }
-        animal.lost += TICK;
-        if animal.lost > GIVES_UP {
-            (animal.lost, animal.until_home) = (0.0, GIVES_UP / 2.0);
             return None;
         }
         if to.length() < 0.9 && (animal.pos.y - surface.y as f32).abs() < 2.5 {
             let far = length(&lodge.way(animal.habit, false));
             animal.den = Some(Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
-            animal.lost = 0.0;
             if self.world.at(surface).is_some_and(Block::is_ice) {
                 self.block_noise(Sound::Break, Block::Ice, surface);
                 self.world.break_ice(surface);
@@ -821,17 +819,11 @@ impl Sim {
             return Some(Vec3::ZERO);
         }
         let speed = if flees { animal.speed() } else { 2.0 };
-        // Around the lodge, if that's in the way.
-        let (out, from) = (lodge.out.as_vec3(), (animal.pos.xz() - lodge.xz()).extend(0.0).xzy());
-        let side = Vec3::new(-out.z, 0.0, out.x);
-        let (ahead, aside) = (from.dot(out), from.dot(side));
-        let around = side * 6.5_f32.copysign(aside);
-        let to = match () {
-            _ if ahead > 4.0 || from.length() > 16.0 => to,
-            _ if aside.abs() < 5.5 && ahead > -6.0 => out * ahead + around - from,
-            _ => out * 5.0 + around - from,
-        };
-        Some(animal.walk_around(to, speed))
+        let goals = || paths::columns([surface], 2, 2);
+        if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
+            return None;
+        }
+        Some(animal.walk(&self.world, speed))
     }
 
     /// Fell a tree for the pile, if it should: how it moves.
@@ -854,22 +846,29 @@ impl Sim {
             let taken = |p: IVec3| {
                 lodges.is_built_near(p, SPARES) || self.world.tree_at(p).is_none() || self.world.notch(p).is_some()
             };
-            animal.felling = lodge.next_tree(taken).map(|p| (p, 0.0));
+            let trees: Vec<_> = lodge.standing(taken).collect();
+            let goals = || trees.iter().flat_map(|p| paths::beside(*p)).collect();
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
+                return None;
+            }
+            let end = animal.route.as_ref()?.end()?;
+            animal.felling = trees.iter().copied().find(|p| paths::beside(*p).contains(&end));
         }
-        let (tree, mut time) = animal.felling?;
-        time += TICK;
+        let tree = animal.felling?;
         let to = (tree.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
-        if to.length() > 1.1 {
-            animal.felling = (time < GIVES_UP).then_some((tree, time));
+        if to.length() > GNAWS_FROM {
             animal.gnawed = 0.0;
-            return Some(animal.walk_around(to, 1.5));
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, true), || paths::beside(tree)) != Some(true) {
+                animal.felling = None;
+                return None;
+            }
+            return Some(animal.walk(&self.world, 1.5));
         }
         let Some(stands) = self.world.tree_at(tree) else {
             animal.felling = None;
             return None;
         };
         animal.turn_to(to);
-        animal.felling = Some((tree, 0.0));
         animal.gnawed += TICK / GNAWS;
         let side = match to.x.abs() > to.z.abs() {
             true => IVec3::new(-to.x.signum() as i32, 0, 0),

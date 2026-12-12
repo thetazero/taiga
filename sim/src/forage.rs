@@ -48,11 +48,6 @@ impl Plant {
     pub(crate) fn feeds(self) -> f32 {
         if self == Plant::Berries { 0.48 } else { 0.08 }
     }
-
-    /// How many warm days it takes to grow back.
-    pub(crate) fn regrows(self) -> f32 {
-        if self == Plant::Berries { 12.0 } else { 3.0 }
-    }
 }
 
 /// What animals eat that grows in a column, trees aside.
@@ -81,6 +76,9 @@ const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best.
 const FINDS_BERRIES: f32 = 22.0;
 const FINDS_BERRIES_UP: f32 = 5.0;
+/// How many warm days it takes for a plant to grow back, whether it was picked, eaten or frozen, near or far away. That's soon enough for
+/// what winter took to be back in spring.
+pub(crate) const GROWS_BACK: f32 = 3.0;
 /// How many chunks are brought up to date at a time.
 const CHUNKS_AT_A_TIME: usize = 2;
 
@@ -108,7 +106,7 @@ pub(crate) struct Forage {
     pub taken: ByChunk<HashSet<IVec3>>,
     /// Trees without bark.
     stripped: HashMap<ChunkPos, HashSet<IVec3>>,
-    /// What was seen being eaten: whether it's a tree, and `World::grass_age` then.
+    /// What was seen being eaten: whether it's a tree, and `World::grass_age_at` there then.
     pub bitten: HashMap<IVec3, (bool, f64)>,
     /// What of that isn't loaded anymore, which is a tree if it isn't a plant. It's to be counted among the rest.
     pub left_behind: Vec<(IVec3, Option<Plant>)>,
@@ -193,9 +191,12 @@ impl World {
         // To be looked up while the rest is changed.
         let before = self.forage.taken.remove(&pos).unwrap_or_default();
         let mut taken = HashSet::default();
+        let changes = self.changes.get(&pos);
         for growth in &plants {
             let Growth { p, block, .. } = *growth;
-            if self.forage.is_eaten(growth, false) || before.contains(&p) {
+            // As in worlds from when what was picked didn't grow back.
+            let picked = block.is_browsed() && changes.and_then(|c| c.get(&p)) == Some(&leftover(block));
+            if self.forage.is_eaten(growth, false) || before.contains(&p) || picked {
                 taken.insert(p);
                 if !block.is_tall_grass() {
                     chunk.set(p.x - corner.x, p.y, p.z - corner.z, leftover(block));
@@ -243,8 +244,8 @@ impl World {
             let Some(plants) = self.forage.plants.remove(&pos) else { continue };
             let trees = self.forage.trees.remove(&pos).unwrap_or_default();
             for (growth, is_tree) in plants.iter().map(|g| (g, false)).chain(trees.iter().map(|g| (g, true))) {
-                let grows_back = if is_tree { TREE_REGROWS } else { Plant::of(growth.block).regrows() };
-                let age = |then: f64| (self.grass_age - then) / DAY;
+                let grows_back = if is_tree { TREE_REGROWS } else { GROWS_BACK };
+                let age = |then: f64| (self.grass_age_at(growth.p) - then) / DAY;
                 if self.forage.bitten.get(&growth.p).is_some_and(|b| age(b.1) > f64::from(grows_back)) {
                     self.forage.bitten.remove(&growth.p);
                 }
@@ -283,6 +284,10 @@ impl World {
         if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(p.x, p.z)) {
             Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
         }
+        // Or else what was saved would be back after loading.
+        if let Some(saved) = self.changes.get_mut(&ChunkPos::of_block(p.x, p.z)).and_then(|c| c.get_mut(&p)) {
+            *saved = block;
+        }
     }
 
     /// Remove a plant that was eaten, if it's there.
@@ -314,7 +319,7 @@ impl World {
         self.log_change(p, false);
     }
 
-    /// Let a plant that was eaten grow again, unless something is in the way for now.
+    /// Let a plant that's gone grow again, unless something is in the way for now.
     fn give_back(&mut self, &Growth { p, block, .. }: &Growth) {
         let pos = ChunkPos::of_block(p.x, p.z);
         let Some(here) = self.at(p) else { return };
@@ -329,7 +334,7 @@ impl World {
             }
         } else if self.snow_at(p).is_some() {
             return;
-        } else if here == leftover(block) && self.at(p - IVec3::Y).is_some_and(Block::is_solid) {
+        } else if here == leftover(block) && self.at(p - IVec3::Y).is_some_and(|b| b.is_ground() && b != Block::Soil) {
             self.set_snow(p, block);
         }
         if let Some(taken) = self.forage.taken.get_mut(&pos) {
@@ -338,62 +343,43 @@ impl World {
         self.log_change(p, false);
     }
 
-    /// What's nearest of some that grow, within so far, and so far up or down.
-    fn nearest_growth(
+    /// All of some that grow, within so far, and so far up or down.
+    fn growth_near(
         &self,
         all: &HashMap<ChunkPos, Vec<Growth>>,
         at: Vec3,
         (far, up): (f32, f32),
         is_there: impl Fn(&Growth) -> bool,
-    ) -> Option<IVec3> {
+    ) -> Vec<IVec3> {
         let range = |v: f32| ((v - far).floor() as i32).div_euclid(SIZE)..=((v + far) as i32).div_euclid(SIZE);
         let chunks = range(at.x).flat_map(|x| range(at.z).map(move |z| ChunkPos::new(x, z)));
         let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
-        // Not all in a row.
-        let rough = |g: &Growth| distance(g) + 2.0 * g.rank;
         let all = chunks.filter_map(|pos| all.get(&pos)).flatten();
-        let near = all.filter(|g| distance(g) < far && (g.p.y as f32 - at.y).abs() < up && is_there(g));
-        near.min_by(|a, b| rough(a).total_cmp(&rough(b))).map(|g| g.p)
+        all.filter(|g| distance(g) < far && (g.p.y as f32 - at.y).abs() < up && is_there(g)).map(|g| g.p).collect()
     }
 
-    /// The nearest berries, which some animals go far for.
-    pub(crate) fn berries_near(&self, at: Vec3, deepest: u8) -> Option<IVec3> {
+    /// The berries around here, which some animals go far for.
+    pub(crate) fn berries_near(&self, at: Vec3, deepest: u8) -> Vec<IVec3> {
         let berries = |g: &Growth| Plant::of(g.block) == Plant::Berries && self.is_edible(g, deepest);
-        self.nearest_growth(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries)
+        self.growth_near(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries)
     }
 
-    /// The nearest thing for an animal to eat, and whether it's a tree, or a plant that it eats and that isn't under more
-    /// than so many layers of snow.
-    pub(crate) fn forage_near(
-        &self,
-        at: Vec3,
-        deepest: u8,
-        eats: impl Fn(Plant) -> bool,
-        bark: bool,
-    ) -> Option<(IVec3, bool)> {
-        let reach = (FINDS, FINDS_UP);
+    /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
+    pub(crate) fn plants_near(&self, at: Vec3, deepest: u8, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
         let edible = |g: &Growth| eats(Plant::of(g.block)) && self.is_edible(g, deepest);
-        let plant = self.nearest_growth(&self.forage.plants, at, reach, edible);
-        let is_bark = |g: &Growth| !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
-        let tree = || self.nearest_growth(&self.forage.trees, at, reach, is_bark).filter(|_| bark);
-        plant.map(|p| (p, false)).or_else(|| Some((tree()?, true)))
+        self.growth_near(&self.forage.plants, at, (FINDS, FINDS_UP), edible)
+    }
+
+    /// The trees around here with bark, or just those that beavers like.
+    pub(crate) fn bark_near(&self, at: Vec3, best: bool) -> Vec<IVec3> {
+        let liked = |g: &Growth| !best || matches!(g.block, Block::ThinBirchLog | Block::LarchLog);
+        let is_bark = |g: &Growth| liked(g) && !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
+        self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), is_bark)
     }
 
     /// Which plant grows here that an animal found.
     pub(crate) fn plant_at(&self, p: IVec3) -> Plant {
         Plant::of(self.at(p).unwrap_or_default())
-    }
-
-    /// The nearest tree with bark that beavers like.
-    pub(crate) fn bark_near(&self, at: Vec3) -> Option<IVec3> {
-        let range = |v: f32| ((v - FINDS) as i32).div_euclid(SIZE)..=((v + FINDS) as i32).div_euclid(SIZE);
-        let chunks = range(at.x).flat_map(|x| range(at.z).map(move |z| ChunkPos::new(x, z)));
-        let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
-        let trees = chunks.filter_map(|pos| self.forage.trees.get(&pos)).flatten();
-        let liked = trees.filter(|g| matches!(g.block, Block::ThinBirchLog | Block::LarchLog));
-        let near = liked.filter(|g| distance(g) < FINDS && (g.p.y as f32 - at.y).abs() < FINDS_UP);
-        let bark = near.filter(|g| !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block));
-        bark.min_by(|a, b| distance(a).total_cmp(&distance(b))).map(|g| g.p)
     }
 
     fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: u8) -> bool {
@@ -429,9 +415,30 @@ impl World {
         true
     }
 
-    /// Eat what `forage_near` found.
+    /// A plant is about to be picked. It grows back like one that was eaten.
+    pub(crate) fn pick(&mut self, p: IVec3) {
+        let pos = ChunkPos::of_block(p.x, p.z);
+        let is_here = |g: &Growth| g.p == p && g.block.is_browsed() && self.at(p) == Some(g.block);
+        if self.forage.plants.get(&pos).is_some_and(|all| all.iter().any(is_here)) {
+            self.forage.bitten.insert(p, (false, self.grass_age_at(p)));
+            self.forage.taken.or_default(pos).insert(p);
+        }
+    }
+
+    /// Winter takes berries and mushrooms in a chunk. They grow back like those that were eaten.
+    pub(crate) fn freeze_plants(&mut self, pos: ChunkPos) {
+        let plants = self.forage.plants.get(&pos).into_iter().flatten();
+        let plants = plants.filter(|g| matches!(g.block, Block::BerryBush | Block::Mushroom));
+        // Also what's gone already, so that it doesn't grow back in winter.
+        let frozen = plants.filter(|g| self.at(g.p) == Some(g.block) || self.forage.is_taken(g.p));
+        for p in frozen.map(|g| g.p).collect::<Vec<_>>() {
+            self.eat(p, false);
+        }
+    }
+
+    /// Eat what was found near an animal.
     pub(crate) fn eat(&mut self, p: IVec3, is_tree: bool) {
-        self.forage.bitten.insert(p, (is_tree, self.grass_age));
+        self.forage.bitten.insert(p, (is_tree, self.grass_age_at(p)));
         if is_tree {
             return self.set_stripped(p, true);
         }
@@ -498,6 +505,79 @@ mod tests {
         assert_eq!(standing(&sim.world), all);
         assert!(sim.world.forage.stripped.values().all(HashSet::is_empty));
         assert!(sim.world.changes().next().is_none(), "there's nothing to save");
+    }
+
+    #[test]
+    fn what_is_picked_eaten_or_frozen_grows_back_alike() {
+        #[derive(PartialEq)]
+        enum Cause {
+            Picked,
+            Eaten,
+            Frozen,
+        }
+        let tick = |sim: &mut Sim| (0..1000).for_each(|_| sim.world.tick_forage());
+        for cause in [Cause::Picked, Cause::Eaten, Cause::Frozen] {
+            let mut sim = settled();
+            let all = standing(&sim.world);
+            let growths = sim.world.forage.plants.values().flatten();
+            let growths = growths.filter(|g| matches!(g.block, Block::BerryBush | Block::Mushroom));
+            let growths: Vec<_> = growths.filter(|g| sim.world.at(g.p) == Some(g.block)).copied().collect();
+            assert!([Block::BerryBush, Block::Mushroom].iter().all(|b| growths.iter().any(|g| g.block == *b)));
+            let there = |world: &World| growths.iter().filter(|g| world.at(g.p) == Some(g.block)).count();
+            // Each year.
+            for _ in 0..2 {
+                match cause {
+                    Cause::Frozen => {
+                        sim.world.withered.clear();
+                        (0..1000).for_each(|_| sim.world.wither());
+                    }
+                    _ => {
+                        for g in &growths {
+                            if cause == Cause::Eaten {
+                                sim.world.eat(g.p, false);
+                            } else {
+                                sim.gather(g.p, g.block);
+                            }
+                        }
+                    }
+                }
+                tick(&mut sim);
+                assert_eq!(there(&sim.world), 0);
+                // It's the same after loading.
+                let loaded = made::load(&sim.save(), 4).unwrap().world;
+                assert_eq!((&loaded.forage.bitten, loaded.warm_age), (&sim.world.forage.bitten, sim.world.warm_age));
+                sim.world.grass_age += f64::from(GROWS_BACK) * DAY + 1.0;
+                tick(&mut sim);
+                assert_eq!((there(&sim.world), standing(&sim.world)), (growths.len(), all));
+            }
+        }
+    }
+
+    #[test]
+    fn plants_grow_back_by_the_temperature_where_they_are() {
+        let mut world = made::world(1, 1);
+        let (home, hill) = (IVec3::new(0, 60, 0), IVec3::new(0, 220, 0));
+        let quarter = crate::torus::AROUND / 4;
+        let (north, south) = (home - IVec3::Z * quarter, home + IVec3::Z * quarter);
+        for hour in 0..24 * 24 {
+            let weather = crate::Weather::new(1, f64::from(hour) / 24.0 * DAY);
+            (0..10).for_each(|_| world.age_grass(&weather));
+        }
+        let ages = [north, hill, home, south].map(|p| world.grass_age_at(p));
+        assert!(ages.is_sorted_by(|a, b| a < b), "{ages:?}");
+        assert_eq!(world.grass_age_at(home), world.grass_age_at(home + IVec3::Z * crate::torus::AROUND));
+    }
+
+    #[test]
+    fn nothing_grows_back_through_a_floor() {
+        let mut sim = settled();
+        let mut growths = sim.world.forage.plants.values().flatten();
+        let g = *growths.find(|g| g.block == Block::Mushroom && sim.world.at(g.p) == Some(g.block)).unwrap();
+        sim.gather(g.p, g.block);
+        sim.world.set(g.p - IVec3::Y, Block::Planks);
+        sim.world.grass_age += 9.0 * DAY;
+        (0..1000).for_each(|_| sim.world.tick_forage());
+        assert_eq!(sim.world.at(g.p), Some(Block::Air));
     }
 
     #[test]

@@ -262,6 +262,7 @@ impl Sim {
             inventory: slots(&self.inventory),
             selected: self.inventory.selected() as u32,
             grass_age: world.grass_age,
+            warm_age: world.warm_age.to_vec(),
             ecology_time: ecology.time,
             waypoints: self
                 .waypoints
@@ -274,7 +275,7 @@ impl Sim {
             crops: self
                 .crops
                 .iter()
-                .map(|(&at, c)| Crop { at, growth: c.growth, chill: c.chill, indoors: c.indoors })
+                .map(|(&at, c)| Crop { at, growth: c.growth, chill: c.chill, indoors: c.indoors, dark: !c.lit })
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
             chests: self.chests.iter().map(|(&at, c)| Chest { at, items: slots(&c.items), room: c.room }).collect(),
@@ -463,6 +464,9 @@ impl Sim {
         fill(&mut self.inventory, &state.inventory, usize::MAX, unclear);
         self.inventory.select(state.selected as usize);
         self.world.grass_age = state.grass_age;
+        for (age, saved) in self.world.warm_age.iter_mut().zip(&state.warm_age) {
+            *age = *saved;
+        }
         for w in &state.waypoints {
             let sign = crate::Sign::named(&w.sign).unwrap_or_default();
             self.waypoints.push(crate::Waypoint { at: w.at, sign, name: w.name.clone() });
@@ -470,7 +474,7 @@ impl Sim {
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.torches.extend(state.torches.iter().map(|t| (t.at, crate::torches::Placed { left: t.left, lit: t.lit })));
-        let crop = |c: &Crop| crate::Crop { growth: c.growth, chill: c.chill, indoors: c.indoors };
+        let crop = |c: &Crop| crate::Crop { growth: c.growth, chill: c.chill, indoors: c.indoors, lit: !c.dark };
         self.crops.extend(state.crops.iter().map(|c| (c.at, crop(c))));
         for c in &state.crates {
             self.crates.extend(unstored(&c.stored, unclear).map(|stored| (c.at, stored)));
@@ -756,12 +760,13 @@ mod tests {
             inventory: items.clone(),
             selected: 2,
             grass_age: 900.0,
+            warm_age: Vec::new(),
             ecology_time: Some(12_300.0),
             waypoints: vec![Waypoint { at: at.truncate(), sign: n("house"), name: "home sweet home".into() }],
             deaths: vec![at.truncate()],
             fires: vec![Fire { at, fuel: 100.0 }],
             torches: vec![Torch { at, left: 50.0, lit: true }],
-            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false }],
+            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
             sleds: vec![Sled { pos: at.as_vec3(), yaw: 1.0, pulled: false, crates: vec![Some(loaded), None] }],

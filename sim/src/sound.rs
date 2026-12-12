@@ -1,7 +1,8 @@
 //! What can be heard. The sim only says what made a sound and where; the game plays it.
 
+use crate::body::Body;
 use crate::generate::WATER_LEVEL;
-use crate::{Block, Sim, TICK, World};
+use crate::{Block, Item, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 
 /// What something sounds like when it's walked on, dug or placed.
@@ -49,6 +50,10 @@ pub enum Sound {
     Strike,
     /// The player is.
     Bite,
+    /// The player eats.
+    Eat,
+    /// A tool or weapon is worn out.
+    Snap,
     Howl,
     Growl,
     Yelp,
@@ -109,7 +114,7 @@ impl Material {
             Block::Water => Material::Water,
             _ if block == Block::ThinIce || block.is_any_ice() => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
-            Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::Mill => Material::Stone,
+            Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::Mill | Block::Cast => Material::Stone,
             _ if block.is_spring() || block.is_rock() => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
@@ -122,6 +127,15 @@ impl Material {
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
             _ => Material::Earth,
         })
+    }
+
+    /// What a body stands on: what's under its middle, or else a corner of it, at the edge of a block.
+    fn under(world: &World, body: &Body) -> Option<Self> {
+        let (min, max, pos) = (body.min(), body.max(), body.pos);
+        let corners = [min.x, max.x].into_iter().flat_map(|x| [min.z, max.z].map(|z| Vec3::new(x, pos.y, z)));
+        let is_held = |&pos: &Vec3| Body { pos, width: 0.0, ..*body }.free_distance(world, 1, -0.1) > -0.1;
+        // Nothing does in water.
+        Self::underfoot(world, std::iter::once(pos).chain(corners).find(is_held).unwrap_or(pos))
     }
 
     /// What something that's here walks on.
@@ -191,6 +205,15 @@ impl Sim {
         self.noises.push(Noise { sound, at });
     }
 
+    /// Use a tool or weapon, which may be the last time.
+    pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
+        let before = self.inventory.count(tool);
+        self.inventory.wear(tool, uses);
+        if self.inventory.count(tool) < before {
+            self.make_noise(Sound::Snap, self.player.eye(1.0));
+        }
+    }
+
     pub(crate) fn block_noise(&mut self, sound: impl Fn(Material) -> Sound, block: Block, p: IVec3) {
         if let Some(material) = Material::of(block) {
             self.make_noise(sound(material), p.as_vec3() + 0.5);
@@ -212,12 +235,17 @@ impl Sim {
             return;
         }
         let aboard = self.player.aboard.then_some(Material::Wood);
-        let Some(material) = aboard.or_else(|| Material::underfoot(&self.world, at)) else { return };
+        let Some(material) = aboard.or_else(|| Material::under(&self.world, &self.player.body())) else { return };
         if falling > HEARD_FALL && !in_water {
             self.stride = 0.0;
             return self.make_noise(Sound::Land(material), at);
         }
-        let moved = (at - self.player.previous_pos).with_y(0.0).length();
+        // Not how far a boat took them.
+        let moved = match self.player.aboard {
+            true => self.player.velocity * TICK,
+            false => at - self.player.previous_pos,
+        };
+        let moved = moved.with_y(0.0).length();
         // Standing still, the next step starts anew, half of the way along.
         if moved < 0.3 * TICK {
             self.stride = 0.5 * STRIDE;

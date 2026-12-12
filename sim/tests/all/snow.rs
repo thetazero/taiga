@@ -326,6 +326,7 @@ fn lies_around_what_stands_in_it() {
         Block::OpenDoor,
         Block::Campfire,
         Block::Mill,
+        Block::Cast,
         Block::BareBush,
         Block::Pebbles,
         Block::CopperNugget,
