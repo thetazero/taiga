@@ -65,6 +65,8 @@ impl Block {
         stands.then(|| match self {
             Stone | SmallSpring | Spring | LargeSpring => (2.6, 100.0),
             _ if self.is_ore() => (2.6, 100.0),
+            StoneBricks => (2.6, 100.0),
+            ClayBricks => (1.8, 40.0),
             RockSalt => (2.2, 60.0),
             Gravel => (1.8, 5.0),
             Mud | Clay | Cast => (1.6, 15.0),
@@ -82,7 +84,7 @@ impl Block {
             _ if self.is_log() => (1.2, 40.0),
             _ if self.is_leaves() => (0.05, 2.5),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
-            Window | Crate | Chest | Bellows => (0.5, 10.0),
+            Window | Glass | Crate | Chest | Bellows => (0.5, 10.0),
             _ if self.is_door() || self.bed().is_some() => (0.5, 10.0),
             // Dirt, and what grows on it.
             _ => (1.6, 7.0),
