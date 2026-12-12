@@ -234,6 +234,7 @@ fn beavers_fell_trees_in_autumn() {
             break;
         }
     }
+    assert!(sim.animals.ecology.lodges.all[i].pile > 1.0, "it took logs of it");
     let stump = stumps(&sim).into_iter().find(|p| !before.contains(p)).expect("it felled one");
     // It creaks first.
     (0..20 * 60).for_each(|_| tick(&mut sim));
@@ -305,4 +306,33 @@ fn beavers_gnaw_at_houses() {
         posts.iter().any(|&p| sim.world.at(p) == Some(Block::Stump))
     });
     assert!(gnawed, "{} posts", posts.len());
+}
+
+#[test]
+fn beavers_take_logs_that_lie_around() {
+    let day = 7.5;
+    let (mut sim, i) = lodge(day, 45.0);
+    sim.animals.ecology.lodges.all[i].pile = 0.0;
+    let middle = sim.animals.ecology.lodges.all[i].middle;
+    // Nothing to fell.
+    sim.clear_trees(middle.x, middle.z, 50);
+    sim.drops.clear();
+    let beaver = sim.animals.all[0].pos;
+    sim.inventory.add(Item::Block(Block::SpruceLog), 3);
+    sim.throw(true);
+    sim.drops[0].pos = beaver + Vec3::Y * 0.5;
+    let log = Item::Block(Block::SpruceLog);
+    let lying = |sim: &Sim| sim.drops.iter().filter(|d| d.item == log).map(|d| d.batch.count).sum::<u32>();
+    assert_eq!(lying(&sim), 3);
+    for left in (0..3).rev() {
+        let before = sim.animals.ecology.lodges.all[i].pile;
+        let took = (0..120 * 60).any(|_| {
+            sim.time = day * DAY;
+            sim.animals.all[0].food = 0.9;
+            tick(&mut sim);
+            lying(&sim) == left
+        });
+        let pile = sim.animals.ecology.lodges.all[i].pile;
+        assert!(took && pile - before > 0.7, "{left} {before} {pile}");
+    }
 }
