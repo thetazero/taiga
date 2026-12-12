@@ -2,10 +2,10 @@
 
 use crate::light::{Level, Lights};
 use crate::mesh::Vertex;
-use crate::sky::CLOUDS;
 use crate::textures;
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
+use taiga_sim::climate::{CLOUDS, under_clouds};
 use taiga_sim::noise::hash01;
 use taiga_sim::{Block, ChunkPos, Sim, TICK};
 
@@ -63,7 +63,8 @@ pub fn falling(i: i32, time: f64, fall: Vec3, size: f32, eye: Vec3) -> Vec3 {
 
 /// Where the flakes are, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
-    let count = (sim.snowfall() * COUNT) as i32;
+    // Over the clouds, those under them are still seen.
+    let count = (sim.weather().at(under_clouds(sim.player.pos)).snowfall * COUNT) as i32;
     if count == 0 {
         return Vec::new();
     }
