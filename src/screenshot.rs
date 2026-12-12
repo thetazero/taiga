@@ -15,7 +15,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::torches::Placed;
-use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sign, Sim, Stage, TICK, Waypoint};
+use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, Sign, Sim, Stage, TICK, Walker, Waypoint};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
@@ -116,6 +116,8 @@ pub struct Options {
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit.
     animals: Vec<(Kind, [f32; 5])>,
+    /// Where a frost walker is, along x and z, which way it looks, in degrees, and how much of it there is, 0 to 1.
+    walker: Option<[f32; 4]>,
     /// How many days old those are that are called young, like `young deer`.
     animals_age: Option<f32>,
     young: Vec<bool>,
@@ -198,6 +200,10 @@ impl Options {
                         options.young.push(young.is_some());
                         options.animals.push((Kind::named(kind)?, numbers));
                     }
+                }
+                "--walker" => {
+                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                    options.walker = Some(numbers.try_into().ok()?);
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
@@ -630,6 +636,16 @@ pub fn take(options: &mut Options) {
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
+    }
+    if let Some([x, z, yaw, formed]) = options.walker {
+        let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
+        let mut walker = Walker::at(glam::Vec3::new(x, y, z));
+        (walker.yaw, walker.formed) = (yaw.to_radians(), formed);
+        (walker.walked, walker.pace) = (0.4, 3.0);
+        sim.walkers = vec![walker];
+    }
+    for walker in &sim.walkers {
+        println!("a frost walker is at {}", walker.pos);
     }
     if let Some(seconds) = options.eat {
         sim.vitals.food = 50.0;

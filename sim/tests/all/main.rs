@@ -45,6 +45,7 @@ mod swinging;
 mod torches;
 mod trees;
 mod waiting;
+mod walker;
 mod walking;
 mod water;
 mod winter;

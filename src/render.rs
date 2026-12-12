@@ -23,6 +23,7 @@ use crate::smoke;
 use crate::stress::{self, Stress};
 use crate::textures;
 use crate::thermal::{self, Thermal};
+use crate::walker;
 use crate::{animals, crates, drops, falling, fishing, hand, trees};
 use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
@@ -160,7 +161,7 @@ impl Camera {
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
             torch: if playing { sim.held_flame() } else { 0.0 },
-            animals: animals::paint(sim, lights, t),
+            animals: [animals::paint(sim, lights, t), walker::paint(sim, lights, t)].concat(),
             items: [
                 crates::paint(sim, lights, eye),
                 drops::paint(sim, lights, eye, t),

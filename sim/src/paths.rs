@@ -134,6 +134,7 @@ pub(crate) enum Aim {
     Prey,
     Player,
     Foe,
+    Warmth,
     Perch,
 }
 
@@ -161,6 +162,23 @@ impl Route {
 
     pub fn end(&self) -> Option<IVec3> {
         self.points.last().copied()
+    }
+
+    /// Go on with it from here: where it goes next, and which way that is.
+    pub fn go_on(&mut self, pos: Vec3) -> Option<(IVec3, Vec3)> {
+        while let Some(p) = self.next() {
+            let to = center(p) - pos;
+            if to.with_y(0.0).length() > ARRIVES || !(-1.3..0.7).contains(&to.y) {
+                break;
+            }
+            self.at += 1;
+            self.from = center(p);
+        }
+        let next = self.next()?;
+        // Along the line that's free, as it may not be right from here.
+        let flat = |p: Vec3| p.with_y(0.0);
+        let aim = along(flat(self.from), flat(center(next)), flat(pos), AHEAD);
+        Some((next, (aim - flat(pos)).normalize_or_zero()))
     }
 }
 
@@ -315,7 +333,8 @@ impl<'a> Ground<'a> {
                 let before = last.map_or(h, |l| l.1);
                 *last = Some((p, h));
                 let same = (h - before).abs() <= STEP && self.is_water(p) == wet && self.cost(p).is_some();
-                same && self.has_room(p, h, &column)
+                // With its head where it was, as it steps down.
+                same && self.has_room(p, h.max(before), &column)
             })
         })
     }
@@ -387,11 +406,16 @@ pub(crate) struct Reach {
 }
 
 impl Reach {
-    /// Looks for the nearest of some goals, among at most so many cells.
-    pub fn look(world: &World, gait: &Gait, animal: &Animal, goals: &HashSet<IVec3>, most: usize) -> Option<Self> {
+    /// Looks for the nearest of some goals, among at most so many cells, from where something this wide is.
+    pub fn look(
+        world: &World,
+        gait: &Gait,
+        (pos, width): (Vec3, f32),
+        goals: &HashSet<IVec3>,
+        most: usize,
+    ) -> Option<Self> {
         let ground = Ground::new(world, gait);
-        let pos = if gait.flies { animal.middle() } else { animal.pos };
-        let start = ground.start(pos, animal.size().0)?;
+        let start = ground.start(pos, width)?;
         let any = goals.iter().next().copied().unwrap_or(start);
         let (lo, hi) = goals.iter().fold((any, any), |(lo, hi), g| (lo.min(*g), hi.max(*g)));
         // At least this far.
@@ -443,6 +467,12 @@ impl Reach {
     fn best(&self, score: impl Fn(IVec3, f32) -> f32) -> Option<IVec3> {
         let scored = self.seen.iter().map(|&p| (score(p, self.nodes[&p].cost as f32 / 10.0), p));
         scored.max_by(|a, b| a.0.total_cmp(&b.0)).map(|s| s.1).filter(|p| *p != self.start)
+    }
+
+    /// The cell that's closest to any of the goals, if that's closer than this.
+    fn closest(&self, goals: &HashSet<IVec3>) -> Option<IVec3> {
+        let far = |p: IVec3| goals.iter().map(|g| (*g - p).as_vec3().length()).fold(f32::INFINITY, f32::min);
+        self.best(|p, way| -far(p) - 0.01 * way).filter(|p| far(*p) < far(self.start) - 1.0)
     }
 
     /// Every cell on the way to one that it gets to.
@@ -555,7 +585,7 @@ impl Ground<'_> {
             let there = self.column(to);
             if let Some(h) = there.floor(to.y).filter(|h| (h - height).abs() <= STEP)
                 && let Some(cost) = self.cost(to)
-                && self.has_room(to, h, &there)
+                && self.has_room(to, h.max(height), &there)
             {
                 go(to, h, 14 + cost);
             }
@@ -619,20 +649,8 @@ impl Animal {
 
     /// Go on with the way it's on: how it moves.
     pub(crate) fn walk(&mut self, world: &World, speed: f32) -> Vec3 {
-        let Some(route) = &mut self.route else { return Vec3::ZERO };
-        while let Some(p) = route.next() {
-            let to = center(p) - self.pos;
-            if to.with_y(0.0).length() > ARRIVES || !(-1.3..0.7).contains(&to.y) {
-                break;
-            }
-            route.at += 1;
-            route.from = center(p);
-        }
-        let Some(next) = route.next() else { return Vec3::ZERO };
-        // Along the line that's free, as it may not be right from here.
-        let flat = |p: Vec3| p.with_y(0.0);
-        let aim = along(flat(route.from), flat(center(next)), flat(self.pos), AHEAD);
-        let way = (aim - flat(self.pos)).normalize_or_zero();
+        let on = self.route.as_mut().and_then(|r| r.go_on(self.pos));
+        let Some((next, way)) = on else { return Vec3::ZERO };
         self.hops = next.y as f32 > self.pos.y + STEP || self.can_get_over(world, way);
         way * speed
     }
@@ -651,7 +669,7 @@ impl Animal {
         if self.is_in_the_air() {
             return;
         }
-        let reach = Reach::look(world, gait, self, &HashSet::default(), AROUND_IT);
+        let reach = Reach::look(world, gait, (self.pos, self.size().0), &HashSet::default(), AROUND_IT);
         self.route = reach.and_then(|r| Some(r.route(world, gait, aim, r.best(score)?, until)));
     }
 
@@ -663,7 +681,7 @@ impl Animal {
         }
         let gait = Gait { flies: true, ..Gait::default() };
         let goal = to.floor().as_ivec3();
-        let reach = Reach::look(world, &gait, self, &HashSet::from_iter([goal]), MOST)?;
+        let reach = Reach::look(world, &gait, (from, size.0), &HashSet::from_iter([goal]), MOST)?;
         let mut ways: Vec<_> = reach.cells(reach.found?).into_iter().map(|p| p.as_vec3() + 0.5).collect();
         if !world.is_open(*ways.last()?, to, size) {
             return None;
@@ -683,7 +701,7 @@ impl Animal {
 
     /// Whether it gets to one of these cells, as far as it can tell from here.
     pub(crate) fn could_reach(&self, world: &World, goals: &HashSet<IVec3>) -> bool {
-        let reach = Reach::look(world, &self.gait(), self, goals, MOST);
+        let reach = Reach::look(world, &self.gait(), (self.pos, self.size().0), goals, MOST);
         reach.is_some_and(|r| r.found.is_some() || r.seen.len() >= MOST)
     }
 
@@ -696,6 +714,21 @@ impl Animal {
     pub(crate) fn is_under_way(&self, aim: Aim) -> bool {
         self.next_to(aim).is_some()
     }
+}
+
+/// The way for a walker this wide and tall, that climbs so high, to something or at least closer. It's an error if it's
+/// somewhere that no way starts from.
+pub(crate) fn to_warmth(
+    world: &World,
+    at: (Vec3, f32),
+    (tall, climbs): (f32, f32),
+    to: Vec3,
+) -> Result<Option<Route>, ()> {
+    let gait = Gait { tall, leaps: climbs, leaps_out: climbs, wet: Some(30), ..Gait::default() };
+    let goals = HashSet::from_iter([world.cell_under(to)]);
+    let reach = Reach::look(world, &gait, at, &goals, MOST).ok_or(())?;
+    let end = reach.found.or_else(|| reach.closest(&goals));
+    Ok(end.map(|end| reach.route(world, &gait, Aim::Warmth, end, u32::MAX)))
 }
 
 impl Sim {
@@ -742,13 +775,11 @@ impl Sim {
         let goals = goals();
         let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
         let gait = Gait { through, fires, ..animal.gait() };
-        let reach = if goals.is_empty() { None } else { Reach::look(&self.world, &gait, animal, &goals, MOST) };
+        let at = (animal.pos, animal.size().0);
+        let reach = if goals.is_empty() { None } else { Reach::look(&self.world, &gait, at, &goals, MOST) };
         looks.set(looks.get() + reach.as_ref().map_or(0, |r| r.seen.len()));
-        let to = reach.as_ref().and_then(|reach| {
-            let far = |p: IVec3| goals.iter().map(|g| (*g - p).as_vec3().length()).fold(f32::INFINITY, f32::min);
-            let closest = || reach.best(|p, way| -far(p) - 0.01 * way).filter(|p| far(*p) < far(reach.start) - 1.0);
-            reach.found.or_else(|| if closer { closest() } else { None })
-        });
+        let to =
+            reach.as_ref().and_then(|reach| reach.found.or_else(|| if closer { reach.closest(&goals) } else { None }));
         let route = reach.zip(to).map(|(reach, to)| reach.route(&self.world, &gait, aim, to, until));
         let found = route.is_some();
         if found || is_on_it {
