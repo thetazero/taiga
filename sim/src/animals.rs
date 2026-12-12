@@ -406,6 +406,8 @@ pub struct Animal {
     pub(crate) shuns_caves: bool,
     /// How late in the day it does everything, 0 to 1.
     pub(crate) habit: f32,
+    /// Whether it's too cold outside for it, and it has somewhere to go.
+    pub(crate) keeps_in: bool,
     /// What it's digging through, and how far it is, 0 to 1.
     pub(crate) digging: Option<(IVec3, f32)>,
     /// Where a bird is flying.
@@ -517,6 +519,7 @@ impl Animal {
             home: None,
             until_home: 0.0,
             shuns_caves: false,
+            keeps_in: false,
             habit: hash01(0x51EE, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
             digging: None,
             flight: None,
@@ -997,6 +1000,7 @@ impl Sim {
         let mut bitten = Vec::new();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
+            self.chill_animal(animal);
             let mother = mothers.get(&animal.life.mother);
             animal.in_nest = false;
             animal.mother_at = mother.map(|m| m.0);
@@ -1113,7 +1117,7 @@ impl Sim {
         if threat.is_some() || animal.fear <= 0.0 {
             animal.warned_of = None;
         }
-        let tired = animal.food > RESTLESS && animal.kind.sleeps(self.hour(), animal.habit);
+        let tired = animal.is_tired(self.hour());
         if animal.fear <= 0.0 && (tired || animal.hibernating) {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             let wanted = self.turn_in(animal);
@@ -1864,7 +1868,8 @@ impl Sim {
             return false;
         }
         // It's been in its burrow for a while.
-        let tired = kind.sleeps(self.hour(), animal.habit) && food > RESTLESS;
+        animal.keeps_in = self.is_too_cold_out(kind, pos);
+        let tired = animal.is_tired(self.hour());
         if kind.sleeps_in_burrow(hibernating)
             && (hibernating || tired)
             && let Some((home, bed)) = match mother.and_then(|m| m.1).filter(|_| animal.shares_den()) {
