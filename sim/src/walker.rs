@@ -6,7 +6,7 @@
 use crate::body::{Body, GAP};
 use crate::chunk::SIZE;
 use crate::noise::hash01;
-use crate::paths::Paths;
+use crate::paths::{self, Route};
 use crate::player::GRAVITY;
 use crate::{Block, ChunkPos, Material, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -55,9 +55,8 @@ const TAKES: f32 = 20.0;
 const WARMS: f32 = 1.0;
 /// Closer than this, in blocks, nothing draws it more.
 const DRAWN: f32 = 4.0;
-/// Ticks between looking for a way there, and seconds that it goes along what it can't get past.
+/// Ticks between looking for a way there.
 const PATH_TICKS: u32 = 40;
-const ALONG: f32 = 1.2;
 
 pub struct Walker {
     /// The middle of its bottom.
@@ -75,12 +74,8 @@ pub struct Walker {
     /// How fast it walks now, in blocks per second.
     pub pace: f32,
     falls: f32,
-    /// Whether something was in its way last tick.
-    blocked: bool,
-    /// Seconds that it still goes along that, and which way, 1 or -1.
-    along: f32,
-    side: f32,
-    paths: Paths,
+    /// The way it's on, if it isn't as close as it gets. It's an error if it's somewhere that no way starts from.
+    route: Result<Option<Route>, ()>,
     until_path: u32,
 }
 
@@ -97,10 +92,7 @@ impl Walker {
             walked: 0.0,
             pace: 0.0,
             falls: 0.0,
-            blocked: false,
-            along: 0.0,
-            side: 1.0,
-            paths: Paths::default(),
+            route: Ok(None),
             until_path: 0,
         }
     }
@@ -111,7 +103,7 @@ impl Walker {
 
     /// It looks for one anew.
     pub(crate) fn forget_way(&mut self) {
-        (self.paths, self.until_path) = (Paths::default(), 0);
+        (self.route, self.until_path) = (Ok(None), 0);
     }
 
     fn body(&self) -> Body {
@@ -135,19 +127,13 @@ impl Walker {
     fn way_to(&mut self, world: &World, to: Vec3) -> Vec3 {
         if self.until_path == 0 {
             self.until_path = PATH_TICKS;
-            self.paths = Paths::around(world, to, self.pos);
+            self.route = paths::to_warmth(world, (self.pos, WIDTH), (STOOPS, CLIMBS), to);
         }
         self.until_path -= 1;
-        let direct = (to - self.pos).with_y(0.0);
-        if let Some(next) = self.paths.next(self.pos) {
-            return (next.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - self.pos).with_y(0.0).normalize_or_zero();
+        match &mut self.route {
+            Ok(route) => route.as_mut().and_then(|r| r.go_on(self.pos)).map_or(Vec3::ZERO, |(_, way)| way),
+            Err(()) => (to - self.pos).with_y(0.0).normalize_or_zero(),
         }
-        let direct = if direct.length() < 0.5 { Vec3::ZERO } else { direct.normalize() };
-        if self.blocked && self.along <= 0.0 {
-            (self.along, self.side) = (ALONG, -self.side);
-        }
-        self.along -= TICK;
-        if self.along > 0.0 { Vec3::new(-direct.z, 0.0, direct.x) * self.side } else { direct }
     }
 
     /// Move for a tick, with the horizontal velocity it wants.
@@ -163,7 +149,6 @@ impl Walker {
             }
             self.pos.y += 0.125;
         }
-        self.blocked = false;
         let mut climbs = false;
         for axis in [0, 2] {
             let move_by = wanted[axis] * TICK;
@@ -171,9 +156,7 @@ impl Walker {
             if free != move_by {
                 let mut above = self.body();
                 above.pos.y += above.free_distance(world, 1, CLIMBS);
-                let gets_over = above.free_distance(world, axis, move_by).abs() > free.abs();
-                climbs |= gets_over;
-                self.blocked |= !gets_over && wanted[axis].abs() > 0.4 * wanted.length();
+                climbs |= above.free_distance(world, axis, move_by).abs() > free.abs();
             }
             self.pos[axis] += free;
         }

@@ -6,7 +6,7 @@ use crate::{Block, ChunkPos, Sim, TICK, World};
 use glam::Vec3;
 
 /// How far off predators smell prey that's in the open, in blocks, and how much less far for each block over it.
-const SMELLS: f32 = 60.0;
+pub(crate) const SMELLS: f32 = 60.0;
 const MUFFLES: f32 = 8.0;
 /// How far off grown predators are heard, in blocks: as far as the player when they walk.
 pub(crate) const HUNTER_NOISE: f32 = 9.0;
