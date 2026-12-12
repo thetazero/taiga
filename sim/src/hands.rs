@@ -273,6 +273,9 @@ pub(crate) struct Step {
     pub pos: IVec3,
     /// The cell it comes from.
     pub front: IVec3,
+    /// How far along the ray it enters and leaves.
+    pub enters: f32,
+    pub leaves: f32,
 }
 
 /// The cells that a ray enters.
@@ -288,13 +291,14 @@ pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<It
     }
     std::iter::from_fn(move || {
         let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b]))?;
-        if next[axis] > reach {
+        let enters = next[axis];
+        if enters > reach {
             return None;
         }
         let front = pos;
         pos[axis] += step[axis];
         next[axis] += per_cell[axis];
-        Some(Step { pos, front })
+        Some(Step { pos, front, enters, leaves: next.min_element() })
     })
 }
 
@@ -332,7 +336,7 @@ impl Sim {
     /// What the player is looking at. `water` is whether that can be water, rather than what's in it.
     fn look(&self, reach: f32, water: bool) -> Option<Target> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
-        for Step { mut front, pos } in march(eye, dir, reach) {
+        for Step { mut front, pos, .. } in march(eye, dir, reach) {
             let block = self.world.at(pos)?;
             if water && block.is_water() {
                 return Some(Target { pos, front });

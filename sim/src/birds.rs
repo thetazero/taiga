@@ -402,7 +402,7 @@ impl Sim {
 
     /// Whether a bird that's tired would sleep under the snow now.
     pub(crate) fn sleeps_in_snow(&self, bird: &Animal) -> bool {
-        bird.kind == Kind::Grouse && self.weather().outdoors(bird.pos) < COLD
+        bird.kind == Kind::Grouse && self.feels(bird.pos + Vec3::Y * bird.size().1 / 2.0) < COLD
     }
 
     /// Go to sleep under the snow, if it's cold, and deep enough somewhere near. Returns whether it's busy with that.

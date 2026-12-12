@@ -134,6 +134,8 @@ pub const COALS: f32 = 60.0;
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
 const HEAT_TICKS: u32 = 15;
+/// The middle of the player's body, from their feet.
+const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 
 /// What's somewhere in the world, like fires and crates, has to be moved along with houses in `house.rs`.
 pub struct Sim {
@@ -393,7 +395,7 @@ impl Sim {
         let warm: Vec<_> = self.warm().collect();
         let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
         self.heat.tick(&self.world, &heads, fires.into_iter(), &warm, &weather, dt);
-        self.each(|sim| sim.heat.feel(&sim.world, sim.player.head(), &weather));
+        self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
         self.warm_water();
         self.melt_ice();
         self.know_far_ground();
@@ -555,19 +557,24 @@ impl Sim {
 
     /// What gives off heat, besides fires.
     fn warm(&self) -> impl Iterator<Item = Warm> {
-        let players = self.those_up().map(|p| {
-            let heat = heat::PLAYER_HEAT + heat::TORCH_HEAT * p.inventory.flame();
-            (p.player.head(), heat)
+        let players = self.those_up().flat_map(|p| {
+            let head = p.player.head();
+            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, in_burrow: false };
+            // Held up next to the head.
+            let at = p.player.pos + glam::Vec3::Y * 1.5;
+            let held = Warm { heat: heat::TORCH_HEAT * p.inventory.flame(), flame: Some(at), ..body };
+            [body, held]
         });
-        let torches = self.torches.iter().map(|(&p, t)| (p, heat::TORCH_HEAT * t.flame()));
-        let warm = players.chain(torches);
-        let warm = warm.map(|(pos, heat)| Warm { pos, heat, in_burrow: false });
+        let torches = self.torches.iter().map(|(&p, t)| {
+            let flame = Some(p.as_vec3() + 0.5);
+            Warm { pos: p, heat: heat::TORCH_HEAT * t.flame(), flame, in_burrow: false }
+        });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
-            Warm { pos, heat: a.kind.heat() * a.life.size(), in_burrow }
+            Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, in_burrow }
         });
-        warm.chain(animals).filter(|w| w.heat > 0.0)
+        players.chain(torches).chain(animals).filter(|w| w.heat > 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.

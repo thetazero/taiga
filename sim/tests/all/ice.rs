@@ -254,7 +254,12 @@ fn ice_stays_where_it_froze_until_it_melts() {
     let under = IVec3::new(x, ice[0].y - 1, z);
     assert_eq!(at(&sim, under), Block::Air, "the water under it sank");
     sim.time = SUMMER_AGAIN * DAY;
-    let mut sim = reload(&sim, under);
+    // Far enough that all of the pond catches up with the weather.
+    let mut sim = common::load(&sim.save(), 5).unwrap();
+    sim.animals.spawning = false;
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+    }
     run(&mut sim, 20.0);
     assert!(!ice.iter().any(|&p| at(&sim, p).is_ice()), "it melts");
     assert_eq!(at(&sim, under + IVec3::Y), Block::Air, "and leaves no water in the air");
