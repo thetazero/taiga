@@ -631,7 +631,8 @@ fn snow_is_there_after_coming_back() {
     // And melts.
     sim.player.pos = start + Vec3::X * 400.0 + Vec3::Y * 60.0;
     settle(&mut sim);
-    sim.time = YEAR + DAY;
+    // Deep drifts last a bit longer.
+    sim.time = YEAR + 3.0 * DAY;
     let mut sim = common::load(&sim.save(), 4).unwrap();
     sim.player.pos = start + Vec3::Y * 60.0;
     settle(&mut sim);
@@ -948,4 +949,85 @@ fn no_snow_lands_over_the_clouds() {
     sim.player.velocity = Vec3::ZERO;
     settle(&mut sim);
     check(&sim, "away");
+}
+
+/// How deep it is on the highest solid block of each column around the middle.
+fn depths(sim: &Sim, middle: IVec3, reach: i32) -> Vec<(i32, i32, i32, i32)> {
+    let columns = (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |z| (x, z)));
+    let is_ground = |p: IVec3| sim.world.at(p).is_some_and(|b| b.is_solid() && !b.is_snow());
+    let all = columns.map(|(x, z)| {
+        let ground = (-8..40).rev().find(|&y| is_ground(middle + IVec3::new(x, y, z))).unwrap();
+        (x, z, ground, depth(sim, middle + IVec3::new(x, ground + 1, z)) as i32)
+    });
+    all.collect()
+}
+
+/// As much as off a roof, whatever it's made of and however it got there.
+#[test]
+fn steep_hills_shed() {
+    let shapes: Vec<_> = [Block::Dirt, Block::Stone, Block::Planks, Block::SpruceLog]
+        .into_iter()
+        .map(|block| {
+            let (mut sim, middle) = flat();
+            for (x, z) in (-5i32..=5).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+                (0..6 - x.abs()).for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), block));
+            }
+            snow(&mut sim, 8.0);
+            let at = |x: i32| depth(&sim, middle + IVec3::new(x, (6 - x.abs()).max(0), 0));
+            (-9..=9).map(at).collect::<Vec<_>>()
+        })
+        .collect();
+    for depths in &shapes {
+        assert_eq!(depths, &shapes[0]);
+        // The top is bare, and it piles up at the foot.
+        assert!(depths[8..=10].iter().all(|&d| d <= 2), "{depths:?}");
+        assert!(depths[..5].iter().chain(&depths[14..]).sum::<u32>() > 10 * 8 + 10, "{depths:?}");
+    }
+}
+
+/// None is lost, floats or makes towers.
+#[test]
+fn all_that_slides_lands_below() {
+    let total = |steep: bool| {
+        let (mut sim, middle) = flat();
+        hold_weather(&mut sim);
+        for (x, z) in (-3i32..=3).flat_map(|x| (-3i32..=3).map(move |z| (x, z))) {
+            let high = if steep { 2 * (4 - x.abs().max(z.abs())) } else { 0 };
+            (0..high).for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), Block::Stone));
+        }
+        snow(&mut sim, 0.0);
+        sim.world.add_snow(6.0);
+        let depths = depths(&sim, middle, 11);
+        for &(x, z, ground, deep) in &depths {
+            let near = |dx: i32, dz: i32| depths.iter().find(|d| (d.0, d.1) == (x + dx, z + dz));
+            let beside: Vec<_> =
+                [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().filter_map(|(x, z)| near(x, z)).collect();
+            let level = beside.iter().filter(|d| d.2 == ground).map(|d| d.3).max();
+            assert!(level.is_none_or(|l| deep <= l + 5), "a tower at {x} {z}: {deep}");
+        }
+        assert!(floating(&sim, middle).is_empty());
+        depths.iter().map(|d| d.3).sum::<i32>()
+    };
+    let (flat, steep) = (total(false), total(true));
+    // It drifts against what's steep too.
+    assert!(steep >= flat, "{flat} {steep}");
+}
+
+#[test]
+fn no_towers_on_what_is_narrow() {
+    for block in [Block::Stone, Block::Planks, Block::SpruceLog, Block::Crate] {
+        let (mut sim, middle) = flat();
+        (0..3).for_each(|y| sim.world.set(middle + IVec3::new(5, y, 5), block));
+        for z in -6..=0 {
+            (0..3).for_each(|y| sim.world.set(middle + IVec3::new(-6, y, z), block));
+        }
+        snow(&mut sim, 8.0);
+        let (post, wall) = (middle + IVec3::new(5, 3, 5), middle + IVec3::new(-6, 3, -3));
+        assert!(depth(&sim, post) <= 2 && depth(&sim, wall) <= 2, "{block:?}");
+        let open = depth(&sim, middle + IVec3::new(8, 0, -8));
+        for side in [IVec3::X, -IVec3::X, IVec3::Z, -IVec3::Z] {
+            let beside = depth(&sim, (post + side).with_y(middle.y));
+            assert!(beside <= open + 6, "{block:?} {side}: {beside} {open}");
+        }
+    }
 }
