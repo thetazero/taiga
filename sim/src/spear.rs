@@ -77,7 +77,11 @@ impl Sim {
                 // Arrows don't wear.
                 let Some(most) = drop.item.durability() else { return true };
                 drop.worn += 1;
-                return drop.worn < most;
+                let is_whole = drop.worn < most;
+                if !is_whole {
+                    self.make_noise(Sound::Snap, drop.pos);
+                }
+                return is_whole;
             }
             if let Some(top) = self.world.top_of_item_holder(to) {
                 if from.y >= top {

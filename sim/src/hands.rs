@@ -527,8 +527,9 @@ impl Sim {
             self.hands.needs = tool.and_then(|t| t.0.of_stone());
         }
         let sounds_like = if buried > 0 { Block::Snow1 } else { block };
-        // What's dug at once only breaks.
-        if time > BREAK_SOUND && self.hands.until_dig_sound <= 0.0 {
+        // What's about to break, or does at once, only breaks.
+        let left = time * (1.0 - self.hands.progress);
+        if left > BREAK_SOUND + TICK && self.hands.until_dig_sound <= 0.0 {
             self.hands.until_dig_sound = DIG_SOUND;
             self.block_noise(Sound::Dig, sounds_like, pos);
         }
@@ -569,7 +570,7 @@ impl Sim {
                 self.break_block(pos, block);
             }
             if let Some((tool, _)) = with {
-                self.inventory.wear(tool, uses);
+                self.wear_tool(tool, uses);
             }
         }
     }
@@ -821,6 +822,7 @@ impl Sim {
             let more = self.hands.eating == Some(item) && self.vitals.food + food <= 100.0;
             if ((pressed && self.vitals.food < 99.0) || more) && self.inventory.take(item, 1) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
+                self.make_noise(Sound::Eat, self.player.eye(1.0));
                 self.hands.eating = Some(item);
                 self.hands.until_next_use = EAT_INTERVAL;
             }
@@ -843,7 +845,7 @@ impl Sim {
             if let Some(ground) = self.till(target.pos) {
                 self.hands.swing = Some(0.0);
                 self.hands.until_next_use = PLACE_INTERVAL / item.speed();
-                self.inventory.wear(item, 1);
+                self.wear_tool(item, 1);
                 self.block_noise(Sound::Dig, Block::Soil, ground);
             }
         } else if item.is_grain()

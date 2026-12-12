@@ -25,6 +25,8 @@ pub struct Crop {
     pub chill: f32,
     /// Whether it was in a heated room when it was last seen.
     pub indoors: bool,
+    /// Whether daylight got to it then.
+    pub lit: bool,
 }
 
 /// The chunks that stay loaded for a crop in a heated room.
@@ -58,7 +60,9 @@ impl Crop {
     }
 
     fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, dt: f32) {
-        let loaded = world.at(p).is_some();
+        if world.at(p).is_some() {
+            self.lit = world.is_lit(p);
+        }
         let ground = weather.ground(p.as_vec3());
         let room = heat.room_temperature(p);
         if room.is_none() && self.indoors && !kept_around(p).all(|pos| world.chunk(pos).is_some()) {
@@ -72,7 +76,7 @@ impl Crop {
             self.chill += dt;
         } else if self.chill < FREEZES {
             self.chill = (self.chill - dt).max(0.0);
-            if !loaded || world.is_lit(p) {
+            if self.lit {
                 self.growth += dt;
             }
         }
@@ -158,11 +162,10 @@ impl Sim {
         true
     }
 
-    /// The nearest barley that an animal would eat.
-    pub(crate) fn crop_near(&self, pos: Vec3, within: f32) -> Option<IVec3> {
-        let distance = |p: &IVec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(pos);
+    /// The barley around here that an animal would eat.
+    pub(crate) fn crops_near(&self, pos: Vec3, within: f32) -> impl Iterator<Item = IVec3> {
+        let distance = move |p: &IVec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(pos);
         let edible = |p: &IVec3| self.world.at(*p).is_some_and(|b| b.is_crop() && b != Block::FrozenBarley);
-        let near = self.crops.keys().copied().filter(|p| distance(p) < within && edible(p));
-        near.min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        self.crops.keys().copied().filter(move |p| distance(p) < within && edible(p))
     }
 }

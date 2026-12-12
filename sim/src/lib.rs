@@ -52,6 +52,7 @@ pub mod rivers;
 mod salmon;
 pub mod saplings;
 pub mod save;
+mod senses;
 pub mod shape;
 pub mod sleds;
 mod sleep;

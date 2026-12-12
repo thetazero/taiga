@@ -275,7 +275,7 @@ impl Sim {
             crops: self
                 .crops
                 .iter()
-                .map(|(&at, c)| Crop { at, growth: c.growth, chill: c.chill, indoors: c.indoors })
+                .map(|(&at, c)| Crop { at, growth: c.growth, chill: c.chill, indoors: c.indoors, dark: !c.lit })
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
             chests: self.chests.iter().map(|(&at, c)| Chest { at, items: slots(&c.items), room: c.room }).collect(),
@@ -474,7 +474,7 @@ impl Sim {
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.torches.extend(state.torches.iter().map(|t| (t.at, crate::torches::Placed { left: t.left, lit: t.lit })));
-        let crop = |c: &Crop| crate::Crop { growth: c.growth, chill: c.chill, indoors: c.indoors };
+        let crop = |c: &Crop| crate::Crop { growth: c.growth, chill: c.chill, indoors: c.indoors, lit: !c.dark };
         self.crops.extend(state.crops.iter().map(|c| (c.at, crop(c))));
         for c in &state.crates {
             self.crates.extend(unstored(&c.stored, unclear).map(|stored| (c.at, stored)));
@@ -766,7 +766,7 @@ mod tests {
             deaths: vec![at.truncate()],
             fires: vec![Fire { at, fuel: 100.0 }],
             torches: vec![Torch { at, left: 50.0, lit: true }],
-            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false }],
+            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
             sleds: vec![Sled { pos: at.as_vec3(), yaw: 1.0, pulled: false, crates: vec![Some(loaded), None] }],
