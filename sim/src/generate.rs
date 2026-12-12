@@ -217,13 +217,30 @@ fn hills(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     // Ranges, with ridges along them.
     let range = range(seed, x, z) * smoothstep(0.02, 0.25, up);
     if range > 0.0 {
-        let ridge = 1.0 - (fractal_over(seed ^ 0x52, x, z, 480.0, 4).abs() * 2.2).min(1.0);
+        let away = (fractal_over(seed ^ 0x52, x, z, 480.0, 4).abs() * 2.2).min(1.0);
+        let ridge = 1.0 - round_off(away, broad(seed, x, z));
         // Those in the sea are smaller, so that islands are.
         let range = range * (1.0 - 0.5 * smoothstep(8.0, 50.0, sunk(z)));
         height += range * (25.0 + 150.0 * ridge * ridge);
     }
     // Only lakes are as low as lakes.
     height.max(0.5 + 0.1 * height.max(0.0))
+}
+
+/// How far from the top of a ridge its sides start, where 1 is the foot of it: some are sharper than others.
+fn broad(seed: u32, x: f32, z: f32) -> f32 {
+    mix(SHARPEST, BROADEST, smoothstep(-0.4, 0.4, noise_over(seed ^ 0x54, x, z, 400.0)))
+}
+
+const SHARPEST: f32 = 0.08;
+const BROADEST: f32 = 0.35;
+
+/// How far down a ridge it is, from 0 at the top to 1 at the foot, given how far away from the top that is. It's nearly
+/// level until `broad`, and then goes down evenly.
+fn round_off(away: f32, broad: f32) -> f32 {
+    let t = (away / broad).min(1.0);
+    let down = broad * t * t * t / 3.0 + (away - broad).max(0.0);
+    down / (1.0 - broad * 2.0 / 3.0)
 }
 
 fn smooth_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {

@@ -79,6 +79,32 @@ fn mountains_are_not_cut_off() {
     }
 }
 
+/// There's room to stand and build on top of mountains, also on the sharpest.
+#[test]
+fn mountain_tops_are_broad() {
+    for seed in 0..4 {
+        let all = (-150..150).flat_map(|x| (-150..150).map(move |z| (x * 20, z * 20)));
+        let mut high: Vec<_> = all.map(|(x, z)| (ground(seed, x, z), x, z)).filter(|&(y, ..)| y > 200).collect();
+        high.sort_by_key(|&(y, ..)| -y);
+        let mut tops: Vec<(i32, i32)> = vec![];
+        for (_, x, z) in high {
+            if tops.len() < 10 && tops.iter().all(|t| (t.0 - x).abs().max((t.1 - z).abs()) > 250) {
+                tops.push((x, z));
+            }
+        }
+        assert!(tops.len() >= 5, "seed {seed}: {tops:?}");
+        for (mut x, mut z) in tops {
+            let around = |x: i32, z: i32| (-6..=6).flat_map(move |a| (-6..=6).map(move |b| (x + a, z + b)));
+            while let Some(up) = around(x, z).find(|&(a, b)| ground(seed, a, b) > ground(seed, x, z)) {
+                (x, z) = up;
+            }
+            let y = ground(seed, x, z);
+            let room = around(x, z).filter(|&(a, b)| ground(seed, a, b) >= y - 2).count();
+            assert!(room >= 60, "seed {seed}: only {room} of 169 blocks around {x} {y} {z} are about as high");
+        }
+    }
+}
+
 #[test]
 fn rivers_have_clay_on_their_banks() {
     for seed in 0..5 {
