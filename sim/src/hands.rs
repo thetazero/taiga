@@ -12,6 +12,7 @@ use crate::sleds::SledPart;
 use crate::sound::Material;
 use crate::{Block, ChunkPos, Input, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
+use std::f32::consts::PI;
 
 /// How far the player can reach, in blocks.
 pub(crate) const REACH: f32 = 5.0;
@@ -37,8 +38,15 @@ const FELL_TIME: f32 = 0.3;
 const FLOUR_PER_DOUGH: u32 = 2;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
 const GRIND_INTERVAL: f32 = SWING;
-/// Seconds between bites while the button is held.
-const EAT_INTERVAL: f32 = 0.5;
+/// Seconds that the button is held to eat a piece of food, after how many of them it's chewed, and how long that takes each
+/// time, as it sounds.
+const EAT_TIME: f32 = 1.0;
+const CHEW_FROM: f32 = 0.25;
+const CHEW_TIME: f32 = 0.2;
+const CHEWS: f32 = 3.0;
+/// Seconds that it takes to raise a hand to the mouth, and to lower it.
+const TO_MOUTH: f32 = 0.2;
+const FROM_MOUTH: f32 = 0.3;
 /// The most a campfire holds, in seconds: more than a night.
 pub const MAX_FUEL: f32 = 960.0;
 
@@ -69,8 +77,14 @@ pub struct Hands {
     peeled: bool,
     /// Whether something was picked, for as long as the button is held: more is, but nothing is placed there.
     picking: bool,
-    /// What's being eaten, for as long as the button is held.
-    eating: Option<Item>,
+    /// What's being eaten, and for how many seconds it has been.
+    eating: Option<(Item, f32)>,
+    /// Whether the button was pressed to eat. Then it does nothing else for as long as it's held.
+    pressed_to_eat: bool,
+    /// Whether what's eaten, or last was, is in the off-hand.
+    pub eats_from_off_hand: bool,
+    /// How far that hand is raised to the mouth, 0 to 1, at the last tick and at this one.
+    at_mouth: [f32; 2],
     until_next_hit: f32,
     until_dig_sound: f32,
     /// Seconds since the arm began to swing, if it's swinging.
@@ -96,6 +110,19 @@ impl Hands {
     /// How far the bow is drawn, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
     pub fn draw(&self, t: f32) -> f32 {
         self.aim.map_or(0.0, |time| ((time - TICK * (1.0 - t) - RAISE) / (DRAW - RAISE)).clamp(0.0, 1.0))
+    }
+
+    /// How far a hand is raised to the mouth, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn at_mouth(&self, t: f32) -> f32 {
+        let [from, to] = self.at_mouth;
+        from + (to - from) * t
+    }
+
+    /// How far what's being eaten is bitten into, 0 to 1 and back each time, `t` (0 to 1) of the way from the last tick to
+    /// this one.
+    pub fn chew(&self, t: f32) -> f32 {
+        let chews = self.eating.map_or(0.0, |(_, time)| (time - TICK * (1.0 - t) - CHEW_FROM) / CHEW_TIME);
+        if (0.0..CHEWS).contains(&chews) { (chews * PI).sin().abs() } else { 0.0 }
     }
 
     /// Don't throw or shoot after all.
@@ -129,6 +156,8 @@ impl Hands {
 
     pub(crate) fn hold_still(&mut self) {
         self.swing = None;
+        self.eating = None;
+        self.at_mouth = [0.0; 2];
         self.lower();
     }
 }
@@ -354,7 +383,35 @@ impl Sim {
         let _ = same.into_iter().chain(gives).any(|item| self.inventory.take_in_hand(item));
     }
 
+    /// Go on eating, for as long as the button is held and it's in hand.
+    fn eat(&mut self, input: &Input) {
+        let off_hand = self.hands.eats_from_off_hand;
+        let in_hand = if off_hand { self.inventory.off_hand() } else { self.inventory.held() };
+        let goes_on = input.use_held && !input.dig;
+        let eating = self.hands.eating.take().filter(|&(item, _)| goes_on && in_hand == Some(item));
+        if let Some((item, was)) = eating {
+            let time = was + TICK;
+            if was < CHEW_FROM && time >= CHEW_FROM {
+                self.make_noise(Sound::Eat, self.player.eye(1.0));
+            }
+            // Float sums fall a little short.
+            if time < EAT_TIME - TICK / 2.0 {
+                self.hands.eating = Some((item, time));
+            } else if let Some(food) = item.food().filter(|_| self.inventory.take(item, 1)) {
+                self.vitals.food = (self.vitals.food + food).min(100.0);
+                // More, for as long as none of it goes to waste.
+                self.hands.eating = (self.vitals.food + food <= 100.0).then_some((item, 0.0));
+            }
+        }
+        let chewed = CHEW_FROM + CHEW_TIME * CHEWS;
+        let raises = self.hands.eating.is_some_and(|(_, time)| time < chewed);
+        let by = if raises { TICK / TO_MOUTH } else { -TICK / FROM_MOUTH };
+        let was = self.hands.at_mouth[1];
+        self.hands.at_mouth = [was, (was + by).clamp(0.0, 1.0)];
+    }
+
     pub(crate) fn use_hands(&mut self, input: &Input) {
+        self.eat(input);
         // Any click pulls out a fishing line, and does nothing else.
         if self.line.is_some() {
             let pressed = (input.dig && !self.hands.dig_held) || (input.use_held && !self.hands.use_held);
@@ -434,10 +491,11 @@ impl Sim {
         }
         let pressed = input.use_held && !self.hands.use_held;
         self.hands.use_held = input.use_held;
+        self.hands.pressed_to_eat &= input.use_held && !pressed;
         self.hands.picking &= input.use_held && !pressed;
-        self.hands.eating = self.hands.eating.filter(|_| input.use_held && !pressed);
         self.hands.until_next_use -= TICK;
-        if pressed || (input.use_held && self.hands.until_next_use <= 0.0) {
+        let again = input.use_held && self.hands.until_next_use <= 0.0 && !self.hands.pressed_to_eat;
+        if pressed || again {
             self.hands.until_next_use = PLACE_INTERVAL;
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
@@ -817,14 +875,12 @@ impl Sim {
 
     /// Use an item that's in either hand. Returns whether it's of use here.
     fn use_item(&mut self, item: Item, target: Option<Target>, pressed: bool) -> bool {
-        if let Some(food) = item.food() {
-            // Held, for as long as none of it goes to waste, and not what was only just roasted or picked.
-            let more = self.hands.eating == Some(item) && self.vitals.food + food <= 100.0;
-            if ((pressed && self.vitals.food < 99.0) || more) && self.inventory.take(item, 1) {
-                self.vitals.food = (self.vitals.food + food).min(100.0);
-                self.make_noise(Sound::Eat, self.player.eye(1.0));
-                self.hands.eating = Some(item);
-                self.hands.until_next_use = EAT_INTERVAL;
+        if item.food().is_some() {
+            // Not what was only just roasted or picked.
+            if pressed && self.vitals.food < 99.0 {
+                self.hands.eating = Some((item, 0.0));
+                self.hands.pressed_to_eat = true;
+                self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
             }
         } else if item == Item::Flour && self.looks_at_water() {
             self.make_dough(None);

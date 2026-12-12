@@ -203,6 +203,12 @@ impl Air<'_> {
         self.weather.outdoors(p) - self.chill(p)
     }
 
+    /// How warm it is in a place that nothing heats. What isn't air only gets colder as heat goes from it into the air.
+    pub fn unheated(&self, world: &World, p: IVec3) -> f32 {
+        let is_air = world.at(p).is_none_or(lets_air_by);
+        world.unheated(self.weather, p) - if is_air { self.chill(p.as_vec3()) } else { 0.0 }
+    }
+
     /// How much colder walkers make it in the open there, in degrees. Several aren't worse than one.
     pub fn chill(&self, p: Vec3) -> f32 {
         self.walkers.iter().map(|w| w.chill(p)).fold(0.0, f32::max)
@@ -241,7 +247,8 @@ impl Sim {
 
     /// How warm it is for a walker with its middle and its head there.
     fn warmth_for(&self, weather: &Weather, sources: &[Source], [at, head]: [Vec3; 2]) -> f32 {
-        let air = self.heat.room_temperature(at.floor().as_ivec3()).unwrap_or_else(|| weather.outdoors(at));
+        let cell = at.floor().as_ivec3();
+        let air = self.heat.room_temperature(cell).unwrap_or_else(|| self.world.unheated(weather, cell));
         let warms = |s: &Source| WARMS * s.1 / s.0.distance_squared(at).max(1.0);
         let reaches = |s: &&Source| [at, head].iter().any(|&p| gets_through(&self.world, s.0, p));
         // Those that hardly matter aren't worth looking for what's in between.
@@ -352,7 +359,10 @@ impl Sim {
         let cold = |p: IVec3| {
             let at = p.as_vec3() + 0.5;
             let room = self.heat.room_at(p);
-            room.map_or_else(|| air.outdoors(at), |r| r.temperature - air.chill_in(|c| r.cells.contains(&c), at))
+            room.map_or_else(
+                || air.unheated(&self.world, p),
+                |r| r.temperature - air.chill_in(|c| r.cells.contains(&c), at),
+            )
         };
         cells.map(|p| (p, cold(p))).collect()
     }

@@ -24,7 +24,7 @@ pub const DEEPEST: i32 = 8;
 /// The ground under water holds heat like this many more.
 const BED: f32 = 2.0;
 /// How much faster air warms open water than it cools it: there's sun when it's warm.
-const SUN: f32 = 4.0;
+pub(crate) const SUN: f32 = 4.0;
 /// The heat it takes to melt a block of ice, which really is as much as it takes to warm it by 80 degrees.
 const MELTING: f32 = 80.0 * WATER_MASS;
 /// How much faster air gets at ice that's melting: there's sun when it's warm, and puddles soak it up.
@@ -39,7 +39,7 @@ const UNDER_ICE: f32 = 0.05;
 const MELT_EVERY: f64 = 1.0;
 const AWAY: f64 = 60.0;
 /// What half a block of most things, or of water, keeps in.
-const TOUCHING: f32 = 1.0;
+pub(crate) const TOUCHING: f32 = 1.0;
 /// How thick ice has to be to be seen, to carry something, and to be white, in blocks.
 const THIN: f32 = 0.02;
 pub const CARRIES: f32 = 0.25;
@@ -107,7 +107,7 @@ impl Default for Water {
 
 impl Water {
     /// Let heat through between the air and water this many blocks deep, with layers of snow on it.
-    fn pass(&mut self, air: f32, depth: i32, snow: f32, seconds: f32) {
+    pub(crate) fn pass(&mut self, air: f32, depth: i32, snow: f32, seconds: f32) {
         // It's only thicker than a block if the player made it that.
         let most = self.ice.max(1.0);
         if self.ice > 0.0 {
@@ -230,7 +230,9 @@ impl World {
     pub(crate) fn change_ice(&mut self, pos: ChunkPos, air: f32, seconds: f32) {
         self.change_water(pos, |world, p, depth, mut water, snow| {
             let above = p + IVec3::Y;
-            water.pass(world.air_over_water.get(&above).copied().unwrap_or(air), depth, snow, seconds);
+            let room = world.air_over_water.get(&above).copied();
+            let air = room.or_else(|| world.air_underground(above)).unwrap_or(air);
+            water.pass(air, depth, snow, seconds);
             water
         });
     }
@@ -535,14 +537,13 @@ impl Sim {
             }
             let seconds = self.time - until;
             heat += if seconds < AWAY {
-                let cold = self.heat.seen_at(&self.world, p).is_some_and(|t| t < -0.05);
-                let air = self.weather().outdoors(p.as_vec3());
-                if cold { 0.0 } else { self.heat_into_ice(p, air, true).max(0.0) * seconds as f32 }
+                let cold = self.temperature(p) < -0.05;
+                if cold { 0.0 } else { self.heat_into_ice(p, None).max(0.0) * seconds as f32 }
             } else {
                 let seed = self.world.seed();
                 let past = pasts.entry(until.to_bits()).or_insert_with(|| Past::since(seed, until, self.time));
                 let air = past.over_water(p.as_vec3());
-                air.steps.iter().map(|s| self.heat_into_ice(p, s.0, false).max(0.0) * air.seconds).sum()
+                air.steps.iter().map(|s| self.heat_into_ice(p, Some(s.0)).max(0.0) * air.seconds).sum()
             };
             let heat = self.melt_layers(p, heat);
             if let Some(ice) = self.world.melting.get_mut(&p) {
@@ -580,27 +581,29 @@ impl Sim {
         heat
     }
 
-    /// The heat that goes into ice of 0 degrees from what's around it, per second, if the air outdoors is this warm. `here`
-    /// is whether it's known how warm rooms and blocks are.
-    fn heat_into_ice(&self, p: IVec3, air: f32, here: bool) -> f32 {
+    /// The heat that goes into ice of 0 degrees from what's around it, per second. `outdoors` is how warm the air outdoors was,
+    /// if it isn't about now.
+    fn heat_into_ice(&self, p: IVec3, outdoors: Option<f32>) -> f32 {
         let inside = 0.5 / ICE_CONDUCTIVITY;
         let from = |side: &IVec3| {
             let q = p + side;
             let Some(block) = self.world.at(q) else { return 0.0 };
-            let found = if here { self.heat.seen_at(&self.world, q) } else { None };
-            if block.ice_layers().is_some() {
+            // Rooms may have been any temperature by then.
+            let now = || match outdoors {
+                Some(_) => self.world.unheated(&self.weather(), q),
+                None => self.temperature(q),
+            };
+            if block.is_any_ice() {
                 0.0
-            } else if block.is_wet() {
-                let waters = self.world.waters.get(&ChunkPos::of_block(q.x, q.z));
-                let water = waters.and_then(|w| w.get(index(q.x, q.z))).copied().unwrap_or_default();
-                if block.is_ice() { 0.0 } else { water.bottom / (inside + TOUCHING) }
             } else if lets_air_by(block) {
-                let air = found.unwrap_or(air);
-                let sunny = found.is_none() && air > 0.0 && *side == IVec3::Y && !self.is_covered(p);
+                let in_room = outdoors.is_none() && self.heat.room_at(q).is_some();
+                let indoors = in_room || self.world.air_underground(q).is_some();
+                let air = outdoors.filter(|_| !indoors).unwrap_or_else(now);
+                let sunny = !indoors && air > 0.0 && *side == IVec3::Y && !self.is_covered(p);
                 let snow = block.lying_snow().map_or(0.0, |s| f32::from(s.0));
                 air / (inside + AIR_RESISTANCE / if sunny { THAW } else { 1.0 } + SNOW_RESISTANCE * snow)
             } else {
-                found.unwrap_or(0.0) / (inside + TOUCHING)
+                now() / (inside + TOUCHING)
             }
         };
         SIDES.iter().map(from).sum()

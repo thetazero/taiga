@@ -8,6 +8,7 @@ use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
 use crate::stress::Stress;
+use crate::thermal::Thermal;
 use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
@@ -53,6 +54,8 @@ pub struct Options {
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
+    /// Seconds that the player has been eating what's in hand.
+    eat: Option<f32>,
     /// Seconds that the button has been held, to throw a spear or draw a bow.
     aim: Option<f32>,
     /// How many seconds ago that was let go of.
@@ -216,6 +219,7 @@ impl Options {
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
+                "--eat" => options.eat = Some(value.parse().ok()?),
                 "--aim" => options.aim = Some(value.parse().ok()?),
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
@@ -643,6 +647,13 @@ pub fn take(options: &mut Options) {
     for walker in &sim.walkers {
         println!("a frost walker is at {}", walker.pos);
     }
+    if let Some(seconds) = options.eat {
+        sim.vitals.food = 50.0;
+        // One more, to press it.
+        for _ in 0..=(seconds / TICK) as u32 {
+            sim.tick(&Input { use_held: true, ..Default::default() });
+        }
+    }
     if let Some(seconds) = options.aim {
         // One more, to press it.
         for _ in 0..=(seconds / TICK) as u32 {
@@ -677,7 +688,13 @@ pub fn take(options: &mut Options) {
     (renderer.thermal.on, renderer.stress.on) = (options.thermal, options.stress);
     renderer.flow.on = options.flow;
     renderer.flow.renew();
-    for _ in 0..if options.stress { Stress::UPDATES } else { 1 } {
+    for _ in 0..if options.stress {
+        Stress::UPDATES
+    } else if options.thermal {
+        Thermal::UPDATES
+    } else {
+        1
+    } {
         renderer.update(&sim);
     }
     let lodges = sim.animals.ecology.lodges.all.iter().map(|l| (l.middle, l.out));

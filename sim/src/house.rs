@@ -606,7 +606,7 @@ impl House {
             around.0.contains(&p.x) && around.1.contains(&p.z)
         };
         let weather = Weather::new(sim.world.seed(), sim.time);
-        sim.heat.bring(&old.heat, near, |p| to(&p), |p| weather.outdoors(p.as_vec3()));
+        sim.heat.bring(&old.heat, near, |p| to(&p), |p| sim.world.unheated(&weather, p));
         sim.keep_crops_loaded();
     }
 

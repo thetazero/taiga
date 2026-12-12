@@ -497,7 +497,7 @@ fn ice_is_placed_by_the_block_and_starts_at_zero() {
     let placed = ice(&sim);
     assert_eq!(placed.len(), 1);
     assert_eq!((at(&sim, placed[0]), sim.inventory.count(LAYER)), (Block::IceBlock, 3));
-    let temperature = sim.heat.seen_at(&sim.world, placed[0]).expect("it's simulated");
+    let temperature = sim.temperature(placed[0]);
     assert!(temperature.abs() < 0.3, "{temperature}");
 }
 
