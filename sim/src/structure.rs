@@ -739,10 +739,6 @@ impl Sim {
 
     fn let_fall(&mut self, p: IVec3) {
         let Some(block) = self.world.at(p).filter(|b| b.bearing().is_some()) else { return };
-        if let Some(tree) = self.world.tree_at(p) {
-            self.fell(&tree);
-            return;
-        }
         self.crash(block, p);
         if let Some((layers, _)) = block.snow() {
             self.world.set(p, Block::Air);

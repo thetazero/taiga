@@ -524,7 +524,7 @@ impl World {
         let own = from.blocks(&self.land);
         let free = |(p, block): (&IVec3, &Block)| {
             let Some(old) = self.at(*p) else { return false };
-            let soft = old.is_plant() || old.is_thin_snow() || (old.is_leaves() && !self.is_placed(*p));
+            let soft = old.is_plant() || old.is_thin_snow() || old.is_leaves();
             p.y < HEIGHT && (!block.is_log() || old == Block::Air || soft || own.contains_key(p))
         };
         let full = |t: &Tree| t.species.sapling().is_some() && t.height > 3;
@@ -539,9 +539,7 @@ impl World {
         // Not the leaves of those around it.
         let others: HashSet<_> =
             self.trees_around(x, z, 2 * TREE_CELL).iter().flat_map(|t| blocks_of(seed, t).into_keys()).collect();
-        let is_own = |world: &World, p: &IVec3, block: &Block| {
-            world.at(*p) == Some(*block) && !world.is_placed(*p) && !others.contains(p)
-        };
+        let is_own = |world: &World, p: &IVec3, block: &Block| world.at(*p) == Some(*block) && !others.contains(p);
         let own: Vec<_> = old.iter().filter(|(p, b)| is_own(self, p, b)).map(|(p, _)| *p).collect();
         self.add_growing(to);
         for &p in own.iter().filter(|p| !new.contains_key(p)) {
@@ -605,10 +603,8 @@ impl Sim {
         let mut trees = self.world.trees_around(x, z, reach);
         trees.extend(self.world.tree_in(x, z).filter(|t| self.world.stands(t)));
         for tree in trees.iter().filter(|t| (t.x - x).pow(2) + (t.z - z).pow(2) <= reach * reach) {
-            self.fell(tree);
+            self.world.take_away(tree);
         }
-        self.falling_trees.clear();
-        self.noises.clear();
     }
 
     /// Have a tree of that kind grow here at once, for screenshots and tests. Returns whether it has room.

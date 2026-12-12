@@ -30,7 +30,6 @@ pub enum Sound {
     Place(Material),
     /// Rocks or sticks are taken off the ground.
     PickUp(Material),
-    TreeFalls,
     /// Something is about to break under its load.
     Creak(Material),
     Door,
