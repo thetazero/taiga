@@ -222,10 +222,7 @@ impl Sim {
             points: d.points.filter(|_| !d.flying),
             ..dropped(d.item, d.batch, d.pos)
         }));
-        // What trees that are falling will give.
-        let falling = self.falling_trees.iter().flat_map(crate::FallingTree::items);
-        drops.extend(falling.map(|(item, p)| dropped(item, food::Batch { rot: 0.0, count: 1 }, p)));
-        // And blocks that are. Leaves may give no sticks.
+        // What blocks that are falling will give. Leaves may give no sticks.
         let falling = self.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f.middle(), g)));
         drops.extend(falling.filter(|(_, (_, b))| b.count > 0).map(|(p, &(item, b))| dropped(item, b, p)));
 

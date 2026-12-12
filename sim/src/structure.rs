@@ -78,7 +78,7 @@ impl Block {
             Mill => (2.6, 15.0),
             _ if self.is_thin_log() => (0.4, 15.0),
             _ if self.is_log() => (1.2, 40.0),
-            _ if self.is_leaves() => (0.05, 8.0),
+            _ if self.is_leaves() => (0.05, 2.5),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
             Window | Crate | Chest | Bellows => (0.5, 10.0),
             _ if self.is_door() || self.bed().is_some() => (0.5, 10.0),
@@ -742,10 +742,6 @@ impl Sim {
 
     fn let_fall(&mut self, p: IVec3) {
         let Some(block) = self.world.at(p).filter(|b| b.bearing().is_some()) else { return };
-        if let Some(tree) = self.world.tree_at(p) {
-            self.fell(&tree);
-            return;
-        }
         self.crash(block, p);
         if let Some((layers, _)) = block.snow() {
             self.world.set(p, Block::Air);

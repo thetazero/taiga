@@ -3,7 +3,7 @@
 
 use crate::bees::Hive;
 use crate::chunk::Chunk;
-use crate::felled::{FallingTree, Notch};
+use crate::felled::Notch;
 use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Here, Rooms};
@@ -85,7 +85,6 @@ same! {
     line: Option<Line>,
     boats: Vec<Boat>,
     drops: Vec<Drop>,
-    falling_trees: Vec<FallingTree>,
     falling_blocks: Vec<FallingBlock>,
     creaks: Vec<Creak>,
     winters: u32,
@@ -123,7 +122,6 @@ const _: fn(Sim) = |sim| {
         line: _,
         boats: _,
         drops: _,
-        falling_trees: _,
         falling_blocks: _,
         creaks: _,
         winters: _,
