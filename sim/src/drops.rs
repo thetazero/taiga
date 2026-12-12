@@ -154,7 +154,7 @@ impl Drop {
         }
     }
 
-    fn is_at_rest(&self) -> bool {
+    pub(crate) fn is_at_rest(&self) -> bool {
         self.pos.distance(self.previous_pos) < 0.001
     }
 

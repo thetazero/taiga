@@ -1739,7 +1739,6 @@ impl Sim {
             for (p, plant) in self.world.forage.left_behind.drain(..) {
                 ecology.count_eaten(p, plant);
             }
-            self.note_what_was_built();
             let Animals { all, ecology, .. } = &mut self.animals;
             let before = ecology.time.unwrap_or(self.time);
             ecology.advance(player, self.time, hunted);
