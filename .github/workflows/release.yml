@@ -94,12 +94,12 @@ jobs:
           "$FOLDER/taiga" --screenshot "$FOLDER.png"
           test -s "$FOLDER.png"
         timeout-minutes: 10
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: download-${{ matrix.system }}
           path: ${{ env.FOLDER }}.[zt]*
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: picture-${{ matrix.system }}
           path: ${{ env.FOLDER }}.png
@@ -112,7 +112,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           pattern: download-*
           merge-multiple: true
