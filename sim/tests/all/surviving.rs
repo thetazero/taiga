@@ -202,7 +202,7 @@ fn a_fire_warms_a_hole() {
 /// How warm what's in a cell looks in thermal vision.
 fn seen(sim: &Sim, p: IVec3) -> Option<f32> {
     let (s, c) = (p.div_euclid(IVec3::splat(16)), p.rem_euclid(IVec3::splat(16)));
-    sim.heat.seen(&sim.world, s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
+    sim.heat.seen(&sim.world, &sim.weather(), s).expect("it's simulated")[((c.z * 16 + c.y) * 16 + c.x) as usize]
 }
 
 #[test]
@@ -215,8 +215,8 @@ fn thermal_vision_sees_a_warm_house() {
     assert_eq!(Some(air), sim.heat.room_temperature(feet));
     assert!(wall < air && wall > sim.heat.outdoors, "{wall}");
     assert_eq!(seen(&sim, feet + IVec3::Y * 8), None);
-    for p in [feet, feet - IVec3::X, feet - IVec3::Y, feet + IVec3::Y * 8] {
-        assert_eq!(sim.heat.seen_at(&sim.world, p), seen(&sim, p), "{p}");
+    for p in [feet, feet - IVec3::X, feet - IVec3::Y, feet - IVec3::Y * 20] {
+        assert_eq!(Some(sim.temperature(p)), seen(&sim, p), "{p}");
     }
 }
 
