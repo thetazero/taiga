@@ -117,7 +117,7 @@ impl Survey {
         }
         let stands = |t: &Tree| {
             let column = chunk.column(t.x.rem_euclid(SIZE), t.z.rem_euclid(SIZE));
-            (t.y + 1..=t.y + t.height).any(|y| column.get(y as usize) == Some(&t.species.log()))
+            t.trunk().all(|p| column.get(p.y as usize) == Some(&t.species.log()))
         };
         let trees = self.trees.iter().map(|(t, _)| (*t, stands(t))).collect();
         Self { columns, trees, grown, springs: self.springs.clone() }

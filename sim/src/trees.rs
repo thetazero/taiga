@@ -32,11 +32,11 @@ impl World {
         let mut tree = false;
         loop {
             let block = self.at(p)?;
-            let leaves = |p| self.at(p).is_some_and(Block::is_leaves) && !self.is_placed(p);
+            let leaves = |p| self.at(p).is_some_and(Block::is_leaves);
             tree |= leaves(p);
             let passes = block == Block::Air || leaves(p) || (block.is_snow() && leaves(p - IVec3::Y));
             if !passes || p.y == 0 {
-                let lands = tree && block.holds_sticks() && !block.is_log() && !self.is_placed(p);
+                let lands = tree && block.holds_sticks() && !block.is_log();
                 let above = p + IVec3::Y;
                 return (lands && self.at(above) == Some(Block::Air)).then_some(above);
             }
@@ -65,17 +65,17 @@ impl World {
         }
     }
 
-    /// The tree that a log is the trunk of, if it grew there.
+    /// The tree that a log is the trunk of, if it's one.
     pub(crate) fn tree_at(&self, p: IVec3) -> Option<Tree> {
-        if !self.at(p)?.is_log() || self.is_placed(p) {
+        if !self.at(p)?.is_log() {
             return None;
         }
         self.tree_in(p.x, p.z).filter(|t| p.y > t.y)
     }
 
-    /// Whether any of a tree's trunk is left.
+    /// Whether a tree has all of its trunk, rather than being a stump.
     pub(crate) fn stands(&self, tree: &Tree) -> bool {
-        (1..=tree.height).any(|y| self.tree_at(IVec3::new(tree.x, tree.y + y, tree.z)).is_some())
+        tree.trunk().all(|p| self.at(p).is_some_and(Block::is_log))
     }
 }
 
@@ -115,10 +115,9 @@ impl Sim {
     pub(crate) fn fell_toward(&mut self, tree: &Tree, away: Vec3, gives: bool) -> u32 {
         self.make_noise(Sound::TreeFalls, IVec3::new(tree.x, tree.y + 2, tree.z).as_vec3() + 0.5);
         let trunk = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
-        let logs: Vec<_> =
-            trunk.filter(|&p| self.world.at(p).is_some_and(Block::is_log) && !self.world.is_placed(p)).collect();
+        let logs: Vec<_> = trunk.filter(|&p| self.world.at(p).is_some_and(Block::is_log)).collect();
         let mut leaves = self.world.leaves_of(tree);
-        leaves.retain(|&p| self.world.at(p).is_some_and(Block::is_leaves) && !self.world.is_placed(p));
+        leaves.retain(|&p| self.world.at(p).is_some_and(Block::is_leaves));
         let notches = logs.iter().filter_map(|&p| Some((p, self.world.notch(p)?))).collect();
         let mut fallen = Vec::new();
         for &p in logs.iter().chain(&leaves) {

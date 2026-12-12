@@ -566,9 +566,12 @@ pub fn take(options: &mut Options) {
         settle(&mut renderer, &sim);
     }
     if let Some(seconds) = options.fell {
-        while sim.falling_trees.is_empty() {
+        let log = sim.target().map(|t| t.pos);
+        let is_log = |sim: &Sim| log.and_then(|p| sim.world.at(p)).is_some_and(Block::is_log);
+        assert!(is_log(&sim), "there's no tree to fell");
+        while is_log(&sim) {
             sim.tick(&Input { dig: true, ..Default::default() });
-            assert!(sim.hands.progress > 0.0 || !sim.falling_trees.is_empty(), "there's no tree to fell");
+            assert!(sim.hands.progress > 0.0 || !is_log(&sim), "it can't be chopped");
         }
         for _ in 0..(seconds / TICK) as u32 {
             sim.tick(&Input::default());
