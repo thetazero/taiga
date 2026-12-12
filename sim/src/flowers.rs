@@ -34,7 +34,7 @@ fn wild_crop(seed: u32, x: i32, z: i32) -> Option<Block> {
 }
 
 /// The flower that the grass in a column is, if it's one that blooms.
-pub(crate) fn flower(seed: u32, x: i32, z: i32) -> Option<Block> {
+pub fn flower(seed: u32, x: i32, z: i32) -> Option<Block> {
     if let Some(crop) = wild_crop(seed, x, z) {
         return Some(crop);
     }

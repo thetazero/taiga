@@ -279,6 +279,11 @@ blocks! {
     StoneBricks = "stone bricks",
     /// It can be seen through, and lets all light by.
     Glass = "glass",
+    /// Built for bees, by how many combs of honey are in it. The first is also the item.
+    Beehive = "beehive",
+    Beehive1 = "beehive with a comb",
+    Beehive2 = "beehive with 2 combs",
+    Beehive3 = "beehive with 3 combs",
 }
 
 /// Logs: upright, along x and along z.
@@ -667,6 +672,7 @@ impl Block {
             && !thin
             && self.bed().is_none()
             && !self.holds_things()
+            && !self.is_beehive()
             && !self.is_any_ice()
             && self != Block::Glass
     }

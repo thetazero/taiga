@@ -3,7 +3,7 @@
 use crate::animals::{Animal, Kind, SEES_PREY, is_clear};
 use crate::chunk::SIZE;
 use crate::players::PlayerId;
-use crate::{Block, ChunkPos, Sim, Someone, TICK, World};
+use crate::{Block, ChunkPos, Item, Sim, Someone, TICK, World};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +33,8 @@ pub(crate) struct Creature {
     pub seen_at: Vec3,
     /// How far off it's heard, in blocks.
     pub noise: f32,
+    /// What a player holds out, unless they run.
+    pub offers: Option<Item>,
 }
 
 impl Creature {
@@ -44,13 +46,19 @@ impl Creature {
             _ => HUNTER_NOISE,
         };
         let Someone { id, player, .. } = someone;
+        let offers = someone.inventory.held().filter(|_| noise <= HUNTER_NOISE);
         let (who, seen_at) = (Who::Player(id), player.eye(1.0));
-        Self { who, kind: None, index: None, pos: player.pos, seen_at, noise }
+        Self { who, kind: None, index: None, pos: player.pos, seen_at, noise, offers }
     }
 
     /// Which player it is, if it's one.
     pub fn as_player(&self) -> Option<PlayerId> {
         if let Who::Player(id) = self.who { Some(id) } else { None }
+    }
+
+    /// Whether they hold out something that a kind of animal eats.
+    pub fn offers_to(&self, kind: Kind) -> bool {
+        self.offers.is_some_and(|item| kind.likes(item))
     }
 
     pub fn animal(index: usize, animal: &Animal) -> Self {
@@ -61,6 +69,7 @@ impl Creature {
             pos: animal.pos,
             seen_at: animal.middle(),
             noise: HUNTER_NOISE,
+            offers: None,
         }
     }
 }
@@ -76,10 +85,12 @@ pub(crate) struct Foe {
 }
 
 impl Animal {
-    /// The nearest that it hears, if it hears this well, of 1. It doesn't mind its own kind.
+    /// The nearest that it hears, if it hears this well, of 1. It doesn't mind its own kind, nor whoever holds out
+    /// something for it to eat. Tame ones don't mind players.
     pub(crate) fn hears_any(&self, threats: &[Creature], hears: f32) -> Option<Creature> {
+        let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.kind.is_none()));
         let near = |c: &Creature| c.pos.distance(self.pos) < c.noise * hears * self.kind.wary();
-        self.nearest(threats, near)
+        self.nearest(threats, |c| minds(c) && near(c))
     }
 
     /// The nearest that's like this, and not of its own kind.

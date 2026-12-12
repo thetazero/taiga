@@ -249,7 +249,7 @@ impl Padded {
     fn is_in_tree(&self, p: IVec3, block: Block) -> bool {
         block.is_leaves()
             || block.is_nest()
-            || block.combs().is_some()
+            || block.is_hive()
             || (block.is_snow() && self.get(p - IVec3::Y).is_leaves())
             || (block.is_log()
                 && self.trunks[Self::column(p) as usize].is_some_and(|(y, n)| (y..y + n).contains(&(p.y as usize))))
@@ -428,7 +428,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if let Some(combs) = block.combs() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
-        let (body, combs) = shape::hive(combs, |to| blocks.get(p + to));
+        let (body, combs) =
+            if block.is_beehive() { shape::beehive(combs) } else { shape::hive(combs, |to| blocks.get(p + to)) };
         let body = body.into_iter().map(|part| (part, textures::layer(block, 0)));
         for (part, layer) in body.chain(combs.into_iter().map(|part| (part, textures::COMB))) {
             add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);

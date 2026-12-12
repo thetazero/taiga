@@ -203,7 +203,7 @@ fn slots(inventory: &Inventory) -> Slots {
 }
 
 fn life(life: young::Life) -> Life {
-    Life { age: life.age, id: life.id, mother: life.mother }
+    Life { age: life.age, id: life.id, mother: life.mother, tame: life.tame }
 }
 
 impl Sim {
@@ -443,7 +443,7 @@ impl Sim {
         self.world.time = self.time;
         self.turn_to_player();
         self.clear_cursor();
-        self.keep_crops_loaded();
+        self.keep_loaded();
         // First what's been generated. The rest takes longer.
         let land = self.world.land.clone();
         let later = self.world.unsurveyed.extract_if(|pos| !land.has(*pos)).collect::<Vec<_>>();
@@ -458,7 +458,7 @@ impl Sim {
     }
 
     fn load_life(&mut self, saved: &Life) -> young::Life {
-        let life = young::Life { age: saved.age, id: saved.id, mother: saved.mother };
+        let life = young::Life { age: saved.age, id: saved.id, mother: saved.mother, tame: saved.tame };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -578,7 +578,8 @@ impl Sim {
             ecology.nests.push(nest);
         }
         ecology.time = state.ecology_time;
-        for h in state.hives.iter().filter(|h| h.side.length_squared() == 1) {
+        // Those that were built aren't on anything.
+        for h in state.hives.iter().filter(|h| h.side.length_squared() <= 1) {
             let Hive { bees, gone, flowers, .. } = *h;
             let hive = crate::bees::Hive::new(h.place, h.side, h.honey);
             self.hives.push(crate::bees::Hive { bees, gone, flowers, ..hive });
@@ -845,7 +846,7 @@ mod tests {
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
-        let life = Life { age: 30.0, id: 5, mother: 2 };
+        let life = Life { age: 30.0, id: 5, mother: 2, tame: false };
         let state = State {
             version: 1,
             seed: 1,
