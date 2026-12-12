@@ -414,12 +414,9 @@ impl Room {
 pub(crate) const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y];
 
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
-/// hole in it. Trees in the forest aren't walls.
+/// hole in it.
 pub(crate) fn is_indoors(world: &World, p: IVec3) -> bool {
-    let is_wall = |p| {
-        let Some(block) = world.at(p) else { return false };
-        material(block).is_some() && (!(block.is_log() || block.is_leaves()) || world.is_placed(p))
-    };
+    let is_wall = |p| world.at(p).is_some_and(|block| material(block).is_some());
     let walled = |side: &&IVec3| (1..=WALL_REACH).any(|i| is_wall(p + **side * i));
     SIDES.iter().filter(walled).count() >= WALLS
 }
@@ -922,6 +919,31 @@ impl Sim {
             self.heat.set(p, 0.0);
         } else if self.world.at(p).is_some_and(|b| !lets_air_by(b)) {
             self.heat.chill(p, self.weather().outdoors(p.as_vec3()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::by_chunk::ByChunk;
+    use crate::made;
+
+    #[test]
+    fn logs_and_leaves_are_walls_whoever_put_them_there() {
+        for wall in [Block::SpruceLog, Block::SpruceLeaves] {
+            let mut world = made::world(1, 2);
+            let middle = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
+            for (x, y, z) in (-2..=2).flat_map(|x| (-2..=2).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+                let d = IVec3::new(x, y, z);
+                let is_wall = d.abs().max_element() == 2;
+                world.set(middle + d, if is_wall { wall } else { Block::Air });
+            }
+            // As if it had always been there.
+            world.changes = ByChunk::default();
+            assert!(!world.is_placed(middle + IVec3::X * 2));
+            let room = survey(&world, middle).unwrap_or_else(|_| panic!("{wall:?} is a wall"));
+            assert_eq!((room.cells.len(), room.holes.len()), (27, 0), "{wall:?}");
         }
     }
 }

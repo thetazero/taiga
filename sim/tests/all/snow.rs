@@ -1,6 +1,6 @@
 use crate::common::{self, fetch};
 use glam::{IVec2, IVec3, Vec2, Vec3};
-use taiga_sim::climate::{AUTUMN, WINTER, YEAR};
+use taiga_sim::climate::{AUTUMN, CLOUDS, WINTER, YEAR};
 use taiga_sim::snow::Past;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Item, Sim, Weather, made};
 
@@ -908,4 +908,44 @@ fn plants_deep_in_snow_are_built_over() {
         assert_eq!(sim.world.at(p) == Some(Block::Planks), buried == 8, "{plant:?}");
         assert_eq!(sim.inventory.count(Item::Block(Block::Planks)), u32::from(buried < 8));
     }
+}
+
+/// It's the same for snow that falls while the player is there and while they're away, with the highest roof in a chunk over
+/// the clouds or not.
+#[test]
+fn no_snow_lands_over_the_clouds() {
+    let (mut sim, middle) = flat();
+    let clouds = CLOUDS.start as i32;
+    // The tops of some are just under the clouds, and of others just over them.
+    let heights = [clouds - 9, clouds - 1, clouds, clouds + 9];
+    let roofs: Vec<(i32, Vec<IVec3>)> = (0..)
+        .zip(heights)
+        .map(|(i, y)| {
+            let corner = IVec3::new(middle.x - 12 + i * 6, y, middle.z - 12);
+            (y, (0..4 * 24).map(|i| corner + IVec3::new(i % 4, 0, i / 4)).collect())
+        })
+        .collect();
+    for &p in roofs.iter().flat_map(|(_, roof)| roof) {
+        sim.world.set(p, Block::Planks);
+    }
+    let check = |sim: &Sim, when: &str| {
+        for (y, roof) in &roofs {
+            let layers: u32 = roof.iter().map(|&p| depth(sim, p + IVec3::Y)).sum();
+            assert_eq!(layers > 0, *y < clouds, "{when}, at {y}: {layers}");
+        }
+    };
+    storm(&mut sim);
+    let start = sim.player.pos;
+    run(&mut sim, 60 * 60 * 5);
+    check(&sim, "there");
+
+    sim.world.add_snow(-40.0);
+    sim.player.pos = start + Vec3::X * 400.0 + Vec3::Y * 60.0;
+    settle(&mut sim);
+    sim.vitals = Default::default();
+    sim.time += 2.0 * DAY;
+    sim.player.pos = start;
+    sim.player.velocity = Vec3::ZERO;
+    settle(&mut sim);
+    check(&sim, "away");
 }

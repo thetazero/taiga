@@ -86,6 +86,17 @@ fn items_stay_on_top() {
 }
 
 #[test]
+fn items_fall_through_leaves_but_not_planks() {
+    for (floor, up) in [(Block::SpruceLeaves, 0.0), (Block::Planks, 1.0)] {
+        let (mut sim, feet) = flat();
+        // Right under what's broken.
+        sim.world.set(feet - IVec3::Z * 3, floor);
+        break_planks(&mut sim, feet);
+        assert!((sim.drops[0].pos.y - feet.y as f32 - up).abs() < 0.01, "{floor:?}: {}", sim.drops[0].pos);
+    }
+}
+
+#[test]
 fn items_float() {
     let (mut sim, feet) = flat();
     break_planks(&mut sim, feet);

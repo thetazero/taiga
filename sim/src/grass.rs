@@ -161,13 +161,10 @@ impl World {
         }
     }
 
-    /// The highest block in a column that isn't a tree's leaves, if it's dirt that something could grow on.
+    /// The highest block in a column that isn't leaves, if it's dirt that something could grow on.
     fn bare_dirt(&self, x: i32, z: i32) -> Option<IVec3> {
         let column = self.chunks.get(&ChunkPos::of_block(x, z))?.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        let shades = |y: &i32| {
-            let block = column[*y as usize];
-            block.is_solid() && (!block.is_leaves() || self.is_placed(IVec3::new(x, *y, z)))
-        };
+        let shades = |y: &i32| column[*y as usize].is_solid() && !column[*y as usize].is_leaves();
         let y = (0..HEIGHT - 1).rev().find(shades)?;
         let above = column[y as usize + 1];
         let free = above == Block::Air || above.is_leaves() || (above.is_plant() && above.snowy_grass().is_none());
@@ -234,7 +231,7 @@ impl World {
             let mut covered = false;
             while y > 0 && chunk.get(x, y, z) != Block::Grass {
                 let block = chunk.get(x, y, z);
-                covered |= block.is_solid() && (!block.is_leaves() || self.is_placed(column + IVec3::Y * y));
+                covered |= block.is_solid() && !block.is_leaves();
                 y -= 1;
             }
             y += 1;
