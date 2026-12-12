@@ -8,12 +8,13 @@ use crate::animals::{Animal, Kind};
 use crate::body::GAP;
 use crate::chunk::{Chunk, SIZE};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
+use crate::drops::Drop;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
 use crate::senses::Creature;
-use crate::{Block, ChunkPos, DAY, Land, Sim, Sound, TICK, World, fish};
+use crate::{Block, ChunkPos, DAY, Item, Land, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock};
@@ -34,10 +35,11 @@ const BOTHERS: f32 = 40.0;
 const ENOUGH_TREES: usize = 6;
 /// Lodges don't turn up this close to the player.
 const UNSEEN: f32 = 64.0;
-/// How many blocks of branches a beaver stores for the winter, how many a tree gives, and the twigs
-/// they gather in a step, and how much one feeds.
+/// How many blocks of branches a beaver stores for the winter, how many a log makes, how many a tree that nobody sees
+/// them fell does, the twigs they gather in a step, and how much one feeds.
 const STORES: f32 = 1.6;
-const TREE_GIVES: f32 = 6.0;
+const LOG_GIVES: f32 = 0.75;
+const TREE_GIVES: f32 = 8.0 * LOG_GIVES;
 const TWIGS: f32 = 0.03;
 const BRANCHES_FEED: f32 = 3.25;
 /// The most blocks that a pile is.
@@ -56,6 +58,8 @@ const GNAWS_FROM: f32 = 1.4;
 const UNTIL_NEXT: f32 = 45.0;
 /// Ticks between sounds of gnawing.
 const GNAW_TICKS: u32 = 21;
+/// How close they get to a log that's lying there to take it, in blocks.
+const TAKES_FROM: f32 = 1.2;
 /// How far off they flee into their lodge, in blocks.
 const FLEES_HOME: f32 = 30.0;
 
@@ -854,18 +858,21 @@ impl Sim {
         animal.until_fell -= TICK;
         // The young don't.
         let fears = animal.is_young() || animal.fear > 0.0 || animal.kind.sleeps(self.hour(), animal.habit);
-        let lodges = &self.animals.ecology.lodges;
-        let lodge = &lodges.all[i];
+        let lodge = &self.animals.ecology.lodges.all[i];
+        let middle = lodge.middle;
         if fears || !lodge.lacks_branches(self.time) {
             animal.felling = None;
             return None;
         }
         if animal.felling.is_none() {
+            if let Some(wanted) = self.collect_log(animal, i) {
+                return Some(wanted);
+            }
             if animal.until_fell > 0.0 {
                 return None;
             }
             animal.until_fell = UNTIL_NEXT * (0.5 + animal.habit);
-            let logs = self.world.logs_to_gnaw(lodge.middle);
+            let logs = self.world.logs_to_gnaw(middle);
             let goals = || logs.iter().flat_map(|p| paths::beside(*p)).collect();
             if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
                 return None;
@@ -899,16 +906,52 @@ impl Sim {
         }
         if animal.gnawed >= 1.0 {
             (animal.felling, animal.gnawed) = (None, 0.0);
+            // First comes what falls.
+            animal.until_fell = UNTIL_NEXT;
             animal.food = (animal.food + 0.2).min(1.0);
             self.block_noise(Sound::Break, log, tree);
             // What was on it comes down.
             self.world.set(tree, Block::Stump);
-            let lodges = &mut self.animals.ecology.lodges;
-            lodges.all[i].pile += TREE_GIVES;
-            let middle = lodges.all[i].middle;
-            lodges.dirty.insert(middle);
         }
         Some(Vec3::ZERO)
+    }
+
+    /// Get to a log that's lying near its lodge and take it for the pile, if there's one: how it moves.
+    fn collect_log(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
+        let middle = self.animals.ecology.lodges.all[i].xz();
+        let is_log = |d: &Drop| matches!(d.item, Item::Block(b) if b.is_log());
+        let wanted = |d: &Drop| is_log(d) && d.is_at_rest() && d.pos.xz().distance(middle) <= (FELLS + 8) as f32;
+        let near = |d: &Drop| {
+            let to = d.pos - animal.pos;
+            to.with_y(0.0).length() < TAKES_FROM && to.y.abs() < 1.5
+        };
+        if let Some(n) = self.drops.iter().position(|d| wanted(d) && near(d)) {
+            // One at a time.
+            if !self.ticks.is_multiple_of(GNAW_TICKS) {
+                return Some(Vec3::ZERO);
+            }
+            self.drops[n].batch.count -= 1;
+            let at = self.drops[n].cell();
+            if let Item::Block(log) = self.drops[n].item {
+                self.block_noise(Sound::Dig, log, at);
+            }
+            if self.drops[n].batch.count == 0 {
+                self.drops.remove(n);
+            }
+            let lodges = &mut self.animals.ecology.lodges;
+            lodges.all[i].pile += LOG_GIVES;
+            let middle = lodges.all[i].middle;
+            lodges.dirty.insert(middle);
+            return Some(Vec3::ZERO);
+        }
+        if !self.drops.iter().any(wanted) {
+            return None;
+        }
+        let goals = || self.drops.iter().filter(|d| wanted(d)).map(Drop::cell).collect();
+        if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
+            return None;
+        }
+        Some(animal.walk(&self.world, 1.5))
     }
 }
 
