@@ -2,11 +2,8 @@ name: Release
 
 # Only by hand: Actions → Release → Run workflow, or `gh workflow run release.yml -f version=0.1.0`.
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Version, like 0.1.0
-        required: true
+  push:
+    branches: [vibrant/tab-343-trial]
 
 permissions:
   contents: read
@@ -14,8 +11,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   # Through the environment, so that nothing in it is run.
-  VERSION: ${{ inputs.version }}
-  TAG: v${{ inputs.version }}
+  VERSION: 0.0.1
+  TAG: v0.0.1
 
 defaults:
   run:
@@ -55,7 +52,7 @@ jobs:
     timeout-minutes: 45
     env:
       TARGETS: ${{ matrix.targets }}
-      FOLDER: taiga-${{ inputs.version }}-${{ matrix.system }}
+      FOLDER: taiga-0.0.1-${{ matrix.system }}
     steps:
       - uses: actions/checkout@v5
       - name: Install Rust
@@ -104,6 +101,25 @@ jobs:
           name: picture-${{ matrix.system }}
           path: ${{ env.FOLDER }}.png
 
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
+      - name: Is the land the same everywhere
+        run: |
+          cargo run --release --locked -- heights heights.png
+          openssl dgst -sha256 heights.png
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+
   # Only when all of them have been built.
   publish:
     needs: build
@@ -131,4 +147,4 @@ jobs:
         run: |
           ls -l downloads
           test "$(ls downloads | wc -l)" = 3
-          gh release create "$TAG" downloads/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "taiga $VERSION" --notes "$NOTES"
+          gh release create "$TAG" --draft downloads/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "taiga $VERSION" --notes "$NOTES"
