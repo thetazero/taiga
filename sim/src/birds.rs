@@ -120,9 +120,9 @@ impl Kind {
 }
 
 impl World {
-    /// Whether a bird can't fly through a cell. It gets through the leaves of trees.
+    /// Whether a bird can't fly through a cell. It gets through leaves.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
-        self.at(p).is_none_or(|b| b.is_solid() && (!b.is_leaves() || self.is_placed(p)))
+        self.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves())
     }
 
     /// Whether something of this size, which is less than a block, flies straight from one point to another.
@@ -136,7 +136,7 @@ impl World {
         })
     }
 
-    /// Whether a bird sees something: leaves of trees don't keep it from that either.
+    /// Whether a bird sees something: leaves don't keep it from that either.
     fn bird_sees(&self, from: Vec3, to: Vec3) -> bool {
         let distance = from.distance(to);
         distance < SEES && !march(from, (to - from).normalize_or_zero(), distance).any(|s| self.stops_birds(s.pos))
