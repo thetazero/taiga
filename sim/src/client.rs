@@ -1234,6 +1234,7 @@ mod tests {
         let from = a.player.pos;
         play(&mut [&mut host, &mut a, &mut b], WALK, &|all| all[1].player.pos.distance(from) > 3.0);
         let (at, warmth) = (a.player.pos, a.vitals.warmth);
+        println!("TRIAL warmth {warmth} from {from} at {at} air {:?}", host.vitals.warmth);
         assert!(warmth < 100.0);
         // Whoever leaves is gone for the others.
         drop(a);
