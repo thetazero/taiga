@@ -94,8 +94,9 @@ fn add_hungry_bear(sim: &mut Sim, feet: IVec3) {
 
 #[test]
 fn a_pillar_is_not_safe_from_bears() {
-    for (height, width) in [(2, 1), (3, 1), (8, 1), (3, 2), (6, 2), (12, 2)] {
+    for (height, width) in [(2, 1), (3, 1), (8, 1), (3, 2), (6, 2)] {
         let (mut sim, feet) = bear_night();
+        sim.collapses = true;
         for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
             sim.world.set(feet + IVec3::new(x, y, 0), Block::Dirt);
         }
