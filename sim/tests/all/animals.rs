@@ -536,7 +536,7 @@ fn in_tree(sim: &Sim, pos: Vec3) -> bool {
 
 #[test]
 fn birds_fly_off_into_trees() {
-    for kind in [Kind::Grouse, Kind::Jay, Kind::Songbird] {
+    for kind in [Kind::Grouse, Kind::Jay, Kind::GreatTit] {
         let (mut sim, start) = forest();
         sim.time = DAYTIME;
         add_birds(&mut sim, kind, start, 1.5);
@@ -601,7 +601,7 @@ fn animals_are_quiet_in_storms() {
             sim.time += DAY;
         }
         sim.animals.all.clear();
-        for (i, kind) in [Kind::Deer, Kind::Jay, Kind::Songbird].into_iter().enumerate() {
+        for (i, kind) in [Kind::Deer, Kind::Jay, Kind::GreatTit].into_iter().enumerate() {
             sim.animals.all.push(Animal::at(kind, start + Vec3::new(18.0, 0.0, i as f32 * 3.0)));
         }
         sim.animals.all.iter_mut().for_each(|a| a.food = 0.8);
@@ -609,7 +609,7 @@ fn animals_are_quiet_in_storms() {
         for _ in 0..40 * 60 {
             sim.vitals = Default::default();
             sim.tick(&Input::default());
-            let calls = |n: &&taiga_sim::Noise| matches!(n.sound, Sound::JayCall | Sound::Song | Sound::Grunt);
+            let calls = |n: &&taiga_sim::Noise| matches!(n.sound, Sound::JayCall | Sound::Song(_) | Sound::Grunt);
             heard += sim.noises.iter().filter(calls).count();
         }
         assert_eq!(heard > 0, !storm, "{heard}");
@@ -680,12 +680,12 @@ fn songbirds_sing_by_day_and_less_in_winter() {
     let songs = |time: f64| {
         let (mut sim, start) = forest();
         sim.time = time;
-        add_birds(&mut sim, Kind::Songbird, start, 12.0);
+        add_birds(&mut sim, Kind::GreatTit, start, 12.0);
         let mut songs = 0;
         for _ in 0..120 * 60 {
             (sim.vitals.food, sim.vitals.warmth, sim.vitals.health) = (100.0, 100.0, 100.0);
             sim.tick(&Input::default());
-            songs += sim.noises.iter().filter(|n| n.sound == Sound::Song).count();
+            songs += sim.noises.iter().filter(|n| n.sound == Sound::Song(Kind::GreatTit)).count();
         }
         songs
     };
@@ -697,8 +697,8 @@ fn songbirds_sing_by_day_and_less_in_winter() {
 fn songbirds_live_in_the_woods() {
     let mut sim = common::new(4);
     let songbirds = |sim: &Sim| {
-        let near = sim.animals.all.iter().filter(|a| a.kind == Kind::Songbird).count();
-        near + sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::Songbird).count()
+        let near = sim.animals.all.iter().filter(|a| a.kind == Kind::GreatTit).count();
+        near + sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::GreatTit).count()
     };
     wait(&mut sim, 1);
     let usual = songbirds(&sim);

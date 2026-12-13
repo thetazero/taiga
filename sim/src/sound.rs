@@ -1,5 +1,6 @@
 //! What can be heard. The sim only says what made a sound and where; the game plays it.
 
+use crate::animals::Kind;
 use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::{Block, Item, Sim, TICK, World};
@@ -81,8 +82,8 @@ pub enum Sound {
     /// An owl calls, and an eagle.
     Hoot,
     Scream,
-    /// A songbird sings.
-    Song,
+    /// A songbird of this kind sings.
+    Song(Kind),
     /// A goose does.
     Honk,
     /// Bees.

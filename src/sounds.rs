@@ -5,6 +5,7 @@ mod birds;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
+use taiga_sim::animals::Kind;
 use taiga_sim::{Material, Sound};
 
 /// Samples per second.
@@ -775,9 +776,10 @@ pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
         Door, Knock, Groan, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp, Wings,
-        JayCall, GrouseCall, JayScream, Hoot, Scream, Song, Honk, Buzz,
+        JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
+    all.extend(Kind::SONGBIRDS.map(Song));
     for m in Material::ALL {
         all.extend([Step(m), Land(m), Paw(m), Dig(m), Break(m), Place(m), PickUp(m), Creak(m)]);
     }
@@ -823,7 +825,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::JayScream => birds::jay_scream(random),
         Sound::Hoot => birds::hoot(random),
         Sound::Scream => birds::scream(random),
-        Sound::Song => birds::song(variant, random),
+        Sound::Song(kind) => birds::song(kind, variant, random),
         Sound::Honk => birds::honk(random),
         Sound::Buzz => buzz(random),
     };
@@ -871,7 +873,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::JayScream => (0.4, 130.0),
         Sound::Hoot => (0.8, 140.0),
         Sound::Scream => (0.65, 160.0),
-        Sound::Song => (0.3, 80.0),
+        Sound::Song(_) => (0.3, 80.0),
         Sound::Honk => (0.7, 240.0),
         Sound::Buzz => (0.2, 18.0),
     }

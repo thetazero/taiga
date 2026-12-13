@@ -65,7 +65,7 @@ pub(crate) fn tree(land: &Land, cell_x: i32, cell_z: i32) -> Option<Tree> {
     land.tree(cell_x, cell_z).filter(has_bark)
 }
 
-fn has_bark(tree: &Tree) -> bool {
+pub(crate) fn has_bark(tree: &Tree) -> bool {
     !matches!(tree.species, Species::Spruce | Species::Dead)
 }
 

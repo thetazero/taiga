@@ -8,7 +8,7 @@ use crate::climate::winteriness;
 use crate::hands::march;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
-use crate::{ChunkPos, Material, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Material, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -117,7 +117,22 @@ impl Flight {
 
 impl Kind {
     pub fn flies(self) -> bool {
-        matches!(self, Kind::Grouse | Kind::Jay | Kind::Songbird | Kind::Goose) || self.is_raptor()
+        matches!(self, Kind::Grouse | Kind::Jay | Kind::Goose) || self.is_songbird() || self.is_raptor()
+    }
+
+    pub fn is_songbird(self) -> bool {
+        Self::SONGBIRDS.contains(&self)
+    }
+
+    /// The leaves of the trees that a songbird lives among. That's what decides which ones are heard where.
+    pub(crate) fn lives_among(self) -> &'static [Block] {
+        match self {
+            Kind::GreatTit => &[Block::BirchLeaves, Block::PineLeaves, Block::LarchLeaves, Block::SpruceLeaves],
+            Kind::Warbler => &[Block::BirchLeaves],
+            Kind::Chaffinch => &[Block::PineLeaves, Block::LarchLeaves],
+            Kind::Robin => &[Block::SpruceLeaves],
+            _ => &[],
+        }
     }
 }
 
@@ -159,6 +174,14 @@ impl World {
         let tall = on >= self.ground(x, z)? + ALOFT;
         let y = top as f32 + 1.0 + self.standing_height(x, top + 1, z);
         (is_tree && tall).then(|| Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5))
+    }
+
+    /// Whether the top of a tree is of one that a bird lives among.
+    fn is_home(&self, kind: Kind, top: Vec3) -> bool {
+        let top = top.floor().as_ivec3();
+        // Under snow.
+        let leaves = (0..=2).filter_map(|down| self.at(top - IVec3::Y * down)).find(|b| b.is_leaves());
+        leaves.is_some_and(|b| kind.lives_among().contains(&b))
     }
 
     /// The top of the loose snow in a column, if it's deep enough for a grouse to sleep in.
@@ -211,17 +234,31 @@ impl World {
         top > animal.pos.y + animal.size().1
     }
 
-    /// Somewhere for a bird to go, in a tree or on the ground, and away from something if need be.
-    pub(crate) fn landing(&self, pos: Vec3, from: Option<Vec3>, in_tree: bool, random: &mut Random) -> Option<Vec3> {
+    /// Somewhere for a bird to go, in a tree or on the ground, and away from something if need be. Songbirds go to a tree
+    /// like those they live among, if there's one.
+    pub(crate) fn landing(
+        &self,
+        kind: Kind,
+        pos: Vec3,
+        from: Option<Vec3>,
+        in_tree: bool,
+        random: &mut Random,
+    ) -> Option<Vec3> {
         let (least, most) = if from.is_some() { FLEES } else { FLIES };
-        (0..PLACES).find_map(|_| {
+        let mut place = || {
             let angle = match from {
                 Some(from) => (pos.z - from.z).atan2(pos.x - from.x) + random.between(-ASIDE, ASIDE),
                 None => random.between(0.0, std::f32::consts::TAU),
             };
             let at = Vec2::new(pos.x, pos.z) + Vec2::from_angle(angle) * random.between(least, most);
             if in_tree { self.treetop(at) } else { self.place_to_stand(Vec3::new(at.x, 0.0, at.y)) }
-        })
+        };
+        let home = if in_tree && kind.is_songbird() {
+            (0..PLACES).find_map(|_| place().filter(|top| self.is_home(kind, *top)))
+        } else {
+            None
+        };
+        home.or_else(|| (0..PLACES).find_map(|_| place()))
     }
 }
 
@@ -340,9 +377,9 @@ impl Sim {
             if from.is_none() && bird.kind.is_raptor() { self.world.roost(bird.kind, bird.pos, random) } else { None };
         // An owl with no old trees around goes elsewhere.
         let from = from.or_else(|| (roost.is_none() && bird.kind == Kind::Owl).then_some(player));
-        let mut to = roost.or_else(|| self.world.landing(bird.pos, from, in_tree, random));
+        let mut to = roost.or_else(|| self.world.landing(bird.kind, bird.pos, from, in_tree, random));
         if from.is_some() {
-            to = to.or_else(|| self.world.landing(bird.pos, from, !in_tree, random));
+            to = to.or_else(|| self.world.landing(bird.kind, bird.pos, from, !in_tree, random));
         }
         let Some(to) = to else { return false };
         let (least, most) = if in_tree { SITS } else { FEEDS };
@@ -359,7 +396,7 @@ impl Sim {
         let random = &mut self.animals.random;
         let to = match bird.kind {
             Kind::Owl => self.world.roost(bird.kind, mother, random),
-            _ => self.world.landing(mother, None, in_tree, random),
+            _ => self.world.landing(bird.kind, mother, None, in_tree, random),
         };
         let Some(to) = to else { return false };
         // Wherever that is, it doesn't follow at once again.
@@ -385,13 +422,13 @@ impl Sim {
         if under_snow {
             self.make_noise(Sound::Break(Material::Snow), bird.pos);
         }
-        bird.until_flight = stays * if bird.kind == Kind::Songbird { FIDGETS } else { 1.0 };
+        bird.until_flight = stays * if bird.kind.is_songbird() { FIDGETS } else { 1.0 };
         (bird.asleep, bird.fear, bird.warned_of) = (false, 0.0, None);
         bird.velocity.y = 3.0;
         // Owls are silent, and a small one is only heard if it's in a hurry.
         let heard = match bird.kind {
             Kind::Owl => false,
-            Kind::Songbird => hurries,
+            kind if kind.is_songbird() => hurries,
             _ => true,
         };
         if heard {
@@ -484,7 +521,7 @@ impl Sim {
             // Here, then.
             return self.tick_prey(bird, threats);
         }
-        if bird.kind == Kind::Songbird {
+        if bird.kind.is_songbird() {
             self.sing(bird, aloft);
         } else {
             self.call(bird);
@@ -504,7 +541,7 @@ impl Sim {
         if bird.until_flight <= 0.0 && (aloft || !bird.leads_chicks) {
             let in_tree = match bird.kind {
                 _ if bird.leads_chicks => false,
-                Kind::Songbird => !aloft || self.animals.random.next() < STAYS_UP,
+                kind if kind.is_songbird() => !aloft || self.animals.random.next() < STAYS_UP,
                 _ => !aloft || raptor || bird.food > CONTENT,
             };
             if self.take_off(bird, None, in_tree) {
@@ -531,7 +568,7 @@ impl Sim {
         let every = SONG_EVERY.0 + (SONG_EVERY.1 - SONG_EVERY.0) * winter;
         if self.animals.voices.next() < TICK / every && !self.is_hushed(bird) {
             bird.until_voice = SONG_GAP;
-            self.make_noise(Sound::Song, bird.pos + Vec3::Y * 0.3);
+            self.make_noise(Sound::Song(bird.kind), bird.pos + Vec3::Y * 0.3);
         }
     }
 

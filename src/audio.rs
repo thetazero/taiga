@@ -212,7 +212,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
         let (gain, reach) = loudness(sound);
         let name = format!("{sound:?}").to_lowercase().replace('(', "-").replace(')', "");
         // Songs differ the most.
-        let variants = if sound == Sound::Song { VARIANTS } else { 1 };
+        let variants = if matches!(sound, Sound::Song(_)) { VARIANTS } else { 1 };
         for i in 0..variants {
             let samples = library.get(sound, i);
             let seconds = samples.len() as f32 / RATE + 0.1;

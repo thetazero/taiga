@@ -139,14 +139,18 @@ pub enum Kind {
     Beaver,
     Owl,
     Eagle,
-    Songbird,
+    GreatTit,
     Goose,
     Pike,
     Salmon,
+    /// A willow warbler.
+    Warbler,
+    Chaffinch,
+    Robin,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 16] = [
+    pub const ALL: [Kind; 19] = [
         Kind::Hare,
         Kind::Rat,
         Kind::Deer,
@@ -159,11 +163,16 @@ impl Kind {
         Kind::Beaver,
         Kind::Owl,
         Kind::Eagle,
-        Kind::Songbird,
+        Kind::GreatTit,
         Kind::Goose,
         Kind::Pike,
         Kind::Salmon,
+        Kind::Warbler,
+        Kind::Chaffinch,
+        Kind::Robin,
     ];
+
+    pub const SONGBIRDS: [Kind; 4] = [Kind::GreatTit, Kind::Warbler, Kind::Chaffinch, Kind::Robin];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -179,14 +188,19 @@ impl Kind {
             Kind::Beaver => "beaver",
             Kind::Owl => "owl",
             Kind::Eagle => "eagle",
-            Kind::Songbird => "songbird",
+            Kind::GreatTit => "great tit",
             Kind::Goose => "goose",
             Kind::Pike => "pike",
             Kind::Salmon => "salmon",
+            Kind::Warbler => "willow warbler",
+            Kind::Chaffinch => "chaffinch",
+            Kind::Robin => "robin",
         }
     }
 
     pub fn named(name: &str) -> Option<Self> {
+        // When there was only one kind of songbird.
+        let name = if name == "songbird" { Kind::GreatTit.name() } else { name };
         Self::ALL.into_iter().find(|k| k.name() == name)
     }
 
@@ -197,7 +211,7 @@ impl Kind {
             Kind::Grouse => (0.4, 0.6),
             // Taller than they look, so that they can be hit, also on top of snow.
             Kind::Rat | Kind::Chipmunk | Kind::Jay => (0.4, 0.5),
-            Kind::Songbird => (0.3, 0.4),
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => (0.3, 0.4),
             Kind::Beaver => (0.5, 0.8),
             Kind::Owl => (0.5, 0.8),
             Kind::Eagle => (0.6, 0.9),
@@ -218,7 +232,7 @@ impl Kind {
             Kind::Owl => 10.0,
             Kind::Eagle => 14.0,
             Kind::Rat | Kind::Chipmunk | Kind::Jay | Kind::Perch => 4.0,
-            Kind::Songbird => 2.0,
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 2.0,
             Kind::Goose | Kind::Salmon => 10.0,
             Kind::Beaver | Kind::Pike => 18.0,
             Kind::Deer => 45.0,
@@ -232,7 +246,7 @@ impl Kind {
         match self {
             // They're as cold as the water.
             Kind::Perch | Kind::Pike | Kind::Salmon => 0.0,
-            Kind::Songbird => 0.1,
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.1,
             Kind::Jay | Kind::Chipmunk => 0.3,
             Kind::Rat => 0.6,
             Kind::Grouse => 1.5,
@@ -249,7 +263,7 @@ impl Kind {
     fn meat(self, food: f32) -> (Item, u32) {
         let (meat, count) = match self {
             Kind::Hare | Kind::Grouse | Kind::Owl | Kind::Eagle => (Meat::Game, 1),
-            Kind::Jay | Kind::Songbird => (Meat::Game, 0),
+            Kind::Jay | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => (Meat::Game, 0),
             Kind::Rat => (Meat::Rat, 1),
             Kind::Chipmunk => (Meat::Chipmunk, 1),
             Kind::Perch => (Meat::Fish, 1),
@@ -272,7 +286,9 @@ impl Kind {
         match self {
             Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => (Item::Hide, 0),
             Kind::Perch | Kind::Pike | Kind::Salmon => (Item::Hide, 0),
-            Kind::Owl | Kind::Eagle | Kind::Songbird | Kind::Goose => (Item::Hide, 0),
+            Kind::Owl | Kind::Eagle | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin | Kind::Goose => {
+                (Item::Hide, 0)
+            }
             Kind::Hare | Kind::Wolf => (Item::Hide, 1),
             Kind::Deer => (Item::Hide, 2),
             Kind::Beaver => (Item::Fur, 1),
@@ -285,7 +301,7 @@ impl Kind {
             Kind::Goose => 4,
             Kind::Grouse | Kind::Owl | Kind::Eagle => 3,
             Kind::Jay => 2,
-            Kind::Songbird => 1,
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 1,
             _ => 0,
         };
         (Item::Feather, count)
@@ -314,7 +330,7 @@ impl Kind {
             // Faster than what they hunt.
             Kind::Owl => 11.0,
             Kind::Eagle => 13.0,
-            Kind::Songbird => 8.0,
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 8.0,
             Kind::Goose => 12.0,
             // So it can be run from, but not in snow.
             Kind::Bear => 6.8,
@@ -346,7 +362,13 @@ impl Kind {
         match self {
             Kind::Hare | Kind::Jay | Kind::Beaver | Kind::Owl | Kind::Goose => 0.7,
             // Grouse sit tight.
-            Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Songbird => 0.4,
+            Kind::Rat
+            | Kind::Chipmunk
+            | Kind::Grouse
+            | Kind::GreatTit
+            | Kind::Warbler
+            | Kind::Chaffinch
+            | Kind::Robin => 0.4,
             // Who wades in with a spear gets close enough.
             Kind::Perch | Kind::Pike | Kind::Salmon => 0.3,
             Kind::Deer | Kind::Wolf | Kind::Bear | Kind::Eagle => 1.0,
@@ -359,7 +381,9 @@ impl Kind {
             Kind::Hare => 0.02,
             Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => 0.02,
             Kind::Perch | Kind::Pike | Kind::Salmon => 0.02,
-            Kind::Owl | Kind::Eagle | Kind::Songbird | Kind::Goose => 0.02,
+            Kind::Owl | Kind::Eagle | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin | Kind::Goose => {
+                0.02
+            }
             Kind::Deer => 0.06,
             Kind::Beaver => 0.04,
             Kind::Wolf => 0.035,
@@ -1929,7 +1953,7 @@ impl Sim {
             Kind::Goose => pos,
             // Chicks can't have got up there.
             kind if kind.flies() && !kind.is_chick(&r.life) => {
-                self.world.landing(pos, None, true, random).unwrap_or(pos)
+                self.world.landing(kind, pos, None, true, random).unwrap_or(pos)
             }
             _ => pos,
         };

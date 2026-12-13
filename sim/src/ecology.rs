@@ -102,6 +102,10 @@ const HOARD: f32 = 0.6;
 /// With how little food left they get up early.
 const EMPTY: f32 = 0.12;
 
+/// What songbirds tell trees apart by, and how many of those they live among are in an area that's full of them.
+const CROWNS: [Block; 4] = [Block::SpruceLeaves, Block::BirchLeaves, Block::PineLeaves, Block::LarchLeaves];
+const FULL: f32 = 60.0;
+
 /// How many trees there are in an area that's all woods.
 const WOODS: f32 = 80.0;
 /// How much `Food::Tidbits` there is in the richest area, and besides that in one that's all woods.
@@ -118,13 +122,23 @@ const LOOKS_FOR_HOME: f32 = 0.125;
 const KINDS: usize = Kind::ALL.len();
 
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, fish in one
-/// that's all water, or beavers in one with the most shore, songbirds in one that's all woods, how many of its trees have their bark, and how well fed they are.
+/// that's all water, or beavers in one with the most shore, songbirds in one that's full of the trees they live among, how many of its trees have their bark, and how well fed they are.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
-    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0, 0.5, 3.0], 0.7, 0.9),
-    (5.0, [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 3.4, 6.0, 0.5, 3.3], 0.8, 0.95),
-    (14.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 2.5, 6.0, 0.5, 2.7], 0.5, 0.5),
-    (19.5, [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 1.1, 6.0, 0.5, 2.3], 0.4, 0.4),
-    (24.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 3.2, 6.0, 0.5, 3.0], 0.7, 0.9),
+    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.2, 6.0, 0.5, 3.0, 0.9, 0.9, 0.9], 0.7, 0.9),
+    (
+        5.0,
+        [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 1.3, 6.0, 0.5, 3.3, 0.9, 0.9, 0.9],
+        0.8,
+        0.95,
+    ),
+    (14.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 1.1, 6.0, 0.5, 2.7, 0.9, 0.9, 0.9], 0.5, 0.5),
+    (
+        19.5,
+        [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 0.8, 6.0, 0.5, 2.3, 0.9, 0.9, 0.9],
+        0.4,
+        0.4,
+    ),
+    (24.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.2, 6.0, 0.5, 3.0, 0.9, 0.9, 0.9], 0.7, 0.9),
 ];
 
 impl Kind {
@@ -134,7 +148,7 @@ impl Kind {
             Kind::Hare => 8.0,
             Kind::Rat | Kind::Chipmunk => 5.0,
             Kind::Grouse | Kind::Salmon => 10.0,
-            Kind::Jay | Kind::Songbird => 12.0,
+            Kind::Jay | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 12.0,
             Kind::Perch | Kind::Pike | Kind::Beaver => 8.0,
             Kind::Deer => 12.0,
             // So that flocks stay together.
@@ -290,6 +304,8 @@ pub(crate) struct Area {
     big_lake: f32,
     /// How many old trees there are, for owls.
     old: f32,
+    /// How many trees there are with each of `CROWNS`, for songbirds.
+    leaves: [f32; CROWNS.len()],
     /// Layers of snow on open ground.
     pub snow: f32,
     /// How warm it was in the last step.
@@ -313,7 +329,9 @@ impl Area {
         let berries = berries.map(|(x, z)| land.terrain.berries(x, z, land.top(x, z).1));
         plants[Plant::Berries as usize].grow = 16.0 * berries.sum::<f32>();
         let cell = |v: i32| v.div_euclid(TREE_CELL);
-        let trees = 4 * some(8).filter(|&(x, z)| forage::tree(land, cell(x), cell(z)).is_some()).count();
+        let some_trees: Vec<_> = some(8).filter_map(|(x, z)| land.tree(cell(x), cell(z))).collect();
+        let trees = 4 * some_trees.iter().filter(|t| forage::has_bark(t)).count();
+        let leaves = CROWNS.map(|b| 4.0 * some_trees.iter().filter(|t| t.species.leaves() == Some(b)).count() as f32);
         let water = 64 * some(8).filter(|&(x, z)| fish::is_deep(land, x, z)).count();
         let share = |count: usize| count as f32 * 64.0 / (AREA * AREA);
         let lake = share(some(8).filter(|&(x, z)| fish::is_in_lake(land, x, z)).count());
@@ -336,6 +354,7 @@ impl Area {
             lake,
             big_lake,
             old,
+            leaves,
             snow: 0.0,
             temperature: 0.0,
         };
@@ -363,6 +382,12 @@ impl Area {
         (self.trees.grow / WOODS).min(1.0)
     }
 
+    /// How many of the trees are such that a songbird lives among.
+    fn homes(&self, kind: Kind) -> f32 {
+        let here = CROWNS.iter().zip(self.leaves).filter(|(b, _)| kind.lives_among().contains(b));
+        here.map(|(_, count)| count).sum()
+    }
+
     /// How much it suits a kind of animal, of what the best land does.
     fn suits(&self, kind: Kind) -> f32 {
         let north = -latitude(self.middle.z);
@@ -378,7 +403,7 @@ impl Area {
         match kind {
             Kind::Beaver => self.shore,
             Kind::Owl => (self.old / MANY_OLD).min(1.0),
-            Kind::Songbird => self.woods(),
+            _ if kind.is_songbird() => (self.homes(kind) / FULL).min(1.0),
             Kind::Pike => self.lake,
             Kind::Salmon => self.big_lake,
             _ if kind.swims() || kind.floats() => self.water.grow / (AREA * AREA),
@@ -470,10 +495,10 @@ impl Scouted {
 
 /// How many of some kind there usually are of those that are there in summer, 0 to 1.
 fn present(kind: Kind, area: &Area, time: f64) -> f32 {
-    if kind == Kind::Goose && !geese::winters_here(area.middle.xz()) { geese::share(time) } else { 1.0 }
+    if kind.species().migrates && !geese::winters_here(area.middle.xz()) { geese::share(time) } else { 1.0 }
 }
 
-/// How land usually is at a time of year, with all its geese.
+/// How land usually is at a time of year, with all that leave for winter.
 fn usual(time: f64) -> ([f32; KINDS], f32, f32) {
     let day = (time.rem_euclid(YEAR) / DAY) as f32;
     let i = USUAL.iter().rposition(|u| u.0 <= day).unwrap_or(0).min(USUAL.len() - 2);
@@ -906,15 +931,36 @@ impl Ecology {
         }
     }
 
-    /// Geese leave in autumn, and come back in spring.
+    /// Songbirds that left for winter come back: the more are missing, the more of them do, to where they like it.
+    fn welcome_songbirds(&mut self, time: f64) {
+        let counts = usual(time).0;
+        for kind in Kind::SONGBIRDS.into_iter().filter(|k| k.species().migrates) {
+            let wanted = |a: &Area| counts[kind as usize] * a.suits(kind) * present(kind, a, time);
+            let wanted: Vec<_> = self.areas.iter().map(|(pos, a)| (*pos, wanted(a))).collect();
+            let all: f32 = wanted.iter().map(|w| w.1).sum();
+            let here = self.roamers.iter().filter(|r| r.kind == kind).count() as f32;
+            let missing = 1.0 - here / all.max(1.0);
+            for (pos, count) in wanted {
+                if self.random.next() < count * missing {
+                    let at = self.somewhere(kind, pos);
+                    self.arrive(kind, at, 0.8, false);
+                }
+            }
+        }
+    }
+
+    /// Geese and most songbirds leave in autumn, and come back in spring.
     fn migrate(&mut self, players: &Crowd, time: f64) {
         let seed = self.land.seed;
         // Those that a player could see fly off aren't gone yet.
-        let stays = |r: &Roamer| r.near.is_some() || !geese::all_left(time) && players.distance(r.pos) < geese::SEEN;
-        self.roamers.retain(|r| r.kind != Kind::Goose || stays(r) || !geese::have_left(seed, r.pos, time));
+        let seen = |r: &Roamer| r.kind == Kind::Goose && players.distance(r.pos) < geese::SEEN;
+        let stays = |r: &Roamer| r.near.is_some() || !geese::all_left(time) && seen(r);
+        let leaves = |r: &Roamer| r.kind.species().migrates && geese::have_left(seed, r.kind, r.pos, time);
+        self.roamers.retain(|r| stays(r) || !leaves(r));
         if !geese::return_at(time) {
             return;
         }
+        self.welcome_songbirds(time);
         let usual = usual(time).0[Kind::Goose as usize];
         let wanted: f32 =
             self.areas.values().map(|a| usual * a.suits(Kind::Goose) * present(Kind::Goose, a, time)).sum();
@@ -1241,7 +1287,10 @@ impl Ecology {
                 let hunted = if kind.species().needs > 0.0 { None } else { Some(&prey[kind as usize]) };
                 let hunted = hunted.map_or(0.0, |prey| around(area_of(next), 1).filter_map(|a| prey.get(&a)).sum());
                 let rivals = packs.iter().filter(|p| kind == Kind::Wolf && p.0.distance(next) < FOLLOWS).count();
-                let score = offers + hunted - rivals as f32 * 2.0;
+                // Songbirds go by the trees, too.
+                let trees = self.areas.get(&area_of(next)).filter(|_| kind.is_songbird());
+                let trees = trees.map_or(0.0, |a| a.suits(kind)) * 3.0;
+                let score = offers + hunted + trees - rivals as f32 * 2.0;
                 (score + self.random.next(), next)
             });
             places.sort_by(|a, b| b.0.total_cmp(&a.0));

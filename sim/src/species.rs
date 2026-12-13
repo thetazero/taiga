@@ -305,10 +305,22 @@ const BEAVER: Species = Species {
 /// Birds that owls and eagles hunt. Half of them get away.
 const GROUSES: Food = quick(Kind::Grouse, 0.25, 0.5);
 const JAYS: Food = quick(Kind::Jay, 0.15, 0.5);
-const SONGBIRDS: Food = quick(Kind::Songbird, 0.08, 0.5);
+const fn songbird(kind: Kind) -> Food {
+    quick(kind, 0.08, 0.5)
+}
 
 const OWL: Species = Species {
-    eats: &[prey(Kind::Rat, 0.12), prey(Kind::Chipmunk, 0.12), quick(Kind::Hare, 0.4, 0.75), GROUSES, JAYS, SONGBIRDS],
+    eats: &[
+        prey(Kind::Rat, 0.12),
+        prey(Kind::Chipmunk, 0.12),
+        quick(Kind::Hare, 0.4, 0.75),
+        GROUSES,
+        JAYS,
+        songbird(Kind::GreatTit),
+        songbird(Kind::Warbler),
+        songbird(Kind::Chaffinch),
+        songbird(Kind::Robin),
+    ],
     endures: 5.0,
     hunts: Some(Hunt { catches: 0.02, hours: Hours::Night, pack: false }),
     young: hatched(Site::Treetop, 0.2),
@@ -324,7 +336,10 @@ const EAGLE: Species = Species {
         quick(Kind::Perch, 0.4, 0.75),
         prey(Kind::Chipmunk, 0.12),
         JAYS,
-        SONGBIRDS,
+        songbird(Kind::GreatTit),
+        songbird(Kind::Warbler),
+        songbird(Kind::Chaffinch),
+        songbird(Kind::Robin),
     ],
     endures: 6.0,
     hunts: Some(Hunt { catches: 0.005, hours: Hours::Day, pack: false }),
@@ -334,8 +349,13 @@ const EAGLE: Species = Species {
     ..USUAL
 };
 
-const SONGBIRD: Species =
+const GREAT_TIT: Species =
     Species { eats: &[Food::Tidbits], needs: 0.1, stands: -35.0, young: hatched(Site::Branch, 0.7), ..USUAL };
+
+/// Willow warblers, chaffinches and robins. What's different about them is where they live, and their songs: see `birds`.
+const SUMMER_SONGBIRD: Species = Species { migrates: true, fakes: RETURN, stands: -15.0, ..GREAT_TIT };
+
+const RETURN: &[&str] = &["as many as usual come back in spring, however many left"];
 
 const GOOSE: Species = Species {
     // Only tame ones need any but the first.
@@ -344,7 +364,7 @@ const GOOSE: Species = Species {
     young: hatched(Site::Shore, 0.25),
     lives: 12.0,
     migrates: true,
-    fakes: &["as many as usual come back in spring, however many left"],
+    fakes: RETURN,
     stands: -15.0,
     ..USUAL
 };
@@ -383,10 +403,11 @@ impl Kind {
             Kind::Beaver => &BEAVER,
             Kind::Owl => &OWL,
             Kind::Eagle => &EAGLE,
-            Kind::Songbird => &SONGBIRD,
+            Kind::GreatTit => &GREAT_TIT,
             Kind::Goose => &GOOSE,
             Kind::Pike => &PIKE,
             Kind::Salmon => &SALMON,
+            Kind::Warbler | Kind::Chaffinch | Kind::Robin => &SUMMER_SONGBIRD,
         }
     }
 
