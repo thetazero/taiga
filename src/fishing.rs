@@ -51,7 +51,7 @@ fn paint_string(out: &mut Vec<Vertex>, lit: Lit, a: Vec3, b: Vec3) {
 
 /// The player's line, if it's out, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
-    let from = || hand::in_world(sim, eye, hand::rod_tip(sim, t), wider);
+    let from = || hand::in_world(sim, eye, hand::rod_tip(sim, t), wider, t);
     let line = sim.line.as_ref().filter(|_| sim.death.is_none());
     line.map(|line| paint_line(sim, lights, line, from(), t)).unwrap_or_default()
 }

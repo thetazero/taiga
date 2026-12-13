@@ -39,26 +39,7 @@ pub fn run() {
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE));
-    let mut app = App {
-        settings,
-        saved_settings: settings,
-        identity: Identity::load(Path::new(settings::IDENTITY_FILE)),
-        lookout: None,
-        joining: None,
-        client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS, UNNAMED).expect("couldn't start a world"),
-        is_playing: false,
-        audio: Audio::new(),
-        screen: None,
-        keys: HashSet::new(),
-        buttons: HashSet::new(),
-        modifiers: ModifiersState::empty(),
-        mouse_captured: false,
-        scrolled: 0.0,
-        mode: hud::Screen::Menu(Menu::new(Page::Main, settings)),
-        book: Book::default(),
-        cursor: Vec2::ZERO,
-        last_frame: Instant::now(),
-    };
+    let mut app = App::new(settings, Identity::load(Path::new(settings::IDENTITY_FILE)));
     event_loop.run_app(&mut app).expect("the window failed");
 }
 
@@ -207,6 +188,30 @@ impl Screen {
 }
 
 impl App {
+    /// At the main menu.
+    fn new(settings: Settings, identity: Identity) -> Self {
+        Self {
+            settings,
+            saved_settings: settings,
+            identity,
+            lookout: None,
+            joining: None,
+            client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS, UNNAMED).expect("couldn't start a world"),
+            is_playing: false,
+            audio: Audio::new(),
+            screen: None,
+            keys: HashSet::new(),
+            buttons: HashSet::new(),
+            modifiers: ModifiersState::empty(),
+            mouse_captured: false,
+            scrolled: 0.0,
+            mode: hud::Screen::Menu(Menu::new(Page::Main, settings)),
+            book: Book::default(),
+            cursor: Vec2::ZERO,
+            last_frame: Instant::now(),
+        }
+    }
+
     fn capture_mouse(&mut self, capture: bool) {
         if let Some(screen) = &self.screen {
             self.mouse_captured = screen.capture_mouse(capture);
@@ -346,11 +351,16 @@ impl App {
                 self.client.open();
             }
             menu::Action::Resume => self.play(),
-            menu::Action::Leave => match self.client.leave().map_err(couldnt_save) {
-                Ok(()) => self.stop_playing(None),
-                Err(error) => self.show(Page::Paused, Some(error)),
-            },
+            menu::Action::Leave => self.leave(),
             menu::Action::Quit => event_loop.exit(),
+        }
+    }
+
+    /// Save, and go to the main menu. What was left is still seen behind it.
+    fn leave(&mut self) {
+        match self.client.leave().map_err(couldnt_save) {
+            Ok(()) => self.stop_playing(None),
+            Err(error) => self.show(Page::Paused, Some(error)),
         }
     }
 
@@ -907,6 +917,65 @@ impl ApplicationHandler for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+    use taiga_sim::PlayerId;
+    use taiga_sim::server::Host;
+
+    /// Draw frames for a while.
+    fn pass(app: &mut App) {
+        for _ in 0..30 {
+            app.frame();
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    }
+
+    fn page(app: &App) -> Option<(Page, bool)> {
+        let hud::Screen::Menu(menu) = &app.mode else { return None };
+        Some((menu.page(), menu.error.is_some()))
+    }
+
+    #[test]
+    fn the_main_menu_is_there_after_any_world() {
+        let folder = std::env::temp_dir().join(format!("taiga-leaving-{}", std::process::id()));
+        let file = worlds::unused(&folder);
+        let start = |start| Client::start(start, 2, UNNAMED).unwrap();
+        let mut app = App::new(Settings::default(), Identity { player: PlayerId(31), address: String::new() });
+
+        // One here, which can be loaded again right away.
+        for world in [Start::New(file.clone(), 1), Start::Load(file.clone())] {
+            app.enter(start(world));
+            pass(&mut app);
+            assert!(page(&app).is_none() && app.is_playing);
+            app.pause();
+            app.leave();
+            pass(&mut app);
+            assert_eq!(page(&app), Some((Page::Main, false)));
+        }
+
+        // One elsewhere, which the player leaves, comes back to, and then loses.
+        let host = Host::start(Start::Unsaved(1), 2, 0).unwrap();
+        let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
+        let join = || Client::join(&address, PlayerId(31)).unwrap();
+        app.enter(join());
+        pass(&mut app);
+        app.pause();
+        app.leave();
+        pass(&mut app);
+        assert_eq!(page(&app), Some((Page::Main, false)));
+        app.enter(join());
+        pass(&mut app);
+        assert!(page(&app).is_none() && app.is_playing);
+        host.stopper()();
+        host.wait().unwrap();
+        pass(&mut app);
+        assert_eq!(page(&app), Some((Page::Main, true)));
+
+        app.enter(start(Start::Load(file)));
+        pass(&mut app);
+        assert!(page(&app).is_none() && app.is_playing);
+        drop(app);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn small_scrolls_add_up() {

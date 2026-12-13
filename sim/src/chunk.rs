@@ -75,6 +75,11 @@ impl Chunk {
         &self.levels
     }
 
+    /// The blocks and levels, to change what a server told to.
+    pub(crate) fn parts(&mut self) -> (&mut [Block], &mut [u16]) {
+        (&mut self.blocks, &mut self.levels)
+    }
+
     pub(crate) fn index(x: i32, y: i32, z: i32) -> usize {
         debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
         ((x * SIZE + z) * HEIGHT + y) as usize

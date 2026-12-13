@@ -67,7 +67,8 @@ pub fn paint(sim: &Sim, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
     }
     // Farthest first, so that nearer ones go on top.
     flames.sort_by_key(|f| Reverse((f.corner.distance_squared(eye) * 16.0) as i32));
-    let held = |tip| Flame::of_torch(hand::in_world(sim, eye, tip, wider), sim.held_flame(), HELD_SIZE * wider, true);
+    let held =
+        |tip| Flame::of_torch(hand::in_world(sim, eye, tip, wider, t), sim.held_flame(), HELD_SIZE * wider, true);
     flames.extend(hand::torch_tips(sim, t).into_iter().map(held));
     let mut out = Vec::new();
     for flame in flames {

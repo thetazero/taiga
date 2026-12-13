@@ -1,5 +1,5 @@
 use crate::common::{self, BERRIES};
-use taiga_sim::{Block, HOTBAR, Inventory, Item, OFF_HAND, RECIPES, SLOTS, TORCH};
+use taiga_sim::{Block, HOTBAR, Inventory, Item, Need, OFF_HAND, RECIPES, Recipe, SLOTS, TORCH};
 
 const CLAY: Item = Item::Block(Block::Clay);
 
@@ -180,18 +180,18 @@ fn another_tool_takes_the_place_of_one_that_wore_out() {
 fn many_are_made_at_once() {
     let planks = RECIPES.iter().find(|r| r.makes.0 == Item::Block(Block::Planks)).unwrap();
     let mut inventory = Inventory::default();
-    let (log, needed) = planks.needs[0];
+    let (log, needed) = (planks.needs[0].0.items()[0], planks.needs[0].1);
     inventory.add(log, needed * 5);
     inventory.craft_all(planks);
     assert_eq!((inventory.count(log), inventory.count(planks.makes.0)), (0, planks.makes.1 * 5));
     // Tools don't stack, so that's as many as there's room for, and none are dropped.
     let spear = RECIPES.iter().find(|r| r.makes.0 == Item::Spear).unwrap();
-    for &(item, count) in spear.needs {
-        inventory.add(item, count * 100);
+    for (need, count) in spear.needs {
+        inventory.add(need.items()[0], count * 100);
     }
     inventory.craft_all(spear);
     assert_eq!(inventory.slots()[..SLOTS].iter().filter(|s| s.is_none()).count(), 0);
-    assert_eq!(inventory.count(spear.needs[0].0), (100 - inventory.count(Item::Spear)) * spear.needs[0].1);
+    assert_eq!(inventory.count_for(&spear.needs[0].0), (100 - inventory.count(Item::Spear)) * spear.needs[0].1);
 }
 
 #[test]
@@ -218,4 +218,40 @@ fn what_is_looked_at_is_taken_in_hand() {
     sim.inventory.select(3);
     sim.pick_block();
     assert_eq!((sim.inventory.held(), sim.inventory.selected()), (Some(planks), 3));
+}
+
+/// Logs of different trees count together, and thick ones are no thin ones.
+#[test]
+fn kinds_that_do_for_each_other_are_mixed() {
+    let mut mixed = 0;
+    for recipe in RECIPES {
+        for (need, _) in recipe.needs.iter().filter(|n| matches!(n.0, Need::Any(_))) {
+            let needs: &'static [_] = Box::leak(Box::new([(*need, 4)]));
+            let recipe = Recipe { needs, ..*recipe };
+            let mut inventory = Inventory::default();
+            let &[first, second, ..] = need.items() else { panic!("{need:?} is only one kind") };
+            inventory.add(first, 2);
+            inventory.add(second, 1);
+            assert!(!inventory.can_craft(&recipe) && !inventory.craft(&recipe));
+            assert_eq!((inventory.count_for(need), inventory.count(recipe.makes.0)), (3, 0));
+            inventory.add(second, 2);
+            assert!(inventory.craft(&recipe));
+            assert_eq!((inventory.count_for(need), inventory.count(recipe.makes.0)), (1, recipe.makes.1));
+            mixed += 1;
+        }
+    }
+    assert!(mixed > 0);
+}
+
+#[test]
+fn any_log_is_every_log_of_its_thickness() {
+    for recipe in RECIPES {
+        for (need, _) in recipe.needs.iter().filter(|n| matches!(n.0, Need::Any(_))) {
+            let Item::Block(first) = need.items()[0] else { panic!("{need:?}") };
+            let alike = |b: &Block| b.upright() == *b && b.is_log() && b.is_thin_log() == first.is_thin_log();
+            let all = Block::ALL.iter().filter(|b| alike(b));
+            assert!(all.clone().all(|&b| need.items().contains(&Item::Block(b))), "{need:?}");
+            assert_eq!(all.count(), need.items().len(), "{need:?}");
+        }
+    }
 }

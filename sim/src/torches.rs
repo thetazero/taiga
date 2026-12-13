@@ -16,7 +16,7 @@ const BURIED: u8 = 6;
 /// Ticks between looks at the weather.
 const WEATHER_TICKS: u32 = 15;
 /// How long before it's gone a torch starts to fade, in seconds.
-const FADES: f32 = 20.0;
+pub(crate) const FADES: f32 = 20.0;
 /// How much bark comes off a birch.
 const BARK: u32 = 3;
 

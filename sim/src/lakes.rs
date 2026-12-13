@@ -162,9 +162,8 @@ impl Hollow {
             let deep = 2.2 + 5.0 * (self.lake.area / BIG).sqrt();
             return self.level - 0.6 - deep * smoothstep(0.0, -self.lake.half.min(22.0), away);
         }
-        let steeper = (away / 14.0).powi(3);
-        let lowest = self.level + 0.8 - 0.35 * (away - 10.0).max(0.0) - steeper;
-        height.clamp(lowest, self.level + 1.2 + 0.35 * away + steeper)
+        // It's dug into the land, which is never raised around it.
+        height.min(self.level + 1.2 + 0.35 * away + (away / 14.0).powi(3))
     }
 }
 
@@ -302,20 +301,21 @@ fn hollow(seed: u32, lake: Lake) -> Option<Hollow> {
     if basin.inside < lake.extent * 0.8 + 15.0 {
         return None;
     }
-    let mut heights = Vec::new();
-    for i in 0..20 {
-        let way = Vec2::from_angle(i as f32 / 20.0 * TAU);
+    let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+    for i in 0..32 {
+        let way = Vec2::from_angle(i as f32 / 32.0 * TAU);
         let mut p = lake.middle;
         while lake.away(p, lake.smooth(p)) < 0.0 {
             p += way * 3.0;
         }
-        heights.push(generate::lie_without_hollows(seed, p.x, p.y) - WATER_LEVEL as f32);
+        for p in [p, p + way * 5.0, p + way * 10.0] {
+            let height = generate::lie_without_hollows(seed, p.x, p.y) - WATER_LEVEL as f32;
+            (low, high) = (low.min(height), high.max(height));
+        }
     }
-    heights.sort_by(f32::total_cmp);
-    let (low, high) = (heights[0], heights[heights.len() - 1]);
-    // Neither low nor high for where it is.
-    let level = heights[5] - 1.0;
-    let fits = low > LOWEST - 1.0 && level > LOWEST && level < 75.0 && high - low < STEEPEST + lake.half * 0.25;
+    // All land around it is higher.
+    let level = low - 1.0;
+    let fits = level > LOWEST && level < 75.0 && high - low < STEEPEST + lake.half * 0.25;
     fits.then_some(Hollow { level: WATER_LEVEL as f32 + level, lake })
 }
 

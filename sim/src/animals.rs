@@ -24,6 +24,7 @@ use crate::players::{Crowd, PlayerId, Someone};
 use crate::salmon;
 use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::species::Food;
+use crate::wire::{Expect, Rows};
 use crate::young::Life;
 use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World, load};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -472,6 +473,8 @@ pub struct Animal {
     pub(crate) felling: Option<IVec3>,
     pub(crate) gnawed: f32,
     pub(crate) until_fell: f32,
+    /// The log that a beaver has in its mouth, on the way to its pile.
+    pub carries: Option<Block>,
     /// Seconds until a wolf howls or growls, or a bird calls.
     pub(crate) until_voice: f32,
     /// Whether it has been heard since it was scared.
@@ -481,21 +484,84 @@ pub struct Animal {
 /// For how many seconds after a hit it can be seen.
 const LOOKS_HIT: f32 = 5.0;
 
+/// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
+/// number of the latter.
+pub(crate) const ANIMAL: usize = 28;
+const STEPS: f32 = 256.0;
+const TIME_STEPS: f32 = 960.0;
+
 impl Animal {
-    /// Only what's seen of it, and no more exactly than that, for those to whom each byte takes a while.
-    pub(crate) fn shown(&self) -> Self {
-        const STEPS: f32 = 256.0;
-        let round = |v: f32| (v * STEPS).round() / STEPS;
-        let place = |v: Vec3| (v * STEPS).round() / STEPS;
-        let Self { kind, tag, dead_for, asleep, hibernating, in_nest, leap, home, .. } = *self;
-        let (pos, previous_pos, velocity) = (place(self.pos), place(self.previous_pos), place(self.velocity));
-        let (yaw, walked, airborne) = (round(self.yaw), round(self.walked), round(self.airborne));
-        let since_hit = if self.since_hit < LOOKS_HIT { self.since_hit } else { f32::MAX };
+    /// Only what's seen of it, and no more exactly than that, for those to whom each byte takes a while. As a row, as in
+    /// `Rows`.
+    pub(crate) fn row(&self) -> [i32; ANIMAL] {
+        let Self { kind, tag, asleep, hibernating, in_nest, life, leap, home, carries, .. } = *self;
+        let fine = |v: f32| (v * STEPS).round() as i32;
+        let time = |v: f32| (v * TIME_STEPS).round() as i32;
+        let [p, before, v] = [self.pos, self.previous_pos, self.velocity].map(|v| v.to_array().map(fine));
+        let home_at = home.unwrap_or_default().to_array();
+        let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some()];
+        let is = is.iter().enumerate().map(|(i, is)| i32::from(*is) << i).sum();
         // It's alive as long as there's any health left.
-        let (health, food) = ((self.health * STEPS).ceil() / STEPS, round(self.food));
-        let life = Life { age: round(self.life.age), milk: round(self.life.milk), ..self.life };
-        let animal = Self { tag, pos, previous_pos, velocity, yaw, walked, airborne, ..Self::at(kind, Vec3::ZERO) };
-        Self { health, food, life, since_hit, dead_for, asleep, hibernating, in_nest, leap, home, ..animal }
+        let health = (self.health * STEPS).ceil() as i32;
+        let since_hit = if self.since_hit < LOOKS_HIT { time(self.since_hit) } else { i32::MAX };
+        let row = [
+            [kind as i32, tag as i32, is],
+            [0, 1, 2].map(|i| p[i].wrapping_sub(before[i])),
+            p,
+            v,
+            [fine(self.yaw), fine(self.walked), time(self.airborne)],
+            [since_hit, time(self.dead_for), time(leap.unwrap_or(0.0))],
+            [health, fine(self.food), fine(life.milk)],
+            [fine(life.age), life.id as i32, life.mother as i32],
+            home_at,
+        ];
+        let mut all = [0; ANIMAL];
+        all[..27].copy_from_slice(row.as_flattened());
+        // Nobody carries air.
+        all[27] = carries.unwrap_or(Block::Air) as i32;
+        all
+    }
+
+    /// None if there's no such animal.
+    pub(crate) fn of_row(row: &[i32; ANIMAL]) -> Option<Self> {
+        let fine = |v: i32| v as f32 / STEPS;
+        let time = |v: i32| v as f32 / TIME_STEPS;
+        let (parts, carries) = row.as_chunks::<3>();
+        let [[kind, tag, is], by, p, v, [yaw, walked, airborne], rest @ ..] = parts else { return None };
+        let [[since_hit, dead_for, leap], [health, food, milk], [age, id, mother], home] = rest else { return None };
+        let carries = *Block::ALL.get(usize::try_from(*carries.first()?).ok()?)?;
+        let is = |i: i32| is >> i & 1 == 1;
+        let before = [0, 1, 2].map(|i| p[i].wrapping_sub(by[i]));
+        Some(Self {
+            tag: *tag as u32,
+            pos: Vec3::from_array(p.map(fine)),
+            previous_pos: Vec3::from_array(before.map(fine)),
+            velocity: Vec3::from_array(v.map(fine)),
+            yaw: fine(*yaw),
+            walked: fine(*walked),
+            airborne: time(*airborne),
+            since_hit: if *since_hit == i32::MAX { f32::MAX } else { time(*since_hit) },
+            dead_for: time(*dead_for),
+            health: fine(*health),
+            food: fine(*food),
+            life: Life { age: fine(*age), id: *id as u32, mother: *mother as u32, tame: is(3), milk: fine(*milk) },
+            asleep: is(0),
+            hibernating: is(1),
+            in_nest: is(2),
+            leap: is(4).then(|| time(*leap)),
+            home: is(5).then(|| IVec3::from_array(*home)),
+            carries: (carries != Block::Air).then_some(carries),
+            ..Self::at(*Kind::ALL.get(usize::try_from(*kind).ok()?)?, Vec3::ZERO)
+        })
+    }
+
+    /// For the rows of many, which are known by their kind and tag.
+    pub(crate) fn rows() -> Rows<ANIMAL> {
+        let mut expect = [Expect::Same; ANIMAL];
+        (0..3).for_each(|i| expect[6 + i] = Expect::By(3 + i));
+        // It walks on, and time goes by.
+        (13..18).for_each(|i| expect[i] = Expect::Step);
+        Rows::new(2, expect)
     }
 
     pub fn at(kind: Kind, pos: Vec3) -> Self {
@@ -559,6 +625,7 @@ impl Animal {
             felling: None,
             gnawed: 0.0,
             until_fell: 0.0,
+            carries: None,
             // Birds don't all call at once.
             until_voice: if kind.flies() {
                 UNTIL_CALL * hash01(0xCA11, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32)
@@ -583,8 +650,8 @@ impl Animal {
 
     /// What it's like from afar.
     pub(crate) fn roamer(&self) -> Roamer {
-        let (pos, hibernating) = (self.pos.xz(), self.hibernating);
-        Roamer { kind: self.kind, pos, food: self.food, health: self.health, hibernating, life: self.life, near: None }
+        let Self { kind, food, health, hibernating, life, carries, .. } = *self;
+        Roamer { kind, pos: self.pos.xz(), food, health, hibernating, life, carries, near: None }
     }
 
     /// Whether predators hunt it. Those in burrows are safe.
@@ -1001,6 +1068,7 @@ impl Sim {
         let feared_by_small: Vec<_> = feared.iter().copied().chain(eagles).collect();
         let mothers: HashMap<_, _> =
             self.animals.living().filter(|a| a.life.id > 0).map(|a| (a.life.id, (a.pos, a.home))).collect();
+        let felling: Vec<_> = self.animals.living().filter_map(|a| a.felling).collect();
         let mut bitten = Vec::new();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
@@ -1011,6 +1079,7 @@ impl Sim {
             animal.mother_home = mother.and_then(|m| m.1);
             if animal.is_dead() {
                 animal.dead_for += TICK;
+                self.drop_log(animal);
                 // It slides to a stop.
                 animal.step(&self.world, Vec3::ZERO, false);
                 if animal.dead_for >= DYING && !animal.eaten {
@@ -1046,7 +1115,7 @@ impl Sim {
                 }
                 self.tick_bird(animal, &feared);
             } else if animal.kind.has_lodge() {
-                self.tick_beaver(animal, &feared);
+                self.tick_beaver(animal, &feared, &felling);
                 self.push_through_snow(animal);
             } else if animal.kind.swims() {
                 let bites = self.tick_fish(animal, &players, &fish, &for_pike);
@@ -1867,9 +1936,9 @@ impl Sim {
         let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);
         // Bears warn right away.
         let until_voice = if r.kind == Kind::Bear { 0.0 } else { until_voice };
-        let Roamer { kind, food, health, hibernating, life, .. } = *r;
-        let mut animal =
-            Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..Animal::at(kind, pos) };
+        let Roamer { kind, food, health, hibernating, life, carries, .. } = *r;
+        let new = Animal::at(kind, pos);
+        let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, carries, ..new };
         // Big ones don't fit everywhere.
         if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
             return false;

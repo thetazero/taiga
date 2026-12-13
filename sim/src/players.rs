@@ -159,6 +159,10 @@ impl Look {
         }
     }
 
+    pub fn thin(&mut self) {
+        self.hands.thin();
+    }
+
     /// Someone of whom no more than this is known.
     pub fn person(self) -> Person {
         let Self { id, player, hands, inventory, line, sleep, is_dead, won } = self;
