@@ -35,8 +35,9 @@ pub struct Seen {
     actions: u64,
     /// What `unheard` was done to.
     own: Option<Own>,
-    /// How far from where the player really is they are for now, to be drawn: see `show`.
-    shift: Vec3,
+    /// Where the player really is, and was a tick ago, while they're somewhere else to be drawn: see `show`. Adding to that
+    /// and taking it off again would round, which could put them over an edge that they're right at.
+    real: Option<(Vec3, Vec3)>,
 }
 
 /// What `Sim::foresee` can change.
@@ -79,17 +80,11 @@ impl Deref for Seen {
 
 impl Seen {
     pub fn new(seed: u32, load_radius: i32) -> Self {
-        Self {
-            sim: Sim::unknown(seed, load_radius),
-            unheard: VecDeque::new(),
-            actions: 0,
-            own: None,
-            shift: Vec3::ZERO,
-        }
+        Self { sim: Sim::unknown(seed, load_radius), unheard: VecDeque::new(), actions: 0, own: None, real: None }
     }
 
     pub fn learn(&mut self, news: News) {
-        self.move_by(-self.shift);
+        self.put_back();
         let before = (self.sim.moves, Motion::of(&self.sim.player), self.sim.player.previous_pos);
         if let Some(own) = self.own.take() {
             own.put_back(&mut self.sim);
@@ -115,7 +110,7 @@ impl Seen {
 
     /// Do as much of this as can be foreseen, until the server does it. Returns what to tell that.
     fn act(&mut self, mut action: Action) -> Action {
-        self.move_by(-self.shift);
+        self.put_back();
         if self.own.is_none() {
             self.own = Some(Own::of(&self.sim));
         }
@@ -140,17 +135,22 @@ impl Seen {
     /// Steps don't come at the same time as the news. Have the player be where they are this far from one step to the
     /// next, when everything else is `between` two ticks.
     fn show(&mut self, step: f32, between: f32) {
-        self.move_by(-self.shift);
+        self.put_back();
         if self.sim.walks() {
             let moved = self.sim.player.pos - self.sim.player.previous_pos;
-            self.move_by(moved * (step - between));
+            let by = moved * (step - between);
+            let player = &mut self.sim.player;
+            self.real = Some((player.pos, player.previous_pos));
+            player.pos += by;
+            player.previous_pos += by;
         }
     }
 
-    fn move_by(&mut self, by: Vec3) {
-        self.shift += by;
-        self.sim.player.pos += by;
-        self.sim.player.previous_pos += by;
+    /// Have the player be where they really are.
+    fn put_back(&mut self) {
+        if let Some((pos, previous_pos)) = self.real.take() {
+            (self.sim.player.pos, self.sim.player.previous_pos) = (pos, previous_pos);
+        }
     }
 }
 
@@ -856,7 +856,8 @@ mod tests {
         drawn: Vec<(f64, f32)>,
     }
 
-    const WALK: Input = Input { walk: glam::Vec2::Y, jump: false, run: false, dig: false, use_held: false };
+    const WALK: Input =
+        Input { walk: glam::Vec2::Y, jump: false, run: false, crouch: false, dig: false, use_held: false };
 
     impl Played {
         fn new(delay: f64) -> Self {
@@ -1250,6 +1251,45 @@ mod tests {
             assert_eq!(party.all[id as usize].client.world.at(p), Some(Block::Planks));
         }
         assert!(party.pos(0).distance(home) < 1.0);
+    }
+
+    /// Where the coordinates are far from 0, so that they round more.
+    #[test]
+    fn a_friend_who_crouches_stays_on_an_edge_and_is_seen_to() {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        let mut party = Party::new(sim);
+        party.join(1, 0.05, 0.01);
+        party.put(1, party.pos(0) + Vec3::new(3000.0, 0.0, 0.0));
+        party.play(2.0);
+        let end = party.pos(1).floor().as_ivec3() + IVec3::Y * 2;
+        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+            (-1..4).for_each(|y| party.server.sim.world.set(end + IVec3::new(x, y, z), Block::Air));
+        }
+        (0..3).for_each(|y| party.server.sim.world.set(end - IVec3::Y * y, Block::Planks));
+        party.play(0.5);
+        party.put(1, end.as_vec3() + Vec3::new(0.5, 1.01, 0.5));
+        party.play(0.5);
+        for yaw in [0.4, 2.0, 4.0] {
+            party.all[1].client.act(Action::Look { right: yaw, up: 0.0 });
+            party.all[1].input = Input { crouch: true, ..WALK };
+            party.play(3.0);
+            let friend = &party.all[1].client.player;
+            assert!(friend.crouched == 1.0 && friend.pos.y > end.y as f32 + 0.9, "{} on {end}", friend.pos);
+            assert!(party.pos(1).y > end.y as f32 + 0.9);
+            // Also once they stand up there.
+            party.all[1].input = Input::default();
+            party.play(0.5);
+            assert!(party.pos(1).y > end.y as f32 + 0.9);
+        }
+        party.all[1].input = Input { crouch: true, ..Input::default() };
+        party.put(1, party.pos(0) + Vec3::X * 2.0);
+        party.play(1.0);
+        let crouched = |party: &Party| party.all[0].client.others().next().unwrap().player.crouched;
+        assert_eq!(crouched(&party), 1.0);
+        party.all[1].input = Input::default();
+        party.play(1.0);
+        assert_eq!(crouched(&party), 0.0);
     }
 
     #[test]

@@ -667,8 +667,10 @@ impl App {
     }
 
     fn input(&self) -> Input {
+        // Also with something open over it, or they could still slip off an edge.
+        let crouch = self.modifiers.control_key() && !matches!(self.mode, hud::Screen::Menu(_));
         if !matches!(self.mode, hud::Screen::Playing) {
-            return Input::default();
+            return Input { crouch, ..Default::default() };
         }
         let axis = |negative, positive| {
             f32::from(u8::from(self.keys.contains(&positive))) - f32::from(u8::from(self.keys.contains(&negative)))
@@ -677,6 +679,7 @@ impl App {
             walk: Vec2::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyS, KeyCode::KeyW)),
             jump: self.keys.contains(&KeyCode::Space),
             run: self.keys.contains(&KeyCode::ShiftLeft),
+            crouch,
             dig: self.buttons.contains(&MouseButton::Left),
             use_held: self.buttons.contains(&MouseButton::Right),
         }

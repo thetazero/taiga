@@ -6,9 +6,13 @@ use serde::{Deserialize, Serialize};
 pub const WIDTH: f32 = 0.6;
 pub const HEIGHT: f32 = 1.8;
 pub const EYE_HEIGHT: f32 = 1.62;
+/// How much lower the eyes are while crouching, in blocks, and how many seconds it takes to get down there, or up.
+const CROUCHES: f32 = 0.35;
+const CROUCHING: f32 = 0.12;
 
 const WALK_SPEED: f32 = 4.5;
 const RUN_SPEED: f32 = 7.0;
+const CROUCH_SPEED: f32 = 1.5;
 const SWIM_SPEED: f32 = 1.5;
 /// How deep in water they have to be to swim, in blocks.
 const SWIMS: f32 = 0.4;
@@ -34,10 +38,19 @@ pub struct Input {
     pub walk: Vec2,
     pub jump: bool,
     pub run: bool,
+    /// Go slowly, and not over an edge.
+    pub crouch: bool,
     /// Dig what's looked at, or hit it. Held down until it's done.
     pub dig: bool,
     /// Use or place what's in hand. Held down to keep placing.
     pub use_held: bool,
+}
+
+impl Input {
+    /// Nobody runs crouched.
+    pub(crate) fn runs(&self) -> bool {
+        self.run && !self.crouch
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -60,6 +73,8 @@ pub struct Player {
     pub(crate) fell: f32,
     /// How far the eyes still have to rise after a step up, so that it's smooth.
     pub(crate) rise: f32,
+    /// How far down they are in a crouch, 0 to 1.
+    pub crouched: f32,
     /// Whether they sit in a boat, which moves them.
     pub seated: bool,
     /// Whether they stand in a boat, or jumped up from it.
@@ -81,6 +96,7 @@ impl Player {
             pull: 0.0,
             fell: 0.0,
             rise: 0.0,
+            crouched: 0.0,
             seated: false,
             aboard: false,
         }
@@ -106,7 +122,7 @@ impl Player {
 
     /// Where the eyes are, `t` (0 to 1) of the way from the last tick to this one.
     pub fn eye(&self, t: f32) -> Vec3 {
-        self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - self.rise)
+        self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched - self.rise)
     }
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
@@ -151,6 +167,9 @@ impl Player {
 
     pub fn tick(&mut self, world: &World, input: &Input) {
         self.previous_pos = self.pos;
+        let crouches = input.crouch && !self.seated && !self.in_water(world);
+        let step = TICK / CROUCHING;
+        self.crouched += (f32::from(u8::from(crouches)) - self.crouched).clamp(-step, step);
         if self.seated {
             return;
         }
@@ -163,7 +182,8 @@ impl Player {
         let direction = Vec3::new(walk.x * cos + walk.y * sin, 0.0, walk.x * sin - walk.y * cos);
         let speed = match () {
             _ if swimming => SWIM_SPEED,
-            _ if input.run => RUN_SPEED,
+            _ if crouches => CROUCH_SPEED,
+            _ if input.runs() => RUN_SPEED,
             _ => WALK_SPEED,
         };
         // Loose snow is slow going, until it's packed.
@@ -213,6 +233,9 @@ impl Player {
             let mut moved = self.free_distance(world, axis, wanted[axis]);
             if axis != 1 && moved != wanted[axis] && (self.on_ground || on_deck) {
                 moved = self.step_up(world, axis, wanted[axis], moved);
+            }
+            if axis != 1 && crouches && self.velocity.y <= 0.0 {
+                moved = self.up_to_edge(world, axis, moved);
             }
             self.pos[axis] += moved;
             // Too shallow to swim, or they only just fell in.
@@ -267,6 +290,30 @@ impl Player {
         self.pos[axis] = start[axis];
         self.rise += self.pos.y - start.y;
         further
+    }
+
+    /// Whether there's something under them, no farther down than they get without falling.
+    fn is_held(&self, world: &World) -> bool {
+        self.free_distance(world, 1, -STEP) > -STEP
+    }
+
+    /// How much of the way along an axis they get without going over an edge. If they're over one already, as in a fall,
+    /// or on a boat, which isn't in the world, that's all of it.
+    fn up_to_edge(&self, world: &World, axis: usize, distance: f32) -> f32 {
+        let is_held = |distance: f32| {
+            let mut there = self.clone();
+            there.pos[axis] += distance;
+            there.is_held(world)
+        };
+        if is_held(distance) || !is_held(0.0) {
+            return distance;
+        }
+        let (mut held, mut over) = (0.0, distance);
+        for _ in 0..8 {
+            let middle = (held + over) / 2.0;
+            *if is_held(middle) { &mut held } else { &mut over } = middle;
+        }
+        held
     }
 
     /// Snow that falls where the player stands lifts them.
