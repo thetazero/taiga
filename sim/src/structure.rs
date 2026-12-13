@@ -14,6 +14,7 @@ use crate::hash::HashMap;
 use crate::item::Item;
 use crate::player::{self, GRAVITY};
 use crate::players::chunks_from;
+use crate::slides::STICKS;
 use crate::snow::STEEPEST;
 use crate::vitals::CRUSHED;
 use crate::{Block, Sim, Sound, TICK, World};
@@ -449,7 +450,11 @@ impl<'a> Frame<'a> {
         // Snow lies on a step in the same cell.
         let on_top = run.top + i32::from(!self.at(run.cell(run.top)).has_step());
         let snow = self.world.snow_at(run.cell(on_top)).map_or(0.0, |(layers, _)| f32::from(layers) * LAYER);
-        self.cells(run).map(|(p, b)| b.weight() + self.stored(p)).sum::<f32>() + snow
+        // Of what's yet to slide, only as much counts as stays anywhere.
+        let has_slid = self.world.has_slid(ChunkPos::of_block(run.x, run.z));
+        let snow = if has_slid { snow } else { snow.min(STICKS as f32 * LAYER) };
+        let weight = |b: Block| if b == Block::Snow && !has_slid { 0.0 } else { b.weight() };
+        self.cells(run).map(|(p, b)| weight(b) + self.stored(p)).sum::<f32>() + snow
     }
 
     /// The weight of what's in a crate or on a rack.
@@ -526,7 +531,7 @@ impl<'a> Frame<'a> {
         for (i, run) in self.runs.iter().enumerate().filter(|(_, r)| near(r)) {
             if run.reach.is_infinite() {
                 failing.floating.extend(self.cells(run).map(|(p, _)| p));
-            } else if run.stress > failing.stress && self.world.has_slid(ChunkPos::of_block(run.x, run.z)) {
+            } else if run.stress > failing.stress {
                 failing.stress = run.stress;
                 worst = Some(i);
             }

@@ -13,7 +13,7 @@ use crate::{Block, World};
 use glam::IVec3;
 
 /// How many layers stay where it's steep.
-const STICKS: i32 = 2;
+pub(crate) const STICKS: i32 = 2;
 /// A slope is steep if it goes down by this many layers within 2 blocks. So a step of one block isn't.
 const STEEP: i32 = 12;
 
