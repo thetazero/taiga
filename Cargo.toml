@@ -16,7 +16,7 @@ wgpu = "30"
 winit = "0.30"
 font8x8 = "0.3.1"
 cpal = "0.18"
-# Huge pages take 150 MB more, and frames have to wait while the system moves memory to make room for them.
+# Huge pages take some 80 MB more, and frames have to wait while the system moves memory to make room for them.
 mimalloc = { version = "0.1.52", features = ["no_thp"] }
 
 # A debug build should still be playable.
