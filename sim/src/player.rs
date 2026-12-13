@@ -309,6 +309,11 @@ impl Player {
     pub fn is_stuck(&self, world: &World) -> bool {
         !self.touched(world).is_empty()
     }
+
+    /// The same, but for snow, which they climb out of by themselves, and for what isn't loaded.
+    pub(crate) fn is_walled_in(&self, world: &World) -> bool {
+        self.touched(world).into_iter().any(|p| world.at(p).is_some() && world.snow_at(p).is_none())
+    }
 }
 
 #[cfg(test)]
