@@ -155,7 +155,7 @@ impl Player {
             return;
         }
         self.rise *= (-14.0 * TICK).exp();
-        self.climb_out_of_snow(world);
+        self.climb_out(world);
         let swimming = self.in_water(world);
 
         let (sin, cos) = self.yaw.sin_cos();
@@ -269,14 +269,15 @@ impl Player {
         further
     }
 
-    /// Snow that falls where the player stands lifts them.
-    fn climb_out_of_snow(&mut self, world: &World) {
-        let snowed_in = |at: &IVec3| world.snow_at(*at).is_some();
-        if !self.touched(world).iter().any(snowed_in) {
+    /// Snow that falls where the player stands lifts them. So do stairs that became a corner there, or push them down
+    /// if they're upside down.
+    fn climb_out(&mut self, world: &World) {
+        let gives_way = |at: &IVec3| world.snow_at(*at).is_some() || world.steps(*at).is_some();
+        if !self.touched(world).iter().any(gives_way) {
             return;
         }
         let start = self.pos.y;
-        for i in 1..=16 {
+        for i in (1..=16).chain((-4..=0).rev()) {
             self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
             if !self.is_stuck(world) {
                 self.rise += self.pos.y - start;
