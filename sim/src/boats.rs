@@ -1166,6 +1166,8 @@ impl Sim {
                 self.boats[i].rowers.push((id, (s, n)));
                 self.boats[i].dragged = None;
                 self.player.seated = true;
+                // They looked down at the seat.
+                (self.player.yaw, self.player.pitch) = (self.boats[i].yaw, 0.0);
             }
             return;
         }
