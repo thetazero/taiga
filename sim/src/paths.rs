@@ -297,7 +297,11 @@ impl<'a> Ground<'a> {
         to: (IVec3, f32, &'b Column),
     ) -> impl Iterator<Item = IVec3> + use<'b> {
         let top = (from.1.max(to.1) + self.gait.tall - 0.02).ceil() as i32;
-        let above = if to.1 > from.1 + STEP { from.0.y + 1..top } else { 0..0 };
+        // It gets on top of loose snow before it presses that down.
+        let loose = if self.gait.presses { self.world.snow_at(to.0).filter(|s| !s.1) } else { None };
+        let highest = to.1 + loose.map_or(0.0, |s| f32::from(s.0) / 8.0);
+        let over = (from.1.max(highest) + self.gait.tall - 0.02).ceil() as i32;
+        let above = if highest > from.1 + STEP { from.0.y + 1..over } else { 0..0 };
         let there = to.0.y + i32::from(to.2.filled(to.0.y) < 1.0)..top;
         let above = above.filter(move |y| from.2.filled(*y) > 0.0).map(move |y| from.0.with_y(y));
         above.chain(there.filter(move |y| to.2.filled(*y) > 0.0).map(move |y| to.0.with_y(y)))
