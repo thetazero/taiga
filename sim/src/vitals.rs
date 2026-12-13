@@ -16,18 +16,21 @@ const BODY_HEAT: f32 = HEAT_LOSS * (BODY - COMFORTABLE);
 pub(crate) const FROZE: &str = "You froze to death.";
 pub(crate) const BURNED: &str = "You burned to death.";
 pub(crate) const CHOKED: &str = "You choked on smoke.";
+pub(crate) const SUFFOCATED: &str = "You suffocated.";
 pub(crate) const FELL: &str = "You fell to your death.";
 pub(crate) const CRUSHED: &str = "You were crushed.";
 pub(crate) const STARVED: &str = "You starved.";
 
 /// What the player died of, from a save or a server. If it's no longer in the game, they froze.
 pub(crate) fn death_named(death: &str) -> &'static str {
-    let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR, STUNG];
+    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR, STUNG];
     deaths.into_iter().find(|d| *d == death).unwrap_or(FROZE)
 }
 
 /// How much health standing in a fire takes, per second.
 const BURNING_HURTS: f32 = 10.0;
+/// The same for having one's head in a block.
+const SUFFOCATING_HURTS: f32 = 10.0;
 /// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
 const SAFE_FALL: f32 = 4.0;
 const FALL_HURTS: f32 = 7.0;
@@ -62,7 +65,14 @@ pub fn warming(felt: f32, lost: f32) -> f32 {
 
 impl Vitals {
     /// `warming` is how fast warmth changes, per second, and `exertion` is how much food moving takes, compared to just living. Returns what the player died of, if they did.
-    pub(crate) fn tick(&mut self, warming: f32, burning: bool, smoke: bool, exertion: f32) -> Option<&'static str> {
+    pub(crate) fn tick(
+        &mut self,
+        warming: f32,
+        burning: bool,
+        smoke: bool,
+        smothered: bool,
+        exertion: f32,
+    ) -> Option<&'static str> {
         self.warmth = (self.warmth + warming * TICK).clamp(0.0, 100.0);
         // Moving and being cold take energy.
         let effort = 1.0 + exertion + 0.5 * f32::from(u8::from(self.warmth < 50.0));
@@ -70,6 +80,7 @@ impl Vitals {
 
         let harms = [
             (burning, BURNING_HURTS, BURNED),
+            (smothered, SUFFOCATING_HURTS, SUFFOCATED),
             (self.warmth <= 0.0, 1.5, FROZE),
             (smoke, 2.0, CHOKED),
             (self.food <= 0.0, 0.4, STARVED),

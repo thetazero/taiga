@@ -69,27 +69,25 @@ impl Sim {
         self.inventory.flame()
     }
 
-    /// Put a torch on what's looked at.
-    pub(crate) fn place_torch(&mut self, item: Item, target: Target) {
+    /// Put a torch on what's looked at. Returns what it is there, and where.
+    pub(crate) fn put_torch(&mut self, item: Item, target: Target) -> Option<(IVec3, Block)> {
         let target = self.place_at(target);
         let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
-            return;
+            return None;
         }
         // On the ground, if not on what's looked at.
         let on = [target.pos - pos, IVec3::NEG_Y]
             .into_iter()
             .find(|&on| on != IVec3::ZERO && self.world.holds_torch(pos, on));
         let lit = item == LIT_TORCH;
-        if let Some(block) = on.and_then(|on| Torch { lit, on }.block())
-            && let Some(uses) = self.inventory.take_used(item)
-        {
-            self.world.set(pos, block);
-            self.torches.insert(pos, Placed { left: (TORCH_LASTS - uses) as f32, lit });
-            self.block_noise(Sound::Place, block, pos);
-        }
+        let block = on.and_then(|on| Torch { lit, on }.block())?;
+        let uses = self.inventory.take_used(item)?;
+        self.world.set(pos, block);
+        self.torches.insert(pos, Placed { left: (TORCH_LASTS - uses) as f32, lit });
+        Some((pos, block))
     }
 
     /// Light the torch in a slot at a block, or the block with it. Returns whether they go together.

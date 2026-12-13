@@ -166,7 +166,10 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
         let cells = around.flat_map(|(x, z)| (-9..0).map(move |y| IVec3::new(x, y, z)));
         let branches = cells.filter(|&d| at(l.middle + d) == Block::Branches).count();
         assert_eq!(branches, l.pile.ceil() as usize);
-        assert!(sim.falling_blocks.is_empty() && sim.creaks.is_empty());
+        // It holds. Elsewhere, a branch may break under its snow.
+        let near = |p: Vec3| p.distance(l.middle.as_vec3()) < 20.0;
+        assert!(sim.falling_blocks.iter().all(|f| f.block.is_leaves() && !near(f.pos)), "{day}");
+        assert!(!sim.creaks.iter().any(|c| near(c.at.as_vec3())), "{day}");
 
         let loaded = common::load(&sim.save(), 5).unwrap();
         let again = &loaded.animals.ecology.lodges.all[i];
