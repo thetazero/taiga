@@ -183,7 +183,7 @@ const MAX_PENDING: usize = 24;
 
 /// Whether it's flat around a column, without trees, and most of it is grass.
 fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
-    let is_grass = |dx: i32, dz: i32| land.top(x + dx, z + dz).1 == Block::Grass;
+    let is_grass = |dx: i32, dz: i32| land.top(x + dx, z + dz).1.is_grassy();
     let around = (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx * 5, dz * 5)));
     let y = land.ground(x, z);
     let flat = (-4..=4).all(|dx| (-4..=4).all(|dz| (land.ground(x + dx, z + dz) - y).abs() <= 1));

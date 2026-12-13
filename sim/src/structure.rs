@@ -70,6 +70,7 @@ impl Block {
             ClayBricks => (1.8, 40.0),
             RockSalt => (2.2, 60.0),
             Gravel => (1.8, 5.0),
+            Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay | Cast => (1.6, 15.0),
             Planks => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
@@ -116,8 +117,8 @@ impl Block {
     fn rubble(self) -> Option<Self> {
         use Block::*;
         match self {
-            Grass | Needles | Moss | Lichen | Soil => Some(Dirt),
-            Dirt | Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
+            _ if self.earth().is_some() => self.earth(),
+            Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
             _ if self.is_spring() || self.is_ore() => Some(self),
             _ => None,
         }

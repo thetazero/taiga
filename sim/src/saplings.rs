@@ -75,7 +75,7 @@ impl Block {
     /// Whether trees and bushes grow on it.
     fn is_soil(self) -> bool {
         use Block::*;
-        matches!(self, Grass | Dirt | Needles | Moss | Lichen | BogMoss | Peat | Soil)
+        self.earth().is_some() || matches!(self, BogMoss | Peat)
     }
 
     /// Whether there may be roots in it, under soil.
