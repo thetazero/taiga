@@ -421,3 +421,24 @@ fn moss_spreads_where_there_is_no_grass() {
     run(&mut sim, 300);
     assert_eq!(sim.world.at(middle), Some(Block::Moss));
 }
+
+#[test]
+fn each_earth_is_only_covered_by_what_grows_on_it() {
+    let mut sim = start();
+    let middle = lawn(&sim, 5);
+    let all = bare(&mut sim, middle, 4);
+    // Beside plain grass all around, and with a bit of what belongs there in the middle.
+    for (earth, cover) in [(Block::DarkEarth, Block::LushGrass), (Block::Sand, Block::SandyLichen)] {
+        all.iter().for_each(|&p| sim.world.set(p, earth));
+        age(&mut sim, 10.0);
+        run(&mut sim, 300);
+        assert!(all.iter().all(|&p| sim.world.at(p) == Some(earth)), "grass spread onto {earth:?}");
+        sim.world.set(middle, cover);
+        while all.iter().any(|&p| sim.world.at(p) == Some(earth)) {
+            age(&mut sim, 1.0);
+            run(&mut sim, 300);
+            assert!(sim.world.grass_age < 100.0 * STAGE, "{cover:?} doesn't spread");
+        }
+        assert!(all.iter().all(|&p| sim.world.at(p) == Some(cover)));
+    }
+}

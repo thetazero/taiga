@@ -208,7 +208,7 @@ impl World {
         let blooms = |&(x, z): &(i32, i32)| {
             crate::grass::grows(seed, x, z)
                 && flower(seed, x, z).is_some()
-                && self.ground(x, z).is_some_and(|y| self.block(x, y, z) == Some(Block::Grass))
+                && self.ground(x, z).is_some_and(|y| self.block(x, y, z).is_some_and(Block::is_grassy))
         };
         columns.filter(blooms).take(FEW).count() == FEW
     }
