@@ -1311,8 +1311,16 @@ mod tests {
 
         // The host goes, so they can't stay.
         host.leave().unwrap();
-        play(&mut [&mut a, &mut b], Input::default(), &|all| all.iter().all(|c| c.is_lost()));
+        play(&mut [&mut host, &mut a, &mut b], Input::default(), &|all| all[1..].iter().all(|c| c.is_lost()));
         let at = a.player.pos;
+        // The menu still shows the one that was left.
+        a.leave().unwrap();
+        for _ in 0..30 {
+            for client in [&mut host, &mut a] {
+                client.frame(Input::default(), true, TICK, |_| ());
+            }
+            std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
+        }
         drop((host, a, b));
         assert!(Client::join("127.0.0.1", PlayerId(11)).is_err());
         let mut host = Client::start(Start::Load(file), 2, UNNAMED).unwrap();
