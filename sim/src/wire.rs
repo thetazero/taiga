@@ -24,14 +24,14 @@ pub(crate) mod array {
 pub(crate) mod death {
     use super::*;
 
-    type Death = Option<Option<&'static str>>;
+    type Death = Option<(Option<&'static str>,)>;
 
     pub fn serialize<S: Serializer>(death: &Death, to: S) -> Result<S::Ok, S::Error> {
         death.serialize(to)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Death, D::Error> {
-        let death = Option::<Option<String>>::deserialize(from)?;
-        Ok(death.map(|death| death.map(|death| vitals::death_named(&death))))
+        let death = Option::<(Option<String>,)>::deserialize(from)?;
+        Ok(death.map(|(death,)| (death.map(|death| vitals::death_named(&death)),)))
     }
 }

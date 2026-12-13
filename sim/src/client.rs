@@ -554,6 +554,61 @@ mod tests {
     }
 
     #[test]
+    fn a_chest_that_was_closed_stays_closed() {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        let chest = sim.player.pos.floor().as_ivec3() - IVec3::Z * 2;
+        for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (0..3).map(move |z| (x, y, z)))) {
+            sim.world.set(chest + IVec3::new(x, y, z), Block::Air);
+        }
+        sim.world.set(chest, Block::Chest);
+        let to = (chest.as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
+        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+        let mut test = Test::new(sim);
+        test.tick(Input::default());
+        let open = |test: &Test| [&test.server.sim, &test.seen.sim, &test.far.sim].map(|sim| sim.open_chest);
+        for _ in 0..3 {
+            test.tick(Input { use_held: true, ..Input::default() });
+            assert_eq!(open(&test), [Some(chest); 3]);
+            test.tick(Input::default());
+            test.act(Action::CloseInventory);
+            for _ in 0..5 {
+                test.tick(Input::default());
+                assert_eq!(open(&test), [None; 3]);
+            }
+        }
+    }
+
+    #[test]
+    fn players_get_up_after_sleeping_or_dying() {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        while !sim.is_night() {
+            sim.time += 60.0;
+        }
+        let foot = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+        for (p, is_head) in [(foot, false), (foot + IVec3::X, true)] {
+            sim.world.set(p, Block::of_bed(is_head, IVec3::X));
+        }
+        let mut test = Test::new(sim);
+        test.tick(Input::default());
+        test.server.sim.go_to_sleep(foot);
+        let walks = |test: &Test| [&test.server.sim, &test.seen.sim, &test.far.sim].map(|sim| sim.walks());
+        (0..5).for_each(|_| test.tick(Input::default()));
+        assert_eq!(walks(&test), [false; 3]);
+        test.tick(Input { jump: true, ..Input::default() });
+        test.tick(Input::default());
+        assert_eq!(walks(&test), [true; 3]);
+
+        test.server.sim.vitals.health = 0.0;
+        test.tick(Input::default());
+        assert_eq!(walks(&test), [false; 3]);
+        test.act(Action::Respawn);
+        test.tick(Input::default());
+        assert_eq!(walks(&test), [true; 3]);
+    }
+
+    #[test]
     fn actions_that_no_longer_make_sense_do_nothing() {
         let mut sim = made::sim(1, 1);
         sim.inventory.add(Item::Stick, 7);
