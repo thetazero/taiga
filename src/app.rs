@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 use taiga_sim::news::{Answer, Question};
+use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::worlds;
 use taiga_sim::{Action, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Sim, UNNAMED};
@@ -28,6 +29,10 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// Radians per unit of mouse movement, unless it's set to more or less.
 const MOUSE_SENSITIVITY: f32 = 0.0022;
+/// How fast spectators fly at first and at least, in blocks a second, and how much faster with each step of the wheel.
+const FLIGHT: f32 = 25.0;
+const SLOWEST_FLIGHT: f32 = 2.0;
+const FASTER: f32 = 1.25;
 
 /// How many pixels a touchpad scrolls for one step.
 const SCROLL_STEP: f32 = 40.0;
@@ -95,6 +100,8 @@ struct App {
     mouse_captured: bool,
     /// How far the mouse wheel has turned since the last whole step.
     scrolled: f32,
+    /// How fast the player flies when they only look around, in blocks a second.
+    flies: f32,
     last_frame: Instant,
 }
 
@@ -205,6 +212,7 @@ impl App {
             modifiers: ModifiersState::empty(),
             mouse_captured: false,
             scrolled: 0.0,
+            flies: FLIGHT,
             mode: hud::Screen::Menu(Menu::new(Page::Main, settings)),
             book: Book::default(),
             cursor: Vec2::ZERO,
@@ -502,6 +510,9 @@ impl App {
                 // There's another world under the cursor now.
                 self.point();
             }
+            hud::Screen::Playing if self.client.player.is_spectating() => {
+                self.flies = (self.flies * FASTER.powi(-by)).clamp(SLOWEST_FLIGHT, FASTEST_FLIGHT);
+            }
             hud::Screen::Playing => self.client.act(Action::Move(Move::Scroll(by))),
         }
     }
@@ -692,6 +703,7 @@ impl App {
             crouch,
             dig: self.buttons.contains(&MouseButton::Left),
             use_held: self.buttons.contains(&MouseButton::Right),
+            flies: if self.client.player.is_spectating() { self.flies } else { 0.0 },
         }
     }
 
@@ -735,9 +747,9 @@ impl App {
         }
         if let Some(screen) = &mut self.screen {
             if let hud::Screen::Map(map) = &mut self.mode {
-                screen.renderer.update_map(map, self.client.time);
+                screen.renderer.update_map(map, &self.client);
             } else if self.is_playing {
-                screen.renderer.prepare_map(self.client.player.pos, self.client.time);
+                screen.renderer.prepare_map(&self.client);
             }
             screen.draw(&mut self.client, &mut self.mode, &mut self.audio);
             screen.window.request_redraw();
@@ -805,6 +817,7 @@ impl App {
         ];
         let open = matches!(self.mode, hud::Screen::Inventory(_));
         let on_map = matches!(self.mode, hud::Screen::Map(_));
+        let spectates = self.client.player.is_spectating();
         let can_open = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
         match key {
             KeyCode::Escape | KeyCode::KeyM if on_map => self.play(),
@@ -836,6 +849,9 @@ impl App {
                     renderer.flow.on = on;
                 }
             }
+            KeyCode::KeyV if can_open => self.client.act(Action::Spectate),
+            // The body is elsewhere.
+            KeyCode::KeyE | KeyCode::KeyF | KeyCode::KeyQ if spectates => {}
             KeyCode::KeyE if can_open => self.open_inventory(),
             KeyCode::KeyF => self.swap_hands(),
             KeyCode::KeyQ => self.throw(),

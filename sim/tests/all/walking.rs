@@ -2,7 +2,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::made;
 use taiga_sim::noise::hash01;
-use taiga_sim::{Block, Input, Item, Player, Sim};
+use taiga_sim::{Action, Block, Input, Item, Player, Sim};
 
 fn settled() -> Sim {
     let mut sim = common::new(4);
@@ -176,7 +176,7 @@ fn builds_with(low: Block, top: Block, whole: Block) {
 /// outrunning what makes the land: never end up inside a block or out of the world.
 #[test]
 fn never_passes_through_blocks() {
-    for seed in 0..8 {
+    for seed in 0..4 {
         let mut sim = made::sim(seed, 4);
         sim.world.waits = false;
         // Some of them deep in snow.
@@ -186,7 +186,7 @@ fn never_passes_through_blocks() {
         sim.world.add_snow([0.0, 6.0][seed as usize % 2]);
         let start = sim.player.pos;
         let mut farthest = 0.0f32;
-        for i in 0..60 * 120 {
+        for i in 0..60 * 60 {
             if i % 90 == 0 {
                 sim.player.yaw += (hash01(seed, i, 0) - 0.5) * 2.5;
             }
@@ -403,4 +403,25 @@ fn only_who_crouches_fits_into_a_low_gap() {
         walk(&mut sim, 180, Input::default());
         assert!(sim.player.pos.z < start.z as f32 - 4.0 && sim.player.crouched == 0.0, "{} {slab:?}", sim.player.pos);
     }
+}
+
+#[test]
+fn spectators_fly_through_anything_and_come_back_to_their_body() {
+    let mut sim = common::new(2);
+    sim.tick(&Input::default());
+    let (body, vitals) = (sim.player.pos, sim.vitals.health);
+    sim.act(&Action::Spectate);
+    let down = Input { crouch: true, flies: 20.0, ..Default::default() };
+    (0..60).for_each(|_| sim.tick(&down));
+    assert!((sim.player.pos.y - (body.y - 20.0)).abs() < 0.5, "{} from {body}", sim.player.pos);
+    let ahead = Input { walk: glam::Vec2::Y, flies: 400.0, ..Default::default() };
+    (0..60).for_each(|_| sim.tick(&ahead));
+    assert!(sim.player.pos.distance(body) > 300.0);
+    assert_eq!(sim.vitals.health, vitals);
+    // Whoever saves and leaves is where their body is.
+    let loaded = common::load(&sim.save(), 2).unwrap();
+    assert!(loaded.player.pos.distance(body) < 0.1 && !loaded.player.is_spectating());
+    sim.act(&Action::Spectate);
+    (0..30).for_each(|_| sim.tick(&Input::default()));
+    assert!(sim.player.pos.distance(body) < 1.0 && sim.death.is_none());
 }

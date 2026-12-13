@@ -233,8 +233,12 @@ impl Crop {
             return;
         }
         self.indoors = room.is_some();
-        // It's as warm as the soil.
-        if heat.temperature(world, weather, p - IVec3::Y) < FREEZING {
+        self.grow(heat.temperature(world, weather, p - IVec3::Y), dt);
+    }
+
+    /// Grow or freeze for a while. It's as warm as the soil.
+    fn grow(&mut self, soil: f32, dt: f32) {
+        if soil < FREEZING {
             self.chill += dt;
             if self.chill >= FREEZES && matches!(self.sown, Sown::Bush(_)) {
                 // It starts over.
@@ -357,5 +361,57 @@ impl Sim {
         let edible =
             |p: &IVec3| self.world.at(*p).is_some_and(|b| (b.is_crop() && !b.is_frozen_crop()) || b.is_ripe_bush());
         self.crops.keys().copied().filter(move |p| distance(p) < within && edible(p))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn crop(sown: Sown, lit: bool) -> Crop {
+        Crop { sown, lit, ..Crop::default() }
+    }
+
+    #[test]
+    fn crops_ripen_in_daylight() {
+        for sown in Sown::FIELD {
+            let mut crop = crop(sown, true);
+            let mut seen = vec![crop.block()];
+            for _ in 0..10 {
+                crop.grow(5.0, sown.ripens() / 10.0 + 0.1);
+                seen.push(crop.block());
+            }
+            seen.dedup();
+            assert_eq!(seen, [0, 1, 2, 3].map(|stage| sown.stage(stage)));
+        }
+        let mut dark = crop(Sown::Barley, false);
+        dark.grow(5.0, Sown::Barley.ripens());
+        assert_eq!((dark.growth, dark.block()), (0.0, Block::Barley1));
+    }
+
+    #[test]
+    fn crops_freeze_for_good_once_it_is_cold_for_long() {
+        let mut crop = crop(Sown::Barley, true);
+        crop.grow(-1.0, FREEZES * 0.9);
+        assert_eq!((crop.block(), crop.growth), (Block::Barley1, 0.0));
+        // It thaws.
+        crop.grow(1.0, FREEZES);
+        assert_eq!((crop.chill, crop.growth), (0.0, FREEZES));
+        crop.grow(-1.0, FREEZES);
+        assert_eq!(crop.block(), Block::FrozenBarley);
+        crop.grow(1.0, FREEZES * 9.0);
+        assert_eq!((crop.block(), crop.growth), (Block::FrozenBarley, FREEZES));
+    }
+
+    #[test]
+    fn bushes_only_lose_their_berries_to_frost() {
+        let sown = Sown::Bush(Berry::Raspberry);
+        let mut bush = crop(sown, true);
+        bush.grow(5.0, sown.ripens());
+        assert!(bush.block().is_ripe_bush());
+        bush.grow(-1.0, FREEZES);
+        assert_eq!((bush.block(), bush.growth), (Berry::Raspberry.bush(false), 0.0));
+        bush.grow(5.0, sown.ripens());
+        assert!(bush.block().is_ripe_bush());
     }
 }

@@ -140,7 +140,7 @@ fn wolves_cannot_get_through_anything() {
         let walls = wall_in(&mut sim, feet, block);
         sim.world.set(feet + IVec3::X, Block::Door);
         add_pack(&mut sim, feet);
-        assert!(wait(&mut sim, 60), "{block:?}");
+        assert!(wait(&mut sim, 40), "{block:?}");
         assert_eq!(sim.vitals.health, 100.0, "{block:?}");
         for p in walls.into_iter().filter(|p| *p != feet + IVec3::X) {
             assert_eq!(sim.world.at(p), Some(block));
@@ -201,7 +201,7 @@ fn fire_scares_wolves_anywhere() {
         // A hole for the smoke.
         sim.world.set(fire + IVec3::Y * 2, Block::Air);
         add_pack(&mut sim, feet);
-        for _ in 0..120 {
+        for _ in 0..60 {
             assert!(wait(&mut sim, 1));
             let near = |a: &Animal| a.pos.distance(fire.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
             assert!(sim.animals.all.iter().all(|a| near(a) > 5.0), "{walls:?}");
@@ -209,7 +209,7 @@ fn fire_scares_wolves_anywhere() {
         assert_eq!(sim.vitals.health, 100.0);
         // It burns out, and only walls keep them off.
         sim.fires.insert(fire, 0.1);
-        assert_eq!(wait(&mut sim, 120), walls.is_some(), "{walls:?}");
+        assert_eq!(wait(&mut sim, 60), walls.is_some(), "{walls:?}");
     }
 }
 

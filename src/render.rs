@@ -5,7 +5,6 @@ use crate::boats;
 use crate::cold::Cold;
 use crate::cover::{self, Cover};
 use crate::far::{self, Far};
-use crate::flakes;
 use crate::flames;
 use crate::flow::{self, Flow};
 use crate::friends;
@@ -15,7 +14,7 @@ use crate::light::{self, Lights};
 use crate::map::{self, Cartographer};
 use crate::menu::Menu;
 use crate::mesh::{Mesh, Neighborhood, Vertex};
-use crate::rain;
+use crate::precipitation::{self, Precipitation};
 use crate::settings::Settings;
 use crate::shelter::Shelter;
 use crate::sky::{self, Sky};
@@ -27,7 +26,7 @@ use crate::thermal::{self, Thermal};
 use crate::walker;
 use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
-use glam::{IVec3, Mat4, Vec3, Vec4};
+use glam::{IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
@@ -53,6 +52,13 @@ const STORM_DARKENS: f32 = 0.2;
 const SEVERITY_DARKENS: f32 = 0.2;
 /// How much more the snow of a mild storm hides in the strongest. The shader knows this too.
 const SEVERITY_VEIL: f32 = 4.0;
+/// How much the snow of a block of air hides, and that of the strongest storm besides. The shader knows these too.
+const SNOW_HIDES: f32 = 0.009;
+const STORM_HIDES: f32 = 0.14;
+/// How much of those it takes for nothing to be seen anymore: a bit more than what the shader calls hidden.
+const HIDDEN: f32 = 5.5;
+/// How many places between the eye and another tell how much is hidden on the way there.
+const WEATHER_STEPS: usize = 8;
 /// How much of what snow would hide, rain does.
 const RAIN_VEIL: f32 = 0.4;
 /// Seconds until the ripples on water repeat. The shader knows this too.
@@ -119,10 +125,8 @@ pub struct Camera {
     pub gusts: [[f32; 4]; 5],
     /// Doors that the wind has swung.
     pub doors: Vec<Leaf>,
-    /// The snow in the air.
-    pub flakes: Vec<Vertex>,
+    pub precipitation: Precipitation,
     pub flames: Vec<Vertex>,
-    pub rain: Vec<Vertex>,
     pub smoke: Vec<Vertex>,
     /// How thick smoke is where the eye is, 0 to 1, and how much firelight there is.
     pub in_smoke: f32,
@@ -174,10 +178,8 @@ impl Camera {
             wind: here.wind,
             gusts: wind::waves(sim.time + f64::from(t * TICK)),
             doors: sim.swung_doors(t),
-            // Seen from below, they'd be as clear as if there were no water in between.
-            flakes: if underwater { Vec::new() } else { flakes::paint(sim, lights, eye, t) },
+            precipitation: Precipitation::around(sim, lights, eye, sim.time + f64::from(t * TICK), underwater),
             flames: flames::paint(sim, eye, wider, t),
-            rain: if underwater { Vec::new() } else { rain::paint(sim, lights, eye, t) },
             smoke: smoke::paint(sim, lights, eye, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
@@ -205,6 +207,18 @@ impl Camera {
         }
     }
 
+    /// Whether snow or rain hides all of what's in a box.
+    fn is_hidden(&self, (min, max): (Vec3, Vec3)) -> bool {
+        // Not from the dark, where things show however much it snows outside: see `add_fog` in the shader.
+        if self.outdoors < 0.5 || self.underwater || self.eye.y > climate::CLOUDS.start {
+            return false;
+        }
+        // There's none on the way through what's indoors.
+        let indoors = (self.shelter.to - self.shelter.from).as_vec3().length();
+        let nearest = self.eye.clamp(min, max);
+        self.weather.hides(nearest, (nearest - self.eye).with_y(0.0).length() - indoors)
+    }
+
     /// From the world to the screen.
     fn view(&self, field_of_view: f32, aspect: f32) -> View {
         // Depth is 1 up close and 0 infinitely far, which keeps it precise in the distance.
@@ -229,8 +243,10 @@ pub struct WeatherMap {
     corner: Vec3,
     /// How far clouds have drifted, in blocks.
     drift: f32,
-    /// How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1.
-    places: [[[u8; 4]; WEATHER_SIZE]; WEATHER_SIZE],
+    /// How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1. The
+    /// second and third are the average from the eye to there, so that the shader needs only one place to know how much is
+    /// hidden on the way to it.
+    places: [[Vec4; WEATHER_SIZE]; WEATHER_SIZE],
 }
 
 impl WeatherMap {
@@ -242,11 +258,34 @@ impl WeatherMap {
             let there = weather.at(climate::under_clouds(p.with_y(eye.y)));
             let dark = smoothstep(0.0, 1.0, there.precipitation);
             let storm = (there.storm + (SEVERITY_VEIL - 1.0) * there.severity) / SEVERITY_VEIL;
-            [there.clouds, veil(&there), storm, dark].map(|v| (v * 255.0).round() as u8)
+            Vec4::new(there.clouds, veil(&there), storm, dark)
         };
-        let places = std::array::from_fn(|z| std::array::from_fn(|x| at(x, z)));
+        let there: [[Vec4; WEATHER_SIZE]; WEATHER_SIZE] = std::array::from_fn(|z| std::array::from_fn(|x| at(x, z)));
+        let from = (eye - corner).xz() / WEATHER_SPACING;
+        let averaged = |x: usize, z: usize| {
+            let way = Vec2::new(x as f32, z as f32) - from;
+            let steps = (0..WEATHER_STEPS).map(|i| (i as f32 + 0.5) / WEATHER_STEPS as f32);
+            let average = steps.map(|part| between(&there, from + way * part)).sum::<Vec4>() / WEATHER_STEPS as f32;
+            Vec4::new(there[z][x].x, average.y, average.z, there[z][x].w)
+        };
+        let places = std::array::from_fn(|z| std::array::from_fn(|x| averaged(x, z)));
         Self { corner, drift: (time * climate::DRIFT) as f32, places }
     }
+
+    /// Whether snow or rain hides everything that's this far away or farther, in the direction of a place. The shader works
+    /// it out the same way, see `snow_veil`.
+    fn hides(&self, place: Vec3, distance: f32) -> bool {
+        let there = between(&self.places, (place - self.corner).xz() / WEATHER_SPACING);
+        (there.y * SNOW_HIDES + there.z * STORM_HIDES) * distance > HIDDEN
+    }
+}
+
+/// What it's like between four places, as the shader does it.
+fn between(places: &[[Vec4; WEATHER_SIZE]; WEATHER_SIZE], at: Vec2) -> Vec4 {
+    let at = at.clamp(Vec2::ZERO, Vec2::splat(WEATHER_SIZE as f32 - 1.001));
+    let (x, z, part) = (at.x as usize, at.y as usize, at.fract());
+    let row = |z: usize| places[z][x].lerp(places[z][x + 1], part.x);
+    row(z).lerp(row(z + 1), part.y)
 }
 
 struct View {
@@ -309,6 +348,10 @@ struct Globals {
     /// Doors that the wind has swung: their lower cell and how many cells high they are, then where their hinges are,
     /// along x and z, and how far they're turned.
     doors: [[Vec4; 2]; DOORS],
+    /// As in `Precipitation`.
+    fallen: [[Vec4; 4]; 5],
+    falls: [Vec4; 5],
+    ground_corner: Vec4,
     /// Where `sheltered` starts, and from where up to where, from there, there's something in it.
     shelter_corner: Vec4,
     shelter_from: Vec4,
@@ -360,6 +403,7 @@ pub struct Renderer {
     depth: wgpu::TextureView,
     globals: wgpu::Buffer,
     weather: wgpu::Texture,
+    ground: wgpu::Texture,
     cover_texture: wgpu::Texture,
     cover_corner: [f32; 2],
     thermal_texture: wgpu::Texture,
@@ -413,12 +457,13 @@ impl Renderer {
         });
         let layout = bind_group_layout(&device);
         let weather = map_texture(&device, WEATHER_SIZE, WEATHER_SIZE);
+        let ground = map_texture(&device, precipitation::GROUND, precipitation::GROUND);
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
         let thermal_texture = thermal::texture(&device);
         let stress_texture = stress::texture(&device);
         let flow_texture = map_texture(&device, flow::SIZE, flow::SIZE);
         let map_texture = map_texture(&device, map::WIDTH, map::HEIGHT);
-        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture, &flow_texture];
+        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture, &flow_texture, &ground];
         let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
         let pipelines = Pipelines::new(&device, &layout, format, false);
         let (color, depth) = targets(&device, format, width, height, false);
@@ -431,6 +476,7 @@ impl Renderer {
             depth,
             globals,
             weather,
+            ground,
             cover_texture,
             cover_corner: [0.0; 2],
             thermal_texture,
@@ -634,21 +680,21 @@ impl Renderer {
     }
 
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
-    pub fn prepare_map(&mut self, player: Vec3, time: f64) {
-        let map = map::Map::new(player, glam::Vec2::ZERO);
-        self.draw_land(map.seen(&hud::Layout::new(self.size)), time, false);
+    pub fn prepare_map(&mut self, sim: &Sim) {
+        let map = map::Map::new(sim.player.pos, glam::Vec2::ZERO);
+        self.draw_land(map.seen(&hud::Layout::new(self.size)), sim, false);
     }
 
-    fn draw_land(&mut self, seen: map::Seen, time: f64, is_open: bool) {
-        if let Some(pixels) = self.cartographer.update(seen, time, is_open) {
+    fn draw_land(&mut self, seen: map::Seen, sim: &Sim, is_open: bool) {
+        if let Some(pixels) = self.cartographer.update(seen, sim, is_open) {
             write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
         }
     }
 
     /// Draw the land that the open map shows, unless that's done already. Doesn't block. Returns whether it's all there.
-    pub fn update_map(&mut self, map: &mut map::Map, time: f64) -> bool {
+    pub fn update_map(&mut self, map: &mut map::Map, sim: &Sim) -> bool {
         let seen = map.seen(&hud::Layout::new(self.size));
-        self.draw_land(seen, time, true);
+        self.draw_land(seen, sim, true);
         map.drawn = self.cartographer.drawn();
         self.cartographer.is_settled()
     }
@@ -680,7 +726,7 @@ impl Renderer {
         let View { view_proj, from_eye, unproject } = camera.view(self.settings.field_of_view(), aspect);
         let breaking = self.breaking.as_ref();
         let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
-        let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w[1] > 0)));
+        let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w.y > 0.0)));
         let globals = Globals {
             view_proj: from_eye,
             unproject,
@@ -731,19 +777,24 @@ impl Renderer {
                 [door.at.as_vec3().extend(door.high as f32), Vec4::new(door.hinge.x, door.hinge.y, door.turn, 0.0)]
             }),
             aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, climate::CLOUDS.start, climate::CLOUDS.end),
+            fallen: camera.precipitation.fallen,
+            falls: camera.precipitation.falls,
+            ground_corner: camera.precipitation.corner.as_vec2().extend(0.0).extend(0.0),
             shelter_corner: camera.shelter.corner.as_vec3().extend(0.0),
             shelter_from: camera.shelter.from.as_vec3().extend(0.0),
             shelter_to: camera.shelter.to.as_vec3().extend(0.0),
             sheltered: camera.shelter.cells,
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-        write_map(&self.queue, &self.weather, bytemuck::cast_slice(&camera.weather.places));
+        let weather = camera.weather.places.map(|row| row.map(|there| (there * 255.0).round().as_u8vec4().to_array()));
+        write_map(&self.queue, &self.weather, bytemuck::cast_slice(&weather));
+        if !camera.precipitation.ground.is_empty() {
+            write_map(&self.queue, &self.ground, bytemuck::cast_slice(&camera.precipitation.ground));
+        }
         let hud = hud(self.size, &view_proj);
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
 
-        let flakes = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flakes);
         let flames = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flames);
-        let rain = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.rain);
         let smoke = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.smoke);
         let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
 
@@ -753,7 +804,10 @@ impl Renderer {
         let hand = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.hand);
 
         // Those past where the far view starts wouldn't show.
-        let is_shown = |pos| distance_to(pos, camera.eye) < self.near_distance && is_visible(bounds(pos), &view_proj);
+        let is_shown = |pos| {
+            let is_near = distance_to(pos, camera.eye) < self.near_distance;
+            is_near && is_visible(bounds(pos), &view_proj) && !camera.is_hidden(bounds(pos))
+        };
         let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_shown(**pos)).collect();
         // Nearest first, so that the GPU can skip what they hide.
         let here = ChunkPos::containing(camera.eye);
@@ -801,10 +855,12 @@ impl Renderer {
             // It would hide what's warm, or under stress.
             let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
             if plain {
-                draw(&mut pass, &flakes);
+                pass.set_pipeline(self.pipelines.of(Kind::Snow));
+                camera.precipitation.vertices(precipitation::SNOW).for_each(|flakes| pass.draw(flakes, 0..1));
             }
             pass.set_pipeline(self.pipelines.of(Kind::Far));
-            for (_, tile) in self.far.shown().filter(|(pos, _)| is_visible(pos.bounds(), &view_proj)) {
+            let is_shown = |bounds| is_visible(bounds, &view_proj) && !camera.is_hidden(bounds);
+            for (_, tile) in self.far.shown().filter(|(pos, _)| is_shown(pos.bounds())) {
                 draw(&mut pass, tile);
             }
             pass.set_pipeline(self.pipelines.of(Kind::Sky));
@@ -837,9 +893,9 @@ impl Renderer {
                 draw(&mut pass, &chunk.water);
             }
             let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
-            pass.set_pipeline(self.pipelines.of(Kind::Rain));
             if plain {
-                draw(&mut pass, &rain);
+                pass.set_pipeline(self.pipelines.of(Kind::Rain));
+                camera.precipitation.vertices(precipitation::RAIN).for_each(|drops| pass.draw(drops, 0..1));
             }
             pass.set_pipeline(self.pipelines.of(Kind::Flame));
             draw(&mut pass, &flames);
@@ -1113,6 +1169,14 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
             ),
             entry(
+                10,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            entry(
                 8,
                 wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -1150,7 +1214,7 @@ fn bind_group(
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     globals: &wgpu::Buffer,
-    [weather, cover, thermal, stress, map, flow]: [&wgpu::Texture; 6],
+    [weather, cover, thermal, stress, map, flow, ground]: [&wgpu::Texture; 7],
 ) -> wgpu::BindGroup {
     let layers = textures::paint();
     let mip_count = layers[0].len() as u32;
@@ -1222,6 +1286,10 @@ fn bind_group(
                 binding: 9,
                 resource: wgpu::BindingResource::TextureView(&flow.create_view(&Default::default())),
             },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::TextureView(&ground.create_view(&Default::default())),
+            },
         ],
     })
 }
@@ -1234,6 +1302,7 @@ enum Kind {
     /// Not seen, but hides the water behind it.
     Lid,
     Flame,
+    Snow,
     Rain,
     Smoke,
     Ghost,
@@ -1247,12 +1316,13 @@ enum Kind {
 
 impl Kind {
     /// As they're listed above.
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Solid,
         Self::Held,
         Self::Water,
         Self::Lid,
         Self::Flame,
+        Self::Snow,
         Self::Rain,
         Self::Smoke,
         Self::Ghost,
@@ -1327,7 +1397,7 @@ impl<'a> PipelineMaker<'a> {
             Kind::Held => ("held_vertex", "held_fragment"),
             Kind::Water => ("block_vertex", "water_fragment"),
             Kind::Flame => ("flame_vertex", "flame_fragment"),
-            Kind::Rain => ("block_vertex", "rain_fragment"),
+            Kind::Snow | Kind::Rain => ("fall_vertex", "fall_fragment"),
             Kind::Smoke => ("block_vertex", "smoke_fragment"),
             Kind::Ghost => ("block_vertex", "ghost_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
@@ -1350,7 +1420,7 @@ impl<'a> PipelineMaker<'a> {
         });
         // Straight onto the finished picture.
         let on_top = matches!(kind, Kind::Cold | Kind::Hud);
-        let opaque = matches!(kind, Kind::Solid | Kind::Held | Kind::Far | Kind::Globe);
+        let opaque = matches!(kind, Kind::Solid | Kind::Held | Kind::Snow | Kind::Far | Kind::Globe);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(if matches!(kind, Kind::Water | Kind::Flame | Kind::Hud) {
@@ -1362,7 +1432,7 @@ impl<'a> PipelineMaker<'a> {
                 module: &self.shader,
                 entry_point: Some(vertex),
                 compilation_options: Default::default(),
-                buffers: if matches!(kind, Kind::Sky | Kind::Cold | Kind::Globe) {
+                buffers: if matches!(kind, Kind::Snow | Kind::Rain | Kind::Sky | Kind::Cold | Kind::Globe) {
                     &[]
                 } else {
                     std::slice::from_ref(&vertices)

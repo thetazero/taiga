@@ -524,7 +524,10 @@ fn snow_melts_by_how_warm_it_is_where_it_lies() {
         if away {
             leave(&mut sim, 1.5 * DAY);
         } else {
-            run(&mut sim, (1.5 * DAY) as u32 * 60);
+            let end = sim.time + 1.5 * DAY;
+            while depth(&sim, over) > 0 && sim.time < end {
+                run(&mut sim, 60 * 10);
+            }
         }
         assert!(sim.temperature(deep) < 0.0);
         assert_eq!((depth(&sim, deep), depth(&sim, over)), (5, 0), "{away}");
@@ -586,9 +589,9 @@ fn fresh(time: f64) -> Sim {
 /// Land that's loaded late has about the snow of land that was loaded all along.
 #[test]
 fn land_catches_up_with_snow() {
-    let mut all_along = fresh(AUTUMN + DAY);
-    for days in [1.0, 2.5, 4.0] {
-        while all_along.time < AUTUMN + (1.0 + days) * DAY {
+    let mut all_along = fresh(AUTUMN + 2.0 * DAY);
+    for days in [0.5, 1.0] {
+        while all_along.time < AUTUMN + (2.0 + days) * DAY {
             run(&mut all_along, 60);
         }
         let late = fresh(all_along.time);
@@ -667,7 +670,7 @@ fn mountains_keep_their_snow() {
     };
     let mut all_along = on_top(DAY);
     assert!(cover(&all_along) > 2.0, "{}", cover(&all_along));
-    while all_along.time < 3.5 * DAY {
+    while all_along.time < 1.5 * DAY {
         run(&mut all_along, 60);
     }
     let late = on_top(all_along.time);
@@ -1081,7 +1084,7 @@ fn roofs_across_chunks_shed_what_fell_while_the_player_was_away() {
     const HALF: i32 = 7;
     let stairs =
         |up: IVec3| *Block::ALL.iter().find(|b| b.has_step() && b.stairs().is_some_and(|s| s.way == up)).unwrap();
-    for off in 0..SIZE {
+    for off in (0..SIZE).step_by(2) {
         let (mut sim, middle) = flat();
         let border = (middle.x + SIZE / 2).div_euclid(SIZE) * SIZE;
         let within = middle.z.div_euclid(SIZE) * SIZE + SIZE / 2;

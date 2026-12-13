@@ -79,7 +79,7 @@ saved! {
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, }
-    Growing { ground: u32, species: Name, stage: u8, age: f64, }
+    Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, }
 
     /// All but the chunks.
     State {

@@ -5,10 +5,12 @@ use crate::far;
 use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE, SLOT, WHITE, YELLOW};
 use crate::workers::Workers;
 use glam::{IVec2, IVec3, Vec2, Vec3};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
-use taiga_sim::torus::{AROUND, closest};
-use taiga_sim::{Action, Block, Item, Land, Sign, Sim, Waypoint, climate};
+use taiga_sim::torus::{AROUND, closest, wrap_cell};
+use taiga_sim::{Action, Block, Chunk, ChunkPos, Item, Land, Sign, Sim, Waypoint, chunk, climate};
 
 /// Of the picture of the land, in pixels.
 pub const WIDTH: usize = 1024;
@@ -22,6 +24,9 @@ const ZOOMS: [f32; 4] = [0.5, 1.0, 2.0, 4.0];
 const SPARE: f32 = 1.15;
 /// After how many seconds it's drawn anew, for the snow.
 const INTERVAL: f64 = 20.0;
+/// How long to wait at least between drawing what changed, while it's open, and while it isn't.
+const SOON: Duration = Duration::from_secs(1);
+const LATER: Duration = Duration::from_secs(10);
 const THREADS: usize = 4;
 
 /// What's there until the land is drawn.
@@ -62,6 +67,35 @@ impl Drawn {
 
     fn shows(self, (min, max): Seen) -> bool {
         min.cmpge(self.corner.as_vec2()).all() && max.cmple(self.end().as_vec2()).all()
+    }
+
+    /// The pixels that a chunk can have something to do with, if there are any.
+    fn part(self, pos: ChunkPos) -> Option<Part> {
+        let middle = ((self.corner + self.end()) / 2).as_vec2();
+        let start = (IVec2::new(pos.x, pos.z) * chunk::SIZE).as_vec2();
+        let start = Vec2::new(closest(start.x, middle.x), closest(start.y, middle.y)).as_ivec2() - self.corner;
+        let pixel = |p: IVec2| p.div_euclid(IVec2::splat(self.texel));
+        // Trees reach out of it, and it shades what's south of it.
+        let from = pixel(start - 2).max(IVec2::ZERO);
+        let to = (pixel(start + chunk::SIZE + 1) + 2).min(SIZE);
+        from.cmplt(to).all().then_some(Part { from, to })
+    }
+}
+
+/// A part of the picture, in pixels.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Part {
+    from: IVec2,
+    to: IVec2,
+}
+
+impl Part {
+    fn width(self) -> usize {
+        (self.to.x - self.from.x) as usize
+    }
+
+    fn height(self) -> usize {
+        (self.to.y - self.from.y) as usize
     }
 }
 
@@ -528,46 +562,138 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
     }
 }
 
+/// The chunks that are loaded, by where they are in the middle of the world: there, it's known what's frozen.
+#[derive(Default)]
+struct Loaded(HashMap<ChunkPos, Arc<Chunk>>);
+
+impl Loaded {
+    fn of(sim: &Sim) -> Self {
+        let near = ChunkPos::containing(sim.player.pos).within(sim.world.load_radius());
+        // The outermost aren't frozen as they should be.
+        let near = near.into_iter().filter(|&pos| sim.world.is_snowed(pos));
+        Self(near.filter_map(|pos| Some((Self::place(pos), sim.world.chunk(pos)?.clone()))).collect())
+    }
+
+    fn place(pos: ChunkPos) -> ChunkPos {
+        ChunkPos::new(wrap_cell(pos.x, chunk::SIZE), wrap_cell(pos.z, chunk::SIZE))
+    }
+
+    /// The ice on the water in a column.
+    fn ice(&self, p: IVec2) -> Option<Ice> {
+        let chunk = self.0.get(&Self::place(ChunkPos::of_block(p.x, p.y)))?;
+        let (x, z) = (p.x.rem_euclid(chunk::SIZE), p.y.rem_euclid(chunk::SIZE));
+        let y = chunk.level(x, z);
+        let thickness = match chunk.get(x, y, z) {
+            Block::ThinIce => 0.1,
+            Block::Ice => 0.5,
+            Block::ThickIce => 1.0,
+            _ => 0.0,
+        };
+        let snow = chunk.column(x, z).get(y as usize + 1).and_then(|b| b.snow());
+        Some(Ice { thickness, snow: snow.map_or(0.0, |(layers, _)| layers.into()) })
+    }
+}
+
+/// What to draw.
+struct Request {
+    area: Drawn,
+    /// As of when the snow is.
+    time: f64,
+    /// Only these, over what was drawn before, or else all of it.
+    parts: Option<Vec<Part>>,
+    loaded: Loaded,
+}
+
 /// Draws the land, in the background.
 pub struct Cartographer {
-    pictures: Workers<(Drawn, f64), Vec<[u8; 4]>>,
+    pictures: Workers<Request, Vec<[u8; 4]>>,
     /// What's being drawn, and what was, and as of when.
     pending: Option<(Drawn, f64)>,
     newest: Option<(Drawn, f64)>,
+    land: Arc<Land>,
+    /// How many of the land's edits are known, and of the changes in the world's log.
+    edits: usize,
+    log_seen: usize,
+    /// The chunks that aren't drawn as they are now.
+    changed: HashSet<ChunkPos>,
+    /// When something was last to be drawn.
+    asked: Instant,
     settled: bool,
 }
 
 impl Cartographer {
     pub fn new(land: Arc<Land>) -> Self {
         let mut snow: Option<(f64, IVec2, Arc<cover::Map>)> = None;
-        let pictures = Workers::new("map", 1, move |&(area, time): &(Drawn, f64)| {
-            let corner = area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
+        let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
+        let drawn_land = land.clone();
+        let pictures = Workers::new("map", 1, move |request: &Request| {
+            let time = request.time;
+            let corner = request.area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
             let known = snow.take().filter(|(t, c, _)| *c == corner && (t - time).abs() < INTERVAL);
-            let (.., snow) = snow
-                .insert(known.unwrap_or_else(|| (time, corner, Arc::new(cover::Map::new(land.seed, time, corner)))));
-            draw(&land, area, time, snow)
+            let (.., snow) = snow.insert(
+                known.unwrap_or_else(|| (time, corner, Arc::new(cover::Map::new(drawn_land.seed, time, corner)))),
+            );
+            draw(&drawn_land, request, snow, &mut pixels);
+            pixels.clone()
         });
-        Self { pictures, pending: None, newest: None, settled: false }
+        Self {
+            pictures,
+            pending: None,
+            newest: None,
+            land,
+            edits: 0,
+            log_seen: 0,
+            changed: HashSet::new(),
+            asked: Instant::now(),
+            settled: false,
+        }
     }
 
-    /// Catch up with what's seen, and if the map is open, with the time. Doesn't block. Returns the land, if it was
-    /// drawn anew.
-    pub fn update(&mut self, seen: Seen, time: f64, is_open: bool) -> Option<Arc<Vec<[u8; 4]>>> {
+    /// Catch up with what's seen and what changed there, and if the map is open, with the time. Doesn't block. Returns the
+    /// land, if it was drawn anew.
+    pub fn update(&mut self, seen: Seen, sim: &Sim, is_open: bool) -> Option<Arc<Vec<[u8; 4]>>> {
         let pixels = self.pictures.made().map(|(_, pixels)| pixels);
         if pixels.is_some() {
             self.newest = self.pending.take();
         }
+        self.notice_changes(sim);
         let wanted = Drawn::around(seen);
-        self.settled = self.newest.is_some_and(|(drawn, t)| {
+        let still_right = self.newest.filter(|&(drawn, t)| {
             // As much of it as there can be.
             let shows = drawn.shows(seen) || drawn == wanted;
-            drawn.texel == wanted.texel && shows && (!is_open || (t - time).abs() < INTERVAL)
+            drawn.texel == wanted.texel && shows && (!is_open || (t - sim.time).abs() < INTERVAL)
         });
-        if !self.settled && self.pending.is_none() {
-            self.pending = Some((wanted, time));
-            self.pictures.ask((wanted, time));
+        if let Some((drawn, _)) = still_right {
+            self.changed.retain(|&pos| drawn.part(pos).is_some());
         }
+        self.settled = still_right.is_some() && self.pending.is_none() && self.changed.is_empty();
+        if self.settled || self.pending.is_some() {
+            return pixels;
+        }
+        let (area, time) = still_right.unwrap_or((wanted, sim.time));
+        if still_right.is_some() && self.asked.elapsed() < if is_open { SOON } else { LATER } {
+            return pixels;
+        }
+        let changed = std::mem::take(&mut self.changed);
+        let parts = still_right.map(|_| changed.into_iter().filter_map(|pos| area.part(pos)).collect());
+        self.pending = Some((area, time));
+        self.asked = Instant::now();
+        let request = Request { area, time, parts, loaded: Loaded::of(sim) };
+        self.pictures.ask(request);
         pixels
+    }
+
+    fn notice_changes(&mut self, sim: &Sim) {
+        let edits = self.land.edits_unless_busy(self.edits);
+        self.edits += edits.len();
+        self.changed.extend(edits);
+        // The land doesn't tell what's frozen. That's also news where a chunk has just been loaded, which is logged at its
+        // bottom.
+        let log = sim.world.log();
+        let is_wet = |p: IVec3| sim.world.at(p).is_some_and(|b| b.is_water() || b.is_ice());
+        let news = log[self.log_seen..].iter().filter(|change| change.at.y == 0 || is_wet(change.at));
+        self.changed.extend(news.map(|change| ChunkPos::of_block(change.at.x, change.at.z)));
+        self.log_seen = log.len();
     }
 
     pub fn drawn(&self) -> Option<Drawn> {
@@ -588,24 +714,36 @@ fn rgb([r, g, b, _]: [u8; 4]) -> Vec3 {
     Vec3::new(r.into(), g.into(), b.into())
 }
 
-/// The land, in rows from the north.
-fn draw(land: &Land, area: Drawn, time: f64, snow: &cover::Map) -> Vec<[u8; 4]> {
-    let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
-    let rows = HEIGHT / THREADS;
+/// Draw the land into a picture, in rows from the north.
+fn draw(land: &Land, request: &Request, snow: &cover::Map, pixels: &mut [[u8; 4]]) {
+    let rows = SIZE.y / THREADS as i32;
+    let all =
+        || (0..THREADS as i32).map(|i| Part { from: IVec2::new(0, i * rows), to: IVec2::new(SIZE.x, (i + 1) * rows) });
+    let parts = request.parts.clone().unwrap_or_else(|| all().collect());
     std::thread::scope(|scope| {
-        for (i, part) in pixels.chunks_mut(rows * WIDTH).enumerate() {
-            scope.spawn(move || draw_rows(land, area, time, snow, (i * rows) as i32, part));
+        let draw_some = |i: usize| {
+            let some = parts.iter().skip(i).step_by(THREADS);
+            some.map(|&part| (part, draw_part(land, request, snow, part))).collect::<Vec<_>>()
+        };
+        let threads: Vec<_> = (0..THREADS.min(parts.len())).map(|i| scope.spawn(move || draw_some(i))).collect();
+        for (part, drawn) in threads.into_iter().flat_map(|thread| thread.join().expect("it can be drawn")) {
+            for (z, row) in drawn.chunks_exact(part.width()).enumerate() {
+                let start = (part.from.y as usize + z) * WIDTH + part.from.x as usize;
+                pixels[start..start + row.len()].copy_from_slice(row);
+            }
         }
     });
-    pixels
 }
 
-fn draw_rows(land: &Land, area: Drawn, time: f64, snow: &cover::Map, first: i32, pixels: &mut [[u8; 4]]) {
+fn draw_part(land: &Land, request: &Request, snow: &cover::Map, part: Part) -> Vec<[u8; 4]> {
+    let Request { area, time, loaded, .. } = request;
     let texel = area.texel;
-    let start = area.corner + IVec2::Y * first * texel;
+    let (width, height) = (part.width(), part.height());
+    let mut pixels = vec![[0; 4]; width * height];
+    let start = area.corner + part.from * texel;
     let block = |x: i32, z: i32| start + IVec2::new(x, z) * texel + texel / 2;
-    let mut heights: Vec<i32> = (0..SIZE.x).map(|x| land.ground(block(x, -1).x, block(x, -1).y)).collect();
-    for (z, row) in pixels.chunks_exact_mut(WIDTH).enumerate() {
+    let mut heights: Vec<i32> = (0..width as i32).map(|x| land.ground(block(x, -1).x, block(x, -1).y)).collect();
+    for (z, row) in pixels.chunks_exact_mut(width).enumerate() {
         for (x, pixel) in row.iter_mut().enumerate() {
             let p = block(x as i32, z as i32);
             let (y, top) = land.top(p.x, p.y);
@@ -614,7 +752,8 @@ fn draw_rows(land: &Land, area: Drawn, time: f64, snow: &cover::Map, first: i32,
             let north = std::mem::replace(&mut heights[x], y);
             let level = land.level(p.x, p.y);
             let color = if y < level {
-                water_color(far::water(level - y, top), p, snow)
+                let water = far::water(level - y, top);
+                water_color(water, loaded.ice(p).unwrap_or_else(|| Ice::usual(water, p, snow)))
             } else {
                 // Lit from the north.
                 let slope = (y - north.max(level.min(y) - 1)) as f32 / texel as f32;
@@ -626,7 +765,7 @@ fn draw_rows(land: &Land, area: Drawn, time: f64, snow: &cover::Map, first: i32,
     }
     // Those in the next part may reach into this one.
     let reach = TREE_CELL;
-    let end = start + IVec2::new(SIZE.x, (pixels.len() / WIDTH) as i32) * texel;
+    let end = area.corner + part.to * texel;
     let cells = |from: i32, to: i32| (from - reach).div_euclid(TREE_CELL)..=(to + reach).div_euclid(TREE_CELL);
     for cell_z in cells(start.y, end.y) {
         for cell_x in cells(start.x, end.x) {
@@ -634,13 +773,14 @@ fn draw_rows(land: &Land, area: Drawn, time: f64, snow: &cover::Map, first: i32,
                 && let Some(leaves) = far::leaves(tree.species)
             {
                 let layers = snow.snow(Vec3::new(tree.x as f32, tree.y as f32, tree.z as f32));
-                let color = tree_color(&tree, leaves, layers, time);
+                let color = tree_color(&tree, leaves, layers, *time);
                 let radius = if tree.height < far::FULL_GROWN { 0.6 } else { 1.6 };
                 let middle = Vec2::new(tree.x as f32, tree.z as f32) + 0.5 - start.as_vec2();
-                stamp(pixels, middle / texel as f32, radius / texel as f32, color);
+                stamp(&mut pixels, width, middle / texel as f32, radius / texel as f32, color);
             }
         }
     }
+    pixels
 }
 
 /// The whole world, from the north, as a square this many pixels wide. Where the player starts is in the middle.
@@ -653,7 +793,8 @@ pub fn draw_world(land: &Land, time: f64, width: usize) -> Vec<[u8; 4]> {
         let (y, top) = land.top(p.x, p.y);
         let level = land.level(p.x, p.y);
         if y < level {
-            return water_color(far::water(level - y, top), p, snow);
+            let water = far::water(level - y, top);
+            return water_color(water, Ice::usual(water, p, snow));
         }
         let layers = snow.snow(Vec3::new(p.x as f32, y as f32, p.y as f32));
         if let Some(tree) = land.tree(p.x.div_euclid(TREE_CELL), p.y.div_euclid(TREE_CELL))
@@ -730,7 +871,8 @@ impl WorldSnow {
 pub fn glimpse_color(glimpse: &Glimpse, p: IVec2, snows: &WorldSnow) -> Vec3 {
     let snow = snows.at(p);
     if glimpse.is_wet() {
-        return water_color(far::water((WATER_LEVEL as f32 - glimpse.height).ceil() as i32, glimpse.top), p, snow);
+        let water = far::water((WATER_LEVEL as f32 - glimpse.height).ceil() as i32, glimpse.top);
+        return water_color(water, Ice::usual(water, p, snow));
     }
     let layers = snow.snow(Vec3::new(p.x as f32, glimpse.height, p.y as f32));
     let ground = rgb(far::color(glimpse.top)).lerp(SNOW, layers.min(1.0));
@@ -743,11 +885,11 @@ fn evergreen_color(leaves: [u8; 4], layers: f32) -> Vec3 {
 }
 
 /// A tree, as seen from above.
-fn stamp(pixels: &mut [[u8; 4]], middle: Vec2, radius: f32, color: Vec3) {
-    let rows = (pixels.len() / WIDTH) as i32;
+fn stamp(pixels: &mut [[u8; 4]], width: usize, middle: Vec2, radius: f32, color: Vec3) {
+    let rows = (pixels.len() / width) as i32;
     let put = |pixels: &mut [[u8; 4]], p: IVec2, light: f32| {
-        if p.cmpge(IVec2::ZERO).all() && p.x < SIZE.x && p.y < rows {
-            let i = p.y as usize * WIDTH + p.x as usize;
+        if p.cmpge(IVec2::ZERO).all() && p.x < width as i32 && p.y < rows {
+            let i = p.y as usize * width + p.x as usize;
             pixels[i] = (color * light).extend(255.0).to_array().map(|c| c as u8);
         }
     };
@@ -780,17 +922,32 @@ fn tree_color(tree: &generate::Tree, leaves: [u8; 4], layers: f32, time: f64) ->
     color.lerp(SNOW, snowy)
 }
 
+/// The ice on water.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Ice {
+    /// In blocks.
+    thickness: f32,
+    /// Layers of it.
+    snow: f32,
+}
+
+impl Ice {
+    /// What there is on water like this that has been there for long.
+    fn usual(water: [u8; 4], p: IVec2, snow: &cover::Map) -> Self {
+        let ice = snow.ice(p.as_vec2());
+        Self { thickness: ice[usize::from(water[3])], snow: ice.w }
+    }
+}
+
 /// It freezes over in stages, as in the far view.
-fn water_color(water: [u8; 4], p: IVec2, snow: &cover::Map) -> Vec3 {
-    let ice = snow.ice(p.as_vec2());
-    let thickness = ice[usize::from(water[3])];
-    let stage = |from, to| taiga_sim::noise::smoothstep(from, to, thickness);
+fn water_color(water: [u8; 4], ice: Ice) -> Vec3 {
+    let stage = |from, to| taiga_sim::noise::smoothstep(from, to, ice.thickness);
     let carries = stage(0.2, 0.3);
     rgb(water)
         .lerp(Vec3::new(97.0, 125.0, 138.0), stage(0.015, 0.03))
         .lerp(Vec3::new(111.0, 145.0, 164.0), carries)
         .lerp(Vec3::new(164.0, 190.0, 204.0), stage(0.55, 0.85))
-        .lerp(SNOW, carries * ice.w.min(1.0) * ON_ICE)
+        .lerp(SNOW, carries * ice.snow.min(1.0) * ON_ICE)
 }
 
 #[cfg(test)]
@@ -860,16 +1017,144 @@ mod tests {
     #[test]
     fn the_land_is_drawn_before_the_map_is_opened() {
         let seen = Map::new(Vec3::ZERO, Vec2::ZERO).seen(&Layout::new((560, 400)));
-        let mut cartographer = Cartographer::new(taiga_sim::made::land(1));
+        let mut sim = taiga_sim::made::sim(1, 2);
+        let mut cartographer = Cartographer::new(sim.world.land.clone());
         while !cartographer.is_settled() {
-            cartographer.update(seen, 0.0, false);
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            cartographer.update(seen, &sim, false);
+            std::thread::sleep(Duration::from_millis(2));
         }
         // Not over and over while nobody looks.
-        cartographer.update(seen, INTERVAL * 2.0, false);
+        sim.time += INTERVAL * 2.0;
+        cartographer.update(seen, &sim, false);
         assert!(cartographer.is_settled() && cartographer.drawn().is_some());
-        cartographer.update(seen, INTERVAL * 2.0, true);
+        cartographer.update(seen, &sim, true);
         assert!(!cartographer.is_settled() && cartographer.drawn().is_some());
+    }
+
+    /// The open map, as it's drawn for a client.
+    struct Sheet {
+        cartographer: Cartographer,
+        seen: Seen,
+        pixels: Arc<Vec<[u8; 4]>>,
+    }
+
+    impl Sheet {
+        fn new(sim: &Sim) -> Self {
+            let seen = Map::new(Vec3::ZERO, Vec2::ZERO).seen(&Layout::new((560, 400)));
+            let cartographer = Cartographer::new(sim.world.land.clone());
+            let mut sheet = Self { cartographer, seen, pixels: Arc::default() };
+            sheet.catch_up(sim);
+            sheet
+        }
+
+        /// Draw whatever changed.
+        fn catch_up(&mut self, sim: &Sim) {
+            loop {
+                if let Some(pixels) = self.cartographer.update(self.seen, sim, true) {
+                    self.pixels = pixels;
+                }
+                if self.cartographer.is_settled() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        fn at(&self, p: IVec3) -> Vec3 {
+            let drawn = self.cartographer.drawn().unwrap();
+            let pixel = (IVec2::new(p.x, p.z) - drawn.corner) / drawn.texel;
+            rgb(self.pixels[pixel.y as usize * WIDTH + pixel.x as usize])
+        }
+
+        fn is_wet(&self, p: IVec3) -> bool {
+            self.at(p).distance(rgb(far::water(1, Block::Dirt))) < 3.0
+        }
+    }
+
+    /// What a client of this world knows.
+    fn tell(teller: &mut taiga_sim::news::Teller, client: &mut taiga_sim::client::Seen, sim: &Sim) {
+        client.learn(teller.tell(sim, Vec::new(), usize::MAX));
+    }
+
+    #[test]
+    fn the_open_map_shows_what_changes() {
+        let mut sim = taiga_sim::made::sim(1, 4);
+        sim.animals.spawning = false;
+        let run = |sim: &mut Sim, seconds: u32| {
+            for _ in 0..seconds * 60 {
+                (sim.vitals.health, sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0, 100.0);
+                sim.tick(&Default::default());
+            }
+        };
+        run(&mut sim, 2);
+        let (mut teller, mut client) = (Default::default(), taiga_sim::client::Seen::new(1, 4));
+        tell(&mut teller, &mut client, &sim);
+        let mut sheet = Sheet::new(&client);
+        let time = sheet.cartographer.newest.unwrap().1;
+
+        // A basin, and a spot in it that water can only get to by flowing. It crosses chunks' edges.
+        let ground = sim.world.land.ground(8, 8);
+        let basin = |y: i32| (4..24).flat_map(move |x| (4..12).map(move |z| IVec3::new(x, y, z)));
+        let far = IVec3::new(21, ground, 8);
+        assert!(!sheet.is_wet(far));
+        basin(ground).for_each(|p| sim.world.set(p, Block::Air));
+        basin(ground - 1).for_each(|p| sim.world.set(p, Block::Planks));
+        run(&mut sim, 1);
+        tell(&mut teller, &mut client, &sim);
+        sheet.catch_up(&client);
+        let planks = rgb(far::color(Block::Planks));
+        assert!(sheet.at(far).distance(planks) < 30.0, "{} isn't like {planks}", sheet.at(far));
+
+        for p in basin(ground).filter(|p| p.x < 16) {
+            sim.world.set(p, Block::Water);
+        }
+        run(&mut sim, 5);
+        tell(&mut teller, &mut client, &sim);
+        sheet.catch_up(&client);
+        assert!(sheet.is_wet(far), "it's {}", sheet.at(far));
+
+        // Ice comes and goes without any land changing.
+        let edits = client.world.land.edits(0).len();
+        for (block, is_frozen) in [(Block::ThickIce, true), (Block::Water, false)] {
+            sim.world.set(far, block);
+            assert_eq!(sim.world.at(far), Some(block));
+            tell(&mut teller, &mut client, &sim);
+            sheet.catch_up(&client);
+            assert_eq!(sheet.is_wet(far), !is_frozen, "it's {}", sheet.at(far));
+        }
+        assert_eq!(client.world.land.edits(0).len(), edits);
+
+        // Drained, its bottom is seen again.
+        basin(ground).for_each(|p| sim.world.set(p, Block::Air));
+        run(&mut sim, 5);
+        tell(&mut teller, &mut client, &sim);
+        sheet.catch_up(&client);
+        assert!(sheet.at(far).distance(planks) < 30.0, "it's {}", sheet.at(far));
+
+        // All of that was only drawn where it is, and it looks as if it was all drawn now.
+        assert_eq!(sheet.cartographer.newest.unwrap().1, time);
+        let request =
+            Request { area: sheet.cartographer.drawn().unwrap(), time, parts: None, loaded: Loaded::of(&client) };
+        let corner = request.area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
+        let mut whole = vec![[0; 4]; WIDTH * HEIGHT];
+        draw(&client.world.land, &request, &cover::Map::new(1, time, corner), &mut whole);
+        let differ = whole.iter().zip(&*sheet.pixels).filter(|(a, b)| a != b).count();
+        assert_eq!(differ, 0);
+    }
+
+    #[test]
+    fn chunks_are_found_on_the_map_wherever_around_the_world_they_are() {
+        for texel in [1, 2, 4, 8] {
+            let area = Drawn { corner: IVec2::new(-512, 320) * texel, texel };
+            let laps = AROUND / chunk::SIZE;
+            for (x, z) in [(0, 25 * texel), (laps, 25 * texel - laps)] {
+                let part = area.part(ChunkPos::new(x, z)).unwrap();
+                let inside = (IVec2::new(0, 400 * texel) - area.corner) / texel;
+                assert!(part.from.cmple(inside).all() && part.to.cmpgt(inside).all());
+                assert!(part.width() <= 22 && part.height() <= 22);
+            }
+            assert_eq!(area.part(ChunkPos::new(0, 25 * texel + 600)), None);
+        }
     }
 
     #[test]

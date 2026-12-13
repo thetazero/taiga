@@ -1164,10 +1164,13 @@ fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
 mod tests {
     use super::*;
     use crate::flicker;
+    use std::sync::LazyLock;
     use taiga_sim::block::Stairs;
     use taiga_sim::shape::in_snow;
 
     const P: IVec3 = IVec3::splat(8);
+    /// It takes long to make.
+    static AIR: LazyLock<Arc<Chunk>> = LazyLock::new(Default::default);
 
     /// What's seen of a block, from its corner: the corners of every filled pixel.
     fn seen(block: Block, around: &[(IVec3, Block)], buried: u8) -> Vec<Vec3> {
@@ -1177,7 +1180,7 @@ mod tests {
             let p = P + to;
             chunk.set(p.x, p.y, p.z, block);
         }
-        let air = Arc::new(Chunk::default());
+        let air = &*AIR;
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
         let pos = ChunkPos::new(0, 0);
@@ -1198,14 +1201,19 @@ mod tests {
             let [(start, uv), (right, uv_right), (up, uv_up)] = [corner(0), corner(1), corner(3)];
             let pos = |r: f32, u: f32| start + (right - start) * r + (up - start) * u;
             let texel = |i: usize, r: f32, u: f32| uv[i] + (uv_right[i] - uv[i]) * r + (uv_up[i] - uv[i]) * u;
-            for (r, u) in (0..16 * 16).map(|i| ((i % 16) as f32 / 16.0, (i / 16) as f32 / 16.0)) {
-                let half = 1.0 / 32.0;
-                let (x, y) = (texel(0, r + half, u + half), texel(1, r + half, u + half));
+            // Pixels beside each other share corners.
+            let mut corners = [[false; 17]; 17];
+            for (r, u) in (0..16).flat_map(|r| (0..16).map(move |u| (r, u))) {
+                let middle = |i: usize| (i as f32 + 0.5) / 16.0;
+                let (x, y) = (texel(0, middle(r), middle(u)), texel(1, middle(r), middle(u)));
                 if textures::is_seen(face[0].tex[2].into(), x as i32, y as i32) {
-                    let end = 1.0 / 16.0;
-                    points.extend([(r, u), (r + end, u), (r, u + end), (r + end, u + end)].map(|(r, u)| pos(r, u)));
+                    [(r, u), (r + 1, u), (r, u + 1), (r + 1, u + 1)]
+                        .into_iter()
+                        .for_each(|(r, u)| corners[r][u] = true);
                 }
             }
+            let all = (0..17).flat_map(|r| (0..17).map(move |u| (r, u)));
+            points.extend(all.filter(|&(r, u)| corners[r][u]).map(|(r, u)| pos(r as f32 / 16.0, u as f32 / 16.0)));
         }
         points
     }
@@ -1276,7 +1284,7 @@ mod tests {
         let mut chunk = Chunk::default();
         (0..SIZE).for_each(|x| (0..SIZE).for_each(|z| (0..8).for_each(|y| chunk.set(x, y, z, Block::Stone))));
         build(&mut chunk);
-        let air = Arc::new(Chunk::default());
+        let air = &*AIR;
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
         let mesh = Neighborhood {
@@ -1370,7 +1378,7 @@ mod tests {
                 fills.insert(IVec3::new(x, top, z), least + below(9) as u8);
             }
         }
-        let air = Arc::new(Chunk::default());
+        let air = &*AIR;
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
         let blocks = Padded::new(&Neighborhood {
@@ -1465,7 +1473,7 @@ mod tests {
                                     solids.push(flicker::Solid::new(q.as_vec3(), q.as_vec3() + 1.0));
                                 }
                             }
-                            let air = Arc::new(Chunk::default());
+                            let air = &*AIR;
                             let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
                             chunks[4] = Arc::new(chunk);
                             let around = Neighborhood {

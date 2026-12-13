@@ -16,7 +16,6 @@ mod falling;
 mod far;
 mod figure;
 mod fishing;
-mod flakes;
 mod flames;
 #[cfg(test)]
 mod flicker;
@@ -32,7 +31,7 @@ mod menu;
 mod mesh;
 mod mixer;
 mod models;
-mod rain;
+mod precipitation;
 mod render;
 mod screenshot;
 mod settings;

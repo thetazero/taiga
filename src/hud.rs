@@ -212,7 +212,8 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
         return ui.out;
     }
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
-    let is_aiming = sim.sleep.is_none() && sim.death.is_none() && !sim.won && matches!(screen, Screen::Playing);
+    let is_up = sim.sleep.is_none() && sim.death.is_none() && !sim.won && !sim.player.is_spectating();
+    let is_aiming = is_up && matches!(screen, Screen::Playing);
     if let Some(sleep) = &sim.sleep {
         // Their eyes fall shut, almost.
         let shut = (sleep.time / SHUT).min(1.0);
@@ -236,11 +237,14 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
         open.clicks.preview(&now).unwrap_or(now)
     });
     let seen = moved.as_ref().unwrap_or(&sim.inventory);
-    vitals(&mut ui, sim, pain);
-    pelts(&mut ui, sim);
+    let has_body = !sim.player.is_spectating();
+    if has_body {
+        vitals(&mut ui, sim, pain);
+        pelts(&mut ui, sim);
+    }
     time_and_air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
-    if !matches!(screen, Screen::Map(_)) {
+    if has_body && !matches!(screen, Screen::Map(_)) {
         hotbar(&mut ui, seen, &layout, open, stored.is_none());
     }
     if let Some((block, stored)) = stored {

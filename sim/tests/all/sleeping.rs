@@ -16,7 +16,8 @@ fn clear_year(sim: &Sim) -> f64 {
 }
 
 const BED: Item = Item::Block(Block::Bed);
-const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: false };
+const USE: Input =
+    Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: false, flies: 0.0 };
 
 /// In a cabin of planks, 4 by 2 by 4 blocks of air inside, in a corner of it. Returns that corner.
 fn cabin(hour: f32) -> (Sim, IVec3) {

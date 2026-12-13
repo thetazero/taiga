@@ -71,6 +71,7 @@ pub mod sleds;
 mod sleep;
 mod slides;
 pub mod snow;
+mod soil;
 pub mod songs;
 pub mod sound;
 mod spear;
@@ -356,12 +357,16 @@ impl Sim {
         self.noises.clear();
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
-        if self.is_alone() && !self.is_up() && !self.goes_on {
+        if self.is_alone() && !self.is_up() && !self.goes_on && !self.player.is_spectating() {
             self.hold_still();
             self.world.stream(&self.centers());
             return;
         }
-        self.each(|sim| if sim.is_up() { sim.rest() } else { sim.lie_still() });
+        self.each(|sim| match sim.is_up() {
+            true => sim.rest(),
+            false if sim.player.is_spectating() => {}
+            false => sim.lie_still(),
+        });
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
@@ -376,6 +381,11 @@ impl Sim {
         self.each_up(|sim| {
             sim.falling = if sim.player.on_ground { 0.0 } else { -sim.player.velocity.y };
             sim.take_steps();
+        });
+        self.each(|sim| {
+            if sim.player.is_spectating() {
+                sim.take_steps();
+            }
         });
         self.turn();
         self.each_up(Self::step_into_boat);
