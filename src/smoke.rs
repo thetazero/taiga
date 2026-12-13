@@ -52,7 +52,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
             }
         }
     }
-    let look = sim.look_direction();
+    let look = sim.look_direction(t);
     let right = look.cross(Vec3::Y).normalize();
     let up = right.cross(look).normalize();
     // Those up close would be all that's seen.

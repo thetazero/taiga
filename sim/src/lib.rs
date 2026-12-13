@@ -510,7 +510,7 @@ impl Sim {
     /// What someone does who died, or looks at the end of the winter, while the world goes on without them.
     fn lie_still(&mut self) {
         self.steps.clear();
-        self.player.previous_pos = self.player.pos;
+        (self.player.previous_pos, self.player.turned) = (self.player.pos, 0.0);
         self.hands.hold_still();
         self.line.iter_mut().for_each(Line::hold_still);
     }

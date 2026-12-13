@@ -155,7 +155,7 @@ impl Camera {
         let sky = Sky::at(sim.world.seed(), sim.time + f64::from(t * TICK), clouds);
         Self {
             eye,
-            direction: sim.look_direction(),
+            direction: sim.look_direction(t),
             underwater,
             daylight: sky.light
                 * (1.0
