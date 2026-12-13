@@ -6,6 +6,8 @@
 //! Flames radiate some of their heat: that doesn't warm the air, but goes straight to whatever they can see. None of it is
 //! lost: what it runs into gets it, or the air in front of that. Outdoors, the air stays as cold as ever.
 //!
+//! Frost walkers are like campfires that give off less than no heat, so they take it from the same places.
+//!
 //! `Heat::temperature` is how warm a place is, whichever of them it's up to. Everything goes by that.
 
 pub mod report;
@@ -37,7 +39,7 @@ const CHOKING: f32 = 0.5;
 const RISING_SMOKE: f32 = 0.5;
 const SMOKE_RISES: i32 = 4;
 /// The heat that a fire gives off, per second, and a torch, and the player. Animals are in `Kind::heat`.
-const FIRE_HEAT: f32 = 700.0;
+pub(crate) const FIRE_HEAT: f32 = 700.0;
 pub(crate) const TORCH_HEAT: f32 = 50.0;
 pub(crate) const PLAYER_HEAT: f32 = 20.0;
 /// How much of the heat of flames and coals they radiate. The rest goes into the air.
@@ -136,14 +138,18 @@ impl Material {
     }
 }
 
-/// A temperature as it's stored: in steps of 1/512 of a degree, from -64 degrees.
+/// Nothing gets colder than this.
+const ABSOLUTE_ZERO: f32 = -273.15;
+
+/// A temperature as it's stored: in steps of 1/512 of a degree, from -64 degrees. What's colder is less than 0, as an `i32`.
 fn pack(temperature: f32) -> u32 {
-    // Quicker than `round`.
-    ((temperature + 64.0) * 512.0 + 0.5) as u32
+    // Quicker than `round`, for what's over 0.
+    const OVER: f32 = 256.0;
+    (((temperature.max(ABSOLUTE_ZERO) + 64.0 + OVER) * 512.0 + 0.5) as i32 - OVER as i32 * 512) as u32
 }
 
 fn unpack(stored: u32) -> f32 {
-    stored as f32 / 512.0 - 64.0
+    stored as i32 as f32 / 512.0 - 64.0
 }
 
 /// The temperature of everything in a cube of `SIZE`. Where there's air, what that was in the last sweep.
@@ -211,7 +217,7 @@ impl Blocks {
         self.sections.get(&section_of(p)).map(|s| unpack(s.temperatures[index(p)]))
     }
 
-    /// Start simulating what's around rooms, and around fires that aren't in one.
+    /// Start simulating what's around rooms, and around fires and the like that aren't in one.
     fn cover(&mut self, world: &World, rooms: &[Room], open_fires: &[IVec3], weather: &Weather) {
         let mut near = HashSet::default();
         for &p in rooms.iter().flat_map(|r| &r.cells).chain(open_fires) {
@@ -436,7 +442,7 @@ impl Room {
             heat += draft * SWEEP * world.unheated(weather, outside);
             loss += draft * SWEEP;
         }
-        self.temperature = heat / loss;
+        self.temperature = (heat / loss).max(ABSOLUTE_ZERO);
     }
 }
 
@@ -577,9 +583,9 @@ fn behind_walls(world: &World, rooms: &[Room]) -> HashSet<IVec3> {
 #[derive(Clone, Copy)]
 pub(crate) struct Warm {
     pub pos: IVec3,
-    /// How much, per second.
+    /// How much, per second. It's less than 0 for what takes heat.
     pub heat: f32,
-    /// Where it radiates from, if it's a flame.
+    /// Where it radiates from, if it does, like flames.
     pub flame: Option<Vec3>,
     /// Burrows aren't simulated just because something lives there: there are too many.
     pub in_burrow: bool,
@@ -607,7 +613,7 @@ impl PartialEq for Rooms {
 #[derive(Clone, Copy)]
 struct Flame {
     at: Vec3,
-    /// How much heat, per second.
+    /// How much heat, per second. Less than 0 is cold.
     radiates: f32,
 }
 
@@ -641,7 +647,7 @@ impl Flame {
     fn shine(&self, world: &World, hits: &mut HashMap<(IVec3, IVec3, bool), f32>) {
         // Spread evenly over all directions, so that what something catches is as much as it looks big from there.
         let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
-        let rays = (self.radiates / RAY).ceil();
+        let rays = (self.radiates.abs() / RAY).ceil();
         for i in 0..rays as u32 {
             let y = 1.0 - (2 * i + 1) as f32 / rays;
             let (sin, cos) = (i as f32 * golden).sin_cos();
@@ -774,6 +780,15 @@ impl Heat {
     /// How much warmer a body feels there because of flames it's in sight of, in degrees: the air would have to be that
     /// much warmer to pass it as much heat.
     pub fn radiation_at(&self, world: &World, body: Vec3) -> f32 {
+        self.radiation_of(world, body, |_| true)
+    }
+
+    /// The same for something that radiates cold. It would mostly feel its own, so it only feels what's warm.
+    pub(crate) fn warm_radiation_at(&self, world: &World, body: Vec3) -> f32 {
+        self.radiation_of(world, body, |flame| flame.radiates > 0.0)
+    }
+
+    fn radiation_of(&self, world: &World, body: Vec3, counts: impl Fn(&&Flame) -> bool) -> f32 {
         let felt = |flame: &Flame| {
             let (to, distance) = (flame.at - body, flame.at.distance(body));
             let fire = flame.at.floor().as_ivec3();
@@ -786,7 +801,7 @@ impl Heat {
             let passes = flame.radiates / (4.0 * std::f32::consts::PI * distance.max(CLOSEST).powi(2));
             0.25 * passes * AIR_RESISTANCE
         };
-        self.flames.iter().map(felt).sum()
+        self.flames.iter().filter(counts).map(felt).sum()
     }
 
     /// The heat that something got from flames in the last sweep, per second. If that's snow, all of it melts snow.
@@ -881,6 +896,9 @@ impl Heat {
         for w in elsewhere.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
             if let Some(i) = find(w.pos, &mut rooms) {
                 rooms[i].heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
+            } else if w.flame.is_some() && w.heat.abs() > TORCH_HEAT {
+                // Torches hardly matter to what's around them.
+                open_fires.push(w.pos);
             }
         }
         for w in in_burrows {
@@ -1042,6 +1060,11 @@ impl Heat {
 }
 
 impl Sim {
+    /// The heat that a fire gives off, per second.
+    pub(crate) fn fire_heat(&self, fire: IVec3) -> f32 {
+        FIRE_HEAT * self.burns(fire) * self.world.at(fire).map_or(0.0, Block::fire)
+    }
+
     /// How warm it feels in a place, to any animal, if it's dry there.
     pub fn feels(&self, body: Vec3) -> f32 {
         self.temperature(body.floor().as_ivec3()) + self.heat.radiation_at(&self.world, body)
@@ -1086,6 +1109,29 @@ mod tests {
         cells(-5, 6).for_each(|c| world.set(fire + c, Block::Air));
         let flames = vec![Flame { at: fire.as_vec3() + 0.5, radiates: 100.0 }];
         (world, fire, Heat { flames, ..Heat::default() })
+    }
+
+    #[test]
+    fn temperatures_are_stored_as_they_are() {
+        for temperature in [-273.0, -100.25, -64.0, -63.5, 0.0, 21.75, 2500.0] {
+            assert_eq!(unpack(pack(temperature)), temperature);
+        }
+        // As in saves.
+        assert_eq!((pack(-64.0), pack(0.0)), (0, 64 * 512));
+    }
+
+    #[test]
+    fn cold_is_heat_with_a_minus_sign() {
+        let (mut world, fire, mut heat) = lit();
+        world.set(fire + IVec3::X * 3, Block::Planks);
+        let at = fire.as_vec3() + 0.5 - Vec3::X * 2.0;
+        let (airs, felt) = (heat.shine(&world), heat.radiation_at(&world, at));
+        let caught = std::mem::take(&mut heat.caught);
+        heat.flames[0].radiates *= -1.0;
+        let colder = heat.shine(&world);
+        assert!(felt > 0.0 && heat.radiation_at(&world, at) == -felt);
+        assert!(!caught.is_empty() && caught.iter().all(|(p, h)| heat.caught(*p) == -h));
+        assert!(!airs.is_empty() && airs.iter().all(|(p, h)| colder[p] == -h));
     }
 
     #[test]

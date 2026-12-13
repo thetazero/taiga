@@ -115,6 +115,7 @@ saved! {
         drops: Vec<Dropped>,
         heat: Vec<Heat>,
         animals: Vec<SavedAnimal>,
+        walkers: Vec<SavedWalker>,
         roamers: Vec<SavedRoamer>,
         burrows: Vec<Burrow>,
         areas: Vec<Area>,
@@ -199,6 +200,8 @@ saved! {
         asleep: bool,
         life: Life,
     }
+    /// A frost walker.
+    SavedWalker { pos: Vec3, yaw: f32, formed: f32, }
     SavedRoamer { kind: Name, pos: Vec2, food: f32, health: f32, hibernating: bool, life: Life, }
     Life { age: f32, id: u32, mother: u32, tame: bool, }
     Burrow { kind: Name, way: Vec<IVec3>, dug: Vec<Dug>, }
@@ -265,7 +268,7 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires torches crops crates chests sleds boats drops heat animals roamers burrows areas
+            waypoints deaths fires torches crops crates chests sleds boats drops heat animals walkers roamers burrows areas
             lodges nests hives bitten notches melting altered
         }
         lines.push(format!("state {rest:?}"));

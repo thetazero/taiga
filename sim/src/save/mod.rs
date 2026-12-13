@@ -304,6 +304,7 @@ impl Sim {
                 .collect(),
             boats: self.boats.iter().map(boat).collect(),
             drops,
+            walkers: self.walkers.iter().map(|w| SavedWalker { pos: w.pos, yaw: w.yaw, formed: w.formed }).collect(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
             animals: self
                 .animals
@@ -523,6 +524,9 @@ impl Sim {
                 drop.worn = item.durability().map_or(0, |most| d.worn.min(most - 1));
                 self.drops.push(drop);
             }
+        }
+        for &SavedWalker { pos, yaw, formed } in &state.walkers {
+            self.walkers.push(crate::Walker { pos, previous_pos: pos, yaw, formed, ..crate::Walker::at(pos) });
         }
         for h in &state.heat {
             self.heat.restore(h.section, h.temperatures.clone());
@@ -889,6 +893,7 @@ mod tests {
             notches: vec![Notch { at: at + IVec3::X, side: out, progress: 0.5 }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
             altered: vec![],
+            walkers: vec![],
             caught_up: vec![(0, 0)],
             caught_up_at: 12_345.5,
             guests: vec![],

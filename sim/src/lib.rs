@@ -78,6 +78,7 @@ pub mod torches;
 pub mod torus;
 mod trees;
 pub mod vitals;
+pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod wind;
@@ -117,6 +118,7 @@ pub use sound::{Material, Noise, Sound};
 pub use store::Store;
 pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
+pub use walker::Walker;
 pub use waypoints::{Sign, Waypoint};
 pub use world::World;
 
@@ -162,6 +164,8 @@ pub struct Sim {
     pub heat: Heat,
     pub hands: Hands,
     pub animals: Animals,
+    /// Frost walkers.
+    pub walkers: Vec<Walker>,
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: HashMap<IVec3, f32>,
@@ -267,6 +271,7 @@ impl Sim {
             heat: Heat::default(),
             hands: Hands::default(),
             animals,
+            walkers: Vec::new(),
             fires: HashMap::default(),
             blown: HashMap::default(),
             torches: HashMap::default(),
@@ -374,6 +379,7 @@ impl Sim {
         });
         self.each(Self::tick_fishing);
         self.tick_animals();
+        self.tick_walkers();
         self.tick_bees();
         self.tick_structures();
         self.tick_drops();
@@ -497,6 +503,7 @@ impl Sim {
     pub fn hold_still(&mut self) {
         self.each(Self::lie_still);
         self.animals.hold_still();
+        self.walkers.iter_mut().for_each(Walker::hold_still);
         self.sleds.iter_mut().for_each(Sled::hold_still);
         self.boats.iter_mut().for_each(Boat::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
@@ -564,7 +571,7 @@ impl Sim {
         });
     }
 
-    /// What gives off heat, besides fires.
+    /// What gives off heat, besides fires, or takes it.
     fn warm(&self) -> impl Iterator<Item = Warm> {
         let players = self.those_up().flat_map(|p| {
             let head = p.player.head();
@@ -583,7 +590,8 @@ impl Sim {
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
             Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, in_burrow }
         });
-        players.chain(torches).chain(animals).filter(|w| w.heat > 0.0)
+        let walkers = self.walkers.iter().map(Walker::cold);
+        players.chain(torches).chain(animals).chain(walkers).filter(|w| w.heat != 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.
