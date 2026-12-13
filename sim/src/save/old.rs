@@ -15,7 +15,7 @@ use crate::item::Item;
 use crate::lodges::Lodge;
 use crate::nests::Nest;
 use crate::saplings::{Growing, Stage};
-use crate::sleds::Loaded;
+use crate::sleds::{Loaded, Puller};
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 use crate::waypoints::Waypoint;
@@ -292,7 +292,7 @@ impl Sim {
             "sled" => {
                 let [x, y, z, yaw, pulled] = numbers(rest)?[..] else { return None };
                 let sled = Sled::at(Vec3::new(x, y, z), yaw);
-                self.sleds.push(Sled { pulled: (pulled > 0.0).then_some(OWNER), ..sled });
+                self.sleds.push(Sled { pulled: (pulled > 0.0).then_some(Puller::Player(OWNER)), ..sled });
             }
             // Of the last sled.
             "sled_crate" => {

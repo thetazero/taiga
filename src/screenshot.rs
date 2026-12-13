@@ -13,16 +13,19 @@ use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
 use taiga_sim::animals::Kind;
 use taiga_sim::client::Seen;
-use taiga_sim::food::{Batch, Stored};
+use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
+use taiga_sim::sleds::{Loaded, Puller};
 use taiga_sim::torches::Placed;
-use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Stage, TICK, Walker, Waypoint};
+use taiga_sim::{
+    Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Walker, Waypoint,
+};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
-/// For how many ticks other players do what they do, one after another.
-const FRIENDS_DO: u32 = 12;
+/// For how many seconds other players do what they do, one after another, if nothing else is said.
+const FRIENDS_DO: f32 = 0.2;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Default)]
@@ -122,6 +125,10 @@ pub struct Options {
     walker: Option<[f32; 4]>,
     /// Other players: where, which way they look, in degrees, what they're doing, and what they have on and hold.
     friends: Vec<([f32; 4], Input, Vec<Item>)>,
+    friends_do: Option<f32>,
+    /// Where a sled is, which way its front is, in degrees, and how many crates of logs are on it. The first of `animals`
+    /// pulls it, if there are any.
+    sled: Option<[f32; 4]>,
     /// How many days old those are that are called young, like `young deer`.
     animals_age: Option<f32>,
     young: Vec<bool>,
@@ -225,6 +232,11 @@ impl Options {
                         let has = parts[5..].iter().copied().map(Item::named).collect::<Option<_>>()?;
                         options.friends.push((numbers.try_into().ok()?, input, has));
                     }
+                }
+                "--friends-do" => options.friends_do = Some(value.parse().ok()?),
+                "--sled" => {
+                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                    options.sled = Some(numbers.try_into().ok()?);
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
@@ -683,6 +695,21 @@ pub fn take(options: &mut Options) {
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
     }
+    if let Some([x, z, yaw, crates]) = options.sled {
+        let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
+        let mut sled = Sled::at(glam::Vec3::new(x, y, z), yaw.to_radians());
+        for place in sled.crates.iter_mut().take(crates as usize) {
+            let mut stored = Stored::new(Item::Block(Block::SpruceLog));
+            stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / stored.item.weight()) as u32 });
+            *place = Some(Loaded { stored: Some(stored) });
+        }
+        if let Some(animal) = sim.animals.all.first_mut() {
+            // Nobody else is called that.
+            (animal.life.tame, animal.life.id) = (true, u32::MAX);
+            sled.pulled = Some(Puller::Animal(u32::MAX));
+        }
+        sim.sleds.push(sled);
+    }
     for walker in &sim.walkers {
         println!("a frost walker is at {}", walker.pos);
     }
@@ -703,7 +730,8 @@ pub fn take(options: &mut Options) {
         });
     }
     for (n, (_, input, _)) in options.friends.iter().enumerate() {
-        sim.as_player(PlayerId(n as u64 + 1), |sim| (0..FRIENDS_DO).for_each(|_| sim.tick(input)));
+        let ticks = (options.friends_do.unwrap_or(FRIENDS_DO) / TICK).round() as u32;
+        sim.as_player(PlayerId(n as u64 + 1), |sim| (0..ticks).for_each(|_| sim.tick(input)));
     }
     if !options.friends.is_empty() {
         viewer.settle(&sim);

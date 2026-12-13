@@ -1,4 +1,5 @@
-//! Sleds, for moving crates with what's in them. They glide on snow and ice, and hardly move on bare ground.
+//! Sleds, for moving crates with what's in them. They glide on snow and ice, and hardly move on bare ground. A player
+//! pulls one by its rope, or ties that to a tame deer: see `tame`.
 
 use crate::body::{Body, GAP};
 use crate::food::{Batch, Holder, Stored};
@@ -45,6 +46,14 @@ const SINKS: f32 = 0.8;
 /// How many times its weight in water wood pushes aside.
 const BUOYANCY: f32 = 2.0;
 
+/// Who a sled's rope is tied to, or held by.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Puller {
+    Player(PlayerId),
+    /// The `id` of its `Life`.
+    Animal(u32),
+}
+
 /// A crate on a sled.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Loaded {
@@ -66,8 +75,8 @@ pub struct Sled {
     /// Which way its front is, like the player's.
     pub yaw: f32,
     pub previous_yaw: f32,
-    /// Who holds its rope.
-    pub pulled: Option<PlayerId>,
+    /// Who has its rope.
+    pub pulled: Option<Puller>,
     pub crates: [Option<Loaded>; CRATES],
     pub(crate) falling: f32,
     pub(crate) on_ground: bool,
@@ -258,25 +267,38 @@ impl Sled {
         if world.at(self.cell()).is_none() {
             return 0.0;
         }
+        let who = Puller::Player(who);
+        if let Some(felt) = self.be_pulled(world, who, player.pos, player.pos != player.previous_pos) {
+            return felt;
+        }
         let to = player.pos - self.pos;
         let across = to.with_y(0.0);
         let (far, way) = (across.length(), across.normalize_or_zero());
-        if self.pulled == Some(who) && to.length() > LOST {
-            self.pulled = None;
-        }
-        if self.pulled == Some(who) {
-            if far > ROPE {
-                self.go(world, way * (far - ROPE).min(FASTEST), player.pos != player.previous_pos);
-                let turn = angle(way.x.atan2(-way.z) - self.yaw);
-                self.yaw = (self.yaw + turn * (1.0 - (-6.0 * TICK).exp())).rem_euclid(std::f32::consts::TAU);
-            }
-            return self.weight() * self.friction(world);
-        }
         if far < PUSHED && to.y.abs() < HEIGHT {
             self.go(world, -way * (PUSHED - far).min(FASTEST), false);
             return self.weight() * self.friction(world);
         }
         0.0
+    }
+
+    /// Go after who's at a point, if they have its rope, unless they've got too far. Returns how much weight they feel.
+    fn be_pulled(&mut self, world: &World, who: Puller, at: Vec3, moves: bool) -> Option<f32> {
+        if self.pulled != Some(who) {
+            return None;
+        }
+        let to = at - self.pos;
+        if to.length() > LOST {
+            self.pulled = None;
+            return None;
+        }
+        let across = to.with_y(0.0);
+        let (far, way) = (across.length(), across.normalize_or_zero());
+        if far > ROPE {
+            self.go(world, way * (far - ROPE).min(FASTEST), moves);
+            let turn = angle(way.x.atan2(-way.z) - self.yaw);
+            self.yaw = (self.yaw + turn * (1.0 - (-6.0 * TICK).exp())).rem_euclid(std::f32::consts::TAU);
+        }
+        Some(self.weight() * self.friction(world))
     }
 
     /// Move across the ground. `around` is whether to get around what's in the way.
@@ -324,6 +346,19 @@ impl Sim {
             let (world, player) = (&sim.world, &sim.player);
             sim.player.pull = sim.sleds.iter_mut().map(|sled| sled.be_moved(world, sim.id, player)).sum();
         });
+        self.animals.all.iter_mut().for_each(|animal| animal.pull = None);
+        for sled in &mut self.sleds {
+            let Some(who @ Puller::Animal(id)) = sled.pulled else { continue };
+            // Where it isn't loaded yet, it waits, as animals do.
+            if self.world.at(sled.cell()).is_none() {
+                continue;
+            }
+            let puller = self.animals.all.iter_mut().find(|a| a.life.id == id && !a.is_dead());
+            match puller {
+                Some(a) => a.pull = sled.be_pulled(&self.world, who, a.pos, a.pos != a.previous_pos),
+                None => sled.pulled = None,
+            }
+        }
     }
 
     /// Which sled is in front of what's behind it, if it's in reach.
@@ -365,10 +400,10 @@ impl Sim {
         match part {
             SledPart::Crate(n) => self.use_stored(Holder::Sled(i, n), Block::Crate, self.sleds[i].cell(), pressed),
             SledPart::Frame if pressed => {
-                let drops = self.sleds[i].pulled == Some(self.id);
+                let drops = self.sleds[i].pulled == Some(Puller::Player(self.id));
                 self.let_go();
                 if !drops {
-                    self.sleds[i].pulled = Some(self.id);
+                    self.sleds[i].pulled = Some(Puller::Player(self.id));
                 }
             }
             SledPart::Frame => {}

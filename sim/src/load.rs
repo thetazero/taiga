@@ -8,6 +8,8 @@ use crate::{Block, Cure, Inventory, Item, Sim};
 const LIGHT: f32 = 12.0;
 /// How much more than that halves the player's speed.
 const HALVES_SPEED: f32 = 60.0;
+/// How many times what a person can pull a grown deer does.
+const DEER_PULLS: f32 = 5.0;
 /// How much more makes walking take as much more food as living does.
 const HUNGER: f32 = 40.0;
 /// How much more makes them sink another layer into snow, and the most layers that does: no more than what's walked up.
@@ -113,6 +115,11 @@ pub(crate) fn too_heavy(weight: f32) -> f32 {
 /// What's left of the player's speed with a load, 0 to 1.
 pub(crate) fn speed(load: f32) -> f32 {
     1.0 / (1.0 + load / HALVES_SPEED)
+}
+
+/// The same of a deer's that pulls something this heavy.
+pub(crate) fn deer_speed(pull: f32) -> f32 {
+    speed(pull / DEER_PULLS)
 }
 
 /// How much food walking with a load takes, compared to just living.

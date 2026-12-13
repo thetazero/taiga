@@ -4,17 +4,20 @@
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to.
 //! - It doesn't know where to shelter from the cold: see `cold`.
 //! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter.
+//! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
+//!   and otherwise stands and waits with it.
 //! - Nothing but walls and fences keeps it from walking off, and predators out.
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
-use crate::animals::{Animal, FOOD_FEEDS, Kind, SEES_PREY, is_clear};
+use crate::animals::{Animal, Animals, FOOD_FEEDS, Kind, SEES_PREY, is_clear};
 use crate::ecology::{HUNGRY, Roamer};
 use crate::food::Holder;
 use crate::hash::HashSet;
 use crate::nests::{CLUTCH, Nest};
 use crate::paths::{self, Aim, Through};
 use crate::senses::Creature;
+use crate::sleds::Puller;
 use crate::{Block, DAY, Item, Sim, Sound, TICK};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -22,6 +25,8 @@ use glam::{IVec3, Vec3, Vec3Swizzles};
 const COMES_FROM: f32 = 14.0;
 const COMES_TO: f32 = 2.2;
 const COMES: f32 = 3.2;
+/// How fast a deer in harness does, before the sled slows it: it trots, so it keeps up with players who walk.
+const PULLS: f32 = 6.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;
@@ -50,6 +55,34 @@ impl Kind {
 }
 
 impl Sim {
+    /// Tie the sled that the player pulls to the deer that's looked at, or take its rope back, unless they have something
+    /// for it to eat. Returns whether that's what they'd do here.
+    pub(crate) fn harness(&mut self, pressed: bool) -> bool {
+        let is_ready = |a: &Animal| a.kind == Kind::Deer && a.life.tame && !a.is_young();
+        let Some(i) = self.animal_in_reach().filter(|&i| is_ready(&self.animals.all[i])) else { return false };
+        let rope = Some(Puller::Player(self.id));
+        let id = self.animals.all[i].life.id;
+        let pulls = self.sleds.iter().position(|s| s.pulled == Some(Puller::Animal(id)));
+        let held = self.sleds.iter().position(|s| s.pulled == rope);
+        let feeds = self.inventory.held().is_some_and(|item| Kind::Deer.likes(item));
+        let (sled, ties) = match (pulls, held) {
+            (None, Some(sled)) => (sled, true),
+            (Some(sled), _) if !feeds => (sled, false),
+            _ => return false,
+        };
+        if pressed {
+            self.let_go();
+            self.sleds[sled].pulled = if ties {
+                let Animals { all, ecology, .. } = &mut self.animals;
+                Some(Puller::Animal(ecology.name(&mut all[i].life)))
+            } else {
+                rope
+            };
+            self.hands.swing = Some(0.0);
+        }
+        true
+    }
+
     /// Feed what's in hand to the animal that's looked at, which makes it tame. Returns whether it eats that at all.
     pub(crate) fn feed(&mut self, pressed: bool) -> bool {
         let Some(item) = self.inventory.held() else { return false };
@@ -89,7 +122,7 @@ impl Sim {
         if self.finds_way(animal, Aim::Player, (Through::Nothing, true), goal) != Some(true) {
             return None;
         }
-        Some(animal.walk(&self.world, COMES))
+        Some(animal.walk(&self.world, if animal.pull.is_some() { PULLS } else { COMES }))
     }
 
     /// Get to fodder and eat it, if it's hungry and there's a way: how a tame animal moves.
@@ -162,10 +195,7 @@ impl Sim {
         let p = (goose.pos + Vec3::Y * 0.1).floor().as_ivec3();
         let fits = self.world.at(p) == Some(Block::Air) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level);
         let (time, ecology) = (self.time, &mut self.animals.ecology);
-        if goose.life.id == 0 {
-            ecology.last_id += 1;
-            goose.life.id = ecology.last_id;
-        }
+        ecology.name(&mut goose.life);
         let old = ecology.nests.iter().position(|n| n.mother == goose.life.id);
         let is_near = |n: &Nest| n.place.is_some_and(|p| (p.as_vec3() + 0.5).distance(goose.pos) < NEST_LEFT);
         if let Some(i) = old.filter(|&i| is_near(&ecology.nests[i])) {

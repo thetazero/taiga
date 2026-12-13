@@ -24,6 +24,7 @@ use crate::generate::Species;
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{self, Melting};
 use crate::saplings::{self, Stage};
+use crate::sleds::Puller;
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
 use crate::{
@@ -298,7 +299,8 @@ impl Sim {
                     pos: s.pos,
                     yaw: s.yaw,
                     // Others come back later, with nothing in their hands.
-                    pulled: s.pulled == Some(OWNER),
+                    pulled: s.pulled == Some(Puller::Player(OWNER)),
+                    puller: if let Some(Puller::Animal(id)) = s.pulled { id } else { 0 },
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
                 .collect(),
@@ -502,7 +504,9 @@ impl Sim {
             self.chests.insert(c.at, chest);
         }
         for s in &state.sleds {
-            let mut sled = crate::Sled { pulled: s.pulled.then_some(OWNER), ..crate::Sled::at(s.pos, s.yaw) };
+            let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
+            let pulled = animal.or(s.pulled.then_some(Puller::Player(OWNER)));
+            let mut sled = crate::Sled { pulled, ..crate::Sled::at(s.pos, s.yaw) };
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
@@ -878,7 +882,7 @@ mod tests {
             crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false, ..Crop::default() }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
-            sleds: vec![Sled { pos: at.as_vec3(), yaw: 1.0, pulled: false, crates: vec![Some(loaded), None] }],
+            sleds: vec![Sled { pos: at.as_vec3(), yaw: 1.0, crates: vec![Some(loaded), None], ..Sled::default() }],
             boats: vec![Boat { pos: at.as_vec3(), water: 0.5, sections: vec![section; 3], ..Boat::default() }],
             drops: vec![Dropped { item: n("stick"), count: 3, pos: at.as_vec3(), age: 4.0, ..Dropped::default() }],
             heat: vec![Heat { section: IVec3::new(0, 5, 0), temperatures: vec![7; 4096] }],

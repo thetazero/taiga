@@ -538,6 +538,15 @@ pub struct Ecology {
 }
 
 impl Ecology {
+    /// What others know an animal by from now on: its `id`.
+    pub(crate) fn name(&mut self, life: &mut Life) -> u32 {
+        if life.id == 0 {
+            self.last_id += 1;
+            life.id = self.last_id;
+        }
+        life.id
+    }
+
     pub fn new(seed: u32) -> Self {
         Self::on(Arc::new(Land::new(seed)))
     }

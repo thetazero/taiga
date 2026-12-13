@@ -8,6 +8,7 @@ use crate::body::GAP;
 use crate::chunk::HEIGHT;
 use crate::heat::Here;
 use crate::player::Input;
+use crate::sleds::Puller;
 use crate::{ChunkPos, Hands, Inventory, Line, Player, Sim, Sleep, Vitals, Waypoint, vitals};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -337,7 +338,8 @@ impl Sim {
     /// Let go of what the player pulls.
     pub(crate) fn let_go(&mut self) {
         let id = self.id;
-        self.sleds.iter_mut().filter(|sled| sled.pulled == Some(id)).for_each(|sled| sled.pulled = None);
+        let rope = Some(Puller::Player(id));
+        self.sleds.iter_mut().filter(|sled| sled.pulled == rope).for_each(|sled| sled.pulled = None);
         self.boats.iter_mut().for_each(|boat| boat.dragged = boat.dragged.filter(|d| d.0 != id));
     }
 

@@ -176,7 +176,8 @@ saved! {
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
     /// A crate that's on something.
     Loaded { stored: Option<Stored>, }
-    Sled { pos: Vec3, yaw: f32, pulled: bool, crates: Vec<Option<Loaded>>, }
+    /// `pulled` is by the owner, and `puller` the `id` of the animal that does, if it isn't 0.
+    Sled { pos: Vec3, yaw: f32, pulled: bool, puller: u32, crates: Vec<Option<Loaded>>, }
     Boat {
         pos: Vec3,
         yaw: f32,

@@ -2,9 +2,10 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::animals::Kind;
 use taiga_sim::food::CRATE_HOLDS;
-use taiga_sim::sleds::{CRATES, Loaded};
-use taiga_sim::{Block, DAY, Input, Item, Player, Sim, Sled};
+use taiga_sim::sleds::{CRATES, Loaded, Puller};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Sim, Sled};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -359,4 +360,92 @@ fn loaded_ones_sink_and_come_up_when_emptied() {
     sim.sleds[3].crates = Default::default();
     walk(&mut sim, Vec2::ZERO, 4.0);
     assert!(depth(&sim, 3) < 0.3, "{}", depth(&sim, 3));
+}
+
+/// How far a sled with four crates of logs gets in this many seconds: with the player, or a tame deer that they lead.
+fn hauled(snow: Option<Block>, by_deer: bool, seconds: f32) -> f32 {
+    let (mut sim, middle) = flat(snow);
+    place(&mut sim);
+    load(&mut sim);
+    take_rope(&mut sim);
+    if by_deer {
+        harness(&mut sim);
+        sim.inventory.add(Item::Fiber, 1);
+        hold(&mut sim, Some(Item::Fiber));
+    }
+    // Along z, where it's open the farthest.
+    sim.player.pos = sim.sleds[0].pos - Vec3::Z * 2.0;
+    let start = sim.sleds[0].pos;
+    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    for _ in 0..(seconds * 60.0) as u32 {
+        // Not out of its sight, nor off the open ground.
+        let waits = by_deer && sim.player.pos.distance(sim.animals.all[0].pos) > 6.0;
+        let ahead = sim.player.pos.z > middle.z as f32 - 18.0 && !waits;
+        walk(&mut sim, if ahead { Vec2::Y } else { Vec2::ZERO }, 0.017);
+    }
+    assert!(sim.sleds[0].pulled.is_some());
+    (sim.sleds[0].pos - start).with_y(0.0).length()
+}
+
+/// Tie the sled that the player pulls to a tame deer, which is put next to it.
+fn harness(sim: &mut Sim) {
+    let mut deer = Animal::at(Kind::Deer, sim.sleds[0].pos + Vec3::X * 2.0);
+    (deer.life.tame, deer.food) = (true, 1.0);
+    sim.animals.all = vec![deer];
+    sim.inventory.add(Item::Stick, 1);
+    hold(sim, Some(Item::Stick));
+    press_deer(sim);
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))), "{:?}", sim.sleds[0].pulled);
+}
+
+fn press_deer(sim: &mut Sim) {
+    let deer = sim.animals.all[0].pos;
+    sim.player.pos = deer + Vec3::Z * 1.8;
+    look_at(sim, deer + Vec3::Y * 0.9);
+    press(sim);
+}
+
+#[test]
+fn deer_haul_faster_than_players() {
+    for snow in [Some(Block::of_snow(3, true)), Some(Block::of_snow(3, false)), None] {
+        let [alone, with_deer] = [false, true].map(|by_deer| hauled(snow, by_deer, 5.0));
+        let times = if snow.is_some() { 1.1 } else { 2.5 };
+        assert!(with_deer > times * alone, "{with_deer} and {alone} on {snow:?}");
+    }
+}
+
+#[test]
+fn a_deer_waits_with_its_sled_until_the_rope_is_taken_back() {
+    let (mut sim, _) = flat(Some(Block::of_snow(3, true)));
+    place(&mut sim);
+    take_rope(&mut sim);
+    harness(&mut sim);
+    let before = sim.sleds[0].pos;
+    walk(&mut sim, Vec2::ZERO, 10.0);
+    assert!(sim.sleds[0].pos.distance(before) < 0.5);
+    // It's still in harness after loading.
+    let mut sim = common::load(&sim.save().reread().unwrap(), 4).unwrap();
+    walk(&mut sim, Vec2::ZERO, 0.5);
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
+    press_deer(&mut sim);
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Player(_))));
+    press_deer(&mut sim);
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
+    sim.animals.all[0].health = 0.0;
+    walk(&mut sim, Vec2::ZERO, 0.1);
+    assert_eq!(sim.sleds[0].pulled, None);
+}
+
+#[test]
+fn only_tame_grown_deer_are_harnessed() {
+    for (kind, tame, age) in [(Kind::Deer, false, 1000.0), (Kind::Deer, true, 1.0), (Kind::Goose, true, 1000.0)] {
+        let (mut sim, _) = flat(None);
+        place(&mut sim);
+        take_rope(&mut sim);
+        let mut animal = Animal::at(kind, sim.sleds[0].pos + Vec3::X * 2.0);
+        (animal.life.tame, animal.life.age) = (tame, age);
+        sim.animals.all = vec![animal];
+        press_deer(&mut sim);
+        assert!(!matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))), "{kind:?}, tame: {tame}, {age} days old");
+    }
 }
