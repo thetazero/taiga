@@ -1,10 +1,10 @@
 //! Where daylight and firelight reach.
 
 use glam::{IVec3, Vec3};
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use taiga_sim::chunk::{HEIGHT, SIZE};
-use taiga_sim::{Block, Chunk, ChunkPos};
+use taiga_sim::hash::HashMap;
+use taiga_sim::{Block, Chunk, ChunkPos, shape};
 
 /// How bright it is at a fire or under the open sky. It's less by `STEP` for each block from there, or
 /// `DIAGONAL` for one across an edge, so it reaches 12 blocks: not past the chunks around a chunk.
@@ -28,51 +28,64 @@ enum Cell {
     Leaves,
     /// Light gets through, but less of it.
     Window,
-    /// Light gets onto them from above, but not through.
-    Stairs,
-    /// The same, from below.
-    UpsideDownStairs,
-    /// Light gets through the half that they leave open.
-    Slab,
-    TopSlab,
+    /// Stairs or a slab. Light gets through what they leave open. These are the eighths that they fill.
+    Cut(u8),
     Opaque,
 }
 
 impl Cell {
-    fn is_slab(self) -> bool {
-        matches!(self, Cell::Slab | Cell::TopSlab)
-    }
-
-    fn is_stairs(self) -> bool {
-        matches!(self, Cell::Stairs | Cell::UpsideDownStairs)
-    }
-
-    /// Whether light goes on to another cell that's on a side: 1 is above it, and -1 below.
-    fn opens_to(self, other: Self, side: isize) -> bool {
-        match side {
-            1 => self != Cell::TopSlab && other != Cell::Slab,
-            -1 => self != Cell::Slab && other != Cell::TopSlab,
-            _ => !(self.is_slab() && other.is_slab()) || self == other,
+    /// Whether light goes on to another cell that's on a side, as in `Light::sides`.
+    fn opens_to(self, other: Self, side: usize) -> bool {
+        let open = |cell: Cell| if let Cell::Cut(filled) = cell { !filled } else { !0 };
+        // Those at this end along x, y or z, next to those at the other end of the next cell.
+        let (far, apart) = [(0b1010_1010, 1), (0b1100_1100, 2), (0b1111_0000, 4)][side / 2];
+        match side % 2 {
+            0 => (open(self) & far) >> apart & open(other) != 0,
+            _ => (open(other) & far) >> apart & open(self) != 0,
         }
     }
 
     fn of(block: Block) -> Self {
         match block {
             Block::Window => Cell::Window,
-            _ if block.is_low_slab() => Cell::Slab,
-            _ if block.is_top_slab() => Cell::TopSlab,
             _ if block.is_leaves() => Cell::Leaves,
-            _ if let Some(stairs) = block.stairs() => {
-                if stairs.upside_down {
-                    Cell::UpsideDownStairs
-                } else {
-                    Cell::Stairs
-                }
-            }
+            _ if is_cut(block) => Cell::Cut(filled(block)),
             _ if block.blocks_light() => Cell::Opaque,
             _ => Cell::Clear,
         }
     }
+}
+
+/// The bit of an eighth of a cell, which is 0 or 1 along x, y and z.
+pub fn eighth(at: IVec3) -> u8 {
+    1 << (at.x + 2 * at.y + 4 * at.z)
+}
+
+/// Which eighths of its cell a block keeps light out of: all, none, or some if it's cut. Stairs that turn a corner fill
+/// others: see `Light::filled`.
+fn filled(block: Block) -> u8 {
+    static ALL: LazyLock<Vec<u8>> =
+        LazyLock::new(|| Block::ALL.iter().map(|&block| find_filled(block, |_| Block::Air)).collect());
+    ALL[block as usize]
+}
+
+/// Whether it's stairs or a slab.
+pub fn is_cut(block: Block) -> bool {
+    !matches!(filled(block), 0 | u8::MAX)
+}
+
+/// `next` is the block that's some way from it.
+fn find_filled(block: Block, next: impl Fn(IVec3) -> Block) -> u8 {
+    if !block.is_cut() {
+        return if block.blocks_light() { !0 } else { 0 };
+    }
+    let parts = shape::parts(block, IVec3::ZERO, next);
+    let eighths = (0..8).map(|i| IVec3::new(i & 1, i >> 1 & 1, i >> 2));
+    let is_filled = |at: &IVec3| {
+        let middle = at.as_vec3() / 2.0 + 0.25;
+        parts.iter().any(|part| middle.cmpgt(part.min).all() && middle.cmplt(part.max).all())
+    };
+    eighths.filter(is_filled).map(eighth).sum()
 }
 
 /// How much daylight and firelight there is, each 0 to 1.
@@ -98,6 +111,10 @@ pub struct Light {
     height: i32,
     sky: Vec<u8>,
     fire: Vec<u8>,
+    /// Whether there are any stairs or slabs.
+    pub has_cut: bool,
+    /// What stairs that turn a corner fill, relative to the middle chunk.
+    corners: HashMap<IVec3, u8>,
 }
 
 impl Light {
@@ -111,12 +128,19 @@ impl Light {
         };
         let height = (columns().map(top).max().unwrap_or(0) + 4).min(HEIGHT);
         let count = (WIDTH * WIDTH * height) as usize;
-        let mut light = Self { height, sky: vec![0; count], fire: vec![0; count] };
+        let mut light = Self { height, sky: vec![0; count], fire: vec![0; count], ..Self::default() };
 
         let mut cells = Vec::with_capacity(count);
         let mut fires = Vec::new();
-        for (x, z) in columns() {
-            let (chunk, x, z) = column(x, z);
+        let get = |p: IVec3| {
+            if !(0..WIDTH).contains(&p.x) || !(0..WIDTH).contains(&p.z) || !(0..HEIGHT).contains(&p.y) {
+                return Block::Air;
+            }
+            let (chunk, x, z) = column(p.x, p.z);
+            chunk.get(x, p.y, z)
+        };
+        for (at_x, at_z) in columns() {
+            let (chunk, x, z) = column(at_x, at_z);
             for y in 0..height {
                 let block = chunk.get(x, y, z);
                 if block.glow() > 0.0 {
@@ -124,7 +148,17 @@ impl Light {
                     light.fire[cells.len()] = (f32::from(FULL) * block.glow().sqrt()) as u8;
                     fires.push(cells.len());
                 }
-                cells.push(Cell::of(block));
+                let mut cell = Cell::of(block);
+                if let Cell::Cut(alone) = &mut cell {
+                    light.has_cut = true;
+                    let p = IVec3::new(at_x, y, at_z);
+                    let filled = find_filled(block, |to| get(p + to));
+                    if filled != *alone {
+                        light.corners.insert(p - IVec3::new(SIZE, 0, SIZE), filled);
+                        *alone = filled;
+                    }
+                }
+                cells.push(cell);
             }
         }
         light.find_sky(&cells);
@@ -182,8 +216,7 @@ impl Light {
                     let cell = cells[self.index(x, y, z)];
                     clear[x as usize] |= u64::from(cell == Cell::Clear) << z;
                     // Leaves don't count here, or it would be dark between trees.
-                    not_opaque[x as usize] |=
-                        u64::from(!(cell == Cell::Opaque || cell.is_stairs() || cell.is_slab())) << z;
+                    not_opaque[x as usize] |= u64::from(!matches!(cell, Cell::Opaque | Cell::Cut(_))) << z;
                 }
             }
             let mut any = [0; WIDTH as usize];
@@ -226,6 +259,12 @@ impl Light {
         Level { sky: part(self.sky[at]), fire: part(self.fire[at]) }
     }
 
+    /// Which eighths of its cell a block keeps light out of, where it is.
+    pub fn filled(&self, p: IVec3, block: Block) -> u8 {
+        let alone = filled(block);
+        if matches!(alone, 0 | u8::MAX) { alone } else { self.corners.get(&p).copied().unwrap_or(alone) }
+    }
+
     /// What to keep of it: the middle chunk.
     pub fn middle(&self) -> ChunkLight {
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
@@ -243,8 +282,8 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
         from[levels[at] as usize].push(at);
     }
     for level in (STEP + 1..=FULL).rev() {
-        for at in std::mem::take(&mut from[level as usize]) {
-            if levels[at] != level || cells[at].is_stairs() {
+        while let Some(at) = from[level as usize].pop() {
+            if levels[at] != level {
                 continue;
             }
             let mut reach = |to: usize, loss: u8| {
@@ -256,23 +295,16 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
             };
             let step = |side: isize| at.wrapping_add_signed(side);
             let clear = sides.map(|side| cells[step(side)] == Cell::Clear && cells[at] == Cell::Clear);
-            for (side, clear) in sides.into_iter().zip(clear) {
+            for (i, side) in sides.into_iter().enumerate() {
                 let next = cells[step(side)];
-                if !cells[at].opens_to(next, side) {
+                if !cells[at].opens_to(next, i) {
                     continue;
                 }
                 match next {
-                    Cell::Slab | Cell::TopSlab if cells[at] != Cell::Leaves => {
-                        // There's hardly anything between the two.
-                        reach(step(side), if side.abs() == 1 { 1 } else { STEP })
-                    }
-                    Cell::Clear if cells[at].is_slab() => reach(step(side), STEP),
-                    Cell::Clear if clear || cells[at] == Cell::Window => reach(step(side), STEP),
+                    // Up or down into one, it's as bright as it would be on a whole block.
+                    Cell::Cut(_) if cells[at] != Cell::Leaves => reach(step(side), if i / 2 == 1 { 0 } else { STEP }),
+                    Cell::Clear if cells[at] != Cell::Leaves => reach(step(side), STEP),
                     Cell::Leaves => reach(step(side), LEAVES),
-                    // Down.
-                    Cell::Stairs if side == -1 => reach(step(side), 1),
-                    // Up.
-                    Cell::UpsideDownStairs if side == 1 => reach(step(side), 1),
                     // Not out of leaves, which can be a wall.
                     Cell::Window if cells[at] != Cell::Leaves => reach(step(side), WINDOW),
                     _ => {}
@@ -418,6 +450,72 @@ mod tests {
         assert!(house(true).get(above_ground(2, 1, 7)).fire > 0.4);
         // From around the house, it's hardly there.
         assert!(house(true).get(above_ground(11, 1, 7)).fire < 0.1);
+    }
+
+    /// Light gets by stairs and slabs where they're open, and not through where they aren't.
+    #[test]
+    fn stairs_and_slabs_let_light_by() {
+        let kinds = Block::ALL.iter().copied().filter(|b| b.is_cut());
+        for block in kinds {
+            // As a roof.
+            let roof = light(|c| {
+                room(c, Block::Planks);
+                (5..10).for_each(|x| (5..10).for_each(|z| c.set(x, GROUND + 4, z, block)));
+            });
+            assert_eq!(roof.get(above_ground(7, 2, 7)).sky, 0.0, "under {block:?}");
+            // In a doorway that's a block high, with the sky right outside.
+            for out in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+                let door = IVec3::new(7, 1, 7) + out * 3;
+                let light = light(|c| {
+                    room(c, Block::Planks);
+                    c.set(door.x, GROUND + door.y, door.z, block);
+                });
+                let inside = light.get(above_ground(door.x, 1, door.z) - out).sky;
+                // Along stairs there's no way through only from or to their high side.
+                let closed = block.stairs().is_some_and(|stairs| stairs.way.abs() == out.abs());
+                assert_eq!(inside > 0.8, !closed, "{block:?} to {out}: {inside}");
+                assert_eq!(inside == 0.0, closed, "{block:?} to {out}: {inside}");
+            }
+        }
+    }
+
+    /// Straight stairs close a doorway on their high side, but ones that turn a corner are low on a part of it.
+    #[test]
+    fn light_gets_by_where_stairs_turn_a_corner() {
+        for block in Block::ALL.iter().copied().filter(|b| b.is_stairs()) {
+            let way = block.stairs().unwrap().way;
+            // The stairs are in a doorway that's a block high, and go up to the outside.
+            let door = IVec3::new(7, 1, 7) + way * 3;
+            let inside = |outside: Block| {
+                let light = light(|c| {
+                    room(c, Block::Planks);
+                    let next = door + way;
+                    c.set(door.x, GROUND + door.y, door.z, block);
+                    c.set(next.x, GROUND + next.y, next.z, outside);
+                });
+                let p = door - way;
+                light.get(above_ground(p.x, p.y, p.z)).sky
+            };
+            assert_eq!(inside(Block::Air), 0.0, "{block:?}");
+            let turned = inside(block.up_to(way.cross(IVec3::Y)));
+            assert!(turned > 0.7, "{block:?}: {turned}");
+        }
+    }
+
+    /// Under the sky or by a fire, they're as bright as the air on a whole block.
+    #[test]
+    fn stairs_and_low_slabs_are_as_bright_as_whole_blocks() {
+        for block in Block::ALL.iter().copied().filter(|b| b.has_step()) {
+            let light = light(|c| {
+                room(c, Block::Planks);
+                c.set(7, GROUND + 2, 7, Block::LitCampfire);
+                c.set(9, GROUND + 1, 7, block);
+                c.set(1, GROUND + 1, 1, block);
+            });
+            assert_eq!(light.get(above_ground(1, 1, 1)).sky, 1.0, "{block:?}");
+            let (here, above) = (light.get(above_ground(9, 1, 7)).fire, light.get(above_ground(9, 2, 7)).fire);
+            assert!(here >= above && above > 0.5, "{block:?}: {here}, {above}");
+        }
     }
 
     #[test]
