@@ -83,7 +83,8 @@ fn it_comes_to_the_player_and_freezes_them() {
     run(&mut sim, 9.0);
     // Right beside them, and not inside.
     assert!((0.8..1.6).contains(&away(&sim, feet)), "{}", away(&sim, feet));
-    assert!(sim.warming() < before * 1.1, "{} {before}", sim.warming());
+    // It's less than 0: they freeze much faster.
+    assert!(sim.warming() < before * 1.5, "{} {before}", sim.warming());
 }
 
 #[test]
