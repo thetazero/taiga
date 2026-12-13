@@ -188,7 +188,7 @@ blocks! {
     Fireweed = "fireweed",
     Buttercup = "buttercup",
     Harebell = "harebell",
-    /// Crops that grow by themselves. They're only good for their seeds.
+    /// Crops that grow by themselves. They're only good for their seeds, and flax for some fiber.
     WildTurnip = "wild turnip",
     WildCabbage = "wild cabbage",
     WildFlax = "wild flax",
