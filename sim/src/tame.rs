@@ -6,6 +6,7 @@
 //! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter.
 //! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
 //!   and otherwise stands and waits with it.
+//! - A deer that's fed gives milk while it has young: see `milk`.
 //! - Nothing but walls and fences keeps it from walking off, and predators out.
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
@@ -56,7 +57,7 @@ impl Kind {
 
 impl Sim {
     /// Tie the sled that the player pulls to the deer that's looked at, or take its rope back, unless they have something
-    /// for it to eat. Returns whether that's what they'd do here.
+    /// for it to eat, or to milk it into. Returns whether that's what they'd do here.
     pub(crate) fn harness(&mut self, pressed: bool) -> bool {
         let is_ready = |a: &Animal| a.kind == Kind::Deer && a.life.tame && !a.is_young();
         let Some(i) = self.animal_in_reach().filter(|&i| is_ready(&self.animals.all[i])) else { return false };
@@ -64,10 +65,10 @@ impl Sim {
         let id = self.animals.all[i].life.id;
         let pulls = self.sleds.iter().position(|s| s.pulled == Some(Puller::Animal(id)));
         let held = self.sleds.iter().position(|s| s.pulled == rope);
-        let feeds = self.inventory.held().is_some_and(|item| Kind::Deer.likes(item));
+        let tends = self.inventory.held().is_some_and(|item| Kind::Deer.likes(item) || matches!(item, Item::Empty(_)));
         let (sled, ties) = match (pulls, held) {
             (None, Some(sled)) => (sled, true),
-            (Some(sled), _) if !feeds => (sled, false),
+            (Some(sled), _) if !tends => (sled, false),
             _ => return false,
         };
         if pressed {

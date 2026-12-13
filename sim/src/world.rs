@@ -202,7 +202,7 @@ impl World {
         let request_rx = Arc::new(Mutex::new(request_rx));
         for _ in 0..GENERATOR_THREADS {
             let (rx, tx, land) = (request_rx.clone(), generated_tx.clone(), world.land.clone());
-            std::thread::spawn(move || {
+            crate::background::spawn("generator", move || {
                 loop {
                     let Ok(pos) = rx.lock().unwrap().recv() else { break };
                     if tx.send((pos, land.make(pos))).is_err() {

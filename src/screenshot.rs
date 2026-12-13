@@ -1,5 +1,6 @@
 //! Draws one frame to a file, without a window.
 
+use crate::SEED;
 use crate::book::Book;
 use crate::cold::Cold;
 use crate::hud::{self, Open, Screen};
@@ -9,8 +10,8 @@ use crate::render::{Camera, Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
-use crate::{LOAD_RADIUS, SEED};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
 use taiga_sim::client::Seen;
 use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
@@ -26,7 +27,7 @@ use taiga_sim::{
 const SIZE: (u32, u32) = (1600, 900);
 /// For how many seconds other players do what they do, one after another, if nothing else is said.
 const FRIENDS_DO: f32 = 0.2;
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Default)]
 pub struct Options {
@@ -108,6 +109,8 @@ pub struct Options {
     away: Option<f64>,
     /// Of the picture, in pixels.
     size: Option<(u32, u32)>,
+    /// How many times to draw it, to tell how long that takes.
+    time: u32,
     /// The inventory's recipe book, and where the cursor is, in pixels.
     book: Book,
     cursor: (f32, f32),
@@ -134,6 +137,8 @@ pub struct Options {
     young: Vec<bool>,
     /// How well fed those are, and one in a burrow, 0 to 1.
     animals_fed: Option<f32>,
+    /// How much milk those have to give, 0 to 1. Then they're tame.
+    animals_milk: Option<f32>,
     /// Whether those are asleep.
     animals_asleep: bool,
     /// Whether those are on whatever is highest there.
@@ -239,6 +244,7 @@ impl Options {
                     options.sled = Some(numbers.try_into().ok()?);
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
+                "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
                 "--animals-up" => options.animals_up = Some(value.parse().ok()?),
@@ -326,6 +332,10 @@ impl Options {
                 "--edit-waypoint" => options.edit_waypoint = Some(value.parse().ok()?),
                 "--cursor" => options.cursor = pair(value)?,
                 "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
+                "--time" => options.time = value.parse().ok()?,
+                "--low-graphics" => {
+                    options.settings.set(Setting::LowGraphics, f32::from(u8::from(value.parse::<bool>().ok()?)))
+                }
                 "--field-of-view" => options.settings.set(Setting::FieldOfView, value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
@@ -335,14 +345,31 @@ impl Options {
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
+                        "named" => {
+                            let mut menu = Menu::new(Page::New, Settings::default());
+                            menu.type_in("Long winter");
+                            Screen::Menu(menu)
+                        }
+                        "taken" => {
+                            let mut menu = Menu::new(Page::New, Settings::default());
+                            menu.type_in("Long winter");
+                            menu.error = Some("There's already a world called Long winter".into());
+                            Screen::Menu(menu)
+                        }
                         "join" => {
                             let mut menu = Menu::new(Page::Join, Settings::default());
-                            menu.address = "192.168.1.24".into();
+                            menu.address = "example.org:25000".into();
+                            let nearby = |(name, address): (&str, &str)| taiga_sim::Nearby {
+                                name: name.into(),
+                                address: address.into(),
+                            };
+                            let all = [("World 1", "192.168.1.24"), ("Server", "192.168.1.30:25000")];
+                            menu.list_nearby(all.into_iter().map(nearby).collect());
                             Screen::Menu(menu)
                         }
                         "open" => {
                             let mut menu = Menu::new(Page::Paused, Settings::default());
-                            (menu.opened, menu.is_alone) = (Some("192.168.1.24".into()), false);
+                            (menu.opened, menu.is_paused) = (Some("192.168.1.24".into()), false);
                             Screen::Menu(menu)
                         }
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
@@ -540,7 +567,7 @@ pub fn take(options: &mut Options) {
 
     sim.collapses = !options.still;
 
-    let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
+    let (adapter, device, queue) = open_gpu(&wgpu::Instance::default(), None);
     let seen = Seen::new(sim.world.seed(), LOAD_RADIUS);
     let mut renderer = Renderer::new(device.clone(), queue.clone(), &seen.world.land, FORMAT, width, height);
     renderer.settings = options.settings;
@@ -688,6 +715,9 @@ pub fn take(options: &mut Options) {
             animal.leap = Some(0.5);
             animal.velocity = glam::Vec3::new(animal.yaw.sin() * 3.0, rises, -animal.yaw.cos() * 3.0);
         }
+        if let Some(milk) = options.animals_milk.filter(|_| !young) {
+            (animal.life.tame, animal.life.milk) = (true, milk);
+        }
         if *young {
             animal.life.age = options.animals_age.unwrap_or(1.0);
         }
@@ -825,21 +855,41 @@ pub fn take(options: &mut Options) {
     }
     viewer.update(&sim);
     let Viewer { mut renderer, seen, .. } = viewer;
-    let mut camera = Camera::of_player(
-        &seen,
-        renderer.lights(),
-        renderer.settings.field_of_view(),
-        1.0,
-        options.hud.as_ref().is_some_and(Screen::is_in_world),
-    );
-    if options.eye.is_some() {
-        // It isn't the player who's looking.
-        camera.cold = Cold::default();
+    let view = texture.create_view(&Default::default());
+    let mut draw = || {
+        let mut camera = Camera::of_player(
+            &seen,
+            renderer.lights(),
+            renderer.settings.field_of_view(),
+            1.0,
+            options.hud.as_ref().is_some_and(Screen::is_in_world),
+        );
+        if options.eye.is_some() {
+            // It isn't the player who's looking.
+            camera.cold = Cold::default();
+        }
+        let told = renderer.told(&seen);
+        renderer.draw(&view, &camera, |size, view| {
+            options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&seen, screen, size, view, told))
+        });
+    };
+    draw();
+    if options.time > 0 {
+        let finish = || device.poll(wgpu::PollType::wait_indefinitely()).expect("the GPU failed");
+        // Without waiting for each, or the GPU would get to rest in between, and slow down.
+        let mut draw_all = || {
+            let start = Instant::now();
+            (0..options.time).for_each(|_| draw());
+            let asked = start.elapsed();
+            finish();
+            (start.elapsed() / options.time, asked / options.time)
+        };
+        // It takes a while to speed up.
+        draw_all();
+        let (whole, asked) = draw_all();
+        let name = adapter.get_info().name;
+        println!("a frame takes {whole:.1?}, and {asked:.1?} to ask the GPU for it, on {name}");
     }
-    let told = renderer.told(&seen);
-    renderer.draw(&texture.create_view(&Default::default()), &camera, |size, view| {
-        options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&seen, screen, size, view, told))
-    });
 
     develop(&options.file, &device, &queue, &texture);
 }
@@ -861,7 +911,7 @@ fn take_globe(file: &str, menu: &mut Menu, size: (u32, u32), seed: u32, look: (f
 }
 
 /// What to draw into.
-fn picture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+pub fn picture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },

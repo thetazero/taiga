@@ -176,6 +176,8 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
                     part([-6.0, 32.0, -11.5], [-5.0, 35.0, -10.5], PALE),
                     part([5.0, 32.0, -11.5], [6.0, 35.0, -10.5], PALE),
                     part([-1.5, 15.0, 9.0], [1.5, 19.0, 10.5], PALE),
+                    // The udder.
+                    part([-2.0, 9.0, 3.5], [2.0, 11.5, 7.5], PALE),
                 ]
             },
             (11.5, 2.2, 2.6, 7.2),
@@ -662,6 +664,9 @@ fn in_flight(kind: Kind, i: usize, part: &Part) -> ([f32; 3], [f32; 3]) {
     }
 }
 
+/// Which part of a deer that is.
+const UDDER: usize = 14;
+
 /// How wide a bear is, of what's in `shape`: the thinnest, and the fattest. And how many sixteenths of a block its
 /// belly hangs down.
 const BEAR_GIRTH: (f32, f32) = (0.62, 1.4);
@@ -824,8 +829,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     // A beaver's goes up and down while it walks or swims.
     let tail = Vec3::new(0.0, 2.0, TAIL) / 16.0;
     let flap = Mat3::from_rotation_x((animal.walked * 3.0).sin() * 0.12);
-    // Fawns have no antlers.
-    let shown = |i: &usize| !(animal.kind == Kind::Deer && animal.is_young() && (7..=12).contains(i));
+    // Fawns have no antlers, and the udder only shows with milk in it.
+    let shown = |i: &usize| match (animal.kind, i) {
+        (Kind::Deer, 7..=12) => !animal.is_young(),
+        (Kind::Deer, &UDDER) => animal.life.milk > 0.0,
+        _ => true,
+    };
     let head = head(animal.kind);
     let big_head = 1.0 + (YOUNG_HEAD - 1.0) * if animal.is_young() { (1.0 - size) / 0.55 } else { 0.0 };
     let is_chick = animal.is_chick();
@@ -856,7 +865,11 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         } else {
             place
         };
-        let (min, max) = fatten(animal.kind, i, place, fat);
+        let (mut min, max) = fatten(animal.kind, i, place, fat);
+        if (animal.kind, i) == (Kind::Deer, UDDER) {
+            // It hangs lower the fuller it is.
+            min[1] = max[1] - (max[1] - min[1]) * mix((0.4, 1.0), animal.life.milk);
+        }
         let (bend, wag, joint) = match animal.kind {
             Kind::Beaver if min[2] >= TAIL => (tail, flap, Joint::Tail),
             kind if kind.swims() && min[2] >= bends => (bend, wag, Joint::Tail),

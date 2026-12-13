@@ -4,10 +4,10 @@ use crate::far;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::Path;
-use taiga_sim::{OWNER, PlayerId};
+use taiga_sim::{PlayerId, UNNAMED};
 
 pub const FILE: &str = "settings.txt";
-pub const FRIENDS_FILE: &str = "friends.txt";
+pub const IDENTITY_FILE: &str = "player.txt";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Setting {
@@ -15,6 +15,8 @@ pub enum Setting {
     Mouse,
     ViewDistance,
     FieldOfView,
+    /// On or off.
+    LowGraphics,
 }
 
 /// What a setting can be.
@@ -26,7 +28,7 @@ struct Range {
 }
 
 impl Setting {
-    pub const ALL: [Self; 4] = [Self::Volume, Self::Mouse, Self::ViewDistance, Self::FieldOfView];
+    pub const ALL: [Self; 5] = [Self::Volume, Self::Mouse, Self::ViewDistance, Self::FieldOfView, Self::LowGraphics];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -34,7 +36,13 @@ impl Setting {
             Self::Mouse => "Mouse sensitivity",
             Self::ViewDistance => "View distance",
             Self::FieldOfView => "Field of view",
+            Self::LowGraphics => "Low graphics",
         }
+    }
+
+    /// Whether it's only on or off.
+    pub fn is_switch(self) -> bool {
+        self == Self::LowGraphics
     }
 
     fn range(self) -> Range {
@@ -47,6 +55,7 @@ impl Setting {
             Self::ViewDistance => range(512, far::MAX_DISTANCE as i32, 256, far::MAX_DISTANCE as i32),
             // Degrees, up and down.
             Self::FieldOfView => range(50, 110, 5, 70),
+            Self::LowGraphics => range(0, 1, 1, 0),
         }
     }
 }
@@ -88,10 +97,18 @@ impl Settings {
         self.set(setting, least as f32 + part * (most - least) as f32);
     }
 
+    /// From off to on, or back.
+    pub fn switch(&mut self, setting: Setting) {
+        self.set_part(setting, 1.0 - self.part(setting));
+    }
+
     pub fn shown(&self, setting: Setting) -> String {
+        if setting.is_switch() {
+            return if self.get(setting) == 0 { "Off" } else { "On" }.into();
+        }
         let unit = match setting {
             Setting::Volume | Setting::Mouse => "%",
-            Setting::ViewDistance | Setting::FieldOfView => "",
+            _ => "",
         };
         format!("{}{unit}", self.get(setting))
     }
@@ -116,6 +133,10 @@ impl Settings {
         self.get(Setting::FieldOfView) as f32
     }
 
+    pub fn low_graphics(&self) -> bool {
+        self.get(Setting::LowGraphics) != 0
+    }
+
     /// What isn't in the file, or makes no sense, is as it is by default.
     pub fn load(file: &Path) -> Self {
         let mut settings = Self::default();
@@ -135,15 +156,15 @@ impl Settings {
     }
 }
 
-/// Who the player is in friends' worlds, and which they were in last.
+/// Who the player is, and which world elsewhere they were in last.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Friends {
-    /// Their things there are found by this, so nobody else may have the same.
+pub struct Identity {
+    /// Their things are found by this, so nobody else may have the same.
     pub player: PlayerId,
     pub address: String,
 }
 
-impl Friends {
+impl Identity {
     /// Someone new, if there's no file.
     pub fn load(file: &Path) -> Self {
         let text = std::fs::read_to_string(file).unwrap_or_default();
@@ -151,7 +172,7 @@ impl Friends {
         let player = find("Player").and_then(|id| u64::from_str_radix(id.trim(), 16).ok()).map(PlayerId);
         let new = || PlayerId(RandomState::new().hash_one(0).max(1));
         Self {
-            player: player.filter(|id| *id != OWNER).unwrap_or_else(new),
+            player: player.filter(|id| *id != UNNAMED).unwrap_or_else(new),
             address: find("Address").unwrap_or_default().trim().into(),
         }
     }
@@ -166,13 +187,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn friends_know_the_player_again() {
-        let file = std::env::temp_dir().join(format!("taiga-friends-{}.txt", std::process::id()));
-        let mut friends = Friends::load(&file);
-        assert!(friends.player != OWNER && friends.player != Friends::load(&file).player);
-        friends.address = "192.168.1.5".into();
-        friends.save(&file).unwrap();
-        assert_eq!(Friends::load(&file), friends);
+    fn players_are_known_again() {
+        let file = std::env::temp_dir().join(format!("taiga-player-{}.txt", std::process::id()));
+        let mut identity = Identity::load(&file);
+        assert!(identity.player != UNNAMED && identity.player != Identity::load(&file).player);
+        identity.address = "192.168.1.5".into();
+        identity.save(&file).unwrap();
+        assert_eq!(Identity::load(&file), identity);
         std::fs::remove_file(file).unwrap();
     }
 
@@ -181,7 +202,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("taiga-settings-{}.txt", std::process::id()));
         assert_eq!(Settings::load(&file), Settings::default());
         let mut settings = Settings::default();
-        Setting::ALL.into_iter().for_each(|s| settings.set_part(s, 0.3));
+        Setting::ALL.into_iter().for_each(|s| settings.set_part(s, if s.is_switch() { 1.0 } else { 0.3 }));
         assert_ne!(settings, Settings::default());
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

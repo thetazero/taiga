@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use taiga_sim::MORNING;
+use taiga_sim::background;
 use taiga_sim::generate::{self, WATER_LEVEL};
 use taiga_sim::torus::AROUND;
 
@@ -23,7 +24,7 @@ const NARROWEST: f32 = 1.1;
 /// From how far it's looked at, the width of the ring being 2.
 const DISTANCES: (f32, f32) = (2.2, 7.0);
 /// How far above the middle of the screen it is, of half its height: there are buttons below.
-const RAISED: f32 = 0.2;
+const RAISED: f32 = 0.26;
 /// How far it can be tilted.
 const STEEPEST: f32 = 1.5;
 /// How fast it turns by itself, in radians per second, until it's touched.
@@ -184,7 +185,7 @@ impl Survey {
         let cancelled = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
         let (is_cancelled, is_done) = (cancelled.clone(), done.clone());
-        std::thread::spawn(move || {
+        background::spawn("globe", move || {
             survey(seed, &is_cancelled, &made_tx);
             is_done.store(true, Ordering::Release);
         });

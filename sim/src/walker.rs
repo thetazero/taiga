@@ -1,7 +1,7 @@
 //! Frost walkers: tall figures of snow that come with the worst cold. They go to whatever is warm, until it's too warm for
 //! them there. They aren't animals: they don't eat, and can't be hurt, only melted.
 //!
-//! All that they do to what's around them is to take heat, as much as a campfire gives off, and in the same ways: see
+//! All that they do to what's around them is to take heat, as much as a few campfires give off, and in the same ways: see
 //! `heat.rs`.
 
 use crate::body::{Body, GAP};
@@ -23,6 +23,9 @@ const UNEASY: f32 = 1.0;
 /// The colder it is, the more of them appear: about one in this many seconds for each player, by how many degrees colder it is
 /// than that.
 const UNTIL: f32 = 3000.0;
+/// Each that's already this near to the player, in blocks, makes that half as likely. It's about as far as they walk from: what's
+/// farther away isn't loaded.
+const NEARBY: f32 = 256.0;
 /// How near and far from the player that is, in blocks.
 const AWAY: [f32; 2] = [25.0, 45.0];
 /// How many places there it tries.
@@ -44,8 +47,8 @@ const CLIMBS: f32 = 1.05;
 const STRIDE: f32 = 1.4;
 const CREAKS: u32 = 5;
 
-/// The heat that it gives off, per second: like a campfire, with a minus sign.
-const HEAT: f32 = -FIRE_HEAT;
+/// The heat that it gives off, per second: like this many campfires, with a minus sign.
+const HEAT: f32 = -5.0 * FIRE_HEAT;
 
 /// Closer than this, in blocks, nothing draws it more.
 const DRAWN: f32 = 4.0;
@@ -182,9 +185,9 @@ impl Walker {
     }
 }
 
-/// How many appear around each player per second when it's this cold outdoors.
-fn appear(outdoors: f32) -> f32 {
-    (APPEARS - outdoors).max(0.0) / UNTIL
+/// How many appear around each player per second when it's this cold outdoors, and there are already so many nearby.
+fn appear(outdoors: f32, nearby: usize) -> f32 {
+    (APPEARS - outdoors).max(0.0) / UNTIL * 0.5f32.powi(nearby as i32)
 }
 
 /// Something that gives off heat: where it is, and how much.
@@ -263,7 +266,8 @@ impl Sim {
     fn raise_walker(&mut self) {
         let weather = self.weather();
         let random = |i: i32| hash01(self.world.seed() ^ 0xF057 ^ self.id.0 as u32, self.time as i32, i);
-        if random(0) >= appear(weather.outdoors(self.player.pos)) {
+        let nearby = self.walkers.iter().filter(|w| w.pos.distance(self.player.pos) < NEARBY).count();
+        if random(0) >= appear(weather.outdoors(self.player.pos), nearby) {
             return;
         }
         let place = (0..TRIES).find_map(|i| {
@@ -292,7 +296,18 @@ mod tests {
 
     #[test]
     fn the_colder_it_is_the_more_appear() {
-        assert_eq!((appear(0.0), appear(APPEARS)), (0.0, 0.0));
-        assert!(appear(-45.0) > 0.0 && (appear(-50.0) / appear(-45.0) - 2.0).abs() < 0.01);
+        assert_eq!((appear(0.0, 0), appear(APPEARS, 0)), (0.0, 0.0));
+        assert!(appear(-45.0, 0) > 0.0 && (appear(-50.0, 0) / appear(-45.0, 0) - 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_more_there_are_the_fewer_appear() {
+        assert!((0..20).all(|n| appear(-60.0, n + 1) < appear(-60.0, n)));
+        // If it stayed this cold for a whole year, it'd be 150 without that.
+        let mut there = 0.0;
+        for _ in 0..crate::climate::YEAR as u32 {
+            there += appear(-60.0, there as usize);
+        }
+        assert!((4.0..10.0).contains(&there), "{there}");
     }
 }

@@ -27,9 +27,7 @@ use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
-use crate::{
-    Block, ChunkPos, Inventory, Item, Land, Line, OWNER, Person, Player, PlayerId, Sim, Sown, World, felled, young,
-};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, felled, young};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -204,7 +202,7 @@ fn slots(inventory: &Inventory) -> Slots {
 }
 
 fn life(life: young::Life) -> Life {
-    Life { age: life.age, id: life.id, mother: life.mother, tame: life.tame }
+    Life { age: life.age, id: life.id, mother: life.mother, tame: life.tame, milk: life.milk }
 }
 
 impl Sim {
@@ -299,12 +297,12 @@ impl Sim {
                     pos: s.pos,
                     yaw: s.yaw,
                     // Others come back later, with nothing in their hands.
-                    pulled: s.pulled == Some(Puller::Player(OWNER)),
+                    pulled: s.pulled == Some(Puller::Player(self.id)),
                     puller: if let Some(Puller::Animal(id)) = s.pulled { id } else { 0 },
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
                 .collect(),
-            boats: self.boats.iter().map(boat).collect(),
+            boats: self.boats.iter().map(|b| boat(b, self.id)).collect(),
             drops,
             walkers: self.walkers.iter().map(|w| SavedWalker { pos: w.pos, yaw: w.yaw, formed: w.formed }).collect(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
@@ -385,6 +383,7 @@ impl Sim {
             caught_up,
             caught_up_at: world.time,
             guests,
+            player: self.id.0,
         }
     }
 
@@ -461,7 +460,8 @@ impl Sim {
     }
 
     fn load_life(&mut self, saved: &Life) -> young::Life {
-        let life = young::Life { age: saved.age, id: saved.id, mother: saved.mother, tame: saved.tame };
+        let Life { age, id, mother, tame, milk } = *saved;
+        let life = young::Life { age, id, mother, tame, milk };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -485,6 +485,7 @@ impl Sim {
             *age = *saved;
         }
         self.waypoints = state.waypoints.iter().map(waypoint).collect();
+        self.id = PlayerId(state.player);
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
@@ -505,7 +506,7 @@ impl Sim {
         }
         for s in &state.sleds {
             let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
-            let pulled = animal.or(s.pulled.then_some(Puller::Player(OWNER)));
+            let pulled = animal.or(s.pulled.then_some(Puller::Player(self.id)));
             let mut sled = crate::Sled { pulled, ..crate::Sled::at(s.pos, s.yaw) };
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
@@ -513,7 +514,7 @@ impl Sim {
             self.sleds.push(sled);
         }
         for b in &state.boats {
-            let boat = unboat(b, unclear);
+            let boat = unboat(b, self.id, unclear);
             self.player.seated |= !boat.rowers.is_empty();
             self.boats.push(boat);
         }
@@ -787,7 +788,8 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     p
 }
 
-fn boat(b: &crate::Boat) -> Boat {
+/// `player` is who's in `State::player`.
+fn boat(b: &crate::Boat, player: PlayerId) -> Boat {
     use crate::boats::Fitting as Has;
     let fitting = |f: &Has| match f {
         Has::Seat => Fitting { seat: true, ..Fitting::default() },
@@ -801,17 +803,17 @@ fn boat(b: &crate::Boat) -> Boat {
     Boat {
         pos: b.pos,
         yaw: b.yaw,
-        dragged_by_bow: b.dragged.filter(|d| d.0 == OWNER).map(|d| d.1 == Dragged::ByBow),
+        dragged_by_bow: b.dragged.filter(|d| d.0 == player).map(|d| d.1 == Dragged::ByBow),
         water: b.water,
         sections: b.sections.iter().map(section).collect(),
-        rower: b.rowers.iter().find(|r| r.0 == OWNER).map(|(_, (s, n))| (*s as u32, *n as u32)),
+        rower: b.rowers.iter().find(|r| r.0 == player).map(|(_, (s, n))| (*s as u32, *n as u32)),
     }
 }
 
-fn unboat(b: &Boat, unclear: &mut Vec<String>) -> crate::Boat {
+fn unboat(b: &Boat, player: PlayerId, unclear: &mut Vec<String>) -> crate::Boat {
     use crate::boats::Fitting as Has;
     let mut boat = crate::Boat { water: b.water, ..crate::Boat::at(b.pos, b.yaw) };
-    boat.dragged = b.dragged_by_bow.map(|bow| (OWNER, if bow { Dragged::ByBow } else { Dragged::ByStern }));
+    boat.dragged = b.dragged_by_bow.map(|bow| (player, if bow { Dragged::ByBow } else { Dragged::ByStern }));
     for s in &b.sections {
         let hull = s.hull.as_ref().and_then(|n| Hull::ALL.into_iter().find(|h| h.name() == n));
         let width = (s.width as usize).min(WIDEST);
@@ -829,7 +831,7 @@ fn unboat(b: &Boat, unclear: &mut Vec<String>) -> crate::Boat {
     let is_seat = |&(s, n): &(usize, usize)| {
         boat.sections.get(s).is_some_and(|s| s.room.get(n).is_some_and(|f| *f == Some(Has::Seat)))
     };
-    boat.rowers = seat.filter(is_seat).map(|seat| (OWNER, seat)).into_iter().collect();
+    boat.rowers = seat.filter(is_seat).map(|seat| (player, seat)).into_iter().collect();
     boat
 }
 
@@ -854,7 +856,7 @@ mod tests {
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
-        let life = Life { age: 30.0, id: 5, mother: 2, tame: false };
+        let life = Life { age: 30.0, id: 5, mother: 2, tame: false, milk: 0.0 };
         let state = State {
             version: 1,
             seed: 1,
@@ -901,6 +903,7 @@ mod tests {
             caught_up: vec![(0, 0)],
             caught_up_at: 12_345.5,
             guests: vec![],
+            player: 0,
         };
         let chunk = Chunk {
             changed: true,

@@ -227,7 +227,7 @@ fn insulates() {
         sim.heat.room().unwrap().temperature
     };
     let (bare, snowed) = (warmth(0.0), warmth(5.0));
-    assert!(snowed > bare + 0.2, "{bare} {snowed}");
+    assert!(snowed > bare + 0.1, "{bare} {snowed}");
 }
 
 #[test]

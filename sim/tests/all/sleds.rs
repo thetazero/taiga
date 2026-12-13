@@ -5,7 +5,7 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::CRATE_HOLDS;
 use taiga_sim::sleds::{CRATES, Loaded, Puller};
-use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Sim, Sled};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Sim, Sled, Vessel};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -434,6 +434,20 @@ fn a_deer_waits_with_its_sled_until_the_rope_is_taken_back() {
     sim.animals.all[0].health = 0.0;
     walk(&mut sim, Vec2::ZERO, 0.1);
     assert_eq!(sim.sleds[0].pulled, None);
+}
+
+#[test]
+fn deer_are_milked_in_harness() {
+    let (mut sim, _) = flat(None);
+    place(&mut sim);
+    take_rope(&mut sim);
+    harness(&mut sim);
+    sim.animals.all[0].life.milk = 1.0;
+    sim.inventory.add(Item::Empty(Vessel::Pot), 1);
+    hold(&mut sim, Some(Item::Empty(Vessel::Pot)));
+    press_deer(&mut sim);
+    assert!(sim.inventory.slots().iter().flatten().any(|s| s.0 == Item::Milk(Vessel::Pot)));
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
 }
 
 #[test]

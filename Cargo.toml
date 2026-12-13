@@ -1,5 +1,5 @@
 [workspace]
-members = ["sim"]
+members = ["sim", "server"]
 
 [package]
 name = "taiga"

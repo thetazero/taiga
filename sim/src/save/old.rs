@@ -19,7 +19,7 @@ use crate::sleds::{Loaded, Puller};
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 use crate::waypoints::Waypoint;
-use crate::{Block, ChunkPos, Crop, Land, Notch, OWNER, Player, Sim, Sled, World};
+use crate::{Block, ChunkPos, Crop, Land, Notch, Player, Sim, Sled, UNNAMED, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::sync::Arc;
 
@@ -79,7 +79,8 @@ impl Sim {
             let item = Item::named(name)?;
             Some((Batch { rot, count: count.parse().ok().filter(|&n| n > 0)? }, item))
         };
-        let saved = |age, id: f32, mother: f32| super::Life { age, id: id as u32, mother: mother as u32, tame: false };
+        let saved =
+            |age, id: f32, mother: f32| super::Life { age, id: id as u32, mother: mother as u32, ..Default::default() };
         match kind {
             "time" => self.time = rest.parse().ok()?,
             "player" => {
@@ -292,7 +293,7 @@ impl Sim {
             "sled" => {
                 let [x, y, z, yaw, pulled] = numbers(rest)?[..] else { return None };
                 let sled = Sled::at(Vec3::new(x, y, z), yaw);
-                self.sleds.push(Sled { pulled: (pulled > 0.0).then_some(Puller::Player(OWNER)), ..sled });
+                self.sleds.push(Sled { pulled: (pulled > 0.0).then_some(Puller::Player(UNNAMED)), ..sled });
             }
             // Of the last sled.
             "sled_crate" => {
@@ -321,8 +322,8 @@ impl Sim {
                 let [x, y, z, yaw, dragged, water] = numbers(rest)?[..] else { return None };
                 let dragged = match dragged as u8 {
                     0 => None,
-                    1 => Some((OWNER, Dragged::ByBow)),
-                    _ => Some((OWNER, Dragged::ByStern)),
+                    1 => Some((UNNAMED, Dragged::ByBow)),
+                    _ => Some((UNNAMED, Dragged::ByStern)),
                 };
                 self.boats.push(Boat { dragged, water, ..Boat::at(Vec3::new(x, y, z), yaw) });
             }
@@ -366,7 +367,7 @@ impl Sim {
                 if boat.sections.get(seat.0)?.room.get(seat.1)? != &Some(Fitting::Seat) {
                     return None;
                 }
-                boat.rowers = vec![(OWNER, seat)];
+                boat.rowers = vec![(UNNAMED, seat)];
                 self.player.seated = true;
             }
             "dropped" => {

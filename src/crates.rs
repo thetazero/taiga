@@ -55,7 +55,7 @@ fn seen_in_crate(stored: &Stored, most: u32) -> u32 {
 fn kinds(stored: &Stored, seen: u32) -> Vec<Item> {
     let (count, rotten) = (stored.pile.count(), stored.pile.rotten());
     let item = |i: u32| match stored.becoming() {
-        _ if i * count < rotten * seen => Item::Rotten,
+        _ if i * count < rotten * seen => stored.item.gone_bad(),
         Some((preserved, along)) if (i as f32 + 0.5) < along * seen as f32 => preserved,
         _ => stored.item,
     };
@@ -319,7 +319,7 @@ fn heap(row: u32, high: u32, count: u32, uneven: impl Fn(u32) -> f32) -> Vec<(u3
 mod tests {
     use super::*;
     use crate::flicker;
-    use taiga_sim::Berry;
+    use taiga_sim::{Berry, Vessel};
 
     #[test]
     fn heaps_have_as_much_as_there_is() {
@@ -370,6 +370,9 @@ mod tests {
             Item::Turnip,
             Item::Cabbage,
             Item::Sauerkraut,
+            Item::Milk(Vessel::Pot),
+            Item::Milk(Vessel::Bucket),
+            Item::Cheese,
         ]) {
             for count in [1, 3, 10, 40, 500] {
                 let mut stored = Stored::new(item);

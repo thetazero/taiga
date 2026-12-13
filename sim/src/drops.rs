@@ -192,7 +192,7 @@ impl Drop {
     pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) {
         self.batch.spoil(self.item, temperature, dt);
         if self.item.keeps().is_some() && self.batch.rot >= 1.0 {
-            self.item = Item::Rotten;
+            self.item = self.item.gone_bad();
             self.batch.rot = 0.0;
         }
     }

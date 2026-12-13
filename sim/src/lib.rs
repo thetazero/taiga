@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod animals;
+pub mod background;
 mod beavers;
 pub mod bees;
 pub mod bellows;
@@ -47,7 +48,9 @@ mod load;
 pub mod lodges;
 pub mod made;
 mod metal;
+mod milk;
 mod mountains;
+mod nearby;
 pub mod nests;
 pub(crate) mod net;
 pub mod news;
@@ -108,8 +111,14 @@ pub use item::{
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
+pub use milk::Vessel;
 pub use player::{Input, Player};
-pub use players::{Crowd, OWNER, Person, PlayerId, Someone};
+/// How far around players the game loads the world, in chunks.
+pub const LOAD_RADIUS: i32 = 16;
+
+pub use nearby::{Lookout, Nearby};
+pub use net::PORT;
+pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};
 pub use sleds::Sled;
@@ -148,6 +157,10 @@ pub struct Sim {
     pub world: World,
     /// Whose turn it is. What's their own is here: see `players`.
     pub id: PlayerId,
+    /// Whether nobody's here, so that it's only the turn of who left last. No time may go by then.
+    is_empty: bool,
+    /// Whether time goes by even if the only one here is dead, as on a separate server.
+    pub(crate) goes_on: bool,
     /// Everyone else who's here.
     pub(crate) others: Vec<Person>,
     /// Those who were here before, and may come back.
@@ -259,7 +272,9 @@ impl Sim {
         let animals = Animals::new(world.land.clone());
         Self {
             world,
-            id: OWNER,
+            id: UNNAMED,
+            is_empty: false,
+            goes_on: false,
             others: Vec::new(),
             away: Vec::new(),
             player,
@@ -333,8 +348,7 @@ impl Sim {
         self.noises.clear();
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
-        if self.is_alone() && !self.is_up() {
-            self.steps.clear();
+        if self.is_alone() && !self.is_up() && !self.goes_on {
             self.hold_still();
             self.world.stream(&self.centers());
             return;

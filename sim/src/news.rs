@@ -144,6 +144,8 @@ const _: fn(Sim) = |sim| {
         crops: _,
         searched: _,
         away: _,
+        is_empty: _,
+        goes_on: _,
         hurt_by: _,
         steps: _,
         held: _,

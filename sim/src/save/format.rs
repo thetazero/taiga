@@ -129,11 +129,13 @@ saved! {
         /// The chunks that have the snow they should, and as of when.
         caught_up: Vec<(i32, i32)>,
         caught_up_at: f64,
-        /// All but the one whose world it is, who's right here.
+        /// Who's right here: one of those who were there when it was saved, or who left last.
+        player: u64,
+        /// Everyone else who has played here.
         guests: Vec<Guest>,
     }
 
-    /// A friend who has played here.
+    /// Another player.
     Guest {
         id: u64,
         pos: Vec3,
@@ -204,7 +206,7 @@ saved! {
     /// A frost walker.
     SavedWalker { pos: Vec3, yaw: f32, formed: f32, }
     SavedRoamer { kind: Name, pos: Vec2, food: f32, health: f32, hibernating: bool, life: Life, }
-    Life { age: f32, id: u32, mother: u32, tame: bool, }
+    Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, }
     Burrow { kind: Name, way: Vec<IVec3>, dug: Vec<Dug>, }
     Dug { at: IVec3, was: Name, }
     Area {

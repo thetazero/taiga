@@ -6,6 +6,7 @@ use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE,
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use taiga_sim::background;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::torus::{AROUND, closest};
 use taiga_sim::{Action, Block, Item, Land, Sign, Sim, Waypoint, climate};
@@ -542,7 +543,7 @@ impl Cartographer {
     pub fn new(land: Arc<Land>) -> Self {
         let (requests, request_rx) = channel::<(Drawn, f64)>();
         let (made_tx, made) = channel();
-        std::thread::spawn(move || {
+        background::spawn("map", move || {
             let mut snow: Option<(f64, IVec2, cover::Map)> = None;
             while let Ok((area, time)) = request_rx.recv() {
                 let corner = area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
