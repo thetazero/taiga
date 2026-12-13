@@ -20,7 +20,7 @@ pub const WATER_LEVEL: i32 = 48;
 /// Trees are kept apart by standing at most one per square cell this wide.
 pub const TREE_CELL: i32 = 4;
 /// How far leaves reach sideways from a trunk.
-const TREE_REACH: i32 = 3;
+pub(crate) const TREE_REACH: i32 = 3;
 
 /// How much of the ground under trees has sticks on it.
 const STICKS: f32 = 0.05;

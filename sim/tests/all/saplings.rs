@@ -171,6 +171,58 @@ fn woods_hold_themselves_in_check() {
     assert!(count(&sim) < 80 * 12);
 }
 
+/// The leaves around the player.
+fn crowns(sim: &Sim) -> Vec<(IVec3, Block)> {
+    let p = sim.player.pos.floor().as_ivec3();
+    let columns = (-24..=24).flat_map(|x| (-24..=24).map(move |z| (p.x + x, p.z + z)));
+    let cells = columns.flat_map(|(x, z)| (0..160).map(move |y| IVec3::new(x, y, z)));
+    cells.filter_map(|p| Some((p, sim.world.at(p).filter(|b| b.is_leaves())?))).collect()
+}
+
+/// Those of trees that grew and that were generated, even if nobody is there, but not those of trees that were felled.
+#[test]
+fn lost_leaves_grow_back_in_spring_and_summer() {
+    let mut sim = start();
+    let p = sim.player.pos.floor().as_ivec3();
+    sim.clear_trees(p.x, p.z, 12);
+    let places = [(-6, -6), (6, -6), (6, 6), (-6, 6)].map(|(x, z)| ground(&sim, x, z));
+    for (sapling, ground) in SAPLINGS.into_iter().zip(places) {
+        assert!(sim.grow_at(ground, sapling, Stage::Full), "{sapling:?}");
+    }
+    sim.time = AUTUMN + 0.1 * DAY;
+    let mut sim = later(&sim, 0.0);
+    let all = crowns(&sim);
+    let felled = places[0];
+    let of_felled = |p: &IVec3| (p.x - felled.x).abs().max((p.z - felled.z).abs()) <= 2;
+    for p in (2..40).map(|y| felled + IVec3::Y * y) {
+        if sim.world.at(p).is_some_and(Block::is_log) {
+            sim.world.set(p, Block::Air);
+        }
+    }
+    // Whole crowns on one side, and half of the leaves on the other.
+    let lost: Vec<_> = all.iter().filter(|(q, _)| of_felled(q) || q.x > p.x || (q.x + q.y + q.z) % 2 == 0).collect();
+    lost.iter().for_each(|(p, _)| sim.world.set(*p, Block::Air));
+    let gone = |sim: &Sim, felled: bool| {
+        let still = lost.iter().filter(|(p, _)| of_felled(p) == felled);
+        let bare = |p: IVec3| !sim.world.at(p).is_some_and(|b| b.is_leaves() || b.is_log());
+        (still.clone().filter(|(p, _)| bare(*p)).count(), still.count())
+    };
+    let winter = later(&sim, 0.4);
+    let (bare, of) = gone(&winter, false);
+    assert!(of > 200 && bare == of, "{bare} of {of} in winter");
+    let autumn = later(&winter, 0.6);
+    let (bare, of) = gone(&autumn, false);
+    assert!(bare * 50 <= of, "{bare} of {of} in autumn");
+    let (bare, of) = gone(&autumn, true);
+    assert!(of > 20 && bare == of, "{bare} of {of} where a tree was felled");
+    // It's the same for someone who stays.
+    let mut spring = winter;
+    spring.time += 0.3 * YEAR;
+    tick(&mut spring, 600, &Input::default());
+    let (bare, of) = gone(&spring, false);
+    assert!(bare < of, "{bare} of {of} in spring");
+}
+
 #[test]
 fn shade_keeps_saplings_small() {
     let (mut sim, all) = planted();
