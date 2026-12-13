@@ -4,6 +4,8 @@
 pub mod action;
 pub mod animals;
 pub mod background;
+#[cfg(test)]
+mod bandwidth;
 mod beavers;
 pub mod bees;
 pub mod bellows;

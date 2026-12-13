@@ -227,7 +227,7 @@ impl Client {
         Self::of(link, seed, load_radius)
     }
 
-    fn of(mut link: Link, seed: u32, load_radius: i32) -> Result<Self, String> {
+    pub(crate) fn of(mut link: Link, seed: u32, load_radius: i32) -> Result<Self, String> {
         let first = link.wait().ok_or(LOST)?;
         let mut client = Self {
             seen: Seen::new(seed, load_radius),
@@ -265,14 +265,18 @@ impl Client {
             hear(&self.seen);
         }
         let stands = paused && self.can_pause();
+        // What else there is to say goes with the next step, which is soon.
+        let mut waits = false;
         if !stands {
             let input = if paused { Input::default() } else { input };
             let most = if self.link.is_far() { MAX_AHEAD_FAR } else { MAX_AHEAD };
             self.since_step += seconds;
+            waits = self.seen.steps_ahead() < most;
             while self.since_step >= TICK && self.seen.steps_ahead() < most {
                 self.since_step -= TICK;
                 let step = self.seen.step(input);
                 self.act(step);
+                waits = false;
             }
             // If one is still due, it can't be taken yet, so the player stands still at the end of the last.
             self.since_step = self.since_step.min(TICK);
@@ -280,6 +284,9 @@ impl Client {
         }
         if self.told.replace((stands, self.count)) != Some((stands, self.count)) {
             self.link.send(Request::Frame { paused: stands, seen: self.count });
+        }
+        if !waits {
+            self.link.flush();
         }
     }
 
@@ -328,6 +335,7 @@ impl Client {
             self.link.send(Request::Ask(question));
             self.asked += 1;
         }
+        self.link.flush();
     }
 
     /// Whether there's an answer to everything. It's better not to ask for more before that.
@@ -360,6 +368,7 @@ impl Client {
 
     fn finish(&mut self, leave: bool) -> Result<(), String> {
         self.link.send(Request::Finish { leave });
+        self.link.flush();
         loop {
             // Nothing of a friend's world is saved here, so there's nothing to lose.
             let Some(mut news) = self.waiting.pop_front().or_else(|| self.link.wait_a_bit()) else { return Ok(()) };
@@ -381,7 +390,8 @@ impl Client {
 mod tests {
     use super::*;
     use crate::boats::{Boat, Fitting, Hull, Section};
-    use crate::news::Teller;
+    use crate::net::Message;
+    use crate::news::{NewsKnown, Teller};
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
     use crate::{Block, ChunkPos, Item, Move, UNNAMED, climate, made};
@@ -394,6 +404,8 @@ mod tests {
         ticks: u64,
         seen: Seen,
         far: Seen,
+        /// What the server and the far client know of what was told.
+        known: [NewsKnown; 2],
     }
 
     impl Test {
@@ -406,6 +418,7 @@ mod tests {
                 ticks: 0,
                 seen: Seen::new(seed, radius),
                 far: Seen::new(seed, radius),
+                known: Default::default(),
             }
         }
 
@@ -425,8 +438,7 @@ mod tests {
             let step = self.seen.step(input);
             self.act(step);
             let news = self.news();
-            let bytes = rmp_serde::to_vec(&news).unwrap();
-            self.far.learn(rmp_serde::from_slice(&bytes).unwrap());
+            self.far.learn(over_network(&news, &mut self.known));
             self.seen.learn(news);
         }
 
@@ -444,12 +456,19 @@ mod tests {
                 assert!(chunks().count() > 9 && chunks().count() == seen.world.chunks.len());
                 for &pos in chunks() {
                     assert!(seen.world.chunk(pos).unwrap().blocks() == sim.world.chunk(pos).unwrap().blocks());
+                    assert!(seen.world.chunk(pos).unwrap().levels() == sim.world.chunk(pos).unwrap().levels());
                     assert!(seen.world.buried.shared(&pos) == sim.world.buried.shared(&pos));
+                    let middle = (pos.x * 16 + 8, pos.z * 16 + 8);
+                    let afar =
+                        |sim: &Sim| (sim.world.land.top(middle.0, middle.1), sim.world.land.generated_trees(pos));
+                    assert!(afar(seen) == afar(sim));
                     assert!(seen.world.fills.shared(&pos) == sim.world.fills.shared(&pos));
                     assert_eq!(seen.world.is_snowed(pos), sim.world.is_snowed(pos));
                 }
                 assert!(seen.player == sim.player && seen.vitals == sim.vitals && seen.hands == sim.hands);
-                assert!(seen.inventory == sim.inventory && seen.animals.all == sim.animals.all);
+                assert!(seen.inventory == sim.inventory);
+                let rows = |sim: &Sim| sim.animals.all.iter().map(crate::Animal::row).collect::<Vec<_>>();
+                assert_eq!(rows(seen), rows(sim));
                 assert!(seen.noises == sim.noises && seen.drops == sim.drops && seen.fires == sim.fires);
                 assert_eq!((seen.time, seen.death, seen.open_chest), (sim.time, sim.death, sim.open_chest));
                 let near = |p: &IVec3| p.as_vec3().distance(sim.player.pos) < 20.0;
@@ -483,6 +502,11 @@ mod tests {
                 let p = sim.player.pos.floor().as_ivec3() + IVec3::new(2, 1, 0);
                 sim.world.set(p, Block::Torch);
                 sim.world.add_snow(3.0);
+                // Something that's seen from afar.
+                let middle = ChunkPos::containing(sim.player.pos);
+                let (x, z) = (middle.x * 16 + 8, middle.z * 16 + 8);
+                let top = sim.world.ground(x, z).unwrap();
+                (1..4).for_each(|y| sim.world.set(IVec3::new(x, top + y, z), Block::Stone));
             }
             if i % 100 == 99 {
                 test.check();
@@ -765,12 +789,45 @@ mod tests {
             sim.tick(&Input::default());
         }
         let mut teller = Teller::default();
-        let first = rmp_serde::to_vec(&teller.tell(&sim, Vec::new(), usize::MAX)).unwrap().len();
+        let mut known = NewsKnown::default();
+        let first = teller.tell(&sim, Vec::new(), usize::MAX).write(&mut known).len();
         sim.tick(&Input::default());
-        teller.tell(&sim, Vec::new(), usize::MAX);
+        teller.tell(&sim, Vec::new(), usize::MAX).write(&mut known);
         sim.tick(&Input::default());
-        let next = rmp_serde::to_vec(&teller.tell(&sim, Vec::new(), usize::MAX)).unwrap().len();
+        let next = teller.tell(&sim, Vec::new(), usize::MAX).write(&mut known).len();
         assert!(next * 20 < first, "{next} bytes after {first}");
+    }
+
+    #[test]
+    fn what_is_left_out_for_clients_elsewhere_is_not_missed() {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        let at = sim.player.pos.floor().as_ivec3();
+        let fire = at + IVec3::X * 3;
+        let torch = at - IVec3::X * 3;
+        sim.world.set(fire, Block::of_fire(60.0));
+        sim.fires.insert(fire, 40.0);
+        sim.world.set(torch, Block::Torch);
+        sim.drops.push(crate::Drop::at(
+            Item::Stick,
+            crate::food::Batch { rot: 0.0, count: 1 },
+            sim.player.pos + Vec3::Z * 3.0,
+        ));
+        let mut party = Party::new(sim);
+        party.join(1, 0.0, 0.0);
+        for _ in 0..30 {
+            party.play(1.0);
+            let (real, seen) = (&party.server.sim, &party.all[1].client);
+            assert!((real.flames(fire) - seen.flames(fire)).abs() < 0.02);
+            assert_eq!((real.torches.len(), real.drops.len()), (seen.torches.len(), seen.drops.len()));
+            let flame = |sim: &Sim| sim.torches.values().map(|t| t.flame()).sum::<f32>();
+            assert!((flame(real) - flame(seen)).abs() < 0.02);
+            assert_eq!(real.drops[0].item, seen.drops[0].item);
+            assert!(real.drops[0].pos.distance(seen.drops[0].pos) < 0.1);
+            let theirs = real.someone(PlayerId(1)).unwrap();
+            assert_eq!(theirs.player.pos, seen.player.pos);
+        }
+        assert!(party.server.sim.flames(fire) < 0.7, "it burns down");
     }
 
     /// Walks, runs, jumps and turns through a world where things happen, with everything that client and server tell each
@@ -1038,17 +1095,23 @@ mod tests {
         client: Client,
         delay: f64,
         uneven: f64,
-        sent: Receiver<Request>,
+        sent: Receiver<Vec<Request>>,
         here: Receiver<Heard>,
         told: Receiver<News>,
         news: Sender<News>,
         to_server: VecDeque<(f64, Heard)>,
         to_client: VecDeque<(f64, News)>,
+        known: [NewsKnown; 2],
         input: Input,
         paused: bool,
         /// Where they were in each frame, where the others were, and how many seconds a frame takes.
         drawn: Vec<Vec3>,
         others: Vec<Vec<Vec3>>,
+    }
+
+    /// News as it gets to a client elsewhere, by what both sides know.
+    fn over_network(news: &News, [server, client]: &mut [NewsKnown; 2]) -> News {
+        News::read(&news.write(server), client).expect("it can be read")
     }
 
     impl Friend {
@@ -1099,6 +1162,7 @@ mod tests {
                 news,
                 to_server: VecDeque::new(),
                 to_client: VecDeque::new(),
+                known: Default::default(),
                 input: Input::default(),
                 paused: false,
                 drawn: Vec::new(),
@@ -1133,7 +1197,7 @@ mod tests {
                         let after = friend.to_client.back().map_or(0.0, |n| n.0);
                         if friend.id != HERE {
                             // As over the network.
-                            news = rmp_serde::from_slice(&rmp_serde::to_vec(&news).unwrap()).unwrap();
+                            news = over_network(&news, &mut friend.known);
                         }
                         friend.to_client.push_back((friend.arrives(self.now, after), news));
                     }
@@ -1142,7 +1206,7 @@ mod tests {
                     }
                     friend.client.frame(friend.input, friend.paused, frame as f32, |_| ());
                     let id = friend.id;
-                    let said = friend.sent.try_iter().map(|request| Heard::Said(id, request));
+                    let said = friend.sent.try_iter().flatten().map(|request| Heard::Said(id, request));
                     for heard in said.chain(friend.here.try_iter()).collect::<Vec<_>>() {
                         let after = friend.to_server.back().map_or(0.0, |r| r.0);
                         friend.to_server.push_back((friend.arrives(self.now, after), heard));
