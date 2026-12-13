@@ -84,7 +84,7 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
 }
 
 fn are_seen(sim: &Sim) -> bool {
-    sim.sleep.is_none() && sim.death.is_none()
+    sim.sleep.is_none() && sim.death.is_none() && !sim.player.is_spectating()
 }
 
 /// The tips of the burning torches in the player's hands, as seen from the eye.

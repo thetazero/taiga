@@ -333,3 +333,33 @@ fn grown_trees_are_seen_from_afar() {
     settle(&mut sim);
     assert_eq!(tree(&sim), None);
 }
+
+/// The same kind of tree, on different ground.
+#[test]
+fn trees_grow_as_high_as_the_soil_lets_them() {
+    let height = |sapling: Block, log: Block, earth: Block, depth: i32| {
+        let mut sim = start();
+        let p = sim.player.pos.floor().as_ivec3();
+        sim.clear_trees(p.x, p.z, 20);
+        let middle = ground(&sim, 10, 0);
+        for (x, z) in (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
+            for y in -8..20 {
+                let block = match y {
+                    1.. => Block::Air,
+                    _ if y > -depth => earth,
+                    _ => Block::Stone,
+                };
+                sim.world.set(middle + IVec3::new(x, y, z), block);
+            }
+        }
+        assert!(sim.grow_at(middle, sapling, Stage::Sapling));
+        let sim = later(&sim, 4.0);
+        (1..40).take_while(|&y| sim.world.at(middle + IVec3::Y * y) == Some(log)).count()
+    };
+    let spruce = |earth, depth| height(Block::SpruceSapling, Block::SpruceLog, earth, depth);
+    let pine = |earth, depth| height(Block::PineSapling, Block::PineLog, earth, depth);
+    let (rich, sandy, thin) = (spruce(Block::DarkEarth, 6), spruce(Block::Sand, 6), spruce(Block::Dirt, 2));
+    assert!(rich > 2 * sandy && rich > thin && sandy > 0, "{rich} {sandy} {thin}");
+    assert!(pine(Block::Sand, 6) > sandy);
+    assert_eq!(pine(Block::Peat, 6), 0);
+}

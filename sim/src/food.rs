@@ -260,6 +260,19 @@ pub(crate) enum Holder {
     Boat(usize, usize, usize),
 }
 
+/// What it's like where something is stored.
+#[derive(Clone, Copy, Debug)]
+struct Around {
+    /// What it's in or on, if that's loaded.
+    block: Option<Block>,
+    temperature: f32,
+    /// How thick the smoke is there, and how hard it rains outdoors.
+    smoke: f32,
+    rain: f32,
+    /// Whether nothing is over it.
+    open: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Hung {
     UnderRoof,
@@ -354,6 +367,31 @@ impl Stored {
         }
     }
 
+    /// Leave it in a crate or a cast, or on a rack, for a while.
+    fn leave(&mut self, around: Around, dt: f32) {
+        self.pile.spoil(self.item, around.temperature, dt);
+        if around.block == Some(Block::Rack) {
+            self.smoke(around.smoke, dt);
+        }
+        if around.block == Some(Block::Cast) {
+            self.heat(around.temperature, dt);
+        }
+        if let Some(block) = around.block {
+            let hung = if around.open { Hung::InTheOpen } else { Hung::UnderRoof };
+            self.hung = (block == Block::Rack).then_some(hung);
+        }
+        match self.hung {
+            Some(Hung::InTheOpen) if around.rain > 0.0 => {
+                // Hides only stay wet.
+                if self.item.keeps().is_some() {
+                    self.pile.rain_on(around.rain, dt);
+                }
+            }
+            Some(_) => self.dry(dt),
+            None => {}
+        }
+    }
+
     /// Leave it in a cast for a while, where the air is this warm.
     fn heat(&mut self, air: f32, dt: f32) {
         self.temperature += (air - self.temperature) * (dt / WARMS).min(1.0);
@@ -419,29 +457,14 @@ impl Sim {
         let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
         self.crates.retain(|&p, stored| {
             let block = world.at(p);
-            let local = weather.at(p.as_vec3());
-            let temperature = stored.temperature(p, world, heat, fires, &weather);
-            stored.pile.spoil(stored.item, temperature, dt);
-            if block == Some(Block::Rack) {
-                stored.smoke(heat.smoke_passing(world, p), dt);
-            }
-            if block == Some(Block::Cast) {
-                stored.heat(temperature, dt);
-            }
-            if let Some(block) = block {
-                let hung = if world.sees_sky(p) { Hung::InTheOpen } else { Hung::UnderRoof };
-                stored.hung = (block == Block::Rack).then_some(hung);
-            }
-            match stored.hung {
-                Some(Hung::InTheOpen) if local.rain > 0.0 => {
-                    // Hides only stay wet.
-                    if stored.item.keeps().is_some() {
-                        stored.pile.rain_on(local.rain, dt);
-                    }
-                }
-                Some(_) => stored.dry(dt),
-                None => {}
-            }
+            let around = Around {
+                block,
+                temperature: stored.temperature(p, world, heat, fires, &weather),
+                smoke: if block == Some(Block::Rack) { heat.smoke_passing(world, p) } else { 0.0 },
+                rain: weather.at(p.as_vec3()).rain,
+                open: block.is_some() && world.sees_sky(p),
+            };
+            stored.leave(around, dt);
             block.is_none_or(Block::holds_things)
         });
         for sled in &mut self.sleds {
@@ -622,5 +645,91 @@ impl Sim {
     /// Whether it's a crate with something in it, which is too much to take along.
     pub(crate) fn is_full_crate(&self, p: IVec3) -> bool {
         self.world.at(p) == Some(Block::Crate) && self.crates.contains_key(&p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Meat;
+
+    /// On a rack under a roof, where it freezes.
+    const HUNG: Around = Around { block: Some(Block::Rack), temperature: -5.0, smoke: 0.0, rain: 0.0, open: false };
+    const CRATE: Around = Around { block: Some(Block::Crate), ..HUNG };
+    const RAW: Item = Item::Meat(Meat::Game, Cure::Raw);
+
+    /// Five of something, left somewhere for this long, second by second.
+    fn left(item: Item, around: Around, seconds: f32) -> Stored {
+        let mut stored = Stored::new(item);
+        stored.add(Batch { rot: 0.0, count: 5 });
+        (0..seconds as u32).for_each(|_| stored.leave(around, 1.0));
+        stored
+    }
+
+    /// All that can be hung up.
+    fn hangs() -> impl Iterator<Item = Item> {
+        let others = [Item::Mushroom, Item::Berries(Berry::Blueberry), Item::Grain, Item::Hide];
+        Meat::ALL.map(|meat| Item::Meat(meat, Cure::Raw)).into_iter().chain(others)
+    }
+
+    #[test]
+    fn what_hangs_under_a_roof_dries_in_any_weather() {
+        for item in hangs() {
+            let dried = item.dried().expect("it dries");
+            for rain in [0.0, 1.0] {
+                let around = Around { rain, ..HUNG };
+                let half = left(item, around, DRYING * 0.5);
+                assert!(half.item == item && (half.dried - 0.5).abs() < 0.01, "{half:?}");
+                let done = left(item, around, DRYING + 2.0);
+                assert_eq!((done.item, done.dried, done.pile.rotten()), (dried, 0.0, 0));
+            }
+            assert!(item.keeps().is_none() || dried.keeps() > item.keeps().map(|k| k * 1.9), "{item:?}");
+        }
+    }
+
+    #[test]
+    fn rain_ruins_food_in_the_open_and_keeps_hides_wet() {
+        let rain = Around { rain: 1.0, open: true, ..HUNG };
+        let grain = left(Item::Grain, rain, RUINING + 2.0);
+        assert_eq!((grain.pile.rotten(), grain.dried), (5, 0.0));
+        let hide = left(Item::Hide, rain, DRYING + 2.0);
+        assert_eq!((hide.item, hide.dried, hide.pile.rotten()), (Item::Hide, 0.0, 0));
+        assert_eq!(left(Item::Hide, Around { rain: 0.0, ..rain }, DRYING + 2.0).item, Item::Rawhide);
+    }
+
+    #[test]
+    fn smoke_preserves_what_is_on_a_rack() {
+        let smoky = |around| Around { smoke: 1.0, ..around };
+        for meat in Meat::ALL {
+            let smoked = left(Item::Meat(meat, Cure::Raw), smoky(HUNG), SMOKING + 2.0);
+            assert_eq!(smoked.item, Item::Meat(meat, Cure::Smoked));
+        }
+        assert_eq!(left(Item::Rawhide, smoky(HUNG), SMOKING + 2.0).item, Item::Leather);
+        let thin = left(RAW, Around { smoke: 0.5, ..HUNG }, SMOKING);
+        assert!(thin.item == RAW && (thin.smoked - 0.5).abs() < 0.01, "{thin:?}");
+        let stored = left(RAW, smoky(CRATE), SMOKING * 2.0);
+        assert_eq!((stored.item, stored.smoked, stored.dried), (RAW, 0.0, 0.0), "it's in a crate");
+    }
+
+    #[test]
+    fn more_of_it_sets_it_back() {
+        let mut stored = left(RAW, Around { smoke: 1.0, ..HUNG }, SMOKING * 0.5);
+        let (smoked, dried) = (stored.smoked, stored.dried);
+        stored.add(Batch { rot: 0.0, count: 15 });
+        assert!((stored.smoked - smoked / 4.0).abs() < 0.001 && (stored.dried - dried / 4.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn what_hung_when_last_seen_dries_on() {
+        let mut stored = left(RAW, HUNG, 1.0);
+        stored.leave(Around { block: None, ..HUNG }, DRYING);
+        assert_eq!(stored.item, Item::Meat(Meat::Game, Cure::Dried));
+    }
+
+    #[test]
+    fn any_meat_can_be_salted() {
+        for meat in Meat::ALL {
+            assert_eq!(Item::Meat(meat, Cure::Raw).salted(), Some(Item::Meat(meat, Cure::Salted)));
+        }
     }
 }

@@ -143,7 +143,7 @@ impl Person {
     fn seen(&self) -> Someone<'_> {
         let Self { id, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
-        let is_up = !is_dead && !self.won;
+        let is_up = !is_dead && !self.won && !player.is_spectating();
         Someone { id: *id, player, inventory, hands, line, sleep, is_up, is_dead, input: doing }
     }
 }
@@ -164,6 +164,7 @@ pub(crate) struct Look {
 impl Look {
     fn of(someone: Someone) -> Self {
         let Someone { id, player, inventory, hands, line, sleep, is_up, is_dead, .. } = someone;
+        let player_spectates = player.is_spectating();
         let (player, hands, inventory) = (player.clone(), hands.clone(), inventory.shown());
         Self {
             id,
@@ -173,7 +174,7 @@ impl Look {
             line: line.cloned(),
             sleep: sleep.cloned(),
             is_dead,
-            won: !is_up && !is_dead,
+            won: !is_up && !is_dead && !player_spectates,
         }
     }
 
@@ -196,9 +197,9 @@ impl Sim {
         self.others.is_empty()
     }
 
-    /// Whether the player is alive, and not looking at the end of the winter.
+    /// Whether the player is alive, and neither looking at the end of the winter nor only around.
     pub(crate) fn is_up(&self) -> bool {
-        self.death.is_none() && !self.won
+        self.death.is_none() && !self.won && !self.player.is_spectating()
     }
 
     /// The one whose turn it is.
@@ -378,6 +379,9 @@ impl Sim {
         self.add_up_input();
         if self.is_up() {
             self.take_steps();
+        }
+        if self.player.is_spectating() {
+            self.player.spectate();
         }
         self.leave_boat();
         self.let_go();

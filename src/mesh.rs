@@ -1164,10 +1164,13 @@ fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
 mod tests {
     use super::*;
     use crate::flicker;
+    use std::sync::LazyLock;
     use taiga_sim::block::Stairs;
     use taiga_sim::shape::in_snow;
 
     const P: IVec3 = IVec3::splat(8);
+    /// It takes long to make.
+    static AIR: LazyLock<Arc<Chunk>> = LazyLock::new(Default::default);
 
     /// What's seen of a block, from its corner: the corners of every filled pixel.
     fn seen(block: Block, around: &[(IVec3, Block)], buried: u8) -> Vec<Vec3> {
@@ -1177,7 +1180,7 @@ mod tests {
             let p = P + to;
             chunk.set(p.x, p.y, p.z, block);
         }
-        let air = Arc::new(Chunk::default());
+        let air = &*AIR;
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
         let pos = ChunkPos::new(0, 0);
@@ -1281,7 +1284,7 @@ mod tests {
         let mut chunk = Chunk::default();
         (0..SIZE).for_each(|x| (0..SIZE).for_each(|z| (0..8).for_each(|y| chunk.set(x, y, z, Block::Stone))));
         build(&mut chunk);
-        let air = Arc::new(Chunk::default());
+        let air = &*AIR;
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
         let mesh = Neighborhood {
@@ -1375,7 +1378,7 @@ mod tests {
                 fills.insert(IVec3::new(x, top, z), least + below(9) as u8);
             }
         }
-        let air = Arc::new(Chunk::default());
+        let air = &*AIR;
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
         let blocks = Padded::new(&Neighborhood {
@@ -1470,7 +1473,7 @@ mod tests {
                                     solids.push(flicker::Solid::new(q.as_vec3(), q.as_vec3() + 1.0));
                                 }
                             }
-                            let air = Arc::new(Chunk::default());
+                            let air = &*AIR;
                             let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
                             chunks[4] = Arc::new(chunk);
                             let around = Neighborhood {

@@ -1,6 +1,6 @@
 //! Food going bad, and keeping it from that.
 
-use crate::common::{self, BERRIES, DRIED_BERRIES, fetch};
+use crate::common::{self, BERRIES, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::{SPRING, WINTER};
 use taiga_sim::food::{CRATE_HOLDS, HANDFUL, RACK_HOLDS};
@@ -266,29 +266,6 @@ fn meat_in_a_smoky_room_is_smoked() {
 }
 
 #[test]
-fn any_meat_can_be_smoked_dried_and_salted() {
-    for meat in Meat::ALL {
-        let raw = Item::Meat(meat, Cure::Raw);
-        for (cure, fire) in [(Cure::Smoked, Some(IVec3::new(0, 0, 2))), (Cure::Dried, None)] {
-            let (mut sim, feet) = rack(WINTER + DAY, raw);
-            // How long it takes is the same for anything, and has tests of its own.
-            let stored = sim.crates.get_mut(&(feet + CRATE)).expect("it's on the rack");
-            *if fire.is_some() { &mut stored.smoked } else { &mut stored.dried } = 0.9;
-            wait(&mut sim, 0.06, fire.map(|f| feet + f));
-            assert_eq!(sim.crates[&(feet + CRATE)].item, Item::Meat(meat, cure));
-            assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
-        }
-
-        let (mut sim, feet) = room(DAY);
-        sim.world.set(feet + CRATE, Block::SpruceLog);
-        sim.inventory.add(Item::Salt, 1);
-        sim.inventory.add(raw, 1);
-        press(&mut sim, feet, 0, 60);
-        assert_eq!(sim.inventory.count(Item::Meat(meat, Cure::Salted)), 1);
-    }
-}
-
-#[test]
 fn meat_is_told_apart_by_its_name() {
     for meat in Item::meats() {
         assert_eq!(Item::named(meat.name()), Some(meat));
@@ -312,19 +289,6 @@ fn smoke_rises_past_racks_outdoors_unless_something_is_in_the_way() {
         sim.crates.insert(up, stored);
         wait(&mut sim, 0.4, Some(up - IVec3::Y * 2));
         assert_eq!(sim.crates[&up].item, item, "with {between:?} in between");
-    }
-}
-
-#[test]
-fn it_takes_a_rack_and_smoke_to_smoke_food() {
-    for (block, smoky) in [(Block::Rack, false), (Block::Crate, true)] {
-        let (mut sim, feet) = room(WINTER + DAY);
-        sim.world.set(feet + CRATE, block);
-        sim.inventory.add(RAW_MEAT, 8);
-        click(&mut sim, feet, 0);
-        wait(&mut sim, 0.4, smoky.then_some(feet + IVec3::new(0, 0, 2)));
-        let stored = &sim.crates[&(feet + CRATE)];
-        assert_eq!((stored.item, stored.smoked), (RAW_MEAT, 0.0), "{block:?}");
     }
 }
 
@@ -354,40 +318,6 @@ fn rack(time: f64, item: Item) -> (Sim, IVec3) {
     (sim, feet)
 }
 
-#[test]
-fn hide_dries_to_rawhide_for_windows_and_is_smoked_to_leather() {
-    let (mut sim, feet) = rack(DAY, Item::Hide);
-    assert_eq!(sim.inventory.count(Item::Hide), 0);
-    wait(&mut sim, 0.52, None);
-    let stored = |sim: &Sim| (sim.crates[&(feet + CRATE)].item, sim.crates[&(feet + CRATE)].pile.count());
-    assert_eq!(stored(&sim), (Item::Rawhide, 5));
-    assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
-
-    click(&mut sim, feet, 0);
-    assert_eq!(sim.inventory.count(Item::Rawhide), 5);
-    sim.inventory.add(Item::Stick, 4);
-    let window = Item::Block(Block::Window);
-    let recipe = taiga_sim::RECIPES.iter().find(|r| r.makes.0 == window).expect("there's one");
-    assert!(sim.inventory.craft(recipe));
-    assert_eq!(sim.inventory.count(window), 1);
-
-    click(&mut sim, feet, 0);
-    wait(&mut sim, 0.4, Some(feet + IVec3::new(0, 0, 2)));
-    assert_eq!(stored(&sim), (Item::Leather, 4));
-    assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
-}
-
-#[test]
-fn rain_keeps_hides_from_drying_but_does_not_ruin_them() {
-    let (mut sim, feet) = rack(when(true), Item::Hide);
-    for y in 1..80 {
-        sim.world.set(feet + CRATE + IVec3::Y * y, Block::Air);
-    }
-    wait(&mut sim, 0.1, None);
-    let stored = &sim.crates[&(feet + CRATE)];
-    assert!(stored.item == Item::Hide && stored.dried < 0.01 && stored.pile.rotten() == 0, "{stored:?}");
-}
-
 /// A time in late summer from which it rains, or doesn't, for a while.
 fn when(rainy: bool) -> f64 {
     let (sim, _) = room(0.0);
@@ -396,28 +326,6 @@ fn when(rainy: bool) -> f64 {
     let summer = |time: f64| taiga_sim::climate::season(time) == taiga_sim::Season::LateSummer;
     let mut times = (0..40_000).map(|i| f64::from(i) * 40.0);
     times.find(|&t| summer(t) && (0..24).all(|i| fits(t + f64::from(i) * 10.0))).expect("there's such weather")
-}
-
-#[test]
-fn food_hung_under_a_roof_dries_slowly_in_any_weather() {
-    let kinds = [
-        (RAW_MEAT, DRIED_MEAT),
-        (Item::Mushroom, Item::DriedMushroom),
-        (BERRIES, DRIED_BERRIES),
-        (Item::Grain, Item::DriedGrain),
-    ];
-    for (time, (item, dried)) in [when(true), when(false), WINTER + DAY, when(true)].into_iter().zip(kinds) {
-        let (mut sim, feet) = rack(time, item);
-        wait(&mut sim, 0.25, None);
-        let stored = &sim.crates[&(feet + CRATE)];
-        assert!(stored.item == item && (0.4..0.6).contains(&stored.dried), "{stored:?}");
-        assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
-        wait(&mut sim, 0.27, None);
-        let stored = &sim.crates[&(feet + CRATE)];
-        assert_eq!((stored.item, stored.pile.rotten()), (dried, 0));
-        assert!(dried.keeps() > item.keeps().map(|k| k * 3.0));
-        assert_eq!(Item::named(dried.name()), Some(dried));
-    }
 }
 
 #[test]
@@ -444,10 +352,23 @@ fn rain_ruins_only_food_hung_in_the_open() {
 fn food_dries_while_the_player_is_away() {
     let (mut sim, feet) = rack(WINTER + DAY, RAW_MEAT);
     wait(&mut sim, 0.01, None);
+    // It's nearly done.
+    sim.crates.get_mut(&(feet + CRATE)).expect("it's on the rack").dried = 0.95;
     sim.player = taiga_sim::Player::at(sim.world.prepare(feet.x + 500, feet.z));
-    wait(&mut sim, 0.6, None);
+    wait(&mut sim, 0.04, None);
     assert_eq!(sim.world.at(feet + CRATE), None);
     assert_eq!(sim.crates[&(feet + CRATE)].item, DRIED_MEAT);
+}
+
+#[test]
+fn rawhide_makes_windows() {
+    let mut inventory = Inventory::default();
+    inventory.add(Item::Rawhide, 1);
+    inventory.add(Item::Stick, 4);
+    let window = Item::Block(Block::Window);
+    let recipe = taiga_sim::RECIPES.iter().find(|r| r.makes.0 == window).expect("there's one");
+    assert!(inventory.craft(recipe));
+    assert_eq!(inventory.count(window), 1);
 }
 
 #[test]

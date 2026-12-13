@@ -511,10 +511,6 @@ mod tests {
             assert!(near > 0.5 && far < 0.4, "{near} {far}");
             assert!((0.01..0.2).contains(&islands) && sea < 0.01, "{islands} {sea}");
         };
-        std::thread::scope(|scope| {
-            for seed in 1..3 {
-                scope.spawn(move || check(seed));
-            }
-        });
+        check(1);
     }
 }

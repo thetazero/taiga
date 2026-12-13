@@ -30,6 +30,8 @@ pub struct Options {
     hour: Option<f64>,
     /// Whether to wait for a strong storm, from that hour on.
     storm: bool,
+    /// The same for heavy rain.
+    rain: bool,
 }
 
 impl Options {
@@ -44,6 +46,7 @@ impl Options {
             walks: true,
             hour: None,
             storm: false,
+            rain: false,
         };
         for pair in args.chunks(2) {
             let [name, value] = pair else { return None };
@@ -63,6 +66,7 @@ impl Options {
                 "--save" => options.save = Some(value.into()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--storm" => options.storm = value.parse().ok()?,
+                "--rain" => options.rain = value.parse().ok()?,
                 "--walk" => options.walks = value.parse().ok()?,
                 _ => return None,
             }
@@ -170,7 +174,12 @@ pub fn run(options: &Options) {
         due += FRAME;
     }
     let weather = client.weather().at(client.player.pos);
-    println!("it's {:.0}°C, and the storm is {:.2} strong", weather.temperature, weather.storm + weather.severity);
+    println!(
+        "it's {:.0}°C, and the storm is {:.2} strong, and the rain {:.2}",
+        weather.temperature,
+        weather.storm + weather.severity,
+        weather.rain
+    );
     report(&frames, options.seconds);
     report_worst(&frames);
     println!("everything was there after {settled:.1?} s; the player went {went:.0} blocks");
@@ -196,9 +205,12 @@ fn prepare(options: &Options, file: &Path) {
     if let Some(hour) = options.hour {
         sim.time = hour / 24.0 * DAY;
     }
-    if options.storm {
-        let blows = |sim: &Sim| sim.weather().at(sim.player.pos).severity > 0.5;
-        while !blows(&sim) {
+    if options.storm || options.rain {
+        let has_come = |sim: &Sim| {
+            let weather = sim.weather().at(sim.player.pos);
+            if options.storm { weather.severity > 0.5 } else { weather.rain > 0.9 }
+        };
+        while !has_come(&sim) {
             sim.time += DAY / 96.0;
         }
     }

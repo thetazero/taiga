@@ -132,4 +132,19 @@ mod tests {
         assert_eq!(after_a_day(FED, true), (0.0, 0.0));
         assert_eq!(after_a_day(0.9, false), (0.0, 0.0));
     }
+
+    #[test]
+    fn only_those_with_young_that_live_make_milk() {
+        let deer = |life, health| {
+            let kind = Kind::Deer;
+            Roamer { kind, pos: Vec2::ZERO, food: 0.9, health, hibernating: false, life, near: None, carries: None }
+        };
+        let mother = deer(Life { id: 1, tame: true, ..Life::default() }, 1.0);
+        let fawn = |mother, health| deer(Life { age: 0.0, mother, tame: true, ..Life::default() }, health);
+        for (young, makes) in [(fawn(1, 1.0), true), (fawn(2, 1.0), false), (fawn(1, 0.0), false)] {
+            let mut all = [mother.clone(), young];
+            make(&mut all, 0.1);
+            assert_eq!(all[0].life.milk > 0.0, makes);
+        }
+    }
 }

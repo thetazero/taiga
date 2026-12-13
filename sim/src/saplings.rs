@@ -7,6 +7,7 @@ use crate::climate::{AUTUMN, SPRING, YEAR};
 use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{place_hash, place_hash01};
+use crate::soil::BARELY;
 use crate::{Block, DAY, Land, Sim, World};
 use glam::{IVec3, Vec3};
 use std::ops::RangeInclusive;
@@ -54,6 +55,8 @@ pub(crate) struct Growing {
     pub stage: Stage,
     /// For how long it has grown, in seconds, as if it always had enough light.
     pub age: f64,
+    /// How high it got once it was full-grown, in blocks, by its soil. 0 if it isn't yet, or in worlds from before that.
+    pub height: i32,
 }
 
 /// For how long trees have been growing by then, in seconds.
@@ -167,7 +170,8 @@ impl Growing {
         let size = (place_hash(land.seed ^ 0x9120, x, z) % 256) as i32;
         let (species, height) = match (self.stage, self.species) {
             (Stage::Sapling, _) => return None,
-            (Stage::Full, species) => (species, species.height(land.seed, size, (x, y, z)).max(4)),
+            (Stage::Full, species) if self.height > 0 => (species, self.height),
+            (Stage::Full, species) => (species, self.highest(land.seed)),
             (Stage::Young, Species::Spruce) => {
                 (Species::YoungSpruce, self.generated(land).map_or(4 + size % 3, |t| t.height))
             }
@@ -177,6 +181,12 @@ impl Growing {
             (Stage::Young, species) => (species, 3),
         };
         Some(Tree { x, y, z, height, species })
+    }
+
+    /// How high it would get if it had all it needs.
+    fn highest(&self, seed: u32) -> i32 {
+        let IVec3 { x, y, z } = self.ground;
+        self.species.height(seed, (place_hash(seed ^ 0x9120, x, z) % 256) as i32, (x, y, z)).max(4)
     }
 
     /// The same, if it's still as it was generated.
@@ -350,7 +360,7 @@ impl World {
                 let ground = p - IVec3::Y;
                 let on = chunk.get(p.x.rem_euclid(SIZE), ground.y.max(0), p.z.rem_euclid(SIZE));
                 let species = Species::of_sapling(block, on).expect("it's a sapling");
-                self.add_growing(Growing { ground, species, stage: Stage::Sapling, age: 0.0 });
+                self.add_growing(Growing { ground, species, stage: Stage::Sapling, age: 0.0, height: 0 });
             }
         }
         for tree in self.grown_trees(pos) {
@@ -520,6 +530,12 @@ impl World {
                 let grown = self.growing_in(tree.x, tree.z).is_none_or(|g| g.stage == Stage::Full);
                 saplings.extend(tree.species.sapling().filter(|_| grown));
             }
+            // Not where they wouldn't grow.
+            let ground = foot - IVec3::Y;
+            saplings.retain(|&s| {
+                let species = self.at(ground).and_then(|on| Species::of_sapling(s, on));
+                species.is_some_and(|species| self.fit(species, ground, self.seed()) >= BARELY)
+            });
             if saplings.is_empty() {
                 continue;
             }
@@ -539,7 +555,7 @@ impl World {
     pub(crate) fn plant(&mut self, foot: IVec3, sapling: Block) {
         let ground = foot - IVec3::Y;
         if let Some(species) = self.at(ground).and_then(|on| Species::of_sapling(sapling, on)) {
-            self.add_growing(Growing { ground, species, stage: Stage::Sapling, age: 0.0 });
+            self.add_growing(Growing { ground, species, stage: Stage::Sapling, age: 0.0, height: 0 });
             self.tended.or_insert(ChunkPos::of_block(foot.x, foot.z), steps(self.time));
         }
     }
@@ -550,11 +566,18 @@ impl World {
             let ground = IVec3::new(tree.x, tree.y, tree.z);
             let lit = || self.daylight(ground + IVec3::Y * (tree.height + 3)) > DARK;
             if self.growing_in(tree.x, tree.z).is_none() && self.stands(&tree) && lit() {
-                let mut growing = Growing { ground, species: Species::Spruce, stage: Stage::Young, age: 0.0 };
+                let mut growing =
+                    Growing { ground, species: Species::Spruce, stage: Stage::Young, age: 0.0, height: 0 };
                 growing.age = growing.age_at(self.seed(), Stage::Young);
                 self.add_growing(growing);
             }
         }
+    }
+
+    /// How well a kind of tree does on some ground: see `soil`.
+    fn fit(&self, species: Species, ground: IVec3, seed: u32) -> f32 {
+        let would_be = Growing { ground, species, stage: Stage::Full, age: 0.0, height: 0 };
+        species.fit(self.soil_for(species, ground, would_be.highest(seed)))
     }
 
     /// Let a tree grow for a `STEP`.
@@ -569,14 +592,26 @@ impl World {
         if !is_there {
             return self.forget_tree(x, z);
         }
+        let fit = self.fit(growing.species, growing.ground, seed);
+        let height = growing.species.grown(growing.highest(seed), fit);
         if growing.stage == Stage::Full {
+            // Others are gone, or the soil is better now. It never gets smaller.
+            let now = growing.tree(&self.land).map_or(0, |t| t.height);
+            let higher = Growing { height: now + 1, ..growing };
+            if height > now && self.has_room(&growing, &higher) {
+                self.become_tree(&growing, higher);
+            }
+            return;
+        }
+        if fit < BARELY {
             return;
         }
         let top = before.as_ref().map_or(2, |t| t.height + 2);
         let light = self.daylight(growing.foot() + IVec3::Y * top);
         growing.age += STEP * f64::from(SLOWEST + (1.0 - SLOWEST) * ((light - DARK) / (BRIGHT - DARK)).clamp(0.0, 1.0));
         let next = if growing.stage == Stage::Sapling { Stage::Young } else { Stage::Full };
-        let grown = Growing { stage: next, ..growing };
+        let height = if next == Stage::Full { height } else { 0 };
+        let grown = Growing { stage: next, height, ..growing };
         let grows = growing.age >= growing.age_at(seed, next) && self.has_room(&growing, &grown);
         if grows {
             self.become_tree(&growing, grown);
