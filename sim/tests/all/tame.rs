@@ -167,12 +167,6 @@ fn winters(
 }
 
 #[test]
-fn a_deer_gets_through_winter_in_a_shed_with_fodder() {
-    let (lives, left, ..) = winters(Kind::Deer, false, 1, 0.5, |_, _| false);
-    assert!(lives && (50..60).contains(&left), "{left}");
-}
-
-#[test]
 fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
     // Each lays about an egg a day, so with this many, it doesn't take long.
     let (lives, left, sim, feet) =
@@ -202,9 +196,6 @@ fn storm(sheltered: bool, days: f64) -> Sim {
             sim.fires.insert(fire, 300.0);
             wait(sim, 4.0);
             sim.time = STORM;
-            if !sim.animals.all.is_empty() && sim.animals.all.iter().all(|a| a.is_dead()) {
-                break;
-            }
         }
     };
     sim.animals.all.clear();
@@ -219,12 +210,11 @@ fn storm(sheltered: bool, days: f64) -> Sim {
 }
 
 #[test]
-fn storms_weaken_and_kill_wild_and_tame_ones_outdoors_but_not_in_a_heated_shed() {
+fn storms_weaken_wild_and_tame_ones_outdoors_but_not_in_a_heated_shed() {
     let health = |sim: &Sim| sim.animals.all.iter().map(|a| a.health).collect::<Vec<_>>();
     let out = health(&storm(false, 0.2));
     assert!(out.len() == 2 && out.iter().all(|&h| h < 0.9 * Kind::Deer.health() && h > 0.0), "{out:?}");
     assert!((out[0] - out[1]).abs() < 2.0, "{out:?}");
     let warm = health(&storm(true, 0.2));
     assert!(warm.len() == 2 && warm.iter().all(|&h| h > 0.99 * Kind::Deer.health()), "{warm:?}");
-    assert!(storm(false, 1.5).animals.all.iter().all(|a| a.is_dead()));
 }

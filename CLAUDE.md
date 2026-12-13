@@ -7,6 +7,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - `server/` runs a world without a game, for others to join.
 - `src/` draws what `Client` knows, and changes the world only through `Action`. Single player works the same way.
 - The world wraps around, but coordinates don't. Read the top of `sim/src/torus.rs` before adding what stays somewhere, or is random by place.
+- Mostly unit tests, and few but good integration tests. Put a rule, like a rate, a threshold or what becomes of something, in a small function, and test that next to it, in `mod tests`. What runs a whole world is only to test that parts work together, about once per feature, and stops once it knows.
 - Test: run only the tests for what you changed, like `cargo test --workspace sled`. Never run the full suite locally: push, and CI runs it.
 - Screenshot without a window: `cargo run --release -- --screenshot out.png`. Options are in `src/screenshot.rs`.
 - Move a house, and the player, from an old world to a new one: `docs/moving-houses.md`.

@@ -55,6 +55,13 @@ impl Kind {
     }
 }
 
+impl Animal {
+    /// How likely a tame goose is to lay an egg within this many days, which are few.
+    fn lays(&self, days: f32) -> f32 {
+        if self.is_young() || self.food <= LAYS { 0.0 } else { days / EGGS }
+    }
+}
+
 impl Sim {
     /// The deer that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
     /// it's the former.
@@ -187,8 +194,8 @@ impl Sim {
     /// Tame geese stay on land, and for the winter, and lay all year.
     pub(crate) fn tick_tame_goose(&mut self, goose: &mut Animal, threats: &[Creature]) {
         (goose.nest, goose.until_flight) = (None, 0.0);
-        let lays = !goose.is_young() && goose.food > LAYS;
-        if lays && self.animals.random.next() < TICK / (EGGS * DAY as f32) && self.is_home_loaded(goose) {
+        let chance = goose.lays(TICK / DAY as f32);
+        if chance > 0.0 && self.animals.random.next() < chance && self.is_home_loaded(goose) {
             self.lay(goose);
         }
         if !goose.is_tired(self.hour()) {
@@ -229,5 +236,80 @@ impl Sim {
         (young.food, young.health, young.life) = (r.food, r.health, r.life);
         self.animals.all.push(young);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::food::{Batch, Stored};
+    use crate::made;
+
+    /// Someone's tame animal, next to where the player starts.
+    fn with(kind: Kind, food: f32) -> (Sim, Animal) {
+        let sim = made::sim(1, 1);
+        let mut animal = Animal::at(kind, sim.player.pos);
+        (animal.life.tame, animal.food) = (true, food);
+        (sim, animal)
+    }
+
+    #[test]
+    fn grown_geese_that_are_fed_lay_an_egg_a_day() {
+        let (_, mut goose) = with(Kind::Goose, 0.6);
+        assert_eq!(goose.lays(0.01), 0.01);
+        goose.food = LAYS;
+        assert_eq!(goose.lays(0.01), 0.0, "it's hungry");
+        (goose.food, goose.life.age) = (0.6, 0.0);
+        assert_eq!(goose.lays(0.01), 0.0, "it's young");
+    }
+
+    #[test]
+    fn a_goose_lays_into_its_nest_until_that_is_full() {
+        let (mut sim, mut goose) = with(Kind::Goose, 0.6);
+        let eggs = |sim: &Sim| sim.animals.ecology.nests.iter().map(|n| n.eggs.len()).collect::<Vec<_>>();
+        sim.animals.ecology.nests.clear();
+        sim.lay(&mut goose);
+        assert_eq!(eggs(&sim), [1]);
+        goose.pos.x += NEST_LEFT / 2.0;
+        (0..CLUTCH + 2).for_each(|_| sim.lay(&mut goose));
+        assert_eq!(eggs(&sim), [usize::from(CLUTCH)]);
+    }
+
+    #[test]
+    fn a_goose_that_left_its_nest_makes_another() {
+        let (mut sim, mut goose) = with(Kind::Goose, 0.6);
+        sim.animals.ecology.nests.clear();
+        sim.lay(&mut goose);
+        let first = sim.animals.ecology.nests[0].place;
+        let to = goose.pos + Vec3::X * (NEST_LEFT + 2.0);
+        let p = to.floor().as_ivec3();
+        sim.world.set(p, Block::Air);
+        sim.world.set(p - IVec3::Y, Block::Dirt);
+        goose.pos = to;
+        sim.lay(&mut goose);
+        let nests = &sim.animals.ecology.nests;
+        assert_eq!((nests.len(), nests[0].place, nests[0].eggs.len()), (1, Some(p), 1));
+        assert_ne!(first, Some(p));
+    }
+
+    #[test]
+    fn hungry_ones_eat_fodder_out_of_a_crate() {
+        for (item, food, eats) in [(Item::Fiber, 0.3, true), (Item::Fiber, 0.95, false), (Item::Rock, 0.3, false)] {
+            let (mut sim, mut deer) = with(Kind::Deer, food);
+            let p = deer.pos.floor().as_ivec3() + IVec3::X;
+            sim.world.set(p, Block::Crate);
+            let mut stored = Stored::new(item);
+            stored.pile.add(Batch { rot: 0.0, count: 60 });
+            sim.crates.insert(p, stored);
+            // It takes a while to eat a piece.
+            for _ in 0..10_000 {
+                if sim.crates[&p].pile.count() < 60 {
+                    break;
+                }
+                sim.eat_fodder(&mut deer);
+            }
+            assert_eq!(sim.crates[&p].pile.count() == 59, eats, "{item:?}, {food}");
+            assert_eq!(deer.food > food, eats);
+        }
     }
 }
