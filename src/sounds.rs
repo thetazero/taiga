@@ -868,11 +868,11 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Wings => (0.55, 30.0),
         Sound::JayCall => (0.45, 120.0),
         Sound::GrouseCall => (0.65, 120.0),
-        Sound::JayScream => (0.6, 130.0),
-        Sound::Hoot => (0.6, 140.0),
+        Sound::JayScream => (0.4, 130.0),
+        Sound::Hoot => (0.8, 140.0),
         Sound::Scream => (0.65, 160.0),
         Sound::Song => (0.3, 80.0),
-        Sound::Honk => (0.6, 240.0),
+        Sound::Honk => (0.7, 240.0),
         Sound::Buzz => (0.2, 18.0),
     }
 }
