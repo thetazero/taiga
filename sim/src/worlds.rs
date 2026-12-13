@@ -41,6 +41,10 @@ fn is(path: &Path, extension: &str) -> bool {
     path.extension().is_some_and(|e| e == extension)
 }
 
+fn name(path: &Path) -> String {
+    path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 /// Last played first.
 pub fn list(folder: &Path) -> Vec<Saved> {
     let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path());
@@ -49,7 +53,7 @@ pub fn list(folder: &Path) -> Vec<Saved> {
     let mut worlds: Vec<_> = files
         .filter(|path| (is(path, EXTENSION) || is_old(path)) && path.is_file())
         .map(|path| {
-            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let name = name(&path);
             let changed = path.metadata().and_then(|m| m.modified()).ok();
             if is(&path, OLD) {
                 let day = std::fs::read_to_string(&path).ok().and_then(|save| old_day(&save));
@@ -128,6 +132,8 @@ fn old_land(path: &Path) -> Result<Option<Arc<Land>>, String> {
 
 /// Saves a world, in the background.
 pub struct Saver {
+    /// What the world is called.
+    pub name: String,
     /// Until it's dropped.
     jobs: Option<Sender<Snapshot>>,
     done: Receiver<Result<(), String>>,
@@ -145,6 +151,7 @@ impl Saver {
         let (jobs, todo) = channel::<Snapshot>();
         let (finished, done) = channel();
         let everything = store.is_none();
+        let name = name(&path);
         let thread = crate::background::spawn("saver", move || {
             for snapshot in todo {
                 let saved = write(&path, &mut store, &snapshot);
@@ -159,7 +166,7 @@ impl Saver {
                 }
             }
         });
-        Self { jobs: Some(jobs), done, thread: Some(thread), busy: false, again: false, everything }
+        Self { name, jobs: Some(jobs), done, thread: Some(thread), busy: false, again: false, everything }
     }
 
     /// Save the world as it is now. If it's still saving, it does that right after.

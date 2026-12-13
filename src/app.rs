@@ -18,7 +18,7 @@ use std::time::Instant;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::server::Start;
 use taiga_sim::worlds;
-use taiga_sim::{Action, Client, HOTBAR, Input, LOAD_RADIUS, Land, Move, OFF_HAND, ON_CURSOR, Sim, UNNAMED};
+use taiga_sim::{Action, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Sim, UNNAMED};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -43,6 +43,7 @@ pub fn run() {
         settings,
         saved_settings: settings,
         identity: Identity::load(Path::new(settings::IDENTITY_FILE)),
+        lookout: None,
         joining: None,
         client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS, UNNAMED).expect("couldn't start a world"),
         is_playing: false,
@@ -91,6 +92,8 @@ struct App {
     /// As they are in the file.
     saved_settings: Settings,
     identity: Identity,
+    /// Looks for worlds that are open on this network, while they can be picked.
+    lookout: Option<Lookout>,
     /// The world elsewhere that the player is about to be in, once it's there, if they're joining one.
     joining: Option<Receiver<Result<Client, String>>>,
     /// What's being played, or just the view behind the main menu.
@@ -237,14 +240,22 @@ impl App {
         menu.error = error;
         menu.address = self.identity.address.clone();
         self.joining = None;
+        self.lookout = self.lookout.take().filter(|_| page == Page::Join);
+        if page == Page::Join && self.lookout.is_none() {
+            // Without it, they can still type an address.
+            self.lookout = Lookout::new().inspect_err(|e| eprintln!("Couldn't look for worlds nearby: {e}")).ok();
+        }
         self.tell_menu(&mut menu);
         self.set_mode(hud::Screen::Menu(menu));
     }
 
     /// Who's here may change while it's open.
-    fn tell_menu(&self, menu: &mut Menu) {
+    fn tell_menu(&mut self, menu: &mut Menu) {
         (menu.is_guest, menu.is_paused) = (self.client.is_guest(), self.client.can_pause());
         menu.is_joining = self.joining.is_some();
+        if let Some(lookout) = &mut self.lookout {
+            menu.list_nearby(lookout.look());
+        }
         match self.client.opened() {
             Some(Ok(address)) => menu.opened = Some(address.clone()),
             Some(Err(error)) if menu.page() == Page::Paused && menu.error.is_none() => {
@@ -311,7 +322,16 @@ impl App {
                     self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display())));
                 }
             }
-            menu::Action::Join => self.join(),
+            menu::Action::Join => {
+                if let hud::Screen::Menu(menu) = &self.mode
+                    && !menu.is_joining
+                    && !menu.address.is_empty()
+                {
+                    self.identity.address = menu.address.clone();
+                    self.join(menu.address.clone());
+                }
+            }
+            menu::Action::Visit(address) => self.join(address),
             menu::Action::Open => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
                     menu.error = None;
@@ -336,21 +356,20 @@ impl App {
         self.show(Page::Main, error);
     }
 
-    /// Go to the world whose address is in the menu. That takes a while, and goes on in the background.
-    fn join(&mut self) {
+    /// Go to the world at this address. That takes a while, and goes on in the background.
+    fn join(&mut self, address: String) {
         let hud::Screen::Menu(menu) = &mut self.mode else { return };
-        if menu.is_joining || menu.address.is_empty() {
+        if menu.is_joining {
             return;
         }
         (menu.is_joining, menu.error) = (true, None);
-        self.identity.address = menu.address.clone();
         if let Err(error) = self.identity.save(Path::new(settings::IDENTITY_FILE)) {
             // They'd be someone else the next time, so it's better not to go.
             (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
             return;
         }
         let (joined, joining) = channel();
-        let Identity { player, address } = self.identity.clone();
+        let player = self.identity.player;
         std::thread::spawn(move || drop(joined.send(Client::join(&address, player))));
         self.joining = Some(joining);
     }
@@ -380,7 +399,7 @@ impl App {
 
     fn enter(&mut self, client: Client) {
         self.client = client;
-        self.joining = None;
+        (self.joining, self.lookout) = (None, None);
         self.is_playing = true;
         self.last_frame = Instant::now();
         if let Some(screen) = &mut self.screen {

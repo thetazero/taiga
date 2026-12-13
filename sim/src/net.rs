@@ -1,5 +1,6 @@
 //! How clients elsewhere reach a server: over TCP, with each way one long compressed stream of messages.
 
+use crate::nearby::Teller;
 use crate::news::News;
 use crate::players::PlayerId;
 use crate::server::{Heard, Request};
@@ -124,19 +125,28 @@ pub(crate) struct Door {
 }
 
 impl Door {
-    /// For a world with this seed, and loaded this far around players. `inside` is who's in it by the game it's part of.
-    pub fn open(port: u16, world: (u32, i32), inside: Option<PlayerId>, heard: Sender<Heard>) -> Result<Self, String> {
+    /// For a world that's called this, with this seed, and loaded this far around players. `inside` is who's in it by the
+    /// game it's part of.
+    pub fn open(
+        port: u16,
+        name: &str,
+        world: (u32, i32),
+        inside: Option<PlayerId>,
+        heard: Sender<Heard>,
+    ) -> Result<Self, String> {
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|error| error.to_string())?;
         listener.set_nonblocking(true).map_err(|error| error.to_string())?;
         let port = listener.local_addr().map_or(port, |a| a.port());
-        let address = match port {
-            PORT => here().to_string(),
-            _ => format!("{}:{port}", here()),
-        };
+        let address = address(here(), port);
+        // Without it, they can still type the address.
+        let mut teller = Teller::new(name, port).ok();
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
         let run = move || {
             while !is_closed.load(Ordering::Relaxed) {
+                if let Some(teller) = &mut teller {
+                    teller.pass();
+                }
                 match listener.accept() {
                     Ok((stream, _)) => {
                         let heard = heard.clone();
@@ -163,6 +173,11 @@ impl Drop for Door {
 
 fn spawn(name: &str, run: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle<()>> {
     std::thread::Builder::new().name(name.into()).spawn(run)
+}
+
+/// What to join a world by.
+pub(crate) fn address(at: Ipv4Addr, port: u16) -> String {
+    if port == PORT { at.to_string() } else { format!("{at}:{port}") }
 }
 
 /// The address of this computer where it's connected to others.

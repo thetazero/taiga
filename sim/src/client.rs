@@ -1295,6 +1295,20 @@ mod tests {
             panic!("it never happened");
         };
         let (host, address) = serve();
+        // It shows up by itself, even for two who look on the same computer.
+        let mut lookouts = [crate::Lookout::new().unwrap(), crate::Lookout::new().unwrap()];
+        let port = address.rsplit_once(':').unwrap().1.to_string();
+        let shows = |lookout: &mut crate::Lookout| {
+            lookout.look().iter().any(|w| w.name == "World 1" && w.address.ends_with(&format!(":{port}")))
+        };
+        let mut wait = |shown: bool| {
+            let is_so = |_| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                lookouts.iter_mut().all(|lookout| shows(lookout) == shown)
+            };
+            assert!((0..100).any(is_so), "shown: {}", !shown);
+        };
+        wait(true);
         // Nobody else can open it meanwhile.
         assert!(Client::start(Start::Load(file.clone()), 2, me).is_err());
         let mut b = Client::join(&address, friend).unwrap();
@@ -1337,6 +1351,7 @@ mod tests {
         let stop = host.stopper();
         stop();
         host.wait().unwrap();
+        wait(false);
         play(&mut [&mut a], Input::default(), &|all| all[0].is_lost());
         drop(a);
         let (host, address) = serve();
