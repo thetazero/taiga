@@ -95,8 +95,8 @@ fn house(sim: &mut Sim, feet: IVec3, roof: Block, floor: Block) -> IVec3 {
 fn a_hoe_tills_the_ground() {
     let (mut sim, feet) = flat(NOON);
     let recipe = RECIPES.iter().find(|r| r.makes.0 == Item::Hoe).unwrap();
-    for &(item, count) in recipe.needs {
-        sim.inventory.add(item, count);
+    for (need, count) in recipe.needs {
+        sim.inventory.add(need.items()[0], *count);
     }
     assert!(sim.inventory.craft(recipe));
     hold(&mut sim, Item::Hoe);

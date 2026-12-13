@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn what_is_in_crates_and_on_racks_does_not_flicker() {
         let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
-        let made = taiga_sim::RECIPES.iter().flat_map(|r| r.needs.iter().chain([&r.makes])).map(|made| made.0);
+        let made = taiga_sim::RECIPES.iter().flat_map(taiga_sim::Recipe::items);
         let blocks = [Block::SpruceLog, Block::BirchLog, Block::Planks, Block::Stone, Block::Dirt].map(Item::Block);
         let mut failed = Vec::new();
         for item in made.chain(blocks).chain(Item::meats()).chain(Berry::ALL.map(Item::Berries)).chain([
