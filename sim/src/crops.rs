@@ -125,7 +125,8 @@ impl Sown {
     /// What's harvested of it: enough seeds to sow more than there was.
     fn harvest(self) -> Vec<(Item, u32)> {
         match self {
-            Sown::Barley => vec![(Item::Grain, 3)],
+            // And its straw.
+            Sown::Barley => vec![(Item::Grain, 3), (Item::Fiber, 2)],
             Sown::Turnip => vec![(Item::Turnip, 1), (Item::TurnipSeeds, 2)],
             Sown::Cabbage => vec![(Item::Cabbage, 1), (Item::CabbageSeeds, 2)],
             Sown::Flax => vec![(Item::Flax, 2), (Item::FlaxSeeds, 2)],

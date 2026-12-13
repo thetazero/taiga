@@ -250,6 +250,11 @@ impl Boat {
         Vec3::new(across * APART, FLOOR, self.along(section))
     }
 
+    /// Whether it's a single piece of keel, which doesn't have a direction yet.
+    fn is_bare(&self) -> bool {
+        self.sections == [Section::default()]
+    }
+
     fn is_end(&self, section: usize) -> bool {
         section == 0 || section + 1 == self.len()
     }
@@ -777,6 +782,72 @@ impl Boat {
         (self.sections[section].width + 1..=WIDEST).find(|&width| self.fits(section, width))
     }
 
+    /// Why a section can't have more ribs, if it can't.
+    fn narrow_because(&self, section: usize) -> Option<&'static str> {
+        let width = self.sections[section].width;
+        match width {
+            _ if self.wider(section).is_some() => None,
+            0 if self.is_end(section) => Some("the ribs beside it are too wide"),
+            0 => Some("the ribs beside it are too uneven"),
+            _ if self.is_end(section) => Some("the ends can't be wider"),
+            WIDEST.. => Some("already as wide as can be"),
+            _ => Some("widen the ribs beside it first"),
+        }
+    }
+
+    /// Where the middle of a section is in the world, if it doesn't lean.
+    fn middle_of(&self, section: usize) -> Vec3 {
+        self.pos - self.forward() * self.along(section)
+    }
+
+    /// Whether a section of it is right here.
+    fn has_section_at(&self, p: Vec3) -> bool {
+        (0..self.len()).map(|s| self.middle_of(s) - p).any(|d| d.with_y(0.0).length() < 0.5 && d.y.abs() < HEIGHT)
+    }
+
+    /// Swap its bow and stern. Everything stays where it is.
+    fn turn_around(&mut self) {
+        self.yaw = (self.yaw + PI).rem_euclid(TAU);
+        let widths: Vec<_> = self.sections.iter().map(|s| s.width).collect();
+        for (_, (s, n)) in &mut self.rowers {
+            (*s, *n) = (widths.len() - 1 - *s, widths[*s] - 1 - *n);
+        }
+        for s in &mut self.sections {
+            s.room[..s.width].reverse();
+        }
+        self.sections.reverse();
+        self.lean = -self.lean;
+    }
+
+    /// Whether another frame is in line with this one, and starts right where this one ends.
+    fn meets(&self, other: &Boat, at_bow: bool) -> bool {
+        let next = self.next(at_bow);
+        let is_next = |s: usize| {
+            let d = other.middle_of(s) - next;
+            d.with_y(0.0).length() < 0.25 && d.y.abs() < HEIGHT
+        };
+        let in_line = other.is_bare() || self.forward().dot(other.forward()).abs() > 0.99;
+        in_line && !other.is_whole() && self.len() + other.len() <= LONGEST && (is_next(0) || is_next(other.len() - 1))
+    }
+
+    /// Make another frame that it `meets` a part of it.
+    fn join(&mut self, mut other: Boat, at_bow: bool) {
+        if !other.is_bare() && self.forward().dot(other.forward()) < 0.0 {
+            other.turn_around();
+        }
+        let (len, more) = (self.len(), other.len());
+        let pos = (self.pos * len as f32 + other.pos * more as f32) / (len + more) as f32;
+        // On the higher ground of the two.
+        self.pos = pos.with_y(self.pos.y.max(other.pos.y));
+        self.water = self.water.max(other.water);
+        let (moved, by) = if at_bow { (&mut self.rowers, more) } else { (&mut other.rowers, len) };
+        moved.iter_mut().for_each(|(_, (s, _))| *s += by);
+        self.rowers.append(&mut other.rowers);
+        let at = if at_bow { 0 } else { len };
+        self.sections.splice(at..at, other.sections);
+        self.hold_still();
+    }
+
     /// Where the next piece of keel would go at an end.
     fn next(&self, at_bow: bool) -> Vec3 {
         let way = if at_bow { self.forward() } else { -self.forward() };
@@ -904,6 +975,7 @@ impl Sim {
     }
 
     pub(crate) fn tick_boats(&mut self) {
+        self.each(|sim| sim.player.turned = 0.0);
         self.each_up(|sim| {
             if (sim.doing.jump || sim.sleep.is_some()) && sim.player.seated {
                 sim.leave_boat();
@@ -954,9 +1026,8 @@ impl Sim {
             for (id, stood) in standing {
                 self.as_player(id, |sim| sim.be_taken_along(i, stood));
             }
-            let turns = |sim: &mut Self| sim.player.yaw = (sim.player.yaw + turned).rem_euclid(TAU);
             for (id, _) in self.boats[i].rowers.clone() {
-                self.as_player(id, turns);
+                self.as_player(id, |sim| sim.player.turn_along(turned));
             }
             if torn {
                 self.make_noise(Sound::Break(Material::Leaves), at);
@@ -979,7 +1050,7 @@ impl Sim {
         for axis in [1, 0, 2] {
             self.player.pos[axis] += self.player.free_distance(&self.world, axis, by[axis]);
         }
-        self.player.yaw = (self.player.yaw + turned).rem_euclid(TAU);
+        self.player.turn_along(turned);
     }
 
     /// Or it would be seen in boats that lie on it.
@@ -1100,6 +1171,24 @@ impl Sim {
         (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
     }
 
+    /// Add a piece of keel to a boat, and what's on the other side of that, if it's a frame in line with it: they may be
+    /// laid in any order. Returns whether there's room.
+    fn lengthen_boat(&mut self, i: usize, at_bow: bool) -> bool {
+        let next = self.boats[i].next(at_bow);
+        let is_taken = self.boats.iter().enumerate().any(|(j, b)| j != i && b.has_section_at(next));
+        let was_whole = self.boats[i].is_whole();
+        if is_taken || !self.boats[i].lengthen(&self.world, at_bow) {
+            return false;
+        }
+        let boat = &self.boats[i];
+        let met = (0..self.boats.len()).find(|&j| j != i && !was_whole && boat.meets(&self.boats[j], at_bow));
+        if let Some(j) = met {
+            let other = self.boats.remove(j);
+            self.boats[if j < i { i - 1 } else { i }].join(other, at_bow);
+        }
+        true
+    }
+
     /// Lay a piece of keel where the player looks: at the end of one that's there, or else a new one.
     pub(crate) fn lay_keel(&mut self, target: Target) {
         if self.inventory.count(Item::Keel) == 0 {
@@ -1110,25 +1199,27 @@ impl Sim {
         let at = cell.as_vec3() + Vec3::new(0.5, GAP, 0.5);
         let is_near = |p: Vec3| (p - at).with_y(0.0).length() < 0.75 && (p.y - at.y).abs() < 1.1;
         for i in 0..self.boats.len() {
-            let boat = &mut self.boats[i];
-            let yaw = boat.yaw;
-            // A single piece doesn't have a direction yet.
-            let bare = boat.len() == 1 && boat.sections[0] == Section::default();
-            let turns = if bare { 4 } else { 1 };
+            let yaw = self.boats[i].yaw;
+            let turns = if self.boats[i].is_bare() { 4 } else { 1 };
             for turn in 0..turns {
+                let boat = &mut self.boats[i];
                 boat.yaw = (yaw + turn as f32 * FRAC_PI_2).rem_euclid(TAU);
                 let end = [true, false].into_iter().find(|&at_bow| is_near(boat.next(at_bow)));
                 if let Some(at_bow) = end {
-                    if boat.lengthen(&self.world, at_bow) {
+                    if self.lengthen_boat(i, at_bow) {
                         self.inventory.take(Item::Keel, 1);
                         self.block_noise(Sound::Place, Block::Planks, cell);
                     } else {
-                        boat.yaw = yaw;
+                        self.boats[i].yaw = yaw;
                     }
                     return;
                 }
             }
-            boat.yaw = yaw;
+            self.boats[i].yaw = yaw;
+        }
+        // The ground beside a keel is in the same cell as it.
+        if self.boats.iter().any(|b| b.has_section_at(at)) {
+            return;
         }
         let way = self.player.way();
         let mut boat = Boat::at(at, (way.x as f32).atan2(-way.z as f32).rem_euclid(TAU));
@@ -1166,6 +1257,8 @@ impl Sim {
                 self.boats[i].rowers.push((id, (s, n)));
                 self.boats[i].dragged = None;
                 self.player.seated = true;
+                // They looked down at the seat.
+                (self.player.yaw, self.player.pitch) = (self.boats[i].yaw, 0.0);
             }
             return;
         }
@@ -1183,11 +1276,18 @@ impl Sim {
     /// Returns whether it's something that boats are built of, even if it doesn't go there.
     fn add_to_boat(&mut self, i: usize, part: BoatPart, item: Item) -> bool {
         let s = part.section();
+        if item == Item::Keel {
+            let at = self.boats[i].room_cell((s, 0));
+            if self.lengthen_boat(i, s * 2 < self.boats[i].len()) {
+                self.inventory.take(item, 1);
+                self.block_noise(Sound::Place, Block::Planks, at);
+            }
+            return true;
+        }
         let boat = &mut self.boats[i];
         let section = &boat.sections[s];
         let (bare, width) = (section.hull.is_none(), section.width);
         let added = match item {
-            Item::Keel => boat.lengthen(&self.world, s * 2 < boat.len()) && self.inventory.take(item, 1),
             Item::Ribs => {
                 let wider = boat.wider(s).filter(|_| bare);
                 let wider = wider.filter(|w| self.inventory.take(item, (w - width) as u32));
@@ -1242,7 +1342,7 @@ impl Sim {
         let needed = match item {
             Item::Ribs => match boat.wider(s) {
                 Some(wider) => wider - section.width,
-                None => return Some("can't be wider here".into()),
+                None => return boat.narrow_because(s).map(Into::into),
             },
             Item::HidePanel | Item::WoodPanel if section.width == 0 => return Some("needs ribs first".into()),
             Item::HidePanel | Item::WoodPanel => section.width,

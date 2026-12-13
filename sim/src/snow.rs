@@ -143,6 +143,8 @@ const LOWER_STEP: u8 = 4;
 
 pub(crate) const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
+const _: () = assert!(Heights::MARGIN >= BLOWS_IN + UNDER_ROOFS.len() as i32);
+
 /// How high each column reaches, in a chunk and `MARGIN` around it: the highest y that isn't air.
 struct Heights {
     origin: IVec3,
@@ -150,7 +152,8 @@ struct Heights {
 }
 
 impl Heights {
-    const MARGIN: i32 = BLOWS_IN + UNDER_ROOFS.len() as i32;
+    /// As far as `openings` looks, which is farther than it blows in under the trees that matter to it.
+    const MARGIN: i32 = 3 * UNDER_ROOFS.len() as i32;
     const WIDTH: i32 = SIZE + 2 * Self::MARGIN;
 
     fn new(world: &World, pos: ChunkPos) -> Self {
@@ -774,7 +777,9 @@ impl World {
             let share = if is_near(ground, reach) { self.blown_in(ground, heights) } else { 0.0 };
             (self.under_snow(ground), share)
         };
-        let (margin, width) = (2 * reach, SIZE + 4 * reach);
+        // Openings that start up to `reach` from the chunk matter, and go in that far. So does all that's open that far from
+        // the end of those, or else what's right beside it would seem to be deep inside.
+        let (margin, width) = (Heights::MARGIN, Heights::WIDTH);
         let grounds: Vec<(IVec3, f32)> =
             (0..width * width).map(|i| outside(corner.x - margin + i / width, corner.z - margin + i % width)).collect();
         let ground = |p: IVec3| {
@@ -789,8 +794,7 @@ impl World {
             share: f32,
             shut: bool,
         }
-        let starts = grounds.iter().filter(|(ground, _)| is_near(*ground, reach));
-        let starts = starts.filter(|(ground, _)| self.at(*ground).is_some_and(Block::is_solid));
+        let starts = grounds.iter().filter(|(ground, _)| self.at(*ground).is_some_and(Block::is_solid));
         let mut edge: Vec<_> = starts.map(|&(floor, share)| Step { floor, from: floor, share, shut: false }).collect();
         // In order, so that it's the same every time.
         edge.sort_unstable_by_key(|s| (s.floor.x, s.floor.z));

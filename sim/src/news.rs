@@ -1,9 +1,13 @@
 //! What a server tells a client after each tick, so that it knows as much of the world as it takes to draw and hear it:
-//! what changed since the last time.
+//! what changed since the last time. How that's turned into bytes is in `told`.
+
+mod told;
+
+#[cfg(test)]
+pub(crate) use told::NewsKnown;
 
 use crate::bees::Hive;
 use crate::chunk::{Chunk, SIZE};
-use crate::felled::Notch;
 use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Here, Rooms};
@@ -12,14 +16,18 @@ use crate::players::{Look, PlayerId, chunks_from};
 use crate::structure::{Creak, FallingBlock};
 use crate::water::{Flowing, Surface};
 use crate::wind::Door;
+use crate::wire::{In, Out};
 use crate::world::Change;
 use crate::{
-    Animal, Block, Boat, Chest, ChunkPos, Drop, Hands, Inventory, Land, Line, Noise, Player, Sim, Sled, Sleep, Vitals,
-    Walker, Waypoint, World, food, torches,
+    Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, Player, Sim, Sled, Sleep,
+    Vitals, Walker, Waypoint, World, food, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// What something is now, if that's news. It's wrapped, as in bytes, a `None` that's news would be the same as no news.
+type New<T> = Option<(T,)>;
 
 /// What was last told of something.
 struct Told<T>(Option<T>);
@@ -32,26 +40,32 @@ impl<T> Default for Told<T> {
 
 impl<T: Clone + PartialEq> Told<T> {
     /// What it is now, if that's different.
-    fn news(&mut self, now: &T) -> Option<T> {
+    fn news(&mut self, now: &T) -> New<T> {
         if self.0.as_ref() == Some(now) {
             return None;
         }
         self.0 = Some(now.clone());
-        Some(now.clone())
+        Some((now.clone(),))
     }
 }
 
 /// What a client is told of `Sim` as it is, under the same name.
 macro_rules! same {
     ($($(#[$about:meta])* $field:ident: $kind:ty,)*) => {
-        #[derive(Default, Serialize, Deserialize)]
+        #[derive(Default)]
         struct Same {
-            $($(#[$about])* $field: Option<$kind>,)*
+            $($(#[$about])* $field: New<$kind>,)*
         }
 
         #[derive(Default)]
         struct SameTold {
             $($field: Told<$kind>,)*
+        }
+
+        /// The same for `Message`: what each was last, in bytes.
+        #[derive(Default)]
+        struct SameKnown {
+            $($field: Vec<u8>,)*
         }
 
         impl SameTold {
@@ -62,9 +76,29 @@ macro_rules! same {
 
         impl Same {
             fn learn(self, sim: &mut Sim) {
-                $(if let Some(now) = self.$field {
+                $(if let Some((now,)) = self.$field {
                     sim.$field = now;
                 })*
+            }
+
+            /// `count` is called with the name and length of each, to find out what takes the most.
+            fn write(&self, out: &mut Out, known: &mut SameKnown, mut count: impl FnMut(&'static str, usize)) {
+                let is_new = [$(self.$field.is_some()),*];
+                out.uint(is_new.iter().enumerate().map(|(i, is)| u64::from(*is) << i).sum());
+                $(if let Some((now,)) = &self.$field {
+                    out.news(now, &mut known.$field);
+                    count(stringify!($field), out.0.len());
+                })*
+            }
+
+            fn read(from: &mut In, known: &mut SameKnown) -> Option<Self> {
+                let mut is_new = from.uint()?;
+                let mut next = || {
+                    let is = is_new & 1 == 1;
+                    is_new >>= 1;
+                    is
+                };
+                Some(Self { $($field: if next() { Some((from.news(&mut known.$field)?,)) } else { None },)* })
             }
         }
     };
@@ -94,8 +128,6 @@ same! {
     creaks: Vec<Creak>,
     winters: u32,
     won: bool,
-    #[serde(with = "crate::wire::death")]
-    death: Option<&'static str>,
     sleep: Option<Sleep>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
@@ -112,6 +144,7 @@ const _: fn(Sim) = |sim| {
         chests: _,
         others: _,
         moved: _,
+        death: _,
         // As they are.
         time: _,
         id: _,
@@ -136,7 +169,6 @@ const _: fn(Sim) = |sim| {
         creaks: _,
         winters: _,
         won: _,
-        death: _,
         sleep: _,
         waypoints: _,
         deaths: _,
@@ -164,29 +196,25 @@ const _: fn(Sim) = |sim| {
 };
 
 /// All that's drawn of a chunk, shared with the server if that's in the same place.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone)]
 struct ChunkNews {
     pos: ChunkPos,
-    #[serde(with = "crate::land::packed")]
     blocks: Arc<Chunk>,
     /// Whether it has the snow it should have.
     snowed: bool,
     buried: Option<Arc<HashMap<IVec3, u8>>>,
     fills: Option<Arc<HashMap<IVec3, u8>>>,
-    notches: Vec<(IVec3, Notch)>,
     stripped: HashSet<IVec3>,
 }
 
 impl World {
     fn tell_chunk(&self, pos: ChunkPos) -> Option<ChunkNews> {
-        let is_here = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == pos;
         Some(ChunkNews {
             pos,
             blocks: self.chunks.get(&pos)?.clone(),
             snowed: self.is_snowed(pos),
             buried: self.buried.shared(&pos),
             fills: self.fills.shared(&pos),
-            notches: self.notches.iter().filter(|(p, _)| is_here(p)).map(|(p, n)| (*p, *n)).collect(),
             stripped: self.forage.stripped.get(&pos).cloned().unwrap_or_default(),
         })
     }
@@ -202,7 +230,6 @@ impl World {
         }
         self.buried.share(pos, news.buried);
         self.fills.share(pos, news.fills);
-        self.notches.extend(news.notches);
         self.forage.stripped.insert(pos, news.stripped);
     }
 
@@ -212,7 +239,6 @@ impl World {
         self.caught_up.remove(&pos);
         self.buried.share(pos, None);
         self.fills.share(pos, None);
-        self.notches.retain(|p, _| ChunkPos::of_block(p.x, p.z) != pos);
         self.forage.stripped.remove(&pos);
     }
 }
@@ -261,7 +287,11 @@ impl Sim {
                 let stress = if blocks.is_empty() { 0.0 } else { self.world.stress_with(&blocks) };
                 Answer::StressOfPlacing(blocks, stress)
             }
-            Question::Surfaces => Answer::Surfaces(self.world.surfaces().collect()),
+            Question::Surfaces => {
+                let here = self.player.pos.floor().as_ivec3();
+                let is_seen = |s: &Surface| (s.x - here.x).abs().max((s.z - here.z).abs()) <= water::SHOWN as i32 / 2;
+                Answer::Surfaces(self.world.surfaces().filter(is_seen).collect())
+            }
             Question::Flowing(p) => {
                 // Snow may lie on the ice.
                 Answer::Flowing((0..3).find_map(|down| self.world.flowing(p - IVec3::Y * down)))
@@ -272,7 +302,6 @@ impl Sim {
     }
 }
 
-#[derive(Serialize, Deserialize)]
 pub struct News {
     /// How many of the client's actions have been done.
     pub(crate) heard: u64,
@@ -284,10 +313,11 @@ pub struct News {
     /// Where friends can join now, or why they can't.
     pub(crate) opened: Option<Result<String, String>>,
     same: Same,
+    death: New<Option<&'static str>>,
     /// What's in the open chest, if there's anything.
-    chest: Option<Option<(IVec3, Chest)>>,
-    rooms: Option<Rooms>,
-    here: Option<Here>,
+    chest: New<Option<(IVec3, Chest)>>,
+    rooms: New<Rooms>,
+    here: New<Here>,
     /// How fast the water goes where the player is.
     current: Vec3,
     /// These hardly ever stay the same.
@@ -310,6 +340,7 @@ pub struct News {
 #[derive(Default)]
 pub struct Teller {
     same: SameTold,
+    death: Told<Option<&'static str>>,
     chest: Told<Option<(IVec3, Chest)>>,
     rooms: Told<Rooms>,
     here: Told<Here>,
@@ -331,9 +362,9 @@ impl Teller {
         let near = (sim.world.load_radius() + 2).pow(2);
         let is_near = |pos: ChunkPos| is_first || chunks_from(&centers, pos) <= near;
         let is_seen = |p: Vec3| is_near(ChunkPos::containing(p));
-        // First, or what a client learns of a chunk could be older than its land.
-        let land = sim.world.land.news(&mut self.land, most);
         let (chunks, unloaded, changes) = self.tell_chunks(&sim.world, &centers, is_near, most);
+        // That comes with how it was made, as it's mostly still the same.
+        let land = sim.world.land.news(&mut self.land, chunks.iter().map(|chunk| chunk.pos), most);
         News {
             heard: 0,
             answers: Vec::new(),
@@ -341,6 +372,7 @@ impl Teller {
             finished: None,
             opened: None,
             same: self.same.news(sim),
+            death: self.death.news(&sim.death),
             chest: self.chest.news(&chest),
             rooms: self.rooms.news(sim.heat.shared_rooms()),
             here: self.here.news(&sim.heat.here),
@@ -403,11 +435,31 @@ impl Teller {
     }
 }
 
+/// How exact a client elsewhere knows how long flames last, a part of a second, and how the player is, of 100.
+const FLAME_STEPS: f32 = 8.0;
+const VITALS_STEPS: f32 = 32.0;
+
 impl News {
-    /// Leave out what isn't seen, for a client elsewhere.
+    /// Leave out what isn't seen, for a client elsewhere, and what changes all the time though nobody sees it.
     pub(crate) fn thin(&mut self) {
-        let geese = self.flocks.iter_mut().flat_map(|flock| &mut flock.geese);
-        self.animals.iter_mut().chain(geese).for_each(|animal| *animal = animal.shown());
+        let same = &mut self.same;
+        let part = |v: f32, steps: f32| (v * steps).ceil() / steps;
+        // Their flames no longer grow with this much left to burn.
+        let burns = |left: f32, fades: f32| part(left.min(fades), FLAME_STEPS);
+        for fuel in same.fires.iter_mut().flat_map(|fires| fires.0.values_mut()) {
+            *fuel = burns(*fuel, FADES + 1.0);
+        }
+        for torch in same.torches.iter_mut().flat_map(|torches| torches.0.values_mut()) {
+            torch.left = burns(torch.left, torches::FADES);
+        }
+        same.hands.iter_mut().for_each(|hands| hands.0.thin());
+        same.drops.iter_mut().flat_map(|drops| &mut drops.0).for_each(|drop| drop.age = 0.0);
+        if let Some((vitals,)) = &mut same.vitals {
+            for v in [&mut vitals.health, &mut vitals.warmth, &mut vitals.food] {
+                *v = part(*v, VITALS_STEPS);
+            }
+        }
+        self.others.iter_mut().for_each(Look::thin);
     }
 
     /// Bring a client's `seen` up to date.
@@ -430,11 +482,12 @@ impl News {
         seen.world.centers = self.centers;
         seen.others = self.others.into_iter().map(Look::person).collect();
         self.same.learn(seen);
+        seen.death = self.death.map_or(seen.death, |new| new.0);
         seen.world.time = seen.time;
-        if let Some(chest) = self.chest {
+        if let Some((chest,)) = self.chest {
             seen.chests = chest.into_iter().collect();
         }
-        seen.heat.learn(self.rooms, self.here);
+        seen.heat.learn(self.rooms.map(|new| new.0), self.here.map(|new| new.0));
         seen.world.told_current = self.current;
         (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals, self.flocks, self.noises);
         seen.moved.learn(self.swung);

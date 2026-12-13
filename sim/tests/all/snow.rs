@@ -1,5 +1,6 @@
 use crate::common::{self, fetch};
 use glam::{IVec2, IVec3, Vec2, Vec3};
+use taiga_sim::chunk::SIZE;
 use taiga_sim::climate::{AUTUMN, CLOUDS, WINTER, YEAR};
 use taiga_sim::snow::Past;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Item, Sim, Weather, made};
@@ -43,6 +44,13 @@ fn flat() -> (Sim, IVec3) {
     // It may be dug into a river.
     sim.flows = false;
     let middle = sim.player.pos.floor().as_ivec3();
+    flatten(&mut sim, middle);
+    settle(&mut sim);
+    run(&mut sim, 120);
+    (sim, middle)
+}
+
+fn flatten(sim: &mut Sim, middle: IVec3) {
     for x in -12..=12 {
         for z in -12..=12 {
             for y in -4..24 {
@@ -51,9 +59,6 @@ fn flat() -> (Sim, IVec3) {
             }
         }
     }
-    settle(&mut sim);
-    run(&mut sim, 120);
-    (sim, middle)
 }
 
 /// Add layers, or melt them.
@@ -154,17 +159,19 @@ fn check_snow_on(block: Block) {
     assert_eq!([on_ground, in_air].map(|p| sim.world.buried(p)), [0, 0]);
 }
 
-/// On one in the upper half of its cell, it lies as on a whole block.
+/// On those in the upper half of their cell, it lies as on a whole block.
 #[test]
-fn snow_lies_on_upper_slabs() {
-    let (mut sim, middle) = flat();
-    let p = middle + IVec3::new(6, 2, -6);
-    sim.world.set(p, Block::TopSlab);
-    (0..=2).for_each(|y| sim.world.set((p + IVec3::X).with_y(middle.y + y), Block::Planks));
-    snow(&mut sim, 0.0);
-    sim.world.add_snow(4.0);
-    assert!(depth(&sim, p + IVec3::Y) > 0);
-    assert_eq!((sim.world.at(p), sim.world.buried(p)), (Some(Block::TopSlab), 0));
+fn snow_lies_on_upper_slabs_and_stairs() {
+    for block in [Block::TopSlab, Block::UpsideDownStairsEast] {
+        let (mut sim, middle) = flat();
+        let p = middle + IVec3::new(6, 2, -6);
+        sim.world.set(p, block);
+        (0..=2).for_each(|y| sim.world.set((p + IVec3::X).with_y(middle.y + y), Block::Planks));
+        snow(&mut sim, 0.0);
+        sim.world.add_snow(4.0);
+        assert!(depth(&sim, p + IVec3::Y) > 0);
+        assert_eq!((sim.world.at(p), sim.world.buried(p)), (Some(block), 0));
+    }
 }
 
 /// Up by a slab at a time isn't steep: it lies evenly, with no ridges.
@@ -930,14 +937,20 @@ fn no_snow_lands_over_the_clouds() {
     check(&sim, "there");
 
     sim.world.add_snow(-40.0);
+    sim.player.pos = start;
+    go_away_and_back(&mut sim, 2.0 * DAY);
+    check(&sim, "away");
+}
+
+fn go_away_and_back(sim: &mut Sim, seconds: f64) {
+    let start = sim.player.pos;
     sim.player.pos = start + Vec3::X * 400.0 + Vec3::Y * 60.0;
-    settle(&mut sim);
+    settle(sim);
     sim.vitals = Default::default();
-    sim.time += 2.0 * DAY;
+    sim.time += seconds;
     sim.player.pos = start;
     sim.player.velocity = Vec3::ZERO;
-    settle(&mut sim);
-    check(&sim, "away");
+    settle(sim);
 }
 
 /// How deep it is on the highest solid block of each column around the middle.
@@ -1025,5 +1038,37 @@ fn no_towers_on_what_is_narrow() {
             let beside = depth(&sim, (post + side).with_y(middle.y));
             assert!(beside <= open + 6, "{block:?} {side}: {beside} {open}");
         }
+    }
+}
+
+/// Chunks get what fell while the player was away one by one, but that doesn't show where one ends, wherever on a roof
+/// that is.
+#[test]
+fn roofs_across_chunks_shed_what_fell_while_the_player_was_away() {
+    const HALF: i32 = 7;
+    let stairs =
+        |up: IVec3| *Block::ALL.iter().find(|b| b.has_step() && b.stairs().is_some_and(|s| s.way == up)).unwrap();
+    for off in 0..SIZE {
+        let (mut sim, middle) = flat();
+        let border = (middle.x + SIZE / 2).div_euclid(SIZE) * SIZE;
+        let within = middle.z.div_euclid(SIZE) * SIZE + SIZE / 2;
+        let ridge = IVec3::new(border + off - SIZE / 2, middle.y + 9 + HALF, within);
+        flatten(&mut sim, ridge.with_y(middle.y));
+        let mut roof = Vec::new();
+        for (down, z) in (-HALF..=HALF).flat_map(|x| (-4i32..=4).map(move |z| (x, z))) {
+            let p = ridge + IVec3::new(down, -down.abs(), z);
+            sim.world.set(p, if down == 0 { Block::Planks } else { stairs(-IVec3::X * down.signum()) });
+            // Walls, with eaves over them.
+            if down.abs().max(z.abs() + HALF - 4) == HALF - 1 {
+                (middle.y..p.y).for_each(|y| sim.world.set(p.with_y(y), Block::Planks));
+            }
+            roof.push(p);
+        }
+        sim.time = WINTER;
+        go_away_and_back(&mut sim, 5.0 * DAY);
+        let on = |p: &IVec3| u32::from(sim.world.buried(*p).saturating_sub(4)) + depth(&sim, *p + IVec3::Y);
+        let deep: Vec<_> = roof.iter().map(|p| (*p - ridge, on(p))).filter(|d| d.1 > 2).collect();
+        assert!(deep.is_empty(), "{off}: {deep:?}");
+        assert!(roof.iter().any(|p| on(p) > 0));
     }
 }

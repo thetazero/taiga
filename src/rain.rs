@@ -31,7 +31,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         return Vec::new();
     }
     let time = sim.time + f64::from(t * TICK);
-    let look = sim.look_direction();
+    let look = sim.look_direction(t);
     let mut cover = Cover::new(sim);
     let mut out = Vec::new();
     let mut quad = |middle: Vec3, right: Vec3, up: Vec3, alpha: f32| {

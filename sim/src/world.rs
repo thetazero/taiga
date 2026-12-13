@@ -1,3 +1,4 @@
+use crate::Block;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::courses::Courses;
@@ -10,7 +11,6 @@ use crate::land::Land;
 use crate::players::chunks_from;
 use crate::saplings::Growing;
 use crate::water::Flow;
-use crate::{Block, Notch};
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -84,8 +84,6 @@ pub struct World {
     pub(crate) flow: Flow,
     /// And what rivers do farther off, where land was changed.
     pub(crate) courses: Courses,
-    /// What's been cut out of trees that still stand.
-    pub(crate) notches: HashMap<IVec3, Notch>,
     /// Where something may not be held up anymore.
     pub(crate) disturbed: HashSet<ChunkPos>,
     /// The weight of what's in crates and on racks, as of `Sim::weigh_stored`.
@@ -122,7 +120,6 @@ const _: fn(World) = |world| {
         time: _,
         caught_up: _,
         fills: _,
-        notches: _,
         forage: _,
         told_current: _,
         // The client's own.
@@ -259,7 +256,6 @@ impl World {
             fills: ByChunk::default(),
             flow: Flow::default(),
             courses: Courses::default(),
-            notches: HashMap::default(),
             disturbed: HashSet::default(),
             stored: HashMap::default(),
             beavers_work: HashMap::default(),
@@ -335,7 +331,6 @@ impl World {
         if !(0..HEIGHT).contains(&p.y) {
             return;
         }
-        self.notches.remove(&p);
         if block.ice_layers().is_some() {
             self.melting.entry(p).or_insert(Melting { heat: 0.0, until: self.time });
         } else {

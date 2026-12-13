@@ -127,7 +127,9 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
     }
     let (fx, fz) = (x as f32, z as f32);
     let shore = Shore::new(seed, fx, fz);
-    let shaped = rivers::shape(seed, x, z, lie_by(seed, fx, fz, &shore), shore.basin, |bx, bz| {
+    let here = lie_by(seed, fx, fz, &shore);
+    let land = |bx, bz| if (bx, bz) == (x, z) { here } else { lie(seed, bx as f32, bz as f32) };
+    let shaped = rivers::shape(seed, x, z, land, shore.basin, |bx, bz| {
         let (fx, fz) = (bx as f32, bz as f32);
         if (bx, bz) == (x, z) { shore.is_lake(seed, fx, fz) } else { Shore::new(seed, fx, fz).is_lake(seed, fx, fz) }
     });

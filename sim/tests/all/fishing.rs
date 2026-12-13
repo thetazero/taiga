@@ -3,7 +3,7 @@ use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, add_kind, lake, wait};
 use glam::IVec3;
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
-use taiga_sim::{Block, CHEST_FROM, Cure, Input, Item, Meat, OFF_HAND, ON_CURSOR, RECIPES, Sim};
+use taiga_sim::{Block, CHEST_FROM, Cure, Input, Item, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Sim};
 
 /// Have bait on the rod, as by clicking it in the inventory.
 fn put_bait(sim: &mut Sim, bait: Item, count: u32) {
@@ -56,7 +56,7 @@ fn quietly(_: u32) -> Input {
 #[test]
 fn rods_are_made_of_sticks_and_fiber() {
     let recipe = RECIPES.iter().find(|r| r.makes.0 == Item::FishingRod).expect("it can be made");
-    assert!(recipe.needs.iter().all(|n| [Item::Stick, Item::Fiber].contains(&n.0)));
+    assert!(recipe.needs.iter().all(|n| [Item::Stick, Item::Fiber].map(Need::One).contains(&n.0)));
 }
 
 #[test]
