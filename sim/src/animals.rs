@@ -491,7 +491,7 @@ impl Animal {
         let since_hit = if self.since_hit < LOOKS_HIT { self.since_hit } else { f32::MAX };
         // It's alive as long as there's any health left.
         let (health, food) = ((self.health * STEPS).ceil() / STEPS, round(self.food));
-        let life = Life { age: round(self.life.age), ..self.life };
+        let life = Life { age: round(self.life.age), milk: round(self.life.milk), ..self.life };
         let animal = Self { tag, pos, previous_pos, velocity, yaw, walked, airborne, ..Self::at(kind, Vec3::ZERO) };
         Self { health, food, life, since_hit, dead_for, asleep, hibernating, in_nest, leap, home, ..animal }
     }

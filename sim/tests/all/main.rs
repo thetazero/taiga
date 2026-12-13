@@ -32,6 +32,7 @@ mod ice;
 mod inventory;
 mod map;
 mod metals;
+mod milk;
 mod nests;
 mod raptors;
 mod rivers;

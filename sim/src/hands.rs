@@ -409,6 +409,9 @@ impl Sim {
                 self.hands.eating = Some((item, time));
             } else if let Some(food) = item.food().filter(|_| self.inventory.take(item, 1)) {
                 self.vitals.food = (self.vitals.food + food).min(100.0);
+                if let Some(empty) = item.emptied() {
+                    self.inventory.add(empty, 1);
+                }
                 // More, for as long as none of it goes to waste.
                 self.hands.eating = (self.vitals.food + food <= 100.0).then_some((item, 0.0));
             }
@@ -721,7 +724,7 @@ impl Sim {
     /// `pressed` is whether the button was only just pressed, rather than held.
     fn use_held(&mut self, target: Option<Target>, pressed: bool) {
         let held = self.inventory.held();
-        if self.feed(pressed) {
+        if self.feed(pressed) || self.milk(pressed) {
             return;
         }
         if let Some((i, part)) = self.sled_in_reach() {
@@ -850,7 +853,12 @@ impl Sim {
         let Some((item, _)) = self.inventory.slots()[slot] else { return false };
         if let Some(roast) = item.roasted().filter(|_| block.fire() > 0.0) {
             if self.inventory.take(item, 1) {
-                self.inventory.add(roast, 1);
+                // Milk makes as much cheese as there are potfuls of it.
+                let count = if let Item::Milk(vessel) = item { vessel.potfuls() } else { 1 };
+                self.inventory.add(roast, count);
+                if let Some(empty) = item.emptied() {
+                    self.inventory.add(empty, 1);
+                }
             }
             return true;
         }

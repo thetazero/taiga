@@ -130,6 +130,8 @@ pub struct Options {
     young: Vec<bool>,
     /// How well fed those are, and one in a burrow, 0 to 1.
     animals_fed: Option<f32>,
+    /// How much milk those have to give, 0 to 1. Then they're tame.
+    animals_milk: Option<f32>,
     /// Whether those are asleep.
     animals_asleep: bool,
     /// Whether those are on whatever is highest there.
@@ -230,6 +232,7 @@ impl Options {
                     }
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
+                "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
                 "--animals-up" => options.animals_up = Some(value.parse().ok()?),
@@ -682,6 +685,9 @@ pub fn take(options: &mut Options) {
         if let Some(rises) = options.animals_leap {
             animal.leap = Some(0.5);
             animal.velocity = glam::Vec3::new(animal.yaw.sin() * 3.0, rises, -animal.yaw.cos() * 3.0);
+        }
+        if let Some(milk) = options.animals_milk.filter(|_| !young) {
+            (animal.life.tame, animal.life.milk) = (true, milk);
         }
         if *young {
             animal.life.age = options.animals_age.unwrap_or(1.0);

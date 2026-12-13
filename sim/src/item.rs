@@ -4,6 +4,7 @@ use crate::chests::{CHEST_HOLDS, CHEST_SLOTS};
 use crate::food::{Batch, Pile};
 use crate::hash::HashMap;
 use crate::metal::{Metal, Tool};
+use crate::milk::Vessel;
 use crate::{Berry, Block};
 use serde::{Deserialize, Serialize};
 
@@ -92,6 +93,12 @@ pub enum Item {
     RoastEgg,
     /// A comb of it, out of bees' nests.
     Honey,
+    /// Of clay, to be fired into a pot.
+    UnfiredPot,
+    Empty(Vessel),
+    /// Of tame deer.
+    Milk(Vessel),
+    Cheese,
     /// Of birds.
     Feather,
     /// Any food that has gone bad.
@@ -168,6 +175,12 @@ impl Item {
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
             Item::Honey => "honey",
+            Item::UnfiredPot => "unfired pot",
+            Item::Empty(Vessel::Pot) => "clay pot",
+            Item::Empty(Vessel::Bucket) => "copper bucket",
+            Item::Milk(Vessel::Pot) => "pot of milk",
+            Item::Milk(Vessel::Bucket) => "bucket of milk",
+            Item::Cheese => "cheese",
             Item::Feather => "feather",
             Item::Rotten => "rotten food",
         }
@@ -243,12 +256,15 @@ impl Item {
             Item::Egg,
             Item::RoastEgg,
             Item::Honey,
+            Item::UnfiredPot,
+            Item::Cheese,
             Item::Feather,
             Item::Rotten,
         ];
         items
             .into_iter()
             .chain(Berry::ALL.into_iter().flat_map(|berry| [Item::Berries(berry), Item::DriedBerries(berry)]))
+            .chain(Vessel::ALL.into_iter().flat_map(|vessel| [Item::Empty(vessel), Item::Milk(vessel)]))
             .chain(Item::meats())
             .chain(Item::metals())
             .find(|i| i.name() == name)
@@ -315,6 +331,8 @@ impl Item {
             Item::Egg => Some(5.0),
             Item::RoastEgg => Some(12.0),
             Item::Honey => Some(20.0),
+            Item::Milk(vessel) => Some(vessel.feeds()),
+            Item::Cheese => Some(15.0),
             _ => None,
         }
     }
@@ -518,7 +536,7 @@ impl Inventory {
     pub(crate) fn add_food(&mut self, mut item: Item, batch: Batch) {
         let count = batch.count;
         if item.keeps().is_some() && batch.rot >= 1.0 {
-            item = Item::Rotten;
+            item = item.gone_bad();
         }
         if count == 0 {
             return;
@@ -743,7 +761,7 @@ impl Inventory {
         for (item, count) in bad {
             // The oldest, which are the bad ones.
             self.take(item, count);
-            self.add(Item::Rotten, count);
+            self.add(item.gone_bad(), count);
         }
         self.spoil_bait(temperature, dt);
     }
@@ -1291,6 +1309,8 @@ const SIMPLE: &[Recipe] = &[
     },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Bellows), 1), needs: &[(PLANKS, 3), (Item::Leather, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Cast), 1), needs: &[(Item::Block(Block::Clay), 1)] },
+    Recipe { group: Group::Home, makes: (Item::UnfiredPot, 1), needs: &[(Item::Block(Block::Clay), 2)] },
+    Recipe { group: Group::Home, makes: (Item::Empty(Vessel::Bucket), 1), needs: &[(Item::Ingot(Metal::Copper), 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Beehive), 1), needs: &[(PLANKS, 4), (Item::Fiber, 4)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(Item::Leather, 1)] },

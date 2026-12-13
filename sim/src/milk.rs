@@ -1,0 +1,107 @@
+//! Tame deer give milk, into a pot or a bucket. They make it of what they eat, as long as they have young that aren't
+//! grown. It's to drink, or in a fire it becomes cheese, which keeps.
+
+use crate::animals::Kind;
+use crate::ecology::Roamer;
+use crate::hash::HashSet;
+use crate::sound::Material;
+use crate::{Item, Sim, Sound};
+use serde::{Deserialize, Serialize};
+
+/// How much milk one that's fed makes in a day, of the most that it has, and how much food all of that takes.
+const A_DAY: f32 = 1.0;
+const COSTS: f32 = 0.1;
+/// It makes some as long as it has at least this much food in it.
+const FED: f32 = 0.5;
+/// How much hunger a potful stills.
+const POTFUL: f32 = 15.0;
+/// Float sums fall a little short.
+const ROUNDING: f32 = 1e-3;
+
+/// What milk is carried in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Vessel {
+    /// Of fired clay.
+    Pot,
+    /// Of copper.
+    Bucket,
+}
+
+impl Vessel {
+    pub const ALL: [Self; 2] = [Vessel::Pot, Vessel::Bucket];
+
+    /// How many potfuls fit in it. A deer has two at most.
+    pub(crate) fn potfuls(self) -> u32 {
+        match self {
+            Vessel::Pot => 1,
+            Vessel::Bucket => 2,
+        }
+    }
+
+    /// How much hunger the milk in it stills.
+    pub(crate) fn feeds(self) -> f32 {
+        POTFUL * self.potfuls() as f32
+    }
+
+    /// How much of the milk that a deer has at most fills it.
+    fn takes(self) -> f32 {
+        self.potfuls() as f32 / Vessel::Bucket.potfuls() as f32
+    }
+}
+
+impl Item {
+    /// What's left when what's in it is used up.
+    pub(crate) fn emptied(self) -> Option<Self> {
+        match self {
+            Item::Milk(vessel) => Some(Item::Empty(vessel)),
+            _ => None,
+        }
+    }
+
+    /// What it is once it has gone bad. Milk is poured out.
+    pub fn gone_bad(self) -> Self {
+        self.emptied().unwrap_or(Item::Rotten)
+    }
+}
+
+impl Kind {
+    fn gives_milk(self) -> bool {
+        self == Kind::Deer
+    }
+}
+
+/// Let tame ones that have young make milk for this many days. What wild ones make, their young drink.
+pub(crate) fn make(roamers: &mut [Roamer], days: f32) {
+    let nursed: HashSet<u32> =
+        roamers.iter().filter(|r| r.life.is_young() && r.health > 0.0).map(|r| r.life.mother).collect();
+    for r in roamers.iter_mut().filter(|r| r.kind.gives_milk() && r.life.tame && r.life.id > 0) {
+        if r.food > FED && !r.life.is_young() && nursed.contains(&r.life.id) {
+            let made = (A_DAY * days).min(1.0 - r.life.milk).max(0.0);
+            r.life.milk += made;
+            r.food -= made * COSTS;
+        }
+    }
+}
+
+impl Sim {
+    /// Milk the animal that's looked at, if there's a pot or a bucket in hand, and it has enough to fill that. Returns
+    /// whether it's one to milk at all.
+    pub(crate) fn milk(&mut self, pressed: bool) -> bool {
+        let Some(Item::Empty(vessel)) = self.inventory.held() else { return false };
+        let is_milked = |i: &usize| {
+            let animal = &self.animals.all[*i];
+            animal.kind.gives_milk() && animal.life.tame && !animal.is_young()
+        };
+        let Some(i) = self.animal_in_reach().filter(is_milked) else { return false };
+        let has_enough = self.animals.all[i].life.milk + ROUNDING >= vessel.takes();
+        if pressed && has_enough && self.inventory.take(Item::Empty(vessel), 1) {
+            let animal = &mut self.animals.all[i];
+            animal.life.milk = (animal.life.milk - vessel.takes()).max(0.0);
+            let at = animal.middle();
+            self.inventory.add(Item::Milk(vessel), 1);
+            self.hands.swing = Some(0.0);
+            self.make_noise(Sound::Place(Material::Water), at);
+        }
+        true
+    }
+}
