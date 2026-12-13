@@ -4,7 +4,6 @@
 use crate::animals::{Animal, Kind, Random};
 use crate::body::GAP;
 use crate::chunk::SIZE;
-use crate::climate::winteriness;
 use crate::hands::march;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
@@ -63,12 +62,6 @@ const SHUNS: f32 = 10.0;
 const FIDGETS: f32 = 0.5;
 /// How likely a songbird in a tree goes on to another, rather than to the ground.
 const STAYS_UP: f32 = 0.7;
-/// About how many seconds a songbird waits to sing, in summer and in the middle of winter, and at least.
-const SONG_EVERY: (f32, f32) = (10.0, 200.0);
-const SONG_GAP: f32 = 6.0;
-/// From when to when they sing, and how many hours later that starts and sooner it ends in the middle of winter.
-const SINGS: (f32, f32) = (5.0, 20.5);
-const SHORTER: f32 = 3.0;
 
 /// A jay's scream.
 pub(crate) struct Alarm {
@@ -154,12 +147,12 @@ impl World {
     }
 
     /// Whether a bird sees something: leaves don't keep it from that either.
-    fn bird_sees(&self, from: Vec3, to: Vec3) -> bool {
+    pub(crate) fn bird_sees(&self, from: Vec3, to: Vec3) -> bool {
         let distance = from.distance(to);
         distance < SEES && !march(from, (to - from).normalize_or_zero(), distance).any(|s| self.stops_birds(s.pos))
     }
 
-    fn is_aloft(&self, pos: Vec3) -> bool {
+    pub(crate) fn is_aloft(&self, pos: Vec3) -> bool {
         let p = pos.floor().as_ivec3();
         self.ground(p.x, p.z).is_none_or(|y| p.y > y + ALOFT)
     }
@@ -498,6 +491,12 @@ impl Sim {
         {
             return;
         }
+        if let Some(rival) = bird.yields()
+            && !scared
+            && self.take_off(bird, Some(rival), true)
+        {
+            return;
+        }
         let tired = bird.is_tired(self.hour());
         if !under_snow && !scared && self.tick_nesting(bird, tired) {
             return;
@@ -554,21 +553,6 @@ impl Sim {
             bird.step(&self.world, Vec3::ZERO, false);
         } else {
             self.tick_prey(bird, threats);
-        }
-    }
-
-    /// Now and then, from a tree by day.
-    fn sing(&mut self, bird: &mut Animal, aloft: bool) {
-        bird.until_voice -= TICK;
-        let winter = winteriness(self.time);
-        let day = SINGS.0 + SHORTER * winter..SINGS.1 - SHORTER * winter;
-        if bird.until_voice > 0.0 || !aloft || !day.contains(&self.hour()) {
-            return;
-        }
-        let every = SONG_EVERY.0 + (SONG_EVERY.1 - SONG_EVERY.0) * winter;
-        if self.animals.voices.next() < TICK / every && !self.is_hushed(bird) {
-            bird.until_voice = SONG_GAP;
-            self.make_noise(Sound::Song(bird.kind), bird.pos + Vec3::Y * 0.3);
         }
     }
 

@@ -2,17 +2,21 @@
 
 use crate::SEED;
 use crate::mixer::{FIRES, GAPS, Message, Mixer, Play, Scene, WATERS};
-use crate::sounds::{Library, RATE, Random, VARIANTS, loudness};
+use crate::sounds::{Library, RATE, Random, VARIANTS, is_composed, loudness, make};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use taiga_sim::animals::Kind;
 use taiga_sim::news::{Answer, Question};
-use taiga_sim::{Block, Input, Sim, Sound, TICK, climate};
+use taiga_sim::{Block, DAY, Input, Sim, Sound, TICK, climate};
 
 /// How many messages may wait. If nothing plays them anymore, more are dropped.
 const MESSAGES: usize = 256;
+/// And how many songs, until they're composed.
+const SONGS: usize = 16;
 /// Fires farther than this aren't heard.
 const FIRE_REACH: f32 = 16.0;
 /// Nor gaps in walls.
@@ -29,13 +33,45 @@ pub struct Audio {
     until_water: u32,
     /// Nothing if there's nothing to play it on.
     output: Option<(cpal::Stream, SyncSender<Message>)>,
+    /// Composes what birds sing, which takes too long to do between two frames.
+    composer: Option<SyncSender<Heard>>,
+}
+
+/// Something that's heard from now on.
+struct Heard {
+    sound: Sound,
+    variant: usize,
+    at: Vec3,
+    gain: f32,
+    reach: f32,
+    pitch: f32,
+}
+
+impl Heard {
+    fn play(&self, samples: Arc<[f32]>) -> Message {
+        let Self { at, gain, reach, pitch, .. } = *self;
+        Message::Play(Play { samples, at, gain, reach, pitch })
+    }
+}
+
+/// Returns where to send what's to be composed and then played.
+fn compose(to: SyncSender<Message>) -> SyncSender<Heard> {
+    let (sender, receiver) = sync_channel::<Heard>(SONGS);
+    taiga_sim::background::spawn("composer", move || {
+        for heard in receiver {
+            let samples = make(heard.sound, heard.variant).into();
+            let _ = to.try_send(heard.play(samples));
+        }
+    });
+    sender
 }
 
 impl Audio {
     pub fn new() -> Self {
         let library = Library::new();
         let output = open(&library).inspect_err(|error| eprintln!("No sound: {error}")).ok();
-        Self { library, random: Random::new(1), waters: [None; WATERS], until_water: 0, output }
+        let composer = output.as_ref().map(|(_, messages)| compose(messages.clone()));
+        Self { composer, library, random: Random::new(1), waters: [None; WATERS], until_water: 0, output }
     }
 
     fn tell(&self, message: Message) {
@@ -48,8 +84,12 @@ impl Audio {
     /// After each tick: play what made a sound.
     pub fn play(&mut self, sim: &Sim) {
         self.until_water = self.until_water.saturating_sub(1);
-        for message in noises(sim, &self.library, &mut self.random) {
-            self.tell(Message::Play(message));
+        for heard in noises(sim, &mut self.random) {
+            if !is_composed(heard.sound) {
+                self.tell(heard.play(self.library.get(heard.sound, heard.variant)));
+            } else if let Some(composer) = &self.composer {
+                let _ = composer.try_send(heard);
+            }
         }
     }
 
@@ -75,22 +115,24 @@ impl Audio {
 }
 
 /// What made a sound in the last tick and is close enough.
-fn noises(sim: &Sim, library: &Library, random: &mut Random) -> Vec<Play> {
+fn noises(sim: &Sim, random: &mut Random) -> Vec<Heard> {
     let ears = sim.player.eye(1.0);
-    let mut plays = Vec::new();
+    let mut all = Vec::new();
     for noise in &sim.noises {
         let (gain, reach) = loudness(noise.sound);
         if noise.at.distance(ears) < reach {
-            plays.push(Play {
-                samples: library.get(noise.sound, random.between(0.0, 100.0) as usize),
+            all.push(Heard {
+                sound: noise.sound,
+                variant: random.between(0.0, 10_000.0) as usize,
                 at: noise.at,
                 gain: gain * noise.loud * random.between(0.85, 1.0),
                 reach,
-                pitch: random.between(0.93, 1.07),
+                // Birds have a voice of their own.
+                pitch: if is_composed(noise.sound) { 1.0 } else { random.between(0.93, 1.07) },
             });
         }
     }
-    plays
+    all
 }
 
 fn distance(p: IVec3, ears: Vec3) -> f32 {
@@ -210,7 +252,11 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     let calm = Scene { volume: 1.0, ..Scene::default() };
     for sound in crate::sounds::all() {
         let (gain, reach) = loudness(sound);
-        let name = format!("{sound:?}").to_lowercase().replace('(', "-").replace(')', "");
+        let name = match sound {
+            Sound::Song(song) => format!("song-{:?}-{}", song.kind, song.who),
+            _ => format!("{sound:?}"),
+        };
+        let name = name.to_lowercase().replace(", ", "-").replace('(', "-").replace(')', "");
         // Songs differ the most.
         let variants = if matches!(sound, Sound::Song(_)) { VARIANTS } else { 1 };
         for i in 0..variants {
@@ -235,6 +281,18 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
             let frames = storm(&library, wind.clone(), indoors);
             std::fs::write(format!("{folder}/storm-{strength}-{place}.wav"), wav(&frames))?;
         }
+    }
+    // At sunrise in spring, at noon in summer, and in winter.
+    let [dawn, noon, winter] = [23.0 + 5.9 / 24.0, 1.5, 15.0 + 9.0 / 24.0].map(|day| day * DAY);
+    for (name, kind, time, walks) in [
+        ("dawn-birches", Kind::Warbler, dawn, false),
+        ("dawn-pines", Kind::Chaffinch, dawn, false),
+        ("dawn-spruces", Kind::Robin, dawn, false),
+        ("noon", Kind::Chaffinch, noon, false),
+        ("winter", Kind::GreatTit, winter, false),
+        ("running-through", Kind::Robin, dawn, true),
+    ] {
+        std::fs::write(format!("{folder}/woods-{name}.wav"), wav(&woods(&library, kind, time, walks)))?;
     }
     Ok(())
 }
@@ -285,7 +343,61 @@ fn storm(library: &Library, wind: Range<f32>, indoors: bool) -> Vec<[f32; 2]> {
     for tick in -(5.0 / TICK) as i32..(STORM / TICK) as i32 {
         calmly(&mut sim);
         mixer.tell(Message::Scene(scene(&sim, 1.0)));
-        noises(&sim, library, &mut random).into_iter().for_each(|play| mixer.tell(Message::Play(play)));
+        hear(&mut mixer, &sim, library, &mut random);
+        let heard = (0..(RATE * TICK) as usize).map(|_| mixer.frame());
+        if tick < 0 { heard.for_each(drop) } else { frames.extend(heard) }
+    }
+    frames
+}
+
+/// Have a mixer play what made a sound in the last tick.
+fn hear(mixer: &mut Mixer, sim: &Sim, library: &Library, random: &mut Random) {
+    for heard in noises(sim, random) {
+        mixer.tell(heard.play(library.get(heard.sound, heard.variant)));
+    }
+}
+
+/// How long woods are listened to, in seconds.
+const WOODS: f32 = 60.0;
+
+/// What's heard where most birds of a kind are, at a time. The player stands still, or walks and then stands.
+fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]> {
+    let mut sim = Sim::new(SEED, 5);
+    sim.time = time;
+    sim.player.pos = sim.world.prepare(0, 0);
+    let calmly = |sim: &mut Sim, input: &Input| {
+        sim.vitals = taiga_sim::Vitals::default();
+        sim.tick(input);
+    };
+    let settle = |sim: &mut Sim| {
+        for _ in 0..60 {
+            calmly(sim, &Input::default());
+        }
+        while !sim.world.is_settled() {
+            calmly(sim, &Input::default());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    settle(&mut sim);
+    let all = &sim.animals.ecology.roamers;
+    let birds: Vec<_> = all.iter().filter(|r| r.kind == kind).map(|r| r.pos).collect();
+    let near = |p: &Vec2| birds.iter().filter(|b| b.distance(*p) < 60.0).count();
+    if let Some(there) = birds.iter().copied().max_by_key(near) {
+        sim.player.pos = sim.world.prepare(there.x as i32, there.y as i32);
+    }
+    sim.time = time;
+    settle(&mut sim);
+    let count = |kind| sim.animals.all.iter().filter(|a| a.kind == kind).count();
+    println!("{kind:?}: {:?}", Kind::SONGBIRDS.map(|k| (k.name(), count(k))));
+    let mut mixer = Mixer::new(RATE, library.fire.clone(), library.water.clone(), library.gap.clone());
+    let mut random = Random::new(1);
+    let mut frames = Vec::new();
+    for tick in -(20.0 / TICK) as i32..(WOODS / TICK) as i32 {
+        let on = walks && (0..(WOODS / 3.0 / TICK) as i32).contains(&(tick - (10.0 / TICK) as i32));
+        let walk = if on { Vec2::Y } else { Vec2::ZERO };
+        calmly(&mut sim, &Input { walk, run: on, jump: on, ..Default::default() });
+        mixer.tell(Message::Scene(scene(&sim, 1.0)));
+        hear(&mut mixer, &sim, library, &mut random);
         let heard = (0..(RATE * TICK) as usize).map(|_| mixer.frame());
         if tick < 0 { heard.for_each(drop) } else { frames.extend(heard) }
     }
@@ -325,6 +437,7 @@ mod tests {
             waters: [None; WATERS],
             until_water: 0,
             output: None,
+            composer: None,
         };
         audio.play(&sim);
         audio.update(&sim, 1.0);

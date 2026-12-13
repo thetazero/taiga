@@ -3,6 +3,7 @@
 use crate::animals::Kind;
 use crate::body::Body;
 use crate::generate::WATER_LEVEL;
+use crate::songs::Song;
 use crate::{Block, Item, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -82,8 +83,12 @@ pub enum Sound {
     /// An owl calls, and an eagle.
     Hoot,
     Scream,
-    /// A songbird of this kind sings.
-    Song(Kind),
+    /// A songbird sings.
+    Song(Song),
+    /// One of this kind scolds someone, and whether that's serious.
+    Scold(Kind, bool),
+    /// One saw a bird of prey fly.
+    Seet,
     /// A goose does.
     Honk,
     /// Bees.

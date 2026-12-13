@@ -124,21 +124,21 @@ const KINDS: usize = Kind::ALL.len();
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, fish in one
 /// that's all water, or beavers in one with the most shore, songbirds in one that's full of the trees they live among, how many of its trees have their bark, and how well fed they are.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
-    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.2, 6.0, 0.5, 3.0, 0.9, 0.9, 0.9], 0.7, 0.9),
+    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4], 0.7, 0.9),
     (
         5.0,
-        [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 1.3, 6.0, 0.5, 3.3, 0.9, 0.9, 0.9],
+        [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 1.6, 6.0, 0.5, 3.3, 1.6, 1.6, 1.4],
         0.8,
         0.95,
     ),
-    (14.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 1.1, 6.0, 0.5, 2.7, 0.9, 0.9, 0.9], 0.5, 0.5),
+    (14.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 1.4, 6.0, 0.5, 2.7, 1.6, 1.6, 1.4], 0.5, 0.5),
     (
         19.5,
-        [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 0.8, 6.0, 0.5, 2.3, 0.9, 0.9, 0.9],
+        [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 0.8, 6.0, 0.5, 2.3, 1.6, 1.6, 1.4],
         0.4,
         0.4,
     ),
-    (24.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.2, 6.0, 0.5, 3.0, 0.9, 0.9, 0.9], 0.7, 0.9),
+    (24.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4], 0.7, 0.9),
 ];
 
 impl Kind {
@@ -1457,6 +1457,36 @@ mod tests {
             assert_eq!([0.5, 5.9].map(geese_on), [20; 2]);
             assert_eq!([8.2, 14.0, 20.5].map(geese_on), [0; 3]);
         }
+    }
+
+    #[test]
+    fn only_great_tits_stay_for_winter_and_the_others_return() {
+        let mut e = Ecology::on(made::land(1));
+        let mut songbirds = |day: f64| {
+            let (mut next, time) = (e.time.map_or(0.0, |t| t + STEP), day * DAY);
+            while next <= time {
+                e.advance(&Vec2::ZERO.into(), next, &Crowd::default());
+                next += STEP;
+            }
+            Kind::SONGBIRDS.map(|kind| e.roamers.iter().filter(|r| r.kind == kind).count())
+        };
+        let (summer, winter, spring) = (songbirds(1.0), songbirds(14.0), songbirds(23.5));
+        let [tits, others @ ..] = winter;
+        assert!(tits * 5 > summer[0] && others == [0; 3], "{summer:?} {winter:?}");
+        assert!((1..4).all(|i| summer[i] > 0 && spring[i] * 2 > summer[i]), "{summer:?} {spring:?}");
+    }
+
+    #[test]
+    fn songbirds_live_among_their_own_trees() {
+        let mut area = Area::new(&made::land(1), (0, 0));
+        let mut lives = |crown: Block| {
+            area.leaves = CROWNS.map(|b| if b == crown { FULL } else { 0.0 });
+            Kind::SONGBIRDS.map(|kind| area.would_suit(kind) > 0.5)
+        };
+        assert_eq!(lives(Block::BirchLeaves), [true, true, false, false]);
+        assert_eq!(lives(Block::PineLeaves), [true, false, true, false]);
+        assert_eq!(lives(Block::LarchLeaves), [true, false, true, false]);
+        assert_eq!(lives(Block::SpruceLeaves), [true, false, false, true]);
     }
 
     #[test]

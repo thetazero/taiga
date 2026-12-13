@@ -685,7 +685,7 @@ fn songbirds_sing_by_day_and_less_in_winter() {
         for _ in 0..120 * 60 {
             (sim.vitals.food, sim.vitals.warmth, sim.vitals.health) = (100.0, 100.0, 100.0);
             sim.tick(&Input::default());
-            songs += sim.noises.iter().filter(|n| n.sound == Sound::Song(Kind::GreatTit)).count();
+            songs += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Song(_))).count();
         }
         songs
     };

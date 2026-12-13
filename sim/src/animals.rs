@@ -23,6 +23,7 @@ use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
 use crate::salmon;
 use crate::senses::{Creature, Foe, SMELLS, Who};
+use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
@@ -501,6 +502,8 @@ pub struct Animal {
     pub carries: Option<Block>,
     /// Seconds until a wolf howls or growls, or a bird calls.
     pub(crate) until_voice: f32,
+    /// What a songbird sings.
+    pub(crate) singer: Singer,
     /// Whether it has been heard since it was scared.
     alarmed: bool,
 }
@@ -656,6 +659,7 @@ impl Animal {
             } else {
                 0.0
             },
+            singer: Singer::default(),
             alarmed: false,
         }
     }
@@ -919,6 +923,9 @@ pub struct Animals {
     pub(crate) voices: Random,
     /// The screams of jays in this tick.
     pub(crate) alarms: Vec<Alarm>,
+    /// What songbirds sing right now, and what they just warned of.
+    pub(crate) sung: Vec<Sung>,
+    pub(crate) warnings: Vec<Warning>,
     until_comes: u32,
     /// What the player died of, if a bite kills them.
     /// How many cells were looked at for ways in this tick.
@@ -939,6 +946,8 @@ impl Animals {
             random: Random(0),
             voices: Random(0),
             alarms: Vec::new(),
+            sung: Vec::new(),
+            warnings: Vec::new(),
             until_comes: 0,
             looks: Cell::default(),
             chewed: HashMap::default(),
@@ -1061,6 +1070,7 @@ impl Sim {
         let feared: Vec<_> = players.iter().copied().chain(fighters).collect();
         let raptors = self.animals.living().filter(|a| a.kind.is_raptor() && !a.asleep && !a.is_young());
         let (flying, sitting): (Vec<_>, Vec<_>) = raptors.partition(|a| a.airborne > 0.0);
+        let soaring: Vec<_> = flying.iter().map(|a| a.middle()).collect();
         let hunters = self.animals.living().filter(|a| a.fights() && !a.asleep).chain(flying);
         let hunters: Vec<_> = hunters.map(Animal::middle).collect();
         let sitting: Vec<_> = sitting.into_iter().map(Animal::middle).collect();
@@ -1136,6 +1146,8 @@ impl Sim {
             } else if animal.kind.flies() {
                 if animal.kind == Kind::Jay {
                     self.keep_watch(animal, &hunters, &sitting);
+                } else if animal.kind.is_songbird() {
+                    self.watch_out(animal, &feared, &soaring, &sitting);
                 }
                 self.tick_bird(animal, &feared);
             } else if animal.kind.has_lodge() {
@@ -1152,6 +1164,7 @@ impl Sim {
         for alarm in std::mem::take(&mut self.animals.alarms) {
             all.iter_mut().for_each(|a| a.hear_alarm(&self.world, &alarm));
         }
+        self.hear_songs(&mut all);
         for (i, Biter { kind: hunter, life, who, at }) in bitten {
             let prey = &mut all[i];
             if prey.is_dead() {
