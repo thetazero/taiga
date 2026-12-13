@@ -57,7 +57,9 @@ pub fn falling(i: i32, time: f64, fall: Vec3, size: f32, eye: Vec3) -> Vec3 {
     Vec3::from_array(std::array::from_fn(|a| {
         let moved = f64::from(hash01(a as u32, i, 1) * size) + time * f64::from(fall[a]);
         let corner = f64::from(eye[a] - size / 2.0);
-        (corner + (moved - corner).rem_euclid(f64::from(size))) as f32
+        // Not `rem_euclid`, which is so slow that it would take most of a frame for all the flakes of a storm.
+        let boxes = ((moved - corner) / f64::from(size)).floor();
+        (moved - boxes * f64::from(size)) as f32
     }))
 }
 

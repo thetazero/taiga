@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod animals;
+pub mod background;
 mod beavers;
 pub mod bees;
 pub mod bellows;

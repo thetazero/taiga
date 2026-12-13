@@ -15,6 +15,8 @@ pub enum Setting {
     Mouse,
     ViewDistance,
     FieldOfView,
+    /// On or off.
+    LowGraphics,
 }
 
 /// What a setting can be.
@@ -26,7 +28,7 @@ struct Range {
 }
 
 impl Setting {
-    pub const ALL: [Self; 4] = [Self::Volume, Self::Mouse, Self::ViewDistance, Self::FieldOfView];
+    pub const ALL: [Self; 5] = [Self::Volume, Self::Mouse, Self::ViewDistance, Self::FieldOfView, Self::LowGraphics];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -34,7 +36,13 @@ impl Setting {
             Self::Mouse => "Mouse sensitivity",
             Self::ViewDistance => "View distance",
             Self::FieldOfView => "Field of view",
+            Self::LowGraphics => "Low graphics",
         }
+    }
+
+    /// Whether it's only on or off.
+    pub fn is_switch(self) -> bool {
+        self == Self::LowGraphics
     }
 
     fn range(self) -> Range {
@@ -47,6 +55,7 @@ impl Setting {
             Self::ViewDistance => range(512, far::MAX_DISTANCE as i32, 256, far::MAX_DISTANCE as i32),
             // Degrees, up and down.
             Self::FieldOfView => range(50, 110, 5, 70),
+            Self::LowGraphics => range(0, 1, 1, 0),
         }
     }
 }
@@ -88,10 +97,18 @@ impl Settings {
         self.set(setting, least as f32 + part * (most - least) as f32);
     }
 
+    /// From off to on, or back.
+    pub fn switch(&mut self, setting: Setting) {
+        self.set_part(setting, 1.0 - self.part(setting));
+    }
+
     pub fn shown(&self, setting: Setting) -> String {
+        if setting.is_switch() {
+            return if self.get(setting) == 0 { "Off" } else { "On" }.into();
+        }
         let unit = match setting {
             Setting::Volume | Setting::Mouse => "%",
-            Setting::ViewDistance | Setting::FieldOfView => "",
+            _ => "",
         };
         format!("{}{unit}", self.get(setting))
     }
@@ -114,6 +131,10 @@ impl Settings {
     /// In degrees.
     pub fn field_of_view(&self) -> f32 {
         self.get(Setting::FieldOfView) as f32
+    }
+
+    pub fn low_graphics(&self) -> bool {
+        self.get(Setting::LowGraphics) != 0
     }
 
     /// What isn't in the file, or makes no sense, is as it is by default.
@@ -181,7 +202,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("taiga-settings-{}.txt", std::process::id()));
         assert_eq!(Settings::load(&file), Settings::default());
         let mut settings = Settings::default();
-        Setting::ALL.into_iter().for_each(|s| settings.set_part(s, 0.3));
+        Setting::ALL.into_iter().for_each(|s| settings.set_part(s, if s.is_switch() { 1.0 } else { 0.3 }));
         assert_ne!(settings, Settings::default());
         settings.save(&file).unwrap();
         assert_eq!(Settings::load(&file), settings);

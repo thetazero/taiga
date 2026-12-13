@@ -32,6 +32,8 @@ pub enum Action {
     Show(Page),
     /// Nothing at once: it's a slider.
     Slide(Setting),
+    /// Turn it on or off.
+    Switch(Setting),
     /// Nothing at once: it's where the seed is typed.
     Seed,
     /// Pick another seed at random.
@@ -193,13 +195,13 @@ impl Menu {
                 ]
             }
             Page::Settings { paused } => {
-                let slider = |s: Setting| Button {
+                let row = |s: Setting| Button {
                     label: s.name().into(),
                     note: self.settings.shown(s),
-                    action: Action::Slide(s),
+                    action: if s.is_switch() { Action::Switch(s) } else { Action::Slide(s) },
                 };
                 let back = button("Back", Action::Show(Self::before_settings(paused)));
-                Setting::ALL.into_iter().map(slider).chain([back]).collect()
+                Setting::ALL.into_iter().map(row).chain([back]).collect()
             }
             Page::Controls { paused } => vec![button("Back", Action::Show(Self::before_settings(paused)))],
             Page::Paused => {
@@ -250,12 +252,12 @@ impl Menu {
         }
     }
 
-    /// Move the selected slider, if it is one, or turn the world.
+    /// Move the selected slider or switch, if it is one, or turn the world.
     pub fn slide(&mut self, by: i32) {
         if let Some(globe) = &mut self.globe {
             globe.turn(Vec2::new(by as f32 * -0.1, 0.0));
         }
-        if let Action::Slide(setting) = self.selected() {
+        if let Action::Slide(setting) | Action::Switch(setting) = self.selected() {
             self.settings.step(setting, by);
         }
     }
@@ -424,7 +426,7 @@ impl Menu {
                 false
             };
             let is_typed = [Action::Seed, Action::Address].contains(action);
-            let is_told = *action == Action::Opened;
+            let is_told = matches!(action, Action::Opened | Action::Switch(_));
             if is_typed {
                 // Where typing goes.
                 ui.rect(p.x + WIDTH - 9.0, p.y + 6.0, 1.0, LETTER + 2.0, WHITE);
@@ -494,6 +496,13 @@ mod tests {
         let window = (1280, 800);
         let pixel = |x: f32, p: Vec2| (p + Vec2::new(x, 5.0)) * hud::scale(window);
         for (setting, (_, p)) in Setting::ALL.into_iter().zip(menu.places(Painter::new(window).size)) {
+            if setting.is_switch() {
+                menu.step(1);
+                assert_eq!(menu.selected(), Action::Switch(setting));
+                menu.slide(1);
+                assert_eq!(menu.settings.part(setting), 1.0);
+                continue;
+            }
             assert!(menu.point(pixel(1.0, p), window));
             menu.press(pixel(1.0, p), window);
             assert_eq!(menu.settings.part(setting), 0.0);
