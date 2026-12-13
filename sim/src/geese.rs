@@ -1,4 +1,5 @@
-//! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring.
+//! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring. Most songbirds leave and
+//! come back as they do, but at night, and not in a V that's heard from afar.
 
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::climate::{YEAR, latitude};
@@ -21,6 +22,8 @@ const PASS_SOUTH: (f64, f64) = (6.3, 8.8);
 const PASS_NORTH: (f64, f64) = (20.2, 22.5);
 /// When in the day flocks leave, of 1.
 const SETS_OFF: (f64, f64) = (0.35, 0.7);
+/// The same for songbirds.
+const SETS_OFF_LATE: (f64, f64) = (0.86, 0.99);
 /// Those in a square this wide leave together, in blocks.
 const TOGETHER: f32 = 128.0;
 /// From this `latitude` on, they stay for the winter.
@@ -88,15 +91,17 @@ pub(crate) fn winters_here(p: Vec2) -> bool {
 }
 
 /// Whether those that live here have left.
-pub(crate) fn have_left(seed: u32, p: Vec2, time: f64) -> bool {
+pub(crate) fn have_left(seed: u32, kind: Kind, p: Vec2, time: f64) -> bool {
     if winters_here(p) {
         return false;
     }
     let (x, z) = square(p);
     let year = time.div_euclid(YEAR) as u32;
-    let when = f64::from(place_hash01(seed ^ 0x6005E ^ year, x * TOGETHER as i32, z * TOGETHER as i32));
+    let when =
+        f64::from(place_hash01(seed ^ 0x6005E ^ year ^ (kind as u32) << 16, x * TOGETHER as i32, z * TOGETHER as i32));
     let when = LEAVE.0 + when * (LEAVE.1 - LEAVE.0);
-    let when = when.floor() + SETS_OFF.0 + when.fract() * (SETS_OFF.1 - SETS_OFF.0);
+    let (from, to) = if kind.is_songbird() { SETS_OFF_LATE } else { SETS_OFF };
+    let when = when.floor() + from + when.fract() * (to - from);
     (when..RETURN.0).contains(&day_of_year(time))
 }
 
@@ -112,7 +117,7 @@ fn pass_south(time: f64) -> Option<bool> {
     if within(PASS_SOUTH) { Some(true) } else { within(PASS_NORTH).then_some(false) }
 }
 
-/// Geese that fly together, high up.
+/// Geese that fly together, high up, or songbirds.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Flock {
     /// The first one leads.
@@ -232,7 +237,7 @@ impl Sim {
             if goose.until_flight <= 0.0 && !goose.is_chick() {
                 goose.until_flight = 3.0;
                 let water = self.world.water_to_land_on(goose.pos, from, || random.next());
-                let to = water.or_else(|| self.world.landing(goose.pos, Some(from), false, random));
+                let to = water.or_else(|| self.world.landing(goose.kind, goose.pos, Some(from), false, random));
                 goose.climb_out(&self.world);
                 goose.flight = to.and_then(|to| goose.plan_flight(&self.world, to));
                 if goose.flight.is_some() {
@@ -283,7 +288,7 @@ impl Sim {
     pub(crate) fn tick_flocks(&mut self) {
         if self.animals.spawning && self.ticks.is_multiple_of(60) {
             self.welcome_geese();
-            self.send_off_geese();
+            self.send_off();
             self.pass_geese();
         }
         let players = self.whereabouts();
@@ -294,7 +299,8 @@ impl Sim {
             }
             flock.tick();
             flock.until_call -= TICK;
-            if flock.until_call <= 0.0 {
+            let honks = flock.geese.first().is_some_and(|g| g.kind == Kind::Goose);
+            if honks && flock.until_call <= 0.0 {
                 let voices = &mut self.animals.voices;
                 flock.until_call = voices.between(FLOCK_CALLS.0, FLOCK_CALLS.1);
                 let i = (voices.next() * flock.geese.len() as f32) as usize;
@@ -373,26 +379,32 @@ impl Sim {
     }
 
     /// Let those near players leave, when it's time.
-    fn send_off_geese(&mut self) {
+    fn send_off(&mut self) {
         let (seed, time) = (self.world.seed(), self.time);
-        if self.is_night() && !all_left(time) {
-            return;
-        }
-        let leaves = |kind: Kind, p: Vec2, tame: bool| kind == Kind::Goose && !tame && have_left(seed, p, time);
+        let (night, late) = (self.is_night(), all_left(time));
+        let leaves = |kind: Kind, p: Vec2, tame: bool| {
+            let now = late || night == kind.is_songbird();
+            kind.species().migrates && now && !tame && have_left(seed, kind, p, time)
+        };
         let mut flocks: BTreeMap<_, Vec<Animal>> = BTreeMap::new();
         let near = self.animals.all.extract_if(.., |a| !a.is_dead() && leaves(a.kind, a.pos.xz(), a.life.tame));
-        near.for_each(|goose| flocks.entry(square(goose.pos.xz())).or_default().push(goose));
+        near.for_each(|goose| flocks.entry((goose.kind as u32, square(goose.pos.xz()))).or_default().push(goose));
         let players = self.whereabouts();
-        let far = |r: &mut Roamer| leaves(r.kind, r.pos, r.life.tame) && players.distance(r.pos) < SEEN;
+        // Songbirds that are farther off aren't seen.
+        let far = |r: &mut Roamer| {
+            r.kind == Kind::Goose && leaves(r.kind, r.pos, r.life.tame) && players.distance(r.pos) < SEEN
+        };
         for r in self.animals.ecology.roamers.extract_if(.., far) {
             let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.y.floor() as i32);
             let mut goose = Animal::at(Kind::Goose, Vec3::new(r.pos.x, level as f32 + 1.0, r.pos.y));
             (goose.food, goose.health, goose.life) = (r.food, r.health, r.life);
-            flocks.entry(square(r.pos)).or_default().push(goose);
+            flocks.entry((r.kind as u32, square(r.pos))).or_default().push(goose);
         }
         for geese in flocks.into_values() {
             let middle = geese.iter().map(|g| g.pos).sum::<Vec3>() / geese.len() as f32;
-            self.make_noise(Sound::Wings, middle);
+            if geese[0].kind == Kind::Goose {
+                self.make_noise(Sound::Wings, middle);
+            }
             self.animals.flocks.push(Flock::new(geese, middle, Vec2::Y, START, None));
         }
     }

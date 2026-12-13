@@ -2,6 +2,8 @@
 //! that lives in a taiga. Birds' voices are clear: noise in them sounds like static, so there's none but in the wings.
 
 use super::*;
+use taiga_sim::animals::Kind;
+use taiga_sim::songs::Song;
 
 /// How it changes: values at times, with straight lines between them.
 fn along(points: &[(f32, f32)], t: f32) -> f32 {
@@ -446,29 +448,336 @@ pub(super) fn scream(random: &mut Random) -> Vec<f32> {
     in_woods(&out, 1.0, 3000.0, 0.045)
 }
 
-/// A great tit's: "teacher, teacher", a high note and a longer lower one. It lives in the taiga all winter.
-pub(super) fn song(variant: usize, random: &mut Random) -> Vec<f32> {
-    let times = [4, 3, 5, 4][variant % 4];
-    let pitch = random.between(0.95, 1.05);
-    // How far apart the notes are differs from bird to bird.
-    let (high, low) = (pitch * random.between(1.06, 1.2), pitch);
-    let mut out = silence(times as f32 * 0.56 + 0.2);
-    let mut at = 0.0;
-    let overtones: &Overtones =
-        &[(0.0, &[-6.0, -40.0]), (0.2, &[0.0, -30.0]), (0.8, &[-1.0, -30.0]), (1.0, &[-8.0, -40.0])];
-    for i in 0..times {
-        let loud = along(&[(0.0, 0.6), (1.0, 0.9), (2.0, 1.0)], i as f32);
-        // It drops onto the high one in an instant.
-        let tea = [(0.0, 5900.0), (0.07, 4500.0), (0.15, 3990.0), (0.5, 3900.0), (1.0, 3880.0)];
-        let (short, long) = (random.between(0.085, 0.1), random.between(0.115, 0.13));
-        let note = sing(random, short, |x| along(&tea, x) * high, overtones);
-        add(&mut out, at, &fade(note, 0.012, 0.05), loud * 0.8);
-        at += 0.3 * random.between(0.98, 1.02);
-        let cher = [(0.0, 3640.0), (0.2, 3760.0), (0.5, 3800.0), (0.85, 3860.0), (1.0, 3840.0)];
-        let note = sing(random, long, |x| along(&cher, x) * low, overtones);
-        add(&mut out, at, &fade(note, 0.02, 0.03), loud);
-        at += 0.215 * random.between(0.98, 1.02);
+/// A whistled note: how many milliseconds from its start to that of the next one; how loud it is, in decibels; and its
+/// pitches, in Hz, at milliseconds from its start.
+struct Note {
+    next: f32,
+    loud: f32,
+    bend: Vec<(f32, f32)>,
+}
+
+fn note(next: f32, loud: f32, bend: &[(f32, f32)]) -> Note {
+    Note { next, loud, bend: bend.to_vec() }
+}
+
+impl Note {
+    /// The same, but so much higher, and longer.
+    fn but(&self, higher: f32, longer: f32) -> Self {
+        let bend = self.bend.iter().map(|&(t, f)| (t * longer, f * higher)).collect();
+        Self { next: self.next * longer, loud: self.loud, bend }
     }
-    out.truncate((at * RATE) as usize);
+
+    fn louder(mut self, by: f32) -> Self {
+        self.loud += by;
+        self
+    }
+
+    fn until(mut self, next: f32) -> Self {
+        self.next = next;
+        self
+    }
+}
+
+/// Whistled notes, one after another. Each is a bit different every time.
+fn whistled(random: &mut Random, notes: &[Note]) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut at = 0.0;
+    for Note { next, loud, bend } in notes {
+        let long = bend.last().map_or(0.0, |b| b.0);
+        // It fades in and out past its ends.
+        let (length, before) = (long / 1000.0 + 0.012, 5.0);
+        let higher = random.between(0.994, 1.006);
+        let overtones: &Overtones = &[(0.0, &[0.0, -34.0]), (1.0, &[0.0, -34.0])];
+        let sound = sing(random, length, |x| along(bend, x * length * 1000.0 - before) * higher, overtones);
+        let edge = 0.3 * length;
+        let sound = fade(sound, edge.min(0.012), edge.min(0.025));
+        out.resize(out.len().max(((at + length) * RATE) as usize + 1), 0.0);
+        add(&mut out, at, &sound, decibels(*loud) * random.between(0.9, 1.0));
+        at += next / 1000.0 * random.between(0.98, 1.02);
+    }
     in_woods(&out, 0.9, 5000.0, 0.05)
+}
+
+/// What a songbird sings. There's no recording, nor a list of songs: how its kind builds a song is in the functions below,
+/// how tunes go where it lives is in `way`, its voice is its own, and no two times are quite the same.
+pub(super) fn song(song: &Song, random: &mut Random) -> Vec<f32> {
+    // Always the same for one bird, and for one of its tunes.
+    let mut own = Random::new(song.who.wrapping_mul(31) ^ song.kind as u32);
+    let voice = own.between(0.96, 1.04);
+    let mut tune = Random::new(song.who.wrapping_mul(31) ^ song.kind as u32 ^ (u32::from(song.tune) + 1) << 24);
+    // What its kind sings there, and how it learned that: not quite right.
+    let way = song.way.map(|w| (f32::from(w) / 100.0 + tune.between(-0.12, 0.12)).clamp(-1.0, 1.0));
+    let heat = f32::from(song.heat) / 100.0;
+    let notes = match song.kind {
+        Kind::Warbler => warbler(way, heat, random),
+        Kind::Chaffinch => chaffinch(song.tune, way, heat, random),
+        Kind::Robin => robin(way, heat, &mut own, random),
+        _ => great_tit(song.tune, way, heat, random),
+    };
+    let quicker = 1.0 - 0.08 * heat;
+    let notes: Vec<_> = notes.iter().map(|n| n.but(voice, 1.0).until(n.next * quicker)).collect();
+    whistled(random, &notes)
+}
+
+/// Between two numbers, for -1 to 1.
+fn mix(way: f32, from: f32, to: f32) -> f32 {
+    from + (to - from) * (way * 0.5 + 0.5)
+}
+
+/// A whole number in a range, which any of is as likely.
+fn count(random: &mut Random, from: usize, to: usize) -> usize {
+    (random.between(from as f32, to as f32 + 1.0) as usize).min(to)
+}
+
+/// "Teacher, teacher": two or three notes, over and over. Which is the high one, how far apart they are and how quickly
+/// they follow is what makes the tune. The angrier, the more often.
+fn great_tit(tune: u8, [apart, pace, pitch, length]: [f32; 4], heat: f32, random: &mut Random) -> Vec<Note> {
+    let low = mix(pitch, 3500.0, 4100.0);
+    let high = low * mix(apart, 1.1, 1.42);
+    let pace = mix(pace, 0.78, 1.15);
+    // It drops onto the short one in an instant.
+    let short = |f: f32, next: f32| {
+        let long = mix(length, 75.0, 105.0);
+        note(next * pace, -2.0, &[(0.0, f * 1.35), (0.08 * long, f * 1.12), (0.16 * long, f * 1.02), (long, f)])
+    };
+    let long = |f: f32, next: f32| {
+        let long = mix(length, 140.0, 105.0);
+        note(next * pace, 0.0, &[(0.0, f * 0.96), (0.2 * long, f * 0.985), (0.5 * long, f), (long, f * 1.01)])
+    };
+    let strophe = match tune % 3 {
+        0 => vec![short(high, 270.0), long(low, 215.0)],
+        1 => vec![long(low, 230.0), short(high, 190.0)],
+        _ => vec![short(high, 170.0), short(high, 170.0), long(low, 230.0)],
+    };
+    let times = count(random, 3, 6) + (heat * 2.5) as usize - usize::from(tune % 3 == 2);
+    let first = [-4.0, -1.0];
+    let loud = |i: usize| first.get(i).copied().unwrap_or(0.0);
+    (0..times).flat_map(|i| strophe.iter().map(move |n| n.but(1.0, 1.0).louder(loud(i)))).collect()
+}
+
+/// Thin high notes that get louder, and then sink in a long, soft cadence: a few of one kind, then of a lower one. It picks
+/// others every time.
+fn warbler([high, pace, steps, _]: [f32; 4], heat: f32, random: &mut Random) -> Vec<Note> {
+    // From the highest to the lowest. Their shapes are from real ones.
+    let figures: [&[(f32, f32)]; 8] = [
+        &[(0.0, 6600.0), (50.0, 6050.0), (68.0, 5150.0), (90.0, 4000.0)],
+        &[(0.0, 4000.0), (22.0, 4150.0), (62.0, 3970.0), (100.0, 4950.0), (118.0, 4700.0), (140.0, 3750.0)],
+        &[(0.0, 3870.0), (36.0, 3850.0), (72.0, 3000.0), (86.0, 3370.0), (118.0, 5240.0), (132.0, 5100.0)],
+        &[(0.0, 4030.0), (45.0, 3850.0), (80.0, 3190.0), (107.0, 4380.0), (130.0, 4960.0), (142.0, 4800.0)],
+        &[(0.0, 2600.0), (20.0, 3150.0), (50.0, 3600.0), (80.0, 3680.0), (115.0, 3130.0), (145.0, 2450.0)],
+        &[(0.0, 4700.0), (7.0, 3640.0), (17.0, 3090.0), (64.0, 2940.0), (94.0, 2470.0), (110.0, 2090.0)],
+        &[
+            (0.0, 2140.0),
+            (19.0, 2600.0),
+            (68.0, 2620.0),
+            (84.0, 3050.0),
+            (100.0, 4280.0),
+            (122.0, 2780.0),
+            (132.0, 2570.0),
+        ],
+        &[(0.0, 2900.0), (20.0, 2880.0), (40.0, 2370.0), (80.0, 2400.0), (140.0, 2060.0)],
+    ];
+    let pace = mix(pace, 0.9, 1.1);
+    let higher = mix(high, 0.95, 1.06);
+    let mut notes = Vec::new();
+    let first = count(random, 3, 5);
+    for i in 0..first {
+        let to_end = (first - 1 - i) as f32;
+        let next = random.between(160.0, 185.0);
+        notes.push(note(next * pace, -4.0 - 5.0 * to_end, figures[0]).but(higher * 1.01f32.powf(to_end), 1.0));
+    }
+    let mut figure = 0;
+    // Each group sinks a bit, and so do those after it.
+    while figure < figures.len() - 1 {
+        figure = (figure + count(random, 1, 2)).min(figures.len() - 1);
+        let is_last = figure == figures.len() - 1;
+        let times = if is_last { 1 } else { count(random, 1, 3) };
+        for i in 0..times {
+            let sinks = mix(steps, 0.965, 0.99).powi(i as i32);
+            let long = figures[figure].last().map_or(0.0, |b| b.0);
+            let loud = -1.0 - 0.6 * figure as f32 - if is_last { 6.0 } else { 0.0 };
+            notes
+                .push(note((long + random.between(60.0, 80.0)) * pace, loud, figures[figure]).but(higher * sinks, 1.0));
+        }
+    }
+    notes.iter().map(|n| n.but(1.0, 1.0).louder(heat)).collect()
+}
+
+/// Chips that come faster and lower, in two or three steps, and a flourish at the end.
+fn chaffinch(tune: u8, [pitch, pace, steps, flourish]: [f32; 4], heat: f32, random: &mut Random) -> Vec<Note> {
+    let chips: [&[(f32, f32)]; 4] = [
+        &[(0.0, 1.22), (6.0, 1.05), (23.0, 0.98), (36.0, 0.96)],
+        &[(0.0, 1.45), (6.0, 1.25), (14.0, 1.05), (24.0, 0.9), (34.0, 0.85)],
+        &[(0.0, 0.8), (10.0, 1.0), (20.0, 1.3), (32.0, 1.05), (42.0, 0.8)],
+        &[(0.0, 0.95), (12.0, 1.15), (22.0, 1.0), (40.0, 0.72)],
+    ];
+    let shape = |i: usize| chips[(usize::from(tune) + i) % chips.len()];
+    let groups = if steps > 0.2 { 3 } else { 2 };
+    let mut notes = Vec::new();
+    let (mut middle, mut next) = (mix(pitch, 3900.0, 4700.0), mix(pace, 115.0, 145.0));
+    let mut loud = -14.0;
+    for group in 0..groups {
+        // As long as it takes: the later ones are quicker.
+        let times = (1500.0 / groups as f32 / next).round() as usize + count(random, 0, 1);
+        for i in 0..times + (heat * 2.0) as usize {
+            let bend: Vec<_> = shape(group).iter().map(|&(t, f)| (t, f * middle * 0.994f32.powi(i as i32))).collect();
+            notes.push(note(next, loud, &bend));
+            loud = (loud + 1.1f32).min(-3.5);
+        }
+        middle *= mix(steps, 0.7, 0.84);
+        next *= mix(pace, 0.6, 0.78);
+    }
+    // Two notes that lead up to the last, which falls.
+    let f = mix(flourish, 0.9, 1.12);
+    notes.push(note(
+        mix(flourish, 215.0, 170.0),
+        -2.0,
+        &[
+            (0.0, 3300.0 * f),
+            (20.0, 4500.0 * f),
+            (48.0, 2500.0 * f),
+            (70.0, 3450.0 * f),
+            (95.0, 2900.0 * f),
+            (mix(flourish, 170.0, 130.0), 2050.0 * f),
+        ],
+    ));
+    notes.push(note(
+        205.0,
+        0.0,
+        &[(0.0, 2000.0 * f), (12.0, 2300.0 * f), (60.0, 2600.0 * f), (100.0, 3100.0 * f), (145.0, 4050.0 * f)],
+    ));
+    if tune.is_multiple_of(2) {
+        // It drops over and over as it sinks.
+        for i in 0..count(random, 10, 14) {
+            let f = 3900.0 * f * 0.947f32.powi(i as i32);
+            notes.push(note(20.5, -4.0, &[(0.0, f * 1.16), (15.0, f * 0.88)]));
+        }
+    } else {
+        let bend = [(0.0, 4450.0), (20.0, 4000.0), (35.0, 3300.0), (65.0, 2700.0), (115.0, 2250.0), (190.0, 1900.0)];
+        notes.push(note(190.0, -1.0, &bend.map(|(t, p)| (t, p * f))));
+    }
+    if count(random, 0, 2) > 0 {
+        notes.last_mut().expect("there are some").next += 70.0;
+        notes.push(note(0.0, -13.0, &[(0.0, 2400.0), (13.0, 3900.0), (36.0, 2350.0)]));
+    }
+    notes
+}
+
+/// Short phrases that jump from high and thin to clear and low and back. A robin knows very many, and hardly ever sings the
+/// same again. The closer a rival is, the more there are in one song, and the more they jump.
+fn robin([pitch, pace, _, _]: [f32; 4], heat: f32, own: &mut Random, random: &mut Random) -> Vec<Note> {
+    const KNOWS: usize = 40;
+    let known: Vec<_> = (0..KNOWS).map(|_| own.between(1.0, 60_000.0) as u32).collect();
+    let (pace, higher) = (mix(pace, 0.9, 1.12), mix(pitch, 0.96, 1.05));
+    let mut is_high = random.next() > -0.4;
+    let mut notes: Vec<Note> = Vec::new();
+    for i in 0..count(random, 3, 5) + (heat * 2.5) as usize {
+        let mut phrase = Random::new(known[count(random, 0, KNOWS - 1)]);
+        // High ones are fainter, and a song starts softly.
+        let loud = if is_high { -9.0 } else { -2.0 } - if i == 0 { 5.0 } else { 0.0 };
+        let middle = higher * if is_high { phrase.between(6000.0, 8000.0) } else { phrase.between(3000.0, 4700.0) };
+        notes.extend(robin_phrase(&mut phrase, middle, pace).into_iter().map(|n| n.louder(loud)));
+        let last = notes.last_mut().expect("a phrase has some");
+        last.next += random.between(15.0, 90.0);
+        is_high = if random.between(0.0, 1.0) < 0.7 + 0.25 * heat { !is_high } else { is_high };
+    }
+    notes
+}
+
+/// A phrase around a pitch, always the same for the same `phrase`.
+fn robin_phrase(phrase: &mut Random, middle: f32, pace: f32) -> Vec<Note> {
+    let figure = |phrase: &mut Random, f: f32, long: f32| -> Vec<(f32, f32)> {
+        let bends: [&[(f32, f32)]; 5] = [
+            &[(0.0, 1.12), (0.45, 1.14), (0.65, 1.0), (1.0, 0.86)],
+            &[(0.0, 0.94), (0.25, 1.05), (0.7, 1.02), (1.0, 0.95)],
+            &[(0.0, 1.2), (0.2, 1.02), (0.7, 0.9), (1.0, 0.98)],
+            &[(0.0, 0.88), (0.4, 1.0), (0.8, 1.08), (1.0, 1.04)],
+            &[(0.0, 1.0), (0.3, 1.03), (0.5, 0.93), (0.75, 1.05), (1.0, 0.9)],
+        ];
+        bends[count(phrase, 0, bends.len() - 1)].iter().map(|&(t, by)| (t * long, f * by)).collect()
+    };
+    match count(phrase, 0, 3) {
+        // The same thing a few times.
+        0 => {
+            let (long, times) = (phrase.between(35.0, 65.0), count(phrase, 3, 5));
+            let (bend, drifts) = (figure(phrase, middle, long), phrase.between(0.96, 1.03));
+            let next = (long + phrase.between(22.0, 45.0)) * pace;
+            (0..times).map(|i| note(next, 0.0, &bend).but(drifts.powi(i as i32), 1.0)).collect()
+        }
+        // Two in turn.
+        1 => {
+            let apart = phrase.between(1.1, 1.3);
+            let (a, b) = (figure(phrase, middle * apart, 42.0), figure(phrase, middle / apart, 55.0));
+            let next = phrase.between(75.0, 95.0) * pace;
+            let pair = |i| if i % 2 == 0 { note(next, -2.0, &a) } else { note(next, 0.0, &b) };
+            (0..2 * count(phrase, 2, 3)).map(pair).collect()
+        }
+        // A run of different ones.
+        2 => {
+            let mut f = middle * phrase.between(0.95, 1.15);
+            let run = (0..count(phrase, 4, 7)).map(|_| {
+                let long = phrase.between(30.0, 70.0);
+                let bend = figure(phrase, f, long);
+                f = (f * phrase.between(0.86, 1.12)).clamp(2400.0, 8600.0);
+                note((long + phrase.between(20.0, 50.0)) * pace, phrase.between(-6.0, 0.0), &bend)
+            });
+            run.collect()
+        }
+        // One long slide.
+        _ => {
+            let (long, to) = (phrase.between(130.0, 240.0), phrase.between(0.68, 0.95));
+            let dip = phrase.between(0.85, 1.05);
+            let bend = [(0.0, 1.1), (0.15, 1.0), (0.5, dip), (0.8, to), (1.0, to * 0.97)];
+            vec![note((long + 50.0) * pace, 0.0, &bend.map(|(t, by)| (t * long, middle * by)))]
+        }
+    }
+}
+
+/// What a songbird says to someone it doesn't want there: quicker and more if that's serious.
+pub(super) fn scold(kind: Kind, rattled: bool, random: &mut Random) -> Vec<f32> {
+    let pitch = random.between(0.97, 1.03);
+    let more = if rattled { 2 } else { 0 };
+    let mut notes = Vec::new();
+    match kind {
+        // "Hoo-eet", softly.
+        Kind::Warbler => {
+            for _ in 0..1 + more / 2 {
+                let bend = [(0.0, 2500.0), (60.0, 2650.0), (120.0, 3200.0), (190.0, 4400.0)];
+                notes.push(note(if rattled { 650.0 } else { 900.0 }, -2.0, &bend));
+            }
+        }
+        // "Pink, pink".
+        Kind::Chaffinch => {
+            for _ in 0..count(random, 2, 3) + more {
+                let bend = [(0.0, 3600.0), (12.0, 4900.0), (35.0, 4600.0), (70.0, 3900.0)];
+                notes.push(note(if rattled { 260.0 } else { 380.0 }, 0.0, &bend));
+            }
+        }
+        // "Tic, tic-tic".
+        Kind::Robin => {
+            for _ in 0..count(random, 2, 4) + more {
+                let next = if rattled { random.between(90.0, 150.0) } else { random.between(150.0, 330.0) };
+                notes.push(note(next, 0.0, &[(0.0, 5600.0), (5.0, 4300.0), (14.0, 3400.0), (22.0, 2900.0)]));
+            }
+        }
+        // "Tsee, cher-cher-cher".
+        _ => {
+            notes.push(note(140.0, -5.0, &[(0.0, 6900.0), (80.0, 6500.0)]));
+            for i in 0..count(random, 4, 6) + 2 * more {
+                let f = 2900.0 * 0.99f32.powi(i as i32);
+                notes.push(note(72.0, 0.0, &[(0.0, f * 1.3), (12.0, f * 1.05), (34.0, f), (48.0, f * 0.8)]));
+            }
+        }
+    }
+    let notes: Vec<_> = notes.iter().map(|n| n.but(pitch, 1.0)).collect();
+    whistled(random, &notes)
+}
+
+/// Any of them, when something flies over: so thin and high, and so soft at both ends, that it's hard to tell where it is.
+pub(super) fn seet(random: &mut Random) -> Vec<f32> {
+    let length = random.between(0.4, 0.5);
+    let pitch = random.between(0.98, 1.02);
+    let overtones: &Overtones = &[(0.0, &[0.0]), (1.0, &[0.0])];
+    let note = sing(random, length, |x| along(&[(0.0, 7700.0), (1.0, 7100.0)], x) * pitch, overtones);
+    in_woods(&fade(note, 0.12, 0.2), 0.9, 5000.0, 0.05)
 }

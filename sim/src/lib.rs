@@ -72,6 +72,7 @@ mod sleep;
 mod slides;
 pub mod snow;
 mod soil;
+pub mod songs;
 pub mod sound;
 mod spear;
 pub mod species;

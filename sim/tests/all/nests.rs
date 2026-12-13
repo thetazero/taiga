@@ -57,7 +57,7 @@ fn look_at(sim: &mut Sim, p: IVec3) {
 
 #[test]
 fn nests_far_away_are_there_when_the_player_comes() {
-    for kind in [Kind::Grouse, Kind::Jay, Kind::Songbird, Kind::Eagle, Kind::Owl] {
+    for kind in [Kind::Grouse, Kind::Jay, Kind::GreatTit, Kind::Eagle, Kind::Owl] {
         let (sim, p) = at_nest(kind, 3);
         assert_eq!(sim.world.at(p), Some(Block::Nest3), "{kind:?}");
         let on = sim.world.at(p - IVec3::Y).unwrap();
@@ -75,7 +75,9 @@ fn birds_lay_eggs_everywhere() {
     e.advance(&Vec2::ZERO.into(), THAWED, &Crowd::default());
     for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some() && !k.is_raptor() && *k != Kind::Goose) {
         let far = e.nests.iter().filter(|n| n.kind == kind && !n.eggs.is_empty() && n.pos.length() > 150.0).count();
-        assert!(far > 3, "{kind:?} {far}");
+        // These have only just come back, to the few trees that they like.
+        let few = matches!(kind, Kind::Warbler | Kind::Chaffinch | Kind::Robin);
+        assert!(far > if few { 0 } else { 3 }, "{kind:?} {far}");
     }
     e.advance(&Vec2::ZERO.into(), 34.0 * DAY, &Crowd::default());
     assert!(e.nests.is_empty(), "they're gone by winter");

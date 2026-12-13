@@ -241,13 +241,24 @@ impl<'a> Ground<'a> {
         Some(if is_in { chunk.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)) } else { Block::Air })
     }
 
+    /// How high the loose snow in a cell is, if it can press that down: not if something else is on it.
+    fn loose_snow(&self, p: IVec3) -> f32 {
+        if !self.gait.presses {
+            return 0.0;
+        }
+        let loose = |p: IVec3| self.world.snow_at(p).filter(|s| !s.1).map(|s| f32::from(s.0) / 8.0);
+        let Some(height) = loose(p) else { return 0.0 };
+        let over = (1..).map(|y| p + IVec3::Y * y).find(|p| loose(*p).is_none()).unwrap_or(p);
+        if self.world.standing_height(over.x, over.y, over.z) > 0.0 { 0.0 } else { height }
+    }
+
     /// How much of a cell is in the way, from the bottom.
     fn filled(&self, p: IVec3) -> f32 {
         static TABLE: LazyLock<Table<(f32, bool)>> =
             LazyLock::new(|| Block::table(|b| (b.standing_height(), b.stands_in_snow())));
         let Some(block) = self.block(p).filter(|_| p.y >= 0) else { return 1.0 };
         let (height, in_snow) = TABLE[block as usize];
-        if self.gait.presses && self.world.snow_at(p).is_some_and(|s| !s.1) {
+        if self.loose_snow(p) > 0.0 {
             return 0.0;
         }
         if in_snow { self.world.standing_height(p.x, p.y, p.z) } else { height }
@@ -296,8 +307,10 @@ impl<'a> Ground<'a> {
         from: (IVec3, f32, &'b Column),
         to: (IVec3, f32, &'b Column),
     ) -> impl Iterator<Item = IVec3> + use<'b> {
-        let top = (from.1.max(to.1) + self.gait.tall - 0.02).ceil() as i32;
-        let above = if to.1 > from.1 + STEP { from.0.y + 1..top } else { 0..0 };
+        // It gets on top of loose snow before it presses that down.
+        let highest = to.1 + self.loose_snow(to.0);
+        let top = (from.1.max(highest) + self.gait.tall - 0.02).ceil() as i32;
+        let above = if highest > from.1 + STEP { from.0.y + 1..top } else { 0..0 };
         let there = to.0.y + i32::from(to.2.filled(to.0.y) < 1.0)..top;
         let above = above.filter(move |y| from.2.filled(*y) > 0.0).map(move |y| from.0.with_y(y));
         above.chain(there.filter(move |y| to.2.filled(*y) > 0.0).map(move |y| to.0.with_y(y)))
