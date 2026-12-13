@@ -130,7 +130,7 @@ impl Sim {
                 let [x, z, food, health, hibernating, age, id, mother] = numbers(rest)?[..] else { return None };
                 let (kind, pos, hibernating) = (Kind::named(name)?, Vec2::new(x, z), hibernating > 0.0);
                 let life = self.load_life(&saved(age, id, mother));
-                let roamer = Roamer { kind, pos, food, health, hibernating, life, near: None };
+                let roamer = Roamer { kind, pos, food, health, hibernating, life, near: None, carries: None };
                 self.animals.ecology.roamers.push(roamer);
             }
             "burrow" => {

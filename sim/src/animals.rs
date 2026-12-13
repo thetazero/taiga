@@ -472,6 +472,8 @@ pub struct Animal {
     pub(crate) felling: Option<IVec3>,
     pub(crate) gnawed: f32,
     pub(crate) until_fell: f32,
+    /// The log that a beaver has in its mouth, on the way to its pile.
+    pub carries: Option<Block>,
     /// Seconds until a wolf howls or growls, or a bird calls.
     pub(crate) until_voice: f32,
     /// Whether it has been heard since it was scared.
@@ -487,7 +489,7 @@ impl Animal {
         const STEPS: f32 = 256.0;
         let round = |v: f32| (v * STEPS).round() / STEPS;
         let place = |v: Vec3| (v * STEPS).round() / STEPS;
-        let Self { kind, tag, dead_for, asleep, hibernating, in_nest, leap, home, .. } = *self;
+        let Self { kind, tag, dead_for, asleep, hibernating, in_nest, leap, home, carries, .. } = *self;
         let (pos, previous_pos, velocity) = (place(self.pos), place(self.previous_pos), place(self.velocity));
         let (yaw, walked, airborne) = (round(self.yaw), round(self.walked), round(self.airborne));
         let since_hit = if self.since_hit < LOOKS_HIT { self.since_hit } else { f32::MAX };
@@ -495,7 +497,7 @@ impl Animal {
         let (health, food) = ((self.health * STEPS).ceil() / STEPS, round(self.food));
         let life = Life { age: round(self.life.age), milk: round(self.life.milk), ..self.life };
         let animal = Self { tag, pos, previous_pos, velocity, yaw, walked, airborne, ..Self::at(kind, Vec3::ZERO) };
-        Self { health, food, life, since_hit, dead_for, asleep, hibernating, in_nest, leap, home, ..animal }
+        Self { health, food, life, since_hit, dead_for, asleep, hibernating, in_nest, leap, home, carries, ..animal }
     }
 
     pub fn at(kind: Kind, pos: Vec3) -> Self {
@@ -559,6 +561,7 @@ impl Animal {
             felling: None,
             gnawed: 0.0,
             until_fell: 0.0,
+            carries: None,
             // Birds don't all call at once.
             until_voice: if kind.flies() {
                 UNTIL_CALL * hash01(0xCA11, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32)
@@ -583,8 +586,8 @@ impl Animal {
 
     /// What it's like from afar.
     pub(crate) fn roamer(&self) -> Roamer {
-        let (pos, hibernating) = (self.pos.xz(), self.hibernating);
-        Roamer { kind: self.kind, pos, food: self.food, health: self.health, hibernating, life: self.life, near: None }
+        let Self { kind, food, health, hibernating, life, carries, .. } = *self;
+        Roamer { kind, pos: self.pos.xz(), food, health, hibernating, life, carries, near: None }
     }
 
     /// Whether predators hunt it. Those in burrows are safe.
@@ -1011,6 +1014,7 @@ impl Sim {
             animal.mother_home = mother.and_then(|m| m.1);
             if animal.is_dead() {
                 animal.dead_for += TICK;
+                self.drop_log(animal);
                 // It slides to a stop.
                 animal.step(&self.world, Vec3::ZERO, false);
                 if animal.dead_for >= DYING && !animal.eaten {
@@ -1867,9 +1871,9 @@ impl Sim {
         let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);
         // Bears warn right away.
         let until_voice = if r.kind == Kind::Bear { 0.0 } else { until_voice };
-        let Roamer { kind, food, health, hibernating, life, .. } = *r;
-        let mut animal =
-            Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..Animal::at(kind, pos) };
+        let Roamer { kind, food, health, hibernating, life, carries, .. } = *r;
+        let new = Animal::at(kind, pos);
+        let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, carries, ..new };
         // Big ones don't fit everywhere.
         if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
             return false;
