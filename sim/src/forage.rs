@@ -12,7 +12,7 @@ use glam::{IVec3, Vec3};
 impl Block {
     /// Ground that animals eat.
     fn is_grazed(self) -> bool {
-        matches!(self, Block::Moss | Block::Lichen | Block::BogMoss)
+        matches!(self, Block::Moss | Block::Lichen | Block::SandyLichen | Block::BogMoss)
     }
 
     /// What grows on the ground that animals eat, besides tall grass.
@@ -56,7 +56,7 @@ pub(crate) fn grows(land: &Land, x: i32, z: i32) -> Option<Plant> {
     }
     let (y, ground) = land.top(x, z);
     let plant = land.terrain.plant(x, z, (ground, y), false).filter(|b| b.is_browsed());
-    let grass = || (ground == Block::Grass && grass::grows(land.seed, x, z)).then_some(Plant::Greens);
+    let grass = || (ground.is_grassy() && grass::grows(land.seed, x, z)).then_some(Plant::Greens);
     plant.or(ground.is_grazed().then_some(ground)).map(Plant::of).or_else(grass)
 }
 
@@ -158,6 +158,7 @@ impl Forage {
 fn leftover(block: Block) -> Block {
     match block {
         Block::Moss | Block::Lichen => Block::Needles,
+        Block::SandyLichen => Block::Sand,
         Block::BogMoss => Block::Peat,
         _ if let Some((berry, true)) = block.bush() => berry.bush(false),
         _ => Block::Air,
@@ -179,7 +180,7 @@ impl World {
             let (block, mut p) = (column[y], corner + IVec3::new(x, y as i32, z));
             let block = match block {
                 _ if block.is_browsed() || block.is_grazed() => block,
-                Block::Grass if column[y + 1] == Block::Air && grass::grows(seed, p.x, p.z) => {
+                block if block.is_grassy() && column[y + 1] == Block::Air && grass::grows(seed, p.x, p.z) => {
                     p.y += 1;
                     Block::TallGrass3
                 }
@@ -279,7 +280,7 @@ impl World {
         let Some(here) = self.at(p) else { return };
         match block {
             _ if block.is_tall_grass() => {
-                if self.at(p - IVec3::Y) != Some(Block::Grass) {
+                if !self.at(p - IVec3::Y).is_some_and(Block::is_grassy) {
                     return;
                 }
                 if let Some(layers) = here.snowy_grass() {
@@ -318,7 +319,7 @@ impl World {
             }
         } else if self.snow_at(p).is_some() {
             return;
-        } else if here == leftover(block) && self.at(p - IVec3::Y).is_some_and(|b| b.is_ground() && b != Block::Soil) {
+        } else if here == leftover(block) && self.at(p - IVec3::Y).is_some_and(|b| b.is_ground() && !b.is_tilled()) {
             self.set_snow(p, block);
         }
         if let Some(taken) = self.forage.taken.get_mut(&pos) {

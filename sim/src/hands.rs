@@ -277,7 +277,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_tall_grass() => vec![],
         _ if block.snowy_grass().is_some() => some_fiber(),
         _ if let Some(harvest) = block.harvest() => harvest,
-        Block::Soil | Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
+        Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
         Block::LooseDirt => vec![],
         Block::Lodge => {
             vec![(Item::Stick, 1), (Item::Block(Block::Mud), u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))]
@@ -285,7 +285,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::Branches => vec![(Item::Stick, 2)],
         Block::Stump => vec![(Item::Stick, 1)],
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
-        Block::Grass | Block::Needles | Block::Moss | Block::Lichen => vec![(Item::Block(Block::Dirt), 1)],
+        _ if let Some(earth) = block.earth() => vec![(Item::Block(earth), 1)],
         Block::RockSalt => vec![(Item::Salt, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.

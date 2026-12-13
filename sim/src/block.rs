@@ -54,6 +54,13 @@ blocks! {
     Moss = "moss",
     /// Pale, on dry ground.
     Lichen = "lichen",
+    /// Rich soil.
+    DarkEarth = "dark earth",
+    /// The only thing that grows over dark earth, and over nothing else.
+    LushGrass = "lush grass",
+    Sand = "sand",
+    /// The same for sand.
+    SandyLichen = "sandy lichen",
     BogMoss = "bog moss",
     /// The bottom of a bog's pools, which are dark with it.
     Peat = "peat",
@@ -206,6 +213,7 @@ blocks! {
     SnowyGrass7 = "snowy grass in 7 snow layers",
     /// For sowing, and only made with a hoe.
     Soil = "tilled soil",
+    DarkSoil = "tilled dark earth",
     /// What animals dug out of a burrow: the heap, and what's strewn around it.
     Mound = "mound of dirt",
     LooseDirt = "loose dirt",
@@ -752,6 +760,36 @@ impl Block {
             || self.is_tall_grass()
             || self.snowy_grass().is_some()
             || self.is_crop()
+    }
+
+    /// What's left of it without what grows on it, and if it wasn't tilled.
+    pub fn earth(self) -> Option<Self> {
+        use Block::*;
+        match self {
+            Dirt | Grass | Needles | Moss | Lichen | Soil => Some(Dirt),
+            DarkEarth | LushGrass | DarkSoil => Some(DarkEarth),
+            Sand | SandyLichen => Some(Sand),
+            _ => None,
+        }
+    }
+
+    /// What it's like once it's tilled, if it can be.
+    pub(crate) fn tilled(self) -> Option<Self> {
+        match self.earth() {
+            _ if self.is_tilled() => None,
+            Some(Block::DarkEarth) => Some(Block::DarkSoil),
+            Some(Block::Dirt) => Some(Block::Soil),
+            _ => (self == Block::Mud).then_some(Block::Soil),
+        }
+    }
+
+    pub(crate) fn is_tilled(self) -> bool {
+        matches!(self, Block::Soil | Block::DarkSoil)
+    }
+
+    /// Whether tall grass and flowers grow on it.
+    pub fn is_grassy(self) -> bool {
+        matches!(self, Block::Grass | Block::LushGrass)
     }
 
     /// Whether it's dirt from a burrow.

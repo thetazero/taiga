@@ -2,7 +2,7 @@
 //! been growing in this world, and when the player or snow last put an end to it, so that's all there is
 //! to save.
 //!
-//! The ground itself is different: what grows on it spreads onto bare dirt, and that's a change like any other.
+//! The ground itself is different: what grows on it spreads onto bare earth, and that's a change like any other.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::warmth;
@@ -30,8 +30,8 @@ const NEAR_INTERVAL: f64 = 5.0;
 const FAR_INTERVAL: f64 = 60.0;
 const CHUNKS_PER_STEP: usize = 4;
 
-/// What spreads onto bare dirt beside it, in about a `STAGE`.
-const SPREADING: [Block; 3] = [Block::Grass, Block::Moss, Block::Lichen];
+/// What spreads onto bare earth beside it, in about a `STAGE`, if that's the same as what it grows on.
+const SPREADING: [Block; 5] = [Block::Grass, Block::Moss, Block::Lichen, Block::LushGrass, Block::SandyLichen];
 
 impl Block {
     /// Tall grass at a stage from 1 up, and what's above it. None at all is air.
@@ -44,6 +44,11 @@ impl Block {
             4 => (Block::TallGrass4, Block::TallGrassTop4),
             _ => (Block::TallGrass5, Block::TallGrassTop5),
         }
+    }
+
+    /// Whether something could spread onto it.
+    fn is_bare_earth(self) -> bool {
+        self.earth() == Some(self)
     }
 
     pub fn is_tall_grass(self) -> bool {
@@ -161,21 +166,21 @@ impl World {
         }
     }
 
-    /// The highest block in a column that isn't leaves or glass, if it's dirt that something could grow on.
-    fn bare_dirt(&self, x: i32, z: i32) -> Option<IVec3> {
+    /// The highest block in a column that isn't leaves or glass, if it's bare earth that something could grow on.
+    fn bare_earth(&self, x: i32, z: i32) -> Option<IVec3> {
         let column = self.chunks.get(&ChunkPos::of_block(x, z))?.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
         let shades = |y: &i32| column[*y as usize].shades();
         let y = (0..HEIGHT - 1).rev().find(shades)?;
         let above = column[y as usize + 1];
         let free = above == Block::Air || above.is_leaves() || (above.is_plant() && above.snowy_grass().is_none());
         let p = IVec3::new(x, y, z);
-        (column[y as usize] == Block::Dirt && free && self.buried(p + IVec3::Y) == 0).then_some(p)
+        (column[y as usize].is_bare_earth() && free && self.buried(p + IVec3::Y) == 0).then_some(p)
     }
 
-    /// Grass, moss and lichen spread onto bare dirt in a chunk, as far as they should have by now.
+    /// Grass, moss and lichen spread onto bare earth in a chunk, as far as they should have by now.
     fn spread_grass(&mut self, pos: ChunkPos) {
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (pos.x * SIZE + x, pos.z * SIZE + z)));
-        let mut bare: Vec<_> = columns.filter_map(|(x, z)| self.bare_dirt(x, z)).collect();
+        let mut bare: Vec<_> = columns.filter_map(|(x, z)| self.bare_earth(x, z)).collect();
         // What one becomes spreads on from there.
         loop {
             let count = bare.len();
@@ -186,14 +191,15 @@ impl World {
         }
     }
 
-    /// Let what's beside bare dirt grow over it, if it's time. Whether it did.
+    /// Let what's beside bare earth grow over it, if it's time. Whether it did.
     fn overgrow(&mut self, p: IVec3) -> bool {
         let around = (0..27).map(|i| p + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1));
         let now = self.grass_age_at(p + IVec3::Y);
+        let earth = self.at(p);
         // Since when it's been there. Grass is the first to spread.
         let first = around
             .filter_map(|q| {
-                let rank = SPREADING.iter().position(|b| self.at(q) == Some(*b))?;
+                let rank = SPREADING.iter().position(|b| self.at(q) == Some(*b) && b.earth() == earth)?;
                 let since = self.cut_at(q + IVec3::Y).unwrap_or(f64::NEG_INFINITY);
                 // As old here as it is there.
                 Some((rank, now - (self.grass_age_at(q + IVec3::Y) - since)))
@@ -229,7 +235,7 @@ impl World {
             // Down to the ground. Trees let enough light through, but roofs don't.
             let mut y = chunk.under_sky(x, z).len() as i32 - 1;
             let mut covered = false;
-            while y > 0 && chunk.get(x, y, z) != Block::Grass {
+            while y > 0 && !chunk.get(x, y, z).is_grassy() {
                 covered |= chunk.get(x, y, z).shades();
                 y -= 1;
             }
@@ -286,16 +292,17 @@ impl World {
     }
 
     fn grass_grows_at(&self, p: IVec3) -> bool {
-        self.at(p - IVec3::Y) == Some(Block::Grass) && grows(self.seed(), p.x, p.z)
+        self.at(p - IVec3::Y).is_some_and(Block::is_grassy) && grows(self.seed(), p.x, p.z)
     }
 
-    /// Something was done to a cell: grass there has to start over, and so does what would spread onto dirt.
+    /// Something was done to a cell: grass there has to start over, and so does what would spread onto earth.
     pub(crate) fn cut_grass(&mut self, p: IVec3) {
-        let uncovers_dirt = self.at(p - IVec3::Y) == Some(Block::Dirt) && !self.at(p).is_some_and(Block::is_solid);
-        if self.grass_grows_at(p) || uncovers_dirt {
+        let uncovers_earth =
+            self.at(p - IVec3::Y).is_some_and(Block::is_bare_earth) && !self.at(p).is_some_and(Block::is_solid);
+        if self.grass_grows_at(p) || uncovers_earth {
             self.note_cut(p, self.grass_age_at(p));
         }
-        if self.at(p) == Some(Block::Dirt) {
+        if self.at(p).is_some_and(Block::is_bare_earth) {
             self.note_cut(p + IVec3::Y, self.grass_age_at(p + IVec3::Y));
         }
     }
