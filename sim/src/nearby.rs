@@ -8,9 +8,11 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
-/// What they're told at. Routers don't pass it on. Tests have their own, or their worlds would show up in real games.
+/// What they're told at. Routers don't pass it on. Tests have their own, and stay on this computer, or their worlds would
+/// show up in real games, and a firewall could be in the way.
 const EVERYONE: SocketAddrV4 =
     SocketAddrV4::new(Ipv4Addr::new(239, 255, 84, 71), if cfg!(test) { net::PORT + 1 } else { net::PORT });
+const VIA: Ipv4Addr = if cfg!(test) { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
 const OFTEN: Duration = Duration::from_millis(1500);
 /// Some of it may get lost on the way.
 const FORGOTTEN: Duration = Duration::from_secs(6);
@@ -33,10 +35,12 @@ pub(crate) struct Teller {
 
 impl Teller {
     pub fn new(name: &str, port: u16) -> io::Result<Self> {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_multicast_if_v4(&VIA)?;
+        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0).into())?;
         socket.set_nonblocking(true)?;
         let told = rmp_serde::to_vec(&Told(TAIGA.into(), name.into(), port)).map_err(io::Error::other)?;
-        Ok(Self { socket, told, next: Instant::now() })
+        Ok(Self { socket: socket.into(), told, next: Instant::now() })
     }
 
     /// Call this all the time.
@@ -73,7 +77,7 @@ impl Lookout {
         #[cfg(target_os = "macos")]
         socket.set_reuse_port(true)?;
         socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, EVERYONE.port()).into())?;
-        socket.join_multicast_v4(EVERYONE.ip(), &Ipv4Addr::UNSPECIFIED)?;
+        socket.join_multicast_v4(EVERYONE.ip(), &VIA)?;
         socket.set_nonblocking(true)?;
         Ok(Self { socket: socket.into(), found: Vec::new() })
     }

@@ -18,7 +18,7 @@ Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`liba
 
 ### Together
 
-Choose “Open to LAN” in the pause menu, and it shows up for others on your network under “Join a world”. If it doesn't, as some networks don't allow it, they can type in the address that the pause menu shows. They can play for as long as you're in the world. Until you open it, nobody can join, and it's closed again the next time you play it.
+Choose “Open to LAN” in the pause menu, and it shows up for others on your network under “Join a world”. If it doesn't, as some networks don't allow it, they can type in the address that the pause menu shows. A firewall has to let port 24543 through, UDP to see worlds and TCP to have others join yours. With `ufw` on Linux: `sudo ufw allow 24543`. They can play for as long as you're in the world. Until you open it, nobody can join, and it's closed again the next time you play it.
 
 To have a world that's there for everyone at any time, run it on a server.
 

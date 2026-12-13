@@ -1304,9 +1304,10 @@ mod tests {
         let mut wait = |shown: bool| {
             let is_so = |_| {
                 std::thread::sleep(std::time::Duration::from_millis(100));
-                lookouts.iter_mut().all(|lookout| shows(lookout) == shown)
+                // Both look each time, or what one was told would wait.
+                lookouts.each_mut().map(|lookout| shows(lookout)) == [shown; 2]
             };
-            assert!((0..100).any(is_so), "shown: {}", !shown);
+            assert!((0..100).any(is_so), "it should be shown: {shown}");
         };
         wait(true);
         // Nobody else can open it meanwhile.
