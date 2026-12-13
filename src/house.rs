@@ -1,10 +1,9 @@
 //! Commands to move a house from one world to another. See `docs/moving-houses.md`.
 
-use crate::LOAD_RADIUS;
 use std::path::Path;
 use std::sync::Arc;
 use taiga_sim::worlds;
-use taiga_sim::{House, Land, Sim};
+use taiga_sim::{House, LOAD_RADIUS, Land, Sim};
 
 pub const USAGE: &str = "\
        taiga house look --save FILE [--land FILE]

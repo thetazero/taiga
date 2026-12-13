@@ -16,7 +16,27 @@ It starts in late summer. Winter comes after nine days (a day is 16 minutes) and
 
 Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
 
-To play together, choose “Let friends join” in the pause menu, and have them type in the address it shows under “Join a friend”. They need the same version of the game, and to be on the same network, or for TCP port 24543 to be forwarded to your computer.
+### Together
+
+Choose “Open to LAN” in the pause menu, and have others on your network type in the address it shows under “Join a world”. They can play for as long as you're in the world. Until you open it, nobody can join, and it's closed again the next time you play it.
+
+To have a world that's there for everyone at any time, run it on a server.
+
+## Run a server
+
+`taiga-server` runs a world without anyone's game. It comes with the game, and needs no graphics or sound, so it runs on any computer:
+
+```
+taiga-server "saves/World 1.taiga"
+```
+
+That can be a world you've played alone, or one that isn't there yet, which it starts. Without a file, it's `saves/Server.taiga`. To build and run it: `cargo run --release -p taiga-server -- "saves/World 1.taiga"`.
+
+- **Join** it by the address it prints, under “Join a world”. Everyone needs the same version of the game as the server.
+- **Stop** it with Ctrl+C. It saves the world then, every minute, and when the last player leaves. Don't have the same world open in the game meanwhile.
+- **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
+- **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `--port` picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, and the connection isn't encrypted, so only give the address to friends, or use a VPN.
+- **Your things** are saved under your number in `player.txt`, next to `settings.txt`, wherever the world is run. Without that file, you're someone new, so keep it.
 
 | | |
 |---|---|

@@ -4,10 +4,10 @@ use crate::far;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::Path;
-use taiga_sim::{OWNER, PlayerId};
+use taiga_sim::{PlayerId, UNNAMED};
 
 pub const FILE: &str = "settings.txt";
-pub const FRIENDS_FILE: &str = "friends.txt";
+pub const IDENTITY_FILE: &str = "player.txt";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Setting {
@@ -135,15 +135,15 @@ impl Settings {
     }
 }
 
-/// Who the player is in friends' worlds, and which they were in last.
+/// Who the player is, and which world elsewhere they were in last.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Friends {
-    /// Their things there are found by this, so nobody else may have the same.
+pub struct Identity {
+    /// Their things are found by this, so nobody else may have the same.
     pub player: PlayerId,
     pub address: String,
 }
 
-impl Friends {
+impl Identity {
     /// Someone new, if there's no file.
     pub fn load(file: &Path) -> Self {
         let text = std::fs::read_to_string(file).unwrap_or_default();
@@ -151,7 +151,7 @@ impl Friends {
         let player = find("Player").and_then(|id| u64::from_str_radix(id.trim(), 16).ok()).map(PlayerId);
         let new = || PlayerId(RandomState::new().hash_one(0).max(1));
         Self {
-            player: player.filter(|id| *id != OWNER).unwrap_or_else(new),
+            player: player.filter(|id| *id != UNNAMED).unwrap_or_else(new),
             address: find("Address").unwrap_or_default().trim().into(),
         }
     }
@@ -166,13 +166,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn friends_know_the_player_again() {
-        let file = std::env::temp_dir().join(format!("taiga-friends-{}.txt", std::process::id()));
-        let mut friends = Friends::load(&file);
-        assert!(friends.player != OWNER && friends.player != Friends::load(&file).player);
-        friends.address = "192.168.1.5".into();
-        friends.save(&file).unwrap();
-        assert_eq!(Friends::load(&file), friends);
+    fn players_are_known_again() {
+        let file = std::env::temp_dir().join(format!("taiga-player-{}.txt", std::process::id()));
+        let mut identity = Identity::load(&file);
+        assert!(identity.player != UNNAMED && identity.player != Identity::load(&file).player);
+        identity.address = "192.168.1.5".into();
+        identity.save(&file).unwrap();
+        assert_eq!(Identity::load(&file), identity);
         std::fs::remove_file(file).unwrap();
     }
 

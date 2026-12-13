@@ -1,5 +1,6 @@
 //! Draws one frame to a file, without a window.
 
+use crate::SEED;
 use crate::book::Book;
 use crate::cold::Cold;
 use crate::hud::{self, Open, Screen};
@@ -9,8 +10,8 @@ use crate::render::{Camera, Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
-use crate::{LOAD_RADIUS, SEED};
 use std::time::Duration;
+use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
 use taiga_sim::client::Seen;
 use taiga_sim::food::{Batch, Stored};
@@ -330,7 +331,7 @@ impl Options {
                         }
                         "open" => {
                             let mut menu = Menu::new(Page::Paused, Settings::default());
-                            (menu.opened, menu.is_alone) = (Some("192.168.1.24".into()), false);
+                            (menu.opened, menu.is_paused) = (Some("192.168.1.24".into()), false);
                             Screen::Menu(menu)
                         }
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),

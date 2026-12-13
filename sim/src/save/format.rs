@@ -129,11 +129,13 @@ saved! {
         /// The chunks that have the snow they should, and as of when.
         caught_up: Vec<(i32, i32)>,
         caught_up_at: f64,
-        /// All but the one whose world it is, who's right here.
+        /// Who's right here: one of those who were there when it was saved, or who left last.
+        player: u64,
+        /// Everyone else who has played here.
         guests: Vec<Guest>,
     }
 
-    /// A friend who has played here.
+    /// Another player.
     Guest {
         id: u64,
         pos: Vec3,

@@ -1,10 +1,10 @@
-//! The server: runs a world and saves it, in a thread of its own. `client` is what it talks to: the one here, and
-//! friends' through `net`.
+//! The server: runs a world and saves it, in a thread of its own. `client` is what it talks to: the one here, if it's part
+//! of a game, and others through `net`. `Host` is one without a game.
 
 use crate::net::{self, Door, Joined};
 use crate::news::{News, Question, Teller};
 use crate::worlds::{self, Saver};
-use crate::{Action, Noise, OWNER, PlayerId, Sim, TICK};
+use crate::{Action, Noise, PlayerId, Sim, TICK};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -39,7 +39,7 @@ const STACK: usize = 8 << 20;
 pub enum Request {
     /// For each frame, if it's different.
     Frame {
-        /// Whether time stands still, if they're alone.
+        /// Whether time stands still, if they're alone and the server is part of their game.
         paused: bool,
         /// How much `News` it has taken in.
         seen: u64,
@@ -54,7 +54,7 @@ pub enum Request {
         /// friends have to leave.
         leave: bool,
     },
-    /// Let friends in.
+    /// Let others on the network in.
     Open,
 }
 
@@ -64,8 +64,14 @@ pub(crate) const HERE: ClientId = 0;
 
 pub(crate) enum Heard {
     Said(ClientId, Request),
-    Joined { client: ClientId, player: PlayerId, news: Sender<News> },
+    Joined {
+        client: ClientId,
+        player: PlayerId,
+        news: Sender<News>,
+    },
     Gone(ClientId),
+    /// Save, and stop. Only for a server without a game.
+    Stop,
 }
 
 /// The world that a server is to run.
@@ -199,28 +205,100 @@ impl Drop for Link {
 }
 
 /// Run a world from now on. Waits until it's there, and returns its seed. The first news is all that's known of it.
-pub(crate) fn start(start: Start, load_radius: i32) -> Result<(Link, u32), String> {
+/// `player` is who plays it.
+pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<(Link, u32), String> {
     let (requests, heard) = channel();
     let (told, news) = channel();
     let (opened, opening) = channel();
     let door = requests.clone();
-    let run = move || match Server::open(start, load_radius, told) {
-        Ok(mut server) => {
+    let run = move || match open(start, load_radius) {
+        Ok((mut sim, saver)) => {
+            sim.start_as(player);
+            let mut server = Server::of(sim, saver, told);
             server.heard = Some(door);
             server.tell(&[]);
             let _ = opened.send(Ok(server.sim.world.seed()));
-            server.run(&heard);
+            // Saving it was up to the client.
+            let _ = server.run(&heard);
         }
         Err(error) => {
             let _ = opened.send(Err(error));
         }
     };
-    let thread = std::thread::Builder::new().name("server".into()).stack_size(STACK).spawn(run);
-    let thread = thread.map_err(|error| error.to_string())?;
+    let thread = spawn(run)?;
     let mut link = Link { to: Some(To::Here(requests)), news, thread: Some(thread), is_lost: false };
     match opening.recv() {
         Ok(seed) => Ok((link, seed?)),
         Err(_) => link.fail(),
+    }
+}
+
+fn spawn<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Result<JoinHandle<T>, String> {
+    let thread = std::thread::Builder::new().name("server".into()).stack_size(STACK).spawn(run);
+    thread.map_err(|error| error.to_string())
+}
+
+fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> {
+    Ok(match start {
+        Start::Unsaved(seed) => (Sim::new(seed, load_radius), None),
+        Start::New(file, seed) => (Sim::new(seed, load_radius), Some(Saver::new(file, None))),
+        Start::Load(file) => worlds::open(&file, load_radius).map(|(sim, saver)| (sim, Some(saver)))?,
+    })
+}
+
+/// A server without a game, which anyone can join by its address. While nobody's there, the world stands still.
+pub struct Host {
+    /// What others on the same network can reach it by.
+    pub address: String,
+    /// The world's, starting from 1.
+    pub day: u32,
+    to: Sender<Heard>,
+    thread: JoinHandle<Result<(), String>>,
+}
+
+impl Host {
+    /// Waits until others can join.
+    pub fn start(start: Start, load_radius: i32, port: u16) -> Result<Self, String> {
+        let (to, heard) = channel();
+        let (opened, opening) = channel();
+        let door = to.clone();
+        let run = move || {
+            let begin = || -> Result<Server, String> {
+                let (mut sim, mut saver) = open(start, load_radius)?;
+                // Better to know now if it can't be.
+                saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
+                let mut server = Server::apart(sim, saver);
+                server.heard = Some(door);
+                server.open_door(port)?;
+                Ok(server)
+            };
+            match begin() {
+                Ok(server) => {
+                    let address = server.door.as_ref().map(|door| door.address.clone()).unwrap_or_default();
+                    let _ = opened.send(Ok((address, server.sim.day())));
+                    server.run(&heard)
+                }
+                Err(error) => {
+                    let _ = opened.send(Err(error));
+                    Ok(())
+                }
+            }
+        };
+        let thread = spawn(run)?;
+        let (address, day) = opening.recv().map_err(|_| "it crashed")??;
+        Ok(Self { address, day, to, thread })
+    }
+
+    /// Call this to have everyone leave, save the world, and stop.
+    pub fn stopper(&self) -> impl Fn() + Send + 'static {
+        let to = self.to.clone();
+        // It may have stopped already.
+        move || drop(to.send(Heard::Stop))
+    }
+
+    /// Wait until it has stopped. Returns how saving went.
+    pub fn wait(self) -> Result<(), String> {
+        self.thread.join().unwrap_or_else(|_| Err("it crashed".into()))
     }
 }
 
@@ -328,7 +406,7 @@ pub(crate) struct Server {
     last_save: Instant,
     /// When the next tick is due, since the start.
     pub next: Duration,
-    /// The first is the one here.
+    /// The first is the one here, if there is one.
     connections: Vec<Connection>,
     /// How friends' clients can say something.
     heard: Option<Sender<Heard>>,
@@ -337,38 +415,73 @@ pub(crate) struct Server {
 
 impl Server {
     /// `news` is for the client here.
-    pub fn open(start: Start, load_radius: i32, news: Sender<News>) -> Result<Self, String> {
-        let (sim, saver) = match start {
-            Start::Unsaved(seed) => (Sim::new(seed, load_radius), None),
-            Start::New(file, seed) => (Sim::new(seed, load_radius), Some(Saver::new(file, None))),
-            Start::Load(file) => worlds::open(&file, load_radius).map(|(sim, saver)| (sim, Some(saver)))?,
-        };
-        Ok(Self::of(sim, saver, news))
+    pub fn of(sim: Sim, saver: Option<Saver>, news: Sender<News>) -> Self {
+        Self { connections: vec![Connection::new(HERE, sim.id, news)], ..Self::empty(sim, saver) }
     }
 
-    pub fn of(sim: Sim, saver: Option<Saver>, news: Sender<News>) -> Self {
-        let connections = vec![Connection::new(HERE, OWNER, news)];
+    /// One without a client here.
+    pub fn apart(mut sim: Sim, saver: Option<Saver>) -> Self {
+        sim.part(sim.id);
+        sim.goes_on = true;
+        Self::empty(sim, saver)
+    }
+
+    fn empty(sim: Sim, saver: Option<Saver>) -> Self {
+        let connections = Vec::new();
         Self { sim, saver, last_save: Instant::now(), next: Duration::ZERO, connections, heard: None, door: None }
     }
 
-    /// Until the client here is gone.
-    fn run(mut self, heard: &Receiver<Heard>) {
+    fn here(&self) -> Option<&Connection> {
+        self.connections.first().filter(|c| c.client == HERE)
+    }
+
+    /// Until the client here is gone, or it's told to stop. Returns how saving went then.
+    fn run(mut self, heard: &Receiver<Heard>) -> Result<(), String> {
         let start = Instant::now();
         loop {
             let first = match heard.recv_timeout(self.wait(start.elapsed())) {
                 Ok(heard) => Some(heard),
                 Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
             };
             // All that a tick goes by is to be as new as can be.
             for heard in first.into_iter().chain(heard.try_iter()) {
-                if matches!(heard, Heard::Gone(HERE)) {
-                    return;
+                match heard {
+                    Heard::Gone(HERE) => return Ok(()),
+                    Heard::Stop => return self.stop(),
+                    _ => self.hear(heard),
                 }
-                self.hear(heard);
             }
             self.pass(start.elapsed());
         }
+    }
+
+    /// Have everyone leave, and save.
+    fn stop(&mut self) -> Result<(), String> {
+        self.door = None;
+        self.part_all();
+        self.finish_saving()
+    }
+
+    /// Have all but the client here leave.
+    fn part_all(&mut self) {
+        let friends: Vec<_> = self.connections.iter().map(|c| c.client).filter(|client| *client != HERE).collect();
+        friends.into_iter().for_each(|client| self.part(client));
+    }
+
+    fn finish_saving(&mut self) -> Result<(), String> {
+        self.last_save = Instant::now();
+        self.saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut self.sim))
+    }
+
+    fn open_door(&mut self, port: u16) -> Result<(), String> {
+        if self.door.is_none()
+            && let Some(heard) = &self.heard
+        {
+            let world = (self.sim.world.seed(), self.sim.world.load_radius());
+            self.door = Some(Door::open(port, world, self.here().map(|c| c.player), heard.clone())?);
+        }
+        Ok(())
     }
 
     /// How long there's nothing to do for, unless a client says something.
@@ -391,14 +504,17 @@ impl Server {
         true
     }
 
-    /// Whether the client here is too far behind, or hasn't drawn anything yet. With others, that's no reason to wait.
+    /// Whether nobody's there, or the client here is too far behind, or hasn't drawn anything yet. With others, that's no
+    /// reason to wait.
     pub fn waits(&self) -> bool {
-        let here = &self.connections[0];
-        self.sim.is_alone() && (here.seen.is_none() || here.unseen() >= MAX_BEHIND)
+        match self.here() {
+            Some(here) => self.sim.is_alone() && (here.seen.is_none() || here.unseen() >= MAX_BEHIND),
+            None => self.connections.is_empty(),
+        }
     }
 
     pub fn steps_left(&self) -> usize {
-        self.connections[0].steps_left()
+        self.here().map_or(0, Connection::steps_left)
     }
 
     pub fn hear(&mut self, heard: Heard) {
@@ -414,8 +530,11 @@ impl Server {
                 self.sim.join(player);
                 self.connections.push(Connection::new(client, player, news));
                 self.tell_one(self.connections.len() - 1, &[]);
+                self.log("Someone joined");
             }
             Heard::Gone(client) => self.part(client),
+            // That's up to `run`.
+            Heard::Stop => {}
         }
     }
 
@@ -425,6 +544,22 @@ impl Server {
         let mut connection = self.connections.remove(i);
         self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
         self.sim.part(connection.player);
+        self.log("Someone left");
+        if self.connections.is_empty()
+            && let Err(error) = self.finish_saving()
+        {
+            eprintln!("Couldn't save: {error}");
+        }
+    }
+
+    /// Say what happened, if it's a server without a game.
+    fn log(&self, what: &str) {
+        if self.here().is_none() {
+            match self.connections.len() {
+                0 => eprintln!("{what}. The world waits until someone's there."),
+                count => eprintln!("{what}. Playing now: {count}."),
+            }
+        }
     }
 
     /// The client with this number here says something.
@@ -441,35 +576,24 @@ impl Server {
             }
             Request::Save if is_here => self.save(),
             Request::Finish { leave } => {
-                self.last_save = Instant::now();
                 // Whatever they did before that is to be saved too.
                 for connection in &mut self.connections {
                     self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
                 }
-                let finished = self.saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut self.sim));
+                let finished = self.finish_saving();
                 if leave && finished.is_ok() {
                     // So that it can be opened again.
                     self.saver = None;
                     self.door = None;
-                    let friends: Vec<_> = self.connections[1..].iter().map(|c| c.client).collect();
-                    friends.into_iter().for_each(|client| self.part(client));
+                    self.part_all();
                 }
-                self.connections[0].finished = Some(finished);
-                self.tell_one(0, &[]);
+                self.connections[i].finished = Some(finished);
+                self.tell_one(i, &[]);
             }
             Request::Open if is_here => {
-                if self.door.is_none()
-                    && let Some(heard) = &self.heard
-                {
-                    let world = (self.sim.world.seed(), self.sim.world.load_radius());
-                    match Door::open(net::PORT, world, heard.clone()) {
-                        Ok(door) => self.door = Some(door),
-                        Err(error) => self.connections[0].opened = Some(Err(error)),
-                    }
-                }
-                if let Some(door) = &self.door {
-                    self.connections[0].opened = Some(Ok(door.address.clone()));
-                }
+                let opened = self.open_door(net::PORT);
+                let address = self.door.as_ref().map(|door| door.address.clone()).unwrap_or_default();
+                self.connections[i].opened = Some(opened.map(|()| address));
             }
             Request::Save | Request::Open => {}
         }
@@ -480,7 +604,7 @@ impl Server {
             self.sim.as_player(connection.player, |sim| connection.take_steps(sim));
         }
         let mut noises = Vec::new();
-        if self.sim.is_alone() && self.connections[0].paused && !self.sim.has_steps() {
+        if self.sim.is_alone() && self.here().is_some_and(|here| here.paused) && !self.sim.has_steps() {
             self.sim.pause();
         } else {
             let start = Instant::now();
@@ -501,7 +625,10 @@ impl Server {
             }
         }
         if let Some(Err(error)) = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim)) {
-            self.connections[0].not_saved = Some(error);
+            match self.connections.first_mut().filter(|c| c.client == HERE) {
+                Some(here) => here.not_saved = Some(error),
+                None => eprintln!("Couldn't save: {error}"),
+            }
         }
         self.tell(&noises);
     }
