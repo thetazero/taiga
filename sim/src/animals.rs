@@ -25,7 +25,7 @@ use crate::salmon;
 use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::species::Food;
 use crate::young::Life;
-use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World};
+use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World, load};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -392,6 +392,8 @@ pub struct Animal {
     /// Whether it's asleep until spring, unless it's woken.
     pub hibernating: bool,
     pub life: Life,
+    /// How much weight it feels of the sled that it's harnessed to, if it is.
+    pub(crate) pull: Option<f32>,
     /// Where its mother is, if she's near too.
     pub(crate) mother_at: Option<Vec3>,
     /// Whether it's on its way to her, or a goose to others.
@@ -513,6 +515,7 @@ impl Animal {
             asleep: false,
             hibernating: false,
             life: Life::default(),
+            pull: None,
             mother_at: None,
             following: false,
             mother_home: None,
@@ -634,6 +637,7 @@ impl Animal {
         } else {
             1.0 - self.kind.slowed() * layers
         };
+        let slow = slow * self.pull.map_or(1.0, load::deer_speed);
         let blend = 1.0 - (-TICK * if self.on_ground { 12.0 } else { 6.0 }).exp();
         let change = (wanted * slow + world.current(self.pos + Vec3::Y * 0.15) - self.velocity) * blend;
         self.velocity += change.with_y(0.0);
@@ -1147,6 +1151,8 @@ impl Sim {
             // In winter, nothing that it eats is left.
             kind if kind.species().fasts && season(self.time) == Season::Winter => 0.0,
             kind if !kind.forages() => 0.0,
+            // In harness, it doesn't go off to eat until it has to.
+            _ if animal.pull.is_some() => HUNGRY,
             kind => appetite(kind, self.time),
         };
         let meal = if idle && raid.is_none() && animal.food < full { self.find_meal(animal) } else { None };
@@ -1193,7 +1199,8 @@ impl Sim {
             }
         } else {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
-            animal.wander(&self.world, 1.2, random)
+            // In harness, it stands and waits.
+            if animal.pull.is_some() { Vec3::ZERO } else { animal.wander(&self.world, 1.2, random) }
         };
         animal.step(&self.world, wanted, animal.hops);
     }
