@@ -667,7 +667,7 @@ impl FallingBlock {
         let half = player::WIDTH / 2.0;
         let to = player.pos - self.pos;
         let beside = |v: f32| (-half..1.0 + half).contains(&v);
-        beside(to.x) && beside(to.z) && (-player::HEIGHT..1.0).contains(&to.y)
+        beside(to.x) && beside(to.z) && (-player.body().height..1.0).contains(&to.y)
     }
 }
 
