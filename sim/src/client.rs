@@ -471,9 +471,6 @@ mod tests {
                 assert_eq!(rows(seen), rows(sim));
                 assert!(seen.noises == sim.noises && seen.drops == sim.drops && seen.fires == sim.fires);
                 assert_eq!((seen.time, seen.death, seen.open_chest), (sim.time, sim.death, sim.open_chest));
-                let near = |p: &IVec3| p.as_vec3().distance(sim.player.pos) < 20.0;
-                let notches = |sim: &Sim| sim.world.notches.keys().copied().filter(near).count();
-                assert_eq!(notches(seen), notches(sim));
                 assert_eq!(seen.target().map(|t| t.pos), sim.target().map(|t| t.pos));
                 assert_eq!(seen.looked_at(9.0), sim.looked_at(9.0));
                 assert!(seen.placing() == sim.placing());
@@ -1132,6 +1129,8 @@ mod tests {
         server: Server,
         all: Vec<Friend>,
         now: f64,
+        /// How many frames a second everyone draws, not at the same time as the server's ticks.
+        rate: f64,
     }
 
     impl Party {
@@ -1142,7 +1141,7 @@ mod tests {
             let (telling, told) = channel();
             let mut server = Server::of(sim, None, telling);
             server.tell(&[]);
-            let mut party = Self { server, all: Vec::new(), now: 0.0 };
+            let mut party = Self { server, all: Vec::new(), now: 0.0, rate: 60.0 };
             party.add(HERE, told, 0.0, 0.0);
             party
         }
@@ -1182,9 +1181,8 @@ mod tests {
             self.server.hear(Heard::Gone(id));
         }
 
-        /// Everyone draws 60 frames a second, not at the same time as the server's ticks.
         fn play(&mut self, seconds: f64) {
-            let frame = 1.0 / 60.0;
+            let frame = 1.0 / self.rate;
             for _ in 0..(seconds / frame) as u32 {
                 self.now += frame;
                 for friend in &mut self.all {
@@ -1266,6 +1264,70 @@ mod tests {
             // And moving evenly, but for what comes unevenly.
             let seen: Vec<_> = party.all[0].others[from + 120..].iter().map(|o| o[0]).collect();
             assert!(fastest(&seen) < usual * 4.0, "{delay}: {} in a frame, {usual} usually", fastest(&seen));
+        }
+    }
+
+    #[test]
+    fn everyone_sees_a_boat_turn_smoothly() {
+        use crate::boats::{Boat, Fitting, Hull, Section};
+        use crate::sleds::angle;
+
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        let middle = sim.player.pos.floor().as_ivec3();
+        for (x, z) in (-9i32..=9).flat_map(|x| (-9i32..=9).map(move |z| (x, z))) {
+            for y in -4..6 {
+                let is_pool = (-3..0).contains(&y) && x.abs() < 8 && z.abs() < 8;
+                let block = if y >= 0 { Block::Air } else { Block::Dirt };
+                sim.world.set(middle + IVec3::new(x, y, z), if is_pool { Block::Water } else { block });
+            }
+        }
+        let mut party = Party::new(sim);
+        // One to row with them, and one to watch.
+        party.join(1, 0.05, 0.0);
+        party.join(2, 0.05, 0.0);
+        party.put(2, middle.as_vec3() + Vec3::new(8.5, 0.0, 0.5));
+        let sim = &mut party.server.sim;
+        let mut boat = Boat::at(middle.as_vec3() + Vec3::new(0.5, -0.3, 0.5), 0.0);
+        boat.sections = vec![Section { width: 1, hull: Some(Hull::Wood), ..Default::default() }; 4];
+        for s in [1, 2] {
+            boat.sections[s].room[0] = Some(Fitting::Seat);
+        }
+        boat.rowers = vec![(sim.id, (2, 0)), (PlayerId(1), (1, 0))];
+        sim.boats.push(boat);
+        party.play(2.0);
+        party.all[0].input = Input { walk: glam::Vec2::X, ..Input::default() };
+        party.play(3.0);
+        for rate in [50.0, 60.0, 144.0] {
+            party.rate = rate;
+            party.play(1.0);
+            // Which way the boat is for each of them in each frame, and how far from that the rowers face.
+            let mut seen = vec![Vec::new(); 3];
+            for _ in 0..rate as u32 {
+                party.play(1.5 / rate);
+                for (friend, seen) in party.all.iter().zip(&mut seen) {
+                    let (client, t) = (&friend.client, friend.client.between());
+                    let yaw = client.boats[0].drawn(t).1;
+                    let rowers = client.everyone().filter(|p| p.player.seated);
+                    let mut beside: Vec<_> = rowers.map(|p| (p.id, angle(p.player.facing(t) - yaw))).collect();
+                    beside.sort_by_key(|b| b.0);
+                    seen.push((yaw, beside));
+                }
+            }
+            for (who, seen) in seen.iter().enumerate() {
+                let turns: Vec<_> = seen.windows(2).map(|w| angle(w[1].0 - w[0].0)).collect();
+                let usual = turns.iter().sum::<f32>() / turns.len() as f32;
+                assert!(usual * rate as f32 > 0.5, "it turns {usual} in a frame");
+                let uneven = turns.iter().map(|by| (by - usual).abs()).fold(0.0, f32::max);
+                assert!(uneven < usual * 0.2, "{who} at {rate} Hz: {uneven} off from {usual}");
+                for (_, beside) in seen {
+                    assert_eq!(beside.len(), 2);
+                    for (a, b) in beside.iter().zip(&seen[0].1) {
+                        let off = angle(a.1 - b.1).abs();
+                        assert!(off < 1e-3, "{who} at {rate} Hz: a rower is {off} off from the boat");
+                    }
+                }
+            }
         }
     }
 
@@ -1384,7 +1446,12 @@ mod tests {
         let gone = |party: &Party| start.z as f32 - party.pos(1).z;
         party.all[1].input = WALK;
         party.play(2.0);
-        assert!(gone(&party) < 1.0, "they walked in: {} from {start}, {}", party.pos(1), party.all[1].client.player.crouched);
+        assert!(
+            gone(&party) < 1.0,
+            "they walked in: {} from {start}, {}",
+            party.pos(1),
+            party.all[1].client.player.crouched
+        );
         party.all[1].input = Input { crouch: true, ..WALK };
         party.play(1.0);
         assert!((1.0..4.0).contains(&gone(&party)), "{}", gone(&party));
@@ -1546,8 +1613,16 @@ mod tests {
 
         // The host goes, so they can't stay.
         host.leave().unwrap();
-        play(&mut [&mut a, &mut b], Input::default(), &|all| all.iter().all(|c| c.is_lost()));
+        play(&mut [&mut host, &mut a, &mut b], Input::default(), &|all| all[1..].iter().all(|c| c.is_lost()));
         let at = a.player.pos;
+        // The menu still shows the one that was left.
+        a.leave().unwrap();
+        for _ in 0..30 {
+            for client in [&mut host, &mut a] {
+                client.frame(Input::default(), true, TICK, |_| ());
+            }
+            std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
+        }
         drop((host, a, b));
         assert!(Client::join("127.0.0.1", PlayerId(11)).is_err());
         let mut host = Client::start(Start::Load(file), 2, UNNAMED).unwrap();

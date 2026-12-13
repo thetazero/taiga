@@ -42,9 +42,7 @@ fn walk(sim: &mut Sim, walk: Vec2, seconds: f32) -> f32 {
 
 #[test]
 fn everything_weighs_something() {
-    let makes = taiga_sim::RECIPES.iter().map(|r| r.makes.0);
-    let needs = taiga_sim::RECIPES.iter().flat_map(|r| r.needs).map(|n| n.0);
-    for item in makes.chain(needs).chain(Item::meats()) {
+    for item in taiga_sim::RECIPES.iter().flat_map(taiga_sim::Recipe::items).chain(Item::meats()) {
         assert!(item.weight() > 0.0, "{item:?}");
     }
     let of = |block| Item::Block(block).weight();

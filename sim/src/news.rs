@@ -8,7 +8,6 @@ pub(crate) use told::NewsKnown;
 
 use crate::bees::Hive;
 use crate::chunk::{Chunk, SIZE};
-use crate::felled::Notch;
 use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Here, Rooms};
@@ -205,20 +204,17 @@ struct ChunkNews {
     snowed: bool,
     buried: Option<Arc<HashMap<IVec3, u8>>>,
     fills: Option<Arc<HashMap<IVec3, u8>>>,
-    notches: Vec<(IVec3, Notch)>,
     stripped: HashSet<IVec3>,
 }
 
 impl World {
     fn tell_chunk(&self, pos: ChunkPos) -> Option<ChunkNews> {
-        let is_here = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == pos;
         Some(ChunkNews {
             pos,
             blocks: self.chunks.get(&pos)?.clone(),
             snowed: self.is_snowed(pos),
             buried: self.buried.shared(&pos),
             fills: self.fills.shared(&pos),
-            notches: self.notches.iter().filter(|(p, _)| is_here(p)).map(|(p, n)| (*p, *n)).collect(),
             stripped: self.forage.stripped.get(&pos).cloned().unwrap_or_default(),
         })
     }
@@ -234,7 +230,6 @@ impl World {
         }
         self.buried.share(pos, news.buried);
         self.fills.share(pos, news.fills);
-        self.notches.extend(news.notches);
         self.forage.stripped.insert(pos, news.stripped);
     }
 
@@ -244,7 +239,6 @@ impl World {
         self.caught_up.remove(&pos);
         self.buried.share(pos, None);
         self.fills.share(pos, None);
-        self.notches.retain(|p, _| ChunkPos::of_block(p.x, p.z) != pos);
         self.forage.stripped.remove(&pos);
     }
 }

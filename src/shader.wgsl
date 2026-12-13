@@ -355,6 +355,24 @@ fn aurora(direction: vec3f) -> vec3f {
     return 0.6 * globals.aurora.x * north * smoothstep(0.06, 0.2, direction.y) * color;
 }
 
+// The color of a cloud in daylight. `up` is how high up its side this is, 0 to 1, `shape` is as in `cloud_shape`, `there`
+// is the weather, and `side` is how much it's on the sun's side.
+fn cloud_color(up: f32, shape: f32, there: vec4f, side: f32) -> vec3f {
+    let sunlit = mix(vec3f(0.5, 0.24, 0.3), vec3f(1.0, 0.4, 0.2), side * side) * mix(0.4, 1.0, globals.glow.r);
+    // Dark below, if it rains or snows, but always white on top.
+    let below = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w);
+    let cloud = mix(below, vec3f(0.82, 0.85, 0.89), up) * (0.92 + 0.16 * shape) * globals.daylight.rgb;
+    // A low sun lights them from below: the most on its side, and where they're thin.
+    let thin = 1.0 - smoothstep(0.0, 0.35, there.x * 1.05 - shape);
+    let lit = globals.sun.w * mix(0.2, 0.9, side) * mix(0.45, 1.0, thin) * (1.0 - 0.7 * there.w);
+    return mix(cloud, sunlit, lit);
+}
+
+// How cloudy it has to be for there to be a cloud, 0 to 1.
+fn cloud_shape(square: vec2f) -> f32 {
+    return 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
+}
+
 // The clouds between the eye and something: their color, times how much they hide, 0 to 1, and that.
 fn clouds(from_eye: vec3f) -> vec4f {
     let low = globals.aurora.z;
@@ -375,7 +393,6 @@ fn clouds(from_eye: vec3f) -> vec4f {
     let distance = length(from_eye);
     let direction = from_eye / distance;
     let side = sunward(direction) * (1.0 - 0.5 * clamp(direction.y, 0.0, 1.0));
-    let sunlit = mix(vec3f(0.5, 0.24, 0.3), vec3f(1.0, 0.4, 0.2), side * side) * mix(0.4, 1.0, globals.glow.r);
 
     // In big squares, like everything.
     let drift = vec2f(globals.weather_corner.z, 0.0);
@@ -393,22 +410,16 @@ fn clouds(from_eye: vec3f) -> vec4f {
         let exits = (square + max(way, vec2f(0.0)) - start) * inverse;
         let next = clamp(min(exits.x, exits.y), t, end);
         let there = weather_at((square + 0.5) * CLOUDS_SQUARE + drift);
-        let shape = 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
+        let shape = cloud_shape(square);
         let blocks = (next - t) * distance;
         // Scattered at first, then closed.
         if shape <= there.x * 1.05 {
             let far = 1.0 - smoothstep(0.6, 1.0, t * length(from_eye.xz) / CLOUDS_FAR);
             let hidden = (1.0 - exp(-CLOUDS_HIDE * max(blocks - indoors, 0.0))) * far;
-            // Dark below, if it rains or snows, but always white on top.
             if up < 0.0 {
                 up = clamp((globals.eye.y + from_eye.y * t - low) / (high - low), 0.0, 1.0);
             }
-            let below = mix(vec3f(0.7, 0.74, 0.79), vec3f(0.3, 0.34, 0.41), there.w);
-            var cloud = mix(below, vec3f(0.82, 0.85, 0.89), up) * (0.92 + 0.16 * shape) * globals.daylight.rgb;
-            // A low sun lights them from below: the most on its side, and where they're thin.
-            let thin = 1.0 - smoothstep(0.0, 0.35, there.x * 1.05 - shape);
-            let lit = globals.sun.w * mix(0.2, 0.9, side) * mix(0.45, 1.0, thin) * (1.0 - 0.7 * there.w);
-            cloud = mix(cloud, sunlit, lit);
+            let cloud = cloud_color(up, shape, there, side);
             color += through * hidden * cloud;
             through *= 1.0 - hidden;
         } else {
@@ -430,19 +441,44 @@ fn add_weather(color: vec3f, from_eye: vec3f, veil: f32) -> vec3f {
     return mix(color * (1.0 - clouds.a) + clouds.rgb, snow_color(), veil);
 }
 
-fn sky(direction: vec3f) -> vec3f {
-    var color = haze(direction);
-    if globals.underwater != 0u {
-        return color;
-    }
-    color = add_lights(color, direction);
-    let seen = direction * CLOUDS_FAR;
+// The sky behind the clouds.
+fn clear_sky(direction: vec3f) -> vec3f {
+    let color = add_lights(haze(direction), direction);
     // Also behind clouds that are too far to be seen. There are none over an eye that's above them.
     let up = max(globals.aurora.z - globals.eye.y, 0.0) / max(direction.y, 0.001);
     let hidden = weather_at(globals.eye.xz + direction.xz * min(up, CLOUDS_FAR)).x;
     let is_under = 1.0 - smoothstep(globals.aurora.z, globals.aurora.w, globals.eye.y);
-    color += aurora(direction) * (1.0 - hidden * is_under);
-    return add_weather(color, seen, snow_veil(seen));
+    return color + aurora(direction) * (1.0 - hidden * is_under);
+}
+
+fn sky(direction: vec3f) -> vec3f {
+    if globals.underwater != 0u {
+        return haze(direction);
+    }
+    let seen = direction * CLOUDS_FAR;
+    return add_weather(clear_sky(direction), seen, snow_veil(seen));
+}
+
+// The sky as rippling water mirrors it: clouds have no sharp edges in it, which would look like the water was torn.
+fn blurred_sky(direction: vec3f) -> vec3f {
+    if globals.underwater != 0u {
+        return haze(direction);
+    }
+    var color = clear_sky(direction);
+    let middle = (globals.aurora.z + globals.aurora.w) / 2.0 - globals.eye.y;
+    let distance = middle / max(direction.y, 0.001);
+    if middle > 0.0 && distance < CLOUDS_FAR {
+        let at = globals.eye.xz + direction.xz * distance;
+        let there = weather_at(at);
+        // The middle of a square is as the whole square is in the sky.
+        let shape = cloud_shape((at - vec2f(globals.weather_corner.z, 0.0)) / CLOUDS_SQUARE - 0.5);
+        let side = sunward(direction) * (1.0 - 0.5 * direction.y);
+        let cover = smoothstep(-0.2, 0.2, there.x * 1.05 - shape);
+        let thick = 1.0 - exp(-CLOUDS_HIDE * (globals.aurora.w - globals.aurora.z) / max(direction.y, 0.001));
+        let far = 1.0 - smoothstep(0.6, 1.0, distance / CLOUDS_FAR);
+        color = mix(color, cloud_color(0.0, shape, there, side), cover * thick * far);
+    }
+    return mix(color, snow_color(), snow_veil(direction * CLOUDS_FAR));
 }
 
 fn is_thermal() -> bool {
@@ -881,7 +917,7 @@ fn glancing(direction: vec3f) -> f32 {
 }
 
 fn mirror_sky(color: vec3f, direction: vec3f, sky_level: f32) -> vec3f {
-    let mirrored = sky(vec3f(direction.x, abs(direction.y), direction.z)) * sky_level * sky_level;
+    let mirrored = blurred_sky(vec3f(direction.x, abs(direction.y), direction.z)) * sky_level * sky_level;
     return mix(color, mirrored, glancing(direction) * 0.6);
 }
 
@@ -923,8 +959,11 @@ fn ripples(pos: vec2f, pixel: f32) -> f32 {
 
 // The same, going along with the water.
 fn moving_ripples(pos: vec2f, velocity: vec2f, pixel: f32) -> f32 {
-    if dot(velocity, velocity) < 0.0004 {
-        return ripples(pos, pixel);
+    let still = ripples(pos, pixel);
+    // Little by little, or there'd be an edge where it starts to flow.
+    let moves = smoothstep(0.02, 0.15, length(velocity));
+    if moves == 0.0 {
+        return still;
     }
     var found = 0.0;
     for (var i = 0; i < 2; i++) {
@@ -932,7 +971,7 @@ fn moving_ripples(pos: vec2f, velocity: vec2f, pixel: f32) -> f32 {
         let start = pos - velocity * (age - 0.5) * 4.0 + f32(i) * 7.3;
         found += ripples(start, pixel) * (1.0 - abs(age * 2.0 - 1.0));
     }
-    return found * (1.0 + min(length(velocity), 1.5));
+    return mix(still, found * (1.0 + min(length(velocity), 1.5)), moves);
 }
 
 // How far what's behind the water is from its surface, along the line of sight.

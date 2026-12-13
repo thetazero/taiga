@@ -1,6 +1,6 @@
 //! How the player and animals bump into blocks. A body is a box; its position is the middle of its bottom.
 
-use crate::shape::{self, Part};
+use crate::shape::{self, Part, Steps};
 use crate::{Block, World};
 use glam::{IVec3, Vec3};
 
@@ -27,14 +27,14 @@ impl World {
     fn obstacles(&self, p: IVec3, sinks: u8) -> impl Iterator<Item = Part> {
         let block = self.at(p).unwrap_or_default();
         // Feet get through the snow on a step, or it'd be too high, unless it fills the cell.
-        let parts = match block.stairs() {
-            Some(way) if self.buried(p) < 8 => shape::stairs(way).map(Some),
-            _ if block.is_slab() && self.buried(p) < 8 => [Some(shape::slab(block)), None],
+        let parts = match self.steps(p) {
+            Some(steps) if self.buried(p) < 8 => steps.parts(),
+            _ if block.is_slab() && self.buried(p) < 8 => [Some(shape::slab(block)), None, None],
             _ => {
                 let height = self.standing_height_with(p, sinks);
                 let inset = self.inset(p).with_y(0.0);
                 let part = Part { min: inset, max: (1.0 - inset).with_y(height), capped: false };
-                [(height > 0.0).then_some(part), None]
+                [(height > 0.0).then_some(part), None, None]
             }
         };
         parts.into_iter().flatten().map(move |part| part.moved(p.as_vec3()))
@@ -42,8 +42,15 @@ impl World {
 
     /// Whether a point is over or in the slab or the lower step of the stairs in a cell.
     pub fn is_lower_step(&self, p: IVec3, at: Vec3) -> bool {
-        let block = self.at(p).unwrap_or_default();
-        block.is_low_slab() || block.stairs().is_some_and(|way| (at - p.as_vec3() - 0.5).dot(way.as_vec3()) < 0.0)
+        let is_low = |steps: Steps| !steps.stairs.upside_down && !steps.is_high(at - p.as_vec3());
+        self.at(p).is_some_and(Block::is_low_slab) || self.steps(p).is_some_and(is_low)
+    }
+
+    /// Whether a point is in the open half under an upper slab, or under stairs that are upside down.
+    pub(crate) fn is_under_step(&self, p: IVec3, at: Vec3) -> bool {
+        let is_open = |steps: Steps| steps.stairs.upside_down && !steps.is_high(at - p.as_vec3());
+        let is_under = self.at(p).is_some_and(Block::is_top_slab) || self.steps(p).is_some_and(is_open);
+        is_under && at.y < p.y as f32 + 0.5
     }
 }
 

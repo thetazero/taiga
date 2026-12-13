@@ -89,8 +89,10 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// How a client reaches its server. Once it's dropped, the server is done with it, and if it's here, altogether, after what
 /// it's still saving.
 pub(crate) struct Link {
-    /// None once it's dropped.
+    /// None once it's done with.
     to: Option<To>,
+    /// Whether the server is elsewhere, also once it's done with.
+    is_far: bool,
     /// What a server elsewhere is yet to be told: see `flush`.
     unsent: Vec<Request>,
     news: Receiver<News>,
@@ -107,12 +109,19 @@ impl Link {
     /// Join a friend's world. Also returns its seed, and how far around players it's loaded.
     pub fn join(address: &str, player: PlayerId) -> Result<(Self, u32, i32), String> {
         let Joined { seed, load_radius, requests, news, thread } = net::join(address, player)?;
-        let link = Self { to: Some(To::Far(requests)), unsent: Vec::new(), news, thread: Some(thread), is_lost: false };
+        let link = Self {
+            to: Some(To::Far(requests)),
+            is_far: true,
+            unsent: Vec::new(),
+            news,
+            thread: Some(thread),
+            is_lost: false,
+        };
         Ok((link, seed, load_radius))
     }
 
     pub fn is_far(&self) -> bool {
-        matches!(self.to, Some(To::Far(_)))
+        self.is_far
     }
 
     /// Whether a server elsewhere is gone, or can't be reached any more.
@@ -201,7 +210,7 @@ impl Link {
     pub fn new(is_far: bool) -> (Self, Receiver<Vec<Request>>, Receiver<Heard>, Sender<News>) {
         let ((requests, asked), (here, heard), (told, news)) = (channel(), channel(), channel());
         let to = if is_far { To::Far(requests) } else { To::Here(here) };
-        (Self { to: Some(to), unsent: Vec::new(), news, thread: None, is_lost: false }, asked, heard, told)
+        (Self { to: Some(to), is_far, unsent: Vec::new(), news, thread: None, is_lost: false }, asked, heard, told)
     }
 }
 
@@ -240,8 +249,14 @@ pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<
         }
     };
     let thread = spawn(run)?;
-    let mut link =
-        Link { to: Some(To::Here(requests)), unsent: Vec::new(), news, thread: Some(thread), is_lost: false };
+    let mut link = Link {
+        to: Some(To::Here(requests)),
+        is_far: false,
+        unsent: Vec::new(),
+        news,
+        thread: Some(thread),
+        is_lost: false,
+    };
     match opening.recv() {
         Ok(seed) => Ok((link, seed?)),
         Err(_) => link.fail(),

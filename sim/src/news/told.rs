@@ -62,7 +62,7 @@ struct Known {
     blocks: Blocks,
     buried: Layers,
     fills: Layers,
-    /// Its notches, and what's stripped in it.
+    /// What's stripped in it.
     rest: Vec<u8>,
 }
 
@@ -142,13 +142,13 @@ fn change_layers(was: Layers, pos: ChunkPos, changed: Vec<(usize, u8)>, is_some:
 
 impl ChunkNews {
     fn write(&self, out: &mut Out, known: &mut NewsKnown) {
-        let Self { pos, blocks, snowed, buried, fills, notches, stripped } = self;
+        let Self { pos, blocks, snowed, buried, fills, stripped } = self;
         let before = known.before(*pos);
         let packed = pack(blocks, &[]);
         let last = known.chunks.remove(pos);
         let (was_buried, was_fills, was_rest) =
             last.map_or_else(Default::default, |known| (known.buried, known.fills, known.rest));
-        let rest = if notches.is_empty() && stripped.is_empty() { Vec::new() } else { to_bytes(&(notches, stripped)) };
+        let rest = if stripped.is_empty() { Vec::new() } else { to_bytes(stripped) };
         let is = [
             (IS_SNOWED, *snowed),
             (IS_WHOLE, before.is_none()),
@@ -214,11 +214,11 @@ impl ChunkNews {
         let buried = change_layers(buried, pos, from.cells(COLUMN)?, is(HAS_BURIED))?;
         let fills = change_layers(fills, pos, from.cells(COLUMN)?, is(HAS_FILLS))?;
         let rest = if is(HAS_REST) { from.bytes()?.to_vec() } else { rest };
-        let (notches, stripped) = if rest.is_empty() { Default::default() } else { In(&rest).get()? };
+        let stripped = if rest.is_empty() { Default::default() } else { In(&rest).get()? };
         let shared =
             Known { blocks: Blocks::Shared(blocks.clone()), buried: buried.clone(), fills: fills.clone(), rest };
         known.chunks.insert(pos, shared);
-        Some(Self { pos, blocks, snowed: is(IS_SNOWED), buried, fills, notches, stripped })
+        Some(Self { pos, blocks, snowed: is(IS_SNOWED), buried, fills, stripped })
     }
 }
 
@@ -419,6 +419,15 @@ mod tests {
             most = most.max(real.iter().filter(|s| s.velocity.length() > 0.1).count());
         }
         assert!(most > 3, "{most} columns flow");
+    }
+
+    #[test]
+    fn logs_of_beavers_are_seen_elsewhere_too() {
+        let mut beaver = Animal::at(crate::animals::Kind::Beaver, glam::Vec3::ZERO);
+        for log in [None, Some(Block::BirchLog), Some(Block::ThinLarchLog), None] {
+            beaver.carries = log;
+            assert_eq!(Animal::of_row(&beaver.row()).unwrap().carries, log);
+        }
     }
 
     #[test]

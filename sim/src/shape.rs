@@ -1,6 +1,6 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
-use crate::block::{Bed, Torch};
+use crate::block::{Bed, Stairs, Torch};
 use crate::noise::place_hash01;
 use crate::{Block, World};
 use glam::{IVec3, Mat3, Vec3};
@@ -63,6 +63,11 @@ impl World {
         in_snow(parts, self.buried(p)).into_iter().map(|part| part.moved(p.as_vec3())).collect()
     }
 
+    /// The shape of the stairs in a cell, if there are any.
+    pub(crate) fn steps(&self, p: IVec3) -> Option<Steps> {
+        Some(Steps::new(self.at(p)?.stairs()?, |to| self.at(p + to).unwrap_or(Block::Air)))
+    }
+
     /// What can be pointed at, which is also what's between some of the parts.
     pub(crate) fn aimed_at(&self, p: IVec3) -> Vec<Part> {
         let shape = self.shape(p);
@@ -103,7 +108,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_brick_wall() => brick_wall(next),
         Block::Gate | Block::OpenGate => gate(block == Block::OpenGate, next),
         Block::Rack => rack(next),
-        _ if block.is_stairs() => block.stairs().into_iter().flat_map(stairs).collect(),
+        _ if let Some(stairs) = block.stairs() => Steps::new(stairs, next).parts().into_iter().flatten().collect(),
         _ if block.is_slab() => vec![slab(block)],
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         Block::Stump => stump(),
@@ -131,11 +136,76 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
     }
 }
 
-/// The lower and the upper step of stairs that go up that way.
-pub fn stairs(way: IVec3) -> [Part; 2] {
-    let way = way.as_vec3() / 2.0;
-    let upper = Part::new(Vec3::Y * 0.5 + way.max(Vec3::ZERO), Vec3::ONE + way.min(Vec3::ZERO));
-    [Part::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)), Part { capped: true, ..upper }]
+/// The shape of stairs: half of them is whole, and the other half only where they're as high as a block. They turn a
+/// corner with those of any material that they meet, the same way up.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Steps {
+    pub stairs: Stairs,
+    pub corner: Option<Corner>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Corner {
+    /// Which way those go up that they meet.
+    pub side: IVec3,
+    /// Whether they're high on both sides, rather than only where those meet.
+    pub inner: bool,
+}
+
+impl Steps {
+    /// `next` is the block that's some way from them.
+    pub fn new(stairs: Stairs, next: impl Fn(IVec3) -> Block) -> Self {
+        let meets = |to: IVec3, inner: bool| {
+            let there = |to| next(to).stairs();
+            let side = there(to).filter(|s| s.upside_down == stairs.upside_down)?.way;
+            // Not where they just go on, past the end of others.
+            let goes_on = there(if inner { side } else { -side }) == Some(stairs);
+            (side.dot(stairs.way) == 0 && !goes_on).then_some(Corner { side, inner })
+        };
+        Self { stairs, corner: meets(stairs.way, false).or_else(|| meets(-stairs.way, true)) }
+    }
+
+    /// Those that are high where these are low.
+    fn opposite(self) -> Self {
+        Self {
+            stairs: Stairs { way: -self.stairs.way, ..self.stairs },
+            corner: self.corner.map(|c| Corner { side: -c.side, inner: !c.inner }),
+        }
+    }
+
+    /// Where they're as high as a block, seen from above.
+    fn high(self) -> [Option<Part>; 2] {
+        // The part of a cell that's that way from its middle.
+        let towards = |way: IVec3| {
+            let half = way.as_vec3() / 2.0;
+            Part::new(half.max(Vec3::ZERO), Vec3::ONE + half.min(Vec3::ZERO))
+        };
+        let way = self.stairs.way;
+        match self.corner {
+            None => [Some(towards(way)), None],
+            Some(Corner { side, inner: false }) => [Some(towards(way + side)), None],
+            Some(Corner { side, inner: true }) => [Some(towards(way)), Some(towards(side - way))],
+        }
+    }
+
+    /// Whether they're as high as a block at a point in their cell.
+    pub(crate) fn is_high(self, at: Vec3) -> bool {
+        let within = |part: Part| at.x >= part.min.x && at.x < part.max.x && at.z >= part.min.z && at.z < part.max.z;
+        self.high().into_iter().flatten().any(within)
+    }
+
+    pub fn parts(self) -> [Option<Part>; 3] {
+        let (whole, rest) = if self.stairs.upside_down { (0.5, 0.0) } else { (0.0, 0.5) };
+        let half = |part: Part, bottom: f32| Part::new(part.min.with_y(bottom), part.max.with_y(bottom + 0.5));
+        let capped = !self.stairs.upside_down;
+        let [a, b] = self.high().map(|high| high.map(|part| Part { capped, ..half(part, rest) }));
+        [Some(half(Part::CELL, whole)), a, b]
+    }
+
+    /// What's left open of the cell.
+    pub fn open(self) -> impl Iterator<Item = Part> {
+        self.opposite().parts().into_iter().skip(1).flatten().map(|part| Part { capped: false, ..part })
+    }
 }
 
 /// The half of its cell that a slab fills.

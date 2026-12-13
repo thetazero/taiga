@@ -3,7 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
-use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, RECIPES, Sim};
+use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, Need, RECIPES, Sim};
 
 const RADIUS: i32 = 4;
 const DIG: Input = Input { dig: true, ..IDLE };
@@ -86,7 +86,7 @@ fn recipe(item: Item) -> &'static taiga_sim::item::Recipe {
 fn stone_and_gravel_break_into_rocks_for_good() {
     for (block, rocks) in [(Block::Stone, 4), (Block::Gravel, 1)] {
         let block = Item::Block(block);
-        let recipe = RECIPES.iter().find(|r| r.makes.0 == Item::Rock && r.needs == [(block, 1)]).unwrap();
+        let recipe = RECIPES.iter().find(|r| r.makes.0 == Item::Rock && r.needs == [(Need::One(block), 1)]).unwrap();
         let mut inventory = Inventory::default();
         inventory.add(block, 1);
         assert!(inventory.craft(recipe));
@@ -301,6 +301,54 @@ fn dead_grass_gives_a_little_fiber() {
     fetch(&mut sim);
     let fiber = sim.inventory.count(Item::Fiber);
     assert!((3..40).contains(&fiber), "{fiber}");
+}
+
+/// What ten of a plant give, each in its own place.
+fn ten_give(sim: &mut Sim, middle: IVec3, block: Block) -> Inventory {
+    (sim.inventory, sim.drops) = Default::default();
+    for (x, z) in (1..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        let p = middle + IVec3::new(x, 0, z);
+        sim.world.set(p, block);
+        look_into(sim, p);
+        run(sim, 10, &DIG);
+        assert_eq!(sim.world.at(p), Some(Block::Air), "{block:?}");
+        run(sim, 1, &IDLE);
+    }
+    fetch(sim);
+    std::mem::take(&mut sim.inventory)
+}
+
+#[test]
+fn many_plants_give_fiber() {
+    let mut sim = start();
+    let middle = flat(&mut sim);
+    for (block, least, most) in [
+        (Block::TallGrass1, 0, 0),
+        (Block::TallGrass2, 1, 9),
+        (Block::TallGrass3, 10, 10),
+        (Block::Fireweed, 10, 10),
+        (Block::Sedge, 10, 10),
+        (Block::Shrub, 1, 9),
+        (Block::WildFlax, 20, 20),
+        (Block::RipeBarley, 20, 20),
+        (Block::Mushroom, 0, 0),
+    ] {
+        let fiber = ten_give(&mut sim, middle, block).count(Item::Fiber);
+        assert!((least..=most).contains(&fiber), "{block:?} {fiber}");
+    }
+}
+
+#[test]
+fn wild_crops_give_their_seeds() {
+    let mut sim = start();
+    let middle = flat(&mut sim);
+    for (block, seeds) in [
+        (Block::WildTurnip, Item::TurnipSeeds),
+        (Block::WildCabbage, Item::CabbageSeeds),
+        (Block::WildFlax, Item::FlaxSeeds),
+    ] {
+        assert_eq!(ten_give(&mut sim, middle, block).count(seeds), 10, "{block:?}");
+    }
 }
 
 /// The first night, without a hatchet.

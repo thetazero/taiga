@@ -134,6 +134,8 @@ const CONTROLS_ROW: f32 = 14.0;
 const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many worlds are shown at once.
 const MAX_WORLDS: usize = 8;
+/// How many buttons the main menu has.
+const MAIN: usize = 6;
 /// Which button creates a new world, and which joins one elsewhere, after those that are listed.
 const CREATE: usize = 3;
 const JOIN: usize = 1;
@@ -456,6 +458,9 @@ impl Menu {
             Page::New => left - 6.0,
             // Below those.
             Page::Controls { .. } => (left + CONTROLS_HEIGHT) / 2.0 + 20.0,
+            // As high as the main menu. Or its last button would be about where the one that goes there is, and clicking
+            // that twice would quit.
+            Page::Paused => (size.y - MAIN as f32 * ROW) / 2.0 + 20.0,
             _ => left / 2.0 + 20.0,
         };
         let corner = Vec2::new((size.x - WIDTH) / 2.0, top).round();
@@ -752,6 +757,22 @@ mod tests {
         assert!(has(&menu, Action::Opened) && !has(&menu, Action::Open));
         (menu.opened, menu.is_guest) = (None, true);
         assert!(!has(&menu, Action::Open) && has(&menu, Action::Leave));
+    }
+
+    #[test]
+    fn leaving_with_a_double_click_does_not_quit() {
+        for window in [(1280, 720), (1280, 800), (1920, 1080), (560, 400)] {
+            for is_guest in [false, true] {
+                let mut paused = Menu { is_guest, ..Menu::new(Page::Paused, Settings::default()) };
+                let mut main = Menu::new(Page::Main, Settings::default());
+                for y in 0..window.1 {
+                    let at = Vec2::new(window.0 as f32 / 2.0, y as f32);
+                    if paused.point(at, window) && paused.selected() == Action::Leave {
+                        assert!(!main.point(at, window) || main.selected() != Action::Quit, "at {at} of {window:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
