@@ -4,11 +4,11 @@
 use crate::animals::{Animal, Kind};
 use crate::client::Client;
 use crate::hash::HashMap;
-use crate::net::{Reader, Writer};
+use crate::net::{Message, Reader, Writer};
 use crate::news::{News, Question};
 use crate::server::{Heard, Link, Request, Server};
 use crate::{Block, DAY, Input, LOAD_RADIUS, PlayerId, Sim, climate};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec3};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -55,28 +55,31 @@ impl Read for Wire {
 }
 
 /// One way: what's sent is turned into bytes and back, as over the network.
-struct Way {
+struct Way<T: Message> {
     wire: Wire,
     from: Writer<Wire>,
     to: Reader<Wire>,
-    /// Bytes, with and without headers.
+    /// What each side knows of what was told.
+    known: [T::Told; 2],
     bytes: usize,
     packets: usize,
 }
 
-impl Way {
+impl<T: Message> Way<T> {
     fn new() -> Self {
         let wire = Wire::default();
         let (from, to) = (Writer::new(wire.clone()).unwrap(), Reader::new(wire.clone(), 1 << 28).unwrap());
-        Self { wire, from, to, bytes: 0, packets: 0 }
+        Self { wire, from, to, known: [T::Told::default(), T::Told::default()], bytes: 0, packets: 0 }
     }
 
-    fn pass<T: serde::Serialize + serde::de::DeserializeOwned>(&mut self, message: &T) -> (T, usize) {
-        self.from.send(message).unwrap();
+    /// Also returns how many bytes it took, and what they were before they were compressed.
+    fn pass(&mut self, message: &T) -> (T, usize, Vec<u8>) {
+        let bytes = message.write(&mut self.known[0]);
+        self.from.write(&bytes).unwrap();
         let size = self.wire.len();
         self.bytes += size;
         self.packets += size.div_ceil(PACKET);
-        (self.to.read().unwrap(), size)
+        (T::read(&self.to.read().unwrap(), &mut self.known[1]).unwrap(), size, bytes)
     }
 }
 
@@ -93,12 +96,12 @@ struct Part {
 struct Guest {
     server: Server,
     client: Client,
-    asked: Receiver<Request>,
+    asked: Receiver<Vec<Request>>,
     told: Receiver<News>,
     news: Sender<News>,
     _here: Receiver<Heard>,
-    up: Way,
-    down: Way,
+    up: Way<Vec<Request>>,
+    down: Way<News>,
     parts: HashMap<&'static str, Part>,
     /// The most in a second.
     seconds: Vec<usize>,
@@ -124,9 +127,8 @@ impl Guest {
         server.hear(Heard::Joined { client: 1, player: GUEST, news: telling });
         let (link, asked, _here, news) = Link::new(true);
         let mut down = Way::new();
-        let first = told.recv().unwrap();
-        let parts = first.parts();
-        news.send(down.pass(&first).0).unwrap();
+        let (first, _, bytes) = down.pass(&told.recv().unwrap());
+        news.send(first).unwrap();
         let client = Client::of(link, world.0, world.1).unwrap();
         let mut guest = Self {
             server,
@@ -146,20 +148,23 @@ impl Guest {
             busy_until: 0.0,
             coding: Duration::ZERO,
         };
-        guest.add_parts(parts);
+        guest.add_parts(&bytes);
         guest
     }
 
-    fn add_parts(&mut self, parts: Vec<(&'static str, Vec<u8>)>) {
-        for (name, bytes) in parts {
+    /// Of the last news, which was this.
+    fn add_parts(&mut self, bytes: &[u8]) {
+        let mut from = 0;
+        for &(name, to) in &self.down.known[0].parts {
             let part = self.parts.entry(name).or_insert_with(|| {
                 let wire = Wire::default();
                 Part { to: Writer::new(wire.clone()).unwrap(), wire, bytes: 0, raw: 0 }
             });
-            part.raw += bytes.len();
-            part.to.write(&bytes).unwrap();
+            part.raw += to - from;
+            part.to.write(&bytes[from..to]).unwrap();
             part.bytes += part.wire.len();
             part.wire.0.lock().unwrap().clear();
+            from = to;
         }
     }
 
@@ -171,10 +176,10 @@ impl Guest {
         let now = self.ticks as f64 / RATE as f64;
         self.server.tick();
         for news in self.told.try_iter().collect::<Vec<_>>() {
-            self.add_parts(news.parts());
             let begun = Instant::now();
-            let (news, size) = self.down.pass(&news);
+            let (news, size, bytes) = self.down.pass(&news);
             self.coding += begun.elapsed();
+            self.add_parts(&bytes);
             self.busy_until = self.busy_until.max(now) + size as f64 / self.speed;
             self.on_way.push_back((self.busy_until, news));
             let second = self.ticks / RATE;
@@ -192,9 +197,10 @@ impl Guest {
         }
         self.client.answers();
         self.client.frame(self.input, false, 1.0 / RATE as f32, |_| ());
-        for request in self.asked.try_iter() {
-            let request = self.up.pass(&request).0;
-            self.server.hear(Heard::Said(1, request));
+        for requests in self.asked.try_iter() {
+            for request in self.up.pass(&requests).0 {
+                self.server.hear(Heard::Said(1, request));
+            }
         }
         self.ticks += 1;
     }
@@ -205,9 +211,8 @@ impl Guest {
 
     /// Count from now on.
     fn count(&mut self) {
-        for way in [&mut self.up, &mut self.down] {
-            (way.bytes, way.packets) = (0, 0);
-        }
+        (self.up.bytes, self.up.packets) = (0, 0);
+        (self.down.bytes, self.down.packets) = (0, 0);
         self.parts.values_mut().for_each(|part| (part.bytes, part.raw) = (0, 0));
         self.seconds.clear();
         self.ticks = 0;
@@ -220,13 +225,14 @@ impl Guest {
         let kb = |bytes: usize| bytes as f64 / 1000.0;
         let most = self.seconds.iter().copied().max().unwrap_or(0);
         println!("\n{what}, {seconds:.0} s:");
-        for (name, way) in [("down", &self.down), ("up", &self.up)] {
-            let headers = way.packets * HEADERS;
+        for (name, bytes, packets) in
+            [("down", self.down.bytes, self.down.packets), ("up", self.up.bytes, self.up.packets)]
+        {
             println!(
                 "  {name:<4} {:>8.1} kB, {:>6.2} kB/s, and {:>5.2} kB/s of headers",
-                kb(way.bytes),
-                kb(way.bytes) / seconds,
-                kb(headers) / seconds
+                kb(bytes),
+                kb(bytes) / seconds,
+                kb(packets * HEADERS) / seconds
             );
         }
         println!("  most in a second: {:.1} kB; {:.2} ms of coding a tick", kb(most), {
@@ -345,12 +351,6 @@ fn bandwidth_of_busy_places() {
                 guest.sim().animals.all.push(Animal::at(kinds[n as usize % kinds.len()], pos));
             }
         }
-        if is(1) {
-            for n in 0..6 {
-                let at = guest.top(n * 4 - 12, 14) + IVec3::Y * 3;
-                guest.sim().world.set(at, Block::Spring);
-            }
-        }
         if is(2) {
             for n in 0..6 {
                 let at = guest.top(n * 3 - 9, -6) + IVec3::Y;
@@ -360,10 +360,17 @@ fn bandwidth_of_busy_places() {
                 guest.sim().world.set(at, Block::Torch);
             }
         }
-        guest.play(5.0);
-        guest.count();
-        guest.input = Input { walk: Vec2::ZERO, ..Input::default() };
-        guest.play(30.0);
+        let from: Vec<_> = (0..6).map(|n| guest.top(n * 4 - 12, 14) + IVec3::Y * 3).collect();
+        for second in 0..35 {
+            if second == 5 {
+                guest.count();
+            }
+            // More and more of it, as out of springs.
+            if is(1) {
+                from.iter().for_each(|&p| guest.sim().world.set(p, Block::Water));
+            }
+            guest.play(1.0);
+        }
         guest.report(&format!("A place with {what}"));
     }
 }

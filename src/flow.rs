@@ -3,12 +3,9 @@
 use std::time::{Duration, Instant};
 use taiga_sim::Sim;
 use taiga_sim::news::{Answer, Question};
-use taiga_sim::water::{Flowing, Surface};
+use taiga_sim::water::{FASTEST, Flowing, STEPS, Surface};
 
-/// How many blocks of water around the player are seen to flow, along x and z. The shader knows this too.
-pub const SIZE: usize = 256;
-/// Speeds up to this are told apart, in blocks per second. The shader knows this too.
-const FASTEST: f32 = 4.0;
+pub use taiga_sim::water::SHOWN as SIZE;
 /// How often it's looked at again.
 const EVERY: Duration = Duration::from_millis(100);
 /// How far away what's looked at is told, in blocks.
@@ -62,8 +59,8 @@ impl Flow {
 /// For each column, which repeat: how fast water goes along x and z, how white it is, and the y of the topmost block of
 /// it, whose highest bit is next to how white it is.
 fn columns(surfaces: &[Surface]) -> Vec<[u8; 4]> {
-    let white = |v: f32| (v.clamp(0.0, 1.0) * 127.0).round() as u8;
-    let speed = |v: f32| (v / FASTEST * 127.0).round().clamp(-127.0, 127.0) as i32 + 128;
+    let white = |v: f32| (v.clamp(0.0, 1.0) * STEPS).round() as u8;
+    let speed = |v: f32| (v / FASTEST * STEPS).round().clamp(-STEPS, STEPS) as i32 + 128;
     let mut columns = vec![[128, 128, 0, 0]; SIZE * SIZE];
     for s in surfaces {
         let within = |v: i32| v.rem_euclid(SIZE as i32) as usize;
