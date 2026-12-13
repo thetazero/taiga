@@ -208,6 +208,11 @@ struct ChunkNews {
 }
 
 impl World {
+    /// Have the land be as a server told, as soon as it isn't in use.
+    pub(crate) fn learn_land(&mut self) {
+        self.land.learn(&mut self.land_news);
+    }
+
     fn tell_chunk(&self, pos: ChunkPos) -> Option<ChunkNews> {
         Some(ChunkNews {
             pos,
@@ -464,7 +469,8 @@ impl News {
 
     /// Bring a client's `seen` up to date.
     pub(crate) fn learn(self, seen: &mut Sim) {
-        seen.world.land.learn(self.land);
+        seen.world.land_news.add(self.land);
+        seen.world.learn_land();
         for pos in self.unloaded {
             seen.world.forget_chunk(pos);
         }

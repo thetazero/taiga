@@ -324,7 +324,7 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
 }
 
 /// The light in one chunk: daylight and firelight, 0 to 15, in a byte.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ChunkLight {
     height: i32,
     levels: Vec<u8>,

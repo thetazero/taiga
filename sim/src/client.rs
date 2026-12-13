@@ -264,6 +264,8 @@ impl Client {
             self.learn(news);
             hear(&self.seen);
         }
+        // What couldn't be learned with the news.
+        self.seen.sim.world.learn_land();
         let stands = paused && self.can_pause();
         // What else there is to say goes with the next step, which is soon.
         let mut waits = false;

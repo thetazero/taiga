@@ -46,6 +46,7 @@ mod stress;
 mod textures;
 mod thermal;
 mod walker;
+mod workers;
 
 const SEED: u32 = 1;
 
