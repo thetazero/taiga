@@ -4,13 +4,13 @@
 use crate::hud::Screen;
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
-use crate::{LOAD_RADIUS, SEED, hud, screenshot};
+use crate::{SEED, hud, screenshot};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use taiga_sim::server::Start;
 use taiga_sim::worlds::{self, Saver};
-use taiga_sim::{Action, Client, DAY, Input, Sim};
+use taiga_sim::{Action, Client, DAY, Input, LOAD_RADIUS, OWNER, Sim};
 
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// How many frames can be on their way to the screen.
@@ -87,7 +87,7 @@ pub fn run(options: &Options) {
     let file = std::env::temp_dir().join(format!("taiga-bench-{}.taiga", std::process::id()));
     prepare(options, &file);
     let opened = Instant::now();
-    let mut client = Client::start(Start::Load(file.clone()), LOAD_RADIUS).expect("couldn't start the world");
+    let mut client = Client::start(Start::Load(file.clone()), LOAD_RADIUS, OWNER).expect("couldn't start the world");
     let (adapter, device, queue) = open_gpu(&wgpu::Instance::default(), None);
     let (width, height) = options.size;
     let mut renderer = Renderer::new(device.clone(), queue, &client.world.land, screenshot::FORMAT, width, height);

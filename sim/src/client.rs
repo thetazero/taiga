@@ -213,13 +213,14 @@ impl Deref for Client {
 }
 
 impl Client {
-    /// Have a server run a world here, and play it. Waits until it's there.
-    pub fn start(start: Start, load_radius: i32) -> Result<Self, String> {
-        let (link, seed) = server::start(start, load_radius)?;
+    /// Have a server run a world here, and play it. Waits until it's there. `player` is who to be there, so that
+    /// they find their things again, wherever the world is run.
+    pub fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<Self, String> {
+        let (link, seed) = server::start(start, load_radius, player)?;
         Self::of(link, seed, load_radius)
     }
 
-    /// Play a friend's world, by the address that they let friends in at. Waits until it's there, or it's clear that it
+    /// Play a world that's elsewhere, by its address: a friend's that's open, or one on a separate server. Waits until it's there, or it's clear that it
     /// isn't. `player` is who to be there, so that they find their things again.
     pub fn join(address: &str, player: PlayerId) -> Result<Self, String> {
         let (link, seed, load_radius) = Link::join(address, player)?;
@@ -263,7 +264,7 @@ impl Client {
             self.learn(news);
             hear(&self.seen);
         }
-        let stands = paused && self.seen.is_alone();
+        let stands = paused && self.can_pause();
         if !stands {
             let input = if paused { Input::default() } else { input };
             let most = if self.link.is_far() { MAX_AHEAD_FAR } else { MAX_AHEAD };
@@ -288,12 +289,17 @@ impl Client {
         self.link.is_lost() && self.waiting.is_empty()
     }
 
-    /// Whether it's a friend's world.
+    /// Whether the world is elsewhere.
     pub fn is_guest(&self) -> bool {
         self.link.is_far()
     }
 
-    /// Let friends join. Where they can, or why not, is in `opened` after some later frame.
+    /// Whether time stands still while they've paused: if nobody else is there, and not on a separate server.
+    pub fn can_pause(&self) -> bool {
+        self.seen.is_alone() && !self.is_guest()
+    }
+
+    /// Let others on the network join. Where they can, or why not, is in `opened` after some later frame.
     pub fn open(&mut self) {
         self.link.send(Request::Open);
     }
@@ -375,8 +381,9 @@ impl Client {
 mod tests {
     use super::*;
     use crate::news::Teller;
+    use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
-    use crate::{Block, ChunkPos, Item, Move, climate, made};
+    use crate::{Block, ChunkPos, Item, Move, UNNAMED, climate, made};
     use std::sync::mpsc::{Receiver, Sender, channel};
 
     /// A server and a client with nothing between them, and one that's told everything in bytes.
@@ -619,7 +626,7 @@ mod tests {
     fn a_world_is_played_saved_and_loaded_through_its_server() {
         let folder = std::env::temp_dir().join(format!("taiga-server-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let mut client = Client::start(Start::New(file.clone(), 1), 2).unwrap();
+        let mut client = Client::start(Start::New(file.clone(), 1), 2, UNNAMED).unwrap();
         let start = client.time;
         client.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
         play(&mut client, Input::default(), false, |client| client.time > start + 0.5);
@@ -635,21 +642,21 @@ mod tests {
         assert_eq!(client.time, time);
 
         client.finish_saving().unwrap();
-        assert!(Client::start(Start::Load(file.clone()), 2).is_err());
+        assert!(Client::start(Start::Load(file.clone()), 2, UNNAMED).is_err());
         client.leave().unwrap();
         // The menu still shows the one that was left.
-        let loaded = Client::start(Start::Load(file.clone()), 2).unwrap();
+        let loaded = Client::start(Start::Load(file.clone()), 2, UNNAMED).unwrap();
         play(&mut client, Input::default(), true, |_| true);
         drop(client);
         assert!(loaded.time >= time && loaded.waypoints == [Waypoint::new(IVec2::new(3, 4))]);
         drop(loaded);
-        assert!(Client::start(Start::Load(folder.join("none.txt")), 2).is_err());
+        assert!(Client::start(Start::Load(folder.join("none.txt")), 2, UNNAMED).is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
     fn the_world_waits_for_a_client_that_stalls() {
-        let mut client = Client::start(Start::Unsaved(1), 1).unwrap();
+        let mut client = Client::start(Start::Unsaved(1), 1, UNNAMED).unwrap();
         client.link.send(Request::Frame { paused: false, seen: 1 });
         for _ in 0..MAX_BEHIND {
             let news = client.link.wait().unwrap();
@@ -1209,7 +1216,9 @@ mod tests {
     fn friends_join_over_the_network_and_find_their_things_again() {
         let folder = std::env::temp_dir().join(format!("taiga-friends-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let mut host = Client::start(Start::New(file.clone(), 1), 2).unwrap();
+        let mut host = Client::start(Start::New(file.clone(), 1), 2, UNNAMED).unwrap();
+        // It's closed until then.
+        assert!(Client::join("127.0.0.1", PlayerId(11)).is_err());
         host.open();
         play(&mut host, Input::default(), false, |host| host.opened().is_some());
         host.opened().unwrap().clone().unwrap();
@@ -1249,12 +1258,99 @@ mod tests {
         let at = a.player.pos;
         drop((host, a, b));
         assert!(Client::join("127.0.0.1", PlayerId(11)).is_err());
-        let mut host = Client::start(Start::Load(file), 2).unwrap();
+        let mut host = Client::start(Start::Load(file), 2, UNNAMED).unwrap();
         host.open();
         play(&mut [&mut host], Input::default(), &|all| all[0].opened().is_some());
         let a = friend(11);
         assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1, "{} from {at}", a.player.pos);
         drop((host, a));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_server_runs_a_world_without_a_game() {
+        let folder = std::env::temp_dir().join(format!("taiga-host-{}", std::process::id()));
+        let file = crate::worlds::unused(&folder);
+        let (me, friend) = (PlayerId(21), PlayerId(22));
+        // It was played alone before.
+        let mut alone = Client::start(Start::New(file.clone(), 1), 2, me).unwrap();
+        alone.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
+        alone.leave().unwrap();
+        drop(alone);
+
+        let serve = || {
+            // Not the usual port, which another test needs.
+            let host = Host::start(Start::Load(file.clone()), 2, 0).unwrap();
+            let port = host.address.rsplit_once(':').unwrap().1.to_string();
+            (host, format!("127.0.0.1:{port}"))
+        };
+        let play = |all: &mut [&mut Client], input: Input, until: &dyn Fn(&[&mut Client]) -> bool| {
+            for _ in 0..2000 {
+                all.iter_mut().for_each(|client| client.frame(input, false, TICK, |_| ()));
+                if until(all) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
+            }
+            panic!("it never happened");
+        };
+        let (host, address) = serve();
+        // Nobody else can open it meanwhile.
+        assert!(Client::start(Start::Load(file.clone()), 2, me).is_err());
+        let mut b = Client::join(&address, friend).unwrap();
+        assert!(b.waypoints.is_empty() && b.is_alone());
+        let mut a = Client::join(&address, me).unwrap();
+        assert_eq!(a.waypoints, [Waypoint::new(IVec2::new(3, 4))]);
+        play(&mut [&mut a, &mut b], Input::default(), &|all| all.iter().all(|c| c.others().count() == 1));
+        // The one who started the world goes, and the other stays.
+        let from = a.player.pos;
+        play(&mut [&mut a, &mut b], WALK, &|all| all[0].player.pos.distance(from) > 3.0);
+        let at = a.player.pos;
+        a.leave().unwrap();
+        drop(a);
+        play(&mut [&mut b], Input::default(), &|all| all[0].is_alone());
+        // Even if they pause.
+        let time = b.time;
+        assert!(!b.can_pause());
+        for _ in 0..60 {
+            b.frame(Input::default(), true, TICK, |_| ());
+            std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
+        }
+        assert!(b.time > time + 0.5);
+        b.act(Action::Move(Move::Select(4)));
+        let is_step = |(_, action): &(u64, Action)| matches!(action, Action::Step { .. });
+        play(&mut [&mut b], Input::default(), &|all| all[0].unheard.iter().all(is_step));
+        let a = Client::join(&address, me).unwrap();
+        assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
+
+        // Once nobody's there, no time goes by.
+        drop((a, b));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let a = Client::join(&address, me).unwrap();
+        let time = a.time;
+        drop(a);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let mut a = Client::join(&address, me).unwrap();
+        assert!(a.time < time + 1.0, "{} from {time}", a.time);
+
+        // It's stopped, with someone in it, and started again.
+        let stop = host.stopper();
+        stop();
+        host.wait().unwrap();
+        play(&mut [&mut a], Input::default(), &|all| all[0].is_lost());
+        drop(a);
+        let (host, address) = serve();
+        let (a, b) = (Client::join(&address, me).unwrap(), Client::join(&address, friend).unwrap());
+        assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1);
+        assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
+        host.stopper()();
+        host.wait().unwrap();
+        drop((a, b));
+
+        // Both find their things when they play it alone, too.
+        let b = Client::start(Start::Load(file.clone()), 2, friend).unwrap();
+        assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
+        drop(b);
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

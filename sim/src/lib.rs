@@ -79,6 +79,7 @@ pub mod torches;
 pub mod torus;
 mod trees;
 pub mod vitals;
+pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod wind;
@@ -109,7 +110,11 @@ pub use item::{
 pub use land::Land;
 pub use metal::{Metal, Tool};
 pub use player::{Input, Player};
-pub use players::{Crowd, OWNER, Person, PlayerId, Someone};
+/// How far around players the game loads the world, in chunks.
+pub const LOAD_RADIUS: i32 = 16;
+
+pub use net::PORT;
+pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};
 pub use sleds::Sled;
@@ -118,6 +123,7 @@ pub use sound::{Material, Noise, Sound};
 pub use store::Store;
 pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
+pub use walker::Walker;
 pub use waypoints::{Sign, Waypoint};
 pub use world::World;
 
@@ -147,6 +153,10 @@ pub struct Sim {
     pub world: World,
     /// Whose turn it is. What's their own is here: see `players`.
     pub id: PlayerId,
+    /// Whether nobody's here, so that it's only the turn of who left last. No time may go by then.
+    is_empty: bool,
+    /// Whether time goes by even if the only one here is dead, as on a separate server.
+    pub(crate) goes_on: bool,
     /// Everyone else who's here.
     pub(crate) others: Vec<Person>,
     /// Those who were here before, and may come back.
@@ -163,6 +173,8 @@ pub struct Sim {
     pub heat: Heat,
     pub hands: Hands,
     pub animals: Animals,
+    /// Frost walkers.
+    pub walkers: Vec<Walker>,
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: HashMap<IVec3, f32>,
@@ -256,7 +268,9 @@ impl Sim {
         let animals = Animals::new(world.land.clone());
         Self {
             world,
-            id: OWNER,
+            id: UNNAMED,
+            is_empty: false,
+            goes_on: false,
             others: Vec::new(),
             away: Vec::new(),
             player,
@@ -268,6 +282,7 @@ impl Sim {
             heat: Heat::default(),
             hands: Hands::default(),
             animals,
+            walkers: Vec::new(),
             fires: HashMap::default(),
             blown: HashMap::default(),
             torches: HashMap::default(),
@@ -329,8 +344,7 @@ impl Sim {
         self.noises.clear();
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
-        if self.is_alone() && !self.is_up() {
-            self.steps.clear();
+        if self.is_alone() && !self.is_up() && !self.goes_on {
             self.hold_still();
             self.world.stream(&self.centers());
             return;
@@ -375,6 +389,7 @@ impl Sim {
         });
         self.each(Self::tick_fishing);
         self.tick_animals();
+        self.tick_walkers();
         self.tick_bees();
         self.tick_structures();
         self.tick_drops();
@@ -498,6 +513,7 @@ impl Sim {
     pub fn hold_still(&mut self) {
         self.each(Self::lie_still);
         self.animals.hold_still();
+        self.walkers.iter_mut().for_each(Walker::hold_still);
         self.sleds.iter_mut().for_each(Sled::hold_still);
         self.boats.iter_mut().for_each(Boat::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
@@ -565,7 +581,7 @@ impl Sim {
         });
     }
 
-    /// What gives off heat, besides fires.
+    /// What gives off heat, besides fires, or takes it.
     fn warm(&self) -> impl Iterator<Item = Warm> {
         let players = self.those_up().flat_map(|p| {
             let head = p.player.head();
@@ -584,7 +600,8 @@ impl Sim {
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
             Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, in_burrow }
         });
-        players.chain(torches).chain(animals).filter(|w| w.heat > 0.0)
+        let walkers = self.walkers.iter().map(Walker::cold);
+        players.chain(torches).chain(animals).chain(walkers).filter(|w| w.heat != 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.

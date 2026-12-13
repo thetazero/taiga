@@ -70,22 +70,24 @@ jobs:
         env:
           # Otherwise it only starts where Visual C++'s libraries have been installed.
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
-        run: for target in $TARGETS; do cargo build --release --locked --target "$target"; done
+        run: for target in $TARGETS; do cargo build --release --locked --workspace --target "$target"; done
       - name: Pack
         run: |
           # The game saves in here, wherever it's started from, because there's a `saves` next to it.
           mkdir -p "$FOLDER/saves"
           case "$RUNNER_OS" in
             Windows)
-              cp target/x86_64-pc-windows-msvc/release/taiga.exe "$FOLDER"
+              cp target/x86_64-pc-windows-msvc/release/taiga{,-server}.exe "$FOLDER"
               7z a "$FOLDER.zip" "$FOLDER"
               ;;
             macOS)
-              lipo -create target/*-apple-darwin/release/taiga -output "$FOLDER/taiga"
+              for name in taiga taiga-server; do
+                lipo -create target/*-apple-darwin/release/$name -output "$FOLDER/$name"
+              done
               zip -r "$FOLDER.zip" "$FOLDER"
               ;;
             Linux)
-              cp target/x86_64-unknown-linux-gnu/release/taiga "$FOLDER"
+              cp target/x86_64-unknown-linux-gnu/release/taiga{,-server} "$FOLDER"
               tar -czf "$FOLDER.tar.gz" "$FOLDER"
               ;;
           esac
@@ -121,13 +123,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: |
-            Unpack it and start `taiga` in its folder. Worlds are saved in `saves`, next to it: to update, move that folder, `settings.txt` and `friends.txt` to the new version's.
+            Unpack it and start `taiga` in its folder. Worlds are saved in `saves`, next to it: to update, move that folder, `settings.txt` and `player.txt` to the new version's.
 
             - **Windows:** if it says that it protected your PC, choose “More info”, then “Run anyway”.
             - **Mac:** it won't open at first, as Apple hasn't checked it. Try once, then choose “Open Anyway” in System Settings → Privacy & Security.
             - **Linux:** for x86-64, and as new as Ubuntu 24.04.
 
-            To play together, everyone needs the same version.
+            To play together, everyone needs the same version. `taiga-server` runs a world without the game: see [how](https://github.com/thetazero/taiga#run-a-server).
         run: |
           ls -l downloads
           test "$(ls downloads | wc -l)" = 3

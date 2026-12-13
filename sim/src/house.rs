@@ -640,6 +640,7 @@ impl House {
         let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
         (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
         sim.world.warm_age = old.world.warm_age;
+        sim.id = old.id;
         (sim.winters, sim.won, sim.death) = (old.winters, old.won, old.death);
         sim.vitals = old.vitals;
         self.put(old, &mut sim, spot);

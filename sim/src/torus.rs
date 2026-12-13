@@ -282,6 +282,11 @@ impl Sim {
             let by = animal.pos.moved(window) - animal.pos;
             (animal.pos, animal.previous_pos) = (animal.pos + by, animal.previous_pos + by);
         }
+        for walker in &mut self.walkers {
+            let by = walker.pos.moved(window) - walker.pos;
+            (walker.pos, walker.previous_pos) = (walker.pos + by, walker.previous_pos + by);
+            walker.forget_way();
+        }
         for burrow in &mut self.animals.burrows {
             let Some(first) = burrow.way.first().copied().or_else(|| burrow.dug.first().map(|d| d.0)) else { continue };
             window.move_together(first, &mut burrow.way);
@@ -409,6 +414,7 @@ mod tests {
         sim.waypoints.push(Waypoint::new(IVec2::new(p.x, p.z)));
         sim.deaths.push(IVec2::new(p.x, p.z));
         sim.sleds.push(crate::Sled::at(p.as_vec3(), 0.0));
+        sim.walkers.push(crate::Walker { formed: 1.0, ..crate::Walker::at(p.as_vec3()) });
         sim.world.courses.alter(IVec2::new(p.x, p.z), sim.time);
         sim
     }
@@ -431,7 +437,7 @@ mod tests {
             kinds.dedup();
             kinds
         };
-        for kind in ["areas", "roamers", "chunk", "fires", "waypoints", "deaths", "sleds", "altered"] {
+        for kind in ["areas", "roamers", "chunk", "fires", "waypoints", "deaths", "sleds", "walkers", "altered"] {
             assert!(kinds(&sim).contains(&kind.to_string()), "{kind}");
         }
         let before = lines(&sim);
@@ -451,7 +457,7 @@ mod tests {
             assert!(sim.bed.is_some_and(|b| b.as_vec3().distance(p) < 50.0));
             assert!(sim.sleds[0].pos.distance(p) < 50.0 && sim.fires.keys().all(|f| f.as_vec3().distance(p) < 50.0));
             let far: Vec<_> = lines(&sim).into_iter().filter(|l| before.contains(l)).collect();
-            for kind in ["areas", "waypoints", "deaths", "sleds", "fires", "altered", "burrows"] {
+            for kind in ["areas", "waypoints", "deaths", "sleds", "walkers", "fires", "altered", "burrows"] {
                 assert!(!far.iter().any(|l| l.split(' ').next() == Some(kind)), "{kind} stayed: {far:?}");
             }
             moved(&mut sim, -by);

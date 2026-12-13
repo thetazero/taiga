@@ -594,7 +594,8 @@ impl Sim {
         let players = self.everyone().map(|p| p.player.pos).collect::<Vec<_>>().into_iter();
         let animals = self.animals.all.iter().map(|a| a.pos);
         self.world.bodies.clear();
-        self.world.bodies.extend(players.chain(animals).chain(self.sleds.iter().map(|s| s.pos)));
+        let walkers = self.walkers.iter().map(|w| w.pos);
+        self.world.bodies.extend(players.chain(animals).chain(walkers).chain(self.sleds.iter().map(|s| s.pos)));
         self.world.tend_some();
     }
 

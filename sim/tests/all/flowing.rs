@@ -8,7 +8,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
 use taiga_sim::boats::{Dragged, Fitting, Hull, Section};
 use taiga_sim::made::river_x;
-use taiga_sim::{Animal, Block, Boat, DAY, Input, Item, OWNER, Sim};
+use taiga_sim::{Animal, Block, Boat, DAY, Input, Item, Sim, UNNAMED};
 
 /// By the river, on a day.
 fn by_river(day: f64) -> Sim {
@@ -186,7 +186,7 @@ fn launch(sim: &mut Sim, x: i32, z: i32, yaw: f32, is_rowed: bool) {
     let section = Section { width: 1, hull: Some(Hull::Wood), ..Section::default() };
     boat.sections = vec![section; 4];
     boat.sections[2].room[0] = Some(Fitting::Seat);
-    boat.rowers = is_rowed.then_some((OWNER, (2, 0))).into_iter().collect();
+    boat.rowers = is_rowed.then_some((UNNAMED, (2, 0))).into_iter().collect();
     sim.player.seated = is_rowed;
     sim.boats = vec![boat];
 }
@@ -207,7 +207,7 @@ fn rivers_carry_boats() {
 fn boats_are_held_by_whoever_drags_them() {
     let mut sim = by_river(1.5);
     launch(&mut sim, river_x(-61), -61, 0.0, false);
-    sim.boats[0].dragged = Some((OWNER, Dragged::ByStern));
+    sim.boats[0].dragged = Some((UNNAMED, Dragged::ByStern));
     for _ in 0..60 * 20 {
         sim.vitals.warmth = 100.0;
         (sim.player.pos, sim.player.velocity) = (Vec3::new(river_x(-61) as f32 + 0.5, 55.0, -58.5), Vec3::ZERO);

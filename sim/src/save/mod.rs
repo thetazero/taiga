@@ -26,9 +26,7 @@ use crate::ice::{self, Melting};
 use crate::saplings::{self, Stage};
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
-use crate::{
-    Block, ChunkPos, Inventory, Item, Land, Line, OWNER, Person, Player, PlayerId, Sim, Sown, World, felled, young,
-};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, felled, young};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -298,12 +296,13 @@ impl Sim {
                     pos: s.pos,
                     yaw: s.yaw,
                     // Others come back later, with nothing in their hands.
-                    pulled: s.pulled == Some(OWNER),
+                    pulled: s.pulled == Some(self.id),
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
                 .collect(),
-            boats: self.boats.iter().map(boat).collect(),
+            boats: self.boats.iter().map(|b| boat(b, self.id)).collect(),
             drops,
+            walkers: self.walkers.iter().map(|w| SavedWalker { pos: w.pos, yaw: w.yaw, formed: w.formed }).collect(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
             animals: self
                 .animals
@@ -382,6 +381,7 @@ impl Sim {
             caught_up,
             caught_up_at: world.time,
             guests,
+            player: self.id.0,
         }
     }
 
@@ -482,6 +482,7 @@ impl Sim {
             *age = *saved;
         }
         self.waypoints = state.waypoints.iter().map(waypoint).collect();
+        self.id = PlayerId(state.player);
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
@@ -501,14 +502,14 @@ impl Sim {
             self.chests.insert(c.at, chest);
         }
         for s in &state.sleds {
-            let mut sled = crate::Sled { pulled: s.pulled.then_some(OWNER), ..crate::Sled::at(s.pos, s.yaw) };
+            let mut sled = crate::Sled { pulled: s.pulled.then_some(self.id), ..crate::Sled::at(s.pos, s.yaw) };
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
             self.sleds.push(sled);
         }
         for b in &state.boats {
-            let boat = unboat(b, unclear);
+            let boat = unboat(b, self.id, unclear);
             self.player.seated |= !boat.rowers.is_empty();
             self.boats.push(boat);
         }
@@ -523,6 +524,9 @@ impl Sim {
                 drop.worn = item.durability().map_or(0, |most| d.worn.min(most - 1));
                 self.drops.push(drop);
             }
+        }
+        for &SavedWalker { pos, yaw, formed } in &state.walkers {
+            self.walkers.push(crate::Walker { pos, previous_pos: pos, yaw, formed, ..crate::Walker::at(pos) });
         }
         for h in &state.heat {
             self.heat.restore(h.section, h.temperatures.clone());
@@ -779,7 +783,8 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     p
 }
 
-fn boat(b: &crate::Boat) -> Boat {
+/// `player` is who's in `State::player`.
+fn boat(b: &crate::Boat, player: PlayerId) -> Boat {
     use crate::boats::Fitting as Has;
     let fitting = |f: &Has| match f {
         Has::Seat => Fitting { seat: true, ..Fitting::default() },
@@ -793,17 +798,17 @@ fn boat(b: &crate::Boat) -> Boat {
     Boat {
         pos: b.pos,
         yaw: b.yaw,
-        dragged_by_bow: b.dragged.filter(|d| d.0 == OWNER).map(|d| d.1 == Dragged::ByBow),
+        dragged_by_bow: b.dragged.filter(|d| d.0 == player).map(|d| d.1 == Dragged::ByBow),
         water: b.water,
         sections: b.sections.iter().map(section).collect(),
-        rower: b.rowers.iter().find(|r| r.0 == OWNER).map(|(_, (s, n))| (*s as u32, *n as u32)),
+        rower: b.rowers.iter().find(|r| r.0 == player).map(|(_, (s, n))| (*s as u32, *n as u32)),
     }
 }
 
-fn unboat(b: &Boat, unclear: &mut Vec<String>) -> crate::Boat {
+fn unboat(b: &Boat, player: PlayerId, unclear: &mut Vec<String>) -> crate::Boat {
     use crate::boats::Fitting as Has;
     let mut boat = crate::Boat { water: b.water, ..crate::Boat::at(b.pos, b.yaw) };
-    boat.dragged = b.dragged_by_bow.map(|bow| (OWNER, if bow { Dragged::ByBow } else { Dragged::ByStern }));
+    boat.dragged = b.dragged_by_bow.map(|bow| (player, if bow { Dragged::ByBow } else { Dragged::ByStern }));
     for s in &b.sections {
         let hull = s.hull.as_ref().and_then(|n| Hull::ALL.into_iter().find(|h| h.name() == n));
         let width = (s.width as usize).min(WIDEST);
@@ -821,7 +826,7 @@ fn unboat(b: &Boat, unclear: &mut Vec<String>) -> crate::Boat {
     let is_seat = |&(s, n): &(usize, usize)| {
         boat.sections.get(s).is_some_and(|s| s.room.get(n).is_some_and(|f| *f == Some(Has::Seat)))
     };
-    boat.rowers = seat.filter(is_seat).map(|seat| (OWNER, seat)).into_iter().collect();
+    boat.rowers = seat.filter(is_seat).map(|seat| (player, seat)).into_iter().collect();
     boat
 }
 
@@ -889,9 +894,11 @@ mod tests {
             notches: vec![Notch { at: at + IVec3::X, side: out, progress: 0.5 }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
             altered: vec![],
+            walkers: vec![],
             caught_up: vec![(0, 0)],
             caught_up_at: 12_345.5,
             guests: vec![],
+            player: 0,
         };
         let chunk = Chunk {
             changed: true,

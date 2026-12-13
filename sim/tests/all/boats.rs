@@ -5,7 +5,7 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, DAY, Input, Item, OWNER, Player, Sim, Sound};
+use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -101,7 +101,7 @@ fn afloat(widths: &[usize], hull: Hull) -> Sim {
     let mut boat = built(widths, hull, pos);
     let seat = widths.len() - 2;
     boat.sections[seat].room[0] = Some(Fitting::Seat);
-    boat.rowers = vec![(OWNER, (seat, 0))];
+    boat.rowers = vec![(UNNAMED, (seat, 0))];
     sim.player.seated = true;
     sim.boats.push(boat);
     wait(&mut sim, 2.0);

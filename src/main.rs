@@ -45,10 +45,9 @@ mod spear;
 mod stress;
 mod textures;
 mod thermal;
+mod walker;
 
 const SEED: u32 = 1;
-/// How far the world is loaded, in chunks.
-const LOAD_RADIUS: i32 = 16;
 
 const USAGE: &str = "\
 usage: taiga

@@ -128,10 +128,10 @@ impl Water {
         self.ice = self.ice.clamp(0.0, most);
     }
 
-    /// Take in heat from above.
+    /// Take in heat from above, or lose it if that's less than 0.
     fn soak(&mut self, heat: f32) {
         if self.ice > 0.0 {
-            self.ice = (self.ice - heat / MELTING).max(0.0);
+            self.ice = (self.ice - heat / MELTING).clamp(0.0, self.ice.max(1.0));
         } else {
             self.top += heat / WATER_MASS;
         }
