@@ -268,21 +268,20 @@ const SURFACES: [(Block, f32); 8] = [
     (Block::Stairs, 3.0),
 ];
 
+/// Only the player moves, or it'd take long.
 #[test]
 fn nobody_who_crouches_falls_off_an_edge() {
     for (top, snow) in SURFACES {
+        let (sim, end) = on_pillar(top, snow);
         for turn in 0..12 {
             let walk = |crouch: bool| {
-                let (mut sim, end) = on_pillar(top, snow);
-                sim.player.yaw = turn as f32 * std::f32::consts::TAU / 12.0;
-                let start = sim.player.pos;
+                let mut player = sim.player.clone();
+                player.yaw = turn as f32 * std::f32::consts::TAU / 12.0;
                 // Running doesn't help.
                 let input = Input { walk: Vec2::Y, run: turn % 2 == 0, crouch, ..Default::default() };
-                for _ in 0..180 {
-                    sim.tick(&input);
-                }
-                let leans = (sim.player.pos - start).with_y(0.0).abs().max_element();
-                (sim.player.pos.y > end.y as f32, leans)
+                (0..180).for_each(|_| player.tick(&sim.world, &input));
+                let leans = (player.pos - sim.player.pos).with_y(0.0).abs().max_element();
+                (player.pos.y > end.y as f32, leans)
             };
             let (stays, leans) = walk(true);
             assert!(stays && leans > 0.5, "{top:?}, {snow} snow, turn {turn}, {leans}");
