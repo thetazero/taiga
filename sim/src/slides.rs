@@ -191,24 +191,32 @@ impl Slopes {
                 self.fall(world, p, loose);
             }
         }
-        // What leaned on that, also in the chunks beside it, until it all holds.
+        // What leaned on that, also in the chunks beside it, until it all holds. What slid there earlier may lean on it from
+        // farther up, as on a roof. Those that are yet to slide do so on their own.
         let mut leaning: Vec<_> =
             (-1..=SIZE).flat_map(|x| (-1..=SIZE).map(move |z| corner + IVec3::new(x, 0, z))).collect();
         leaning.retain(|&p| self.at(world, p).kind == Kind::Ground);
-        leaning.sort_unstable_by_key(|&p| (self.at(world, p).ground, p.x, p.z));
+        let mut known: HashSet<_> = leaning.iter().copied().collect();
         loop {
-            let mut slumped = false;
+            leaning.sort_unstable_by_key(|&p| (self.at(world, p).ground, p.x, p.z));
+            let mut slumped = Vec::new();
             for &p in &leaning {
                 if self.slump(world, p) {
-                    slumped = true;
+                    slumped.push(p);
                     let beside = ChunkPos::of_block(p.x, p.z);
                     if beside != pos {
                         self.crossed.extend([pos, beside]);
                     }
                 }
             }
-            if !slumped {
+            if slumped.is_empty() {
                 break;
+            }
+            for p in slumped.into_iter().flat_map(|p| AROUND.map(|side| p + side)) {
+                let slid = !world.unslid.contains(&ChunkPos::of_block(p.x, p.z));
+                if slid && self.at(world, p).kind == Kind::Ground && known.insert(p) {
+                    leaning.push(p);
+                }
             }
         }
     }
