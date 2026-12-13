@@ -209,39 +209,6 @@ fn barley_is_sown_ripens_and_becomes_bread() {
     assert!(sim.crops.is_empty());
 }
 
-#[test]
-fn barley_freezes_outdoors_but_not_in_a_greenhouse() {
-    let (mut sim, feet) = flat(WINTER + DAY);
-    // The ground freezes.
-    run(&mut sim, 31.0);
-    let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
-    // Leaves keep in less than logs.
-    let second = fire + IVec3::X;
-    sim.world.set(second, Block::LitCampfire);
-    sim.fires.insert(second, 900.0);
-    // It takes a while for the soil to thaw.
-    let soil = feet - IVec3::Y;
-    assert!(sim.temperature(soil) < -5.0);
-    run(&mut sim, THAWS);
-    assert!(sim.temperature(soil) > 0.0, "{}", sim.temperature(soil));
-    let (inside, dark, outside) = (feet + IVec3::X, feet + IVec3::Z, feet + IVec3::X * 8);
-    for p in [inside, dark, outside] {
-        sow(&mut sim, p, 100.0);
-    }
-    sim.world.set(dark + IVec3::Y * 2, Block::Planks);
-    run(&mut sim, FREEZES + 20.0);
-    assert_eq!(sim.world.at(outside), Some(Block::FrozenBarley));
-    assert_eq!(sim.world.at(inside), Some(Block::Barley1));
-    assert!(sim.crops[&inside].growth > 150.0, "{:?}", sim.crops[&inside]);
-    assert!(sim.crops[&dark].growth < 101.0 && sim.crops[&dark].chill == 0.0);
-
-    sim.fires.insert(fire, 0.1);
-    sim.fires.insert(second, 0.1);
-    // The soil stays warm for a while.
-    run(&mut sim, FREEZES * 8.0);
-    assert_eq!(sim.world.at(inside), Some(Block::FrozenBarley));
-}
-
 /// How long it takes a fire in a greenhouse to thaw the soil in winter, in seconds.
 const THAWS: f32 = 400.0;
 

@@ -38,6 +38,11 @@ impl Roamer {
 }
 
 impl Animal {
+    /// Get weaker from the cold for some days, where it feels this warm.
+    fn chill(&mut self, feels: f32, days: f32) {
+        self.health -= self.life.health(self.kind) * self.kind.loses_to_cold(feels, days);
+    }
+
     /// Whether it would rest now: if it's that late, or too cold outside, unless it's hungry.
     pub(crate) fn is_tired(&self, hour: f32) -> bool {
         self.food > RESTLESS && (self.keeps_in || self.kind.sleeps(hour, self.habit))
@@ -54,8 +59,7 @@ impl Sim {
         }
         animal.keeps_in = self.is_too_cold_out(animal.kind, animal.pos);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
-        let loses = animal.kind.loses_to_cold(self.feels(animal.middle()), days);
-        animal.health -= animal.life.health(animal.kind) * loses;
+        animal.chill(self.feels(animal.middle()), days);
     }
 
     /// Whether an animal stays in its shelter because of the weather.
@@ -86,6 +90,21 @@ mod tests {
             let out = |colder: f32| after_a_day(kind, stands - colder, 0.0, false, false);
             assert_eq!(out(0.0), 1.0, "{kind:?}");
             assert_eq!(out(FREEZES + 1.0) <= 0.0, !kind.sleeps_in_burrow(false), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn cold_weakens_and_then_kills_wild_and_tame_ones_near_players() {
+        for tame in [false, true] {
+            let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
+            deer.life.tame = tame;
+            let (healthy, stands) = (deer.health, Kind::Deer.species().stands);
+            deer.chill(stands, 10.0);
+            assert_eq!(deer.health, healthy);
+            deer.chill(stands - FREEZES, 0.5);
+            assert!((deer.health / healthy - 0.5).abs() < 0.01 && !deer.is_dead(), "{}", deer.health);
+            deer.chill(stands - FREEZES, 0.51);
+            assert!(deer.is_dead());
         }
     }
 
