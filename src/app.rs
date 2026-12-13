@@ -722,9 +722,9 @@ impl App {
         }
         if let Some(screen) = &mut self.screen {
             if let hud::Screen::Map(map) = &mut self.mode {
-                screen.renderer.update_map(map, self.client.time);
+                screen.renderer.update_map(map, &self.client);
             } else if self.is_playing {
-                screen.renderer.prepare_map(self.client.player.pos, self.client.time);
+                screen.renderer.prepare_map(&self.client);
             }
             screen.draw(&mut self.client, &mut self.mode, &mut self.audio);
             screen.window.request_redraw();
