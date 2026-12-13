@@ -48,6 +48,8 @@ const HEAT: f32 = -FIRE_HEAT;
 
 /// Closer than this, in blocks, nothing draws it more.
 const DRAWN: f32 = 4.0;
+/// How close it gets to what it's after, in blocks, so that it's beside it and not inside.
+const BESIDE: f32 = 1.2;
 /// Ticks between looking for a way there.
 const PATH_TICKS: u32 = 40;
 
@@ -228,7 +230,9 @@ impl Sim {
             let way = walker.way_to(&self.world, goal);
             if warmth > MELTS - UNEASY {
                 wanted = (walker.pos - goal).with_y(0.0).normalize_or_zero() * SPEED;
-            } else if self.warmth_for_walker(walker.middle() + way) < MELTS - WARY {
+            } else if (goal - walker.pos).with_y(0.0).length() > BESIDE
+                && self.warmth_for_walker(walker.middle() + way) < MELTS - WARY
+            {
                 wanted = way * SPEED;
             }
             // It faces what it's after, even as it backs off.

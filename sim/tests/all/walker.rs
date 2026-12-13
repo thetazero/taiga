@@ -80,8 +80,9 @@ fn it_comes_to_the_player_and_freezes_them() {
     run(&mut sim, 1.0);
     let before = sim.warming();
     run(&mut sim, 9.0);
-    assert!(away(&sim, feet) < 3.0, "{}", away(&sim, feet));
-    assert!(sim.warming() < before * 1.5, "{} {before}", sim.warming());
+    // Right beside them, and not inside.
+    assert!((0.8..1.6).contains(&away(&sim, feet)), "{}", away(&sim, feet));
+    assert!(sim.warming() < before * 1.1, "{} {before}", sim.warming());
 }
 
 #[test]

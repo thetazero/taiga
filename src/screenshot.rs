@@ -562,6 +562,13 @@ pub fn take(options: &mut Options) {
         stored.pile.add(Batch { rot: 0.0, count });
         sim.crates.insert(at, stored);
     }
+    if let Some([x, z, yaw, formed]) = options.walker {
+        let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
+        let mut walker = Walker::at(glam::Vec3::new(x, y, z));
+        (walker.yaw, walker.formed) = (yaw.to_radians(), formed);
+        (walker.walked, walker.pace) = (0.4, 3.0);
+        sim.walkers = vec![walker];
+    }
     if let Some(seconds) = options.wait {
         sim.collapses = true;
         pass(&mut sim, seconds);
@@ -669,13 +676,6 @@ pub fn take(options: &mut Options) {
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
-    }
-    if let Some([x, z, yaw, formed]) = options.walker {
-        let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
-        let mut walker = Walker::at(glam::Vec3::new(x, y, z));
-        (walker.yaw, walker.formed) = (yaw.to_radians(), formed);
-        (walker.walked, walker.pace) = (0.4, 3.0);
-        sim.walkers = vec![walker];
     }
     for walker in &sim.walkers {
         println!("a frost walker is at {}", walker.pos);
