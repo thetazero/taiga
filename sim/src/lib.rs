@@ -108,7 +108,7 @@ pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
     ALL_SLOTS, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LINEN_CLOTHES,
-    LIT_TORCH, Meat, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};

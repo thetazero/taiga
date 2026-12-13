@@ -3,7 +3,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
-use taiga_sim::{Block, Input, Item, RECIPES, Sim};
+use taiga_sim::{Block, Input, Item, Need, RECIPES, Sim};
 
 /// The player in the corner of a room, 5 by 3 by 5 blocks of air inside, on a winter's day.
 fn room(wall: Block) -> (Sim, IVec3) {
@@ -120,7 +120,7 @@ fn bricks_come_in_shapes() {
         for shape in shapes {
             let item = Item::Block(shape);
             let recipe = RECIPES.iter().find(|r| r.makes.0 == item).expect("it can be made");
-            assert!(recipe.needs.iter().all(|need| need.0 == Item::Block(whole)), "{shape:?}");
+            assert!(recipe.needs.iter().all(|need| need.0 == Need::One(Item::Block(whole))), "{shape:?}");
             assert!(shape.is_bricks() && shape.whole() == whole);
             let (mut sim, feet) = room(Block::Planks);
             let p = feet + IVec3::X * 2;
