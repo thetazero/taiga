@@ -1,8 +1,9 @@
-//! Who plays in a world. There's always the one whose world it is, and friends come and go.
+//! Who plays in a world. Everyone comes and goes, and is known again by their `PlayerId`. Nobody is special.
 //!
 //! What's a player's own is right in `Sim` for the one whose turn it is, under names like `player` and `inventory`, and in
-//! `Sim::others` for everyone else. So what one of them does is written as if there were no others, and done for each with
-//! `Sim::each`. What's about all of them goes by `Sim::everyone`, or by who's the `nearest`.
+//! `Sim::others` for everyone else. Once nobody's here, it's still the turn of who left last, but no time goes by. So what
+//! one of them does is written as if there were no others, and done for each with `Sim::each`. What's about all of them
+//! goes by `Sim::everyone`, or by who's the `nearest`.
 
 use crate::body::GAP;
 use crate::chunk::HEIGHT;
@@ -16,8 +17,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, Serialize, Deserialize)]
 pub struct PlayerId(pub u64);
 
-/// The one whose world it is, or who plays alone.
-pub const OWNER: PlayerId = PlayerId(0);
+/// Who's in a world that nobody has joined yet, as in tests and pictures. They aren't kept once someone does.
+pub const UNNAMED: PlayerId = PlayerId(0);
 
 /// Where a player got to, and how they move.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -78,7 +79,7 @@ macro_rules! own {
 }
 
 own! {
-    id: PlayerId = OWNER,
+    id: PlayerId = UNNAMED,
     player: Player = Player::at(Vec3::ZERO),
     vitals: Vitals = Vitals::default(),
     since_hurt: f32 = f32::MAX,
@@ -266,72 +267,105 @@ impl Sim {
 
     fn in_turn<T>(&mut self, i: usize, what: impl FnOnce(&mut Self) -> T) -> T {
         // They trade places, so that everyone is still somewhere.
-        let mut other = std::mem::replace(&mut self.others[i], Person::new(OWNER, Vec3::ZERO));
+        let mut other = std::mem::replace(&mut self.others[i], Person::new(UNNAMED, Vec3::ZERO));
         self.trade(&mut other);
         self.others[i] = other;
         let done = what(self);
-        let mut other = std::mem::replace(&mut self.others[i], Person::new(OWNER, Vec3::ZERO));
+        let mut other = std::mem::replace(&mut self.others[i], Person::new(UNNAMED, Vec3::ZERO));
         self.trade(&mut other);
         self.others[i] = other;
         done
     }
 
-    /// Someone comes: back to where they left, or for the first time, near the one whose world it is.
+    /// Someone comes: back to where they left, or for the first time, at the start.
     pub fn join(&mut self, id: PlayerId) {
-        if self.someone(id).is_some() {
+        if !self.is_empty && self.someone(id).is_some() {
             return;
         }
-        let is_new = self.away.iter().all(|p| p.id != id);
-        let person = match self.away.iter().position(|p| p.id == id) {
-            Some(i) => self.away.swap_remove(i),
-            None => {
-                let near = self.player.pos.floor().as_ivec3();
-                let mut person = Person::new(id, self.world.prepare_spawn(IVec2::new(near.x, near.z)));
-                person.winters = self.winters;
-                person
-            }
-        };
-        self.others.push(person);
-        self.as_player(id, |sim| {
-            sim.moves += 1;
-            sim.come_along(sim.window);
-            let p = sim.player.pos.floor().as_ivec3();
-            // So that they don't fall through what isn't there yet.
-            sim.world.prepare(p.x, p.z);
-            // Something may have been built there since.
-            let is_stuck = |sim: &Self| !sim.player.body().touched(&sim.world).is_empty();
-            for _ in 0..HEIGHT {
-                if is_new || !is_stuck(sim) {
-                    break;
+        let mut is_new = false;
+        if id != self.id {
+            let mut person = match self.away.iter().position(|p| p.id == id) {
+                Some(i) => self.away.swap_remove(i),
+                None => {
+                    is_new = true;
+                    Person::new(id, self.world.prepare_spawn(self.window.start()))
                 }
-                sim.player.pos.y = sim.player.pos.y.floor() + 1.0 + GAP;
+            };
+            if self.is_empty {
+                self.trade(&mut person);
+                if person.id != UNNAMED {
+                    self.away.push(person);
+                }
+            } else {
+                self.others.push(person);
             }
-            sim.player.previous_pos = sim.player.pos;
-        });
+        }
+        self.is_empty = false;
+        self.as_player(id, |sim| sim.arrive(is_new));
+    }
+
+    /// For a world that was just loaded or made: only this one is here, and if it was them who was here last, they go on
+    /// with what they were doing.
+    pub(crate) fn start_as(&mut self, id: PlayerId) {
+        if id != self.id {
+            self.part(self.id);
+            self.join(id);
+        }
+    }
+
+    /// The player is here from now on.
+    fn arrive(&mut self, is_new: bool) {
+        self.moves += 1;
+        self.come_along(self.window);
+        let p = self.player.pos.floor().as_ivec3();
+        // So that they don't fall through what isn't there yet.
+        self.world.prepare(p.x, p.z);
+        // Something may have been built there since.
+        let is_stuck = |sim: &Self| !sim.player.body().touched(&sim.world).is_empty();
+        for _ in 0..HEIGHT {
+            if is_new || !is_stuck(self) {
+                break;
+            }
+            self.player.pos.y = self.player.pos.y.floor() + 1.0 + GAP;
+        }
+        self.player.previous_pos = self.player.pos;
     }
 
     /// Someone goes. They and their things are kept for when they come back.
     pub(crate) fn part(&mut self, id: PlayerId) {
-        let Some(i) = self.others.iter().position(|p| p.id == id) else { return };
-        self.in_turn(i, |sim| {
-            // They may have gone on since the last tick.
-            sim.add_up_input();
-            if sim.is_up() {
-                sim.take_steps();
-            }
-            sim.leave_boat();
-            sim.let_go();
-            sim.clear_cursor();
-            sim.take_in_line();
-            (sim.open_chest, sim.sleep) = (None, None);
-            sim.hands = Hands::default();
-            (sim.held, sim.doing) = Default::default();
-            sim.steps.clear();
-            sim.player.velocity = Vec3::new(0.0, sim.player.velocity.y.min(0.0), 0.0);
-            sim.player.previous_pos = sim.player.pos;
-        });
-        let person = self.others.remove(i);
+        let person = if id == self.id {
+            self.finish_up();
+            let Some(mut next) = self.others.pop() else {
+                self.is_empty = true;
+                return;
+            };
+            self.trade(&mut next);
+            next
+        } else {
+            let Some(i) = self.others.iter().position(|p| p.id == id) else { return };
+            self.in_turn(i, Self::finish_up);
+            self.others.remove(i)
+        };
         self.away.push(person);
+    }
+
+    /// Have the player be done with everything, before they go.
+    fn finish_up(&mut self) {
+        // They may have gone on since the last tick.
+        self.add_up_input();
+        if self.is_up() {
+            self.take_steps();
+        }
+        self.leave_boat();
+        self.let_go();
+        self.clear_cursor();
+        self.take_in_line();
+        (self.open_chest, self.sleep) = (None, None);
+        self.hands = Hands::default();
+        (self.held, self.doing) = Default::default();
+        self.steps.clear();
+        self.player.velocity = Vec3::new(0.0, self.player.velocity.y.min(0.0), 0.0);
+        self.player.previous_pos = self.player.pos;
     }
 
     /// Let go of what the player pulls.
@@ -478,7 +512,7 @@ mod tests {
         assert!(
             sim.inventory.count(Item::Stick) == 3 && sim.inventory.count(Item::Berries(crate::Berry::Blueberry)) == 0
         );
-        assert!(sim.vitals.food > 90.0 && sim.id == OWNER);
+        assert!(sim.vitals.food > 90.0 && sim.id == UNNAMED);
         let theirs = friend(&mut sim, |sim| {
             (sim.inventory.count(Item::Berries(crate::Berry::Blueberry)), sim.vitals.food, sim.id)
         });
@@ -577,13 +611,69 @@ mod tests {
     }
 
     #[test]
+    fn anyone_can_go_and_come_back() {
+        const ME: PlayerId = PlayerId(7);
+        let sticks = |sim: &mut Sim, id| sim.as_player(id, |sim| sim.inventory.count(Item::Stick)).unwrap();
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        // Whoever was in it before anyone joined isn't kept.
+        sim.inventory.add(Item::Stick, 9);
+        sim.start_as(ME);
+        assert!(sim.id == ME && sim.is_alone() && sim.away.is_empty() && sticks(&mut sim, ME) == 0);
+        sim.join(FRIEND);
+        sim.inventory.add(Item::Stick, 3);
+        friend(&mut sim, |sim| sim.inventory.add(Item::Stick, 5));
+        ticks(&mut sim, 60);
+        let at = sim.player.pos;
+
+        // The first goes, and the world goes on.
+        sim.part(ME);
+        assert!(sim.is_alone() && sim.id == FRIEND && sticks(&mut sim, FRIEND) == 5);
+        let time = sim.time;
+        ticks(&mut sim, 60);
+        assert!(sim.time > time);
+        sim.join(ME);
+        assert!(sticks(&mut sim, ME) == 3 && sim.as_player(ME, |sim| sim.player.pos).unwrap().distance(at) < 0.1);
+
+        // All of them go, and any of them can be the first to come back, also once it was loaded.
+        sim.part(FRIEND);
+        sim.part(ME);
+        assert!(sim.is_empty);
+        for (id, count) in [(FRIEND, 5), (ME, 3), (ME, 3)] {
+            let mut loaded = Sim::load_on(&sim.save(), 2, Some(made::land(1))).unwrap();
+            loaded.start_as(id);
+            assert!(loaded.is_alone() && loaded.away.len() == 1 && sticks(&mut loaded, id) == count);
+            loaded.join(PlayerId(8));
+            assert_eq!(sticks(&mut loaded, PlayerId(8)), 0);
+        }
+        sim.join(FRIEND);
+        sim.join(ME);
+        assert!(sim.everyone().count() == 2 && sim.away.is_empty());
+        assert_eq!((sticks(&mut sim, FRIEND), sticks(&mut sim, ME)), (5, 3));
+    }
+
+    #[test]
+    fn on_a_server_time_goes_on_for_the_dead() {
+        for goes_on in [false, true] {
+            let mut sim = two(3.0);
+            sim.part(FRIEND);
+            sim.goes_on = goes_on;
+            sim.hurt_player(1000.0, vitals::FELL);
+            ticks(&mut sim, 5);
+            let time = sim.time;
+            ticks(&mut sim, 5);
+            assert_eq!(sim.time > time, goes_on);
+        }
+    }
+
+    #[test]
     fn a_boat_is_paddled_by_all_in_it() {
         let mut sim = two(3.0);
         let mut boat = crate::Boat::at(sim.player.pos, 0.0);
         boat.sections = vec![crate::boats::Section { width: 1, ..Default::default() }; 2];
-        boat.rowers = vec![(OWNER, (0, 0)), (FRIEND, (1, 0))];
+        boat.rowers = vec![(UNNAMED, (0, 0)), (FRIEND, (1, 0))];
         sim.boats.push(boat);
         sim.part(FRIEND);
-        assert_eq!(sim.boats[0].rowers, [(OWNER, (0, 0))]);
+        assert_eq!(sim.boats[0].rowers, [(UNNAMED, (0, 0))]);
     }
 }

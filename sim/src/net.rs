@@ -1,4 +1,4 @@
-//! How friends' clients reach a server: over TCP, with each way one long compressed stream of messages.
+//! How clients elsewhere reach a server: over TCP, with each way one long compressed stream of messages.
 
 use crate::news::News;
 use crate::players::PlayerId;
@@ -124,8 +124,8 @@ pub(crate) struct Door {
 }
 
 impl Door {
-    /// For a world with this seed, and loaded this far around players.
-    pub fn open(port: u16, world: (u32, i32), heard: Sender<Heard>) -> Result<Self, String> {
+    /// For a world with this seed, and loaded this far around players. `inside` is who's in it by the game it's part of.
+    pub fn open(port: u16, world: (u32, i32), inside: Option<PlayerId>, heard: Sender<Heard>) -> Result<Self, String> {
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|error| error.to_string())?;
         listener.set_nonblocking(true).map_err(|error| error.to_string())?;
         let port = listener.local_addr().map_or(port, |a| a.port());
@@ -141,7 +141,7 @@ impl Door {
                     Ok((stream, _)) => {
                         let heard = heard.clone();
                         // It's fine if they leave again at once.
-                        let _ = spawn("friend", move || drop(let_in(stream, world, &heard)));
+                        let _ = spawn("friend", move || drop(let_in(stream, world, inside, &heard)));
                     }
                     Err(_) => std::thread::sleep(LOOKS),
                 }
@@ -180,7 +180,7 @@ fn here() -> Ipv4Addr {
 }
 
 /// Pass on what a client says to the server, until it's gone.
-fn let_in(stream: TcpStream, world: (u32, i32), heard: &Sender<Heard>) -> io::Result<()> {
+fn let_in(stream: TcpStream, world: (u32, i32), inside: Option<PlayerId>, heard: &Sender<Heard>) -> io::Result<()> {
     static CLIENTS: AtomicU64 = AtomicU64::new(1);
     prepare(&stream)?;
     let mut writer = Writer::new(stream.try_clone()?)?;
@@ -189,8 +189,8 @@ fn let_in(stream: TcpStream, world: (u32, i32), heard: &Sender<Heard>) -> io::Re
     if hello.version != VERSION {
         return writer.send(&Welcome::Err("that world is of another version of the game".into()));
     }
-    if hello.player == crate::OWNER {
-        return writer.send(&Welcome::Err("that's already who the world belongs to".into()));
+    if hello.player == crate::UNNAMED || Some(hello.player) == inside {
+        return writer.send(&Welcome::Err("you're in that world already".into()));
     }
     writer.send(&Welcome::Ok(world))?;
     stream.set_read_timeout(Some(SILENCE))?;

@@ -1,5 +1,6 @@
 //! The window, the input and the game loop.
 
+use crate::SEED;
 use crate::audio::Audio;
 use crate::book::Book;
 use crate::clicks::Button;
@@ -7,8 +8,7 @@ use crate::hud;
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
 use crate::render::{Camera, Renderer};
-use crate::settings::{self, Friends, Settings};
-use crate::{LOAD_RADIUS, SEED};
+use crate::settings::{self, Identity, Settings};
 use glam::Vec2;
 use std::collections::HashSet;
 use std::path::Path;
@@ -18,7 +18,7 @@ use std::time::Instant;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::server::Start;
 use taiga_sim::worlds;
-use taiga_sim::{Action, Client, HOTBAR, Input, Land, Move, OFF_HAND, ON_CURSOR, Sim};
+use taiga_sim::{Action, Client, HOTBAR, Input, LOAD_RADIUS, Land, Move, OFF_HAND, ON_CURSOR, Sim, UNNAMED};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -35,21 +35,16 @@ const SCROLL_STEP: f32 = 40.0;
 const MENU_TURN: f32 = 0.02;
 
 pub fn run() {
-    // Opened from a file manager, it may start anywhere.
-    if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(own_folder)
-        && let Err(error) = std::env::set_current_dir(folder)
-    {
-        eprintln!("Couldn't go to {}: {error}", folder.display());
-    }
+    worlds::go_to_own_folder();
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE));
     let mut app = App {
         settings,
         saved_settings: settings,
-        friends: Friends::load(Path::new(settings::FRIENDS_FILE)),
+        identity: Identity::load(Path::new(settings::IDENTITY_FILE)),
         joining: None,
-        client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS).expect("couldn't start a world"),
+        client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS, UNNAMED).expect("couldn't start a world"),
         is_playing: false,
         audio: Audio::new(),
         screen: None,
@@ -64,11 +59,6 @@ pub fn run() {
         last_frame: Instant::now(),
     };
     event_loop.run_app(&mut app).expect("the window failed");
-}
-
-/// Where the game is, if its worlds are there too, as in a download. Otherwise they're where it's started from.
-fn own_folder(exe: &Path) -> Option<&Path> {
-    exe.parent().filter(|folder| folder.join(worlds::FOLDER).is_dir())
 }
 
 fn couldnt_save(error: String) -> String {
@@ -100,8 +90,8 @@ struct App {
     settings: Settings,
     /// As they are in the file.
     saved_settings: Settings,
-    friends: Friends,
-    /// The friend's world that the player is about to be in, once it's there, if they're joining one.
+    identity: Identity,
+    /// The world elsewhere that the player is about to be in, once it's there, if they're joining one.
     joining: Option<Receiver<Result<Client, String>>>,
     /// What's being played, or just the view behind the main menu.
     client: Client,
@@ -245,7 +235,7 @@ impl App {
     fn show(&mut self, page: Page, error: Option<String>) {
         let mut menu = Menu::new(page, self.settings);
         menu.error = error;
-        menu.address = self.friends.address.clone();
+        menu.address = self.identity.address.clone();
         self.joining = None;
         self.tell_menu(&mut menu);
         self.set_mode(hud::Screen::Menu(menu));
@@ -253,12 +243,12 @@ impl App {
 
     /// Who's here may change while it's open.
     fn tell_menu(&self, menu: &mut Menu) {
-        (menu.is_guest, menu.is_alone) = (self.client.is_guest(), self.client.is_alone());
+        (menu.is_guest, menu.is_paused) = (self.client.is_guest(), self.client.can_pause());
         menu.is_joining = self.joining.is_some();
         match self.client.opened() {
             Some(Ok(address)) => menu.opened = Some(address.clone()),
             Some(Err(error)) if menu.page() == Page::Paused && menu.error.is_none() => {
-                menu.error = Some(format!("Friends can't join: {error}"));
+                menu.error = Some(format!("Couldn't open to LAN: {error}"));
             }
             _ => {}
         }
@@ -340,21 +330,21 @@ impl App {
         self.show(Page::Main, error);
     }
 
-    /// Go to the world of the friend whose address is in the menu. That takes a while, and goes on in the background.
+    /// Go to the world whose address is in the menu. That takes a while, and goes on in the background.
     fn join(&mut self) {
         let hud::Screen::Menu(menu) = &mut self.mode else { return };
         if menu.is_joining || menu.address.is_empty() {
             return;
         }
         (menu.is_joining, menu.error) = (true, None);
-        self.friends.address = menu.address.clone();
-        if let Err(error) = self.friends.save(Path::new(settings::FRIENDS_FILE)) {
+        self.identity.address = menu.address.clone();
+        if let Err(error) = self.identity.save(Path::new(settings::IDENTITY_FILE)) {
             // They'd be someone else the next time, so it's better not to go.
             (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
             return;
         }
         let (joined, joining) = channel();
-        let Friends { player, address } = self.friends.clone();
+        let Identity { player, address } = self.identity.clone();
         std::thread::spawn(move || drop(joined.send(Client::join(&address, player))));
         self.joining = Some(joining);
     }
@@ -375,7 +365,10 @@ impl App {
 
     /// Start a world here, if it can be, and play it.
     fn start(&mut self, world: Start) -> Result<(), String> {
-        self.enter(Client::start(world, LOAD_RADIUS)?);
+        // They'd be someone else the next time, so it's better not to start.
+        let saved = self.identity.save(Path::new(settings::IDENTITY_FILE));
+        saved.map_err(|error| format!("couldn't save who you are: {error}"))?;
+        self.enter(Client::start(world, LOAD_RADIUS, self.identity.player)?);
         Ok(())
     }
 
@@ -687,8 +680,8 @@ impl App {
             hud::Screen::Inventory(open) if open.chest && self.client.open_chest.is_none() => self.play(),
             _ => {}
         }
-        // With others, the world goes on behind the menu.
-        let is_heard = self.is_playing && (!in_menu || !self.client.is_alone());
+        // With others, or on a server, the world goes on behind the menu.
+        let is_heard = self.is_playing && (!in_menu || !self.client.can_pause());
         self.audio.update(&self.client, if is_heard { self.settings.volume() } else { 0.0 });
         self.watch_saving();
         let layout = self.layout();
@@ -891,16 +884,5 @@ mod tests {
         assert_eq!(whole_steps(&mut left_over, -2.5), -2);
         assert_eq!(whole_steps(&mut left_over, 0.75), 0);
         assert_eq!(whole_steps(&mut left_over, 0.25), 1);
-    }
-
-    #[test]
-    fn a_download_has_its_worlds_next_to_it() {
-        let folder = std::env::temp_dir().join(format!("taiga-download-{}", std::process::id()));
-        let exe = folder.join("taiga");
-        std::fs::create_dir_all(&folder).unwrap();
-        assert_eq!(own_folder(&exe), None);
-        std::fs::create_dir(folder.join(worlds::FOLDER)).unwrap();
-        assert_eq!(own_folder(&exe), Some(&*folder));
-        std::fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -9,7 +9,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
 pub const FOLDER: &str = "saves";
-const EXTENSION: &str = "taiga";
+/// Of the files.
+pub const EXTENSION: &str = "taiga";
 /// Of worlds from when they were saved as text, and of the land of those.
 const OLD: &str = "txt";
 const OLD_LAND: &str = "land";
@@ -20,6 +21,20 @@ pub struct Saved {
     /// The day it has got to, unless the file doesn't say.
     pub day: Option<u32>,
     pub changed: Option<SystemTime>,
+}
+
+/// Opened from a file manager, a program may start anywhere. Have it be where its worlds are.
+pub fn go_to_own_folder() {
+    if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(own_folder)
+        && let Err(error) = std::env::set_current_dir(folder)
+    {
+        eprintln!("Couldn't go to {}: {error}", folder.display());
+    }
+}
+
+/// Where the program is, if its worlds are there too, as in a download. Otherwise they're where it's started from.
+fn own_folder(exe: &Path) -> Option<&Path> {
+    exe.parent().filter(|folder| folder.join(FOLDER).is_dir())
 }
 
 fn is(path: &Path, extension: &str) -> bool {
@@ -312,6 +327,17 @@ mod tests {
         // It's still there, and doesn't replace what's been played since.
         assert!(path.exists() && open(&path, 2).is_err());
         assert!(!unused(&folder).ends_with("World 1.taiga"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_download_has_its_worlds_next_to_it() {
+        let folder = std::env::temp_dir().join(format!("taiga-download-{}", std::process::id()));
+        let exe = folder.join("taiga");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(own_folder(&exe), None);
+        std::fs::create_dir(folder.join(FOLDER)).unwrap();
+        assert_eq!(own_folder(&exe), Some(&*folder));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

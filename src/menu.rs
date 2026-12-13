@@ -13,7 +13,7 @@ pub enum Page {
     /// Where a seed is picked, by looking at its world.
     New,
     Load,
-    /// Where a friend's address is typed.
+    /// Where the address of a world elsewhere is typed.
     Join,
     /// Opened from the pause menu, or else from the main one.
     Settings {
@@ -41,9 +41,9 @@ pub enum Action {
     Load(PathBuf),
     /// Nothing at once: it's where the address is typed.
     Address,
-    /// Play in the world of whoever's at that address.
+    /// Play in the world at that address.
     Join,
-    /// Let friends join this world.
+    /// Let others on the local network join this world.
     Open,
     /// Nothing: it only tells the address.
     Opened,
@@ -65,15 +65,15 @@ pub struct Menu {
     selected: usize,
     /// How many worlds are scrolled past.
     scrolled: usize,
-    /// Of the friend to join.
+    /// Of the world to join.
     pub address: String,
     /// Whether that's being done.
     pub is_joining: bool,
-    /// Whether the world that's played is a friend's.
+    /// Whether the world that's played is elsewhere.
     pub is_guest: bool,
-    /// Whether the player is alone there, so that the game is paused.
-    pub is_alone: bool,
-    /// The address that friends can join this world at, if they can.
+    /// Whether time stands still there.
+    pub is_paused: bool,
+    /// The address that others can join this world at, if they can.
     pub opened: Option<String>,
     /// What went wrong, if something did.
     pub error: Option<String>,
@@ -116,7 +116,7 @@ const CONTROLS_ROW: f32 = 14.0;
 const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many worlds are shown at once.
 const MAX_WORLDS: usize = 8;
-/// Which button creates a new world, and which joins a friend's.
+/// Which button creates a new world, and which joins one elsewhere.
 const CREATE: usize = 2;
 const JOIN: usize = 1;
 /// How long an address can be, and how much of its end is shown.
@@ -144,7 +144,7 @@ impl Menu {
             address: String::new(),
             is_joining: false,
             is_guest: false,
-            is_alone: true,
+            is_paused: true,
             opened: None,
             error: None,
         }
@@ -160,7 +160,7 @@ impl Menu {
             Page::Main => vec![
                 button("New world", Action::Show(Page::New)),
                 button("Load world", Action::Show(Page::Load)),
-                button("Join a friend", Action::Show(Page::Join)),
+                button("Join a world", Action::Show(Page::Join)),
                 button("Controls", Action::Show(Page::Controls { paused: false })),
                 button("Settings", Action::Show(Page::Settings { paused: false })),
                 button("Quit", Action::Quit),
@@ -203,16 +203,16 @@ impl Menu {
             }
             Page::Controls { paused } => vec![button("Back", Action::Show(Self::before_settings(paused)))],
             Page::Paused => {
-                let friends = match &self.opened {
+                let lan = match &self.opened {
                     Some(address) => {
-                        Button { label: "Friends join at".into(), note: address.clone(), action: Action::Opened }
+                        Button { label: "Others join at".into(), note: address.clone(), action: Action::Opened }
                     }
-                    None => button("Let friends join", Action::Open),
+                    None => button("Open to LAN", Action::Open),
                 };
                 let leave = if self.is_guest { "Go to main menu" } else { "Save and go to main menu" };
                 let mut buttons = vec![
                     button("Keep playing", Action::Resume),
-                    friends,
+                    lan,
                     button("Controls", Action::Show(Page::Controls { paused: true })),
                     button("Settings", Action::Show(Page::Settings { paused: true })),
                     button(leave, Action::Leave),
@@ -395,10 +395,10 @@ impl Menu {
             Page::Main => ("TAIGA", 6.0),
             Page::New => ("New world", 2.0),
             Page::Load => ("Load world", 2.0),
-            Page::Join => ("Join a friend", 2.0),
+            Page::Join => ("Join a world", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
-            Page::Paused if self.is_alone => ("Paused", 2.0),
+            Page::Paused if self.is_paused => ("Paused", 2.0),
             Page::Paused => ("Not paused", 2.0),
         };
         let x = ((size.x - title.len() as f32 * LETTER * letter) / 2.0).round();
@@ -572,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn only_whose_world_it_is_lets_friends_in() {
+    fn only_worlds_here_can_be_opened() {
         let mut menu = Menu::new(Page::Paused, Settings::default());
         let has = |menu: &Menu, action| menu.buttons().iter().any(|b| b.action == action);
         assert!(has(&menu, Action::Open));
