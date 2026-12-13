@@ -239,7 +239,9 @@ impl Sim {
         let ecology = &self.animals.ecology;
         let mut roamers: Vec<_> =
             ecology.roamers.iter().map(|r| roamer(r.kind, r.pos, r.food, r.health, r.life)).collect();
-        roamers.iter_mut().zip(&ecology.roamers).for_each(|(saved, r)| saved.hibernating = r.hibernating);
+        roamers.iter_mut().zip(&ecology.roamers).for_each(|(saved, r)| {
+            (saved.hibernating, saved.carries) = (r.hibernating, r.carries.map(|b| b.name().into()));
+        });
         // Those on their way are there.
         for flock in &self.animals.flocks {
             let at = flock.lands().into_iter();
@@ -319,6 +321,7 @@ impl Sim {
                     hibernating: a.hibernating,
                     asleep: a.asleep,
                     life: life(a.life),
+                    carries: a.carries.map(|b| b.name().into()),
                 })
                 .collect(),
             roamers,
@@ -548,13 +551,24 @@ impl Sim {
             (animal.food, animal.hibernating, animal.asleep) = (a.food, a.hibernating, a.asleep);
             (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (a.pos, a.pos, a.yaw, a.health);
             animal.life = self.load_life(&a.life);
+            animal.carries = carried(&a.carries, unclear);
             self.animals.all.push(animal);
         }
         for r in &state.roamers {
             let Some(kind) = known(Kind::named(&r.kind), &r.kind, unclear) else { continue };
             let life = self.load_life(&r.life);
             let SavedRoamer { pos, food, health, hibernating, .. } = *r;
-            self.animals.ecology.roamers.push(Roamer { kind, pos, food, health, hibernating, life, near: None });
+            let carries = carried(&r.carries, unclear);
+            self.animals.ecology.roamers.push(Roamer {
+                kind,
+                pos,
+                food,
+                health,
+                hibernating,
+                life,
+                carries,
+                near: None,
+            });
         }
         for b in &state.burrows {
             let Some(kind) = known(Kind::named(&b.kind), &b.kind, unclear) else { continue };
@@ -681,8 +695,13 @@ fn known<T>(found: Option<T>, name: &str, unclear: &mut Vec<String>) -> Option<T
     found
 }
 
+/// The log that a beaver carries.
+fn carried(name: &Option<Name>, unclear: &mut Vec<String>) -> Option<Block> {
+    name.as_ref().and_then(|name| known(Block::named(name), name, unclear))
+}
+
 fn roamer(kind: Kind, pos: Vec2, food: f32, health: f32, of: young::Life) -> SavedRoamer {
-    SavedRoamer { kind: kind.name().into(), pos, food, health, hibernating: false, life: life(of) }
+    SavedRoamer { kind: kind.name().into(), pos, food, health, hibernating: false, life: life(of), carries: None }
 }
 
 fn loaded(l: &crate::sleds::Loaded) -> Loaded {

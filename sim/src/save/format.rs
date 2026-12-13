@@ -201,10 +201,11 @@ saved! {
         hibernating: bool,
         asleep: bool,
         life: Life,
+        carries: Option<Name>,
     }
     /// A frost walker.
     SavedWalker { pos: Vec3, yaw: f32, formed: f32, }
-    SavedRoamer { kind: Name, pos: Vec2, food: f32, health: f32, hibernating: bool, life: Life, }
+    SavedRoamer { kind: Name, pos: Vec2, food: f32, health: f32, hibernating: bool, life: Life, carries: Option<Name>, }
     Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, }
     Burrow { kind: Name, way: Vec<IVec3>, dug: Vec<Dug>, }
     Dug { at: IVec3, was: Name, }

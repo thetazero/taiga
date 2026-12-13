@@ -139,6 +139,8 @@ pub struct Options {
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
     animals_milk: Option<f32>,
+    /// The log that those have in their mouths.
+    animals_carry: Option<Block>,
     /// Whether those are asleep.
     animals_asleep: bool,
     /// Whether those are on whatever is highest there.
@@ -246,6 +248,7 @@ impl Options {
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
+                "--animals-carry" => options.animals_carry = Some(Block::named(value)?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
                 "--animals-up" => options.animals_up = Some(value.parse().ok()?),
                 "--animals-leap" => options.animals_leap = Some(value.parse().ok()?),
@@ -701,6 +704,7 @@ pub fn take(options: &mut Options) {
             sim.world.place_to_float(glam::Vec2::new(x, z)).filter(|_| matches!(kind, Kind::Beaver | Kind::Goose));
         let y = floats.map_or(y, |p| p.y);
         let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
+        animal.carries = options.animals_carry;
         animal.asleep = options.animals_asleep;
         animal.food = options.animals_fed.unwrap_or(animal.food);
         if let Some(up) = options.animals_up {

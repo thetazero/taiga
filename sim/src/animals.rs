@@ -473,6 +473,8 @@ pub struct Animal {
     pub(crate) felling: Option<IVec3>,
     pub(crate) gnawed: f32,
     pub(crate) until_fell: f32,
+    /// The log that a beaver has in its mouth, on the way to its pile.
+    pub carries: Option<Block>,
     /// Seconds until a wolf howls or growls, or a bird calls.
     pub(crate) until_voice: f32,
     /// Whether it has been heard since it was scared.
@@ -484,7 +486,7 @@ const LOOKS_HIT: f32 = 5.0;
 
 /// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
 /// number of the latter.
-pub(crate) const ANIMAL: usize = 27;
+pub(crate) const ANIMAL: usize = 28;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
 
@@ -492,7 +494,7 @@ impl Animal {
     /// Only what's seen of it, and no more exactly than that, for those to whom each byte takes a while. As a row, as in
     /// `Rows`.
     pub(crate) fn row(&self) -> [i32; ANIMAL] {
-        let Self { kind, tag, asleep, hibernating, in_nest, life, leap, home, .. } = *self;
+        let Self { kind, tag, asleep, hibernating, in_nest, life, leap, home, carries, .. } = *self;
         let fine = |v: f32| (v * STEPS).round() as i32;
         let time = |v: f32| (v * TIME_STEPS).round() as i32;
         let [p, before, v] = [self.pos, self.previous_pos, self.velocity].map(|v| v.to_array().map(fine));
@@ -502,7 +504,7 @@ impl Animal {
         // It's alive as long as there's any health left.
         let health = (self.health * STEPS).ceil() as i32;
         let since_hit = if self.since_hit < LOOKS_HIT { time(self.since_hit) } else { i32::MAX };
-        [
+        let row = [
             [kind as i32, tag as i32, is],
             [0, 1, 2].map(|i| p[i].wrapping_sub(before[i])),
             p,
@@ -512,19 +514,22 @@ impl Animal {
             [health, fine(self.food), fine(life.milk)],
             [fine(life.age), life.id as i32, life.mother as i32],
             home_at,
-        ]
-        .as_flattened()
-        .try_into()
-        .expect("it's as long as that")
+        ];
+        let mut all = [0; ANIMAL];
+        all[..27].copy_from_slice(row.as_flattened());
+        // Nobody carries air.
+        all[27] = carries.unwrap_or(Block::Air) as i32;
+        all
     }
 
     /// None if there's no such animal.
     pub(crate) fn of_row(row: &[i32; ANIMAL]) -> Option<Self> {
         let fine = |v: i32| v as f32 / STEPS;
         let time = |v: i32| v as f32 / TIME_STEPS;
-        let (parts, _) = row.as_chunks::<3>();
+        let (parts, carries) = row.as_chunks::<3>();
         let [[kind, tag, is], by, p, v, [yaw, walked, airborne], rest @ ..] = parts else { return None };
         let [[since_hit, dead_for, leap], [health, food, milk], [age, id, mother], home] = rest else { return None };
+        let carries = *Block::ALL.get(usize::try_from(*carries.first()?).ok()?)?;
         let is = |i: i32| is >> i & 1 == 1;
         let before = [0, 1, 2].map(|i| p[i].wrapping_sub(by[i]));
         Some(Self {
@@ -545,6 +550,7 @@ impl Animal {
             in_nest: is(2),
             leap: is(4).then(|| time(*leap)),
             home: is(5).then(|| IVec3::from_array(*home)),
+            carries: (carries != Block::Air).then_some(carries),
             ..Self::at(*Kind::ALL.get(usize::try_from(*kind).ok()?)?, Vec3::ZERO)
         })
     }
@@ -619,6 +625,7 @@ impl Animal {
             felling: None,
             gnawed: 0.0,
             until_fell: 0.0,
+            carries: None,
             // Birds don't all call at once.
             until_voice: if kind.flies() {
                 UNTIL_CALL * hash01(0xCA11, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32)
@@ -643,8 +650,8 @@ impl Animal {
 
     /// What it's like from afar.
     pub(crate) fn roamer(&self) -> Roamer {
-        let (pos, hibernating) = (self.pos.xz(), self.hibernating);
-        Roamer { kind: self.kind, pos, food: self.food, health: self.health, hibernating, life: self.life, near: None }
+        let Self { kind, food, health, hibernating, life, carries, .. } = *self;
+        Roamer { kind, pos: self.pos.xz(), food, health, hibernating, life, carries, near: None }
     }
 
     /// Whether predators hunt it. Those in burrows are safe.
@@ -1072,6 +1079,7 @@ impl Sim {
             animal.mother_home = mother.and_then(|m| m.1);
             if animal.is_dead() {
                 animal.dead_for += TICK;
+                self.drop_log(animal);
                 // It slides to a stop.
                 animal.step(&self.world, Vec3::ZERO, false);
                 if animal.dead_for >= DYING && !animal.eaten {
@@ -1928,9 +1936,9 @@ impl Sim {
         let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);
         // Bears warn right away.
         let until_voice = if r.kind == Kind::Bear { 0.0 } else { until_voice };
-        let Roamer { kind, food, health, hibernating, life, .. } = *r;
-        let mut animal =
-            Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..Animal::at(kind, pos) };
+        let Roamer { kind, food, health, hibernating, life, carries, .. } = *r;
+        let new = Animal::at(kind, pos);
+        let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, carries, ..new };
         // Big ones don't fit everywhere.
         if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
             return false;

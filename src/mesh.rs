@@ -840,6 +840,17 @@ pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, lit: Lit,
     }
 }
 
+/// The same, as a piece of an upright log: bark, with all of the log's end on both ends.
+pub fn add_log(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, log: Block, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    for face in FACES {
+        let (up, pixels) = match face.0.y {
+            0 => (0, from_corner([min, max], face)),
+            y => (y, [(0, 16); 2]),
+        };
+        add_side(out, [min, max], face, textures::layer(log, up), pixels, lit, &place);
+    }
+}
+
 /// The pixels of a texture that are on a face of a box, across and down: from its corner.
 fn from_corner([min, max]: [Vec3; 2], (_, right, up, _): Face) -> [(u8, u8); 2] {
     [right, up].map(|along| (0, (((max - min) * along.as_vec3()).length() * 16.0).round().clamp(1.0, 16.0) as u8))

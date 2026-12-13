@@ -422,6 +422,15 @@ mod tests {
     }
 
     #[test]
+    fn logs_of_beavers_are_seen_elsewhere_too() {
+        let mut beaver = Animal::at(crate::animals::Kind::Beaver, glam::Vec3::ZERO);
+        for log in [None, Some(Block::BirchLog), Some(Block::ThinLarchLog), None] {
+            beaver.carries = log;
+            assert_eq!(Animal::of_row(&beaver.row()).unwrap().carries, log);
+        }
+    }
+
+    #[test]
     fn broken_news_does_no_harm() {
         let mut sim = made::sim(1, 2);
         (0..60).for_each(|_| sim.tick(&Input::default()));

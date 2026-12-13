@@ -9,6 +9,7 @@ use crate::body::GAP;
 use crate::chunk::{Chunk, SIZE};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::drops::Drop;
+use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash01};
@@ -51,6 +52,8 @@ const OUTSIDE: i32 = 6;
 /// How fast beavers swim through it, and when they're scared.
 const SWIMS: f32 = 1.8;
 const DARTS: f32 = 4.0;
+/// And how fast they move with a log.
+const CARRIES: f32 = 1.5;
 /// Seconds that they stay by the pile, and in between, in winter: the least and the most.
 const EATS: f32 = 5.0;
 const RESTS: (f32, f32) = (40.0, 120.0);
@@ -494,6 +497,12 @@ impl Lodges {
         }
     }
 
+    /// A beaver brought a log to a lodge's pile.
+    pub(crate) fn store_log(&mut self, i: usize) {
+        self.all[i].pile += LOG_GIVES;
+        self.dirty.insert(self.all[i].middle);
+    }
+
     pub(crate) fn eat(&mut self, i: usize, wanted: f32) -> f32 {
         let lodge = &mut self.all[i];
         let before = lodge.stacked();
@@ -734,10 +743,12 @@ impl Sim {
             animal.den = far.map(|far| Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
         }
         let Some(mut den) = animal.den else { return false };
-        let Some(lodge) = lodges.iter().find(|l| l.middle == den.lodge && !l.dry).filter(|l| self.is_open(l)) else {
+        let home = lodges.iter().position(|l| l.middle == den.lodge && !l.dry && self.is_open(l));
+        let Some(home) = home else {
             animal.den = None;
             return false;
         };
+        let lodge = &lodges[home];
         let winter = self.season() == Season::Winter;
         let tired = animal.kind.sleeps(self.hour(), animal.habit);
         let scared = animal.fear > 0.0;
@@ -746,8 +757,9 @@ impl Sim {
         let end = length(&way);
         den.wait -= TICK;
         // Whoever breaks in finds that they've left underwater.
-        let wants_pile = scared || (winter && !tired && den.wait <= 0.0);
-        let leaves = !winter && !tired && !scared && animal.fear < -3.0;
+        let brings = animal.carries.is_some();
+        let wants_pile = scared || brings || (winter && !tired && den.wait <= 0.0);
+        let leaves = !winter && !tired && !scared && !brings && animal.fear < -3.0;
         // Where the two ways part, it can take the other.
         if den.far <= shared && (wants_pile || leaves) {
             den.to_pile = wants_pile;
@@ -785,6 +797,9 @@ impl Sim {
                 self.world.break_ice(surface);
             }
         }
+        if den.to_pile && den.far >= end - 0.05 {
+            self.store_log(animal, home);
+        }
         true
     }
 
@@ -812,6 +827,10 @@ impl Sim {
             animal.fear -= TICK;
             return animal.step(&self.world, wanted, animal.hops);
         }
+        if home.is_none() {
+            // There's no pile for it anymore.
+            self.drop_log(animal);
+        }
         if let Some(i) = home
             && let Some(wanted) = self.fell_for(animal, i, felling)
         {
@@ -821,7 +840,22 @@ impl Sim {
         self.tick_prey(animal, threats);
     }
 
-    /// Get to its lodge, if it should: how it moves.
+    /// A beaver lets go of the log that it carries, if it does.
+    pub(crate) fn drop_log(&mut self, animal: &mut Animal) {
+        if let Some(log) = animal.carries.take() {
+            self.drop_item(Item::Block(log), Batch { rot: 0.0, count: 1 }, animal.middle());
+        }
+    }
+
+    /// Or puts it on the pile, where it is.
+    fn store_log(&mut self, animal: &mut Animal, i: usize) {
+        if let Some(log) = animal.carries.take() {
+            self.animals.ecology.lodges.store_log(i);
+            self.block_noise(Sound::Place, log, animal.pos.floor().as_ivec3());
+        }
+    }
+
+    /// Get to its lodge, if it should, or to the pile with a log: how it moves.
     fn go_home(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
         let lodge = &self.animals.ecology.lodges.all[i];
         let surface = lodge.surface();
@@ -830,10 +864,17 @@ impl Sim {
         let flees = animal.fear > 0.0 && swims && to.length() < FLEES_HOME;
         let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
         let winter = self.season() == Season::Winter && animal.fear <= 0.0;
-        if !(flees || tired || winter) || !self.is_open(lodge) {
+        let brings = animal.carries.is_some() && animal.fear <= 0.0;
+        let open = self.is_open(lodge);
+        if !(brings || (open && (flees || tired || winter))) {
             return None;
         }
         if to.length() < 0.9 && (animal.pos.y - surface.y as f32).abs() < 2.5 {
+            if !open {
+                // It sinks from there.
+                self.store_log(animal, i);
+                return Some(Vec3::ZERO);
+            }
             let far = length(&lodge.way(animal.habit, false));
             animal.den = Some(Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
             if self.world.at(surface).is_some_and(Block::is_ice) {
@@ -842,7 +883,11 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        let speed = if flees { animal.speed() } else { 2.0 };
+        let speed = match () {
+            _ if flees => animal.speed(),
+            _ if brings => CARRIES,
+            _ => 2.0,
+        };
         let goals = || paths::columns([surface], 2, 2);
         if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
             return None;
@@ -857,7 +902,8 @@ impl Sim {
         let fears = animal.is_young() || animal.fear > 0.0 || animal.kind.sleeps(self.hour(), animal.habit);
         let lodge = &self.animals.ecology.lodges.all[i];
         let middle = lodge.middle;
-        if fears || !lodge.lacks_branches(self.time) {
+        // It brings what it has first.
+        if fears || animal.carries.is_some() || !lodge.lacks_branches(self.time) {
             animal.felling = None;
             return None;
         }
@@ -908,7 +954,7 @@ impl Sim {
         Some(Vec3::ZERO)
     }
 
-    /// Get to a log that's lying near its lodge and take it for the pile, if there's one: how it moves.
+    /// Get to a log that's lying near its lodge and pick it up, if there's one: how it moves.
     fn collect_log(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
         let middle = self.animals.ecology.lodges.all[i].xz();
         let is_log = |d: &Drop| matches!(d.item, Item::Block(b) if b.is_log());
@@ -918,7 +964,7 @@ impl Sim {
             to.with_y(0.0).length() < TAKES_FROM && to.y.abs() < 1.5
         };
         if let Some(n) = self.drops.iter().position(|d| wanted(d) && near(d)) {
-            // One at a time.
+            // It takes a moment.
             if !self.ticks.is_multiple_of(GNAW_TICKS) {
                 return Some(Vec3::ZERO);
             }
@@ -926,14 +972,11 @@ impl Sim {
             let at = self.drops[n].cell();
             if let Item::Block(log) = self.drops[n].item {
                 self.block_noise(Sound::Dig, log, at);
+                animal.carries = Some(log);
             }
             if self.drops[n].batch.count == 0 {
                 self.drops.remove(n);
             }
-            let lodges = &mut self.animals.ecology.lodges;
-            lodges.all[i].pile += LOG_GIVES;
-            let middle = lodges.all[i].middle;
-            lodges.dirty.insert(middle);
             return Some(Vec3::ZERO);
         }
         if !self.drops.iter().any(wanted) {
