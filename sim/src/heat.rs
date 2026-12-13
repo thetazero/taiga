@@ -48,8 +48,13 @@ const RADIATED: f32 = 0.5;
 const RADIATES: f32 = 16.0;
 /// How much of it each ray carries, per second, at most, unless that takes more rays than a campfire has: those go everywhere
 /// closely enough, however much they carry.
-const RAY: f32 = 0.2;
+const RAY: f32 = 2.0;
 const MOST_RAYS: f32 = RADIATED * FIRE_HEAT / RAY;
+/// They go elsewhere in each sweep. What things get is the average of about this many, so that it's steady: snow melts by
+/// whether it's warm enough right then. With 10 times as many rays, always the same, it'd be no closer.
+const AVERAGED: f32 = 20.0;
+/// Heat that's too little to keep track of, per second.
+const NEGLIGIBLE: f32 = 0.001;
 /// The closest that something can be to a flame, in blocks.
 const CLOSEST: f32 = 0.5;
 
@@ -619,6 +624,9 @@ struct Flame {
     radiates: f32,
 }
 
+/// The heat that each cell catches, per second, by what it ran into and where it came from, and whether that's snow.
+type Hits = HashMap<(IVec3, IVec3, bool), f32>;
+
 /// What radiation ran into.
 struct Hit {
     pos: IVec3,
@@ -645,17 +653,20 @@ fn first_hit(world: &World, from: Vec3, direction: Vec3, reach: f32) -> Option<H
 }
 
 impl Flame {
-    /// The heat that each cell catches, by what it ran into and where it came from.
-    fn shine(&self, world: &World, hits: &mut HashMap<(IVec3, IVec3, bool), f32>) {
-        // Spread evenly over all directions, so that what something catches is as much as it looks big from there.
+    /// Add what each cell catches in a sweep to the average.
+    fn shine(&self, world: &World, sweep: u32, hits: &mut Hits) {
+        // Spread evenly over all directions, so that what something catches is as much as it looks big from there. Each
+        // sweep's are in the gaps between the last ones': these two numbers leave the fewest.
+        let along = (f64::from(sweep) * 0.754_877_666).fract() as f32;
+        let turn = (f64::from(sweep) * 0.569_840_291).fract() as f32 * std::f32::consts::TAU;
         let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
         let rays = (self.radiates.abs() / RAY).min(MOST_RAYS).ceil();
         for i in 0..rays as u32 {
-            let y = 1.0 - (2 * i + 1) as f32 / rays;
-            let (sin, cos) = (i as f32 * golden).sin_cos();
+            let y = 1.0 - 2.0 * (i as f32 + along) / rays;
+            let (sin, cos) = (i as f32 * golden + turn).sin_cos();
             let direction = Vec3::new(cos, 0.0, sin) * (1.0 - y * y).sqrt() + Vec3::Y * y;
             if let Some(hit) = first_hit(world, self.at, direction, RADIATES) {
-                *hits.entry((hit.pos, hit.front, hit.snow)).or_default() += self.radiates / rays;
+                *hits.entry((hit.pos, hit.front, hit.snow)).or_default() += self.radiates / rays / AVERAGED;
             }
         }
     }
@@ -704,7 +715,10 @@ pub struct Heat {
     /// Where the player is.
     pub here: Here,
     flames: Vec<Flame>,
-    /// The heat that blocks, ice and snow got from those in the last sweep, per second.
+    /// What those hit in the last few sweeps, on average, and how many there were.
+    hits: Hits,
+    sweeps: u32,
+    /// The heat that blocks, ice and snow got from that, per second.
     caught: HashMap<IVec3, f32>,
     /// Seconds since the last sweep.
     unswept: f32,
@@ -719,6 +733,8 @@ impl Default for Heat {
             blocks: Blocks::default(),
             here: Here::default(),
             flames: Vec::new(),
+            hits: HashMap::default(),
+            sweeps: 0,
             caught: HashMap::default(),
             unswept: 0.0,
         }
@@ -806,7 +822,7 @@ impl Heat {
         self.flames.iter().filter(counts).map(felt).sum()
     }
 
-    /// The heat that something got from flames in the last sweep, per second. If that's snow, all of it melts snow.
+    /// The heat that something gets from flames, per second. If that's snow, all of it melts snow.
     pub(crate) fn caught(&self, p: IVec3) -> f32 {
         self.caught.get(&p).copied().unwrap_or(0.0)
     }
@@ -824,13 +840,17 @@ impl Heat {
     /// Let flames radiate. Returns what's left of that for the air, by cell: blocks that keep heat in better get hotter on
     /// their face, and so pass more of it on to the air in front.
     fn shine(&mut self, world: &World) -> HashMap<IVec3, f32> {
-        let mut hits = HashMap::default();
+        self.hits.retain(|_, heat| {
+            *heat *= 1.0 - 1.0 / AVERAGED;
+            heat.abs() > NEGLIGIBLE
+        });
+        self.sweeps = self.sweeps.wrapping_add(1);
         for flame in &self.flames {
-            flame.shine(world, &mut hits);
+            flame.shine(world, self.sweeps, &mut self.hits);
         }
         self.caught.clear();
         let mut airs = HashMap::default();
-        for ((p, front, snow), heat) in hits {
+        for (&(p, front, snow), &heat) in &self.hits {
             let resistance = world.at(p).and_then(material).filter(|_| !snow).map_or(0.0, Material::resistance);
             let into = AIR_RESISTANCE / (AIR_RESISTANCE + resistance);
             *self.caught.entry(p).or_default() += heat * into;
@@ -1019,6 +1039,8 @@ impl Heat {
     pub(crate) fn turn(&mut self, to: impl Fn(IVec3) -> IVec3) {
         let sections = std::mem::take(&mut self.blocks.sections);
         self.blocks.sections = sections.into_iter().map(|(s, section)| (to(s), section)).collect();
+        // It's only what's left from the last few sweeps.
+        self.hits.clear();
     }
 
     /// Every simulated section, and the temperatures in it, for saving.
@@ -1128,8 +1150,9 @@ mod tests {
         world.set(fire + IVec3::X * 3, Block::Planks);
         let at = fire.as_vec3() + 0.5 - Vec3::X * 2.0;
         let (airs, felt) = (heat.shine(&world), heat.radiation_at(&world, at));
-        let caught = std::mem::take(&mut heat.caught);
-        heat.flames[0].radiates *= -1.0;
+        let caught = heat.caught;
+        let flames = vec![Flame { radiates: -heat.flames[0].radiates, ..heat.flames[0] }];
+        let mut heat = Heat { flames, ..Heat::default() };
         let colder = heat.shine(&world);
         assert!(felt > 0.0 && heat.radiation_at(&world, at) == -felt);
         assert!(!caught.is_empty() && caught.iter().all(|(p, h)| heat.caught(*p) == -h));
@@ -1143,12 +1166,38 @@ mod tests {
             for c in cells(-3, 4).filter(|c| c.abs().max_element() == 3) {
                 world.set(fire + c, wall);
             }
+            for _ in 0..200 {
+                heat.shine(&world);
+            }
             let airs = heat.shine(&world);
             let (walls, air) = (heat.caught.values().sum::<f32>(), airs.values().sum::<f32>());
-            assert!((walls + air - 100.0).abs() < 0.1 && air > 0.0, "{wall:?}: {walls} {air}");
+            assert!((walls + air - 100.0).abs() < 1.0 && air > 0.0, "{wall:?}: {walls} {air}");
             let faces = [IVec3::X, IVec3::Y, IVec3::NEG_Z].map(|side| heat.caught(fire + side * 3));
             assert!(faces.iter().all(|f| *f > 2.0 * heat.caught(fire + IVec3::new(3, 2, 2))), "{faces:?}");
         }
+    }
+
+    #[test]
+    fn what_is_caught_is_steady_and_the_same_on_all_sides() {
+        let (mut world, fire, mut heat) = lit();
+        heat.flames[0].radiates = RADIATED * FIRE_HEAT;
+        for c in cells(-4, 5).filter(|c| c.abs().max_element() == 4) {
+            world.set(fire + c, Block::Stone);
+        }
+        (0..200).for_each(|_| drop(heat.shine(&world)));
+        let sides =
+            [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y].map(|side| fire + side * 4);
+        let mut all = Vec::new();
+        for _ in 0..50 {
+            heat.shine(&world);
+            all.extend(sides.map(|p| heat.caught(p)));
+        }
+        let mean = all.iter().sum::<f32>() / all.len() as f32;
+        assert!(all.iter().all(|h| (h / mean - 1.0).abs() < 0.25), "{mean} {all:?}");
+        // It fades once the fire is out.
+        heat.flames.clear();
+        (0..200).for_each(|_| drop(heat.shine(&world)));
+        assert!(heat.caught.is_empty());
     }
 
     #[test]
