@@ -309,44 +309,51 @@ fn fill(blocks: &Padded, p: IVec3) -> f32 {
     blocks.fills.get(&p).map_or(FULL, |&fill| f32::from(fill) / 16.0)
 }
 
-/// Where the surface in a cell goes on in the column of another one beside it, a block higher or lower: how high that
-/// is, from the bottom of the cell. Not if it's a real step.
-fn goes_on(blocks: &Padded, p: IVec3, beside: IVec3) -> Option<f32> {
+/// Where the surface in a cell goes on in the column of another one beside it, at most a block higher or lower. Not if
+/// it's a real step. It's the same from both sides.
+fn goes_on(blocks: &Padded, p: IVec3, beside: IVec3) -> Option<IVec3> {
+    if is_surface(blocks, beside) {
+        return Some(beside);
+    }
     let here = fill(blocks, p);
-    let mut heights = [IVec3::Y, IVec3::NEG_Y].into_iter().filter_map(|up| {
+    [IVec3::Y, IVec3::NEG_Y].into_iter().find_map(|up| {
         let q = beside + up;
         // All the way between them, there's water in the higher one's column.
         let deep = blocks.get(if up.y > 0 { beside } else { p - IVec3::Y }).is_water();
-        (deep && is_surface(blocks, q)).then(|| up.y as f32 + fill(blocks, q))
-    });
-    heights.find(|height| (height - here).abs() < 0.5)
+        let rise = up.y as f32 + fill(blocks, q) - here;
+        (deep && is_surface(blocks, q) && rise.abs() < 0.5).then_some(q)
+    })
 }
 
-/// How high the water in a cell is at a corner. It slopes between cells.
+/// How high the surface in a cell is at a corner, from the bottom of the cell. It slopes between cells. All those that it
+/// goes on in around the corner agree on this, or there'd be cracks between them.
 fn water_height(blocks: &Padded, p: IVec3, corner: IVec3) -> f32 {
+    let (x, z) = (IVec3::X * corner.x, IVec3::Z * corner.z);
+    // The columns around the corner, in order, and where the surface is in those that it goes on in.
+    let columns = [p, p + x, p + x + z, p + z];
+    let mut surfaces = [Some(p), None, None, None];
+    // One way around, then the other.
+    for (from, to) in [(0, 1), (1, 2), (2, 3), (0, 3), (3, 2), (2, 1)] {
+        if let (Some(q), None) = (surfaces[from], surfaces[to]) {
+            surfaces[to] = goes_on(blocks, q, columns[to].with_y(q.y));
+        }
+    }
     let (mut sum, mut count) = (0.0, 0.0);
-    for x in [0, corner.x] {
-        for z in [0, corner.z] {
-            let q = p + IVec3::new(x, 0, z);
-            // Not around a corner.
-            let sides = [p + IVec3::X * x, p + IVec3::Z * z];
-            if sides.iter().all(|&side| side != q && blocks.get(side).is_opaque()) {
-                continue;
+    for (i, q) in surfaces.iter().enumerate().filter_map(|(i, q)| Some((i, (*q)?))) {
+        let up = (q.y - p.y) as f32;
+        sum += up + fill(blocks, q);
+        count += 1.0;
+        for beside in [(i + 1) % 4, (i + 3) % 4].map(|i| columns[i].with_y(q.y)) {
+            if blocks.get(beside).is_water() && blocks.get(beside + IVec3::Y).is_ice() {
+                // It's up against the ice over there.
+                return up + 1.0;
             }
-            let height = if is_surface(blocks, q) {
-                fill(blocks, q)
-            } else if let Some(height) = goes_on(blocks, p, q).filter(|_| is_surface(blocks, p)) {
-                height
-            } else if blocks.get(q).is_water() {
-                return 1.0;
-            } else if !blocks.get(q).is_opaque() && blocks.get(q - IVec3::Y).is_water() {
+            let dry = !blocks.get(beside).is_water() && !blocks.get(beside).is_opaque();
+            if dry && blocks.get(beside - IVec3::Y).is_water() && goes_on(blocks, q, beside).is_none() {
                 // It runs over an edge.
-                0.4 * fill(blocks, p)
-            } else {
-                continue;
-            };
-            sum += height;
-            count += 1.0;
+                sum += up + 0.4 * fill(blocks, q);
+                count += 1.0;
+            }
         }
     }
     sum / count
@@ -433,9 +440,13 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         let front = blocks.get(p + out);
         // Where it's a step down to other water, that's a bit lower than its block.
         let steps = is_water && out.y == 0 && is_surface(blocks, p + out) && !is_surface(blocks, p);
-        // And where it runs over an edge, down to whatever is below that.
+        // And where it runs over an edge, down to whatever is below that. If there's water under it, that has sides too.
         let falls = is_water && out.y == 0 && !front.is_water() && !front.is_wall();
-        let lowest = if falls { (1..p.y).find(|&y| blocks.get(p + out - IVec3::Y * y) != Block::Air) } else { None };
+        let lowest = if falls && !blocks.get(p - IVec3::Y).is_water() {
+            (1..p.y).find(|&y| blocks.get(p + out - IVec3::Y * y) != Block::Air)
+        } else {
+            None
+        };
         let into = lowest.filter(|&y| blocks.get(p + out - IVec3::Y * y).is_water());
         let hidden = front.is_opaque();
         let in_pane = block == Block::Glass && front == Block::Glass;
@@ -1154,6 +1165,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Wherever the surface goes on from one cell to the next, both are as high along the edge they share.
+    #[test]
+    fn there_are_no_cracks_in_water() {
+        let mut random = 1u32;
+        let mut below = |n: u32| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (random >> 16) % n
+        };
+        // A river bed with steps in it, and water that's as deep as it happens to be.
+        let (mut chunk, mut fills) = (Chunk::default(), HashMap::default());
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            let (bed, top) = (3 + below(5) as i32, 7 + below(2) as i32);
+            (0..=bed).for_each(|y| chunk.set(x, y, z, Block::Stone));
+            (bed + 1..=top).for_each(|y| chunk.set(x, y, z, Block::Water));
+            if top > bed {
+                // About as high on both sides of many of the steps.
+                let least = if top == 7 { 7 } else { 1 };
+                fills.insert(IVec3::new(x, top, z), least + below(9) as u8);
+            }
+        }
+        let air = Arc::new(Chunk::default());
+        let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
+        chunks[4] = Arc::new(chunk);
+        let blocks = Padded::new(&Neighborhood {
+            pos: ChunkPos::new(0, 0),
+            chunks,
+            buried: HashMap::default(),
+            fills,
+            notches: HashMap::default(),
+            stripped: HashSet::default(),
+        });
+        let (mut level, mut sloping) = (0, 0);
+        let cells =
+            (1..SIZE - 1).flat_map(|x| (1..SIZE - 1).flat_map(move |z| (6..9).map(move |y| IVec3::new(x, y, z))));
+        for p in cells.filter(|&p| is_surface(&blocks, p)) {
+            for (out, right) in [(IVec3::X, IVec3::Z), (IVec3::Z, IVec3::X)] {
+                let Some(q) = goes_on(&blocks, p, p + out) else { continue };
+                assert_eq!(goes_on(&blocks, q, p.with_y(q.y)), Some(p));
+                for side in [right, -right] {
+                    let here = p.y as f32 + water_height(&blocks, p, out + side);
+                    let there = q.y as f32 + water_height(&blocks, q, side - out);
+                    assert!((here - there).abs() < 1e-4, "a crack between {p} and {q}: {here} and {there}");
+                }
+                *if p.y == q.y { &mut level } else { &mut sloping } += 1;
+            }
+        }
+        assert!(level > 10 && sloping > 10, "{level} {sloping}");
     }
 
     /// Blocks next to all sorts of others, and in snow.
