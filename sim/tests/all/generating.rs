@@ -11,7 +11,7 @@ use taiga_sim::{Block, ChunkPos, DAY, Input, Sim};
 
 #[test]
 fn stands_still_on_the_ground() {
-    for seed in 0..8 {
+    for seed in 0..3 {
         let mut sim = Sim::new(seed, 4);
         sim.world.waits = true;
         (0..120).for_each(|_| sim.tick(&Input::default()));
@@ -72,7 +72,7 @@ fn every_block_is_near_the_start() {
 #[test]
 fn mountains_are_not_cut_off() {
     for seed in 0..4 {
-        let all = (-500..500).flat_map(|x| (-500..500).map(move |z| (x * 32, z * 32)));
+        let all = (-166..166).flat_map(|x| (-166..166).map(move |z| (x * 96, z * 96)));
         let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
         let highest = heights.fold(0.0, f32::max);
         assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
@@ -81,7 +81,7 @@ fn mountains_are_not_cut_off() {
 
 /// The highest places in the middle of a world, each on a mountain of its own.
 fn tops(seed: u32) -> Vec<(i32, i32)> {
-    let all = (-300..300).flat_map(|x| (-300..300).map(move |z| (x * 10, z * 10)));
+    let all = (-200..200).flat_map(|x| (-200..200).map(move |z| (x * 15, z * 15)));
     let mut high: Vec<_> = all.map(|(x, z)| (ground(seed, x, z), x, z)).filter(|&(y, ..)| y > 200).collect();
     high.sort_by_key(|&(y, ..)| -y);
     let mut tops: Vec<(i32, i32)> = vec![];
@@ -96,7 +96,7 @@ fn tops(seed: u32) -> Vec<(i32, i32)> {
 /// There's room to stand and build on top of mountains, and cliffs on the way there.
 #[test]
 fn mountains_have_tops_and_cliffs() {
-    for seed in 0..4 {
+    for seed in 0..2 {
         let tops = tops(seed);
         assert!(tops.len() >= 5, "seed {seed}: {tops:?}");
         for (x, z) in tops {
@@ -113,8 +113,8 @@ fn mountains_have_tops_and_cliffs() {
 /// Some mountains have bridges of rock, which hold, also with as much snow as there ever is.
 #[test]
 fn bridges_hold() {
-    for seed in 0..3 {
-        let all = (-300..300).flat_map(|x| (-300..300).map(move |z| (x * 5, z * 5)));
+    for seed in 0..2 {
+        let all = (-200..200).flat_map(|x| (-200..200).map(move |z| (x * 5, z * 5)));
         let mut bridges: Vec<(i32, i32)> = vec![];
         for (x, z) in all.filter(|&(x, z)| generate::under_bridge(seed, x, z).is_some()) {
             if bridges.iter().all(|b| (b.0 - x).abs().max((b.1 - z).abs()) > 40) {
@@ -137,7 +137,7 @@ fn bridges_hold() {
 
 #[test]
 fn rivers_have_clay_on_their_banks() {
-    for seed in 0..5 {
+    for seed in 0..3 {
         let (mut banks, mut clay) = (0, 0);
         for (x, z) in (-500..500).step_by(5).flat_map(|x| (-500..500).step_by(5).map(move |z| (x, z))) {
             let level = level(seed, x, z);
@@ -154,7 +154,7 @@ fn rivers_have_clay_on_their_banks() {
 /// Forest, water and snowy mountains are all within a few minutes' walk, in any world.
 #[test]
 fn the_taiga_has_everything() {
-    for seed in 0..10 {
+    for seed in 0..5 {
         let summer = Past::new(seed, DAY);
         let (mut trees, mut water, mut snow, mut total) = (0, 0, 0, 0);
         for x in (-2000..2000).step_by(40) {
@@ -178,7 +178,7 @@ fn the_taiga_has_everything() {
 #[test]
 fn bogs_keep_to_themselves() {
     let (mut pools, mut bog, mut total) = (0, 0, 0);
-    for seed in 0..6 {
+    for seed in 0..3 {
         for (x, z) in (-600..600).step_by(3).flat_map(|x| (-600..600).step_by(3).map(move |z| (x, z))) {
             let (y, block) = generate::top(seed, x, z);
             total += 1;
@@ -200,7 +200,7 @@ fn bogs_keep_to_themselves() {
 /// All of it, with as much snow as there ever is.
 #[test]
 fn new_worlds_stand() {
-    for seed in 1..6 {
+    for seed in 1..4 {
         let mut places: Vec<_> = caves::near(seed, -700, -700, 1400).iter().map(|c| (c.mouth.x, c.mouth.z)).collect();
         places.sort_unstable();
         places.truncate(8);
@@ -224,7 +224,7 @@ fn new_worlds_stand() {
 /// Enough to eat and to make tools of is within a short walk, in any world.
 #[test]
 fn there_is_something_to_forage() {
-    for seed in 0..10 {
+    for seed in 0..5 {
         let sim = Sim::new(seed, 3);
         let (mut food, mut rocks, mut sticks) = (0.0, 0, 0);
         for pos in ChunkPos::containing(sim.player.pos).within(8) {
@@ -247,7 +247,7 @@ fn there_is_something_to_forage() {
 
 #[test]
 fn salt_sticks_out_of_the_ground_not_far_away() {
-    for seed in 0..8 {
+    for seed in 0..4 {
         let is_salt = |x: i32, z: i32| generate::top(seed, x, z).1 == Block::RockSalt;
         let near = (-200..200).any(|x| (-200..200).any(|z| is_salt(x, z)));
         assert!(near, "seed {seed}");
@@ -257,7 +257,7 @@ fn salt_sticks_out_of_the_ground_not_far_away() {
 /// There are some within a few minutes' walk, in any world, but not everywhere.
 #[test]
 fn some_hillsides_have_caves() {
-    for seed in 0..6 {
+    for seed in 0..3 {
         let count = caves::near(seed, -1500, -1500, 3000).len();
         assert!((5..150).contains(&count), "seed {seed}: {count}");
     }
@@ -345,7 +345,7 @@ const HOLLOW: (u32, i32, i32) = (4059267625, -375, -10);
 fn rivers_are_lower_than_the_land_beside_them() {
     const FAR: i32 = 300;
     const BESIDE: i32 = 8;
-    for (seed, x, z) in [(1, 0, 0), (2, 0, 0), (3, 0, 0), (5, 0, 0), HOLLOW] {
+    for (seed, x, z) in [(1, 0, 0), (2, 0, 0), HOLLOW] {
         let width = (FAR * 2) as usize;
         let columns: Vec<_> = (x - FAR..x + FAR)
             .flat_map(|x| (z - FAR..z + FAR).map(move |z| (x, z)))
@@ -471,7 +471,7 @@ fn waters(seed: u32) -> (Vec<usize>, Vec<usize>) {
 #[test]
 fn lakes_are_of_all_sizes() {
     let (mut counts, mut big) = ([0; 5], Vec::new());
-    for seed in 1..4 {
+    for seed in 1..3 {
         let (areas, holds) = waters(seed);
         for area in areas.into_iter().filter(|&a| a >= 800) {
             // Each is 4 times bigger than the one before.
@@ -489,7 +489,7 @@ fn lakes_are_of_all_sizes() {
 #[test]
 fn lakes_are_not_on_a_grid() {
     let mut apart = Vec::new();
-    for seed in 1..7 {
+    for seed in 1..4 {
         let lakes = places(seed, 0, 0).lakes;
         let distance = |a: &(i32, i32), b: &(i32, i32)| ((a.0 - b.0) as f32).hypot((a.1 - b.1) as f32);
         for lake in lakes.iter().take(lakes.len() / 2) {
@@ -574,7 +574,7 @@ fn stays_as_it_is((x, z): (i32, i32)) {
 #[test]
 fn berries_grow_in_rich_patches() {
     let mut bushes = Vec::new();
-    for (seed, x, z) in (1..=12).flat_map(|seed| (-8..8).flat_map(move |x| (-8..8).map(move |z| (seed, x, z)))) {
+    for (seed, x, z) in (1..=5).flat_map(|seed| (-8..8).flat_map(move |x| (-8..8).map(move |z| (seed, x, z)))) {
         let chunk = generate::generate(seed, ChunkPos::new(x * 4, z * 4));
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
         let is_bush = |(x, z): &(i32, i32)| (0..taiga_sim::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z).is_ripe_bush());

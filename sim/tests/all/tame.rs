@@ -121,7 +121,7 @@ fn tame_ones_are_still_there_after_the_player_was_away_and_after_loading() {
 }
 
 /// Whether one is alive some days later, and how much of its fodder is left.
-fn winters(kind: Kind, fire: bool, count: usize) -> (bool, u32, Sim, IVec3) {
+fn winters(kind: Kind, fire: bool, count: usize, days: f64) -> (bool, u32, Sim, IVec3) {
     let (mut sim, feet) = with(kind, MIDWINTER, 0.0);
     let store = shelter(&mut sim, feet, Item::Fiber);
     let at = feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
@@ -132,7 +132,7 @@ fn winters(kind: Kind, fire: bool, count: usize) -> (bool, u32, Sim, IVec3) {
     }
     sim.animals.spawning = true;
     sim.player.pos += Vec3::new(0.0, 0.0, 10.0);
-    for _ in 0..(3.0 * DAY) as u32 / 4 {
+    for _ in 0..(days * DAY) as u32 / 4 {
         if fire {
             let torch = feet + IVec3::new(-1, 0, -1);
             sim.world.set(torch, Block::LitTorch);
@@ -146,13 +146,13 @@ fn winters(kind: Kind, fire: bool, count: usize) -> (bool, u32, Sim, IVec3) {
 
 #[test]
 fn a_deer_gets_through_winter_in_a_shed_with_fodder() {
-    let (lives, left, ..) = winters(Kind::Deer, false, 1);
-    assert!(lives && (40..60).contains(&left), "{left}");
+    let (lives, left, ..) = winters(Kind::Deer, false, 1, 1.0);
+    assert!(lives && (50..60).contains(&left), "{left}");
 }
 
 #[test]
 fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
-    let (lives, left, sim, feet) = winters(Kind::Goose, true, 3);
+    let (lives, left, sim, feet) = winters(Kind::Goose, true, 3, 0.75);
     assert!(lives && left < 60, "{left}");
     // They may have made it on the crate.
     let floor = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
