@@ -43,7 +43,7 @@ impl World {
     /// Whether a point is over or in the slab or the lower step of the stairs in a cell.
     pub fn is_lower_step(&self, p: IVec3, at: Vec3) -> bool {
         let block = self.at(p).unwrap_or_default();
-        block == Block::Slab || block.stairs().is_some_and(|way| (at - p.as_vec3() - 0.5).dot(way.as_vec3()) < 0.0)
+        block.is_low_slab() || block.stairs().is_some_and(|way| (at - p.as_vec3() - 0.5).dot(way.as_vec3()) < 0.0)
     }
 }
 

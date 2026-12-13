@@ -5,8 +5,9 @@ use crate::chunk::HEIGHT;
 use crate::climate::Local;
 use crate::food::Batch;
 use crate::item::{LIT_TORCH, OFF_HAND, TORCH, TORCH_LASTS};
-use crate::{Block, Item, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::{Block, Inventory, Item, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How much rain or snow it takes to put a torch out.
 const WET: f32 = 0.05;
@@ -20,7 +21,7 @@ const FADES: f32 = 20.0;
 const BARK: u32 = 3;
 
 /// A torch on the ground or on a wall.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Placed {
     /// How long it can still burn, in seconds.
     pub left: f32,
@@ -50,18 +51,22 @@ fn is_wet(weather: &Local) -> bool {
 impl World {
     /// Whether a torch can be on what's on a side of it.
     fn holds_torch(&self, p: IVec3, on: IVec3) -> bool {
-        let fits = |b: Block| if on.y < 0 { b.is_level() } else { b.is_opaque() || b.is_leaves() };
+        let fits = |b: Block| if on.y < 0 { b.is_level() } else { b.is_wall() || b.is_leaves() };
         on.y <= 0 && self.at(p + on).is_some_and(fits)
+    }
+}
+
+impl Inventory {
+    /// How high the flame of a torch that's in hand is, 0 to 1.
+    pub fn flame(&self) -> f32 {
+        if self.holds(LIT_TORCH) { flame((TORCH_LASTS - self.uses(LIT_TORCH)) as f32) } else { 0.0 }
     }
 }
 
 impl Sim {
     /// How bright the flame is of the torch in the player's hand, 0 to 1.
     pub fn held_flame(&self) -> f32 {
-        if !self.inventory.holds(LIT_TORCH) {
-            return 0.0;
-        }
-        flame((TORCH_LASTS - self.inventory.uses(LIT_TORCH)) as f32)
+        self.inventory.flame()
     }
 
     /// Put a torch on what's looked at.
@@ -120,18 +125,22 @@ impl Sim {
         }
     }
 
-    /// Torches burn down, and rain and snow put them out.
-    pub(crate) fn tick_torches(&mut self) {
-        let look_at_weather = self.ticks.is_multiple_of(WEATHER_TICKS);
+    /// Those that the player carries burn down, and water and rain put them out. `look_at_weather` is whether rain may do that now.
+    fn tick_carried_torches(&mut self, look_at_weather: bool) {
         if self.inventory.count(LIT_TORCH) > 0 {
-            let head = self.player.pos.floor().as_ivec3() + IVec3::Y;
             let rained_on = look_at_weather && is_wet(&self.weather().at(self.player.pos)) && !self.is_under_roof();
-            if rained_on || self.world.at(head).is_some_and(Block::is_water) {
+            if rained_on || self.world.at(self.player.head()).is_some_and(Block::is_water) {
                 self.inventory.douse_torches();
             } else if self.ticks.is_multiple_of(TICK_RATE as u32) {
                 self.inventory.wear(LIT_TORCH, 1);
             }
         }
+    }
+
+    /// Torches burn down, and rain and snow put them out.
+    pub(crate) fn tick_torches(&mut self) {
+        let look_at_weather = self.ticks.is_multiple_of(WEATHER_TICKS);
+        self.each_up(|sim| sim.tick_carried_torches(look_at_weather));
         for torch in self.torches.values_mut().filter(|t| t.lit) {
             torch.left -= TICK;
         }
@@ -164,7 +173,7 @@ impl Sim {
     /// Where torches scare wolves.
     pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Vec3> {
         let placed = self.torches.iter().filter(|t| t.1.lit).map(|(p, _)| p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        placed.chain(self.inventory.holds(LIT_TORCH).then_some(self.player.pos))
+        placed.chain(self.those_up().filter(|p| p.inventory.holds(LIT_TORCH)).map(|p| p.player.pos))
     }
 
     /// Peel the bark off a birch. Returns whether there was any.

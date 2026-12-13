@@ -63,6 +63,34 @@ fn water_floods_a_hole_beside_it_and_does_not_go_down() {
     assert_eq!(at(&sim, p - IVec3::Y), Block::Water);
 }
 
+/// What's dug makes waves, but they don't come and go as blocks.
+#[test]
+fn water_does_not_flicker_where_a_shore_is_dug_away() {
+    let (mut sim, p) = shore();
+    sim.animals.spawning = false;
+    sim.animals.all.clear();
+    let around: Vec<_> =
+        (-4..8).flat_map(|x| (-6..=6).flat_map(move |z| (-1..=1).map(move |y| p + IVec3::new(x, y, z)))).collect();
+    let wet = |sim: &Sim| around.iter().map(|&q| at(sim, q).is_water()).collect::<Vec<_>>();
+    let (mut before, mut changes) = (wet(&sim), vec![0; around.len()]);
+    for (x, z) in (0..5).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        for y in (0..=2).rev() {
+            sim.world.set(p + IVec3::new(x, y, z), Block::Air);
+        }
+        for _ in 0..90 {
+            (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+            sim.tick(&Input::default());
+            let now = wet(&sim);
+            for (i, n) in changes.iter_mut().enumerate() {
+                *n += u32::from(now[i] != before[i]);
+            }
+            before = now;
+        }
+    }
+    let most = changes.iter().max().unwrap();
+    assert!(*most <= 2, "one changed {most} times");
+}
+
 #[test]
 fn linking_a_dry_hole_to_water_floods_all_of_it() {
     let (mut sim, p) = shore();
@@ -97,11 +125,12 @@ fn flooded_places_are_saved() {
 fn dry_holes_in_a_save_flood() {
     let (mut sim, p) = shore();
     dig(&mut sim, p);
-    let hole = |block| format!("block {} {} {} {block}\n", p.x, p.y, p.z);
-    let save = sim.save();
-    let dry = save.replace(&hole("water"), &hole("air"));
-    assert_ne!(save, dry);
-    let mut sim = common::load(&dry, 3).unwrap();
+    let mut save = sim.save();
+    let pos = ChunkPos::of_block(p.x, p.z);
+    let chunk = save.chunks.get_mut(&(pos.x, pos.z)).unwrap();
+    assert_eq!(chunk.block(p), Some("water"));
+    chunk.set_block(p, "air");
+    let mut sim = common::load(&save, 3).unwrap();
     flow(&mut sim);
     assert_eq!(at(&sim, p), Block::Water);
 }

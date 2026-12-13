@@ -3,16 +3,19 @@
 use crate::globe::Globe;
 use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
 use crate::settings::{Setting, Settings};
-use crate::worlds::{self, Saved};
 use glam::Vec2;
 use std::path::{Path, PathBuf};
+use taiga_sim::Nearby;
+use taiga_sim::worlds::{self, Saved};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
-    /// Where a seed is picked, by looking at its world.
+    /// Where a world is named, and its seed picked, by looking at it.
     New,
     Load,
+    /// Where a world elsewhere is picked, or its address typed.
+    Join,
     /// Opened from the pause menu, or else from the main one.
     Settings {
         paused: bool,
@@ -30,13 +33,27 @@ pub enum Action {
     Show(Page),
     /// Nothing at once: it's a slider.
     Slide(Setting),
+    /// Turn it on or off.
+    Switch(Setting),
+    /// Nothing at once: it's where the name of a new world is typed.
+    Name,
     /// Nothing at once: it's where the seed is typed.
     Seed,
     /// Pick another seed at random.
     Reseed,
-    /// Start a world of this seed.
-    Create(u32),
+    /// Start a world of this name and seed.
+    Create(String, u32),
     Load(PathBuf),
+    /// Nothing at once: it's where the address is typed.
+    Address,
+    /// Play in the world at that address.
+    Join,
+    /// Play in the one at this address, which is open on this network.
+    Visit(String),
+    /// Let others on the local network join this world.
+    Open,
+    /// Nothing: it only tells the address.
+    Opened,
     Resume,
     /// Save, and go to the main menu.
     Leave,
@@ -46,8 +63,16 @@ pub enum Action {
 pub struct Menu {
     page: Page,
     worlds: Vec<Saved>,
+    /// Those that are open on this network.
+    nearby: Vec<Nearby>,
     /// The world that would be created.
     pub globe: Option<Globe>,
+    /// What it's called, as far as it's typed.
+    name: String,
+    /// What it's called if nothing is.
+    unnamed: String,
+    /// Whether typing goes to its seed, rather than its name.
+    types_seed: bool,
     pub settings: Settings,
     /// The slider that's being dragged.
     dragged: Option<Setting>,
@@ -55,6 +80,16 @@ pub struct Menu {
     selected: usize,
     /// How many worlds are scrolled past.
     scrolled: usize,
+    /// Of the world to join.
+    pub address: String,
+    /// Whether that's being done.
+    pub is_joining: bool,
+    /// Whether the world that's played is elsewhere.
+    pub is_guest: bool,
+    /// Whether time stands still there.
+    pub is_paused: bool,
+    /// The address that others can join this world at, if they can.
+    pub opened: Option<String>,
     /// What went wrong, if something did.
     pub error: Option<String>,
 }
@@ -67,6 +102,8 @@ struct Button {
 }
 
 const WIDTH: f32 = 280.0;
+/// How many letters fit in a button.
+const LETTERS: usize = ((WIDTH - 20.0) / LETTER) as usize;
 const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 /// What does what.
@@ -96,16 +133,48 @@ const CONTROLS_ROW: f32 = 14.0;
 const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many worlds are shown at once.
 const MAX_WORLDS: usize = 8;
-/// Which button creates a new world.
-const CREATE: usize = 2;
+/// Which button creates a new world, and which joins one elsewhere, after those that are listed.
+const CREATE: usize = 3;
+const JOIN: usize = 1;
+/// How many letters the name of a world can have. That many are listed.
+const NAME: usize = 22;
+/// How long an address can be, and how much of its end is shown.
+const ADDRESS: usize = 100;
+const ADDRESS_SHOWN: usize = 22;
 
 impl Menu {
     pub fn new(page: Page, settings: Settings) -> Self {
         let worlds = if page == Page::Load { worlds::list(Path::new(worlds::FOLDER)) } else { Vec::new() };
         let globe = (page == Page::New).then(|| Globe::new(worlds::new_seed()));
-        // Creating a world doesn't take picking a seed.
-        let selected = if page == Page::New { CREATE } else { 0 };
-        Self { page, worlds, globe, settings, dragged: None, selected, scrolled: 0, error: None }
+        let unnamed = match page {
+            Page::New => worlds::name(&worlds::unused(Path::new(worlds::FOLDER))),
+            _ => String::new(),
+        };
+        // Creating a world doesn't take naming it or picking a seed.
+        let selected = match page {
+            Page::New => CREATE,
+            Page::Join => JOIN,
+            _ => 0,
+        };
+        Self {
+            page,
+            worlds,
+            nearby: Vec::new(),
+            globe,
+            name: String::new(),
+            unnamed,
+            types_seed: false,
+            settings,
+            dragged: None,
+            selected,
+            scrolled: 0,
+            address: String::new(),
+            is_joining: false,
+            is_guest: false,
+            is_paused: true,
+            opened: None,
+            error: None,
+        }
     }
 
     pub fn page(&self) -> Page {
@@ -118,44 +187,80 @@ impl Menu {
             Page::Main => vec![
                 button("New world", Action::Show(Page::New)),
                 button("Load world", Action::Show(Page::Load)),
+                button("Join a world", Action::Show(Page::Join)),
                 button("Controls", Action::Show(Page::Controls { paused: false })),
                 button("Settings", Action::Show(Page::Settings { paused: false })),
                 button("Quit", Action::Quit),
             ],
             Page::New => {
                 let seed = self.globe.as_ref().map_or(0, Globe::seed);
+                let name = match self.name.trim() {
+                    "" => &self.unnamed,
+                    name => name,
+                };
+                let shown = if self.name.is_empty() { &self.unnamed } else { &self.name };
                 vec![
+                    Button { label: "Name".into(), note: shown.clone(), action: Action::Name },
                     Button { label: "Seed".into(), note: seed.to_string(), action: Action::Seed },
                     button("Another seed", Action::Reseed),
-                    button("Create world", Action::Create(seed)),
+                    button("Create world", Action::Create(name.into(), seed)),
                     button("Back", Action::Show(Page::Main)),
                 ]
             }
             Page::Load => {
                 let world = |w: &Saved| Button {
-                    label: w.name.chars().take(22).collect(),
+                    label: w.name.chars().take(NAME).collect(),
                     note: w.day.map_or_else(String::new, |day| format!("Day {day}")),
                     action: Action::Load(w.path.clone()),
                 };
                 let back = button("Back", Action::Show(Page::Main));
                 self.worlds.iter().map(world).chain([back]).collect()
             }
+            Page::Join => {
+                let letters = self.address.chars().count();
+                let address = self.address.chars().skip(letters.saturating_sub(ADDRESS_SHOWN)).collect();
+                let world = |w: &Nearby| Button {
+                    // What fits next to the address.
+                    label: w.name.chars().take(LETTERS.saturating_sub(w.address.len() + 1)).collect(),
+                    note: w.address.clone(),
+                    action: Action::Visit(w.address.clone()),
+                };
+                let others = [
+                    Button { label: "Address".into(), note: address, action: Action::Address },
+                    button(if self.is_joining { "Joining..." } else { "Join" }, Action::Join),
+                    button("Back", Action::Show(Page::Main)),
+                ];
+                self.nearby.iter().map(world).chain(others).collect()
+            }
             Page::Settings { paused } => {
-                let slider = |s: Setting| Button {
+                let row = |s: Setting| Button {
                     label: s.name().into(),
                     note: self.settings.shown(s),
-                    action: Action::Slide(s),
+                    action: if s.is_switch() { Action::Switch(s) } else { Action::Slide(s) },
                 };
                 let back = button("Back", Action::Show(Self::before_settings(paused)));
-                Setting::ALL.into_iter().map(slider).chain([back]).collect()
+                Setting::ALL.into_iter().map(row).chain([back]).collect()
             }
             Page::Controls { paused } => vec![button("Back", Action::Show(Self::before_settings(paused)))],
-            Page::Paused => vec![
-                button("Keep playing", Action::Resume),
-                button("Controls", Action::Show(Page::Controls { paused: true })),
-                button("Settings", Action::Show(Page::Settings { paused: true })),
-                button("Save and go to main menu", Action::Leave),
-            ],
+            Page::Paused => {
+                let lan = match &self.opened {
+                    Some(address) => {
+                        Button { label: "Others join at".into(), note: address.clone(), action: Action::Opened }
+                    }
+                    None => button("Open to LAN", Action::Open),
+                };
+                let leave = if self.is_guest { "Go to main menu" } else { "Save and go to main menu" };
+                let mut buttons = vec![
+                    button("Keep playing", Action::Resume),
+                    lan,
+                    button("Controls", Action::Show(Page::Controls { paused: true })),
+                    button("Settings", Action::Show(Page::Settings { paused: true })),
+                    button(leave, Action::Leave),
+                ];
+                // That's up to whose world it is.
+                buttons.retain(|b| !self.is_guest || b.action != Action::Open);
+                buttons
+            }
         }
     }
 
@@ -167,7 +272,7 @@ impl Menu {
     pub fn back(&self) -> Option<Action> {
         match self.page {
             Page::Main => None,
-            Page::New | Page::Load => Some(Action::Show(Page::Main)),
+            Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
             Page::Settings { paused } | Page::Controls { paused } => Some(Action::Show(Self::before_settings(paused))),
             Page::Paused => Some(Action::Resume),
         }
@@ -180,23 +285,57 @@ impl Menu {
     /// Select another button, further down.
     pub fn step(&mut self, by: i32) {
         self.selected = (self.selected as i32 + by).rem_euclid(self.buttons().len() as i32) as usize;
-        if self.selected < self.worlds.len() {
+        self.scroll_to_selected();
+        self.type_there();
+    }
+
+    /// Have typing go to what's selected, if it can.
+    fn type_there(&mut self) {
+        match self.selected() {
+            Action::Name => self.types_seed = false,
+            Action::Seed => self.types_seed = true,
+            _ => {}
+        }
+    }
+
+    fn scroll_to_selected(&mut self) {
+        if self.selected < self.listed() {
             self.scrolled = self.scrolled.clamp((self.selected + 1).saturating_sub(MAX_WORLDS), self.selected);
         }
     }
 
-    /// Move the selected slider, if it is one, or turn the world.
+    /// How many worlds there are to pick from. They're the first buttons.
+    fn listed(&self) -> usize {
+        self.worlds.len() + self.nearby.len()
+    }
+
+    /// These worlds are open on this network now.
+    pub fn list_nearby(&mut self, worlds: Vec<Nearby>) {
+        if self.page != Page::Join || self.nearby == worlds {
+            return;
+        }
+        let selected = self.selected();
+        self.nearby = worlds;
+        // The same as before. If it's gone, not whichever is there now.
+        let same = self.buttons().iter().position(|b| b.action == selected);
+        self.selected = same.unwrap_or(self.listed() + JOIN);
+        self.scrolled = self.scrolled.min(self.listed().saturating_sub(MAX_WORLDS));
+        self.scroll_to_selected();
+    }
+
+    /// Move the selected slider or switch, if it is one, or turn the world.
     pub fn slide(&mut self, by: i32) {
         if let Some(globe) = &mut self.globe {
             globe.turn(Vec2::new(by as f32 * -0.1, 0.0));
         }
-        if let Action::Slide(setting) = self.selected() {
+        if let Action::Slide(setting) | Action::Switch(setting) = self.selected() {
             self.settings.step(setting, by);
         }
     }
 
-    /// Start dragging the selected slider, if it is one, from a pixel of a window of this size.
+    /// Start dragging the selected slider, if it is one, from a pixel of a window of this size, or typing there.
     pub fn press(&mut self, at: Vec2, window: (u32, u32)) {
+        self.type_there();
         if let Action::Slide(setting) = self.selected() {
             self.dragged = Some(setting);
             self.drag(at, window);
@@ -210,21 +349,53 @@ impl Menu {
         }
     }
 
-    /// Type in the seed, if there is one. Returns whether that can be typed.
+    /// Type in the name, the seed or the address, if there is one. Returns whether the key was for that.
     pub fn type_in(&mut self, text: &str) -> bool {
-        let Some(globe) = &mut self.globe else { return false };
-        let digits: Vec<_> = text.chars().map(|c| c.to_digit(10)).collect();
-        for &digit in digits.iter().flatten() {
-            globe.type_digit(digit);
-            // That's what Enter is for now, wherever the mouse was left.
-            self.selected = CREATE;
+        if self.page == Page::Join {
+            let fits = |c: char| c.is_ascii_alphanumeric() || ".:-[]%_".contains(c);
+            if text.is_empty() || !text.chars().all(fits) {
+                return false;
+            }
+            if !self.is_joining && self.address.len() + text.len() <= ADDRESS {
+                self.address += text;
+                // That's what Enter is for now.
+                self.selected = self.listed() + JOIN;
+            }
+            return true;
         }
-        !digits.is_empty() && digits.iter().all(Option::is_some)
+        let Some(globe) = &mut self.globe else { return false };
+        if text.is_empty() || text.contains(char::is_control) {
+            return false;
+        }
+        if self.types_seed {
+            text.chars().filter_map(|c| c.to_digit(10)).for_each(|digit| globe.type_digit(digit));
+        } else {
+            let room = NAME.saturating_sub(self.name.chars().count());
+            // Only what there are letters for.
+            self.name.extend(text.chars().filter(|&c| c < '\u{100}' && worlds::fits_name(c)).take(room));
+        }
+        self.error = None;
+        // That's what Enter is for now, wherever the mouse was left.
+        self.selected = CREATE;
+        true
     }
 
-    /// Returns whether there's a seed to erase from.
+    /// Returns whether there's something to erase from.
     pub fn erase(&mut self) -> bool {
-        self.globe.as_mut().map(Globe::erase_digit).is_some()
+        if self.page == Page::Join {
+            if !self.is_joining {
+                self.address.pop();
+            }
+            return true;
+        }
+        let Some(globe) = &mut self.globe else { return false };
+        if self.types_seed {
+            globe.erase_digit();
+        } else {
+            self.name.pop();
+        }
+        self.error = None;
+        true
     }
 
     pub fn release(&mut self) {
@@ -246,9 +417,9 @@ impl Menu {
         if let Some(globe) = &mut self.globe {
             return globe.zoom(by);
         }
-        let most = self.worlds.len().saturating_sub(MAX_WORLDS);
+        let most = self.listed().saturating_sub(MAX_WORLDS);
         self.scrolled = self.scrolled.saturating_add_signed(by as isize).min(most);
-        if self.selected < self.worlds.len() {
+        if self.selected < self.listed() {
             self.selected = self.selected.clamp(self.scrolled, self.scrolled + MAX_WORLDS - 1);
         }
     }
@@ -275,7 +446,7 @@ impl Menu {
 
     /// The buttons that are shown, and their top left corners.
     fn places(&self, size: Vec2) -> Vec<(usize, Vec2)> {
-        let worlds = self.worlds.len();
+        let worlds = self.listed();
         let shown = (self.scrolled..worlds.min(self.scrolled + MAX_WORLDS)).chain(worlds..self.buttons().len());
         let shown: Vec<_> = shown.collect();
         let left = size.y - shown.len() as f32 * ROW;
@@ -312,9 +483,11 @@ impl Menu {
             Page::Main => ("TAIGA", 6.0),
             Page::New => ("New world", 2.0),
             Page::Load => ("Load world", 2.0),
+            Page::Join => ("Join a world", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
-            Page::Paused => ("Paused", 2.0),
+            Page::Paused if self.is_paused => ("Paused", 2.0),
+            Page::Paused => ("Not paused", 2.0),
         };
         let x = ((size.x - title.len() as f32 * LETTER * letter) / 2.0).round();
         let y = if self.page == Page::New { 10.0 } else { top - 24.0 - LETTER * letter };
@@ -322,6 +495,9 @@ impl Menu {
         ui.big_text(x, y, letter, title, WHITE);
         if self.page == Page::Load && self.worlds.is_empty() {
             ui.centered(top - 18.0, "No saved worlds yet", GRAY);
+        }
+        if self.page == Page::Join && self.nearby.is_empty() {
+            ui.centered(top - 18.0, "No worlds open on your network yet", GRAY);
         }
         for &(i, p) in &places {
             let color = if i == self.selected { [70, 80, 60, 255] } else { SHADE };
@@ -338,13 +514,20 @@ impl Menu {
             } else {
                 false
             };
-            let is_seed = *action == Action::Seed;
-            if is_seed {
+            let is_typed = [Action::Name, Action::Seed, Action::Address].contains(action);
+            let is_typed_now = match action {
+                Action::Name => !self.types_seed,
+                Action::Seed => self.types_seed,
+                _ => is_typed,
+            };
+            let is_unnamed = *action == Action::Name && self.name.is_empty();
+            let is_told = matches!(action, Action::Opened | Action::Switch(_));
+            if is_typed_now {
                 // Where typing goes.
                 ui.rect(p.x + WIDTH - 9.0, p.y + 6.0, 1.0, LETTER + 2.0, WHITE);
             }
-            // Worlds, sliders and the seed are a list; the rest are in the middle.
-            let indent = if i < self.worlds.len() || is_slider || is_seed {
+            // Worlds, sliders and the like are a list; the rest are in the middle.
+            let indent = if i < self.listed() || is_slider || is_typed || is_told {
                 10.0
             } else {
                 (WIDTH - label.len() as f32 * LETTER) / 2.0
@@ -352,23 +535,24 @@ impl Menu {
             let y = p.y + if is_slider { 5.0 } else { 7.0 };
             ui.text(p.x + indent, y, label, WHITE);
             ui.text(
-                p.x + WIDTH - 10.0 - note.len() as f32 * LETTER,
+                p.x + WIDTH - 10.0 - note.chars().count() as f32 * LETTER,
                 y,
                 note,
-                if is_slider || is_seed { WHITE } else { GRAY },
+                if (is_slider || is_typed || is_told) && !is_unnamed { WHITE } else { GRAY },
             );
         }
-        if self.worlds.len() > MAX_WORLDS {
+        if self.listed() > MAX_WORLDS {
             // Where in the list this is.
-            let (per_world, p) = (MAX_WORLDS as f32 * ROW / self.worlds.len() as f32, places[0].1);
+            let (per_world, p) = (MAX_WORLDS as f32 * ROW / self.listed() as f32, places[0].1);
             let length = MAX_WORLDS as f32 * per_world - (ROW - BUTTON_HEIGHT);
             ui.rect(p.x + WIDTH + 4.0, p.y + self.scrolled as f32 * per_world, 3.0, length, GRAY);
         }
         if let Some(error) = &self.error {
-            let bottom = places.last().map_or(top, |p| p.1.y) + ROW;
+            // There's no room below the buttons that are under a world.
+            let y = if self.page == Page::New { top - 18.0 } else { places.last().map_or(top, |p| p.1.y) + ROW + 8.0 };
             // What fits across.
             let fit = ((size.x / LETTER) as usize).saturating_sub(4);
-            ui.centered(bottom + 8.0, &error.chars().take(fit).collect::<String>(), RED);
+            ui.centered(y, &error.chars().take(fit).collect::<String>(), RED);
         }
     }
 }
@@ -378,7 +562,10 @@ mod tests {
     use super::*;
 
     fn with_worlds(count: usize) -> Menu {
-        let world = |i| Saved::test(&format!("World {i}"));
+        let world = |i| {
+            let name = format!("World {i}");
+            Saved { path: name.clone().into(), name, day: None, changed: None }
+        };
         Menu {
             worlds: (0..count).map(world).collect(),
             ..Menu { page: Page::Load, ..Menu::new(Page::Main, Settings::default()) }
@@ -405,6 +592,13 @@ mod tests {
         let window = (1280, 800);
         let pixel = |x: f32, p: Vec2| (p + Vec2::new(x, 5.0)) * hud::scale(window);
         for (setting, (_, p)) in Setting::ALL.into_iter().zip(menu.places(Painter::new(window).size)) {
+            if setting.is_switch() {
+                menu.step(1);
+                assert_eq!(menu.selected(), Action::Switch(setting));
+                menu.slide(1);
+                assert_eq!(menu.settings.part(setting), 1.0);
+                continue;
+            }
             assert!(menu.point(pixel(1.0, p), window));
             menu.press(pixel(1.0, p), window);
             assert_eq!(menu.settings.part(setting), 0.0);
@@ -441,31 +635,122 @@ mod tests {
         assert_eq!(menu.selected(), Action::Show(Page::Paused));
     }
 
+    /// The name and seed of the world that would be created now.
+    fn created(menu: &Menu) -> (String, u32) {
+        match menu.selected() {
+            Action::Create(name, seed) => (name, seed),
+            other => panic!("{other:?} is selected"),
+        }
+    }
+
+    #[test]
+    fn a_world_is_named() {
+        let mut menu = Menu { unnamed: "World 7".into(), ..Menu::new(Page::New, Settings::default()) };
+        let seed = created(&menu).1;
+        assert_eq!(created(&menu).0, "World 7");
+        // Also letters that move through other pages, and digits, but not what files can't be called.
+        assert!("wasd: 42/ ".chars().all(|c| menu.type_in(&c.to_string())) && !menu.type_in("\r"));
+        assert_eq!(created(&menu), ("wasd 42".into(), seed));
+        (0..5).for_each(|_| assert!(menu.erase()));
+        assert_eq!(created(&menu).0, "was");
+        menu.type_in(&"é".repeat(100));
+        assert_eq!(created(&menu).0.chars().count(), NAME);
+        (0..100).for_each(|_| assert!(menu.erase()));
+        menu.type_in(" ");
+        assert_eq!(created(&menu), ("World 7".into(), seed));
+    }
+
     #[test]
     fn a_seed_is_picked() {
         let mut menu = Menu::new(Page::New, Settings::default());
-        // Right away, or a seed that's typed, which replaces the one there was.
-        assert!(matches!(menu.selected(), Action::Create(_)));
-        assert!(menu.type_in("4") && menu.type_in("2") && !menu.type_in("w"));
-        assert_eq!(menu.selected(), Action::Create(42));
+        let window = (1280, 800);
+        let seed = |menu: &Menu| created(menu).1;
+        // What's typed replaces the one there was.
+        menu.step(-2);
+        assert_eq!(menu.selected(), Action::Seed);
+        assert!(menu.type_in("4") && menu.type_in("2") && menu.type_in("w"));
+        assert_eq!(seed(&menu), 42);
         menu.erase();
-        assert_eq!(menu.selected(), Action::Create(4));
+        assert_eq!(seed(&menu), 4);
         // No more than there can be.
         (0..20).for_each(|_| assert!(menu.type_in("9")));
-        assert_eq!(menu.selected(), Action::Create(499_999_999));
+        assert_eq!(seed(&menu), 499_999_999);
         // Dragging doesn't select anything.
-        let window = (1280, 800);
         menu.grab(Vec2::new(300.0, 300.0));
-        let button = menu.places(Painter::new(window).size)[0].1;
-        menu.point((button + 5.0) * hud::scale(window), window);
-        assert_eq!(menu.selected(), Action::Create(499_999_999));
+        let places = menu.places(Painter::new(window).size);
+        let pixel = |button: usize| (places[button].1 + 5.0) * hud::scale(window);
+        menu.point(pixel(1), window);
+        assert_eq!(seed(&menu), 499_999_999);
         menu.release();
-        menu.point((button + 5.0) * hud::scale(window), window);
-        assert_eq!(menu.selected(), Action::Seed);
-        // Enter creates what was typed, even if it was clicked on first.
+        // It takes a click to type elsewhere.
+        menu.point(pixel(0), window);
+        assert_eq!(menu.selected(), Action::Name);
         menu.erase();
         menu.type_in("5");
-        assert_eq!(menu.selected(), Action::Create(499_999_995));
+        assert_eq!(seed(&menu), 499_999_995);
+        menu.point(pixel(0), window);
+        menu.press(pixel(0), window);
+        menu.type_in("5");
+        assert_eq!(created(&menu), ("5".into(), 499_999_995));
+        menu.point(pixel(1), window);
+        menu.press(pixel(1), window);
+        menu.erase();
+        // Enter creates what was typed, even if it was clicked on first.
+        menu.type_in("6");
+        assert_eq!(created(&menu), ("5".into(), 499_999_996));
+    }
+
+    #[test]
+    fn an_address_is_typed() {
+        let mut menu = Menu::new(Page::Join, Settings::default());
+        // Also letters that move through other pages.
+        assert!("wasd.example:24543".chars().all(|c| menu.type_in(&c.to_string())) && !menu.type_in(" "));
+        assert!(menu.erase());
+        assert_eq!((menu.address.as_str(), menu.selected()), ("wasd.example:2454", Action::Join));
+        assert_eq!(menu.back(), Some(Action::Show(Page::Main)));
+        // It's not changed while that's where the player is going.
+        menu.is_joining = true;
+        assert!(menu.type_in("3") && menu.erase());
+        assert_eq!(menu.address, "wasd.example:2454");
+    }
+
+    #[test]
+    fn worlds_nearby_come_and_go() {
+        let mut menu = Menu::new(Page::Join, Settings::default());
+        let world =
+            |i: usize| Nearby { name: "A world with quite a long name".into(), address: format!("192.168.100.{i}") };
+        let visit = |i: usize| Action::Visit(world(i).address);
+        menu.list_nearby((100..120).map(world).collect());
+        // What was selected still is.
+        assert_eq!(menu.selected(), Action::Join);
+        for button in menu.buttons() {
+            assert!((button.label.len() + button.note.len()) as f32 * LETTER <= WIDTH - 20.0);
+        }
+        (0..12).for_each(|_| menu.step(1));
+        assert_eq!((menu.selected(), menu.scrolled), (visit(110), 3));
+        menu.list_nearby((108..120).map(world).collect());
+        assert_eq!(menu.selected(), visit(110));
+        assert!(menu.places(Vec2::new(560.0, 400.0)).iter().any(|p| p.0 == menu.selected));
+        // It's gone, and nobody should end up in another by accident.
+        menu.list_nearby((111..113).map(world).collect());
+        assert_eq!((menu.selected(), menu.scrolled), (Action::Join, 0));
+        menu.step(-2);
+        assert_eq!(menu.selected(), visit(112));
+        menu.type_in("a");
+        assert_eq!(menu.selected(), Action::Join);
+        menu.list_nearby(Vec::new());
+        assert_eq!(menu.selected(), Action::Join);
+    }
+
+    #[test]
+    fn only_worlds_here_can_be_opened() {
+        let mut menu = Menu::new(Page::Paused, Settings::default());
+        let has = |menu: &Menu, action| menu.buttons().iter().any(|b| b.action == action);
+        assert!(has(&menu, Action::Open));
+        menu.opened = Some("192.168.1.5".into());
+        assert!(has(&menu, Action::Opened) && !has(&menu, Action::Open));
+        (menu.opened, menu.is_guest) = (None, true);
+        assert!(!has(&menu, Action::Open) && has(&menu, Action::Leave));
     }
 
     #[test]

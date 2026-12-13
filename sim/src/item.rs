@@ -1,17 +1,19 @@
 //! What the player carries, and what they can make of it.
 
-use crate::Block;
 use crate::chests::{CHEST_HOLDS, CHEST_SLOTS};
 use crate::food::{Batch, Pile};
 use crate::hash::HashMap;
 use crate::metal::{Metal, Tool};
+use crate::milk::Vessel;
+use crate::{Berry, Block};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Item {
     Block(Block),
     Stick,
     Rock,
-    Berries,
+    Berries(Berry),
     Mushroom,
     /// Cut from tall grass, to tie tools together with.
     Fiber,
@@ -43,7 +45,7 @@ pub enum Item {
     Meat(Meat, Cure),
     SmokedMushroom,
     DriedMushroom,
-    DriedBerries,
+    DriedBerries(Berry),
     /// To sow or grind too.
     DriedGrain,
     /// To sow, or to grind in a mill.
@@ -55,6 +57,18 @@ pub enum Item {
     Flatbread,
     Salt,
     SaltedMushroom,
+    Turnip,
+    RoastTurnip,
+    Cabbage,
+    /// Salted cabbage.
+    Sauerkraut,
+    /// Its stalks, to make linen of.
+    Flax,
+    Linen,
+    /// To sow.
+    TurnipSeeds,
+    CabbageSeeds,
+    FlaxSeeds,
     /// Of animals. Hung up, it dries to rawhide.
     Hide,
     /// Lets light through. In smoke, it becomes leather.
@@ -64,6 +78,10 @@ pub enum Item {
     LeatherCoat,
     LeatherTrousers,
     LeatherBoots,
+    LinenHat,
+    LinenShirt,
+    LinenTrousers,
+    LinenShoes,
     /// Of bears and beavers.
     Fur,
     FurHat,
@@ -75,6 +93,12 @@ pub enum Item {
     RoastEgg,
     /// A comb of it, out of bees' nests.
     Honey,
+    /// Of clay, to be fired into a pot.
+    UnfiredPot,
+    Empty(Vessel),
+    /// Of tame deer.
+    Milk(Vessel),
+    Cheese,
     /// Of birds.
     Feather,
     /// Any food that has gone bad.
@@ -87,7 +111,9 @@ impl Item {
             Item::Block(block) => block.name(),
             Item::Stick => "stick",
             Item::Rock => "rock",
-            Item::Berries => "berries",
+            Item::Berries(Berry::Blueberry) => "blueberries",
+            Item::Berries(Berry::Lingonberry) => "lingonberries",
+            Item::Berries(Berry::Raspberry) => "raspberries",
             Item::Mushroom => "mushroom",
             Item::Fiber => "fiber",
             Item::BirchBark => "birch bark",
@@ -111,7 +137,9 @@ impl Item {
             Item::Meat(meat, cure) => meat.name(cure),
             Item::SmokedMushroom => "smoked mushroom",
             Item::DriedMushroom => "dried mushroom",
-            Item::DriedBerries => "dried berries",
+            Item::DriedBerries(Berry::Blueberry) => "dried blueberries",
+            Item::DriedBerries(Berry::Lingonberry) => "dried lingonberries",
+            Item::DriedBerries(Berry::Raspberry) => "dried raspberries",
             Item::DriedGrain => "dried grain",
             Item::Grain => "barley grain",
             Item::Flour => "flour",
@@ -119,6 +147,15 @@ impl Item {
             Item::Flatbread => "flatbread",
             Item::Salt => "salt",
             Item::SaltedMushroom => "salted mushroom",
+            Item::Turnip => "turnip",
+            Item::RoastTurnip => "roast turnip",
+            Item::Cabbage => "cabbage",
+            Item::Sauerkraut => "sauerkraut",
+            Item::Flax => "flax",
+            Item::Linen => "linen",
+            Item::TurnipSeeds => "turnip seeds",
+            Item::CabbageSeeds => "cabbage seeds",
+            Item::FlaxSeeds => "flax seeds",
             Item::Hide => "hide",
             Item::Rawhide => "rawhide",
             Item::Leather => "leather",
@@ -126,6 +163,10 @@ impl Item {
             Item::LeatherCoat => "leather coat",
             Item::LeatherTrousers => "leather trousers",
             Item::LeatherBoots => "leather boots",
+            Item::LinenHat => "linen hat",
+            Item::LinenShirt => "linen shirt",
+            Item::LinenTrousers => "linen trousers",
+            Item::LinenShoes => "linen shoes",
             Item::Fur => "fur",
             Item::FurHat => "fur hat",
             Item::FurCoat => "fur coat",
@@ -134,6 +175,12 @@ impl Item {
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
             Item::Honey => "honey",
+            Item::UnfiredPot => "unfired pot",
+            Item::Empty(Vessel::Pot) => "clay pot",
+            Item::Empty(Vessel::Bucket) => "copper bucket",
+            Item::Milk(Vessel::Pot) => "pot of milk",
+            Item::Milk(Vessel::Bucket) => "bucket of milk",
+            Item::Cheese => "cheese",
             Item::Feather => "feather",
             Item::Rotten => "rotten food",
         }
@@ -145,11 +192,16 @@ impl Item {
     }
 
     pub fn named(name: &str) -> Option<Self> {
+        // From before there were kinds of berries.
+        let name = match name {
+            "berries" => "blueberries",
+            "dried berries" => "dried blueberries",
+            _ => name,
+        };
         // Items first: the mushroom that's carried is the food, not the block.
         let items = [
             Item::Stick,
             Item::Rock,
-            Item::Berries,
             Item::Mushroom,
             Item::Fiber,
             Item::BirchBark,
@@ -169,7 +221,6 @@ impl Item {
             Item::Seat,
             Item::SmokedMushroom,
             Item::DriedMushroom,
-            Item::DriedBerries,
             Item::DriedGrain,
             Item::Grain,
             Item::Flour,
@@ -177,6 +228,15 @@ impl Item {
             Item::Flatbread,
             Item::Salt,
             Item::SaltedMushroom,
+            Item::Turnip,
+            Item::RoastTurnip,
+            Item::Cabbage,
+            Item::Sauerkraut,
+            Item::Flax,
+            Item::Linen,
+            Item::TurnipSeeds,
+            Item::CabbageSeeds,
+            Item::FlaxSeeds,
             Item::Hide,
             Item::Rawhide,
             Item::Leather,
@@ -184,6 +244,10 @@ impl Item {
             Item::LeatherCoat,
             Item::LeatherTrousers,
             Item::LeatherBoots,
+            Item::LinenHat,
+            Item::LinenShirt,
+            Item::LinenTrousers,
+            Item::LinenShoes,
             Item::Fur,
             Item::FurHat,
             Item::FurCoat,
@@ -192,11 +256,15 @@ impl Item {
             Item::Egg,
             Item::RoastEgg,
             Item::Honey,
+            Item::UnfiredPot,
+            Item::Cheese,
             Item::Feather,
             Item::Rotten,
         ];
         items
             .into_iter()
+            .chain(Berry::ALL.into_iter().flat_map(|berry| [Item::Berries(berry), Item::DriedBerries(berry)]))
+            .chain(Vessel::ALL.into_iter().flat_map(|vessel| [Item::Empty(vessel), Item::Milk(vessel)]))
             .chain(Item::meats())
             .chain(Item::metals())
             .find(|i| i.name() == name)
@@ -211,12 +279,16 @@ impl Item {
     /// The slot that it's worn in, if it's clothes.
     pub fn worn_in(self) -> Option<usize> {
         let place = |set: [Item; 4]| set.iter().position(|&c| c == self);
-        place(CLOTHES).or_else(|| place(FUR_CLOTHES)).map(|i| CLOTHES_FROM + i)
+        place(CLOTHES).or_else(|| place(FUR_CLOTHES)).or_else(|| place(LINEN_CLOTHES)).map(|i| CLOTHES_FROM + i)
     }
 
     /// How much less heat a body loses with it on, 0 to 1.
     fn insulates(self) -> f32 {
         match self {
+            Item::LinenHat => 0.025,
+            Item::LinenShirt => 0.05,
+            Item::LinenTrousers => 0.035,
+            Item::LinenShoes => 0.02,
             Item::LeatherHat => 0.04,
             Item::LeatherCoat => 0.08,
             Item::LeatherTrousers => 0.05,
@@ -248,7 +320,10 @@ impl Item {
     /// How much hunger it stills, out of 100.
     pub fn food(self) -> Option<f32> {
         match self {
-            Item::Berries | Item::DriedBerries => Some(6.0),
+            Item::Berries(_) | Item::DriedBerries(_) => Some(6.0),
+            Item::Turnip => Some(7.0),
+            Item::RoastTurnip => Some(14.0),
+            Item::Cabbage | Item::Sauerkraut => Some(18.0),
             Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(9.0),
             Item::Meat(meat, Cure::Roast) => Some(meat.roast_food()),
             Item::Meat(meat, _) => Some(meat.food()),
@@ -256,6 +331,8 @@ impl Item {
             Item::Egg => Some(5.0),
             Item::RoastEgg => Some(12.0),
             Item::Honey => Some(20.0),
+            Item::Milk(vessel) => Some(vessel.feeds()),
+            Item::Cheese => Some(15.0),
             _ => None,
         }
     }
@@ -281,7 +358,7 @@ impl Item {
 }
 
 /// How meat is prepared.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Cure {
     Raw,
     Roast,
@@ -299,7 +376,7 @@ impl Cure {
 macro_rules! meats {
     ($($(#[$doc:meta])* $meat:ident: $raw:literal, $name:literal, $food:literal, $roast:literal;)*) => {
         /// What meat is of.
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
         pub enum Meat {
             $($(#[$doc])* $meat,)*
         }
@@ -348,9 +425,10 @@ pub const HOTBAR: usize = 10;
 pub const SLOTS: usize = 40;
 /// One more slot, after those: what's held in the other hand. Nothing gets there by itself.
 pub const OFF_HAND: usize = SLOTS;
-/// Then those of what's worn, which each take only that, of leather or of fur.
+/// Then those of what's worn, which each take only that, of leather, of fur or of linen.
 pub const CLOTHES: [Item; 4] = [Item::LeatherHat, Item::LeatherCoat, Item::LeatherTrousers, Item::LeatherBoots];
 pub const FUR_CLOTHES: [Item; 4] = [Item::FurHat, Item::FurCoat, Item::FurTrousers, Item::FurBoots];
+pub const LINEN_CLOTHES: [Item; 4] = [Item::LinenHat, Item::LinenShirt, Item::LinenTrousers, Item::LinenShoes];
 pub const CLOTHES_FROM: usize = OFF_HAND + 1;
 pub const ALL_SLOTS: usize = CLOTHES_FROM + CLOTHES.len();
 /// And last, what the cursor holds while the inventory is open. Nothing gets there by itself either.
@@ -368,13 +446,18 @@ pub const TORCH_LASTS: u32 = 240;
 
 /// Slots that stay as they are until the player moves things. A slot takes any number of an item,
 /// except for tools and clothes, which have one each. None are ever zero.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inventory {
+    #[serde(with = "crate::wire::array")]
     slots: [Option<(Item, u32)>; WITH_CURSOR],
     /// Which slot of the hotbar is in hand.
     selected: usize,
     /// How often the tool in each slot has been used, or for how long clothes have. Of several torches, one is used until it's worn out.
+    #[serde(with = "crate::wire::array")]
     worn: [u32; WITH_CURSOR],
+    /// What's on the fishing rod in each slot.
+    #[serde(with = "crate::wire::array")]
+    pub(crate) bait: [Option<(Item, Batch)>; WITH_CURSOR],
     /// What there was no slot for. It's dropped in the next tick.
     spilled: Vec<(Item, Batch)>,
     /// How old the food in the slots is: as much of it as there is. Stacks of a kind share it.
@@ -391,6 +474,7 @@ impl Default for Inventory {
             slots: [None; WITH_CURSOR],
             selected: 0,
             worn: [0; WITH_CURSOR],
+            bait: [None; WITH_CURSOR],
             spilled: Vec::new(),
             food: HashMap::default(),
             size: SLOTS,
@@ -429,7 +513,7 @@ impl Inventory {
     }
 
     /// The slot of the one that's being used: in hand, if there's one.
-    fn in_use(&self, item: Item) -> Option<usize> {
+    pub(crate) fn in_use(&self, item: Item) -> Option<usize> {
         let hands = [self.selected, OFF_HAND].into_iter();
         hands.chain(self.find(item)).chain([ON_CURSOR]).find(|&i| self.slots[i].is_some_and(|s| s.0 == item))
     }
@@ -452,7 +536,7 @@ impl Inventory {
     pub(crate) fn add_food(&mut self, mut item: Item, batch: Batch) {
         let count = batch.count;
         if item.keeps().is_some() && batch.rot >= 1.0 {
-            item = Item::Rotten;
+            item = item.gone_bad();
         }
         if count == 0 {
             return;
@@ -530,6 +614,7 @@ impl Inventory {
         let (Some(durability), Some(i)) = (tool.durability(), self.in_use(tool)) else { return };
         self.worn[i] += uses;
         if self.worn[i] >= durability {
+            let bait = self.bait[i].take();
             self.take_used(tool);
             let spare = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == tool));
             if let Some(spare) = spare.filter(|_| self.slots[i].is_none() && [self.selected, OFF_HAND].contains(&i)) {
@@ -538,6 +623,9 @@ impl Inventory {
             // Only now, or it'd be in the way of the spare one.
             if let Some(remains) = tool.remains() {
                 self.add(remains, 1);
+            }
+            if let Some((item, batch)) = bait {
+                self.add_food(item, batch);
             }
         }
     }
@@ -609,6 +697,7 @@ impl Inventory {
         if let Some(pile) = self.food.get_mut(&item) {
             pile.take(count);
         }
+        self.keep_bait();
         true
     }
 
@@ -625,7 +714,7 @@ impl Inventory {
     }
 
     /// Take as much as that of what's in a slot, or all of it, the one that has been used first. Returns what it is,
-    /// and how often that one has been.
+    /// and how often that one has been. What's on a fishing rod stays.
     pub(crate) fn take_from(&mut self, slot: usize, most: u32) -> Option<(Item, Vec<Batch>, u32)> {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
             return self.chest.as_mut()?.take_from(i, most);
@@ -640,11 +729,13 @@ impl Inventory {
             Some(pile) => pile.take(count),
             None => vec![Batch { rot: 0.0, count }],
         };
-        Some((item, batches, std::mem::take(&mut self.worn[slot])))
+        let worn = std::mem::take(&mut self.worn[slot]);
+        self.keep_bait();
+        Some((item, batches, worn))
     }
 
     /// Add what `take_from` gave to a slot that accepts it.
-    fn add_to(&mut self, slot: usize, item: Item, batches: Vec<Batch>, worn: u32) {
+    pub(crate) fn add_to(&mut self, slot: usize, item: Item, batches: Vec<Batch>, worn: u32) {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
             if let Some(chest) = &mut self.chest {
                 chest.add_to(i, in_chest(item), batches, worn);
@@ -670,8 +761,9 @@ impl Inventory {
         for (item, count) in bad {
             // The oldest, which are the bad ones.
             self.take(item, count);
-            self.add(Item::Rotten, count);
+            self.add(item.gone_bad(), count);
         }
+        self.spoil_bait(temperature, dt);
     }
 
     /// How old the food of a kind is, the oldest first.
@@ -714,21 +806,28 @@ impl Inventory {
         }
         self.slots.swap(a, b);
         self.worn.swap(a, b);
+        self.bait.swap(a, b);
     }
 
     /// The same, for a slot of the player's and one of the open chest's.
     fn swap_with_chest(&mut self, own: usize, theirs: usize) {
         let Some(chest) = self.chest() else { return };
-        let weight = |slot| self.at(slot).map_or(0.0, |(item, count)| in_chest(item).weight() * count as f32);
+        let weight = |slot: usize| {
+            self.at(slot).map_or(0.0, |(item, count)| in_chest(item).weight() * count as f32) + self.bait_weight(slot)
+        };
         let heavier = weight(own) - weight(theirs);
         if heavier > 0.0 && chest.weight() + heavier > CHEST_HOLDS + 0.001 {
             return;
         }
+        let on_rods = [self.take_bait(own), self.take_bait(theirs)];
         let (put, taken) = (self.take_from(own, u32::MAX), self.take_from(theirs, u32::MAX));
         for (to, moved) in [(theirs, put), (own, taken)] {
             if let Some((item, batches, worn)) = moved {
                 self.add_to(to, item, batches, worn);
             }
+        }
+        for (to, bait) in [theirs, own].into_iter().zip(on_rods) {
+            self.set_bait(to, bait);
         }
     }
 
@@ -758,8 +857,14 @@ impl Inventory {
             }
             (_, into) => {
                 let count = if into.is_some() { count.min(self.room_in_chest(item)) } else { count };
+                let bait = self.bait_weight(from);
+                if into.is_some() && bait > 0.0 && bait + item.weight() > self.weight_left_in_chest() {
+                    return;
+                }
+                let bait = self.take_bait(from);
                 if let Some((item, batches, worn)) = self.take_from(from, count) {
                     self.add_to(to, item, batches, worn);
+                    self.set_bait(to, bait);
                 }
                 return;
             }
@@ -769,6 +874,7 @@ impl Inventory {
         if here == count {
             let uses = std::mem::take(&mut self.worn[from]);
             self.add_wear_in(to, uses);
+            self.bait.swap(from, to);
         }
     }
 
@@ -784,17 +890,21 @@ impl Inventory {
         self.slots[ON_CURSOR]
     }
 
-    /// Take what's in a slot on the empty cursor, or half of it, rounded up.
+    /// Take what's in a slot on the empty cursor, or half of it, rounded up. Instead of half a fishing rod, that's its bait.
     pub fn lift(&mut self, slot: usize, half: bool) {
         let count = self.at(slot).map_or(0, |s| s.1);
-        if self.on_cursor().is_none() {
+        if self.on_cursor().is_none() && !(half && self.lift_bait(slot)) {
             self.shift(slot, ON_CURSOR, if half { count.div_ceil(2) } else { count });
         }
     }
 
-    /// Put what the cursor holds in a slot, or only one of it. It's exchanged for something else that's there.
+    /// Put what the cursor holds in a slot, or only one of it. It's exchanged for something else that's there,
+    /// unless it's bait for a fishing rod, which goes on that.
     pub fn put_down(&mut self, slot: usize, one: bool) {
         let Some((item, count)) = self.on_cursor() else { return };
+        if self.put_bait(slot, one) {
+            return;
+        }
         if self.accepts(slot, item) {
             self.shift(ON_CURSOR, slot, if one { 1 } else { count });
         } else {
@@ -827,6 +937,15 @@ impl Inventory {
                 self.shift(i, ON_CURSOR, u32::MAX);
             }
         }
+    }
+
+    /// Only what others see of it: what's in the hands, and clothes.
+    pub(crate) fn shown(&self) -> Self {
+        let mut shown = Self { selected: self.selected, ..Self::default() };
+        for i in [self.selected, OFF_HAND].into_iter().chain(CLOTHES_FROM..ALL_SLOTS) {
+            (shown.slots[i], shown.worn[i], shown.bait[i]) = (self.slots[i], self.worn[i], self.bait[i]);
+        }
+        shown
     }
 
     /// Put what the cursor holds back in the slots, if there's room.
@@ -1094,6 +1213,8 @@ pub struct Recipe {
 }
 
 const PLANKS: Item = Item::Block(Block::Planks);
+const CLAY_BRICKS: Item = Item::Block(Block::ClayBricks);
+const STONE_BRICKS: Item = Item::Block(Block::StoneBricks);
 
 /// The tools of a metal.
 macro_rules! metal_tools {
@@ -1180,6 +1301,12 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Sled, 1), needs: &[(PLANKS, 4), (Item::Stick, 6), (Item::Fiber, 6)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ClayStairs), 4), needs: &[(CLAY_BRICKS, 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ClaySlab), 2), needs: &[(CLAY_BRICKS, 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ClayWall), 2), needs: &[(CLAY_BRICKS, 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneStairs), 4), needs: &[(STONE_BRICKS, 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneSlab), 2), needs: &[(STONE_BRICKS, 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneWall), 2), needs: &[(STONE_BRICKS, 1)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Chest), 1), needs: &[(PLANKS, 6), (Item::Fiber, 4)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Rack), 1), needs: &[(Item::Stick, 4), (Item::Fiber, 2)] },
@@ -1189,11 +1316,20 @@ const SIMPLE: &[Recipe] = &[
         needs: &[(Item::Block(Block::Stone), 2), (Item::Stick, 1)],
     },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Bellows), 1), needs: &[(PLANKS, 3), (Item::Leather, 2)] },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Cast), 1), needs: &[(Item::Block(Block::Clay), 1)] },
+    Recipe { group: Group::Home, makes: (Item::UnfiredPot, 1), needs: &[(Item::Block(Block::Clay), 2)] },
+    Recipe { group: Group::Home, makes: (Item::Empty(Vessel::Bucket), 1), needs: &[(Item::Ingot(Metal::Copper), 2)] },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Beehive), 1), needs: &[(PLANKS, 4), (Item::Fiber, 4)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(Item::Leather, 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(Item::Leather, 3)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherTrousers, 1), needs: &[(Item::Leather, 2)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherBoots, 1), needs: &[(Item::Leather, 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::Linen, 1), needs: &[(Item::Flax, 2)] },
+    Recipe { group: Group::Clothes, makes: (Item::LinenHat, 1), needs: &[(Item::Linen, 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::LinenShirt, 1), needs: &[(Item::Linen, 3)] },
+    Recipe { group: Group::Clothes, makes: (Item::LinenTrousers, 1), needs: &[(Item::Linen, 2)] },
+    Recipe { group: Group::Clothes, makes: (Item::LinenShoes, 1), needs: &[(Item::Linen, 1)] },
     Recipe { group: Group::Clothes, makes: (Item::FurHat, 1), needs: &[(Item::Fur, 1)] },
     Recipe { group: Group::Clothes, makes: (Item::FurCoat, 1), needs: &[(Item::Fur, 3)] },
     Recipe { group: Group::Clothes, makes: (Item::FurTrousers, 1), needs: &[(Item::Fur, 2)] },

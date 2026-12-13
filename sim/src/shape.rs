@@ -100,6 +100,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Air | Block::Water | Block::ThinIce => vec![],
         _ if block.is_litter() => vec![],
         Block::Fence => fence(next),
+        _ if block.is_brick_wall() => brick_wall(next),
         Block::Gate | Block::OpenGate => gate(block == Block::OpenGate, next),
         Block::Rack => rack(next),
         _ if block.is_stairs() => block.stairs().into_iter().flat_map(stairs).collect(),
@@ -107,9 +108,10 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         Block::Stump => stump(),
         Block::Mill => mill(),
+        Block::Cast => cast(),
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
         _ if let Some(combs) = block.combs() => {
-            let (body, combs) = hive(combs, next);
+            let (body, combs) = if block.is_beehive() { beehive(combs) } else { hive(combs, next) };
             body.into_iter().chain(combs).collect()
         }
         // Its corners. The boards between them are a bit further in.
@@ -138,7 +140,7 @@ pub fn stairs(way: IVec3) -> [Part; 2] {
 
 /// The half of its cell that a slab fills.
 pub fn slab(block: Block) -> Part {
-    let bottom = if block == Block::TopSlab { 0.5 } else { 0.0 };
+    let bottom = if block.is_top_slab() { 0.5 } else { 0.0 };
     Part::new(Vec3::Y * bottom, Vec3::new(1.0, bottom + 0.5, 1.0))
 }
 
@@ -192,7 +194,9 @@ pub fn plant_height(block: Block) -> f32 {
 fn plant(block: Block, at: IVec3, above: Block) -> Part {
     // How far from its middle, and how high, its picture is filled, of 8 and 16 pixels.
     let (wide, high) = match block {
-        Block::BerryBush | Block::BareBush => (8.0, 10.0),
+        Block::LingonberryBush | Block::RipeLingonberryBush => (8.0, 8.0),
+        Block::RaspberryBush | Block::RipeRaspberryBush => (8.0, 14.0),
+        _ if block.is_bush() => (8.0, 10.0),
         Block::Mushroom => (6.0, 10.0),
         Block::Shrub => (8.0, 6.0),
         Block::Sedge => (7.0, 12.0),
@@ -205,12 +209,22 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
         Block::Barley2 => (7.0, 9.0),
         Block::Barley3 => (7.0, 14.0),
         Block::FrozenBarley => (6.0, 15.0),
+        Block::Turnip1 | Block::Cabbage1 => (6.0, 4.0),
+        Block::Turnip2 => (6.0, 8.0),
+        Block::Cabbage2 => (8.0, 8.0),
+        Block::Turnip3 | Block::WildTurnip => (8.0, 12.0),
+        Block::FrozenTurnip | Block::Cabbage3 | Block::WildCabbage | Block::FrozenCabbage => (8.0, 10.0),
+        Block::RipeCabbage => (8.0, 14.0),
+        Block::Flax1 => (6.0, 5.0),
+        Block::Flax2 => (7.0, 10.0),
+        Block::RipeFlax => (7.0, 16.0),
+        Block::FrozenFlax => (7.0, 15.0),
         _ if block.snowy_grass().is_some() && !above.is_grass_top() => (7.0, 16.0),
         _ => (8.0, 16.0),
     };
     let wide = match block {
         // The flat pictures that are seen from above.
-        Block::Shrub | Block::BerryBush | Block::BareBush => 0.5,
+        _ if block.is_bush() || block == Block::Shrub => 0.5,
         _ => CROSS * wide / 8.0,
     };
     let high = plant_height(block) * high / 16.0;
@@ -226,12 +240,44 @@ fn fence(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let mut parts = vec![Part { capped: !stacked, ..post }];
     for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
         let next = next(side);
-        if next.in_fence() || next.is_opaque() {
+        if next.in_fence() || next.is_wall() {
             let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
             for y in [0.33, 0.73] {
                 let (a, b) = (Vec3::new(0.5, y, 0.5) + side * 0.125, Vec3::new(0.5, y + 0.15, 0.5) + side * 0.5);
                 parts.push(Part { min: a.min(b) - across, max: a.max(b) + across, capped: y > 0.5 });
             }
+        }
+    }
+    parts
+}
+
+/// A thick post, and a lower and thinner wall to what's next to it. Where it only runs straight on, and nothing stands
+/// on it, there's no post.
+fn brick_wall(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let joins = |side: IVec3| next(side).in_fence() || next(side).is_wall();
+    let above = next(IVec3::Y);
+    // It goes on up to more of it, or holds up what's over it.
+    let is_full = above.is_brick_wall() || (above.is_wall() && !above.is_snow());
+    // No top is level with snow around it, which would flicker.
+    let (post_top, top) = if is_full { (1.0, 1.0) } else { (0.97, 0.86) };
+    // How far from the edges of the cell the post and the sides of the wall are.
+    let (post, side) = (0.25, 0.3125);
+    let part = |x: (f32, f32), z: (f32, f32), top: f32, along_x: bool| {
+        let (min, max) = (Vec3::new(x.0, 0.0, z.0), Vec3::new(x.1, top, z.1));
+        Part { min: turned(min, along_x), max: turned(max, along_x), capped: !is_full }
+    };
+    let across = (side, 1.0 - side);
+    let [east, west, south, north] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(joins);
+    let is_straight = east == west && south == north && east != south;
+    if is_straight && (above == Block::Air || above.is_brick_wall()) {
+        return vec![part((0.0, 1.0), across, top, east)];
+    }
+    let mut parts = vec![part((post, 1.0 - post), (post, 1.0 - post), post_top, true)];
+    for (is_joined, is_far, along_x) in
+        [(east, true, true), (west, false, true), (south, true, false), (north, false, false)]
+    {
+        if is_joined {
+            parts.push(part(if is_far { (1.0 - post, 1.0) } else { (0.0, post) }, across, top, along_x));
         }
     }
     parts
@@ -247,7 +293,7 @@ fn gate(open: bool, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     // The fence it's in runs along x if that's where most of it is. Or the wall, but snow comes and goes.
     let joins = |side: IVec3| match next(side) {
         next if next.in_fence() => 2,
-        next => u8::from(next.is_opaque() && !next.is_snow()),
+        next => u8::from(next.is_wall() && !next.is_snow()),
     };
     let along_x = joins(IVec3::X) + joins(IVec3::NEG_X) >= joins(IVec3::Z) + joins(IVec3::NEG_Z);
     let mut parts = Vec::new();
@@ -356,6 +402,31 @@ pub fn mill() -> Vec<Part> {
     ]
 }
 
+/// Where the hollows of a cast are: their bottom and top, and the middles of two in a row and half their width.
+pub const HOLLOW: (f32, f32) = (0.28, 0.4);
+pub const HOLLOWS: [f32; 2] = [0.32, 0.68];
+pub const HOLLOW_HALF: f32 = 0.14;
+
+/// Four hollows, each for an ingot.
+fn cast() -> Vec<Part> {
+    let part =
+        |x: (f32, f32), y: (f32, f32), z: (f32, f32)| Part::new(Vec3::new(x.0, y.0, z.0), Vec3::new(x.1, y.1, z.1));
+    let (bottom, top) = HOLLOW;
+    let (edges, inside) = ((0.08, 0.92), (0.18, 0.82));
+    let (first, middle, last) = ((0.18, 0.46), (0.46, 0.54), (0.54, 0.82));
+    let (near, far) = ((0.08, 0.18), (0.82, 0.92));
+    vec![
+        part(inside, (0.0, bottom), inside),
+        part(near, (0.0, top + 0.02), edges),
+        part(far, (0.0, top + 0.02), edges),
+        part(inside, (0.0, top + 0.02), near),
+        part(inside, (0.0, top + 0.02), far),
+        part(inside, (bottom, top), middle),
+        part(middle, (bottom, top), first),
+        part(middle, (bottom, top), last),
+    ]
+}
+
 /// A bowl of twigs: its bottom, and a rim without corners.
 pub fn nest() -> Vec<Part> {
     let part = |x: (f32, f32), y: f32, z: (f32, f32)| Part::new(Vec3::new(x.0, 0.0, z.0), Vec3::new(x.1, y, z.1));
@@ -392,6 +463,21 @@ pub fn hive(combs: u8, next: impl Fn(IVec3) -> Block) -> (Vec<Part>, Vec<Part>) 
     let combs =
         places.take(combs.into()).map(|(along, low)| part((0.06, 0.44), (low, 0.3), (along - 0.05, along + 0.05)));
     (body, combs.collect())
+}
+
+/// A box for bees under a roof, and the combs of honey that are seen through gaps between its boards.
+pub fn beehive(combs: u8) -> (Vec<Part>, Vec<Part>) {
+    let around = |from: f32, to: f32, inset: f32| {
+        Part::new(Vec3::new(inset, from, inset), Vec3::new(1.0 - inset, to, 1.0 - inset))
+    };
+    // The way in is under the lowest board.
+    let mut body = vec![around(0.0, 0.1, 0.06), around(0.86, 0.99, 0.01)];
+    let floors = [0.1, 0.35, 0.6];
+    body.extend(floors.map(|y| around(y + 0.06, y + 0.26, 0.1)));
+    let gaps = floors.into_iter().enumerate();
+    let (full, empty): (Vec<_>, Vec<_>) = gaps.partition(|(i, _)| *i < combs.into());
+    body.extend(empty.into_iter().map(|(_, y)| around(y, y + 0.06, 0.16)));
+    (body, full.into_iter().map(|(_, y)| around(y, y + 0.06, 0.13)).collect())
 }
 
 /// Those in a nest.
@@ -455,7 +541,7 @@ impl Hung {
         // The wall it's in runs along x if that's where most of it is. Snow comes and goes.
         let walls = |side: IVec3| {
             let cells = [side, -side, side + other, other - side].into_iter().map(&next);
-            cells.filter(|b| b.is_door() || (b.is_opaque() && !b.is_snow())).count()
+            cells.filter(|b| b.is_door() || (b.is_wall() && !b.is_snow())).count()
         };
         let along_x = walls(IVec3::X) >= walls(IVec3::Z);
         let (along, out) = if along_x { (IVec3::X, IVec3::Z) } else { (IVec3::Z, IVec3::X) };
@@ -481,6 +567,21 @@ impl Hung {
             false => Vec3::new(0.08 + v.x, v.y, 0.5 + v.z),
         };
         self.place(leaf(a), leaf(b))
+    }
+
+    /// Which way its latch is from its hinges, when it's closed.
+    pub(crate) fn to_latch(&self) -> Vec3 {
+        self.along.as_vec3() * if self.mirrored { -1.0 } else { 1.0 }
+    }
+
+    /// Whether a leaf that swings shut turns from z to x, rather than from x to z.
+    pub(crate) fn turns_to_x(&self) -> bool {
+        (self.along == IVec3::X) != self.mirrored
+    }
+
+    /// Where the hinges are.
+    pub(crate) fn hinge(&self) -> Vec3 {
+        self.place_on_leaf(Vec3::ZERO, Vec3::ZERO).min
     }
 
     /// How far from its frame's edges of the cell the leaf begins and ends, up.

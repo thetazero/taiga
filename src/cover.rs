@@ -3,6 +3,7 @@
 use crate::far;
 use glam::{IVec2, Vec2, Vec3, Vec4};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use taiga_sim::background;
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::Water;
 use taiga_sim::snow::{MAX_COVER, Past};
@@ -38,7 +39,7 @@ impl Map {
         let ice = |x: usize, z: usize| {
             let (x, z) = (corner.x + x as i32, corner.y + z as i32);
             let air = past.over_water(Vec3::new(x as f32 * SPACING, WATER_LEVEL as f32, z as f32 * SPACING));
-            let [a, b, c] = far::DEPTHS.map(|depth| air.over(Water::default(), depth, 0.0));
+            let [a, b, c] = far::DEPTHS.map(|depth| air.over(Water::default(), depth, 0.0, 1.0));
             let [i, j, k] = [a, b, c].map(|water| (water.0.ice * 255.0).round() as u8);
             [i, j, k, (b.1 / MAX_COVER * 255.0).round() as u8]
         };
@@ -88,7 +89,7 @@ impl Cover {
     pub fn new(seed: u32) -> Self {
         let (requests, request_rx) = channel();
         let (made_tx, made) = channel();
-        std::thread::spawn(move || {
+        background::spawn("snow cover", move || {
             while let Ok((time, corner)) = request_rx.recv() {
                 if made_tx.send(Map::new(seed, time, corner)).is_err() {
                     break;

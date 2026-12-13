@@ -1,8 +1,8 @@
 //! Placing and breaking blocks, and what's on them.
 
-use crate::common;
+use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, Input, Item, SLOTS, Sim, TORCH};
+use taiga_sim::{Block, Input, Item, Metal, SLOTS, Sim, TORCH};
 
 /// On flat ground. Returns where the player's feet are.
 fn on_ground() -> (Sim, IVec3) {
@@ -51,8 +51,9 @@ fn lying(sim: &Sim, item: Item) -> u32 {
 fn what_grows_on_a_block_is_not_lost_with_it() {
     for (plant, item, count) in [
         (Block::RipeBarley, Item::Grain, 3),
-        (Block::BerryBush, Item::Berries, 3),
+        (Block::RipeBlueberryBush, BERRIES, 3),
         (Block::Pebbles, Item::Rock, 2),
+        (Block::CopperNugget, Item::Nugget(Metal::Copper), 1),
         (Block::Mushroom, Item::Mushroom, 1),
     ] {
         let (sim, p) = dig_out_under(plant);

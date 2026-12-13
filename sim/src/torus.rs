@@ -5,8 +5,9 @@
 //! place all the same:
 //!
 //! - Land is the same wherever it's asked for: what makes it, and what keeps it once it's made, `wrap` first.
-//! - Everything else is where it's the closest to the player. When they've gone far enough, `Sim::turn` moves what's
-//!   on the other side of the world a lap over, long before they could get there.
+//! - Everything else is where it's the closest to the players. When they've gone far enough, `Sim::turn` moves what's
+//!   on the other side of the world a lap over, long before they could get there. With several players far apart, what
+//!   counts is the middle of the widest land between them that they're all far from.
 //!
 //! So what's new only has to be added to `Sim::turn` if it stays where it is while the player is far away, and to use
 //! `place_hash` and `noise_over` if it's to be random but always the same in a place.
@@ -18,8 +19,9 @@ use std::hash::Hash;
 
 /// How far it is around the world, along x and z, in blocks.
 pub const AROUND: i32 = 32_000;
-/// How far the player goes before what's on the other side of the world is moved.
-const FAR: f32 = 4000.0;
+/// When players are closer than this to where the coordinates jump, out of how far they could be at best, that's moved.
+/// Someone alone is 12,000 blocks from there by then.
+const NEAR_SEAM: f32 = 0.75;
 /// What's in such a square stays together, in blocks.
 const TOGETHER: i32 = 64;
 const _: () = assert!(AROUND % (2 * TOGETHER) == 0 && AROUND % crate::chunk::SIZE == 0);
@@ -69,6 +71,19 @@ impl Window {
     fn around(p: Vec3) -> Self {
         let round = |v: f32| (v / TOGETHER as f32).round() as i32 * TOGETHER;
         Self { middle: IVec2::new(round(p.x), round(p.z)) }
+    }
+
+    /// The same along an axis, with the coordinates of players: as far as can be from where those jump, and where that
+    /// is the closest to `me`. The other number is how far they're from there.
+    fn best(players: impl Iterator<Item = f32>, me: f32) -> (i32, f32) {
+        let around = AROUND as f32;
+        let mut all: Vec<_> = players.map(|v| v.rem_euclid(around)).collect();
+        all.sort_by(f32::total_cmp);
+        let next = all.iter().skip(1).copied().chain(all.first().map(|v| v + around));
+        let gaps = all.iter().zip(next).map(|(a, b)| ((a + b) / 2.0, (b - a) / 2.0));
+        let (seam, far) = gaps.max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((me + around / 2.0, around / 2.0));
+        let middle = closest(seam + around / 2.0, me);
+        ((middle / TOGETHER as f32).round() as i32 * TOGETHER, far)
     }
 
     /// Where the middle of the world is.
@@ -158,13 +173,36 @@ fn moved_square((x, z): (i32, i32), width: i32, window: Window) -> (i32, i32) {
 }
 
 impl Sim {
-    /// If the player has gone far, move what's on the other side of the world to where it's the closest to them.
+    /// If players have gone far, move what's on the other side of the world to where it's the closest to them.
     pub(crate) fn turn(&mut self) {
-        let middle = self.window.middle.as_vec2();
-        let p = self.player.pos;
-        if (Vec2::new(p.x, p.z) - middle).abs().max_element() > FAR {
-            self.turn_to(Window::around(p));
+        let (players, me) = (self.positions(), self.player.pos);
+        let mut window = self.window;
+        for (axis, middle) in [(0, &mut window.middle.x), (2, &mut window.middle.y)] {
+            let now = players.iter().map(|p| (AROUND / 2) as f32 - (p[axis] - *middle as f32).abs());
+            let now = now.fold(f32::INFINITY, f32::min);
+            let (best, far) = Window::best(players.iter().map(|p| p[axis]), me[axis]);
+            if now < far * NEAR_SEAM {
+                *middle = best;
+            }
         }
+        if window != self.window {
+            self.turn_to(window);
+        }
+    }
+
+    /// Have the player, and what's theirs, where it is in a window.
+    pub(crate) fn come_along(&mut self, window: Window) {
+        let by = self.player.pos.moved(window) - self.player.pos;
+        self.player.pos += by;
+        self.player.previous_pos += by;
+        self.line.iter_mut().for_each(|line| line.shift(by));
+        self.open_chest = self.open_chest.map(|p| p.moved(window));
+        self.sleep.iter_mut().for_each(|sleep| sleep.head = sleep.head.moved(window));
+        self.bed = self.bed.map(|p| p.moved(window));
+        // These are only looked at, so they're the closest to them.
+        let window = Window::around(self.player.pos);
+        self.waypoints.iter_mut().for_each(|w| w.at = w.at.moved(window));
+        window.move_all(&mut self.deaths);
     }
 
     /// For loading: start in the middle of the world, with everything around the player.
@@ -177,6 +215,7 @@ impl Sim {
 
     fn turn_to(&mut self, window: Window) {
         self.window = window;
+        self.each(|sim| sim.come_along(window));
         window.move_map(&mut self.fires);
         window.move_map(&mut self.blown);
         window.move_map(&mut self.torches);
@@ -199,40 +238,38 @@ impl Sim {
             let by = drop.pos.moved(window) - drop.pos;
             (drop.pos, drop.previous_pos) = (drop.pos + by, drop.previous_pos + by);
         }
-        self.bed = self.bed.map(|p| p.moved(window));
-        self.waypoints.iter_mut().for_each(|w| w.at = w.at.moved(window));
-        window.move_all(&mut self.deaths);
         self.heat.turn(|section| {
             let size = crate::chunk::SIZE;
             let p = IVec3::new(section.x * size, 0, section.z * size);
             section + (p.moved(window) - p) / size
         });
 
+        let centers = self.centers();
         let world = &mut self.world;
-        world.unload_far(self.player.pos);
-        window.move_maps(&mut world.changes);
-        window.move_maps(&mut world.buried);
-        window.move_maps(&mut world.fills);
+        world.unload_far(&centers);
+        let to = |pos: ChunkPos| pos.moved(window);
+        world.changed.turn(to, |()| {});
+        window.move_map(&mut world.unloaded);
+        world.buried.turn(to, |buried| window.move_map(buried));
+        world.fills.turn(to, |fills| window.move_map(fills));
+        world.cut_grass.turn(to, |cut| window.move_map(cut));
+        world.snowed.turn(to, |_| {});
+        world.waters.turn(to, |_| {});
+        world.tended.turn(to, |_| {});
+        world.growing.turn(to, |all| all.iter_mut().for_each(|g| g.ground = g.ground.moved(window)));
+        world.forage.taken.turn(to, |taken| window.move_set(taken));
         window.move_maps(&mut world.beavers_work);
         window.move_maps(&mut world.grown_blocks);
         window.move_map(&mut world.grown);
-        window.move_map(&mut world.cut_grass);
-        window.move_map(&mut world.snowed);
-        window.move_map(&mut world.waters);
         window.move_map(&mut world.melting);
+        window.move_set(&mut world.unslid);
+        world.windswept.clear();
         window.move_map(&mut world.notches);
         window.move_map(&mut world.stored);
         window.move_map(&mut world.air_over_water);
-        window.move_map(&mut world.tended);
         window.move_set(&mut world.unsurveyed);
         window.move_set(&mut world.disturbed);
         window.move_set(&mut world.unsettled);
-        world.growing.values_mut().flatten().for_each(|g| g.ground = g.ground.moved(window));
-        window.move_map(&mut world.growing);
-        for taken in world.forage.taken.values_mut() {
-            window.move_set(taken);
-        }
-        window.move_map(&mut world.forage.taken);
         window.move_map(&mut world.forage.bitten);
         world.forage.left_behind.iter_mut().for_each(|(p, _)| *p = p.moved(window));
         if world.courses.altered.iter().any(|c| c.moved(window) != *c) {
@@ -245,6 +282,11 @@ impl Sim {
             let by = animal.pos.moved(window) - animal.pos;
             (animal.pos, animal.previous_pos) = (animal.pos + by, animal.previous_pos + by);
         }
+        for walker in &mut self.walkers {
+            let by = walker.pos.moved(window) - walker.pos;
+            (walker.pos, walker.previous_pos) = (walker.pos + by, walker.previous_pos + by);
+            walker.forget_way();
+        }
         for burrow in &mut self.animals.burrows {
             let Some(first) = burrow.way.first().copied().or_else(|| burrow.dug.first().map(|d| d.0)) else { continue };
             window.move_together(first, &mut burrow.way);
@@ -254,15 +296,9 @@ impl Sim {
         let ecology = &mut self.animals.ecology;
         ecology.turn(|p| p.moved(window), |p| p.moved(window), |area| moved_square(area, TOGETHER, window));
         let lodges = &mut ecology.lodges;
-        lodges.turn(
-            |p| p.moved(window),
-            |(x, z)| {
-                let p = IVec2::new(x, z).moved(window);
-                (p.x, p.y)
-            },
-        );
+        lodges.turn(|p| p.moved(window), |p| p.moved(window));
         self.world.forage.shares = self.animals.ecology.eaten();
-        self.keep_crops_loaded();
+        self.keep_loaded();
     }
 }
 
@@ -347,7 +383,7 @@ mod tests {
         // Once it's been made too.
         let pos = ChunkPos::of_block(HALF + 3, 10);
         land.make(pos);
-        assert!(land.has(wrap_chunk(pos)) && land.to_write(None).2.0 == 1);
+        assert!(land.has(wrap_chunk(pos)) && land.take_unsaved(true).len() == 1);
         assert!(land.generated_trees(pos).iter().all(|t| ChunkPos::of_block(t.x, t.z) == pos));
         assert_eq!(land.top(HALF + 5, 12), land.top(5 - HALF, 12));
     }
@@ -378,29 +414,30 @@ mod tests {
         sim.waypoints.push(Waypoint::new(IVec2::new(p.x, p.z)));
         sim.deaths.push(IVec2::new(p.x, p.z));
         sim.sleds.push(crate::Sled::at(p.as_vec3(), 0.0));
+        sim.walkers.push(crate::Walker { formed: 1.0, ..crate::Walker::at(p.as_vec3()) });
         sim.world.courses.alter(IVec2::new(p.x, p.z), sim.time);
         sim
     }
 
     /// A save, in no order.
     fn lines(sim: &Sim) -> Vec<String> {
+        let mut save = sim.save();
         // What isn't anywhere.
-        let mut lines: Vec<_> = sim.save().lines().filter(|l| !l.starts_with("player")).map(String::from).collect();
-        lines.sort();
-        lines
+        (save.state.pos, save.state.bed) = (Vec3::ZERO, None);
+        save.lines()
     }
 
     #[test]
     fn everything_comes_along_around_the_world() {
         let mut sim = lived_in();
         // Only what stays when the player is gone.
-        sim.world.unload_far(Vec3::splat(1e5));
+        sim.world.unload_far(&[ChunkPos::containing(Vec3::splat(1e5))]);
         let kinds = |sim: &Sim| {
             let mut kinds: Vec<_> = lines(sim).iter().map(|l| l.split(' ').next().unwrap_or("").to_string()).collect();
             kinds.dedup();
             kinds
         };
-        for kind in ["area", "roamer", "block", "fire", "bed", "waypoint", "died", "sled", "altered", "caught_up"] {
+        for kind in ["areas", "roamers", "chunk", "fires", "waypoints", "deaths", "sleds", "walkers", "altered"] {
             assert!(kinds(&sim).contains(&kind.to_string()), "{kind}");
         }
         let before = lines(&sim);
@@ -412,7 +449,7 @@ mod tests {
             };
             moved(&mut sim, by);
             let p = sim.player.pos;
-            for pos in sim.world.changes.keys() {
+            for pos in sim.world.changed.keys() {
                 assert!(pos.distance_squared(ChunkPos::containing(p)) < 100);
             }
             assert!(sim.world.changes().all(|(q, _)| q.as_vec3().distance(p) < 1500.0));
@@ -420,7 +457,7 @@ mod tests {
             assert!(sim.bed.is_some_and(|b| b.as_vec3().distance(p) < 50.0));
             assert!(sim.sleds[0].pos.distance(p) < 50.0 && sim.fires.keys().all(|f| f.as_vec3().distance(p) < 50.0));
             let far: Vec<_> = lines(&sim).into_iter().filter(|l| before.contains(l)).collect();
-            for kind in ["area", "block", "bed", "waypoint", "died", "sled", "fire", "altered", "caught_up", "burrow"] {
+            for kind in ["areas", "waypoints", "deaths", "sleds", "walkers", "fires", "altered", "burrows"] {
                 assert!(!far.iter().any(|l| l.split(' ').next() == Some(kind)), "{kind} stayed: {far:?}");
             }
             moved(&mut sim, -by);
@@ -428,7 +465,7 @@ mod tests {
         assert_eq!(sim.player.pos, start);
         // And nothing is lost on the way. Where animals are is rounded.
         assert_eq!(before.len(), lines(&sim).len());
-        let same = |l: &&String| !l.starts_with("roamer") && !l.starts_with("animal") && !l.starts_with("nest");
+        let same = |l: &&String| !["roamers", "animals", "nests"].iter().any(|kind| l.starts_with(kind));
         assert!(before.iter().filter(same).eq(lines(&sim).iter().filter(same)));
     }
 

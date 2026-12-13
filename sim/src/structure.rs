@@ -5,15 +5,20 @@
 //! others hang on to the runs beside them. They share what they carry between all of those, like a net that sags: the
 //! stress is how far it does, so it's the most in the middle of a roof and at the tip of a beam.
 
+use crate::animals::Animal;
 use crate::block::Table;
+use crate::body::Body;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::food::Batch;
 use crate::hash::HashMap;
 use crate::item::Item;
 use crate::player::{self, GRAVITY};
+use crate::players::chunks_from;
 use crate::snow::STEEPEST;
+use crate::vitals::CRUSHED;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -57,17 +62,23 @@ impl Block {
     fn find_bearing(self) -> Option<(f32, f32)> {
         use Block::*;
         let stands = (self.is_solid() && self != Mound) || self.is_open_door() || self == OpenGate;
-        stands.then(|| match self {
+        // Stairs weigh and hold as much as the whole block.
+        stands.then(|| match if self.is_stairs() { self.whole() } else { self } {
             Stone | SmallSpring | Spring | LargeSpring => (2.6, 100.0),
             _ if self.is_ore() => (2.6, 100.0),
+            StoneBricks => (2.6, 100.0),
+            ClayBricks => (1.8, 40.0),
             RockSalt => (2.2, 60.0),
             Gravel => (1.8, 5.0),
-            Mud | Clay => (1.6, 15.0),
+            Mud | Clay | Cast => (1.6, 15.0),
             Planks => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
             PackedSnow => (8.0 * LAYER, 8.0),
-            _ if self.is_stairs() => (1.0, 22.0),
             Slab | TopSlab => (0.5, 15.0),
+            StoneSlab | StoneTopSlab => (1.3, 68.0),
+            ClaySlab | ClayTopSlab => (0.9, 27.0),
+            StoneWall => (0.9, 45.0),
+            ClayWall => (0.6, 18.0),
             _ if self.is_any_ice() => (0.9 * f32::from(self.ice_layers().unwrap_or(8)) / 8.0, 8.0),
             Lodge | Branches => (0.6, 22.0),
             Stump => (0.4, 15.0),
@@ -75,10 +86,10 @@ impl Block {
             Mill => (2.6, 15.0),
             _ if self.is_thin_log() => (0.4, 15.0),
             _ if self.is_log() => (1.2, 40.0),
-            _ if self.is_leaves() => (0.05, 8.0),
+            _ if self.is_leaves() => (0.05, 2.5),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
-            Window | Crate | Chest | Bellows => (0.5, 10.0),
-            _ if self.is_door() || self.bed().is_some() => (0.5, 10.0),
+            Window | Glass | Crate | Chest | Bellows => (0.5, 10.0),
+            _ if self.is_door() || self.bed().is_some() || self.is_beehive() => (0.5, 10.0),
             // Dirt, and what grows on it.
             _ => (1.6, 7.0),
         })
@@ -88,10 +99,17 @@ impl Block {
         self.bearing().map_or(0.0, |b| b.0)
     }
 
-    /// How well it holds on to another that's beside it. Nothing else holds on to leaves and loose snow.
+    /// How well it holds on to another that's beside it: as well as the weaker of them does. Nothing else holds on to
+    /// leaves and loose snow.
     fn grip(self, other: Block) -> f32 {
         let slips = |is: fn(Block) -> bool| is(other) && !is(self);
-        if slips(Block::is_leaves) || slips(|b| b == Block::Snow) { 0.0 } else { self.bearing().map_or(0.0, |b| b.1) }
+        let strength = |b: Block| b.bearing().map_or(0.0, |b| b.1);
+        if slips(Block::is_leaves) || slips(|b| b == Block::Snow) { 0.0 } else { strength(self).min(strength(other)) }
+    }
+
+    /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.
+    fn stops_falling(self) -> bool {
+        self.is_solid() && self != Block::Snow
     }
 
     /// What it lies there as after it fell, if not as an item.
@@ -204,12 +222,19 @@ impl<'a> Frame<'a> {
             column.to_mut()[p.y as usize] = *block;
         }
         let mut start = None;
-        for y in 0..=HEIGHT {
+        // Most of what's above is air.
+        let top = column.iter().rposition(|&b| b != Block::Air).map_or(0, |y| y as i32 + 1);
+        for y in 0..=top {
             let block = column.get(y as usize).copied().unwrap_or(Block::Air);
             // Plants deep in snow have more of it on top.
             let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
             match (start, block.bearing()) {
                 (None, Some(_)) => start = Some(y),
+                // It's gnawed to a point, so nothing rests on it.
+                (Some(bottom), bears) if column[y as usize - 1] == Block::Stump => {
+                    add(bottom, y - 1, bottom == 0);
+                    start = bears.map(|_| y);
+                }
                 (Some(bottom), None) if !buried() => {
                     // Ice floats.
                     let floats = bottom > 0 && column[bottom as usize].is_any_ice() && {
@@ -277,7 +302,9 @@ impl<'a> Frame<'a> {
                     let strength = self.grip(run, other, 0);
                     // Arches and steep roofs lean on what's lower.
                     let lower = if other.grounded { run.bottom - other.top } else { run.bottom - other.bottom };
-                    let lever = 1.0 / (1 + lower.max(0)) as f32;
+                    // What's held by its foot tips over, the more the higher it goes past what holds it.
+                    let higher = run.top - other.top - 1;
+                    let lever = (1 + higher.max(0)) as f32 / (1 + lower.max(0)) as f32;
                     if strength > 0.0 {
                         links.push(Link { to, lever, strength });
                     }
@@ -432,11 +459,15 @@ impl<'a> Frame<'a> {
 
     /// Of a run, the block that doesn't hold up any others: of a thick ceiling, that's the lowest.
     fn loosest(&self, run: &Run) -> IVec3 {
-        let cells: Vec<_> = self.cells(run).filter(|(_, b)| *b != Block::Snow).map(|(p, _)| p).collect();
+        // Neither loose snow nor plants in it come down by themselves.
+        let falls = |b: Block| b != Block::Snow && b.bearing().is_some();
+        let cells: Vec<_> = self.cells(run).filter(|(_, b)| falls(*b)).map(|(p, _)| p).collect();
         let (Some(&low), Some(&high)) = (cells.first(), cells.last()) else { return run.cell(run.bottom) };
         let rest = Run { bottom: low.y + 1, top: high.y, links: Vec::new(), ..*run };
         let held = run.links.iter().any(|l| self.grip(&rest, &self.runs[l.to], low.y + 1) > 0.0);
-        if cells.len() > 1 && held { low } else { high }
+        // On top of others, rubble would just land where it was.
+        let stays = self.at(high).rubble().is_some();
+        if held || stays { low } else { high }
     }
 
     /// For each run, the most stress there is in it and in what it rests on.
@@ -545,7 +576,8 @@ impl World {
 
     /// Something changed, so others may fall.
     pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
-        if before.and_then(Block::bearing) != after.bearing() {
+        let is_stump = |b: Block| b == Block::Stump;
+        if before.and_then(Block::bearing) != after.bearing() || before.is_some_and(is_stump) != is_stump(after) {
             self.disturbed.insert(ChunkPos::of_block(p.x, p.z));
         }
     }
@@ -592,6 +624,7 @@ impl World {
 }
 
 /// Something creaks, as it's overloaded.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Creak {
     /// What will break off.
     pub at: IVec3,
@@ -601,6 +634,7 @@ pub struct Creak {
 }
 
 /// A block that's coming down.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct FallingBlock {
     pub block: Block,
     /// Its lowest corner.
@@ -622,6 +656,13 @@ impl FallingBlock {
         self.pos + 0.5
     }
 
+    /// Whether it only now hits an animal, so that it hurts each once.
+    fn hits(&self, animal: &Animal) -> bool {
+        let overlap = |pos: Vec3, body: Body| body.min().cmplt(pos + 1.0).all() && body.max().cmpgt(pos).all();
+        let before = Body { pos: animal.previous_pos, ..animal.body() };
+        !animal.is_dead() && overlap(self.pos, animal.body()) && !overlap(self.previous_pos, before)
+    }
+
     fn touches(&self, player: &player::Player) -> bool {
         let half = player::WIDTH / 2.0;
         let to = player.pos - self.pos;
@@ -631,15 +672,14 @@ impl FallingBlock {
 }
 
 impl Sim {
-    /// Returns whether something that fell killed the player.
-    pub(crate) fn tick_structures(&mut self) -> bool {
+    pub(crate) fn tick_structures(&mut self) {
         if !self.collapses {
-            return false;
+            return;
         }
         if self.ticks.is_multiple_of(CHECK_TICKS) {
             self.weigh_stored();
-            let here = ChunkPos::containing(self.player.pos);
-            let nearest = |p: &&ChunkPos| (p.distance_squared(here), p.x, p.z);
+            let centers = self.centers();
+            let nearest = |p: &&ChunkPos| (chunks_from(&centers, **p), p.x, p.z);
             if let Some(pos) = self.world.disturbed.iter().min_by_key(nearest).copied() {
                 self.world.disturbed.remove(&pos);
                 if self.world.chunk(pos).is_some() {
@@ -671,7 +711,7 @@ impl Sim {
             }
             self.world.disturbed.insert(ChunkPos::of_block(creak.at.x, creak.at.z));
         }
-        self.tick_falling_blocks()
+        self.tick_falling_blocks();
     }
 
     /// What's put in crates and chests weighs on what holds them.
@@ -709,10 +749,6 @@ impl Sim {
 
     fn let_fall(&mut self, p: IVec3) {
         let Some(block) = self.world.at(p).filter(|b| b.bearing().is_some()) else { return };
-        if let Some(tree) = self.world.tree_at(p) {
-            self.fell(&tree);
-            return;
-        }
         self.crash(block, p);
         if let Some((layers, _)) = block.snow() {
             self.world.set(p, Block::Air);
@@ -728,42 +764,58 @@ impl Sim {
         self.falling_blocks.push(FallingBlock { block, pos, previous_pos: pos, speed: 0.0, gives, has_hurt: false });
     }
 
-    fn tick_falling_blocks(&mut self) -> bool {
-        let mut killed = false;
+    fn tick_falling_blocks(&mut self) {
         let mut landed = Vec::new();
-        let (world, player) = (&self.world, &self.player);
+        let mut hit = Vec::new();
+        let mut hit_players = Vec::new();
+        let players: Vec<_> = self.those_up().map(|p| (p.id, p.player.clone())).collect();
+        let world = &self.world;
         for falling in &mut self.falling_blocks {
             falling.hold_still();
             falling.speed = (falling.speed + GRAVITY * TICK).min(MAX_SPEED);
             falling.pos.y -= falling.speed * TICK;
-            if !falling.has_hurt && falling.touches(player) {
-                falling.has_hurt = true;
-                self.vitals.health = (self.vitals.health - falling.block.weight() * falling.speed * HURTS).max(0.0);
-                self.since_hurt = 0.0;
-                killed |= self.vitals.health <= 0.0;
+            let hurts = falling.block.weight() * falling.speed * HURTS;
+            let animals = self.animals.all.iter().enumerate().filter(|(_, a)| falling.hits(a));
+            hit.extend(animals.map(|(i, _)| (i, hurts, falling.middle())));
+            if !falling.has_hurt {
+                let before = hit_players.len();
+                hit_players.extend(players.iter().filter(|p| falling.touches(&p.1)).map(|p| (p.0, hurts)));
+                falling.has_hurt = hit_players.len() > before;
             }
         }
         let holds = |f: &mut FallingBlock| {
             let cell = f.pos.floor().as_ivec3();
-            world.at(cell).is_none() || cell.y < 0 || world.holds_items(cell) > 0.5
+            cell.y < 0 || world.at(cell).is_none_or(Block::stops_falling)
         };
         // The lowest first, so that they pile up.
         landed.extend(self.falling_blocks.extract_if(.., holds));
         landed.sort_by(|a: &FallingBlock, b| a.pos.y.total_cmp(&b.pos.y));
+        for (i, hurts, at) in hit {
+            // Others may have killed it.
+            if !self.animals.all[i].is_dead() {
+                // That's no one's fault.
+                self.hurt(i, hurts, Vec3::ZERO, None, at);
+            }
+        }
+        for (id, hurts) in hit_players {
+            self.as_player(id, |sim| sim.hurt_player(hurts, CRUSHED));
+        }
         for falling in landed {
             self.land_block(falling);
         }
-        killed
     }
 
     fn land_block(&mut self, falling: FallingBlock) {
         let mut p = falling.pos.floor().as_ivec3();
         // Out of others that just landed.
-        while p.y < HEIGHT - 1 && (p.y < 0 || self.world.at(p).is_some_and(|b| b.bearing().is_some())) {
+        let bears = |b: Block| b.bearing().is_some() && b != Block::Snow;
+        while p.y < HEIGHT - 1 && (p.y < 0 || self.world.at(p).is_some_and(bears)) {
             p.y += 1;
         }
-        let gives_way =
-            |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
+        let gives_way = |b: Block| {
+            let snow = b.is_thin_snow() || b == Block::Snow;
+            b == Block::Air || b.is_water() || b.is_plant() || snow || b == Block::LooseDirt
+        };
         let room = self.world.at(p).is_some_and(gives_way);
         self.crash(falling.block, p);
         match falling.block.rubble().filter(|&b| room && !self.is_occupied(p, b)) {

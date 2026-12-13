@@ -1,5 +1,6 @@
 use crate::{COALS, FADES};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 /// As many as a `u8` has values, so that looking one up is quick.
@@ -8,7 +9,7 @@ pub(crate) type Table<T> = [T; 256];
 /// Defines `Block`, with a name for each: what the player and save files call it.
 macro_rules! blocks {
     ($($(#[$doc:meta])* $block:ident = $name:literal,)*) => {
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
         #[repr(u8)]
         pub enum Block {
             #[default]
@@ -139,9 +140,14 @@ blocks! {
     DyingCampfire = "dying campfire",
     Coals = "coals",
     DyingCoals = "dying coals",
-    BerryBush = "berry bush",
-    /// Without its berries, picked or in winter. It keeps its leaves.
-    BareBush = "bare bush",
+    /// Bushes of each `Berry`, in order: without berries, as when they're picked or in winter, and with. The first is also
+    /// the item, to plant.
+    BlueberryBush = "blueberry bush",
+    RipeBlueberryBush = "ripe blueberry bush",
+    LingonberryBush = "lingonberry bush",
+    RipeLingonberryBush = "ripe lingonberry bush",
+    RaspberryBush = "raspberry bush",
+    RipeRaspberryBush = "ripe raspberry bush",
     Mushroom = "mushroom",
     /// Low, without any berries yet.
     Shrub = "low shrub",
@@ -153,6 +159,8 @@ blocks! {
     LarchSapling = "larch sapling",
     /// Loose stones lying on the ground.
     Pebbles = "pebbles",
+    /// The same, of copper. The item is `Item::Nugget`.
+    CopperNugget = "loose copper nugget",
     /// Fallen from trees. On snow that's less than a block, they're in the cell above, but lie on it.
     Sticks = "sticks",
     /// Less than a full block of snow. In order, as are those of packed snow.
@@ -180,6 +188,10 @@ blocks! {
     Fireweed = "fireweed",
     Buttercup = "buttercup",
     Harebell = "harebell",
+    /// Crops that grow by themselves. They're only good for their seeds.
+    WildTurnip = "wild turnip",
+    WildCabbage = "wild cabbage",
+    WildFlax = "wild flax",
     TallGrass4 = "taller grass",
     TallGrass5 = "seeding grass",
     TallGrassTop4 = "top of taller grass",
@@ -197,12 +209,27 @@ blocks! {
     /// What animals dug out of a burrow: the heap, and what's strewn around it.
     Mound = "mound of dirt",
     LooseDirt = "loose dirt",
-    /// Stages of growth, in order.
+    /// Stages of growth, in order, and frozen: as many of each crop that's sown, in the order of `Sown::FIELD`.
     Barley1 = "sprouting barley",
     Barley2 = "young barley",
     Barley3 = "green barley",
     RipeBarley = "ripe barley",
     FrozenBarley = "frozen barley",
+    Turnip1 = "sprouting turnip",
+    Turnip2 = "young turnip",
+    Turnip3 = "green turnip",
+    RipeTurnip = "ripe turnip",
+    FrozenTurnip = "frozen turnip",
+    Cabbage1 = "sprouting cabbage",
+    Cabbage2 = "young cabbage",
+    Cabbage3 = "green cabbage",
+    RipeCabbage = "ripe cabbage",
+    FrozenCabbage = "frozen cabbage",
+    Flax1 = "sprouting flax",
+    Flax2 = "young flax",
+    Flax3 = "flax in bloom",
+    RipeFlax = "ripe flax",
+    FrozenFlax = "frozen flax",
     /// A torch, by where what it's on is: below, or to one of the `WAYS`. The first is also the item. How long it still
     /// burns is in `Sim::torches`.
     Torch = "torch",
@@ -245,6 +272,65 @@ blocks! {
     Hive3 = "bees' nest with 3 combs",
     /// What makes fires next to it burn faster while it's pumped.
     Bellows = "bellows",
+    /// What metal is melted in, to become ingots.
+    Cast = "clay cast",
+    /// Made in a fire, like stone bricks and glass.
+    ClayBricks = "clay bricks",
+    StoneBricks = "stone bricks",
+    /// It can be seen through, and lets all light by.
+    Glass = "glass",
+    /// Built for bees, by how many combs of honey are in it. The first is also the item.
+    Beehive = "beehive",
+    Beehive1 = "beehive with a comb",
+    Beehive2 = "beehive with 2 combs",
+    Beehive3 = "beehive with 3 combs",
+    /// What's made of bricks, like that of planks. Walls are to bricks what fences are to planks.
+    ClayStairs = "clay brick stairs",
+    ClayStairsEast = "clay brick stairs up to the east",
+    ClayStairsSouth = "clay brick stairs up to the south",
+    ClayStairsWest = "clay brick stairs up to the west",
+    ClaySlab = "clay brick slab",
+    ClayTopSlab = "upper clay brick slab",
+    ClayWall = "clay brick wall",
+    StoneStairs = "stone brick stairs",
+    StoneStairsEast = "stone brick stairs up to the east",
+    StoneStairsSouth = "stone brick stairs up to the south",
+    StoneStairsWest = "stone brick stairs up to the west",
+    StoneSlab = "stone brick slab",
+    StoneTopSlab = "upper stone brick slab",
+    StoneWall = "stone brick wall",
+}
+
+/// What's built in several shapes of the same thing.
+struct Shapes {
+    whole: Block,
+    /// The first of them, which is also the item.
+    stairs: Block,
+    /// In the lower half of its cell, which is also the item, and in the upper half.
+    slabs: [Block; 2],
+    fence: Block,
+}
+
+const SHAPES: [Shapes; 3] = [
+    Shapes { whole: Block::Planks, stairs: Block::Stairs, slabs: [Block::Slab, Block::TopSlab], fence: Block::Fence },
+    Shapes {
+        whole: Block::ClayBricks,
+        stairs: Block::ClayStairs,
+        slabs: [Block::ClaySlab, Block::ClayTopSlab],
+        fence: Block::ClayWall,
+    },
+    Shapes {
+        whole: Block::StoneBricks,
+        stairs: Block::StoneStairs,
+        slabs: [Block::StoneSlab, Block::StoneTopSlab],
+        fence: Block::StoneWall,
+    },
+];
+
+impl Shapes {
+    fn way(&self, stairs: Block) -> Option<IVec3> {
+        WAYS.get((stairs as usize).checked_sub(self.stairs as usize)?).copied()
+    }
 }
 
 /// Logs: upright, along x and along z.
@@ -322,14 +408,14 @@ impl Block {
 
     /// Which way they go up, if it's stairs.
     pub fn stairs(self) -> Option<IVec3> {
-        let i = (self as usize).checked_sub(Block::Stairs as usize)?;
-        WAYS.get(i).copied()
+        SHAPES.iter().find_map(|shapes| shapes.way(self))
     }
 
-    /// Stairs that go up that way.
-    pub fn of_stairs(way: IVec3) -> Self {
+    /// The same stairs, going up that way. Anything else is as it is.
+    pub fn up_to(self, way: IVec3) -> Self {
+        let Some(shapes) = SHAPES.iter().find(|shapes| shapes.way(self).is_some()) else { return self };
         let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
-        Self::ALL[Block::Stairs as usize + i]
+        Self::ALL[shapes.stairs as usize + i]
     }
 
     pub fn is_stairs(self) -> bool {
@@ -337,12 +423,43 @@ impl Block {
     }
 
     pub fn is_slab(self) -> bool {
-        matches!(self, Block::Slab | Block::TopSlab)
+        self.is_low_slab() || self.is_top_slab()
+    }
+
+    /// Whether it's a slab in the lower half of its cell.
+    pub fn is_low_slab(self) -> bool {
+        matches!(self, Block::Slab | Block::ClaySlab | Block::StoneSlab)
+    }
+
+    /// Or in the upper half.
+    pub fn is_top_slab(self) -> bool {
+        matches!(self, Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab)
+    }
+
+    /// The slab that makes a whole block with this one. Anything else is as it is.
+    pub(crate) fn other_slab(self) -> Self {
+        let [low, top] = SHAPES.iter().map(|shapes| shapes.slabs).find(|s| s.contains(&self)).unwrap_or([self; 2]);
+        if self == low { top } else { low }
+    }
+
+    /// The whole block of what it's built of, like planks for stairs. Anything else is as it is.
+    pub fn whole(self) -> Self {
+        let is_of = |s: &&Shapes| s.way(self).is_some() || s.slabs.contains(&self) || s.fence == self;
+        SHAPES.iter().find(is_of).map_or(self, |shapes| shapes.whole)
+    }
+
+    /// What's carried of stairs and slabs, whichever way they are. Anything else is as it is.
+    pub(crate) fn as_carried(self) -> Self {
+        match SHAPES.iter().find(|s| s.way(self).is_some() || s.slabs.contains(&self)) {
+            Some(shapes) if self.is_stairs() => shapes.stairs,
+            Some(shapes) => shapes.slabs[0],
+            None => self,
+        }
     }
 
     /// Whether what's on it, like snow, is in the same cell, from halfway up: stairs and slabs in the lower half.
     pub fn has_step(self) -> bool {
-        self.is_stairs() || self == Block::Slab
+        self.is_stairs() || self.is_low_slab()
     }
 
     /// Whether what's put on it stands right on it, as its top is at the top of its cell.
@@ -356,6 +473,12 @@ impl Block {
     }
 
     pub fn named(name: &str) -> Option<Self> {
+        // From before there were kinds of berries.
+        let name = match name {
+            "berry bush" => Block::RipeBlueberryBush.name(),
+            "bare bush" => Block::BlueberryBush.name(),
+            _ => name,
+        };
         Self::ALL.iter().copied().find(|b| b.name() == name)
     }
 
@@ -446,7 +569,8 @@ impl Block {
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
             // Low enough to walk onto.
-            None if matches!(self, Block::Mound | Block::Stump | Block::Slab | Block::Mill) => 0.5,
+            None if self.is_low_slab() => 0.5,
+            None if matches!(self, Block::Mound | Block::Stump | Block::Mill | Block::Cast) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_low_ice() => self.height(),
@@ -532,7 +656,12 @@ impl Block {
 
     /// Whether it's a fence, or closed off like one.
     pub fn is_fence(self) -> bool {
-        matches!(self, Block::Fence | Block::Gate)
+        matches!(self, Block::Fence | Block::Gate) || self.is_brick_wall()
+    }
+
+    /// Whether it's like a fence, but of bricks.
+    pub fn is_brick_wall(self) -> bool {
+        matches!(self, Block::ClayWall | Block::StoneWall)
     }
 
     /// Whether it's part of a fence, even if it's open.
@@ -542,7 +671,7 @@ impl Block {
 
     /// Whether things can be put in or on it.
     pub fn holds_things(self) -> bool {
-        matches!(self, Block::Crate | Block::Rack | Block::Chest)
+        matches!(self, Block::Crate | Block::Rack | Block::Chest | Block::Cast)
     }
 
     pub fn is_campfire(self) -> bool {
@@ -580,8 +709,9 @@ impl Block {
 
     /// Small things that lie or grow on the ground, and nests.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::BerryBush | Block::BareBush | Block::Shrub | Block::Sedge)
-            || matches!(self, Block::Mushroom | Block::Pebbles | Block::Sticks)
+        matches!(self, Block::Shrub | Block::Sedge)
+            || self.is_bush()
+            || matches!(self, Block::Mushroom | Block::Pebbles | Block::CopperNugget | Block::Sticks)
             || self.is_sapling()
             || self.is_nest()
             || self.is_hive()
@@ -595,9 +725,9 @@ impl Block {
         matches!(self, Block::Mound | Block::LooseDirt)
     }
 
-    /// Rocks or sticks lying on the ground.
+    /// Rocks, nuggets or sticks lying on the ground.
     pub fn is_litter(self) -> bool {
-        matches!(self, Block::Pebbles | Block::Sticks)
+        matches!(self, Block::Pebbles | Block::CopperNugget | Block::Sticks)
     }
 
     /// Whether snow lies around it, in the same cell. It also falls past it, unless it `has_step`. Sticks it buries for good.
@@ -611,18 +741,24 @@ impl Block {
             || self.is_dug_out()
             || self == Block::Stump
             || self.is_low_ice()
-            || matches!(self, Block::Campfire | Block::Rack | Block::Mill)
+            || matches!(self, Block::Campfire | Block::Rack | Block::Mill | Block::Cast)
             || self.torch().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
     /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds and mills too low, what
-    /// holds things isn't a whole block, mounds in the open, and ice is clear. How much gets through a window is up to
+    /// holds things isn't a whole block, mounds in the open, and ice and glass are clear. How much gets through a window is up to
     /// `light.rs`.
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
         let thin = low || self.is_fence() || self.is_thin_log() || self.is_shed();
-        self.is_solid() && !thin && self.bed().is_none() && !self.holds_things() && !self.is_any_ice()
+        self.is_solid()
+            && !thin
+            && self.bed().is_none()
+            && !self.holds_things()
+            && !self.is_beehive()
+            && !self.is_any_ice()
+            && self != Block::Glass
     }
 
     /// Whether it makes a difference to the light around if one becomes the other.
@@ -632,6 +768,26 @@ impl Block {
             || (self == Block::Window) != (other == Block::Window)
             || ((self.is_cut() || other.is_cut()) && self != other)
             || self.glow() != other.glow()
+    }
+
+    /// Whether grass and trees don't grow under it, for want of daylight.
+    pub(crate) fn shades(self) -> bool {
+        self.is_solid() && !self.is_leaves() && self != Block::Glass
+    }
+
+    /// Whether enough daylight gets through for crops: through leaves and snow, but not through a roof.
+    pub(crate) fn lets_daylight_by(self) -> bool {
+        !(self.is_opaque() || self.is_cut()) || self.is_snow()
+    }
+
+    /// Whether it's made of bricks, in any shape.
+    pub fn is_bricks(self) -> bool {
+        matches!(self.whole(), Block::ClayBricks | Block::StoneBricks)
+    }
+
+    /// Whether it's a whole block that fences, doors and torches can be joined to, also if it's clear.
+    pub fn is_wall(self) -> bool {
+        self.is_opaque() || self == Block::Glass
     }
 
     /// Whether it completely hides what's behind it.

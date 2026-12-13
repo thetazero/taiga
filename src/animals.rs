@@ -7,6 +7,7 @@ use crate::thermal;
 use glam::{Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
 use taiga_sim::animals::{DYING, Kind};
+use taiga_sim::sleds::Puller;
 use taiga_sim::{Animal, Sim, TICK};
 
 const HARE: u8 = FUR[0];
@@ -46,6 +47,12 @@ const OWL_LEANS: f32 = 0.8;
 const BENDS: f32 = 1.5;
 const PIKE_BENDS: f32 = 5.2;
 const SALMON_BENDS: f32 = 2.5;
+
+/// The strap around a deer that pulls a sled: along it, how far it sticks out, and how high the sled is tied to it, in
+/// sixteenths of a block.
+const STRAP: (f32, f32) = (-5.6, -4.2);
+const STRAP_THICK: f32 = 0.35;
+const TIED: f32 = 14.0;
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
@@ -169,6 +176,8 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
                     part([-6.0, 32.0, -11.5], [-5.0, 35.0, -10.5], PALE),
                     part([5.0, 32.0, -11.5], [6.0, 35.0, -10.5], PALE),
                     part([-1.5, 15.0, 9.0], [1.5, 19.0, 10.5], PALE),
+                    // The udder.
+                    part([-2.0, 9.0, 3.5], [2.0, 11.5, 7.5], PALE),
                 ]
             },
             (11.5, 2.2, 2.6, 7.2),
@@ -550,6 +559,18 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     out
 }
 
+/// Where a sled is tied to a deer that pulls it, on its left and its right.
+pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
+    let mut pos = deer.previous_pos.lerp(deer.pos, t);
+    if deer.asleep {
+        pos.y = on_snow(sim, pos) - lies(deer.kind) / 16.0;
+    }
+    let half = trunk(deer.kind).0 * girth(deer.kind, fatness(deer)) + STRAP_THICK;
+    let turn = Mat3::from_rotation_y(-deer.yaw);
+    let at = |side: f32| Vec3::new(side * half, TIED, (STRAP.0 + STRAP.1) / 2.0) * deer.life.size() / 16.0;
+    [-1.0, 1.0].map(|side| pos + turn * at(side))
+}
+
 /// Sixteenths of a block from the middle of its body to its side, and from its feet up to its middle.
 fn trunk(kind: Kind) -> (f32, f32) {
     match kind {
@@ -642,6 +663,9 @@ fn in_flight(kind: Kind, i: usize, part: &Part) -> ([f32; 3], [f32; 3]) {
         _ => (part.min, part.max),
     }
 }
+
+/// Which part of a deer that is.
+const UDDER: usize = 14;
 
 /// How wide a bear is, of what's in `shape`: the thinnest, and the fattest. And how many sixteenths of a block its
 /// belly hangs down.
@@ -805,8 +829,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     // A beaver's goes up and down while it walks or swims.
     let tail = Vec3::new(0.0, 2.0, TAIL) / 16.0;
     let flap = Mat3::from_rotation_x((animal.walked * 3.0).sin() * 0.12);
-    // Fawns have no antlers.
-    let shown = |i: &usize| !(animal.kind == Kind::Deer && animal.is_young() && (7..=12).contains(i));
+    // Fawns have no antlers, and the udder only shows with milk in it.
+    let shown = |i: &usize| match (animal.kind, i) {
+        (Kind::Deer, 7..=12) => !animal.is_young(),
+        (Kind::Deer, &UDDER) => animal.life.milk > 0.0,
+        _ => true,
+    };
     let head = head(animal.kind);
     let big_head = 1.0 + (YOUNG_HEAD - 1.0) * if animal.is_young() { (1.0 - size) / 0.55 } else { 0.0 };
     let is_chick = animal.is_chick();
@@ -837,7 +865,11 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         } else {
             place
         };
-        let (min, max) = fatten(animal.kind, i, place, fat);
+        let (mut min, max) = fatten(animal.kind, i, place, fat);
+        if (animal.kind, i) == (Kind::Deer, UDDER) {
+            // It hangs lower the fuller it is.
+            min[1] = max[1] - (max[1] - min[1]) * mix((0.4, 1.0), animal.life.milk);
+        }
         let (bend, wag, joint) = match animal.kind {
             Kind::Beaver if min[2] >= TAIL => (tail, flap, Joint::Tail),
             kind if kind.swims() && min[2] >= bends => (bend, wag, Joint::Tail),
@@ -845,6 +877,14 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         };
         let (min, max) = boxes.add(min, max, joint);
         add_box(out, min / 16.0, max / 16.0, part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
+    }
+    let pulls = |s: &taiga_sim::Sled| s.pulled == Some(Puller::Animal(animal.life.id));
+    if !animal.is_dead() && sim.sleds.iter().any(pulls) {
+        let (body, half) = (&parts[0], half + STRAP_THICK);
+        let min = [-half, body.min[1] - STRAP_THICK, STRAP.0];
+        let max = [half, body.max[1] + STRAP_THICK, STRAP.1];
+        let (min, max) = boxes.add(min, max, Joint::Body);
+        add_box(out, min / 16.0, max / 16.0, DARK, light, |p| pos - lower + turn * p);
     }
     if let Some(wing) = wing(animal.kind).filter(|_| !is_chick) {
         let reach = if animal.kind == Kind::Goose { 0.55 } else { 0.8 };
@@ -927,7 +967,10 @@ mod tests {
 
     #[test]
     fn animals_do_not_flicker() {
-        let sim = Sim::new(1, 1);
+        let mut sim = Sim::new(1, 1);
+        let mut sled = taiga_sim::Sled::at(Vec3::ZERO, 0.0);
+        sled.pulled = Some(Puller::Animal(1));
+        sim.sleds.push(sled);
         let mut found = Vec::new();
         for kind in Kind::ALL {
             let poses = ["standing", "walking", "asleep", "in a nest", "flying"];
@@ -938,6 +981,8 @@ mod tests {
             {
                 let mut animal = Animal::at(kind, Vec3::Y * 100.0);
                 (animal.food, animal.life.age) = (fed, age);
+                // In harness.
+                animal.life.id = u32::from(kind == Kind::Deer && !animal.is_young());
                 match pose {
                     "walking" => (animal.velocity, animal.walked) = (Vec3::NEG_Z * 2.0, 0.3),
                     "asleep" => animal.asleep = true,

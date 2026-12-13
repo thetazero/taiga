@@ -10,9 +10,10 @@ use crate::forage::{self, Plant};
 use crate::geese;
 use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
-use crate::lodges::Lodges;
+use crate::lodges::{Lodges, Search};
 use crate::nests::{CLUTCH, HATCHES, Nest, SPOILS};
 use crate::noise::smoothstep;
+use crate::players::Crowd;
 use crate::raptors;
 use crate::salmon;
 use crate::snow::{Past, settled};
@@ -22,6 +23,7 @@ use crate::{DAY, Land, Weather};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 /// Seconds between steps.
 const STEP: f64 = DAY / 32.0;
@@ -110,6 +112,8 @@ const WOODS_TIDBITS: f32 = 3.8;
 /// without being seen, in blocks.
 const STORED_FEAST: f32 = 1.1;
 const UNSEEN: f32 = 100.0;
+/// How likely a beaver without a lodge looks for a place for one in a step.
+const LOOKS_FOR_HOME: f32 = 0.125;
 
 const KINDS: usize = Kind::ALL.len();
 
@@ -225,9 +229,9 @@ impl Roamer {
             && bear_is_desperate(self.food, self.hibernating, time)
     }
 
-    /// Whether it starved, or died of old age.
+    /// Whether it starved, froze, or died of old age.
     pub(crate) fn is_done(&self) -> bool {
-        self.food <= 0.0 || self.life.is_over(self.kind)
+        self.food <= 0.0 || self.health <= 0.0 || self.life.is_over(self.kind)
     }
 }
 
@@ -286,6 +290,8 @@ pub(crate) struct Area {
     old: f32,
     /// Layers of snow on open ground.
     pub snow: f32,
+    /// How warm it was in the last step.
+    temperature: f32,
 }
 
 impl Area {
@@ -318,8 +324,19 @@ impl Area {
         let y = land.ground(x, z).max(land.level(x, z));
         let middle = Vec3::new(x as f32, y as f32, z as f32);
         let (trees, water) = (stock(trees), stock(water));
-        let mut area =
-            Self { middle, plants, trees, water, tidbits: Stock::default(), shore, lake, big_lake, old, snow: 0.0 };
+        let mut area = Self {
+            middle,
+            plants,
+            trees,
+            water,
+            tidbits: Stock::default(),
+            shore,
+            lake,
+            big_lake,
+            old,
+            snow: 0.0,
+            temperature: 0.0,
+        };
         area.tidbits.grow = TIDBITS * area.rich() + WOODS_TIDBITS * area.woods();
         area
     }
@@ -426,6 +443,29 @@ impl Area {
     }
 }
 
+/// Where bears could sleep in caves, if that's within so far of a point.
+fn beds_near(land: &Land, at: Vec2, distance: f32) -> Vec<Vec2> {
+    let beds = land.dens_near(at, distance).into_iter().filter_map(|way| way.last().copied());
+    beds.map(|bed| Vec2::new(bed.x as f32 + 0.5, bed.z as f32 + 0.5)).collect()
+}
+
+/// What new land is like.
+struct Scouted {
+    area: Area,
+    /// Where bears there could sleep in caves, if that was looked for.
+    beds: Option<Vec<Vec2>>,
+}
+
+impl Scouted {
+    fn new(land: &Land, pos: AreaPos, find_beds: bool) -> Self {
+        let area = Area::new(land, pos);
+        // From its corners too.
+        let far = KNOWS_CAVE + AREA * std::f32::consts::FRAC_1_SQRT_2;
+        let beds = find_beds.then(|| beds_near(land, area.middle.xz(), far));
+        Self { area, beds }
+    }
+}
+
 /// How many of some kind there usually are of those that are there in summer, 0 to 1.
 fn present(kind: Kind, area: &Area, time: f64) -> f32 {
     if kind == Kind::Goose && !geese::winters_here(area.middle.xz()) { geese::share(time) } else { 1.0 }
@@ -483,6 +523,11 @@ pub struct Ecology {
     pub(crate) old_nests: Vec<IVec3>,
     /// Land that the player just came near.
     new: HashSet<AreaPos>,
+    /// What land is like that the player came near since the last step, and where they were when that was last looked
+    /// at. It's slow, so that's done in the background.
+    scouted: HashMap<AreaPos, Scouted>,
+    scouted_from: Vec<AreaPos>,
+    scout: Option<JoinHandle<Vec<(AreaPos, Scouted)>>>,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
     /// Where geese that come back are about to land, near the player.
@@ -493,6 +538,15 @@ pub struct Ecology {
 }
 
 impl Ecology {
+    /// What others know an animal by from now on: its `id`.
+    pub(crate) fn name(&mut self, life: &mut Life) -> u32 {
+        if life.id == 0 {
+            self.last_id += 1;
+            life.id = self.last_id;
+        }
+        life.id
+    }
+
     pub fn new(seed: u32) -> Self {
         Self::on(Arc::new(Land::new(seed)))
     }
@@ -510,6 +564,9 @@ impl Ecology {
             nests: Vec::new(),
             old_nests: Vec::new(),
             new: HashSet::default(),
+            scouted: HashMap::default(),
+            scouted_from: Vec::new(),
+            scout: None,
             last_id: 0,
             arriving: Vec::new(),
             open: true,
@@ -543,6 +600,7 @@ impl Ecology {
         }
         self.old_nests.iter_mut().for_each(|p| *p = cell(*p));
         self.new = std::mem::take(&mut self.new).into_iter().map(&area).collect();
+        self.forget_scouted();
         for (pos, mut a) in std::mem::take(&mut self.areas) {
             let to = area(pos);
             a.middle += Vec3::new((to.0 - pos.0) as f32, 0.0, (to.1 - pos.1) as f32) * AREA;
@@ -570,11 +628,11 @@ impl Ecology {
         }
     }
 
-    /// Let time pass, with the player here. `hunted` is whether wolves that are hungry go for them.
-    pub fn advance(&mut self, player: Vec2, time: f64, hunted: bool) {
+    /// Let time pass, with players here. Wolves that are hungry go for those that are `hunted`.
+    pub fn advance(&mut self, players: &Crowd, time: f64, hunted: &Crowd) {
         self.notice_edits();
-        self.discover(player, time);
-        self.settle_beavers(player, time);
+        self.discover(players, time);
+        self.settle_beavers(players, time);
         let last = self.time.get_or_insert(time);
         if time < *last || time > *last + YEAR {
             *last = time;
@@ -582,7 +640,7 @@ impl Ecology {
         let mut last = *last;
         while last + STEP <= time {
             last += STEP;
-            self.step(player, last, hunted);
+            self.step(players, last, hunted);
         }
         self.time = Some(last);
     }
@@ -597,6 +655,8 @@ impl Ecology {
         let middle = |v: i32| (v * SIZE + SIZE / 2) as f32;
         let changed: HashSet<_> = edits.iter().map(|pos| area_of(Vec2::new(middle(pos.x), middle(pos.z)))).collect();
         for pos in changed {
+            // It's left for the next step.
+            self.scouted.remove(&pos);
             if let Some(area) = self.areas.get_mut(&pos) {
                 *area = area.changed(&self.land, pos);
             }
@@ -608,12 +668,54 @@ impl Ecology {
         self.time.is_none_or(|last| time < last || time >= last + STEP)
     }
 
-    /// Give land around the player its animals, if it's new.
-    fn discover(&mut self, player: Vec2, time: f64) {
-        let (x, z) = area_of(player);
+    /// Areas around one that have no animals yet.
+    fn unknown(&self, (x, z): AreaPos) -> impl Iterator<Item = AreaPos> {
         let within = (-KNOWN..=KNOWN).flat_map(|dx| (-KNOWN..=KNOWN).map(move |dz| (dx, dz)));
-        let within = within.filter(|(dx, dz)| dx * dx + dz * dz <= KNOWN * KNOWN).map(|(dx, dz)| (x + dx, z + dz));
-        let new: Vec<_> = within.filter(|pos| !self.areas.contains_key(pos)).collect();
+        let within = within.filter(|(dx, dz)| dx * dx + dz * dz <= KNOWN * KNOWN).map(move |(dx, dz)| (x + dx, z + dz));
+        within.filter(|pos| !self.areas.contains_key(pos))
+    }
+
+    /// Do a bit of what's slow, every tick, so that it isn't all in one.
+    pub(crate) fn prepare(&mut self, players: &Crowd, time: f64) {
+        self.lodges.search(&self.land, time, players);
+        // At first, it's all needed at once.
+        if self.areas.is_empty() {
+            return;
+        }
+        if let Some(scout) = self.scout.take_if(|s| s.is_finished()) {
+            self.scouted.extend(scout.join().expect("looking at land doesn't panic"));
+        }
+        let here = players.0.iter().map(|p| area_of(*p));
+        if self.scout.is_none() && !here.clone().eq(self.scouted_from.iter().copied()) {
+            self.scouted_from = here.collect();
+            let unknown = self.scouted_from.iter().flat_map(|here| self.unknown(*here));
+            let new: HashSet<_> = unknown.filter(|pos| !self.scouted.contains_key(pos)).collect();
+            if !new.is_empty() {
+                let (land, winter) = (self.land.clone(), season(time) == Season::Winter);
+                let scout = move || new.into_iter().map(|pos| (pos, Scouted::new(&land, pos, winter))).collect();
+                self.scout = Some(crate::background::spawn("scout", scout));
+            }
+        }
+    }
+
+    fn forget_scouted(&mut self) {
+        self.scouted.clear();
+        self.scouted_from.clear();
+        self.scout = None;
+    }
+
+    /// Give land around the players its animals, if it's new.
+    fn discover(&mut self, players: &Crowd, time: f64) {
+        let mut scouted = std::mem::take(&mut self.scouted);
+        self.scouted_from.clear();
+        let mut new: Vec<AreaPos> = Vec::new();
+        for here in players.0.iter().map(|p| area_of(*p)) {
+            // What wasn't scouted yet is far off, and left for the next step.
+            let waits = self.areas.contains_key(&here);
+            let unknown = self.unknown(here).filter(|pos| !waits || scouted.contains_key(pos));
+            let unknown: Vec<_> = unknown.filter(|pos| !new.contains(pos)).collect();
+            new.extend(unknown);
+        }
         if new.is_empty() {
             return;
         }
@@ -629,7 +731,8 @@ impl Ecology {
             self.add_to_rivers(found, time);
         }
         for pos in new {
-            let mut area = Area::new(&self.land, pos);
+            let Scouted { mut area, beds } =
+                scouted.remove(&pos).unwrap_or_else(|| Scouted::new(&self.land, pos, false));
             area.snow = past.cover(area.middle);
             area.trees.eat(area.trees.grow * (1.0 - left));
             let suits = Kind::ALL.map(|kind| area.suits(kind) * present(kind, &area, time));
@@ -657,7 +760,7 @@ impl Ecology {
                             self.nest_already(time);
                         }
                         if kind == Kind::Bear && hibernating && lives_at(&self.land, kind, at) {
-                            self.move_into_cave(self.roamers.len() - 1);
+                            self.move_into_cave(self.roamers.len() - 1, beds.clone());
                         }
                     }
                 }
@@ -681,29 +784,35 @@ impl Ecology {
         self.nests.push(nest);
     }
 
-    /// Let a bear that hibernates be in a cave, if there's one near without another bear.
-    fn move_into_cave(&mut self, i: usize) {
+    /// Let a bear that hibernates be in a cave, if there's one near without another bear. `beds` is where it could be, if
+    /// that's known.
+    fn move_into_cave(&mut self, i: usize, beds: Option<Vec<Vec2>>) {
         let pos = self.roamers[i].pos;
+        let mut beds = beds.unwrap_or_else(|| beds_near(&self.land, pos, KNOWS_CAVE));
         let sleeping = |p: Vec2| {
             let mut bears = self.roamers.iter().filter(|r| r.kind == Kind::Bear && r.hibernating);
             bears.any(|r| r.pos.distance(p) < 2.0)
         };
-        let beds = self.land.dens_near(pos, KNOWS_CAVE).into_iter().filter_map(|way| way.last().copied());
-        let beds = beds.map(|bed| Vec2::new(bed.x as f32 + 0.5, bed.z as f32 + 0.5));
+        beds.retain(|bed| bed.distance(pos) < KNOWS_CAVE);
+        beds.sort_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)));
         let bed = beds.into_iter().find(|&bed| !sleeping(bed) && self.areas.contains_key(&area_of(bed)));
         self.roamers[i].pos = bed.unwrap_or(pos);
     }
 
-    /// Beavers get lodges, if they have none.
-    fn settle_beavers(&mut self, player: Vec2, time: f64) {
+    /// Beavers without lodges look for places for them: those on new land, and now and then one of the others.
+    fn settle_beavers(&mut self, players: &Crowd, time: f64) {
         let new = std::mem::take(&mut self.new);
         let beavers = self.roamers.iter().filter(|r| r.kind == Kind::Beaver);
-        let homeless: Vec<_> = beavers
-            .filter(|r| self.lodges.home(r.pos).is_none())
-            .map(|r| (r.pos, new.contains(&area_of(r.pos))))
-            .collect();
-        self.lodges.found(&self.land, time, &homeless, player);
-        self.lodges.known = true;
+        let homeless = beavers.filter(|r| self.lodges.home(r.pos).is_none());
+        let mut searches: Vec<_> = homeless.map(|r| Search::new(r.pos, new.contains(&area_of(r.pos)))).collect();
+        if self.lodges.known {
+            let busy = !self.lodges.searches.is_empty();
+            searches.retain(|s| s.old || (!busy && self.random.next() < LOOKS_FOR_HOME));
+            self.lodges.searches.extend(searches);
+        } else {
+            self.lodges.search_all(&self.land, time, searches, players);
+            self.lodges.known = true;
+        }
         self.count_residents();
     }
 
@@ -734,18 +843,17 @@ impl Ecology {
         }
     }
 
-    fn step(&mut self, player: Vec2, time: f64, hunted: bool) {
+    fn step(&mut self, players: &Crowd, time: f64, hunted: &Crowd) {
         let weather = Weather::new(self.land.seed, time);
         for area in self.areas.values_mut() {
             let here = weather.at(area.middle);
+            area.temperature = here.temperature;
             area.snow = settled(area.snow, &here, STEP as f32);
             let unseen = if here.temperature > 0.0 { WARM_REGROWS } else { COLD_REGROWS };
             area.water.regrow(unseen);
             area.tidbits.regrow(unseen);
             if here.temperature > 0.0 && area.snow < 1.0 {
-                for (stock, plant) in area.plants.iter_mut().zip(Plant::ALL) {
-                    stock.regrow(plant.regrows());
-                }
+                area.plants.iter_mut().for_each(|stock| stock.regrow(forage::GROWS_BACK));
                 area.trees.regrow(TREE_REGROWS);
             }
         }
@@ -753,20 +861,22 @@ impl Ecology {
         self.roamers.sort_by(|a, b| b.food.total_cmp(&a.food));
         self.hibernate(time);
         self.graze(time);
+        self.chill(time);
         self.hunt(time);
         self.grow();
-        // Those near the player are seen to die.
+        // Those near a player are seen to die.
         self.roamers.retain(|r| r.near.is_some() || !r.is_done());
         self.breed(time);
+        crate::milk::make(&mut self.roamers, DAYS);
         self.hatch(time);
-        self.wander(player, time, hunted);
-        self.migrate(player, time);
+        self.wander(time, hunted);
+        self.migrate(players, time);
         // Where their water is gone.
         let dry = |p: Vec2| !self.land.is_wet(p.x.floor() as i32, p.y.floor() as i32);
         self.roamers.retain(|r| r.near.is_some() || !(r.kind.swims() || r.kind.floats()) || !dry(r.pos));
         self.count_residents();
         let random = &mut self.random;
-        self.lodges.stock(&self.land, time, |p| p.distance(player) > UNSEEN, || random.next());
+        self.lodges.stock(&self.land, time, |p| players.distance(p) > UNSEEN, || random.next());
         self.lodges.rot(time);
         if self.open {
             self.immigrate(time);
@@ -774,10 +884,10 @@ impl Ecology {
     }
 
     /// Geese leave in autumn, and come back in spring.
-    fn migrate(&mut self, player: Vec2, time: f64) {
+    fn migrate(&mut self, players: &Crowd, time: f64) {
         let seed = self.land.seed;
-        // Those that the player could see fly off aren't gone yet.
-        let stays = |r: &Roamer| r.near.is_some() || !geese::all_left(time) && r.pos.distance(player) < geese::SEEN;
+        // Those that a player could see fly off aren't gone yet.
+        let stays = |r: &Roamer| r.near.is_some() || !geese::all_left(time) && players.distance(r.pos) < geese::SEEN;
         self.roamers.retain(|r| r.kind != Kind::Goose || stays(r) || !geese::have_left(seed, r.pos, time));
         if !geese::return_at(time) {
             return;
@@ -785,7 +895,7 @@ impl Ecology {
         let usual = usual(time).0[Kind::Goose as usize];
         let wanted: f32 =
             self.areas.values().map(|a| usual * a.suits(Kind::Goose) * present(Kind::Goose, a, time)).sum();
-        let here = self.roamers.iter().filter(|r| r.kind == Kind::Goose).count();
+        let here = self.roamers.iter().filter(|r| r.kind == Kind::Goose && !r.life.tame).count();
         if (here + (self.arriving.len() + 1) * geese::FLOCK) as f32 > wanted {
             return;
         }
@@ -797,7 +907,7 @@ impl Ecology {
         if !lives_at(&self.land, Kind::Goose, at) {
             return;
         }
-        if at.distance(player) < geese::SEEN {
+        if players.distance(at) < geese::SEEN {
             self.arriving.push(at);
         } else {
             (0..geese::FLOCK).for_each(|_| self.arrive(Kind::Goose, at, 0.8, false));
@@ -827,7 +937,7 @@ impl Ecology {
             r.hibernating = if was { winter && r.food > EMPTY } else { starts && r.food >= hibernation.fat };
             // Those near the player walk there, and the young are with their mother.
             if r.kind == Kind::Bear && r.life.mother == 0 && r.hibernating && !was && r.near.is_none() {
-                self.move_into_cave(i);
+                self.move_into_cave(i, None);
             }
         }
     }
@@ -858,14 +968,25 @@ impl Ecology {
                 let most = if species.fasts && winter { 0.0 } else { FEAST };
                 let room = (appetite(r.kind, time) - r.food) / DAYS * species.endures;
                 let wanted = needs * (room + uses).clamp(0.0, most);
-                // Those near the player go and eat by themselves, but for what isn't really there.
-                for &food in species.eats.iter().filter(|f| r.near.is_none() || f.is_fake()) {
+                // Those near the player go and eat by themselves, but for what isn't really there. Tame ones only get
+                // what is.
+                for &food in species.eats.iter().filter(|f| r.near.is_none() || (f.is_fake() && !r.life.tame)) {
                     eaten += area.feed(r, food, (wanted - eaten).max(0.0), needs, &mut self.random);
                 }
             }
             let gains = if needs > 0.0 { eaten / needs } else { 0.0 };
             r.food = (r.food + (gains - uses) * DAYS / species.endures).clamp(0.0, 1.0);
             heal(r);
+        }
+    }
+
+    /// Cold hurts those that aren't near the player. For others, see `Sim::chill_animal`.
+    fn chill(&mut self, time: f64) {
+        let winter = season(time) == Season::Winter;
+        for r in self.roamers.iter_mut().filter(|r| r.near.is_none()) {
+            let Some(area) = self.areas.get(&area_of(r.pos)) else { continue };
+            let in_lodge = winter && r.kind.has_lodge() && self.lodges.home(r.pos).is_some();
+            r.chill(area.temperature, area.snow, in_lodge, DAYS);
         }
     }
 
@@ -931,6 +1052,10 @@ impl Ecology {
             if r.food < young.fat || r.health <= 0.0 || r.life.is_young() || !breeds(r.kind, time) {
                 continue;
             }
+            // Tame ones lay where they are: see `tame`.
+            if r.life.tame && r.kind.nests().is_some() {
+                continue;
+            }
             if self.random.next() < young.a_day * DAYS {
                 let nest = self.nests.iter_mut().find(|n| r.life.id > 0 && n.mother == r.life.id);
                 if nest.as_ref().is_some_and(|n| n.eggs.len() >= CLUTCH.into()) {
@@ -951,7 +1076,7 @@ impl Ecology {
                     }
                     continue;
                 }
-                let life = Life { age: 0.0, id: 0, mother: r.life.id };
+                let life = Life { age: 0.0, id: 0, mother: r.life.id, tame: r.life.tame, milk: 0.0 };
                 born.push(Roamer { food: 0.6, health: life.health(r.kind), life, near: None, ..r.clone() });
             }
         }
@@ -961,23 +1086,26 @@ impl Ecology {
     /// Eggs hatch if their mother is alive. Nests fall apart in winter.
     fn hatch(&mut self, time: f64) {
         let mothers = self.mothers();
-        for nest in &mut self.nests {
+        // Those of tame ones are for whoever keeps them.
+        let tame: HashSet<u32> = self.roamers.iter().filter(|r| r.life.tame).map(|r| r.life.id).collect();
+        for nest in self.nests.iter_mut().filter(|n| !tame.contains(&n.mother)) {
             let Some(&pos) = mothers.get(&nest.mother) else {
                 nest.eggs.retain(|laid| time - laid < SPOILS);
                 continue;
             };
-            let (kind, life) = (nest.kind, Life { age: 0.0, id: 0, mother: nest.mother });
+            let (kind, life) = (nest.kind, Life { age: 0.0, id: 0, mother: nest.mother, tame: false, milk: 0.0 });
             for _ in nest.eggs.extract_if(.., |laid| time - *laid >= HATCHES) {
                 let health = life.health(kind);
                 self.roamers.push(Roamer { kind, pos, food: 0.6, health, hibernating: false, life, near: None });
             }
         }
         if season(time) == Season::Winter {
-            self.old_nests.extend(self.nests.drain(..).filter_map(|n| n.place));
+            let left = self.nests.extract_if(.., |n| !tame.contains(&n.mother));
+            self.old_nests.extend(left.filter_map(|n| n.place));
         }
     }
 
-    fn wander(&mut self, player: Vec2, time: f64, hunted: bool) {
+    fn wander(&mut self, time: f64, hunted: &Crowd) {
         let winter = season(time) == Season::Winter;
         // How much there is to hunt, for each predator.
         let prey: [HashMap<AreaPos, f32>; KINDS] = Kind::ALL.map(|hunter| {
@@ -991,11 +1119,13 @@ impl Ecology {
             }
             prey
         });
-        // No more than a pack goes for the player.
-        let mut after_player =
-            self.roamers.iter().filter(|r| r.kind == Kind::Wolf && !r.life.is_young() && r.near.is_some()).count();
+        // No more than a pack goes for a player, with those that are near them already.
+        let near = self.roamers.iter().filter(|r| r.near.is_some());
+        let wolves = near.clone().filter(|r| r.kind == Kind::Wolf && !r.life.is_young());
+        let mut wolves: Vec<_> = wolves.map(|r| r.pos).collect();
         // Nor more than one bear.
-        let mut bear_after_player = self.roamers.iter().any(|r| r.near.is_some() && r.is_desperate(time));
+        let mut bears: Vec<_> = near.filter(|r| r.is_desperate(time)).map(|r| r.pos).collect();
+        let around_player = |all: &[Vec2], p: Vec2| all.iter().filter(|a| a.distance(p) < SMELLS_PLAYER).count();
         let runs = |r: &&Roamer| r.kind == Kind::Salmon && salmon::in_reach(&self.land, r.kind, r.pos, time);
         let salmon: Vec<_> = self.roamers.iter().filter(runs).map(|r| r.pos).collect();
         // Where each pack's leader is, and how many follow.
@@ -1030,16 +1160,13 @@ impl Ecology {
             // Those with eggs stay around their nest.
             let mut to = nesting.get(&life.id).copied();
             let mut leads = false;
+            let smelled = hunted.nearest(pos).filter(|p| p.distance(pos) < SMELLS_PLAYER);
             if kind == Kind::Wolf {
                 let pack = packs.iter_mut().find(|p| p.1 < PACK && p.0.distance(pos) < FOLLOWS);
-                if hunted
-                    && kind.eats(Food::Player)
-                    && food < HUNGRY
-                    && !life.is_young()
-                    && pos.distance(player) < SMELLS_PLAYER
-                    && after_player < PACK
-                {
-                    after_player += 1;
+                let hunts = kind.eats(Food::Player) && food < HUNGRY && !life.is_young();
+                let smelled = smelled.filter(|p| hunts && around_player(&wolves, *p) < PACK);
+                if let Some(player) = smelled {
+                    wolves.push(player);
                     to = Some(player);
                 } else if let Some(pack) = pack {
                     pack.1 += 1;
@@ -1048,9 +1175,9 @@ impl Ecology {
                     leads = true;
                 }
             }
-            let comes = hunted && !bear_after_player && pos.distance(player) < SMELLS_PLAYER;
-            if comes && self.roamers[i].is_desperate(time) {
-                bear_after_player = true;
+            let is_free = |p: &Vec2| around_player(&bears, *p) == 0;
+            if let Some(player) = smelled.filter(|p| self.roamers[i].is_desperate(time) && is_free(p)) {
+                bears.push(player);
                 to = Some(player);
             }
             let fishes = kind == Kind::Bear && to.is_none() && !salmon.is_empty() && would_hunt(kind, food, time);
@@ -1209,7 +1336,7 @@ mod tests {
                 let goose = |pos| Roamer { kind, pos, food: 1.0, health: 1.0, hibernating: false, life, near: None };
                 let mut e = Ecology::on(made::land(1));
                 e.roamers = (0..20).map(|i| goose(Vec2::splat(1000.0 + i as f32 * 100.0))).collect();
-                e.migrate(Vec2::ZERO, f64::from(year) * YEAR + day * DAY);
+                e.migrate(&Vec2::ZERO.into(), f64::from(year) * YEAR + day * DAY);
                 e.roamers.len()
             };
             assert_eq!([0.5, 5.9].map(geese_on), [20; 2]);
@@ -1220,7 +1347,7 @@ mod tests {
     #[test]
     fn they_grow_up_and_die_of_old_age() {
         for kind in Kind::ALL {
-            let life = Life { age: 0.0, id: 0, mother: 0 };
+            let life = Life { age: 0.0, ..Life::default() };
             let (pos, health) = (Vec2::ZERO, life.health(kind));
             let mut e = Ecology::on(made::land(1));
             e.roamers = vec![Roamer { kind, pos, food: 1.0, health, hibernating: false, life, near: None }];
@@ -1241,8 +1368,8 @@ mod tests {
     #[test]
     fn the_young_stay_with_their_mother() {
         let mut e = Ecology::on(made::land(1));
-        e.advance(Vec2::ZERO, 0.0, false);
-        e.advance(Vec2::ZERO, 2.0 * DAY, false);
+        e.advance(&Vec2::ZERO.into(), 0.0, &Crowd::default());
+        e.advance(&Vec2::ZERO.into(), 2.0 * DAY, &Crowd::default());
         let mothers = e.mothers();
         let young = e.roamers.iter().filter(|r| r.life.is_young());
         let far: Vec<_> = young.filter_map(|r| Some(mothers.get(&r.life.mother)?.distance(r.pos))).collect();
@@ -1271,7 +1398,7 @@ mod tests {
             let time = f64::from(step) * 4.0 * DAY;
             while e.time.is_none_or(|t| t + STEP <= time) {
                 let next = e.time.map_or(0.0, |t| t + STEP);
-                e.advance(Vec2::ZERO, next, false);
+                e.advance(&Vec2::ZERO.into(), next, &Crowd::default());
                 e.roamers.retain(|r| predators || !matches!(r.kind, Kind::Wolf | Kind::Bear));
             }
             let young = e.roamers.iter().filter(|r| r.life.is_young()).count();
@@ -1283,7 +1410,7 @@ mod tests {
     #[test]
     fn hungry_wolves_come_for_the_player() {
         let mut e = Ecology::on(made::land(1));
-        e.advance(Vec2::ZERO, 0.0, false);
+        e.advance(&Vec2::ZERO.into(), 0.0, &Crowd::default());
         let wolf = Roamer {
             kind: Kind::Wolf,
             pos: Vec2::ZERO,
@@ -1301,7 +1428,7 @@ mod tests {
             .collect();
         let from = e.roamers[0].pos;
         e.open = false;
-        e.advance(Vec2::ZERO, 0.3 * DAY, true);
+        e.advance(&Vec2::ZERO.into(), 0.3 * DAY, &Vec2::ZERO.into());
         assert!(e.roamers[0].pos.length() < from.length() / 2.0, "{:?}", e.roamers);
     }
 
@@ -1325,34 +1452,34 @@ mod tests {
     fn thin_bears_come_for_the_player_in_winter_and_starve() {
         let start = WINTER + 1.5 * DAY;
         let mut e = Ecology::on(made::land(1));
-        e.advance(Vec2::ZERO, start, false);
+        e.advance(&Vec2::ZERO.into(), start, &Crowd::default());
         bear(&mut e, 0.5);
         let from = e.roamers[0].pos;
-        e.advance(Vec2::ZERO, start + 0.5 * DAY, true);
+        e.advance(&Vec2::ZERO.into(), start + 0.5 * DAY, &Vec2::ZERO.into());
         assert!(e.roamers[0].pos.length() < from.length() / 2.0, "{:?}", e.roamers);
-        e.advance(Vec2::ZERO, SPRING - DAY, false);
+        e.advance(&Vec2::ZERO.into(), SPRING - DAY, &Crowd::default());
         assert!(e.roamers.is_empty(), "{:?}", e.roamers);
     }
 
     #[test]
     fn bears_fatten_on_berries_and_are_thin_in_spring() {
         let mut e = Ecology::on(made::land(1));
-        e.advance(Vec2::ZERO, 0.0, false);
+        e.advance(&Vec2::ZERO.into(), 0.0, &Crowd::default());
         bear(&mut e, 0.6);
-        e.advance(Vec2::ZERO, AUTUMN, false);
+        e.advance(&Vec2::ZERO.into(), AUTUMN, &Crowd::default());
         assert!(e.roamers[0].food > 0.9, "{:?}", e.roamers);
         assert!(e.areas.values().any(|a| a.plants[Plant::Berries as usize].eaten > 0.0));
         e.roamers[0].food = 0.95;
-        e.advance(Vec2::ZERO, WINTER, false);
+        e.advance(&Vec2::ZERO.into(), WINTER, &Crowd::default());
         e.roamers[0].food = 0.95;
-        e.advance(Vec2::ZERO, SPRING, false);
+        e.advance(&Vec2::ZERO.into(), SPRING, &Crowd::default());
         assert!((0.2..0.5).contains(&e.roamers[0].food), "{:?}", e.roamers);
     }
 
     #[test]
     fn bears_far_away_hunt_deer() {
         let mut e = Ecology::on(made::land(1));
-        e.advance(Vec2::ZERO, 0.0, false);
+        e.advance(&Vec2::ZERO.into(), 0.0, &Crowd::default());
         bear(&mut e, 0.3);
         let deer = Roamer { kind: Kind::Deer, food: 0.9, ..e.roamers[0].clone() };
         e.roamers.extend(vec![deer; 60]);
@@ -1417,7 +1544,7 @@ mod tests {
         e.open = false;
         let mut lines = Vec::new();
         for step in 0..=120 {
-            e.advance(lake, f64::from(step) * 4.0 * DAY, false);
+            e.advance(&lake.into(), f64::from(step) * 4.0 * DAY, &Crowd::default());
             let numbers = count(&e);
             let [perch, pike, salmon] = [Kind::Perch, Kind::Pike, Kind::Salmon].map(|k| numbers[k as usize]);
             let young = e.roamers.iter().filter(|r| r.kind == Kind::Salmon && r.life.is_young()).count();
@@ -1433,7 +1560,7 @@ mod tests {
             let z = -40;
             let river = Vec2::new(made::river_x(z) as f32 + 0.5, z as f32 + 0.5);
             let start = day * DAY;
-            e.advance(river, start, false);
+            e.advance(&river.into(), start, &Crowd::default());
             bear(&mut e, food);
             e.roamers[0].pos = river + Vec2::X * 130.0;
             let salmon = Roamer { kind: Kind::Salmon, pos: river, food: 0.9, ..e.roamers[0].clone() };
@@ -1442,7 +1569,7 @@ mod tests {
             for step in 1..=64 {
                 // However much else it eats.
                 e.roamers.iter_mut().filter(|r| r.kind == Kind::Bear).for_each(|r| r.food = food);
-                e.advance(river, start + STEP * f64::from(step), false);
+                e.advance(&river.into(), start + STEP * f64::from(step), &Crowd::default());
                 let bear = e.roamers.iter().find(|r| r.kind == Kind::Bear).unwrap();
                 closest = closest.min(bear.pos.distance(river));
             }

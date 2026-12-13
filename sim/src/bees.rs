@@ -1,17 +1,19 @@
 //! Wild bees. They nest on the trunks of big trees near flowers, and make honey of those while they bloom. They live off
 //! it in winter, and if there isn't enough left by then, they die. Others may move in, from a nest that does well.
+//! Players can build hives, which bees move into if there are enough flowers near.
 //!
-//! Nests go on while nobody's there. Their blocks aren't saved: they're put there again. Bees that fly around are only
+//! Nests go on while nobody's there. The blocks of wild ones aren't saved: they're put there again. Bees that fly around are only
 //! drawn.
 
-use crate::chunk::ChunkPos;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::flowers::{bloom, flower};
 use crate::food::Batch;
 use crate::generate::{Species, Tree};
 use crate::noise::{hash01, place_hash01};
+use crate::players::chunks_from;
 use crate::{Block, DAY, Item, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// The most combs of honey in a nest.
 pub const COMBS: u8 = 3;
@@ -48,6 +50,8 @@ const SWARM: f32 = 2.0 * DAY as f32;
 /// How many combs there have to be, and how many they take along.
 const SWARM_FROM: f32 = 2.0;
 const SWARM_TAKES: f32 = 1.0;
+/// About how many seconds of good weather it takes until bees move into a hive that was built near enough flowers.
+const MOVE_IN: f32 = 0.5 * DAY as f32;
 /// Ticks between seeing to all of them, and how many of those until their flowers are counted again.
 const TICKS: u32 = TICK_RATE as u32;
 const COUNT: u32 = 20;
@@ -61,10 +65,10 @@ pub(crate) const STUNG: &str = "Bees stung you to death.";
 
 const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Hive {
     pub place: IVec3,
-    /// From there to the trunk.
+    /// From there to the trunk. 0 if it was built, and isn't on one.
     pub side: IVec3,
     /// In combs.
     pub honey: f32,
@@ -100,6 +104,15 @@ impl Hive {
         }
     }
 
+    /// One that someone built, without bees.
+    pub fn built(place: IVec3) -> Self {
+        Self { bees: false, flowers: 0.0, ..Self::new(place, IVec3::ZERO, 0.0) }
+    }
+
+    pub fn is_built(&self) -> bool {
+        self.side == IVec3::ZERO
+    }
+
     pub fn middle(&self) -> Vec3 {
         self.place.as_vec3() + 0.5 + self.side.as_vec3() * 0.2
     }
@@ -109,12 +122,17 @@ impl Hive {
         (self.honey.max(0.0) as u8).min(COMBS)
     }
 
-    /// Let some seconds pass, at a time.
-    fn live(&mut self, weather: &Weather, time: f64, seconds: f32) {
+    /// Whether bees would fly there.
+    fn suits(&self, weather: &Weather, time: f64) -> bool {
         let here = weather.at(self.middle());
         let good = here.temperature > COLD && here.rain < 0.1 && !climate::is_night(time);
+        good && bloom(time, self.place.z as f32)
+    }
+
+    /// Let some seconds pass, at a time.
+    fn live(&mut self, weather: &Weather, time: f64, seconds: f32) {
         let z = self.place.z as f32;
-        self.out = self.bees && !self.gone && good && bloom(time, z);
+        self.out = self.bees && !self.gone && self.suits(weather, time);
         if !self.bees || self.gone {
             return;
         }
@@ -131,22 +149,34 @@ impl Hive {
 }
 
 impl Block {
-    /// How many combs of honey are in it, if it's a nest of bees.
+    /// How many combs of honey are in it, if it's a nest of bees or a hive for them.
     pub fn combs(self) -> Option<u8> {
-        (self as u8).checked_sub(Block::Hive as u8).filter(|&combs| combs <= COMBS)
+        let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
+        (self as u8).checked_sub(first as u8).filter(|&combs| combs <= COMBS)
     }
 
+    /// Whether it's a nest of wild bees.
     pub fn is_hive(self) -> bool {
-        self.combs().is_some()
+        (Block::Hive as u8..=Block::Hive3 as u8).contains(&(self as u8))
     }
 
-    fn of_hive(combs: u8) -> Self {
-        Self::ALL[usize::from(Block::Hive as u8 + combs.min(COMBS))]
+    /// Whether it's a hive that someone built.
+    pub fn is_beehive(self) -> bool {
+        (Block::Beehive as u8..=Block::Beehive3 as u8).contains(&(self as u8))
+    }
+
+    /// The same nest or hive with this many combs.
+    fn with_combs(self, combs: u8) -> Self {
+        let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
+        Self::ALL[usize::from(first as u8 + combs.min(COMBS))]
     }
 }
 
 impl World {
     fn show_hive(&mut self, p: IVec3, block: Block) {
+        if block.is_beehive() {
+            return self.set(p, block);
+        }
         self.set_snow(p, block);
         self.log_change(p, false);
     }
@@ -165,7 +195,7 @@ impl World {
             let p = log + side;
             // With room to fly, and to be seen.
             let free = air(p) && air(p - IVec3::Y) && air(p + side);
-            let grew = self.at(log).is_some_and(Block::is_full_log) && !self.is_placed(log);
+            let grew = self.at(log).is_some_and(Block::is_full_log);
             (free && grew).then_some((p, -side))
         })
     }
@@ -218,36 +248,43 @@ impl Sim {
             hive.live(&weather, self.time, seconds);
             let turn = (self.ticks / TICKS).wrapping_add(i as u32);
             self.tick_hive(hive, turn);
+            self.move_in(hive, &weather, seconds);
         }
+        // Whoever took one apart may still be stung.
+        hives.retain(|h| !(h.is_built() && h.gone && h.angry <= 0.0));
         self.swarm(&mut hives, seconds);
         self.hives = hives;
     }
 
-    /// Bees that are angry sting the player.
+    /// Bees that are angry sting players.
     fn sting(&mut self) {
-        let player = self.player.pos + Vec3::Y;
-        let mut stung = false;
+        let mut stinging = Vec::new();
         for hive in self.hives.iter_mut().filter(|h| h.angry > 0.0) {
             hive.angry = (hive.angry - TICK).max(0.0);
             let due = (hive.angry / STING_INTERVAL).floor() != ((hive.angry + TICK) / STING_INTERVAL).floor();
-            stung |= due && hive.middle().distance(player) < FOLLOW;
+            stinging.extend(due.then(|| hive.middle()));
         }
-        // Nor do they follow anyone under water.
-        if stung && !self.world.is_in_water(self.player.eye(1.0)) {
-            self.vitals.health = (self.vitals.health - STING).max(0.0);
-            self.animals.bitten_by = STUNG;
-            self.since_hurt = 0.0;
-            self.make_noise(Sound::Buzz, player);
+        if stinging.is_empty() {
+            return;
         }
+        self.each_up(|sim| {
+            let player = sim.player.pos + Vec3::Y;
+            let stung = stinging.iter().any(|hive| hive.distance(player) < FOLLOW);
+            // Nor do they follow anyone under water.
+            if stung && !sim.world.is_in_water(sim.player.eye(1.0)) {
+                sim.hurt_player(STING, STUNG);
+                sim.make_noise(Sound::Buzz, player);
+            }
+        });
     }
 
     /// Find the nests in chunks that weren't searched yet.
     fn find_hives(&mut self) {
-        let world = &self.world;
+        let (world, centers) = (&self.world, self.centers());
         let new = world.chunks.keys().filter(|p| !self.searched.contains(*p) && world.is_surrounded(**p));
         let mut new: Vec<_> = new.copied().collect();
         // The same whichever were loaded first.
-        new.sort_unstable_by_key(|pos| (pos.distance_squared(ChunkPos::containing(self.player.pos)), pos.x, pos.z));
+        new.sort_unstable_by_key(|pos| (chunks_from(&centers, *pos), pos.x, pos.z));
         for pos in new.into_iter().take(CHUNKS) {
             self.searched.insert(pos);
             for tree in self.world.land.generated_trees(pos) {
@@ -257,7 +294,7 @@ impl Sim {
                 }
                 let Some((p, side)) = self.world.hive_site(&tree) else { continue };
                 // Also of those that are gone, so that there isn't another by the same tree.
-                let near = self.hives.iter().any(|h| h.place.as_vec3().distance(p.as_vec3()) < APART);
+                let near = self.hives.iter().any(|h| !h.is_built() && h.place.as_vec3().distance(p.as_vec3()) < APART);
                 if !near && self.world.is_flowery(p) {
                     self.hives.push(Hive::new(p, side, 1.2 + 1.5 * random(0xBEE6)));
                 }
@@ -276,7 +313,12 @@ impl Sim {
             return;
         }
         let is_free = block.is_hive() || block == Block::Air || block.is_snow();
-        if !trunk.is_full_log() || !is_free || (hive.shown && !block.is_hive()) {
+        if hive.is_built() {
+            if !block.is_beehive() {
+                (hive.gone, hive.out) = (true, false);
+                return;
+            }
+        } else if !trunk.is_full_log() || !is_free || (hive.shown && !block.is_hive()) {
             if block.is_hive() {
                 // It comes down with its tree.
                 let count = hive.combs().into();
@@ -288,7 +330,7 @@ impl Sim {
             (hive.gone, hive.out) = (true, false);
             return;
         }
-        let looks = Block::of_hive(hive.combs());
+        let looks = if hive.is_built() { Block::Beehive } else { Block::Hive }.with_combs(hive.combs());
         if block != looks {
             self.world.show_hive(p, looks);
         }
@@ -300,10 +342,24 @@ impl Sim {
             flowers = flowers.into_iter().step_by(every).collect();
             hive.blossoms = flowers;
         }
-        let heard = hive.out && hive.middle().distance(self.player.pos) < HEARD;
+        let heard = hive.out && self.far_from_players(hive.middle()) < HEARD;
         if heard && turn.is_multiple_of(BUZZ_INTERVAL) {
             self.make_noise(Sound::Buzz, hive.middle());
         }
+    }
+
+    /// Wild bees move into a hive that someone built, from wherever they are, if there are enough flowers.
+    fn move_in(&mut self, hive: &mut Hive, weather: &Weather, seconds: f32) {
+        let wanted = hive.is_built() && !hive.bees && !hive.gone && hive.flowers >= ENOUGH;
+        if wanted && hive.suits(weather, self.time) && self.animals.random.next() < seconds / MOVE_IN {
+            hive.bees = true;
+        }
+    }
+
+    /// Someone put a hive here.
+    pub(crate) fn put_beehive(&mut self, p: IVec3) {
+        self.hives.retain(|h| !(h.is_built() && h.place == p));
+        self.hives.push(Hive::built(p));
     }
 
     /// In spring, some of the bees of a nest that does well move to one that's empty.
@@ -321,7 +377,10 @@ impl Sim {
             let distance = |h: &Hive| h.place.as_vec3().distance(place);
             // If the tree is gone, that's known once they've begun.
             let empty = (0..hives.len()).filter(|&j| !hives[j].bees || hives[j].gone);
-            let trunk = |h: &Hive| self.world.at(h.place + h.side).is_none_or(Block::is_full_log);
+            let trunk = |h: &Hive| match h.is_built() {
+                true => !h.gone && h.flowers >= ENOUGH,
+                false => self.world.at(h.place + h.side).is_none_or(Block::is_full_log),
+            };
             let empty = empty.filter(|&j| distance(&hives[j]) < SWARM_REACH && trunk(&hives[j]));
             let Some(to) = empty.min_by(|&a, &b| distance(&hives[a]).total_cmp(&distance(&hives[b]))) else { continue };
             hives[i].honey -= SWARM_TAKES;
@@ -344,22 +403,23 @@ impl Sim {
 
     /// Take a comb of honey out of a nest, which stays. Returns how many were taken.
     pub(crate) fn take_honey(&mut self, p: IVec3) -> u32 {
-        let combs = self.world.at(p).and_then(Block::combs).unwrap_or(0);
+        let block = self.world.at(p).unwrap_or_default();
+        let combs = block.combs().unwrap_or(0);
         if combs == 0 {
             return 0;
         }
         self.anger_bees(p);
-        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p) {
+        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p && !h.gone) {
             hive.honey = (hive.honey - 1.0).max(0.0);
         }
-        self.world.show_hive(p, Block::of_hive(combs - 1));
+        self.world.show_hive(p, block.with_combs(combs - 1));
         1
     }
 
     /// A nest is destroyed.
     pub(crate) fn break_hive(&mut self, p: IVec3) {
         self.anger_bees(p);
-        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p) {
+        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p && !h.gone) {
             (hive.gone, hive.out, hive.bees, hive.honey) = (true, false, false, 0.0);
         }
     }

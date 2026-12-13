@@ -5,11 +5,11 @@ use taiga_sim::ecology::Ecology;
 use taiga_sim::nests::{CLUTCH, FLEDGES, HATCHES, Nest};
 use taiga_sim::species::Site;
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, DAY, Input, Item, Sim};
+use taiga_sim::{Animal, Block, Crowd, DAY, Input, Item, Sim};
 
 /// Noon, once the snow is gone.
 const THAWED: f64 = 21.5 * DAY;
-const MOTHER: Life = Life { age: 40.0, id: 900_000, mother: 0 };
+const MOTHER: Life = Life { age: 40.0, id: 900_000, mother: 0, tame: false, milk: 0.0 };
 
 fn wait(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
@@ -71,13 +71,13 @@ fn nests_far_away_are_there_when_the_player_comes() {
 #[test]
 fn birds_lay_eggs_everywhere() {
     let mut e = Ecology::on(common::land());
-    e.advance(Vec2::ZERO, 20.0 * DAY, false);
-    e.advance(Vec2::ZERO, THAWED, false);
+    e.advance(&Vec2::ZERO.into(), 20.0 * DAY, &Crowd::default());
+    e.advance(&Vec2::ZERO.into(), THAWED, &Crowd::default());
     for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some() && !k.is_raptor() && *k != Kind::Goose) {
         let far = e.nests.iter().filter(|n| n.kind == kind && !n.eggs.is_empty() && n.pos.length() > 150.0).count();
         assert!(far > 3, "{kind:?} {far}");
     }
-    e.advance(Vec2::ZERO, 34.0 * DAY, false);
+    e.advance(&Vec2::ZERO.into(), 34.0 * DAY, &Crowd::default());
     assert!(e.nests.is_empty(), "they're gone by winter");
 }
 
@@ -86,7 +86,7 @@ fn without_eggs_there_are_no_chicks() {
     let chicks = |taken: bool| {
         let mut e = Ecology::on(common::land());
         for i in 0..80 {
-            e.advance(Vec2::ZERO, 20.0 * DAY + f64::from(i) * DAY / 32.0, false);
+            e.advance(&Vec2::ZERO.into(), 20.0 * DAY + f64::from(i) * DAY / 32.0, &Crowd::default());
             if taken {
                 e.nests.iter_mut().for_each(|n| n.eggs.clear());
             }
@@ -108,7 +108,9 @@ fn eggs_are_taken_and_eaten() {
     sim.tick(&Input::default());
     sim.vitals.food = 50.0;
     sim.player.look(0.0, 3.0);
-    sim.tick(&Input { use_held: true, ..Default::default() });
+    for _ in 0..70 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
     assert_eq!(sim.inventory.count(Item::Egg), 2);
     assert!(sim.vitals.food > 54.0);
 }

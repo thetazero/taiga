@@ -1,6 +1,7 @@
 //! What carrying things does to the player. Everything weighs as much as it does in what's built. However much it is, it
 //! can be carried, but it's harder the more it is.
 
+use crate::milk::Vessel;
 use crate::structure::LAYER;
 use crate::{Block, Cure, Inventory, Item, Sim};
 
@@ -8,6 +9,8 @@ use crate::{Block, Cure, Inventory, Item, Sim};
 const LIGHT: f32 = 12.0;
 /// How much more than that halves the player's speed.
 const HALVES_SPEED: f32 = 60.0;
+/// How many times what a person can pull a grown deer does.
+const DEER_PULLS: f32 = 5.0;
 /// How much more makes walking take as much more food as living does.
 const HUNGER: f32 = 40.0;
 /// How much more makes them sink another layer into snow, and the most layers that does: no more than what's walked up.
@@ -44,7 +47,10 @@ impl Item {
             Item::WoodPanel => 1.0,
             Item::Hide | Item::Fur | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
             Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
-            Item::Dough | Item::Honey => 0.05,
+            Item::Dough | Item::Honey | Item::Cheese => 0.05,
+            Item::UnfiredPot | Item::Empty(Vessel::Pot) => 0.3,
+            Item::Empty(Vessel::Bucket) => 2.0 * INGOT,
+            Item::Milk(vessel) => Item::Empty(vessel).weight() + 0.2 * vessel.potfuls() as f32,
             // As much as the leather or fur that it's made of.
             Item::FurHat | Item::FurBoots => 0.1,
             Item::FurTrousers => 0.2,
@@ -52,13 +58,22 @@ impl Item {
             Item::LeatherHat | Item::LeatherBoots => 0.05,
             Item::LeatherTrousers => 0.1,
             Item::LeatherCoat => 0.15,
+            Item::LinenHat | Item::LinenShoes | Item::Linen => 0.02,
+            Item::LinenTrousers => 0.04,
+            Item::LinenShirt => 0.06,
+            Item::Cabbage | Item::Sauerkraut => 0.1,
+            Item::Turnip | Item::RoastTurnip => 0.05,
             Item::Stick | Item::Arrow => 0.05,
-            Item::Berries | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
+            Item::Berries(_) | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
             Item::Flour => 0.02,
             Item::Egg | Item::RoastEgg => 0.02,
             Item::Feather
             | Item::DriedMushroom
-            | Item::DriedBerries
+            | Item::DriedBerries(_)
+            | Item::Flax
+            | Item::TurnipSeeds
+            | Item::CabbageSeeds
+            | Item::FlaxSeeds
             | Item::DriedGrain
             | Item::Fiber
             | Item::BirchBark => 0.01,
@@ -69,7 +84,8 @@ impl Item {
 impl Inventory {
     /// The weight of everything in it.
     pub fn weight(&self) -> f32 {
-        self.slots().iter().flatten().map(|&(item, count)| item.weight() * count as f32).sum()
+        let bait = self.bait.iter().flatten().map(|(item, batch)| (*item, batch.count));
+        self.slots().iter().flatten().copied().chain(bait).map(|(item, count)| item.weight() * count as f32).sum()
     }
 
     /// How much of that is too much to not notice.
@@ -103,6 +119,11 @@ pub(crate) fn too_heavy(weight: f32) -> f32 {
 /// What's left of the player's speed with a load, 0 to 1.
 pub(crate) fn speed(load: f32) -> f32 {
     1.0 / (1.0 + load / HALVES_SPEED)
+}
+
+/// The same of a deer's that pulls something this heavy.
+pub(crate) fn deer_speed(pull: f32) -> f32 {
+    speed(pull / DEER_PULLS)
 }
 
 /// How much food walking with a load takes, compared to just living.

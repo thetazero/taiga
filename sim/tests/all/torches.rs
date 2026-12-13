@@ -1,4 +1,4 @@
-use crate::common;
+use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
@@ -293,11 +293,16 @@ fn off_hand_flour_leaves_the_main_hand_alone() {
     let water = feet - IVec3::Z - IVec3::Y;
     sim.world.set(water, Block::Water);
     sim.player.look(0.0, -1.0);
-    sim.inventory.add(Item::Berries, 1);
+    sim.inventory.add(BERRIES, 1);
     give_off_hand(&mut sim, Item::Flour, 4);
     sim.vitals.food = 50.0;
     click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Berries), sim.inventory.count(Item::Flour)), (0, 4), "they're eaten");
+    assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(Item::Flour)), (1, 4), "a click does nothing");
+    for _ in 0..(2.0 * TICK_RATE) as u32 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
+    assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(Item::Flour)), (0, 4), "they're eaten");
+    sim.tick(&Input::default());
     // With nothing in it, dough is made.
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Dough), sim.inventory.count(Item::Flour)), (1, 2));
@@ -323,4 +328,16 @@ fn torches_and_fires_do_not_float_over_what_is_low() {
             assert_eq!(there, holds, "{item:?} on {under:?}");
         }
     }
+}
+
+#[test]
+fn eats_from_the_off_hand() {
+    let (mut sim, _) = in_room();
+    give_off_hand(&mut sim, BERRIES, 1);
+    sim.vitals.food = 50.0;
+    for _ in 0..(1.1 * TICK_RATE) as u32 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
+    assert_eq!(sim.inventory.count(BERRIES), 0);
+    assert!(sim.vitals.food > 55.0);
 }

@@ -274,8 +274,9 @@ fn saves_from_before_beds_were_remembered_still_have_one() {
     let (mut sim, corner) = cabin(12.0);
     make_bed(&mut sim);
     go_far_away(&mut sim, corner);
-    let save: Vec<String> = sim.save().lines().filter(|l| !l.starts_with("bed ")).map(String::from).collect();
-    let mut sim = common::load(&save.join("\n"), 3).unwrap();
+    let mut save = sim.save();
+    save.state.bed = None;
+    let mut sim = common::load(&save, 3).unwrap();
     die(&mut sim);
     assert!(is_inside(&sim, corner), "{} isn't by {corner}", sim.player.pos);
 }

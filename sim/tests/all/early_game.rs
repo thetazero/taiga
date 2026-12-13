@@ -42,7 +42,7 @@ fn find(sim: &Sim, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
         let chunk = sim.world.chunk(pos).unwrap();
         for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
             all.extend(
-                (0..256).filter(|&y| is(chunk.get(x, y, z))).map(|y| IVec3::new(pos.x * 16 + x, y, pos.z * 16 + z)),
+                (0..512).filter(|&y| is(chunk.get(x, y, z))).map(|y| IVec3::new(pos.x * 16 + x, y, pos.z * 16 + z)),
             );
         }
     }
@@ -158,11 +158,15 @@ fn from_nothing_to_logs() {
     assert_eq!((sim.inventory.count(kind), sim.hands.needs), (0, Some(Item::Hatchet)));
 
     sim.inventory.add(Item::Hatchet, 1);
-    run(&mut sim, 60 * 9, &DIG);
+    sim.collapses = true;
+    while sim.world.at(log).is_some_and(Block::is_log) {
+        run(&mut sim, 1, &DIG);
+    }
+    run(&mut sim, 60 * 5, &IDLE);
     fetch(&mut sim);
-    assert_eq!(sim.inventory.count(kind), of_tree, "the whole tree");
+    assert_eq!(sim.inventory.count(kind), of_tree - 1, "all but the stump");
     let left = find(&sim, Block::is_log).iter().filter(|p| (p.x, p.z) == (log.x, log.z)).count();
-    assert_eq!(left, 0);
+    assert_eq!(left, 1);
     assert!(others > 0 && find(&sim, Block::is_log).len() > 100, "the others still stand");
     assert!(sim.inventory.condition(Item::Hatchet).unwrap() < 1.0);
 }
@@ -224,7 +228,7 @@ fn sticks_keep_falling() {
     let sticks = fallen(&mut sim, 300);
     assert!(sticks.len() > 4, "{}", sticks.len());
     for p in sticks {
-        let sky = (p.y + 1..256).any(|y| sim.world.block(p.x, y, p.z).unwrap().is_leaves());
+        let sky = (p.y + 1..512).any(|y| sim.world.block(p.x, y, p.z).unwrap().is_leaves());
         assert!(sky && sim.world.at(p - IVec3::Y).unwrap().is_solid());
     }
 }

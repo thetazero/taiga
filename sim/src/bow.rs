@@ -28,7 +28,7 @@ impl Sim {
         arrow.points = Some(way);
         arrow.flying = true;
         self.drops.push(arrow);
-        self.inventory.wear(Item::Bow, 1);
+        self.wear_tool(Item::Bow, 1);
         self.make_noise(Sound::Shoot, eye);
     }
 }

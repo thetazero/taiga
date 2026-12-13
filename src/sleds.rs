@@ -1,17 +1,20 @@
-//! Sleds, with the crates on them, and the rope of the one that's pulled.
+//! Sleds, with the crates on them, and the ropes of those that are pulled.
 
+use crate::animals;
 use crate::crates;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box, crate_boxes};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
-use taiga_sim::sleds::{CRATE_SIZE, FRAME, Sled};
+use taiga_sim::sleds::{CRATE_SIZE, FRAME, Puller, Sled};
 use taiga_sim::{Block, Sim};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 96.0;
-/// Where the rope is tied to the sled, and where the player holds it, above their feet.
+/// Where the rope is tied to the sled, how far to each side if a deer pulls it, and where the player holds it, above
+/// their feet.
 const TIED: Vec3 = Vec3::new(0.0, 0.34, -0.95);
+const APART: f32 = 0.45;
 const HELD: f32 = 0.9;
 
 /// `t` (0 to 1) of the way from the last tick to this one.
@@ -36,9 +39,21 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
                 crates::fill(&mut out, stored, IVec3::new(n as i32, 0, i as i32), lit, on);
             }
         }
-        if sled.pulled && sim.death.is_none() {
-            let hand = sim.player.previous_pos.lerp(sim.player.pos, t) + Vec3::Y * HELD;
-            rope(&mut out, lit, place(TIED), hand);
+        match sled.pulled {
+            Some(Puller::Player(id)) => {
+                if let Some(who) = sim.someone(id).filter(|p| !p.is_dead) {
+                    let hand = who.player.previous_pos.lerp(who.player.pos, t) + Vec3::Y * HELD;
+                    rope(&mut out, lit, place(TIED), hand);
+                }
+            }
+            Some(Puller::Animal(id)) => {
+                if let Some(deer) = sim.animals.all.iter().find(|a| a.life.id == id && !a.is_dead()) {
+                    for (side, to) in [-APART, APART].into_iter().zip(animals::strap(sim, deer, t)) {
+                        rope(&mut out, lit, place(TIED + Vec3::X * side), to);
+                    }
+                }
+            }
+            None => {}
         }
     }
     out

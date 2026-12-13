@@ -1,4 +1,4 @@
-//! What's in crates and on racks. In crates, it lies in a heap.
+//! What's in crates and casts, and on racks. In crates, it lies in a heap.
 
 use crate::light::Lights;
 use crate::mesh::{FACES, Lit, Vertex, add_box};
@@ -8,7 +8,7 @@ use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use taiga_sim::food::{CRATE_HOLDS, RACK_HOLDS, Stored};
 use taiga_sim::noise::hash01;
-use taiga_sim::shape::{BAR, is_rack_along_x};
+use taiga_sim::shape::{BAR, HOLLOW, HOLLOW_HALF, HOLLOWS, is_rack_along_x};
 use taiga_sim::{Block, Cure, Item, Sim};
 
 /// How far away it's drawn, in blocks.
@@ -30,6 +30,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3) -> Vec<Vertex> {
         if sim.world.at(p) == Some(Block::Rack) {
             let along_x = is_rack_along_x(|side| sim.world.at(p + side).unwrap_or(Block::Air));
             hang(&mut out, stored, p, along_x, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
+        } else if sim.world.at(p) == Some(Block::Cast) {
+            fill_cast(&mut out, stored, p, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.
             let lit = Lit { shade, level: lights.at(above.as_vec3() + 0.5) };
@@ -53,7 +55,7 @@ fn seen_in_crate(stored: &Stored, most: u32) -> u32 {
 fn kinds(stored: &Stored, seen: u32) -> Vec<Item> {
     let (count, rotten) = (stored.pile.count(), stored.pile.rotten());
     let item = |i: u32| match stored.becoming() {
-        _ if i * count < rotten * seen => Item::Rotten,
+        _ if i * count < rotten * seen => stored.item.gone_bad(),
         Some((preserved, along)) if (i as f32 + 0.5) < along * seen as f32 => preserved,
         _ => stored.item,
     };
@@ -74,6 +76,31 @@ fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Li
         Model::of(item).paint(out, lit, |v| at_height + turn * v * HUNG_SIZE);
         let (half, top) = (Vec3::new(0.012, 0.0, 0.012), Vec3::Y * BAR);
         add_box(out, Vec3::Y * HUNG_AT - half, top + half, textures::STRAW, lit, |v| at + v);
+    }
+}
+
+/// One in each hollow.
+fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
+    let (bottom, top) = HOLLOW;
+    let hollows = HOLLOWS.into_iter().flat_map(|z| HOLLOWS.map(|x| Vec3::new(x, bottom, z)));
+    for at in hollows.take(stored.pile.count() as usize) {
+        let at = p.as_vec3() + at;
+        if stored.molten().is_some() {
+            let half = Vec3::new(HOLLOW_HALF - 0.002, 0.0, HOLLOW_HALF - 0.002);
+            let max = half.with_y((top - bottom) * 0.8);
+            add_box(out, -half.with_y(0.0), max, textures::MOLTEN, lit, |v| at + v);
+            continue;
+        }
+        let model = Model::of(stored.item);
+        let (turn, scale, height) = if model.is_flat {
+            // Thick, as ingots are.
+            let size = Vec3::new(1.0, 1.0, 0.08 / model.size.z / (HOLLOW_HALF * 2.0)) * HOLLOW_HALF * 2.0;
+            (Mat3::from_rotation_x(-FRAC_PI_2), size, 0.04)
+        } else {
+            let size = HOLLOW_HALF * 1.4;
+            (Mat3::IDENTITY, Vec3::splat(size), size * model.size.y / 2.0)
+        };
+        model.paint(out, lit, |v| at + turn * (v * scale) + Vec3::Y * (height + 0.003));
     }
 }
 
@@ -116,10 +143,10 @@ impl Lying {
     fn of(item: Item) -> Self {
         match item {
             // Some are leaves or stalks: the second, so that there's one even among a few.
-            Item::Berries | Item::DriedBerries => {
+            Item::Berries(_) | Item::DriedBerries(_) => {
                 let patches =
                     &[[1, 4, 1, 1], [4, 1, 1, 1], [3, 4, 1, 1], [1, 4, 1, 1], [2, 4, 1, 1], [1, 4, 1, 1], [1, 4, 1, 1]];
-                let size = if item == Item::Berries { 0.95 } else { 0.8 };
+                let size = if matches!(item, Item::Berries(_)) { 0.95 } else { 0.8 };
                 Lying::Loose { row: 7, high: 2, size: Vec3::new(size, 1.0, size), patches }
             }
             Item::Grain | Item::DriedGrain => {
@@ -129,7 +156,8 @@ impl Lying {
             Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom => {
                 Lying::Flat { row: 2, high: 3, size: Vec3::new(0.54, 0.54, 0.08) }
             }
-            Item::Hide | Item::Rawhide | Item::Leather | Item::Fur => {
+            Item::Cabbage | Item::Turnip => Lying::Flat { row: 2, high: 2, size: Vec3::new(0.4, 0.4, 0.16) },
+            Item::Hide | Item::Rawhide | Item::Leather | Item::Fur | Item::Linen => {
                 Lying::Flat { row: 1, high: 8, size: Vec3::new(0.74, 0.74, 0.028) }
             }
             Item::Block(block) if block.is_log() => {
@@ -291,6 +319,7 @@ fn heap(row: u32, high: u32, count: u32, uneven: impl Fn(u32) -> f32) -> Vec<(u3
 mod tests {
     use super::*;
     use crate::flicker;
+    use taiga_sim::{Berry, Vessel};
 
     #[test]
     fn heaps_have_as_much_as_there_is() {
@@ -313,7 +342,8 @@ mod tests {
 
     #[test]
     fn pieces_are_where_pictures_have_something() {
-        for item in [Item::Berries, Item::DriedBerries, Item::Grain, Item::DriedGrain] {
+        let berries = Berry::ALL.into_iter().flat_map(|b| [Item::Berries(b), Item::DriedBerries(b)]);
+        for item in berries.chain([Item::Grain, Item::DriedGrain]) {
             let patches = match Lying::of(item) {
                 Lying::Loose { patches, .. } => patches,
                 _ => panic!("{item:?} isn't loose"),
@@ -335,7 +365,15 @@ mod tests {
         let made = taiga_sim::RECIPES.iter().flat_map(|r| r.needs.iter().chain([&r.makes])).map(|made| made.0);
         let blocks = [Block::SpruceLog, Block::BirchLog, Block::Planks, Block::Stone, Block::Dirt].map(Item::Block);
         let mut failed = Vec::new();
-        for item in made.chain(blocks).chain(Item::meats()).chain([Item::Berries, Item::Grain]) {
+        for item in made.chain(blocks).chain(Item::meats()).chain(Berry::ALL.map(Item::Berries)).chain([
+            Item::Grain,
+            Item::Turnip,
+            Item::Cabbage,
+            Item::Sauerkraut,
+            Item::Milk(Vessel::Pot),
+            Item::Milk(Vessel::Bucket),
+            Item::Cheese,
+        ]) {
             for count in [1, 3, 10, 40, 500] {
                 let mut stored = Stored::new(item);
                 stored.pile.add(taiga_sim::food::Batch { rot: 0.0, count });

@@ -7,6 +7,7 @@ use glam::{IVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use taiga_sim::background;
 use taiga_sim::block::THIN_LOG;
 use taiga_sim::chunk::HEIGHT;
 use taiga_sim::generate::{Species, TREE_CELL};
@@ -22,8 +23,12 @@ const FINEST: i32 = TREE_CELL;
 const COARSEST_LEVEL: u32 = 3;
 /// A tile nearer than this many times its width is split into four finer ones.
 const SPLIT: f32 = 1.5;
+/// The same with low graphics.
+const LOW_SPLIT: f32 = 0.5;
 /// Deep water freezes later: these are told apart, in blocks.
 pub const DEPTHS: [i32; 3] = [1, 4, 8];
+/// The shader knows this too.
+const WATER_SIDE: u8 = 4;
 const THREADS: usize = 4;
 /// Few enough that the nearest tiles still come first when the player moves.
 const MAX_PENDING: usize = 8;
@@ -34,7 +39,7 @@ const UPLOADS_PER_FRAME: usize = 2;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    /// sRGB, and for water, which of `DEPTHS` it's like, or for land, from 128 up to 255 for the more snow stays on it.
+    /// sRGB, and for water, which of `DEPTHS` it's like, with `WATER_SIDE` added where it steps down, or for land, from 128 up to 255 for the more snow stays on it.
     /// Some of the values for trees also say that they turn in autumn: see the shader.
     pub color: [u8; 4],
 }
@@ -79,8 +84,8 @@ impl TilePos {
         from.distance(from.clamp(Vec2::new(min.x, min.z), Vec2::new(max.x, max.z)))
     }
 
-    fn splits(self, from: Vec2) -> bool {
-        self.level > 0 && self.distance(from) < SPLIT * self.width() as f32
+    fn splits(self, from: Vec2, split: f32) -> bool {
+        self.level > 0 && self.distance(from) < split * self.width() as f32
     }
 
     /// The tiles that cover everything within this distance.
@@ -94,9 +99,9 @@ impl TilePos {
             .collect()
     }
 
-    fn add_wanted(self, from: Vec2, wanted: &mut Vec<Self>) {
-        if self.splits(from) {
-            self.children().iter().for_each(|child| child.add_wanted(from, wanted));
+    fn add_wanted(self, from: Vec2, split: f32, wanted: &mut Vec<Self>) {
+        if self.splits(from, split) {
+            self.children().iter().for_each(|child| child.add_wanted(from, split, wanted));
         } else {
             wanted.push(self);
         }
@@ -116,6 +121,8 @@ pub struct Far<T> {
     center: Option<ChunkPos>,
     /// How far there are any, in blocks.
     distance: f32,
+    /// `SPLIT` or `LOW_SPLIT`.
+    split: f32,
     /// What there should be, nearest first.
     wanted: Vec<TilePos>,
     /// What there is to draw for now: covers everything once, as finely as it can.
@@ -129,7 +136,7 @@ impl<T> Far<T> {
         let request_rx = Arc::new(Mutex::new(request_rx));
         for _ in 0..THREADS {
             let (rx, tx, land) = (request_rx.clone(), made_tx.clone(), land.clone());
-            std::thread::spawn(move || {
+            background::spawn("far view", move || {
                 loop {
                     let Ok(pos) = rx.lock().unwrap().recv() else { break };
                     if tx.send((pos, mesh(&land, pos))).is_err() {
@@ -148,21 +155,24 @@ impl<T> Far<T> {
             made,
             center: None,
             distance: MAX_DISTANCE,
+            split: SPLIT,
             wanted: Vec::new(),
             shown: Vec::new(),
         }
     }
 
     /// Catch up with where the player is, and how far they see. Doesn't block.
-    pub fn update(&mut self, center: ChunkPos, distance: f32, mut upload: impl FnMut(&[Vertex]) -> T) {
+    pub fn update(&mut self, center: ChunkPos, distance: f32, low: bool, mut upload: impl FnMut(&[Vertex]) -> T) {
         let from = Vec2::new(center.x as f32 + 0.5, center.z as f32 + 0.5) * taiga_sim::chunk::SIZE as f32;
-        let mut changed = self.center != Some(center) || self.distance != distance;
+        let split = if low { LOW_SPLIT } else { SPLIT };
+        let mut changed = self.center != Some(center) || self.distance != distance || self.split != split;
         if changed {
             self.center = Some(center);
             self.distance = distance;
+            self.split = split;
             self.wanted.clear();
             for root in TilePos::roots(from, distance) {
-                root.add_wanted(from, &mut self.wanted);
+                root.add_wanted(from, split, &mut self.wanted);
             }
             self.wanted.sort_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
         }
@@ -207,7 +217,7 @@ impl<T> Far<T> {
     /// covered; if not, only what's there of it was added.
     fn show(&self, tile: TilePos, from: Vec2, shown: &mut Vec<TilePos>) -> bool {
         let here = self.tiles.contains_key(&tile);
-        let splits = tile.splits(from);
+        let splits = tile.splits(from, self.split);
         if here && !splits {
             shown.push(tile);
             return true;
@@ -410,7 +420,9 @@ fn add_face(out: &mut Vec<Vertex>, face: usize, min: Vec3, max: Vec3, color: [u8
     let (dir, right, up, light) = FACES[face];
     let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
     let mut color = shaded(color, light);
-    if dir != IVec3::Y && color[3] >= 128 {
+    if dir != IVec3::Y && color[3] < 128 {
+        color[3] += WATER_SIDE;
+    } else if dir != IVec3::Y {
         // Snow hardly stays on the sides of trees; those of the ground are only steps in a slope.
         color[3] = match color[3] {
             255 => 220,
@@ -437,7 +449,7 @@ mod tests {
             let center = ChunkPos::new(step * 7, step * 3);
             let from = Vec2::new(center.x as f32 + 0.5, center.z as f32 + 0.5) * 16.0;
             let mut wanted = Vec::new();
-            TilePos::roots(from, MAX_DISTANCE).iter().for_each(|root| root.add_wanted(from, &mut wanted));
+            TilePos::roots(from, MAX_DISTANCE).iter().for_each(|root| root.add_wanted(from, SPLIT, &mut wanted));
             // Only some of what's wanted gets made before moving on.
             for (i, &tile) in wanted.iter().enumerate() {
                 if step == 0 || (i as i32 + step) % 3 == 0 {

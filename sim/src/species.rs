@@ -135,8 +135,12 @@ pub struct Species {
     pub endures: f32,
     /// With how much fat on it it stops eating.
     pub(crate) full: f32,
+    /// How cold it can be, in degrees, without hurting it: see `cold`.
+    pub stands: f32,
     /// How many layers of snow keep it from all food on the ground.
     pub(crate) digs: f32,
+    /// Whether it breaks through soft blocks to get at the player.
+    pub(crate) breaks_in: bool,
     /// Whether it finds nothing but animals in winter.
     pub(crate) fasts: bool,
     /// Whether greens and moss only keep it going, and don't make it fat.
@@ -164,7 +168,9 @@ const USUAL: Species = Species {
     needs: 0.0,
     endures: 4.0,
     full: 0.97,
+    stands: -25.0,
     digs: 6.5,
+    breaks_in: false,
     fasts: false,
     lean: false,
     hunts: None,
@@ -204,6 +210,7 @@ const RAT: Species = Species {
     digs: 12.0,
     young: Young { a_day: 0.9, ..BORN },
     lives: 4.0,
+    stands: -15.0,
     ..USUAL
 };
 
@@ -213,6 +220,7 @@ const DEER: Species = Species {
     endures: 6.5,
     young: Young { a_day: 0.4, ..BORN },
     lives: 12.0,
+    stands: -30.0,
     ..USUAL
 };
 
@@ -223,6 +231,7 @@ const WOLF: Species = Species {
     hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: true }),
     young: Young { a_day: 0.15, spring_only: true, ..BORN },
     lives: 12.0,
+    stands: -40.0,
     ..USUAL
 };
 
@@ -233,6 +242,7 @@ const CHIPMUNK: Species = Species {
     young: Young { a_day: 0.8, ..BORN },
     hibernates: Some(Hibernation { fat: 0.7, uses: 0.06 }),
     fakes: &["needs less in autumn, as if it had a hoard"],
+    stands: -15.0,
     ..USUAL
 };
 
@@ -250,6 +260,7 @@ const JAY: Species = Species {
     digs: 10.0,
     young: hatched(Site::Branch, 0.7),
     lives: 8.0,
+    stands: -35.0,
     ..USUAL
 };
 
@@ -258,6 +269,7 @@ const BEAR: Species = Species {
     eats: &[Food::Berries, prey(Kind::Salmon, 0.05), prey(Kind::Deer, 0.4), Food::Greens, Food::Crops, Food::Player],
     needs: 1.5,
     endures: 6.0,
+    breaks_in: true,
     fasts: true,
     lean: true,
     hunts: Some(Hunt { catches: 0.002, hours: Hours::All, pack: false }),
@@ -265,6 +277,7 @@ const BEAR: Species = Species {
     lives: 25.0,
     // It comes out thin.
     hibernates: Some(Hibernation { fat: 0.75, uses: 0.32 }),
+    stands: -40.0,
     ..USUAL
 };
 
@@ -300,6 +313,7 @@ const OWL: Species = Species {
     hunts: Some(Hunt { catches: 0.02, hours: Hours::Night, pack: false }),
     young: hatched(Site::Treetop, 0.2),
     lives: 12.0,
+    stands: -35.0,
     ..USUAL
 };
 
@@ -316,18 +330,22 @@ const EAGLE: Species = Species {
     hunts: Some(Hunt { catches: 0.005, hours: Hours::Day, pack: false }),
     young: hatched(Site::Treetop, 0.15),
     lives: 20.0,
+    stands: -35.0,
     ..USUAL
 };
 
-const SONGBIRD: Species = Species { eats: &[Food::Tidbits], needs: 0.1, young: hatched(Site::Branch, 0.7), ..USUAL };
+const SONGBIRD: Species =
+    Species { eats: &[Food::Tidbits], needs: 0.1, stands: -35.0, young: hatched(Site::Branch, 0.7), ..USUAL };
 
 const GOOSE: Species = Species {
-    eats: &[Food::Plenty],
+    // Only tame ones need any but the first.
+    eats: &[Food::Plenty, Food::Greens],
     needs: 0.1,
     young: hatched(Site::Shore, 0.25),
     lives: 12.0,
     migrates: true,
     fakes: &["as many as usual come back in spring, however many left"],
+    stands: -15.0,
     ..USUAL
 };
 

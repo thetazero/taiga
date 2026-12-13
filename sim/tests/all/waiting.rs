@@ -28,6 +28,7 @@ fn what_happens_does_not_depend_on_how_fast_the_computer_is() {
         sim.save()
     };
     let (fast, slow) = (play(false), play(true));
-    let differs = fast.lines().zip(slow.lines()).find(|(a, b)| a != b);
+    let (fast, slow) = (fast.lines(), slow.lines());
+    let differs = fast.iter().zip(&slow).find(|(a, b)| a != b);
     assert!(differs.is_none() && fast.len() == slow.len(), "{differs:?}");
 }

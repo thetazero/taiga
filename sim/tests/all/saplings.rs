@@ -88,10 +88,9 @@ fn trees_only_grow_in_spring_and_summer() {
     let (sim, all) = planted();
     let mut sim = later(&sim, 1.0);
     let ages = |sim: &Sim| {
-        let save = sim.save();
-        let mut ages: Vec<_> = save.lines().filter(|l| l.starts_with("tree ")).map(String::from).collect();
-        ages.sort();
-        ages
+        let chunks = sim.save().chunks;
+        let growing = chunks.iter().flat_map(|(pos, chunk)| chunk.growing.iter().map(move |g| (*pos, g.clone())));
+        growing.collect::<Vec<_>>()
     };
     sim.time = YEAR * 1.0 + AUTUMN + 0.1 * DAY;
     let autumn = later(&sim, 0.0);
@@ -155,14 +154,17 @@ fn a_clearing_grows_back() {
 /// Without anyone felling trees, woods hardly change.
 #[test]
 fn woods_hold_themselves_in_check() {
-    let count = |sim: &Sim| sim.save().lines().filter(|l| l.starts_with("tree ")).count();
+    let count = |sim: &Sim| sim.save().chunks.values().map(|chunk| chunk.growing.len()).sum::<usize>();
     let sim = start();
     // As if they had been seen when the world was new.
     let chunks = taiga_sim::ChunkPos::containing(sim.player.pos).within(5);
-    let seen: String = chunks.iter().map(|pos| format!("\ntended {} {} 0", pos.x, pos.z)).collect();
     let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.time += 3.0 * YEAR;
-    let mut sim = common::load(&sim.save().replace("\nend", &format!("{seen}\nend")), 5).unwrap();
+    let mut save = sim.save();
+    for pos in chunks {
+        save.chunks.entry((pos.x, pos.z)).or_default().tended = Some(0);
+    }
+    let mut sim = common::load(&save, 5).unwrap();
     sim.animals.spawning = false;
     settle(&mut sim);
     println!("{} trees grew in 80 chunks", count(&sim));
@@ -177,7 +179,8 @@ fn shade_keeps_saplings_small() {
     for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
         sim.world.set(shaded + IVec3::new(x, 9, z), Block::SpruceLeaves);
     }
-    for (x, z) in [(-4, -4), (-4, 4), (4, -4), (4, 4)] {
+    let posts = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x * 2, z * 2)));
+    for (x, z) in posts.filter(|p| *p != (0, 0)) {
         (-3..=9).for_each(|y| sim.world.set(shaded + IVec3::new(x, y, z), Block::SpruceLog));
     }
     let sim = later(&sim, 3.0);
@@ -245,14 +248,16 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
             sim.player.pos = Vec3::new(g.x as f32 - 1.5, y, g.z as f32 + 0.5);
             (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
             tick(&mut sim, 1, &Input { dig: true, walk: Vec2::ZERO, ..Default::default() });
-            if !sim.falling_trees.is_empty() {
+            if sim.falling_blocks.iter().any(|f| f.block.is_log()) {
                 break;
             }
             assert!(i < 1499, "{sapling:?} {stage:?}");
         }
         tick(&mut sim, 400, &Input::default());
-        assert!(!sim.world.at(g + IVec3::Y).unwrap().is_log());
-        assert_eq!(sim.stage_at(g.x, g.z), None);
+        assert!(sim.world.at(g + IVec3::Y).unwrap().is_log(), "the stump stays");
+        assert!((3..20).all(|y| !sim.world.at(g + IVec3::Y * y).unwrap().is_log()));
+        sim.world.set(g + IVec3::Y, Block::Air);
+        sim.world.set(g + IVec3::Y * 2, Block::Air);
         let count = sim.drops.iter().filter(|d| d.item == Item::Block(log)).map(|d| d.batch.count).sum::<u32>();
         assert!(count + sim.inventory.count(Item::Block(log)) >= 2, "{sapling:?} {stage:?}");
     }

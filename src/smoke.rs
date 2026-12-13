@@ -87,8 +87,10 @@ fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     }
     // The wind takes it once nothing's in the way any more, and it's above what's around.
     let rises = way.windows(2).rev().take_while(|w| w[1] - w[0] == IVec3::Y).count();
-    let calm = way.len() - 1 - rises.saturating_sub(2);
-    let wind = Vec3::new(0.25, 0.0, 0.06) * (1.0 + 4.0 * sim.storm());
+    let in_flue = |p: &IVec3| [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].iter().any(|&side| !is_free(p + side));
+    let above = way.iter().rposition(in_flue).map_or(0, |i| i + 1);
+    let calm = (way.len() - 1 - rises.saturating_sub(2)).max(above);
+    let wind = Vec3::new(0.25, 0.0, 0.06) * (1.0 + 4.0 * sim.weather().at(sim.player.pos).wind);
     way.iter().enumerate().map(|(i, &p)| middle(p) + wind * i.saturating_sub(calm) as f32).collect()
 }
 
@@ -118,5 +120,30 @@ fn rise(path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs: &mut Vec<Puff>
         let fade = ((length - went) / FADE.min(length / 2.0)).min(1.0);
         let alpha = 0.9 * thick * ((went - UNSEEN) * 2.0).clamp(0.0, 1.0) * fade;
         puffs.push(Puff { pos, size, alpha });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taiga_sim::made;
+
+    #[test]
+    fn it_stays_in_a_flue_until_the_top_of_it() {
+        const HIGH: i32 = 8;
+        let mut sim = made::sim(1, 2);
+        let fire = sim.world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
+        for (x, y, z) in
+            (-2..=2i32).flat_map(|x| (-1..HIGH + 20).flat_map(move |y| (-2..=2i32).map(move |z| (x, y, z))))
+        {
+            let is_wall = y < HIGH && x.abs().max(z.abs()) <= 1 && ((x, z) != (0, 0) || y < 0);
+            sim.world.set(fire + IVec3::new(x, y, z), if is_wall { Block::ClayBricks } else { Block::Air });
+        }
+        sim.world.set(fire, Block::LitCampfire);
+        let path = path(&sim, fire);
+        let off = |p: &Vec3| (*p - fire.as_vec3() - 0.5).with_y(0.0).length();
+        let (within, above): (Vec<&Vec3>, Vec<_>) = path.iter().partition(|p| p.y < (fire.y + HIGH) as f32);
+        assert!(within.len() == HIGH as usize && within.iter().all(|p| off(p) == 0.0), "{path:?}");
+        assert!(above.last().is_some_and(|p| off(p) > 1.0), "{path:?}");
     }
 }

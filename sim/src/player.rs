@@ -1,6 +1,7 @@
 use crate::body::{Body, GAP, STEP};
 use crate::{Block, TICK, World, load};
 use glam::{IVec3, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 
 pub const WIDTH: f32 = 0.6;
 pub const HEIGHT: f32 = 1.8;
@@ -9,6 +10,8 @@ pub const EYE_HEIGHT: f32 = 1.62;
 const WALK_SPEED: f32 = 4.5;
 const RUN_SPEED: f32 = 7.0;
 const SWIM_SPEED: f32 = 1.5;
+/// How deep in water they have to be to swim, in blocks.
+const SWIMS: f32 = 0.4;
 pub(crate) const GRAVITY: f32 = 28.0;
 /// Clears one block, not two.
 const JUMP_SPEED: f32 = 8.6;
@@ -25,7 +28,7 @@ const CLIMB_OUT: f32 = 2.5;
 const FIRE_EDGE: f32 = 0.2;
 
 /// What the player is trying to do this tick.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Input {
     /// x is right and y is forward, relative to where they look; each -1 to 1.
     pub walk: Vec2,
@@ -37,6 +40,7 @@ pub struct Input {
     pub use_held: bool,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     /// The middle of the bottom of the player.
     pub pos: Vec3,
@@ -106,7 +110,22 @@ impl Player {
     }
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
-        !self.seated && !self.aboard && world.is_in_water(self.pos + Vec3::Y * 0.4)
+        !self.seated && !self.aboard && world.is_in_water(self.pos + Vec3::Y * SWIMS)
+    }
+
+    /// The cell that their head is in.
+    pub(crate) fn head(&self) -> IVec3 {
+        self.pos.floor().as_ivec3() + IVec3::Y
+    }
+
+    /// How fast the water at their feet goes.
+    pub(crate) fn current(&self, world: &World) -> Vec3 {
+        world.current(self.pos + Vec3::Y * 0.15)
+    }
+
+    /// The cell that has to be water for them to be in it.
+    pub(crate) fn waist(&self) -> IVec3 {
+        (self.pos + Vec3::Y * SWIMS).floor().as_ivec3()
     }
 
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
@@ -160,7 +179,7 @@ impl Player {
         };
         let blend = 1.0 - (-grip * TICK).exp();
         // Wading counts too.
-        let current = if self.aboard { Vec3::ZERO } else { world.current(self.pos + Vec3::Y * 0.15) };
+        let current = if self.aboard { Vec3::ZERO } else { self.current(world) };
         let target = direction * speed + current * if swimming { 1.0 } else { 0.6 };
         self.velocity.x += (target.x - self.velocity.x) * blend;
         self.velocity.z += (target.z - self.velocity.z) * blend;

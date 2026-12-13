@@ -3,12 +3,13 @@
 use crate::cover;
 use crate::far;
 use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE, SLOT, WHITE, YELLOW};
-use glam::{IVec2, Vec2, Vec3};
+use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use taiga_sim::background;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::torus::{AROUND, closest};
-use taiga_sim::{Block, Item, Land, Sign, Sim, Waypoint, climate};
+use taiga_sim::{Action, Block, Item, Land, Sign, Sim, Waypoint, climate};
 
 /// Of the picture of the land, in pixels.
 pub const WIDTH: usize = 1024;
@@ -78,11 +79,21 @@ pub struct Map {
     editing: Option<usize>,
     /// The land that the renderer has.
     pub drawn: Option<Drawn>,
+    /// Where the player's bed is.
+    pub bed: Option<IVec3>,
 }
 
 impl Map {
     pub fn new(player: Vec3, cursor: Vec2) -> Self {
-        Self { center: Vec2::new(player.x, player.z), zoom: 1, cursor, pressed: None, editing: None, drawn: None }
+        Self {
+            center: Vec2::new(player.x, player.z),
+            zoom: 1,
+            cursor,
+            pressed: None,
+            editing: None,
+            drawn: None,
+            bed: None,
+        }
     }
 
     fn scale(&self) -> f32 {
@@ -153,17 +164,18 @@ impl Map {
     }
 
     /// Edit the waypoint that's pointed at, or remove such a death, or stop editing, or else place a waypoint there.
-    pub fn mark(&mut self, layout: &Layout, sim: &mut Sim) {
+    pub fn mark(&mut self, layout: &Layout, sim: &Sim) -> Option<Action> {
         // The one on top first.
         let pointed_at = sim.waypoints.iter().rposition(|w| self.is_pointed_at(layout, icon(w.sign), w.at));
         if pointed_at.is_some() || self.editing.is_some() {
             self.editing = pointed_at;
-        } else if let Some(i) = sim.deaths.iter().rposition(|&p| self.is_pointed_at(layout, &SKULL, p)) {
-            sim.deaths.remove(i);
-        } else {
-            sim.waypoints.push(Waypoint::new(self.at(layout, self.cursor).floor().as_ivec2()));
-            self.editing = Some(sim.waypoints.len() - 1);
+            return None;
         }
+        if let Some(&death) = sim.deaths.iter().rfind(|&&p| self.is_pointed_at(layout, &SKULL, p)) {
+            return Some(Action::RemoveDeath(death));
+        }
+        self.editing = Some(sim.waypoints.len());
+        Some(Action::AddWaypoint(Waypoint::new(self.at(layout, self.cursor).floor().as_ivec2())))
     }
 
     pub fn edit(&mut self, waypoint: usize) {
@@ -183,37 +195,38 @@ impl Map {
         Some(Editor::new(layout, self.middle(layout, icon(waypoint.sign), waypoint.at)))
     }
 
-    /// Press what's at the cursor in the editor. Returns whether that's where it is.
-    pub fn press_editor(&mut self, layout: &Layout, sim: &mut Sim) -> bool {
-        let (Some(editor), Some(i)) = (self.editor(layout, sim), self.editing) else { return false };
+    /// Press what's at the cursor in the editor, if that's where it is. Returns what that does, if anything.
+    pub fn press_editor(&mut self, layout: &Layout, sim: &Sim) -> Option<Option<Action>> {
+        let (editor, i) = (self.editor(layout, sim)?, self.editing?);
         let p = self.cursor / layout.scale;
-        match editor.at(p) {
-            Some(Spot::Sign(sign)) => sim.waypoints[i].sign = sign,
-            Some(Spot::Remove) => {
-                sim.waypoints.remove(i);
+        let action = editor.at(p).map(|spot| match spot {
+            Spot::Sign(sign) => Action::SetSign(i, sign),
+            Spot::Remove => {
                 self.editing = None;
+                Action::RemoveWaypoint(i)
             }
-            None => {}
-        }
-        hud::is_in(p, editor.corner, EDITOR)
+        });
+        hud::is_in(p, editor.corner, EDITOR).then_some(action)
     }
 
-    /// Add to the name of the waypoint that's edited. Returns whether it's something that can be typed.
-    pub fn type_in(&self, sim: &mut Sim, text: &str) -> bool {
-        let Some(waypoint) = self.editing.and_then(|i| sim.waypoints.get_mut(i)) else { return false };
+    /// Add to the name of the waypoint that's edited, if it's something that can be typed.
+    pub fn type_in(&self, sim: &Sim, text: &str) -> Option<Action> {
+        let i = self.editing?;
+        let mut name = sim.waypoints.get(i)?.name.clone();
         if text.is_empty() || text.contains(char::is_control) {
-            return false;
+            return None;
         }
-        let room = MAX_NAME.saturating_sub(waypoint.name.chars().count());
+        let room = MAX_NAME.saturating_sub(name.chars().count());
         // Only what there are letters for.
-        waypoint.name.extend(text.chars().filter(|&c| c < '\u{100}').take(room));
-        true
+        name.extend(text.chars().filter(|&c| c < '\u{100}').take(room));
+        Some(Action::Rename(i, name))
     }
 
-    pub fn erase(&self, sim: &mut Sim) {
-        if let Some(waypoint) = self.editing.and_then(|i| sim.waypoints.get_mut(i)) {
-            waypoint.name.pop();
-        }
+    pub fn erase(&self, sim: &Sim) -> Option<Action> {
+        let i = self.editing?;
+        let mut name = sim.waypoints.get(i)?.name.clone();
+        name.pop();
+        Some(Action::Rename(i, name))
     }
 }
 
@@ -484,7 +497,7 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
         ui.land(from, map.on_screen(layout, drawn.end().as_vec2()) - from);
     }
     let on_screen = |p: IVec2| map.mark_on_screen(layout, p.as_vec2() + 0.5);
-    if let Some(p) = sim.bed() {
+    if let Some(p) = map.bed {
         let at = on_screen(IVec2::new(p.x, p.z)).round();
         ui.boxed(at - 11.0, Vec2::splat(22.0), None, DARK);
         ui.boxed(at - 10.0, Vec2::splat(20.0), None, [196, 178, 140, 255]);
@@ -530,7 +543,7 @@ impl Cartographer {
     pub fn new(land: Arc<Land>) -> Self {
         let (requests, request_rx) = channel::<(Drawn, f64)>();
         let (made_tx, made) = channel();
-        std::thread::spawn(move || {
+        background::spawn("map", move || {
             let mut snow: Option<(f64, IVec2, cover::Map)> = None;
             while let Ok((area, time)) = request_rx.recv() {
                 let corner = area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
@@ -663,12 +676,15 @@ pub fn draw_world(land: &Land, time: f64, width: usize) -> Vec<[u8; 4]> {
     each_pixel(width, pixel)
 }
 
+/// Mountains are lower than this.
+const PEAKS: f32 = 290.0;
+
 /// How high the ground of the whole world is, as if there were no water: from black for the lowest to white.
 pub fn draw_heights(land: &Land, width: usize) -> Vec<[u8; 4]> {
     let texel = AROUND / width as i32;
     each_pixel(width, |x, z| {
         let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
-        Vec3::splat(land.ground(p.x, p.y) as f32).clamp(Vec3::ZERO, Vec3::splat(255.0))
+        Vec3::splat((land.ground(p.x, p.y) as f32 / PEAKS).clamp(0.0, 1.0) * 255.0)
     })
 }
 
@@ -792,6 +808,11 @@ mod tests {
 
     const WINDOW: (u32, u32) = (1600, 900);
 
+    /// Do what comes of it. Returns whether that's anything.
+    fn act(sim: &mut Sim, what: impl FnOnce(&Sim) -> Option<Action>) -> bool {
+        what(sim).inspect(|action| sim.act(action)).is_some()
+    }
+
     #[test]
     fn clicking_places_a_waypoint_to_name_and_again_edits_it() {
         let mut sim = taiga_sim::made::sim(1, 1);
@@ -799,25 +820,25 @@ mod tests {
         let mut map = Map::new(Vec3::new(1000.5, 60.0, -200.5), Vec2::new(800.0, 450.0));
         map.press();
         assert!(map.release());
-        map.mark(&layout, &mut sim);
+        act(&mut sim, |sim| map.mark(&layout, sim));
         assert_eq!(sim.waypoints, [Waypoint::new(IVec2::new(1000, -201))]);
-        assert!(map.type_in(&mut sim, "Campp"));
-        map.erase(&mut sim);
-        assert!(!map.type_in(&mut sim, "\u{1b}"));
+        assert!(act(&mut sim, |sim| map.type_in(sim, "Campp")));
+        act(&mut sim, |sim| map.erase(sim));
+        assert!(map.type_in(&sim, "\u{1b}").is_none());
         assert_eq!(sim.waypoints[0].name, "Camp");
-        map.type_in(&mut sim, &"x".repeat(100));
+        act(&mut sim, |sim| map.type_in(sim, &"x".repeat(100)));
         assert_eq!(sim.waypoints[0].name.len(), MAX_NAME);
 
         // Elsewhere, it's done, and then it's another one.
         map.move_cursor(&layout, Vec2::new(900.0, 250.0));
-        map.mark(&layout, &mut sim);
+        act(&mut sim, |sim| map.mark(&layout, sim));
         assert!(!map.is_editing() && sim.waypoints.len() == 1);
-        map.mark(&layout, &mut sim);
+        act(&mut sim, |sim| map.mark(&layout, sim));
         assert_eq!(sim.waypoints[1], Waypoint::new(IVec2::new(1050, -301)));
 
         // From one to the other.
         map.move_cursor(&layout, Vec2::new(800.0, 450.0));
-        map.mark(&layout, &mut sim);
+        act(&mut sim, |sim| map.mark(&layout, sim));
         assert_eq!((map.editing, sim.waypoints.len()), (Some(0), 2));
     }
 
@@ -828,18 +849,18 @@ mod tests {
             let layout = Layout::new(window);
             for part in [Vec2::ZERO, Vec2::splat(0.5), Vec2::ONE] {
                 let mut map = Map::new(Vec3::ZERO, layout.size * layout.scale * part);
-                map.mark(&layout, &mut sim);
+                act(&mut sim, |sim| map.mark(&layout, sim));
                 for sign in Sign::ALL {
                     let editor = map.editor(&layout, &sim).unwrap();
                     assert!(editor.corner.min_element() >= 0.0);
                     assert!((editor.corner + EDITOR).cmple(layout.size).all());
                     map.move_cursor(&layout, (editor.sign(sign) + 5.0) * layout.scale);
-                    assert!(map.press_editor(&layout, &mut sim));
+                    assert!(act(&mut sim, |sim| map.press_editor(&layout, sim).unwrap()));
                     assert_eq!(sim.waypoints[0].sign, sign);
                 }
                 let editor = map.editor(&layout, &sim).unwrap();
                 map.move_cursor(&layout, (editor.remove() + 5.0) * layout.scale);
-                assert!(map.press_editor(&layout, &mut sim));
+                assert!(act(&mut sim, |sim| map.press_editor(&layout, sim).unwrap()));
                 assert!(sim.waypoints.is_empty() && !map.is_editing());
             }
         }

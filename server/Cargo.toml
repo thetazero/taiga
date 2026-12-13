@@ -1,0 +1,10 @@
+[package]
+name = "taiga-server"
+version = "0.1.0"
+edition = "2024"
+description = "Runs a world without a game, for players to join by address."
+
+[dependencies]
+taiga-sim = { path = "../sim" }
+# So that it also saves when the system stops it.
+ctrlc = { version = "3.5", features = ["termination"] }

@@ -1,0 +1,273 @@
+//! How clients elsewhere reach a server: over TCP, with each way one long compressed stream of messages.
+
+use crate::nearby::Teller;
+use crate::news::News;
+use crate::players::PlayerId;
+use crate::server::{Heard, Request};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+/// Where a server listens, unless another port is given.
+pub const PORT: u16 = 24_543;
+/// Players can only play together with the same version of the game.
+const VERSION: &str = env!("TAIGA_VERSION");
+/// How long to wait for someone to say something at first, and later. They say nothing now and then so that it's known
+/// that they're still there.
+const GREETING: Duration = Duration::from_secs(6);
+const SILENCE: Duration = Duration::from_secs(20);
+const STILL_HERE: Duration = Duration::from_secs(4);
+/// How often to look whether anyone wants to come in.
+const LOOKS: Duration = Duration::from_millis(30);
+/// The most bytes in a message.
+const MOST_ASKED: u32 = 1 << 20;
+const MOST_TOLD: u32 = 1 << 28;
+const LEVEL: i32 = 1;
+/// How far back it looks for what's the same, as a power of two. Chunks are told of again when anything in them changes.
+const WINDOW: u32 = 22;
+
+#[derive(Serialize, Deserialize)]
+struct Hello {
+    version: String,
+    player: PlayerId,
+}
+
+/// What a server says to that: the seed of its world, and how far around players it's loaded.
+type Welcome = Result<(u32, i32), String>;
+
+/// Writes messages to the other side.
+struct Writer {
+    to: zstd::Encoder<'static, BufWriter<TcpStream>>,
+}
+
+impl Writer {
+    fn new(stream: TcpStream) -> io::Result<Self> {
+        let mut to = zstd::Encoder::new(BufWriter::new(stream), LEVEL)?;
+        to.window_log(WINDOW)?;
+        Ok(Self { to })
+    }
+
+    /// An empty message only says that this side is still there.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.to.write_all(&(bytes.len() as u32).to_le_bytes())?;
+        self.to.write_all(bytes)?;
+        self.to.flush()
+    }
+
+    fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
+        self.write(&rmp_serde::to_vec(message).map_err(io::Error::other)?)
+    }
+
+    /// Send all there is until there's no more, and then hang up.
+    fn run<T: Serialize>(mut self, all: &Receiver<T>) {
+        loop {
+            let sent = match all.recv_timeout(STILL_HERE) {
+                Ok(message) => self.send(&message),
+                Err(RecvTimeoutError::Timeout) => self.write(&[]),
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            if sent.is_err() {
+                break;
+            }
+        }
+        // The other side hears the rest first.
+        let _ = self.to.get_ref().get_ref().shutdown(Shutdown::Write);
+    }
+}
+
+struct Reader {
+    from: zstd::Decoder<'static, BufReader<TcpStream>>,
+    most: u32,
+}
+
+impl Reader {
+    fn new(stream: TcpStream, most: u32) -> io::Result<Self> {
+        Ok(Self { from: zstd::Decoder::new(stream)?, most })
+    }
+
+    fn read<T: DeserializeOwned>(&mut self) -> io::Result<T> {
+        loop {
+            let mut length = [0; 4];
+            self.from.read_exact(&mut length)?;
+            let length = u32::from_le_bytes(length);
+            if length > self.most {
+                return Err(io::Error::other("a message is too long"));
+            }
+            if length > 0 {
+                let mut bytes = vec![0; length as usize];
+                self.from.read_exact(&mut bytes)?;
+                return rmp_serde::from_slice(&bytes).map_err(io::Error::other);
+            }
+        }
+    }
+}
+
+fn prepare(stream: &TcpStream) -> io::Result<()> {
+    // Those that a listener that doesn't block lets in may not block either.
+    stream.set_nonblocking(false)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(GREETING))?;
+    stream.set_write_timeout(Some(SILENCE))
+}
+
+/// Lets friends in, until it's dropped.
+pub(crate) struct Door {
+    /// What they can reach it by.
+    pub address: String,
+    closed: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Door {
+    /// For a world that's called this, with this seed, and loaded this far around players. `inside` is who's in it by the
+    /// game it's part of.
+    pub fn open(
+        port: u16,
+        name: &str,
+        world: (u32, i32),
+        inside: Option<PlayerId>,
+        heard: Sender<Heard>,
+    ) -> Result<Self, String> {
+        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|error| error.to_string())?;
+        listener.set_nonblocking(true).map_err(|error| error.to_string())?;
+        let port = listener.local_addr().map_or(port, |a| a.port());
+        let address = address(here(), port);
+        // Without it, they can still type the address.
+        let mut teller = Teller::new(name, port).ok();
+        let closed = Arc::new(AtomicBool::new(false));
+        let is_closed = closed.clone();
+        let run = move || {
+            while !is_closed.load(Ordering::Relaxed) {
+                if let Some(teller) = &mut teller {
+                    teller.pass();
+                }
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let heard = heard.clone();
+                        // It's fine if they leave again at once.
+                        let _ = spawn("friend", move || drop(let_in(stream, world, inside, &heard)));
+                    }
+                    Err(_) => std::thread::sleep(LOOKS),
+                }
+            }
+        };
+        Ok(Self { address, closed, thread: Some(spawn("door", run).map_err(|error| error.to_string())?) })
+    }
+}
+
+impl Drop for Door {
+    /// Waits, so that it can be opened again.
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn spawn(name: &str, run: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle<()>> {
+    std::thread::Builder::new().name(name.into()).spawn(run)
+}
+
+/// What to join a world by.
+pub(crate) fn address(at: Ipv4Addr, port: u16) -> String {
+    if port == PORT { at.to_string() } else { format!("{at}:{port}") }
+}
+
+/// The address of this computer where it's connected to others.
+fn here() -> Ipv4Addr {
+    // This sends nothing. It only finds out which way it would go.
+    let address = || {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+        socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+        match socket.local_addr().ok()? {
+            SocketAddr::V4(address) => Some(*address.ip()),
+            SocketAddr::V6(_) => None,
+        }
+    };
+    address().unwrap_or(Ipv4Addr::LOCALHOST)
+}
+
+/// Pass on what a client says to the server, until it's gone.
+fn let_in(stream: TcpStream, world: (u32, i32), inside: Option<PlayerId>, heard: &Sender<Heard>) -> io::Result<()> {
+    static CLIENTS: AtomicU64 = AtomicU64::new(1);
+    prepare(&stream)?;
+    let mut writer = Writer::new(stream.try_clone()?)?;
+    let mut reader = Reader::new(stream.try_clone()?, MOST_ASKED)?;
+    let hello: Hello = reader.read()?;
+    if hello.version != VERSION {
+        return writer.send(&Welcome::Err("that world is of another version of the game".into()));
+    }
+    if hello.player == crate::UNNAMED || Some(hello.player) == inside {
+        return writer.send(&Welcome::Err("you're in that world already".into()));
+    }
+    writer.send(&Welcome::Ok(world))?;
+    stream.set_read_timeout(Some(SILENCE))?;
+    let client = CLIENTS.fetch_add(1, Ordering::Relaxed);
+    let (news, told) = std::sync::mpsc::channel::<News>();
+    spawn("friend's news", move || {
+        writer.run(&told);
+        // Nothing they say counts any more.
+        let _ = stream.shutdown(Shutdown::Both);
+    })?;
+    let mut is_there = heard.send(Heard::Joined { client, player: hello.player, news }).is_ok();
+    while is_there && let Ok(request) = reader.read::<Request>() {
+        is_there = heard.send(Heard::Said(client, request)).is_ok();
+    }
+    let _ = heard.send(Heard::Gone(client));
+    Ok(())
+}
+
+/// A connection to a server somewhere else.
+pub(crate) struct Joined {
+    pub seed: u32,
+    pub load_radius: i32,
+    /// Once it's dropped, the server is told the rest, and then that this client is gone.
+    pub requests: Sender<Request>,
+    pub news: Receiver<News>,
+    pub thread: JoinHandle<()>,
+}
+
+/// Connect to a server at an address, which may be a name, and have a port.
+pub(crate) fn join(address: &str, player: PlayerId) -> Result<Joined, String> {
+    let address = address.trim();
+    let found = address.to_socket_addrs().or_else(|_| (address, PORT).to_socket_addrs());
+    let found: Vec<_> = found.map_err(|_| "there's no such address".to_string())?.collect();
+    let mut connected = Err("there's no such address".to_string());
+    for at in found {
+        connected = TcpStream::connect_timeout(&at, GREETING).map_err(|_| "nobody's there".to_string());
+        if connected.is_ok() {
+            break;
+        }
+    }
+    let stream = connected?;
+    let greet = || -> io::Result<_> {
+        prepare(&stream)?;
+        let mut writer = Writer::new(stream.try_clone()?)?;
+        writer.send(&Hello { version: VERSION.into(), player })?;
+        let mut reader = Reader::new(stream.try_clone()?, MOST_TOLD)?;
+        let welcome: Welcome = reader.read()?;
+        stream.set_read_timeout(Some(SILENCE))?;
+        Ok((writer, reader, welcome))
+    };
+    let (writer, mut reader, welcome) = greet().map_err(|_| "there's no world there".to_string())?;
+    let (seed, load_radius) = welcome?;
+    let (requests, asked) = std::sync::mpsc::channel();
+    let (told, news) = std::sync::mpsc::channel();
+    let thread = spawn("requests", move || writer.run(&asked)).map_err(|error| error.to_string())?;
+    let listen = move || {
+        while let Ok(news) = reader.read::<News>() {
+            if told.send(news).is_err() {
+                break;
+            }
+        }
+    };
+    spawn("news", listen).map_err(|error| error.to_string())?;
+    Ok(Joined { seed, load_radius, requests, news, thread })
+}

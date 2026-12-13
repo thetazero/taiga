@@ -2,9 +2,10 @@
 //! again.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::chunk::SIZE;
 use crate::ecology::KNOWS_CAVE;
-use crate::{Block, ChunkPos, DAY, Sim, Sound, TICK, World};
+use crate::hash::HashSet;
+use crate::paths::{self, Aim, Through};
+use crate::{Block, DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// How far off animals look for a burrow of their kind, in blocks, and how many share one.
@@ -19,11 +20,8 @@ const COVERED: i32 = 3;
 /// Seconds to dig through a block, and through snow.
 const DIGS: f32 = 2.5;
 const DIGS_SNOW: f32 = 0.8;
-/// Seconds that an animal tries to get to its burrow, and until it looks for one again if it can't.
-const LOST: f32 = 40.0;
-const GIVES_UP: f32 = 60.0;
-/// The same for one that's on the way to a cave.
-const LOST_TO_CAVE: f32 = 120.0;
+/// Seconds between looking for a burrow.
+const LOOKS: f32 = 60.0;
 /// How far up in the snow over its burrow an animal can be, in blocks.
 const UP: i32 = 4;
 /// How far beside the way through a cave it can be, in blocks.
@@ -131,6 +129,11 @@ fn cell(pos: Vec3) -> IVec3 {
     (pos + Vec3::Y * 0.1).floor().as_ivec3()
 }
 
+/// Where an animal has to get to, which may be under snow.
+fn entrance(start: IVec3) -> HashSet<IVec3> {
+    paths::columns([start], 0, UP)
+}
+
 fn toward(animal: &Animal, p: IVec3) -> Vec3 {
     (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0)
 }
@@ -142,14 +145,15 @@ enum Dug {
 }
 
 impl World {
-    /// Where the ground is in a column, if it's natural, nothing stands on it and it can be dug.
+    /// Where the ground is in a column, if nothing is on or over it and it can be dug.
     fn open_ground(&self, p: IVec3) -> Option<i32> {
         let y = self.ground(p.x, p.z)?;
         let top = p.with_y(y);
         let on = self.at(top + IVec3::Y)?;
-        let natural = (1..8).all(|dy| !self.is_placed(top + IVec3::Y * dy));
+        let roof = |b: Block| b.is_solid() && !b.is_leaves() && !b.is_snow();
+        let under_sky = (1..8).all(|dy| !self.at(top + IVec3::Y * dy).is_some_and(roof));
         let open = (!on.is_solid() || on.is_snow()) && !on.is_water() && !on.is_campfire();
-        (y > self.level(p.x, p.z) && natural && open && self.at(top)?.is_diggable()).then_some(y)
+        (y > self.level(p.x, p.z) && under_sky && open && self.at(top)?.is_diggable()).then_some(y)
     }
 
     /// The way that a burrow dug from a column could go.
@@ -250,14 +254,6 @@ impl World {
         } else {
             return;
         }
-        // It's as if it had never been dug.
-        let pos = ChunkPos::of_block(p.x, p.z);
-        let first = self.land.chunk(pos).get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
-        if (first == was || (first.is_soft_ground() && was.is_soft_ground()))
-            && let Some(changes) = self.changes.get_mut(&pos)
-        {
-            changes.remove(&p);
-        }
     }
 
     /// Cover ground that was filled in with as much snow as there is around it.
@@ -280,15 +276,18 @@ impl Sim {
     fn dig_for(&mut self, burrow: usize, p: IVec3) {
         let Some(block) = self.world.at(p) else { return };
         self.world.hollow_out(p);
-        let burrow = &mut self.animals.burrows[burrow];
+        let i = burrow;
+        let burrow = &mut self.animals.burrows[i];
         if block.is_diggable() && burrow.dug.iter().all(|d| d.0 != p) {
             burrow.dug.push((p, block));
         }
         let holes = burrow.dug.iter().filter(|d| d.1 != Block::Air).count();
+        let way = burrow.way.clone();
         // The more was dug, the more lies there.
-        for (p, block) in self.world.mound(&burrow.way).into_iter().take(holes) {
+        for (p, block) in self.world.mound(&way).into_iter().take(holes) {
             let there = self.world.at(p) == Some(block);
-            if !there && !(block.is_solid() && self.player.body().overlaps(p)) {
+            if !there && !(block.is_solid() && self.someone_overlaps(p)) {
+                let burrow = &mut self.animals.burrows[i];
                 // What lay there doesn't end up on top.
                 self.world.clear_off(p);
                 self.world.set(p, block);
@@ -351,24 +350,30 @@ impl Sim {
         Some(start)
     }
 
-    /// A burrow for an animal here: one that's there already, or else a new one. Returns where it is.
-    fn find_burrow(&mut self, kind: Kind, pos: Vec3, caves: bool) -> Option<IVec3> {
+    /// A burrow for an animal here, which must get to it if it's known: one that's there already, or else a new one.
+    /// Returns where it is.
+    fn find_burrow(&mut self, kind: Kind, pos: Vec3, caves: bool, who: Option<&Animal>) -> Option<IVec3> {
         if kind == Kind::Bear
             && caves
             && let Some(cave) = self.find_cave(pos)
         {
             return Some(cave);
         }
-        let animals = &mut self.animals;
-        let room = |b: &&mut Burrow| b.kind == kind && !b.cave && b.residents < kind.family() && b.is_near(pos, FINDS);
-        let distance = |b: &Burrow| b.way[0].as_vec3().distance(pos);
-        let there = animals.burrows.iter_mut().filter(room).min_by(|a, b| distance(a).total_cmp(&distance(b)));
-        if let Some(burrow) = there {
-            burrow.residents += 1;
-            return Some(burrow.way[0]);
+        let gets_to = |start: IVec3| who.is_none_or(|a| a.could_reach(&self.world, &entrance(start)));
+        let room = |b: &Burrow| b.kind == kind && !b.cave && b.residents < kind.family() && b.is_near(pos, FINDS);
+        let distance = |i: &usize| self.animals.burrows[*i].way[0].as_vec3().distance(pos);
+        let mut there: Vec<_> = (0..self.animals.burrows.len()).filter(|i| room(&self.animals.burrows[*i])).collect();
+        there.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+        if let Some(i) = there.into_iter().find(|i| gets_to(self.animals.burrows[*i].way[0])) {
+            self.animals.burrows[i].residents += 1;
+            return Some(self.animals.burrows[i].way[0]);
         }
+        let animals = &mut self.animals;
         let way = self.world.place_for_burrow(kind, pos, &mut animals.random)?;
         let start = way[0];
+        if !who.is_none_or(|a| a.could_reach(&self.world, &entrance(start))) {
+            return None;
+        }
         animals.burrows.push(Burrow { residents: 1, ..Burrow::new(kind, way) });
         Some(start)
     }
@@ -379,7 +384,7 @@ impl Sim {
 
     /// Find or make a burrow near a point, dug out already. Returns where it is, and the middle of where they sleep.
     pub fn settle(&mut self, kind: Kind, pos: Vec3) -> Option<(IVec3, Vec3)> {
-        let start = self.find_burrow(kind, pos, true)?;
+        let start = self.find_burrow(kind, pos, true, None)?;
         let i = self.burrow_at(start)?;
         let way = self.animals.burrows[i].way.clone();
         let bed = way.last()?.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
@@ -416,16 +421,16 @@ impl Sim {
         }
         // A cub goes where its mother is.
         if burrows && animal.shares_den() && animal.mother_home.is_some() && animal.home != animal.mother_home {
-            (animal.home, animal.lost) = (animal.mother_home, 0.0);
+            animal.home = animal.mother_home;
         }
         let looks = burrows && animal.home.is_none() && animal.until_home <= 0.0;
         if looks && (!animal.asleep || animal.hibernating) {
-            (animal.until_home, animal.lost) = (GIVES_UP, 0.0);
-            animal.home = self.find_burrow(animal.kind, animal.pos, !animal.shuns_caves);
+            animal.until_home = LOOKS;
+            animal.home = self.find_burrow(animal.kind, animal.pos, !animal.shuns_caves, Some(animal));
         }
         let Some(home) = animal.home else {
-            // Where it is.
-            if self.world.at(cell(animal.pos)).is_some_and(Block::is_water) {
+            // Where it is, once it's out of the water.
+            if animal.airborne > 0.0 || self.world.at(cell(animal.pos)).is_some_and(Block::is_water) {
                 return animal.wander(&self.world, 1.2, &mut self.animals.random);
             }
             animal.asleep = true;
@@ -441,16 +446,16 @@ impl Sim {
         }
         let Some(at) = self.animals.burrows[i].index(&self.world, animal.pos) else {
             animal.asleep = false;
-            animal.lost += TICK;
-            let cave = self.animals.burrows[i].cave;
-            if animal.lost > if cave { LOST_TO_CAVE } else { LOST } {
-                animal.shuns_caves |= cave;
-                (animal.home, animal.until_home) = (None, GIVES_UP);
+            let goals = || entrance(way[0]);
+            if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) == Some(false) {
+                // It can't get there.
+                animal.shuns_caves |= self.animals.burrows[i].cave;
+                animal.home = None;
+                return Vec3::ZERO;
             }
-            return animal.walk_around(toward(animal, way[0]), 2.0);
+            return animal.walk(&self.world, 2.0);
         };
         let at = at.min(way.len() - 1);
-        animal.lost = 0.0;
         let Some(&next) = way.get(at + 1) else {
             // Next to the others.
             let angle = animal.habit * 40.0;
@@ -508,6 +513,8 @@ impl Sim {
                 return aside.clamp_length_max(0.25) * 6.0;
             }
         }
+        // The way is known to be good.
+        animal.hops = true;
         toward(animal, to).normalize_or_zero() * speed
     }
 
@@ -538,9 +545,8 @@ impl Sim {
     /// Let a burrow cave in, but not on anyone.
     pub fn cave_in(&mut self, burrow: usize) {
         let dug = std::mem::take(&mut self.animals.burrows[burrow].dug);
-        let player = self.player.body();
         let middle = |p: IVec3| p.as_vec3() + 0.5;
-        let spared = dug.iter().any(|d| middle(d.0).distance(player.pos) < SPARES);
+        let spared = dug.iter().any(|d| self.far_from_players(middle(d.0)) < SPARES);
         if spared || dug.iter().any(|d| self.world.at(d.0).is_none()) {
             self.animals.burrows[burrow].dug = dug;
             return;

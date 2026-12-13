@@ -10,18 +10,23 @@ use taiga_sim::hash::{HashMap, HashSet};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::{self, CROSS, Hung, Part};
 use taiga_sim::water::FULL;
-use taiga_sim::{Block, Chunk, ChunkPos, Notch, World};
+use taiga_sim::{Block, Chunk, ChunkPos, Notch, World, wind};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    /// Texture u and v (0 to 16), texture layer (see `textures::corner`), brightness (0 to 255).
+    /// Texture u and v (0 to 16, and v with `SWAYS` or `SWINGS`), texture layer (see `textures::corner`), brightness (0 to 255).
     pub tex: [u8; 4],
-    /// Daylight and firelight, and how much of an animal is red (0 to 255). Smoke's third is alpha. The fourth is
+    /// Daylight and firelight, and how much of an animal is red (0 to 255). Smoke's third is alpha, and that of what
+    /// `SWAYS` is how high up in a tree it is, in tenths of a block. The fourth is
     /// how much warmth of its own it has, up to a body's.
     pub level: [u8; 4],
 }
+
+/// Added to a vertex's v: it moves with a tree in the wind, or it's on the leaf of a door. The shader knows these too.
+const SWAYS: u8 = 1 << 5;
+const SWINGS: u8 = 2 << 5;
 
 /// How a surface is lit.
 #[derive(Clone, Copy)]
@@ -87,6 +92,7 @@ impl Neighborhood {
     pub fn mesh(&self) -> Mesh {
         let blocks = Padded::new(self);
         let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
+        let roots = blocks.roots();
         for x in 0..SIZE {
             for z in 0..SIZE {
                 let top = blocks.tops[Padded::column(IVec3::new(x, 0, z)) as usize];
@@ -111,6 +117,11 @@ impl Neighborhood {
                             let bark = textures::layer(block, 0);
                             for vertex in mesh.solid[start..].iter_mut().filter(|v| v.tex[2] == bark) {
                                 vertex.tex[2] = textures::stripped(block);
+                            }
+                        }
+                        if blocks.is_in_tree(p, block) {
+                            for vertex in &mut mesh.solid[start..] {
+                                sway(vertex, at - p, &roots);
                             }
                         }
                     }
@@ -145,6 +156,10 @@ pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
     .solid;
     for vertex in &mut faces {
         vertex.pos = (Vec3::from(vertex.pos) - middle.as_vec3()).to_array();
+        if vertex.tex[1] & SWAYS != 0 {
+            vertex.level[2] = 0;
+        }
+        vertex.tex[1] &= SWAYS - 1;
     }
     faces
 }
@@ -174,6 +189,8 @@ struct Padded {
     tops: Vec<i32>,
     shade: Vec<i32>,
     light: Light,
+    /// Where the trunk of a tree is in each column, as in `wind::trunk`.
+    trunks: Vec<Option<(usize, usize)>>,
     /// These are as in `Neighborhood`, but relative to the chunk.
     fills: HashMap<IVec3, u8>,
     notches: HashMap<IVec3, Notch>,
@@ -184,7 +201,7 @@ impl Padded {
 
     fn new(around: &Neighborhood) -> Self {
         let mut blocks = Vec::with_capacity((Self::WIDTH * Self::WIDTH * HEIGHT) as usize);
-        let (mut tops, mut shade) = (Vec::new(), Vec::new());
+        let (mut tops, mut shade, mut trunks) = (Vec::new(), Vec::new(), Vec::new());
         let origin = IVec3::new(around.pos.x * SIZE, 0, around.pos.z * SIZE);
         let fills = around.fills.iter().map(|(p, &fill)| (p - origin, fill)).collect();
         let notches = around.notches.iter().map(|(p, &notch)| (p - origin, notch)).collect();
@@ -196,16 +213,18 @@ impl Padded {
                 let column = chunk.column(x, z);
                 blocks.extend_from_slice(column);
                 let top = chunk.top(x, z);
+                trunks.push(wind::trunk(&column[..=top as usize]));
                 // Torches can be high up on a wall that's in another column.
-                let torch = (top + 1..HEIGHT).rev().find(|&y| column[y as usize].torch().is_some());
+                let torch =
+                    (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| column[y as usize].torch().is_some());
                 tops.push(torch.unwrap_or(top));
                 // What's over a slab is in the same cell.
                 let shades = |y: i32| Some(column[y as usize]).filter(|b| b.blocks_light());
-                let highest = (0..=top).rev().find_map(|y| Some(y - i32::from(shades(y)? == Block::Slab)));
+                let highest = (0..=top).rev().find_map(|y| Some(y - i32::from(shades(y)?.is_low_slab())));
                 shade.push(highest.unwrap_or(0));
             }
         }
-        Self { blocks, tops, shade, light: Light::new(&around.chunks), fills, notches }
+        Self { blocks, tops, shade, light: Light::new(&around.chunks), trunks, fills, notches }
     }
 
     /// Nothing but a block, and those under and over it.
@@ -220,9 +239,42 @@ impl Padded {
             tops: vec![0; area],
             shade: vec![0; area],
             light: Light::default(),
+            trunks: vec![None; area],
             fills: HashMap::default(),
             notches: HashMap::default(),
         }
+    }
+
+    /// Whether a block is part of a tree that bends in the wind, or of what's in it.
+    fn is_in_tree(&self, p: IVec3, block: Block) -> bool {
+        block.is_leaves()
+            || block.is_nest()
+            || block.is_hive()
+            || (block.is_snow() && self.get(p - IVec3::Y).is_leaves())
+            || (block.is_log()
+                && self.trunks[Self::column(p) as usize].is_some_and(|(y, n)| (y..y + n).contains(&(p.y as usize))))
+    }
+
+    /// How high the ground is at each corner of a column in the chunk, as far as trees that meet there go.
+    fn roots(&self) -> Vec<i32> {
+        let ground = |x: i32, z: i32| {
+            let at = IVec3::new(x, 0, z);
+            let is_ground = |y: &i32| {
+                let block = self.get(at.with_y(*y));
+                block.is_solid() && !block.is_leaves() && !block.is_log() && !block.is_snow()
+            };
+            (0..=self.tops[Self::column(at) as usize]).rev().find(is_ground).unwrap_or(0)
+        };
+        let corners = (0..=SIZE).flat_map(|x| (0..=SIZE).map(move |z| (x, z)));
+        corners
+            .map(|(x, z)| {
+                [(x, z), (x - 1, z), (x, z - 1), (x - 1, z - 1)]
+                    .map(|(x, z)| ground(x, z))
+                    .into_iter()
+                    .min()
+                    .unwrap_or(0)
+            })
+            .collect()
     }
 
     fn column(p: IVec3) -> i32 {
@@ -270,9 +322,12 @@ impl Padded {
     }
 }
 
+/// See `FACES`.
+type Face = (IVec3, IVec3, IVec3, f32);
+
 /// Each face's outward direction, and the directions right and up across it as
 /// seen from outside, and how bright it is.
-pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
+pub const FACES: [Face; 6] = [
     (IVec3::Y, IVec3::X, IVec3::NEG_Z, 1.0),
     (IVec3::NEG_Y, IVec3::X, IVec3::Z, 0.5),
     (IVec3::X, IVec3::NEG_Z, IVec3::Y, 0.68),
@@ -280,6 +335,16 @@ pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
     (IVec3::Z, IVec3::X, IVec3::Y, 0.84),
     (IVec3::NEG_Z, IVec3::NEG_X, IVec3::Y, 0.84),
 ];
+
+/// Let a corner of a block in a tree move with it. `origin` is its chunk's, and `roots` is as in `Padded::roots`. It only
+/// depends on where it is, so blocks never come apart.
+fn sway(vertex: &mut Vertex, origin: IVec3, roots: &[i32]) {
+    let p = Vec3::from(vertex.pos) - origin.as_vec3();
+    let [x, z] = [p.x, p.z].map(|v| (v.round() as i32).clamp(0, SIZE));
+    let high = p.y - 1.0 - roots[(x * (SIZE + 1) + z) as usize] as f32;
+    vertex.level[2] = (high * 10.0).clamp(0.0, 255.0) as u8;
+    vertex.tex[1] |= SWAYS;
+}
 
 /// Whether there's air over water.
 fn is_surface(blocks: &Padded, p: IVec3) -> bool {
@@ -342,7 +407,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_layers(mesh, blocks, origin, p, block);
     }
     if let Some(way) = block.stairs() {
-        return add_stairs(mesh, blocks, origin, p, way, buried);
+        return add_stairs(mesh, blocks, origin, p, block, way, buried);
     }
     if block.is_slab() {
         return add_slab(mesh, blocks, origin, p, block, buried);
@@ -366,7 +431,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if let Some(combs) = block.combs() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
-        let (body, combs) = shape::hive(combs, |to| blocks.get(p + to));
+        let (body, combs) =
+            if block.is_beehive() { shape::beehive(combs) } else { shape::hive(combs, |to| blocks.get(p + to)) };
         let body = body.into_iter().map(|part| (part, textures::layer(block, 0)));
         for (part, layer) in body.chain(combs.into_iter().map(|part| (part, textures::COMB))) {
             add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
@@ -398,7 +464,12 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Mill {
         return add_mill(mesh, blocks, origin, p);
     }
-    if block == Block::Rack || block.in_fence() || block.is_dug_out() || block == Block::Stump || block.is_low_ice() {
+    if matches!(block, Block::Rack | Block::Cast)
+        || block.in_fence()
+        || block.is_dug_out()
+        || block == Block::Stump
+        || block.is_low_ice()
+    {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
     if block.is_thin_log() {
@@ -411,12 +482,13 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         // Where it's a step down to other water, that's a bit lower than its block.
         let steps = is_water && out.y == 0 && is_surface(blocks, p + out) && !is_surface(blocks, p);
         // And where it runs over an edge, down to whatever is below that.
-        let falls = is_water && out.y == 0 && !front.is_water() && !front.is_opaque();
+        let falls = is_water && out.y == 0 && !front.is_water() && !front.is_wall();
         let lowest = if falls { (1..p.y).find(|&y| blocks.get(p + out - IVec3::Y * y) != Block::Air) } else { None };
         let into = lowest.filter(|&y| blocks.get(p + out - IVec3::Y * y).is_water());
         // Water would flicker on the trunk that it's against.
         let hidden = if is_water { front.is_opaque() } else { blocks.hides(p, out) };
-        if hidden || (is_water && front.is_water() && !steps) {
+        let in_pane = block == Block::Glass && front == Block::Glass;
+        if hidden || in_pane || (is_water && front.is_water() && !steps) {
             continue;
         }
         // The surface goes on over there.
@@ -448,6 +520,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
                 if falls {
                     // Not in the side of what it runs over, which would flicker.
                     pos += out.as_vec3() * 0.004;
+                }
+                if front == Block::Glass {
+                    // Nor in the side of that.
+                    pos -= out.as_vec3() * 0.004;
                 }
                 if is_bottom && let Some(down) = into {
                     pos.y -= down as f32 - water_height(blocks, p + out - IVec3::Y * down, right * r - out);
@@ -504,7 +580,13 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
         }
         let lit = if out == IVec3::Y && height < 1.0 { p } else { next };
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
-            corner_light(blocks, lit, out, right * r, up * u).times(face_light).vertex(
+            let mut light = corner_light(blocks, lit, out, right * r, up * u);
+            if lit == p && !blocks.get(next).blocks_light() {
+                // The higher it is, the less what's beside it rises above it and shades it.
+                let over = corner_light(blocks, next, out, right * r, up * u);
+                light.shade += (over.shade - light.shade) * height;
+            }
+            light.times(face_light).vertex(
                 center + half * (out + right * r + up * u).as_vec3(),
                 [pixels(r > 0), pixels(u < 0), textures::layer(block, out.y)],
             )
@@ -527,7 +609,7 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
         None => textures::layer(block, 0),
     };
-    if matches!(block, Block::Shrub | Block::BerryBush | Block::BareBush) {
+    if block == Block::Shrub || block.is_bush() {
         // From above, they'd be no more than a cross.
         for (y, size) in [(0.18, 1.0f32), (0.34, 0.75)] {
             for up in [1.0, -1.0] {
@@ -727,7 +809,10 @@ fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     let (layer, snow) = (textures::layer(block, 0), textures::layer(Block::Snow, 0));
     let parts = shape::parts(block, origin + p, |to| blocks.get(p + to));
     for (i, Part { min, max, capped }) in parts.into_iter().enumerate() {
-        add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
+        for face in FACES {
+            let uv = if block.is_brick_wall() { in_cell([min, max], face) } else { from_corner([min, max], face) };
+            add_side(&mut mesh.solid, [min, max], face, layer, uv, light, |p| base + p);
+        }
         if capped && snowy {
             let (min, max) = (min.with_y(max.y), max + Vec3::Y * shape::CAP);
             // Each a bit more than the last, so that they don't flicker where they meet.
@@ -873,39 +958,50 @@ fn add_chest(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
 /// A box from corner to corner, put in the world by `place`.
 pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     for face in FACES {
-        add_side(out, min, max, face, layer, lit, &place);
+        add_side(out, [min, max], face, layer, from_corner([min, max], face), lit, &place);
     }
 }
 
-/// One of the faces of such a box.
+/// The pixels of a texture that are on a face of a box, across and down: from its corner.
+fn from_corner([min, max]: [Vec3; 2], (_, right, up, _): Face) -> [(u8, u8); 2] {
+    [right, up].map(|along| (0, (((max - min) * along.as_vec3()).length() * 16.0).round().clamp(1.0, 16.0) as u8))
+}
+
+/// Or those that would be there on a whole block, so that they go on from one part to the next, like rows of bricks.
+fn in_cell(corners: [Vec3; 2], (_, right, up, _): Face) -> [(u8, u8); 2] {
+    [right, -up].map(|along| {
+        let [a, b] = corners.map(|p| (((p - 0.5).dot(along.as_vec3()) + 0.5) * 16.0).round().clamp(0.0, 16.0) as u8);
+        (a.min(b), a.max(b))
+    })
+}
+
+/// One of the faces of such a box, with those pixels of its texture.
 fn add_side(
     out: &mut Vec<Vertex>,
-    min: Vec3,
-    max: Vec3,
-    (face, right, up, face_light): (IVec3, IVec3, IVec3, f32),
+    [min, max]: [Vec3; 2],
+    (face, right, up, face_light): Face,
     layer: u8,
+    [(left, width), (top, height)]: [(u8, u8); 2],
     lit: Lit,
     place: impl Fn(Vec3) -> Vec3,
 ) {
     let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
-    let pixels = |along: IVec3| ((half * along.as_vec3()).length() * 32.0).round().clamp(1.0, 16.0) as u8;
-    let (width, height) = (pixels(right), pixels(up));
     out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
         let pos = place(center + half * (face + right * r + up * u).as_vec3());
-        lit.times(face_light).vertex(pos, [if r > 0 { width } else { 0 }, if u < 0 { height } else { 0 }, layer])
+        lit.times(face_light).vertex(pos, [if r > 0 { width } else { left }, if u < 0 { height } else { top }, layer])
     }));
 }
 
 /// Stairs that go up some way, with snow on both steps if there's any.
-fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, way: IVec3, buried: u8) {
+fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, way: IVec3, buried: u8) {
     let base = (origin + p).as_vec3();
     // What's between the steps is lit from above or from in front, whichever is brighter.
     let brightness = |lit: &Lit| lit.shade * (lit.level.sky + lit.level.fire);
     let (above, in_front) = (plain_light(blocks, p + IVec3::Y), plain_light(blocks, p - way));
     let inside = if brightness(&above) >= brightness(&in_front) { above } else { in_front };
-    let (wood, snow) = (textures::layer(Block::Planks, 0), textures::layer(Block::Snow, 0));
+    let (built_of, snow) = (textures::layer(block, 0), textures::layer(Block::Snow, 0));
     let [lower, upper] = shape::stairs(way);
-    let mut boxes = vec![(lower.min, lower.max, wood), (upper.min, upper.max, wood)];
+    let mut boxes = vec![(lower.min, lower.max, built_of), (upper.min, upper.max, built_of)];
     if buried > 0 && blocks.get(p + IVec3::Y) == Block::Air {
         boxes.push((upper.min.with_y(1.0), upper.max + Vec3::Y * shape::CAP, snow));
     }
@@ -926,16 +1022,17 @@ fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, way: IV
                 continue;
             }
             let lit = if at_edge && !front.blocks_light() { plain_light(blocks, p + out) } else { inside };
-            add_side(&mut mesh.solid, min, max, face, layer, lit, |p| base + p);
+            let uv = in_cell([min, max], face);
+            add_side(&mut mesh.solid, [min, max], face, layer, uv, lit, |p| base + p);
         }
     }
 }
 
-/// Half a block of planks, and the snow on it.
+/// Half a block, and the snow on it.
 fn add_slab(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, buried: u8) {
     let slab = shape::slab(block);
     // Where it's open.
-    let way = if block == Block::TopSlab { IVec3::NEG_Y } else { IVec3::Y };
+    let way = if block.is_top_slab() { IVec3::NEG_Y } else { IVec3::Y };
     let snow = Part { min: Vec3::Y * 0.5, max: Vec3::new(1.0, f32::from(buried) / 8.0, 1.0), capped: false };
     let snow = (snow.max.y > snow.min.y).then_some((snow, true));
     for (part, is_snow) in [(slab, false)].into_iter().chain(snow) {
@@ -952,8 +1049,8 @@ fn add_slab(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
             let from_front = !front.blocks_light();
             let layer = match is_snow {
                 true => textures::layer(Block::Snow, out.y),
-                false => textures::running(Block::Planks, (origin + p).dot(right), -(origin + p).dot(up))
-                    .expect("planks run on from block to block"),
+                false => textures::running(block.whole(), (origin + p).dot(right), -(origin + p).dot(up))
+                    .unwrap_or_else(|| textures::layer(block, 0)),
             };
             mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
                 let lit = match from_front {
@@ -1006,6 +1103,10 @@ fn add_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
 
     // The leaf, as if it were closed: how far from the hinges, up, and out from the middle of the boards.
     const THICK: f32 = shape::LEAF;
+    let leaf = mesh.solid.len();
+    let mut add_part = |part: Part, layer: u8, lit: Lit| {
+        add_box(&mut mesh.solid, part.min, part.max, layer, lit, |p| base + p);
+    };
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, lit: Lit| {
         add_part(hung.place_on_leaf(min.into(), max.into()), layer, lit);
     };
@@ -1031,6 +1132,7 @@ fn add_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
             add([0.705, y + 0.03, c], [0.755, y + 0.1, d], iron, lit);
         }
     }
+    mesh.solid[leaf..].iter_mut().for_each(|vertex| vertex.tex[1] |= SWINGS);
 }
 
 /// How bright what's seen through a notch is.
@@ -1112,7 +1214,9 @@ mod tests {
         add_block(&mut mesh, &blocks, pos, P, block, buried);
         let mut points = Vec::new();
         for face in mesh.solid.chunks_exact(4) {
-            let corner = |i: usize| (Vec3::from(face[i].pos) - P.as_vec3(), face[i].tex.map(f32::from));
+            let corner = |i: usize| {
+                (Vec3::from(face[i].pos) - P.as_vec3(), [face[i].tex[0], face[i].tex[1] & (SWAYS - 1)].map(f32::from))
+            };
             let [(start, uv), (right, uv_right), (up, uv_up)] = [corner(0), corner(1), corner(3)];
             let pos = |r: f32, u: f32| start + (right - start) * r + (up - start) * u;
             let texel = |i: usize, r: f32, u: f32| uv[i] + (uv_right[i] - uv[i]) * r + (uv_up[i] - uv[i]) * u;

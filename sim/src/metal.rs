@@ -1,8 +1,9 @@
 //! The metals, each better than the one before, and the tools made of them.
 
 use crate::{Block, Item};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Tool {
     Axe,
     Pick,
@@ -62,7 +63,7 @@ impl Tool {
 /// Each metal, the worst first, and what it's called.
 macro_rules! metals {
     ($($(#[$doc:meta])* $metal:ident = $name:literal,)*) => {
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
         pub enum Metal {
             $($(#[$doc])* $metal,)*
         }
@@ -108,6 +109,11 @@ metals! {
 }
 
 impl Metal {
+    /// At how many degrees, if it can be melted yet.
+    pub(crate) fn melts_at(self) -> Option<f32> {
+        (self == Metal::Copper).then_some(1085.0)
+    }
+
     /// The block it's found in. Steel has none, nor nuggets: it's made from iron.
     pub fn ore(self) -> Option<Block> {
         match self {
@@ -171,6 +177,16 @@ impl Item {
     /// How often it can be used before it's worn out, if it's a tool.
     pub(crate) fn tool_lasts(self) -> Option<u32> {
         Some(self.tool()?.lasts() << self.tier())
+    }
+
+    /// The metal that it melts into in a cast, if anything gets hot enough for that.
+    pub fn melts_into(self) -> Option<Metal> {
+        let metal = match self {
+            Item::Nugget(metal) => Some(metal),
+            Item::Block(block) => Metal::ALL.into_iter().find(|m| m.ore() == Some(block)),
+            _ => None,
+        };
+        metal.filter(|m| m.melts_at().is_some())
     }
 
     /// What's left of it when it's worn out.

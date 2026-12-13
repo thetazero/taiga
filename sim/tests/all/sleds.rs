@@ -2,9 +2,10 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::animals::Kind;
 use taiga_sim::food::CRATE_HOLDS;
-use taiga_sim::sleds::CRATES;
-use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
+use taiga_sim::sleds::{CRATES, Loaded, Puller};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Sim, Sled, Vessel};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -114,12 +115,12 @@ fn loaded_sleds_are_easier_than_carrying_but_not_in_summer() {
         let logs = load(&mut sim);
         assert!(logs as f32 * LOG.weight() > 3.8 * CRATE_HOLDS, "{logs}");
         take_rope(&mut sim);
-        assert!(sim.sleds[0].pulled);
+        assert!(sim.sleds[0].pulled.is_some());
         // Away from it.
         (sim.player.yaw, sim.player.pitch) = (std::f32::consts::FRAC_PI_2, 0.0);
         let start = sim.sleds[0].pos;
         let far = walk(&mut sim, Vec2::Y, 4.0);
-        assert!(sim.sleds[0].pulled && sim.sleds[0].pos.distance(start) > 0.3);
+        assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.distance(start) > 0.3);
         (far, logs)
     };
     let carried = |snow, logs| {
@@ -200,7 +201,7 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
         sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
     }
     let sled = &sim.sleds[0];
-    assert!(sled.pulled && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
+    assert!(sled.pulled.is_some() && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
     assert!(sled.pos.z < middle.z as f32);
 }
 
@@ -213,14 +214,18 @@ fn on_ice(day: f64) -> (Sim, IVec3) {
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     sim.world.prepare(p.x, p.z);
-    // Snow is in the way.
+    clear_snow(&mut sim, p);
+    (sim, p)
+}
+
+/// Snow on the ice is in the way.
+fn clear_snow(sim: &mut Sim, p: IVec3) {
     for (x, y, z) in (-4..=4).flat_map(|x| (1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
         let above = p + IVec3::new(x, y, z);
         if sim.world.at(above).is_some_and(Block::is_snow) {
             sim.world.set(above, Block::Air);
         }
     }
-    (sim, p)
 }
 
 #[test]
@@ -256,18 +261,211 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     let sled = &sim.sleds[0];
     assert_eq!(sled.crates, thick.sleds[0].crates, "nothing is lost");
     let top = p.y as f32 + 1.0;
-    assert!(sled.pos.y < top && sled.pos.y > top - 0.5, "it floats: {} of {top}", sled.pos.y);
+    assert!(sled.pos.y < top - 0.5, "it sinks: {} of {top}", sled.pos.y);
 
-    // It comes out where the ice holds it.
+    // It floats once it's unloaded, and comes out where the ice holds it.
     for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
         let at = p + IVec3::new(x, 0, z);
         if sim.world.at(at) == Some(Block::Ice) {
             sim.world.set(at, Block::Planks);
         }
     }
+    sim.sleds[0].crates = Default::default();
+    walk(&mut sim, Vec2::ZERO, 3.0);
+    assert!(sim.sleds[0].pos.y > top - 0.5, "it floats: {} of {top}", sim.sleds[0].pos.y);
+    // Some may have fallen.
+    clear_snow(&mut sim, p);
     take_rope(&mut sim);
-    assert!(sim.sleds[0].pulled);
+    assert!(sim.sleds[0].pulled.is_some());
     (sim.player.yaw, sim.player.pitch) = (std::f32::consts::PI, 0.0);
     walk(&mut sim, Vec2::Y, 2.0);
-    assert!(sim.sleds[0].pulled && sim.sleds[0].pos.y >= top, "{} of {top}", sim.sleds[0].pos.y);
+    assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.y >= top, "{} of {top}", sim.sleds[0].pos.y);
+}
+
+#[test]
+fn sleds_come_out_of_deep_snow() {
+    let (mut sim, middle) = flat(None);
+    place(&mut sim);
+    // As much as falls in days that the player is away.
+    for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (5..=7).map(move |z| (x, y, z)))) {
+        sim.world.set(middle + IVec3::new(x, y, z), Block::Snow);
+    }
+    walk(&mut sim, Vec2::ZERO, 0.5);
+    let y = sim.sleds[0].pos.y;
+    assert!(y > middle.y as f32 + 2.5, "{y} of {}", middle.y);
+}
+
+#[test]
+fn sleds_glide_over_the_edges_of_steps() {
+    let (mut sim, middle) = flat(Some(Block::of_snow(3, true)));
+    for (x, z) in (1..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
+        sim.world.set(middle + IVec3::new(x, 0, z), Block::Air);
+        sim.world.set(middle + IVec3::new(x, -1, z), Block::of_snow(3, true));
+    }
+    place(&mut sim);
+    load(&mut sim);
+    take_rope(&mut sim);
+    let glides = sim.slows();
+    // Its middle is over the edge.
+    sim.sleds[0].pos.x = middle.x as f32 + 1.2;
+    walk(&mut sim, Vec2::ZERO, 0.1);
+    assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
+    assert!(sim.slows() < glides + 0.01, "{} and {glides}", sim.slows());
+}
+
+#[test]
+fn they_float_without_bobbing() {
+    let (mut sim, middle) = flat(None);
+    sim.flows = false;
+    for (x, z) in (-12..=12).flat_map(|x| (-20..=0).map(move |z| (x, z))) {
+        sim.world.set(middle + IVec3::new(x, -1, z), Block::Water);
+        // Shallow to one side, and deep to the other.
+        if x > 0 {
+            (2..=3).for_each(|y| sim.world.set(middle + IVec3::new(x, -y, z), Block::Water));
+        }
+    }
+    for x in [-6.5, 6.5] {
+        sim.sleds.push(Sled::at(middle.as_vec3() + Vec3::new(x, 0.0, -8.5), 0.0));
+    }
+    walk(&mut sim, Vec2::ZERO, 4.0);
+    let start: Vec<_> = sim.sleds.iter().map(|s| s.pos).collect();
+    for _ in 0..60 {
+        sim.tick(&Input::default());
+        for (sled, start) in sim.sleds.iter().zip(&start) {
+            assert!(sled.pos.distance(*start) < 0.005, "from {start} to {}", sled.pos);
+            let deep = middle.y as f32 - 0.125 - sled.pos.y;
+            assert!((0.03..0.1).contains(&deep), "{deep}");
+        }
+    }
+}
+
+#[test]
+fn loaded_ones_sink_and_come_up_when_emptied() {
+    let (mut sim, middle) = flat(None);
+    sim.flows = false;
+    for (x, y, z) in (-12..=12).flat_map(|x| (1..=3).flat_map(move |y| (-20..=0).map(move |z| (x, -y, z)))) {
+        sim.world.set(middle + IVec3::new(x, y, z), Block::Water);
+    }
+    place(&mut sim);
+    load(&mut sim);
+    let full = std::mem::take(&mut sim.sleds[0].crates);
+    let sled = |x: f32, crates| {
+        let mut sled = Sled::at(middle.as_vec3() + Vec3::new(x, 0.0, -8.5), 0.0);
+        sled.crates = crates;
+        sled
+    };
+    let just_crates = std::array::from_fn(|_| Some(Loaded::default()));
+    let one_full = [full[0].clone(), None, None, None];
+    sim.sleds = vec![sled(-6.5, Default::default()), sled(-2.5, just_crates), sled(2.5, one_full), sled(6.5, full)];
+    walk(&mut sim, Vec2::ZERO, 6.0);
+    let depth = |sim: &Sim, i: usize| middle.y as f32 - sim.sleds[i].pos.y;
+    for i in 0..4 {
+        let deep = depth(&sim, i);
+        assert!(if i < 2 { deep < 0.3 } else { deep > 2.9 }, "sled {i} is {deep} deep");
+    }
+    sim.sleds[3].crates = Default::default();
+    walk(&mut sim, Vec2::ZERO, 4.0);
+    assert!(depth(&sim, 3) < 0.3, "{}", depth(&sim, 3));
+}
+
+/// How far a sled with four crates of logs gets in this many seconds: with the player, or a tame deer that they lead.
+fn hauled(snow: Option<Block>, by_deer: bool, seconds: f32) -> f32 {
+    let (mut sim, middle) = flat(snow);
+    place(&mut sim);
+    load(&mut sim);
+    take_rope(&mut sim);
+    if by_deer {
+        harness(&mut sim);
+        sim.inventory.add(Item::Fiber, 1);
+        hold(&mut sim, Some(Item::Fiber));
+    }
+    // Along z, where it's open the farthest.
+    sim.player.pos = sim.sleds[0].pos - Vec3::Z * 2.0;
+    let start = sim.sleds[0].pos;
+    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    for _ in 0..(seconds * 60.0) as u32 {
+        // Not out of its sight, nor off the open ground.
+        let waits = by_deer && sim.player.pos.distance(sim.animals.all[0].pos) > 6.0;
+        let ahead = sim.player.pos.z > middle.z as f32 - 18.0 && !waits;
+        walk(&mut sim, if ahead { Vec2::Y } else { Vec2::ZERO }, 0.017);
+    }
+    assert!(sim.sleds[0].pulled.is_some());
+    (sim.sleds[0].pos - start).with_y(0.0).length()
+}
+
+/// Tie the sled that the player pulls to a tame deer, which is put next to it.
+fn harness(sim: &mut Sim) {
+    let mut deer = Animal::at(Kind::Deer, sim.sleds[0].pos + Vec3::X * 2.0);
+    (deer.life.tame, deer.food) = (true, 1.0);
+    sim.animals.all = vec![deer];
+    sim.inventory.add(Item::Stick, 1);
+    hold(sim, Some(Item::Stick));
+    press_deer(sim);
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))), "{:?}", sim.sleds[0].pulled);
+}
+
+fn press_deer(sim: &mut Sim) {
+    let deer = sim.animals.all[0].pos;
+    sim.player.pos = deer + Vec3::Z * 1.8;
+    look_at(sim, deer + Vec3::Y * 0.9);
+    press(sim);
+}
+
+#[test]
+fn deer_haul_faster_than_players() {
+    for snow in [Some(Block::of_snow(3, true)), Some(Block::of_snow(3, false)), None] {
+        let [alone, with_deer] = [false, true].map(|by_deer| hauled(snow, by_deer, 5.0));
+        let times = if snow.is_some() { 1.1 } else { 2.5 };
+        assert!(with_deer > times * alone, "{with_deer} and {alone} on {snow:?}");
+    }
+}
+
+#[test]
+fn a_deer_waits_with_its_sled_until_the_rope_is_taken_back() {
+    let (mut sim, _) = flat(Some(Block::of_snow(3, true)));
+    place(&mut sim);
+    take_rope(&mut sim);
+    harness(&mut sim);
+    let before = sim.sleds[0].pos;
+    walk(&mut sim, Vec2::ZERO, 10.0);
+    assert!(sim.sleds[0].pos.distance(before) < 0.5);
+    // It's still in harness after loading.
+    let mut sim = common::load(&sim.save().reread().unwrap(), 4).unwrap();
+    walk(&mut sim, Vec2::ZERO, 0.5);
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
+    press_deer(&mut sim);
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Player(_))));
+    press_deer(&mut sim);
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
+    sim.animals.all[0].health = 0.0;
+    walk(&mut sim, Vec2::ZERO, 0.1);
+    assert_eq!(sim.sleds[0].pulled, None);
+}
+
+#[test]
+fn deer_are_milked_in_harness() {
+    let (mut sim, _) = flat(None);
+    place(&mut sim);
+    take_rope(&mut sim);
+    harness(&mut sim);
+    sim.animals.all[0].life.milk = 1.0;
+    sim.inventory.add(Item::Empty(Vessel::Pot), 1);
+    hold(&mut sim, Some(Item::Empty(Vessel::Pot)));
+    press_deer(&mut sim);
+    assert!(sim.inventory.slots().iter().flatten().any(|s| s.0 == Item::Milk(Vessel::Pot)));
+    assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
+}
+
+#[test]
+fn only_tame_grown_deer_are_harnessed() {
+    for (kind, tame, age) in [(Kind::Deer, false, 1000.0), (Kind::Deer, true, 1.0), (Kind::Goose, true, 1000.0)] {
+        let (mut sim, _) = flat(None);
+        place(&mut sim);
+        take_rope(&mut sim);
+        let mut animal = Animal::at(kind, sim.sleds[0].pos + Vec3::X * 2.0);
+        (animal.life.tame, animal.life.age) = (tame, age);
+        sim.animals.all = vec![animal];
+        press_deer(&mut sim);
+        assert!(!matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))), "{kind:?}, tame: {tame}, {age} days old");
+    }
 }

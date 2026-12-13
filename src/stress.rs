@@ -4,15 +4,16 @@ use crate::mesh::{self, Vertex};
 use glam::{IVec3, Vec3};
 use taiga_sim::chunk::{ChunkPos, HEIGHT, SIZE};
 use taiga_sim::hash::{HashMap, HashSet};
+use taiga_sim::news::{Answer, Question};
 use taiga_sim::structure::REACH;
 use taiga_sim::{Block, Sim};
 
 /// How many chunks around the player it sees, along x and z. Past them, nothing shows any. The shader knows this too.
 const CHUNKS: i32 = 8;
-/// Every other frame, how many until what's about to be placed is looked at again, though nothing seems to have changed.
-const GHOST_FRAMES: u32 = 10;
-/// Frames between looking at a chunk again.
-const TURN_FRAMES: usize = 3;
+/// Every other time, how many until what's about to be placed is looked at again, though nothing seems to have changed.
+const GHOST_TIMES: u32 = 5;
+/// How many times it asks until it does so about a chunk that didn't change.
+const TURN_TIMES: usize = 2;
 
 #[derive(Default)]
 pub struct Stress {
@@ -29,7 +30,8 @@ pub struct Stress {
     /// Something changed in or near these.
     stale: HashSet<ChunkPos>,
     log_seen: usize,
-    frame: usize,
+    /// How many times it has asked.
+    times: usize,
 }
 
 fn place(pos: ChunkPos) -> (i32, i32) {
@@ -37,8 +39,8 @@ fn place(pos: ChunkPos) -> (i32, i32) {
 }
 
 impl Stress {
-    /// Catch up with the simulation.
-    pub fn update(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture, sim: &Sim) {
+    /// Returns what to ask to catch up with the simulation.
+    pub fn ask(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture, sim: &Sim) -> Option<Question> {
         let log = sim.world.log();
         if !self.on {
             // It's all out of date when it's next turned on.
@@ -49,7 +51,7 @@ impl Stress {
             self.ghost.clear();
             self.ghost_of = Default::default();
             self.log_seen = log.len();
-            return;
+            return None;
         }
         for change in &log[self.log_seen.min(log.len())..] {
             for (dx, dz) in [(-REACH, -REACH), (-REACH, REACH), (REACH, -REACH), (REACH, REACH)] {
@@ -73,50 +75,64 @@ impl Stress {
         });
         self.stale.retain(|pos| near.contains(pos));
 
-        // It's slow, so only one thing a frame.
-        self.frame += 1;
-        if self.frame.is_multiple_of(2) && self.update_ghost(sim) {
-            return;
+        // It's slow, so only one thing at a time.
+        self.times += 1;
+        if self.times.is_multiple_of(2) && self.is_ghost_outdated(sim) {
+            return Some(Question::StressOfPlacing);
         }
         // Any that changed, or else any that's missing, or else the next in turn, as snow isn't in the log.
         let changed = near.iter().find(|pos| self.stale.contains(pos));
         let missing = || near.iter().find(|&&pos| !self.held.contains_key(&place(pos)));
-        let turn = || near.get(self.frame / TURN_FRAMES % near.len().max(1));
-        let is_turn = self.frame.is_multiple_of(TURN_FRAMES);
-        if let Some(&pos) = changed.or_else(missing).or_else(|| turn().filter(|_| is_turn)) {
-            self.stale.remove(&pos);
-            write(queue, texture, place(pos), &sim.world.stresses(pos));
-            self.held.insert(place(pos), pos);
+        let turn = || near.get(self.times / TURN_TIMES % near.len().max(1));
+        let is_turn = self.times.is_multiple_of(TURN_TIMES);
+        let pos = *changed.or_else(missing).or_else(|| turn().filter(|_| is_turn))?;
+        self.stale.remove(&pos);
+        Some(Question::Stress(pos))
+    }
+
+    pub fn learn(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture, answer: &Answer) {
+        match answer {
+            Answer::Stress(pos, stresses) if self.on => {
+                write(queue, texture, place(*pos), stresses);
+                self.held.insert(place(*pos), *pos);
+            }
+            Answer::StressOfPlacing(blocks, stress) if self.on => self.ghost = ghost(blocks, byte(*stress)),
+            _ => {}
         }
     }
 
-    /// Returns whether that took a while.
-    fn update_ghost(&mut self, sim: &Sim) -> bool {
+    /// Whether something else is about to be placed, or there's nothing to be seen anymore.
+    fn is_ghost_outdated(&mut self, sim: &Sim) -> bool {
         let of = (sim.placing(), sim.world.log().len());
         self.ghost_age += 1;
-        if of == self.ghost_of && self.ghost_age < GHOST_FRAMES {
+        if of == self.ghost_of && self.ghost_age < GHOST_TIMES {
             return false;
         }
         self.ghost_age = 0;
-        self.ghost.clear();
-        if let Some(&(first, _)) = of.0.first() {
-            let stress = byte(sim.world.stress_with(&of.0));
-            let blocks: Vec<_> = of.0.iter().map(|&(p, block)| (p - first, block)).collect();
-            self.ghost = mesh::alone(&blocks);
-            let middle = Vec3::splat(0.5);
-            for vertex in &mut self.ghost {
-                // Not quite as big as its cell, so that its sides don't flicker against others.
-                let pos = middle + (Vec3::from(vertex.pos) - middle) * 0.98;
-                vertex.pos = (first.as_vec3() + pos).to_array();
-                vertex.level[3] = stress;
-            }
-        }
         self.ghost_of = of;
-        !self.ghost.is_empty()
+        if self.ghost_of.0.is_empty() {
+            self.ghost.clear();
+        }
+        !self.ghost_of.0.is_empty()
     }
 
     /// How many times to update it until all of it is there.
     pub const UPDATES: i32 = 2 * CHUNKS * CHUNKS;
+}
+
+/// What's about to be placed, all of it with this stress.
+fn ghost(blocks: &[(IVec3, Block)], stress: u8) -> Vec<Vertex> {
+    let Some(&(first, _)) = blocks.first() else { return Vec::new() };
+    let blocks: Vec<_> = blocks.iter().map(|&(p, block)| (p - first, block)).collect();
+    let mut ghost = mesh::alone(&blocks);
+    let middle = Vec3::splat(0.5);
+    for vertex in &mut ghost {
+        // Not quite as big as its cell, so that its sides don't flicker against others.
+        let pos = middle + (Vec3::from(vertex.pos) - middle) * 0.98;
+        vertex.pos = (first.as_vec3() + pos).to_array();
+        vertex.level[3] = stress;
+    }
+    ghost
 }
 
 fn byte(stress: f32) -> u8 {

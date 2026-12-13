@@ -6,6 +6,7 @@
 use crate::animals::{Animal, Kind};
 use crate::ecology::Roamer;
 use crate::raptors;
+use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Sim, TICK, World};
@@ -146,11 +147,11 @@ impl World {
         let ground = self.ground(x, z)?;
         let p = IVec3::new(x, ground + 1, z);
         let on_ground = || free(p) && free(p + IVec3::Y) && self.is(p - IVec3::Y, Block::is_soft_ground);
-        let in_tree = |p: IVec3| self.is(p, |b| b.is_leaves() || b.is_log()) && !self.is_placed(p);
+        let in_tree = |p: IVec3| self.is(p, |b| b.is_leaves() || b.is_log());
         match site {
             Site::Ground => {
                 // Hidden beside something.
-                let hides = |b: Block| b.is_log() || matches!(b, Block::Shrub | Block::BerryBush | Block::BareBush);
+                let hides = |b: Block| b.is_log() || b.is_bush() || b == Block::Shrub;
                 (on_ground() && SIDES.iter().any(|&side| self.is(p + side, hides))).then_some(p)
             }
             Site::Shore => {
@@ -185,10 +186,12 @@ impl Sim {
         let site = nest.kind.nests()?;
         let (x, z) = (nest.pos.x.floor() as i32, nest.pos.y.floor() as i32);
         self.world.chunk(ChunkPos::of_block(x, z))?;
-        let (world, random, player) = (&self.world, &mut self.animals.random, self.player.pos);
+        let players = self.positions();
+        let (world, random) = (&self.world, &mut self.animals.random);
         let fits = |p: &IVec3| {
             let at = middle(*p);
-            at.distance(player) > SHUNS_PLAYER && others.iter().all(|o| middle(*o).distance(at) > APART)
+            players.iter().all(|p| at.distance(*p) > SHUNS_PLAYER)
+                && others.iter().all(|o| middle(*o).distance(at) > APART)
         };
         if site == Site::Treetop {
             let mut trees = world.trees_around(x, z, LOOKS as i32);
@@ -205,7 +208,7 @@ impl Sim {
         })
     }
 
-    /// See to all nests, and which birds near the player have one.
+    /// See to all nests, and which birds near players have one.
     pub(crate) fn tick_nests(&mut self) {
         if !self.ticks.is_multiple_of(TICKS) {
             return;
@@ -256,7 +259,7 @@ impl Sim {
         }
         // If its mother is seen, she does it.
         let mother = self.animals.all.iter().find(|a| a.life.id == nest.mother && !a.is_dead());
-        let done = mother.is_none_or(|m| m.pos.distance(middle(p)) < IN);
+        let done = mother.is_none_or(|m| m.life.tame || m.pos.distance(middle(p)) < IN);
         nest.built |= done;
         if !nest.built {
             return true;
@@ -269,14 +272,17 @@ impl Sim {
         true
     }
 
-    /// Take the eggs out of a nest, which stays. Returns how many.
-    pub(crate) fn take_eggs(&mut self, p: IVec3) -> u32 {
-        let Some(eggs) = self.world.at(p).and_then(Block::eggs) else { return 0 };
+    /// Take the eggs out of a nest, which stays. Returns how many, and how many feathers were around them: geese pluck
+    /// some to keep each warm.
+    pub(crate) fn take_eggs(&mut self, p: IVec3) -> (u32, u32) {
+        let Some(eggs) = self.world.at(p).and_then(Block::eggs) else { return (0, 0) };
+        let mut feathers = 0;
         if let Some(nest) = self.animals.ecology.nests.iter_mut().find(|n| n.place == Some(p)) {
+            feathers = if nest.kind == Kind::Goose { eggs.into() } else { 0 };
             nest.eggs.clear();
         }
         self.world.show_nest(p, Some(0));
-        eggs.into()
+        (eggs.into(), feathers)
     }
 
     /// See to a bird's nest. Returns whether it's busy with that.
@@ -304,12 +310,11 @@ impl Sim {
         let random = &mut self.animals.random;
         bird.until_nest = random.between(RETURNS.0, RETURNS.1);
         let sits = random.between(SITS.0, SITS.1);
-        self.fly_to(bird, at, sits, false);
-        true
+        self.fly_to(bird, at, sits, false)
     }
 
     /// A chick sits in its nest, or is on the ground.
-    pub(crate) fn tick_chick(&mut self, chick: &mut Animal, noise: f32, wolves: &[Vec3]) {
+    pub(crate) fn tick_chick(&mut self, chick: &mut Animal, threats: &[Creature]) {
         let nest = chick.nest.filter(|p| self.world.is(*p, Block::is_nest) && middle(*p).distance(chick.pos) < IN);
         if chick.kind.chicks_stay() && nest.is_some() {
             chick.nestle();
@@ -317,7 +322,7 @@ impl Sim {
             return;
         }
         chick.flight = None;
-        self.tick_prey(chick, noise, wolves);
+        self.tick_prey(chick, threats);
     }
 
     /// Where a chick is in its nest, if that's loaded.

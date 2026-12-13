@@ -2,15 +2,11 @@
 
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
+use taiga_sim::climate::CLOUDS;
 use taiga_sim::noise::{hash01, noise, smoothstep};
+use taiga_sim::sun::{direction, turned};
 use taiga_sim::{DAY, climate};
 
-/// How far north this is, and how far north of the equator the sun is in summer, or south in winter, in degrees.
-/// In winter, it's never higher than 17 degrees, and up from about 8:30 to 17:30; in summer, 39, and 5:30 to 20:30.
-const LATITUDE: f32 = 62.0;
-const TILT: f32 = 11.4;
-/// When the sun is highest.
-const NOON: f64 = 13.0 / 24.0;
 /// Days from one full moon to the next. There's one as the first day starts, and one in the middle of winter.
 const MONTH: f64 = 8.0;
 /// How much of the moon's light clouds keep out.
@@ -64,8 +60,7 @@ pub struct Sky {
 impl Sky {
     /// `clouds` is how overcast it is, 0 to 1.
     pub fn at(seed: u32, time: f64, clouds: f32) -> Self {
-        let turn = ((time / DAY - NOON).rem_euclid(1.0)) as f32 * TAU;
-        let tilt = TILT.to_radians() * (1.0 - 2.0 * climate::winteriness(time));
+        let (turn, tilt) = turned(time);
         // How far behind the sun the moon is: half of a turn when it's full. It's then as high as the sun is in the
         // opposite season.
         let behind = ((time / DAY / MONTH + 0.5).rem_euclid(1.0)) as f32 * TAU;
@@ -113,18 +108,9 @@ fn aurora(seed: u32, time: f64) -> f32 {
     AURORA_FAINT + (1.0 - AURORA_FAINT) * smoothstep(-0.4, 0.3, change)
 }
 
-/// The axis that the sky turns around.
-pub fn pole() -> Vec3 {
-    let (up, south) = LATITUDE.to_radians().sin_cos();
-    Vec3::new(0.0, up, -south)
-}
-
-/// Where something is that's this far past its highest, and this far north of the equator, in radians.
-fn direction(turn: f32, north: f32) -> Vec3 {
-    let pole = pole();
-    let south = Vec3::new(0.0, -pole.z, pole.y);
-    let around = south * turn.cos() - Vec3::X * turn.sin();
-    around * north.cos() + pole * north.sin()
+/// How much the weather is seen at a height, 0 to 1. Over the clouds, there's none.
+pub fn under_clouds(y: f32) -> f32 {
+    1.0 - smoothstep(CLOUDS.start, CLOUDS.end, y)
 }
 
 #[cfg(test)]

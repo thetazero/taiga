@@ -13,7 +13,7 @@ use crate::land::Land;
 use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Stretch, Tier};
 use crate::terrain::Terrain;
-use crate::{Block, Sim, World};
+use crate::{Berry, Block, Save, Sim, World};
 use glam::{IVec2, IVec3, Vec2};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -71,9 +71,8 @@ pub fn sim(seed: u32, load_radius: i32) -> Sim {
 }
 
 /// Load a save of a world on such land.
-pub fn load(save: &str, load_radius: i32) -> Result<Sim, String> {
-    let seed = save.lines().find_map(|l| l.strip_prefix("seed ")?.parse().ok()).ok_or("no seed")?;
-    let mut sim = Sim::load_on(save, load_radius, Some(land(seed)))?;
+pub fn load(save: &Save, load_radius: i32) -> Result<Sim, String> {
+    let mut sim = Sim::load_on(&save.reread()?, load_radius, Some(land(save.state.seed)))?;
     sim.world.waits = true;
     Ok(sim)
 }
@@ -321,7 +320,7 @@ impl Terrain for Made {
         let on_shore = (0..=2).contains(&(y - self.level(x, z)));
         match ground {
             _ if y < self.level(x, z) => None,
-            _ if chance < self.berries(x, z, ground) => Some(Block::BerryBush),
+            _ if chance < self.berries(x, z, ground) => Berry::on(ground).map(|b| b.bush(true)),
             _ if wooded && (0.06..0.07).contains(&chance) => Some(Block::Mushroom),
             Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::Mud if chance > 0.985 => {

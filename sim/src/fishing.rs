@@ -2,11 +2,14 @@
 
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
+use crate::chests::CHEST_HOLDS;
 use crate::food::Batch;
-use crate::item::{Item, OFF_HAND, SLOTS};
+use crate::item::{CHEST_FROM, Inventory, Item, ON_CURSOR};
+use crate::players::PlayerId;
 use crate::species::Food;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How fast the float is cast, how fast it falls, in blocks per second and per second squared, and how much of the former
 /// is upward, so that up close it lands where one looks.
@@ -39,6 +42,7 @@ const FEEDS: f32 = 0.1;
 const PULL: f32 = 0.45;
 
 /// The line of a rod that's been cast, with a float on it.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     /// Where the float is.
     pub pos: Vec3,
@@ -58,7 +62,7 @@ pub struct Line {
 
 impl Item {
     pub fn is_bait(self) -> bool {
-        matches!(self, Item::Berries | Item::DriedBerries | Item::Meat(..))
+        matches!(self, Item::Berries(_) | Item::DriedBerries(_) | Item::Meat(..))
     }
 }
 
@@ -74,7 +78,6 @@ impl Sound {
     /// How far off it scares fish, in blocks.
     pub(crate) fn scares_fish(self) -> f32 {
         match self {
-            Sound::TreeFalls => 20.0,
             Sound::Break(_) | Sound::Land(_) => 10.0,
             Sound::Dig(_) | Sound::Place(_) | Sound::Door => 8.0,
             // Cast right at it.
@@ -89,6 +92,11 @@ impl Line {
         self.previous_pos = self.pos;
     }
 
+    pub(crate) fn shift(&mut self, by: Vec3) {
+        (self.pos, self.previous_pos) = (self.pos + by, self.previous_pos + by);
+        self.pulled.iter_mut().for_each(|p| p.0 += by);
+    }
+
     /// Where the bait is, if it's in water.
     fn bait(&self, world: &World) -> Option<(Item, Vec3)> {
         let (item, _) = self.on.filter(|_| self.floats && self.pulled.is_none())?;
@@ -99,15 +107,15 @@ impl Line {
         Some((item, self.pos.with_y(y)))
     }
 
-    /// Have a fish that isn't scared go for the bait, or bite. Returns which way it swims then.
-    pub(crate) fn tempt(&mut self, world: &World, fish: &mut Animal, middle: Vec3) -> Option<Vec3> {
+    /// Have a fish that isn't scared go for this bait, or bite. Returns which way it swims then.
+    fn tempt(&mut self, world: &World, who: PlayerId, fish: &mut Animal, middle: Vec3) -> Option<Vec3> {
         // Those too small to have any meat leave it alone.
         let big = fish.gives()[0].1 > 0;
         let (_, at) = self.bait(world).filter(|(item, _)| big && fish.kind.takes(*item))?;
         let to = at - middle;
         // A current may carry the bait along.
         let drift = (self.pos - self.previous_pos).with_y(0.0) / TICK;
-        if fish.bites {
+        if fish.bites.is_some() {
             return Some(to * 3.0 + drift);
         }
         let ahead = Vec3::new(fish.yaw.sin(), 0.0, -fish.yaw.cos());
@@ -116,7 +124,7 @@ impl Line {
             return None;
         }
         if to.length() < BITES.max(fish.size().0 * BITES_OF_WIDTH) {
-            fish.bites = true;
+            fish.bites = Some(who);
             self.bitten = Some(0.0);
         }
         Some((to * 3.0).clamp_length_max(COMES) + drift)
@@ -169,12 +177,133 @@ impl Line {
     }
 }
 
+/// Bait on fishing rods.
+impl Inventory {
+    /// What's on the rod in a slot, if there's one, which can be in the open chest.
+    pub fn bait(&self, slot: usize) -> Option<(Item, Batch)> {
+        match slot.checked_sub(CHEST_FROM) {
+            Some(i) => self.chest()?.bait[i],
+            None => self.bait[slot],
+        }
+    }
+
+    pub(crate) fn set_bait(&mut self, slot: usize, bait: Option<(Item, Batch)>) {
+        match (slot.checked_sub(CHEST_FROM), &mut self.chest) {
+            (None, _) => self.bait[slot] = bait,
+            (Some(i), Some(chest)) => chest.bait[i] = bait,
+            (Some(_), None) => {}
+        }
+    }
+
+    pub(crate) fn take_bait(&mut self, slot: usize) -> Option<(Item, Batch)> {
+        let bait = self.bait(slot);
+        self.set_bait(slot, None);
+        bait
+    }
+
+    pub(crate) fn take_all_bait(&mut self) -> Vec<(Item, Batch)> {
+        self.bait.iter_mut().filter_map(Option::take).collect()
+    }
+
+    pub(crate) fn bait_weight(&self, slot: usize) -> f32 {
+        self.bait(slot).map_or(0.0, |(item, batch)| item.weight() * batch.count as f32)
+    }
+
+    /// The weight that still fits in the open chest.
+    pub(crate) fn weight_left_in_chest(&self) -> f32 {
+        // Not too little for rounding.
+        self.chest().map_or(0.0, |chest| CHEST_HOLDS - chest.weight() + 0.001)
+    }
+
+    /// One of the bait on the rod in a slot.
+    fn take_one_bait(&mut self, slot: usize) -> Option<(Item, Batch)> {
+        let (item, batch) = self.bait(slot)?;
+        self.set_bait(slot, (batch.count > 1).then_some((item, Batch { count: batch.count - 1, ..batch })));
+        Some((item, Batch { count: 1, ..batch }))
+    }
+
+    /// Put bait that the cursor holds on the rod in a slot, or only one of it. It's exchanged for all of another kind that's
+    /// on it. Returns whether it's bait, and a rod.
+    pub(crate) fn put_bait(&mut self, slot: usize, one: bool) -> bool {
+        let Some((item, held)) = self.on_cursor().filter(|s| s.0.is_bait()) else { return false };
+        if self.at(slot).is_none_or(|s| s.0 != Item::FishingRod) {
+            return false;
+        }
+        let before = self.bait(slot);
+        let other = before.filter(|b| b.0 != item);
+        let mut count = if one && other.is_none() { 1 } else { held };
+        if slot >= CHEST_FROM {
+            let freed = if other.is_some() { self.bait_weight(slot) } else { 0.0 };
+            let room = ((self.weight_left_in_chest() + freed) / item.weight()).max(0.0) as u32;
+            if other.is_some() && count > room {
+                return true;
+            }
+            count = count.min(room);
+        }
+        let Some((_, batches, _)) = self.take_from(ON_CURSOR, count) else { return true };
+        let mut on = before.filter(|b| b.0 == item);
+        for batch in batches {
+            match &mut on {
+                Some((_, all)) => all.merge(batch),
+                None => on = Some((item, batch)),
+            }
+        }
+        self.set_bait(slot, on);
+        if let Some((item, batch)) = other {
+            self.add_to(ON_CURSOR, item, vec![batch], 0);
+        }
+        true
+    }
+
+    /// Take the bait off the rod in a slot, on the empty cursor. Returns whether there was any.
+    pub(crate) fn lift_bait(&mut self, slot: usize) -> bool {
+        let bait = self.take_bait(slot);
+        if let Some((item, batch)) = bait {
+            self.add_to(ON_CURSOR, item, vec![batch], 0);
+        }
+        bait.is_some()
+    }
+
+    /// Have what's on a line: bait goes on the rod it's from, if that has no other.
+    pub(crate) fn take_off_line(&mut self, line: &Line) {
+        let Some((item, batch)) = line.on else { return };
+        let rod = self.in_use(Item::FishingRod).filter(|_| !line.caught);
+        match rod.map(|rod| &mut self.bait[rod]) {
+            Some(bait @ None) => *bait = Some((item, batch)),
+            Some(Some((other, all))) if *other == item => all.merge(batch),
+            _ => self.add_food(item, batch),
+        }
+    }
+
+    /// Have what was on rods that are gone.
+    pub(crate) fn keep_bait(&mut self) {
+        for i in 0..self.bait.len() {
+            if self.at(i).is_none_or(|s| s.0 != Item::FishingRod)
+                && let Some((item, batch)) = self.bait[i].take()
+            {
+                self.add_food(item, batch);
+            }
+        }
+    }
+
+    /// Let it go bad for a while. Then it comes off.
+    pub(crate) fn spoil_bait(&mut self, temperature: f32, dt: f32) {
+        for i in 0..self.bait.len() {
+            let Some((item, batch)) = &mut self.bait[i] else { continue };
+            batch.spoil(*item, temperature, dt);
+            let count = batch.count;
+            if batch.rot >= 1.0 {
+                self.bait[i] = None;
+                self.add(Item::Rotten, count);
+            }
+        }
+    }
+}
+
 impl Sim {
-    /// Cast the rod that's in hand, with the bait that's in the other hand, or else the first there is.
+    /// Cast the rod that's in hand, with one of the bait on it, if there's any.
     pub(crate) fn cast(&mut self) {
-        let slots = std::iter::once(OFF_HAND).chain(0..SLOTS).filter_map(|i| self.inventory.slots()[i]);
-        let bait = slots.map(|s| s.0).find(|item| item.is_bait());
-        let on = bait.and_then(|item| Some((item, self.inventory.take_food(item, 1).first().copied()?)));
+        let on = self.inventory.take_one_bait(self.inventory.selected());
         let (eye, look) = (self.player.eye(1.0), self.player.look_direction());
         self.line = Some(Line {
             pos: eye,
@@ -190,13 +319,18 @@ impl Sim {
         self.make_noise(Sound::Throw, eye);
     }
 
+    /// Have a fish that isn't scared go for the player's bait, or bite. Returns which way it swims then.
+    pub(crate) fn tempt(&mut self, fish: &mut Animal, middle: Vec3) -> Option<Vec3> {
+        self.line.as_mut()?.tempt(&self.world, self.id, fish, middle)
+    }
+
     /// Pull out the line, with the fish that's biting, if one is.
     pub(crate) fn pull_line(&mut self) {
         let Some(line) = self.line.as_mut().filter(|line| line.pulled.is_none()) else { return };
         line.pulled = Some((line.pos, 0.0));
         let (at, floats) = (line.pos, line.floats);
         if line.bitten.take().is_some()
-            && let Some(i) = self.animals.all.iter().position(|a| a.bites && !a.is_dead())
+            && let Some(i) = self.animals.all.iter().position(|a| a.bites == Some(self.id) && !a.is_dead())
         {
             let fish = self.animals.all.remove(i);
             let [(item, count), ..] = fish.gives();
@@ -209,14 +343,12 @@ impl Sim {
         }
     }
 
-    /// Have the line back, with what's on it.
+    /// Have the line back, with what's on it. Bait goes back on the rod.
     pub(crate) fn take_in_line(&mut self) {
         let Some(line) = self.line.take() else { return };
-        if let Some((item, batch)) = line.on {
-            self.inventory.add_food(item, batch);
-        }
+        self.inventory.take_off_line(&line);
         if line.caught {
-            self.inventory.wear(Item::FishingRod, 1);
+            self.wear_tool(Item::FishingRod, 1);
         }
     }
 
@@ -241,7 +373,7 @@ impl Sim {
         let fell_in = line.step(&self.world, eye);
         let at = line.pos;
         // It may have let go, or been speared.
-        let biter = self.animals.all.iter_mut().find(|a| a.bites && !a.is_dead());
+        let biter = self.animals.all.iter_mut().find(|a| a.bites == Some(self.id) && !a.is_dead());
         if biter.is_none() || !line.floats {
             line.bitten = None;
         }

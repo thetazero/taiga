@@ -53,8 +53,8 @@ impl Cell {
     fn of(block: Block) -> Self {
         match block {
             Block::Window => Cell::Window,
-            Block::Slab => Cell::Slab,
-            Block::TopSlab => Cell::TopSlab,
+            _ if block.is_low_slab() => Cell::Slab,
+            _ if block.is_top_slab() => Cell::TopSlab,
             _ if block.is_leaves() => Cell::Leaves,
             _ if block.is_stairs() => Cell::Stairs,
             _ if block.blocks_light() => Cell::Opaque,
@@ -369,6 +369,7 @@ mod tests {
         };
         assert!(inside(Block::Window) > 0.4);
         assert!(inside(Block::Window) < inside(Block::Air));
+        assert_eq!(inside(Block::Glass), inside(Block::Air));
 
         let lit = light(|c| {
             room(c, Block::Planks);

@@ -68,6 +68,73 @@ fn every_block_is_near_the_start() {
     assert!(missing.is_empty(), "missing {missing:?}");
 }
 
+/// Mountains are as high as they grow, and there's room to build on them.
+#[test]
+fn mountains_are_not_cut_off() {
+    for seed in 0..4 {
+        let all = (-500..500).flat_map(|x| (-500..500).map(move |z| (x * 32, z * 32)));
+        let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
+        let highest = heights.fold(0.0, f32::max);
+        assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
+    }
+}
+
+/// The highest places in the middle of a world, each on a mountain of its own.
+fn tops(seed: u32) -> Vec<(i32, i32)> {
+    let all = (-300..300).flat_map(|x| (-300..300).map(move |z| (x * 10, z * 10)));
+    let mut high: Vec<_> = all.map(|(x, z)| (ground(seed, x, z), x, z)).filter(|&(y, ..)| y > 200).collect();
+    high.sort_by_key(|&(y, ..)| -y);
+    let mut tops: Vec<(i32, i32)> = vec![];
+    for (_, x, z) in high {
+        if tops.len() < 10 && tops.iter().all(|t| (t.0 - x).abs().max((t.1 - z).abs()) > 250) {
+            tops.push((x, z));
+        }
+    }
+    tops
+}
+
+/// There's room to stand and build on top of mountains, and cliffs on the way there.
+#[test]
+fn mountains_have_tops_and_cliffs() {
+    for seed in 0..4 {
+        let tops = tops(seed);
+        assert!(tops.len() >= 5, "seed {seed}: {tops:?}");
+        for (x, z) in tops {
+            let around = |far: i32| (-far..=far).flat_map(move |a| (-far..=far).map(move |b| (x + a, z + b)));
+            let y = ground(seed, x, z);
+            let room = around(6).filter(|&(a, b)| (ground(seed, a, b) - y).abs() <= 3).count();
+            let cliffs = around(60).filter(|&(a, b)| (ground(seed, a, b) - ground(seed, a + 1, b)).abs() >= 8).count();
+            assert!(room >= 25, "seed {seed}: only {room} of 169 blocks around {x} {y} {z} are about as high");
+            assert!(cliffs >= 20, "seed {seed}: there are hardly any cliffs around {x} {y} {z}: {cliffs}");
+        }
+    }
+}
+
+/// Some mountains have bridges of rock, which hold, also with as much snow as there ever is.
+#[test]
+fn bridges_hold() {
+    for seed in 0..3 {
+        let all = (-300..300).flat_map(|x| (-300..300).map(move |z| (x * 5, z * 5)));
+        let mut bridges: Vec<(i32, i32)> = vec![];
+        for (x, z) in all.filter(|&(x, z)| generate::under_bridge(seed, x, z).is_some()) {
+            if bridges.iter().all(|b| (b.0 - x).abs().max((b.1 - z).abs()) > 40) {
+                bridges.push((x, z));
+            }
+        }
+        assert!(bridges.len() > 2, "seed {seed}: {bridges:?}");
+        let mut sim = Sim::new(seed, 3);
+        for (x, z) in bridges.into_iter().step_by(5) {
+            for snow in [0.0, 16.0] {
+                sim.world.prepare(x, z);
+                sim.world.add_snow(snow);
+                let failing = sim.world.failing(ChunkPos::of_block(x, z));
+                let stands = failing.next.is_none() && failing.floating.is_empty();
+                assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn rivers_have_clay_on_their_banks() {
     for seed in 0..5 {
@@ -165,7 +232,7 @@ fn there_is_something_to_forage() {
             for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
                 for y in 48..160 {
                     match chunk.get(x, y, z) {
-                        Block::BerryBush => food += 18.0,
+                        block if block.is_ripe_bush() => food += 18.0,
                         Block::Mushroom => food += 9.0,
                         Block::Pebbles => rocks += 2,
                         Block::Sticks => sticks += 2,
@@ -422,8 +489,7 @@ fn berries_grow_in_rich_patches() {
     for (seed, x, z) in (1..=12).flat_map(|seed| (-8..8).flat_map(move |x| (-8..8).map(move |z| (seed, x, z)))) {
         let chunk = generate::generate(seed, ChunkPos::new(x * 4, z * 4));
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
-        let is_bush =
-            |(x, z): &(i32, i32)| (0..taiga_sim::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z) == Block::BerryBush);
+        let is_bush = |(x, z): &(i32, i32)| (0..taiga_sim::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z).is_ripe_bush());
         bushes.push(columns.filter(is_bush).count());
     }
     bushes.sort_unstable_by(|a, b| b.cmp(a));
@@ -442,4 +508,38 @@ fn a_glimpse_is_about_right() {
     assert!(places.filter(close).count() > 64 * 3 / 4);
     let around = taiga_sim::torus::AROUND;
     assert_eq!(generate::glimpse(1, 100, -200), generate::glimpse(1, 100 + around, -200 - around));
+}
+
+/// How much of the rock is copper ore, and how many nuggets there are, in a square of chunks.
+fn copper(seed: u32, from: ChunkPos, width: i32) -> (f32, u32) {
+    let (mut rock, mut ore, mut nuggets) = (0, 0, 0);
+    for (x, z) in (0..width).flat_map(|x| (0..width).map(move |z| (x, z))) {
+        let chunk = generate::generate(seed, ChunkPos::new(from.x + x, from.z + z));
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            for block in chunk.column(x, z) {
+                rock += u32::from(matches!(block, Block::Stone | Block::CopperOre));
+                ore += u32::from(*block == Block::CopperOre);
+                nuggets += u32::from(*block == Block::CopperNugget);
+            }
+        }
+    }
+    (ore as f32 / rock as f32, nuggets)
+}
+
+#[test]
+fn copper_is_almost_everywhere_but_more_in_some_regions() {
+    let seed = 1;
+    let mut squares: Vec<_> = (-8..8)
+        .flat_map(|x| (-8..4).map(move |z| (x * 800, z * 800)))
+        .map(|(x, z)| (taiga_sim::copper::richness(seed, x, z), ChunkPos::of_block(x, z)))
+        .collect();
+    squares.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let around = |squares: &[(f32, ChunkPos)]| {
+        let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 8)).collect();
+        (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
+    };
+    let (poor, rich) = (around(&squares[..8]), around(&squares[squares.len() - 8..]));
+    assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && rich.0 < 0.01, "ore: {poor:?}, {rich:?}");
+    // Over 130,000 columns each.
+    assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
 }

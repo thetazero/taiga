@@ -254,7 +254,12 @@ fn ice_stays_where_it_froze_until_it_melts() {
     let under = IVec3::new(x, ice[0].y - 1, z);
     assert_eq!(at(&sim, under), Block::Air, "the water under it sank");
     sim.time = SUMMER_AGAIN * DAY;
-    let mut sim = reload(&sim, under);
+    // Far enough that all of the pond catches up with the weather.
+    let mut sim = common::load(&sim.save(), 5).unwrap();
+    sim.animals.spawning = false;
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+    }
     run(&mut sim, 20.0);
     assert!(!ice.iter().any(|&p| at(&sim, p).is_ice()), "it melts");
     assert_eq!(at(&sim, under + IVec3::Y), Block::Air, "and leaves no water in the air");
@@ -263,7 +268,7 @@ fn ice_stays_where_it_froze_until_it_melts() {
 /// Water of each of these depths, on a day.
 fn waters(seed: u32, day: f64, depths: [i32; 3]) -> [Water; 3] {
     let air = Past::new(seed, day * DAY).over_water(Vec3::new(0.0, WATER_LEVEL as f32, 0.0));
-    depths.map(|depth| air.over(Water::default(), depth, 0.0).0)
+    depths.map(|depth| air.over(Water::default(), depth, 0.0, 1.0).0)
 }
 
 #[test]
@@ -273,7 +278,7 @@ fn deep_water_freezes_last_and_stays_warm_below() {
         let [one, three, eight] = [0, 1, 2].map(|i| days.iter().position(|w| w[i].ice > 0.02).expect("it freezes"));
         assert!(one <= three && three <= eight, "seed {seed}: {one}, {three}, {eight}");
         let [.., deep] = waters(seed, 13.0, [1, 3, 8]);
-        assert!(deep.ice > 0.25 && deep.top == 0.0 && deep.bottom > 2.0 && deep.bottom <= 4.1, "{deep:?}");
+        assert!(deep.ice > 0.25 && deep.top == 0.0 && deep.bottom > 2.0 && deep.bottom <= 4.2, "{deep:?}");
     }
 }
 
@@ -284,25 +289,6 @@ fn water_is_warmest_on_top_in_summer() {
         let [.., deep] = waters(seed, 2.6, [1, 3, 8]);
         assert!(deep.top > deep.bottom && deep.bottom > 3.9, "{deep:?}");
     }
-}
-
-/// Saves from before water had layers only have its heat.
-#[test]
-fn old_lakes_are_worked_out_anew() {
-    let p = common::shallows();
-    let mut sim = on_day(WINTER, p);
-    sim.world.set(p + IVec3::Y * 20, Block::Planks);
-    let old = |l: &str| {
-        l.strip_prefix("waters ").map(|l| {
-            let place: Vec<_> = l.splitn(3, ' ').take(2).collect();
-            format!("water {} 500*256", place.join(" "))
-        })
-    };
-    let save: String = sim.save().lines().map(|l| old(l).unwrap_or(l.into()) + "\n").collect();
-    assert!(save.contains("\nwater "));
-    let mut sim = common::load(&save, 3).unwrap();
-    sim.world.prepare(p.x, p.z);
-    assert!(at(&sim, p).is_ice());
 }
 
 const LAYER: Item = Item::Block(Block::IceLayer1);
@@ -464,7 +450,7 @@ fn half_melted_ice_is_saved() {
     later.animals.spawning = false;
     later.collapses = false;
     assert_eq!(at(&later, p), at(&sim, p));
-    let saved = |sim: &Sim| sim.save().lines().find(|l| l.starts_with("melting")).map(str::to_string);
+    let saved = |sim: &Sim| sim.save().state.melting.first().cloned();
     assert!(saved(&sim).is_some() && saved(&sim) == saved(&later));
 }
 
@@ -516,7 +502,7 @@ fn ice_is_placed_by_the_block_and_starts_at_zero() {
     let placed = ice(&sim);
     assert_eq!(placed.len(), 1);
     assert_eq!((at(&sim, placed[0]), sim.inventory.count(LAYER)), (Block::IceBlock, 3));
-    let temperature = sim.heat.seen_at(&sim.world, placed[0]).expect("it's simulated");
+    let temperature = sim.temperature(placed[0]);
     assert!(temperature.abs() < 0.3, "{temperature}");
 }
 

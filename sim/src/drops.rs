@@ -7,6 +7,7 @@ use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
 use crate::{Block, LIT_TORCH, ON_CURSOR, Player, Sim, TICK, TORCH, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How far from the player items are picked up: sideways, and below their feet.
 const REACH: f32 = 1.5;
@@ -27,6 +28,7 @@ const RISES: f32 = 1.5;
 const MAX_SPEED: f32 = 40.0;
 
 /// Some of an item, lying in the world.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Drop {
     pub item: Item,
     /// How many, and how bad they've gone.
@@ -52,9 +54,9 @@ pub struct Drop {
 
 impl World {
     /// How much of a cell items lie on top of, from the bottom. They don't sink into snow, but they do fall
-    /// through the branches of trees, where they'd be out of reach.
+    /// through leaves, as they'd be out of reach in a tree.
     pub(crate) fn holds_items(&self, p: IVec3) -> f32 {
-        let branch = |p| self.at(p).is_some_and(Block::is_leaves) && !self.is_placed(p);
+        let branch = |p| self.at(p).is_some_and(Block::is_leaves);
         if branch(p) || (self.at(p).is_some_and(Block::is_snow) && branch(p - IVec3::Y)) {
             return 0.0;
         }
@@ -69,7 +71,7 @@ impl World {
         let height = |p: IVec3| match self.is_lower_step(p, pos) {
             true => (f32::from(self.buried(p)) / 8.0).max(0.5),
             // Under it.
-            false if self.at(p) == Some(Block::TopSlab) && pos.y < p.y as f32 + 0.5 => 0.0,
+            false if self.at(p).is_some_and(Block::is_top_slab) && pos.y < p.y as f32 + 0.5 => 0.0,
             false => self.holds_items(p),
         };
         let tops = [cell, cell - IVec3::Y].map(|p| p.y as f32 + height(p));
@@ -152,7 +154,7 @@ impl Drop {
         }
     }
 
-    fn is_at_rest(&self) -> bool {
+    pub(crate) fn is_at_rest(&self) -> bool {
         self.pos.distance(self.previous_pos) < 0.001
     }
 
@@ -190,7 +192,7 @@ impl Drop {
     pub(crate) fn spoil(&mut self, temperature: f32, dt: f32) {
         self.batch.spoil(self.item, temperature, dt);
         if self.item.keeps().is_some() && self.batch.rot >= 1.0 {
-            self.item = Item::Rotten;
+            self.item = self.item.gone_bad();
             self.batch.rot = 0.0;
         }
     }
@@ -208,6 +210,9 @@ impl Sim {
         carried.douse_torches();
         let from = self.player.pos + Vec3::Y * 0.5;
         for (item, batch) in carried.take_spilled() {
+            self.drop_item(item, batch, from);
+        }
+        for (item, batch) in carried.take_all_bait() {
             self.drop_item(item, batch, from);
         }
         let slots = carried.slots().iter().copied().zip(*carried.worn()).collect::<Vec<_>>();
@@ -279,9 +284,11 @@ impl Sim {
     }
 
     pub(crate) fn tick_drops(&mut self) {
-        for (item, batch) in self.inventory.take_spilled() {
-            self.drop_item(item, batch, self.player.pos + Vec3::Y * 0.5);
-        }
+        self.each(|sim| {
+            for (item, batch) in sim.inventory.take_spilled() {
+                sim.drop_item(item, batch, sim.player.pos + Vec3::Y * 0.5);
+            }
+        });
         self.tick_flying();
         for drop in self.drops.iter_mut().filter(|d| !d.flying) {
             let was_at_rest = drop.is_at_rest();
@@ -290,9 +297,11 @@ impl Sim {
             drop.landed = drop.is_at_rest() && !was_at_rest;
         }
         self.heap_up();
-        let (player, inventory) = (&self.player, &mut self.inventory);
         self.drops.retain(|drop| drop.age < LASTS);
-        self.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
+        self.each_up(|sim| {
+            let (player, inventory) = (&sim.player, &mut sim.inventory);
+            sim.drops.retain(|drop| !(drop.is_in_reach(player) && inventory.pick_up(drop.item, drop.batch, drop.worn)));
+        });
     }
 
     fn heap_up(&mut self) {
