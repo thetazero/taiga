@@ -10,6 +10,7 @@ use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
+use crate::wire::{self, In, Out};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -48,30 +49,70 @@ struct Kept {
 /// How much of its land a client was told of.
 #[derive(Default)]
 pub(crate) struct LandTold {
+    /// How far it got in `Kept::made`, and all chunks that it was told of.
     made: usize,
+    all: HashSet<ChunkPos>,
     edits: usize,
 }
 
 /// Chunks as they were generated, packed, with what they look like from afar if that's known. And what others look like now.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default)]
 pub(crate) struct LandNews {
     made: Vec<(ChunkPos, Arc<[u8]>, Option<Arc<Survey>>)>,
     edited: Vec<(ChunkPos, Arc<Survey>)>,
 }
 
-/// A chunk turned into bytes and back, as it's kept here.
-pub(crate) mod packed {
-    use super::*;
-    use serde::de::Error;
-    use serde::{Deserializer, Serializer};
+/// What both a server and a client elsewhere know of the land: see `Message`.
+#[derive(Default)]
+pub(crate) struct LandKnown(HashMap<ChunkPos, Arc<[u8]>>);
 
-    pub fn serialize<S: Serializer>(chunk: &Arc<Chunk>, to: S) -> Result<S::Ok, S::Error> {
-        pack(chunk, &[]).serialize(to)
+impl LandKnown {
+    /// A chunk as it was generated, if they know that.
+    pub fn chunk(&self, pos: ChunkPos) -> Option<Chunk> {
+        unpack(self.0.get(&wrap_chunk(pos))?)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<Chunk>, D::Error> {
-        let chunk = unpack(&Vec::deserialize(from)?).ok_or_else(|| D::Error::custom("the chunk is damaged"))?;
-        Ok(Arc::new(chunk))
+    /// What it looked like then, in bytes. Nothing if they don't know it.
+    fn survey(&self, pos: ChunkPos) -> [Vec<u8>; 2] {
+        self.chunk(pos).map_or_else(Default::default, |chunk| Survey::new(wrap_chunk(pos), &chunk).to_bytes())
+    }
+}
+
+impl LandNews {
+    pub fn write(&self, out: &mut Out, known: &mut LandKnown) {
+        out.uint(self.made.len() as u64);
+        for (pos, packed, _) in &self.made {
+            out.int(pos.x.into());
+            out.int(pos.z.into());
+            out.bytes(packed);
+            known.0.insert(*pos, packed.clone());
+        }
+        out.uint(self.edited.len() as u64);
+        for (pos, survey) in &self.edited {
+            out.int(pos.x.into());
+            out.int(pos.z.into());
+            let (was, now) = (known.survey(*pos), survey.to_bytes());
+            (0..2).for_each(|i| out.patch(&was[i], &now[i]));
+        }
+    }
+
+    pub fn read(from: &mut In, known: &mut LandKnown) -> Option<Self> {
+        let mut news = Self::default();
+        for _ in 0..from.count()? {
+            let pos = ChunkPos::new(from.int()? as i32, from.int()? as i32);
+            let packed: Arc<[u8]> = from.bytes()?.into();
+            // It's quicker here than where it's needed.
+            let survey = Arc::new(Survey::new(pos, &unpack(&packed)?));
+            known.0.insert(pos, packed.clone());
+            news.made.push((pos, packed, Some(survey)));
+        }
+        for _ in 0..from.count()? {
+            let pos = ChunkPos::new(from.int()? as i32, from.int()? as i32);
+            let [columns, rest] = known.survey(pos);
+            let survey = Survey::of_bytes(&from.patch(&columns)?, &from.patch(&rest)?)?;
+            news.edited.push((pos, Arc::new(survey)));
+        }
+        Some(news)
     }
 }
 
@@ -120,6 +161,28 @@ fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
 }
 
 impl Survey {
+    /// The columns, each as many bytes as the others, and the rest.
+    fn to_bytes(&self) -> [Vec<u8>; 2] {
+        let column = |c: &Column| {
+            let ([a, b], [c_, d], [e, f]) = (c.y.to_le_bytes(), c.lowest.to_le_bytes(), c.level.to_le_bytes());
+            [a, b, c_, d, e, f, c.top as u8]
+        };
+        let rest = wire::to_bytes(&(&self.trees, &self.grown, &self.springs));
+        [self.columns.iter().flat_map(column).collect(), rest]
+    }
+
+    fn of_bytes(columns: &[u8], rest: &[u8]) -> Option<Self> {
+        let (columns, more) = columns.as_chunks();
+        let column = |&[a, b, c, d, e, f, top]: &[u8; 7]| {
+            let [y, lowest, level] = [[a, b], [c, d], [e, f]].map(u16::from_le_bytes);
+            Some(Column { y, top: *Block::ALL.get(usize::from(top))?, lowest, level })
+        };
+        let columns = columns.iter().map(column).collect::<Option<Vec<_>>>()?;
+        let (trees, grown, springs) = In(rest).get()?;
+        let whole = more.is_empty() && columns.len() == (SIZE * SIZE) as usize;
+        whole.then_some(Self { columns, trees, grown, springs })
+    }
+
     fn columns(chunk: &Chunk, is_tree: impl Fn(i32, i32) -> bool) -> Vec<Column> {
         let all = (0..SIZE * SIZE).map(|i| (i / SIZE, i % SIZE));
         all.map(|(x, z)| {
@@ -237,7 +300,7 @@ fn pack_runs<T: PartialEq>(all: &[T], out: &mut Vec<u8>, mut number: impl FnMut(
 
 /// The ways into caves with their mouth in it, the names of the blocks that are in it, the levels of water, and then
 /// runs of the same block. Last, if any of the levels doesn't fit a byte, how often that overflows.
-fn pack(chunk: &Chunk, dens: &[Vec<IVec3>]) -> Vec<u8> {
+pub(crate) fn pack(chunk: &Chunk, dens: &[Vec<IVec3>]) -> Vec<u8> {
     let mut out = vec![dens.len() as u8];
     for way in dens {
         out.extend((way.len() as u16).to_le_bytes());
@@ -266,7 +329,7 @@ fn pack(chunk: &Chunk, dens: &[Vec<IVec3>]) -> Vec<u8> {
     out
 }
 
-fn unpack(packed: &[u8]) -> Option<Chunk> {
+pub(crate) fn unpack(packed: &[u8]) -> Option<Chunk> {
     fn runs<T: Copy>(read: &mut Reader, len: usize, of: impl Fn(u8) -> Option<T>) -> Option<Vec<T>> {
         let mut all = Vec::with_capacity(len);
         // Land from before the world was higher ends early.
@@ -486,16 +549,26 @@ impl Land {
         }
     }
 
-    /// What a client doesn't know yet, if this is how much it was told before, but no more than `most` of each: chunks
-    /// that were made, and what those that changed look like from afar.
-    pub(crate) fn news(&self, told: &mut LandTold, most: usize) -> LandNews {
+    /// What a client doesn't know yet, if this is how much it was told before: these chunks as they were made, as it's told
+    /// of them now, and no more than `most` others. And as many of those that changed, as they look from afar.
+    pub(crate) fn news(&self, told: &mut LandTold, now: impl Iterator<Item = ChunkPos>, most: usize) -> LandNews {
         let kept = self.kept.read().unwrap();
-        let made = kept.made[told.made..].iter().take(most);
-        let made: Vec<_> = made.map(|pos| (*pos, kept.chunks[pos].clone(), kept.surveys.get(pos).cloned())).collect();
+        let known = |pos: &ChunkPos| kept.chunks.contains_key(pos);
+        let mut made: Vec<_> = now.map(wrap_chunk).filter(known).filter(|pos| told.all.insert(*pos)).collect();
+        let first = made.len();
+        while made.len() - first < most
+            && let Some(&pos) = kept.made.get(told.made)
+        {
+            told.made += 1;
+            if told.all.insert(pos) {
+                made.push(pos);
+            }
+        }
+        let made = made.into_iter().map(|pos| (pos, kept.chunks[&pos].clone(), kept.surveys.get(&pos).cloned()));
         let edited = kept.edits[told.edits..].iter().take(most);
         let edited: Vec<_> = edited.map(|pos| (*pos, kept.surveys[&wrap_chunk(*pos)].clone())).collect();
-        (told.made, told.edits) = (told.made + made.len(), told.edits + edited.len());
-        LandNews { made, edited }
+        told.edits += edited.len();
+        LandNews { made: made.collect(), edited }
     }
 
     /// What a server told, unless another thread is using the land. Then it stays in `news`, to be tried again: a frame
@@ -507,7 +580,10 @@ impl Land {
         let Some(mut kept) = unless_busy(self.kept.try_write()) else { return };
         for (pos, packed, survey) in news.made.drain(..) {
             kept.chunks.insert(pos, packed);
-            kept.surveys.extend(survey.map(|survey| (pos, survey)));
+            if let Some(survey) = survey {
+                // What changed there may have been told first.
+                kept.surveys.entry(pos).or_insert(survey);
+            }
         }
         for (pos, survey) in news.edited.drain(..) {
             kept.surveys.insert(wrap_chunk(pos), survey);

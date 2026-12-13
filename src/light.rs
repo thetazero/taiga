@@ -30,6 +30,8 @@ enum Cell {
     Window,
     /// Light gets onto them from above, but not through.
     Stairs,
+    /// The same, from below.
+    UpsideDownStairs,
     /// Light gets through the half that they leave open.
     Slab,
     TopSlab,
@@ -39,6 +41,10 @@ enum Cell {
 impl Cell {
     fn is_slab(self) -> bool {
         matches!(self, Cell::Slab | Cell::TopSlab)
+    }
+
+    fn is_stairs(self) -> bool {
+        matches!(self, Cell::Stairs | Cell::UpsideDownStairs)
     }
 
     /// Whether light goes on to another cell that's on a side: 1 is above it, and -1 below.
@@ -56,7 +62,13 @@ impl Cell {
             _ if block.is_low_slab() => Cell::Slab,
             _ if block.is_top_slab() => Cell::TopSlab,
             _ if block.is_leaves() => Cell::Leaves,
-            _ if block.is_stairs() => Cell::Stairs,
+            _ if let Some(stairs) = block.stairs() => {
+                if stairs.upside_down {
+                    Cell::UpsideDownStairs
+                } else {
+                    Cell::Stairs
+                }
+            }
             _ if block.blocks_light() => Cell::Opaque,
             _ => Cell::Clear,
         }
@@ -171,7 +183,7 @@ impl Light {
                     clear[x as usize] |= u64::from(cell == Cell::Clear) << z;
                     // Leaves don't count here, or it would be dark between trees.
                     not_opaque[x as usize] |=
-                        u64::from(!(matches!(cell, Cell::Opaque | Cell::Stairs) || cell.is_slab())) << z;
+                        u64::from(!(cell == Cell::Opaque || cell.is_stairs() || cell.is_slab())) << z;
                 }
             }
             let mut any = [0; WIDTH as usize];
@@ -232,7 +244,7 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
     }
     for level in (STEP + 1..=FULL).rev() {
         for at in std::mem::take(&mut from[level as usize]) {
-            if levels[at] != level || cells[at] == Cell::Stairs {
+            if levels[at] != level || cells[at].is_stairs() {
                 continue;
             }
             let mut reach = |to: usize, loss: u8| {
@@ -259,6 +271,8 @@ fn spread(levels: &mut [u8], cells: &[Cell], sides: [isize; 6], sources: Vec<usi
                     Cell::Leaves => reach(step(side), LEAVES),
                     // Down.
                     Cell::Stairs if side == -1 => reach(step(side), 1),
+                    // Up.
+                    Cell::UpsideDownStairs if side == 1 => reach(step(side), 1),
                     // Not out of leaves, which can be a wall.
                     Cell::Window if cells[at] != Cell::Leaves => reach(step(side), WINDOW),
                     _ => {}

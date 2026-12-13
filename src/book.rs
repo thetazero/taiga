@@ -4,7 +4,7 @@ use crate::hud::{
     self, CELL, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, RED, SLOT, WHITE, YELLOW, is_in,
 };
 use glam::Vec2;
-use taiga_sim::{Block, Group, HOTBAR, Inventory, Item, RECIPES, Recipe, Sim};
+use taiga_sim::{Block, Group, HOTBAR, Inventory, Item, Need, RECIPES, Recipe, Sim};
 
 #[derive(Default)]
 pub struct Book {
@@ -39,6 +39,8 @@ const EDGE: f32 = 6.0;
 const HEADER: f32 = EDGE + SLOT + 4.0;
 /// What's drawn of a slot, without the gap.
 const BOX: f32 = SLOT - 2.0;
+/// The size of what a recipe needs, next to it.
+const ICON: f32 = 14.0;
 /// The most letters that fit in the search bar, with the cursor after them.
 const MAX_SEARCH: usize = 10;
 const SEARCH: Vec2 = Vec2::new((MAX_SEARCH + 1) as f32 * LETTER + 8.0, 18.0);
@@ -279,18 +281,22 @@ impl Book {
         let recipe = &RECIPES[i];
         let name = |(item, count): (Item, u32)| format!("{count} {}", item.name());
         let title = if recipe.makes.1 > 1 { name(recipe.makes) } else { recipe.makes.0.name().into() };
-        let needs: Vec<_> = recipe.needs.iter().map(|&(item, n)| (sim.inventory.serving(item), n)).collect();
-        let need = |(item, count): (Item, u32)| format!("{}/{count} {}", sim.inventory.count(item), item.name());
-        let width =
-            needs.iter().map(|&n| need(n).len() as f32 * LETTER + 20.0).fold(title.len() as f32 * LETTER, f32::max);
-        let size = Vec2::new(width + 12.0, 22.0 + needs.len() as f32 * 17.0);
+        let have = |need: &Need| sim.inventory.count_for(need);
+        let text = |(need, count): &(Need, u32)| format!("{}/{count} {}", have(need), need.name());
+        // All that will do, side by side.
+        let icons = |need: &Need| need.items().len() as f32 * ICON + 6.0;
+        let widths = recipe.needs.iter().map(|n| icons(&n.0) + text(n).len() as f32 * LETTER);
+        let width = widths.fold(title.len() as f32 * LETTER, f32::max);
+        let size = Vec2::new(width + 12.0, 22.0 + recipe.needs.len() as f32 * 17.0);
         let at = hud::tip(ui, layout, cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, &title, WHITE);
-        for (row, &(item, count)) in needs.iter().enumerate() {
+        for (row, need) in recipe.needs.iter().enumerate() {
             let line = at + Vec2::new(6.0, 19.0 + row as f32 * 17.0);
-            ui.item(line, 14.0, item, [255; 3]);
-            let color = if sim.inventory.count(item) >= count { WHITE } else { RED };
-            ui.text(line.x + 20.0, line.y + 4.0, &need((item, count)), color);
+            for (i, &item) in need.0.items().iter().enumerate() {
+                ui.item(line + Vec2::new(i as f32 * ICON, 0.0), ICON, item, [255; 3]);
+            }
+            let color = if have(&need.0) >= need.1 { WHITE } else { RED };
+            ui.text(line.x + icons(&need.0), line.y + 4.0, &text(need), color);
         }
     }
 }

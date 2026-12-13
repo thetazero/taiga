@@ -155,7 +155,7 @@ impl Camera {
         let sky = Sky::at(sim.world.seed(), sim.time + f64::from(t * TICK), clouds);
         Self {
             eye,
-            direction: sim.look_direction(),
+            direction: sim.look_direction(t),
             underwater,
             daylight: sky.light
                 * (1.0
@@ -342,10 +342,6 @@ struct Breaking {
 impl Breaking {
     fn of(sim: &Sim) -> Option<Self> {
         let (pos, progress) = sim.hands.digging()?;
-        // Trees have a notch instead.
-        if sim.world.notch(pos).is_some() {
-            return None;
-        }
         let block = sim.world.at(pos)?;
         let above = sim.world.at(pos + IVec3::Y).unwrap_or(Block::Air);
         Some(Self { pos, block, crumbling: textures::crumbling(block, above), progress })

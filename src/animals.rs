@@ -1,7 +1,7 @@
 //! What animals look like: boxes.
 
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_box};
+use crate::mesh::{Lit, Vertex, add_box, add_log};
 use crate::textures::FUR;
 use crate::thermal;
 use glam::{Mat3, Vec3};
@@ -39,6 +39,12 @@ const DRAFT: f32 = 4.9;
 
 /// How far back a beaver's tail starts, in sixteenths of a block.
 const TAIL: f32 = 8.5;
+
+/// The log that a beaver has in its mouth, across: how long it is; the middle of it, up and lengthwise; and how thick
+/// full and thin ones are, in sixteenths of a block.
+const LOG_LONG: f32 = 14.0;
+const LOG_AT: (f32, f32) = (3.3, -11.6);
+const LOG_THICK: (f32, f32) = (4.2, 3.2);
 
 /// How far forward an owl leans as it flies, in radians.
 const OWL_LEANS: f32 = 0.8;
@@ -886,6 +892,15 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let (min, max) = boxes.add(min, max, Joint::Body);
         add_box(out, min / 16.0, max / 16.0, DARK, light, |p| pos - lower + turn * p);
     }
+    if let Some(log) = animal.carries {
+        let half = Vec3::new(LOG_LONG, 0.0, 0.0) / 2.0
+            + Vec3::new(0.0, 0.5, 0.5) * if log.is_thin_log() { LOG_THICK.1 } else { LOG_THICK.0 };
+        let middle = Vec3::new(0.0, LOG_AT.0, LOG_AT.1);
+        let (min, max) = boxes.add((middle - half).into(), (middle + half).into(), Joint::Body);
+        // Upright, and then laid on its side.
+        let (low, high) = (Vec3::new(min.y, -max.x, min.z), Vec3::new(max.y, -min.x, max.z));
+        add_log(out, low / 16.0, high / 16.0, log, light, |p| pos - lower + turn * Vec3::new(-p.y, p.x, p.z));
+    }
     if let Some(wing) = wing(animal.kind).filter(|_| !is_chick) {
         let reach = if animal.kind == Kind::Goose { 0.55 } else { 0.8 };
         let beat = ((animal.airborne + TICK * t) * wing.beats).sin() * reach + 0.15;
@@ -964,6 +979,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
 mod tests {
     use super::*;
     use crate::flicker;
+    use taiga_sim::Block;
 
     #[test]
     fn animals_do_not_flicker() {
@@ -973,7 +989,7 @@ mod tests {
         sim.sleds.push(sled);
         let mut found = Vec::new();
         for kind in Kind::ALL {
-            let poses = ["standing", "walking", "asleep", "in a nest", "flying"];
+            let poses = ["standing", "walking", "asleep", "in a nest", "flying", "with a log", "with a thin log"];
             for (pose, age, fed) in poses
                 .into_iter()
                 .flat_map(|pose| [0.0, 1.0, 10.0, 40.0, 1000.0].map(|age| (pose, age)))
@@ -988,7 +1004,9 @@ mod tests {
                     "asleep" => animal.asleep = true,
                     "in a nest" if kind.flies() => animal.in_nest = true,
                     "flying" if kind.flies() => animal.airborne = 1.0,
-                    "in a nest" | "flying" => continue,
+                    "with a log" if kind == Kind::Beaver => animal.carries = Some(Block::BirchLog),
+                    "with a thin log" if kind == Kind::Beaver => animal.carries = Some(Block::ThinBirchLog),
+                    "in a nest" | "flying" | "with a log" | "with a thin log" => continue,
                     _ => {}
                 }
                 let mut out = Vec::new();

@@ -27,7 +27,7 @@ use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, felled, young};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -239,7 +239,9 @@ impl Sim {
         let ecology = &self.animals.ecology;
         let mut roamers: Vec<_> =
             ecology.roamers.iter().map(|r| roamer(r.kind, r.pos, r.food, r.health, r.life)).collect();
-        roamers.iter_mut().zip(&ecology.roamers).for_each(|(saved, r)| saved.hibernating = r.hibernating);
+        roamers.iter_mut().zip(&ecology.roamers).for_each(|(saved, r)| {
+            (saved.hibernating, saved.carries) = (r.hibernating, r.carries.map(|b| b.name().into()));
+        });
         // Those on their way are there.
         for flock in &self.animals.flocks {
             let at = flock.lands().into_iter();
@@ -319,6 +321,7 @@ impl Sim {
                     hibernating: a.hibernating,
                     asleep: a.asleep,
                     life: life(a.life),
+                    carries: a.carries.map(|b| b.name().into()),
                 })
                 .collect(),
             roamers,
@@ -377,7 +380,6 @@ impl Sim {
                 })
                 .collect(),
             bitten: world.forage.bitten.iter().map(|(&at, &(is_tree, age))| Bitten { at, is_tree, age }).collect(),
-            notches: world.notches.iter().map(|(&at, n)| Notch { at, side: n.side, progress: n.progress }).collect(),
             melting: world.melting.iter().map(|(&at, m)| Ice { at, heat: m.heat, until: m.until }).collect(),
             altered: world.courses.altered.iter().copied().collect(),
             caught_up,
@@ -549,13 +551,24 @@ impl Sim {
             (animal.food, animal.hibernating, animal.asleep) = (a.food, a.hibernating, a.asleep);
             (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (a.pos, a.pos, a.yaw, a.health);
             animal.life = self.load_life(&a.life);
+            animal.carries = carried(&a.carries, unclear);
             self.animals.all.push(animal);
         }
         for r in &state.roamers {
             let Some(kind) = known(Kind::named(&r.kind), &r.kind, unclear) else { continue };
             let life = self.load_life(&r.life);
             let SavedRoamer { pos, food, health, hibernating, .. } = *r;
-            self.animals.ecology.roamers.push(Roamer { kind, pos, food, health, hibernating, life, near: None });
+            let carries = carried(&r.carries, unclear);
+            self.animals.ecology.roamers.push(Roamer {
+                kind,
+                pos,
+                food,
+                health,
+                hibernating,
+                life,
+                carries,
+                near: None,
+            });
         }
         for b in &state.burrows {
             let Some(kind) = known(Kind::named(&b.kind), &b.kind, unclear) else { continue };
@@ -645,9 +658,6 @@ impl Sim {
                 world.waters.insert(pos, waters);
             }
         }
-        for n in save.state.notches.iter().filter(|n| n.side.length_squared() == 1) {
-            world.notches.insert(wrapped(n.at), felled::Notch { side: n.side, progress: n.progress });
-        }
         for m in &save.state.melting {
             let p = wrapped(m.at);
             let chunk = world.known_chunk(ChunkPos::of_block(p.x, p.z));
@@ -685,8 +695,13 @@ fn known<T>(found: Option<T>, name: &str, unclear: &mut Vec<String>) -> Option<T
     found
 }
 
+/// The log that a beaver carries.
+fn carried(name: &Option<Name>, unclear: &mut Vec<String>) -> Option<Block> {
+    name.as_ref().and_then(|name| known(Block::named(name), name, unclear))
+}
+
 fn roamer(kind: Kind, pos: Vec2, food: f32, health: f32, of: young::Life) -> SavedRoamer {
-    SavedRoamer { kind: kind.name().into(), pos, food, health, hibernating: false, life: life(of) }
+    SavedRoamer { kind: kind.name().into(), pos, food, health, hibernating: false, life: life(of), carries: None }
 }
 
 fn loaded(l: &crate::sleds::Loaded) -> Loaded {
@@ -896,7 +911,6 @@ mod tests {
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: Vec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             bitten: vec![Bitten { at, is_tree: false, age: 3.0 }],
-            notches: vec![Notch { at: at + IVec3::X, side: out, progress: 0.5 }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
             altered: vec![],
             walkers: vec![],
@@ -957,7 +971,7 @@ mod tests {
         assert_eq!((&now.waypoints, &now.deaths, &now.heat), (&before.waypoints, &before.deaths, &before.heat));
         assert_eq!((&now.animals[0].life, &now.roamers), (&before.animals[0].life, &before.roamers));
         assert_eq!((&now.burrows, &now.lodges, &now.nests), (&before.burrows, &before.lodges, &before.nests));
-        assert_eq!((&now.hives, &now.notches, &now.melting), (&before.hives, &before.notches, &before.melting));
+        assert_eq!((&now.hives, &now.melting), (&before.hives, &before.melting));
         let now = &sim.save().chunks[&(0, 0)];
         let at = IVec3::new(3, 80, 5);
         assert_eq!((now.block(at), now.block(at + IVec3::Y)), (Some("planks"), Some("block of ice")));

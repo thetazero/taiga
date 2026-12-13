@@ -6,6 +6,7 @@ use crate::hash::HashMap;
 use crate::metal::{Metal, Tool};
 use crate::milk::Vessel;
 use crate::{Berry, Block};
+use Need::{Any, One};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -350,7 +351,8 @@ impl Item {
             // As long as the wood that it's made of.
             _ => {
                 let recipe = RECIPES.iter().find(|r| r.makes.0 == self)?;
-                let wood: f32 = recipe.needs.iter().filter_map(|&(item, n)| Some(item.fuel()? * n as f32)).sum();
+                let wood: f32 =
+                    recipe.needs.iter().filter_map(|(need, n)| Some(need.items()[0].fuel()? * *n as f32)).sum();
                 (wood > 0.0).then_some(wood / recipe.makes.1 as f32)
             }
         }
@@ -1115,30 +1117,26 @@ impl Inventory {
         self.selected = (self.selected as i32 + by).rem_euclid(HOTBAR as i32) as usize;
     }
 
-    /// What there is that does for something in a recipe: logs of any tree do for each other.
-    pub fn serving(&self, item: Item) -> Item {
-        let alike = |other: Item| match (item, other) {
-            (Item::Block(a), Item::Block(b)) => {
-                (a.is_full_log() && b.is_full_log()) || (a.is_thin_log() && b.is_thin_log())
-            }
-            _ => false,
-        };
-        if self.count(item) > 0 {
-            return item;
-        }
-        self.slots.iter().flatten().map(|s| s.0).find(|&other| alike(other)).unwrap_or(item)
+    /// How many there are of what does for something in a recipe, all kinds together.
+    pub fn count_for(&self, need: &Need) -> u32 {
+        need.items().iter().map(|&item| self.count(item)).sum()
     }
 
     pub fn can_craft(&self, recipe: &Recipe) -> bool {
-        recipe.needs.iter().all(|&(item, count)| self.count(self.serving(item)) >= count)
+        recipe.needs.iter().all(|(need, count)| self.count_for(need) >= *count)
     }
 
     pub fn craft(&mut self, recipe: &Recipe) -> bool {
         if !self.can_craft(recipe) {
             return false;
         }
-        for &(item, count) in recipe.needs {
-            self.take(self.serving(item), count);
+        for (need, count) in recipe.needs {
+            let mut left = *count;
+            for &item in need.items() {
+                let taken = self.count(item).min(left);
+                self.take(item, taken);
+                left -= taken;
+            }
         }
         self.add(recipe.makes.0, recipe.makes.1);
         true
@@ -1205,11 +1203,72 @@ impl Group {
     }
 }
 
+/// Something that a recipe takes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Need {
+    One(Item),
+    /// Any of these, also some of each.
+    Any(&'static Kinds),
+}
+
+/// Things that do for each other in recipes.
+#[derive(PartialEq, Debug)]
+pub struct Kinds {
+    pub name: &'static str,
+    /// Those that are used up first come first.
+    pub items: &'static [Item],
+}
+
+impl Need {
+    /// All that will do.
+    pub fn items(&self) -> &[Item] {
+        match self {
+            Need::One(item) => std::slice::from_ref(item),
+            Need::Any(kinds) => kinds.items,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Need::One(item) => item.name(),
+            Need::Any(kinds) => kinds.name,
+        }
+    }
+}
+
+static THICK_LOGS: Kinds = Kinds {
+    name: "any thick log",
+    items: &[
+        Item::Block(Block::SpruceLog),
+        Item::Block(Block::PineLog),
+        Item::Block(Block::LarchLog),
+        Item::Block(Block::DeadLog),
+        Item::Block(Block::BirchLog),
+    ],
+};
+
+static THIN_LOGS: Kinds = Kinds {
+    name: "any thin log",
+    items: &[
+        Item::Block(Block::ThinBirchLog),
+        Item::Block(Block::ThinSpruceLog),
+        Item::Block(Block::ThinPineLog),
+        Item::Block(Block::ThinLarchLog),
+    ],
+};
+
 #[derive(Clone, Copy)]
 pub struct Recipe {
     pub group: Group,
     pub makes: (Item, u32),
-    pub needs: &'static [(Item, u32)],
+    pub needs: &'static [(Need, u32)],
+}
+
+impl Recipe {
+    /// What it makes, and all that it can be made of.
+    pub fn items(&self) -> impl Iterator<Item = Item> + use<> {
+        self.needs.iter().flat_map(|(need, _)| need.items()).copied().chain([self.makes.0])
+    }
 }
 
 const PLANKS: Item = Item::Block(Block::Planks);
@@ -1222,7 +1281,7 @@ macro_rules! metal_tools {
         [$(Recipe {
             group: Group::Tools,
             makes: (Item::Tool(Tool::$tool, Metal::$metal), 1),
-            needs: &[(Item::Stick, Tool::$tool.sticks()), (Item::Ingot(Metal::$metal), Tool::$tool.ingots())],
+            needs: &[(One(Item::Stick), Tool::$tool.sticks()), (One(Item::Ingot(Metal::$metal)), Tool::$tool.ingots())],
         }),*]
     };
     ($metal:ident) => {
@@ -1246,97 +1305,141 @@ pub const RECIPES: &[Recipe] = &{
 
 /// Those without metal.
 const SIMPLE: &[Recipe] = &[
-    Recipe { group: Group::Building, makes: (PLANKS, 4), needs: &[(Item::Block(Block::SpruceLog), 1)] },
-    Recipe { group: Group::Building, makes: (PLANKS, 2), needs: &[(Item::Block(Block::ThinBirchLog), 1)] },
-    Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(PLANKS, 1)] },
-    Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(Item::Block(Block::Stone), 1)] },
-    Recipe { group: Group::Tools, makes: (Item::Rock, 1), needs: &[(Item::Block(Block::Gravel), 1)] },
+    Recipe { group: Group::Building, makes: (PLANKS, 4), needs: &[(Any(&THICK_LOGS), 1)] },
+    Recipe { group: Group::Building, makes: (PLANKS, 2), needs: &[(Any(&THIN_LOGS), 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(One(PLANKS), 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(One(Item::Block(Block::Stone)), 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Rock, 1), needs: &[(One(Item::Block(Block::Gravel)), 1)] },
     Recipe {
         group: Group::Tools,
         makes: (Item::Hatchet, 1),
-        needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)],
+        needs: &[(One(Item::Stick), 2), (One(Item::Fiber), 3), (One(Item::Rock), 2)],
     },
     Recipe {
         group: Group::Tools,
         makes: (Item::Shovel, 1),
-        needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)],
+        needs: &[(One(Item::Stick), 2), (One(Item::Fiber), 3), (One(Item::Rock), 2)],
     },
     Recipe {
         group: Group::Tools,
         makes: (Item::Hoe, 1),
-        needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 2)],
+        needs: &[(One(Item::Stick), 2), (One(Item::Fiber), 3), (One(Item::Rock), 2)],
     },
     Recipe {
         group: Group::Tools,
         makes: (Item::Pick, 1),
-        needs: &[(Item::Stick, 2), (Item::Fiber, 3), (Item::Rock, 4)],
+        needs: &[(One(Item::Stick), 2), (One(Item::Fiber), 3), (One(Item::Rock), 4)],
     },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Campfire), 1),
-        needs: &[(Item::Rock, 4), (Item::Stick, 3)],
+        needs: &[(One(Item::Rock), 4), (One(Item::Stick), 3)],
     },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::PackedSnow), 1),
-        needs: &[(Item::Block(Block::Snow1), 8)],
+        needs: &[(One(Item::Block(Block::Snow1)), 8)],
     },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Stairs), 4), needs: &[(PLANKS, 3)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Slab), 2), needs: &[(PLANKS, 1)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Door), 1), needs: &[(PLANKS, 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Stairs), 4), needs: &[(One(PLANKS), 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Slab), 2), needs: &[(One(PLANKS), 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Door), 1), needs: &[(One(PLANKS), 3)] },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::Window), 1),
-        needs: &[(Item::Rawhide, 1), (Item::Stick, 4)],
+        needs: &[(One(Item::Rawhide), 1), (One(Item::Stick), 4)],
     },
-    Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(Item::BirchBark, 1), (Item::Stick, 1)] },
-    Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(Item::Stick, 3), (Item::Rock, 1)] },
-    Recipe { group: Group::Tools, makes: (Item::Bow, 1), needs: &[(Item::Stick, 3), (Item::Rawhide, 1)] },
+    Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(One(Item::BirchBark), 1), (One(Item::Stick), 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rock), 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Bow, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rawhide), 1)] },
     Recipe {
         group: Group::Tools,
         makes: (Item::Arrow, 4),
-        needs: &[(Item::Rock, 1), (Item::Stick, 1), (Item::Feather, 1)],
+        needs: &[(One(Item::Rock), 1), (One(Item::Stick), 1), (One(Item::Feather), 1)],
     },
-    Recipe { group: Group::Tools, makes: (Item::FishingRod, 1), needs: &[(Item::Stick, 2), (Item::Fiber, 4)] },
-    Recipe { group: Group::Tools, makes: (Item::Sled, 1), needs: &[(PLANKS, 4), (Item::Stick, 6), (Item::Fiber, 6)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::ClayStairs), 4), needs: &[(CLAY_BRICKS, 3)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::ClaySlab), 2), needs: &[(CLAY_BRICKS, 1)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::ClayWall), 2), needs: &[(CLAY_BRICKS, 1)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneStairs), 4), needs: &[(STONE_BRICKS, 3)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneSlab), 2), needs: &[(STONE_BRICKS, 1)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneWall), 2), needs: &[(STONE_BRICKS, 1)] },
-    Recipe { group: Group::Home, makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
-    Recipe { group: Group::Home, makes: (Item::Block(Block::Chest), 1), needs: &[(PLANKS, 6), (Item::Fiber, 4)] },
-    Recipe { group: Group::Home, makes: (Item::Block(Block::Rack), 1), needs: &[(Item::Stick, 4), (Item::Fiber, 2)] },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::FishingRod, 1),
+        needs: &[(One(Item::Stick), 2), (One(Item::Fiber), 4)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Sled, 1),
+        needs: &[(One(PLANKS), 4), (One(Item::Stick), 6), (One(Item::Fiber), 6)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::Fence), 2),
+        needs: &[(One(PLANKS), 1), (One(Item::Stick), 2)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::Gate), 1),
+        needs: &[(One(PLANKS), 2), (One(Item::Stick), 2)],
+    },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ClayStairs), 4), needs: &[(One(CLAY_BRICKS), 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ClaySlab), 2), needs: &[(One(CLAY_BRICKS), 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ClayWall), 2), needs: &[(One(CLAY_BRICKS), 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneStairs), 4), needs: &[(One(STONE_BRICKS), 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneSlab), 2), needs: &[(One(STONE_BRICKS), 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneWall), 2), needs: &[(One(STONE_BRICKS), 1)] },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::Crate), 1),
+        needs: &[(One(PLANKS), 4), (One(Item::Stick), 2)],
+    },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::Chest), 1),
+        needs: &[(One(PLANKS), 6), (One(Item::Fiber), 4)],
+    },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::Rack), 1),
+        needs: &[(One(Item::Stick), 4), (One(Item::Fiber), 2)],
+    },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Mill), 1),
-        needs: &[(Item::Block(Block::Stone), 2), (Item::Stick, 1)],
+        needs: &[(One(Item::Block(Block::Stone)), 2), (One(Item::Stick), 1)],
     },
-    Recipe { group: Group::Home, makes: (Item::Block(Block::Bellows), 1), needs: &[(PLANKS, 3), (Item::Leather, 2)] },
-    Recipe { group: Group::Home, makes: (Item::Block(Block::Cast), 1), needs: &[(Item::Block(Block::Clay), 1)] },
-    Recipe { group: Group::Home, makes: (Item::UnfiredPot, 1), needs: &[(Item::Block(Block::Clay), 2)] },
-    Recipe { group: Group::Home, makes: (Item::Empty(Vessel::Bucket), 1), needs: &[(Item::Ingot(Metal::Copper), 2)] },
-    Recipe { group: Group::Home, makes: (Item::Block(Block::Beehive), 1), needs: &[(PLANKS, 4), (Item::Fiber, 4)] },
-    Recipe { group: Group::Home, makes: (Item::Block(Block::Bed), 1), needs: &[(PLANKS, 3), (Item::Fiber, 6)] },
-    Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(Item::Leather, 1)] },
-    Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(Item::Leather, 3)] },
-    Recipe { group: Group::Clothes, makes: (Item::LeatherTrousers, 1), needs: &[(Item::Leather, 2)] },
-    Recipe { group: Group::Clothes, makes: (Item::LeatherBoots, 1), needs: &[(Item::Leather, 1)] },
-    Recipe { group: Group::Clothes, makes: (Item::Linen, 1), needs: &[(Item::Flax, 2)] },
-    Recipe { group: Group::Clothes, makes: (Item::LinenHat, 1), needs: &[(Item::Linen, 1)] },
-    Recipe { group: Group::Clothes, makes: (Item::LinenShirt, 1), needs: &[(Item::Linen, 3)] },
-    Recipe { group: Group::Clothes, makes: (Item::LinenTrousers, 1), needs: &[(Item::Linen, 2)] },
-    Recipe { group: Group::Clothes, makes: (Item::LinenShoes, 1), needs: &[(Item::Linen, 1)] },
-    Recipe { group: Group::Clothes, makes: (Item::FurHat, 1), needs: &[(Item::Fur, 1)] },
-    Recipe { group: Group::Clothes, makes: (Item::FurCoat, 1), needs: &[(Item::Fur, 3)] },
-    Recipe { group: Group::Clothes, makes: (Item::FurTrousers, 1), needs: &[(Item::Fur, 2)] },
-    Recipe { group: Group::Clothes, makes: (Item::FurBoots, 1), needs: &[(Item::Fur, 1)] },
-    Recipe { group: Group::Boats, makes: (Item::Keel, 2), needs: &[(Item::Block(Block::SpruceLog), 1)] },
-    Recipe { group: Group::Boats, makes: (Item::Ribs, 1), needs: &[(Item::Stick, 3), (Item::Fiber, 1)] },
-    Recipe { group: Group::Boats, makes: (Item::HidePanel, 2), needs: &[(Item::Hide, 1), (Item::Fiber, 2)] },
-    Recipe { group: Group::Boats, makes: (Item::WoodPanel, 1), needs: &[(PLANKS, 1), (Item::Fiber, 1)] },
-    Recipe { group: Group::Boats, makes: (Item::Seat, 1), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::Bellows), 1),
+        needs: &[(One(PLANKS), 3), (One(Item::Leather), 2)],
+    },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Cast), 1), needs: &[(One(Item::Block(Block::Clay)), 1)] },
+    Recipe { group: Group::Home, makes: (Item::UnfiredPot, 1), needs: &[(One(Item::Block(Block::Clay)), 2)] },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Empty(Vessel::Bucket), 1),
+        needs: &[(One(Item::Ingot(Metal::Copper)), 2)],
+    },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::Beehive), 1),
+        needs: &[(One(PLANKS), 4), (One(Item::Fiber), 4)],
+    },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::Bed), 1),
+        needs: &[(One(PLANKS), 3), (One(Item::Fiber), 6)],
+    },
+    Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(One(Item::Leather), 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(One(Item::Leather), 3)] },
+    Recipe { group: Group::Clothes, makes: (Item::LeatherTrousers, 1), needs: &[(One(Item::Leather), 2)] },
+    Recipe { group: Group::Clothes, makes: (Item::LeatherBoots, 1), needs: &[(One(Item::Leather), 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::Linen, 1), needs: &[(One(Item::Flax), 2)] },
+    Recipe { group: Group::Clothes, makes: (Item::LinenHat, 1), needs: &[(One(Item::Linen), 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::LinenShirt, 1), needs: &[(One(Item::Linen), 3)] },
+    Recipe { group: Group::Clothes, makes: (Item::LinenTrousers, 1), needs: &[(One(Item::Linen), 2)] },
+    Recipe { group: Group::Clothes, makes: (Item::LinenShoes, 1), needs: &[(One(Item::Linen), 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::FurHat, 1), needs: &[(One(Item::Fur), 1)] },
+    Recipe { group: Group::Clothes, makes: (Item::FurCoat, 1), needs: &[(One(Item::Fur), 3)] },
+    Recipe { group: Group::Clothes, makes: (Item::FurTrousers, 1), needs: &[(One(Item::Fur), 2)] },
+    Recipe { group: Group::Clothes, makes: (Item::FurBoots, 1), needs: &[(One(Item::Fur), 1)] },
+    Recipe { group: Group::Boats, makes: (Item::Keel, 2), needs: &[(Any(&THICK_LOGS), 1)] },
+    Recipe { group: Group::Boats, makes: (Item::Ribs, 1), needs: &[(One(Item::Stick), 3), (One(Item::Fiber), 1)] },
+    Recipe { group: Group::Boats, makes: (Item::HidePanel, 2), needs: &[(One(Item::Hide), 1), (One(Item::Fiber), 2)] },
+    Recipe { group: Group::Boats, makes: (Item::WoodPanel, 1), needs: &[(One(PLANKS), 1), (One(Item::Fiber), 1)] },
+    Recipe { group: Group::Boats, makes: (Item::Seat, 1), needs: &[(One(PLANKS), 1), (One(Item::Stick), 2)] },
 ];
