@@ -8,7 +8,8 @@ use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, Need, RECIPES, Sim
 const RADIUS: i32 = 4;
 const DIG: Input = Input { dig: true, ..IDLE };
 const USE: Input = Input { use_held: true, ..IDLE };
-const IDLE: Input = Input { walk: glam::Vec2::ZERO, jump: false, run: false, dig: false, use_held: false };
+const IDLE: Input =
+    Input { walk: glam::Vec2::ZERO, jump: false, run: false, crouch: false, dig: false, use_held: false };
 
 fn start() -> Sim {
     let mut sim = common::new(RADIUS);

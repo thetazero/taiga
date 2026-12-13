@@ -1061,7 +1061,7 @@ impl Sim {
         if block == Block::Door {
             return self.placed_door(pos);
         }
-        if block.is_solid() && self.is_occupied(pos, block) {
+        if block.is_solid() && self.is_occupied(pos, if top { block.other_slab() } else { block }) {
             return Vec::new();
         }
         if block.is_campfire() {
@@ -1162,10 +1162,14 @@ impl Sim {
     pub(crate) fn is_occupied(&self, pos: IVec3, block: Block) -> bool {
         // Fences are higher than their block.
         let cells = [Some(pos), block.is_fence().then_some(pos + IVec3::Y)];
+        // Someone may lean out over what's lower than its cell.
+        let height = block.standing_height();
+        let top = pos.y as f32 + if height > 0.0 { height } else { 1.0 };
         cells.into_iter().flatten().any(|p| {
             let sled = self.sleds.iter().any(|s| s.body().overlaps(p));
             let boat = self.boats.iter().any(|b| b.overlaps(p));
-            self.someone_overlaps(p) || self.animals.overlap(p) || sled || boat
+            let someone = self.everyone().any(|who| who.player.overlaps(p) && who.player.pos.y < top);
+            someone || self.animals.overlap(p) || sled || boat
         })
     }
 

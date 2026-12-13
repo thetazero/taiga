@@ -29,18 +29,19 @@ pub struct Motion {
     on_ground: bool,
     fell: f32,
     rise: f32,
+    crouched: f32,
 }
 
 impl Motion {
     pub(crate) fn of(player: &Player) -> Self {
-        let Player { pos, velocity, on_ground, fell, rise, .. } = *player;
-        Self { pos, velocity, on_ground, fell, rise }
+        let Player { pos, velocity, on_ground, fell, rise, crouched, .. } = *player;
+        Self { pos, velocity, on_ground, fell, rise, crouched }
     }
 
     pub(crate) fn give(self, player: &mut Player) {
-        let Self { pos, velocity, on_ground, fell, rise } = self;
+        let Self { pos, velocity, on_ground, fell, rise, crouched } = self;
         (player.pos, player.velocity, player.on_ground) = (pos, velocity, on_ground);
-        (player.fell, player.rise) = (fell, rise);
+        (player.fell, player.rise, player.crouched) = (fell, rise, crouched);
     }
 }
 
