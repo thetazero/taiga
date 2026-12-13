@@ -1001,6 +1001,7 @@ impl Sim {
         let feared_by_small: Vec<_> = feared.iter().copied().chain(eagles).collect();
         let mothers: HashMap<_, _> =
             self.animals.living().filter(|a| a.life.id > 0).map(|a| (a.life.id, (a.pos, a.home))).collect();
+        let felling: Vec<_> = self.animals.living().filter_map(|a| a.felling).collect();
         let mut bitten = Vec::new();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
@@ -1046,7 +1047,7 @@ impl Sim {
                 }
                 self.tick_bird(animal, &feared);
             } else if animal.kind.has_lodge() {
-                self.tick_beaver(animal, &feared);
+                self.tick_beaver(animal, &feared, &felling);
                 self.push_through_snow(animal);
             } else if animal.kind.swims() {
                 let bites = self.tick_fish(animal, &players, &fish, &for_pike);

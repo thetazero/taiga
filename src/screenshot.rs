@@ -663,8 +663,6 @@ pub fn take(options: &mut Options) {
             sim.tick(&Input { dig: true, ..Default::default() });
             assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
         }
-        // Cutting into a tree changes it.
-        viewer.settle(&sim);
     }
     if let Some(seconds) = options.asleep {
         sim.tick(&Input { use_held: true, ..Default::default() });

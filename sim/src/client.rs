@@ -451,9 +451,6 @@ mod tests {
                 assert!(seen.inventory == sim.inventory && seen.animals.all == sim.animals.all);
                 assert!(seen.noises == sim.noises && seen.drops == sim.drops && seen.fires == sim.fires);
                 assert_eq!((seen.time, seen.death, seen.open_chest), (sim.time, sim.death, sim.open_chest));
-                let near = |p: &IVec3| p.as_vec3().distance(sim.player.pos) < 20.0;
-                let notches = |sim: &Sim| sim.world.notches.keys().copied().filter(near).count();
-                assert_eq!(notches(seen), notches(sim));
                 assert_eq!(seen.target().map(|t| t.pos), sim.target().map(|t| t.pos));
                 assert_eq!(seen.looked_at(9.0), sim.looked_at(9.0));
                 assert!(seen.placing() == sim.placing());

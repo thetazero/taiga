@@ -27,7 +27,7 @@ use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, felled, young};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -377,7 +377,6 @@ impl Sim {
                 })
                 .collect(),
             bitten: world.forage.bitten.iter().map(|(&at, &(is_tree, age))| Bitten { at, is_tree, age }).collect(),
-            notches: world.notches.iter().map(|(&at, n)| Notch { at, side: n.side, progress: n.progress }).collect(),
             melting: world.melting.iter().map(|(&at, m)| Ice { at, heat: m.heat, until: m.until }).collect(),
             altered: world.courses.altered.iter().copied().collect(),
             caught_up,
@@ -645,9 +644,6 @@ impl Sim {
                 world.waters.insert(pos, waters);
             }
         }
-        for n in save.state.notches.iter().filter(|n| n.side.length_squared() == 1) {
-            world.notches.insert(wrapped(n.at), felled::Notch { side: n.side, progress: n.progress });
-        }
         for m in &save.state.melting {
             let p = wrapped(m.at);
             let chunk = world.known_chunk(ChunkPos::of_block(p.x, p.z));
@@ -896,7 +892,6 @@ mod tests {
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: Vec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             bitten: vec![Bitten { at, is_tree: false, age: 3.0 }],
-            notches: vec![Notch { at: at + IVec3::X, side: out, progress: 0.5 }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
             altered: vec![],
             walkers: vec![],
@@ -957,7 +952,7 @@ mod tests {
         assert_eq!((&now.waypoints, &now.deaths, &now.heat), (&before.waypoints, &before.deaths, &before.heat));
         assert_eq!((&now.animals[0].life, &now.roamers), (&before.animals[0].life, &before.roamers));
         assert_eq!((&now.burrows, &now.lodges, &now.nests), (&before.burrows, &before.lodges, &before.nests));
-        assert_eq!((&now.hives, &now.notches, &now.melting), (&before.hives, &before.notches, &before.melting));
+        assert_eq!((&now.hives, &now.melting), (&before.hives, &before.melting));
         let now = &sim.save().chunks[&(0, 0)];
         let at = IVec3::new(3, 80, 5);
         assert_eq!((now.block(at), now.block(at + IVec3::Y)), (Some("planks"), Some("block of ice")));
