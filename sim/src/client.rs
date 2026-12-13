@@ -380,6 +380,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boats::{Boat, Fitting, Hull, Section};
     use crate::news::Teller;
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
@@ -576,6 +577,42 @@ mod tests {
                 test.tick(Input::default());
                 assert_eq!(open(&test), [None; 3]);
             }
+        }
+    }
+
+    #[test]
+    fn sitting_down_in_a_boat_faces_its_front() {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        let middle = sim.player.pos.floor().as_ivec3();
+        for (x, y, z) in (-4..=4).flat_map(|x| (-1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
+            let block = if y < 0 { Block::Dirt } else { Block::Air };
+            sim.world.set(middle + IVec3::new(x, y, z), block);
+        }
+        let mut boat = Boat::at(middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5), 2.0);
+        boat.sections = vec![Section { width: 2, hull: Some(Hull::Wood), ..Section::default() }; 3];
+        boat.sections[1].room[0] = Some(Fitting::Seat);
+        let seat = boat.place(boat.room_at(1, 0)) + Vec3::Y * 0.3;
+        sim.player.pos = boat.place(Vec3::new(2.0, 0.0, 0.0));
+        sim.player.previous_pos = sim.player.pos;
+        sim.boats.push(boat);
+        let to = (seat - sim.player.eye(1.0)).normalize();
+        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+        let mut test = Test::new(sim);
+        test.tick(Input::default());
+        test.tick(Input { use_held: true, ..Input::default() });
+        let check = |test: &Test, right: f32, up: f32| {
+            for sim in [&test.server.sim, &test.seen.sim, &test.far.sim] {
+                let (player, yaw) = (&sim.player, test.server.sim.boats[0].yaw + right);
+                assert!(player.seated && (player.yaw - yaw).abs() < 1e-3 && (player.pitch - up).abs() < 1e-3);
+            }
+        };
+        check(&test, 0.0, 0.0);
+        // They can look around from there, also while the button is still held.
+        test.act(Action::Look { right: 0.5, up: 0.2 });
+        for _ in 0..5 {
+            test.tick(Input { use_held: true, ..Input::default() });
+            check(&test, 0.5, 0.2);
         }
     }
 
