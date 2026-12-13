@@ -179,7 +179,11 @@ fn thin_snow_covers_only_short_grass() {
     let mut sim = start();
     let before = open_field(&sim);
     snow(&mut sim, 3.0);
-    for &(p, stage) in &before {
+    // Some slid off trees, and there it's deeper.
+    let is_thin = |p: IVec3| sim.world.snow_at(p).is_some_and(|s| s.0 <= 3);
+    let thin: Vec<_> = before.iter().filter(|b| is_thin(b.0)).collect();
+    assert!(thin.len() * 2 > before.len(), "{} of {}", thin.len(), before.len());
+    for &&(p, stage) in &thin {
         assert_eq!(is_snowy(&sim, p), stage >= 3, "{p} {stage} {:?}", sim.world.at(p));
         assert_eq!(top(&sim, p), stage >= 4, "{p} {stage}");
         assert!(stage >= 3 || sim.world.at(p).unwrap().is_snow());
@@ -416,4 +420,25 @@ fn moss_spreads_where_there_is_no_grass() {
     age(&mut sim, 1.5);
     run(&mut sim, 300);
     assert_eq!(sim.world.at(middle), Some(Block::Moss));
+}
+
+#[test]
+fn each_earth_is_only_covered_by_what_grows_on_it() {
+    let mut sim = start();
+    let middle = lawn(&sim, 5);
+    let all = bare(&mut sim, middle, 4);
+    // Beside plain grass all around, and with a bit of what belongs there in the middle.
+    for (earth, cover) in [(Block::DarkEarth, Block::LushGrass), (Block::Sand, Block::SandyLichen)] {
+        all.iter().for_each(|&p| sim.world.set(p, earth));
+        age(&mut sim, 10.0);
+        run(&mut sim, 300);
+        assert!(all.iter().all(|&p| sim.world.at(p) == Some(earth)), "grass spread onto {earth:?}");
+        sim.world.set(middle, cover);
+        while all.iter().any(|&p| sim.world.at(p) == Some(earth)) {
+            age(&mut sim, 1.0);
+            run(&mut sim, 300);
+            assert!(sim.world.grass_age < 100.0 * STAGE, "{cover:?} doesn't spread");
+        }
+        assert!(all.iter().all(|&p| sim.world.at(p) == Some(cover)));
+    }
 }

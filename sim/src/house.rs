@@ -34,13 +34,13 @@ type Xz = (i32, i32);
 impl Block {
     pub(crate) fn is_ground(self) -> bool {
         use Block::*;
-        matches!(self, Gravel | Clay | Soil) || self.is_rock() || self.is_spring() || self.is_soft_ground()
+        matches!(self, Gravel | Clay) || self.is_tilled() || self.is_rock() || self.is_spring() || self.is_soft_ground()
     }
 
     /// What animals and time turn into each other.
     pub(crate) fn is_soft_ground(self) -> bool {
         use Block::*;
-        matches!(self, Dirt | Grass | Needles | Moss | Lichen | BogMoss | Peat | Mud)
+        (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud)
     }
 
     /// Whether it comes and goes without the player.

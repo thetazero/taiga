@@ -70,14 +70,17 @@ fn small_houses_hold_any_snow() {
     }
 }
 
-/// Hardly any stays on them, and none gets in.
+/// They get as much as any other, and leaves are weak. None gets in.
 #[test]
-fn roofs_of_leaves_hold_any_snow() {
+fn roofs_of_leaves_hold_a_bit_of_snow() {
     let (mut sim, middle) = flat(Block::Dirt);
     house(&mut sim, middle, (5, 9), Block::SpruceLeaves);
-    sim.world.add_snow(16.0);
-    let failing = failing(&sim, middle);
-    assert!(failing.next.is_none() && failing.floating.is_empty(), "{failing:?}");
+    sim.world.add_snow(4.0);
+    let light = failing(&sim, middle);
+    assert!(light.next.is_none() && light.floating.is_empty(), "{light:?}");
+    sim.world.add_snow(12.0);
+    let heavy = failing(&sim, middle);
+    assert!(heavy.next.is_some_and(|p| sim.world.at(p) == Some(Block::SpruceLeaves)), "{heavy:?}");
     for (x, z) in (-2..=2).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
         assert!(sim.world.snow_at(middle + IVec3::new(x, 0, z)).is_none(), "{x} {z}");
     }
@@ -187,7 +190,17 @@ fn dig(ground: Block, wide: i32, long: i32, prop: bool) -> usize {
     let soil = |sim: &Sim| count(sim, floor, ground, -3..12) + count(sim, floor, Block::Grass, -3..12);
     let before = soil(&sim);
     let room = count(&sim, floor, Block::Air, 3..9);
-    run(&mut sim, 200);
+    // Until nothing more is about to fall.
+    let around = ChunkPos::of_block(floor.x, floor.z).within(2);
+    let is_done = |sim: &Sim| sim.creaks.is_empty() && around.iter().all(|&pos| sim.world.failing(pos).next.is_none());
+    run(&mut sim, 10);
+    for _ in 0..190 {
+        if is_done(&sim) {
+            break;
+        }
+        run(&mut sim, 1);
+    }
+    run(&mut sim, 5);
     assert_eq!(soil(&sim), before, "it's still there, but lower");
     assert!(sim.creaks.is_empty(), "{ground:?} {wide} {long}");
     count(&sim, floor, Block::Air, 3..9) - room

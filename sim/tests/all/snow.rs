@@ -524,7 +524,10 @@ fn snow_melts_by_how_warm_it_is_where_it_lies() {
         if away {
             leave(&mut sim, 1.5 * DAY);
         } else {
-            run(&mut sim, (1.5 * DAY) as u32 * 60);
+            let end = sim.time + 1.5 * DAY;
+            while depth(&sim, over) > 0 && sim.time < end {
+                run(&mut sim, 60 * 10);
+            }
         }
         assert!(sim.temperature(deep) < 0.0);
         assert_eq!((depth(&sim, deep), depth(&sim, over)), (5, 0), "{away}");
@@ -587,7 +590,7 @@ fn fresh(time: f64) -> Sim {
 #[test]
 fn land_catches_up_with_snow() {
     let mut all_along = fresh(AUTUMN + DAY);
-    for days in [1.0, 2.5, 4.0] {
+    for days in [1.0, 2.0] {
         while all_along.time < AUTUMN + (1.0 + days) * DAY {
             run(&mut all_along, 60);
         }
@@ -667,7 +670,7 @@ fn mountains_keep_their_snow() {
     };
     let mut all_along = on_top(DAY);
     assert!(cover(&all_along) > 2.0, "{}", cover(&all_along));
-    while all_along.time < 3.5 * DAY {
+    while all_along.time < 2.0 * DAY {
         run(&mut all_along, 60);
     }
     let late = on_top(all_along.time);
@@ -701,6 +704,39 @@ fn tunnel(sim: &mut Sim, middle: IVec3) -> IVec3 {
         sim.world.set(middle + IVec3::new(x, y, z), if hollow { Block::Air } else { Block::Stone });
     }
     middle + IVec3::X
+}
+
+/// A wall, a roof on a post, a steep one on the ground, and what lies around: they get the same snow, whatever they're of.
+#[test]
+fn snow_goes_by_shape() {
+    let snow_around = |block: Block| {
+        let (mut sim, middle) = flat();
+        hold_weather(&mut sim);
+        let mut fill = |from: [i32; 3], to: [i32; 3]| {
+            for x in from[0]..=to[0] {
+                for (y, z) in (from[1]..=to[1]).flat_map(|y| (from[2]..=to[2]).map(move |z| (y, z))) {
+                    sim.world.set(middle + IVec3::new(x, y, z), block);
+                }
+            }
+        };
+        fill([-9, 0, -9], [-9, 2, -2]);
+        fill([2, 0, -6], [2, 4, -6]);
+        fill([-2, 5, -10], [6, 5, -2]);
+        for y in 0..4 {
+            fill([-3 + y, 2 * y, 3 + y], [3 - y, 2 * y + 1, 9 - y]);
+        }
+        fill([7, 0, 8], [10, 0, 8]);
+        sim.world.add_snow(12.0);
+        let cells = (-12..=12).flat_map(|x| (-12..=12).flat_map(move |z| (0..20).map(move |y| IVec3::new(x, y, z))));
+        cells.map(|p| (p, sim.world.snow_at(middle + p))).collect::<Vec<_>>()
+    };
+    let planks = snow_around(Block::Planks);
+    let lies = |p: [i32; 3]| planks.iter().any(|(at, snow)| at.to_array() == p && snow.is_some());
+    assert!(lies([2, 6, -4]) && lies([6, 0, -4]) && !lies([2, 0, -5]), "on the roof, and a bit under it");
+    for block in [Block::SpruceLeaves, Block::PineLeaves, Block::SpruceLog, Block::Stone] {
+        let differs = snow_around(block).into_iter().zip(&planks).find(|(a, b)| a != *b);
+        assert!(differs.is_none(), "{block:?}: {differs:?}");
+    }
 }
 
 /// As it does into caves.

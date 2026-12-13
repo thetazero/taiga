@@ -38,8 +38,8 @@ impl Berry {
     pub(crate) fn on(ground: Block) -> Option<Self> {
         match ground {
             Block::Moss => Some(Berry::Blueberry),
-            Block::Lichen => Some(Berry::Lingonberry),
-            Block::Grass => Some(Berry::Raspberry),
+            Block::Lichen | Block::SandyLichen => Some(Berry::Lingonberry),
+            Block::Grass | Block::LushGrass => Some(Berry::Raspberry),
             _ => None,
         }
     }
@@ -208,11 +208,6 @@ impl Block {
         };
         Some(if ripe { sown.harvest() } else { vec![(sown.seed(), 1)] })
     }
-
-    /// Whether it can be tilled.
-    fn is_tillable(self) -> bool {
-        matches!(self, Block::Grass | Block::Dirt | Block::Needles | Block::Moss | Block::Lichen | Block::Mud)
-    }
 }
 
 impl Crop {
@@ -311,13 +306,14 @@ impl Sim {
         }
         let p = ground + IVec3::Y;
         let above = self.world.at(p)?;
-        if !(above == Block::Air || above.is_tall_grass()) || !self.world.at(ground)?.is_tillable() {
+        let tilled = self.world.at(ground)?.tilled()?;
+        if !(above == Block::Air || above.is_tall_grass()) {
             return None;
         }
         if above.is_tall_grass() {
             self.break_block(p, above);
         }
-        self.world.set(ground, Block::Soil);
+        self.world.set(ground, tilled);
         Some(ground)
     }
 
@@ -325,7 +321,7 @@ impl Sim {
     pub(crate) fn sow(&mut self, ground: IVec3, sown: Sown) -> bool {
         let p = ground + IVec3::Y;
         let free = self.world.at(p) == Some(Block::Air) && p.y < HEIGHT;
-        if !free || self.world.at(ground) != Some(Block::Soil) {
+        if !free || !self.world.at(ground).is_some_and(Block::is_tilled) {
             return false;
         }
         self.grow_crop(p, sown);

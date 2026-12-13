@@ -43,11 +43,9 @@ const SHELTERED: [f32; 3] = [1.4, 1.15, 1.0];
 /// Layers by which a drift gets higher than its wall, and how many blocks of wall make a difference.
 const OVER_WALL: f32 = 2.0;
 const WALL: i32 = 4;
-/// The most layers on a tree's branches.
-const ON_BRANCHES: f32 = 2.0;
-/// How far snow blows in under trees.
-const BLOWS_IN: i32 = 4;
-/// How much of it blows in under a roof, 1, 2 and 3 blocks from the open.
+/// The most layers on rock salt.
+const ON_SALT: f32 = 2.0;
+/// How much of it blows in under a roof or a tree, 1, 2 and 3 blocks from the open.
 const UNDER_ROOFS: [f32; 3] = [0.7, 0.45, 0.2];
 /// How far from an opening that goes in at least that far there are no drifts, as wind blows in and out.
 const WINDSWEPT: i32 = 3;
@@ -143,8 +141,6 @@ const LOWER_STEP: u8 = 4;
 
 pub(crate) const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
-const _: () = assert!(Heights::MARGIN >= BLOWS_IN + UNDER_ROOFS.len() as i32);
-
 /// How high each column reaches, in a chunk and `MARGIN` around it: the highest y that isn't air.
 struct Heights {
     origin: IVec3,
@@ -152,7 +148,7 @@ struct Heights {
 }
 
 impl Heights {
-    /// As far as `openings` looks, which is farther than it blows in under the trees that matter to it.
+    /// As far as `openings` looks.
     const MARGIN: i32 = 3 * UNDER_ROOFS.len() as i32;
     const WIDTH: i32 = SIZE + 2 * Self::MARGIN;
 
@@ -172,13 +168,13 @@ impl Heights {
 }
 
 /// Whether snow falls through or past it, to the ground, where it may bury it.
-fn lets_snow_by(block: Block) -> bool {
+pub(crate) fn lets_snow_by(block: Block) -> bool {
     // Birches and larches are bare by the time there's much of it.
     (matches!(block, Block::Air | Block::Sticks) || block.is_shed() || block.is_tall_grass() || block.stands_in_snow())
         && !block.has_step()
 }
 
-/// Ground under a roof, near enough to the open for snow to blow in.
+/// What's under a roof or a tree, near enough to the open for snow to blow in.
 struct Inside {
     floor: IVec3,
     /// How much of the snow gets there.
@@ -617,8 +613,7 @@ impl World {
         if !self.is_grown(pos) || !self.is_surrounded(pos) {
             return;
         }
-        let touched = self.changed.contains_key(&pos);
-        if touched {
+        if self.changed.contains_key(&pos) {
             self.settle_chunk(pos);
             for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
                 self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
@@ -639,63 +634,35 @@ impl World {
                 let share = (patch + turn as f32 * 0.618_034).rem_euclid(1.0);
                 let under = self.under_snow(top);
                 let Some(block) = self.at(under) else { continue };
-                let branches = block.is_leaves();
-                // Under a tree.
-                let ground = if branches { self.under_branches(under) } else { under };
-                let melted = |top: IVec3| {
-                    let lies = if self.snow_at(top).is_some() { top } else { top + IVec3::Y };
-                    melt.map_or(0.0, |melt| melt(self, lies))
-                };
-                let amount = falls(ground);
-                // How many more layers there are on something: fewer, if it's negative.
-                let more = |amount: f32, under: IVec3| {
-                    (amount - (1.0 - keep) * self.snow_on(under) as f32 + share).floor() as i32
-                };
-                // A tree can reach over the clouds from ground under them.
-                let amount_on = |under: IVec3| if gets_snow(under) { amount } else { 0.0 };
-                let layers = |factor: f32, under: IVec3| more(amount_on(under) * factor, under);
-                let on_top = amount_on(under) - melted(top);
-                let below = if branches { amount - melted(ground) } else { on_top };
-                if on_top < 0.0 || below < 0.0 {
+                // How many more layers there are: fewer, if it's negative.
+                let more = |amount: f32| (amount - (1.0 - keep) * self.snow_on(under) as f32 + share).floor() as i32;
+                let amount = falls(under);
+                let lies = if self.snow_at(top).is_some() { top } else { top + IVec3::Y };
+                let left = amount - melt.map_or(0.0, |melt| melt(self, lies));
+                if left < 0.0 {
                     melts = true;
-                    let on_top = more(on_top, under).min(0);
-                    let below = more(below, self.under_snow(ground)).min(0);
-                    self.pile(top, on_top);
-                    if branches {
-                        self.pile(ground, below);
-                    }
+                    let layers = more(left).min(0);
+                    self.pile(top, layers);
                     continue;
                 }
                 // Not deeper than it gets.
-                let room = |under: IVec3, most: f32| (most.ceil() as i32 - self.snow_on(under)).max(0);
-                let hardly = |under: IVec3| layers(0.35, under).min(room(under, ON_BRANCHES));
-                if branches {
-                    let on_top = hardly(under);
-                    let floor = self.under_snow(ground);
-                    let factor = self.blown_in(ground, &heights);
-                    let wet = [floor, floor + IVec3::Y].iter().any(|&p| self.at(p).is_some_and(Block::is_water));
-                    let below = if wet {
-                        0
-                    } else if self.at(floor).is_some_and(Block::is_log) {
-                        if factor > 0.0 { hardly(floor) } else { 0 }
-                    } else {
-                        layers(factor, floor).min(room(floor, MAX_COVER * factor))
-                    };
-                    self.pile(top, on_top);
-                    self.pile(ground, below);
-                } else if block.is_spring() {
+                let layers = |factor: f32, most: f32| {
+                    let room = (most.ceil() as i32 - self.snow_on(under)).max(0);
+                    more(amount * factor).min(room)
+                };
+                if block.is_spring() {
                     // It melts.
                 } else if block == Block::RockSalt {
                     // Hardly any stays on salt.
-                    let on_top = hardly(under);
+                    let on_top = layers(0.35, ON_SALT);
                     self.pile(top, on_top);
                 } else if block.is_solid() {
                     let open = windswept.contains(&under);
                     let (factor, most) = if open { (1.0, MAX_COVER) } else { self.drift(under) };
-                    let drifts = layers(factor, under).min(room(under, most));
+                    let drifts = layers(factor, most);
                     // A drift that's as high as it gets still keeps up with the snow around it.
                     let lower = AROUND.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
-                    let keeps_up = layers(1.0, under).min(room(under, MAX_COVER));
+                    let keeps_up = layers(1.0, MAX_COVER);
                     let layers = if lower { drifts.max(keeps_up) } else { drifts };
                     if now && layers > 0 {
                         fell.push((under, layers));
@@ -711,14 +678,11 @@ impl World {
             fell.into_iter().for_each(|(under, layers)| slopes.fall(self, under, layers));
             self.put_slid(slopes);
         }
-        // What slid out or in may have changed it.
-        let touched = self.changed.contains_key(&pos);
         self.snow_inside(&insides, falls, keep, turn);
-        // Elsewhere, there's nothing that snow could be under.
-        if let Some(melt) = melt.filter(|_| touched || !insides.is_empty()) {
+        if let Some(melt) = melt {
             melts |= self.melt_covered(pos, melt, turn);
         }
-        if touched {
+        if self.changed.contains_key(&pos) {
             // It's heavy.
             self.disturbed.insert(pos);
         }
@@ -748,40 +712,22 @@ impl World {
         }
     }
 
-    /// The ground under a tree's branches, or the snow on it.
-    pub(crate) fn under_branches(&self, mut p: IVec3) -> IVec3 {
-        while p.y > 0 && self.snow_at(p).is_none() && self.at(p).is_some_and(|b| lets_snow_by(b) || b.is_leaves()) {
-            p.y -= 1;
-        }
-        p
-    }
-
     /// Where snow blows in under roofs in and around a chunk, and the ground in front of openings where it
     /// doesn't drift. It's all the same whether they're caves, houses or holes that were dug.
     fn openings(&self, pos: ChunkPos, heights: &Heights) -> (Vec<Inside>, HashSet<IVec3>) {
-        let reach = UNDER_ROOFS.len() as i32;
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let is_near = |p: IVec3, margin: i32| {
             let p = p - corner;
             (-margin..SIZE + margin).contains(&p.x) && (-margin..SIZE + margin).contains(&p.z)
         };
-        // What's under the sky, but for trees, and how much of the snow gets there.
-        let outside = |x: i32, z: i32| {
-            let top = IVec3::new(x, heights.at(IVec3::new(x, 0, z)), z);
-            let under = self.under_snow(top);
-            let branches = self.at(under).is_some_and(Block::is_leaves);
-            if !branches {
-                return (under, 1.0);
-            }
-            let ground = self.under_branches(under);
-            let share = if is_near(ground, reach) { self.blown_in(ground, heights) } else { 0.0 };
-            (self.under_snow(ground), share)
-        };
         // Openings that start up to `reach` from the chunk matter, and go in that far. So does all that's open that far from
         // the end of those, or else what's right beside it would seem to be deep inside.
         let (margin, width) = (Heights::MARGIN, Heights::WIDTH);
-        let grounds: Vec<(IVec3, f32)> =
-            (0..width * width).map(|i| outside(corner.x - margin + i / width, corner.z - margin + i % width)).collect();
+        let outside = |i: i32| {
+            let p = corner + IVec3::new(i / width - margin, 0, i % width - margin);
+            self.under_snow(IVec3::new(p.x, heights.at(p), p.z))
+        };
+        let grounds: Vec<IVec3> = (0..width * width).map(outside).collect();
         let ground = |p: IVec3| {
             let p = p - corner + margin;
             let inside = (0..width).contains(&p.x) && (0..width).contains(&p.z);
@@ -791,11 +737,10 @@ impl World {
         struct Step {
             floor: IVec3,
             from: IVec3,
-            share: f32,
             shut: bool,
         }
-        let starts = grounds.iter().filter(|(ground, _)| self.at(*ground).is_some_and(Block::is_solid));
-        let mut edge: Vec<_> = starts.map(|&(floor, share)| Step { floor, from: floor, share, shut: false }).collect();
+        let starts = grounds.iter().filter(|&&ground| self.at(ground).is_some_and(Block::is_solid));
+        let mut edge: Vec<_> = starts.map(|&floor| Step { floor, from: floor, shut: false }).collect();
         // In order, so that it's the same every time.
         edge.sort_unstable_by_key(|s| (s.floor.x, s.floor.z));
         let mut seen = HashSet::default();
@@ -805,18 +750,19 @@ impl World {
             for step in edge {
                 for side in AROUND {
                     let Some((floor, door)) = self.floor_beside(step.floor, side) else { continue };
-                    let roofed = ground(floor).is_some_and(|(ground, _)| floor.y < ground.y);
-                    if !roofed || !seen.insert(floor) {
+                    let roofed = ground(floor).is_some_and(|ground| floor.y < ground.y);
+                    // Hardly any stays where it's steep, as on the tips of branches, so none blows in from there.
+                    if !roofed || (i == 0 && self.is_steep(step.floor)) || !seen.insert(floor) {
                         continue;
                     }
                     let shut = step.shut || door;
                     if is_near(floor, 0) {
-                        insides.push(Inside { floor, share: share * step.share, shut });
+                        insides.push(Inside { floor, share, shut });
                     }
                     if i + 1 == UNDER_ROOFS.len() && !shut {
                         let around = || -WINDSWEPT..=WINDSWEPT;
                         for (dx, dz) in around().flat_map(|dx| around().map(move |dz| (dx, dz))) {
-                            let ground = ground(step.from + IVec3::new(dx, 0, dz)).map(|g| g.0);
+                            let ground = ground(step.from + IVec3::new(dx, 0, dz));
                             // Not on top of the roof.
                             windswept.extend(ground.filter(|g| (g.y - step.from.y).abs() <= 2));
                         }
@@ -873,10 +819,7 @@ impl World {
     fn melt_covered(&mut self, pos: ChunkPos, melt: Melt, turn: u32) -> bool {
         let mut tops = Vec::new();
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (pos.x * SIZE + x, pos.z * SIZE + z))) {
-            let mut under = self.under_snow(IVec3::new(x, self.highest(x, z), z));
-            if self.at(under).is_some_and(Block::is_leaves) {
-                under = self.under_snow(self.under_branches(under));
-            }
+            let under = self.under_snow(IVec3::new(x, self.highest(x, z), z));
             let column = self.chunks[&pos].column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
             let below = column.iter().enumerate().take(under.y.max(0) as usize);
             // Most of it is ground.
@@ -901,7 +844,7 @@ impl World {
         let wall = |p: IVec3| {
             self.at(p).is_some_and(|b| {
                 // An open gate too: drifts don't depend on whether it's open when they're added to, or melt.
-                (b.is_solid() && !b.is_snow() && !b.is_dug_out() && !b.is_leaves() && b != Block::Lodge)
+                (b.is_solid() && !b.is_snow() && !b.is_dug_out() && !b.is_shed() && b != Block::Lodge)
                     || b == Block::OpenGate
             })
         };
@@ -927,24 +870,6 @@ impl World {
                             most = (factor, (MAX_COVER * factor).min(height as f32 * 8.0 + OVER_WALL));
                         }
                     }
-                    break;
-                }
-            }
-        }
-        most
-    }
-
-    /// How much of the snow gets to ground under trees, from the side.
-    fn blown_in(&self, ground: IVec3, heights: &Heights) -> f32 {
-        let mut most = 0.0f32;
-        for side in AROUND {
-            for i in 1..=BLOWS_IN {
-                let p = ground + side * i + IVec3::Y * 2;
-                if heights.at(p) < p.y {
-                    most = most.max(0.95 - 0.15 * i as f32);
-                    break;
-                }
-                if self.at(p).is_none_or(Block::is_solid) {
                     break;
                 }
             }

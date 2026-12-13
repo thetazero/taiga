@@ -14,6 +14,7 @@ use crate::hash::HashMap;
 use crate::item::Item;
 use crate::player::{self, GRAVITY};
 use crate::players::chunks_from;
+use crate::slides::STICKS;
 use crate::snow::STEEPEST;
 use crate::vitals::CRUSHED;
 use crate::{Block, Sim, Sound, TICK, World};
@@ -70,6 +71,7 @@ impl Block {
             ClayBricks => (1.8, 40.0),
             RockSalt => (2.2, 60.0),
             Gravel => (1.8, 5.0),
+            Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay | Cast => (1.6, 15.0),
             Planks => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
@@ -86,7 +88,7 @@ impl Block {
             Mill => (2.6, 15.0),
             _ if self.is_thin_log() => (0.4, 15.0),
             _ if self.is_log() => (1.2, 40.0),
-            _ if self.is_leaves() => (0.05, 2.5),
+            _ if self.is_leaves() => (0.05, 2.7),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
             Window | Glass | Crate | Chest | Bellows => (0.5, 10.0),
             _ if self.is_door() || self.bed().is_some() || self.is_beehive() => (0.5, 10.0),
@@ -116,8 +118,8 @@ impl Block {
     fn rubble(self) -> Option<Self> {
         use Block::*;
         match self {
-            Grass | Needles | Moss | Lichen | Soil => Some(Dirt),
-            Dirt | Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
+            _ if self.earth().is_some() => self.earth(),
+            Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
             _ if self.is_spring() || self.is_ore() => Some(self),
             _ => None,
         }
@@ -449,7 +451,11 @@ impl<'a> Frame<'a> {
         // Snow lies on a step in the same cell.
         let on_top = run.top + i32::from(!self.at(run.cell(run.top)).has_step());
         let snow = self.world.snow_at(run.cell(on_top)).map_or(0.0, |(layers, _)| f32::from(layers) * LAYER);
-        self.cells(run).map(|(p, b)| b.weight() + self.stored(p)).sum::<f32>() + snow
+        // Of what's yet to slide, only as much counts as stays anywhere.
+        let has_slid = self.world.has_slid(ChunkPos::of_block(run.x, run.z));
+        let snow = if has_slid { snow } else { snow.min(STICKS as f32 * LAYER) };
+        let weight = |b: Block| if b == Block::Snow && !has_slid { 0.0 } else { b.weight() };
+        self.cells(run).map(|(p, b)| weight(b) + self.stored(p)).sum::<f32>() + snow
     }
 
     /// The weight of what's in a crate or on a rack.

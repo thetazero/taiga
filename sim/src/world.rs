@@ -165,7 +165,7 @@ const _: fn(World) = |world| {
 };
 
 /// Somewhere that a block was changed.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Change {
     pub at: IVec3,
     /// Whether that also changes the light around it.
@@ -183,7 +183,7 @@ const MAX_PENDING: usize = 24;
 
 /// Whether it's flat around a column, without trees, and most of it is grass.
 fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
-    let is_grass = |dx: i32, dz: i32| land.top(x + dx, z + dz).1 == Block::Grass;
+    let is_grass = |dx: i32, dz: i32| land.top(x + dx, z + dz).1.is_grassy();
     let around = (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx * 5, dz * 5)));
     let y = land.ground(x, z);
     let flat = (-4..=4).all(|dx| (-4..=4).all(|dz| (land.ground(x + dx, z + dz) - y).abs() <= 1));
@@ -500,6 +500,11 @@ impl World {
     /// Everywhere that a loaded block was changed, oldest first. Only ever grows.
     pub fn log(&self) -> &[Change] {
         &self.log
+    }
+
+    /// Take back what was logged since it was this long, before anyone saw that.
+    pub(crate) fn unlog(&mut self, from: usize) -> Vec<Change> {
+        self.log.split_off(from)
     }
 
     pub(crate) fn log_change(&mut self, at: IVec3, relit: bool) {

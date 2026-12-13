@@ -64,7 +64,7 @@ impl Block {
     /// Whether animals dig through it: ground, but not stone.
     pub(crate) fn is_diggable(self) -> bool {
         use Block::*;
-        matches!(self, Dirt | Grass | Needles | Moss | Lichen | BogMoss | Peat | Mud | Clay | Gravel)
+        (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud | Clay | Gravel)
     }
 }
 
