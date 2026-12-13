@@ -249,7 +249,7 @@ impl Padded {
     fn is_in_tree(&self, p: IVec3, block: Block) -> bool {
         block.is_leaves()
             || block.is_nest()
-            || block.combs().is_some()
+            || block.is_hive()
             || (block.is_snow() && self.get(p - IVec3::Y).is_leaves())
             || (block.is_log()
                 && self.trunks[Self::column(p) as usize].is_some_and(|(y, n)| (y..y + n).contains(&(p.y as usize))))
@@ -428,7 +428,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if let Some(combs) = block.combs() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
-        let (body, combs) = shape::hive(combs, |to| blocks.get(p + to));
+        let (body, combs) =
+            if block.is_beehive() { shape::beehive(combs) } else { shape::hive(combs, |to| blocks.get(p + to)) };
         let body = body.into_iter().map(|part| (part, textures::layer(block, 0)));
         for (part, layer) in body.chain(combs.into_iter().map(|part| (part, textures::COMB))) {
             add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
@@ -605,7 +606,7 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
         None => textures::layer(block, 0),
     };
-    if matches!(block, Block::Shrub | Block::BerryBush | Block::BareBush) {
+    if block == Block::Shrub || block.is_bush() {
         // From above, they'd be no more than a cross.
         for (y, size) in [(0.18, 1.0f32), (0.34, 0.75)] {
             for up in [1.0, -1.0] {

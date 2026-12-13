@@ -34,11 +34,13 @@ pub struct Life {
     pub id: u32,
     /// Its mother's. 0 if she isn't known.
     pub mother: u32,
+    /// Whether someone fed it, or its mother.
+    pub tame: bool,
 }
 
 impl Default for Life {
     fn default() -> Self {
-        Self { age: GROWN, id: 0, mother: 0 }
+        Self { age: GROWN, id: 0, mother: 0, tame: false }
     }
 }
 

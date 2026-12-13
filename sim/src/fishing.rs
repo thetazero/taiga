@@ -62,7 +62,7 @@ pub struct Line {
 
 impl Item {
     pub fn is_bait(self) -> bool {
-        matches!(self, Item::Berries | Item::DriedBerries | Item::Meat(..))
+        matches!(self, Item::Berries(_) | Item::DriedBerries(_) | Item::Meat(..))
     }
 }
 

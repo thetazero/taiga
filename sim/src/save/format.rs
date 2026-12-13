@@ -160,7 +160,8 @@ saved! {
     Waypoint { at: IVec2, sign: Name, name: String, }
     Fire { at: IVec3, fuel: f32, }
     Torch { at: IVec3, left: f32, lit: bool, }
-    Crop { at: IVec3, growth: f32, chill: f32, indoors: bool, dark: bool, }
+    /// `sown` is empty if it's barley from before there was more.
+    Crop { at: IVec3, sown: Name, growth: f32, chill: f32, indoors: bool, dark: bool, }
     Crate { at: IVec3, stored: Stored, }
     Stored {
         item: Name,
@@ -202,7 +203,7 @@ saved! {
     /// A frost walker.
     SavedWalker { pos: Vec3, yaw: f32, formed: f32, }
     SavedRoamer { kind: Name, pos: Vec2, food: f32, health: f32, hibernating: bool, life: Life, }
-    Life { age: f32, id: u32, mother: u32, }
+    Life { age: f32, id: u32, mother: u32, tame: bool, }
     Burrow { kind: Name, way: Vec<IVec3>, dug: Vec<Dug>, }
     Dug { at: IVec3, was: Name, }
     Area {

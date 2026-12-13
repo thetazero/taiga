@@ -1,7 +1,7 @@
 //! Birds: they fly up into trees, to sleep and from whatever scares them, and come down to eat. On cold nights,
 //! grouse sleep under the snow. Jays warn of danger.
 
-use crate::animals::{Animal, Kind, RESTLESS, Random};
+use crate::animals::{Animal, Kind, Random};
 use crate::body::GAP;
 use crate::chunk::SIZE;
 use crate::climate::winteriness;
@@ -461,7 +461,7 @@ impl Sim {
         {
             return;
         }
-        let tired = bird.food > RESTLESS && bird.kind.sleeps(self.hour(), bird.habit);
+        let tired = bird.is_tired(self.hour());
         if !under_snow && !scared && self.tick_nesting(bird, tired) {
             return;
         }

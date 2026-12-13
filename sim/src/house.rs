@@ -1,12 +1,14 @@
 //! Moving a house from one world to another: for when world generation has changed, and with it the land under the
 //! house. See `docs/moving-houses.md`.
 
+use crate::bees::Hive;
 use crate::block::Torch;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::Weather;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
-use crate::{Block, Boat, Drop, Player, Sim, Sled, World};
+use crate::young::Life;
+use crate::{Animal, Block, Boat, Drop, Player, Sim, Sled, World};
 use glam::{IVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -590,7 +592,13 @@ impl House {
         let to = |p: &IVec3| self.to_cell(spot, *p);
         sim.fires.extend(old.fires.iter().filter(|(p, _)| here(p)).map(|(p, fuel)| (to(p), *fuel)));
         sim.torches.extend(old.torches.iter().filter(|(p, _)| here(p)).map(|(p, torch)| (to(p), *torch)));
-        sim.crops.extend(old.crops.iter().filter(|(p, _)| here(p)).map(|(p, crop)| (to(p), *crop)));
+        for (p, crop) in old.crops.iter().filter(|(p, _)| here(p)) {
+            sim.crops.insert(to(p), *crop);
+            // Unlike other crops, they look like wild ones, which stay behind.
+            if crop.block().is_bush() {
+                sim.world.set(to(p), crop.block());
+            }
+        }
         sim.crates.extend(old.crates.iter().filter(|(p, _)| here(p)).map(|(p, food)| (to(p), food.clone())));
         sim.chests.extend(old.chests.iter().filter(|(p, _)| here(p)).map(|(p, chest)| (to(p), chest.clone())));
         for drop in old.drops.iter().filter(|d| here(&d.pos.floor().as_ivec3())) {
@@ -613,7 +621,18 @@ impl House {
         };
         let weather = Weather::new(sim.world.seed(), sim.time);
         sim.heat.bring(&old.heat, near, |p| to(&p), |p| sim.world.unheated(&weather, p));
-        sim.keep_crops_loaded();
+        for hive in old.hives.iter().filter(|h| h.is_built() && !h.gone && here(&h.place)) {
+            sim.hives.push(Hive { bees: hive.bees, honey: hive.honey, ..Hive::built(to(&hive.place)) });
+        }
+        for animal in old.animals.all.iter().filter(|a| a.life.tame && !a.is_dead() && here(&a.pos.floor().as_ivec3()))
+        {
+            let mut new = Animal::at(animal.kind, self.to_place(spot, animal.pos));
+            (new.food, new.health) = (animal.food, animal.health);
+            // What its young know it by may be another's there.
+            new.life = Life { id: 0, mother: 0, ..animal.life };
+            sim.animals.all.push(new);
+        }
+        sim.keep_loaded();
     }
 
     /// A new world with the house from `old` in it, and the player, with what they have and the date.
@@ -715,8 +734,8 @@ mod tests {
         put(4, 1, 1, Block::Barley2);
         sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
-        sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, chill: 0.0, indoors: false, lit: true });
-        for (x, item) in [(1, Item::Mushroom), (2, Item::Berries)] {
+        sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, lit: true, ..Crop::default() });
+        for (x, item) in [(1, Item::Mushroom), (2, Item::Berries(crate::Berry::Blueberry))] {
             let mut stored = Stored::new(item);
             stored.pile.add(Batch { rot: 0.25, count: 7 });
             if x == 1 {

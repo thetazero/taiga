@@ -229,9 +229,9 @@ impl Roamer {
             && bear_is_desperate(self.food, self.hibernating, time)
     }
 
-    /// Whether it starved, or died of old age.
+    /// Whether it starved, froze, or died of old age.
     pub(crate) fn is_done(&self) -> bool {
-        self.food <= 0.0 || self.life.is_over(self.kind)
+        self.food <= 0.0 || self.health <= 0.0 || self.life.is_over(self.kind)
     }
 }
 
@@ -290,6 +290,8 @@ pub(crate) struct Area {
     old: f32,
     /// Layers of snow on open ground.
     pub snow: f32,
+    /// How warm it was in the last step.
+    temperature: f32,
 }
 
 impl Area {
@@ -322,8 +324,19 @@ impl Area {
         let y = land.ground(x, z).max(land.level(x, z));
         let middle = Vec3::new(x as f32, y as f32, z as f32);
         let (trees, water) = (stock(trees), stock(water));
-        let mut area =
-            Self { middle, plants, trees, water, tidbits: Stock::default(), shore, lake, big_lake, old, snow: 0.0 };
+        let mut area = Self {
+            middle,
+            plants,
+            trees,
+            water,
+            tidbits: Stock::default(),
+            shore,
+            lake,
+            big_lake,
+            old,
+            snow: 0.0,
+            temperature: 0.0,
+        };
         area.tidbits.grow = TIDBITS * area.rich() + WOODS_TIDBITS * area.woods();
         area
     }
@@ -825,6 +838,7 @@ impl Ecology {
         let weather = Weather::new(self.land.seed, time);
         for area in self.areas.values_mut() {
             let here = weather.at(area.middle);
+            area.temperature = here.temperature;
             area.snow = settled(area.snow, &here, STEP as f32);
             let unseen = if here.temperature > 0.0 { WARM_REGROWS } else { COLD_REGROWS };
             area.water.regrow(unseen);
@@ -838,6 +852,7 @@ impl Ecology {
         self.roamers.sort_by(|a, b| b.food.total_cmp(&a.food));
         self.hibernate(time);
         self.graze(time);
+        self.chill(time);
         self.hunt(time);
         self.grow();
         // Those near a player are seen to die.
@@ -870,7 +885,7 @@ impl Ecology {
         let usual = usual(time).0[Kind::Goose as usize];
         let wanted: f32 =
             self.areas.values().map(|a| usual * a.suits(Kind::Goose) * present(Kind::Goose, a, time)).sum();
-        let here = self.roamers.iter().filter(|r| r.kind == Kind::Goose).count();
+        let here = self.roamers.iter().filter(|r| r.kind == Kind::Goose && !r.life.tame).count();
         if (here + (self.arriving.len() + 1) * geese::FLOCK) as f32 > wanted {
             return;
         }
@@ -943,14 +958,25 @@ impl Ecology {
                 let most = if species.fasts && winter { 0.0 } else { FEAST };
                 let room = (appetite(r.kind, time) - r.food) / DAYS * species.endures;
                 let wanted = needs * (room + uses).clamp(0.0, most);
-                // Those near the player go and eat by themselves, but for what isn't really there.
-                for &food in species.eats.iter().filter(|f| r.near.is_none() || f.is_fake()) {
+                // Those near the player go and eat by themselves, but for what isn't really there. Tame ones only get
+                // what is.
+                for &food in species.eats.iter().filter(|f| r.near.is_none() || (f.is_fake() && !r.life.tame)) {
                     eaten += area.feed(r, food, (wanted - eaten).max(0.0), needs, &mut self.random);
                 }
             }
             let gains = if needs > 0.0 { eaten / needs } else { 0.0 };
             r.food = (r.food + (gains - uses) * DAYS / species.endures).clamp(0.0, 1.0);
             heal(r);
+        }
+    }
+
+    /// Cold hurts those that aren't near the player. For others, see `Sim::chill_animal`.
+    fn chill(&mut self, time: f64) {
+        let winter = season(time) == Season::Winter;
+        for r in self.roamers.iter_mut().filter(|r| r.near.is_none()) {
+            let Some(area) = self.areas.get(&area_of(r.pos)) else { continue };
+            let in_lodge = winter && r.kind.has_lodge() && self.lodges.home(r.pos).is_some();
+            r.chill(area.temperature, area.snow, in_lodge, DAYS);
         }
     }
 
@@ -1016,6 +1042,10 @@ impl Ecology {
             if r.food < young.fat || r.health <= 0.0 || r.life.is_young() || !breeds(r.kind, time) {
                 continue;
             }
+            // Tame ones lay where they are: see `tame`.
+            if r.life.tame && r.kind.nests().is_some() {
+                continue;
+            }
             if self.random.next() < young.a_day * DAYS {
                 let nest = self.nests.iter_mut().find(|n| r.life.id > 0 && n.mother == r.life.id);
                 if nest.as_ref().is_some_and(|n| n.eggs.len() >= CLUTCH.into()) {
@@ -1036,7 +1066,7 @@ impl Ecology {
                     }
                     continue;
                 }
-                let life = Life { age: 0.0, id: 0, mother: r.life.id };
+                let life = Life { age: 0.0, id: 0, mother: r.life.id, tame: r.life.tame };
                 born.push(Roamer { food: 0.6, health: life.health(r.kind), life, near: None, ..r.clone() });
             }
         }
@@ -1046,19 +1076,22 @@ impl Ecology {
     /// Eggs hatch if their mother is alive. Nests fall apart in winter.
     fn hatch(&mut self, time: f64) {
         let mothers = self.mothers();
-        for nest in &mut self.nests {
+        // Those of tame ones are for whoever keeps them.
+        let tame: HashSet<u32> = self.roamers.iter().filter(|r| r.life.tame).map(|r| r.life.id).collect();
+        for nest in self.nests.iter_mut().filter(|n| !tame.contains(&n.mother)) {
             let Some(&pos) = mothers.get(&nest.mother) else {
                 nest.eggs.retain(|laid| time - laid < SPOILS);
                 continue;
             };
-            let (kind, life) = (nest.kind, Life { age: 0.0, id: 0, mother: nest.mother });
+            let (kind, life) = (nest.kind, Life { age: 0.0, id: 0, mother: nest.mother, tame: false });
             for _ in nest.eggs.extract_if(.., |laid| time - *laid >= HATCHES) {
                 let health = life.health(kind);
                 self.roamers.push(Roamer { kind, pos, food: 0.6, health, hibernating: false, life, near: None });
             }
         }
         if season(time) == Season::Winter {
-            self.old_nests.extend(self.nests.drain(..).filter_map(|n| n.place));
+            let left = self.nests.extract_if(.., |n| !tame.contains(&n.mother));
+            self.old_nests.extend(left.filter_map(|n| n.place));
         }
     }
 
@@ -1304,7 +1337,7 @@ mod tests {
     #[test]
     fn they_grow_up_and_die_of_old_age() {
         for kind in Kind::ALL {
-            let life = Life { age: 0.0, id: 0, mother: 0 };
+            let life = Life { age: 0.0, ..Life::default() };
             let (pos, health) = (Vec2::ZERO, life.health(kind));
             let mut e = Ecology::on(made::land(1));
             e.roamers = vec![Roamer { kind, pos, food: 1.0, health, hibernating: false, life, near: None }];

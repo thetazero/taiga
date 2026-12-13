@@ -26,7 +26,9 @@ use crate::ice::{self, Melting};
 use crate::saplings::{self, Stage};
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, OWNER, Person, Player, PlayerId, Sim, World, felled, young};
+use crate::{
+    Block, ChunkPos, Inventory, Item, Land, Line, OWNER, Person, Player, PlayerId, Sim, Sown, World, felled, young,
+};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -201,7 +203,7 @@ fn slots(inventory: &Inventory) -> Slots {
 }
 
 fn life(life: young::Life) -> Life {
-    Life { age: life.age, id: life.id, mother: life.mother }
+    Life { age: life.age, id: life.id, mother: life.mother, tame: life.tame }
 }
 
 impl Sim {
@@ -278,7 +280,14 @@ impl Sim {
             crops: self
                 .crops
                 .iter()
-                .map(|(&at, c)| Crop { at, growth: c.growth, chill: c.chill, indoors: c.indoors, dark: !c.lit })
+                .map(|(&at, c)| Crop {
+                    at,
+                    sown: c.sown.name().into(),
+                    growth: c.growth,
+                    chill: c.chill,
+                    indoors: c.indoors,
+                    dark: !c.lit,
+                })
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
             chests: self.chests.iter().map(|(&at, c)| Chest { at, items: slots(&c.items), room: c.room }).collect(),
@@ -435,7 +444,7 @@ impl Sim {
         self.world.time = self.time;
         self.turn_to_player();
         self.clear_cursor();
-        self.keep_crops_loaded();
+        self.keep_loaded();
         // First what's been generated. The rest takes longer.
         let land = self.world.land.clone();
         let later = self.world.unsurveyed.extract_if(|pos| !land.has(*pos)).collect::<Vec<_>>();
@@ -450,7 +459,7 @@ impl Sim {
     }
 
     fn load_life(&mut self, saved: &Life) -> young::Life {
-        let life = young::Life { age: saved.age, id: saved.id, mother: saved.mother };
+        let life = young::Life { age: saved.age, id: saved.id, mother: saved.mother, tame: saved.tame };
         let last = &mut self.animals.ecology.last_id;
         *last = life.id.max(life.mother).max(*last);
         life
@@ -478,8 +487,12 @@ impl Sim {
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.torches.extend(state.torches.iter().map(|t| (t.at, crate::torches::Placed { left: t.left, lit: t.lit })));
-        let crop = |c: &Crop| crate::Crop { growth: c.growth, chill: c.chill, indoors: c.indoors, lit: !c.dark };
-        self.crops.extend(state.crops.iter().map(|c| (c.at, crop(c))));
+        for c in &state.crops {
+            let sown = if c.sown.is_empty() { Some(Sown::Barley) } else { Sown::named(&c.sown) };
+            let Some(sown) = known(sown, &c.sown, unclear) else { continue };
+            let crop = crate::Crop { sown, growth: c.growth, chill: c.chill, indoors: c.indoors, lit: !c.dark };
+            self.crops.insert(c.at, crop);
+        }
         for c in &state.crates {
             self.crates.extend(unstored(&c.stored, unclear).map(|stored| (c.at, stored)));
         }
@@ -569,7 +582,8 @@ impl Sim {
             ecology.nests.push(nest);
         }
         ecology.time = state.ecology_time;
-        for h in state.hives.iter().filter(|h| h.side.length_squared() == 1) {
+        // Those that were built aren't on anything.
+        for h in state.hives.iter().filter(|h| h.side.length_squared() <= 1) {
             let Hive { bees, gone, flowers, .. } = *h;
             let hive = crate::bees::Hive::new(h.place, h.side, h.honey);
             self.hives.push(crate::bees::Hive { bees, gone, flowers, ..hive });
@@ -836,7 +850,7 @@ mod tests {
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
-        let life = Life { age: 30.0, id: 5, mother: 2 };
+        let life = Life { age: 30.0, id: 5, mother: 2, tame: false };
         let state = State {
             version: 1,
             seed: 1,
@@ -861,7 +875,7 @@ mod tests {
             deaths: vec![at.truncate()],
             fires: vec![Fire { at, fuel: 100.0 }],
             torches: vec![Torch { at, left: 50.0, lit: true }],
-            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false }],
+            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false, ..Crop::default() }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
             sleds: vec![Sled { pos: at.as_vec3(), yaw: 1.0, pulled: false, crates: vec![Some(loaded), None] }],
@@ -915,8 +929,16 @@ mod tests {
     fn saves_of_the_first_version_load() {
         let (state, chunk): (State, Chunk) = from_bytes(include_bytes!("first-version.bin")).unwrap();
         assert!(state == everything().0 && chunk == everything().1);
-        let save = Save { state, chunks: [((0, 0), chunk)].into() };
+        let mut save = Save { state, chunks: [((0, 0), chunk)].into() };
         let (sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
+        // Berries have kinds since then, and there's more than barley.
+        let State { inventory, crates, chests, crops, .. } = &mut save.state;
+        let items = [inventory].into_iter().chain(chests.iter_mut().map(|c| &mut c.items));
+        let names =
+            items.flat_map(|i| i.slots.iter_mut().map(|s| &mut s.item).chain(i.old.iter_mut().map(|o| &mut o.item)));
+        let names = names.chain(crates.iter_mut().map(|c| &mut c.stored.item));
+        names.filter(|n| *n == "berries").for_each(|n| *n = "blueberries".into());
+        crops.iter_mut().for_each(|c| c.sown = "barley".into());
         assert_eq!(unclear, Vec::<String>::new());
         let (before, now) = (&save.state, sim.save().state);
         assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, before.bed));

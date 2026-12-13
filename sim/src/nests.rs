@@ -151,7 +151,7 @@ impl World {
         match site {
             Site::Ground => {
                 // Hidden beside something.
-                let hides = |b: Block| b.is_log() || matches!(b, Block::Shrub | Block::BerryBush | Block::BareBush);
+                let hides = |b: Block| b.is_log() || b.is_bush() || b == Block::Shrub;
                 (on_ground() && SIDES.iter().any(|&side| self.is(p + side, hides))).then_some(p)
             }
             Site::Shore => {
@@ -259,7 +259,7 @@ impl Sim {
         }
         // If its mother is seen, she does it.
         let mother = self.animals.all.iter().find(|a| a.life.id == nest.mother && !a.is_dead());
-        let done = mother.is_none_or(|m| m.pos.distance(middle(p)) < IN);
+        let done = mother.is_none_or(|m| m.life.tame || m.pos.distance(middle(p)) < IN);
         nest.built |= done;
         if !nest.built {
             return true;
@@ -272,14 +272,17 @@ impl Sim {
         true
     }
 
-    /// Take the eggs out of a nest, which stays. Returns how many.
-    pub(crate) fn take_eggs(&mut self, p: IVec3) -> u32 {
-        let Some(eggs) = self.world.at(p).and_then(Block::eggs) else { return 0 };
+    /// Take the eggs out of a nest, which stays. Returns how many, and how many feathers were around them: geese pluck
+    /// some to keep each warm.
+    pub(crate) fn take_eggs(&mut self, p: IVec3) -> (u32, u32) {
+        let Some(eggs) = self.world.at(p).and_then(Block::eggs) else { return (0, 0) };
+        let mut feathers = 0;
         if let Some(nest) = self.animals.ecology.nests.iter_mut().find(|n| n.place == Some(p)) {
+            feathers = if nest.kind == Kind::Goose { eggs.into() } else { 0 };
             nest.eggs.clear();
         }
         self.world.show_nest(p, Some(0));
-        eggs.into()
+        (eggs.into(), feathers)
     }
 
     /// See to a bird's nest. Returns whether it's busy with that.
