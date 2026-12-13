@@ -143,7 +143,7 @@ fn mix(from: f32, to: f32, part: f32) -> f32 {
 }
 
 fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
-    sim.others().filter(|p| !p.is_dead)
+    sim.others().filter(|p| !p.is_dead && !p.player.is_spectating())
 }
 
 /// All of them, `t` (0 to 1) of the way from the last tick to this one.

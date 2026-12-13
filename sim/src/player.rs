@@ -1,4 +1,5 @@
 use crate::body::{Body, GAP, STEP};
+use crate::chunk;
 use crate::{Block, TICK, World, load};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,9 @@ const CLIMB_OUT: f32 = 2.5;
 /// How far into a fire's cell they can be without being burned.
 const FIRE_EDGE: f32 = 0.2;
 
+/// How fast someone who only looks around can fly, in blocks a second.
+pub const FASTEST_FLIGHT: f32 = 500.0;
+
 /// What the player is trying to do this tick.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Input {
@@ -45,6 +49,8 @@ pub struct Input {
     pub dig: bool,
     /// Use or place what's in hand. Held down to keep placing.
     pub use_held: bool,
+    /// How fast they fly, in blocks a second, if they're only looking around.
+    pub flies: f32,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -75,6 +81,8 @@ pub struct Player {
     pub seated: bool,
     /// Whether they stand in a boat, or jumped up from it.
     pub(crate) aboard: bool,
+    /// Where their body waits while they only look around the world, flying through anything.
+    pub body: Option<Vec3>,
 }
 
 impl Player {
@@ -96,6 +104,7 @@ impl Player {
             crouched: 0.0,
             seated: false,
             aboard: false,
+            body: None,
         }
     }
 
@@ -135,6 +144,30 @@ impl Player {
     }
 
     /// Where the eyes are, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn is_spectating(&self) -> bool {
+        self.body.is_some()
+    }
+
+    /// Leave the body behind to look around, or go back to it.
+    pub(crate) fn spectate(&mut self) {
+        match self.body.take() {
+            Some(body) => (self.pos, self.previous_pos) = (body, body),
+            None => self.body = Some(self.pos),
+        }
+        (self.velocity, self.fell, self.rise, self.crouched) = (Vec3::ZERO, 0.0, 0.0, 0.0);
+    }
+
+    /// Wherever they look, through anything.
+    fn fly(&mut self, input: &Input) {
+        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let up = f32::from(u8::from(input.jump)) - f32::from(u8::from(input.crouch));
+        let way = self.looks_to(1.0) * input.walk.y + right * input.walk.x + Vec3::Y * up;
+        let speed = if input.flies.is_finite() { input.flies.clamp(0.0, FASTEST_FLIGHT) } else { 0.0 };
+        self.pos += way.clamp_length_max(1.0) * speed * TICK;
+        self.pos.y = self.pos.y.clamp(1.0, 2.0 * chunk::HEIGHT as f32);
+        self.velocity = Vec3::ZERO;
+    }
+
     pub fn eye(&self, t: f32) -> Vec3 {
         self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched - self.rise)
     }
@@ -181,6 +214,9 @@ impl Player {
 
     pub fn tick(&mut self, world: &World, input: &Input) {
         self.previous_pos = self.pos;
+        if self.body.is_some() {
+            return self.fly(input);
+        }
         let crouches = input.crouch && !self.seated && !self.in_water(world);
         let ducks = !self.seated && self.is_under_something(world);
         if ducks {

@@ -131,6 +131,7 @@ impl Parts {
             species: g.species.grown_name().into(),
             stage: g.stage as u8,
             age: g.age,
+            height: g.height,
         });
         chunk.growing = growing.collect();
         chunk.growing.sort_by_key(|g| g.ground);
@@ -257,7 +258,7 @@ impl Sim {
             version: VERSION,
             seed: world.seed(),
             time: self.time,
-            pos: p.pos,
+            pos: p.body.unwrap_or(p.pos),
             yaw: p.yaw,
             pitch: p.pitch,
             // So that loading doesn't break a fall.
@@ -617,7 +618,7 @@ impl Sim {
                 let Some(species) = known(Species::grown_named(&g.species), &g.species, unclear) else { continue };
                 let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(usize::from(g.stage)).copied();
                 let (ground, stage) = (out_of(pos, g.ground), stage.unwrap_or(Stage::Full));
-                world.add_growing(saplings::Growing { ground, species, stage, age: g.age });
+                world.add_growing(saplings::Growing { ground, species, stage, age: g.age, height: g.height });
             }
             if let Some(step) = chunk.tended {
                 world.tended.insert(pos, step);
@@ -766,7 +767,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
     let inventory = without_line(&p.inventory, p.line.as_ref());
     let guest = Guest {
         id: p.id.0,
-        pos: p.player.pos,
+        pos: p.player.body.unwrap_or(p.player.pos),
         yaw: p.player.yaw,
         pitch: p.player.pitch,
         falling: p.player.velocity.y.min(0.0),
@@ -930,7 +931,13 @@ mod tests {
             fills: vec![(within(at + IVec3::X * 3), 5)],
             cut: vec![(within(at + IVec3::X * 4), 800.0)],
             taken: vec![within(at + IVec3::X * 5)],
-            growing: vec![Growing { ground: within(IVec3::new(9, 60, 9)), species: n("spruce"), stage: 0, age: 9.0 }],
+            growing: vec![Growing {
+                ground: within(IVec3::new(9, 60, 9)),
+                species: n("spruce"),
+                stage: 0,
+                age: 9.0,
+                height: 0,
+            }],
             tended: Some(1),
             // The rest wasn't in the first version.
             ..Chunk::default()

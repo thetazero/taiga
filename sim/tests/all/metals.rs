@@ -5,7 +5,8 @@ use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, Input, Inventory, Item, Metal, RECIPES, Sim, Tool};
 
-const DIG: Input = Input { dig: true, walk: glam::Vec2::ZERO, jump: false, run: false, crouch: false, use_held: false };
+const DIG: Input =
+    Input { dig: true, walk: glam::Vec2::ZERO, jump: false, run: false, crouch: false, use_held: false, flies: 0.0 };
 
 /// On flat stone, with room around.
 fn start() -> (Sim, IVec3) {

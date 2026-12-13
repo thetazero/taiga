@@ -218,7 +218,7 @@ impl Sim {
                 let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(stage.parse::<usize>().ok()?).copied()?;
                 let age = age.parse().ok().filter(|a: &f64| a.is_finite())?;
                 let species = Species::grown_named(name)?;
-                self.world.add_growing(Growing { ground, species, stage, age });
+                self.world.add_growing(Growing { ground, species, stage, age, height: 0 });
             }
             "tended" => {
                 let [x, z, step] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };

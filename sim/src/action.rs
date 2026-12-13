@@ -40,6 +40,8 @@ pub enum Action {
     /// Close the inventory, and the chest if one is open.
     CloseInventory,
     Respawn,
+    /// Leave the body behind to look around the world, or go back to it.
+    Spectate,
     CarryOn,
     AddWaypoint(Waypoint),
     /// Which one, and what's on it now.
@@ -135,6 +137,18 @@ impl Sim {
             Action::Respawn if self.death.is_some() => self.respawn(),
             Action::Respawn => {}
             Action::CarryOn => self.carry_on(),
+            Action::Spectate => {
+                let body = self.player.body;
+                self.foresee(action);
+                if let Some(body) = body {
+                    // It's likely far from what's loaded.
+                    self.world.prepare(body.x.floor() as i32, body.z.floor() as i32);
+                } else if self.player.is_spectating() {
+                    self.let_go();
+                    self.take_in_line();
+                    self.hands.lower();
+                }
+            }
             // For the next tick.
             Action::Step { input, went, moves, used } => {
                 self.steps.push(Step { input, went: Some((went, moves)), used });
@@ -155,6 +169,7 @@ impl Sim {
         match *action {
             Action::Step { ref input, .. } if self.walks() => self.walk(input),
             Action::Look { right, up } => self.player.look(right, up),
+            Action::Spectate if self.walks() => self.player.spectate(),
             Action::Move(ref step) if step.is_possible(self.open_chest.is_some()) => {
                 self.with_chest(|sim| step.make(&mut sim.inventory));
             }
