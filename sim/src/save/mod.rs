@@ -258,7 +258,7 @@ impl Sim {
             version: VERSION,
             seed: world.seed(),
             time: self.time,
-            pos: p.pos,
+            pos: p.body.unwrap_or(p.pos),
             yaw: p.yaw,
             pitch: p.pitch,
             // So that loading doesn't break a fall.
@@ -767,7 +767,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
     let inventory = without_line(&p.inventory, p.line.as_ref());
     let guest = Guest {
         id: p.id.0,
-        pos: p.player.pos,
+        pos: p.player.body.unwrap_or(p.player.pos),
         yaw: p.player.yaw,
         pitch: p.player.pitch,
         falling: p.player.velocity.y.min(0.0),

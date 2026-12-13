@@ -301,7 +301,7 @@ fn bog(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     let mut bog = smoothstep(0.62, 0.4, shore.up) * smoothstep(0.02, 0.1, shore.from);
     if bog > 0.0 {
         // Water stays on clay, and drains away through sand.
-        let stays = 0.45 - 0.9 * drainage(seed, x, z);
+        let stays = 0.3 - 0.75 * drainage(seed, x, z);
         bog *= smoothstep(-0.1, 0.1, fractal_over(seed ^ 0xB06, x, z, 260.0, 2) + stays);
     }
     if bog > 0.0 {

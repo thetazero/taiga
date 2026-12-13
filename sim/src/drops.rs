@@ -234,7 +234,7 @@ impl Sim {
 
     /// The same, from any slot.
     pub fn throw_from(&mut self, slot: usize, all: bool) {
-        if self.death.is_some() || self.won || self.sleep.is_some() {
+        if !self.is_up() || self.sleep.is_some() {
             return;
         }
         let first = self.drops.len();

@@ -959,7 +959,7 @@ mod tests {
     }
 
     const WALK: Input =
-        Input { walk: glam::Vec2::Y, jump: false, run: false, crouch: false, dig: false, use_held: false };
+        Input { walk: glam::Vec2::Y, jump: false, run: false, crouch: false, dig: false, use_held: false, flies: 0.0 };
 
     impl Played {
         fn new(delay: f64) -> Self {
