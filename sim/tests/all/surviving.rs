@@ -627,7 +627,7 @@ fn hunger_kills_and_food_helps() {
 
 #[test]
 fn holding_the_button_eats_until_full_without_waste() {
-    const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, dig: false };
+    const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: false };
     let eat = |sim: &mut Sim, ticks: u32| {
         for _ in 0..ticks {
             sim.vitals.warmth = 100.0;

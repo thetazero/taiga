@@ -454,7 +454,10 @@ impl Sim {
         }
         let exertion = match self.doing.walk {
             glam::Vec2::ZERO => 0.0,
-            _ => load::effort(self.player.load + self.player.pull) + if self.doing.run { 0.8 } else { 0.0 },
+            _ => {
+                load::effort(self.player.load + self.player.pull)
+                    + if self.player.runs(&self.doing) { 0.8 } else { 0.0 }
+            }
         };
         self.death = if self.vitals.health <= 0.0 {
             Some(self.hurt_by)

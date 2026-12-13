@@ -25,12 +25,11 @@ use crate::stress::{self, Stress};
 use crate::textures;
 use crate::thermal::{self, Thermal};
 use crate::walker;
+use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
 use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
-use taiga_sim::background;
+use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::news::{Answer, Question};
@@ -348,7 +347,8 @@ impl Breaking {
     }
 }
 
-type MeshRequest = (ChunkPos, Neighborhood);
+type MeshRequest = (ChunkPos, Box<Neighborhood>);
+type Meshing = Workers<MeshRequest, Mesh>;
 
 pub struct Renderer {
     device: wgpu::Device,
@@ -393,8 +393,7 @@ pub struct Renderer {
     breaking: Option<Breaking>,
     /// How much of the world's log of changes has been seen.
     log_seen: usize,
-    mesh_requests: Sender<MeshRequest>,
-    meshes: Receiver<(ChunkPos, Mesh)>,
+    meshes: Meshing,
 }
 
 impl Renderer {
@@ -422,7 +421,6 @@ impl Renderer {
         let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture, &flow_texture];
         let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
         let pipelines = Pipelines::new(&device, &layout, format, false);
-        let (mesh_requests, meshes) = start_meshing();
         let (color, depth) = targets(&device, format, width, height, false);
         let depth_bind_group = depth_bind_group(&device, &pipelines.depth_layout, &depth);
         let index_faces = 4096;
@@ -460,8 +458,7 @@ impl Renderer {
             stale: HashSet::new(),
             breaking: None,
             log_seen: 0,
-            mesh_requests,
-            meshes,
+            meshes: start_meshing(),
             device,
             queue,
         }
@@ -481,7 +478,7 @@ impl Renderer {
         self.log_seen = 0;
         self.breaking = None;
         // Meshes of the old world that are still being made go nowhere.
-        (self.mesh_requests, self.meshes) = start_meshing();
+        self.meshes = start_meshing();
     }
 
     /// Turn off thermal vision, the stress view and the flow view.
@@ -536,12 +533,12 @@ impl Renderer {
         let is_shown = |pos: ChunkPos| pos.distance_squared(here) <= shown && world.chunk(pos).is_some();
         self.chunks.retain(|&pos, _| is_shown(pos));
         self.lights.0.retain(|&pos, _| is_shown(pos));
-        while let Ok((pos, mesh)) = self.meshes.try_recv() {
+        while let Some(((pos, _), mesh)) = self.meshes.made() {
             self.meshing.remove(&pos);
             if is_shown(pos) {
                 let buffers = ChunkBuffers { solid: self.upload(&mesh.solid), water: self.upload(&mesh.water) };
                 self.chunks.insert(pos, buffers);
-                self.lights.0.insert(pos, mesh.light);
+                self.lights.0.insert(pos, mesh.light.clone());
             }
         }
         if let Some(map) = self.cover.update(sim.time, player.pos) {
@@ -581,7 +578,7 @@ impl Renderer {
             {
                 self.stale.remove(&pos);
                 self.meshing.insert(pos);
-                self.mesh_requests.send((pos, neighborhood)).expect("the mesh threads outlive the renderer");
+                self.meshes.ask((pos, Box::new(neighborhood)));
             }
         }
 
@@ -601,7 +598,7 @@ impl Renderer {
             }
             if let Some(neighborhood) = Neighborhood::of(world, pos) {
                 self.meshing.insert(pos);
-                self.mesh_requests.send((pos, neighborhood)).expect("the mesh threads outlive the renderer");
+                self.meshes.ask((pos, Box::new(neighborhood)));
             }
         }
     }
@@ -970,22 +967,8 @@ fn bounds(chunk: ChunkPos) -> (Vec3, Vec3) {
 }
 
 /// Start the threads that turn chunks into meshes.
-fn start_meshing() -> (Sender<MeshRequest>, Receiver<(ChunkPos, Mesh)>) {
-    let (requests, request_rx) = channel::<MeshRequest>();
-    let (mesh_tx, meshes) = channel();
-    let request_rx = Arc::new(Mutex::new(request_rx));
-    for _ in 0..MESH_THREADS {
-        let (rx, tx) = (request_rx.clone(), mesh_tx.clone());
-        background::spawn("meshes", move || {
-            loop {
-                let Ok((pos, neighborhood)) = rx.lock().unwrap().recv() else { break };
-                if tx.send((pos, neighborhood.mesh())).is_err() {
-                    break;
-                }
-            }
-        });
-    }
-    (requests, meshes)
+fn start_meshing() -> Meshing {
+    Workers::new("meshes", MESH_THREADS, |(_, neighborhood): &MeshRequest| neighborhood.mesh())
 }
 
 /// Whether any of a box could be on the screen.

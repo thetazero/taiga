@@ -3,10 +3,9 @@
 use crate::cover;
 use crate::far;
 use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE, SLOT, WHITE, YELLOW};
+use crate::workers::Workers;
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use taiga_sim::background;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::torus::{AROUND, closest};
 use taiga_sim::{Action, Block, Item, Land, Sign, Sim, Waypoint, climate};
@@ -531,8 +530,7 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
 
 /// Draws the land, in the background.
 pub struct Cartographer {
-    requests: Sender<(Drawn, f64)>,
-    made: Receiver<Vec<[u8; 4]>>,
+    pictures: Workers<(Drawn, f64), Vec<[u8; 4]>>,
     /// What's being drawn, and what was, and as of when.
     pending: Option<(Drawn, f64)>,
     newest: Option<(Drawn, f64)>,
@@ -541,28 +539,21 @@ pub struct Cartographer {
 
 impl Cartographer {
     pub fn new(land: Arc<Land>) -> Self {
-        let (requests, request_rx) = channel::<(Drawn, f64)>();
-        let (made_tx, made) = channel();
-        background::spawn("map", move || {
-            let mut snow: Option<(f64, IVec2, cover::Map)> = None;
-            while let Ok((area, time)) = request_rx.recv() {
-                let corner = area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
-                if !snow.as_ref().is_some_and(|(t, c, _)| *c == corner && (t - time).abs() < INTERVAL) {
-                    snow = Some((time, corner, cover::Map::new(land.seed, time, corner)));
-                }
-                let Some((.., snow)) = &snow else { continue };
-                if made_tx.send(draw(&land, area, time, snow)).is_err() {
-                    break;
-                }
-            }
+        let mut snow: Option<(f64, IVec2, Arc<cover::Map>)> = None;
+        let pictures = Workers::new("map", 1, move |&(area, time): &(Drawn, f64)| {
+            let corner = area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
+            let known = snow.take().filter(|(t, c, _)| *c == corner && (t - time).abs() < INTERVAL);
+            let (.., snow) = snow
+                .insert(known.unwrap_or_else(|| (time, corner, Arc::new(cover::Map::new(land.seed, time, corner)))));
+            draw(&land, area, time, snow)
         });
-        Self { requests, made, pending: None, newest: None, settled: false }
+        Self { pictures, pending: None, newest: None, settled: false }
     }
 
     /// Catch up with what's seen, and if the map is open, with the time. Doesn't block. Returns the land, if it was
     /// drawn anew.
-    pub fn update(&mut self, seen: Seen, time: f64, is_open: bool) -> Option<Vec<[u8; 4]>> {
-        let pixels = self.made.try_recv().ok();
+    pub fn update(&mut self, seen: Seen, time: f64, is_open: bool) -> Option<Arc<Vec<[u8; 4]>>> {
+        let pixels = self.pictures.made().map(|(_, pixels)| pixels);
         if pixels.is_some() {
             self.newest = self.pending.take();
         }
@@ -574,7 +565,7 @@ impl Cartographer {
         });
         if !self.settled && self.pending.is_none() {
             self.pending = Some((wanted, time));
-            self.requests.send((wanted, time)).expect("its thread outlives it");
+            self.pictures.ask((wanted, time));
         }
         pixels
     }
