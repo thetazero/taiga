@@ -6,7 +6,7 @@
 //! Flames radiate some of their heat: that doesn't warm the air, but goes straight to whatever they can see. None of it is
 //! lost: what it runs into gets it, or the air in front of that. Outdoors, the air stays as cold as ever.
 //!
-//! Frost walkers are like campfires that give off less than no heat, so they take it from the same places.
+//! Frost walkers are like a few campfires that give off less than no heat, so they take it from the same places.
 //!
 //! `Heat::temperature` is how warm a place is, whichever of them it's up to. Everything goes by that.
 
@@ -46,8 +46,10 @@ pub(crate) const PLAYER_HEAT: f32 = 20.0;
 const RADIATED: f32 = 0.5;
 /// How far that gets, in blocks. From a fire, there's hardly any left by then.
 const RADIATES: f32 = 16.0;
-/// How much of it each ray carries, per second, at most.
+/// How much of it each ray carries, per second, at most, unless that takes more rays than a campfire has: those go everywhere
+/// closely enough, however much they carry.
 const RAY: f32 = 0.2;
+const MOST_RAYS: f32 = RADIATED * FIRE_HEAT / RAY;
 /// The closest that something can be to a flame, in blocks.
 const CLOSEST: f32 = 0.5;
 
@@ -647,7 +649,7 @@ impl Flame {
     fn shine(&self, world: &World, hits: &mut HashMap<(IVec3, IVec3, bool), f32>) {
         // Spread evenly over all directions, so that what something catches is as much as it looks big from there.
         let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
-        let rays = (self.radiates.abs() / RAY).ceil();
+        let rays = (self.radiates.abs() / RAY).min(MOST_RAYS).ceil();
         for i in 0..rays as u32 {
             let y = 1.0 - (2 * i + 1) as f32 / rays;
             let (sin, cos) = (i as f32 * golden).sin_cos();
