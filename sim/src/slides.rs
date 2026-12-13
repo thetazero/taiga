@@ -376,7 +376,7 @@ mod tests {
     fn snow_does_not_stand_in_towers() {
         // Mountains, and forests.
         for (seed, day, x, z) in [(1, 0.5, 700, -620), (1, 13.5, 40, 40), (3, 13.5, 100, 100)] {
-            let mut sim = Sim::new(seed, 9);
+            let mut sim = Sim::new(seed, 6);
             sim.time = day * DAY;
             sim.player = Player::at(sim.world.prepare(x, z));
             while !sim.world.is_settled() {

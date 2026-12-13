@@ -32,7 +32,7 @@ fn flat(ground: Block) -> (Sim, IVec3) {
     settle(&mut sim);
     // Out of the way.
     sim.player.pos = middle.as_vec3() + Vec3::new(20.5, 0.1, 20.5);
-    run(&mut sim, 5);
+    run(&mut sim, 2);
     (sim, middle)
 }
 

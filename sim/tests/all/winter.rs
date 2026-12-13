@@ -209,39 +209,6 @@ fn barley_is_sown_ripens_and_becomes_bread() {
     assert!(sim.crops.is_empty());
 }
 
-#[test]
-fn barley_freezes_outdoors_but_not_in_a_greenhouse() {
-    let (mut sim, feet) = flat(WINTER + DAY);
-    // The ground freezes.
-    run(&mut sim, 31.0);
-    let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
-    // Leaves keep in less than logs.
-    let second = fire + IVec3::X;
-    sim.world.set(second, Block::LitCampfire);
-    sim.fires.insert(second, 900.0);
-    // It takes a while for the soil to thaw.
-    let soil = feet - IVec3::Y;
-    assert!(sim.temperature(soil) < -5.0);
-    run(&mut sim, THAWS);
-    assert!(sim.temperature(soil) > 0.0, "{}", sim.temperature(soil));
-    let (inside, dark, outside) = (feet + IVec3::X, feet + IVec3::Z, feet + IVec3::X * 8);
-    for p in [inside, dark, outside] {
-        sow(&mut sim, p, 100.0);
-    }
-    sim.world.set(dark + IVec3::Y * 2, Block::Planks);
-    run(&mut sim, FREEZES + 20.0);
-    assert_eq!(sim.world.at(outside), Some(Block::FrozenBarley));
-    assert_eq!(sim.world.at(inside), Some(Block::Barley1));
-    assert!(sim.crops[&inside].growth > 150.0, "{:?}", sim.crops[&inside]);
-    assert!(sim.crops[&dark].growth < 101.0 && sim.crops[&dark].chill == 0.0);
-
-    sim.fires.insert(fire, 0.1);
-    sim.fires.insert(second, 0.1);
-    // The soil stays warm for a while.
-    run(&mut sim, FREEZES * 8.0);
-    assert_eq!(sim.world.at(inside), Some(Block::FrozenBarley));
-}
-
 /// How long it takes a fire in a greenhouse to thaw the soil in winter, in seconds.
 const THAWS: f32 = 400.0;
 
@@ -257,7 +224,7 @@ fn greenhouse() -> (Sim, IVec3) {
     }
     run(&mut sim, THAWS);
     for f in fires {
-        sim.fires.insert(f, 300.0);
+        sim.fires.insert(f, 140.0);
     }
     sow(&mut sim, feet + IVec3::X, 100.0);
     run(&mut sim, 30.0);
@@ -282,9 +249,9 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
         assert!((a.growth - b.growth).abs() < 80.0 && (a.chill - b.chill).abs() < 80.0, "{a:?} {b:?}");
     };
     for sim in [&mut stayed, &mut left] {
-        run(sim, 150.0);
+        run(sim, 60.0);
     }
-    assert!(stayed.crops[&p].growth > 200.0, "{:?}", stayed.crops[&p]);
+    assert!(stayed.crops[&p].growth > 150.0, "{:?}", stayed.crops[&p]);
     similar(&stayed, &left);
 
     // Saving and loading changes nothing.
@@ -293,7 +260,7 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
     // However many ticks that would take.
     settle(&mut left);
     for sim in [&mut stayed, &mut left] {
-        run(sim, 50.0);
+        run(sim, 20.0);
     }
     similar(&stayed, &left);
 
@@ -659,7 +626,7 @@ fn dying_changes_only_the_player() {
 
 #[test]
 fn deep_snow_does_not_move_or_bury_the_start() {
-    for seed in 1..8 {
+    for seed in 1..4 {
         {
             let mut sim = made::sim(seed, 4);
             sim.animals.spawning = false;

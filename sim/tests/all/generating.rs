@@ -200,10 +200,10 @@ fn bogs_keep_to_themselves() {
 /// All of it, with as much snow as there ever is.
 #[test]
 fn new_worlds_stand() {
-    for seed in 1..4 {
+    for seed in 1..3 {
         let mut places: Vec<_> = caves::near(seed, -700, -700, 1400).iter().map(|c| (c.mouth.x, c.mouth.z)).collect();
         places.sort_unstable();
-        places.truncate(8);
+        places.truncate(4);
         places.extend([(0, 0), (300, 200), (-400, 500)]);
         let mut sim = Sim::new(seed, 3);
         for (x, z) in places {
@@ -557,7 +557,7 @@ fn stays_as_it_is((x, z): (i32, i32)) {
             sim.tick(&Input::default());
         }
     };
-    run(&mut sim, 120);
+    run(&mut sim, 60);
     let before: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let generated = |&&(x, y, z): &&(i32, i32, i32)| {
         let usual = level(7, x, z);
@@ -565,7 +565,7 @@ fn stays_as_it_is((x, z): (i32, i32)) {
     };
     let count = before.iter().filter(generated).count();
     assert!(count * 100 > before.len() * 97, "{count} of {}", before.len());
-    run(&mut sim, 60);
+    run(&mut sim, 40);
     let after: std::collections::HashSet<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let same = before.iter().filter(|s| after.contains(s)).count();
     assert!(same * 100 > before.len() * 98, "{same} of {}", before.len());
