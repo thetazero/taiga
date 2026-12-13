@@ -2,7 +2,7 @@ use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::bellows::BLOWN;
 use taiga_sim::food::CAST_HOLDS;
-use taiga_sim::{Block, Input, Item, Metal, RECIPES, Sim, Tool};
+use taiga_sim::{Block, DAY, Input, Item, Metal, RECIPES, Sim, Tool};
 
 const COPPER_MELTS: f32 = 1085.0;
 const FUEL: f32 = 900.0;
@@ -81,6 +81,8 @@ fn only_a_fire_next_to_them_does() {
 #[test]
 fn an_open_fire_is_felt_more_but_melts_nothing() {
     let (mut sim, fire) = by_bellows();
+    // At night, as the sun is felt too.
+    sim.time = DAY;
     pass(&mut sim, 1.0, false);
     assert_eq!(sim.heat.here.radiation, 0.0, "the bellows are in between");
     // Next to them, looking at their side.

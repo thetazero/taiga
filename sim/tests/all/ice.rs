@@ -268,7 +268,7 @@ fn ice_stays_where_it_froze_until_it_melts() {
 /// Water of each of these depths, on a day.
 fn waters(seed: u32, day: f64, depths: [i32; 3]) -> [Water; 3] {
     let air = Past::new(seed, day * DAY).over_water(Vec3::new(0.0, WATER_LEVEL as f32, 0.0));
-    depths.map(|depth| air.over(Water::default(), depth, 0.0).0)
+    depths.map(|depth| air.over(Water::default(), depth, 0.0, 1.0).0)
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn deep_water_freezes_last_and_stays_warm_below() {
         let [one, three, eight] = [0, 1, 2].map(|i| days.iter().position(|w| w[i].ice > 0.02).expect("it freezes"));
         assert!(one <= three && three <= eight, "seed {seed}: {one}, {three}, {eight}");
         let [.., deep] = waters(seed, 13.0, [1, 3, 8]);
-        assert!(deep.ice > 0.25 && deep.top == 0.0 && deep.bottom > 2.0 && deep.bottom <= 4.1, "{deep:?}");
+        assert!(deep.ice > 0.25 && deep.top == 0.0 && deep.bottom > 2.0 && deep.bottom <= 4.2, "{deep:?}");
     }
 }
 

@@ -8,7 +8,7 @@ use crate::heat::Heat;
 use crate::noise::{hash, hash01, noise_over};
 use crate::players::chunks_from;
 use crate::slides::Slopes;
-use crate::{Block, DAY, TICK, TICK_RATE, Weather, World};
+use crate::{Block, DAY, TICK, TICK_RATE, Weather, World, sun};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// Layers per second, when it snows as hard as it can.
@@ -56,7 +56,8 @@ pub(crate) const STEEPEST: i32 = 5;
 
 /// Layers of snow that fall per second on open ground, or melt if it's negative.
 pub(crate) fn rate(here: &Local) -> f32 {
-    here.snowfall * SNOW_RATE - here.temperature.max(0.0) * MELT_RATE
+    let warmth = here.temperature + sun::feels_like(here.sun * sun::SNOW_TAKES);
+    here.snowfall * SNOW_RATE - warmth.max(0.0) * MELT_RATE
 }
 
 /// Layers of snow on open ground after some seconds of this weather.
@@ -447,12 +448,15 @@ impl World {
                 self.chunks[&pos].highest_level() as f32,
                 (pos.z * SIZE + SIZE / 2) as f32,
             );
-            self.change_ice(pos, weather.outdoors(over_water), heat, seconds);
+            self.change_ice(pos, &weather.at(over_water), heat, seconds);
             self.change_ground(pos);
             let falls = self.by_height(pos, |p| weather.at(under_clouds(p)).snowfall * SNOW_RATE * seconds);
             let outdoors = self.by_height(pos, |p| weather.outdoors(p));
+            let sunny = self.by_height(pos, |p| sun::feels_like(weather.at(p).sun * sun::SNOW_TAKES));
             let melts = |world: &Self, p: IVec3| {
-                let warmth = heat.temperature_by(world, || outdoors(p.y), p) + heat.radiation_on_snow(world, p);
+                let sun = sunny(p.y);
+                let sun = if sun > 0.0 { sun * world.open_to_sun(p) } else { 0.0 };
+                let warmth = heat.temperature_by(world, || outdoors(p.y), p) + heat.radiation_on_snow(world, p) + sun;
                 warmth.max(0.0) * MELT_RATE * seconds
             };
             self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));

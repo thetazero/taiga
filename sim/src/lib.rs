@@ -75,6 +75,7 @@ mod spear;
 pub mod species;
 mod store;
 pub mod structure;
+pub mod sun;
 mod tame;
 mod terrain;
 pub mod torches;
@@ -422,7 +423,8 @@ impl Sim {
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();
         let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
-        self.heat.tick(&self.world, &heads, fires.into_iter(), &warm, &weather, dt);
+        let grows = self.crops.keys().copied();
+        self.heat.tick(&self.world, &heads, grows, fires.into_iter(), &warm, &weather, dt);
         self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
         self.warm_water();
         self.melt_ice();

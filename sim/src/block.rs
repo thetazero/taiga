@@ -691,6 +691,11 @@ impl Block {
         self.is_solid() && !self.is_leaves() && self != Block::Glass
     }
 
+    /// Whether enough daylight gets through for crops: through leaves and snow, but not through a roof.
+    pub(crate) fn lets_daylight_by(self) -> bool {
+        !(self.is_opaque() || self.is_cut()) || self.is_snow()
+    }
+
     pub fn is_bricks(self) -> bool {
         matches!(self, Block::ClayBricks | Block::StoneBricks)
     }

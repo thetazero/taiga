@@ -172,6 +172,9 @@ pub struct Weather {
     warmth: f32,
     /// How strong storms are, 0 to 1.
     strength: f32,
+    /// Which way the sun is, and the heat that level ground gets from it under a clear sky, per second.
+    sun: Vec3,
+    sun_heat: f32,
 }
 
 /// The weather in one place.
@@ -181,6 +184,9 @@ pub struct Local {
     pub temperature: f32,
     /// How overcast it is, 0 to 1. It clouds over before anything falls.
     pub clouds: f32,
+    /// How much of the sun's heat gets through them, 0 to 1, and how much of it level ground gets, per second.
+    pub sunshine: f32,
+    pub sun: f32,
     /// How hard the wind blows, on average over gusts (see `wind.rs`): 1 in the mildest storms, up to `STRONGEST_WIND`. It rises before a storm.
     pub wind: f32,
     /// How hard it's raining or snowing, 0 to 1.
@@ -206,7 +212,9 @@ impl Weather {
         let season = smoothstep(STRONG_COLD[0], STRONG_COLD[1], mean);
         let strength = front_strength(seed, (turns + 0.25).floor() as i32) * between * season;
         let wet = WET + FRONT_WET * front + CHANGE_WET * over(0x5408, CHANGES) + STRONG_WET * strength;
-        Self { seed, time, mean, swing, wet, warmth: SPELL_WARMTH * over(0x5409, SPELL), strength }
+        let sun = crate::sun::sun(time);
+        let sun_heat = crate::sun::beam(sun) * sun.y.max(0.0);
+        Self { seed, time, mean, swing, wet, warmth: SPELL_WARMTH * over(0x5409, SPELL), strength, sun, sun_heat }
     }
 
     pub fn at(&self, p: Vec3) -> Local {
@@ -217,7 +225,16 @@ impl Weather {
         let noise = |salt: u32| noise_around(self.seed ^ salt, x, z, AROUND / LOCAL as i32);
         let (wet, warmth) = (LOCAL_WET * noise(0x570A), LOCAL_WARMTH * noise(0x570B));
         let here = self.with(wet, warmth - altitude_chill(p.y), latitude_warmth(p.z));
-        if p.y > CLOUDS.start { Local { precipitation: 0.0, snowfall: 0.0, rain: 0.0, ..here } } else { here }
+        if p.y > CLOUDS.start {
+            Local { precipitation: 0.0, snowfall: 0.0, rain: 0.0, sunshine: 1.0, sun: self.sun_heat, ..here }
+        } else {
+            here
+        }
+    }
+
+    /// Which way the sun is.
+    pub fn sun(&self) -> Vec3 {
+        self.sun
     }
 
     /// What it's like in most places at a z, in the lowlands.
@@ -248,6 +265,8 @@ impl Weather {
         Local {
             temperature,
             clouds,
+            sunshine: 1.0 - clouds,
+            sun: self.sun_heat * (1.0 - clouds),
             wind: (storm + (STRONGEST_WIND - 1.0) * severity).max(RISING_WIND * smoothstep(CLEAR, STORMY[0], wet)),
             precipitation,
             snowfall,

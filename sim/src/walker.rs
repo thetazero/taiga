@@ -205,7 +205,8 @@ impl Sim {
 
     /// How warm a place feels to a walker.
     fn warmth_for_walker(&self, p: Vec3) -> f32 {
-        self.temperature(p.floor().as_ivec3()) + self.heat.warm_radiation_at(&self.world, p)
+        let radiation = self.heat.warm_radiation_at(&self.world, p) + self.world.sun_on_body(&self.weather(), p);
+        self.temperature(p.floor().as_ivec3()) + radiation
     }
 
     pub(crate) fn tick_walkers(&mut self) {
