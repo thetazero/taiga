@@ -264,6 +264,8 @@ impl Client {
             self.learn(news);
             hear(&self.seen);
         }
+        // What couldn't be learned with the news.
+        self.seen.sim.world.learn_land();
         let stands = paused && self.can_pause();
         if !stands {
             let input = if paused { Input::default() } else { input };

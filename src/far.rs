@@ -182,7 +182,7 @@ impl<T> Far<T> {
             self.tiles.insert(pos, upload(&vertices));
             changed = true;
         }
-        let edits = self.land.edits(self.edits);
+        let edits = self.land.edits_unless_busy(self.edits);
         self.edits += edits.len();
         for chunk in edits {
             let made = self.tiles.keys().chain(&self.pending);

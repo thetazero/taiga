@@ -6,7 +6,7 @@ use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::ground::{Far, Ground};
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{Melting, Water};
-use crate::land::Land;
+use crate::land::{Land, LandNews};
 use crate::players::chunks_from;
 use crate::saplings::Growing;
 use crate::water::Flow;
@@ -106,6 +106,8 @@ pub struct World {
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
     pub(crate) told_current: Vec3,
+    /// What a server told of the land that `land` is yet to learn.
+    pub(crate) land_news: LandNews,
 }
 
 /// A field of `World` that's new has to be told of in `News` too, unless clients needn't know it. Then it goes to the latter
@@ -127,6 +129,7 @@ const _: fn(World) = |world| {
         told_current: _,
         // The client's own.
         load_radius: _,
+        land_news: _,
         // Not at all.
         unsurveyed: _,
         pending: _,
@@ -270,6 +273,7 @@ impl World {
             bodies: Vec::new(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
+            land_news: LandNews::default(),
         };
         (world, request_rx, generated_tx)
     }

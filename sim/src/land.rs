@@ -13,7 +13,7 @@ use crate::torus::{laps, wrap_cell, wrap_chunk};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, TryLockError, TryLockResult};
 
 /// What a file of land started with, before the seed, when that had its own.
 const VERSION: &[u8] = b"taiga land 1\n";
@@ -300,10 +300,26 @@ fn unpack(packed: &[u8]) -> Option<Chunk> {
     whole.then(|| Chunk::new(blocks.into(), levels))
 }
 
+/// What a lock guards, if it's free.
+fn unless_busy<T>(lock: TryLockResult<T>) -> Option<T> {
+    match lock {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::WouldBlock) => None,
+        Err(TryLockError::Poisoned(_)) => panic!("a thread that used the land crashed"),
+    }
+}
+
 /// How far to move a column by whole laps around the world, to get it the closest to a point.
 fn laps_to(p: IVec2, to: Vec2) -> IVec2 {
     let off = to.floor().as_ivec2() - p;
     laps(off.x, off.y)
+}
+
+impl LandNews {
+    pub(crate) fn add(&mut self, later: Self) {
+        self.made.extend(later.made);
+        self.edited.extend(later.edited);
+    }
 }
 
 impl Land {
@@ -482,17 +498,18 @@ impl Land {
         LandNews { made, edited }
     }
 
-    /// What a server told.
-    pub(crate) fn learn(&self, LandNews { made, edited }: LandNews) {
-        if made.is_empty() && edited.is_empty() {
+    /// What a server told, unless another thread is using the land. Then it stays in `news`, to be tried again: a frame
+    /// can't wait for threads that only run when there's time left.
+    pub(crate) fn learn(&self, news: &mut LandNews) {
+        if news.made.is_empty() && news.edited.is_empty() {
             return;
         }
-        let kept = &mut *self.kept.write().unwrap();
-        for (pos, packed, survey) in made {
+        let Some(mut kept) = unless_busy(self.kept.try_write()) else { return };
+        for (pos, packed, survey) in news.made.drain(..) {
             kept.chunks.insert(pos, packed);
             kept.surveys.extend(survey.map(|survey| (pos, survey)));
         }
-        for (pos, survey) in edited {
+        for (pos, survey) in news.edited.drain(..) {
             kept.surveys.insert(wrap_chunk(pos), survey);
             kept.edits.push(pos);
         }
@@ -501,6 +518,11 @@ impl Land {
     /// Chunks that look different from afar now, without the first so many, which were known already.
     pub fn edits(&self, known: usize) -> Vec<ChunkPos> {
         self.kept.read().unwrap().edits[known..].to_vec()
+    }
+
+    /// The same, but none if another thread is changing the land, so that a frame doesn't wait for it.
+    pub fn edits_unless_busy(&self, known: usize) -> Vec<ChunkPos> {
+        unless_busy(self.kept.try_read()).map_or_else(Vec::new, |kept| kept.edits[known..].to_vec())
     }
 
     fn column(&self, x: i32, z: i32) -> Option<Column> {
@@ -675,6 +697,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn clients_learn_of_land_once_it_is_not_in_use() {
+        let (server, client) = (Land::new(1), Land::new(1));
+        let pos = ChunkPos::new(3, 4);
+        server.make(pos);
+        let mut news = server.news(&mut LandTold::default(), usize::MAX);
+        let used = client.kept.read().unwrap();
+        client.learn(&mut news);
+        assert!(!used.chunks.contains_key(&pos) && news.made.len() == 1);
+        // What comes meanwhile isn't lost either.
+        news.add(LandNews::default());
+        drop(used);
+        client.learn(&mut news);
+        assert!(client.has(pos) && news.made.is_empty());
     }
 
     #[test]
