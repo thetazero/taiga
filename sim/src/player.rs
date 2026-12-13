@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 pub const WIDTH: f32 = 0.6;
 pub const HEIGHT: f32 = 1.8;
 pub const EYE_HEIGHT: f32 = 1.62;
-/// How much lower the eyes are while crouching, in blocks, and how many seconds it takes to get down there, or up.
+/// How much lower the eyes and the top of the head are while crouching, in blocks, which fits under what's 1.5 blocks up.
+/// And how many seconds it takes to get down there, or up.
 const CROUCHES: f32 = 0.35;
 const CROUCHING: f32 = 0.12;
 
@@ -44,13 +45,6 @@ pub struct Input {
     pub dig: bool,
     /// Use or place what's in hand. Held down to keep placing.
     pub use_held: bool,
-}
-
-impl Input {
-    /// Nobody runs crouched.
-    pub(crate) fn runs(&self) -> bool {
-        self.run && !self.crouch
-    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -168,8 +162,14 @@ impl Player {
     pub fn tick(&mut self, world: &World, input: &Input) {
         self.previous_pos = self.pos;
         let crouches = input.crouch && !self.seated && !self.in_water(world);
-        let step = TICK / CROUCHING;
-        self.crouched += (f32::from(u8::from(crouches)) - self.crouched).clamp(-step, step);
+        let ducks = !self.seated && self.is_under_something(world);
+        if ducks {
+            // At once, or they'd be stuck in it, as when a world is loaded.
+            self.crouched = 1.0;
+        } else {
+            let step = TICK / CROUCHING;
+            self.crouched += (f32::from(u8::from(crouches)) - self.crouched).clamp(-step, step);
+        }
         if self.seated {
             return;
         }
@@ -182,8 +182,8 @@ impl Player {
         let direction = Vec3::new(walk.x * cos + walk.y * sin, 0.0, walk.x * sin - walk.y * cos);
         let speed = match () {
             _ if swimming => SWIM_SPEED,
-            _ if crouches => CROUCH_SPEED,
-            _ if input.runs() => RUN_SPEED,
+            _ if crouches || ducks => CROUCH_SPEED,
+            _ if self.runs(input) => RUN_SPEED,
             _ => WALK_SPEED,
         };
         // Loose snow is slow going, until it's packed.
@@ -335,7 +335,19 @@ impl Player {
     }
 
     pub(crate) fn body(&self) -> Body {
-        Body { pos: self.pos, width: WIDTH, height: HEIGHT, sinks: load::sinks(self.load) }
+        let height = HEIGHT - CROUCHES * self.crouched;
+        Body { pos: self.pos, width: WIDTH, height, sinks: load::sinks(self.load) }
+    }
+
+    /// Whether something is where their head would be if they stood up, so that they can't.
+    fn is_under_something(&self, world: &World) -> bool {
+        let pos = self.pos + Vec3::Y * (HEIGHT - CROUCHES);
+        !Body { pos, height: CROUCHES, ..self.body() }.touched(world).is_empty()
+    }
+
+    /// Nobody runs crouched, also where they can't stand up.
+    pub(crate) fn runs(&self, input: &Input) -> bool {
+        input.run && !input.crouch && self.crouched < 1.0
     }
 
     pub(crate) fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {

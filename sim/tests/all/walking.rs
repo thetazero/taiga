@@ -355,3 +355,53 @@ fn builds_out_over_an_edge() {
         assert!(!sim.player.is_stuck(&sim.world));
     }
 }
+
+/// In front of a tunnel to the north that's 1.5 blocks tall, from 2 to 5 blocks away: with a slab on its floor or under its
+/// roof.
+fn by_low_tunnel(slab: Block) -> (Sim, glam::IVec3) {
+    let mut sim = settled();
+    sim.animals.spawning = false;
+    sim.collapses = false;
+    let start = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-3..=3).flat_map(|x| (-9..=3).map(move |z| (x, z))) {
+        for y in -1..5 {
+            let block = match (y, slab) {
+                (-1, _) => Block::Planks,
+                (0, Block::Slab) | (1, Block::TopSlab) if (-4..=-2).contains(&z) => slab,
+                (2, _) if (-4..=-2).contains(&z) => Block::Planks,
+                _ => Block::Air,
+            };
+            sim.world.set(start + IVec3::new(x, y, z), block);
+        }
+    }
+    sim.player = Player::at(start.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    (sim, start)
+}
+
+#[test]
+fn only_who_crouches_fits_into_a_low_gap() {
+    for slab in [Block::Slab, Block::TopSlab] {
+        let (mut sim, start) = by_low_tunnel(slab);
+        let walk = |sim: &mut Sim, ticks: u32, input: Input| {
+            let before = sim.player.pos.z;
+            (0..ticks).for_each(|_| sim.tick(&Input { walk: Vec2::Y, ..input }));
+            before - sim.player.pos.z
+        };
+        let (crouch, run) = (Input { crouch: true, ..Default::default() }, Input { run: true, ..Default::default() });
+        walk(&mut sim, 120, Input::default());
+        assert!(sim.player.pos.z > start.z as f32 - 1.0, "they walked in under {slab:?}");
+        walk(&mut sim, 90, crouch);
+        assert!(sim.player.pos.z < start.z as f32 - 1.5, "they don't fit in with {slab:?}");
+        // Nobody can stand up in there, or run.
+        let far = walk(&mut sim, 30, run);
+        assert!(far > 0.3 && far < 1.0 && sim.player.crouched == 1.0, "{far} with {slab:?}");
+        assert!(!sim.player.is_stuck(&sim.world));
+        // How far down they are isn't saved.
+        let mut sim = Sim::load(&sim.save(), 4).unwrap();
+        sim.collapses = false;
+        let far = walk(&mut sim, 30, run);
+        assert!(far > 0.3 && sim.player.crouched == 1.0, "{far} with {slab:?}, loaded");
+        walk(&mut sim, 180, Input::default());
+        assert!(sim.player.pos.z < start.z as f32 - 4.0 && sim.player.crouched == 0.0, "{} {slab:?}", sim.player.pos);
+    }
+}

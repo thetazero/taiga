@@ -24,10 +24,10 @@ const HANDS: (f32, f32) = (0.385, 0.75);
 /// How far the middle of the head is above the feet.
 const FACE: f32 = 1.55;
 /// How much lower the hips of someone who crouches are, in blocks, how far back they are, and how far they lean forward, in
-/// radians.
-const SQUATS: f32 = 0.2;
-const BACK: f32 = 0.12;
-const LEANS: f32 = 0.5;
+/// radians. Even a hat fits under what's 1.5 blocks up.
+const SQUATS: f32 = 0.28;
+const BACK: f32 = 0.16;
+const LEANS: f32 = 0.6;
 /// How far over the bottom of a bed the back of someone in it is.
 const LIES: f32 = 0.5;
 

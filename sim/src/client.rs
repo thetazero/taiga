@@ -1356,6 +1356,50 @@ mod tests {
         assert_eq!(crouched(&party), 0.0);
     }
 
+    /// Also when they let go in there.
+    #[test]
+    fn a_friend_who_crouches_gets_through_a_low_gap() {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        sim.collapses = false;
+        let mut party = Party::new(sim);
+        party.join(1, 0.05, 0.01);
+        party.play(2.0);
+        let start = party.pos(1).floor().as_ivec3();
+        for (x, z) in (-3..=3).flat_map(|x| (-8..=3).map(move |z| (x, z))) {
+            for y in -1..4 {
+                let block = match y {
+                    -1 => Block::Planks,
+                    1 if (-4..=-2).contains(&z) => Block::TopSlab,
+                    _ => Block::Air,
+                };
+                party.server.sim.world.set(start + IVec3::new(x, y, z), block);
+            }
+        }
+        party.play(0.5);
+        party.put(1, start.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+        party.play(0.5);
+        let yaw = party.all[1].client.player.yaw;
+        party.all[1].client.act(Action::Look { right: -yaw, up: 0.0 });
+        let gone = |party: &Party| start.z as f32 - party.pos(1).z;
+        party.all[1].input = WALK;
+        party.play(2.0);
+        assert!(gone(&party) < 1.0, "they walked in: {} from {start}, {}", party.pos(1), party.all[1].client.player.crouched);
+        party.all[1].input = Input { crouch: true, ..WALK };
+        party.play(1.0);
+        assert!((1.0..4.0).contains(&gone(&party)), "{}", gone(&party));
+        party.all[1].input = Input::default();
+        party.play(0.5);
+        assert_eq!(
+            (party.all[1].client.player.crouched, party.server.sim.others().next().unwrap().player.crouched),
+            (1.0, 1.0)
+        );
+        party.all[1].input = WALK;
+        party.play(3.0);
+        assert!(gone(&party) > 4.3, "{}", gone(&party));
+        assert_eq!(party.all[1].client.player.crouched, 0.0);
+    }
+
     #[test]
     fn friends_meet_across_the_seam_of_the_coordinates() {
         let around = crate::torus::AROUND as f32;
