@@ -71,6 +71,7 @@ pub mod sleds;
 mod sleep;
 mod slides;
 pub mod snow;
+mod soil;
 pub mod sound;
 mod spear;
 pub mod species;
