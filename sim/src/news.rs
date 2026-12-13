@@ -63,6 +63,23 @@ macro_rules! same {
             }
         }
 
+        #[cfg(test)]
+        impl Same {
+            fn parts(&self) -> Vec<(&'static str, Vec<u8>)> {
+                let bytes = rmp_serde::to_vec(self).unwrap();
+                let names = [$(stringify!($field)),*];
+                debug_assert!(!bytes.is_empty());
+                let one = |name: &'static str| {
+                    $(if name == stringify!($field) {
+                        let only = Same { $field: self.$field.clone(), ..Same::default() };
+                        return (name, rmp_serde::to_vec(&only).unwrap(), self.$field.is_some());
+                    })*
+                    unreachable!()
+                };
+                names.map(one).into_iter().filter(|p| p.2).map(|p| (p.0, p.1)).collect()
+            }
+        }
+
         impl Same {
             fn learn(self, sim: &mut Sim) {
                 $(if let Some((now,)) = self.$field {
@@ -403,6 +420,34 @@ impl Teller {
         self.chunks.extend(chunks.iter().map(|pos| (*pos, world.is_snowed(*pos))));
         let chunks = chunks.into_iter().filter_map(|pos| world.tell_chunk(pos)).collect();
         (chunks, unloaded, changes)
+    }
+}
+
+#[cfg(test)]
+impl News {
+    /// What it's made of, in bytes, to find out what takes the most.
+    pub(crate) fn parts(&self) -> Vec<(&'static str, Vec<u8>)> {
+        fn bytes(part: &impl Serialize) -> Vec<u8> {
+            rmp_serde::to_vec(part).unwrap()
+        }
+        let mut parts = self.same.parts();
+        parts.extend([
+            ("answers", bytes(&self.answers)),
+            ("chest", bytes(&self.chest)),
+            ("rooms", bytes(&self.rooms)),
+            ("here", bytes(&self.here)),
+            ("animals", bytes(&self.animals)),
+            ("flocks", bytes(&self.flocks)),
+            ("noises", bytes(&self.noises)),
+            ("others", bytes(&self.others)),
+            ("swung", bytes(&self.swung)),
+            ("chunks", bytes(&self.chunks)),
+            ("unloaded", bytes(&self.unloaded)),
+            ("changes", bytes(&self.changes)),
+            ("land", bytes(&self.land)),
+            ("rest", bytes(&(self.heard, self.current, &self.centers))),
+        ]);
+        parts
     }
 }
 

@@ -1,0 +1,436 @@
+//! How much goes over the network between a server and someone who joined it, and what takes the most. Run it with
+//! `cargo test --release -p taiga-sim bandwidth -- --ignored --nocapture --test-threads 1`.
+
+use crate::animals::{Animal, Kind};
+use crate::client::Client;
+use crate::hash::HashMap;
+use crate::net::{Reader, Writer};
+use crate::news::{News, Question};
+use crate::server::{Heard, Link, Request, Server};
+use crate::{Block, DAY, Input, LOAD_RADIUS, PlayerId, Sim, climate};
+use glam::{IVec3, Vec2, Vec3};
+use std::collections::VecDeque;
+use std::io::{self, Read, Write};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const HOST: PlayerId = PlayerId(1);
+const GUEST: PlayerId = PlayerId(2);
+const RATE: usize = 60;
+/// What the headers of a packet take, of TCP and IP, and how much fits in one.
+const HEADERS: usize = 52;
+const PACKET: usize = 1448;
+/// How often the game asks about water, in ticks.
+const SURFACES: usize = 6;
+const RUNNING_WATER: usize = 20;
+/// How long to wait for someone who can't walk yet, in seconds.
+const PATIENCE: usize = 90;
+
+/// What's on its way, as a wire.
+#[derive(Clone, Default)]
+struct Wire(Arc<Mutex<VecDeque<u8>>>);
+
+impl Wire {
+    fn len(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+}
+
+impl Write for Wire {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Read for Wire {
+    fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().read(to)
+    }
+}
+
+/// One way: what's sent is turned into bytes and back, as over the network.
+struct Way {
+    wire: Wire,
+    from: Writer<Wire>,
+    to: Reader<Wire>,
+    /// Bytes, with and without headers.
+    bytes: usize,
+    packets: usize,
+}
+
+impl Way {
+    fn new() -> Self {
+        let wire = Wire::default();
+        let (from, to) = (Writer::new(wire.clone()).unwrap(), Reader::new(wire.clone(), 1 << 28).unwrap());
+        Self { wire, from, to, bytes: 0, packets: 0 }
+    }
+
+    fn pass<T: serde::Serialize + serde::de::DeserializeOwned>(&mut self, message: &T) -> (T, usize) {
+        self.from.send(message).unwrap();
+        let size = self.wire.len();
+        self.bytes += size;
+        self.packets += size.div_ceil(PACKET);
+        (self.to.read().unwrap(), size)
+    }
+}
+
+/// A part of the news, compressed on its own.
+struct Part {
+    to: Writer<Wire>,
+    wire: Wire,
+    bytes: usize,
+    /// Before that.
+    raw: usize,
+}
+
+/// Someone who joined a world, whose host is in it too.
+struct Guest {
+    server: Server,
+    client: Client,
+    asked: Receiver<Request>,
+    told: Receiver<News>,
+    news: Sender<News>,
+    _here: Receiver<Heard>,
+    up: Way,
+    down: Way,
+    parts: HashMap<&'static str, Part>,
+    /// The most in a second.
+    seconds: Vec<usize>,
+    ticks: usize,
+    input: Input,
+    /// How fast the connection is, in bytes per second, and what's still on its way: when it's there.
+    speed: f64,
+    on_way: VecDeque<(f64, News)>,
+    busy_until: f64,
+    /// How long it took to turn news into bytes and back.
+    coding: Duration,
+}
+
+impl Guest {
+    fn join(mut sim: Sim) -> Self {
+        sim.start_as(HOST);
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        let (world, (here, _)) = ((sim.world.seed(), sim.world.load_radius()), channel());
+        let mut server = Server::of(sim, None, here);
+        let (telling, told) = channel();
+        server.hear(Heard::Joined { client: 1, player: GUEST, news: telling });
+        let (link, asked, _here, news) = Link::new(true);
+        let mut down = Way::new();
+        let first = told.recv().unwrap();
+        let parts = first.parts();
+        news.send(down.pass(&first).0).unwrap();
+        let client = Client::of(link, world.0, world.1).unwrap();
+        let mut guest = Self {
+            server,
+            client,
+            asked,
+            told,
+            news,
+            _here,
+            up: Way::new(),
+            down,
+            parts: HashMap::default(),
+            seconds: Vec::new(),
+            ticks: 0,
+            input: Input::default(),
+            speed: f64::INFINITY,
+            on_way: VecDeque::new(),
+            busy_until: 0.0,
+            coding: Duration::ZERO,
+        };
+        guest.add_parts(parts);
+        guest
+    }
+
+    fn add_parts(&mut self, parts: Vec<(&'static str, Vec<u8>)>) {
+        for (name, bytes) in parts {
+            let part = self.parts.entry(name).or_insert_with(|| {
+                let wire = Wire::default();
+                Part { to: Writer::new(wire.clone()).unwrap(), wire, bytes: 0, raw: 0 }
+            });
+            part.raw += bytes.len();
+            part.to.write(&bytes).unwrap();
+            part.bytes += part.wire.len();
+            part.wire.0.lock().unwrap().clear();
+        }
+    }
+
+    fn sim(&mut self) -> &mut Sim {
+        &mut self.server.sim
+    }
+
+    fn tick(&mut self) {
+        let now = self.ticks as f64 / RATE as f64;
+        self.server.tick();
+        for news in self.told.try_iter().collect::<Vec<_>>() {
+            self.add_parts(news.parts());
+            let begun = Instant::now();
+            let (news, size) = self.down.pass(&news);
+            self.coding += begun.elapsed();
+            self.busy_until = self.busy_until.max(now) + size as f64 / self.speed;
+            self.on_way.push_back((self.busy_until, news));
+            let second = self.ticks / RATE;
+            self.seconds.resize(second + 1, 0);
+            self.seconds[second] += size;
+        }
+        while self.on_way.front().is_some_and(|n| n.0 <= now) {
+            self.news.send(self.on_way.pop_front().unwrap().1).unwrap();
+        }
+        // As the game asks.
+        if self.client.is_answered() {
+            let asks = |every: usize| self.ticks.is_multiple_of(every);
+            let questions = [(SURFACES, Question::Surfaces), (RUNNING_WATER, Question::RunningWater)];
+            self.client.ask(questions.into_iter().filter(|q| asks(q.0)).map(|q| q.1));
+        }
+        self.client.answers();
+        self.client.frame(self.input, false, 1.0 / RATE as f32, |_| ());
+        for request in self.asked.try_iter() {
+            let request = self.up.pass(&request).0;
+            self.server.hear(Heard::Said(1, request));
+        }
+        self.ticks += 1;
+    }
+
+    fn play(&mut self, seconds: f64) {
+        (0..(seconds * RATE as f64) as usize).for_each(|_| self.tick());
+    }
+
+    /// Count from now on.
+    fn count(&mut self) {
+        for way in [&mut self.up, &mut self.down] {
+            (way.bytes, way.packets) = (0, 0);
+        }
+        self.parts.values_mut().for_each(|part| (part.bytes, part.raw) = (0, 0));
+        self.seconds.clear();
+        self.ticks = 0;
+        self.busy_until = 0.0;
+        self.coding = Duration::ZERO;
+    }
+
+    fn report(&self, what: &str) {
+        let seconds = self.ticks as f64 / RATE as f64;
+        let kb = |bytes: usize| bytes as f64 / 1000.0;
+        let most = self.seconds.iter().copied().max().unwrap_or(0);
+        println!("\n{what}, {seconds:.0} s:");
+        for (name, way) in [("down", &self.down), ("up", &self.up)] {
+            let headers = way.packets * HEADERS;
+            println!(
+                "  {name:<4} {:>8.1} kB, {:>6.2} kB/s, and {:>5.2} kB/s of headers",
+                kb(way.bytes),
+                kb(way.bytes) / seconds,
+                kb(headers) / seconds
+            );
+        }
+        println!("  most in a second: {:.1} kB; {:.2} ms of coding a tick", kb(most), {
+            self.coding.as_secs_f64() * 1000.0 / self.ticks as f64
+        });
+        let mut parts: Vec<_> = self.parts.iter().filter(|(_, p)| p.bytes > 0).collect();
+        parts.sort_by_key(|(_, p)| std::cmp::Reverse(p.bytes));
+        for (name, part) in parts.iter().take(9) {
+            println!("    {name:<14} {:>8.1} kB of {:>9.1}", kb(part.bytes), kb(part.raw));
+        }
+    }
+
+    /// Move the guest over the ground, as fast as they run. Nothing is in their way.
+    fn travel(&mut self, seconds: usize) {
+        for _ in 0..seconds * 4 {
+            self.sim().as_player(GUEST, |sim| {
+                let to = sim.player.pos + Vec3::X * 7.0 / 4.0;
+                let y = sim.world.prepare(to.x.floor() as i32, to.z.floor() as i32).y;
+                sim.player.pos = to.with_y(y + 0.01);
+                sim.player.previous_pos = sim.player.pos;
+            });
+            self.play(0.25);
+        }
+    }
+
+    fn around(&mut self) -> IVec3 {
+        self.sim().player.pos.floor().as_ivec3()
+    }
+
+    /// The highest that isn't air near the host.
+    fn top(&mut self, x: i32, z: i32) -> IVec3 {
+        let at = self.around() + IVec3::new(x, 0, z);
+        let sim = self.sim();
+        let y = (1..crate::chunk::HEIGHT).rev().find(|&y| sim.world.at(at.with_y(y)).is_some_and(|b| b != Block::Air));
+        at.with_y(y.unwrap_or(at.y))
+    }
+}
+
+fn world(when: f64) -> Sim {
+    let mut sim = Sim::new(1, LOAD_RADIUS);
+    sim.time = when;
+    sim.world.time = when;
+    sim.world.waits = true;
+    sim
+}
+
+/// When it snows as hard as it does, or not at all, in winter.
+fn winter(snows: bool) -> f64 {
+    let sim = Sim::new(1, 1);
+    let mut time = climate::WINTER;
+    loop {
+        let here = climate::Weather::new(1, time).at(sim.player.pos);
+        if if snows { here.snowfall > 0.8 } else { here.snowfall == 0.0 && !climate::is_night(time) } {
+            return time;
+        }
+        time += 20.0;
+    }
+}
+
+fn joined(when: f64) -> Guest {
+    let mut guest = Guest::join(world(when));
+    guest.play(20.0);
+    guest.count();
+    guest
+}
+
+#[test]
+#[ignore = "it only measures"]
+fn bandwidth_of_joining() {
+    let mut guest = Guest::join(world(DAY / 2.0));
+    let there = |guest: &Guest| guest.client.world.chunks.len();
+    while there(&guest) < guest.server.sim.world.chunks.len() * 9 / 10 {
+        guest.tick();
+    }
+    guest.report("Joining a new world");
+
+    let sim = world(DAY / 2.0);
+    for pos in crate::ChunkPos::new(0, 0).within(40) {
+        sim.world.land.make(pos);
+    }
+    let mut guest = Guest::join(sim);
+    guest.play(60.0);
+    guest.report("Joining a world of which 5000 chunks are explored");
+}
+
+#[test]
+#[ignore = "it only measures"]
+fn bandwidth_of_standing_still() {
+    let mut guest = joined(DAY / 2.0);
+    guest.play(30.0);
+    guest.report("Standing still in summer");
+}
+
+#[test]
+#[ignore = "it only measures"]
+fn bandwidth_of_walking() {
+    let mut guest = joined(DAY / 2.0);
+    guest.travel(40);
+    guest.report("Running through new land");
+}
+
+#[test]
+#[ignore = "it only measures"]
+fn bandwidth_of_busy_places() {
+    for (what, i) in [("animals", 0), ("flowing water", 1), ("fires", 2), ("falling snow", 3), ("all of that", 4)] {
+        let is = |n: usize| i == n || i == 4;
+        let mut sim = world(if is(3) { winter(true) } else { winter(false) });
+        sim.animals.spawning = false;
+        let mut guest = Guest::join(sim);
+        guest.play(15.0);
+        if is(0) {
+            let kinds = [Kind::Deer, Kind::Hare, Kind::Grouse, Kind::Wolf, Kind::Jay];
+            for n in 0..40 {
+                let at = guest.top(n % 8 * 5 - 20, n / 8 * 5 - 12);
+                let pos = at.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
+                guest.sim().animals.all.push(Animal::at(kinds[n as usize % kinds.len()], pos));
+            }
+        }
+        if is(1) {
+            for n in 0..6 {
+                let at = guest.top(n * 4 - 12, 14) + IVec3::Y * 3;
+                guest.sim().world.set(at, Block::Spring);
+            }
+        }
+        if is(2) {
+            for n in 0..6 {
+                let at = guest.top(n * 3 - 9, -6) + IVec3::Y;
+                guest.sim().world.set(at, Block::of_fire(600.0));
+                guest.sim().fires.insert(at, 600.0);
+                let at = guest.top(n * 3 - 9, -9) + IVec3::Y;
+                guest.sim().world.set(at, Block::Torch);
+            }
+        }
+        guest.play(5.0);
+        guest.count();
+        guest.input = Input { walk: Vec2::ZERO, ..Input::default() };
+        guest.play(30.0);
+        guest.report(&format!("A place with {what}"));
+    }
+}
+
+/// When a night starts in which it snows hard.
+fn snowy_night() -> f64 {
+    let at = Sim::new(1, 1).player.pos;
+    let falls = |time: f64| climate::Weather::new(1, time).at(at).snowfall;
+    let snow = |from: f64| (0..60).map(|i| falls(from + f64::from(i) * 10.0)).sum::<f32>() / 60.0;
+    let mut time = climate::WINTER;
+    while climate::is_night(time) || !climate::is_night(time + 10.0) || snow(time) < 0.6 {
+        time += 10.0;
+        assert!(time < climate::WINTER * 2.0 + 20.0 * DAY, "it never snows that hard");
+    }
+    time - 20.0
+}
+
+#[test]
+#[ignore = "it only measures"]
+fn bandwidth_of_waking_up() {
+    let night = snowy_night();
+    for speed in [f64::INFINITY, 250e3, 120e3, 60e3] {
+        let mut sim = world(night);
+        (sim.animals.spawning, sim.collapses) = (false, false);
+        let mut guest = Guest::join(sim);
+        guest.play(40.0);
+        guest.count();
+        guest.server.sleep_tick = Duration::MAX;
+        guest.speed = speed;
+        for id in [HOST, GUEST] {
+            guest.sim().as_player(id, |sim| {
+                // Each has a hut of their own, or they'd be snowed in.
+                let foot = sim.player.pos.floor().as_ivec3() + IVec3::new(id.0 as i32 * 4, 0, 3);
+                let range = |from: i32, to: i32| from..=to;
+                for (x, y, z) in
+                    range(-1, 1).flat_map(|x| range(0, 2).flat_map(move |y| range(-1, 2).map(move |z| (x, y, z))))
+                {
+                    let inside = x == 0 && y < 2 && (0..2).contains(&z);
+                    sim.world.set(foot + IVec3::new(x, y, z), if inside { Block::Air } else { Block::Planks });
+                }
+                for (p, is_head) in [(foot, false), (foot + IVec3::Z, true)] {
+                    sim.world.set(p, Block::of_bed(is_head, IVec3::Z));
+                }
+                sim.vitals = Default::default();
+                sim.go_to_sleep(foot);
+                assert!(sim.sleep.is_some());
+            });
+        }
+        // So that nothing wakes them before the morning.
+        while guest.server.sim.all_sleep() {
+            guest.sim().each(|sim| sim.vitals = Default::default());
+            guest.tick();
+        }
+        let (woke, hour) = (guest.ticks, guest.server.sim.hour());
+        assert!(woke > 10 * RATE && !guest.server.sim.is_night(), "they woke up at {hour}, {:?}", guest.sim().vitals);
+        let asleep = guest.ticks;
+        // Once their own game knows that they're awake, which it does after all that was sent before.
+        let late = |guest: &Guest| !guest.client.walks() || guest.client.time < guest.server.sim.time - 1.0;
+        while late(&guest) && guest.ticks < woke + PATIENCE * RATE {
+            guest.tick();
+        }
+        let wait = (guest.ticks - woke) as f64 / RATE as f64;
+        let still = if late(&guest) { "still can't" } else { "can" };
+        println!("\nAt {} kB/s, they {still} walk {wait:.1} s after the night", speed / 1000.0);
+        if speed.is_infinite() {
+            guest.play(5.0);
+            guest.report(&format!("{} s asleep while it snows hard, and waking up", asleep / RATE));
+        }
+    }
+}

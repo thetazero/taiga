@@ -42,28 +42,30 @@ struct Hello {
 type Welcome = Result<(u32, i32), String>;
 
 /// Writes messages to the other side.
-struct Writer {
-    to: zstd::Encoder<'static, BufWriter<TcpStream>>,
+pub(crate) struct Writer<W: Write> {
+    to: zstd::Encoder<'static, BufWriter<W>>,
 }
 
-impl Writer {
-    fn new(stream: TcpStream) -> io::Result<Self> {
+impl<W: Write> Writer<W> {
+    pub fn new(stream: W) -> io::Result<Self> {
         let mut to = zstd::Encoder::new(BufWriter::new(stream), LEVEL)?;
         to.window_log(WINDOW)?;
         Ok(Self { to })
     }
 
     /// An empty message only says that this side is still there.
-    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.to.write_all(&(bytes.len() as u32).to_le_bytes())?;
         self.to.write_all(bytes)?;
         self.to.flush()
     }
 
-    fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
+    pub fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
         self.write(&rmp_serde::to_vec(message).map_err(io::Error::other)?)
     }
+}
 
+impl Writer<TcpStream> {
     /// Send all there is until there's no more, and then hang up.
     fn run<T: Serialize>(mut self, all: &Receiver<T>) {
         loop {
@@ -81,17 +83,17 @@ impl Writer {
     }
 }
 
-struct Reader {
-    from: zstd::Decoder<'static, BufReader<TcpStream>>,
+pub(crate) struct Reader<R: Read> {
+    from: zstd::Decoder<'static, BufReader<R>>,
     most: u32,
 }
 
-impl Reader {
-    fn new(stream: TcpStream, most: u32) -> io::Result<Self> {
+impl<R: Read> Reader<R> {
+    pub fn new(stream: R, most: u32) -> io::Result<Self> {
         Ok(Self { from: zstd::Decoder::new(stream)?, most })
     }
 
-    fn read<T: DeserializeOwned>(&mut self) -> io::Result<T> {
+    pub fn read<T: DeserializeOwned>(&mut self) -> io::Result<T> {
         loop {
             let mut length = [0; 4];
             self.from.read_exact(&mut length)?;

@@ -411,6 +411,8 @@ pub(crate) struct Server {
     /// How friends' clients can say something.
     heard: Option<Sender<Heard>>,
     door: Option<Door>,
+    /// How long time may go by faster for in each tick while everyone sleeps.
+    pub sleep_tick: Duration,
 }
 
 impl Server {
@@ -428,7 +430,16 @@ impl Server {
 
     fn empty(sim: Sim, saver: Option<Saver>) -> Self {
         let connections = Vec::new();
-        Self { sim, saver, last_save: Instant::now(), next: Duration::ZERO, connections, heard: None, door: None }
+        Self {
+            sim,
+            saver,
+            last_save: Instant::now(),
+            next: Duration::ZERO,
+            connections,
+            heard: None,
+            door: None,
+            sleep_tick: SLEEP_TICK,
+        }
     }
 
     fn here(&self) -> Option<&Connection> {
@@ -612,7 +623,7 @@ impl Server {
             self.sim.pass();
             noises.extend_from_slice(&self.sim.noises);
             for _ in 1..SLEEP_SPEED {
-                if !self.sim.all_sleep() || start.elapsed() > SLEEP_TICK {
+                if !self.sim.all_sleep() || start.elapsed() > self.sleep_tick {
                     break;
                 }
                 self.sim.pass();

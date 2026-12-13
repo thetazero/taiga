@@ -227,7 +227,7 @@ impl Client {
         Self::of(link, seed, load_radius)
     }
 
-    fn of(mut link: Link, seed: u32, load_radius: i32) -> Result<Self, String> {
+    pub(crate) fn of(mut link: Link, seed: u32, load_radius: i32) -> Result<Self, String> {
         let first = link.wait().ok_or(LOST)?;
         let mut client = Self {
             seen: Seen::new(seed, load_radius),
