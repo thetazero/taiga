@@ -333,6 +333,17 @@ impl Options {
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
+                        "named" => {
+                            let mut menu = Menu::new(Page::New, Settings::default());
+                            menu.type_in("Long winter");
+                            Screen::Menu(menu)
+                        }
+                        "taken" => {
+                            let mut menu = Menu::new(Page::New, Settings::default());
+                            menu.type_in("Long winter");
+                            menu.error = Some("There's already a world called Long winter".into());
+                            Screen::Menu(menu)
+                        }
                         "join" => {
                             let mut menu = Menu::new(Page::Join, Settings::default());
                             menu.address = "example.org:25000".into();

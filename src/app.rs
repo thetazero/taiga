@@ -299,16 +299,23 @@ impl App {
                 }
                 self.apply_settings();
             }
-            menu::Action::Slide(_) | menu::Action::Seed | menu::Action::Address | menu::Action::Opened => {}
+            menu::Action::Slide(_)
+            | menu::Action::Name
+            | menu::Action::Seed
+            | menu::Action::Address
+            | menu::Action::Opened => {}
             menu::Action::Reseed => {
                 if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
                     globe.reseed(worlds::new_seed());
                 }
             }
-            menu::Action::Create(seed) => {
-                let file = worlds::unused(Path::new(worlds::FOLDER));
-                if let Err(error) = self.start(Start::New(file, seed)) {
-                    self.show(Page::New, Some(error));
+            menu::Action::Create(name, seed) => {
+                let file = worlds::named(Path::new(worlds::FOLDER), &name);
+                if let Err(error) = file.and_then(|file| self.start(Start::New(file, seed))) {
+                    // With what was typed still there.
+                    if let hud::Screen::Menu(menu) = &mut self.mode {
+                        menu.error = Some(error);
+                    }
                     return;
                 }
                 // It's a saved world from the start. If it can't be, better to know before playing it.
@@ -489,7 +496,7 @@ impl App {
         }
     }
 
-    /// Returns whether the key was for the recipe book's search bar, the name of a waypoint, or the seed of a new world.
+    /// Returns whether the key was for the recipe book's search bar, the name of a waypoint, or what's typed in the menu.
     fn type_key(&mut self, event: &KeyEvent) -> bool {
         if let hud::Screen::Menu(menu) = &mut self.mode {
             return event.state.is_pressed()

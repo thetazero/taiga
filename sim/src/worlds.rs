@@ -41,7 +41,8 @@ fn is(path: &Path, extension: &str) -> bool {
     path.extension().is_some_and(|e| e == extension)
 }
 
-fn name(path: &Path) -> String {
+/// What the world in this file is called.
+pub fn name(path: &Path) -> String {
     path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
@@ -78,9 +79,40 @@ pub fn new_seed() -> u32 {
 
 /// Where to save a new world: a name that isn't taken.
 pub fn unused(folder: &Path) -> PathBuf {
-    let mut paths = (1..).map(|n| folder.join(format!("World {n}.{EXTENSION}")));
-    let is_taken = |path: &PathBuf| path.exists() || path.with_extension(OLD).exists();
+    let mut paths = (1..).map(|n| file(folder, &format!("World {n}")));
     paths.find(|path| !is_taken(path)).expect("there's always another number")
+}
+
+/// Where to save a new world of this name, if there can be one.
+pub fn named(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = file(folder, name);
+    if name.is_empty() || !name.chars().all(fits_name) || is_device(name) {
+        return Err(format!("A world can't be called {name}"));
+    }
+    if is_taken(&path) {
+        return Err(format!("There's already a world called {name}"));
+    }
+    Ok(path)
+}
+
+/// Whether this can be in the name of a world, and so of a file, on any system.
+pub fn fits_name(c: char) -> bool {
+    !c.is_control() && !r#"/\:*?"<>|"#.contains(c)
+}
+
+/// Whether Windows takes a file of this name for a device, whatever its extension.
+fn is_device(name: &str) -> bool {
+    let name = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let is_port = |port| name.strip_prefix(port).is_some_and(|n| n.len() == 1 && n != "0");
+    ["CON", "PRN", "AUX", "NUL"].contains(&name.as_str()) || is_port("COM") || is_port("LPT")
+}
+
+fn file(folder: &Path, name: &str) -> PathBuf {
+    folder.join(format!("{name}.{EXTENSION}"))
+}
+
+fn is_taken(path: &Path) -> bool {
+    path.exists() || path.with_extension(OLD).exists()
 }
 
 /// Load a world, to play it and save it. One that was saved as text is saved anew.
@@ -294,6 +326,25 @@ mod tests {
         drop(saver);
         let sim = read(&path, None, 2).unwrap();
         assert!(sim.world.land.has(far) && sim.world.changes().any(|(_, b)| b == Block::Planks));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn worlds_go_by_the_name_they_are_given() {
+        let folder = folder("named");
+        for given in ["Long winter", "v1.2", "Зима"] {
+            let path = named(&folder, given).unwrap();
+            let (mut sim, mut saver) = create(&path, 1);
+            saver.finish(&mut sim).unwrap();
+            assert_eq!(saver.name, given);
+            assert!(list(&folder).iter().any(|w| w.name == given));
+            // It's not saved over.
+            assert!(named(&folder, given).is_err());
+        }
+        for wrong in ["", "../away", "a:b", "con", "COM1.x"] {
+            assert!(named(&folder, wrong).is_err(), "{wrong}");
+        }
+        assert!(named(&folder, "Console").is_ok() && named(&folder, "Com").is_ok());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
