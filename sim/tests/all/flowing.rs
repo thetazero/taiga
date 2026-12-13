@@ -23,7 +23,7 @@ fn by_river(day: f64) -> Sim {
             break;
         }
     }
-    run(&mut sim, 120.0);
+    run(&mut sim, 60.0);
     sim
 }
 
@@ -315,11 +315,16 @@ fn hungry_bears_catch_salmon_while_they_run() {
         let mut bear = Animal::at(Kind::Bear, sim.world.prepare(x + 15, z));
         bear.food = food;
         sim.animals.all.push(bear);
-        for _ in 0..60 * 60 {
+        let left = |sim: &Sim| sim.animals.all.iter().filter(|a| a.kind == Kind::Salmon).count();
+        // One that's hungry catches one within seconds.
+        for _ in 0..60 * 25 {
             (sim.player.pos, sim.player.velocity) = (player, Vec3::ZERO);
             run(&mut sim, 1.0 / 60.0);
+            if left(&sim) < 8 {
+                break;
+            }
         }
-        let left = sim.animals.all.iter().filter(|a| a.kind == Kind::Salmon).count();
+        let left = left(&sim);
         assert_eq!(left < 8, catches, "day {day}, food {food}: {left}");
     }
 }

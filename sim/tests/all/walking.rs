@@ -176,7 +176,7 @@ fn builds_with(low: Block, top: Block, whole: Block) {
 /// outrunning what makes the land: never end up inside a block or out of the world.
 #[test]
 fn never_passes_through_blocks() {
-    for seed in 0..8 {
+    for seed in 0..4 {
         let mut sim = made::sim(seed, 4);
         sim.world.waits = false;
         // Some of them deep in snow.

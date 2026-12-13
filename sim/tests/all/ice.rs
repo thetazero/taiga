@@ -179,11 +179,15 @@ fn a_fire_in_a_hut_thaws_the_ice() {
     sim.world.set(p, Block::Stone);
     sim.fires.insert(fire, 1e6);
     go(&mut sim, p);
+    assert!(at(&sim, p - IVec3::X).is_ice());
     for _ in 0..30 {
         run(&mut sim, 48.0);
         // Shoveled, or the roof gives way.
         for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
             (5..8).for_each(|y| sim.world.set(p + IVec3::new(x, y, z), Block::Air));
+        }
+        if at(&sim, p - IVec3::X).is_water() {
+            break;
         }
     }
     assert!(at(&sim, p - IVec3::X).is_water(), "{:?} at {}", at(&sim, p - IVec3::X), sim.heat.air());

@@ -1198,14 +1198,19 @@ mod tests {
             let [(start, uv), (right, uv_right), (up, uv_up)] = [corner(0), corner(1), corner(3)];
             let pos = |r: f32, u: f32| start + (right - start) * r + (up - start) * u;
             let texel = |i: usize, r: f32, u: f32| uv[i] + (uv_right[i] - uv[i]) * r + (uv_up[i] - uv[i]) * u;
-            for (r, u) in (0..16 * 16).map(|i| ((i % 16) as f32 / 16.0, (i / 16) as f32 / 16.0)) {
-                let half = 1.0 / 32.0;
-                let (x, y) = (texel(0, r + half, u + half), texel(1, r + half, u + half));
+            // Pixels beside each other share corners.
+            let mut corners = [[false; 17]; 17];
+            for (r, u) in (0..16).flat_map(|r| (0..16).map(move |u| (r, u))) {
+                let middle = |i: usize| (i as f32 + 0.5) / 16.0;
+                let (x, y) = (texel(0, middle(r), middle(u)), texel(1, middle(r), middle(u)));
                 if textures::is_seen(face[0].tex[2].into(), x as i32, y as i32) {
-                    let end = 1.0 / 16.0;
-                    points.extend([(r, u), (r + end, u), (r, u + end), (r + end, u + end)].map(|(r, u)| pos(r, u)));
+                    [(r, u), (r + 1, u), (r, u + 1), (r + 1, u + 1)]
+                        .into_iter()
+                        .for_each(|(r, u)| corners[r][u] = true);
                 }
             }
+            let all = (0..17).flat_map(|r| (0..17).map(move |u| (r, u)));
+            points.extend(all.filter(|&(r, u)| corners[r][u]).map(|(r, u)| pos(r as f32 / 16.0, u as f32 / 16.0)));
         }
         points
     }
