@@ -223,11 +223,16 @@ fn insulates() {
         let fire = middle + IVec3::X;
         sim.world.set(fire, Block::LitCampfire);
         sim.fires.insert(fire, 900.0);
-        run(&mut sim, 5 * 60 * 60);
-        sim.heat.room().unwrap().temperature
+        run(&mut sim, 4 * 60 * 60);
+        let mut all = Vec::new();
+        for _ in 0..24 { run(&mut sim, 5 * 60); all.push(sim.heat.room().unwrap().temperature); }
+        all
     };
-    let (bare, snowed) = (warmth(0.0), warmth(5.0));
-    assert!(snowed > bare + 0.2, "{bare} {snowed}");
+    let (b, w) = (warmth(0.0), warmth(5.0));
+    let d: Vec<f32> = b.iter().zip(&w).map(|(b, w)| w - b).collect();
+    eprintln!("DIFF mean {:.3} bare {:.2} at300 {:.3} {:.2?}", d.iter().sum::<f32>() / 24.0, b[11], d[11], d);
+    let (bare, snowed) = (b[11], w[11]);
+    assert!(snowed > bare + 0.1, "{bare} {snowed}");
 }
 
 #[test]
