@@ -1,13 +1,15 @@
 //! Trees that grow: saplings that sprout near full-grown trees or are planted, young trees, and full ones. Only the
 //! trees themselves are saved. Their blocks are put on the land as it was generated, and what was changed comes after.
+//! Leaves that standing trees lost grow back.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{AUTUMN, SPRING, YEAR};
-use crate::generate::{Species, TREE_CELL, Tree};
+use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{place_hash, place_hash01};
 use crate::{Block, DAY, Land, Sim, World};
 use glam::{IVec3, Vec3};
+use std::ops::RangeInclusive;
 
 /// Trees grow this many seconds of a year: in spring and summer.
 const SEASON: f64 = AUTUMN + YEAR - SPRING;
@@ -28,8 +30,12 @@ const SPROUTS: f32 = 0.6;
 const DARK: f32 = 0.45;
 const BRIGHT: f32 = 0.75;
 const SLOWEST: f32 = 0.04;
-/// Trees don't get bigger while someone is this close, in blocks.
+/// Trees don't get bigger while someone is this close, in blocks, and leaves don't grow back this close to them.
 const IN_THE_WAY: f32 = 4.5;
+const BY_LEAVES: f32 = 2.5;
+/// How likely a leaf that's gone is to grow back in a `STEP`, once there's something for it to grow on. Few are still
+/// gone by autumn, however long the branch was.
+const MENDS: f32 = 0.4;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug)]
 pub enum Stage {
@@ -395,7 +401,63 @@ impl World {
                 self.grow_tree(growing);
             }
         }
+        self.mend(pos, from + 1..=now);
         self.tended.insert(pos, now);
+    }
+
+    /// Have the leaves in a chunk that standing trees lost grow back, from the trunk out.
+    fn mend(&mut self, pos: ChunkPos, steps: RangeInclusive<i64>) {
+        // Elsewhere, trees are whole.
+        if steps.is_empty() || !self.changed.contains_key(&pos) {
+            return;
+        }
+        // There may still be snow in their place from before, when this catches up.
+        let is_gone = |p: IVec3| self.at(p).is_some_and(|b| b == Block::Air || b.is_thin_snow() || b == Block::Snow);
+        let mut gone: Vec<_> = self.leaves_in(pos).into_iter().filter(|(p, _)| is_gone(*p)).collect();
+        gone.sort_unstable_by_key(|(p, _)| (p.y, p.x, p.z));
+        gone.dedup_by_key(|(p, _)| *p);
+        for step in steps {
+            if gone.is_empty() {
+                break;
+            }
+            let seed = self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1);
+            let mends = |(p, _): &mut (IVec3, Block)| {
+                place_hash01(seed ^ 0x9122 ^ (p.y as u32) << 16, p.x, p.z) < MENDS && self.can_hold_leaves(*p)
+            };
+            // All at once, so it doesn't matter which is first.
+            let back: Vec<_> = gone.extract_if(.., mends).collect();
+            for (p, block) in back {
+                self.grow_block(p, block);
+            }
+        }
+    }
+
+    /// Where the trees that stand have leaves in a chunk.
+    fn leaves_in(&self, pos: ChunkPos) -> Vec<(IVec3, Block)> {
+        let corner = IVec3::new(pos.x, 0, pos.z) * SIZE;
+        let is_near = |x: i32, z: i32| {
+            let near = |v: i32| (-TREE_REACH..SIZE + TREE_REACH).contains(&v);
+            near(x - corner.x) && near(z - corner.z)
+        };
+        let grown = around(pos).filter_map(|pos| self.growing.get(&pos)).flatten();
+        let grown = grown.filter(|g| g.tree(&self.land).is_some_and(|t| is_near(t.x, t.z) && self.stands(&t)));
+        let generated = around(pos).flat_map(|pos| self.land.generated_trees(pos));
+        let generated =
+            generated.filter(|t| is_near(t.x, t.z) && self.growing_in(t.x, t.z).is_none() && self.stands(t));
+        let generated = generated.map(|t| generated_blocks(&self.land, &t, |other| self.stands(other)));
+        let blocks = grown.map(|g| g.blocks(&self.land)).chain(generated).flatten();
+        blocks.filter(|(p, b)| b.is_leaves() && ChunkPos::of_block(p.x, p.z) == pos).collect()
+    }
+
+    /// Whether leaves could grow from what's beside a cell, with nobody in the way.
+    fn can_hold_leaves(&self, p: IVec3) -> bool {
+        let holds = |d: IVec3| self.at(p + d).is_some_and(|b| b.is_log() || b.is_leaves());
+        let sides = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        // By an edge too, as in `structure`.
+        let beside = || sides.into_iter().any(|side| (-1..=1).any(|y| holds(side + IVec3::Y * y)));
+        let middle = p.as_vec3() + 0.5;
+        (holds(IVec3::Y) || holds(IVec3::NEG_Y) || beside())
+            && !self.bodies.iter().any(|body| body.distance(middle) < BY_LEAVES)
     }
 
     /// Let one of the chunks that are due catch up.
