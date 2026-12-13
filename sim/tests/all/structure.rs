@@ -190,7 +190,17 @@ fn dig(ground: Block, wide: i32, long: i32, prop: bool) -> usize {
     let soil = |sim: &Sim| count(sim, floor, ground, -3..12) + count(sim, floor, Block::Grass, -3..12);
     let before = soil(&sim);
     let room = count(&sim, floor, Block::Air, 3..9);
-    run(&mut sim, 200);
+    // Until nothing more is about to fall.
+    let around = ChunkPos::of_block(floor.x, floor.z).within(2);
+    let is_done = |sim: &Sim| sim.creaks.is_empty() && around.iter().all(|&pos| sim.world.failing(pos).next.is_none());
+    run(&mut sim, 10);
+    for _ in 0..190 {
+        if is_done(&sim) {
+            break;
+        }
+        run(&mut sim, 1);
+    }
+    run(&mut sim, 5);
     assert_eq!(soil(&sim), before, "it's still there, but lower");
     assert!(sim.creaks.is_empty(), "{ground:?} {wide} {long}");
     count(&sim, floor, Block::Air, 3..9) - room

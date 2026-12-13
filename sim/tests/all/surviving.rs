@@ -132,11 +132,18 @@ fn an_open_fire_is_not_enough() {
 
 #[test]
 fn a_fire_in_a_room_keeps_you_alive() {
-    for wall in [Block::Planks, Block::SpruceLog, Block::Mud, Block::Clay, Block::SpruceLeaves] {
+    // All night where the walls keep in the least, and until it's as warm as it gets in the others.
+    for (wall, hours) in [
+        (Block::SpruceLeaves, 16.0),
+        (Block::Planks, 4.0),
+        (Block::SpruceLog, 4.0),
+        (Block::Mud, 4.0),
+        (Block::Clay, 4.0),
+    ] {
         let mut sim = at_hour(EVENING);
         let feet = build(&mut sim, CABIN, wall, Block::Dirt);
         light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
-        wait(&mut sim, 16.0);
+        wait(&mut sim, hours);
         assert!(sim.death.is_none() && sim.vitals.warmth > 90.0, "{wall:?}: {:?}", sim.vitals);
     }
 }

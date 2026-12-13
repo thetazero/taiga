@@ -104,7 +104,11 @@ fn an_unheated_shed_keeps_food_in_winter_and_a_warm_house_does_not() {
         sim.inventory.add(RAW_MEAT, 8);
         click(&mut sim, feet, 0);
         assert_eq!((sim.inventory.count(RAW_MEAT), sim.crates[&(feet + CRATE)].pile.count()), (0, 8));
-        wait(&mut sim, 2.0, warm.then_some(feet + IVec3::new(0, 0, 2)));
+        // In the warm one, it's all rotten after a third of this.
+        let end = sim.time + DAY;
+        while sim.time < end && sim.crates[&(feet + CRATE)].pile.rotten() < 8 {
+            wait(&mut sim, 0.05, warm.then_some(feet + IVec3::new(0, 0, 2)));
+        }
         assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), rotten);
         press(&mut sim, feet, 5, 60);
         assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(Item::Rotten)), (8 - rotten, rotten));
@@ -267,7 +271,10 @@ fn any_meat_can_be_smoked_dried_and_salted() {
         let raw = Item::Meat(meat, Cure::Raw);
         for (cure, fire) in [(Cure::Smoked, Some(IVec3::new(0, 0, 2))), (Cure::Dried, None)] {
             let (mut sim, feet) = rack(WINTER + DAY, raw);
-            wait(&mut sim, if fire.is_some() { 0.4 } else { 0.52 }, fire.map(|f| feet + f));
+            // How long it takes is the same for anything, and has tests of its own.
+            let stored = sim.crates.get_mut(&(feet + CRATE)).expect("it's on the rack");
+            *if fire.is_some() { &mut stored.smoked } else { &mut stored.dried } = 0.9;
+            wait(&mut sim, 0.06, fire.map(|f| feet + f));
             assert_eq!(sim.crates[&(feet + CRATE)].item, Item::Meat(meat, cure));
             assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
         }
