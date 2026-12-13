@@ -3,12 +3,11 @@
 use crate::cover;
 use crate::far;
 use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE, SLOT, WHITE, YELLOW};
+use crate::workers::Workers;
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
-use taiga_sim::background;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
 use taiga_sim::{Action, Block, Chunk, ChunkPos, Item, Land, Sign, Sim, Waypoint, chunk, climate};
@@ -607,8 +606,7 @@ struct Request {
 
 /// Draws the land, in the background.
 pub struct Cartographer {
-    requests: Sender<Request>,
-    made: Receiver<Vec<[u8; 4]>>,
+    pictures: Workers<Request, Vec<[u8; 4]>>,
     /// What's being drawn, and what was, and as of when.
     pending: Option<(Drawn, f64)>,
     newest: Option<(Drawn, f64)>,
@@ -625,28 +623,21 @@ pub struct Cartographer {
 
 impl Cartographer {
     pub fn new(land: Arc<Land>) -> Self {
-        let (requests, request_rx) = channel::<Request>();
-        let (made_tx, made) = channel();
+        let mut snow: Option<(f64, IVec2, Arc<cover::Map>)> = None;
+        let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
         let drawn_land = land.clone();
-        background::spawn("map", move || {
-            let mut snow: Option<(f64, IVec2, cover::Map)> = None;
-            let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
-            while let Ok(request) = request_rx.recv() {
-                let (time, corner) =
-                    (request.time, request.area.corner.div_euclid(IVec2::splat(cover::SPACING as i32)));
-                if !snow.as_ref().is_some_and(|(t, c, _)| *c == corner && (t - time).abs() < INTERVAL) {
-                    snow = Some((time, corner, cover::Map::new(drawn_land.seed, time, corner)));
-                }
-                let Some((.., snow)) = &snow else { continue };
-                draw(&drawn_land, &request, snow, &mut pixels);
-                if made_tx.send(pixels.clone()).is_err() {
-                    break;
-                }
-            }
+        let pictures = Workers::new("map", 1, move |request: &Request| {
+            let time = request.time;
+            let corner = request.area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
+            let known = snow.take().filter(|(t, c, _)| *c == corner && (t - time).abs() < INTERVAL);
+            let (.., snow) = snow.insert(
+                known.unwrap_or_else(|| (time, corner, Arc::new(cover::Map::new(drawn_land.seed, time, corner)))),
+            );
+            draw(&drawn_land, request, snow, &mut pixels);
+            pixels.clone()
         });
         Self {
-            requests,
-            made,
+            pictures,
             pending: None,
             newest: None,
             land,
@@ -660,8 +651,8 @@ impl Cartographer {
 
     /// Catch up with what's seen and what changed there, and if the map is open, with the time. Doesn't block. Returns the
     /// land, if it was drawn anew.
-    pub fn update(&mut self, seen: Seen, sim: &Sim, is_open: bool) -> Option<Vec<[u8; 4]>> {
-        let pixels = self.made.try_recv().ok();
+    pub fn update(&mut self, seen: Seen, sim: &Sim, is_open: bool) -> Option<Arc<Vec<[u8; 4]>>> {
+        let pixels = self.pictures.made().map(|(_, pixels)| pixels);
         if pixels.is_some() {
             self.newest = self.pending.take();
         }
@@ -688,12 +679,12 @@ impl Cartographer {
         self.pending = Some((area, time));
         self.asked = Instant::now();
         let request = Request { area, time, parts, loaded: Loaded::of(sim) };
-        self.requests.send(request).expect("its thread outlives it");
+        self.pictures.ask(request);
         pixels
     }
 
     fn notice_changes(&mut self, sim: &Sim) {
-        let edits = self.land.edits(self.edits);
+        let edits = self.land.edits_unless_busy(self.edits);
         self.edits += edits.len();
         self.changed.extend(edits);
         // The land doesn't tell what's frozen. That's also news where a chunk has just been loaded, which is logged at its
@@ -1044,14 +1035,14 @@ mod tests {
     struct Sheet {
         cartographer: Cartographer,
         seen: Seen,
-        pixels: Vec<[u8; 4]>,
+        pixels: Arc<Vec<[u8; 4]>>,
     }
 
     impl Sheet {
         fn new(sim: &Sim) -> Self {
             let seen = Map::new(Vec3::ZERO, Vec2::ZERO).seen(&Layout::new((560, 400)));
             let cartographer = Cartographer::new(sim.world.land.clone());
-            let mut sheet = Self { cartographer, seen, pixels: Vec::new() };
+            let mut sheet = Self { cartographer, seen, pixels: Arc::default() };
             sheet.catch_up(sim);
             sheet
         }
@@ -1147,7 +1138,7 @@ mod tests {
         let corner = request.area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
         let mut whole = vec![[0; 4]; WIDTH * HEIGHT];
         draw(&client.world.land, &request, &cover::Map::new(1, time, corner), &mut whole);
-        let differ = whole.iter().zip(&sheet.pixels).filter(|(a, b)| a != b).count();
+        let differ = whole.iter().zip(&*sheet.pixels).filter(|(a, b)| a != b).count();
         assert_eq!(differ, 0);
     }
 

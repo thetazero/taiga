@@ -290,9 +290,21 @@ mod tests {
         });
     }
 
+    /// Where the river from that mouth, or one by it, gets higher than the lake.
+    fn first_fall(seed: u32) -> (i32, i32) {
+        let (x, z) = mouth(seed);
+        let mouth = Vec2::new(x as f32, z as f32);
+        let all = rivers::stretches(seed, lakes::basin(seed, mouth.x, mouth.y).id);
+        let rises = all.iter().filter(|s| s.half >= WIDE && s.level > WATER_LEVEL);
+        let low = rises.filter_map(|s| s.down).map(|i| &all[i]).filter(|s| s.level == WATER_LEVEL);
+        let nearest = low.map(|s| s.from).min_by(|a, b| a.distance(mouth).total_cmp(&b.distance(mouth)));
+        let p = nearest.expect("it rises").floor().as_ivec2();
+        (p.x, p.y)
+    }
+
     #[test]
     fn they_leap_up_falls() {
-        let (x, z) = mouth(1);
+        let (x, z) = first_fall(1);
         let mut sim = Sim::new(1, 4);
         sim.world.waits = true;
         (sim.animals.spawning, sim.collapses) = (false, false);

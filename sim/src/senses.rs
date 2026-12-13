@@ -42,7 +42,7 @@ impl Creature {
         // It's heard from farther when it runs.
         let noise = match someone.input {
             input if input.walk == Vec2::ZERO => 5.0,
-            input if input.run => 14.0,
+            input if someone.player.runs(&input) => 14.0,
             _ => HUNTER_NOISE,
         };
         let Someone { id, player, .. } = someone;

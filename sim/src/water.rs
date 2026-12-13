@@ -213,6 +213,27 @@ pub struct Surface {
     pub white: f32,
 }
 
+/// How many blocks of water around the player are seen to flow, along x and z. The shader knows this too.
+pub const SHOWN: usize = 256;
+/// How fast water is told apart from water that's faster yet, in blocks per second, and in how many steps. The shader knows
+/// the former too.
+pub const FASTEST: f32 = 4.0;
+pub const STEPS: f32 = 127.0;
+
+impl Surface {
+    /// As in `Rows`, as exact as it's drawn.
+    pub(crate) fn row(&self) -> [i32; 6] {
+        let speed = |v: f32| (v / FASTEST * STEPS).round().clamp(-STEPS, STEPS) as i32;
+        let white = (self.white.clamp(0.0, 1.0) * STEPS).round() as i32;
+        [self.x, self.z, self.y, speed(self.velocity.x), speed(self.velocity.y), white]
+    }
+
+    pub(crate) fn of_row([x, z, y, along_x, along_z, white]: [i32; 6]) -> Self {
+        let velocity = Vec2::new(along_x as f32, along_z as f32) * FASTEST / STEPS;
+        Self { x, y, z, velocity, white: white as f32 / STEPS }
+    }
+}
+
 fn chunk_of(column: IVec2) -> ChunkPos {
     ChunkPos::of_block(column.x, column.y)
 }

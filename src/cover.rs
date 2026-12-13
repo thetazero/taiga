@@ -1,9 +1,9 @@
 //! How much snow lies in the far view, and how thick the ice is. It takes a while to work out, so that's done in the background.
 
 use crate::far;
+use crate::workers::Workers;
 use glam::{IVec2, Vec2, Vec3, Vec4};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use taiga_sim::background;
+use std::sync::Arc;
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::Water;
 use taiga_sim::snow::{MAX_COVER, Past};
@@ -77,8 +77,7 @@ impl Map {
 }
 
 pub struct Cover {
-    requests: Sender<(f64, IVec2)>,
-    made: Receiver<Map>,
+    maps: Workers<(f64, IVec2), Map>,
     pending: bool,
     /// What the newest is of.
     newest: Option<(f64, IVec2)>,
@@ -87,21 +86,13 @@ pub struct Cover {
 
 impl Cover {
     pub fn new(seed: u32) -> Self {
-        let (requests, request_rx) = channel();
-        let (made_tx, made) = channel();
-        background::spawn("snow cover", move || {
-            while let Ok((time, corner)) = request_rx.recv() {
-                if made_tx.send(Map::new(seed, time, corner)).is_err() {
-                    break;
-                }
-            }
-        });
-        Self { requests, made, pending: false, newest: None, settled: false }
+        let maps = Workers::new("snow cover", 1, move |&(time, corner)| Map::new(seed, time, corner));
+        Self { maps, pending: false, newest: None, settled: false }
     }
 
     /// Catch up with where the player is, and the time. Doesn't block. Returns the map, if there's a new one.
-    pub fn update(&mut self, time: f64, pos: Vec3) -> Option<Map> {
-        let map = self.made.try_recv().ok();
+    pub fn update(&mut self, time: f64, pos: Vec3) -> Option<Arc<Map>> {
+        let map = self.maps.made().map(|(_, map)| map);
         if let Some(map) = &map {
             self.pending = false;
             self.newest = Some((map.time, map.corner));
@@ -110,7 +101,7 @@ impl Cover {
         self.settled = self.newest.is_some_and(|(t, c)| c == corner && (t - time).abs() < INTERVAL);
         if !self.settled && !self.pending {
             self.pending = true;
-            self.requests.send((time, corner)).expect("its thread outlives it");
+            self.maps.ask((time, corner));
         }
         map
     }

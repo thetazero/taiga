@@ -264,7 +264,6 @@ impl Sim {
         window.move_map(&mut world.melting);
         window.move_set(&mut world.unslid);
         world.windswept.clear();
-        window.move_map(&mut world.notches);
         window.move_map(&mut world.stored);
         window.move_map(&mut world.air_over_water);
         window.move_set(&mut world.unsurveyed);

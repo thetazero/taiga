@@ -16,7 +16,7 @@ fn clear_year(sim: &Sim) -> f64 {
 }
 
 const BED: Item = Item::Block(Block::Bed);
-const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, dig: false };
+const USE: Input = Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: false };
 
 /// In a cabin of planks, 4 by 2 by 4 blocks of air inside, in a corner of it. Returns that corner.
 fn cabin(hour: f32) -> (Sim, IVec3) {
@@ -45,8 +45,8 @@ fn light_fire(sim: &mut Sim, p: IVec3, seconds: f32) {
 /// Craft a bed and put it to the south of the player, and let go.
 fn make_bed(sim: &mut Sim) {
     let recipe = RECIPES.iter().find(|r| r.makes.0 == BED).unwrap();
-    for &(item, count) in recipe.needs {
-        sim.inventory.add(item, count);
+    for (need, count) in recipe.needs {
+        sim.inventory.add(need.items()[0], *count);
     }
     assert!(sim.inventory.craft(recipe));
     look(sim, 0.9);

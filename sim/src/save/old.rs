@@ -19,7 +19,7 @@ use crate::sleds::{Loaded, Puller};
 use crate::torches::Placed;
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 use crate::waypoints::Waypoint;
-use crate::{Block, ChunkPos, Crop, Land, Notch, Player, Sim, Sled, UNNAMED, World};
+use crate::{Block, ChunkPos, Crop, Land, Player, Sim, Sled, UNNAMED, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::sync::Arc;
 
@@ -130,7 +130,7 @@ impl Sim {
                 let [x, z, food, health, hibernating, age, id, mother] = numbers(rest)?[..] else { return None };
                 let (kind, pos, hibernating) = (Kind::named(name)?, Vec2::new(x, z), hibernating > 0.0);
                 let life = self.load_life(&saved(age, id, mother));
-                let roamer = Roamer { kind, pos, food, health, hibernating, life, near: None };
+                let roamer = Roamer { kind, pos, food, health, hibernating, life, near: None, carries: None };
                 self.animals.ecology.roamers.push(roamer);
             }
             "burrow" => {
@@ -442,15 +442,8 @@ impl Sim {
                 let time = time.parse().ok().filter(|t: &f64| t.is_finite())?;
                 self.world.snowed.insert(ChunkPos::new(x.parse().ok()?, z.parse().ok()?), time);
             }
-            "notch" => {
-                let (p, notch) = place(rest)?;
-                let [x, z, progress] = numbers(&notch)?[..] else { return None };
-                let side = IVec3::new(x as i32, 0, z as i32);
-                if side.length_squared() != 1 {
-                    return None;
-                }
-                self.world.notches.insert(p, Notch { side, progress });
-            }
+            // How far trees were chopped, which isn't kept.
+            "notch" => {}
             // Saved by an older version, which only knew its heat. The weather so far makes up for it.
             "water" => {}
             "waters" => {

@@ -231,3 +231,176 @@ fn new_worlds_still_have_to_load() {
     let here = taiga_sim::ChunkPos::containing(sim.player.pos);
     assert!(here.within(4).iter().all(|&pos| sim.world.chunk(pos).is_some()));
 }
+
+/// On top of a pillar, three blocks over flat ground: what it ends in, and how many layers of snow then fall.
+fn on_pillar(top: Block, snow: f32) -> (Sim, IVec3) {
+    let mut sim = settled();
+    sim.animals.spawning = false;
+    sim.flows = false;
+    let foot = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+        for y in -3..8 {
+            sim.world.set(foot + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
+        }
+    }
+    (0..3).for_each(|y| sim.world.set(foot + IVec3::Y * y, Block::Planks));
+    let end = foot + IVec3::Y * 3;
+    sim.world.set(end, top);
+    if snow > 0.0 {
+        sim.world.add_snow(snow);
+        let lies = sim.world.buried(end) > 0 || sim.world.at(end + IVec3::Y).is_some_and(Block::is_snow);
+        assert!(lies, "there's no snow on {top:?}");
+    }
+    sim.player = Player::at(end.as_vec3() + Vec3::new(0.5, 1.5, 0.5));
+    (0..60).for_each(|_| sim.tick(&Input::default()));
+    assert!(sim.player.pos.y > end.y as f32, "they're on {top:?}");
+    (sim, end)
+}
+
+const SURFACES: [(Block, f32); 8] = [
+    (Block::Planks, 0.0),
+    (Block::Slab, 0.0),
+    (Block::TopSlab, 0.0),
+    (Block::Stairs, 0.0),
+    (Block::Planks, 1.0),
+    (Block::Planks, 5.0),
+    (Block::Slab, 3.0),
+    (Block::Stairs, 3.0),
+];
+
+/// Only the player moves, or it'd take long.
+#[test]
+fn nobody_who_crouches_falls_off_an_edge() {
+    for (top, snow) in SURFACES {
+        let (sim, end) = on_pillar(top, snow);
+        for turn in 0..12 {
+            let walk = |crouch: bool| {
+                let mut player = sim.player.clone();
+                player.yaw = turn as f32 * std::f32::consts::TAU / 12.0;
+                // Running doesn't help.
+                let input = Input { walk: Vec2::Y, run: turn % 2 == 0, crouch, ..Default::default() };
+                (0..180).for_each(|_| player.tick(&sim.world, &input));
+                let leans = (player.pos - sim.player.pos).with_y(0.0).abs().max_element();
+                (player.pos.y > end.y as f32, leans)
+            };
+            let (stays, leans) = walk(true);
+            assert!(stays && leans > 0.5, "{top:?}, {snow} snow, turn {turn}, {leans}");
+            assert!(!walk(false).0, "{top:?}, {snow} snow, turn {turn}: there's no edge");
+        }
+    }
+}
+
+/// But jumping gets them over an edge.
+#[test]
+fn crouching_is_slow_and_low() {
+    let mut sim = settled();
+    let eye = sim.player.eye(1.0).y - sim.player.pos.y;
+    let mut walk = |crouch: bool| {
+        let start = sim.player.pos;
+        let input = Input { walk: Vec2::Y, crouch, ..Default::default() };
+        (0..60).for_each(|_| sim.tick(&input));
+        ((sim.player.pos - start).with_y(0.0).length(), sim.player.eye(1.0).y - sim.player.pos.y)
+    };
+    let (slow, low) = walk(true);
+    let (fast, high) = walk(false);
+    assert!(slow > 0.5 && slow < fast / 2.0, "{slow} {fast}");
+    assert!(low < eye - 0.3 && (high - eye).abs() < 0.01, "{low} {high} {eye}");
+
+    let (mut sim, end) = on_pillar(Block::Planks, 0.0);
+    let input = Input { walk: Vec2::Y, crouch: true, ..Default::default() };
+    (0..120).for_each(|_| sim.tick(&input));
+    (0..120).for_each(|_| sim.tick(&Input { jump: true, ..input }));
+    assert!(sim.player.pos.y < end.y as f32);
+}
+
+/// Stairs are no edge, up or down.
+#[test]
+fn crouches_up_and_down_stairs() {
+    let (mut sim, end) = on_pillar(Block::Planks, 0.0);
+    // Down to the south.
+    for i in 1..=3 {
+        sim.world.set(end + IVec3::new(0, 1 - i, i), Block::Stairs.up_to(IVec3::NEG_Z));
+    }
+    for walk in [-1.0, 1.0] {
+        let input = Input { walk: Vec2::Y * walk, crouch: true, ..Default::default() };
+        (0..300).for_each(|_| sim.tick(&input));
+        let up = sim.player.pos.y - end.y as f32;
+        assert!(if walk < 0.0 { up < -1.0 } else { up > 0.9 }, "{up}");
+    }
+}
+
+/// Lean out over an edge, look back, and build against the side of what's underfoot.
+#[test]
+fn builds_out_over_an_edge() {
+    for (top, snow) in SURFACES {
+        let (mut sim, end) = on_pillar(top, snow);
+        sim.inventory = Default::default();
+        let item = Item::Block(if top == Block::TopSlab { Block::Slab } else { top });
+        sim.inventory.add(item, 1);
+        sim.player.yaw = 0.0;
+        (0..180).for_each(|_| sim.tick(&Input { walk: Vec2::Y, crouch: true, ..Default::default() }));
+        // At the middle of what's there of its north side.
+        let up = match top {
+            Block::Slab => 0.25,
+            Block::TopSlab => 0.75,
+            _ => 0.45,
+        };
+        let to = end.as_vec3() + Vec3::new(0.5, up, 0.0) - sim.player.eye(1.0);
+        sim.player.yaw = to.x.atan2(-to.z);
+        sim.player.pitch = (to.y / to.with_y(0.0).length()).atan();
+        sim.tick(&Input { use_held: true, crouch: true, ..Default::default() });
+        let placed = sim.world.at(end + IVec3::NEG_Z).unwrap();
+        assert!(placed.whole() == top.whole() && placed.is_solid(), "{placed:?} by {top:?}, {snow} snow");
+        assert!(!sim.player.is_stuck(&sim.world));
+    }
+}
+
+/// In front of a tunnel to the north that's 1.5 blocks tall, from 2 to 5 blocks away: with a slab on its floor or under its
+/// roof.
+fn by_low_tunnel(slab: Block) -> (Sim, glam::IVec3) {
+    let mut sim = settled();
+    sim.animals.spawning = false;
+    sim.collapses = false;
+    let start = sim.player.pos.floor().as_ivec3();
+    for (x, z) in (-3..=3).flat_map(|x| (-9..=3).map(move |z| (x, z))) {
+        for y in -1..5 {
+            let block = match (y, slab) {
+                (-1, _) => Block::Planks,
+                (0, Block::Slab) | (1, Block::TopSlab) if (-4..=-2).contains(&z) => slab,
+                (2, _) if (-4..=-2).contains(&z) => Block::Planks,
+                _ => Block::Air,
+            };
+            sim.world.set(start + IVec3::new(x, y, z), block);
+        }
+    }
+    sim.player = Player::at(start.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    (sim, start)
+}
+
+#[test]
+fn only_who_crouches_fits_into_a_low_gap() {
+    for slab in [Block::Slab, Block::TopSlab] {
+        let (mut sim, start) = by_low_tunnel(slab);
+        let walk = |sim: &mut Sim, ticks: u32, input: Input| {
+            let before = sim.player.pos.z;
+            (0..ticks).for_each(|_| sim.tick(&Input { walk: Vec2::Y, ..input }));
+            before - sim.player.pos.z
+        };
+        let (crouch, run) = (Input { crouch: true, ..Default::default() }, Input { run: true, ..Default::default() });
+        walk(&mut sim, 120, Input::default());
+        assert!(sim.player.pos.z > start.z as f32 - 1.0, "they walked in under {slab:?}");
+        walk(&mut sim, 90, crouch);
+        assert!(sim.player.pos.z < start.z as f32 - 1.5, "they don't fit in with {slab:?}");
+        // Nobody can stand up in there, or run.
+        let far = walk(&mut sim, 30, run);
+        assert!(far > 0.3 && far < 1.0 && sim.player.crouched == 1.0, "{far} with {slab:?}");
+        assert!(!sim.player.is_stuck(&sim.world));
+        // How far down they are isn't saved.
+        let mut sim = Sim::load(&sim.save(), 4).unwrap();
+        sim.collapses = false;
+        let far = walk(&mut sim, 30, run);
+        assert!(far > 0.3 && sim.player.crouched == 1.0, "{far} with {slab:?}, loaded");
+        walk(&mut sim, 180, Input::default());
+        assert!(sim.player.pos.z < start.z as f32 - 4.0 && sim.player.crouched == 0.0, "{} {slab:?}", sim.player.pos);
+    }
+}

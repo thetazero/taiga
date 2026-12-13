@@ -6,9 +6,14 @@ use serde::{Deserialize, Serialize};
 pub const WIDTH: f32 = 0.6;
 pub const HEIGHT: f32 = 1.8;
 pub const EYE_HEIGHT: f32 = 1.62;
+/// How much lower the eyes and the top of the head are while crouching, in blocks, which fits under what's 1.5 blocks up.
+/// And how many seconds it takes to get down there, or up.
+const CROUCHES: f32 = 0.35;
+const CROUCHING: f32 = 0.12;
 
 const WALK_SPEED: f32 = 4.5;
 const RUN_SPEED: f32 = 7.0;
+const CROUCH_SPEED: f32 = 1.5;
 const SWIM_SPEED: f32 = 1.5;
 /// How deep in water they have to be to swim, in blocks.
 const SWIMS: f32 = 0.4;
@@ -34,6 +39,8 @@ pub struct Input {
     pub walk: Vec2,
     pub jump: bool,
     pub run: bool,
+    /// Go slowly, and not over an edge.
+    pub crouch: bool,
     /// Dig what's looked at, or hit it. Held down until it's done.
     pub dig: bool,
     /// Use or place what's in hand. Held down to keep placing.
@@ -51,6 +58,8 @@ pub struct Player {
     pub yaw: f32,
     /// Radians; more looks up.
     pub pitch: f32,
+    /// How far the boat that they're in turned them in the last tick, for drawing in between.
+    pub(crate) turned: f32,
     pub on_ground: bool,
     /// How much more they carry than they don't notice.
     pub(crate) load: f32,
@@ -60,6 +69,8 @@ pub struct Player {
     pub(crate) fell: f32,
     /// How far the eyes still have to rise after a step up, so that it's smooth.
     pub(crate) rise: f32,
+    /// How far down they are in a crouch, 0 to 1.
+    pub crouched: f32,
     /// Whether they sit in a boat, which moves them.
     pub seated: bool,
     /// Whether they stand in a boat, or jumped up from it.
@@ -76,11 +87,13 @@ impl Player {
             velocity: Vec3::ZERO,
             yaw: 0.0,
             pitch: 0.0,
+            turned: 0.0,
             on_ground: false,
             load: 0.0,
             pull: 0.0,
             fell: 0.0,
             rise: 0.0,
+            crouched: 0.0,
             seated: false,
             aboard: false,
         }
@@ -92,8 +105,25 @@ impl Player {
         self.pitch = (self.pitch + up).clamp(-1.55, 1.55);
     }
 
+    /// Be turned by the boat that they're in.
+    pub(crate) fn turn_along(&mut self, by: f32) {
+        self.yaw = (self.yaw + by).rem_euclid(std::f32::consts::TAU);
+        self.turned += by;
+    }
+
+    /// Their yaw as it's drawn, `t` (0 to 1) of the way from the last tick to this one. They look around at once, but turn
+    /// evenly with their boat.
+    pub fn facing(&self, t: f32) -> f32 {
+        self.yaw - self.turned * (1.0 - t)
+    }
+
     pub fn look_direction(&self) -> Vec3 {
-        let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
+        self.looks_to(1.0)
+    }
+
+    /// The same, `t` (0 to 1) of the way from the last tick to this one.
+    pub(crate) fn looks_to(&self, t: f32) -> Vec3 {
+        let (sin_yaw, cos_yaw) = self.facing(t).sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
         Vec3::new(sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch)
     }
@@ -106,7 +136,7 @@ impl Player {
 
     /// Where the eyes are, `t` (0 to 1) of the way from the last tick to this one.
     pub fn eye(&self, t: f32) -> Vec3 {
-        self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - self.rise)
+        self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched - self.rise)
     }
 
     pub(crate) fn in_water(&self, world: &World) -> bool {
@@ -151,11 +181,20 @@ impl Player {
 
     pub fn tick(&mut self, world: &World, input: &Input) {
         self.previous_pos = self.pos;
+        let crouches = input.crouch && !self.seated && !self.in_water(world);
+        let ducks = !self.seated && self.is_under_something(world);
+        if ducks {
+            // At once, or they'd be stuck in it, as when a world is loaded.
+            self.crouched = 1.0;
+        } else {
+            let step = TICK / CROUCHING;
+            self.crouched += (f32::from(u8::from(crouches)) - self.crouched).clamp(-step, step);
+        }
         if self.seated {
             return;
         }
         self.rise *= (-14.0 * TICK).exp();
-        self.climb_out_of_snow(world);
+        self.climb_out(world);
         let swimming = self.in_water(world);
 
         let (sin, cos) = self.yaw.sin_cos();
@@ -163,7 +202,8 @@ impl Player {
         let direction = Vec3::new(walk.x * cos + walk.y * sin, 0.0, walk.x * sin - walk.y * cos);
         let speed = match () {
             _ if swimming => SWIM_SPEED,
-            _ if input.run => RUN_SPEED,
+            _ if crouches || ducks => CROUCH_SPEED,
+            _ if self.runs(input) => RUN_SPEED,
             _ => WALK_SPEED,
         };
         // Loose snow is slow going, until it's packed.
@@ -213,6 +253,9 @@ impl Player {
             let mut moved = self.free_distance(world, axis, wanted[axis]);
             if axis != 1 && moved != wanted[axis] && (self.on_ground || on_deck) {
                 moved = self.step_up(world, axis, wanted[axis], moved);
+            }
+            if axis != 1 && crouches && self.velocity.y <= 0.0 {
+                moved = self.up_to_edge(world, axis, moved);
             }
             self.pos[axis] += moved;
             // Too shallow to swim, or they only just fell in.
@@ -269,14 +312,39 @@ impl Player {
         further
     }
 
-    /// Snow that falls where the player stands lifts them.
-    fn climb_out_of_snow(&mut self, world: &World) {
-        let snowed_in = |at: &IVec3| world.snow_at(*at).is_some();
-        if !self.touched(world).iter().any(snowed_in) {
+    /// Whether there's something under them, no farther down than they get without falling.
+    fn is_held(&self, world: &World) -> bool {
+        self.free_distance(world, 1, -STEP) > -STEP
+    }
+
+    /// How much of the way along an axis they get without going over an edge. If they're over one already, as in a fall,
+    /// or on a boat, which isn't in the world, that's all of it.
+    fn up_to_edge(&self, world: &World, axis: usize, distance: f32) -> f32 {
+        let is_held = |distance: f32| {
+            let mut there = self.clone();
+            there.pos[axis] += distance;
+            there.is_held(world)
+        };
+        if is_held(distance) || !is_held(0.0) {
+            return distance;
+        }
+        let (mut held, mut over) = (0.0, distance);
+        for _ in 0..8 {
+            let middle = (held + over) / 2.0;
+            *if is_held(middle) { &mut held } else { &mut over } = middle;
+        }
+        held
+    }
+
+    /// Snow that falls where the player stands lifts them. So do stairs that became a corner there, or push them down
+    /// if they're upside down.
+    fn climb_out(&mut self, world: &World) {
+        let gives_way = |at: &IVec3| world.snow_at(*at).is_some() || world.steps(*at).is_some();
+        if !self.touched(world).iter().any(gives_way) {
             return;
         }
         let start = self.pos.y;
-        for i in 1..=16 {
+        for i in (1..=16).chain((-4..=0).rev()) {
             self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
             if !self.is_stuck(world) {
                 self.rise += self.pos.y - start;
@@ -288,7 +356,19 @@ impl Player {
     }
 
     pub(crate) fn body(&self) -> Body {
-        Body { pos: self.pos, width: WIDTH, height: HEIGHT, sinks: load::sinks(self.load) }
+        let height = HEIGHT - CROUCHES * self.crouched;
+        Body { pos: self.pos, width: WIDTH, height, sinks: load::sinks(self.load) }
+    }
+
+    /// Whether something is where their head would be if they stood up, so that they can't.
+    fn is_under_something(&self, world: &World) -> bool {
+        let pos = self.pos + Vec3::Y * (HEIGHT - CROUCHES);
+        !Body { pos, height: CROUCHES, ..self.body() }.touched(world).is_empty()
+    }
+
+    /// Nobody runs crouched, also where they can't stand up.
+    pub(crate) fn runs(&self, input: &Input) -> bool {
+        input.run && !input.crouch && self.crouched < 1.0
     }
 
     pub(crate) fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {

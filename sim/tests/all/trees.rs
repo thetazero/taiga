@@ -5,7 +5,7 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::generate::{Species, TREE_CELL, Tree};
 use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, RECIPES, Sim};
 
-const DIG: Input = Input { walk: Vec2::ZERO, jump: false, run: false, dig: true, use_held: false };
+const DIG: Input = Input { walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: true, use_held: false };
 
 fn start() -> Sim {
     let mut sim = common::new(4);
@@ -199,19 +199,17 @@ fn at_a_birch(sim: &mut Sim) -> IVec3 {
     base + IVec3::Y
 }
 
+/// As any other block does.
 #[test]
-fn a_tree_stays_as_damaged_as_it_was_left() {
+fn a_tree_is_whole_again_when_it_is_left() {
     let mut sim = start();
     let log = at_a_birch(&mut sim);
     run(&mut sim, 20, &DIG);
-    let notch = sim.world.notch(log).unwrap();
-    assert!(notch.side == IVec3::X && notch.progress > 0.2, "{notch:?}");
-    run(&mut sim, 60, &Input::default());
-    let mut sim = common::load(&sim.save(), 4).unwrap();
-    sim.animals.spawning = false;
-    assert_eq!(sim.world.notch(log), Some(notch));
+    let (digging, progress) = sim.hands.digging().unwrap();
+    assert!(digging == log && progress > 0.2, "{progress}");
+    run(&mut sim, 1, &Input::default());
     run(&mut sim, 1, &DIG);
-    assert!(sim.hands.progress > notch.progress);
+    assert!(sim.hands.progress < 0.1, "{}", sim.hands.progress);
 }
 
 #[test]
