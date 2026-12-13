@@ -73,32 +73,22 @@ fn wild_and_young_ones_are_not_milked() {
     }
 }
 
-/// How much milk the deer has after most of a day, and how much food is left in it.
-fn after_a_while(change: impl Fn(&mut Sim)) -> (f32, f32) {
-    let (mut sim, _) = with_deer();
-    sim.animals.spawning = true;
-    sim.animals.all.iter_mut().for_each(|a| a.food = 0.65);
-    change(&mut sim);
-    for _ in 0..(0.4 * DAY * 60.0) as u32 {
-        (sim.vitals.health, sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0, 100.0);
-        sim.tick(&Input::default());
-    }
-    let mother = sim.animals.all.iter().find(|a| a.life.id == 900_000).expect("it's alive");
-    let loaded = load(&sim.save().reread().unwrap(), 3).unwrap();
-    let saved = loaded.animals.all.iter().find(|a| a.life.id == 900_000).expect("it's saved");
-    assert_eq!(saved.life.milk, mother.life.milk);
-    (mother.life.milk, mother.food)
-}
-
 #[test]
-fn those_that_are_fed_make_milk_while_they_have_young() {
-    let (milk, food) = after_a_while(|_| {});
-    assert!((0.3..0.5).contains(&milk), "{milk}");
-    let (none, more_food) = after_a_while(|sim| sim.animals.all.truncate(1));
-    assert_eq!(none, 0.0);
-    assert!(more_food > food + 0.02, "it takes food: {more_food}, {food}");
-    assert_eq!(after_a_while(|sim| sim.animals.all[0].food = 0.45).0, 0.0);
-    assert_eq!(after_a_while(|sim| sim.animals.all[0].life.tame = false).0, 0.0);
+fn they_make_milk_while_they_have_young() {
+    for has_young in [true, false] {
+        let (mut sim, _) = with_deer();
+        sim.animals.spawning = true;
+        sim.animals.all.truncate(1 + usize::from(has_young));
+        for _ in 0..(0.3 * DAY * 60.0) as u32 {
+            (sim.vitals.health, sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0, 100.0);
+            sim.tick(&Input::default());
+        }
+        let milk = |sim: &Sim| sim.animals.all.iter().find(|a| a.life.id == 900_000).map(|a| a.life.milk);
+        let made = milk(&sim).expect("it's alive");
+        assert_eq!(made > 0.2, has_young, "{made}");
+        let loaded = load(&sim.save().reread().unwrap(), 3).unwrap();
+        assert_eq!(milk(&loaded), Some(made));
+    }
 }
 
 #[test]

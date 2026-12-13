@@ -948,16 +948,16 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::RoastTurnip, ["", "   mm   ", "  mMMm  ", " mMttMm ", " MtttMm ", " mMttMm ", "  mMMm  ", "   mm   "]),
     (Item::Cabbage, ["  YYYY  ", " YCCCCY ", "YCCYCCCY", "YCYCCYCY", "YCCCYCCY", "YYCCCCYY", " YYYYYY ", ""]),
     (Item::Sauerkraut, ["", "", "", "   cC   ", "  cCcWc ", " CccCcCc", "cCWccCcc", " cCccCc "]),
-    (Item::UnfiredPot, ["", "  ssss  ", "   SS   ", "  SSSS  ", " SSSSSs ", " SSSSSs ", "  SSss  ", ""]),
+    (Item::UnfiredPot, ["", "  9999  ", "   88   ", "  8888  ", " 888889 ", " 888889 ", "  8899  ", ""]),
     (Item::Empty(Vessel::Pot), ["", "  HkkH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (
         Item::Empty(Vessel::Bucket),
-        ["  ssss  ", " s    s ", "5kkkkkk6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
+        ["  6666  ", " 6    6 ", "5kkkkkk6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
     ),
     (
         Item::Milk(Vessel::Bucket),
-        ["  ssss  ", " s    s ", "5WWWWWW6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
+        ["  6666  ", " 6    6 ", "5WWWWWW6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
     ),
     (Item::Cheese, ["", "", "    cc  ", "  ccccc ", " ccccccc", "tttttttt", "tcttttct", "tttttttt"]),
     (Item::Flax, [" H t H t", " tHt tH ", "  tTtt  ", "  BBBB  ", "  tTtt  ", "  tTtt  ", " tT tTt ", " t  t t "]),
@@ -1168,6 +1168,9 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'5' => [200, 112, 68],
         b'6' => [146, 74, 44],
         b'7' => [238, 162, 114],
+        // Wet clay.
+        b'8' => [142, 98, 80],
+        b'9' => [110, 74, 60],
         // Turnips, the leaves of cabbage, and linen.
         b'a' => [158, 74, 138],
         b'Y' => [122, 162, 92],

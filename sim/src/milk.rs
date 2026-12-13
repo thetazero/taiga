@@ -105,3 +105,31 @@ impl Sim {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::young::Life;
+    use glam::Vec2;
+
+    /// How much milk a deer has after a day, and how much less food.
+    fn after_a_day(food: f32, tame: bool) -> (f32, f32) {
+        let deer = |life, food| {
+            let kind = Kind::Deer;
+            Roamer { kind, pos: Vec2::ZERO, food, health: 1.0, hibernating: false, life, near: None }
+        };
+        let mother = deer(Life { id: 1, tame, ..Life::default() }, food);
+        let mut all = [mother, deer(Life { age: 0.0, mother: 1, tame, ..Life::default() }, 0.9)];
+        (0..40).for_each(|_| make(&mut all, 1.0 / 32.0));
+        assert_eq!(all[1].life.milk, 0.0);
+        (all[0].life.milk, food - all[0].food)
+    }
+
+    #[test]
+    fn milk_takes_food() {
+        let (milk, food) = after_a_day(0.9, true);
+        assert!((milk - 1.0).abs() < ROUNDING && (food - COSTS).abs() < ROUNDING, "{milk}, {food}");
+        assert_eq!(after_a_day(FED, true), (0.0, 0.0));
+        assert_eq!(after_a_day(0.9, false), (0.0, 0.0));
+    }
+}
