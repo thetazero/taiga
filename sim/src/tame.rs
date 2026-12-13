@@ -2,12 +2,13 @@
 //! those that hold out something to eat. It has to be looked after:
 //!
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to.
+//! - It doesn't know where to shelter from the cold: see `cold`.
 //! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter.
 //! - Nothing but walls and fences keeps it from walking off, and predators out.
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
-use crate::animals::{Animal, FOOD_FEEDS, Kind, RESTLESS, SEES_PREY, is_clear};
+use crate::animals::{Animal, FOOD_FEEDS, Kind, SEES_PREY, is_clear};
 use crate::ecology::{HUNGRY, Roamer};
 use crate::food::Holder;
 use crate::hash::HashSet;
@@ -41,7 +42,8 @@ impl Kind {
 
     /// Whether it can be fed an item. Fiber is hay.
     pub fn likes(self, item: Item) -> bool {
-        let any = matches!(item, Item::Fiber | Item::Grain | Item::DriedGrain | Item::Berries | Item::DriedBerries);
+        let any =
+            matches!(item, Item::Fiber | Item::Grain | Item::DriedGrain | Item::Berries(_) | Item::DriedBerries(_));
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
         self.is_tamable() && any || self == Kind::Deer && browses
     }
@@ -66,8 +68,8 @@ impl Sim {
         true
     }
 
-    /// Whether all that stays loaded around a tame animal already is.
-    fn is_home_loaded(&self, animal: &Animal) -> bool {
+    /// Whether what's around an animal is loaded, as it always is around tame ones.
+    pub(crate) fn is_home_loaded(&self, animal: &Animal) -> bool {
         crate::crops::kept_around(animal.pos.floor().as_ivec3()).all(|pos| self.world.chunk(pos).is_some())
     }
 
@@ -149,7 +151,7 @@ impl Sim {
         if lays && self.animals.random.next() < TICK / (EGGS * DAY as f32) && self.is_home_loaded(goose) {
             self.lay(goose);
         }
-        if !(goose.food > RESTLESS && goose.kind.sleeps(self.hour(), goose.habit)) {
+        if !goose.is_tired(self.hour()) {
             self.speak_idly(goose, Sound::Honk, HONKS);
         }
         self.tick_prey(goose, threats);

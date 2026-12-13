@@ -9,6 +9,8 @@ use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Sim};
 
 const NOON: f64 = 1.5 * DAY;
 const MIDWINTER: f64 = 14.5 * DAY;
+/// The worst of a storm in the world of these tests.
+const STORM: f64 = 16.06 * DAY;
 
 /// On a wide floor of stone, with nothing else around, and an animal this far in front of the player, who looks at it.
 fn with(kind: Kind, time: f64, away: f32) -> (Sim, IVec3) {
@@ -58,7 +60,7 @@ fn tame(animal: &mut Animal) {
 
 #[test]
 fn one_that_is_fed_once_is_tame() {
-    for (kind, item) in [(Kind::Deer, Item::Berries), (Kind::Goose, Item::Grain), (Kind::Deer, Item::Fiber)] {
+    for (kind, item) in [(Kind::Deer, common::BERRIES), (Kind::Goose, Item::Grain), (Kind::Deer, Item::Fiber)] {
         let (mut sim, _) = with(kind, NOON, 2.0);
         sim.inventory.add(item, 5);
         (sim.vitals.food, sim.animals.all[0].food) = (50.0, 0.5);
@@ -79,7 +81,7 @@ fn one_that_is_fed_once_is_tame() {
 
 #[test]
 fn wild_ones_only_let_those_near_who_hold_out_food() {
-    for (item, stays) in [(Item::Berries, true), (Item::Rock, false)] {
+    for (item, stays) in [(common::BERRIES, true), (Item::Rock, false)] {
         let (mut sim, _) = with(Kind::Deer, NOON, 4.0);
         sim.inventory.add(item, 1);
         wait(&mut sim, 2.0);
@@ -91,7 +93,7 @@ fn wild_ones_only_let_those_near_who_hold_out_food() {
 #[test]
 fn wolves_are_not_tamed() {
     let (mut sim, _) = with(Kind::Wolf, NOON, 2.0);
-    sim.inventory.add(Item::Berries, 1);
+    sim.inventory.add(common::BERRIES, 1);
     sim.tick(&Input { use_held: true, ..Input::default() });
     assert!(!sim.animals.all[0].life.tame);
 }
@@ -165,4 +167,40 @@ fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
     sim.tick(&Input { use_held: true, ..Input::default() });
     assert_eq!(sim.world.at(nest), Some(Block::Nest));
     assert_eq!([Item::Egg, Item::Feather].map(|item| sim.inventory.count(item)), [eggs; 2]);
+}
+
+/// A storm doesn't pass, and deer, one of them tame, are out in it for some days, or in a heated shed.
+fn storm(sheltered: bool, days: f64) -> Sim {
+    let (mut sim, feet) = with(Kind::Deer, STORM, 0.0);
+    assert!(sim.weather().outdoors(feet.as_vec3()) < -45.0);
+    shelter(&mut sim, feet, Item::Fiber);
+    let fire = feet + IVec3::new(-1, 0, -1);
+    sim.world.set(fire, Block::LitCampfire);
+    let hold = |sim: &mut Sim, seconds: f64| {
+        for _ in 0..(seconds / 4.0) as u32 {
+            sim.fires.insert(fire, 300.0);
+            wait(sim, 4.0);
+            sim.time = STORM;
+        }
+    };
+    sim.animals.all.clear();
+    sim.player.pos += Vec3::Z * 10.0;
+    hold(&mut sim, 60.0);
+    let at = feet.as_vec3() + if sheltered { Vec3::new(0.5, 0.01, 0.5) } else { Vec3::new(8.5, 0.01, 0.5) };
+    sim.animals.all = vec![Animal::at(Kind::Deer, at), Animal::at(Kind::Deer, at)];
+    tame(&mut sim.animals.all[0]);
+    sim.animals.all[1].food = 0.6;
+    hold(&mut sim, days * DAY);
+    sim
+}
+
+#[test]
+fn storms_weaken_and_kill_wild_and_tame_ones_outdoors_but_not_in_a_heated_shed() {
+    let health = |sim: &Sim| sim.animals.all.iter().map(|a| a.health).collect::<Vec<_>>();
+    let out = health(&storm(false, 0.2));
+    assert!(out.len() == 2 && out.iter().all(|&h| h < 0.9 * Kind::Deer.health() && h > 0.0), "{out:?}");
+    assert!((out[0] - out[1]).abs() < 2.0, "{out:?}");
+    let warm = health(&storm(true, 0.2));
+    assert!(warm.len() == 2 && warm.iter().all(|&h| h > 0.99 * Kind::Deer.health()), "{warm:?}");
+    assert!(storm(false, 1.5).animals.all.iter().all(|a| a.is_dead()));
 }

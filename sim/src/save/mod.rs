@@ -26,7 +26,9 @@ use crate::ice::{self, Melting};
 use crate::saplings::{self, Stage};
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, OWNER, Person, Player, PlayerId, Sim, World, felled, young};
+use crate::{
+    Block, ChunkPos, Inventory, Item, Land, Line, OWNER, Person, Player, PlayerId, Sim, Sown, World, felled, young,
+};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -278,7 +280,14 @@ impl Sim {
             crops: self
                 .crops
                 .iter()
-                .map(|(&at, c)| Crop { at, growth: c.growth, chill: c.chill, indoors: c.indoors, dark: !c.lit })
+                .map(|(&at, c)| Crop {
+                    at,
+                    sown: c.sown.name().into(),
+                    growth: c.growth,
+                    chill: c.chill,
+                    indoors: c.indoors,
+                    dark: !c.lit,
+                })
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
             chests: self.chests.iter().map(|(&at, c)| Chest { at, items: slots(&c.items), room: c.room }).collect(),
@@ -477,8 +486,12 @@ impl Sim {
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.torches.extend(state.torches.iter().map(|t| (t.at, crate::torches::Placed { left: t.left, lit: t.lit })));
-        let crop = |c: &Crop| crate::Crop { growth: c.growth, chill: c.chill, indoors: c.indoors, lit: !c.dark };
-        self.crops.extend(state.crops.iter().map(|c| (c.at, crop(c))));
+        for c in &state.crops {
+            let sown = if c.sown.is_empty() { Some(Sown::Barley) } else { Sown::named(&c.sown) };
+            let Some(sown) = known(sown, &c.sown, unclear) else { continue };
+            let crop = crate::Crop { sown, growth: c.growth, chill: c.chill, indoors: c.indoors, lit: !c.dark };
+            self.crops.insert(c.at, crop);
+        }
         for c in &state.crates {
             self.crates.extend(unstored(&c.stored, unclear).map(|stored| (c.at, stored)));
         }
@@ -858,7 +871,7 @@ mod tests {
             deaths: vec![at.truncate()],
             fires: vec![Fire { at, fuel: 100.0 }],
             torches: vec![Torch { at, left: 50.0, lit: true }],
-            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false }],
+            crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false, ..Crop::default() }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
             sleds: vec![Sled { pos: at.as_vec3(), yaw: 1.0, pulled: false, crates: vec![Some(loaded), None] }],
@@ -911,8 +924,16 @@ mod tests {
     fn saves_of_the_first_version_load() {
         let (state, chunk): (State, Chunk) = from_bytes(include_bytes!("first-version.bin")).unwrap();
         assert!(state == everything().0 && chunk == everything().1);
-        let save = Save { state, chunks: [((0, 0), chunk)].into() };
+        let mut save = Save { state, chunks: [((0, 0), chunk)].into() };
         let (sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
+        // Berries have kinds since then, and there's more than barley.
+        let State { inventory, crates, chests, crops, .. } = &mut save.state;
+        let items = [inventory].into_iter().chain(chests.iter_mut().map(|c| &mut c.items));
+        let names =
+            items.flat_map(|i| i.slots.iter_mut().map(|s| &mut s.item).chain(i.old.iter_mut().map(|o| &mut o.item)));
+        let names = names.chain(crates.iter_mut().map(|c| &mut c.stored.item));
+        names.filter(|n| *n == "berries").for_each(|n| *n = "blueberries".into());
+        crops.iter_mut().for_each(|c| c.sown = "barley".into());
         assert_eq!(unclear, Vec::<String>::new());
         let (before, now) = (&save.state, sim.save().state);
         assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, before.bed));

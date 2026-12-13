@@ -730,6 +730,8 @@ pub fn take(options: &mut Options) {
         sim.player.pos = eye - glam::Vec3::Y * EYE_HEIGHT;
         sim.player.previous_pos = sim.player.pos;
     }
+    // They're somewhere else now than where what draws this had them.
+    sim.notice_move();
     let renderer = &mut viewer.renderer;
     (renderer.thermal.on, renderer.stress.on) = (options.thermal, options.stress);
     renderer.flow.on = options.flow;

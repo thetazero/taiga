@@ -1,4 +1,4 @@
-use crate::common::{self, load};
+use crate::common::{self, BERRIES, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::bees::Hive;
 use taiga_sim::{Block, DAY, Input, Item, Sim};
@@ -55,7 +55,7 @@ fn honey_is_taken_a_comb_at_a_time_and_bees_sting() {
     assert_eq!((sim.inventory.count(Item::Honey), sim.world.at(p)), (2, Some(Block::Hive)));
     // It's food, which keeps.
     sim.vitals.food = 50.0;
-    assert!(Item::Honey.food().is_some() && Item::Honey.keeps() > Item::Berries.keeps());
+    assert!(Item::Honey.food().is_some() && Item::Honey.keeps() > BERRIES.keeps());
 }
 
 #[test]

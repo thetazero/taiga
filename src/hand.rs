@@ -6,7 +6,7 @@ use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box, torch_boxes};
 use crate::models::Model;
 use crate::spear;
-use crate::textures::{CLOTH, FUR, TANNED, WARM_FUR};
+use crate::textures::{CLOTH, FUR, LINEN, TANNED, WARM_FUR};
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -59,6 +59,7 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let sleeve = match () {
         _ if sim.inventory.wears(Item::FurCoat) => (0.096, WARM_FUR),
         _ if sim.inventory.wears(Item::LeatherCoat) => (0.088, TANNED),
+        _ if sim.inventory.wears(Item::LinenShirt) => (0.082, LINEN),
         _ => (0.078, CLOTH),
     };
     // It may have been the last piece.

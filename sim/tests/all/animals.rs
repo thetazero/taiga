@@ -639,9 +639,18 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
     assert!(!sim.world.is_under_snow(&sim.animals.all[i]));
     assert!(sim.animals.all[i].pos.y > bed.y + 0.5);
 
-    // By day, they're all out.
+    // Also by day, if it's so cold that it would hurt them.
+    let is_deadly = |sim: &Sim| sim.weather().outdoors(start) < Kind::Grouse.species().stands;
     sim.time += DAY * 0.6;
+    assert!(is_deadly(&sim));
     assert!(wait(&mut sim, 5));
+    assert!(under_snow(&sim) > 0);
+    // On others, they're all out.
+    while is_deadly(&sim) {
+        sim.time += DAY;
+    }
+    assert!(wait(&mut sim, 5));
+    assert!(!sim.animals.all.is_empty());
     assert_eq!(under_snow(&sim), 0);
 }
 

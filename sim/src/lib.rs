@@ -18,6 +18,7 @@ pub mod chests;
 pub mod chunk;
 pub mod client;
 pub mod climate;
+mod cold;
 pub mod copper;
 mod courses;
 pub mod crops;
@@ -93,7 +94,7 @@ pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest};
 pub use chunk::{Chunk, ChunkPos};
 pub use client::Client;
 pub use climate::{Season, Weather};
-pub use crops::Crop;
+pub use crops::{Berry, Crop, Sown};
 pub use drops::Drop;
 pub use felled::Notch;
 pub use fishing::Line;
@@ -101,8 +102,8 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
-    ALL_SLOTS, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LIT_TORCH, Meat,
-    OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    ALL_SLOTS, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LINEN_CLOTHES,
+    LIT_TORCH, Meat, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
@@ -168,7 +169,7 @@ pub struct Sim {
     blown: HashMap<IVec3, f32>,
     /// Torches that have been put somewhere.
     pub torches: HashMap<IVec3, torches::Placed>,
-    /// Barley that was sown.
+    /// What was sown, and bushes that were planted.
     pub crops: HashMap<IVec3, Crop>,
     /// What's in the crates and on the racks that aren't empty.
     pub crates: HashMap<IVec3, food::Stored>,

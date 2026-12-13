@@ -1,7 +1,6 @@
 //! The taiga: forest, bogs, lakes, rivers, and mountains with snow on top.
 //! A chunk depends only on the seed and its position.
 
-use crate::Block;
 use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::latitude;
@@ -11,6 +10,7 @@ use crate::mountains::{self, Mountain};
 use crate::noise::{fractal_over, noise_over, place_hash, place_hash01, smoothstep};
 use crate::rivers::{self, Tier};
 use crate::torus::{self, AROUND, wrap};
+use crate::{Berry, Block};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -573,7 +573,7 @@ pub(crate) const BERRIES_SPARSE: f32 = 0.0004;
 
 /// How likely a column has a berry bush, given the top of the ground.
 pub(crate) fn berries(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
-    if !matches!(ground, Block::Grass | Block::Moss | Block::Lichen) {
+    if Berry::on(ground).is_none() {
         return 0.0;
     }
     let patch = smoothstep(0.67, 0.75, noise_over(seed ^ 0xBE, x as f32, z as f32, 40.0));
@@ -609,7 +609,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
         (0.1..0.1 + share * dense).contains(&chance)
     };
     match ground {
-        _ if chance < berries(seed, x, z, ground) => Some(Block::BerryBush),
+        _ if chance < berries(seed, x, z, ground) => Berry::on(ground).map(|b| b.bush(true)),
         Block::Gravel
         | Block::Grass
         | Block::Needles

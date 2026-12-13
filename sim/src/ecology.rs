@@ -229,9 +229,9 @@ impl Roamer {
             && bear_is_desperate(self.food, self.hibernating, time)
     }
 
-    /// Whether it starved, or died of old age.
+    /// Whether it starved, froze, or died of old age.
     pub(crate) fn is_done(&self) -> bool {
-        self.food <= 0.0 || self.life.is_over(self.kind)
+        self.food <= 0.0 || self.health <= 0.0 || self.life.is_over(self.kind)
     }
 }
 
@@ -290,6 +290,8 @@ pub(crate) struct Area {
     old: f32,
     /// Layers of snow on open ground.
     pub snow: f32,
+    /// How warm it was in the last step.
+    temperature: f32,
 }
 
 impl Area {
@@ -322,8 +324,19 @@ impl Area {
         let y = land.ground(x, z).max(land.level(x, z));
         let middle = Vec3::new(x as f32, y as f32, z as f32);
         let (trees, water) = (stock(trees), stock(water));
-        let mut area =
-            Self { middle, plants, trees, water, tidbits: Stock::default(), shore, lake, big_lake, old, snow: 0.0 };
+        let mut area = Self {
+            middle,
+            plants,
+            trees,
+            water,
+            tidbits: Stock::default(),
+            shore,
+            lake,
+            big_lake,
+            old,
+            snow: 0.0,
+            temperature: 0.0,
+        };
         area.tidbits.grow = TIDBITS * area.rich() + WOODS_TIDBITS * area.woods();
         area
     }
@@ -825,6 +838,7 @@ impl Ecology {
         let weather = Weather::new(self.land.seed, time);
         for area in self.areas.values_mut() {
             let here = weather.at(area.middle);
+            area.temperature = here.temperature;
             area.snow = settled(area.snow, &here, STEP as f32);
             let unseen = if here.temperature > 0.0 { WARM_REGROWS } else { COLD_REGROWS };
             area.water.regrow(unseen);
@@ -838,6 +852,7 @@ impl Ecology {
         self.roamers.sort_by(|a, b| b.food.total_cmp(&a.food));
         self.hibernate(time);
         self.graze(time);
+        self.chill(time);
         self.hunt(time);
         self.grow();
         // Those near a player are seen to die.
@@ -952,6 +967,16 @@ impl Ecology {
             let gains = if needs > 0.0 { eaten / needs } else { 0.0 };
             r.food = (r.food + (gains - uses) * DAYS / species.endures).clamp(0.0, 1.0);
             heal(r);
+        }
+    }
+
+    /// Cold hurts those that aren't near the player. For others, see `Sim::chill_animal`.
+    fn chill(&mut self, time: f64) {
+        let winter = season(time) == Season::Winter;
+        for r in self.roamers.iter_mut().filter(|r| r.near.is_none()) {
+            let Some(area) = self.areas.get(&area_of(r.pos)) else { continue };
+            let in_lodge = winter && r.kind.has_lodge() && self.lodges.home(r.pos).is_some();
+            r.chill(area.temperature, area.snow, in_lodge, DAYS);
         }
     }
 

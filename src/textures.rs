@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 use taiga_sim::noise::{hash01, smoothstep};
-use taiga_sim::{Block, Cure, Item, Meat, Metal, Tool};
+use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool};
 
 pub const SIZE: usize = 16;
 
@@ -36,12 +36,9 @@ enum Layer {
     Embers,
     Coals,
     Char,
-    BerryBush,
-    BareBush,
     Mushroom,
     Pebbles,
     Stick,
-    Berries,
     Hatchet,
     Pick,
     Shovel,
@@ -51,7 +48,6 @@ enum Layer {
     Salt,
     SaltedMushroom,
     DriedMushroom,
-    DriedBerries,
     DriedGrain,
     SmokedMushroom,
     HareFur,
@@ -88,6 +84,26 @@ enum Layer {
     Barley3,
     RipeBarley,
     FrozenBarley,
+    BlueberryBush,
+    RipeBlueberryBush,
+    LingonberryBush,
+    RipeLingonberryBush,
+    RaspberryBush,
+    RipeRaspberryBush,
+    Sprout,
+    Turnip2,
+    Turnip3,
+    RipeTurnip,
+    FrozenTurnip,
+    Cabbage2,
+    Cabbage3,
+    RipeCabbage,
+    FrozenCabbage,
+    Flax1,
+    Flax2,
+    Flax3,
+    RipeFlax,
+    FrozenFlax,
     Twig,
     Fiber,
     LichenTop,
@@ -204,11 +220,12 @@ enum Layer {
 
 use Layer::*;
 
-/// After `LAYERS` come the rest of the pictures of planks, of clay and of copper ore, then all `Item::meats`, then all `Item::metals`.
+/// After `LAYERS` come the rest of the pictures of planks, of clay and of copper ore, then all `Item::meats`, then all `Item::metals`, then `ICONS`.
 const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 3;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools and, but for steel, a nugget.
-pub const LAYER_COUNT: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 2) - 1) as u32;
+const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 2) - 1) as u32;
+pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
 
 /// A corner of a picture as vertices have it. As u and v are at most 16, the layer goes on in the upper bits of u: those
 /// of blocks fit in a byte, but those of items don't.
@@ -222,7 +239,7 @@ pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 191] = [
+const LAYERS: [Layer; 207] = [
     Water,
     Stone,
     Gravel,
@@ -250,12 +267,9 @@ const LAYERS: [Layer; 191] = [
     Embers,
     Coals,
     Char,
-    BerryBush,
-    BareBush,
     Mushroom,
     Pebbles,
     Stick,
-    Berries,
     Hatchet,
     Pick,
     Shovel,
@@ -265,7 +279,6 @@ const LAYERS: [Layer; 191] = [
     Salt,
     SaltedMushroom,
     DriedMushroom,
-    DriedBerries,
     DriedGrain,
     SmokedMushroom,
     HareFur,
@@ -302,6 +315,26 @@ const LAYERS: [Layer; 191] = [
     Barley3,
     RipeBarley,
     FrozenBarley,
+    BlueberryBush,
+    RipeBlueberryBush,
+    LingonberryBush,
+    RipeLingonberryBush,
+    RaspberryBush,
+    RipeRaspberryBush,
+    Sprout,
+    Turnip2,
+    Turnip3,
+    RipeTurnip,
+    FrozenTurnip,
+    Cabbage2,
+    Cabbage3,
+    RipeCabbage,
+    FrozenCabbage,
+    Flax1,
+    Flax2,
+    Flax3,
+    RipeFlax,
+    FrozenFlax,
     Twig,
     Fiber,
     LichenTop,
@@ -491,8 +524,12 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
         _ if block.torch().is_some() => BirchBark,
-        Block::BerryBush => BerryBush,
-        Block::BareBush => BareBush,
+        Block::BlueberryBush => BlueberryBush,
+        Block::RipeBlueberryBush => RipeBlueberryBush,
+        Block::LingonberryBush => LingonberryBush,
+        Block::RipeLingonberryBush => RipeLingonberryBush,
+        Block::RaspberryBush => RaspberryBush,
+        Block::RipeRaspberryBush => RipeRaspberryBush,
         Block::Mushroom => Mushroom,
         Block::Shrub => Shrub,
         Block::Sedge => Sedge,
@@ -520,6 +557,20 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Barley3 => Barley3,
         Block::RipeBarley => RipeBarley,
         Block::FrozenBarley => FrozenBarley,
+        Block::Turnip1 | Block::Cabbage1 => Sprout,
+        Block::Turnip2 => Turnip2,
+        Block::Turnip3 | Block::WildTurnip => Turnip3,
+        Block::RipeTurnip => RipeTurnip,
+        Block::FrozenTurnip => FrozenTurnip,
+        Block::Cabbage2 => Cabbage2,
+        Block::Cabbage3 | Block::WildCabbage => Cabbage3,
+        Block::RipeCabbage => RipeCabbage,
+        Block::FrozenCabbage => FrozenCabbage,
+        Block::Flax1 => Flax1,
+        Block::Flax2 => Flax2,
+        Block::Flax3 | Block::WildFlax => Flax3,
+        Block::RipeFlax => RipeFlax,
+        Block::FrozenFlax => FrozenFlax,
         _ => match block.snow() {
             Some((_, true)) => PackedSnow,
             _ => Snow,
@@ -661,6 +712,9 @@ pub fn spear_head(spear: Item) -> u8 {
 
 /// The picture of an item.
 pub fn icon(item: Item) -> u16 {
+    if let Some(i) = ICONS.iter().position(|i| i.0 == item) {
+        return (ICONS_FROM as usize + i) as u16;
+    }
     let layer = match item {
         Item::Block(Block::Fence) => FenceIcon,
         Item::Block(Block::Gate) => GateIcon,
@@ -677,7 +731,6 @@ pub fn icon(item: Item) -> u16 {
         Item::Block(block) => return layer(block, 0).into(),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
-        Item::Berries => Berries,
         Item::Mushroom => Mushroom,
         Item::Fiber => Fiber,
         Item::BirchBark => Bark,
@@ -705,7 +758,6 @@ pub fn icon(item: Item) -> u16 {
         }
         Item::SmokedMushroom => SmokedMushroom,
         Item::DriedMushroom => DriedMushroom,
-        Item::DriedBerries => DriedBerries,
         Item::DriedGrain => DriedGrain,
         Item::Grain => Grain,
         Item::Flour => Flour,
@@ -730,6 +782,7 @@ pub fn icon(item: Item) -> u16 {
         Item::Honey => Honey,
         Item::Feather => Feather,
         Item::Rotten => Rotten,
+        _ => unreachable!("{item:?} is in `ICONS`"),
     };
     layer as u16
 }
@@ -753,10 +806,23 @@ pub fn is_seen(layer: u16, x: i32, y: i32) -> bool {
 fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
     Some(match layer {
         Campfire => ["", "", "", "", "", "   bb   ", " bBbBbb ", "sSbBbsSs"],
-        BerryBush => ["", "", "", "  g G   ", " gGrgGg ", "gGgGgrGg", "grGgGgrG", " GgbGbg "],
-        // Snow can hide any of it from the bottom up, so each bit is joined to what's under or next to it.
-        // It's the berry bush without its berries.
-        BareBush => ["", "", "", "  g G   ", " gGggGg ", "gGgGggGg", "gGGgGgGG", " GgbGbg "],
+        // Snow can hide any of these from the bottom up, so each bit is joined to what's under or next to it.
+        // Without berries, they look the same but for those.
+        BlueberryBush => ["", "", "", "  g G   ", " gGggGg ", "gGgGggGg", "gGGgGgGG", " GgbGbg "],
+        RipeBlueberryBush => ["", "", "", "  g G   ", " gGigGg ", "gIgGgiGg", "giGgIgiG", " GgbGbg "],
+        LingonberryBush => ["", "", "", "", " q  Qq  ", "qQqQqQQq", "QqQqqQqQ", " qQbQbq "],
+        RipeLingonberryBush => ["", "", "", "", " q  Qq  ", "qQrQqQrq", "RrQqrRqQ", " qQbQrq "],
+        RaspberryBush => ["", "  U  u  ", " uUu Uu ", "  UuUuU ", " uUbuUu ", "uUuUbuUu", " ubUubu ", "  b  b  "],
+        RipeRaspberryBush => ["", "  U  u  ", " uJu Uu ", "  UuUjU ", " jUbuJu ", "uUuJbuUj", " ubUubu ", "  b  b  "],
+        Sprout => ["", "", "", "", "", "", " YG GY  ", "  G G   "],
+        Turnip2 => ["", "", "", "", " G  G G ", " GGgGGG ", "  gGGg  ", "   aa   "],
+        Turnip3 => ["", "", " G   G  ", " GG GGG ", "GGgGgGGG", " gGGGGg ", "  gGGg  ", "  aaaa  "],
+        RipeTurnip => [" G   G  ", "GGG GGG ", "GgGGGgGG", " GgGgGG ", "  gGGg  ", " aaaaaa ", " aaaaaa ", "  cccc  "],
+        FrozenTurnip => ["", "", "", " K   K  ", "kKK KKk ", " kKKKKk ", " vvvvvv ", "  wwww  "],
+        Cabbage2 => ["", "", "", "", "  Y  Y  ", " YYGYYY ", "YGYYYGYY", " GYGGYG "],
+        Cabbage3 => ["", "", "", "  YYYY  ", " YYCCYY ", "YYCCCCYY", "YGYCCYGY", " GYYYYG "],
+        RipeCabbage => ["", "  YCCY  ", " YCCCCY ", "YCCYCCCY", "CYCCCYCC", "YCCYCCYC", "GYCCCCYG", " GYYYYG "],
+        FrozenCabbage => ["", "", "", "  KwwK  ", " KwwwwK ", "KwwKwwwK", "KkwwwwkK", " kKKKKk "],
         Shrub => ["", "", "", "", "", " l   Ll ", "lLlLllLl", " llLlLl "],
         ThinBirchIcon => {
             ["  cccc  ", "  ccsc  ", "  cccc  ", "  bccc  ", "  cccc  ", "  ccbb  ", "  cccc  ", "  sccc  "]
@@ -784,7 +850,6 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
         Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
-        Berries => ["", "    G   ", "   Gg   ", "  rr rr ", " rrRrrrR", " rrr rr ", "  rRrr  ", "   rr   "],
         Hatchet => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
@@ -828,9 +893,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Feather => ["      sW", "    sWWS", "   sWSW ", "  sWSWS ", "  WSWS  ", " sSWS   ", " cS     ", "c       "],
         Honey => ["", "  FyyF  ", " yFyFyy ", "yyFyyFyf", "yFyyFyyf", " yyFyff ", "  fyff  ", "    f   "],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
-        // Slices and wrinkled berries.
+        // Slices.
         DriedMushroom => ["", "  ccc   ", " cMMMc  ", "  ccc   ", "   cccc ", "  cMMMMc", "   cccc ", "    c   "],
-        DriedBerries => ["", "    b   ", "   b    ", "  vv v  ", " vVv vV ", "  v vVv ", "  Vv v  ", "   v    "],
         DriedGrain => ["", "   t    ", "  tB t  ", "  B tB  ", " t  B t ", " Bt  tB ", "  B  B  ", ""],
         Salt => ["", "", "", "   W    ", "  WpW   ", " WWWpWW ", "WpWWWWpW", " WWpWWW "],
         SaltedMushroom => ["", "", "", "  mWm   ", " WMmmW  ", " mmWMm  ", "   c    ", "  WcW   "],
@@ -845,6 +909,66 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Dough => ["", "", "  cccc  ", " cWWccc ", "cWcccccw", "cccccccw", " wcccww ", ""],
         Flatbread => ["", "", "  MMMM  ", " McMMmM ", "MMMmMMcM", "mMcMMMMm", " mmmmmm ", ""],
         _ => return None,
+    })
+}
+
+/// The pictures of items that aren't drawn as anything else, in the same letters.
+const ICONS: &[(Item, [&str; 8])] = &[
+    (
+        Item::Berries(Berry::Blueberry),
+        ["", "    G   ", "   Gg   ", "  ii ii ", " iiIiiiI", " iii ii ", "  iIii  ", "   ii   "],
+    ),
+    // On a sprig.
+    (
+        Item::Berries(Berry::Lingonberry),
+        ["  Q  Q  ", " QqQqqQ ", "  qqqq  ", "  r rR  ", " rRrrrr ", " rr rRr ", "  rr r  ", "  Rr    "],
+    ),
+    // A few big ones.
+    (
+        Item::Berries(Berry::Raspberry),
+        ["", "  G G   ", "   GG G ", " jJj GG ", "JjjJ jJ ", "jJjjJjjJ", " jJ jJjj", "     jJ "],
+    ),
+    // Wrinkled.
+    (
+        Item::DriedBerries(Berry::Blueberry),
+        ["", "    b   ", "   b    ", "  11 1  ", " 121 12 ", "  1 121 ", "  21 1  ", "   1    "],
+    ),
+    (
+        Item::DriedBerries(Berry::Lingonberry),
+        ["", "    b   ", "   b    ", "  vv v  ", " vVv vV ", "  v vVv ", "  Vv v  ", "   v    "],
+    ),
+    (
+        Item::DriedBerries(Berry::Raspberry),
+        ["", "    b   ", "   b    ", "  34 4  ", " 343 34 ", "  4 343 ", "  43 3  ", "   3    "],
+    ),
+    (Item::Turnip, ["  G  G  ", "  GgGG  ", "   gg   ", " aaaaaa ", " aaaaaa ", " cccccc ", "  cWcc  ", "   cc   "]),
+    (Item::RoastTurnip, ["", "   mm   ", "  mMMm  ", " mMttMm ", " MtttMm ", " mMttMm ", "  mMMm  ", "   mm   "]),
+    (Item::Cabbage, ["  YYYY  ", " YCCCCY ", "YCCYCCCY", "YCYCCYCY", "YCCCYCCY", "YYCCCCYY", " YYYYYY ", ""]),
+    (Item::Sauerkraut, ["", "", "", "   cC   ", "  cCcWc ", " CccCcCc", "cCWccCcc", " cCccCc "]),
+    (Item::Flax, [" H t H t", " tHt tH ", "  tTtt  ", "  BBBB  ", "  tTtt  ", "  tTtt  ", " tT tTt ", " t  t t "]),
+    (Item::Linen, ["", "", " TTTTTT ", "TccccccT", "TTTTTTTT", "TccccccT", "TTTTTTTT", ""]),
+    (Item::TurnipSeeds, ["", "", "   v    ", "  v  V  ", "    v   ", " V vv v ", " vv  vV ", ""]),
+    (Item::CabbageSeeds, ["", "", "   K    ", "  O  K  ", "    o   ", " K oK O ", " oK  Ko ", ""]),
+    (Item::FlaxSeeds, ["", "", "   H    ", "  hH H  ", "   hH   ", " H  h H ", " hH Hhh ", ""]),
+    (Item::LinenHat, ["", "", "  cccc  ", " cccccc ", " cccccc ", " TTTTTT ", "cccccccc", ""]),
+    (
+        Item::LinenShirt,
+        ["  c  c  ", " ccTTcc ", "cccTcccc", "cTcTccTc", "cTccccTc", "  cccc  ", "  cccc  ", "  TTTT  "],
+    ),
+    (
+        Item::LinenTrousers,
+        [" TTTTTT ", " cccccc ", " ccTTcc ", " cc  cc ", " cc  cc ", " cc  cc ", " cc  cc ", " TT  TT "],
+    ),
+    (Item::LinenShoes, ["", "", "", " TT  TT ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
+];
+
+fn icon_pixel((item, rows): &(Item, [&str; 8]), x: i32, y: i32) -> [u8; 4] {
+    let letter = rows[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
+    sprite_color(letter).map_or([0; 4], |color| {
+        let seed = u32::from(icon(*item)) * 7919;
+        let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
+        let [r, g, b] = color.map(|c| (f32::from(c) * (0.92 + 0.16 * speckle)).min(255.0) as u8);
+        [r, g, b, 255]
     })
 }
 
@@ -1016,6 +1140,20 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'o' => [112, 128, 84],
         b'O' => [172, 184, 156],
         b'y' => [255, 190, 50],
+        // Blueberries and raspberries, fresh and dried.
+        b'i' => [54, 66, 136],
+        b'I' => [104, 122, 190],
+        b'j' => [204, 46, 92],
+        b'J' => [240, 112, 142],
+        b'1' => [36, 36, 66],
+        b'2' => [68, 68, 108],
+        b'3' => [112, 28, 54],
+        b'4' => [152, 62, 86],
+        // Turnips, the leaves of cabbage, and linen.
+        b'a' => [158, 74, 138],
+        b'Y' => [122, 162, 92],
+        b'C' => [174, 204, 136],
+        b'T' => [196, 184, 154],
         // The needles and leaves of saplings.
         b'q' => [40, 66, 46],
         b'Q' => [56, 88, 58],
@@ -1056,7 +1194,8 @@ pub fn paint() -> Vec<Vec<Image>> {
     });
     let meats = Item::meats().map(|meat| mips(image(&|x, y| meat_pixel(meat, x, y)), false));
     let metals = Item::metals().map(|item| mips(image(&|x, y| metal_pixel(item, x, y)), false));
-    layers.chain(meats).chain(metals).collect()
+    let icons = ICONS.iter().map(|icon| mips(image(&|x, y| icon_pixel(icon, x, y)), false));
+    layers.chain(meats).chain(metals).chain(icons).collect()
 }
 
 /// An image, and smaller and smaller ones of it.
@@ -1124,7 +1263,7 @@ fn cracks_when(x: i32, y: i32) -> Option<f32> {
     first
 }
 
-/// For grass and barley: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
+/// For grass, barley and flax: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
 fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
     Some(match layer {
         TallGrass1 => (0, 0),
@@ -1140,6 +1279,10 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
         RipeBarley => (8, 0),
         FrozenBarley => (9, 0),
         Sedge => (10, 0),
+        Flax1 => (11, 0),
+        Flax2 => (12, 0),
+        RipeFlax => (13, 0),
+        FrozenFlax => (14, 0),
         _ => return None,
     })
 }
@@ -1148,7 +1291,7 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
 const SNOWY_FROM: f32 = 0.82;
 const SNOW_ON_BLADES: [u8; 3] = [222, 229, 240];
 
-/// Blades of grass, from 5 up of barley, or at 10 of sedge, at a stage of growth, from the roots up. If it's `snowy`,
+/// Blades of grass, from 5 up of barley, at 10 of sedge, or from 11 up of flax, at a stage of growth, from the roots up. If it's `snowy`,
 /// snow lies on their tips.
 fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     // How tall, how many, and the colors of roots and tips.
@@ -1164,17 +1307,22 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
         (16.0, 8, [150, 124, 56], [214, 178, 88]),
         (15.0, 7, [104, 94, 74], [158, 160, 150]),
         (12.0, 10, [74, 66, 42], [116, 96, 60]),
+        (5.0, 8, [78, 118, 70], [126, 172, 110]),
+        (10.0, 9, [72, 110, 66], [120, 162, 106]),
+        (16.0, 10, [138, 122, 62], [204, 182, 112]),
+        (15.0, 8, [98, 92, 76], [150, 148, 136]),
     ][stage];
     // The shortest with seeds, how far up those are, and their color.
     let seeds = match stage {
         4 => Some((25.0, 0.78, [158.0, 132.0, 86.0])),
         8 => Some((0.0, 0.6, [226.0, 182.0, 84.0])),
+        13 => Some((0.0, 0.85, [152.0, 104.0, 56.0])),
         _ => None,
     };
     let blade = |i: i32| {
         let random = |salt: u32| hash01(0x6A55 + salt, i, stage as i32);
-        // Frozen barley stands stiff, so that what's above snow doesn't look like it floats.
-        let stiff = stage == 9;
+        // Frozen crops stand stiff, so that what's above snow doesn't look like it floats.
+        let stiff = matches!(stage, 9 | 14);
         let shortest = if stiff { 0.75 } else { 0.5 };
         let height = tall * if i == 0 { 1.0 } else { shortest + (1.0 - shortest) * random(0) };
         let along = (up as f32 + 0.5) / height;
@@ -1214,6 +1362,7 @@ fn flower(layer: Layer, x: i32, up: i32) -> Option<Option<[u8; 3]>> {
         Fireweed => (&[(4, 15), (8, 13), (12, 14)], [196, 66, 148], [224, 112, 180]),
         Buttercup => (&[(2, 10), (6, 14), (10, 11), (13, 14)], [246, 206, 48], [214, 150, 24]),
         Harebell => (&[(2, 12), (6, 9), (9, 14), (13, 11)], [112, 122, 214], [160, 168, 240]),
+        Flax3 => (&[(2, 12), (5, 15), (8, 13), (11, 15), (14, 12)], [92, 156, 232], [236, 232, 190]),
         _ => return None,
     };
     let blossom = stems.iter().find_map(|&(stem, high)| {
@@ -1229,13 +1378,14 @@ fn flower(layer: Layer, x: i32, up: i32) -> Option<Option<[u8; 3]>> {
             Harebell if (dx == 0 && (0..3).contains(&down)) || (dx.abs() == 1 && (1..4).contains(&down)) => {
                 Some(petals)
             }
-            Buttercup if dx.abs() + (down - 1).abs() <= 1 => Some(petals),
+            Buttercup | Flax3 if dx.abs() + (down - 1).abs() <= 1 => Some(petals),
             _ => None,
         }
     });
     let is_stem = stems.iter().any(|&(stem, high)| x == stem && up < high);
     let stem = || is_stem.then_some([84, 112, 56]);
-    Some(blossom.or_else(stem).or_else(|| blades(1, x, up, false)))
+    let among = if layer == Flax3 { 12 } else { 1 };
+    Some(blossom.or_else(stem).or_else(|| blades(among, x, up, false)))
 }
 
 /// Rounded tufts, so many across so many blocks: how far it is from the middle of one, 0 to 1 in the gaps, and a
