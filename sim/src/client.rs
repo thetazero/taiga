@@ -1242,15 +1242,17 @@ mod tests {
         a.act(Action::Move(Move::Select(4)));
         let from = a.player.pos;
         play(&mut [&mut host, &mut a, &mut b], WALK, &|all| all[1].player.pos.distance(from) > 3.0);
-        let (at, warmth) = (a.player.pos, a.vitals.warmth);
-        assert!(warmth < 100.0);
+        let (at, food) = (a.player.pos, a.vitals.food);
+        assert!(food < 100.0);
         // Whoever leaves is gone for the others.
         drop(a);
         play(&mut [&mut host, &mut b], Input::default(), &|all| all.iter().all(|c| c.others().count() == 1));
         let mut a = friend(11);
         assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
         assert!(a.waypoints == [Waypoint::new(IVec2::new(3, 4))] && a.inventory.selected() == 4);
-        assert!((a.vitals.warmth - warmth).abs() < 2.0 && b.waypoints.is_empty() && host.waypoints.is_empty());
+        assert!(
+            a.vitals.food <= food && a.vitals.food > food - 2.0 && b.waypoints.is_empty() && host.waypoints.is_empty()
+        );
 
         // The host goes, so they can't stay.
         host.leave().unwrap();

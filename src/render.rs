@@ -727,7 +727,7 @@ impl Renderer {
             torches: camera.torches,
             sun: camera.sky.sun.extend(camera.sky.glow_strength),
             moon: camera.sky.moon.extend(camera.sky.stars),
-            pole: sky::pole().extend(camera.sky.turn),
+            pole: taiga_sim::sun::pole().extend(camera.sky.turn),
             horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
             glow: camera.sky.glow.extend(0.0),

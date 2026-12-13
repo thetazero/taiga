@@ -214,14 +214,18 @@ fn on_ice(day: f64) -> (Sim, IVec3) {
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     sim.world.prepare(p.x, p.z);
-    // Snow is in the way.
+    clear_snow(&mut sim, p);
+    (sim, p)
+}
+
+/// Snow on the ice is in the way.
+fn clear_snow(sim: &mut Sim, p: IVec3) {
     for (x, y, z) in (-4..=4).flat_map(|x| (1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
         let above = p + IVec3::new(x, y, z);
         if sim.world.at(above).is_some_and(Block::is_snow) {
             sim.world.set(above, Block::Air);
         }
     }
-    (sim, p)
 }
 
 #[test]
@@ -269,6 +273,8 @@ fn heavy_sleds_break_thin_ice_and_are_hauled_out() {
     sim.sleds[0].crates = Default::default();
     walk(&mut sim, Vec2::ZERO, 3.0);
     assert!(sim.sleds[0].pos.y > top - 0.5, "it floats: {} of {top}", sim.sleds[0].pos.y);
+    // Some may have fallen.
+    clear_snow(&mut sim, p);
     take_rope(&mut sim);
     assert!(sim.sleds[0].pulled.is_some());
     (sim.player.yaw, sim.player.pitch) = (std::f32::consts::PI, 0.0);

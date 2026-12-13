@@ -43,6 +43,7 @@ mod sleeping;
 mod snow;
 mod sound;
 mod structure;
+mod sun;
 mod surviving;
 mod swinging;
 mod tame;

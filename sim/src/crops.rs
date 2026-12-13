@@ -1,5 +1,5 @@
 //! Crops: sown on tilled soil, they ripen in a few days, unless they freeze or are eaten. The ground freezes
-//! at the end of autumn; from then on they only grow where a heated room keeps that warm, under a roof of leaves for light.
+//! at the end of autumn; from then on they only grow in a room that keeps that warm, under a roof that lets daylight in.
 //!
 //! Berry bushes that the player planted grow berries by the same rules, again and again. When it freezes, they only
 //! lose those. Wild ones are up to `forage`.
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 pub const FREEZES: f32 = 2.0 / 24.0 * DAY as f32;
 /// Below this, crops freeze.
 const FREEZING: f32 = 0.0;
-/// How far around crops in a heated room chunks stay loaded, in chunks: enough for the whole room.
+/// How far around crops in a room chunks stay loaded, in chunks: enough for the whole room.
 const KEPT: i32 = 3;
 /// How many chunks a tick lose their berries and mushrooms to winter.
 const CHUNKS_PER_TICK: usize = 8;
@@ -150,13 +150,13 @@ pub struct Crop {
     /// For how long it has grown, and for how long it has been freezing, in seconds.
     pub growth: f32,
     pub chill: f32,
-    /// Whether it was in a heated room when it was last seen.
+    /// Whether it was in a room when it was last seen.
     pub indoors: bool,
     /// Whether daylight got to it then.
     pub lit: bool,
 }
 
-/// The chunks that stay loaded for a crop in a heated room, or for a tame animal.
+/// The chunks that stay loaded for a crop in a room, or for a tame animal.
 pub(crate) fn kept_around(p: IVec3) -> impl Iterator<Item = ChunkPos> {
     ChunkPos::of_block(p.x, p.z).within(KEPT).into_iter()
 }
@@ -254,10 +254,9 @@ impl Crop {
 }
 
 impl World {
-    /// Whether enough daylight gets to a cell for crops: through leaves and snow, but not through a roof.
+    /// Whether enough daylight gets to a cell for crops.
     fn is_lit(&self, p: IVec3) -> bool {
-        let lets_light_by = |b: Block| !(b.is_opaque() || b.is_cut()) || b.is_snow();
-        (p.y + 1..HEIGHT).all(|y| self.block(p.x, y, p.z).is_none_or(lets_light_by))
+        (p.y + 1..HEIGHT).all(|y| self.block(p.x, y, p.z).is_none_or(Block::lets_daylight_by))
     }
 
     /// Winter takes berries and mushrooms, in a few chunks at a time.
@@ -295,7 +294,7 @@ impl Sim {
         }
     }
 
-    /// Keep heated rooms with crops, and tame animals, simulated while the player is away.
+    /// Keep rooms with crops, and tame animals, simulated while the player is away.
     pub(crate) fn keep_loaded(&mut self) {
         let alive = self.crops.iter().filter(|(_, c)| c.indoors && c.chill < FREEZES).map(|(p, _)| *p);
         let tame = self.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());

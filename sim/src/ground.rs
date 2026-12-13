@@ -10,9 +10,9 @@ use crate::hash::{HashMap, HashSet};
 use crate::heat::{
     AIR_RESISTANCE, EARTH_CONDUCTIVITY, EARTH_MASS, ICE_CONDUCTIVITY, SNOW_RESISTANCE, is_indoors, lets_air_by,
 };
-use crate::ice::{SUN, TOUCHING, Water};
+use crate::ice::{TOUCHING, Water};
 use crate::snow::{MAX_COVER, Past, rate, settled};
-use crate::{Block, Sim, Weather, World};
+use crate::{Block, Sim, Weather, World, sun};
 use glam::{IVec3, Vec3};
 
 /// How thick layers are, from the top, in blocks. Below the last, it's as warm as that.
@@ -58,11 +58,10 @@ impl Column {
         }
     }
 
-    /// Let heat through for a while, from air over it, through layers of snow.
-    fn pass_air(&mut self, air: f32, snow: f32, seconds: f32) {
-        // Bare ground is in the sun like open water is.
-        let sun = if air > self.layers[0] && snow == 0.0 { SUN } else { 1.0 };
-        self.pass(air, AIR_RESISTANCE / sun + SNOW_RESISTANCE * snow, seconds);
+    /// Let heat through for a while, from air and the sun over it, through layers of snow.
+    fn pass_air(&mut self, air: f32, sun: f32, snow: f32, seconds: f32) {
+        let over = air + sun::feels_like(sun * if snow > 0.0 { sun::SNOW_TAKES } else { 1.0 });
+        self.pass(over, AIR_RESISTANCE + SNOW_RESISTANCE * snow, seconds);
     }
 
     /// The same from what's on it, through something that keeps in this much.
@@ -136,19 +135,19 @@ impl Past {
             for here in &here {
                 snow = (snow * self.keep() + rate(here) * self.step).clamp(0.0, MAX_COVER);
                 if any_wet {
-                    water.pass(here.temperature, DEPTH, if water.ice > 0.0 { snow } else { 0.0 }, self.step);
+                    water.pass(here.temperature, here.sun, DEPTH, if water.ice > 0.0 { snow } else { 0.0 }, self.step);
                 }
-                steps.push((here.temperature, snow, water.bottom));
+                steps.push((here.temperature, here.sun, snow, water.bottom));
             }
         }
-        let mean = |of: fn(&(f32, f32, f32)) -> f32| steps.iter().map(of).sum::<f32>() / steps.len().max(1) as f32;
+        let mean = |of: fn(&(f32, f32, f32, f32)) -> f32| steps.iter().map(of).sum::<f32>() / steps.len().max(1) as f32;
         let start = |t| Column { top: 0, layers: [t; LAYERS] };
-        let (mut dry, mut wet) = (start(mean(|s| s.0)), start(mean(|s| s.2)));
+        let (mut dry, mut wet) = (start(mean(|s| s.0)), start(mean(|s| s.3)));
         let mut history = Vec::with_capacity(steps.len());
         for _ in 0..YEARS {
             history.clear();
-            for &(air, snow, water) in &steps {
-                dry.pass_air(air, snow, self.step);
+            for &(air, sun, snow, water) in &steps {
+                dry.pass_air(air, sun, snow, self.step);
                 if any_wet {
                     wet.pass(water, TOUCHING, self.step);
                 }
@@ -266,7 +265,7 @@ impl World {
         let Some(mut ground) = self.grounds.remove(&pos) else { return };
         let past = Past::since(self.seed(), ground.until, self.time);
         let height = self.ground_height(pos);
-        let air: Vec<_> = past.weather.iter().map(|w| w.outdoors(height)).collect();
+        let air: Vec<_> = past.weather.iter().map(|w| w.at(height)).map(|here| (here.temperature, here.sun)).collect();
         for (i, column) in ground.columns.iter_mut().enumerate() {
             let (x, z) = (pos.x * SIZE + i as i32 / SIZE, pos.z * SIZE + i as i32 % SIZE);
             let top = IVec3::new(x, self.ground(x, z).unwrap_or(0), z);
@@ -274,10 +273,10 @@ impl World {
             let wet = self.at(top + IVec3::Y).is_some_and(Block::is_wet).then(|| self.water_in(top).bottom);
             let snow = self.snow_on(top) as f32;
             let colder = altitude_chill(top.y as f32) - altitude_chill(height.y);
-            for air in &air {
+            for &(air, sun) in &air {
                 match wet {
                     Some(water) => column.pass(water, TOUCHING, past.step),
-                    None => column.pass_air(air - colder, snow, past.step),
+                    None => column.pass_air(air - colder, sun, snow, past.step),
                 }
             }
         }
@@ -305,7 +304,7 @@ impl World {
                 far.column.move_top(top);
                 for here in past.weather.iter().map(|w| w.at(p)).filter(|_| !wet) {
                     far.snow = settled(far.snow, &here, past.step);
-                    far.column.pass_air(here.temperature, far.snow, past.step);
+                    far.column.pass_air(here.temperature, here.sun, far.snow, past.step);
                 }
                 Far { until: self.time, ..far }
             } else {
