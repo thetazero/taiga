@@ -337,6 +337,90 @@ fn springs_run_down_to_a_lake_and_stay_in_their_banks() {
     }
 }
 
+/// Where a river stood behind raised banks, beside land that was lower.
+const HOLLOW: (u32, i32, i32) = (4059267625, -375, -10);
+
+/// No river stands above dry land beside it, so that digging through its bank wouldn't flood that.
+#[test]
+fn rivers_are_lower_than_the_land_beside_them() {
+    const FAR: i32 = 300;
+    const BESIDE: i32 = 8;
+    for (seed, x, z) in [(1, 0, 0), (2, 0, 0), (3, 0, 0), (5, 0, 0), HOLLOW] {
+        let width = (FAR * 2) as usize;
+        let columns: Vec<_> = (x - FAR..x + FAR)
+            .flat_map(|x| (z - FAR..z + FAR).map(move |z| (x, z)))
+            .map(|(x, z)| (is_wet(seed, x, z).then(|| level(seed, x, z)), ground(seed, x, z)))
+            .collect();
+        let (mut beside, mut lower) = (0, 0);
+        let inside = || BESIDE..FAR * 2 - BESIDE;
+        for (a, b) in inside().flat_map(|a| inside().map(move |b| (a, b))) {
+            let at = |a: i32, b: i32| columns[a as usize * width + b as usize];
+            let (None, y) = at(a, b) else { continue };
+            let around = (-BESIDE..=BESIDE).flat_map(|i| (-BESIDE..=BESIDE).map(move |j| (i, j)));
+            let close = around.filter(|(i, j)| i * i + j * j <= BESIDE * BESIDE);
+            // Where a river falls, what's level with it farther down is lower than it's farther up.
+            let Some(lowest) = close.filter_map(|(i, j)| at(a + i, b + j).0).min() else { continue };
+            if lowest > WATER_LEVEL {
+                beside += 1;
+                lower += i32::from(y < lowest);
+            }
+        }
+        assert!(beside > 5000, "seed {seed}: {beside}");
+        assert!(lower * 500 < beside, "seed {seed}: {lower} of {beside} are lower than the water");
+    }
+}
+
+/// Dig from a river into the land beside it, as far down as the top of the water and so many blocks more, and find how
+/// many columns of that are wet a while later, and how many others got wet.
+fn dig_through_bank(deeper: i32) -> (usize, usize) {
+    const LONG: i32 = 8;
+    let (seed, x, z) = HOLLOW;
+    let is_bank = |&(x, z): &(i32, i32)| {
+        let y = level(seed, x, z);
+        is_wet(seed, x, z) && y > WATER_LEVEL + 1 && (1..=LONG + 4).all(|i| !is_wet(seed, x + i, z))
+    };
+    let around = (-200..200).flat_map(|dx| (-200..200).map(move |dz| (x + dx, z + dz)));
+    let banks = around.filter(is_bank);
+    let (x, z) = banks.min_by_key(|p| (p.0 - x).pow(2) + (p.1 - z).pow(2)).unwrap();
+    let y = level(seed, x, z) - deeper;
+    let mut sim = Sim::new(seed, 5);
+    sim.world.waits = true;
+    sim.time = 1.5 * DAY;
+    sim.animals.spawning = false;
+    sim.animals.all.clear();
+    sim.player.pos = sim.world.prepare(x, z);
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+    }
+    let columns = || (-30..30).flat_map(|dx| (-30..30).map(move |dz| (x + dx, z + dz)));
+    let wet = |sim: &Sim| -> HashSet<(i32, i32)> {
+        let is_wet = |&(x, z): &(i32, i32)| (y - 10..y + 10).any(|y| sim.world.block(x, y, z) == Some(Block::Water));
+        columns().filter(is_wet).collect()
+    };
+    let before = wet(&sim);
+    let trench: Vec<_> = (1..=LONG).map(|i| (x + i, z)).collect();
+    for &(x, z) in &trench {
+        (y..=ground(seed, x, z) + 1).for_each(|y| sim.world.set(glam::IVec3::new(x, y, z), Block::Air));
+    }
+    for _ in 0..60 * 60 {
+        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.tick(&Input::default());
+    }
+    let after = wet(&sim);
+    let filled = trench.iter().filter(|c| after.contains(c)).count();
+    (filled, after.iter().filter(|c| !before.contains(c) && !trench.contains(c)).count())
+}
+
+#[test]
+fn digging_through_a_bank_floods_only_what_is_lower() {
+    // Not even the trench, above the water.
+    let (filled, others) = dig_through_bank(-1);
+    assert!(filled == 0 && others < 10, "{filled} {others}");
+    // Lower than that, it's let in, and gets no farther.
+    let (filled, others) = dig_through_bank(1);
+    assert!(filled == 8 && others < 10, "{filled} {others}");
+}
+
 /// Ponds are each at their own level, and all of one is.
 #[test]
 fn ponds_are_level() {
@@ -454,6 +538,10 @@ fn rivers_stay_as_they_are() {
 }
 
 fn stays_as_it_is((x, z): (i32, i32)) {
+    // Where the river is still higher than the lake, as that's where its water moves.
+    let around = (-300..300).flat_map(|dx| (-300..300).map(move |dz| (x + dx, z + dz)));
+    let running = around.filter(|&(x, z)| is_wet(7, x, z) && level(7, x, z) > WATER_LEVEL + 1);
+    let (x, z) = running.min_by_key(|p| (p.0 - x).pow(2) + (p.1 - z).pow(2)).unwrap();
     let mut sim = Sim::new(7, 9);
     sim.world.waits = true;
     sim.time = 1.5 * DAY;
