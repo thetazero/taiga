@@ -51,6 +51,8 @@ pub struct Player {
     pub yaw: f32,
     /// Radians; more looks up.
     pub pitch: f32,
+    /// How far the boat that they're in turned them in the last tick, for drawing in between.
+    pub(crate) turned: f32,
     pub on_ground: bool,
     /// How much more they carry than they don't notice.
     pub(crate) load: f32,
@@ -76,6 +78,7 @@ impl Player {
             velocity: Vec3::ZERO,
             yaw: 0.0,
             pitch: 0.0,
+            turned: 0.0,
             on_ground: false,
             load: 0.0,
             pull: 0.0,
@@ -92,8 +95,25 @@ impl Player {
         self.pitch = (self.pitch + up).clamp(-1.55, 1.55);
     }
 
+    /// Be turned by the boat that they're in.
+    pub(crate) fn turn_along(&mut self, by: f32) {
+        self.yaw = (self.yaw + by).rem_euclid(std::f32::consts::TAU);
+        self.turned += by;
+    }
+
+    /// Their yaw as it's drawn, `t` (0 to 1) of the way from the last tick to this one. They look around at once, but turn
+    /// evenly with their boat.
+    pub fn facing(&self, t: f32) -> f32 {
+        self.yaw - self.turned * (1.0 - t)
+    }
+
     pub fn look_direction(&self) -> Vec3 {
-        let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
+        self.looks_to(1.0)
+    }
+
+    /// The same, `t` (0 to 1) of the way from the last tick to this one.
+    pub(crate) fn looks_to(&self, t: f32) -> Vec3 {
+        let (sin_yaw, cos_yaw) = self.facing(t).sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
         Vec3::new(sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch)
     }

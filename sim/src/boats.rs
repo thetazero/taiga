@@ -904,6 +904,7 @@ impl Sim {
     }
 
     pub(crate) fn tick_boats(&mut self) {
+        self.each(|sim| sim.player.turned = 0.0);
         self.each_up(|sim| {
             if (sim.doing.jump || sim.sleep.is_some()) && sim.player.seated {
                 sim.leave_boat();
@@ -954,9 +955,8 @@ impl Sim {
             for (id, stood) in standing {
                 self.as_player(id, |sim| sim.be_taken_along(i, stood));
             }
-            let turns = |sim: &mut Self| sim.player.yaw = (sim.player.yaw + turned).rem_euclid(TAU);
             for (id, _) in self.boats[i].rowers.clone() {
-                self.as_player(id, turns);
+                self.as_player(id, |sim| sim.player.turn_along(turned));
             }
             if torn {
                 self.make_noise(Sound::Break(Material::Leaves), at);
@@ -979,7 +979,7 @@ impl Sim {
         for axis in [1, 0, 2] {
             self.player.pos[axis] += self.player.free_distance(&self.world, axis, by[axis]);
         }
-        self.player.yaw = (self.player.yaw + turned).rem_euclid(TAU);
+        self.player.turn_along(turned);
     }
 
     /// Or it would be seen in boats that lie on it.
