@@ -70,7 +70,7 @@ fn walks_up_and_down_stairs() {
             sim.player.pitch = (to.y / to.with_y(0.0).length()).atan();
             sim.tick(&Input { use_held: true, ..Default::default() });
             sim.tick(&Input::default());
-            assert_eq!(sim.world.at(p), Some(Block::of_stairs(way)), "{turns} {i}");
+            assert_eq!(sim.world.at(p), Some(Block::Stairs.up_to(way)), "{turns} {i}");
         }
         assert_eq!(sim.inventory.count(stairs), 0);
         for snow in [0.0, 1.0, 3.0] {
@@ -93,9 +93,19 @@ fn walks_up_and_down_stairs() {
     }
 }
 
-/// Slabs go in either half of a cell, two make planks, and they're walked onto, and under, without jumping.
+/// Slabs go in either half of a cell, two make a whole block, and they're walked onto, and under, without jumping.
 #[test]
 fn builds_with_slabs() {
+    for (low, top, whole) in [
+        (Block::Slab, Block::TopSlab, Block::Planks),
+        (Block::ClaySlab, Block::ClayTopSlab, Block::ClayBricks),
+        (Block::StoneSlab, Block::StoneTopSlab, Block::StoneBricks),
+    ] {
+        builds_with(low, top, whole);
+    }
+}
+
+fn builds_with(low: Block, top: Block, whole: Block) {
     let mut sim = settled();
     sim.animals.spawning = false;
     sim.flows = false;
@@ -105,7 +115,7 @@ fn builds_with_slabs() {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
         }
     }
-    let slab = Item::Block(Block::Slab);
+    let slab = Item::Block(low);
     sim.inventory = Default::default();
     sim.inventory.add(slab, 6);
     // To the east.
@@ -121,27 +131,34 @@ fn builds_with_slabs() {
     // On the ground, and on that one.
     let p = feet + IVec3::X * 2;
     place(&mut sim, Vec3::new(2.5, 0.0, 0.5));
-    assert_eq!(sim.world.at(p), Some(Block::Slab));
+    assert_eq!(sim.world.at(p), Some(low));
     place(&mut sim, Vec3::new(2.5, 0.5, 0.5));
-    assert_eq!(sim.world.at(p), Some(Block::Planks));
+    assert_eq!(sim.world.at(p), Some(whole));
     assert_eq!(sim.inventory.count(slab), 4);
+    // But not with one of something else.
+    let other = if low == Block::Slab { Block::ClaySlab } else { Block::Slab };
+    sim.world.set(p, other);
+    place(&mut sim, Vec3::new(2.5, 0.5, 0.5));
+    assert_eq!(sim.world.at(p), Some(other));
+    sim.world.set(p + IVec3::Y, Block::Air);
+    sim.inventory.add(slab, 4 - sim.inventory.count(slab));
     // Against the lower and the upper half of a wall, and under the one that's there.
     sim.world.set(p, Block::Air);
     (0..3).for_each(|y| sim.world.set(wall + IVec3::Y * y, Block::Planks));
     place(&mut sim, Vec3::new(3.0, 1.2, 0.5));
-    assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Slab));
+    assert_eq!(sim.world.at(p + IVec3::Y), Some(low));
     sim.world.set(p + IVec3::Y, Block::Air);
     place(&mut sim, Vec3::new(3.0, 2.8, 0.5));
-    assert_eq!(sim.world.at(p + IVec3::Y * 2), Some(Block::TopSlab));
+    assert_eq!(sim.world.at(p + IVec3::Y * 2), Some(top));
     place(&mut sim, Vec3::new(2.5, 2.5, 0.5));
-    assert_eq!(sim.world.at(p + IVec3::Y * 2), Some(Block::Planks));
+    assert_eq!(sim.world.at(p + IVec3::Y * 2), Some(whole));
     assert_eq!(sim.inventory.count(slab), 1);
 
     // Over a slab and under one, there's two blocks of room.
     (0..3).for_each(|y| sim.world.set(wall + IVec3::Y * y, Block::Air));
     for x in 1..=3 {
-        sim.world.set(feet + IVec3::new(x, 0, 0), Block::Slab);
-        sim.world.set(feet + IVec3::new(x, 2, 0), Block::TopSlab);
+        sim.world.set(feet + IVec3::new(x, 0, 0), low);
+        sim.world.set(feet + IVec3::new(x, 2, 0), top);
     }
     sim.player = Player::at(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
     sim.player.yaw = std::f32::consts::FRAC_PI_2;

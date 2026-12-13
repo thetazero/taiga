@@ -100,6 +100,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Air | Block::Water | Block::ThinIce => vec![],
         _ if block.is_litter() => vec![],
         Block::Fence => fence(next),
+        _ if block.is_brick_wall() => brick_wall(next),
         Block::Gate | Block::OpenGate => gate(block == Block::OpenGate, next),
         Block::Rack => rack(next),
         _ if block.is_stairs() => block.stairs().into_iter().flat_map(stairs).collect(),
@@ -139,7 +140,7 @@ pub fn stairs(way: IVec3) -> [Part; 2] {
 
 /// The half of its cell that a slab fills.
 pub fn slab(block: Block) -> Part {
-    let bottom = if block == Block::TopSlab { 0.5 } else { 0.0 };
+    let bottom = if block.is_top_slab() { 0.5 } else { 0.0 };
     Part::new(Vec3::Y * bottom, Vec3::new(1.0, bottom + 0.5, 1.0))
 }
 
@@ -245,6 +246,38 @@ fn fence(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
                 let (a, b) = (Vec3::new(0.5, y, 0.5) + side * 0.125, Vec3::new(0.5, y + 0.15, 0.5) + side * 0.5);
                 parts.push(Part { min: a.min(b) - across, max: a.max(b) + across, capped: y > 0.5 });
             }
+        }
+    }
+    parts
+}
+
+/// A thick post, and a lower and thinner wall to what's next to it. Where it only runs straight on, and nothing stands
+/// on it, there's no post.
+fn brick_wall(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let joins = |side: IVec3| next(side).in_fence() || next(side).is_wall();
+    let above = next(IVec3::Y);
+    // It goes on up to more of it, or holds up what's over it.
+    let is_full = above.is_brick_wall() || (above.is_wall() && !above.is_snow());
+    // No top is level with snow around it, which would flicker.
+    let (post_top, top) = if is_full { (1.0, 1.0) } else { (0.97, 0.86) };
+    // How far from the edges of the cell the post and the sides of the wall are.
+    let (post, side) = (0.25, 0.3125);
+    let part = |x: (f32, f32), z: (f32, f32), top: f32, along_x: bool| {
+        let (min, max) = (Vec3::new(x.0, 0.0, z.0), Vec3::new(x.1, top, z.1));
+        Part { min: turned(min, along_x), max: turned(max, along_x), capped: !is_full }
+    };
+    let across = (side, 1.0 - side);
+    let [east, west, south, north] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(joins);
+    let is_straight = east == west && south == north && east != south;
+    if is_straight && (above == Block::Air || above.is_brick_wall()) {
+        return vec![part((0.0, 1.0), across, top, east)];
+    }
+    let mut parts = vec![part((post, 1.0 - post), (post, 1.0 - post), post_top, true)];
+    for (is_joined, is_far, along_x) in
+        [(east, true, true), (west, false, true), (south, true, false), (north, false, false)]
+    {
+        if is_joined {
+            parts.push(part(if is_far { (1.0 - post, 1.0) } else { (0.0, post) }, across, top, along_x));
         }
     }
     parts

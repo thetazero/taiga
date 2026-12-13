@@ -67,6 +67,8 @@ fn block_faces(block: Block) -> Vec<Vertex> {
         // Thick enough to be seen when it's lying around.
         Block::Snow1 => mesh::alone(&[(IVec3::ZERO, Block::Snow3)]),
         Block::IceLayer1 => mesh::alone(&[(IVec3::ZERO, Block::IceLayer3)]),
+        // With a post at one end.
+        _ if block.is_brick_wall() => mesh::alone(&[(IVec3::ZERO, block), (IVec3::X, block)]),
         _ => mesh::alone(&[(IVec3::ZERO, block)]),
     }
 }
