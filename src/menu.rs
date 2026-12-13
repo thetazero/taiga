@@ -107,10 +107,11 @@ const LETTERS: usize = ((WIDTH - 20.0) / LETTER) as usize;
 const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 /// What does what.
-const CONTROLS: [(&str, &str); 16] = [
+const CONTROLS: [(&str, &str); 17] = [
     ("Mouse", "Look around"),
     ("W A S D", "Walk"),
     ("Left Shift", "Run"),
+    ("Ctrl", "Crouch, to stay on edges"),
     ("Space", "Jump, or swim up"),
     ("Left button", "Dig, hit, or pick up"),
     ("Right button", "Use, place, or eat"),

@@ -240,7 +240,7 @@ impl Sim {
 
     /// After the player has moved.
     pub(crate) fn hear_steps(&mut self) {
-        let (falling, running) = (self.falling, self.doing.run);
+        let (falling, running) = (self.falling, self.player.runs(&self.doing));
         if self.player.seated {
             return;
         }

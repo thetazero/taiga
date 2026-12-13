@@ -23,6 +23,11 @@ const NECK: f32 = 1.38;
 const HANDS: (f32, f32) = (0.385, 0.75);
 /// How far the middle of the head is above the feet.
 const FACE: f32 = 1.55;
+/// How much lower the hips of someone who crouches are, in blocks, how far back they are, and how far they lean forward, in
+/// radians. Even a hat fits under what's 1.5 blocks up.
+const SQUATS: f32 = 0.28;
+const BACK: f32 = 0.16;
+const LEANS: f32 = 0.6;
 /// How far over the bottom of a bed the back of someone in it is.
 const LIES: f32 = 0.5;
 
@@ -49,6 +54,8 @@ struct Pose {
     /// How far forward limbs are raised, right and left.
     arms: [f32; 2],
     legs: [f32; 2],
+    /// How far down they are in a crouch, 0 to 1.
+    crouched: f32,
 }
 
 impl Pose {
@@ -59,7 +66,7 @@ impl Pose {
             let way = sleep.way.as_vec3();
             let head = sleep.head.as_vec3() + Vec3::new(0.5, LIES, 0.5);
             let turn = Mat3::from_cols(way.cross(Vec3::Y), way, Vec3::Y);
-            return Self { pos: head - way * FACE, turn, looks: 0.0, arms: [0.0; 2], legs: [0.0; 2] };
+            return Self { pos: head - way * FACE, turn, looks: 0.0, arms: [0.0; 2], legs: [0.0; 2], crouched: 0.0 };
         }
         let (player, hands) = (who.player, who.hands);
         let speed = (player.pos - player.previous_pos).with_y(0.0).length() / TICK;
@@ -93,21 +100,26 @@ impl Pose {
         }
         // It's the way that legs go, even when looking straight up.
         let turn = Mat3::from_rotation_y(PI - player.facing(t));
-        Self { pos, turn, looks: player.pitch, arms, legs }
+        Self { pos, turn, looks: player.pitch, arms, legs, crouched: player.crouched }
     }
 
     /// Where a point of a limb is in the world.
     fn place(&self, limb: Limb, p: Vec3) -> Vec3 {
         let (joint, up) = match limb {
-            Limb::Body => (0.0, 0.0),
+            Limb::Body => (HIPS, -LEANS * self.crouched),
             Limb::Head => (NECK, self.looks * 0.8),
             Limb::RightArm => (SHOULDERS, self.arms[0]),
             Limb::LeftArm => (SHOULDERS, self.arms[1]),
             Limb::RightLeg => (HIPS, self.legs[0]),
             Limb::LeftLeg => (HIPS, self.legs[1]),
         };
-        let joint = Vec3::Y * joint;
-        self.pos + self.turn * (joint + Mat3::from_rotation_x(-up) * (p - joint))
+        // Legs have no knees, so they get shorter instead.
+        let is_leg = matches!(limb, Limb::RightLeg | Limb::LeftLeg);
+        let short = if is_leg { 1.0 - SQUATS / HIPS * self.crouched } else { 1.0 };
+        let hips = Vec3::new(0.0, HIPS - SQUATS * self.crouched, -BACK * self.crouched);
+        let at = hips + Mat3::from_rotation_x(LEANS * self.crouched) * Vec3::Y * (joint - HIPS);
+        let from_joint = (p - Vec3::Y * joint) * Vec3::new(1.0, short, 1.0);
+        self.pos + self.turn * (at + Mat3::from_rotation_x(-up) * from_joint)
     }
 
     /// Where a hand is, and how what's in it is turned: up is y, and forward is -z.
