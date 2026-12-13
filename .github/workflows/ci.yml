@@ -38,6 +38,9 @@ jobs:
         run: cargo test --workspace --locked --no-run
         timeout-minutes: 15
       - name: Test
-        run: cargo test --workspace --locked
-        # Far more than it takes, because some of GitHub's computers are slow.
-        timeout-minutes: 8
+        # In seconds, as GitHub's own limits are in whole minutes. If it's too little, make the tests faster.
+        run: |
+          code=0
+          timeout 400 cargo test --workspace --locked || code=$?
+          if [ $code = 124 ]; then echo "::error::The tests took more than 400 s. Make them faster."; fi
+          exit $code
