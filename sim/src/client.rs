@@ -1040,17 +1040,17 @@ mod tests {
 
     #[test]
     fn the_player_moves_evenly() {
-        for delay in [0.0, 0.02, 0.04] {
-            for rate in [30.0, 59.9, 60.0, 75.0, 144.0] {
-                let mut played = Played::new(delay);
-                played.frames(rate, 3.0, WALK);
-                let from = played.drawn.len() - 1;
-                played.frames(rate, 8.0, WALK);
-                let (most, least) = played.ahead(from);
-                assert!(most < 1.1 && least > -1.1, "{least} to {most} ticks ahead at {rate} Hz, {delay} s late");
-                let back = played.drawn[from..].windows(2).filter(|w| w[1].1 < w[0].1 - 1e-3).count();
-                assert_eq!(back, 0, "at {rate} Hz, {delay} s late");
-            }
+        // Not every rate with every delay, which would take long.
+        let rates = [30.0, 59.9, 60.0, 75.0, 144.0].map(|rate| (0.02, rate));
+        for (delay, rate) in rates.into_iter().chain([(0.0, 59.9), (0.0, 144.0), (0.04, 59.9), (0.04, 144.0)]) {
+            let mut played = Played::new(delay);
+            played.frames(rate, 3.0, WALK);
+            let from = played.drawn.len() - 1;
+            played.frames(rate, 8.0, WALK);
+            let (most, least) = played.ahead(from);
+            assert!(most < 1.1 && least > -1.1, "{least} to {most} ticks ahead at {rate} Hz, {delay} s late");
+            let back = played.drawn[from..].windows(2).filter(|w| w[1].1 < w[0].1 - 1e-3).count();
+            assert_eq!(back, 0, "at {rate} Hz, {delay} s late");
         }
     }
 

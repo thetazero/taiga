@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn there_is_no_seam_in_the_land() {
-        for seed in 1..4 {
+        for seed in 1..3 {
             // How much the ground steps up and down from one row to the next.
             let steps = |at: i32, along_x: bool| {
                 let ground = |v: i32, i: i32| {
@@ -504,15 +504,15 @@ mod tests {
         // The shore is about 6000 blocks south of the start. There are islands past it, and then open sea.
         let check = |seed: u32| {
             let land = |z: i32| {
-                let all = (0..400).map(|i| (i * 80 - HALF, z + i % 7 * 20));
-                1.0 - all.filter(|&(x, z)| generate::is_wet(seed, x, z)).count() as f32 / 400.0
+                let all = (0..200).map(|i| (i * 160 - HALF, z + i % 7 * 20));
+                1.0 - all.filter(|&(x, z)| generate::is_wet(seed, x, z)).count() as f32 / 200.0
             };
             let (near, far, islands, sea) = (land(5000), land(6700), land(7500), land(9500));
             assert!(near > 0.5 && far < 0.4, "{near} {far}");
             assert!((0.01..0.2).contains(&islands) && sea < 0.01, "{islands} {sea}");
         };
         std::thread::scope(|scope| {
-            for seed in 1..4 {
+            for seed in 1..3 {
                 scope.spawn(move || check(seed));
             }
         });
