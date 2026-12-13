@@ -23,7 +23,7 @@ use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, 
 const SIZE: (u32, u32) = (1600, 900);
 /// For how many ticks other players do what they do, one after another.
 const FRIENDS_DO: u32 = 12;
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Default)]
 pub struct Options {
@@ -311,6 +311,9 @@ impl Options {
                 "--cursor" => options.cursor = pair(value)?,
                 "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
                 "--time" => options.time = value.parse().ok()?,
+                "--low-graphics" => {
+                    options.settings.set(Setting::LowGraphics, f32::from(u8::from(value.parse::<bool>().ok()?)))
+                }
                 "--field-of-view" => options.settings.set(Setting::FieldOfView, value.parse().ok()?),
                 "--hud" => {
                     options.hud = Some(match value.as_str() {
@@ -805,20 +808,19 @@ pub fn take(options: &mut Options) {
     draw();
     if options.time > 0 {
         let finish = || device.poll(wgpu::PollType::wait_indefinitely()).expect("the GPU failed");
-        finish();
-        let mut times: Vec<_> = (0..options.time)
-            .map(|_| {
-                let start = Instant::now();
-                draw();
-                let asked = start.elapsed();
-                finish();
-                (start.elapsed(), asked)
-            })
-            .collect();
-        times.sort();
-        let (whole, asked) = times[times.len() / 2];
+        // Without waiting for each, or the GPU would get to rest in between, and slow down.
+        let mut draw_all = || {
+            let start = Instant::now();
+            (0..options.time).for_each(|_| draw());
+            let asked = start.elapsed();
+            finish();
+            (start.elapsed() / options.time, asked / options.time)
+        };
+        // It takes a while to speed up.
+        draw_all();
+        let (whole, asked) = draw_all();
         let name = adapter.get_info().name;
-        println!("a frame takes {whole:.1?}, {asked:.1?} of that before the GPU is asked, on {name}");
+        println!("a frame takes {whole:.1?}, and {asked:.1?} to ask the GPU for it, on {name}");
     }
 
     develop(&options.file, &device, &queue, &texture);
@@ -841,7 +843,7 @@ fn take_globe(file: &str, menu: &mut Menu, size: (u32, u32), seed: u32, look: (f
 }
 
 /// What to draw into.
-fn picture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+pub fn picture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },

@@ -292,6 +292,12 @@ impl App {
                 let error = self.save_settings();
                 self.show(page, error);
             }
+            menu::Action::Switch(setting) => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.settings.switch(setting);
+                }
+                self.apply_settings();
+            }
             menu::Action::Slide(_) | menu::Action::Seed | menu::Action::Address | menu::Action::Opened => {}
             menu::Action::Reseed => {
                 if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {

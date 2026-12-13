@@ -130,7 +130,7 @@ impl Saver {
         let (jobs, todo) = channel::<Snapshot>();
         let (finished, done) = channel();
         let everything = store.is_none();
-        let thread = std::thread::spawn(move || {
+        let thread = crate::background::spawn("saver", move || {
             for snapshot in todo {
                 let saved = write(&path, &mut store, &snapshot);
                 if saved.is_err() {

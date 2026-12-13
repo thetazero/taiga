@@ -684,7 +684,7 @@ impl Ecology {
             if !new.is_empty() {
                 let (land, winter) = (self.land.clone(), season(time) == Season::Winter);
                 let scout = move || new.into_iter().map(|pos| (pos, Scouted::new(&land, pos, winter))).collect();
-                self.scout = Some(std::thread::spawn(scout));
+                self.scout = Some(crate::background::spawn("scout", scout));
             }
         }
     }

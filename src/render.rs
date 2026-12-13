@@ -29,6 +29,7 @@ use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use taiga_sim::background;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::news::{Answer, Question};
@@ -39,7 +40,8 @@ use wgpu::util::DeviceExt;
 
 /// How the player's hands are seen, in degrees, whatever the field of view is.
 const HANDS_FIELD_OF_VIEW: f32 = 70.0;
-const SAMPLES: u32 = 4;
+/// With low graphics, how many chunks from the player the far view starts, at most, with a margin of 3.
+const LOW_RADIUS: i32 = 10;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The shader gets the weather at this many places along x and z, this many blocks apart. It knows these too.
 const WEATHER_SIZE: usize = 16;
@@ -63,6 +65,11 @@ const MESH_THREADS: usize = 4;
 const MAX_MESHING: usize = 24;
 /// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
 const NEAR_GROWTH: f32 = 2.0;
+
+/// How many samples each pixel has, for edges to be smooth.
+fn samples(low: bool) -> u32 {
+    if low { 1 } else { 4 }
+}
 
 pub fn open_gpu(
     instance: &wgpu::Instance,
@@ -346,7 +353,8 @@ pub struct Renderer {
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     size: (u32, u32),
-    color: wgpu::TextureView,
+    /// With low graphics, there's none: it's drawn straight to where it's wanted.
+    color: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
     globals: wgpu::Buffer,
     weather: wgpu::Texture,
@@ -362,21 +370,9 @@ pub struct Renderer {
     cartographer: Cartographer,
     bind_group: wgpu::BindGroup,
     /// For water to know how far behind it things are, and for outlines to know what hides them.
-    depth_layout: wgpu::BindGroupLayout,
     depth_bind_group: wgpu::BindGroup,
-    solid_pipeline: wgpu::RenderPipeline,
-    held_pipeline: wgpu::RenderPipeline,
-    water_pipeline: wgpu::RenderPipeline,
-    lid_pipeline: wgpu::RenderPipeline,
-    flame_pipeline: wgpu::RenderPipeline,
-    rain_pipeline: wgpu::RenderPipeline,
-    smoke_pipeline: wgpu::RenderPipeline,
-    ghost_pipeline: wgpu::RenderPipeline,
-    sky_pipeline: wgpu::RenderPipeline,
-    far_pipeline: wgpu::RenderPipeline,
-    cold_pipeline: wgpu::RenderPipeline,
-    hud_pipeline: wgpu::RenderPipeline,
-    globe_pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    pipelines: Pipelines,
     /// The same for every chunk: two triangles per four vertices.
     indices: wgpu::Buffer,
     /// How many faces `indices` is enough for.
@@ -423,11 +419,10 @@ impl Renderer {
         let map_texture = map_texture(&device, map::WIDTH, map::HEIGHT);
         let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture, &flow_texture];
         let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
-        let depth_layout = depth_layout(&device);
-        let pipelines = Pipelines::new(&device, &layout, &depth_layout, format);
+        let pipelines = Pipelines::new(&device, &layout, format, false);
         let (mesh_requests, meshes) = start_meshing();
-        let (color, depth) = targets(&device, format, width, height);
-        let depth_bind_group = depth_bind_group(&device, &depth_layout, &depth);
+        let (color, depth) = targets(&device, format, width, height, false);
+        let depth_bind_group = depth_bind_group(&device, &pipelines.depth_layout, &depth);
         let index_faces = 4096;
         Self {
             format,
@@ -447,21 +442,9 @@ impl Renderer {
             map_texture,
             cartographer: Cartographer::new(land.clone()),
             bind_group,
-            depth_layout,
             depth_bind_group,
-            solid_pipeline: pipelines.make(Kind::Solid),
-            held_pipeline: pipelines.make(Kind::Held),
-            water_pipeline: pipelines.make(Kind::Water),
-            lid_pipeline: pipelines.make(Kind::Lid),
-            flame_pipeline: pipelines.make(Kind::Flame),
-            rain_pipeline: pipelines.make(Kind::Rain),
-            smoke_pipeline: pipelines.make(Kind::Smoke),
-            ghost_pipeline: pipelines.make(Kind::Ghost),
-            sky_pipeline: pipelines.make(Kind::Sky),
-            far_pipeline: pipelines.make(Kind::Far),
-            cold_pipeline: pipelines.make(Kind::Cold),
-            hud_pipeline: pipelines.make(Kind::Hud),
-            globe_pipeline: pipelines.make(Kind::Globe),
+            layout,
+            pipelines,
             indices: face_indices(&device, index_faces),
             index_faces,
             chunks: HashMap::new(),
@@ -527,8 +510,17 @@ impl Renderer {
 
     pub fn resize(&mut self, width: u32, height: u32) {
         self.size = (width, height);
-        (self.color, self.depth) = targets(&self.device, self.format, width, height);
-        self.depth_bind_group = depth_bind_group(&self.device, &self.depth_layout, &self.depth);
+        (self.color, self.depth) = targets(&self.device, self.format, width, height, self.pipelines.low);
+        self.depth_bind_group = depth_bind_group(&self.device, &self.pipelines.depth_layout, &self.depth);
+    }
+
+    /// Catch up with whether graphics are low.
+    fn update_quality(&mut self) {
+        let low = self.settings.low_graphics();
+        if self.pipelines.low != low {
+            self.pipelines = Pipelines::new(&self.device, &self.layout, self.format, low);
+            self.resize(self.size.0, self.size.1);
+        }
     }
 
     /// Catch up with the world: which chunks there are to draw. Doesn't block.
@@ -536,7 +528,9 @@ impl Renderer {
         let (world, player) = (&sim.world, &sim.player);
         let here = ChunkPos::containing(player.pos);
         // Others are loaded for what's in them, not to be seen.
-        let shown = (world.load_radius() + 2).pow(2);
+        let low = self.settings.low_graphics();
+        let radius = if low { LOW_RADIUS.min(world.load_radius()) } else { world.load_radius() };
+        let shown = (radius + 2).pow(2);
         let is_shown = |pos: ChunkPos| pos.distance_squared(here) <= shown && world.chunk(pos).is_some();
         self.chunks.retain(|&pos, _| is_shown(pos));
         self.lights.0.retain(|&pos, _| is_shown(pos));
@@ -553,13 +547,14 @@ impl Renderer {
             self.cover_corner = map.corner();
         }
         let Self { device, indices, index_faces, .. } = self;
-        self.far.update(here, self.settings.view_distance(), |vertices| upload(device, indices, index_faces, vertices));
+        let distance = self.settings.view_distance();
+        self.far.update(here, distance, low, |vertices| upload(device, indices, index_faces, vertices));
 
-        let nearby = here.within(world.load_radius());
+        let nearby = here.within(radius);
         // Chunks are shown up to the first one missing. The outermost never get
         // drawn, because their neighbors aren't loaded; the rest is a margin for
         // them to load in while walking.
-        let most = ((world.load_radius() - 3) * SIZE) as f32;
+        let most = ((radius - 3) * SIZE) as f32;
         let missing = nearby.iter().filter(|pos| !self.chunks.contains_key(pos));
         let reach = missing.map(|&pos| distance_to(pos, player.pos)).fold(most, f32::min);
         self.near_distance = reach.min(self.near_distance + NEAR_GROWTH);
@@ -669,6 +664,11 @@ impl Renderer {
         upload(&self.device, &mut self.indices, &mut self.index_faces, vertices)
     }
 
+    /// Whether what's drawn is done with once it's resolved, or there's nothing to resolve it to.
+    fn store(&self) -> wgpu::StoreOp {
+        if self.color.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store }
+    }
+
     /// `hud` makes what goes on top.
     pub fn draw(
         &mut self,
@@ -676,6 +676,7 @@ impl Renderer {
         camera: &Camera,
         hud: impl FnOnce((u32, u32), &Mat4) -> Vec<hud::Vertex>,
     ) {
+        self.update_quality();
         let aspect = self.size.0 as f32 / self.size.1 as f32;
         let View { view_proj, from_eye, unproject } = camera.view(self.settings.field_of_view(), aspect);
         let breaking = self.breaking.as_ref();
@@ -752,7 +753,9 @@ impl Renderer {
         let ghost = upload(&self.device, &mut self.indices, &mut self.index_faces, &self.stress.ghost);
         let hand = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.hand);
 
-        let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_visible(bounds(**pos), &view_proj)).collect();
+        // Those past where the far view starts wouldn't show.
+        let is_shown = |pos| distance_to(pos, camera.eye) < self.near_distance && is_visible(bounds(pos), &view_proj);
+        let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_shown(**pos)).collect();
         // Nearest first, so that the GPU can skip what they hide.
         let here = ChunkPos::containing(camera.eye);
         visible.sort_by_key(|(pos, _)| pos.distance_squared(here));
@@ -771,7 +774,7 @@ impl Renderer {
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.color,
+                    view: self.color.as_ref().unwrap_or(target),
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -788,9 +791,9 @@ impl Renderer {
             });
             start(&mut pass);
             // First, because it hides what's behind it.
-            pass.set_pipeline(&self.held_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Held));
             draw(&mut pass, &hand);
-            pass.set_pipeline(&self.solid_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Solid));
             for (_, chunk) in &visible {
                 draw(&mut pass, &chunk.solid);
             }
@@ -801,23 +804,23 @@ impl Renderer {
             if plain {
                 draw(&mut pass, &flakes);
             }
-            pass.set_pipeline(&self.far_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Far));
             for (_, tile) in self.far.shown().filter(|(pos, _)| is_visible(pos.bounds(), &view_proj)) {
                 draw(&mut pass, tile);
             }
-            pass.set_pipeline(&self.sky_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Sky));
             pass.draw(0..3, 0..1);
-            pass.set_pipeline(&self.lid_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Lid));
             draw(&mut pass, &lids);
         }
         {
             // Water has a pass of its own, which can read the depth of what's behind it.
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.color,
+                    view: self.color.as_ref().unwrap_or(target),
                     depth_slice: None,
-                    resolve_target: Some(target),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard },
+                    resolve_target: self.color.is_some().then_some(target),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: self.store() },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
@@ -829,23 +832,23 @@ impl Renderer {
             });
             start(&mut pass);
             pass.set_bind_group(1, &self.depth_bind_group, &[]);
-            pass.set_pipeline(&self.water_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Water));
             // Farthest first, so that nearer water goes on top.
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
             let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
-            pass.set_pipeline(&self.rain_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Rain));
             if plain {
                 draw(&mut pass, &rain);
             }
-            pass.set_pipeline(&self.flame_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Flame));
             draw(&mut pass, &flames);
             if plain {
-                pass.set_pipeline(&self.smoke_pipeline);
+                pass.set_pipeline(self.pipelines.of(Kind::Smoke));
                 draw(&mut pass, &smoke);
             }
-            pass.set_pipeline(&self.ghost_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Ghost));
             draw(&mut pass, &ghost);
         }
         {
@@ -859,10 +862,10 @@ impl Renderer {
                 ..Default::default()
             });
             start(&mut pass);
-            pass.set_pipeline(&self.cold_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Cold));
             pass.draw(0..3, 0..1);
             pass.set_bind_group(1, &self.depth_bind_group, &[]);
-            pass.set_pipeline(&self.hud_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Hud));
             draw(&mut pass, &hud);
         }
         self.queue.submit([encoder.finish()]);
@@ -873,6 +876,7 @@ impl Renderer {
     /// Draw a page of the menu that shows a whole world, instead of what's in one. Until `change_world`, the map isn't
     /// to be drawn anymore.
     pub fn draw_globe(&mut self, target: &wgpu::TextureView, menu: &mut Menu) {
+        self.update_quality();
         let mut hud = hud::Painter::new(self.size);
         menu.paint(&mut hud);
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud.out);
@@ -888,10 +892,10 @@ impl Renderer {
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.color,
+                    view: self.color.as_ref().unwrap_or(target),
                     depth_slice: None,
-                    resolve_target: Some(target),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(SPACE), store: wgpu::StoreOp::Discard },
+                    resolve_target: self.color.is_some().then_some(target),
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(SPACE), store: self.store() },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
@@ -902,7 +906,7 @@ impl Renderer {
             });
             if globe.is_drawn() {
                 pass.set_bind_group(0, &self.bind_group, &[]);
-                pass.set_pipeline(&self.globe_pipeline);
+                pass.set_pipeline(self.pipelines.of(Kind::Globe));
                 pass.draw(0..6 * globe::GRID.0 * globe::GRID.1, 0..1);
             }
         }
@@ -919,7 +923,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_bind_group(1, &self.depth_bind_group, &[]);
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.set_pipeline(&self.hud_pipeline);
+            pass.set_pipeline(self.pipelines.of(Kind::Hud));
             pass.set_vertex_buffer(0, faces.vertices.slice(..));
             pass.draw_indexed(0..faces.count * 6, 0, 0..1);
         }
@@ -970,7 +974,7 @@ fn start_meshing() -> (Sender<MeshRequest>, Receiver<(ChunkPos, Mesh)>) {
     let request_rx = Arc::new(Mutex::new(request_rx));
     for _ in 0..MESH_THREADS {
         let (rx, tx) = (request_rx.clone(), mesh_tx.clone());
-        std::thread::spawn(move || {
+        background::spawn("meshes", move || {
             loop {
                 let Ok((pos, neighborhood)) = rx.lock().unwrap().recv() else { break };
                 if tx.send((pos, neighborhood.mesh())).is_err() {
@@ -1002,19 +1006,20 @@ fn face_indices(device: &wgpu::Device, faces: u32) -> wgpu::Buffer {
     })
 }
 
-/// What's drawn into: the multisampled color, and the depth.
+/// What's drawn into: the multisampled color, unless graphics are low, and the depth.
 fn targets(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     width: u32,
     height: u32,
-) -> (wgpu::TextureView, wgpu::TextureView) {
+    low: bool,
+) -> (Option<wgpu::TextureView>, wgpu::TextureView) {
     let make = |format, usage| {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
-            sample_count: SAMPLES,
+            sample_count: samples(low),
             dimension: wgpu::TextureDimension::D2,
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
@@ -1022,10 +1027,11 @@ fn targets(
         });
         texture.create_view(&Default::default())
     };
-    (make(format, wgpu::TextureUsages::empty()), make(DEPTH_FORMAT, wgpu::TextureUsages::TEXTURE_BINDING))
+    let color = (!low).then(|| make(format, wgpu::TextureUsages::empty()));
+    (color, make(DEPTH_FORMAT, wgpu::TextureUsages::TEXTURE_BINDING))
 }
 
-fn depth_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+fn depth_layout(device: &wgpu::Device, low: bool) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: None,
         entries: &[wgpu::BindGroupLayoutEntry {
@@ -1034,7 +1040,7 @@ fn depth_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Depth,
                 view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: true,
+                multisampled: !low,
             },
             count: None,
         }],
@@ -1254,21 +1260,63 @@ enum Kind {
     Globe,
 }
 
-struct Pipelines<'a> {
+impl Kind {
+    /// As they're listed above.
+    const ALL: [Self; 13] = [
+        Self::Solid,
+        Self::Held,
+        Self::Water,
+        Self::Lid,
+        Self::Flame,
+        Self::Rain,
+        Self::Smoke,
+        Self::Ghost,
+        Self::Sky,
+        Self::Far,
+        Self::Cold,
+        Self::Hud,
+        Self::Globe,
+    ];
+}
+
+/// One of each kind.
+struct Pipelines {
+    /// Whether they're for low graphics.
+    low: bool,
+    depth_layout: wgpu::BindGroupLayout,
+    all: [wgpu::RenderPipeline; Kind::ALL.len()],
+}
+
+impl Pipelines {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, low: bool) -> Self {
+        let depth_layout = depth_layout(device, low);
+        let maker = PipelineMaker::new(device, layout, &depth_layout, format, low);
+        let all = Kind::ALL.map(|kind| maker.make(kind));
+        Self { low, depth_layout, all }
+    }
+
+    fn of(&self, kind: Kind) -> &wgpu::RenderPipeline {
+        &self.all[kind as usize]
+    }
+}
+
+struct PipelineMaker<'a> {
     device: &'a wgpu::Device,
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     /// For those that get to see the depth too.
     depth_layout: wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
+    samples: u32,
 }
 
-impl<'a> Pipelines<'a> {
+impl<'a> PipelineMaker<'a> {
     fn new(
         device: &'a wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         depth_layout: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
+        low: bool,
     ) -> Self {
         let make = |groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1276,9 +1324,16 @@ impl<'a> Pipelines<'a> {
                 ..Default::default()
             })
         };
-        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+        let samples = samples(low);
+        let depths = if low { "texture_depth_2d" } else { "texture_depth_multisampled_2d" };
+        // What the rest of it needs to know about the quality.
+        let start = format!("const SAMPLES = {samples};\nalias Depths = {depths};\n");
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shader.wgsl"),
+            source: wgpu::ShaderSource::Wgsl((start + include_str!("shader.wgsl")).into()),
+        });
         let (layout, depth_layout) = (make(&[Some(layout)]), make(&[Some(layout), Some(depth_layout)]));
-        Self { device, shader, layout, depth_layout, format }
+        Self { device, shader, layout, depth_layout, format, samples }
     }
 
     fn make(&self, kind: Kind) -> wgpu::RenderPipeline {
@@ -1349,7 +1404,7 @@ impl<'a> Pipelines<'a> {
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: wgpu::MultisampleState { count: if on_top { 1 } else { SAMPLES }, ..Default::default() },
+            multisample: wgpu::MultisampleState { count: if on_top { 1 } else { self.samples }, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
                 entry_point: Some(fragment),

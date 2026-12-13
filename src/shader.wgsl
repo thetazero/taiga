@@ -1,3 +1,6 @@
+// Before this go `SAMPLES`, how many each pixel has, and `Depths`, the type of `depths`:
+// see `PipelineMaker`.
+
 struct Globals {
     // From where something is, as seen from the eye, to clip space.
     view_proj: mat4x4f,
@@ -89,7 +92,7 @@ struct Globals {
 // highest bit is that of how white it is.
 @group(0) @binding(9) var flows: texture_2d<f32>;
 // What's behind the water, and where the hand is.
-@group(1) @binding(0) var depths: texture_depth_multisampled_2d;
+@group(1) @binding(0) var depths: Depths;
 
 const WATER_FOG = vec3f(0.02, 0.07, 0.11);
 
@@ -774,9 +777,9 @@ fn held_vertex(@location(0) pos: vec3f, @location(1) tex: vec4u, @location(2) le
 // `overlap` moves where that is nearer, in blocks.
 fn near_samples(clip: vec4f, from_eye: vec3f, overlap: f32) -> u32 {
     let dither = fract(52.9829189 * fract(dot(floor(clip.xy), vec2f(0.06711056, 0.00583715))));
-    // How many of the four, with fractions: 0 to 4 over the 24 blocks where they meet.
-    let share = (globals.near_distance - overlap - length(from_eye.xz)) / 6.0;
-    let count = u32(clamp(floor(share + dither), 0.0, 4.0));
+    // How many of them, with fractions: none to all over the 24 blocks where they meet.
+    let share = (globals.near_distance - overlap - length(from_eye.xz)) / 24.0 * f32(SAMPLES);
+    let count = u32(clamp(floor(share + dither), 0.0, f32(SAMPLES)));
     return (1u << count) - 1u;
 }
 
@@ -936,7 +939,7 @@ fn moving_ripples(pos: vec2f, velocity: vec2f, pixel: f32) -> f32 {
 fn water_thickness(clip: vec4f, from_eye: vec3f) -> f32 {
     // The farthest sample: where something stands in front of the water, others are of that.
     var depth = 1.0;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < SAMPLES; i++) {
         depth = min(depth, textureLoad(depths, vec2i(clip.xy), i));
     }
     // Depth is inversely proportional to distance.
@@ -1222,7 +1225,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     var t = max(max(sides.x, max(sides.y, sides.z)), 0.0);
     // Up to what's solid. Depth is inversely proportional to distance.
     var depth = 1.0;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < SAMPLES; i++) {
         depth = min(depth, textureLoad(depths, vec2i(in.clip.xy), i));
     }
     let end = select(min(in.clip.z / max(depth, 1e-7), 1.0), 1.0, in.size_and_held.y > 0.5);
@@ -1309,7 +1312,7 @@ fn far_fragment(in: FarVertex) -> Sampled {
     // The far view isn't quite where the chunks are, so without an overlap, a sample can be too near for
     // one and too far for the other: a hole. Trees need less, with the ground behind them.
     let is_tree = in.color.a > 0.5 && in.color.a < 0.83;
-    let samples = 15u & ~near_samples(in.clip, in.from_eye, select(16.0, 6.0, is_tree));
+    let samples = ((1u << u32(SAMPLES)) - 1u) & ~near_samples(in.clip, in.from_eye, select(16.0, 6.0, is_tree));
     if samples == 0u {
         discard;
     }

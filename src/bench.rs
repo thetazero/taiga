@@ -1,0 +1,267 @@
+//! Plays the game by itself without a window, as if on a screen that shows 60 frames per second, and tells how many of them
+//! come too late.
+
+use crate::hud::Screen;
+use crate::render::{Camera, Renderer, open_gpu};
+use crate::settings::{Setting, Settings};
+use crate::{LOAD_RADIUS, SEED, hud, screenshot};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use taiga_sim::server::Start;
+use taiga_sim::worlds::{self, Saver};
+use taiga_sim::{Action, Client, DAY, Input, Sim};
+
+const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
+/// How many frames can be on their way to the screen.
+const QUEUED: usize = 2;
+/// How fast the player turns while walking, in radians per second, so that new land keeps coming into view.
+const TURN: f32 = 0.1;
+
+pub struct Options {
+    settings: Settings,
+    size: (u32, u32),
+    seconds: f32,
+    /// How long it goes on before it's counted.
+    warm_up: f32,
+    seed: u32,
+    save: Option<PathBuf>,
+    walks: bool,
+    hour: Option<f64>,
+    /// Whether to wait for a strong storm, from that hour on.
+    storm: bool,
+}
+
+impl Options {
+    pub fn parse(args: &[String]) -> Option<Self> {
+        let mut options = Self {
+            settings: Settings::default(),
+            size: (1920, 1080),
+            seconds: 60.0,
+            warm_up: 10.0,
+            seed: SEED,
+            save: None,
+            walks: true,
+            hour: None,
+            storm: false,
+        };
+        for pair in args.chunks(2) {
+            let [name, value] = pair else { return None };
+            match name.as_str() {
+                "--low-graphics" => {
+                    let low = value.parse::<bool>().ok()?;
+                    options.settings.set(Setting::LowGraphics, f32::from(u8::from(low)));
+                }
+                "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
+                "--size" => {
+                    let (width, height) = value.split_once(',')?;
+                    options.size = (width.parse().ok()?, height.parse().ok()?);
+                }
+                "--seconds" => options.seconds = value.parse().ok()?,
+                "--warm-up" => options.warm_up = value.parse().ok()?,
+                "--seed" => options.seed = value.parse().ok()?,
+                "--save" => options.save = Some(value.into()),
+                "--hour" => options.hour = Some(value.parse().ok()?),
+                "--storm" => options.storm = value.parse().ok()?,
+                "--walk" => options.walks = value.parse().ok()?,
+                _ => return None,
+            }
+        }
+        Some(options)
+    }
+}
+
+/// How long the parts of a frame took.
+#[derive(Clone, Copy, Default)]
+struct Took {
+    client: Duration,
+    update: Duration,
+    draw: Duration,
+    wait: Duration,
+    whole: Duration,
+    /// By how much it missed its turn.
+    late: Duration,
+}
+
+pub fn run(options: &Options) {
+    let file = std::env::temp_dir().join(format!("taiga-bench-{}.taiga", std::process::id()));
+    prepare(options, &file);
+    let opened = Instant::now();
+    let mut client = Client::start(Start::Load(file.clone()), LOAD_RADIUS).expect("couldn't start the world");
+    let (adapter, device, queue) = open_gpu(&wgpu::Instance::default(), None);
+    let (width, height) = options.size;
+    let mut renderer = Renderer::new(device.clone(), queue, &client.world.land, screenshot::FORMAT, width, height);
+    renderer.settings = options.settings;
+    let view = screenshot::picture(&device, options.size).create_view(&Default::default());
+    println!("on {}, with {} threads at once", adapter.get_info().name, cores());
+
+    let mut submitted = std::collections::VecDeque::new();
+    let mut frames: Vec<Took> = Vec::new();
+    let (mut settled, mut went) = (None, 0.0);
+    let mut last = Instant::now();
+    let mut due = last + FRAME;
+    let (mut counted_from, mut busy) = (None, HashMap::new());
+    loop {
+        let begun = Instant::now();
+        let passed = (begun - last).as_secs_f32().min(0.1);
+        last = begun;
+        let since_open = (begun - opened).as_secs_f32();
+        if counted_from.is_none() && since_open > options.warm_up {
+            counted_from = Some(begun);
+            busy = busy_threads();
+            frames.clear();
+            went = 0.0;
+        }
+        if counted_from.is_some_and(|from| (begun - from).as_secs_f32() > options.seconds) {
+            break;
+        }
+        let mut took = Took::default();
+        let before = client.player.pos;
+        if options.walks {
+            client.act(Action::Look { right: passed * TURN, up: 0.0 });
+        }
+        let walk = glam::Vec2::new(0.0, f32::from(u8::from(options.walks)));
+        let input = Input { walk, jump: options.walks, run: options.walks, ..Default::default() };
+        client.frame(input, false, passed, |_| {});
+        went += (client.player.pos - before).with_y(0.0).length();
+        took.client = begun.elapsed();
+
+        let at = Instant::now();
+        renderer.update(&client);
+        if settled.is_none() && renderer.is_settled() {
+            settled = Some(since_open);
+        }
+        client.answers().iter().for_each(|answer| renderer.learn(answer));
+        if client.is_answered() {
+            let questions = renderer.ask(&client);
+            client.ask(questions);
+        }
+        renderer.prepare_map(client.player.pos, client.time);
+        took.update = at.elapsed();
+
+        let at = Instant::now();
+        let field_of_view = renderer.settings.field_of_view();
+        let camera = Camera::of_player(&client, renderer.lights(), field_of_view, client.between(), true);
+        let told = renderer.told(&client);
+        renderer.draw(&view, &camera, |size, view| hud::paint(&client, &Screen::Playing, size, view, told));
+        submitted.push_back(renderer.queue().submit([]));
+        took.draw = at.elapsed();
+
+        // Like a window that has no picture left to draw into.
+        let at = Instant::now();
+        if submitted.len() >= QUEUED {
+            let submission_index = submitted.pop_front();
+            let wait = wgpu::PollType::Wait { submission_index, timeout: None };
+            device.poll(wait).expect("the GPU failed");
+        }
+        took.wait = at.elapsed();
+        took.whole = begun.elapsed();
+
+        let now = Instant::now();
+        if now > due {
+            took.late = now - due;
+            // The next time that the screen shows something.
+            while due < now {
+                due += FRAME;
+            }
+        }
+        frames.push(took);
+        std::thread::sleep(due - now);
+        due += FRAME;
+    }
+    let weather = client.weather().at(client.player.pos);
+    println!("it's {:.0}°C, and the storm is {:.2} strong", weather.temperature, weather.storm + weather.severity);
+    report(&frames, options.seconds);
+    report_worst(&frames);
+    println!("everything was there after {settled:.1?} s; the player went {went:.0} blocks");
+    println!("memory: {} at most", status("VmHWM"));
+    let mut threads: Vec<_> = busy_threads()
+        .into_iter()
+        .map(|(id, (name, ticks))| (ticks - busy.get(&id).map_or(0, |b: &(String, u64)| b.1), name))
+        .collect();
+    threads.sort_by_key(|t| std::cmp::Reverse(t.0));
+    let shown = threads.iter().take(12).filter(|t| t.0 > 0);
+    let shown: Vec<_> = shown.map(|(ticks, name)| format!("{name} {:.0}%", *ticks as f32 / options.seconds)).collect();
+    println!("threads, of one core: {}", shown.join(", "));
+    drop(client);
+    let _ = std::fs::remove_file(file);
+}
+
+/// Save the world to play, so that nothing is played that's kept, and it saves itself like any other.
+fn prepare(options: &Options, file: &Path) {
+    let mut sim = match &options.save {
+        Some(save) => worlds::read(save, None, LOAD_RADIUS).expect("couldn't load the world"),
+        None => Sim::new(options.seed, LOAD_RADIUS),
+    };
+    if let Some(hour) = options.hour {
+        sim.time = hour / 24.0 * DAY;
+    }
+    if options.storm {
+        let blows = |sim: &Sim| sim.weather().at(sim.player.pos).severity > 0.5;
+        while !blows(&sim) {
+            sim.time += DAY / 96.0;
+        }
+    }
+    Saver::new(file.into(), None).finish(&mut sim).expect("couldn't save the world");
+}
+
+fn report(frames: &[Took], seconds: f32) {
+    let late = frames.iter().filter(|f| !f.late.is_zero()).count();
+    println!(
+        "{} frames in {seconds:.0} s: {:.1} per second, {late} late ({:.1}%)",
+        frames.len(),
+        frames.len() as f32 / seconds,
+        late as f32 / frames.len() as f32 * 100.0
+    );
+    println!("{:>8} {:>7} {:>7} {:>7} {:>7}  ms", "", "median", "95%", "99%", "most");
+    let parts: [(&str, fn(&Took) -> Duration); 5] = [
+        ("client", |f| f.client),
+        ("update", |f| f.update),
+        ("draw", |f| f.draw),
+        ("GPU wait", |f| f.wait),
+        ("whole", |f| f.whole),
+    ];
+    for (name, part) in parts {
+        let mut times: Vec<_> = frames.iter().map(part).collect();
+        times.sort();
+        let at = |share: f32| times[((times.len() - 1) as f32 * share) as usize].as_secs_f32() * 1000.0;
+        println!("{name:>8} {:>7.1} {:>7.1} {:>7.1} {:>7.1}", at(0.5), at(0.95), at(0.99), at(1.0));
+    }
+}
+
+/// Tell of the frames that took the longest.
+fn report_worst(frames: &[Took]) {
+    let mut worst: Vec<_> = frames.iter().enumerate().collect();
+    worst.sort_by_key(|(_, f)| std::cmp::Reverse(f.whole));
+    for (i, f) in worst.into_iter().take(8) {
+        let [client, update, draw, wait] = [f.client, f.update, f.draw, f.wait].map(|part| part.as_secs_f32() * 1000.0);
+        println!("frame {i}: client {client:.1}, update {update:.1}, draw {draw:.1}, GPU wait {wait:.1} ms");
+    }
+}
+
+fn cores() -> usize {
+    std::thread::available_parallelism().map_or(0, usize::from)
+}
+
+/// Something that Linux tells about this program.
+fn status(name: &str) -> String {
+    let text = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let found = text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'));
+    found.map_or("unknown".into(), |value| value.trim().into())
+}
+
+/// The threads there are, by number: their names, and how many hundredths of a second each has run for.
+fn busy_threads() -> HashMap<String, (String, u64)> {
+    let Ok(threads) = std::fs::read_dir("/proc/self/task") else { return HashMap::new() };
+    threads
+        .filter_map(|thread| {
+            let thread = thread.ok()?;
+            let text = std::fs::read_to_string(thread.path().join("stat")).ok()?;
+            let (start, rest) = text.rsplit_once(") ")?;
+            let name = start.split_once('(')?.1.to_owned();
+            let rest: Vec<_> = rest.split(' ').collect();
+            let ticks = rest.get(11)?.parse::<u64>().ok()? + rest.get(12)?.parse::<u64>().ok()?;
+            Some((thread.file_name().into_string().ok()?, (name, ticks)))
+        })
+        .collect()
+}

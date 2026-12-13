@@ -915,7 +915,7 @@ impl World {
             let unloaded = self.unloaded.clone();
             let mut old = self.courses.model.spaces.clone();
             old.extend(self.courses.left.drain());
-            std::thread::spawn(move || {
+            crate::background::spawn("courses", move || {
                 let ground = Ground { land, loaded, unloaded, known: HashMap::default() };
                 // Nobody may be waiting for it anymore.
                 let _ = send.send(Builder::build(ground, &altered, old));
