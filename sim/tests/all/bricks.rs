@@ -3,7 +3,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
-use taiga_sim::{Block, Input, Item, Sim};
+use taiga_sim::{Block, Input, Item, RECIPES, Sim};
 
 /// The player in the corner of a room, 5 by 3 by 5 blocks of air inside, on a winter's day.
 fn room(wall: Block) -> (Sim, IVec3) {
@@ -108,6 +108,38 @@ fn a_hearth_with_a_chimney_is_a_fireplace() {
     assert!(bricks.0 > 15.0, "{bricks:?}");
     let kept = |(_, burning, after): (f32, f32, f32)| after / burning;
     assert!(bricks.2 > 8.0 && kept(bricks) > 1.2 * kept(wood), "bricks stay warm: {bricks:?}, planks: {wood:?}");
+}
+
+/// Stairs, slabs and walls are made of bricks, hold like them, and come back as they were when they're dug.
+#[test]
+fn bricks_come_in_shapes() {
+    for (whole, shapes) in [
+        (Block::ClayBricks, [Block::ClayStairs, Block::ClaySlab, Block::ClayWall]),
+        (Block::StoneBricks, [Block::StoneStairs, Block::StoneSlab, Block::StoneWall]),
+    ] {
+        for shape in shapes {
+            let item = Item::Block(shape);
+            let recipe = RECIPES.iter().find(|r| r.makes.0 == item).expect("it can be made");
+            assert!(recipe.needs.iter().all(|need| need.0 == Item::Block(whole)), "{shape:?}");
+            assert!(shape.is_bricks() && shape.whole() == whole);
+            let (mut sim, feet) = room(Block::Planks);
+            let p = feet + IVec3::X * 2;
+            sim.inventory.add(item, 1);
+            look_at(&mut sim, p - IVec3::Y);
+            sim.player.pitch += 0.1;
+            pass(&mut sim, 0.1, &Input { use_held: true, ..Default::default() });
+            pass(&mut sim, 0.2, &Input::default());
+            let placed = (1..=3).map(|x| feet + IVec3::X * x).find(|&p| sim.world.at(p).unwrap().is_bricks());
+            let placed = placed.unwrap_or_else(|| panic!("{shape:?} is placed"));
+            assert_eq!(sim.world.at(placed), Some(shape.up_to(IVec3::X)));
+            assert_eq!(sim.inventory.count(item), 0);
+            look_at(&mut sim, placed);
+            pass(&mut sim, 8.0, &Input { dig: true, ..Default::default() });
+            pass(&mut sim, 2.0, &Input { walk: glam::Vec2::Y * 0.5, ..Default::default() });
+            assert_eq!(sim.world.at(placed), Some(Block::Air));
+            assert_eq!(sim.inventory.count(item), 1, "{shape:?}");
+        }
+    }
 }
 
 #[test]

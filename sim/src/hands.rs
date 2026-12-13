@@ -176,7 +176,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
-        Block::RockSalt | Block::ClayBricks | Block::StoneBricks => (6.0, Some((Tool::Pick, 1.5))),
+        _ if block == Block::RockSalt || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
         Block::Glass => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
@@ -245,8 +245,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         _ if block.bed().is_some() => vec![(Item::Block(Block::Bed), 1)],
         _ if block.is_door() => vec![(Item::Block(Block::Door), 1)],
-        Block::TopSlab => vec![(Item::Block(Block::Slab), 1)],
-        _ if block.is_stairs() => vec![(Item::Block(Block::Stairs), 1)],
+        _ if block.is_cut() => vec![(Item::Block(block.as_carried()), 1)],
         Block::OpenGate => vec![(Item::Block(Block::Gate), 1)],
         _ if block.is_campfire() => vec![(Item::Block(Block::Campfire), 1)],
         _ if block.is_nest() => {
@@ -1057,11 +1056,12 @@ impl Sim {
         let replaces = self.world.at(target.pos).is_some_and(gives_way);
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| b == Block::Air || b.is_water() || gives_way(b);
-        let top = block == Block::Slab && !replaces && self.is_high(target);
-        if block == Block::Slab
-            && let Some(p) = self.completed(target, top)
+        let top = block.is_slab() && !replaces && self.is_high(target);
+        if block.is_slab()
+            && let Some(p) = self.completed(if top { block.other_slab() } else { block }, target)
         {
-            return if self.is_occupied(p, Block::Planks) { Vec::new() } else { vec![(p, Block::Planks)] };
+            let whole = block.whole();
+            return if self.is_occupied(p, whole) { Vec::new() } else { vec![(p, whole)] };
         }
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return Vec::new();
@@ -1087,8 +1087,8 @@ impl Sim {
         // Logs point away from what they're placed against, and stand on what they replace.
         let block = match block {
             // They go up away from the player.
-            Block::Stairs => Block::of_stairs(self.player.way()),
-            Block::Slab if top => Block::TopSlab,
+            _ if block.is_stairs() => block.up_to(self.player.way()),
+            _ if top => block.other_slab(),
             _ if replaces => block,
             _ => block.turned(target.front - target.pos),
         };
@@ -1107,15 +1107,14 @@ impl Sim {
         nearest.is_some_and(|at| eye.y + dir.y * at > target.pos.y as f32 + 0.5)
     }
 
-    /// The slab that another makes a whole block of, if it's put there: in the upper half of its cell or not.
-    fn completed(&self, Target { pos, front }: Target, top: bool) -> Option<IVec3> {
-        let on_it = match self.world.at(pos)? {
-            Block::Slab => front == pos + IVec3::Y,
-            Block::TopSlab => front == pos - IVec3::Y,
-            _ => false,
-        };
-        let other = if top { Block::Slab } else { Block::TopSlab };
-        if on_it { Some(pos) } else { (self.world.at(front) == Some(other)).then_some(front) }
+    /// The slab of the same that this one makes a whole block of, if it's put there.
+    fn completed(&self, slab: Block, Target { pos, front }: Target) -> Option<IVec3> {
+        let at = self.world.at(pos)?;
+        let open = if at.is_low_slab() { IVec3::Y } else { IVec3::NEG_Y };
+        if at.is_slab() && at.whole() == slab.whole() && front == pos + open {
+            return Some(pos);
+        }
+        (self.world.at(front) == Some(slab.other_slab())).then_some(front)
     }
 
     /// A door here, up from this cell or else from the one below, if there's room.

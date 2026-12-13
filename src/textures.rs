@@ -468,7 +468,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         0 => side,
         _ => bottom,
     };
-    let layer = match block.upright() {
+    let layer = match block.upright().whole() {
         Block::Air | Block::Water => Water,
         Block::ThinIce => ThinIce,
         Block::Ice => Ice,
@@ -514,11 +514,10 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::DeadLog => pick(DeadEnd, DeadBark, DeadEnd),
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
-        Block::Planks | Block::Fence | Block::Gate | Block::OpenGate => Planks,
+        Block::Planks | Block::Gate | Block::OpenGate => Planks,
         Block::Crate | Block::Rack | Block::Chest => Planks,
         _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
-        _ if block.is_cut() => Planks,
         _ if block.is_door() => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,

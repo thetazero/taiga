@@ -1213,6 +1213,8 @@ pub struct Recipe {
 }
 
 const PLANKS: Item = Item::Block(Block::Planks);
+const CLAY_BRICKS: Item = Item::Block(Block::ClayBricks);
+const STONE_BRICKS: Item = Item::Block(Block::StoneBricks);
 
 /// The tools of a metal.
 macro_rules! metal_tools {
@@ -1299,6 +1301,12 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Sled, 1), needs: &[(PLANKS, 4), (Item::Stick, 6), (Item::Fiber, 6)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Fence), 2), needs: &[(PLANKS, 1), (Item::Stick, 2)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Gate), 1), needs: &[(PLANKS, 2), (Item::Stick, 2)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ClayStairs), 4), needs: &[(CLAY_BRICKS, 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ClaySlab), 2), needs: &[(CLAY_BRICKS, 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ClayWall), 2), needs: &[(CLAY_BRICKS, 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneStairs), 4), needs: &[(STONE_BRICKS, 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneSlab), 2), needs: &[(STONE_BRICKS, 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::StoneWall), 2), needs: &[(STONE_BRICKS, 1)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Crate), 1), needs: &[(PLANKS, 4), (Item::Stick, 2)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Chest), 1), needs: &[(PLANKS, 6), (Item::Fiber, 4)] },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Rack), 1), needs: &[(Item::Stick, 4), (Item::Fiber, 2)] },

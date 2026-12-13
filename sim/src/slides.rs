@@ -238,7 +238,7 @@ impl World {
         Column {
             kind,
             under,
-            ground: 8 * under.y + if self.at(under) == Some(Block::Slab) { 4 } else { 8 },
+            ground: 8 * under.y + if self.at(under).is_some_and(Block::is_low_slab) { 4 } else { 8 },
             snow,
             built,
             room: self.room_for_snow(under),

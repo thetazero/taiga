@@ -220,7 +220,7 @@ impl Padded {
                 tops.push(torch.unwrap_or(top));
                 // What's over a slab is in the same cell.
                 let shades = |y: i32| Some(column[y as usize]).filter(|b| b.blocks_light());
-                let highest = (0..=top).rev().find_map(|y| Some(y - i32::from(shades(y)? == Block::Slab)));
+                let highest = (0..=top).rev().find_map(|y| Some(y - i32::from(shades(y)?.is_low_slab())));
                 shade.push(highest.unwrap_or(0));
             }
         }
@@ -322,9 +322,12 @@ impl Padded {
     }
 }
 
+/// See `FACES`.
+type Face = (IVec3, IVec3, IVec3, f32);
+
 /// Each face's outward direction, and the directions right and up across it as
 /// seen from outside, and how bright it is.
-pub const FACES: [(IVec3, IVec3, IVec3, f32); 6] = [
+pub const FACES: [Face; 6] = [
     (IVec3::Y, IVec3::X, IVec3::NEG_Z, 1.0),
     (IVec3::NEG_Y, IVec3::X, IVec3::Z, 0.5),
     (IVec3::X, IVec3::NEG_Z, IVec3::Y, 0.68),
@@ -404,7 +407,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_layers(mesh, blocks, origin, p, block);
     }
     if let Some(way) = block.stairs() {
-        return add_stairs(mesh, blocks, origin, p, way, buried);
+        return add_stairs(mesh, blocks, origin, p, block, way, buried);
     }
     if block.is_slab() {
         return add_slab(mesh, blocks, origin, p, block, buried);
@@ -806,7 +809,10 @@ fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     let (layer, snow) = (textures::layer(block, 0), textures::layer(Block::Snow, 0));
     let parts = shape::parts(block, origin + p, |to| blocks.get(p + to));
     for (i, Part { min, max, capped }) in parts.into_iter().enumerate() {
-        add_box(&mut mesh.solid, min, max, layer, light, |p| base + p);
+        for face in FACES {
+            let uv = if block.is_brick_wall() { in_cell([min, max], face) } else { from_corner([min, max], face) };
+            add_side(&mut mesh.solid, [min, max], face, layer, uv, light, |p| base + p);
+        }
         if capped && snowy {
             let (min, max) = (min.with_y(max.y), max + Vec3::Y * shape::CAP);
             // Each a bit more than the last, so that they don't flicker where they meet.
@@ -952,39 +958,50 @@ fn add_chest(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
 /// A box from corner to corner, put in the world by `place`.
 pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     for face in FACES {
-        add_side(out, min, max, face, layer, lit, &place);
+        add_side(out, [min, max], face, layer, from_corner([min, max], face), lit, &place);
     }
 }
 
-/// One of the faces of such a box.
+/// The pixels of a texture that are on a face of a box, across and down: from its corner.
+fn from_corner([min, max]: [Vec3; 2], (_, right, up, _): Face) -> [(u8, u8); 2] {
+    [right, up].map(|along| (0, (((max - min) * along.as_vec3()).length() * 16.0).round().clamp(1.0, 16.0) as u8))
+}
+
+/// Or those that would be there on a whole block, so that they go on from one part to the next, like rows of bricks.
+fn in_cell(corners: [Vec3; 2], (_, right, up, _): Face) -> [(u8, u8); 2] {
+    [right, -up].map(|along| {
+        let [a, b] = corners.map(|p| (((p - 0.5).dot(along.as_vec3()) + 0.5) * 16.0).round().clamp(0.0, 16.0) as u8);
+        (a.min(b), a.max(b))
+    })
+}
+
+/// One of the faces of such a box, with those pixels of its texture.
 fn add_side(
     out: &mut Vec<Vertex>,
-    min: Vec3,
-    max: Vec3,
-    (face, right, up, face_light): (IVec3, IVec3, IVec3, f32),
+    [min, max]: [Vec3; 2],
+    (face, right, up, face_light): Face,
     layer: u8,
+    [(left, width), (top, height)]: [(u8, u8); 2],
     lit: Lit,
     place: impl Fn(Vec3) -> Vec3,
 ) {
     let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
-    let pixels = |along: IVec3| ((half * along.as_vec3()).length() * 32.0).round().clamp(1.0, 16.0) as u8;
-    let (width, height) = (pixels(right), pixels(up));
     out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
         let pos = place(center + half * (face + right * r + up * u).as_vec3());
-        lit.times(face_light).vertex(pos, [if r > 0 { width } else { 0 }, if u < 0 { height } else { 0 }, layer])
+        lit.times(face_light).vertex(pos, [if r > 0 { width } else { left }, if u < 0 { height } else { top }, layer])
     }));
 }
 
 /// Stairs that go up some way, with snow on both steps if there's any.
-fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, way: IVec3, buried: u8) {
+fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, way: IVec3, buried: u8) {
     let base = (origin + p).as_vec3();
     // What's between the steps is lit from above or from in front, whichever is brighter.
     let brightness = |lit: &Lit| lit.shade * (lit.level.sky + lit.level.fire);
     let (above, in_front) = (plain_light(blocks, p + IVec3::Y), plain_light(blocks, p - way));
     let inside = if brightness(&above) >= brightness(&in_front) { above } else { in_front };
-    let (wood, snow) = (textures::layer(Block::Planks, 0), textures::layer(Block::Snow, 0));
+    let (built_of, snow) = (textures::layer(block, 0), textures::layer(Block::Snow, 0));
     let [lower, upper] = shape::stairs(way);
-    let mut boxes = vec![(lower.min, lower.max, wood), (upper.min, upper.max, wood)];
+    let mut boxes = vec![(lower.min, lower.max, built_of), (upper.min, upper.max, built_of)];
     if buried > 0 && blocks.get(p + IVec3::Y) == Block::Air {
         boxes.push((upper.min.with_y(1.0), upper.max + Vec3::Y * shape::CAP, snow));
     }
@@ -1005,16 +1022,17 @@ fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, way: IV
                 continue;
             }
             let lit = if at_edge && !front.blocks_light() { plain_light(blocks, p + out) } else { inside };
-            add_side(&mut mesh.solid, min, max, face, layer, lit, |p| base + p);
+            let uv = in_cell([min, max], face);
+            add_side(&mut mesh.solid, [min, max], face, layer, uv, lit, |p| base + p);
         }
     }
 }
 
-/// Half a block of planks, and the snow on it.
+/// Half a block, and the snow on it.
 fn add_slab(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, buried: u8) {
     let slab = shape::slab(block);
     // Where it's open.
-    let way = if block == Block::TopSlab { IVec3::NEG_Y } else { IVec3::Y };
+    let way = if block.is_top_slab() { IVec3::NEG_Y } else { IVec3::Y };
     let snow = Part { min: Vec3::Y * 0.5, max: Vec3::new(1.0, f32::from(buried) / 8.0, 1.0), capped: false };
     let snow = (snow.max.y > snow.min.y).then_some((snow, true));
     for (part, is_snow) in [(slab, false)].into_iter().chain(snow) {
@@ -1031,8 +1049,8 @@ fn add_slab(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
             let from_front = !front.blocks_light();
             let layer = match is_snow {
                 true => textures::layer(Block::Snow, out.y),
-                false => textures::running(Block::Planks, (origin + p).dot(right), -(origin + p).dot(up))
-                    .expect("planks run on from block to block"),
+                false => textures::running(block.whole(), (origin + p).dot(right), -(origin + p).dot(up))
+                    .unwrap_or_else(|| textures::layer(block, 0)),
             };
             mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
                 let lit = match from_front {

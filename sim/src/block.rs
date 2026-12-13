@@ -284,6 +284,53 @@ blocks! {
     Beehive1 = "beehive with a comb",
     Beehive2 = "beehive with 2 combs",
     Beehive3 = "beehive with 3 combs",
+    /// What's made of bricks, like that of planks. Walls are to bricks what fences are to planks.
+    ClayStairs = "clay brick stairs",
+    ClayStairsEast = "clay brick stairs up to the east",
+    ClayStairsSouth = "clay brick stairs up to the south",
+    ClayStairsWest = "clay brick stairs up to the west",
+    ClaySlab = "clay brick slab",
+    ClayTopSlab = "upper clay brick slab",
+    ClayWall = "clay brick wall",
+    StoneStairs = "stone brick stairs",
+    StoneStairsEast = "stone brick stairs up to the east",
+    StoneStairsSouth = "stone brick stairs up to the south",
+    StoneStairsWest = "stone brick stairs up to the west",
+    StoneSlab = "stone brick slab",
+    StoneTopSlab = "upper stone brick slab",
+    StoneWall = "stone brick wall",
+}
+
+/// What's built in several shapes of the same thing.
+struct Shapes {
+    whole: Block,
+    /// The first of them, which is also the item.
+    stairs: Block,
+    /// In the lower half of its cell, which is also the item, and in the upper half.
+    slabs: [Block; 2],
+    fence: Block,
+}
+
+const SHAPES: [Shapes; 3] = [
+    Shapes { whole: Block::Planks, stairs: Block::Stairs, slabs: [Block::Slab, Block::TopSlab], fence: Block::Fence },
+    Shapes {
+        whole: Block::ClayBricks,
+        stairs: Block::ClayStairs,
+        slabs: [Block::ClaySlab, Block::ClayTopSlab],
+        fence: Block::ClayWall,
+    },
+    Shapes {
+        whole: Block::StoneBricks,
+        stairs: Block::StoneStairs,
+        slabs: [Block::StoneSlab, Block::StoneTopSlab],
+        fence: Block::StoneWall,
+    },
+];
+
+impl Shapes {
+    fn way(&self, stairs: Block) -> Option<IVec3> {
+        WAYS.get((stairs as usize).checked_sub(self.stairs as usize)?).copied()
+    }
 }
 
 /// Logs: upright, along x and along z.
@@ -361,14 +408,14 @@ impl Block {
 
     /// Which way they go up, if it's stairs.
     pub fn stairs(self) -> Option<IVec3> {
-        let i = (self as usize).checked_sub(Block::Stairs as usize)?;
-        WAYS.get(i).copied()
+        SHAPES.iter().find_map(|shapes| shapes.way(self))
     }
 
-    /// Stairs that go up that way.
-    pub fn of_stairs(way: IVec3) -> Self {
+    /// The same stairs, going up that way. Anything else is as it is.
+    pub fn up_to(self, way: IVec3) -> Self {
+        let Some(shapes) = SHAPES.iter().find(|shapes| shapes.way(self).is_some()) else { return self };
         let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
-        Self::ALL[Block::Stairs as usize + i]
+        Self::ALL[shapes.stairs as usize + i]
     }
 
     pub fn is_stairs(self) -> bool {
@@ -376,12 +423,43 @@ impl Block {
     }
 
     pub fn is_slab(self) -> bool {
-        matches!(self, Block::Slab | Block::TopSlab)
+        self.is_low_slab() || self.is_top_slab()
+    }
+
+    /// Whether it's a slab in the lower half of its cell.
+    pub fn is_low_slab(self) -> bool {
+        matches!(self, Block::Slab | Block::ClaySlab | Block::StoneSlab)
+    }
+
+    /// Or in the upper half.
+    pub fn is_top_slab(self) -> bool {
+        matches!(self, Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab)
+    }
+
+    /// The slab that makes a whole block with this one. Anything else is as it is.
+    pub(crate) fn other_slab(self) -> Self {
+        let [low, top] = SHAPES.iter().map(|shapes| shapes.slabs).find(|s| s.contains(&self)).unwrap_or([self; 2]);
+        if self == low { top } else { low }
+    }
+
+    /// The whole block of what it's built of, like planks for stairs. Anything else is as it is.
+    pub fn whole(self) -> Self {
+        let is_of = |s: &&Shapes| s.way(self).is_some() || s.slabs.contains(&self) || s.fence == self;
+        SHAPES.iter().find(is_of).map_or(self, |shapes| shapes.whole)
+    }
+
+    /// What's carried of stairs and slabs, whichever way they are. Anything else is as it is.
+    pub(crate) fn as_carried(self) -> Self {
+        match SHAPES.iter().find(|s| s.way(self).is_some() || s.slabs.contains(&self)) {
+            Some(shapes) if self.is_stairs() => shapes.stairs,
+            Some(shapes) => shapes.slabs[0],
+            None => self,
+        }
     }
 
     /// Whether what's on it, like snow, is in the same cell, from halfway up: stairs and slabs in the lower half.
     pub fn has_step(self) -> bool {
-        self.is_stairs() || self == Block::Slab
+        self.is_stairs() || self.is_low_slab()
     }
 
     /// Whether what's put on it stands right on it, as its top is at the top of its cell.
@@ -491,7 +569,8 @@ impl Block {
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
             // Low enough to walk onto.
-            None if matches!(self, Block::Mound | Block::Stump | Block::Slab | Block::Mill | Block::Cast) => 0.5,
+            None if self.is_low_slab() => 0.5,
+            None if matches!(self, Block::Mound | Block::Stump | Block::Mill | Block::Cast) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
             None if self.is_low_ice() => self.height(),
@@ -577,7 +656,12 @@ impl Block {
 
     /// Whether it's a fence, or closed off like one.
     pub fn is_fence(self) -> bool {
-        matches!(self, Block::Fence | Block::Gate)
+        matches!(self, Block::Fence | Block::Gate) || self.is_brick_wall()
+    }
+
+    /// Whether it's like a fence, but of bricks.
+    pub fn is_brick_wall(self) -> bool {
+        matches!(self, Block::ClayWall | Block::StoneWall)
     }
 
     /// Whether it's part of a fence, even if it's open.
@@ -696,8 +780,9 @@ impl Block {
         !(self.is_opaque() || self.is_cut()) || self.is_snow()
     }
 
+    /// Whether it's made of bricks, in any shape.
     pub fn is_bricks(self) -> bool {
-        matches!(self, Block::ClayBricks | Block::StoneBricks)
+        matches!(self.whole(), Block::ClayBricks | Block::StoneBricks)
     }
 
     /// Whether it's a whole block that fences, doors and torches can be joined to, also if it's clear.
