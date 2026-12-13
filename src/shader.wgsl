@@ -65,6 +65,13 @@ struct Globals {
     // Doors that the wind has swung, two for each: their lower cell and how many cells high they are; then where their
     // hinges are, along x and z, and how far they're turned.
     doors: array<vec4f, 32>,
+    // How far each kind of snow and rain has fallen at each of four paces, as a part of the box it's in, as seen from the eye.
+    // In w, how far along splashes are.
+    fallen: array<vec4f, 20>,
+    // Which way each kind falls, in blocks per second, and how wide its box is.
+    falls: array<vec4f, 5>,
+    // Where `ground` starts along x and z.
+    ground_corner: vec4f,
     // Where `sheltered` starts, and from where up to where, from there, there's something in it.
     shelter_corner: vec4f,
     shelter_from: vec4f,
@@ -76,7 +83,8 @@ struct Globals {
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var texture_sampler: sampler;
-// How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1.
+// How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1. The second
+// and third are the average from the eye to there.
 @group(0) @binding(3) var weather: texture_2d<f32>;
 @group(0) @binding(4) var weather_sampler: sampler;
 // How much snow lies on open ground, 0 to 1, at four heights; then, in the second half, how thick ice is on water of
@@ -91,6 +99,8 @@ struct Globals {
 // How fast water goes along x and z in each column, how white it is, and the y of the topmost block of it, or 0, whose
 // highest bit is that of how white it is.
 @group(0) @binding(9) var flows: texture_2d<f32>;
+// What rain and snow land on around the eye, as in `Precipitation`.
+@group(0) @binding(10) var ground: texture_2d<f32>;
 // What's behind the water, and where the hand is.
 @group(1) @binding(0) var depths: Depths;
 
@@ -166,6 +176,12 @@ fn not_zero(x: f32) -> f32 {
     return select(min(x, -1e-4), max(x, 1e-4), x >= 0.0);
 }
 
+// How much the snow or rain in a block of air hides, on average from the eye to a place.
+fn thickness_to(from_eye: vec2f) -> f32 {
+    let there = weather_at(globals.eye.xz + from_eye);
+    return 0.009 * there.y + 0.14 * there.z;
+}
+
 // How much falling snow or rain hides of what's this far, 0 to 1.
 fn snow_veil(from_eye: vec3f) -> f32 {
     if globals.weather_corner.w == 0.0 {
@@ -173,28 +189,19 @@ fn snow_veil(from_eye: vec3f) -> f32 {
     }
     // Only under the clouds.
     let crosses = clamp((globals.aurora.z - globals.eye.y) / not_zero(from_eye.y), 0.0, 1.0);
-    let is_over = globals.eye.y > globals.aurora.z;
-    if is_over && from_eye.y >= 0.0 {
-        return 0.0;
+    if globals.eye.y > globals.aurora.z {
+        if from_eye.y >= 0.0 {
+            return 0.0;
+        }
+        let over = thickness_to(from_eye.xz * crosses) * crosses;
+        return 1.0 - exp(-max(thickness_to(from_eye.xz) - over, 0.0) * length(from_eye));
     }
-    let enters = select(0.0, crosses, is_over);
-    let leaves = select(select(1.0, crosses, from_eye.y > 0.0), 1.0, is_over);
-    let ray = from_eye * (leaves - enters);
-    var thickness = 0.0;
-    var start = 0.0;
-    // Finer up close.
-    for (var i = 1; i <= 10; i++) {
-        let end = f32(i * i) / 100.0;
-        let there = weather_at(globals.eye.xz + from_eye.xz * enters + ray.xz * (start + end) * 0.5);
-        thickness += (end - start) * (0.009 * there.y + 0.14 * there.z);
-        start = end;
-    }
-    var distance = length(ray);
-    if !is_over {
-        distance -= indoor_length(ray);
-    }
-    return 1.0 - exp(-thickness * distance);
+    let ray = from_eye * select(1.0, crosses, from_eye.y > 0.0);
+    return 1.0 - exp(-thickness_to(ray.xz) * (length(ray) - indoor_length(ray)));
 }
+
+// From here on, nothing of what's behind snow or rain is seen. `WeatherMap::hides` knows this too.
+const HIDDEN = 0.995;
 
 // Pale all around, but dark from outside of it.
 fn snow_color() -> vec3f {
@@ -434,6 +441,9 @@ fn clouds(from_eye: vec3f) -> vec4f {
 
 // The clouds, and the snow or rain under them, between the eye and something. `veil` is how much of it that hides.
 fn add_weather(color: vec3f, from_eye: vec3f, veil: f32) -> vec3f {
+    if veil > HIDDEN && globals.eye.y <= globals.aurora.z {
+        return snow_color();
+    }
     let clouds = clouds(from_eye);
     if globals.eye.y > globals.aurora.z {
         return mix(color, snow_color(), veil) * (1.0 - clouds.a) + clouds.rgb;
@@ -456,7 +466,11 @@ fn sky(direction: vec3f) -> vec3f {
         return haze(direction);
     }
     let seen = direction * CLOUDS_FAR;
-    return add_weather(clear_sky(direction), seen, snow_veil(seen));
+    let veil = snow_veil(seen);
+    if veil > HIDDEN && globals.eye.y <= globals.aurora.z {
+        return snow_color();
+    }
+    return add_weather(clear_sky(direction), seen, veil);
 }
 
 // The sky as rippling water mirrors it: clouds have no sharp edges in it, which would look like the water was torn.
@@ -849,8 +863,8 @@ fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32, veil: f32) -> vec3f {
         fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
         let lit = max(sky_level, globals.outdoors);
         let hazy = mix(color, haze(normalize(from_eye)), fog * lit);
-        // Falling snow hides what's far away.
-        return add_smoke(add_weather(hazy, from_eye, veil * lit), length(from_eye));
+        // Falling snow hides what's far away, also in the shade of trees.
+        return add_smoke(add_weather(hazy, from_eye, veil * min(lit * 2.0, 1.0)), length(from_eye));
     }
     return add_smoke(mix(color, haze(normalize(from_eye)), fog), length(from_eye));
 }
@@ -898,8 +912,7 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
         let pixel = floor(in.uv * 16.0) + 0.5;
         let cycles = 20.0 + floor(hash(pixel) * 40.0);
         let glow = sin(6.2831853 * (hash(pixel.yx + 9.0) + globals.ripples_and_leaves.x * cycles / 64.0));
-        let clouds = clouds(in.from_eye);
-        return add_smoke(color * (1.0 + 0.35 * glow) * (1.0 - clouds.a) + clouds.rgb, length(in.from_eye));
+        return add_smoke(add_weather(color * (1.0 + 0.35 * glow), in.from_eye, in.veil), length(in.from_eye));
     }
     // Squared because the light values were chosen by eye, not linear.
     let fire = fire_level(in.level.y, in.from_eye);
@@ -1319,12 +1332,106 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     return vec4f(add_fog(SMOKE * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
 }
 
+// The snow and rain in the air, see `Precipitation`.
+struct FallVertex {
+    @builtin(position) clip: vec4f,
+    @location(0) @interpolate(flat) color: vec4f,
+}
+
+const RAINS = 3u;
+const SPLASHES = 4u;
+// Half the width of a flake, in blocks; half that of a drop's streak, and its length; and how big splashes get.
+const FLAKE = 0.028;
+const DROP = vec2f(0.006, 0.7);
+const SPLASH = 0.025;
+
+// Three random numbers, 0 to 1.
+fn random(number: vec2u) -> vec3f {
+    var n = vec3u(number, 1u) * 1664525u + 1013904223u;
+    n.x += n.y * n.z;
+    n.y += n.z * n.x;
+    n.z += n.x * n.y;
+    n ^= n >> vec3u(16u);
+    n.x += n.y * n.z;
+    n.y += n.z * n.x;
+    n.z += n.x * n.y;
+    return vec3f(n >> vec3u(8u)) / 16777216.0;
+}
+
+// The y of the top of what rain and snow land on in the column of a place; whether drops splash there; how much firelight
+// there is; and the y over which it's open.
+fn ground_at(from_eye: vec3f) -> vec4f {
+    let cell = vec2i(floor(globals.eye.xz + from_eye.xz) - globals.ground_corner.xy);
+    let found = vec4u(round(textureLoad(ground, cell, 0) * 255.0));
+    let y = f32(found.x + (found.y & 1u) * 256u);
+    return vec4f(y + f32(found.z) / 255.0, f32(found.y >> 1u), f32(found.w) / 255.0, y + 1.0);
+}
+
+@vertex
+fn fall_vertex(@builtin(vertex_index) i: u32) -> FallVertex {
+    var out: FallVertex;
+    // Nowhere, if it's not seen.
+    out.clip = vec4f(0.0, 0.0, -1.0, 1.0);
+    let quad = i / 6u;
+    let kind = quad >> 16u;
+    let number = quad & 0xffffu;
+    let corner = array(vec2f(-1.0), vec2f(1.0, -1.0), vec2f(1.0), vec2f(-1.0), vec2f(1.0), vec2f(-1.0, 1.0))[i % 6u];
+
+    let fall = globals.falls[kind];
+    let fallen = globals.fallen[kind * 4u + (number & 3u)];
+    var seed = vec2u(quad, 0u);
+    var age = 0.0;
+    if kind == SPLASHES {
+        // Somewhere else each time.
+        let turns = fallen.w + random(seed).z;
+        age = fract(turns);
+        seed.y = 1u + u32(turns);
+    }
+    // Wherever the eye is, the box around it is full.
+    var p = (fract(random(seed) + fallen.xyz) - 0.5) * fall.w;
+    if kind < RAINS {
+        p.x += 0.3 * sin(globals.ripples_and_leaves.x * 6.2831853 / 64.0 * 15.0 + f32(number));
+    }
+    let under = ground_at(p);
+    if kind == SPLASHES {
+        p.y = under.x - globals.eye.y;
+    }
+    let is_open = select(globals.eye.y + p.y >= under.w, under.y > 0.0, kind == SPLASHES);
+    let middle = globals.view_proj * vec4f(p, 1.0);
+    // Those up close would be bars across the screen.
+    let nearest = select(select(2.0, 1.0, kind == SPLASHES), 0.4, kind < RAINS);
+    if !is_open || middle.w < nearest || globals.eye.y + p.y > globals.aurora.z {
+        return out;
+    }
+
+    let m = globals.view_proj;
+    // How much of the screen a block is, if it's one block away.
+    let scale = vec2f(length(vec3f(m[0].x, m[1].x, m[2].x)), length(vec3f(m[0].y, m[1].y, m[2].y)));
+    var rgb = vec3f(0.62, 0.68, 0.75);
+    var alpha = 1.0;
+    if kind < RAINS {
+        out.clip = middle + vec4f(corner * scale * FLAKE, 0.0, 0.0);
+        rgb = vec3f(0.82, 0.86, 0.92);
+    } else if kind == RAINS {
+        let along = normalize(fall.xyz);
+        let across = normalize(cross(along, p)) * DROP.x;
+        out.clip = m * vec4f(p + across * corner.x + along * DROP.y * (0.5 + 0.5 * corner.y), 1.0);
+        alpha = 0.4;
+    } else {
+        let size = SPLASH * (0.4 + 0.6 * age);
+        out.clip = middle + vec4f((corner + vec2f(0.0, 1.0)) * vec2f(1.0, 0.6) * scale * size, 0.0, 0.0);
+        alpha = 0.5 * (1.0 - age);
+    }
+    let fire = fire_level(under.z, p);
+    let light = SUNLIGHT * globals.daylight.rgb + fire * fire * select(SMOKE_FIRELIGHT, FIRELIGHT, kind < RAINS);
+    let veil = snow_veil(p);
+    out.color = vec4f(add_smoke(mix(rgb * light, snow_color(), veil), length(p)), alpha);
+    return out;
+}
+
 @fragment
-fn rain_fragment(in: BlockVertex) -> @location(0) vec4f {
-    let fire = fire_level(in.level.y, in.from_eye);
-    let level = vec2f(in.level.x * in.level.x, fire * fire);
-    let light = mix(darkness(length(in.from_eye)), SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
-    return vec4f(add_fog(vec3f(0.62, 0.68, 0.75) * light, in.from_eye, in.level.x, in.veil), in.alpha);
+fn fall_fragment(in: FallVertex) -> @location(0) vec4f {
+    return in.color;
 }
 
 struct FarVertex {
