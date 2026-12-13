@@ -336,15 +336,19 @@ impl Player {
         held
     }
 
-    /// Snow that falls where the player stands lifts them. So do stairs that became a corner there, or push them down
-    /// if they're upside down.
+    /// Whatever the player is inside of pushes them up, out onto it: snow that falls where they stand, or a block that
+    /// someone placed there. They stay where they are if there's no room right above that. Only stairs that became a
+    /// corner there push them down, if they're upside down.
     fn climb_out(&mut self, world: &World) {
-        let gives_way = |at: &IVec3| world.snow_at(*at).is_some() || world.steps(*at).is_some();
-        if !self.touched(world).iter().any(gives_way) {
-            return;
-        }
+        // What isn't loaded isn't known to be there.
+        let touched: Vec<_> = self.touched(world).into_iter().filter(|at| world.at(*at).is_some()).collect();
+        let Some(top) = touched.iter().map(|at| at.y + 1).max() else { return };
         let start = self.pos.y;
-        for i in (1..=16).chain((-4..=0).rev()) {
+        // In eighths of a block, as snow comes in those. Fences are higher than their cell.
+        let fence = touched.iter().any(|at| world.at(*at).is_some_and(Block::is_fence));
+        let up = ((top as f32 - start) * 8.0).ceil() as i32 + if fence { 4 } else { 0 };
+        let down = if touched.iter().any(|at| world.steps(*at).is_some()) { -4 } else { 1 };
+        for i in (1..=up.max(16)).chain((down..=0).rev()) {
             self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
             if !self.is_stuck(world) {
                 self.rise += self.pos.y - start;
@@ -383,6 +387,24 @@ impl Player {
     /// The cells with something solid in them that the player is inside of.
     fn touched(&self, world: &World) -> Vec<IVec3> {
         self.body().touched(world)
+    }
+
+    /// Whether their head is in a block that they aren't about to be pushed out of. Their own computer does that, and may
+    /// take a while to hear of the block.
+    pub(crate) fn is_smothered(&self, world: &World) -> bool {
+        if !self.is_head_in_block(world) {
+            return false;
+        }
+        let mut out = self.clone();
+        out.climb_out(world);
+        out.is_head_in_block(world)
+    }
+
+    /// Whether their eyes are inside of something solid.
+    fn is_head_in_block(&self, world: &World) -> bool {
+        let pos = self.pos + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched);
+        let eyes = Body { pos, width: 0.0, height: 0.0, ..self.body() };
+        eyes.touched(world).into_iter().any(|at| world.at(at).is_some())
     }
 
     /// Whether any part of the player is inside a solid block.

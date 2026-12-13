@@ -180,6 +180,8 @@ const _: fn(Sim) = |sim| {
         goes_on: _,
         hurt_by: _,
         steps: _,
+        uses: _,
+        told_uses: _,
         held: _,
         doing: _,
         falling: _,
@@ -197,8 +199,8 @@ const _: fn(Sim) = |sim| {
 
 /// All that's drawn of a chunk, shared with the server if that's in the same place.
 #[derive(Clone)]
-struct ChunkNews {
-    pos: ChunkPos,
+pub(crate) struct ChunkNews {
+    pub pos: ChunkPos,
     blocks: Arc<Chunk>,
     /// Whether it has the snow it should have.
     snowed: bool,
@@ -213,7 +215,7 @@ impl World {
         self.land.learn(&mut self.land_news);
     }
 
-    fn tell_chunk(&self, pos: ChunkPos) -> Option<ChunkNews> {
+    pub(crate) fn tell_chunk(&self, pos: ChunkPos) -> Option<ChunkNews> {
         Some(ChunkNews {
             pos,
             blocks: self.chunks.get(&pos)?.clone(),
@@ -224,7 +226,7 @@ impl World {
         })
     }
 
-    fn learn_chunk(&mut self, news: ChunkNews) {
+    pub(crate) fn learn_chunk(&mut self, news: ChunkNews) {
         let pos = news.pos;
         self.forget_chunk(pos);
         self.chunks.insert(pos, news.blocks);

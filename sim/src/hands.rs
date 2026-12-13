@@ -8,6 +8,7 @@ use crate::item::{ICE, Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
 use crate::metal::{Metal, Tool};
 use crate::noise::hash;
+use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::SledPart;
 use crate::sound::Material;
@@ -20,6 +21,9 @@ use std::f32::consts::PI;
 pub(crate) const REACH: f32 = 5.0;
 /// Seconds between blocks placed while the button is held.
 const PLACE_INTERVAL: f32 = 0.14;
+/// How far from where the server has them a client can say that its player uses something, in blocks: some more than they
+/// reach, as it's a bit ahead.
+const TOLD_REACH: f32 = 12.0;
 /// Seconds the button is held before more is taken out of a crate or off a rack, so that a click isn't.
 const TAKE_MORE: f32 = 0.4;
 /// Seconds between hits.
@@ -167,11 +171,53 @@ impl Hands {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Target {
     pub pos: IVec3,
     /// The cell in front of the face that's looked at.
     pub front: IVec3,
+}
+
+impl Block {
+    /// Whether something in hand is for this rather than to be placed: to cook or burn it, and so on. See `Sim::tend`.
+    fn is_tended_with(self, item: Item) -> bool {
+        let burns = self.fire() > 0.0;
+        match item {
+            TORCH if burns || self.torch().is_some_and(|t| t.lit) => true,
+            LIT_TORCH if self.torch().is_some_and(|t| !t.lit) => true,
+            _ if burns && (item.roasted().is_some() || item == Item::Flour) => true,
+            _ if self == Block::Mill => item.is_grain(),
+            _ => self.is_campfire() && item.fuel().is_some(),
+        }
+    }
+}
+
+/// What a player's client did with what's in hand: it places blocks right away, and then the server does the same.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Use {
+    target: Target,
+    /// Whether the button was only just pressed, rather than held.
+    pressed: bool,
+    /// Which way they looked.
+    yaw: f32,
+    pitch: f32,
+}
+
+impl Use {
+    /// The chunks that it may change something in: a bed is two blocks long.
+    pub(crate) fn chunks(&self) -> impl Iterator<Item = ChunkPos> {
+        let corners = [(-2, -2), (-2, 2), (2, -2), (2, 2)];
+        corners.into_iter().map(|(x, z)| ChunkPos::of_block(self.target.pos.x + x, self.target.pos.z + z))
+    }
+}
+
+/// The button that uses what's in hand, as a client knows it.
+#[derive(Default)]
+pub(crate) struct Button {
+    is_down: bool,
+    /// Whether it was pressed for something other than placing. Then nothing is placed for as long as it's held.
+    is_taken: bool,
+    until_next: f32,
 }
 
 /// Seconds to dig a block, by hand, which may be forever, and the tool that helps and how long it takes with one of stone.
@@ -514,12 +560,83 @@ impl Sim {
         self.hands.pressed_to_eat &= input.use_held && !pressed;
         self.hands.picking &= input.use_held && !pressed;
         self.hands.until_next_use -= TICK;
+        let uses = std::mem::take(&mut self.uses);
+        if !uses.is_empty() {
+            self.hands.until_next_use = PLACE_INTERVAL;
+            for (used, from) in uses {
+                self.use_as_told(used, from);
+            }
+            return;
+        }
         let again = input.use_held && self.hands.until_next_use <= 0.0 && !self.hands.pressed_to_eat;
         if pressed || again {
             self.hands.until_next_use = PLACE_INTERVAL;
             // Digging may have changed what's there.
             self.use_held(self.target(), pressed);
         }
+    }
+
+    /// Do something as if the player stood there and looked that way.
+    fn standing<T>(&mut self, from: Motion, used: &Use, what: impl FnOnce(&mut Self) -> T) -> T {
+        let (now, yaw, pitch) = (Motion::of(&self.player), self.player.yaw, self.player.pitch);
+        from.give(&mut self.player);
+        (self.player.yaw, self.player.pitch) = (used.yaw, used.pitch);
+        let done = what(self);
+        now.give(&mut self.player);
+        (self.player.yaw, self.player.pitch) = (yaw, pitch);
+        done
+    }
+
+    /// What's in hand was used from there, as the player's client says.
+    fn use_as_told(&mut self, used: Use, from: Motion) {
+        if !from.is_near(self.player.pos) || used.target.pos.as_vec3().distance(self.player.pos) > TOLD_REACH {
+            return;
+        }
+        self.standing(from, &used, |sim| {
+            let told = std::mem::take(&mut sim.told_uses);
+            sim.use_held(Some(used.target), used.pressed);
+            sim.told_uses = told;
+        });
+    }
+
+    /// For a client, after each step: whether the player places something now, and where.
+    pub(crate) fn places_now(&self, button: &mut Button, input: &Input) -> Option<Use> {
+        let pressed = input.use_held && !button.is_down;
+        button.is_down = input.use_held;
+        button.until_next -= TICK;
+        button.is_taken &= input.use_held && !pressed;
+        if !input.use_held || (!pressed && button.until_next > 0.0) {
+            return None;
+        }
+        button.until_next = PLACE_INTERVAL;
+        // A click that wakes them does nothing else.
+        button.is_taken |= self.sleep.is_some() || !self.is_up();
+        let to_place = self.to_place(pressed).filter(|_| !button.is_taken);
+        button.is_taken |= pressed && to_place.is_none() && self.can_use_something();
+        let (_, target) = to_place?;
+        Some(Use { target, pressed, yaw: self.player.yaw, pitch: self.player.pitch })
+    }
+
+    /// Whether the button would do something, even without anything in hand.
+    fn can_use_something(&self) -> bool {
+        self.target().is_some()
+            || self.line.is_some()
+            || self.animal_in_reach().is_some()
+            || self.sled_in_reach().is_some()
+            || self.boat_in_reach().is_some()
+    }
+
+    /// For a client: place what the server is about to.
+    pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) {
+        self.standing(from, used, |sim| {
+            let Some((block, _)) = sim.to_place(used.pressed) else { return };
+            // How it floats up is only known to the server.
+            let floats = |(p, _): (IVec3, Block)| sim.world.at(p).is_some_and(Block::is_water);
+            if Item::Block(block) == ICE && sim.placed_ice(used.target).is_some_and(floats) {
+                return;
+            }
+            sim.put(block, used.target);
+        });
     }
 
     /// Whether the player looks at a campfire that's out, with nothing in hand to light it with.
@@ -916,8 +1033,8 @@ impl Sim {
             }
         } else if let (TORCH | LIT_TORCH, Some(target)) = (item, target) {
             // Not a row of them.
-            if pressed {
-                self.place_torch(item, target);
+            if pressed && !self.told_uses {
+                self.place(item, target);
             }
         } else if let (Item::Sled, Some(target)) = (item, target) {
             if pressed {
@@ -929,8 +1046,9 @@ impl Sim {
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             // Or else it would be planted again right after it's pulled up.
-            if pressed || !(block.has_to_root() || self.hands.picking) {
-                self.place(block, target);
+            let places = pressed || !(block.has_to_root() || self.hands.picking);
+            if places && !self.told_uses {
+                self.place(item, target);
             }
         } else {
             return false;
@@ -971,34 +1089,43 @@ impl Sim {
         target
     }
 
-    fn place(&mut self, block: Block, target: Target) {
-        if block == Block::Snow1 {
-            return self.place_layer(self.place_at(target));
+    /// Place a block that's in hand, if there's room.
+    fn place(&mut self, item: Item, target: Target) {
+        let Item::Block(block) = item else { return };
+        let Some((pos, placed)) = self.put(block, target) else { return };
+        if block.is_sapling() {
+            self.world.plant(pos, block);
         }
-        if Item::Block(block) == ICE {
-            return self.place_ice(target);
+        if let Some((berry, _)) = block.bush() {
+            self.grow_crop(pos, Sown::Bush(berry));
+        }
+        if block == Block::Beehive {
+            self.put_beehive(pos);
+        }
+        if block == Block::Bed {
+            self.bed = self.world.bed_at(pos);
+        }
+        self.block_noise(Sound::Place, placed, pos);
+    }
+
+    /// All of that which a client does too, before it's told. Returns what was placed, and where.
+    fn put(&mut self, block: Block, target: Target) -> Option<(IVec3, Block)> {
+        match Item::Block(block) {
+            item @ (TORCH | LIT_TORCH) => return self.put_torch(item, target),
+            ICE => return self.put_ice(target),
+            _ if block == Block::Snow1 => return self.put_layer(self.place_at(target)),
+            _ => {}
         }
         let blocks = self.placed(block, target);
-        let Some(&(pos, placed)) = blocks.first() else { return };
-        if self.inventory.take(Item::Block(block), 1) {
-            for &(p, block) in &blocks {
-                self.world.set(p, block);
-                self.chill(p);
-            }
-            if block.is_sapling() {
-                self.world.plant(pos, block);
-            }
-            if let Some((berry, _)) = block.bush() {
-                self.grow_crop(pos, Sown::Bush(berry));
-            }
-            if block == Block::Beehive {
-                self.put_beehive(pos);
-            }
-            if block == Block::Bed {
-                self.bed = blocks.last().map(|b| b.0);
-            }
-            self.block_noise(Sound::Place, placed, pos);
+        let first = *blocks.first()?;
+        if !self.inventory.take(Item::Block(block), 1) {
+            return None;
         }
+        for (p, block) in blocks {
+            self.world.set(p, block);
+            self.chill(p);
+        }
+        Some(first)
     }
 
     /// Where ice would be put, and the block there would be: as much as there's room for, or as there is. In water, it
@@ -1019,13 +1146,13 @@ impl Sim {
         Some((p, Block::of_ice(has)))
     }
 
-    fn place_ice(&mut self, target: Target) {
-        let Some((p, block)) = self.placed_ice(target) else { return };
+    fn put_ice(&mut self, target: Target) -> Option<(IVec3, Block)> {
+        let (p, block) = self.placed_ice(target)?;
         let before = self.world.at(p).unwrap_or_default();
         let layers = block.ice_layers().unwrap_or(0);
         let added = layers - before.ice_layers().unwrap_or(0);
         if added == 0 || !self.inventory.take(ICE, added.into()) {
-            return;
+            return None;
         }
         if before.is_water() {
             self.world.float_ice(p, layers);
@@ -1035,7 +1162,7 @@ impl Sim {
                 self.chill(p);
             }
         }
-        self.block_noise(Sound::Place, block, p);
+        Some((p, block))
     }
 
     /// The blocks there would be if one is placed, if it can be.
@@ -1116,35 +1243,62 @@ impl Sim {
         bottom.map_or_else(Vec::new, |p| vec![(p, Block::Door), (p + IVec3::Y, Block::DoorTop)])
     }
 
-    /// What the player is about to place: the blocks that would hold, or have to be held.
-    pub fn placing(&self) -> Vec<(IVec3, Block)> {
-        let Some((target, at)) = self.target().and_then(|t| Some((t, self.world.at(t.pos)?))) else {
-            return Vec::new();
-        };
-        let picked = at.is_litter() || at.is_picked() || at.is_nest();
-        let in_sight = self.world.buried(target.pos) < 8;
-        // It's used instead.
-        if (at.toggled().is_some() || at.holds_things() || picked) && in_sight
-            || at == Block::Bellows
-            || at.bed().is_some()
-            || at.is_campfire()
-            || at.torch().is_some()
-            || at.combs().is_some()
-        {
-            return Vec::new();
+    /// Whether the button uses the block that's looked at, rather than what's in hand. See `use_held`.
+    fn is_used(&self, Target { pos, .. }: Target, pressed: bool) -> bool {
+        let Some(at) = self.world.at(pos) else { return false };
+        let picks = (pressed || self.hands.picking) && (at.is_litter() || at.is_picked());
+        let gives_eggs = at.eggs().is_some_and(|eggs| eggs > 0 || !pressed);
+        let is_for_hands = at.toggled().is_some() || at.holds_things() || at == Block::Chest || picks || gives_eggs;
+        if is_for_hands && self.world.buried(pos) < 8 {
+            return true;
         }
+        let covers = self.inventory.held() == Some(Item::Block(Block::Snow1));
+        if at == Block::Bellows || (at.bed().is_some() && !covers) || at.combs().is_some() {
+            return true;
+        }
+        let slots = self.inventory.slots();
+        self.hand_slots().into_iter().filter_map(|slot| slots[slot]).any(|(item, _)| at.is_tended_with(item))
+    }
+
+    /// What the button would place now, if there's room, and what it would be placed at. `pressed` is whether it was only
+    /// just pressed, rather than held. This has to be what `use_held` comes to, as a client goes by it.
+    fn to_place(&self, pressed: bool) -> Option<(Block, Target)> {
+        let target = self.target()?;
         let held = self.inventory.held();
-        let used = |item: Item| {
+        let is_for_animal = |i: usize| {
+            let likes = |item: Item| self.animals.all[i].kind.likes(item) || matches!(item, Item::Empty(_));
+            held.is_some_and(likes) || self.to_harness().is_some()
+        };
+        if self.line.is_some()
+            || self.animal_in_reach().is_some_and(is_for_animal)
+            || self.sled_in_reach().is_some()
+            || self.boat_in_reach().is_some()
+            || self.is_used(target, pressed)
+        {
+            return None;
+        }
+        let used = |item: &Item| {
             let eaten = item.food().is_some() || matches!(item, Item::Rotten | Item::Salt);
             eaten
                 || item.tool() == Some(Tool::Hoe)
+                || item.worn_in().is_some()
                 || matches!(item, Item::Sled | Item::Keel | Item::FishingRod)
                 || item.sows().is_some()
                 || matches!(item, Item::Block(_))
         };
-        let Some(Item::Block(block)) = held.filter(|&item| used(item)).or_else(|| self.inventory.off_hand()) else {
-            return Vec::new();
+        let peels = || self.hands.peeled || (pressed && self.world.bark_at(target.pos).is_some());
+        let item = match held.filter(used) {
+            Some(item) => item,
+            None => self.inventory.off_hand().filter(|_| !peels())?,
         };
+        let Item::Block(block) = item else { return None };
+        let goes_on = !(block.has_to_root() || self.hands.picking || matches!(item, TORCH | LIT_TORCH));
+        (pressed || goes_on).then_some((block, target))
+    }
+
+    /// What the player is about to place: the blocks that would hold, or have to be held.
+    pub fn placing(&self) -> Vec<(IVec3, Block)> {
+        let Some((block, target)) = self.to_place(true) else { return Vec::new() };
         if matches!(Item::Block(block), TORCH | LIT_TORCH) || block == Block::Snow1 {
             return Vec::new();
         }
@@ -1178,7 +1332,7 @@ impl Sim {
     }
 
     /// Add a layer of snow to what's there.
-    fn place_layer(&mut self, target: Target) {
+    fn put_layer(&mut self, target: Target) -> Option<(IVec3, Block)> {
         let around = [target.pos, target.front].into_iter().find(|&p| {
             let room = self.world.at(p).is_some_and(Block::stands_in_snow) && self.world.buried(p) < 8;
             let ground = p - IVec3::Y;
@@ -1186,13 +1340,13 @@ impl Sim {
             room && (on_step || self.world.at(ground).is_some_and(Block::is_solid) || self.world.buried(ground) == 8)
         });
         if let Some(p) = around {
-            if self.inventory.take(Item::Block(Block::Snow1), 1) {
-                self.world.bury(p, self.world.buried(p) + 1);
-                self.world.keep_changes(ChunkPos::of_block(p.x, p.z));
-                self.world.log_change(p, false);
-                self.block_noise(Sound::Place, Block::Snow1, p);
+            if !self.inventory.take(Item::Block(Block::Snow1), 1) {
+                return None;
             }
-            return;
+            self.world.bury(p, self.world.buried(p) + 1);
+            self.world.keep_changes(ChunkPos::of_block(p.x, p.z));
+            self.world.log_change(p, false);
+            return Some((p, Block::Snow1));
         }
         let on_snow = self.world.at(target.pos).is_some_and(Block::is_thin_snow);
         let pos = if on_snow { target.pos } else { target.front };
@@ -1207,15 +1361,16 @@ impl Sim {
                 let (layers, packed) = b.snow().expect("it's snow");
                 Block::of_snow(layers + 1, packed)
             }
-            _ => return,
+            _ => return None,
         };
         let is_stood_in = |p: &Player| p.overlaps(pos) && p.pos.y < pos.y as f32 + block.standing_height();
         let in_the_way = self.everyone().any(|p| is_stood_in(p.player));
-        if (0..HEIGHT).contains(&pos.y) && !in_the_way && self.inventory.take(Item::Block(Block::Snow1), 1) {
-            self.world.set(pos, block);
-            self.chill(pos);
-            self.block_noise(Sound::Place, block, pos);
+        if !(0..HEIGHT).contains(&pos.y) || in_the_way || !self.inventory.take(Item::Block(Block::Snow1), 1) {
+            return None;
         }
+        self.world.set(pos, block);
+        self.chill(pos);
+        Some((pos, block))
     }
 
     /// Open or close a door or gate, and those right above and below it.

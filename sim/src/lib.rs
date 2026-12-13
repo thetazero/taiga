@@ -240,6 +240,10 @@ pub struct Sim {
     steps: Vec<players::Step>,
     held: Input,
     doing: Input,
+    /// What was placed in those, and from where.
+    uses: Vec<(hands::Use, players::Motion)>,
+    /// Whether the player's client says what they place, so it's not for the server to find out.
+    told_uses: bool,
     /// How fast they fell before this tick.
     falling: f32,
     /// How often they were moved by anything but their own steps.
@@ -317,6 +321,8 @@ impl Sim {
             deaths: Vec::new(),
             treading: None,
             steps: Vec::new(),
+            uses: Vec::new(),
+            told_uses: false,
             held: Input::default(),
             doing: Input::default(),
             falling: 0.0,
@@ -340,7 +346,7 @@ impl Sim {
 
     /// Advance by one `TICK`, in which the player does this.
     pub fn tick(&mut self, input: &Input) {
-        self.steps = vec![players::Step { input: *input, went: None }];
+        self.steps = vec![players::Step { input: *input, went: None, used: None }];
         self.pass();
     }
 
@@ -442,7 +448,9 @@ impl Sim {
         self.heat.here.rained_on = if self.is_under_roof() { 0.0 } else { self.rain() };
         let smoke = self.heat.chokes(self.player.head());
         let burning = self.player.in_fire(&self.world);
-        if burning || smoke {
+        // Those in a bed or a boat are where that has them.
+        let smothered = self.walks() && self.player.is_smothered(&self.world);
+        if burning || smoke || smothered {
             self.since_hurt = 0.0;
         }
         // They last as long as they're of use.
@@ -462,7 +470,7 @@ impl Sim {
         self.death = if self.vitals.health <= 0.0 {
             Some(self.hurt_by)
         } else {
-            self.vitals.tick(self.warming(), burning, smoke, exertion)
+            self.vitals.tick(self.warming(), burning, smoke, smothered, exertion)
         };
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();

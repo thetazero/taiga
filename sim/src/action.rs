@@ -2,6 +2,7 @@
 //!
 //! Some of it, the client does to what it knows too, so that it shows at once: see `foresee`.
 
+use crate::hands::Use;
 use crate::players::{Motion, Step};
 use crate::{CHEST_FROM, CHEST_SLOTS, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
 use glam::IVec2;
@@ -15,6 +16,8 @@ pub enum Action {
         /// Where that took the player, as their client has it, and the `Sim::moves` that it knew of.
         went: Motion,
         moves: u64,
+        /// What they placed then, if anything.
+        used: Option<Use>,
     },
     /// Turn the head, in radians.
     Look {
@@ -133,7 +136,9 @@ impl Sim {
             Action::Respawn => {}
             Action::CarryOn => self.carry_on(),
             // For the next tick.
-            Action::Step { input, went, moves } => self.steps.push(Step { input, went: Some((went, moves)) }),
+            Action::Step { input, went, moves, used } => {
+                self.steps.push(Step { input, went: Some((went, moves)), used });
+            }
             _ => self.foresee(action),
         }
     }

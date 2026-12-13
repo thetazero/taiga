@@ -56,28 +56,34 @@ impl Kind {
 }
 
 impl Sim {
-    /// Tie the sled that the player pulls to the deer that's looked at, or take its rope back, unless they have something
-    /// for it to eat, or to milk it into. Returns whether that's what they'd do here.
-    pub(crate) fn harness(&mut self, pressed: bool) -> bool {
+    /// The deer that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
+    /// it's the former.
+    pub(crate) fn to_harness(&self) -> Option<(usize, usize, bool)> {
         let is_ready = |a: &Animal| a.kind == Kind::Deer && a.life.tame && !a.is_young();
-        let Some(i) = self.animal_in_reach().filter(|&i| is_ready(&self.animals.all[i])) else { return false };
+        let i = self.animal_in_reach().filter(|&i| is_ready(&self.animals.all[i]))?;
         let rope = Some(Puller::Player(self.id));
         let id = self.animals.all[i].life.id;
         let pulls = self.sleds.iter().position(|s| s.pulled == Some(Puller::Animal(id)));
         let held = self.sleds.iter().position(|s| s.pulled == rope);
         let tends = self.inventory.held().is_some_and(|item| Kind::Deer.likes(item) || matches!(item, Item::Empty(_)));
-        let (sled, ties) = match (pulls, held) {
-            (None, Some(sled)) => (sled, true),
-            (Some(sled), _) if !tends => (sled, false),
-            _ => return false,
-        };
+        match (pulls, held) {
+            (None, Some(sled)) => Some((i, sled, true)),
+            (Some(sled), _) if !tends => Some((i, sled, false)),
+            _ => None,
+        }
+    }
+
+    /// Tie the sled that the player pulls to the deer that's looked at, or take its rope back, unless they have something
+    /// for it to eat, or to milk it into. Returns whether that's what they'd do here.
+    pub(crate) fn harness(&mut self, pressed: bool) -> bool {
+        let Some((i, sled, ties)) = self.to_harness() else { return false };
         if pressed {
             self.let_go();
             self.sleds[sled].pulled = if ties {
                 let Animals { all, ecology, .. } = &mut self.animals;
                 Some(Puller::Animal(ecology.name(&mut all[i].life)))
             } else {
-                rope
+                Some(Puller::Player(self.id))
             };
             self.hands.swing = Some(0.0);
         }
