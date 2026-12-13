@@ -30,7 +30,7 @@ const LOOK_STEPS: u32 = 10;
 /// And between looking at what rivers do farther off.
 const COURSE_STEPS: u32 = 20;
 /// And between looking at it from afar.
-const SURVEY_STEPS: u32 = 200;
+const SURVEY_STEPS: u32 = 60;
 /// How many blocks of water a second a part is: what a small spring gives.
 pub const PART: f32 = 0.5;
 /// How fast it speeds up, in blocks per second squared, and what holds it back: the more, the shallower it is.

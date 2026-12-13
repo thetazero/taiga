@@ -680,21 +680,21 @@ impl Renderer {
     }
 
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
-    pub fn prepare_map(&mut self, player: Vec3, time: f64) {
-        let map = map::Map::new(player, glam::Vec2::ZERO);
-        self.draw_land(map.seen(&hud::Layout::new(self.size)), time, false);
+    pub fn prepare_map(&mut self, sim: &Sim) {
+        let map = map::Map::new(sim.player.pos, glam::Vec2::ZERO);
+        self.draw_land(map.seen(&hud::Layout::new(self.size)), sim, false);
     }
 
-    fn draw_land(&mut self, seen: map::Seen, time: f64, is_open: bool) {
-        if let Some(pixels) = self.cartographer.update(seen, time, is_open) {
+    fn draw_land(&mut self, seen: map::Seen, sim: &Sim, is_open: bool) {
+        if let Some(pixels) = self.cartographer.update(seen, sim, is_open) {
             write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
         }
     }
 
     /// Draw the land that the open map shows, unless that's done already. Doesn't block. Returns whether it's all there.
-    pub fn update_map(&mut self, map: &mut map::Map, time: f64) -> bool {
+    pub fn update_map(&mut self, map: &mut map::Map, sim: &Sim) -> bool {
         let seen = map.seen(&hud::Layout::new(self.size));
-        self.draw_land(seen, time, true);
+        self.draw_land(seen, sim, true);
         map.drawn = self.cartographer.drawn();
         self.cartographer.is_settled()
     }

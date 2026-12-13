@@ -140,7 +140,7 @@ pub fn run(options: &Options) {
             let questions = renderer.ask(&client);
             client.ask(questions);
         }
-        renderer.prepare_map(client.player.pos, client.time);
+        renderer.prepare_map(&client);
         took.update = at.elapsed();
 
         let at = Instant::now();

@@ -853,7 +853,7 @@ pub fn take(options: &mut Options) {
             map.edit(i);
         }
         map.bed = sim.bed();
-        while !viewer.renderer.update_map(map, sim.time) {
+        while !viewer.renderer.update_map(map, &viewer.seen) {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
