@@ -1092,8 +1092,12 @@ mod tests {
                 }
                 while self.server.pass(std::time::Duration::from_secs_f64(self.now)) {}
                 for friend in &mut self.all {
-                    for news in friend.told.try_iter() {
+                    for mut news in friend.told.try_iter() {
                         let after = friend.to_client.back().map_or(0.0, |n| n.0);
+                        if friend.id != HERE {
+                            // As over the network.
+                            news = rmp_serde::from_slice(&rmp_serde::to_vec(&news).unwrap()).unwrap();
+                        }
                         friend.to_client.push_back((friend.arrives(self.now, after), news));
                     }
                     while friend.to_client.front().is_some_and(|n| n.0 <= self.now) {
@@ -1233,6 +1237,52 @@ mod tests {
         let seen = party.all[1].client.others().next().unwrap().player.pos;
         assert!(seen.distance(party.all[1].client.player.pos) < 20.0);
         assert!(party.all.iter().all(|f| f.client.world.chunk(ChunkPos::containing(f.client.player.pos)).is_some()));
+    }
+
+    /// Two sleep, or only the one whose world it is, until one of them has nothing left to eat.
+    fn wake_up_hungry(hungry: u64, friend_sleeps: bool) {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        while !sim.is_night() {
+            sim.time += 60.0;
+        }
+        let mut party = Party::new(sim);
+        party.join(1, 0.05, 0.0);
+        party.put(1, party.pos(0) + Vec3::X * 4.0);
+        party.play(1.0);
+        for id in 0..=u64::from(friend_sleeps) {
+            party.server.sim.as_player(PlayerId(id), |sim| {
+                let foot = sim.player.pos.floor().as_ivec3() + IVec3::Z * 2;
+                for (p, is_head) in [(foot, false), (foot + IVec3::Z, true)] {
+                    sim.world.set(p, Block::of_bed(is_head, IVec3::Z));
+                }
+                sim.go_to_sleep(foot);
+            });
+        }
+        party.play(2.0);
+        let asleep = |party: &Party| [0, 1].map(|id| party.server.sim.someone(PlayerId(id)).unwrap().sleep.is_some());
+        assert_eq!(asleep(&party), [true, friend_sleeps]);
+        party.server.sim.as_player(PlayerId(hungry), |sim| sim.vitals.food = 0.0);
+        party.play(0.5);
+        // Only they wake up.
+        assert!(party.server.sim.is_night());
+        assert_eq!(asleep(&party), [hungry != 0, friend_sleeps && hungry != 1]);
+
+        let at = |party: &Party| [0, 1].map(|i| [party.pos(i as u64), party.all[i].client.player.pos]);
+        let from = at(&party);
+        party.all.iter_mut().for_each(|friend| friend.input = WALK);
+        party.play(1.5);
+        for (id, (from, to)) in from.into_iter().zip(at(&party)).enumerate() {
+            let moved = [0, 1].map(|i| from[i].distance(to[i]));
+            assert!(moved.iter().all(|&by| by > 2.0), "{id} moved {moved:?} after {hungry} woke up hungry");
+        }
+    }
+
+    #[test]
+    fn everyone_can_move_after_one_wakes_up_hungry_at_night() {
+        wake_up_hungry(0, true);
+        wake_up_hungry(1, true);
+        wake_up_hungry(0, false);
     }
 
     #[test]
