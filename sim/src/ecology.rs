@@ -858,6 +858,7 @@ impl Ecology {
         // Those near a player are seen to die.
         self.roamers.retain(|r| r.near.is_some() || !r.is_done());
         self.breed(time);
+        crate::milk::make(&mut self.roamers, DAYS);
         self.hatch(time);
         self.wander(time, hunted);
         self.migrate(players, time);
@@ -1066,7 +1067,7 @@ impl Ecology {
                     }
                     continue;
                 }
-                let life = Life { age: 0.0, id: 0, mother: r.life.id, tame: r.life.tame };
+                let life = Life { age: 0.0, id: 0, mother: r.life.id, tame: r.life.tame, milk: 0.0 };
                 born.push(Roamer { food: 0.6, health: life.health(r.kind), life, near: None, ..r.clone() });
             }
         }
@@ -1083,7 +1084,7 @@ impl Ecology {
                 nest.eggs.retain(|laid| time - laid < SPOILS);
                 continue;
             };
-            let (kind, life) = (nest.kind, Life { age: 0.0, id: 0, mother: nest.mother, tame: false });
+            let (kind, life) = (nest.kind, Life { age: 0.0, id: 0, mother: nest.mother, tame: false, milk: 0.0 });
             for _ in nest.eggs.extract_if(.., |laid| time - *laid >= HATCHES) {
                 let health = life.health(kind);
                 self.roamers.push(Roamer { kind, pos, food: 0.6, health, hibernating: false, life, near: None });

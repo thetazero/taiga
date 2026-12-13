@@ -9,7 +9,7 @@ use taiga_sim::{Animal, Block, Crowd, DAY, Input, Item, Sim};
 
 /// Noon, once the snow is gone.
 const THAWED: f64 = 21.5 * DAY;
-const MOTHER: Life = Life { age: 40.0, id: 900_000, mother: 0, tame: false };
+const MOTHER: Life = Life { age: 40.0, id: 900_000, mother: 0, tame: false, milk: 0.0 };
 
 fn wait(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {

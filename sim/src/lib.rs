@@ -48,6 +48,7 @@ mod load;
 pub mod lodges;
 pub mod made;
 mod metal;
+mod milk;
 mod mountains;
 mod nearby;
 pub mod nests;
@@ -110,6 +111,7 @@ pub use item::{
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
+pub use milk::Vessel;
 pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;

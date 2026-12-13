@@ -4,6 +4,7 @@
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to.
 //! - It doesn't know where to shelter from the cold: see `cold`.
 //! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter.
+//! - A deer that's fed gives milk while it has young: see `milk`.
 //! - Nothing but walls and fences keeps it from walking off, and predators out.
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.

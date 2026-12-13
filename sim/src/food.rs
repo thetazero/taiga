@@ -4,6 +4,7 @@
 
 use crate::boats::BoatPart;
 use crate::hash::HashMap;
+use crate::milk::Vessel;
 use crate::sleds::SledPart;
 use crate::{Berry, Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Sim, TORCH, Weather, World};
 use glam::{IVec3, Vec3};
@@ -43,7 +44,7 @@ impl Item {
     /// How long it keeps where it's warm, in seconds, if it's food.
     pub fn keeps(self) -> Option<f32> {
         let days = match self {
-            Item::Meat(_, Cure::Raw) | Item::Mushroom | Item::Dough => 1.0,
+            Item::Meat(_, Cure::Raw) | Item::Mushroom | Item::Dough | Item::Milk(_) => 1.0,
             // As sour as they are, they keep for long.
             Item::Berries(Berry::Lingonberry) => 6.0,
             Item::Turnip => 10.0,
@@ -57,16 +58,16 @@ impl Item {
             // Longer than a year.
             Item::DriedGrain | Item::Flatbread | Item::Honey => 30.0,
             // Longer than a winter.
-            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom | Item::Sauerkraut => 15.0,
+            Item::Meat(_, Cure::Salted) | Item::SaltedMushroom | Item::Sauerkraut | Item::Cheese => 15.0,
             _ => return None,
         };
         Some(days * DAY as f32)
     }
 
-    /// Whether it can be hung on a rack: food that isn't flour, dough, honey or sauerkraut, and hides, which don't go bad. Crates hold anything.
+    /// Whether it can be hung on a rack: food that isn't flour, dough, honey, milk or sauerkraut, and hides, which don't go bad. Crates hold anything.
     pub fn can_hang(self) -> bool {
-        let is_food =
-            self.keeps().is_some() && !matches!(self, Item::Flour | Item::Dough | Item::Honey | Item::Sauerkraut);
+        let is_loose = matches!(self, Item::Flour | Item::Dough | Item::Honey | Item::Milk(_) | Item::Sauerkraut);
+        let is_food = self.keeps().is_some() && !is_loose;
         is_food || matches!(self, Item::Hide | Item::Rawhide | Item::Leather)
     }
 
@@ -92,12 +93,14 @@ impl Item {
         }
     }
 
-    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, and clay, stone and gravel are to build with.
+    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, milk curdles, and clay, pots, stone and gravel are to build with.
     pub(crate) fn roasted(self) -> Option<Self> {
         match self {
             Item::Dough => Some(Item::Flatbread),
             Item::Egg => Some(Item::RoastEgg),
             Item::Turnip => Some(Item::RoastTurnip),
+            Item::Milk(_) => Some(Item::Cheese),
+            Item::UnfiredPot => Some(Item::Empty(Vessel::Pot)),
             Item::Block(Block::Clay) => Some(Item::Block(Block::ClayBricks)),
             Item::Block(Block::Stone) => Some(Item::Block(Block::StoneBricks)),
             Item::Block(Block::Gravel) => Some(Item::Block(Block::Glass)),
@@ -588,7 +591,7 @@ impl Sim {
         let (item, worn) = (stored.item, stored.take_wear());
         self.put_stored(holder, stored);
         for batch in taken {
-            let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { Item::Rotten } else { item };
+            let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { item.gone_bad() } else { item };
             if !self.inventory.pick_up(becomes, batch, worn) {
                 self.drop_worn(item, batch, worn, self.player.pos + Vec3::Y * 0.5);
             }

@@ -79,7 +79,8 @@ impl Sim {
             let item = Item::named(name)?;
             Some((Batch { rot, count: count.parse().ok().filter(|&n| n > 0)? }, item))
         };
-        let saved = |age, id: f32, mother: f32| super::Life { age, id: id as u32, mother: mother as u32, tame: false };
+        let saved =
+            |age, id: f32, mother: f32| super::Life { age, id: id as u32, mother: mother as u32, ..Default::default() };
         match kind {
             "time" => self.time = rest.parse().ok()?,
             "player" => {
