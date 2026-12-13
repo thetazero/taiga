@@ -165,7 +165,7 @@ const _: fn(World) = |world| {
 };
 
 /// Somewhere that a block was changed.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Change {
     pub at: IVec3,
     /// Whether that also changes the light around it.
@@ -500,6 +500,11 @@ impl World {
     /// Everywhere that a loaded block was changed, oldest first. Only ever grows.
     pub fn log(&self) -> &[Change] {
         &self.log
+    }
+
+    /// Take back what was logged since it was this long, before anyone saw that.
+    pub(crate) fn unlog(&mut self, from: usize) -> Vec<Change> {
+        self.log.split_off(from)
     }
 
     pub(crate) fn log_change(&mut self, at: IVec3, relit: bool) {

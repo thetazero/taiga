@@ -7,6 +7,7 @@
 
 use crate::body::GAP;
 use crate::chunk::HEIGHT;
+use crate::hands::Use;
 use crate::heat::Here;
 use crate::player::Input;
 use crate::sleds::Puller;
@@ -20,6 +21,9 @@ pub struct PlayerId(pub u64);
 
 /// Who's in a world that nobody has joined yet, as in tests and pictures. They aren't kept once someone does.
 pub const UNNAMED: PlayerId = PlayerId(0);
+
+/// How far from where they are now a player can have been earlier in the same tick, or their client can have them, in blocks.
+const AHEAD: f32 = 8.0;
 
 /// Where a player got to, and how they move.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -45,12 +49,21 @@ impl Motion {
     }
 }
 
+impl Motion {
+    /// Whether that's somewhere a client may have its player, who was last known to be here.
+    pub(crate) fn is_near(&self, pos: Vec3) -> bool {
+        self.pos.distance(pos) < AHEAD
+    }
+}
+
 /// What a player did for a tick.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Step {
     pub input: Input,
     /// Where they got to by that, if it's known, and the `moves` that they knew of then.
     pub went: Option<(Motion, u64)>,
+    /// What they placed then, if their client says that.
+    pub used: Option<Use>,
 }
 
 macro_rules! own {
@@ -100,6 +113,10 @@ own! {
     deaths: Vec<IVec2> = Vec::new(),
     treading: Option<IVec3> = None,
     steps: Vec<Step> = Vec::new(),
+    /// What of those was placed, and from where.
+    uses: Vec<(Use, Motion)> = Vec::new(),
+    /// Whether their client says what they place, so it's not for the server to find out.
+    told_uses: bool = false,
     held: Input = Input::default(),
     doing: Input = Input::default(),
     falling: f32 = 0.0,
@@ -406,6 +423,10 @@ impl Sim {
         let mut fell = 0.0_f32;
         self.player.load = self.inventory.load();
         let steps = std::mem::take(&mut self.steps);
+        if let Some(last) = steps.last() {
+            self.told_uses = last.went.is_some();
+        }
+        self.uses = steps.iter().filter_map(|step| Some((step.used?, step.went?.0))).collect();
         if self.walks() {
             for step in steps {
                 match step.went.filter(|w| w.1 == self.moves && w.0.pos.is_finite()) {

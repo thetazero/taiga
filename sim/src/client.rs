@@ -1,10 +1,13 @@
 //! The client's side: what it knows of a world, and what it tells the server that runs it. What's drawn and heard goes by
 //! this.
 
+use crate::hands::{Button, Use};
 use crate::hash::HashMap;
-use crate::news::{Answer, News, Question};
+use crate::news::{Answer, ChunkNews, News, Question};
 use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
+use crate::torches::Placed;
+use crate::world::Change;
 use crate::{Action, Chest, Input, Inventory, Player, PlayerId, Sim, TICK, Waypoint};
 use glam::{IVec2, IVec3, Vec3};
 use std::collections::VecDeque;
@@ -26,7 +29,7 @@ const MAX_AHEAD_FAR: usize = 300;
 ///
 /// What the player does to what's their own shows right away, as the server will do the same. News that comes before it
 /// has heard of that has it done over again. But where their steps take them is for this side to say, unless something else
-/// moved them too.
+/// moved them too. And where they place blocks, unless the server finds that it can't be: then those are gone again.
 pub struct Seen {
     sim: Sim,
     /// What the server hasn't done yet, as far as known, and the number of each.
@@ -35,6 +38,9 @@ pub struct Seen {
     actions: u64,
     /// What `unheard` was done to.
     own: Option<Own>,
+    button: Button,
+    /// Where the world is changed by what's `unheard`.
+    ahead: Vec<Change>,
     /// Where the player really is, and was a tick ago, while they're somewhere else to be drawn: see `show`. Adding to that
     /// and taking it off again would round, which could put them over an edge that they're right at.
     real: Option<(Vec3, Vec3)>,
@@ -48,6 +54,9 @@ struct Own {
     chests: HashMap<IVec3, Chest>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
+    torches: HashMap<IVec3, Placed>,
+    /// The chunks that something was placed in.
+    chunks: Vec<ChunkNews>,
 }
 
 impl Own {
@@ -59,14 +68,27 @@ impl Own {
             chests: sim.chests.clone(),
             waypoints: sim.waypoints.clone(),
             deaths: sim.deaths.clone(),
+            torches: sim.torches.clone(),
+            chunks: Vec::new(),
         }
     }
 
     fn put_back(self, sim: &mut Sim) {
-        let Self { player, inventory, open_chest, chests, waypoints, deaths } = self;
+        let Self { player, inventory, open_chest, chests, waypoints, deaths, torches, chunks } = self;
         (sim.player, sim.inventory) = (player, inventory);
         (sim.open_chest, sim.chests) = (open_chest, chests);
-        (sim.waypoints, sim.deaths) = (waypoints, deaths);
+        (sim.waypoints, sim.deaths, sim.torches) = (waypoints, deaths, torches);
+        chunks.into_iter().for_each(|chunk| sim.world.learn_chunk(chunk));
+    }
+
+    /// Place something here already.
+    fn place(&mut self, sim: &mut Sim, used: &Use, from: Motion) {
+        for pos in used.chunks() {
+            if !self.chunks.iter().any(|chunk| chunk.pos == pos) {
+                self.chunks.extend(sim.world.tell_chunk(pos));
+            }
+        }
+        sim.place_ahead(used, from);
     }
 }
 
@@ -80,7 +102,15 @@ impl Deref for Seen {
 
 impl Seen {
     pub fn new(seed: u32, load_radius: i32) -> Self {
-        Self { sim: Sim::unknown(seed, load_radius), unheard: VecDeque::new(), actions: 0, own: None, real: None }
+        Self {
+            sim: Sim::unknown(seed, load_radius),
+            unheard: VecDeque::new(),
+            actions: 0,
+            own: None,
+            button: Button::default(),
+            ahead: Vec::new(),
+            real: None,
+        }
     }
 
     pub fn learn(&mut self, news: News) {
@@ -94,14 +124,26 @@ impl Seen {
         }
         news.learn(&mut self.sim);
         let stays = self.sim.moves == before.0 && self.sim.walks();
+        let logged = self.sim.world.log().len();
         if !self.unheard.is_empty() {
-            self.own = Some(Own::of(&self.sim));
+            let mut own = Own::of(&self.sim);
             for (_, action) in &self.unheard {
                 if !(stays && matches!(action, Action::Step { .. })) {
                     self.sim.foresee(action);
                 }
+                if let Action::Step { went, used: Some(used), .. } = action {
+                    own.place(&mut self.sim, used, *went);
+                }
             }
+            self.own = Some(own);
         }
+        // Only what's different from before has to be drawn anew: also what the server didn't do.
+        let ahead = self.sim.world.unlog(logged);
+        let new = ahead.iter().filter(|change| !self.ahead.contains(change));
+        for change in new.chain(self.ahead.iter().filter(|change| !ahead.contains(change))) {
+            self.sim.world.log_change(change.at, change.relit);
+        }
+        self.ahead = ahead;
         if stays {
             before.1.give(&mut self.sim.player);
             self.sim.player.previous_pos = before.2;
@@ -111,12 +153,16 @@ impl Seen {
     /// Do as much of this as can be foreseen, until the server does it. Returns what to tell that.
     fn act(&mut self, mut action: Action) -> Action {
         self.put_back();
-        if self.own.is_none() {
-            self.own = Some(Own::of(&self.sim));
-        }
+        let own = self.own.get_or_insert_with(|| Own::of(&self.sim));
         self.sim.foresee(&action);
-        if let Action::Step { went, moves, .. } = &mut action {
+        if let Action::Step { input, went, moves, used } = &mut action {
             (*went, *moves) = (Motion::of(&self.sim.player), self.sim.moves);
+            *used = self.sim.places_now(&mut self.button, input);
+            if let Some(used) = used {
+                let logged = self.sim.world.log().len();
+                own.place(&mut self.sim, used, *went);
+                self.ahead.extend_from_slice(&self.sim.world.log()[logged..]);
+            }
         }
         self.actions += 1;
         self.unheard.push_back((self.actions, action.clone()));
@@ -125,7 +171,7 @@ impl Seen {
 
     /// The next step that the player takes. `act` finds out where that goes.
     fn step(&self, input: Input) -> Action {
-        Action::Step { input, went: Motion::of(&self.sim.player), moves: self.sim.moves }
+        Action::Step { input, went: Motion::of(&self.sim.player), moves: self.sim.moves, used: None }
     }
 
     fn steps_ahead(&self) -> usize {
@@ -1330,6 +1376,200 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Someone in single player, or who joined with a connection that takes this long, with 64 planks in hand. Returns who
+    /// it is in `all`.
+    fn builder(delay: Option<f64>) -> (Party, usize) {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        // Blocks stay where the tests put them.
+        sim.collapses = false;
+        let mut party = Party::new(sim);
+        let who = delay.map_or(0, |delay| {
+            party.join(1, delay, delay / 5.0);
+            // Not where the other one stands.
+            party.put(1, party.pos(0) + Vec3::X * 6.0);
+            1
+        });
+        let id = PlayerId(party.all[who].id);
+        party.server.sim.as_player(id, |sim| sim.inventory.add(Item::Block(Block::Planks), 64));
+        party.play(1.0 + 4.0 * delay.unwrap_or(0.0));
+        (party, who)
+    }
+
+    const CONNECTIONS: [Option<f64>; 5] = [None, Some(0.0), Some(0.05), Some(0.15), Some(0.4)];
+
+    fn planks(sim: &Sim) -> u32 {
+        sim.inventory.count(Item::Block(Block::Planks))
+    }
+
+    #[test]
+    fn what_someone_places_is_there_at_once() {
+        for delay in CONNECTIONS {
+            let (mut party, who) = builder(delay);
+            let late = delay.unwrap_or(0.0);
+            party.all[who].client.act(Action::Look { right: 0.0, up: -0.9 });
+            party.play(0.5);
+            let client = &party.all[who].client;
+            let [(at, _)] = client.placing()[..] else { panic!("there's room for one") };
+            let logged = client.world.log().len();
+            party.all[who].input = Input { use_held: true, ..Input::default() };
+            // Two frames, as a step may not be due in the first.
+            party.play(2.0 / 60.0);
+            party.all[who].input = Input::default();
+            let client = &party.all[who].client;
+            assert_eq!((client.world.at(at), planks(client)), (Some(Block::Planks), 63), "{delay:?}");
+            assert!(client.world.log()[logged..].iter().any(|change| change.at == at), "it's drawn");
+            if late > 0.0 {
+                assert_ne!(party.server.sim.world.at(at), Some(Block::Planks), "{delay:?}: it isn't known yet");
+            }
+            // And it stays.
+            for _ in 0..(60.0 * (0.5 + 4.0 * late)) as u32 {
+                party.play(1.0 / 60.0);
+                let client = &party.all[who].client;
+                assert_eq!((client.world.at(at), planks(client)), (Some(Block::Planks), 63), "{delay:?}");
+            }
+            assert_eq!(party.server.sim.world.at(at), Some(Block::Planks));
+            assert_eq!(party.server.sim.as_player(PlayerId(party.all[who].id), |sim| planks(sim)), Some(63));
+        }
+    }
+
+    #[test]
+    fn everything_is_placed_as_the_server_does_it() {
+        use crate::item::{ICE, LIT_TORCH, TORCH};
+
+        let blocks = [Block::Chest, Block::Door, Block::Bed, Block::Snow1, Block::Campfire, Block::SpruceSapling];
+        for item in blocks.map(Item::Block).into_iter().chain([ICE, TORCH, LIT_TORCH]) {
+            let mut sim = made::sim(1, 2);
+            sim.animals.spawning = false;
+            let middle = sim.player.pos.floor().as_ivec3();
+            let around = || (-4..=4).flat_map(|x| (-1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z))));
+            let cells = || around().map(move |(x, y, z)| middle + IVec3::new(x, y, z));
+            for p in cells() {
+                sim.world.set(p, if p.y < middle.y { Block::Dirt } else { Block::Air });
+            }
+            sim.inventory.add(item, 3);
+            (sim.player.yaw, sim.player.pitch) = (0.0, -0.6);
+            let mut test = Test::new(sim);
+            (0..20).for_each(|_| test.tick(Input::default()));
+            let look = |sim: &Sim| cells().map(|p| (sim.world.at(p), sim.world.buried(p))).collect::<Vec<_>>();
+            let before = look(&test.seen);
+
+            let step = test.seen.step(Input { use_held: true, ..Input::default() });
+            test.act(step);
+            let ahead = look(&test.seen);
+            assert!(ahead != before, "{item:?} is there at once");
+            assert_eq!(look(&test.server.sim), before);
+            let news = test.news();
+            test.far.learn(over_network(&news, &mut test.known));
+            test.seen.learn(news);
+            assert!(look(&test.server.sim) == ahead, "{item:?} is the same on the server");
+            // Nor is it used, or another one placed, while the button is still held.
+            (0..5).for_each(|_| test.tick(Input { use_held: true, ..Input::default() }));
+            for sim in [&test.server.sim, &test.seen.sim, &test.far.sim] {
+                assert!(look(sim) == ahead && sim.open_chest.is_none(), "{item:?} stays");
+                assert_eq!(sim.inventory.count(item), if item == ICE { 0 } else { 2 }, "{item:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_placed_after_all_is_gone_again() {
+        let (mut party, who) = builder(Some(0.15));
+        party.all[who].client.act(Action::Look { right: 0.0, up: -0.9 });
+        party.play(1.0);
+        let [(at, _)] = party.all[who].client.placing()[..] else { panic!("there's room for one") };
+        // Someone else was first.
+        party.server.sim.world.set(at, Block::Stone);
+        party.all[who].input = Input { use_held: true, ..Input::default() };
+        party.play(2.0 / 60.0);
+        party.all[who].input = Input::default();
+        assert_eq!(party.all[who].client.world.at(at), Some(Block::Planks));
+        party.play(1.0);
+        let client = &party.all[who].client;
+        assert_eq!((client.world.at(at), planks(client)), (Some(Block::Stone), 64));
+    }
+
+    /// Someone places blocks while they move like this, looking this far up. Returns how many they placed.
+    fn place_on_the_move(delay: Option<f64>, up: f32, input: Input) -> u32 {
+        let (mut party, who) = builder(delay);
+        let late = delay.unwrap_or(0.0);
+        party.all[who].client.act(Action::Look { right: 0.0, up });
+        party.play(0.5 + 4.0 * late);
+        party.all[who].input = input;
+        for i in 0..600 {
+            party.play(1.0 / 60.0);
+            let client = &mut party.all[who].client;
+            // Where they really are, rather than where they're drawn.
+            client.seen.put_back();
+            let at = client.player.pos;
+            assert!(!client.player.is_stuck(&client.world), "{delay:?} late, {up} up: stuck at {at} in frame {i}");
+        }
+        // The server has them there too, and they can go on.
+        party.all[who].input = Input::default();
+        party.play(1.0 + 4.0 * late);
+        let at = party.pos(party.all[who].id);
+        assert!(party.all[who].client.player.pos.distance(at) < 1e-3);
+        party.all[who].input = Input { jump: true, walk: -glam::Vec2::Y, ..Input::default() };
+        party.play(1.0 + 4.0 * late);
+        assert!(party.pos(party.all[who].id).distance(at) > 0.5, "{delay:?} late, {up} up: they can't leave {at}");
+        let id = PlayerId(party.all[who].id);
+        64 - party.server.sim.as_player(id, |sim| planks(sim)).unwrap()
+    }
+
+    #[test]
+    fn nobody_gets_stuck_in_what_they_place() {
+        let places = Input { use_held: true, ..Input::default() };
+        for delay in CONNECTIONS {
+            // Right below them as they jump, and in front of them as they walk or run there.
+            let jumping = place_on_the_move(delay, -1.5, Input { jump: true, ..places });
+            assert!(jumping > 2, "{delay:?} late: {jumping} placed");
+            for (up, run) in [(-1.2, false), (-1.0, false), (-0.8, false), (-1.0, true), (-0.7, true)] {
+                let placed = place_on_the_move(delay, up, Input { run, use_held: true, ..WALK });
+                assert!(placed > 0, "{delay:?} late, {up} up: nothing placed");
+            }
+        }
+    }
+
+    #[test]
+    fn whoever_is_in_a_block_is_pushed_up() {
+        for delay in CONNECTIONS {
+            // Up to their knees, only their head, and both.
+            for cells in [vec![0], vec![1], vec![0, 1]] {
+                let (mut party, who) = builder(delay);
+                let id = party.all[who].id;
+                let from = party.pos(id);
+                let feet = from.floor().as_ivec3();
+                for up in &cells {
+                    party.server.sim.world.set(feet + IVec3::Y * *up, Block::Stone);
+                }
+                let top = (feet.y + cells[cells.len() - 1] + 1) as f32;
+                party.play(1.0 + 4.0 * delay.unwrap_or(0.0));
+                let sides = |pos: Vec3| (pos - from).with_y(0.0).length();
+                for at in [party.pos(id), party.all[who].client.player.pos] {
+                    assert!((at.y - top).abs() < 0.01 && sides(at) < 0.01, "{delay:?} {cells:?}: {from} to {at}");
+                }
+                assert_eq!(party.all[who].client.vitals.health, 100.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_head_in_a_block_suffocates() {
+        for delay in [None, Some(0.15)] {
+            let (mut party, who) = builder(delay);
+            let id = PlayerId(party.all[who].id);
+            let feet = party.pos(id.0).floor().as_ivec3();
+            // There's no way up.
+            (1..5).for_each(|up| party.server.sim.world.set(feet + IVec3::Y * up, Block::Stone));
+            party.play(3.0);
+            let client = &party.all[who].client;
+            assert!((60.0..85.0).contains(&client.vitals.health), "{delay:?}: {}", client.vitals.health);
+            assert!(client.death.is_none());
+            party.play(9.0);
+            assert_eq!(party.all[who].client.death, Some(crate::vitals::SUFFOCATED), "{delay:?}");
         }
     }
 
