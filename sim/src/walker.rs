@@ -20,9 +20,10 @@ pub const MELTS: f32 = -30.0;
 /// It goes on to where it's this much colder than that, and turns back from where it's only that much.
 const WARY: f32 = 3.0;
 const UNEASY: f32 = 1.0;
-/// About how many seconds it takes until another appears, while it's cold enough, and how near and far from each player, in
-/// blocks.
-const UNTIL: f32 = 300.0;
+/// The colder it is, the more of them appear: about one in this many seconds for each player, by how many degrees colder it is
+/// than that.
+const UNTIL: f32 = 3000.0;
+/// How near and far from the player that is, in blocks.
 const AWAY: [f32; 2] = [25.0, 45.0];
 /// How many places there it tries.
 const TRIES: i32 = 8;
@@ -181,6 +182,11 @@ impl Walker {
     }
 }
 
+/// How many appear around each player per second when it's this cold outdoors.
+fn appear(outdoors: f32) -> f32 {
+    (APPEARS - outdoors).max(0.0) / UNTIL
+}
+
 /// Something that gives off heat: where it is, and how much.
 type Source = (Vec3, f32);
 
@@ -256,11 +262,8 @@ impl Sim {
     /// Maybe one appears, somewhere around the player.
     fn raise_walker(&mut self) {
         let weather = self.weather();
-        if weather.outdoors(self.player.pos) >= APPEARS {
-            return;
-        }
         let random = |i: i32| hash01(self.world.seed() ^ 0xF057 ^ self.id.0 as u32, self.time as i32, i);
-        if random(0) > 1.0 / UNTIL {
+        if random(0) >= appear(weather.outdoors(self.player.pos)) {
             return;
         }
         let place = (0..TRIES).find_map(|i| {
@@ -280,5 +283,16 @@ impl Sim {
         let is_open = self.world.is_ground(top) || self.world.at(top).is_some_and(Block::is_snow);
         let snowy = self.world.snow_on(top) > 0 || self.world.at(top).is_some_and(Block::is_snow);
         (is_open && snowy).then(|| (top + IVec3::Y).as_vec3() + Vec3::new(0.5, 0.0, 0.5))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_colder_it_is_the_more_appear() {
+        assert_eq!((appear(0.0), appear(APPEARS)), (0.0, 0.0));
+        assert!(appear(-45.0) > 0.0 && (appear(-50.0) / appear(-45.0) - 2.0).abs() < 0.01);
     }
 }

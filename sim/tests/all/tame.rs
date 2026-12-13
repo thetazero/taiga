@@ -154,7 +154,9 @@ fn a_deer_gets_through_winter_in_a_shed_with_fodder() {
 fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
     let (lives, left, sim, feet) = winters(Kind::Goose, true, 3);
     assert!(lives && left < 60, "{left}");
-    let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+    // They may have made it on the crate.
+    let floor = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+    let around = floor.flat_map(|d| [d, d + IVec3::Y]);
     let at = |d: &IVec3| sim.world.at(feet + *d).and_then(Block::eggs);
     let nest = around.clone().find(|d| at(d).is_some_and(|eggs| eggs > 0)).expect("there's an egg");
     let eggs = at(&nest).unwrap().into();

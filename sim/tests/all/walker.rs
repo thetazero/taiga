@@ -2,7 +2,8 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, ChunkPos, DAY, Input, Sim, Walker, Weather};
+use taiga_sim::animals::Kind;
+use taiga_sim::{Animal, Block, ChunkPos, DAY, Input, Sim, Walker, Weather};
 
 /// When it's the closest to this cold where the player starts, and for a while after.
 fn when(sim: &Sim, temperature: f32) -> f64 {
@@ -233,4 +234,28 @@ fn it_takes_heat_from_rooms_it_is_in_and_through_walls() {
     let (beside_it, wall_beside_it) = after(Some(IVec3::Z * 4));
     assert!(wall_beside_it < wall - 1.0, "{wall_beside_it} {wall}");
     assert!(beside_it < room, "{beside_it} {room}");
+}
+
+#[test]
+fn its_cold_hurts_animals_like_any_other() {
+    let after = |with_walker: bool| {
+        let (mut sim, feet) = flat(-50.0);
+        house(&mut sim, feet);
+        for _ in 0..20 {
+            // So that they stay beside each other.
+            let health = sim.animals.all.first().map(|deer| deer.health);
+            let mut deer = Animal::at(Kind::Deer, middle(feet + IVec3::X));
+            deer.health = health.unwrap_or(deer.health);
+            sim.animals.all = vec![deer];
+            sim.walkers.clear();
+            if with_walker {
+                add(&mut sim, feet + IVec3::X + IVec3::Z);
+            }
+            run(&mut sim, 1.5);
+        }
+        sim.animals.all[0].health
+    };
+    let (alone, beside_it) = (after(false), after(true));
+    let healthy = Kind::Deer.health();
+    assert!(healthy - beside_it > 1.5 * (healthy - alone), "{beside_it} {alone} {healthy}");
 }
