@@ -21,6 +21,9 @@ use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+/// What something is now, if that's news. It's wrapped, as in bytes, a `None` that's news would be the same as no news.
+type New<T> = Option<(T,)>;
+
 /// What was last told of something.
 struct Told<T>(Option<T>);
 
@@ -32,12 +35,12 @@ impl<T> Default for Told<T> {
 
 impl<T: Clone + PartialEq> Told<T> {
     /// What it is now, if that's different.
-    fn news(&mut self, now: &T) -> Option<T> {
+    fn news(&mut self, now: &T) -> New<T> {
         if self.0.as_ref() == Some(now) {
             return None;
         }
         self.0 = Some(now.clone());
-        Some(now.clone())
+        Some((now.clone(),))
     }
 }
 
@@ -46,7 +49,7 @@ macro_rules! same {
     ($($(#[$about:meta])* $field:ident: $kind:ty,)*) => {
         #[derive(Default, Serialize, Deserialize)]
         struct Same {
-            $($(#[$about])* $field: Option<$kind>,)*
+            $($(#[$about])* $field: New<$kind>,)*
         }
 
         #[derive(Default)]
@@ -62,7 +65,7 @@ macro_rules! same {
 
         impl Same {
             fn learn(self, sim: &mut Sim) {
-                $(if let Some(now) = self.$field {
+                $(if let Some((now,)) = self.$field {
                     sim.$field = now;
                 })*
             }
@@ -285,9 +288,9 @@ pub struct News {
     pub(crate) opened: Option<Result<String, String>>,
     same: Same,
     /// What's in the open chest, if there's anything.
-    chest: Option<Option<(IVec3, Chest)>>,
-    rooms: Option<Rooms>,
-    here: Option<Here>,
+    chest: New<Option<(IVec3, Chest)>>,
+    rooms: New<Rooms>,
+    here: New<Here>,
     /// How fast the water goes where the player is.
     current: Vec3,
     /// These hardly ever stay the same.
@@ -431,10 +434,10 @@ impl News {
         seen.others = self.others.into_iter().map(Look::person).collect();
         self.same.learn(seen);
         seen.world.time = seen.time;
-        if let Some(chest) = self.chest {
+        if let Some((chest,)) = self.chest {
             seen.chests = chest.into_iter().collect();
         }
-        seen.heat.learn(self.rooms, self.here);
+        seen.heat.learn(self.rooms.map(|new| new.0), self.here.map(|new| new.0));
         seen.world.told_current = self.current;
         (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals, self.flocks, self.noises);
         seen.moved.learn(self.swung);
