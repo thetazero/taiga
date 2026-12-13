@@ -70,14 +70,17 @@ fn small_houses_hold_any_snow() {
     }
 }
 
-/// Hardly any stays on them, and none gets in.
+/// They get as much as any other, and leaves are weak. None gets in.
 #[test]
-fn roofs_of_leaves_hold_any_snow() {
+fn roofs_of_leaves_hold_a_bit_of_snow() {
     let (mut sim, middle) = flat(Block::Dirt);
     house(&mut sim, middle, (5, 9), Block::SpruceLeaves);
-    sim.world.add_snow(16.0);
-    let failing = failing(&sim, middle);
-    assert!(failing.next.is_none() && failing.floating.is_empty(), "{failing:?}");
+    sim.world.add_snow(4.0);
+    let light = failing(&sim, middle);
+    assert!(light.next.is_none() && light.floating.is_empty(), "{light:?}");
+    sim.world.add_snow(12.0);
+    let heavy = failing(&sim, middle);
+    assert!(heavy.next.is_some_and(|p| sim.world.at(p) == Some(Block::SpruceLeaves)), "{heavy:?}");
     for (x, z) in (-2..=2).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
         assert!(sim.world.snow_at(middle + IVec3::new(x, 0, z)).is_none(), "{x} {z}");
     }

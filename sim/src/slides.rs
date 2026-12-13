@@ -1,4 +1,5 @@
-//! Snow slides off anything steep, hills and roofs alike, and goes on until there's room for it, so it piles up below.
+//! Snow slides off anything steep, hills, roofs and trees alike, and goes on until there's room for it, so it piles up
+//! below. It goes in under whatever it fits under, as between trees.
 //!
 //! None is lost on the way, but for what slides into water or onto salt. While chunks catch up with their snow, one by
 //! one, nothing slides. Once those around one have theirs too, what's on its steep ground does, all at once. Where some
@@ -7,7 +8,7 @@
 
 use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::{HashMap, HashSet};
-use crate::snow::{AROUND, DEEPEST, STEEPEST};
+use crate::snow::{AROUND, DEEPEST, STEEPEST, lets_snow_by};
 use crate::{Block, World};
 use glam::IVec3;
 
@@ -28,7 +29,8 @@ enum Kind {
     Unknown,
 }
 
-/// The highest block somewhere that isn't leaves, whatever it is, and the snow on it.
+/// A block with room for snow on it, whatever it is, and the snow there: the highest one somewhere, or one under a roof or
+/// a tree.
 #[derive(Clone, Copy)]
 struct Column {
     kind: Kind,
@@ -48,9 +50,11 @@ struct Column {
 /// The columns that snow may slide over, as far as they've been looked at.
 #[derive(Default)]
 pub(crate) struct Slopes {
-    chunks: HashMap<ChunkPos, Vec<Option<Column>>>,
-    /// Where layers were added, and how many.
-    added: HashMap<(i32, i32), i32>,
+    tops: HashMap<ChunkPos, Vec<Option<Column>>>,
+    /// Those under others, by the block that's under the snow.
+    covered: HashMap<IVec3, Column>,
+    /// On which blocks layers were added, and how many.
+    added: HashMap<IVec3, i32>,
     /// The chunks that some got out of or into.
     crossed: HashSet<ChunkPos>,
     /// The chunks that some would go on from, once the next has its snow.
@@ -62,35 +66,44 @@ fn index(p: IVec3) -> usize {
 }
 
 impl Slopes {
-    fn at(&mut self, world: &World, p: IVec3) -> Column {
-        let columns = self.chunks.entry(ChunkPos::of_block(p.x, p.z));
+    /// The highest in a column.
+    fn top(&mut self, world: &World, p: IVec3) -> Column {
+        let columns = self.tops.entry(ChunkPos::of_block(p.x, p.z));
         let columns = columns.or_insert_with(|| vec![None; (SIZE * SIZE) as usize]);
-        *columns[index(p)].get_or_insert_with(|| world.snow_column(p.x, p.z))
+        *columns[index(p)]
+            .get_or_insert_with(|| world.snow_column(world.under_snow(IVec3::new(p.x, world.highest(p.x, p.z), p.z))))
     }
 
-    /// Whether hardly any snow stays there: on a slope, or on what's only a block wide. It does stay at the edge of what's
-    /// level.
+    /// What's known of the snow on a block.
+    fn at(&mut self, world: &World, under: IVec3) -> Column {
+        let top = self.top(world, under);
+        if top.under == under { top } else { *self.covered.entry(under).or_insert_with(|| world.snow_column(under)) }
+    }
+
+    /// Where snow gets to from a cell, if it fits in there.
+    fn below(&mut self, world: &World, p: IVec3) -> Option<Column> {
+        let top = self.top(world, p);
+        if p.y > top.under.y {
+            return Some(top);
+        }
+        world.lets_snow_past(p).then(|| self.at(world, world.floor_under(p)))
+    }
+
+    /// Whether hardly any snow stays there, once that's known.
     fn is_steep(&mut self, world: &World, p: IVec3) -> bool {
         let here = self.at(world, p);
-        if let Some(steep) = here.steep {
-            return steep;
-        }
-        let steep = AROUND.into_iter().any(|side| {
-            let [behind, next, after] = [-side, side, side * 2].map(|d| here.ground - self.at(world, p + d).ground);
-            // Where a wall that's a block wide turns, as on a chimney.
-            let turn = side.cross(IVec3::Y);
-            let [beside, within] = [turn, -side - turn].map(|d| here.ground - self.at(world, p + d).ground);
-            let is_corner = beside >= STEEPEST && within >= STEEPEST;
-            next >= STEEPEST && (behind >= STEEPEST || is_corner || (behind <= -STEEPEST && next.max(after) >= STEEP))
-        });
+        let steep = here.steep.unwrap_or_else(|| world.is_steep(p));
         self.put(p, Column { steep: Some(steep), ..here });
         steep
     }
 
     /// Change what's known of a column that was looked at.
     fn put(&mut self, p: IVec3, column: Column) {
-        let columns = self.chunks.get_mut(&ChunkPos::of_block(p.x, p.z)).expect("it was looked at");
-        columns[index(p)] = Some(column);
+        let columns = self.tops.get_mut(&ChunkPos::of_block(p.x, p.z)).expect("it was looked at");
+        match &mut columns[index(p)] {
+            Some(top) if top.under == p => *top = column,
+            _ => _ = self.covered.insert(p, column),
+        }
     }
 
     /// Where a layer on top of a column goes on to, if it doesn't stay there.
@@ -99,23 +112,24 @@ impl Slopes {
         if here.snow < STICKS {
             return None;
         }
-        let sides = AROUND.map(|side| (p + side, self.at(world, p + side)));
-        if sides.iter().any(|(_, c)| c.kind == Kind::Unknown) {
+        let surface = p.with_y((here.ground + here.snow).div_euclid(8));
+        let sides = AROUND.map(|side| self.below(world, surface + side));
+        if sides.iter().flatten().any(|c| c.kind == Kind::Unknown) {
             self.waiting.insert(ChunkPos::of_block(p.x, p.z));
         }
-        let open = sides.into_iter().filter(|(_, c)| match c.kind {
-            Kind::Ground => c.snow < c.room && !c.windswept,
+        let open = sides.into_iter().flatten().filter(|c| match c.kind {
+            Kind::Ground => c.snow < c.room,
             Kind::Melts => true,
             Kind::Wall | Kind::Unknown => false,
         });
-        let (to, next) = open.min_by_key(|(_, c)| c.ground + c.snow)?;
-        let down = here.ground + here.snow - next.ground - next.snow;
-        if down < STEEPEST {
-            return None;
-        }
+        let height = |c: &Column| c.ground + c.snow;
+        let lower = open.filter(|c| height(&here) - height(c) >= STEEPEST);
+        // The wind keeps it out of openings, unless there's no other way.
+        let next = lower.min_by_key(|c| (c.windswept, height(c)))?;
+        let down = height(&here) - height(&next);
         // Where it isn't steep, it only goes to where there's less of it, or if it's a wall of snow itself.
         let goes = self.is_steep(world, p) || here.snow >= next.snow + STEEPEST || down.min(here.snow) > STEEP;
-        goes.then_some(to)
+        goes.then_some(next.under)
     }
 
     /// Let some layers that fall on a column slide.
@@ -172,7 +186,7 @@ impl Slopes {
     fn add(&mut self, world: &World, p: IVec3, layers: i32) {
         let column = self.at(world, p);
         self.put(p, Column { snow: column.snow + layers, ..column });
-        *self.added.entry((p.x, p.z)).or_default() += layers;
+        *self.added.entry(p).or_default() += layers;
     }
 
     /// Let what lies on the steep ground of a chunk slide, the lowest first.
@@ -180,22 +194,22 @@ impl Slopes {
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let all = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| corner + IVec3::new(x, 0, z)));
         let mut deep: Vec<_> = all
-            .map(|p| (self.at(world, p), p))
-            .filter(|(c, _)| c.kind == Kind::Ground && c.snow > STICKS.max(c.built))
+            .map(|p| self.top(world, p))
+            .filter(|c| c.kind == Kind::Ground && c.snow > STICKS.max(c.built))
             .collect();
-        deep.sort_unstable_by_key(|(c, p)| (c.ground, p.x, p.z));
-        for (column, p) in deep {
+        deep.sort_unstable_by_key(|c| (c.ground, c.under.x, c.under.z));
+        for Column { under: p, built, .. } in deep {
             if self.is_steep(world, p) {
-                let loose = self.at(world, p).snow - STICKS.max(column.built);
+                let loose = self.at(world, p).snow - STICKS.max(built);
                 self.add(world, p, -loose);
                 self.fall(world, p, loose);
             }
         }
         // What leaned on that, also in the chunks beside it, until it all holds. What slid there earlier may lean on it from
         // farther up, as on a roof. Those that are yet to slide do so on their own.
+        let around = (-1..=SIZE).flat_map(|x| (-1..=SIZE).map(move |z| corner + IVec3::new(x, 0, z)));
         let mut leaning: Vec<_> =
-            (-1..=SIZE).flat_map(|x| (-1..=SIZE).map(move |z| corner + IVec3::new(x, 0, z))).collect();
-        leaning.retain(|&p| self.at(world, p).kind == Kind::Ground);
+            around.map(|p| self.top(world, p)).filter(|c| c.kind == Kind::Ground).map(|c| c.under).collect();
         let mut known: HashSet<_> = leaning.iter().copied().collect();
         loop {
             leaning.sort_unstable_by_key(|&p| (self.at(world, p).ground, p.x, p.z));
@@ -214,8 +228,9 @@ impl Slopes {
             }
             for p in slumped.into_iter().flat_map(|p| AROUND.map(|side| p + side)) {
                 let slid = !world.unslid.contains(&ChunkPos::of_block(p.x, p.z));
-                if slid && self.at(world, p).kind == Kind::Ground && known.insert(p) {
-                    leaning.push(p);
+                let top = self.top(world, p);
+                if slid && top.kind == Kind::Ground && known.insert(top.under) {
+                    leaning.push(top.under);
                 }
             }
         }
@@ -223,12 +238,54 @@ impl Slopes {
 }
 
 impl World {
-    fn snow_column(&self, x: i32, z: i32) -> Column {
-        // Branches wouldn't carry what slides there, so it goes in under them.
-        let top = self.under_snow(IVec3::new(x, self.highest(x, z), z));
-        let is_branch = self.at(top).is_some_and(Block::is_leaves);
-        let under = if is_branch { self.under_snow(self.under_branches(top)) } else { top };
-        let pos = ChunkPos::of_block(x, z);
+    /// How high the top of a block is, in layers.
+    fn ground_layers(&self, under: IVec3) -> i32 {
+        8 * under.y + if self.at(under).is_some_and(Block::is_low_slab) { 4 } else { 8 }
+    }
+
+    /// Whether hardly any snow stays on a block: on a slope, or on what's only a block wide. It does stay at the edge of
+    /// what's level.
+    pub(crate) fn is_steep(&self, under: IVec3) -> bool {
+        let here = self.ground_layers(under);
+        // How far it goes down to what's beside it, or up if it's negative. It doesn't matter how far past `STEEP`.
+        let down = |d: IVec3| {
+            let mut p = under + d;
+            for _ in 0..2 {
+                p.y += i32::from(!self.lets_snow_past(p + IVec3::Y));
+            }
+            for _ in 0..4 {
+                p.y -= i32::from(self.lets_snow_past(p));
+            }
+            here - self.ground_layers(p)
+        };
+        AROUND.into_iter().any(|side| {
+            let next = down(side);
+            if next < STEEPEST {
+                return false;
+            }
+            let behind = down(-side);
+            // Where a wall that's a block wide turns, as on a chimney.
+            let turn = side.cross(IVec3::Y);
+            let is_corner = || down(turn) >= STEEPEST && down(-side - turn) >= STEEPEST;
+            behind >= STEEPEST || (behind <= -STEEPEST && next.max(down(side * 2)) >= STEEP) || is_corner()
+        })
+    }
+
+    /// Whether snow gets through a cell, or lies in it.
+    fn lets_snow_past(&self, p: IVec3) -> bool {
+        self.covering(p).is_some() || self.at(p).is_some_and(lets_snow_by)
+    }
+
+    /// What it lands on from there, and what's under the snow that's there already.
+    fn floor_under(&self, mut p: IVec3) -> IVec3 {
+        while p.y > 0 && self.lets_snow_past(p) {
+            p.y -= 1;
+        }
+        p
+    }
+
+    fn snow_column(&self, under: IVec3) -> Column {
+        let pos = ChunkPos::of_block(under.x, under.z);
         let kind = match self.at(under) {
             _ if !self.is_snowed(pos) => Kind::Unknown,
             Some(b) if b.is_water() || b.is_spring() || b == Block::RockSalt => Kind::Melts,
@@ -246,7 +303,7 @@ impl World {
         Column {
             kind,
             under,
-            ground: 8 * under.y + if self.at(under).is_some_and(Block::is_low_slab) { 4 } else { 8 },
+            ground: self.ground_layers(under),
             snow,
             built,
             room: self.room_for_snow(under),
@@ -263,25 +320,29 @@ impl World {
 
     /// Put the layers that slid where they ended up.
     pub(crate) fn put_slid(&mut self, slopes: Slopes) {
-        let Slopes { chunks, added, crossed, waiting } = slopes;
+        let Slopes { added, crossed, waiting, .. } = slopes;
         self.unslid.extend(waiting);
         for pos in crossed {
             self.keep_changes(pos);
         }
         // In order, so that it's the same every time.
         let mut added: Vec<_> = added.into_iter().filter(|a| a.1 != 0).collect();
-        added.sort_unstable();
-        let changed: HashSet<_> = added.iter().map(|((x, z), _)| ChunkPos::of_block(*x, *z)).collect();
+        added.sort_unstable_by_key(|(p, _)| (p.x, p.z, p.y));
+        let changed: HashSet<_> = added.iter().map(|(p, _)| ChunkPos::of_block(p.x, p.z)).collect();
         for &pos in &changed {
             let before = (self.chunks[&pos].clone(), self.buried_in(pos));
             self.before_snow.entry(pos).or_insert(before);
         }
-        for ((x, z), layers) in added {
-            let column = chunks[&ChunkPos::of_block(x, z)][index(IVec3::new(x, 0, z))].expect("it was looked at");
-            self.pile_on(column.under, layers);
+        for (under, layers) in added {
+            self.pile_on(under, layers);
         }
         // It's heavy.
         self.disturbed.extend(changed.into_iter().filter(|pos| self.changed.contains_key(pos)));
+    }
+
+    /// Whether what's on the steep ground of a chunk slid. Until then, there's more on roofs and branches than ever lies there.
+    pub(crate) fn has_slid(&self, pos: ChunkPos) -> bool {
+        self.is_snowed(pos) && !self.unslid.contains(&pos)
     }
 
     /// Have snow slide that fell while chunks weren't loaded, where those around them have theirs by now.
@@ -297,6 +358,10 @@ impl World {
             let mut slopes = Slopes::default();
             slopes.shed(self, pos);
             self.put_slid(slopes);
+            // Only now is it known what's overloaded.
+            if self.changed.contains_key(&pos) {
+                self.disturbed.insert(pos);
+            }
         }
     }
 }
@@ -306,29 +371,33 @@ mod tests {
     use super::*;
     use crate::{DAY, Input, Player, Sim};
 
-    /// Nor does it at the edge of a cliff, or on narrow ledges.
+    /// Nor does it at the edge of a cliff, on narrow ledges, or between trees.
     #[test]
-    fn snow_does_not_stand_in_towers_in_mountains() {
-        let mut sim = Sim::new(1, 9);
-        sim.time = 0.5 * DAY;
-        sim.player = Player::at(sim.world.prepare(700, -620));
-        while !sim.world.is_settled() {
-            sim.tick(&Input::default());
-        }
-        let world = &sim.world;
-        let mut slopes = Slopes::default();
-        let (mut deep, mut towers) = (0, Vec::new());
-        for p in (640..760).flat_map(|x| (-680..-560).map(move |z| IVec3::new(x, 0, z))) {
-            if slopes.at(world, p).snow <= STEEP || world.unslid.contains(&ChunkPos::of_block(p.x, p.z)) {
-                continue;
+    fn snow_does_not_stand_in_towers() {
+        // Mountains, and forests.
+        for (seed, day, x, z) in [(1, 0.5, 700, -620), (1, 13.5, 40, 40), (3, 13.5, 100, 100)] {
+            let mut sim = Sim::new(seed, 9);
+            sim.time = day * DAY;
+            sim.player = Player::at(sim.world.prepare(x, z));
+            while !sim.world.is_settled() {
+                sim.tick(&Input::default());
             }
-            deep += 1;
-            let height = |c: Column| c.ground + c.snow;
-            let here = height(slopes.at(world, p));
-            if slopes.next(world, p).is_some_and(|next| here - height(slopes.at(world, next)) > STEEP + STEEPEST) {
-                towers.push(p);
+            let world = &sim.world;
+            let mut slopes = Slopes::default();
+            let (mut deep, mut towers) = (0, Vec::new());
+            for p in (x - 60..x + 60).flat_map(|x| (z - 60..z + 60).map(move |z| IVec3::new(x, 0, z))) {
+                let here = slopes.top(world, p);
+                if here.snow <= STEEP || !world.has_slid(ChunkPos::of_block(p.x, p.z)) {
+                    continue;
+                }
+                deep += 1;
+                let height = |c: Column| c.ground + c.snow;
+                let next = slopes.next(world, here.under).map(|next| slopes.at(world, next));
+                if next.is_some_and(|next| height(here) - height(next) > STEEP + STEEPEST) {
+                    towers.push(here.under);
+                }
             }
+            assert!(deep > 100 && towers.len() * 100 < deep, "{seed} {x} {z}, of {deep}: {towers:?}");
         }
-        assert!(deep > 100 && towers.len() * 100 < deep, "of {deep}: {towers:?}");
     }
 }

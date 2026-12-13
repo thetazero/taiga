@@ -86,7 +86,7 @@ impl Block {
             Mill => (2.6, 15.0),
             _ if self.is_thin_log() => (0.4, 15.0),
             _ if self.is_log() => (1.2, 40.0),
-            _ if self.is_leaves() => (0.05, 2.5),
+            _ if self.is_leaves() => (0.05, 2.7),
             _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
             Window | Glass | Crate | Chest | Bellows => (0.5, 10.0),
             _ if self.is_door() || self.bed().is_some() || self.is_beehive() => (0.5, 10.0),
@@ -526,7 +526,7 @@ impl<'a> Frame<'a> {
         for (i, run) in self.runs.iter().enumerate().filter(|(_, r)| near(r)) {
             if run.reach.is_infinite() {
                 failing.floating.extend(self.cells(run).map(|(p, _)| p));
-            } else if run.stress > failing.stress {
+            } else if run.stress > failing.stress && self.world.has_slid(ChunkPos::of_block(run.x, run.z)) {
                 failing.stress = run.stress;
                 worst = Some(i);
             }

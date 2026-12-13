@@ -701,6 +701,39 @@ fn tunnel(sim: &mut Sim, middle: IVec3) -> IVec3 {
     middle + IVec3::X
 }
 
+/// A wall, a roof on a post, a steep one on the ground, and what lies around: they get the same snow, whatever they're of.
+#[test]
+fn snow_goes_by_shape() {
+    let snow_around = |block: Block| {
+        let (mut sim, middle) = flat();
+        hold_weather(&mut sim);
+        let mut fill = |from: [i32; 3], to: [i32; 3]| {
+            for x in from[0]..=to[0] {
+                for (y, z) in (from[1]..=to[1]).flat_map(|y| (from[2]..=to[2]).map(move |z| (y, z))) {
+                    sim.world.set(middle + IVec3::new(x, y, z), block);
+                }
+            }
+        };
+        fill([-9, 0, -9], [-9, 2, -2]);
+        fill([2, 0, -6], [2, 4, -6]);
+        fill([-2, 5, -10], [6, 5, -2]);
+        for y in 0..4 {
+            fill([-3 + y, 2 * y, 3 + y], [3 - y, 2 * y + 1, 9 - y]);
+        }
+        fill([7, 0, 8], [10, 0, 8]);
+        sim.world.add_snow(12.0);
+        let cells = (-12..=12).flat_map(|x| (-12..=12).flat_map(move |z| (0..20).map(move |y| IVec3::new(x, y, z))));
+        cells.map(|p| (p, sim.world.snow_at(middle + p))).collect::<Vec<_>>()
+    };
+    let planks = snow_around(Block::Planks);
+    let lies = |p: [i32; 3]| planks.iter().any(|(at, snow)| at.to_array() == p && snow.is_some());
+    assert!(lies([2, 6, -4]) && lies([6, 0, -4]) && !lies([2, 0, -5]), "on the roof, and a bit under it");
+    for block in [Block::SpruceLeaves, Block::PineLeaves, Block::SpruceLog, Block::Stone] {
+        let differs = snow_around(block).into_iter().zip(&planks).find(|(a, b)| a != *b);
+        assert!(differs.is_none(), "{block:?}: {differs:?}");
+    }
+}
+
 /// As it does into caves.
 #[test]
 fn snow_blows_into_what_is_dug() {
