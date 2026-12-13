@@ -202,6 +202,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
 }
 
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
+    // From half of them.
+    let some_fiber = || vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))];
     match block {
         Block::Air => vec![],
         // How thick ice on water is, `gather` knows.
@@ -215,14 +217,13 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         Block::TallGrass4 | Block::TallGrassTop4 => vec![(Item::Fiber, 2)],
         Block::TallGrass3 => vec![(Item::Fiber, 1)],
-        _ if block.is_flower() => vec![(Item::Fiber, 1)],
-        _ if block.is_tall_grass() => vec![],
-        _ if block.snowy_grass().is_some() => {
-            vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))]
-        }
+        Block::TallGrass2 => some_fiber(),
         Block::WildTurnip => vec![(Item::TurnipSeeds, 1)],
         Block::WildCabbage => vec![(Item::CabbageSeeds, 1)],
-        Block::WildFlax => vec![(Item::FlaxSeeds, 1)],
+        Block::WildFlax => vec![(Item::FlaxSeeds, 1), (Item::Fiber, 2)],
+        _ if block.is_flower() => vec![(Item::Fiber, 1)],
+        _ if block.is_tall_grass() => vec![],
+        _ if block.snowy_grass().is_some() => some_fiber(),
         _ if let Some(harvest) = block.harvest() => harvest,
         Block::Soil | Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
         Block::LooseDirt => vec![],
@@ -237,8 +238,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
-        Block::Shrub => vec![],
-        Block::Sedge => vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(3)))],
+        // Of its bark.
+        Block::Shrub => some_fiber(),
+        Block::Sedge => vec![(Item::Fiber, 1)],
         _ if block.is_leaves() => {
             let stick = u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
