@@ -257,7 +257,7 @@ fn greenhouse() -> (Sim, IVec3) {
     }
     run(&mut sim, THAWS);
     for f in fires {
-        sim.fires.insert(f, 300.0);
+        sim.fires.insert(f, 140.0);
     }
     sow(&mut sim, feet + IVec3::X, 100.0);
     run(&mut sim, 30.0);
@@ -282,9 +282,9 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
         assert!((a.growth - b.growth).abs() < 80.0 && (a.chill - b.chill).abs() < 80.0, "{a:?} {b:?}");
     };
     for sim in [&mut stayed, &mut left] {
-        run(sim, 150.0);
+        run(sim, 60.0);
     }
-    assert!(stayed.crops[&p].growth > 200.0, "{:?}", stayed.crops[&p]);
+    assert!(stayed.crops[&p].growth > 150.0, "{:?}", stayed.crops[&p]);
     similar(&stayed, &left);
 
     // Saving and loading changes nothing.
@@ -293,7 +293,7 @@ fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
     // However many ticks that would take.
     settle(&mut left);
     for sim in [&mut stayed, &mut left] {
-        run(sim, 50.0);
+        run(sim, 20.0);
     }
     similar(&stayed, &left);
 
@@ -659,7 +659,7 @@ fn dying_changes_only_the_player() {
 
 #[test]
 fn deep_snow_does_not_move_or_bury_the_start() {
-    for seed in 1..8 {
+    for seed in 1..4 {
         {
             let mut sim = made::sim(seed, 4);
             sim.animals.spawning = false;

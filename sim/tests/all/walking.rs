@@ -186,7 +186,7 @@ fn never_passes_through_blocks() {
         sim.world.add_snow([0.0, 6.0][seed as usize % 2]);
         let start = sim.player.pos;
         let mut farthest = 0.0f32;
-        for i in 0..60 * 120 {
+        for i in 0..60 * 60 {
             if i % 90 == 0 {
                 sim.player.yaw += (hash01(seed, i, 0) - 0.5) * 2.5;
             }

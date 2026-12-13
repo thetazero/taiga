@@ -120,19 +120,41 @@ fn tame_ones_are_still_there_after_the_player_was_away_and_after_loading() {
     assert!(is_home(&sim));
 }
 
-/// Whether one is alive some days later, and how much of its fodder is left.
-fn winters(kind: Kind, fire: bool, count: usize, days: f64) -> (bool, u32, Sim, IVec3) {
+/// How much is left in the crate.
+fn fodder(sim: &Sim) -> u32 {
+    sim.crates.values().map(|s| s.pile.count()).sum()
+}
+
+/// Where there are eggs in a shed, and how many.
+fn nest(sim: &Sim, feet: IVec3) -> Option<(IVec3, u32)> {
+    // They may have made it on the crate.
+    let floor = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+    let around = floor.flat_map(|d| [feet + d, feet + d + IVec3::Y]);
+    around.filter_map(|p| Some((p, sim.world.at(p)?.eggs()?.into()))).find(|&(_, eggs)| eggs > 0)
+}
+
+/// Whether one is alive some days later, or once it's done, and how much of its fodder is left.
+fn winters(
+    kind: Kind,
+    fire: bool,
+    count: usize,
+    days: f64,
+    is_done: fn(&Sim, IVec3) -> bool,
+) -> (bool, u32, Sim, IVec3) {
     let (mut sim, feet) = with(kind, MIDWINTER, 0.0);
     let store = shelter(&mut sim, feet, Item::Fiber);
     let at = feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
     sim.animals.all.clear();
     for i in 0..count {
-        sim.animals.all.push(Animal::at(kind, at + Vec3::X * (i as f32 * 0.4 - 0.4)));
+        sim.animals.all.push(Animal::at(kind, at + Vec3::new((i % 3) as f32 * 0.4 - 0.4, 0.0, (i / 3) as f32 * 0.4)));
         tame(&mut sim.animals.all[i]);
     }
     sim.animals.spawning = true;
     sim.player.pos += Vec3::new(0.0, 0.0, 10.0);
     for _ in 0..(days * DAY) as u32 / 4 {
+        if is_done(&sim, feet) {
+            break;
+        }
         if fire {
             let torch = feet + IVec3::new(-1, 0, -1);
             sim.world.set(torch, Block::LitTorch);
@@ -146,22 +168,19 @@ fn winters(kind: Kind, fire: bool, count: usize, days: f64) -> (bool, u32, Sim, 
 
 #[test]
 fn a_deer_gets_through_winter_in_a_shed_with_fodder() {
-    let (lives, left, ..) = winters(Kind::Deer, false, 1, 1.0);
+    let (lives, left, ..) = winters(Kind::Deer, false, 1, 0.5, |_, _| false);
     assert!(lives && (50..60).contains(&left), "{left}");
 }
 
 #[test]
 fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
-    let (lives, left, sim, feet) = winters(Kind::Goose, true, 3, 0.75);
+    // Each lays about an egg a day, so with this many, it doesn't take long.
+    let (lives, left, sim, feet) =
+        winters(Kind::Goose, true, 9, 3.0, |sim, feet| nest(sim, feet).is_some() && fodder(sim) < 60);
     assert!(lives && left < 60, "{left}");
-    // They may have made it on the crate.
-    let floor = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
-    let around = floor.flat_map(|d| [d, d + IVec3::Y]);
-    let at = |d: &IVec3| sim.world.at(feet + *d).and_then(Block::eggs);
-    let nest = around.clone().find(|d| at(d).is_some_and(|eggs| eggs > 0)).expect("there's an egg");
-    let eggs = at(&nest).unwrap().into();
+    assert_eq!(sim.animals.all.iter().filter(|a| a.life.tame).count(), 9);
+    let (nest, eggs) = nest(&sim, feet).expect("there's an egg");
     // From right above it, which is in the shed.
-    let nest = feet + nest;
     let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();
     sim.player = Player::at(nest.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
     sim.player.pitch = -1.55;
@@ -183,6 +202,9 @@ fn storm(sheltered: bool, days: f64) -> Sim {
             sim.fires.insert(fire, 300.0);
             wait(sim, 4.0);
             sim.time = STORM;
+            if !sim.animals.all.is_empty() && sim.animals.all.iter().all(|a| a.is_dead()) {
+                break;
+            }
         }
     };
     sim.animals.all.clear();

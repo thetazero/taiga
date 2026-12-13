@@ -23,7 +23,7 @@ fn by_river(day: f64) -> Sim {
             break;
         }
     }
-    run(&mut sim, 60.0);
+    run(&mut sim, 30.0);
     sim
 }
 

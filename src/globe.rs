@@ -254,8 +254,8 @@ mod tests {
     #[test]
     fn the_north_is_frozen_and_the_south_is_ocean() {
         let snow = WorldSnow::new(1, MORNING);
-        let pixels = draw(1, &snow, 32, &AtomicBool::new(false));
-        let coarse = |seed| draw(seed, &WorldSnow::new(seed, MORNING), 64, &AtomicBool::new(false));
+        let pixels = draw(1, &snow, 64, &AtomicBool::new(false));
+        let coarse = |seed| draw(seed, &WorldSnow::new(seed, MORNING), 128, &AtomicBool::new(false));
         assert_ne!(coarse(1), coarse(2));
         let row = |z: i32| {
             let first = ((z + AROUND / 2) as usize * map::HEIGHT / AROUND as usize) * map::WIDTH;

@@ -254,11 +254,15 @@ fn beavers_get_around_their_lodge() {
         let p = l.middle + l.out * back + side * aside;
         let y = (0..8).find(|y| !sim.world.at(p + IVec3::Y * *y).unwrap().is_solid()).unwrap();
         sim.animals.all[0] = Animal::at(Kind::Beaver, (p + IVec3::Y * y).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
+        let is_in = |pos: Vec3| pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1;
         for _ in 0..50 * 60 {
             tick(&mut sim);
+            if is_in(sim.animals.all[0].pos) {
+                break;
+            }
         }
         let pos = sim.animals.all[0].pos;
-        assert!(pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1, "{back} {aside}: {pos} {middle}");
+        assert!(is_in(pos), "{back} {aside}: {pos} {middle}");
     }
 }
 

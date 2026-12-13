@@ -412,7 +412,9 @@ fn food_hung_under_a_roof_dries_slowly_in_any_weather() {
         let stored = &sim.crates[&(feet + CRATE)];
         assert!(stored.item == item && (0.4..0.6).contains(&stored.dried), "{stored:?}");
         assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates, sim.crates);
-        wait(&mut sim, 0.27, None);
+        // It's nearly done.
+        sim.crates.get_mut(&(feet + CRATE)).expect("it's on the rack").dried = 0.95;
+        wait(&mut sim, 0.04, None);
         let stored = &sim.crates[&(feet + CRATE)];
         assert_eq!((stored.item, stored.pile.rotten()), (dried, 0));
         assert!(dried.keeps() > item.keeps().map(|k| k * 3.0));

@@ -52,7 +52,7 @@ fn until(sim: &mut Sim, day: f64, hour: f64) {
 fn a_room_under_glass_gets_warmer_than_outdoors_by_day() {
     let warm = |roof: Block| {
         let (mut sim, feet, day) = room(roof);
-        sim.time = day + 9.0 / 24.0 * DAY;
+        sim.time = day + 13.0 / 24.0 * DAY;
         until(&mut sim, day, 17.5);
         (sim.heat.room_temperature(feet).expect("it's a room"), sim.heat.here.outdoors)
     };
