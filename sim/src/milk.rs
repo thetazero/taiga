@@ -116,7 +116,7 @@ mod tests {
     fn after_a_day(food: f32, tame: bool) -> (f32, f32) {
         let deer = |life, food| {
             let kind = Kind::Deer;
-            Roamer { kind, pos: Vec2::ZERO, food, health: 1.0, hibernating: false, life, near: None }
+            Roamer { kind, pos: Vec2::ZERO, food, health: 1.0, hibernating: false, life, near: None, carries: None }
         };
         let mother = deer(Life { id: 1, tame, ..Life::default() }, food);
         let mut all = [mother, deer(Life { age: 0.0, mother: 1, tame, ..Life::default() }, 0.9)];

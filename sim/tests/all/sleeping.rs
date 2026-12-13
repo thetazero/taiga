@@ -45,8 +45,8 @@ fn light_fire(sim: &mut Sim, p: IVec3, seconds: f32) {
 /// Craft a bed and put it to the south of the player, and let go.
 fn make_bed(sim: &mut Sim) {
     let recipe = RECIPES.iter().find(|r| r.makes.0 == BED).unwrap();
-    for &(item, count) in recipe.needs {
-        sim.inventory.add(item, count);
+    for (need, count) in recipe.needs {
+        sim.inventory.add(need.items()[0], *count);
     }
     assert!(sim.inventory.craft(recipe));
     look(sim, 0.9);

@@ -42,6 +42,7 @@ mod sleds;
 mod sleeping;
 mod snow;
 mod sound;
+mod stairs;
 mod structure;
 mod sun;
 mod surviving;

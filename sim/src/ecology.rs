@@ -19,7 +19,7 @@ use crate::salmon;
 use crate::snow::{Past, settled};
 use crate::species::Food;
 use crate::young::Life;
-use crate::{DAY, Land, Weather};
+use crate::{Block, DAY, Land, Weather};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -216,6 +216,8 @@ pub struct Roamer {
     /// Whether it's asleep until spring.
     pub hibernating: bool,
     pub life: Life,
+    /// The log that a beaver has for its pile.
+    pub(crate) carries: Option<Block>,
     /// If it's near the player, where it moves and hunts by itself: which of those it is.
     pub(crate) near: Option<usize>,
 }
@@ -816,6 +818,17 @@ impl Ecology {
         self.count_residents();
     }
 
+    /// Beavers that were on their way to their pile with a log get there, unless a player would see it grow by itself.
+    fn bring_logs(&mut self, players: &Crowd) {
+        for r in self.roamers.iter_mut().filter(|r| r.near.is_none() && r.carries.is_some()) {
+            let home = self.lodges.home(r.pos);
+            if let Some(i) = home.filter(|&i| players.distance(self.lodges.all[i].xz()) > UNSEEN) {
+                r.carries = None;
+                self.lodges.store_log(i);
+            }
+        }
+    }
+
     fn count_residents(&mut self) {
         self.lodges.all.iter_mut().for_each(|l| l.residents = 0);
         for r in self.roamers.iter().filter(|r| r.kind == Kind::Beaver) {
@@ -839,7 +852,16 @@ impl Ecology {
     fn arrive(&mut self, kind: Kind, pos: Vec2, food: f32, hibernating: bool) {
         if lives_at(&self.land, kind, pos) {
             let life = Life::grown(kind, pos);
-            self.roamers.push(Roamer { kind, pos, food, health: kind.health(), hibernating, life, near: None });
+            self.roamers.push(Roamer {
+                kind,
+                pos,
+                food,
+                health: kind.health(),
+                hibernating,
+                life,
+                near: None,
+                carries: None,
+            });
         }
     }
 
@@ -857,6 +879,7 @@ impl Ecology {
                 area.trees.regrow(TREE_REGROWS);
             }
         }
+        self.bring_logs(players);
         // The strong eat first, so that when there's too little, it's enough for some.
         self.roamers.sort_by(|a, b| b.food.total_cmp(&a.food));
         self.hibernate(time);
@@ -1077,7 +1100,14 @@ impl Ecology {
                     continue;
                 }
                 let life = Life { age: 0.0, id: 0, mother: r.life.id, tame: r.life.tame, milk: 0.0 };
-                born.push(Roamer { food: 0.6, health: life.health(r.kind), life, near: None, ..r.clone() });
+                born.push(Roamer {
+                    food: 0.6,
+                    health: life.health(r.kind),
+                    life,
+                    near: None,
+                    carries: None,
+                    ..r.clone()
+                });
             }
         }
         self.roamers.extend(born);
@@ -1096,7 +1126,16 @@ impl Ecology {
             let (kind, life) = (nest.kind, Life { age: 0.0, id: 0, mother: nest.mother, tame: false, milk: 0.0 });
             for _ in nest.eggs.extract_if(.., |laid| time - *laid >= HATCHES) {
                 let health = life.health(kind);
-                self.roamers.push(Roamer { kind, pos, food: 0.6, health, hibernating: false, life, near: None });
+                self.roamers.push(Roamer {
+                    kind,
+                    pos,
+                    food: 0.6,
+                    health,
+                    hibernating: false,
+                    life,
+                    near: None,
+                    carries: None,
+                });
             }
         }
         if season(time) == Season::Winter {
@@ -1243,7 +1282,16 @@ impl Ecology {
         let (_, _, food) = usual(time);
         for pos in places.into_iter().filter(|p| self.land.is_wet(p.x.floor() as i32, p.y.floor() as i32)) {
             let (kind, life) = (Kind::Salmon, Life::grown(Kind::Salmon, pos));
-            self.roamers.push(Roamer { kind, pos, food, health: kind.health(), hibernating: false, life, near: None });
+            self.roamers.push(Roamer {
+                kind,
+                pos,
+                food,
+                health: kind.health(),
+                hibernating: false,
+                life,
+                near: None,
+                carries: None,
+            });
         }
     }
 
@@ -1310,7 +1358,16 @@ mod tests {
                 let mut e = Ecology::on(made::land(1));
                 let life = Life::default();
                 let health = kind.health();
-                e.roamers = vec![Roamer { kind, pos: Vec2::ZERO, food, health, hibernating: false, life, near: None }];
+                e.roamers = vec![Roamer {
+                    kind,
+                    pos: Vec2::ZERO,
+                    food,
+                    health,
+                    hibernating: false,
+                    life,
+                    near: None,
+                    carries: None,
+                }];
                 for _ in 0..2000 {
                     e.roamers[0].food = food;
                     e.breed(time);
@@ -1333,7 +1390,16 @@ mod tests {
         for year in 0..3 {
             let geese_on = |day: f64| {
                 let (kind, life) = (Kind::Goose, Life::default());
-                let goose = |pos| Roamer { kind, pos, food: 1.0, health: 1.0, hibernating: false, life, near: None };
+                let goose = |pos| Roamer {
+                    kind,
+                    pos,
+                    food: 1.0,
+                    health: 1.0,
+                    hibernating: false,
+                    life,
+                    near: None,
+                    carries: None,
+                };
                 let mut e = Ecology::on(made::land(1));
                 e.roamers = (0..20).map(|i| goose(Vec2::splat(1000.0 + i as f32 * 100.0))).collect();
                 e.migrate(&Vec2::ZERO.into(), f64::from(year) * YEAR + day * DAY);
@@ -1350,7 +1416,8 @@ mod tests {
             let life = Life { age: 0.0, ..Life::default() };
             let (pos, health) = (Vec2::ZERO, life.health(kind));
             let mut e = Ecology::on(made::land(1));
-            e.roamers = vec![Roamer { kind, pos, food: 1.0, health, hibernating: false, life, near: None }];
+            e.roamers =
+                vec![Roamer { kind, pos, food: 1.0, health, hibernating: false, life, near: None, carries: None }];
             let mut age = |days: f32| {
                 (0..(days / DAYS) as u32).for_each(|_| e.grow());
                 e.roamers[0].clone()
@@ -1419,6 +1486,7 @@ mod tests {
             hibernating: false,
             life: Life::default(),
             near: None,
+            carries: None,
         };
         e.roamers = (0..8)
             .map(|i| Vec2::from_angle(i as f32) * 250.0)
@@ -1444,6 +1512,7 @@ mod tests {
             hibernating: false,
             life: Life::default(),
             near: None,
+            carries: None,
         }];
         e.open = false;
     }
@@ -1509,6 +1578,7 @@ mod tests {
                     hibernating: false,
                     life: grown,
                     near: None,
+                    carries: None,
                 };
                 let prey = Roamer { kind, health: life.health(kind), life, ..pike.clone() };
                 e.roamers = vec![pike];

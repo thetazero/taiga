@@ -189,6 +189,124 @@ fn boats_are_built_and_taken_apart_piece_by_piece() {
     assert_eq!(sim.boats[0].len(), 5, "or a wide one would be at the end");
 }
 
+/// Lay pieces of keel on the shore, in a line along x, in this order.
+fn lay(order: &[i32]) -> (Sim, IVec3) {
+    let (mut sim, middle) = shore();
+    sim.inventory.add(Item::Keel, 20);
+    sim.inventory.add(Item::Ribs, 50);
+    hold(&mut sim, Some(Item::Keel));
+    for &x in order {
+        sim.player.pos.x = middle.x as f32 + x as f32 + 0.5;
+        sim.player.previous_pos = sim.player.pos;
+        look_at(&mut sim, middle.as_vec3() + Vec3::new(x as f32 + 0.5, 0.0, 5.5));
+        press(&mut sim);
+    }
+    (sim, middle)
+}
+
+#[test]
+fn keels_in_a_row_are_one_boat_in_whatever_order_they_are_laid() {
+    for order in [
+        [-4, -3, -2, -1, 0, 1, 2, 3],
+        // One too far, and then the one that was skipped.
+        [-4, -3, -2, -1, 1, 0, 2, 3],
+        [3, 2, 0, 1, -1, -2, -3, -4],
+        // From both ends.
+        [-4, 3, -3, 2, -2, 1, -1, 0],
+        [-4, -2, 0, 2, -3, 1, -1, 3],
+    ] {
+        let (mut sim, middle) = lay(&order);
+        let lens: Vec<_> = sim.boats.iter().map(Boat::len).collect();
+        assert_eq!(lens, [8], "{order:?}");
+        assert_eq!(sim.inventory.count(Item::Keel), 12);
+        let off = sim.boats[0].pos - middle.as_vec3() - Vec3::new(0.0, 0.0, 5.5);
+        assert!(off.with_y(0.0).length() < 0.01, "{order:?}: {off}");
+        for i in (0..8).chain(1..7) {
+            use_on(&mut sim, i, Item::Ribs);
+        }
+        use_on(&mut sim, 3, Item::Ribs);
+        assert_eq!(sim.boats[0].sections.iter().map(|s| s.width).collect::<Vec<_>>(), [1, 2, 2, 3, 2, 2, 2, 1]);
+    }
+}
+
+#[test]
+fn joined_frames_keep_what_is_on_them() {
+    let (mut sim, middle) = shore();
+    sim.inventory.add(Item::Keel, 20);
+    // Their bows are away from each other, with room for one piece between their sterns.
+    for (x, turns, widths) in [(-2.0, 3.0, [1, 2, 1]), (2.0, 1.0, [1, 3, 1])] {
+        let mut boat = built(&widths, Hull::Wood, middle.as_vec3() + Vec3::new(x + 0.5, 0.01, 5.5));
+        boat.yaw = turns * std::f32::consts::FRAC_PI_2;
+        boat.sections[0].hull = None;
+        boat.sections[1].room[0] = Some(Fitting::Seat);
+        sim.boats.push(boat);
+    }
+    let seats = |sim: &Sim| {
+        let rooms = sim.boats.iter().flat_map(|b| (0..b.len()).flat_map(move |s| (0..4).map(move |n| (b, s, n))));
+        let seats = rooms.filter(|&(b, s, n)| b.sections[s].room[n].is_some());
+        let mut all: Vec<_> = seats.map(|(b, s, n)| b.place(b.room_at(s, n))).collect();
+        all.sort_by(|a, b| a.x.total_cmp(&b.x));
+        all
+    };
+    let before = seats(&sim);
+    hold(&mut sim, Some(Item::Keel));
+    look_at(&mut sim, middle.as_vec3() + Vec3::new(0.5, 0.0, 5.5));
+    press(&mut sim);
+    assert_eq!(sim.boats.len(), 1);
+    assert_eq!(sim.boats[0].sections.iter().map(|s| s.width).collect::<Vec<_>>(), [1, 2, 1, 0, 1, 3, 1]);
+    for (a, b) in before.iter().zip(seats(&sim)) {
+        assert!((a - b).with_y(0.0).length() < 0.01, "{a} {b}");
+    }
+}
+
+#[test]
+fn only_frames_that_fit_together_are_joined() {
+    // Longer than a boat can be.
+    let (sim, _) = lay(&[-5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 0]);
+    assert_eq!(sim.boats.iter().map(Boat::len).collect::<Vec<_>>(), [6, 5]);
+    // Finished ones.
+    let (mut sim, middle) = shore();
+    sim.inventory.add(Item::Keel, 1);
+    for x in [-2.0, 2.0] {
+        let mut boat = built(&[1; 3], Hull::Wood, middle.as_vec3() + Vec3::new(x + 0.5, 0.01, 5.5));
+        boat.yaw = std::f32::consts::FRAC_PI_2;
+        sim.boats.push(boat);
+    }
+    hold(&mut sim, Some(Item::Keel));
+    look_at(&mut sim, middle.as_vec3() + Vec3::new(0.5, 0.0, 5.5));
+    press(&mut sim);
+    assert_eq!(sim.boats.iter().map(Boat::len).collect::<Vec<_>>(), [4, 3]);
+}
+
+#[test]
+fn no_keel_is_laid_where_there_is_one() {
+    let (mut sim, middle) = lay(&[-1, 0, 1]);
+    // It's thin, so the ground beside it can be pointed at.
+    look_at(&mut sim, middle.as_vec3() + Vec3::new(0.5, 0.0, 5.9));
+    press(&mut sim);
+    assert_eq!((sim.boats.len(), sim.boats[0].len()), (1, 3));
+    assert_eq!(sim.inventory.count(Item::Keel), 17);
+}
+
+#[test]
+fn it_says_why_ribs_cannot_be_wider() {
+    let (mut sim, _) = lay(&[-3, -2, -1, 0, 1, 2, 3]);
+    let mut lacks = |widths: [usize; 7], i: usize| {
+        for (section, width) in sim.boats[0].sections.iter_mut().zip(widths) {
+            section.width = width;
+        }
+        hold(&mut sim, Some(Item::Ribs));
+        look_at_section(&mut sim, i);
+        sim.boat_lacks()
+    };
+    assert_eq!(lacks([1; 7], 3), None);
+    assert_eq!(lacks([1; 7], 0).as_deref(), Some("the ends can't be wider"));
+    assert_eq!(lacks([1, 1, 1, 2, 1, 1, 1], 3).as_deref(), Some("widen the ribs beside it first"));
+    assert_eq!(lacks([1, 2, 3, 4, 3, 2, 1], 3).as_deref(), Some("already as wide as can be"));
+    assert_eq!(lacks([0, 3, 3, 3, 3, 2, 1], 0).as_deref(), Some("the ribs beside it are too wide"));
+    assert_eq!(lacks([1, 1, 0, 4, 3, 2, 1], 2).as_deref(), Some("the ribs beside it are too uneven"));
+}
+
 #[test]
 fn boats_are_saved() {
     let mut sim = afloat(&[1, 2, 3, 2, 1], Hull::Wood);

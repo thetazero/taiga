@@ -107,8 +107,8 @@ pub fn torch_tips(sim: &Sim, t: f32) -> Vec<Vec3> {
 
 /// Where in the world something has to be to be seen at `p`, which is as seen from the eye, next to hands. Those look the
 /// same at any field of view: the world's is `wider` times as wide.
-pub fn in_world(sim: &Sim, eye: Vec3, p: Vec3, wider: f32) -> Vec3 {
-    let look = sim.look_direction();
+pub fn in_world(sim: &Sim, eye: Vec3, p: Vec3, wider: f32, t: f32) -> Vec3 {
+    let look = sim.look_direction(t);
     let right = look.cross(Vec3::Y).normalize();
     let up = right.cross(look);
     eye + (right * p.x + up * p.y) * wider - look * p.z
