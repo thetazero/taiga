@@ -93,6 +93,8 @@ pub(crate) struct Link {
     to: Option<To>,
     /// Whether the server is elsewhere, also once it's done with.
     is_far: bool,
+    /// What a server elsewhere is yet to be told: see `flush`.
+    unsent: Vec<Request>,
     news: Receiver<News>,
     thread: Option<JoinHandle<()>>,
     is_lost: bool,
@@ -100,14 +102,21 @@ pub(crate) struct Link {
 
 enum To {
     Here(Sender<Heard>),
-    Far(Sender<Request>),
+    Far(Sender<Vec<Request>>),
 }
 
 impl Link {
     /// Join a friend's world. Also returns its seed, and how far around players it's loaded.
     pub fn join(address: &str, player: PlayerId) -> Result<(Self, u32, i32), String> {
         let Joined { seed, load_radius, requests, news, thread } = net::join(address, player)?;
-        let link = Self { to: Some(To::Far(requests)), is_far: true, news, thread: Some(thread), is_lost: false };
+        let link = Self {
+            to: Some(To::Far(requests)),
+            is_far: true,
+            unsent: Vec::new(),
+            news,
+            thread: Some(thread),
+            is_lost: false,
+        };
         Ok((link, seed, load_radius))
     }
 
@@ -120,6 +129,7 @@ impl Link {
         self.is_lost
     }
 
+    /// Elsewhere, it only gets there after `flush`.
     pub fn send(&mut self, request: Request) {
         match &self.to {
             Some(To::Here(to)) => {
@@ -127,9 +137,18 @@ impl Link {
                     self.fail();
                 }
             }
-            // If it's lost, that's noticed when no news comes.
-            Some(To::Far(to)) => drop(to.send(request)),
+            Some(To::Far(_)) => self.unsent.push(request),
             None => {}
+        }
+    }
+
+    /// Send a server elsewhere what it's yet to be told, all at once, as every packet takes more than what's in most.
+    pub fn flush(&mut self) {
+        if let Some(To::Far(to)) = &self.to
+            && !self.unsent.is_empty()
+        {
+            // If it's lost, that's noticed when no news comes.
+            let _ = to.send(std::mem::take(&mut self.unsent));
         }
     }
 
@@ -170,6 +189,7 @@ impl Link {
 
     /// Be done with a server elsewhere. What it was told last still gets there.
     pub fn hang_up(&mut self) {
+        self.flush();
         if self.is_far() {
             (self.to, self.is_lost) = (None, true);
         }
@@ -187,16 +207,17 @@ impl Link {
 #[cfg(test)]
 impl Link {
     /// One to a server that a test runs, as if that were elsewhere or not.
-    pub fn new(is_far: bool) -> (Self, Receiver<Request>, Receiver<Heard>, Sender<News>) {
+    pub fn new(is_far: bool) -> (Self, Receiver<Vec<Request>>, Receiver<Heard>, Sender<News>) {
         let ((requests, asked), (here, heard), (told, news)) = (channel(), channel(), channel());
         let to = if is_far { To::Far(requests) } else { To::Here(here) };
-        (Self { to: Some(to), is_far, news, thread: None, is_lost: false }, asked, heard, told)
+        (Self { to: Some(to), is_far, unsent: Vec::new(), news, thread: None, is_lost: false }, asked, heard, told)
     }
 }
 
 impl Drop for Link {
     /// Lets it finish, so that the world can be opened again.
     fn drop(&mut self) {
+        self.flush();
         let Some(To::Here(to)) = self.to.take() else { return };
         let _ = to.send(Heard::Gone(HERE));
         drop(to);
@@ -228,7 +249,14 @@ pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<
         }
     };
     let thread = spawn(run)?;
-    let mut link = Link { to: Some(To::Here(requests)), is_far: false, news, thread: Some(thread), is_lost: false };
+    let mut link = Link {
+        to: Some(To::Here(requests)),
+        is_far: false,
+        unsent: Vec::new(),
+        news,
+        thread: Some(thread),
+        is_lost: false,
+    };
     match opening.recv() {
         Ok(seed) => Ok((link, seed?)),
         Err(_) => link.fail(),
@@ -413,6 +441,8 @@ pub(crate) struct Server {
     /// How friends' clients can say something.
     heard: Option<Sender<Heard>>,
     door: Option<Door>,
+    /// How long time may go by faster for in each tick while everyone sleeps.
+    pub sleep_tick: Duration,
 }
 
 impl Server {
@@ -430,7 +460,16 @@ impl Server {
 
     fn empty(sim: Sim, saver: Option<Saver>) -> Self {
         let connections = Vec::new();
-        Self { sim, saver, last_save: Instant::now(), next: Duration::ZERO, connections, heard: None, door: None }
+        Self {
+            sim,
+            saver,
+            last_save: Instant::now(),
+            next: Duration::ZERO,
+            connections,
+            heard: None,
+            door: None,
+            sleep_tick: SLEEP_TICK,
+        }
     }
 
     fn here(&self) -> Option<&Connection> {
@@ -614,7 +653,7 @@ impl Server {
             self.sim.pass();
             noises.extend_from_slice(&self.sim.noises);
             for _ in 1..SLEEP_SPEED {
-                if !self.sim.all_sleep() || start.elapsed() > SLEEP_TICK {
+                if !self.sim.all_sleep() || start.elapsed() > self.sleep_tick {
                     break;
                 }
                 self.sim.pass();
