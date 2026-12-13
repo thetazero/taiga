@@ -35,6 +35,12 @@ const SCROLL_STEP: f32 = 40.0;
 const MENU_TURN: f32 = 0.02;
 
 pub fn run() {
+    // Opened from a file manager, it may start anywhere.
+    if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(own_folder)
+        && let Err(error) = std::env::set_current_dir(folder)
+    {
+        eprintln!("Couldn't go to {}: {error}", folder.display());
+    }
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE));
@@ -58,6 +64,11 @@ pub fn run() {
         last_frame: Instant::now(),
     };
     event_loop.run_app(&mut app).expect("the window failed");
+}
+
+/// Where the game is, if its worlds are there too, as in a download. Otherwise they're where it's started from.
+fn own_folder(exe: &Path) -> Option<&Path> {
+    exe.parent().filter(|folder| folder.join(worlds::FOLDER).is_dir())
 }
 
 fn couldnt_save(error: String) -> String {
@@ -880,5 +891,16 @@ mod tests {
         assert_eq!(whole_steps(&mut left_over, -2.5), -2);
         assert_eq!(whole_steps(&mut left_over, 0.75), 0);
         assert_eq!(whole_steps(&mut left_over, 0.25), 1);
+    }
+
+    #[test]
+    fn a_download_has_its_worlds_next_to_it() {
+        let folder = std::env::temp_dir().join(format!("taiga-download-{}", std::process::id()));
+        let exe = folder.join("taiga");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(own_folder(&exe), None);
+        std::fs::create_dir(folder.join(worlds::FOLDER)).unwrap();
+        assert_eq!(own_folder(&exe), Some(&*folder));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
