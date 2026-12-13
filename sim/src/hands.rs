@@ -1,5 +1,6 @@
 //! What the player does with their hands: dig, till, pick, place, eat, grind grain, pump bellows and tend fires.
 
+use crate::block::Stairs;
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
@@ -1061,7 +1062,7 @@ impl Sim {
         let replaces = self.world.at(target.pos).is_some_and(gives_way);
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| b == Block::Air || b.is_water() || gives_way(b);
-        let top = block.is_slab() && !replaces && self.is_high(target);
+        let top = block.is_cut() && !replaces && self.is_high(target);
         if block.is_slab()
             && let Some(p) = self.completed(if top { block.other_slab() } else { block }, target)
         {
@@ -1092,7 +1093,7 @@ impl Sim {
         // Logs point away from what they're placed against, and stand on what they replace.
         let block = match block {
             // They go up away from the player.
-            _ if block.is_stairs() => block.up_to(self.player.way()),
+            _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
             _ if top => block.other_slab(),
             _ if replaces => block,
             _ => block.turned(target.front - target.pos),
@@ -1100,7 +1101,7 @@ impl Sim {
         vec![(pos, block)]
     }
 
-    /// Whether a slab put there goes in the upper half of its cell: under something, or against the upper half of it.
+    /// Whether a slab put there goes in the upper half of its cell, and stairs are upside down: under something, or against the upper half of it.
     fn is_high(&self, target: Target) -> bool {
         let up = (target.front - target.pos).y;
         if up != 0 {

@@ -299,37 +299,58 @@ blocks! {
     StoneSlab = "stone brick slab",
     StoneTopSlab = "upper stone brick slab",
     StoneWall = "stone brick wall",
+    /// Stairs whose whole half is the upper one, by which way they'd go up if they weren't.
+    UpsideDownStairs = "upside-down stairs",
+    UpsideDownStairsEast = "upside-down stairs up to the east",
+    UpsideDownStairsSouth = "upside-down stairs up to the south",
+    UpsideDownStairsWest = "upside-down stairs up to the west",
+    ClayUpsideDownStairs = "upside-down clay brick stairs",
+    ClayUpsideDownStairsEast = "upside-down clay brick stairs up to the east",
+    ClayUpsideDownStairsSouth = "upside-down clay brick stairs up to the south",
+    ClayUpsideDownStairsWest = "upside-down clay brick stairs up to the west",
+    StoneUpsideDownStairs = "upside-down stone brick stairs",
+    StoneUpsideDownStairsEast = "upside-down stone brick stairs up to the east",
+    StoneUpsideDownStairsSouth = "upside-down stone brick stairs up to the south",
+    StoneUpsideDownStairsWest = "upside-down stone brick stairs up to the west",
 }
 
 /// What's built in several shapes of the same thing.
 struct Shapes {
     whole: Block,
-    /// The first of them, which is also the item.
-    stairs: Block,
+    /// The first of them, and the first of those that are upside down. The very first is also the item.
+    stairs: [Block; 2],
     /// In the lower half of its cell, which is also the item, and in the upper half.
     slabs: [Block; 2],
     fence: Block,
 }
 
 const SHAPES: [Shapes; 3] = [
-    Shapes { whole: Block::Planks, stairs: Block::Stairs, slabs: [Block::Slab, Block::TopSlab], fence: Block::Fence },
+    Shapes {
+        whole: Block::Planks,
+        stairs: [Block::Stairs, Block::UpsideDownStairs],
+        slabs: [Block::Slab, Block::TopSlab],
+        fence: Block::Fence,
+    },
     Shapes {
         whole: Block::ClayBricks,
-        stairs: Block::ClayStairs,
+        stairs: [Block::ClayStairs, Block::ClayUpsideDownStairs],
         slabs: [Block::ClaySlab, Block::ClayTopSlab],
         fence: Block::ClayWall,
     },
     Shapes {
         whole: Block::StoneBricks,
-        stairs: Block::StoneStairs,
+        stairs: [Block::StoneStairs, Block::StoneUpsideDownStairs],
         slabs: [Block::StoneSlab, Block::StoneTopSlab],
         fence: Block::StoneWall,
     },
 ];
 
 impl Shapes {
-    fn way(&self, stairs: Block) -> Option<IVec3> {
-        WAYS.get((stairs as usize).checked_sub(self.stairs as usize)?).copied()
+    fn stairs(&self, block: Block) -> Option<Stairs> {
+        let way = |first: Block| WAYS.get((block as usize).checked_sub(first as usize)?).copied();
+        let [upright, upside_down] = self.stairs;
+        let stairs = |first, upside_down| Some(Stairs { way: way(first)?, upside_down });
+        stairs(upright, false).or_else(|| stairs(upside_down, true))
     }
 }
 
@@ -351,6 +372,15 @@ pub const THIN_LOG: f32 = 6.0 / 16.0;
 
 /// North, east, south and west.
 const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
+
+/// How stairs are put. What shape that makes also depends on what's next to them: see `shape::Steps`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stairs {
+    /// Which way they go up.
+    pub way: IVec3,
+    /// Whether the whole half is the upper one. They're as high as a block on that side all the same.
+    pub upside_down: bool,
+}
 
 /// Half of a bed.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -406,16 +436,20 @@ impl Block {
         Self::ALL[first as usize + i]
     }
 
-    /// Which way they go up, if it's stairs.
-    pub fn stairs(self) -> Option<IVec3> {
-        SHAPES.iter().find_map(|shapes| shapes.way(self))
+    pub fn stairs(self) -> Option<Stairs> {
+        SHAPES.iter().find_map(|shapes| shapes.stairs(self))
+    }
+
+    /// Stairs of the same, put like that. Anything else is as it is.
+    pub fn put_as(self, Stairs { way, upside_down }: Stairs) -> Self {
+        let Some(shapes) = SHAPES.iter().find(|shapes| shapes.stairs(self).is_some()) else { return self };
+        let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
+        Self::ALL[shapes.stairs[usize::from(upside_down)] as usize + i]
     }
 
     /// The same stairs, going up that way. Anything else is as it is.
     pub fn up_to(self, way: IVec3) -> Self {
-        let Some(shapes) = SHAPES.iter().find(|shapes| shapes.way(self).is_some()) else { return self };
-        let i = WAYS.iter().position(|&w| w == way).expect("it's one of the four ways");
-        Self::ALL[shapes.stairs as usize + i]
+        self.stairs().map_or(self, |stairs| self.put_as(Stairs { way, ..stairs }))
     }
 
     pub fn is_stairs(self) -> bool {
@@ -444,22 +478,22 @@ impl Block {
 
     /// The whole block of what it's built of, like planks for stairs. Anything else is as it is.
     pub fn whole(self) -> Self {
-        let is_of = |s: &&Shapes| s.way(self).is_some() || s.slabs.contains(&self) || s.fence == self;
+        let is_of = |s: &&Shapes| s.stairs(self).is_some() || s.slabs.contains(&self) || s.fence == self;
         SHAPES.iter().find(is_of).map_or(self, |shapes| shapes.whole)
     }
 
     /// What's carried of stairs and slabs, whichever way they are. Anything else is as it is.
     pub(crate) fn as_carried(self) -> Self {
-        match SHAPES.iter().find(|s| s.way(self).is_some() || s.slabs.contains(&self)) {
-            Some(shapes) if self.is_stairs() => shapes.stairs,
+        match SHAPES.iter().find(|s| s.stairs(self).is_some() || s.slabs.contains(&self)) {
+            Some(shapes) if self.is_stairs() => shapes.stairs[0],
             Some(shapes) => shapes.slabs[0],
             None => self,
         }
     }
 
-    /// Whether what's on it, like snow, is in the same cell, from halfway up: stairs and slabs in the lower half.
+    /// Whether what's on it, like snow, is in the same cell, from halfway up: upright stairs, and slabs in the lower half.
     pub fn has_step(self) -> bool {
-        self.is_stairs() || self.is_low_slab()
+        self.is_low_slab() || self.stairs().is_some_and(|stairs| !stairs.upside_down)
     }
 
     /// Whether what's put on it stands right on it, as its top is at the top of its cell.

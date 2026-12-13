@@ -159,17 +159,19 @@ fn check_snow_on(block: Block) {
     assert_eq!([on_ground, in_air].map(|p| sim.world.buried(p)), [0, 0]);
 }
 
-/// On one in the upper half of its cell, it lies as on a whole block.
+/// On those in the upper half of their cell, it lies as on a whole block.
 #[test]
-fn snow_lies_on_upper_slabs() {
-    let (mut sim, middle) = flat();
-    let p = middle + IVec3::new(6, 2, -6);
-    sim.world.set(p, Block::TopSlab);
-    (0..=2).for_each(|y| sim.world.set((p + IVec3::X).with_y(middle.y + y), Block::Planks));
-    snow(&mut sim, 0.0);
-    sim.world.add_snow(4.0);
-    assert!(depth(&sim, p + IVec3::Y) > 0);
-    assert_eq!((sim.world.at(p), sim.world.buried(p)), (Some(Block::TopSlab), 0));
+fn snow_lies_on_upper_slabs_and_stairs() {
+    for block in [Block::TopSlab, Block::UpsideDownStairsEast] {
+        let (mut sim, middle) = flat();
+        let p = middle + IVec3::new(6, 2, -6);
+        sim.world.set(p, block);
+        (0..=2).for_each(|y| sim.world.set((p + IVec3::X).with_y(middle.y + y), Block::Planks));
+        snow(&mut sim, 0.0);
+        sim.world.add_snow(4.0);
+        assert!(depth(&sim, p + IVec3::Y) > 0);
+        assert_eq!((sim.world.at(p), sim.world.buried(p)), (Some(block), 0));
+    }
 }
 
 /// Up by a slab at a time isn't steep: it lies evenly, with no ridges.
@@ -1044,7 +1046,8 @@ fn no_towers_on_what_is_narrow() {
 #[test]
 fn roofs_across_chunks_shed_what_fell_while_the_player_was_away() {
     const HALF: i32 = 7;
-    let stairs = |up: IVec3| *Block::ALL.iter().find(|b| b.stairs() == Some(up)).unwrap();
+    let stairs =
+        |up: IVec3| *Block::ALL.iter().find(|b| b.has_step() && b.stairs().is_some_and(|s| s.way == up)).unwrap();
     for off in 0..SIZE {
         let (mut sim, middle) = flat();
         let border = (middle.x + SIZE / 2).div_euclid(SIZE) * SIZE;

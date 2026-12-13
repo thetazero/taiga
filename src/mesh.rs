@@ -4,11 +4,11 @@ use crate::light::{ChunkLight, Level, Light};
 use crate::{crates, textures};
 use glam::{IVec3, Mat3, Vec3};
 use std::sync::Arc;
-use taiga_sim::block::{Bed, THIN_LOG, Torch};
+use taiga_sim::block::{Bed, Stairs, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::hash::{HashMap, HashSet};
 use taiga_sim::litter::{GRID, Litter};
-use taiga_sim::shape::{self, CROSS, Hung, Part};
+use taiga_sim::shape::{self, CROSS, Hung, Part, Steps};
 use taiga_sim::water::FULL;
 use taiga_sim::{Block, Chunk, ChunkPos, Notch, World, wind};
 
@@ -406,8 +406,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.is_thin_snow() {
         return add_layers(mesh, blocks, origin, p, block);
     }
-    if let Some(way) = block.stairs() {
-        return add_stairs(mesh, blocks, origin, p, block, way, buried);
+    if let Some(stairs) = block.stairs() {
+        return add_stairs(mesh, blocks, origin, p, block, stairs, buried);
     }
     if block.is_slab() {
         return add_slab(mesh, blocks, origin, p, block, buried);
@@ -992,25 +992,28 @@ fn add_side(
     }));
 }
 
-/// Stairs that go up some way, with snow on both steps if there's any.
-fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, way: IVec3, buried: u8) {
+/// Stairs, with snow on both steps if there's any.
+fn add_stairs(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, stairs: Stairs, buried: u8) {
     let base = (origin + p).as_vec3();
-    // What's between the steps is lit from above or from in front, whichever is brighter.
+    let steps = Steps::new(stairs, |to| blocks.get(p + to));
+    // What's between the steps is lit from where they're open, whichever is the brightest: above or below, or beside them.
     let brightness = |lit: &Lit| lit.shade * (lit.level.sky + lit.level.fire);
-    let (above, in_front) = (plain_light(blocks, p + IVec3::Y), plain_light(blocks, p - way));
-    let inside = if brightness(&above) >= brightness(&in_front) { above } else { in_front };
+    let open = if stairs.upside_down { IVec3::NEG_Y } else { IVec3::Y };
+    let beside = [Some(-stairs.way), steps.corner.map(|corner| -corner.side)].into_iter().flatten();
+    let inside = beside
+        .map(|to| plain_light(blocks, p + to))
+        .fold(plain_light(blocks, p + open), |most, lit| if brightness(&lit) > brightness(&most) { lit } else { most });
     let (built_of, snow) = (textures::layer(block, 0), textures::layer(Block::Snow, 0));
-    let [lower, upper] = shape::stairs(way);
-    let mut boxes = vec![(lower.min, lower.max, built_of), (upper.min, upper.max, built_of)];
-    if buried > 0 && blocks.get(p + IVec3::Y) == Block::Air {
-        boxes.push((upper.min.with_y(1.0), upper.max + Vec3::Y * shape::CAP, snow));
-    }
-    if buried > 0 {
-        let (over_lower, top) = (shape::stairs(-way)[1], f32::from(buried) / 8.0);
-        if top > over_lower.min.y {
-            boxes.push((over_lower.min, over_lower.max.with_y(top), snow));
+    let mut boxes = Vec::new();
+    for Part { min, max, capped } in steps.parts().into_iter().flatten() {
+        boxes.push((min, max, built_of));
+        if capped && buried > 0 && blocks.get(p + IVec3::Y) == Block::Air {
+            boxes.push((min.with_y(1.0), max + Vec3::Y * shape::CAP, snow));
         }
     }
+    let top = f32::from(buried) / 8.0;
+    let lies = steps.open().filter(|open| !stairs.upside_down && top > open.min.y);
+    boxes.extend(lies.map(|open| (open.min, open.max.with_y(top), snow)));
     for (min, max, layer) in boxes {
         for face in FACES {
             let out = face.0;
@@ -1317,9 +1320,15 @@ mod tests {
             if block.is_thin_snow() || shape::parts(block, P, |_| Block::Air) == [Part::CELL] {
                 continue;
             }
-            for other in [Block::Stone, Block::Fence, Block::TallGrassTop4, block] {
+            // Stairs of another material, around a corner.
+            let across = block.stairs().map(|s| Block::ClayStairs.put_as(Stairs { way: s.way.cross(IVec3::Y), ..s }));
+            for other in [Block::Stone, Block::Fence, Block::TallGrassTop4, block].into_iter().chain(across) {
                 for places in places {
-                    check(block, &places.iter().map(|&to| (to, other)).collect::<Vec<_>>(), 0);
+                    let around: Vec<_> = places.iter().map(|&to| (to, other)).collect();
+                    // What's right over them hides the snow on top.
+                    let in_snow = other.is_stairs() && block.has_step() && !places.contains(&IVec3::Y);
+                    let most = if in_snow { 8 } else { 0 };
+                    (0..=most).for_each(|layers| check(block, &around, layers));
                 }
             }
             if block.stands_in_snow() {
@@ -1355,7 +1364,8 @@ mod tests {
                 continue;
             }
             let others = [Block::Stone, Block::Fence, Block::Gate, Block::Snow3, block];
-            for other in others.into_iter().filter(|b| b.bed().is_none()) {
+            let across = block.stairs().map(|s| block.up_to(s.way.cross(IVec3::Y)));
+            for other in others.into_iter().chain(across).filter(|b| b.bed().is_none()) {
                 for places in places {
                     let most = if block.stands_in_snow() { 8 } else { 0 };
                     // Not all that there are, which would take long.
