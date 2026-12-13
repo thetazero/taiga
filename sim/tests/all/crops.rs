@@ -194,3 +194,38 @@ fn what_older_worlds_have_is_still_known() {
         assert_eq!(Item::named(item.name()), Some(item));
     }
 }
+
+#[test]
+fn earth_stays_what_it_is_when_tilled_and_dug_up() {
+    for (ground, tilled, earth) in [
+        (Block::Grass, Some(Block::Soil), Block::Dirt),
+        (Block::LushGrass, Some(Block::DarkSoil), Block::DarkEarth),
+        (Block::DarkEarth, Some(Block::DarkSoil), Block::DarkEarth),
+        (Block::SandyLichen, None, Block::Sand),
+        (Block::Sand, None, Block::Sand),
+    ] {
+        let (mut sim, feet) = field(ground);
+        let p = feet + IVec3::new(2, -1, 0);
+        sim.inventory.add(Item::Hoe, 1);
+        hold(&mut sim, Item::Hoe);
+        look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, 0.98, 0.5));
+        click(&mut sim);
+        assert_eq!(sim.world.at(p), Some(tilled.unwrap_or(ground)), "{ground:?}");
+        if tilled.is_some() {
+            run(&mut sim, 1.0);
+            sim.inventory.add(Item::Grain, 1);
+            hold(&mut sim, Item::Grain);
+            click(&mut sim);
+            assert_eq!(sim.world.at(p + IVec3::Y), Some(Sown::Barley.stage(0)), "{ground:?}");
+            sim.world.set(p + IVec3::Y, Block::Air);
+        }
+        for _ in 0..180 {
+            sim.vitals = Default::default();
+            sim.tick(&Input { dig: sim.world.at(p) != Some(Block::Air), ..Default::default() });
+        }
+        assert_eq!(sim.world.at(p), Some(Block::Air));
+        run(&mut sim, 3.0);
+        let lying = sim.drops.iter().filter(|d| d.item == Item::Block(earth)).count() as u32;
+        assert_eq!(sim.inventory.count(Item::Block(earth)) + lying, 1, "{ground:?}");
+    }
+}

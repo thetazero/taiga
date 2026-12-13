@@ -216,6 +216,13 @@ enum Layer {
     StoneBricks,
     Glass,
     BeehiveIcon,
+    DarkEarth,
+    LushGrassTop,
+    LushGrassSide,
+    DarkSoil,
+    Sand,
+    SandyLichenTop,
+    SandyLichenSide,
 }
 
 use Layer::*;
@@ -239,7 +246,7 @@ pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 207] = [
+const LAYERS: [Layer; 214] = [
     Water,
     Stone,
     Gravel,
@@ -447,6 +454,13 @@ const LAYERS: [Layer; 207] = [
     StoneBricks,
     Glass,
     BeehiveIcon,
+    DarkEarth,
+    LushGrassTop,
+    LushGrassSide,
+    DarkSoil,
+    Sand,
+    SandyLichenTop,
+    SandyLichenSide,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -481,6 +495,10 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Needles => pick(NeedlesTop, NeedlesSide, Dirt),
         Block::Moss => pick(MossTop, MossSide, Dirt),
         Block::Lichen => pick(LichenTop, LichenSide, Dirt),
+        Block::DarkEarth => DarkEarth,
+        Block::LushGrass => pick(LushGrassTop, LushGrassSide, DarkEarth),
+        Block::Sand => Sand,
+        Block::SandyLichen => pick(SandyLichenTop, SandyLichenSide, Sand),
         Block::BogMoss => pick(BogMossTop, BogMossSide, Peat),
         Block::Peat => Peat,
         Block::Mud => Mud,
@@ -551,6 +569,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::TallGrassTop5 => TallGrassTop5,
         _ if block.snowy_grass().is_some() => SnowyGrass3,
         Block::Soil => pick(Soil, Dirt, Dirt),
+        Block::DarkSoil => pick(DarkSoil, DarkEarth, DarkEarth),
         Block::Barley1 => Barley1,
         Block::Barley2 => Barley2,
         Block::Barley3 => Barley3,
@@ -1484,11 +1503,14 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let shade = |[r, g, b]: [u8; 3], light: f32| [r, g, b].map(|c| (c as f32 * light).clamp(0.0, 255.0) as u8);
     let rough = |color, amount: f32| shade(color, 1.0 - amount + 2.0 * amount * speckle);
     let dirt = || rough([112, 82, 58], 0.18);
-    // A covering that hangs raggedly over the dirt: far enough down that slopes aren't striped.
-    let over_dirt = |top: Layer| {
+    let dark_earth = || rough([58, 44, 36], 0.16);
+    let sand = || rough([164, 148, 118], 0.08);
+    // A covering that hangs raggedly over the earth: far enough down that slopes aren't striped.
+    let over = |earth: [u8; 3], top: Layer| {
         let [r, g, b, _] = pixel(top, x, y);
-        if y < 9 + (hash01(seed + 2, x, 0) * 6.0) as i32 { [r, g, b] } else { dirt() }
+        if y < 9 + (hash01(seed + 2, x, 0) * 6.0) as i32 { [r, g, b] } else { earth }
     };
+    let over_dirt = |top: Layer| over(dirt(), top);
     let from_middle = (x as f32 - 7.5).abs().max((y as f32 - 7.5).abs());
     let log_end = |bark, wood: [u8; 3]| match from_middle {
         d if d > 7.0 => rough(bark, 0.2),
@@ -1642,6 +1664,23 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             shade(rough(color, 0.12), 1.08 - 0.25 * gap)
         }
         LichenSide => over_dirt(LichenTop),
+        DarkEarth => {
+            // Crumbly.
+            let crumb = hash01(seed + 3, x / 2, y / 2);
+            shade(dark_earth(), 0.85 + 0.3 * crumb)
+        }
+        DarkSoil => shade(rough([46, 34, 28], 0.16), if y % 4 < 2 { 0.75 } else { 1.05 }),
+        LushGrassTop => rough([54, 82, 40], 0.22),
+        LushGrassSide => over(dark_earth(), LushGrassTop),
+        Sand => {
+            // Faint ripples.
+            let ripple = ((y as f32 + 2.0 * coarse) * std::f32::consts::TAU / 8.0).sin();
+            shade(sand(), 1.0 + 0.03 * ripple)
+        }
+        // Pale cushions, with a little sand in between.
+        SandyLichenTop if coarse * 0.6 + fine * 0.4 < 0.28 => sand(),
+        SandyLichenTop => rough([150, 154, 134], 0.14),
+        SandyLichenSide => over(sand(), SandyLichenTop),
         BogMossTop => {
             let (gap, tuft) = tufts(seed, x, y, 3, 1);
             let color = if tuft * 0.4 + fine * 0.6 < 0.3 { [104, 80, 56] } else { [96, 92, 54] };
