@@ -724,7 +724,7 @@ impl Sim {
     /// `pressed` is whether the button was only just pressed, rather than held.
     fn use_held(&mut self, target: Option<Target>, pressed: bool) {
         let held = self.inventory.held();
-        if self.feed(pressed) || self.milk(pressed) {
+        if self.harness(pressed) || self.feed(pressed) || self.milk(pressed) {
             return;
         }
         if let Some((i, part)) = self.sled_in_reach() {
