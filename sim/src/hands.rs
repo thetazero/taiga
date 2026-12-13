@@ -573,8 +573,6 @@ impl Sim {
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
         let (by_hand, tool) = dig_time(if buried > 0 { Block::Snow1 } else { block });
-        // A notch shows in what stands upright.
-        let notches = buried == 0 && block.is_log() && block.axis() == IVec3::Y;
         let with = tool.and_then(|(tool, time)| {
             let held = self.inventory.held().filter(|held| held.tool() == Some(tool))?;
             Some((held, time))
@@ -582,9 +580,7 @@ impl Sim {
         // Changing tools starts over, or else the last blow with another would save the wear.
         let tool_in_hand = with.map(|t| t.0);
         if self.hands.digging != Some(pos) || self.hands.with != tool_in_hand {
-            // They stay as they were left.
-            let notch = self.world.notch(pos).filter(|_| notches);
-            (self.hands.digging, self.hands.progress) = (Some(pos), notch.map_or(0.0, |n| n.progress));
+            (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
             self.hands.with = tool_in_hand;
         }
         // A full crate is put on a sled or in a boat, or has to be emptied first, as has a chest.
@@ -609,10 +605,6 @@ impl Sim {
             self.block_noise(Sound::Dig, sounds_like, pos);
         }
         self.hands.progress += TICK / time;
-        if with.is_some() && notches {
-            let side = self.side_of(target);
-            self.world.chop(pos, side, self.hands.progress.min(1.0));
-        }
         if self.hands.progress >= 1.0 {
             (self.hands.digging, self.hands.progress) = (None, 0.0);
             if let Some(sled) = sled {
@@ -639,17 +631,6 @@ impl Sim {
             if let Some((tool, _)) = with {
                 self.wear_tool(tool, 1);
             }
-        }
-    }
-
-    /// The side of a block that the player is at.
-    fn side_of(&self, Target { pos, front }: Target) -> IVec3 {
-        let side = front - pos;
-        let look = self.player.look_direction();
-        match side {
-            _ if side.y == 0 && side != IVec3::ZERO => side,
-            _ if look.x.abs() > look.z.abs() => IVec3::X * -look.x.signum() as i32,
-            _ => IVec3::Z * -look.z.signum() as i32,
         }
     }
 
