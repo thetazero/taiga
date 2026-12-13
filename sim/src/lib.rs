@@ -49,6 +49,7 @@ pub mod lodges;
 pub mod made;
 mod metal;
 mod mountains;
+mod nearby;
 pub mod nests;
 pub(crate) mod net;
 pub mod news;
@@ -113,6 +114,7 @@ pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;
 
+pub use nearby::{Lookout, Nearby};
 pub use net::PORT;
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use saplings::Stage;

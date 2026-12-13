@@ -18,7 +18,7 @@ Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`liba
 
 ### Together
 
-Choose “Open to LAN” in the pause menu, and have others on your network type in the address it shows under “Join a world”. They can play for as long as you're in the world. Until you open it, nobody can join, and it's closed again the next time you play it.
+Choose “Open to LAN” in the pause menu, and it shows up for others on your network under “Join a world”. If it doesn't, as some networks don't allow it, they can type in the address that the pause menu shows. A firewall has to let port 24543 through, UDP to see worlds and TCP to have others join yours. With `ufw` on Linux: `sudo ufw allow 24543`. They can play for as long as you're in the world. Until you open it, nobody can join, and it's closed again the next time you play it.
 
 To have a world that's there for everyone at any time, run it on a server.
 
@@ -32,7 +32,7 @@ taiga-server "saves/World 1.taiga"
 
 That can be a world you've played alone, or one that isn't there yet, which it starts. Without a file, it's `saves/Server.taiga`. To build and run it: `cargo run --release -p taiga-server -- "saves/World 1.taiga"`.
 
-- **Join** it by the address it prints, under “Join a world”. Everyone needs the same version of the game as the server.
+- **Join** it under “Join a world”, where it's listed on the same network. From elsewhere, type in its address. Everyone needs the same version of the game as the server.
 - **Stop** it with Ctrl+C. It saves the world then, every minute, and when the last player leaves. Don't have the same world open in the game meanwhile.
 - **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
 - **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `--port` picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, and the connection isn't encrypted, so only give the address to friends, or use a VPN.

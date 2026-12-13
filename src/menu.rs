@@ -5,6 +5,7 @@ use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
 use crate::settings::{Setting, Settings};
 use glam::Vec2;
 use std::path::{Path, PathBuf};
+use taiga_sim::Nearby;
 use taiga_sim::worlds::{self, Saved};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -13,7 +14,7 @@ pub enum Page {
     /// Where a seed is picked, by looking at its world.
     New,
     Load,
-    /// Where the address of a world elsewhere is typed.
+    /// Where a world elsewhere is picked, or its address typed.
     Join,
     /// Opened from the pause menu, or else from the main one.
     Settings {
@@ -45,6 +46,8 @@ pub enum Action {
     Address,
     /// Play in the world at that address.
     Join,
+    /// Play in the one at this address, which is open on this network.
+    Visit(String),
     /// Let others on the local network join this world.
     Open,
     /// Nothing: it only tells the address.
@@ -58,6 +61,8 @@ pub enum Action {
 pub struct Menu {
     page: Page,
     worlds: Vec<Saved>,
+    /// Those that are open on this network.
+    nearby: Vec<Nearby>,
     /// The world that would be created.
     pub globe: Option<Globe>,
     pub settings: Settings,
@@ -89,6 +94,8 @@ struct Button {
 }
 
 const WIDTH: f32 = 280.0;
+/// How many letters fit in a button.
+const LETTERS: usize = ((WIDTH - 20.0) / LETTER) as usize;
 const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 /// What does what.
@@ -118,7 +125,7 @@ const CONTROLS_ROW: f32 = 14.0;
 const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many worlds are shown at once.
 const MAX_WORLDS: usize = 8;
-/// Which button creates a new world, and which joins one elsewhere.
+/// Which button creates a new world, and which joins one elsewhere, after those that are listed.
 const CREATE: usize = 2;
 const JOIN: usize = 1;
 /// How long an address can be, and how much of its end is shown.
@@ -138,6 +145,7 @@ impl Menu {
         Self {
             page,
             worlds,
+            nearby: Vec::new(),
             globe,
             settings,
             dragged: None,
@@ -188,11 +196,18 @@ impl Menu {
             Page::Join => {
                 let letters = self.address.chars().count();
                 let address = self.address.chars().skip(letters.saturating_sub(ADDRESS_SHOWN)).collect();
-                vec![
+                let world = |w: &Nearby| Button {
+                    // What fits next to the address.
+                    label: w.name.chars().take(LETTERS.saturating_sub(w.address.len() + 1)).collect(),
+                    note: w.address.clone(),
+                    action: Action::Visit(w.address.clone()),
+                };
+                let others = [
                     Button { label: "Address".into(), note: address, action: Action::Address },
                     button(if self.is_joining { "Joining..." } else { "Join" }, Action::Join),
                     button("Back", Action::Show(Page::Main)),
-                ]
+                ];
+                self.nearby.iter().map(world).chain(others).collect()
             }
             Page::Settings { paused } => {
                 let row = |s: Setting| Button {
@@ -247,9 +262,32 @@ impl Menu {
     /// Select another button, further down.
     pub fn step(&mut self, by: i32) {
         self.selected = (self.selected as i32 + by).rem_euclid(self.buttons().len() as i32) as usize;
-        if self.selected < self.worlds.len() {
+        self.scroll_to_selected();
+    }
+
+    fn scroll_to_selected(&mut self) {
+        if self.selected < self.listed() {
             self.scrolled = self.scrolled.clamp((self.selected + 1).saturating_sub(MAX_WORLDS), self.selected);
         }
+    }
+
+    /// How many worlds there are to pick from. They're the first buttons.
+    fn listed(&self) -> usize {
+        self.worlds.len() + self.nearby.len()
+    }
+
+    /// These worlds are open on this network now.
+    pub fn list_nearby(&mut self, worlds: Vec<Nearby>) {
+        if self.page != Page::Join || self.nearby == worlds {
+            return;
+        }
+        let selected = self.selected();
+        self.nearby = worlds;
+        // The same as before. If it's gone, not whichever is there now.
+        let same = self.buttons().iter().position(|b| b.action == selected);
+        self.selected = same.unwrap_or(self.listed() + JOIN);
+        self.scrolled = self.scrolled.min(self.listed().saturating_sub(MAX_WORLDS));
+        self.scroll_to_selected();
     }
 
     /// Move the selected slider or switch, if it is one, or turn the world.
@@ -287,7 +325,7 @@ impl Menu {
             if !self.is_joining && self.address.len() + text.len() <= ADDRESS {
                 self.address += text;
                 // That's what Enter is for now.
-                self.selected = JOIN;
+                self.selected = self.listed() + JOIN;
             }
             return true;
         }
@@ -331,9 +369,9 @@ impl Menu {
         if let Some(globe) = &mut self.globe {
             return globe.zoom(by);
         }
-        let most = self.worlds.len().saturating_sub(MAX_WORLDS);
+        let most = self.listed().saturating_sub(MAX_WORLDS);
         self.scrolled = self.scrolled.saturating_add_signed(by as isize).min(most);
-        if self.selected < self.worlds.len() {
+        if self.selected < self.listed() {
             self.selected = self.selected.clamp(self.scrolled, self.scrolled + MAX_WORLDS - 1);
         }
     }
@@ -360,7 +398,7 @@ impl Menu {
 
     /// The buttons that are shown, and their top left corners.
     fn places(&self, size: Vec2) -> Vec<(usize, Vec2)> {
-        let worlds = self.worlds.len();
+        let worlds = self.listed();
         let shown = (self.scrolled..worlds.min(self.scrolled + MAX_WORLDS)).chain(worlds..self.buttons().len());
         let shown: Vec<_> = shown.collect();
         let left = size.y - shown.len() as f32 * ROW;
@@ -410,6 +448,9 @@ impl Menu {
         if self.page == Page::Load && self.worlds.is_empty() {
             ui.centered(top - 18.0, "No saved worlds yet", GRAY);
         }
+        if self.page == Page::Join && self.nearby.is_empty() {
+            ui.centered(top - 18.0, "No worlds open on your network yet", GRAY);
+        }
         for &(i, p) in &places {
             let color = if i == self.selected { [70, 80, 60, 255] } else { SHADE };
             ui.rect(p.x, p.y, WIDTH, BUTTON_HEIGHT, color);
@@ -432,7 +473,7 @@ impl Menu {
                 ui.rect(p.x + WIDTH - 9.0, p.y + 6.0, 1.0, LETTER + 2.0, WHITE);
             }
             // Worlds, sliders and the like are a list; the rest are in the middle.
-            let indent = if i < self.worlds.len() || is_slider || is_typed || is_told {
+            let indent = if i < self.listed() || is_slider || is_typed || is_told {
                 10.0
             } else {
                 (WIDTH - label.len() as f32 * LETTER) / 2.0
@@ -446,9 +487,9 @@ impl Menu {
                 if is_slider || is_typed || is_told { WHITE } else { GRAY },
             );
         }
-        if self.worlds.len() > MAX_WORLDS {
+        if self.listed() > MAX_WORLDS {
             // Where in the list this is.
-            let (per_world, p) = (MAX_WORLDS as f32 * ROW / self.worlds.len() as f32, places[0].1);
+            let (per_world, p) = (MAX_WORLDS as f32 * ROW / self.listed() as f32, places[0].1);
             let length = MAX_WORLDS as f32 * per_world - (ROW - BUTTON_HEIGHT);
             ui.rect(p.x + WIDTH + 4.0, p.y + self.scrolled as f32 * per_world, 3.0, length, GRAY);
         }
@@ -578,6 +619,34 @@ mod tests {
         menu.is_joining = true;
         assert!(menu.type_in("3") && menu.erase());
         assert_eq!(menu.address, "wasd.example:2454");
+    }
+
+    #[test]
+    fn worlds_nearby_come_and_go() {
+        let mut menu = Menu::new(Page::Join, Settings::default());
+        let world =
+            |i: usize| Nearby { name: "A world with quite a long name".into(), address: format!("192.168.100.{i}") };
+        let visit = |i: usize| Action::Visit(world(i).address);
+        menu.list_nearby((100..120).map(world).collect());
+        // What was selected still is.
+        assert_eq!(menu.selected(), Action::Join);
+        for button in menu.buttons() {
+            assert!((button.label.len() + button.note.len()) as f32 * LETTER <= WIDTH - 20.0);
+        }
+        (0..12).for_each(|_| menu.step(1));
+        assert_eq!((menu.selected(), menu.scrolled), (visit(110), 3));
+        menu.list_nearby((108..120).map(world).collect());
+        assert_eq!(menu.selected(), visit(110));
+        assert!(menu.places(Vec2::new(560.0, 400.0)).iter().any(|p| p.0 == menu.selected));
+        // It's gone, and nobody should end up in another by accident.
+        menu.list_nearby((111..113).map(world).collect());
+        assert_eq!((menu.selected(), menu.scrolled), (Action::Join, 0));
+        menu.step(-2);
+        assert_eq!(menu.selected(), visit(112));
+        menu.type_in("a");
+        assert_eq!(menu.selected(), Action::Join);
+        menu.list_nearby(Vec::new());
+        assert_eq!(menu.selected(), Action::Join);
     }
 
     #[test]

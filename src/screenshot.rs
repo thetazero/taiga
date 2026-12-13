@@ -332,7 +332,13 @@ impl Options {
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
                         "join" => {
                             let mut menu = Menu::new(Page::Join, Settings::default());
-                            menu.address = "192.168.1.24".into();
+                            menu.address = "example.org:25000".into();
+                            let nearby = |(name, address): (&str, &str)| taiga_sim::Nearby {
+                                name: name.into(),
+                                address: address.into(),
+                            };
+                            let all = [("World 1", "192.168.1.24"), ("Server", "192.168.1.30:25000")];
+                            menu.list_nearby(all.into_iter().map(nearby).collect());
                             Screen::Menu(menu)
                         }
                         "open" => {

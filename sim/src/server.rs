@@ -479,7 +479,8 @@ impl Server {
             && let Some(heard) = &self.heard
         {
             let world = (self.sim.world.seed(), self.sim.world.load_radius());
-            self.door = Some(Door::open(port, world, self.here().map(|c| c.player), heard.clone())?);
+            let name = self.saver.as_ref().map_or("", |saver| &saver.name);
+            self.door = Some(Door::open(port, name, world, self.here().map(|c| c.player), heard.clone())?);
         }
         Ok(())
     }
