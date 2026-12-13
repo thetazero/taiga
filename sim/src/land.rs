@@ -780,7 +780,7 @@ mod tests {
         let (server, client) = (Land::new(1), Land::new(1));
         let pos = ChunkPos::new(3, 4);
         server.make(pos);
-        let mut news = server.news(&mut LandTold::default(), usize::MAX);
+        let mut news = server.news(&mut LandTold::default(), std::iter::empty(), usize::MAX);
         let used = client.kept.read().unwrap();
         client.learn(&mut news);
         assert!(!used.chunks.contains_key(&pos) && news.made.len() == 1);

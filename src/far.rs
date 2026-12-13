@@ -3,11 +3,10 @@
 
 use crate::mesh::FACES;
 use crate::textures;
+use crate::workers::Workers;
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
-use taiga_sim::background;
+use std::sync::Arc;
 use taiga_sim::block::THIN_LOG;
 use taiga_sim::chunk::HEIGHT;
 use taiga_sim::generate::{Species, TREE_CELL};
@@ -116,8 +115,7 @@ pub struct Far<T> {
     /// How many of the land's edits are known, and the tiles that don't show them yet.
     edits: usize,
     stale: HashSet<TilePos>,
-    requests: Sender<TilePos>,
-    made: Receiver<(TilePos, Vec<Vertex>)>,
+    meshes: Workers<TilePos, Vec<Vertex>>,
     center: Option<ChunkPos>,
     /// How far there are any, in blocks.
     distance: f32,
@@ -131,28 +129,15 @@ pub struct Far<T> {
 
 impl<T> Far<T> {
     pub fn new(land: Arc<Land>) -> Self {
-        let (requests, request_rx) = channel::<TilePos>();
-        let (made_tx, made) = channel();
-        let request_rx = Arc::new(Mutex::new(request_rx));
-        for _ in 0..THREADS {
-            let (rx, tx, land) = (request_rx.clone(), made_tx.clone(), land.clone());
-            background::spawn("far view", move || {
-                loop {
-                    let Ok(pos) = rx.lock().unwrap().recv() else { break };
-                    if tx.send((pos, mesh(&land, pos))).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
+        let maker = land.clone();
+        let meshes = Workers::new("far view", THREADS, move |&pos| mesh(&maker, pos));
         Self {
             tiles: HashMap::new(),
             pending: HashSet::new(),
             land,
             edits: 0,
             stale: HashSet::new(),
-            requests,
-            made,
+            meshes,
             center: None,
             distance: MAX_DISTANCE,
             split: SPLIT,
@@ -177,7 +162,7 @@ impl<T> Far<T> {
             self.wanted.sort_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
         }
         for _ in 0..UPLOADS_PER_FRAME {
-            let Ok((pos, vertices)) = self.made.try_recv() else { break };
+            let Some((pos, vertices)) = self.meshes.made() else { break };
             self.pending.remove(&pos);
             self.tiles.insert(pos, upload(&vertices));
             changed = true;
@@ -195,7 +180,7 @@ impl<T> Far<T> {
             let missing = !self.tiles.contains_key(&pos) || self.stale.contains(&pos);
             if missing && self.pending.insert(pos) {
                 self.stale.remove(&pos);
-                self.requests.send(pos).expect("the far view's threads outlive it");
+                self.meshes.ask(pos);
             }
         }
         if changed {

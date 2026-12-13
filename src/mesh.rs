@@ -1206,7 +1206,6 @@ mod tests {
             chunks,
             buried: HashMap::default(),
             fills,
-            notches: HashMap::default(),
             stripped: HashSet::default(),
         });
         let (mut level, mut sloping) = (0, 0);

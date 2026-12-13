@@ -1,8 +1,3 @@
-/// The system's own can have a thread wait for another that's freeing or getting memory. Those that make chunks and meshes
-/// only run when there's time left, so a frame could wait for long.
-#[global_allocator]
-static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 mod animals;
 mod app;
 mod audio;
@@ -51,6 +46,7 @@ mod stress;
 mod textures;
 mod thermal;
 mod walker;
+mod workers;
 
 const SEED: u32 = 1;
 
