@@ -575,7 +575,6 @@ impl World {
     /// Change a block because a tree grew. Chunks aren't saved because of it.
     fn grow_block(&mut self, p: IVec3, block: Block) {
         let Some(old) = self.at(p) else { return };
-        self.notches.remove(&p);
         match old.snow() {
             Some((layers, _)) if old.is_thin_snow() && block.stands_in_snow() => self.bury(p, layers),
             _ if !block.stands_in_snow() => self.bury(p, 0),

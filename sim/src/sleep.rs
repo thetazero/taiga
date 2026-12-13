@@ -39,11 +39,11 @@ impl Sim {
         }
     }
 
-    /// Which way they look: in bed, up past its foot.
-    pub fn look_direction(&self) -> Vec3 {
+    /// Which way they look, `t` (0 to 1) of the way from the last tick to this one: in bed, up past its foot.
+    pub fn look_direction(&self, t: f32) -> Vec3 {
         match &self.sleep {
             Some(sleep) => (Vec3::Y * 0.15 - sleep.way.as_vec3()).normalize(),
-            None => self.player.look_direction(),
+            None => self.player.looks_to(t),
         }
     }
 

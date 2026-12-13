@@ -1,5 +1,6 @@
 //! What the player does with their hands: dig, till, pick, place, eat, grind grain, pump bellows and tend fires.
 
+use crate::block::Stairs;
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
@@ -207,6 +208,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
 }
 
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
+    // From half of them.
+    let some_fiber = || vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))];
     match block {
         Block::Air => vec![],
         // How thick ice on water is, `gather` knows.
@@ -220,14 +223,13 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         Block::TallGrass4 | Block::TallGrassTop4 => vec![(Item::Fiber, 2)],
         Block::TallGrass3 => vec![(Item::Fiber, 1)],
-        _ if block.is_flower() => vec![(Item::Fiber, 1)],
-        _ if block.is_tall_grass() => vec![],
-        _ if block.snowy_grass().is_some() => {
-            vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))]
-        }
+        Block::TallGrass2 => some_fiber(),
         Block::WildTurnip => vec![(Item::TurnipSeeds, 1)],
         Block::WildCabbage => vec![(Item::CabbageSeeds, 1)],
-        Block::WildFlax => vec![(Item::FlaxSeeds, 1)],
+        Block::WildFlax => vec![(Item::FlaxSeeds, 1), (Item::Fiber, 2)],
+        _ if block.is_flower() => vec![(Item::Fiber, 1)],
+        _ if block.is_tall_grass() => vec![],
+        _ if block.snowy_grass().is_some() => some_fiber(),
         _ if let Some(harvest) = block.harvest() => harvest,
         Block::Soil | Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
         Block::LooseDirt => vec![],
@@ -242,8 +244,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
-        Block::Shrub => vec![],
-        Block::Sedge => vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(3)))],
+        // Of its bark.
+        Block::Shrub => some_fiber(),
+        Block::Sedge => vec![(Item::Fiber, 1)],
         _ if block.is_leaves() => {
             let stick = u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
@@ -572,8 +575,6 @@ impl Sim {
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
         let (by_hand, tool) = dig_time(if buried > 0 { Block::Snow1 } else { block });
-        // A notch shows in what stands upright.
-        let notches = buried == 0 && block.is_log() && block.axis() == IVec3::Y;
         let with = tool.and_then(|(tool, time)| {
             let held = self.inventory.held().filter(|held| held.tool() == Some(tool))?;
             Some((held, time))
@@ -581,9 +582,7 @@ impl Sim {
         // Changing tools starts over, or else the last blow with another would save the wear.
         let tool_in_hand = with.map(|t| t.0);
         if self.hands.digging != Some(pos) || self.hands.with != tool_in_hand {
-            // They stay as they were left.
-            let notch = self.world.notch(pos).filter(|_| notches);
-            (self.hands.digging, self.hands.progress) = (Some(pos), notch.map_or(0.0, |n| n.progress));
+            (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
             self.hands.with = tool_in_hand;
         }
         // A full crate is put on a sled or in a boat, or has to be emptied first, as has a chest.
@@ -608,10 +607,6 @@ impl Sim {
             self.block_noise(Sound::Dig, sounds_like, pos);
         }
         self.hands.progress += TICK / time;
-        if with.is_some() && notches {
-            let side = self.side_of(target);
-            self.world.chop(pos, side, self.hands.progress.min(1.0));
-        }
         if self.hands.progress >= 1.0 {
             (self.hands.digging, self.hands.progress) = (None, 0.0);
             if let Some(sled) = sled {
@@ -638,17 +633,6 @@ impl Sim {
             if let Some((tool, _)) = with {
                 self.wear_tool(tool, 1);
             }
-        }
-    }
-
-    /// The side of a block that the player is at.
-    fn side_of(&self, Target { pos, front }: Target) -> IVec3 {
-        let side = front - pos;
-        let look = self.player.look_direction();
-        match side {
-            _ if side.y == 0 && side != IVec3::ZERO => side,
-            _ if look.x.abs() > look.z.abs() => IVec3::X * -look.x.signum() as i32,
-            _ => IVec3::Z * -look.z.signum() as i32,
         }
     }
 
@@ -1061,7 +1045,7 @@ impl Sim {
         let replaces = self.world.at(target.pos).is_some_and(gives_way);
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| b == Block::Air || b.is_water() || gives_way(b);
-        let top = block.is_slab() && !replaces && self.is_high(target);
+        let top = block.is_cut() && !replaces && self.is_high(target);
         if block.is_slab()
             && let Some(p) = self.completed(if top { block.other_slab() } else { block }, target)
         {
@@ -1092,7 +1076,7 @@ impl Sim {
         // Logs point away from what they're placed against, and stand on what they replace.
         let block = match block {
             // They go up away from the player.
-            _ if block.is_stairs() => block.up_to(self.player.way()),
+            _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
             _ if top => block.other_slab(),
             _ if replaces => block,
             _ => block.turned(target.front - target.pos),
@@ -1100,7 +1084,7 @@ impl Sim {
         vec![(pos, block)]
     }
 
-    /// Whether a slab put there goes in the upper half of its cell: under something, or against the upper half of it.
+    /// Whether a slab put there goes in the upper half of its cell, and stairs are upside down: under something, or against the upper half of it.
     fn is_high(&self, target: Target) -> bool {
         let up = (target.front - target.pos).y;
         if up != 0 {

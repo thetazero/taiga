@@ -119,11 +119,11 @@ fn thick_picture(layer: u16) -> Vec<Vertex> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taiga_sim::RECIPES;
+    use taiga_sim::{RECIPES, Recipe};
 
     #[test]
     fn items_that_can_be_made_have_a_shape() {
-        for item in RECIPES.iter().flat_map(|r| r.needs.iter().chain([&r.makes])).map(|made| made.0) {
+        for item in RECIPES.iter().flat_map(Recipe::items) {
             let model = Model::of(item);
             assert!(model.faces.len() >= 5 * 4, "{item:?}");
             let half = model.size / 2.0 + 0.01;
@@ -134,7 +134,7 @@ mod tests {
 
     #[test]
     fn items_do_not_flicker() {
-        let made = RECIPES.iter().flat_map(|r| r.needs.iter().chain([&r.makes])).map(|made| made.0);
+        let made = RECIPES.iter().flat_map(Recipe::items);
         let blocks = Block::ALL.iter().filter(|b| **b != Block::Air && b.bed().is_none()).map(|&b| Item::Block(b));
         for item in made.chain(blocks).chain(Item::meats()) {
             let found = crate::flicker::find_from_above(&Model::of(item).faces);

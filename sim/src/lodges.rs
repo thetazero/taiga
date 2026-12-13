@@ -596,8 +596,8 @@ impl World {
     }
 
     /// The logs near a lodge that a beaver would gnaw through, in a tree or in a house: the lowest of those on top of
-    /// each other, where it can get to it, and that no other beaver is at.
-    fn logs_to_gnaw(&self, middle: IVec3) -> Vec<IVec3> {
+    /// each other, where it can get to it, but for those `taken` by other beavers.
+    fn logs_to_gnaw(&self, middle: IVec3, taken: &[IVec3]) -> Vec<IVec3> {
         let at = |p: IVec3| self.at(p).unwrap_or(Block::Stone);
         let range = || -FELLS..=FELLS;
         let mut logs = Vec::new();
@@ -620,7 +620,7 @@ impl World {
                 };
                 if cost <= BOTHERS
                     && stands
-                    && self.notch(p).is_none()
+                    && !taken.contains(&p)
                     && [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].iter().any(reached)
                     && is_by_water(&self.land, p)
                 {
@@ -803,7 +803,7 @@ impl Sim {
         true
     }
 
-    pub(crate) fn tick_beaver(&mut self, animal: &mut Animal, threats: &[Creature]) {
+    pub(crate) fn tick_beaver(&mut self, animal: &mut Animal, threats: &[Creature], felling: &[IVec3]) {
         let hidden = animal.den.is_some();
         let hears = if hidden { 0.25 } else { animal.hears() };
         if let Some(threat) = animal.hears_any(threats, hears) {
@@ -832,7 +832,7 @@ impl Sim {
             self.drop_log(animal);
         }
         if let Some(i) = home
-            && let Some(wanted) = self.fell_for(animal, i)
+            && let Some(wanted) = self.fell_for(animal, i, felling)
         {
             animal.asleep = false;
             return animal.step(&self.world, wanted, animal.hops);
@@ -895,8 +895,8 @@ impl Sim {
         Some(animal.walk(&self.world, speed))
     }
 
-    /// Fell a tree for the pile, if it should: how it moves.
-    fn fell_for(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
+    /// Fell a tree for the pile, if it should, but for those `taken` by other beavers: how it moves.
+    fn fell_for(&mut self, animal: &mut Animal, i: usize, taken: &[IVec3]) -> Option<Vec3> {
         animal.until_fell -= TICK;
         // The young don't.
         let fears = animal.is_young() || animal.fear > 0.0 || animal.kind.sleeps(self.hour(), animal.habit);
@@ -915,7 +915,7 @@ impl Sim {
                 return None;
             }
             animal.until_fell = UNTIL_NEXT * (0.5 + animal.habit);
-            let logs = self.world.logs_to_gnaw(middle);
+            let logs = self.world.logs_to_gnaw(middle, taken);
             let goals = || logs.iter().flat_map(|p| paths::beside(*p)).collect();
             if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
                 return None;
@@ -939,11 +939,6 @@ impl Sim {
         };
         animal.turn_to(to);
         animal.gnawed += TICK / GNAWS;
-        let side = match to.x.abs() > to.z.abs() {
-            true => IVec3::new(-to.x.signum() as i32, 0, 0),
-            false => IVec3::new(0, 0, -to.z.signum() as i32),
-        };
-        self.world.chop(tree, side, animal.gnawed.min(1.0));
         if self.ticks.is_multiple_of(GNAW_TICKS) {
             self.block_noise(Sound::Dig, log, tree);
         }

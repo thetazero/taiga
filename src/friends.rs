@@ -92,7 +92,7 @@ impl Pose {
             legs = [1.45; 2];
         }
         // It's the way that legs go, even when looking straight up.
-        let turn = Mat3::from_rotation_y(PI - player.yaw);
+        let turn = Mat3::from_rotation_y(PI - player.facing(t));
         Self { pos, turn, looks: player.pitch, arms, legs }
     }
 

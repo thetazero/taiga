@@ -123,7 +123,6 @@ saved! {
         nests: Vec<Nest>,
         hives: Vec<Hive>,
         bitten: Vec<Bitten>,
-        notches: Vec<Notch>,
         melting: Vec<Ice>,
         altered: Vec<IVec2>,
         /// The chunks that have the snow they should, and as of when.
@@ -224,7 +223,6 @@ saved! {
     Nest { kind: Name, mother: u32, pos: Vec2, y: Option<i32>, built: bool, eggs: Vec<f64>, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
     Bitten { at: IVec3, is_tree: bool, age: f64, }
-    Notch { at: IVec3, side: IVec3, progress: f32, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }
 }
@@ -273,7 +271,7 @@ impl Save {
         }
         list! {
             waypoints deaths fires torches crops crates chests sleds boats drops heat animals walkers roamers burrows areas
-            lodges nests hives bitten notches melting altered
+            lodges nests hives bitten melting altered
         }
         lines.push(format!("state {rest:?}"));
         for (pos, chunk) in &self.chunks {
