@@ -129,6 +129,11 @@ pub struct Flock {
 }
 
 impl Flock {
+    /// What a client elsewhere is told of one.
+    pub(crate) fn seen(geese: Vec<Animal>) -> Self {
+        Self { geese, lead: Vec3::ZERO, heading: Vec2::ZERO, speed: 0.0, cruise: 0.0, goal: None, until_call: 0.0 }
+    }
+
     fn new(mut geese: Vec<Animal>, lead: Vec3, heading: Vec2, speed: f32, goal: Option<Vec3>) -> Self {
         for (i, goose) in geese.iter_mut().enumerate() {
             (goose.asleep, goose.flight) = (false, None);

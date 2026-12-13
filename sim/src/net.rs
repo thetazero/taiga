@@ -4,6 +4,7 @@ use crate::nearby::Teller;
 use crate::news::News;
 use crate::players::PlayerId;
 use crate::server::{Heard, Request};
+use crate::wire::{self, In, Out};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -28,7 +29,7 @@ const LOOKS: Duration = Duration::from_millis(30);
 /// The most bytes in a message.
 const MOST_ASKED: u32 = 1 << 20;
 const MOST_TOLD: u32 = 1 << 28;
-const LEVEL: i32 = 1;
+const LEVEL: i32 = 6;
 /// How far back it looks for what's the same, as a power of two. Chunks are told of again when anything in them changes.
 const WINDOW: u32 = 22;
 
@@ -41,34 +42,60 @@ struct Hello {
 /// What a server says to that: the seed of its world, and how far around players it's loaded.
 type Welcome = Result<(u32, i32), String>;
 
-/// Writes messages to the other side.
-struct Writer {
-    to: zstd::Encoder<'static, BufWriter<TcpStream>>,
+/// What's sent again and again: only as how it differs from the last ones. Both sides keep what they need of those.
+pub(crate) trait Message: Sized {
+    type Told: Default;
+
+    fn write(&self, told: &mut Self::Told) -> Vec<u8>;
+    /// None if it's broken.
+    fn read(bytes: &[u8], told: &mut Self::Told) -> Option<Self>;
 }
 
-impl Writer {
-    fn new(stream: TcpStream) -> io::Result<Self> {
+impl Message for Vec<Request> {
+    type Told = Vec<u8>;
+
+    fn write(&self, told: &mut Vec<u8>) -> Vec<u8> {
+        let mut out = Out::default();
+        out.news(self, told);
+        out.0
+    }
+
+    fn read(bytes: &[u8], told: &mut Vec<u8>) -> Option<Self> {
+        In(bytes).news(told)
+    }
+}
+
+/// Writes messages to the other side.
+pub(crate) struct Writer<W: Write> {
+    to: zstd::Encoder<'static, BufWriter<W>>,
+}
+
+impl<W: Write> Writer<W> {
+    pub fn new(stream: W) -> io::Result<Self> {
         let mut to = zstd::Encoder::new(BufWriter::new(stream), LEVEL)?;
         to.window_log(WINDOW)?;
         Ok(Self { to })
     }
 
     /// An empty message only says that this side is still there.
-    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.to.write_all(&(bytes.len() as u32).to_le_bytes())?;
         self.to.write_all(bytes)?;
         self.to.flush()
     }
 
     fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
-        self.write(&rmp_serde::to_vec(message).map_err(io::Error::other)?)
+        self.write(&wire::to_bytes(message))
     }
+}
 
+impl Writer<TcpStream> {
     /// Send all there is until there's no more, and then hang up.
-    fn run<T: Serialize>(mut self, all: &Receiver<T>) {
+    fn run<T: Message>(mut self, all: &Receiver<T>) {
+        let mut told = T::Told::default();
         loop {
             let sent = match all.recv_timeout(STILL_HERE) {
-                Ok(message) => self.send(&message),
+                Ok(message) => self.write(&message.write(&mut told)),
                 Err(RecvTimeoutError::Timeout) => self.write(&[]),
                 Err(RecvTimeoutError::Disconnected) => break,
             };
@@ -81,17 +108,18 @@ impl Writer {
     }
 }
 
-struct Reader {
-    from: zstd::Decoder<'static, BufReader<TcpStream>>,
+pub(crate) struct Reader<R: Read> {
+    from: zstd::Decoder<'static, BufReader<R>>,
     most: u32,
 }
 
-impl Reader {
-    fn new(stream: TcpStream, most: u32) -> io::Result<Self> {
+impl<R: Read> Reader<R> {
+    pub fn new(stream: R, most: u32) -> io::Result<Self> {
         Ok(Self { from: zstd::Decoder::new(stream)?, most })
     }
 
-    fn read<T: DeserializeOwned>(&mut self) -> io::Result<T> {
+    /// The next message that isn't empty.
+    pub fn read(&mut self) -> io::Result<Vec<u8>> {
         loop {
             let mut length = [0; 4];
             self.from.read_exact(&mut length)?;
@@ -102,10 +130,25 @@ impl Reader {
             if length > 0 {
                 let mut bytes = vec![0; length as usize];
                 self.from.read_exact(&mut bytes)?;
-                return rmp_serde::from_slice(&bytes).map_err(io::Error::other);
+                return Ok(bytes);
             }
         }
     }
+
+    fn receive<T: DeserializeOwned>(&mut self) -> io::Result<T> {
+        In(&self.read()?).get().ok_or_else(broken)
+    }
+
+    /// Pass on all that comes, until there's no more, or nobody's there for it.
+    fn run<T: Message>(mut self, mut to: impl FnMut(T) -> bool) -> io::Result<()> {
+        let mut told = T::Told::default();
+        while to(T::read(&self.read()?, &mut told).ok_or_else(broken)?) {}
+        Ok(())
+    }
+}
+
+fn broken() -> io::Error {
+    io::Error::other("a message is broken")
 }
 
 fn prepare(stream: &TcpStream) -> io::Result<()> {
@@ -200,7 +243,7 @@ fn let_in(stream: TcpStream, world: (u32, i32), inside: Option<PlayerId>, heard:
     prepare(&stream)?;
     let mut writer = Writer::new(stream.try_clone()?)?;
     let mut reader = Reader::new(stream.try_clone()?, MOST_ASKED)?;
-    let hello: Hello = reader.read()?;
+    let hello: Hello = reader.receive()?;
     if hello.version != VERSION {
         return writer.send(&Welcome::Err("that world is of another version of the game".into()));
     }
@@ -216,9 +259,9 @@ fn let_in(stream: TcpStream, world: (u32, i32), inside: Option<PlayerId>, heard:
         // Nothing they say counts any more.
         let _ = stream.shutdown(Shutdown::Both);
     })?;
-    let mut is_there = heard.send(Heard::Joined { client, player: hello.player, news }).is_ok();
-    while is_there && let Ok(request) = reader.read::<Request>() {
-        is_there = heard.send(Heard::Said(client, request)).is_ok();
+    if heard.send(Heard::Joined { client, player: hello.player, news }).is_ok() {
+        let _ = reader
+            .run(|all: Vec<Request>| all.into_iter().all(|request| heard.send(Heard::Said(client, request)).is_ok()));
     }
     let _ = heard.send(Heard::Gone(client));
     Ok(())
@@ -228,8 +271,8 @@ fn let_in(stream: TcpStream, world: (u32, i32), inside: Option<PlayerId>, heard:
 pub(crate) struct Joined {
     pub seed: u32,
     pub load_radius: i32,
-    /// Once it's dropped, the server is told the rest, and then that this client is gone.
-    pub requests: Sender<Request>,
+    /// What's sent at once goes together. Once it's dropped, the server is told the rest, and then that this client is gone.
+    pub requests: Sender<Vec<Request>>,
     pub news: Receiver<News>,
     pub thread: JoinHandle<()>,
 }
@@ -252,22 +295,16 @@ pub(crate) fn join(address: &str, player: PlayerId) -> Result<Joined, String> {
         let mut writer = Writer::new(stream.try_clone()?)?;
         writer.send(&Hello { version: VERSION.into(), player })?;
         let mut reader = Reader::new(stream.try_clone()?, MOST_TOLD)?;
-        let welcome: Welcome = reader.read()?;
+        let welcome: Welcome = reader.receive()?;
         stream.set_read_timeout(Some(SILENCE))?;
         Ok((writer, reader, welcome))
     };
-    let (writer, mut reader, welcome) = greet().map_err(|_| "there's no world there".to_string())?;
+    let (writer, reader, welcome) = greet().map_err(|_| "there's no world there".to_string())?;
     let (seed, load_radius) = welcome?;
     let (requests, asked) = std::sync::mpsc::channel();
     let (told, news) = std::sync::mpsc::channel();
     let thread = spawn("requests", move || writer.run(&asked)).map_err(|error| error.to_string())?;
-    let listen = move || {
-        while let Ok(news) = reader.read::<News>() {
-            if told.send(news).is_err() {
-                break;
-            }
-        }
-    };
+    let listen = move || drop(reader.run(|news: News| told.send(news).is_ok()));
     spawn("news", listen).map_err(|error| error.to_string())?;
     Ok(Joined { seed, load_radius, requests, news, thread })
 }
