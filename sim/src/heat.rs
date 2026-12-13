@@ -715,7 +715,7 @@ pub struct Heat {
     /// Where the player is.
     pub here: Here,
     flames: Vec<Flame>,
-    /// What those hit in the last few sweeps, on average, and how many there were.
+    /// What those hit in the last few sweeps, on average, and how many there were since that was last empty.
     hits: Hits,
     sweeps: u32,
     /// The heat that blocks, ice and snow got from that, per second.
@@ -844,9 +844,13 @@ impl Heat {
             *heat *= 1.0 - 1.0 / AVERAGED;
             heat.abs() > NEGLIGIBLE
         });
-        self.sweeps = self.sweeps.wrapping_add(1);
-        for flame in &self.flames {
-            flame.shine(world, self.sweeps, &mut self.hits);
+        // At first there's nothing to average, as after loading, so make up for the sweeps before: rooms would cool down.
+        let sweeps = if self.sweeps == 0 { AVERAGED as u32 } else { 1 };
+        for _ in 0..sweeps {
+            self.sweeps = self.sweeps.wrapping_add(1);
+            for flame in &self.flames {
+                flame.shine(world, self.sweeps, &mut self.hits);
+            }
         }
         self.caught.clear();
         let mut airs = HashMap::default();
@@ -1039,8 +1043,9 @@ impl Heat {
     pub(crate) fn turn(&mut self, to: impl Fn(IVec3) -> IVec3) {
         let sections = std::mem::take(&mut self.blocks.sections);
         self.blocks.sections = sections.into_iter().map(|(s, section)| (to(s), section)).collect();
-        // It's only what's left from the last few sweeps.
+        // The next sweep makes up for these.
         self.hits.clear();
+        self.sweeps = 0;
     }
 
     /// Every simulated section, and the temperatures in it, for saving.
