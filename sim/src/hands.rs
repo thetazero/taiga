@@ -91,6 +91,11 @@ pub struct Hands {
 }
 
 impl Hands {
+    /// Leave out what only the server goes by, and changes all the time.
+    pub(crate) fn thin(&mut self) {
+        (self.until_next_use, self.until_next_hit, self.until_dig_sound) = (0.0, 0.0, 0.0);
+    }
+
     /// What's being dug, and how far along that is, 0 to 1.
     pub fn digging(&self) -> Option<(IVec3, f32)> {
         self.digging.map(|pos| (pos, self.progress))
