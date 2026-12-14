@@ -261,6 +261,11 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
     }
 }
 
+/// Whether digging it wears the tool that helps. Snow is too soft to.
+fn wears_tools(block: Block) -> bool {
+    !block.is_snow()
+}
+
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     // From half of them.
     let some_fiber = || vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))];
@@ -700,7 +705,8 @@ impl Sim {
         let Some(block) = self.world.at(pos) else { return };
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
-        let (by_hand, tool) = dig_time(if buried > 0 { Block::Snow1 } else { block });
+        let dug = if buried > 0 { Block::Snow1 } else { block };
+        let (by_hand, tool) = dig_time(dug);
         let with = tool.and_then(|(tool, time)| {
             let held = self.inventory.held().filter(|held| held.tool() == Some(tool))?;
             Some((held, time))
@@ -725,12 +731,11 @@ impl Sim {
         if time.is_infinite() && !stays {
             self.hands.needs = tool.and_then(|t| t.0.of_stone());
         }
-        let sounds_like = if buried > 0 { Block::Snow1 } else { block };
         // What's about to break, or does at once, only breaks.
         let left = time * (1.0 - self.hands.progress);
         if left > BREAK_SOUND + TICK && self.hands.until_dig_sound <= 0.0 {
             self.hands.until_dig_sound = DIG_SOUND;
-            self.block_noise(Sound::Dig, sounds_like, pos);
+            self.block_noise(Sound::Dig, dug, pos);
         }
         self.hands.progress += TICK / time;
         if self.hands.progress >= 1.0 {
@@ -742,7 +747,7 @@ impl Sim {
                 self.load_boat(room, pos);
                 self.hands.lifted = true;
             } else if buried > 0 {
-                self.sound_broken(sounds_like, pos);
+                self.sound_broken(dug, pos);
                 let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
                 self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
                 self.world.bury(pos, buried - 1);
@@ -756,7 +761,7 @@ impl Sim {
                 self.sound_broken(block, pos);
                 self.break_block(pos, block);
             }
-            if let Some((tool, _)) = with {
+            if let Some((tool, _)) = with.filter(|_| wears_tools(dug)) {
                 self.wear_tool(tool, 1);
             }
         }
@@ -1401,6 +1406,23 @@ impl Sim {
         }
         if !to.is_solid() {
             self.world.sink(pos.x, pos.z);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_snow_spares_the_shovel() {
+        for layers in 1..=8 {
+            for packed in [false, true] {
+                assert!(!wears_tools(Block::of_snow(layers, packed)), "{layers} layers, packed: {packed}");
+            }
+        }
+        for block in [Block::Dirt, Block::Gravel, Block::Mound, Block::LooseDirt, Block::Ice] {
+            assert!(wears_tools(block), "{block:?}");
         }
     }
 }
