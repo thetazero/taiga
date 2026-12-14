@@ -486,9 +486,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         }
         let axis = block.axis();
         let layer = match block {
-            _ if dark => textures::DARK_WATER,
+            _ if dark => textures::DARK_WATER.into(),
             _ => textures::running(block, (origin + p).dot(right), -(origin + p).dot(up))
-                .unwrap_or_else(|| textures::layer(block, out.dot(axis))),
+                .unwrap_or_else(|| textures::layer(block, out.dot(axis)).into()),
         };
         // The bark of a log on its side runs across the face.
         let across = right.abs() == axis;
@@ -505,7 +505,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
                     let lit = eighth_light(blocks, front, out, right * r, up * u).times(face_light);
                     let lit = if block == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
                     let [a, b] = [a + r, -b - u].map(|n| (n + 2) as u8 * (GRID as u8 / 4));
-                    lit.vertex(pos, if across { [b, a, layer] } else { [a, b, layer] })
+                    lit.vertex(pos, textures::corner(if across { [b, a] } else { [a, b] }, layer))
                 });
             }
             continue;
@@ -539,7 +539,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             };
             let lit = if block == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
             let [a, b] = [pixels(r > 0), pixels(u < 0)];
-            lit.vertex(pos, if across { [b, a, layer] } else { [a, b, layer] })
+            lit.vertex(pos, textures::corner(if across { [b, a] } else { [a, b] }, layer))
         });
     }
 }
@@ -947,12 +947,13 @@ fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Blo
             let layer = Some(block)
                 .filter(|b| b.is_slab())
                 .and_then(|b| textures::running(b.whole(), (origin + p).dot(right), -(origin + p).dot(up)))
-                .unwrap_or_else(|| textures::layer(block, 0));
+                .unwrap_or_else(|| textures::layer(block, 0).into());
             let [(left, width), (top, height)] = in_cell([center - 0.25, center + 0.25], face);
             push_face(&mut mesh.solid, |r, u| {
                 let pos = base + center + (out + right * r + up * u).as_vec3() * 0.25;
                 let lit = eighth_light(blocks, front, out, right * r, up * u).times(face_light);
-                lit.vertex(pos, [if r > 0 { width } else { left }, if u < 0 { height } else { top }, layer])
+                let uv = [if r > 0 { width } else { left }, if u < 0 { height } else { top }];
+                lit.vertex(pos, textures::corner(uv, layer))
             });
         }
     }
@@ -1195,8 +1196,10 @@ mod tests {
         add_block(&mut mesh, &blocks, pos, P, block, buried);
         let mut points = Vec::new();
         for face in mesh.solid.chunks_exact(4) {
+            let picture = |i: usize| textures::from_corner([face[i].tex[0], face[i].tex[1], face[i].tex[2]]);
             let corner = |i: usize| {
-                (Vec3::from(face[i].pos) - P.as_vec3(), [face[i].tex[0], face[i].tex[1] & (SWAYS - 1)].map(f32::from))
+                let [u, v] = picture(i).0;
+                (Vec3::from(face[i].pos) - P.as_vec3(), [u, v & (SWAYS - 1)].map(f32::from))
             };
             let [(start, uv), (right, uv_right), (up, uv_up)] = [corner(0), corner(1), corner(3)];
             let pos = |r: f32, u: f32| start + (right - start) * r + (up - start) * u;
@@ -1206,7 +1209,7 @@ mod tests {
             for (r, u) in (0..16).flat_map(|r| (0..16).map(move |u| (r, u))) {
                 let middle = |i: usize| (i as f32 + 0.5) / 16.0;
                 let (x, y) = (texel(0, middle(r), middle(u)), texel(1, middle(r), middle(u)));
-                if textures::is_seen(face[0].tex[2].into(), x as i32, y as i32) {
+                if textures::is_seen(picture(0).1, x as i32, y as i32) {
                     [(r, u), (r + 1, u), (r, u + 1), (r + 1, u + 1)]
                         .into_iter()
                         .for_each(|(r, u)| corners[r][u] = true);

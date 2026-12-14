@@ -348,7 +348,9 @@ fn outline_drawn(ui: &mut Painter, eye: Vec3, faces: &[mesh::Vertex], view_proj:
 
 /// The lines around what's filled of a face's picture, without the holes in it: how far right and up, 0 to 1.
 fn picture_edges(face: &[mesh::Vertex]) -> Vec<[Vec2; 2]> {
-    let [start, right, up] = [0, 1, 3].map(|i| Vec2::new(face[i].tex[0].into(), face[i].tex[1].into()));
+    let corner = |i: usize| textures::from_corner([face[i].tex[0], face[i].tex[1], face[i].tex[2]]);
+    let layer = corner(0).1;
+    let [start, right, up] = [0, 1, 3].map(|i| Vec2::from(corner(i).0.map(f32::from)));
     let (right, up) = (right - start, up - start);
     let (wide, high) = (right.length().round() as i32, up.length().round() as i32);
     let size = IVec2::new(wide, high);
@@ -356,7 +358,7 @@ fn picture_edges(face: &[mesh::Vertex]) -> Vec<[Vec2; 2]> {
     let is_filled = |p: IVec2| {
         let at = (p.as_vec2() + 0.5) / size.as_vec2();
         let texel = start + right * at.x + up * at.y;
-        inside(p) && textures::is_seen(face[0].tex[2].into(), texel.x as i32, texel.y as i32)
+        inside(p) && textures::is_seen(layer, texel.x as i32, texel.y as i32)
     };
     // What's empty and connected to what's around the picture.
     let mut outside = vec![false; ((wide + 2) * (high + 2)) as usize];

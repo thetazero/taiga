@@ -5,6 +5,7 @@ use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::latitude;
 use crate::copper;
+use crate::iron;
 use crate::lakes::{self, Basin};
 use crate::mountains::{self, Mountain};
 use crate::noise::{fractal_over, noise_over, place_hash, place_hash01, smoothstep};
@@ -34,10 +35,10 @@ const TREE_LINE: f32 = 78.0;
 const MEADOWS: f32 = 125.0;
 
 /// From how much `lift` on there's tundra.
-const TUNDRA: f32 = 42.0;
+pub(crate) const TUNDRA: f32 = 42.0;
 
 /// How much higher up a place may as well be for what grows there, in blocks: it's colder in the north.
-fn lift(seed: u32, x: i32, z: i32) -> f32 {
+pub(crate) fn lift(seed: u32, x: i32, z: i32) -> f32 {
     let north = -latitude(z as f32);
     if north < 0.1 {
         return 0.0;
@@ -605,9 +606,11 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             if let Some([low, high]) = bridge {
                 (low..=high).for_each(|y| chunk.set(x, y, z, Block::Air));
             }
-            for y in copper::ore(seed, ox + x, oz + z, top) {
+            let copper = copper::ore(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CopperOre));
+            let iron = iron::ore(seed, ox + x, oz + z, top, lift(seed, ox + x, oz + z)).into_iter();
+            for (y, ore) in copper.chain(iron.map(|y| (y, Block::IronOre))) {
                 if chunk.get(x, y, z) == Block::Stone {
-                    chunk.set(x, y, z, Block::CopperOre);
+                    chunk.set(x, y, z, ore);
                 }
             }
             let level = level(seed, ox + x, oz + z);
@@ -744,6 +747,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
         | Block::Mud
         | Block::Stone
         | Block::CopperOre
+        | Block::IronOre
             if place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) =>
         {
             Some(Block::CopperNugget)
