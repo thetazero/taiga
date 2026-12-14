@@ -227,22 +227,28 @@ enum Layer {
 
 use Layer::*;
 
-/// After `LAYERS` come the rest of the pictures of planks, of clay and of copper ore, then all `Item::meats`, then all `Item::metals`, then `ICONS`.
-const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 3;
+/// After `LAYERS` come the rest of the pictures of planks, of clay, of copper ore and of iron ore, then all `Item::meats`,
+/// then all `Item::metals`, then `ICONS`.
+const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 4;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools and, but for steel, a nugget.
 const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 2) - 1) as u32;
 pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
 
 /// A corner of a picture as vertices have it. As u and v are at most 16, the layer goes on in the upper bits of u: those
-/// of blocks fit in a byte, but those of items don't.
+/// in `LAYERS` fit in a byte, but the rest don't.
 pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
     let [low, high] = layer.to_le_bytes();
     [u | high << 5, v, low]
 }
 
-/// The boards of planks, the cracks in clay and the veins in copper ore run on from block to block, so those have a
-/// picture for each of this many blocks across and down, after which they repeat.
+/// The u, v and layer that `corner` got.
+pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
+    ([u & 31, v], u16::from_le_bytes([low, u >> 5]))
+}
+
+/// The boards of planks, the cracks in clay, and the veins in copper and iron ore run on from block to block, so those
+/// have a picture for each of this many blocks across and down, after which they repeat.
 const RUN: i32 = 4;
 
 /// In order.
@@ -556,6 +562,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::LarchSapling => LarchSapling,
         Block::Pebbles => Pebbles,
         Block::CopperNugget => Copper,
+        Block::IronNugget => Iron,
         Block::Sticks => Twig,
         Block::TallGrass1 => TallGrass1,
         Block::TallGrass2 => TallGrass2,
@@ -598,16 +605,17 @@ pub fn layer(block: Block, up: i32) -> u8 {
 }
 
 /// The texture of a block that is so many blocks across and down a wall or floor, if it runs on from block to block.
-pub fn running(block: Block, across: i32, down: i32) -> Option<u8> {
+pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
     let (first, rest) = match block {
         Block::Planks => (Planks, LAYERS.len() as i32),
         Block::Clay => (Clay, LAYERS.len() as i32 + RUN * RUN - 1),
         Block::CopperOre => (CopperOre, LAYERS.len() as i32 + (RUN * RUN - 1) * 2),
+        Block::IronOre => (IronOre, LAYERS.len() as i32 + (RUN * RUN - 1) * 3),
         _ => return None,
     };
     Some(match down.rem_euclid(RUN) * RUN + across.rem_euclid(RUN) {
-        0 => first as u8,
-        i => (rest + i - 1) as u8,
+        0 => first as u16,
+        i => (rest + i - 1) as u16,
     })
 }
 
@@ -656,7 +664,8 @@ pub fn crumbling(block: Block, above: Block) -> Option<u8> {
     if block.snowy_grass().is_some() {
         return Some(snowy_grass(above));
     }
-    let crumbles = block.is_leaves() || (block.is_plant() && !matches!(block, Block::Pebbles | Block::CopperNugget));
+    let crumbles = block.is_leaves()
+        || (block.is_plant() && !matches!(block, Block::Pebbles | Block::CopperNugget | Block::IronNugget));
     crumbles.then(|| layer(block, 0))
 }
 
@@ -1224,7 +1233,7 @@ type Image = Vec<[u8; 4]>;
 /// Every layer, each with its mip levels from largest to smallest.
 pub fn paint() -> Vec<Vec<Image>> {
     let size = SIZE as i32;
-    let running = [Planks, Clay, CopperOre]
+    let running = [Planks, Clay, CopperOre, IronOre]
         .into_iter()
         .flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
     let image = |pixel: &dyn Fn(i32, i32) -> [u8; 4]| (0..size * size).map(|i| pixel(i % size, i / size)).collect();
@@ -1819,10 +1828,23 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let ore = rough(color, 0.1);
             std::array::from_fn(|c| ([r, g, b][c] as f32 * (1.0 - part) + ore[c] as f32 * part) as u8)
         }
-        IronOre | TitaniumOre | MysteryOre => {
-            // Iron rusts.
+        IronOre => {
+            let [r, g, b, _] = pixel(Stone, x % SIZE as i32, y % SIZE as i32);
+            // Broken, wavy bands that lie nearly flat: dark ones, that have rusted in places.
+            let lying = std::f32::consts::TAU * (x + 5 * y) as f32 / (RUN * SIZE as i32) as f32;
+            let from_band = (lying + 1.6 * blotches(seed + 3, x, y, 8)).sin().abs();
+            let thick = 0.42 + 0.4 * blotches(seed + 4, x, y, 4);
+            let color = if blotches(seed + 5, x, y, 8) > -0.1 { [122, 70, 52] } else { [78, 64, 62] };
+            let part = match thick - from_band {
+                inside if inside > 0.12 => 0.85,
+                inside if inside > 0.0 => 0.45,
+                _ => 0.0,
+            };
+            let ore = rough(color, 0.1);
+            std::array::from_fn(|c| ([r, g, b][c] as f32 * (1.0 - part) + ore[c] as f32 * part) as u8)
+        }
+        TitaniumOre | MysteryOre => {
             let [edge, inside] = match layer {
-                IronOre => [[104, 56, 40], [156, 84, 54]],
                 TitaniumOre => [[84, 84, 92], [226, 226, 232]],
                 _ => [[72, 34, 124], [170, 108, 240]],
             };
@@ -1930,12 +1952,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_picture_of_copper_ore_shows_some() {
+    fn corners_keep_layers_that_do_not_fit_in_a_byte() {
+        for layer in [0, 255, 256, LAYER_COUNT as u16 - 1] {
+            assert_eq!(from_corner(corner([16, 3], layer)), ([16, 3], layer));
+        }
+    }
+
+    #[test]
+    fn each_picture_of_ore_in_veins_shows_some() {
         let size = SIZE as i32;
-        for (left, top) in (0..RUN * RUN).map(|i| (i % RUN * size, i / RUN * size)) {
-            let is_ore = |&(x, y): &(i32, i32)| pixel(CopperOre, left + x, top + y) != pixel(Stone, x, y);
-            let ore = (0..size * size).map(|i| (i % size, i / size)).filter(is_ore).count();
-            assert!((20..130).contains(&ore), "{ore} pixels at {left}, {top}");
+        for (ore, i) in [CopperOre, IronOre].into_iter().flat_map(|ore| (0..RUN * RUN).map(move |i| (ore, i))) {
+            let (left, top) = (i % RUN * size, i / RUN * size);
+            let is_ore = |&(x, y): &(i32, i32)| pixel(ore, left + x, top + y) != pixel(Stone, x, y);
+            let shown = (0..size * size).map(|i| (i % size, i / size)).filter(is_ore).count();
+            assert!((20..200).contains(&shown), "{shown} pixels at {left}, {top}");
         }
     }
 }

@@ -631,3 +631,17 @@ fn copper_is_almost_everywhere_but_more_in_some_regions() {
     // Over 130,000 columns each.
     assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
 }
+
+#[test]
+fn iron_ore_is_in_the_rock_of_the_north_but_not_of_the_taiga() {
+    let iron = |z: i32| {
+        let chunks = (0..24).map(|x| generate::generate(1, ChunkPos::of_block(x * 200, z)));
+        let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
+        let count = |chunk: taiga_sim::chunk::Chunk| {
+            columns.clone().flat_map(|(x, z)| chunk.column(x, z).to_vec()).filter(|b| *b == Block::IronOre).count()
+        };
+        chunks.map(count).sum::<usize>()
+    };
+    assert!(iron(-6500) > 100);
+    assert_eq!([iron(-1500), iron(0), iron(4000)], [0; 3]);
+}
