@@ -51,6 +51,7 @@ mod load;
 pub mod lodges;
 pub mod made;
 mod metal;
+pub mod methods;
 mod milk;
 mod mountains;
 mod nearby;

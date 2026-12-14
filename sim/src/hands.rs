@@ -39,7 +39,7 @@ const BREAK_SOUND: f32 = 0.1;
 /// Seconds that a swing of the arm takes: one to each sound of digging.
 const SWING: f32 = DIG_SOUND;
 /// How much flour dough takes, for one flatbread. A grain gives one.
-const FLOUR_PER_DOUGH: u32 = 2;
+pub(crate) const FLOUR_PER_DOUGH: u32 = 2;
 /// Seconds between grains ground while the button is held: one to each swing of the arm.
 const GRIND_INTERVAL: f32 = SWING;
 /// Seconds that the button is held to eat a piece of food, after how many of them it's chewed, and how long that takes each
@@ -967,9 +967,7 @@ impl Sim {
         let Some((item, _)) = self.inventory.slots()[slot] else { return false };
         if let Some(roast) = item.roasted().filter(|_| block.fire() > 0.0) {
             if self.inventory.take(item, 1) {
-                // Milk makes as much cheese as there are potfuls of it.
-                let count = if let Item::Milk(vessel) = item { vessel.potfuls() } else { 1 };
-                self.inventory.add(roast, count);
+                self.inventory.add(roast, item.roasts_into());
                 if let Some(empty) = item.emptied() {
                     self.inventory.add(empty, 1);
                 }

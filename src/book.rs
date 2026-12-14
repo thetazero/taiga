@@ -1,10 +1,13 @@
-//! The recipe book: what can be made, as icons in groups, above the inventory.
+//! The recipe book: what can be made, as icons in groups, above the inventory. That's by hand, with a click, or somewhere
+//! in the world, which has a small picture of where.
 
 use crate::hud::{
     self, CELL, GRAY, GREEN, LETTER, Layout, PANEL, POINTED_AT, Painter, RED, SLOT, WHITE, YELLOW, is_in,
 };
+use crate::scenes::{self, Scene};
 use glam::Vec2;
-use taiga_sim::{Block, Group, HOTBAR, Inventory, Item, Need, RECIPES, Recipe, Sim};
+use taiga_sim::methods::{METHODS, Method};
+use taiga_sim::{Block, Group, HOTBAR, Inventory, Item, Need, RECIPES, Sim};
 
 #[derive(Default)]
 pub struct Book {
@@ -14,10 +17,51 @@ pub struct Book {
     /// Whether keys go to the search bar.
     typing: bool,
     pub only_makeable: bool,
-    /// Which of `RECIPES` to show if it's only those that can be made.
-    makeable: Vec<usize>,
+    /// What to show if it's only what can be made.
+    makeable: Vec<Entry>,
     /// How many rows are scrolled past.
     scrolled: usize,
+}
+
+/// Something that can be made.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Entry {
+    /// One of `RECIPES`.
+    Recipe(usize),
+    /// One of `METHODS`.
+    Method(usize),
+}
+
+impl Entry {
+    /// Metal tools come last, as there are many, and it takes long to get there.
+    fn all() -> impl Iterator<Item = Self> {
+        let recipes = |metal: bool| {
+            let is_listed = move |i: &usize| matches!(RECIPES[*i].makes.0, Item::Tool(..)) == metal;
+            (0..RECIPES.len()).filter(is_listed).map(Entry::Recipe)
+        };
+        recipes(false).chain((0..METHODS.len()).map(Entry::Method)).chain(recipes(true))
+    }
+
+    fn group(self) -> Group {
+        match self {
+            Entry::Recipe(i) => RECIPES[i].group,
+            Entry::Method(i) => METHODS[i].group,
+        }
+    }
+
+    fn makes(self) -> (Item, u32) {
+        match self {
+            Entry::Recipe(i) => RECIPES[i].makes,
+            Entry::Method(i) => METHODS[i].makes(),
+        }
+    }
+
+    fn needs(self) -> &'static [(Need, u32)] {
+        match self {
+            Entry::Recipe(i) => RECIPES[i].needs,
+            Entry::Method(i) => &METHODS[i].needs,
+        }
+    }
 }
 
 /// Something to point at.
@@ -27,8 +71,7 @@ pub enum Spot {
     Search,
     /// Whether to hide what can't be made.
     Toggle,
-    /// One of `RECIPES`.
-    Recipe(usize),
+    Entry(Entry),
 }
 
 const COLUMNS: usize = HOTBAR;
@@ -41,15 +84,19 @@ const HEADER: f32 = EDGE + SLOT + 4.0;
 const BOX: f32 = SLOT - 2.0;
 /// The size of what a recipe needs, next to it.
 const ICON: f32 = 14.0;
-/// The most letters that fit in the search bar, with the cursor after them.
-const MAX_SEARCH: usize = 10;
-const SEARCH: Vec2 = Vec2::new((MAX_SEARCH + 1) as f32 * LETTER + 8.0, 18.0);
+/// The most letters that can be searched for, and how many of them fit in the bar, with the cursor after them.
+const MAX_SEARCH: usize = 20;
+const SEARCH_SHOWS: usize = 7;
+const SEARCH: Vec2 = Vec2::new((SEARCH_SHOWS + 1) as f32 * LETTER + 8.0, 18.0);
+/// How wide an arrow is, with the gaps beside it.
+const ARROW: f32 = 18.0;
 
 fn icon(group: Group) -> Item {
     match group {
         Group::Tools => Item::Hatchet,
         Group::Building => Item::Block(Block::Planks),
         Group::Home => Item::Block(Block::Crate),
+        Group::Food => Item::Flatbread,
         Group::Clothes => Item::LeatherCoat,
         Group::Boats => Item::Ribs,
     }
@@ -100,22 +147,22 @@ impl Place {
 }
 
 impl Book {
-    /// Which of `RECIPES` to show.
-    fn listed(&self) -> Vec<usize> {
+    /// What to show.
+    fn listed(&self) -> Vec<Entry> {
         let search = self.search.trim().to_lowercase();
-        let is_listed = |&i: &usize| {
-            let Recipe { group, makes, .. } = &RECIPES[i];
-            let found = if search.is_empty() { *group == self.group } else { makes.0.name().contains(&search) };
-            found && (!self.only_makeable || self.makeable.contains(&i))
+        let is_listed = |entry: &Entry| {
+            let found =
+                if search.is_empty() { entry.group() == self.group } else { entry.makes().0.name().contains(&search) };
+            found && (!self.only_makeable || self.makeable.contains(entry))
         };
-        (0..RECIPES.len()).filter(is_listed).collect()
+        Entry::all().filter(is_listed).collect()
     }
 
-    /// Notice what can be made now. Not while a recipe is pointed at, or making the last of it would put another
+    /// Notice what there's enough for now. Not while a recipe is pointed at, or making the last of it would put another
     /// under the cursor.
     pub fn update(&mut self, inventory: &Inventory, layout: &Layout, cursor: Vec2) {
-        if !matches!(self.at(layout, cursor), Some(Spot::Recipe(_))) {
-            self.makeable = (0..RECIPES.len()).filter(|&i| inventory.can_craft(&RECIPES[i])).collect();
+        if !matches!(self.at(layout, cursor), Some(Spot::Entry(_))) {
+            self.makeable = Entry::all().filter(|entry| inventory.has(entry.needs())).collect();
         }
     }
 
@@ -135,12 +182,12 @@ impl Book {
         self.scrolled = self.first_row(rows, listed);
     }
 
-    /// The recipes that are in view, and where.
-    fn shown(&self, place: &Place) -> Vec<(usize, Vec2)> {
+    /// What's in view, and where.
+    fn shown(&self, place: &Place) -> Vec<(Entry, Vec2)> {
         let listed = self.listed();
         let first = self.first_row(place.rows, listed.len()) * COLUMNS;
         let shown = listed.into_iter().skip(first).take(place.rows * COLUMNS);
-        shown.enumerate().map(|(i, recipe)| (recipe, place.cell(i))).collect()
+        shown.enumerate().map(|(i, entry)| (entry, place.cell(i))).collect()
     }
 
     /// Whether the book is at a pixel.
@@ -161,7 +208,7 @@ impl Book {
         } else if let Some(group) = Group::ALL.into_iter().find(|&g| on(place.group(g), slot)) {
             Some(Spot::Group(group))
         } else {
-            self.shown(&place).into_iter().find(|&(_, at)| on(at, slot)).map(|(i, _)| Spot::Recipe(i))
+            self.shown(&place).into_iter().find(|&(_, at)| on(at, slot)).map(|(entry, _)| Spot::Entry(entry))
         }
     }
 
@@ -179,8 +226,8 @@ impl Book {
                 self.only_makeable = !self.only_makeable;
                 self.scrolled = 0;
             }
-            Spot::Search => {}
-            Spot::Recipe(i) => return Some(i),
+            Spot::Search | Spot::Entry(Entry::Method(_)) => {}
+            Spot::Entry(Entry::Recipe(i)) => return Some(i),
         }
         None
     }
@@ -231,9 +278,12 @@ impl Book {
         if self.search.is_empty() && !self.typing {
             ui.text(text.x, text.y, "Search", GRAY);
         }
-        ui.text(text.x, text.y, &self.search, WHITE);
+        // The end of it, which is being typed.
+        let letters = self.search.chars().count();
+        let shown: String = self.search.chars().skip(letters.saturating_sub(SEARCH_SHOWS)).collect();
+        ui.text(text.x, text.y, &shown, WHITE);
         if self.typing {
-            let x = text.x + self.search.chars().count() as f32 * LETTER;
+            let x = text.x + letters.min(SEARCH_SHOWS) as f32 * LETTER;
             ui.rect(x, text.y - 1.0, 1.0, LETTER + 2.0, WHITE);
         }
 
@@ -245,11 +295,16 @@ impl Book {
             ui.rect(at.x + x as f32, at.y + y as f32 - 2.0, 2.0, 4.0, color);
         }
 
-        for (i, at) in self.shown(&place) {
-            let Recipe { makes: (item, count), .. } = RECIPES[i];
-            cell(ui, at, Spot::Recipe(i), false);
-            let can = sim.inventory.can_craft(&RECIPES[i]);
+        for (entry, at) in self.shown(&place) {
+            let (item, count) = entry.makes();
+            cell(ui, at, Spot::Entry(entry), false);
+            let can = sim.inventory.has(entry.needs());
             ui.item(at + Vec2::new(3.0, 1.0), 18.0, item, [255; 3]);
+            if let Entry::Method(i) = entry
+                && let Some(sign) = scenes::sign(METHODS[i].way)
+            {
+                ui.item(at + Vec2::new(0.0, 12.0), 12.0, sign, [255; 3]);
+            }
             if !can {
                 // Grayed out.
                 ui.boxed(at, Vec2::splat(BOX), None, [60, 64, 68, 190]);
@@ -272,31 +327,84 @@ impl Book {
     /// What's pointed at, next to it.
     pub fn describe(&self, ui: &mut Painter, sim: &Sim, layout: &Layout, spot: Spot, cursor: Vec2) {
         let place = Place::new(layout);
-        let i = match spot {
+        let entry = match spot {
             Spot::Group(group) => return hud::label(ui, place.group(group), group.name()),
             Spot::Toggle => return hud::label(ui, place.toggle(), "only what you can make"),
             Spot::Search => return,
-            Spot::Recipe(i) => i,
+            Spot::Entry(entry) => entry,
         };
-        let recipe = &RECIPES[i];
         let name = |(item, count): (Item, u32)| format!("{count} {}", item.name());
-        let title = if recipe.makes.1 > 1 { name(recipe.makes) } else { recipe.makes.0.name().into() };
+        let (makes, needs) = (entry.makes(), entry.needs());
+        let title = if makes.1 > 1 { name(makes) } else { makes.0.name().into() };
         let have = |need: &Need| sim.inventory.count_for(need);
         let text = |(need, count): &(Need, u32)| format!("{}/{count} {}", have(need), need.name());
         // All that will do, side by side.
         let icons = |need: &Need| need.items().len() as f32 * ICON + 6.0;
-        let widths = recipe.needs.iter().map(|n| icons(&n.0) + text(n).len() as f32 * LETTER);
-        let width = widths.fold(title.len() as f32 * LETTER, f32::max);
-        let size = Vec2::new(width + 12.0, 22.0 + recipe.needs.len() as f32 * 17.0);
+        let widths = needs.iter().map(|n| icons(&n.0) + text(n).len() as f32 * LETTER);
+        let steps = if let Entry::Method(i) = entry { steps(&METHODS[i]) } else { Vec::new() };
+        let steps_size = steps.iter().map(Step::size).fold(Vec2::ZERO, |a, b| Vec2::new(a.x + b.x, a.y.max(b.y)));
+        let width = widths.fold(steps_size.x.max(title.len() as f32 * LETTER), f32::max);
+        let below = if steps.is_empty() { 19.0 } else { 19.0 + steps_size.y + 5.0 };
+        let size = Vec2::new(width + 12.0, below + 3.0 + needs.len() as f32 * 17.0);
         let at = hud::tip(ui, layout, cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, &title, WHITE);
-        for (row, need) in recipe.needs.iter().enumerate() {
-            let line = at + Vec2::new(6.0, 19.0 + row as f32 * 17.0);
+        let mut left = at.x + 6.0;
+        for step in &steps {
+            let size = step.size();
+            step.paint(ui, Vec2::new(left, at.y + 19.0 + ((steps_size.y - size.y) / 2.0).round()));
+            left += size.x;
+        }
+        for (row, need) in needs.iter().enumerate() {
+            let line = at + Vec2::new(6.0, below + row as f32 * 17.0);
             for (i, &item) in need.0.items().iter().enumerate() {
                 ui.item(line + Vec2::new(i as f32 * ICON, 0.0), ICON, item, [255; 3]);
             }
             let color = if have(&need.0) >= need.1 { WHITE } else { RED };
             ui.text(line.x + icons(&need.0), line.y + 4.0, &text(need), color);
+        }
+    }
+}
+
+/// Part of the picture of how something is made, from left to right.
+enum Step {
+    Item(Item, u32),
+    Arrow,
+    Scene(&'static Scene),
+}
+
+/// What goes in, where, and what comes out.
+fn steps(method: &Method) -> Vec<Step> {
+    let goes_in = method.needs.iter().map(|(need, count)| Step::Item(need.items()[0], *count));
+    let comes_out = method.gives.iter().map(|&(item, count)| Step::Item(item, count));
+    let place = Scene::of(method.way).map(|scene| [Step::Arrow, Step::Scene(scene)]);
+    goes_in.chain(place.into_iter().flatten()).chain([Step::Arrow]).chain(comes_out).collect()
+}
+
+impl Step {
+    fn size(&self) -> Vec2 {
+        match self {
+            Step::Item(..) => Vec2::splat(SLOT),
+            Step::Arrow => Vec2::new(ARROW, 7.0),
+            Step::Scene(scene) => scene.size(),
+        }
+    }
+
+    fn paint(&self, ui: &mut Painter, at: Vec2) {
+        match *self {
+            Step::Item(item, count) => {
+                ui.item(at + 2.0, 20.0, item, [255; 3]);
+                if count > 1 {
+                    hud::amount(ui, at + Vec2::new(0.0, 16.0), count, WHITE);
+                }
+            }
+            Step::Arrow => {
+                ui.rect(at.x + 4.0, at.y + 3.0, 10.0, 1.0, WHITE);
+                for i in 1..4 {
+                    let i = i as f32;
+                    ui.rect(at.x + 13.0 - i, at.y + 3.0 - i, 1.0, 2.0 * i + 1.0, WHITE);
+                }
+            }
+            Step::Scene(scene) => scene.paint(ui, at),
         }
     }
 }
@@ -325,7 +433,7 @@ mod tests {
                 assert_eq!(at(place.group(group)), Some(Spot::Group(group)));
             }
             for (i, p) in book.shown(&place) {
-                assert_eq!(at(p), Some(Spot::Recipe(i)));
+                assert_eq!(at(p), Some(Spot::Entry(i)));
             }
             for i in 0..ALL_SLOTS {
                 assert_eq!(at(layout.slot(i)), None);
@@ -353,10 +461,10 @@ mod tests {
     #[test]
     fn searches_every_group() {
         let mut book = Book::default();
-        let names = |book: &Book| book.listed().iter().map(|&i| RECIPES[i].makes.0.name()).collect::<Vec<_>>();
+        let names = |book: &Book| book.listed().iter().map(|e| e.makes().0.name()).collect::<Vec<_>>();
         for group in Group::ALL {
             book.group = group;
-            assert!(!names(&book).is_empty() && book.listed().iter().all(|&i| RECIPES[i].group == group));
+            assert!(!names(&book).is_empty() && book.listed().iter().all(|e| e.group() == group));
             book.search.clear();
             assert!(book.type_in("BE") && book.type_in("d"));
             assert_eq!(names(&book), ["bed"]);
@@ -385,5 +493,18 @@ mod tests {
         assert_eq!(book.listed().len(), 1);
         book.update(&inventory, &layout, Vec2::ZERO);
         assert!(book.listed().is_empty());
+    }
+
+    #[test]
+    fn what_is_made_in_the_world_is_found_but_not_made_by_a_click() {
+        let layout = Layout::new((1280, 720));
+        let mut book = Book::default();
+        assert!(book.type_in("leather"));
+        let leather =
+            book.listed().into_iter().find(|e| e.makes().0 == Item::Leather).expect("it's there from the start");
+        let (_, at) = book.shown(&Place::new(&layout)).into_iter().find(|s| s.0 == leather).expect("it's in view");
+        assert_eq!(book.click(&layout, pixel(&layout, at)), None);
+        assert!(METHODS.iter().enumerate().all(|(i, _)| Entry::all().any(|e| e == Entry::Method(i))));
+        assert_eq!(Entry::all().count(), RECIPES.len() + METHODS.len());
     }
 }

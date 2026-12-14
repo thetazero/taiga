@@ -1,6 +1,6 @@
 //! What animals look like: boxes.
 
-use crate::light::Lights;
+use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box, add_log};
 use crate::textures::FUR;
 use crate::thermal;
@@ -626,6 +626,28 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let flying = sim.animals.flocks.iter().flat_map(|f| &f.geese);
     for animal in sim.animals.all.iter().filter(|a| !sim.world.is_under_snow(a)).chain(flying) {
         paint_one(&mut out, sim, lights, animal, t);
+    }
+    out
+}
+
+/// One that stands still, from its feet up, for a picture. A young one is this big, next to a grown one.
+pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
+    let (parts, (length, thick, aside, along), fur) = shape(kind);
+    let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
+    let size = young.unwrap_or(1.0) / 16.0;
+    let (mut out, mut boxes) = (Vec::new(), Boxes::default());
+    let mut add = |min: [f32; 3], max: [f32; 3], layer| {
+        let (min, max) = boxes.add(min, max, Joint::Body);
+        add_box(&mut out, min / 16.0, max / 16.0, layer, lit, |p| p * size * 16.0);
+    };
+    // Fawns have no antlers.
+    let shown = |i: usize| kind != Kind::Deer || young.is_none() || !(7..=12).contains(&i) && i != UDDER;
+    for (_, part) in parts.iter().enumerate().filter(|(i, _)| shown(*i)) {
+        add(part.min, part.max, part.layer);
+    }
+    for (side, end) in LEGS {
+        let (x, z, half) = (side * aside, end * along, thick / 2.0);
+        add([x - half, 0.0, z - half], [x + half, length + 0.5, z + half], fur);
     }
     out
 }

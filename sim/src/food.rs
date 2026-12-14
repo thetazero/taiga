@@ -111,13 +111,18 @@ impl Item {
         }
     }
 
+    /// How many of that one of it becomes: milk makes as much cheese as there are potfuls of it.
+    pub(crate) fn roasts_into(self) -> u32 {
+        if let Item::Milk(vessel) = self { vessel.potfuls() } else { 1 }
+    }
+
     /// Whether it can be ground.
     pub fn is_grain(self) -> bool {
         matches!(self, Item::Grain | Item::DriedGrain)
     }
 
     /// What it becomes when it's salted, if it can be.
-    fn salted(self) -> Option<Self> {
+    pub(crate) fn salted(self) -> Option<Self> {
         match self {
             Item::Meat(meat, Cure::Raw) => Some(Item::Meat(meat, Cure::Salted)),
             Item::Mushroom => Some(Item::SaltedMushroom),
