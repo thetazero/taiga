@@ -32,6 +32,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3) -> Vec<Vertex> {
             hang(&mut out, stored, p, along_x, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
         } else if sim.world.at(p) == Some(Block::Cast) {
             fill_cast(&mut out, stored, p, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
+        } else if sim.world.at(p) == Some(Block::Pot) {
+            // Its lid is on.
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.
             let lit = Lit { shade, level: lights.at(above.as_vec3() + 0.5) };
@@ -83,7 +85,7 @@ fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Li
 fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
     let (bottom, top) = HOLLOW;
     let hollows = HOLLOWS.into_iter().flat_map(|z| HOLLOWS.map(|x| Vec3::new(x, bottom, z)));
-    for at in hollows.take(stored.pile.count() as usize) {
+    for (i, at) in (0..stored.pile.count()).zip(hollows) {
         let at = p.as_vec3() + at;
         if stored.molten().is_some() {
             let half = Vec3::new(HOLLOW_HALF - 0.002, 0.0, HOLLOW_HALF - 0.002);
@@ -101,6 +103,11 @@ fn fill_cast(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
             (Mat3::IDENTITY, Vec3::splat(size), size * model.size.y / 2.0)
         };
         model.paint(out, lit, |v| at + turn * (v * scale) + Vec3::Y * (height + 0.003));
+        if i < stored.charcoal {
+            // A lump on top of each.
+            let (half, on) = (Vec3::new(0.06, 0.0, 0.05), Vec3::Y * (height * 2.0 + 0.005));
+            add_box(out, on - half, on + half.with_y(0.08), textures::CHAR, lit, |v| at + v);
+        }
     }
 }
 
@@ -373,6 +380,8 @@ mod tests {
             Item::Milk(Vessel::Pot),
             Item::Milk(Vessel::Bucket),
             Item::Cheese,
+            Item::Block(Block::Pot),
+            Item::Charcoal,
         ]) {
             for count in [1, 3, 10, 40, 500] {
                 let mut stored = Stored::new(item);

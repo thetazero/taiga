@@ -100,7 +100,8 @@ pub struct Options {
     flow: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
-    /// What to put in crates, racks and casts after that: how many of what, and where those are.
+    /// What to put in crates, racks, casts and pots after that: how many of what, and where those are. Charcoal may go
+    /// where there's ore.
     store: Vec<(Item, u32, glam::IVec3)>,
     /// The same as `put`, after waiting, and then how many seconds to wait again.
     then_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
@@ -608,6 +609,10 @@ pub fn take(options: &mut Options) {
     }
     put(&mut sim, &options.put);
     for &(item, count, at) in &options.store {
+        if let Some(ore) = sim.crates.get_mut(&at).filter(|_| item == Item::Charcoal) {
+            ore.charcoal += count;
+            continue;
+        }
         let mut stored = Stored::new(item);
         stored.pile.add(Batch { rot: 0.0, count });
         sim.crates.insert(at, stored);

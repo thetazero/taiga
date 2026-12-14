@@ -73,6 +73,7 @@ impl Block {
             Gravel => (1.8, 5.0),
             Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay | Cast => (1.6, 15.0),
+            Pot => (0.3, 15.0),
             Planks => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
             PackedSnow => (8.0 * LAYER, 8.0),

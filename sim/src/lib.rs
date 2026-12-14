@@ -17,6 +17,7 @@ mod bow;
 pub mod burrows;
 mod by_chunk;
 pub mod caves;
+pub mod charcoal;
 pub mod chests;
 pub mod chunk;
 pub mod client;

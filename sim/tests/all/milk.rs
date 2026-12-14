@@ -6,9 +6,9 @@ use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Sim, Vessel};
 
-const POT: Item = Item::Empty(Vessel::Pot);
+const POT: Item = Item::Block(Block::Pot);
 const MILK: Item = Item::Milk(Vessel::Pot);
-const BUCKET: Item = Item::Empty(Vessel::Bucket);
+const BUCKET: Item = Item::Bucket;
 const BUCKETFUL: Item = Item::Milk(Vessel::Bucket);
 
 /// On a wide floor of stone, with a tame deer in front of the player, who looks at it, and its fawn farther off.

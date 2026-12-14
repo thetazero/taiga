@@ -3,6 +3,7 @@
 //! Hides hang there too.
 
 use crate::boats::BoatPart;
+use crate::charcoal::{CHARS_AT, POT_HOLDS};
 use crate::hash::HashMap;
 use crate::milk::Vessel;
 use crate::sleds::SledPart;
@@ -100,7 +101,7 @@ impl Item {
             Item::Egg => Some(Item::RoastEgg),
             Item::Turnip => Some(Item::RoastTurnip),
             Item::Milk(_) => Some(Item::Cheese),
-            Item::UnfiredPot => Some(Item::Empty(Vessel::Pot)),
+            Item::UnfiredPot => Some(Vessel::Pot.empty()),
             Item::Block(Block::Clay) => Some(Item::Block(Block::ClayBricks)),
             Item::Block(Block::Stone) => Some(Item::Block(Block::StoneBricks)),
             Item::Block(Block::Gravel) => Some(Item::Block(Block::Glass)),
@@ -230,7 +231,7 @@ impl Pile {
     }
 }
 
-/// What's in a crate or a cast, or on a rack: one kind of thing.
+/// What's in a crate, a cast or a pot, or on a rack: one kind of thing, but for charcoal.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Stored {
     pub item: Item,
@@ -243,8 +244,10 @@ pub struct Stored {
     pub dried: f32,
     /// How it hung when last seen, if it's on a rack.
     pub(crate) hung: Option<Hung>,
-    /// How warm it is itself, if it's in a cast.
+    /// How warm it is itself, if it's in a cast or a pot.
     pub(crate) temperature: f32,
+    /// How much charcoal is in a cast with it.
+    pub charcoal: u32,
     /// How often those that have been used were, the most used first, if they're tools. Of torches, only one has been.
     pub worn: Vec<u32>,
 }
@@ -252,7 +255,7 @@ pub struct Stored {
 /// What things are stored in.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Holder {
-    /// A crate, a rack or a cast.
+    /// A crate, a rack, a cast or a pot.
     Block(IVec3),
     /// Which crate on which sled.
     Sled(usize, usize),
@@ -289,6 +292,7 @@ impl Stored {
             dried: 0.0,
             hung: None,
             temperature: COLD,
+            charcoal: 0,
             worn: Vec::new(),
         }
     }
@@ -304,7 +308,7 @@ impl Stored {
     }
 
     pub fn weight(&self) -> f32 {
-        self.pile.count() as f32 * self.item.weight()
+        self.pile.count() as f32 * self.item.weight() + self.charcoal as f32 * Item::Charcoal.weight()
     }
 
     /// Add the wear of a tool, or of torches, that were just added. As when torches are carried, if theirs adds up to a
@@ -367,16 +371,16 @@ impl Stored {
         }
     }
 
-    /// Leave it in a crate or a cast, or on a rack, for a while.
+    /// Leave it in a crate, a cast or a pot, or on a rack, for a while.
     fn leave(&mut self, around: Around, dt: f32) {
         self.pile.spoil(self.item, around.temperature, dt);
         if around.block == Some(Block::Rack) {
             self.smoke(around.smoke, dt);
         }
-        if around.block == Some(Block::Cast) {
-            self.heat(around.temperature, dt);
-        }
         if let Some(block) = around.block {
+            if matches!(block, Block::Cast | Block::Pot) {
+                self.heat(block, around.temperature, dt);
+            }
             let hung = if around.open { Hung::InTheOpen } else { Hung::UnderRoof };
             self.hung = (block == Block::Rack).then_some(hung);
         }
@@ -392,12 +396,18 @@ impl Stored {
         }
     }
 
-    /// Leave it in a cast for a while, where the air is this warm.
-    fn heat(&mut self, air: f32, dt: f32) {
+    /// Leave it in a cast or a pot for a while, where the air is this warm.
+    fn heat(&mut self, block: Block, air: f32, dt: f32) {
         self.temperature += (air - self.temperature) * (dt / WARMS).min(1.0);
-        if let Some(metal) = self.item.melts_into().filter(|m| m.melts_at().is_some_and(|t| self.temperature >= t)) {
-            self.item = Item::Ingot(metal);
+        let Some((becomes, _)) = self.heating(block).filter(|(_, along)| *along >= 1.0) else { return };
+        if let Some(each) = self.item.chars_into() {
+            let mut charcoal = Pile::default();
+            charcoal.add(Batch { rot: 0.0, count: self.pile.count() * each });
+            self.pile = charcoal;
+        } else if self.needs_charcoal() {
+            self.charcoal -= self.pile.count();
         }
+        self.item = becomes;
     }
 
     /// The metal that it is, if it's molten. Once that has cooled, it's ingots.
@@ -406,10 +416,27 @@ impl Stored {
         metal.melts_at().is_some_and(|t| self.temperature >= t).then_some(metal)
     }
 
-    /// What it's becoming in a cast, and how close to melting it is, 0 to 1.
-    pub fn melting(&self) -> Option<(Item, f32)> {
-        let metal = self.item.melts_into()?;
-        Some((Item::Ingot(metal), (self.temperature / metal.melts_at()?).clamp(0.0, 1.0)))
+    /// What it's becoming in a cast or a pot, and how close to hot enough it is, 0 to 1. It's nothing while there isn't
+    /// enough charcoal with it.
+    pub fn heating(&self, block: Block) -> Option<(Item, f32)> {
+        let (becomes, at) = match block {
+            Block::Cast if self.has_charcoal().is_none_or(|has| has >= 1.0) => {
+                let metal = self.item.melts_into()?;
+                (Item::Ingot(metal), metal.melts_at()?)
+            }
+            Block::Pot => (Item::Charcoal, self.item.chars_into().map(|_| CHARS_AT)?),
+            _ => return None,
+        };
+        Some((becomes, (self.temperature / at).clamp(0.0, 1.0)))
+    }
+
+    fn needs_charcoal(&self) -> bool {
+        self.item.melts_into().is_some_and(Metal::needs_charcoal)
+    }
+
+    /// How much of the charcoal that it needs to melt is there, 0 to 1, if it needs any.
+    pub fn has_charcoal(&self) -> Option<f32> {
+        self.needs_charcoal().then(|| (self.charcoal as f32 / self.pile.count() as f32).min(1.0))
     }
 
     /// What it's becoming, and how far along that is, 0 to 1.
@@ -522,9 +549,15 @@ impl Sim {
         }
     }
 
-    fn put_stored(&mut self, holder: Holder, stored: Stored) {
+    fn put_stored(&mut self, holder: Holder, mut stored: Stored) {
         if stored.pile.count() == 0 {
-            return;
+            if stored.charcoal == 0 {
+                return;
+            }
+            // That's all that's left.
+            let batch = Batch { rot: 0.0, count: stored.charcoal };
+            stored = Stored { temperature: stored.temperature, room: stored.room, ..Stored::new(Item::Charcoal) };
+            stored.pile.add(batch);
         }
         match holder {
             Holder::Block(p) => {
@@ -543,7 +576,8 @@ impl Sim {
         }
     }
 
-    /// Put what's in hand in a crate or a cast, or on a rack: of tools, only that one. Returns whether it's for that, even if it's full.
+    /// Put what's in hand in a crate, a cast or a pot, or on a rack: of tools, only that one. Returns whether it's for
+    /// that, even if it's full. In a cast, charcoal goes with ore that needs it, whichever is there first.
     pub(crate) fn store(&mut self, holder: Holder) -> bool {
         let Some(held) = self.inventory.held() else { return false };
         // It goes out.
@@ -552,16 +586,31 @@ impl Sim {
         let block = if let Holder::Block(p) = holder { self.world.at(p) } else { None };
         let fits = match block {
             Some(Block::Rack) => item.can_hang(),
-            Some(Block::Cast) => item.melts_into().is_some(),
+            Some(Block::Cast) => item.melts_into().is_some() || item == Item::Charcoal,
+            Some(Block::Pot) => item.chars_into().is_some(),
             _ => true,
         };
-        if !fits || self.stored_in(holder).is_some_and(|s| s.item != item) {
+        let has = self.stored_in(holder);
+        if block == Some(Block::Cast) && item == Item::Charcoal && has.is_some_and(Stored::needs_charcoal) {
+            self.add_charcoal(holder);
+            return true;
+        }
+        let joins = |s: &Stored| {
+            let on_charcoal = block == Some(Block::Cast) && s.item == Item::Charcoal;
+            s.item == item || (on_charcoal && item.melts_into().is_some_and(Metal::needs_charcoal))
+        };
+        if !fits || !has.is_none_or(joins) {
             return false;
         }
-        let mut stored = self.take_all(holder).unwrap_or_else(|| Stored::new(item));
+        let mut stored = match self.take_all(holder) {
+            Some(stored) if stored.item == item => stored,
+            Some(charcoal) => Stored { charcoal: charcoal.pile.count(), room: charcoal.room, ..Stored::new(item) },
+            None => Stored::new(item),
+        };
         let room = match block {
             Some(Block::Rack) => RACK_HOLDS.saturating_sub(stored.pile.count()),
             Some(Block::Cast) => CAST_HOLDS.saturating_sub(stored.pile.count()),
+            Some(Block::Pot) => POT_HOLDS.saturating_sub(stored.pile.count()),
             _ => stored.room(),
         };
         if room > 0 {
@@ -577,7 +626,17 @@ impl Sim {
         true
     }
 
-    /// What's in the crate or the cast, or on the rack, that the player is looking at, and which of those it is, if they can reach it.
+    /// Put what's in hand with the ore in a cast.
+    fn add_charcoal(&mut self, holder: Holder) {
+        let Some(mut stored) = self.take_all(holder) else { return };
+        let count = self.inventory.count(Item::Charcoal).min(CAST_HOLDS.saturating_sub(stored.charcoal));
+        if count > 0 && self.inventory.take(Item::Charcoal, count) {
+            stored.charcoal += count;
+        }
+        self.put_stored(holder, stored);
+    }
+
+    /// What's in the crate, the cast or the pot, or on the rack, that the player is looking at, and which of those it is, if they can reach it.
     pub fn stored_in_reach(&self) -> Option<(Block, &Stored)> {
         if self.animal_in_reach().is_some() {
             return None;
@@ -601,7 +660,7 @@ impl Sim {
         }
     }
 
-    /// Take this much out of a crate or a cast, or off a rack, and all that's gone bad, but nothing molten. Tools are taken one by one. Returns whether there was any, and
+    /// Take this much out of a crate, a cast or a pot, or off a rack, and all that's gone bad, but nothing molten. Tools are taken one by one. Returns whether there was any, and
     /// room for it.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
         if !self.stored_in(holder).is_some_and(|s| s.molten().is_none() && self.inventory.has_room_for(s.item)) {
@@ -639,6 +698,9 @@ impl Sim {
                 let worn = stored.take_wear();
                 self.drop_worn(stored.item, Batch { count, ..batch }, worn, from);
             }
+        }
+        if stored.charcoal > 0 {
+            self.drop_worn(Item::Charcoal, Batch { rot: 0.0, count: stored.charcoal }, 0, from);
         }
     }
 
@@ -724,6 +786,42 @@ mod tests {
         let mut stored = left(RAW, HUNG, 1.0);
         stored.leave(Around { block: None, ..HUNG }, DRYING);
         assert_eq!(stored.item, Item::Meat(Meat::Game, Cure::Dried));
+    }
+
+    /// Four pieces of something, heated at this temperature until they're as hot.
+    fn heated(item: Item, charcoal: u32, block: Block, temperature: f32) -> Stored {
+        let mut stored = Stored { charcoal, ..Stored::new(item) };
+        stored.add(Batch { rot: 0.0, count: 4 });
+        let around = Around { block: Some(block), temperature, ..HUNG };
+        (0..200).for_each(|_| stored.leave(around, 1.0));
+        stored
+    }
+
+    #[test]
+    fn iron_melts_only_with_enough_charcoal_and_hotter_than_copper() {
+        let iron = Item::Block(Block::IronOre);
+        let made = |item, charcoal, temperature| {
+            let stored = heated(item, charcoal, Block::Cast, temperature);
+            (stored.item, stored.charcoal)
+        };
+        assert_eq!(made(iron, 4, 1200.0), (Item::Ingot(Metal::Iron), 0));
+        assert_eq!(made(Item::Nugget(Metal::Iron), 5, 1200.0), (Item::Ingot(Metal::Iron), 1));
+        assert_eq!(made(iron, 3, 1200.0), (iron, 3));
+        assert_eq!(made(iron, 4, 1100.0), (iron, 4));
+        assert_eq!(made(Item::Block(Block::CopperOre), 0, 1100.0), (Item::Ingot(Metal::Copper), 0));
+    }
+
+    #[test]
+    fn wood_chars_only_in_a_pot_that_is_hot() {
+        let made = |block, holder, temperature| {
+            let stored = heated(Item::Block(block), 0, holder, temperature);
+            (stored.item, stored.pile.count())
+        };
+        assert_eq!(made(Block::BirchLog, Block::Pot, 500.0), (Item::Charcoal, 8));
+        assert_eq!(made(Block::ThinPineLog, Block::Pot, 500.0), (Item::Charcoal, 4));
+        let log = (Item::Block(Block::BirchLog), 4);
+        assert_eq!(made(Block::BirchLog, Block::Pot, 300.0), log);
+        assert_eq!(made(Block::BirchLog, Block::Crate, 500.0), log);
     }
 
     #[test]

@@ -111,7 +111,17 @@ metals! {
 impl Metal {
     /// At how many degrees, if it can be melted yet.
     pub(crate) fn melts_at(self) -> Option<f32> {
-        (self == Metal::Copper).then_some(1085.0)
+        match self {
+            Metal::Copper => Some(1085.0),
+            // With the carbon that it takes up from charcoal. By itself, it'd be 1538.
+            Metal::Iron => Some(1150.0),
+            _ => None,
+        }
+    }
+
+    /// Whether each ingot takes a piece of charcoal, in the cast with the ore.
+    pub fn needs_charcoal(self) -> bool {
+        self == Metal::Iron
     }
 
     /// The block it's found in. Steel has none, nor nuggets: it's made from iron.

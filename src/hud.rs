@@ -657,30 +657,33 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
     }
 }
 
-/// What's in a crate or a cast, or on a rack, above the hotbar.
+/// What's in a crate, a cast or a pot, or on a rack, above the hotbar.
 fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
     // Tools wear, and only food goes bad.
     let worn = stored.wear();
     let ages = if stored.item.keeps().is_some() { stored.pile.batches() } else { worn.batches() };
     let becoming = match block {
         Block::Rack => stored.becoming(),
-        Block::Cast => stored.melting(),
+        Block::Cast | Block::Pot => stored.heating(block),
         _ => None,
     };
+    // How much of the charcoal it needs is there, then what it's becoming.
+    let charcoal = stored.has_charcoal().filter(|_| block == Block::Cast).map(|has| (Item::Charcoal, has));
+    let bars: Vec<_> = charcoal.into_iter().chain(becoming).collect();
     let molten = if stored.molten().is_some() { "molten " } else { "" };
     let title = format!("{} {molten}{}", stored.pile.count(), stored.item.name());
     let left = 30.0;
     let wide = (title.len() as f32 * LETTER).max(ages_width(ages));
     let ages_high = ages.len() as f32 * AGE;
-    let size = Vec2::new(left + wide + 6.0, 24.0 + ages_high + if becoming.is_some() { 18.0 } else { 0.0 });
+    let size = Vec2::new(left + wide + 6.0, 24.0 + ages_high + 18.0 * bars.len() as f32);
     let hotbar = layout.slot(0);
     let at = Vec2::new(hotbar.x + (HOTBAR as f32 * SLOT - size.x) / 2.0, hotbar.y - 3.0 - size.y).round();
     ui.boxed(at, size, None, SHADE);
     ui.item(at + Vec2::new(6.0, 3.0), 18.0, stored.item, [255; 3]);
     ui.text(at.x + left, at.y + 8.0, &title, WHITE);
     paint_ages(ui, at + Vec2::new(left, 22.0), ages);
-    if let Some((item, along)) = becoming {
-        let row = at + Vec2::new(0.0, 22.0 + ages_high);
+    for (i, (item, along)) in bars.into_iter().enumerate() {
+        let row = at + Vec2::new(0.0, 22.0 + ages_high + 18.0 * i as f32);
         ui.item(row + Vec2::new(8.0, 0.0), 14.0, item, [255; 3]);
         bar(ui, row + Vec2::new(left, 4.0), along, WHITE);
     }

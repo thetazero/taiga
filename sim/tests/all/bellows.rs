@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::bellows::BLOWN;
+use taiga_sim::charcoal::POT_HOLDS;
 use taiga_sim::food::CAST_HOLDS;
 use taiga_sim::{Block, DAY, Input, Item, Metal, RECIPES, Sim, Tool};
 
@@ -115,12 +116,12 @@ fn only_a_small_forge_with_them_melts_copper() {
 const NUGGET: Item = Item::Nugget(Metal::Copper);
 const INGOT: Item = Item::Ingot(Metal::Copper);
 
-/// A forge with a cast in it, open at the front of that, and the player there.
-fn at_cast() -> (Sim, IVec3, IVec3) {
+/// A forge with a cast or a pot in it, open at the front of that, and the player there.
+fn at_forge(with: Block) -> (Sim, IVec3, IVec3) {
     let (mut sim, fire) = by_bellows();
     wall_in(&mut sim, fire, IVec3::new(2, 1, 1));
     let (cast, front) = (fire + IVec3::X, fire + IVec3::new(1, 0, 1));
-    sim.world.set(cast, Block::Cast);
+    sim.world.set(cast, with);
     sim.world.set(front, Block::Air);
     (sim, cast, front)
 }
@@ -140,7 +141,7 @@ fn use_at(sim: &mut Sim, at: IVec3) {
 #[test]
 fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
     for (item, count) in [(NUGGET, CAST_HOLDS + 2), (Item::Block(Block::CopperOre), 3)] {
-        let (mut sim, cast, front) = at_cast();
+        let (mut sim, cast, front) = at_forge(Block::Cast);
         let melts = count.min(CAST_HOLDS);
         sim.inventory.add(item, count);
         use_at(&mut sim, cast);
@@ -169,11 +170,57 @@ fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
 }
 
 #[test]
-fn only_copper_goes_in_a_cast() {
-    for item in [Item::Rock, INGOT, Item::Nugget(Metal::Iron), Item::Block(Block::Stone)] {
-        let (mut sim, cast, _) = at_cast();
+fn only_what_melts_goes_in_a_cast() {
+    for item in [Item::Rock, INGOT, Item::Nugget(Metal::Titanium), Item::Block(Block::SpruceLog)] {
+        let (mut sim, cast, _) = at_forge(Block::Cast);
         sim.inventory.add(item, 1);
         use_at(&mut sim, cast);
         assert_eq!((sim.crates.len(), sim.inventory.count(item)), (0, 1), "{item:?}");
     }
+}
+
+/// With the forge closed, pump for a minute, then open it and let it cool.
+fn forge(sim: &mut Sim, front: IVec3) {
+    sim.world.set(front, Block::Clay);
+    pass(sim, 60.0, true);
+    sim.world.set(front, Block::Air);
+    pass(sim, 30.0, false);
+}
+
+#[test]
+fn logs_make_charcoal_in_a_pot_and_that_makes_iron_of_ore() {
+    let (logs, ore) = (Item::Block(Block::SpruceLog), Item::Block(Block::IronOre));
+    let (mut sim, at, front) = at_forge(Block::Pot);
+    sim.inventory.add(logs, POT_HOLDS + 1);
+    use_at(&mut sim, at);
+    assert_eq!(sim.inventory.count(logs), 1);
+    sim.inventory.take(logs, 1);
+    forge(&mut sim, front);
+    use_at(&mut sim, at);
+    let charcoal = sim.inventory.count(Item::Charcoal);
+    assert!(charcoal >= CAST_HOLDS && sim.crates[&at].item == Item::Charcoal, "{charcoal}");
+
+    let ingot = Item::Ingot(Metal::Iron);
+    sim.crates.clear();
+    sim.world.set(at, Block::Cast);
+    // Not without charcoal.
+    let left = sim.inventory.count(Item::Charcoal);
+    sim.inventory.take(Item::Charcoal, left);
+    sim.inventory.add(ore, 3);
+    use_at(&mut sim, at);
+    forge(&mut sim, front);
+    assert_eq!((sim.crates[&at].item, sim.crates[&at].pile.count()), (ore, 3));
+    sim.inventory.add(Item::Charcoal, left);
+    use_at(&mut sim, at);
+    assert_eq!((sim.crates[&at].charcoal, sim.inventory.count(Item::Charcoal)), (CAST_HOLDS, left - CAST_HOLDS));
+    assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates[&at].charcoal, CAST_HOLDS);
+    sim.inventory.take(Item::Charcoal, left - CAST_HOLDS);
+    forge(&mut sim, front);
+    use_at(&mut sim, at);
+    assert_eq!(sim.inventory.count(ingot), 3);
+    // What wasn't needed is still there.
+    assert_eq!((sim.crates[&at].item, sim.crates[&at].pile.count()), (Item::Charcoal, CAST_HOLDS - 3));
+    sim.inventory.add(Item::Stick, 2);
+    let pick = Item::Tool(Tool::Pick, Metal::Iron);
+    assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one")));
 }

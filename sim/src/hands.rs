@@ -192,6 +192,14 @@ impl Block {
     }
 }
 
+impl Block {
+    /// Whether it takes a press of the button for each: what was just pulled up, or made in a fire, shouldn't be placed
+    /// right away.
+    fn is_put_singly(self) -> bool {
+        self.has_to_root() || self == Block::Pot
+    }
+}
+
 /// What a player's client did with what's in hand: it places blocks right away, and then the server does the same.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Use {
@@ -1047,7 +1055,7 @@ impl Sim {
             }
         } else if let (Item::Block(block), Some(target)) = (item, target) {
             // Or else it would be planted again right after it's pulled up.
-            let places = pressed || !(block.has_to_root() || self.hands.picking);
+            let places = pressed || !(block.is_put_singly() || self.hands.picking);
             if places && !self.told_uses {
                 self.place(item, target);
             }
@@ -1267,7 +1275,7 @@ impl Sim {
         let target = self.target()?;
         let held = self.inventory.held();
         let is_for_animal = |i: usize| {
-            let likes = |item: Item| self.animals.all[i].kind.likes(item) || matches!(item, Item::Empty(_));
+            let likes = |item: Item| self.animals.all[i].kind.likes(item) || item.vessel().is_some();
             held.is_some_and(likes) || self.to_harness().is_some()
         };
         if self.line.is_some()
@@ -1293,7 +1301,7 @@ impl Sim {
             None => self.inventory.off_hand().filter(|_| !peels())?,
         };
         let Item::Block(block) = item else { return None };
-        let goes_on = !(block.has_to_root() || self.hands.picking || matches!(item, TORCH | LIT_TORCH));
+        let goes_on = !(block.is_put_singly() || self.hands.picking || matches!(item, TORCH | LIT_TORCH));
         (pressed || goes_on).then_some((block, target))
     }
 

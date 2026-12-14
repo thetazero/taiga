@@ -172,6 +172,8 @@ saved! {
         smoked: f32,
         dried: f32,
         hung_under_roof: Option<bool>,
+        /// What's in a cast with it.
+        charcoal: u32,
     }
     Batch { rot: f32, count: u32, }
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
