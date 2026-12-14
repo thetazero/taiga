@@ -336,6 +336,7 @@ impl Book {
         let name = |(item, count): (Item, u32)| format!("{count} {}", item.name());
         let (makes, needs) = (entry.makes(), entry.needs());
         let title = if makes.1 > 1 { name(makes) } else { makes.0.name().into() };
+        let fills = hud::fills(makes.0).map(|fills| if makes.1 > 1 { fills + " each" } else { fills });
         let have = |need: &Need| sim.inventory.count_for(need);
         let text = |(need, count): &(Need, u32)| format!("{}/{count} {}", have(need), need.name());
         // All that will do, side by side.
@@ -343,15 +344,20 @@ impl Book {
         let widths = needs.iter().map(|n| icons(&n.0) + text(n).len() as f32 * LETTER);
         let steps = if let Entry::Method(i) = entry { steps(&METHODS[i]) } else { Vec::new() };
         let steps_size = steps.iter().map(Step::size).fold(Vec2::ZERO, |a, b| Vec2::new(a.x + b.x, a.y.max(b.y)));
-        let width = widths.fold(steps_size.x.max(title.len() as f32 * LETTER), f32::max);
-        let below = if steps.is_empty() { 19.0 } else { 19.0 + steps_size.y + 5.0 };
+        let letters = title.len().max(fills.as_ref().map_or(0, String::len));
+        let width = widths.fold(steps_size.x.max(letters as f32 * LETTER), f32::max);
+        let top = if fills.is_some() { 32.0 } else { 19.0 };
+        let below = if steps.is_empty() { top } else { top + steps_size.y + 5.0 };
         let size = Vec2::new(width + 12.0, below + 3.0 + needs.len() as f32 * 17.0);
         let at = hud::tip(ui, layout, cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, &title, WHITE);
+        if let Some(fills) = fills {
+            ui.text(at.x + 6.0, at.y + 19.0, &fills, GREEN);
+        }
         let mut left = at.x + 6.0;
         for step in &steps {
             let size = step.size();
-            step.paint(ui, Vec2::new(left, at.y + 19.0 + ((steps_size.y - size.y) / 2.0).round()));
+            step.paint(ui, Vec2::new(left, at.y + top + ((steps_size.y - size.y) / 2.0).round()));
             left += size.x;
         }
         for (row, need) in needs.iter().enumerate() {
