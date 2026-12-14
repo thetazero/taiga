@@ -8,7 +8,7 @@ use crate::climate::Weather;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::young::Life;
-use crate::{Animal, Block, Boat, Drop, Player, Sim, Sled, World};
+use crate::{Animal, Block, Boat, Drop, Person, Player, Sim, Sled, World};
 use glam::{IVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -635,19 +635,36 @@ impl House {
         sim.keep_loaded();
     }
 
-    /// A new world with the house from `old` in it, and the player, with what they have and the date.
+    /// A new world with the house from `old` in it, the date, and everyone who ever played there, with what they have.
     pub fn move_to_new(&self, old: &mut Sim, world: World, spot: &Spot) -> Sim {
         let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
         (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
         sim.world.warm_age = old.world.warm_age;
+        self.put(old, &mut sim, spot);
+
+        for was in old.others.iter().chain(&old.away) {
+            let mut person = Person::new(was.id, was.player.pos);
+            person.player.look(was.player.yaw, was.player.pitch);
+            (person.winters, person.won, person.death) = (was.winters, was.won, was.death);
+            (person.vitals, person.inventory, person.bed) = (was.vitals, was.inventory.clone(), was.bed);
+            sim.trade(&mut person);
+            self.settle(&mut sim, spot);
+            sim.trade(&mut person);
+            sim.away.push(person);
+        }
         sim.id = old.id;
         (sim.winters, sim.won, sim.death) = (old.winters, old.won, old.death);
-        sim.vitals = old.vitals;
-        self.put(old, &mut sim, spot);
-        sim.inventory = std::mem::take(&mut old.inventory);
-        sim.bed = old.bed.filter(|p| self.contains(*p)).map(|p| self.to_cell(spot, p));
+        (sim.vitals, sim.inventory, sim.bed) = (old.vitals, std::mem::take(&mut old.inventory), old.bed);
+        sim.player = Player::at(old.player.pos);
+        sim.player.look(old.player.yaw, old.player.pitch);
+        self.settle(&mut sim, spot);
+        sim
+    }
 
-        let was = old.player.pos;
+    /// Puts the player, who's still where they were in the old world, and their bed, where that is in the new one.
+    fn settle(&self, sim: &mut Sim, spot: &Spot) {
+        sim.bed = sim.bed.filter(|p| self.contains(*p)).map(|p| self.to_cell(spot, p));
+        let (was, yaw, pitch) = (sim.player.pos, sim.player.yaw, sim.player.pitch);
         let cell = was.floor().as_ivec3();
         let to = self.to_place(spot, was);
         sim.player.pos = to;
@@ -660,8 +677,7 @@ impl House {
             sim.by_bed().unwrap_or_else(|| sim.world.prepare(beside.0, beside.1))
         };
         sim.player = Player::at(pos);
-        sim.player.look(old.player.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2, old.player.pitch);
-        sim
+        sim.player.look(yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2, pitch);
     }
 
     /// The house from `old` in a world that there already is.
@@ -701,7 +717,7 @@ mod tests {
     use super::*;
     use crate::food::{Batch, Hung, Stored};
     use crate::torches::Placed;
-    use crate::{Crop, DAY, Item, Land, Season, made};
+    use crate::{Crop, DAY, Item, Land, PlayerId, Season, made};
     use std::sync::Arc;
 
     /// A world with a furnished hut on its land, and the corner of that.
@@ -791,6 +807,33 @@ mod tests {
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, 700.0));
             assert_eq!(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2));
         }
+    }
+
+    #[test]
+    fn everyone_who_played_there_comes_along() {
+        let (mut old, floor) = furnished(2.5 * DAY);
+        old.id = PlayerId(1);
+        let house = house_of(&old, floor);
+        // One left indoors, and another far away.
+        for (id, pos) in [(2, old.player.pos), (3, old.player.pos + Vec3::new(40.0, 0.0, 0.0))] {
+            let mut guest = Person::new(PlayerId(id), pos);
+            guest.inventory.add(Item::Spear, id as u32);
+            guest.vitals.health = 10.0 * id as f32;
+            guest.bed = old.bed;
+            old.away.push(guest);
+        }
+        let spot = house.spot(&made::world(7, 2), (0, 0), 1);
+        let new = house.move_to_new(&mut old, made::world(7, 2), &spot);
+        let new = made::load(&new.save(), 2).unwrap();
+
+        assert_eq!((new.id, new.inventory.count(Item::Hatchet)), (PlayerId(1), 1));
+        let guests: Vec<_> =
+            new.away.iter().map(|p| (p.id.0, p.inventory.count(Item::Spear), p.vitals.health)).collect();
+        assert_eq!(guests, [(2, 2, 20.0), (3, 3, 30.0)]);
+        let bed = house.to_cell(&spot, floor + IVec3::new(2, 1, 1));
+        assert!(new.away.iter().all(|p| p.bed == Some(bed)));
+        assert_eq!(new.away[0].player.pos.floor().as_ivec3(), house.to_cell(&spot, floor + IVec3::new(3, 1, 2)));
+        assert!(new.away[1].player.pos.distance(bed.as_vec3()) < 6.0);
     }
 
     #[test]
