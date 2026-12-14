@@ -229,9 +229,10 @@ enum Layer {
 
 use Layer::*;
 
-/// After `LAYERS` come the rest of the pictures of planks, of clay, of copper ore and of iron ore, then all `Item::meats`,
-/// then all `Item::metals`, then `ICONS`.
-const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 4;
+/// After `LAYERS` come the rest of the pictures of planks, of clay, of copper ore and of iron ore, then those of where
+/// each ore ends, then all `Item::meats`, then all `Item::metals`, then `ICONS`.
+const ENDS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 4;
+const MEATS_FROM: u32 = ENDS_FROM + (VEINED.len() * (Ends::ALL.len() - 1)) as u32 * (RUN * RUN) as u32;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools and, but for steel, a nugget.
 const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 2) - 1) as u32;
@@ -252,6 +253,58 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 /// The boards of planks, the cracks in clay, and the veins in copper and iron ore run on from block to block, so those
 /// have a picture for each of this many blocks across and down, after which they repeat.
 const RUN: i32 = 4;
+
+/// The ores whose veins thin out before they get to where the ore ends.
+const VEINED: [Layer; 2] = [CopperOre, IronOre];
+
+/// Where ore ends around a corner of a block's face. There's a picture for each, whose corners are all alike, and each
+/// quarter of a face takes its own from the one it needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ends {
+    /// It goes on all around.
+    Nowhere,
+    /// At the side.
+    Beside,
+    /// Over or under it.
+    Along,
+    Both,
+    /// Only diagonally across from the corner.
+    Corner,
+    /// At both, and at all the other corners too: it's a single block.
+    Around,
+}
+
+impl Ends {
+    const ALL: [Self; 6] = [Self::Nowhere, Self::Beside, Self::Along, Self::Both, Self::Corner, Self::Around];
+
+    /// From whether the ore goes on beside the corner, over or under it, and diagonally across from it.
+    pub fn of(beside: bool, along: bool, across: bool) -> Self {
+        match (beside, along) {
+            (false, false) => Self::Both,
+            (false, true) => Self::Beside,
+            (true, false) => Self::Along,
+            (true, true) if across => Self::Nowhere,
+            (true, true) => Self::Corner,
+        }
+    }
+
+    /// How far the middle of a pixel is from there, in pixels, if it's this far from the block's side, and from its top
+    /// or bottom.
+    fn distance(self, side: f32, top: f32) -> f32 {
+        match self {
+            Self::Nowhere => f32::INFINITY,
+            Self::Beside => side,
+            Self::Along => top,
+            Self::Both | Self::Around => side.min(top),
+            Self::Corner => side.hypot(top),
+        }
+    }
+}
+
+/// Whether a block is ore in veins that thin out where it ends.
+pub fn is_veined(block: Block) -> bool {
+    matches!(block, Block::CopperOre | Block::IronOre)
+}
 
 /// In order.
 const LAYERS: [Layer; 215] = [
@@ -621,6 +674,16 @@ pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
         0 => first as u16,
         i => (rest + i - 1) as u16,
     })
+}
+
+/// The same for a quarter of a face of ore in veins, by where it ends there.
+pub fn ending(block: Block, across: i32, down: i32, ends: Ends) -> Option<u16> {
+    if ends == Ends::Nowhere {
+        return running(block, across, down);
+    }
+    let ore = VEINED.iter().position(|&ore| ore as u8 == layer(block, 0))? as i32;
+    let picture = (ore * (Ends::ALL.len() as i32 - 1) + ends as i32 - 1) * RUN * RUN;
+    Some((ENDS_FROM as i32 + picture + down.rem_euclid(RUN) * RUN + across.rem_euclid(RUN)) as u16)
 }
 
 /// The top of low bushes.
@@ -1148,6 +1211,40 @@ fn blotches(seed: u32, x: i32, y: i32, across: i32) -> f32 {
     2.0 * mix(row(0), row(1), along(y)) - 1.0
 }
 
+/// Ore in veins, which thin out before they get to where it ends.
+fn ore_pixel(ore: Layer, x: i32, y: i32, ends: Ends) -> [u8; 4] {
+    let seed = ore as u32 * 7919;
+    let size = SIZE as i32;
+    let [r, g, b, _] = pixel(Stone, x % size, y % size);
+    let around = |slant: i32| std::f32::consts::TAU * slant as f32 / (RUN * size) as f32;
+    let (bend, thick) = (blotches(seed + 3, x, y, 8), blotches(seed + 4, x, y, 4));
+    let spot = blotches(seed + 5, x, y, 8);
+    let (from_vein, thick, color) = if ore == CopperOre {
+        // Thin, broken veins that slant, hardly brighter than the stone, and have turned green in places.
+        let color = if spot > 0.25 { [104, 128, 112] } else { [150, 112, 90] };
+        (around(2 * x + 3 * y) + 1.8 * bend, 0.3 + 0.4 * thick, color)
+    } else {
+        // Broken, wavy bands that lie nearly flat: dark ones, that have rusted in places.
+        let color = if spot > -0.1 { [122, 70, 52] } else { [78, 64, 62] };
+        (around(x + 5 * y) + 1.6 * bend, 0.42 + 0.4 * thick, color)
+    };
+    let [side, top] = [x, y].map(|n| (n % size).min(size - 1 - n % size) as f32 + 0.5);
+    // Some veins get nearer to the end than others, or they'd stop along a line. Halfway across the block, all are whole.
+    let stops = (2.3 + 3.2 * blotches(seed + 6, x, y, 4)).clamp(0.5, 4.5);
+    // But there'd be hardly any on a single block.
+    let (stops, thick) = if ends == Ends::Around { (stops / 3.0, thick.max(0.3) + 0.15) } else { (stops, thick) };
+    let left = smoothstep(stops, stops + 3.0, ends.distance(side, top));
+    let part = match thick * left - from_vein.sin().abs() {
+        inside if inside > 0.12 => 0.85,
+        inside if inside > 0.0 => 0.45,
+        _ => 0.0,
+    };
+    let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
+    let color = color.map(|c| (c as f32 * (0.9 + 0.2 * speckle)) as u8);
+    let [r, g, b] = std::array::from_fn(|c| ([r, g, b][c] as f32 * (1.0 - part) + color[c] as f32 * part) as u8);
+    [r, g, b, 255]
+}
+
 fn sprite_color(letter: u8) -> Option<[u8; 3]> {
     Some(match letter {
         b'f' => [240, 120, 30],
@@ -1246,10 +1343,13 @@ pub fn paint() -> Vec<Vec<Image>> {
         let thin = tall_grass(layer).is_some() || matches!(layer, LarchTwigs | Glass);
         mips(image(&|x, y| pixel(layer, left + x, top + y)), thin)
     });
+    let ends = VEINED.into_iter().flat_map(|ore| Ends::ALL[1..].iter().map(move |&ends| (ore, ends)));
+    let ends = ends.flat_map(|(ore, ends)| (0..RUN * RUN).map(move |i| (ore, ends, i % RUN * size, i / RUN * size)));
+    let ends = ends.map(|(ore, ends, left, top)| mips(image(&|x, y| ore_pixel(ore, left + x, top + y, ends)), false));
     let meats = Item::meats().map(|meat| mips(image(&|x, y| meat_pixel(meat, x, y)), false));
     let metals = Item::metals().map(|item| mips(image(&|x, y| metal_pixel(item, x, y)), false));
     let icons = ICONS.iter().map(|icon| mips(image(&|x, y| icon_pixel(icon, x, y)), false));
-    layers.chain(meats).chain(metals).chain(icons).collect()
+    layers.chain(ends).chain(meats).chain(metals).chain(icons).collect()
 }
 
 /// An image, and smaller and smaller ones of it.
@@ -1818,36 +1918,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let color = if layers < 0.4 { [204, 160, 144] } else { [216, 192, 182] };
             if fine > 0.93 { [242, 234, 230] } else { rough(color, 0.07) }
         }
-        CopperOre => {
-            let [r, g, b, _] = pixel(Stone, x % SIZE as i32, y % SIZE as i32);
-            // Thin, broken veins that slant, hardly brighter than the stone, and have turned green in places.
-            let slant = std::f32::consts::TAU * (2 * x + 3 * y) as f32 / (RUN * SIZE as i32) as f32;
-            let from_vein = (slant + 1.8 * blotches(seed + 3, x, y, 8)).sin().abs();
-            let thick = 0.3 + 0.4 * blotches(seed + 4, x, y, 4);
-            let color = if blotches(seed + 5, x, y, 8) > 0.25 { [104, 128, 112] } else { [150, 112, 90] };
-            let part = match thick - from_vein {
-                inside if inside > 0.12 => 0.85,
-                inside if inside > 0.0 => 0.45,
-                _ => 0.0,
-            };
-            let ore = rough(color, 0.1);
-            std::array::from_fn(|c| ([r, g, b][c] as f32 * (1.0 - part) + ore[c] as f32 * part) as u8)
-        }
-        IronOre => {
-            let [r, g, b, _] = pixel(Stone, x % SIZE as i32, y % SIZE as i32);
-            // Broken, wavy bands that lie nearly flat: dark ones, that have rusted in places.
-            let lying = std::f32::consts::TAU * (x + 5 * y) as f32 / (RUN * SIZE as i32) as f32;
-            let from_band = (lying + 1.6 * blotches(seed + 3, x, y, 8)).sin().abs();
-            let thick = 0.42 + 0.4 * blotches(seed + 4, x, y, 4);
-            let color = if blotches(seed + 5, x, y, 8) > -0.1 { [122, 70, 52] } else { [78, 64, 62] };
-            let part = match thick - from_band {
-                inside if inside > 0.12 => 0.85,
-                inside if inside > 0.0 => 0.45,
-                _ => 0.0,
-            };
-            let ore = rough(color, 0.1);
-            std::array::from_fn(|c| ([r, g, b][c] as f32 * (1.0 - part) + ore[c] as f32 * part) as u8)
-        }
+        CopperOre | IronOre => return ore_pixel(layer, x, y, Ends::Nowhere),
         TitaniumOre | MysteryOre => {
             let [edge, inside] = match layer {
                 TitaniumOre => [[84, 84, 92], [226, 226, 232]],
@@ -1967,11 +2038,44 @@ mod tests {
     #[test]
     fn each_picture_of_ore_in_veins_shows_some() {
         let size = SIZE as i32;
-        for (ore, i) in [CopperOre, IronOre].into_iter().flat_map(|ore| (0..RUN * RUN).map(move |i| (ore, i))) {
+        let pictures = VEINED.into_iter().flat_map(|ore| (0..RUN * RUN).map(move |i| (ore, i)));
+        for (ends, (ore, i)) in pictures.flat_map(|picture| Ends::ALL.map(|ends| (ends, picture))) {
             let (left, top) = (i % RUN * size, i / RUN * size);
-            let is_ore = |&(x, y): &(i32, i32)| pixel(ore, left + x, top + y) != pixel(Stone, x, y);
+            let is_ore = |&(x, y): &(i32, i32)| ore_pixel(ore, left + x, top + y, ends) != pixel(Stone, x, y);
             let shown = (0..size * size).map(|i| (i % size, i / size)).filter(is_ore).count();
-            assert!((20..200).contains(&shown), "{shown} pixels at {left}, {top}");
+            let least = match ends {
+                Ends::Nowhere | Ends::Corner => 20,
+                Ends::Around => 30,
+                // There's more of it next to these.
+                Ends::Beside | Ends::Along => 5,
+                Ends::Both => 0,
+            };
+            assert!((least..200).contains(&shown), "{shown} pixels at {left}, {top} that end {ends:?}");
+        }
+    }
+
+    #[test]
+    fn veins_do_not_get_to_where_ore_ends() {
+        let last = SIZE as i32 - 1;
+        let is_stone = |ore, x, y, ends| ore_pixel(ore, x, y, ends) == pixel(Stone, x % (last + 1), y % (last + 1));
+        for (ore, n) in VEINED.into_iter().flat_map(|ore| (0..RUN * SIZE as i32).map(move |n| (ore, n))) {
+            for edge in [0, last] {
+                assert!(is_stone(ore, edge, n, Ends::Beside) && is_stone(ore, edge, n, Ends::Around), "{n} down");
+                assert!(is_stone(ore, n, edge, Ends::Along) && is_stone(ore, n, edge, Ends::Around), "{n} across");
+            }
+        }
+    }
+
+    #[test]
+    fn pictures_of_where_ore_ends_are_where_they_are_looked_up() {
+        let painted = paint();
+        for (block, ends) in [(Block::CopperOre, Ends::Beside), (Block::IronOre, Ends::Corner)] {
+            let ore = VEINED.into_iter().find(|&ore| ore as u8 == layer(block, 0)).unwrap();
+            let picture = &painted[usize::from(ending(block, 5, -2, ends).unwrap())][0];
+            let size = SIZE as i32;
+            let wanted: Vec<_> =
+                (0..size * size).map(|i| ore_pixel(ore, size + i % size, 2 * size + i / size, ends)).collect();
+            assert!(*picture == wanted, "{block:?} that ends {ends:?}");
         }
     }
 }

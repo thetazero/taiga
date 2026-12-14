@@ -1,6 +1,7 @@
 //! Turns a chunk's blocks into the faces to draw.
 
 use crate::light::{self, ChunkLight, Level, Light, eighth};
+use crate::textures::Ends;
 use crate::{crates, textures};
 use glam::{IVec3, Mat3, Vec3};
 use std::sync::Arc;
@@ -493,9 +494,15 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         // The bark of a log on its side runs across the face.
         let across = right.abs() == axis;
         let center = (origin + p).as_vec3() + 0.5;
-        if !is_water && blocks.is_by_cut(p + out, right, up) && !blocks.is_in_tree(p, block) {
-            // In quarters, as some may be behind a slab, and others not.
-            for (a, b) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+        let quarters = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
+        let ends = quarters.map(|(a, b)| ore_ends(blocks, p, out, right * a, up * b));
+        let ends = if ends == [Ends::Both; 4] { [Ends::Around; 4] } else { ends };
+        let by_cut = !is_water && blocks.is_by_cut(p + out, right, up) && !blocks.is_in_tree(p, block);
+        if by_cut || ends != [Ends::Nowhere; 4] {
+            // In quarters, as some may be behind a slab, and others not, or ore may end at some.
+            for ((a, b), ends) in quarters.into_iter().zip(ends) {
+                let layer =
+                    textures::ending(block, (origin + p).dot(right), -(origin + p).dot(up), ends).unwrap_or(layer);
                 let front = 2 * (p + out) + ((right * a + up * b - out + 1) >> 1);
                 if blocks.is_in_cut(front) {
                     continue;
@@ -542,6 +549,17 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             lit.vertex(pos, textures::corner(if across { [b, a] } else { [a, b] }, layer))
         });
     }
+}
+
+/// Where ore in veins ends around a corner of a face, which is on these two sides of it: where there's no more of it, or
+/// something is in front of that.
+fn ore_ends(blocks: &Padded, p: IVec3, out: IVec3, side: IVec3, along: IVec3) -> Ends {
+    let block = blocks.get(p);
+    if !textures::is_veined(block) {
+        return Ends::Nowhere;
+    }
+    let goes_on = |to: IVec3| blocks.get(p + to) == block && !blocks.get(p + to + out).is_opaque();
+    Ends::of(goes_on(side), goes_on(along), goes_on(side + along))
 }
 
 /// Add a face whose corners are lit differently, by how far right and up they are: -1 or 1.
@@ -1219,6 +1237,36 @@ mod tests {
             points.extend(all.filter(|&(r, u)| corners[r][u]).map(|(r, u)| pos(r as f32 / 16.0, u as f32 / 16.0)));
         }
         points
+    }
+
+    #[test]
+    fn veins_end_where_ore_does() {
+        let pictures = |around: &[(IVec3, Block)]| {
+            let ore = [(IVec3::ZERO, Block::IronOre)];
+            let faces = alone(&[&ore, around].concat());
+            let up = |face: &&[Vertex]| face.iter().all(|v| v.pos[1] == 1.0 && v.pos[0] >= 0.0 && v.pos[2] >= 0.0);
+            let layer = |face: &[Vertex]| textures::from_corner([face[0].tex[0], face[0].tex[1], face[0].tex[2]]).1;
+            let own = |face: &&[Vertex]| face.iter().all(|v| v.pos[0] <= 1.0 && v.pos[2] <= 1.0);
+            let mut layers: Vec<_> = faces.chunks_exact(4).filter(up).filter(own).map(layer).collect();
+            layers.sort();
+            layers
+        };
+        let sorted = |ends: &[Ends]| {
+            let mut layers: Vec<_> = ends.iter().map(|&e| textures::ending(Block::IronOre, 8, 8, e).unwrap()).collect();
+            layers.sort();
+            layers
+        };
+        let flat = |sides: &[IVec3]| sides.iter().map(|&to| (to, Block::IronOre)).collect::<Vec<_>>();
+        assert_eq!(pictures(&[]), sorted(&[Ends::Around; 4]));
+        assert_eq!(pictures(&[(IVec3::X, Block::Stone)]), sorted(&[Ends::Around; 4]));
+        assert_eq!(pictures(&flat(&[IVec3::X])), sorted(&[Ends::Along, Ends::Along, Ends::Both, Ends::Both]));
+        let corner = [IVec3::X, IVec3::Z];
+        assert_eq!(pictures(&flat(&corner)), sorted(&[Ends::Corner, Ends::Along, Ends::Beside, Ends::Both]));
+        let all: Vec<_> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).collect();
+        assert_eq!(pictures(&flat(&all)), sorted(&[Ends::Nowhere]));
+        // It's under something over there.
+        let covered = [flat(&[IVec3::X]), vec![(IVec3::X + IVec3::Y, Block::Stone)]].concat();
+        assert_eq!(pictures(&covered), sorted(&[Ends::Around; 4]));
     }
 
     /// Check that the parts of a block are as big as what's seen of it.
