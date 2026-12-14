@@ -1,7 +1,7 @@
 //! The server: runs a world and saves it, in a thread of its own. `client` is what it talks to: the one here, if it's part
 //! of a game, and others through `net`. `Host` is one without a game.
 
-use crate::net::{self, Door, Joined};
+use crate::net::{self, Door, Joined, Refusal};
 use crate::news::{News, Question, Teller};
 use crate::worlds::{self, Saver};
 use crate::{Action, Noise, PlayerId, Sim, TICK};
@@ -107,8 +107,8 @@ enum To {
 
 impl Link {
     /// Join a friend's world. Also returns its seed, and how far around players it's loaded.
-    pub fn join(address: &str, player: PlayerId) -> Result<(Self, u32, i32), String> {
-        let Joined { seed, load_radius, requests, news, thread } = net::join(address, player)?;
+    pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<(Self, u32, i32), Refusal> {
+        let Joined { seed, load_radius, requests, news, thread } = net::join(address, player, password)?;
         let link = Self {
             to: Some(To::Far(requests)),
             is_far: true,
@@ -276,7 +276,7 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
     })
 }
 
-/// A server without a game, which anyone can join by its address. While nobody's there, the world stands still.
+/// A server without a game, which others can join by its address, and its password if it has one. While nobody's there, the world stands still.
 pub struct Host {
     /// What others on the same network can reach it by.
     pub address: String,
@@ -288,7 +288,7 @@ pub struct Host {
 
 impl Host {
     /// Waits until others can join.
-    pub fn start(start: Start, load_radius: i32, port: u16) -> Result<Self, String> {
+    pub fn start(start: Start, load_radius: i32, port: u16, password: Option<String>) -> Result<Self, String> {
         let (to, heard) = channel();
         let (opened, opening) = channel();
         let door = to.clone();
@@ -299,7 +299,7 @@ impl Host {
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(door);
-                server.open_door(port)?;
+                server.open_door(port, password.as_deref())?;
                 Ok(server)
             };
             match begin() {
@@ -515,13 +515,14 @@ impl Server {
         self.saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut self.sim))
     }
 
-    fn open_door(&mut self, port: u16) -> Result<(), String> {
+    fn open_door(&mut self, port: u16, password: Option<&str>) -> Result<(), String> {
         if self.door.is_none()
             && let Some(heard) = &self.heard
         {
             let world = (self.sim.world.seed(), self.sim.world.load_radius());
             let name = self.saver.as_ref().map_or("", |saver| &saver.name);
-            self.door = Some(Door::open(port, name, world, self.here().map(|c| c.player), heard.clone())?);
+            let inside = self.here().map(|c| c.player);
+            self.door = Some(Door::open(port, name, world, inside, password, heard.clone())?);
         }
         Ok(())
     }
@@ -633,7 +634,7 @@ impl Server {
                 self.tell_one(i, &[]);
             }
             Request::Open if is_here => {
-                let opened = self.open_door(net::PORT);
+                let opened = self.open_door(net::PORT, None);
                 let address = self.door.as_ref().map(|door| door.address.clone()).unwrap_or_default();
                 self.connections[i].opened = Some(opened.map(|()| address));
             }

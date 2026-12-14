@@ -5,8 +5,10 @@ use crate::news::News;
 use crate::players::PlayerId;
 use crate::server::{Heard, Request};
 use crate::wire::{self, In, Out};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
@@ -39,8 +41,55 @@ struct Hello {
     player: PlayerId,
 }
 
-/// What a server says to that: the seed of its world, and how far around players it's loaded.
-type Welcome = Result<(u32, i32), String>;
+/// What a server says to that. Other versions of the game have to understand the first two.
+#[derive(Serialize, Deserialize)]
+enum Welcome {
+    /// The seed of its world, and how far around players it's loaded.
+    In(u32, i32),
+    Refused(String),
+    /// It has a password, and wants `proof` of it, with this, which is never the same.
+    Prove([u8; 32]),
+    /// That wasn't it.
+    Wrong,
+}
+
+/// Why someone can't join a world.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Refusal {
+    /// It has a password, and there was none, or another.
+    Password {
+        is_wrong: bool,
+    },
+    Other(String),
+}
+
+impl From<String> for Refusal {
+    fn from(why: String) -> Self {
+        Self::Other(why)
+    }
+}
+
+/// How many letters a password can have.
+pub const LONGEST_PASSWORD: usize = 100;
+
+/// Whether a server can have this password: it has to be something, and something that can be typed in the game.
+pub fn fits_password(password: &str) -> bool {
+    (1..=LONGEST_PASSWORD).contains(&password.chars().count()) && !password.contains(char::is_control)
+}
+
+fn proving(password: &str, with: &[u8; 32]) -> Hmac<Sha256> {
+    Hmac::<Sha256>::new_from_slice(password.as_bytes()).expect("a key can have any length").chain_update(with)
+}
+
+/// What shows that someone knows the password. Nothing is encrypted, so it's never sent itself.
+fn proof(password: &str, with: &[u8; 32]) -> [u8; 32] {
+    proving(password, with).finalize().into_bytes().into()
+}
+
+fn is_proof(proof: &[u8; 32], password: &str, with: &[u8; 32]) -> bool {
+    // This takes as long however much of it is right.
+    proving(password, with).verify_slice(proof).is_ok()
+}
 
 /// What's sent again and again: only as how it differs from the last ones. Both sides keep what they need of those.
 pub(crate) trait Message: Sized {
@@ -169,12 +218,13 @@ pub(crate) struct Door {
 
 impl Door {
     /// For a world that's called this, with this seed, and loaded this far around players. `inside` is who's in it by the
-    /// game it's part of.
+    /// game it's part of. With a password, only those who know it are let in.
     pub fn open(
         port: u16,
         name: &str,
         world: (u32, i32),
         inside: Option<PlayerId>,
+        password: Option<&str>,
         heard: Sender<Heard>,
     ) -> Result<Self, String> {
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|error| error.to_string())?;
@@ -185,6 +235,7 @@ impl Door {
         let mut teller = Teller::new(name, port).ok();
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
+        let password: Option<Arc<str>> = password.map(Arc::from);
         let run = move || {
             while !is_closed.load(Ordering::Relaxed) {
                 if let Some(teller) = &mut teller {
@@ -192,9 +243,10 @@ impl Door {
                 }
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let heard = heard.clone();
+                        let (heard, password) = (heard.clone(), password.clone());
                         // It's fine if they leave again at once.
-                        let _ = spawn("friend", move || drop(let_in(stream, world, inside, &heard)));
+                        let _ =
+                            spawn("friend", move || drop(let_in(stream, world, inside, password.as_deref(), &heard)));
                     }
                     Err(_) => std::thread::sleep(LOOKS),
                 }
@@ -238,19 +290,35 @@ fn here() -> Ipv4Addr {
 }
 
 /// Pass on what a client says to the server, until it's gone.
-fn let_in(stream: TcpStream, world: (u32, i32), inside: Option<PlayerId>, heard: &Sender<Heard>) -> io::Result<()> {
+fn let_in(
+    stream: TcpStream,
+    world: (u32, i32),
+    inside: Option<PlayerId>,
+    password: Option<&str>,
+    heard: &Sender<Heard>,
+) -> io::Result<()> {
     static CLIENTS: AtomicU64 = AtomicU64::new(1);
     prepare(&stream)?;
     let mut writer = Writer::new(stream.try_clone()?)?;
     let mut reader = Reader::new(stream.try_clone()?, MOST_ASKED)?;
     let hello: Hello = reader.receive()?;
     if hello.version != VERSION {
-        return writer.send(&Welcome::Err("that world is of another version of the game".into()));
+        return writer.send(&Welcome::Refused("that world is of another version of the game".into()));
+    }
+    // Before anything else is told of the world.
+    if let Some(password) = password {
+        let mut with = [0; 32];
+        getrandom::fill(&mut with).map_err(io::Error::other)?;
+        writer.send(&Welcome::Prove(with))?;
+        // Those who don't know that there is one leave here, and come back with it.
+        if !is_proof(&reader.receive()?, password, &with) {
+            return writer.send(&Welcome::Wrong);
+        }
     }
     if hello.player == crate::UNNAMED || Some(hello.player) == inside {
-        return writer.send(&Welcome::Err("you're in that world already".into()));
+        return writer.send(&Welcome::Refused("you're in that world already".into()));
     }
-    writer.send(&Welcome::Ok(world))?;
+    writer.send(&Welcome::In(world.0, world.1))?;
     stream.set_read_timeout(Some(SILENCE))?;
     let client = CLIENTS.fetch_add(1, Ordering::Relaxed);
     let (news, told) = std::sync::mpsc::channel::<News>();
@@ -278,7 +346,7 @@ pub(crate) struct Joined {
 }
 
 /// Connect to a server at an address, which may be a name, and have a port.
-pub(crate) fn join(address: &str, player: PlayerId) -> Result<Joined, String> {
+pub(crate) fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<Joined, Refusal> {
     let address = address.trim();
     let found = address.to_socket_addrs().or_else(|_| (address, PORT).to_socket_addrs());
     let found: Vec<_> = found.map_err(|_| "there's no such address".to_string())?.collect();
@@ -295,16 +363,45 @@ pub(crate) fn join(address: &str, player: PlayerId) -> Result<Joined, String> {
         let mut writer = Writer::new(stream.try_clone()?)?;
         writer.send(&Hello { version: VERSION.into(), player })?;
         let mut reader = Reader::new(stream.try_clone()?, MOST_TOLD)?;
-        let welcome: Welcome = reader.receive()?;
+        let mut welcome: Welcome = reader.receive()?;
+        if let (Welcome::Prove(with), Some(password)) = (&welcome, password) {
+            writer.send(&proof(password, with))?;
+            welcome = reader.receive()?;
+        }
         stream.set_read_timeout(Some(SILENCE))?;
         Ok((writer, reader, welcome))
     };
     let (writer, reader, welcome) = greet().map_err(|_| "there's no world there".to_string())?;
-    let (seed, load_radius) = welcome?;
+    let (seed, load_radius) = match welcome {
+        Welcome::In(seed, load_radius) => (seed, load_radius),
+        Welcome::Refused(why) => return Err(Refusal::Other(why)),
+        Welcome::Prove(_) => return Err(Refusal::Password { is_wrong: false }),
+        Welcome::Wrong => return Err(Refusal::Password { is_wrong: true }),
+    };
     let (requests, asked) = std::sync::mpsc::channel();
     let (told, news) = std::sync::mpsc::channel();
     let thread = spawn("requests", move || writer.run(&asked)).map_err(|error| error.to_string())?;
     let listen = move || drop(reader.run(|news: News| told.send(news).is_ok()));
     spawn("news", listen).map_err(|error| error.to_string())?;
     Ok(Joined { seed, load_radius, requests, news, thread })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_password_proves_it() {
+        let (with, other) = ([1; 32], [2; 32]);
+        assert!(is_proof(&proof("Snow é 1", &with), "Snow é 1", &with));
+        assert!(["", "snow é 1", "Snow é 1 "].iter().all(|wrong| !is_proof(&proof(wrong, &with), "Snow é 1", &with)));
+        // Whoever overheard it can't use it again.
+        assert!(!is_proof(&proof("Snow é 1", &with), "Snow é 1", &other));
+    }
+
+    #[test]
+    fn passwords_can_be_typed() {
+        assert!(fits_password(" ") && fits_password(&"é".repeat(LONGEST_PASSWORD)));
+        assert!(!fits_password("") && !fits_password("a\n") && !fits_password(&"a".repeat(LONGEST_PASSWORD + 1)));
+    }
 }
