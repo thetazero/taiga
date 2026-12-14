@@ -290,12 +290,15 @@ impl<'a> Reader<'a> {
 /// How high the world used to be.
 const OLD_HEIGHT: usize = 256;
 
-/// Runs of the same thing, by number.
-fn pack_runs<T: PartialEq>(all: &[T], out: &mut Vec<u8>, mut number: impl FnMut(&T) -> u8) {
-    for run in all.chunk_by(|a, b| a == b) {
-        let number = number(&run[0]);
-        out.extend(run.chunks(256).flat_map(|part| [number, (part.len() - 1) as u8]));
+/// So many of the same thing, by its number.
+fn pack_run(number: u8, count: usize, out: &mut Vec<u8>) {
+    for left in (1..=count).rev().step_by(256) {
+        out.extend([number, (left.min(256) - 1) as u8]);
     }
+}
+
+fn pack_bytes(all: &[u8], out: &mut Vec<u8>) {
+    all.chunk_by(|a, b| a == b).for_each(|run| pack_run(run[0], run.len(), out));
 }
 
 /// The ways into caves with their mouth in it, the names of the blocks that are in it, the levels of water, and then
@@ -309,22 +312,23 @@ pub(crate) fn pack(chunk: &Chunk, dens: &[Vec<IVec3>]) -> Vec<u8> {
     let mut numbers: HashMap<Block, u8> = HashMap::default();
     let mut names = Vec::new();
     let mut runs = Vec::new();
-    pack_runs(chunk.blocks(), &mut runs, |&block| {
-        *numbers.entry(block).or_insert_with(|| {
+    for (block, count) in chunk.runs() {
+        let number = *numbers.entry(block).or_insert_with(|| {
             names.push(block.name());
             names.len() as u8 - 1
-        })
-    });
+        });
+        pack_run(number, count, &mut runs);
+    }
     out.push(names.len() as u8);
     for name in names {
         out.push(name.len() as u8);
         out.extend(name.as_bytes());
     }
     let [low, high] = [0, 1].map(|i| chunk.levels().iter().map(|l| l.to_le_bytes()[i]).collect::<Vec<_>>());
-    pack_runs(&low, &mut out, |&l| l);
+    pack_bytes(&low, &mut out);
     out.extend(runs);
     if high.iter().any(|&l| l > 0) {
-        pack_runs(&high, &mut out, |&l| l);
+        pack_bytes(&high, &mut out);
     }
     out
 }
@@ -360,7 +364,7 @@ pub(crate) fn unpack(packed: &[u8]) -> Option<Chunk> {
     }
     let whole = low.len() == columns && high.len() == columns && blocks.len() == columns * HEIGHT as usize;
     let levels = low.into_iter().zip(high).map(|(low, high)| u16::from_le_bytes([low, high])).collect();
-    whole.then(|| Chunk::new(blocks.into(), levels))
+    whole.then(|| Chunk::new(&blocks, levels))
 }
 
 /// What a lock guards, if it's free.
@@ -809,7 +813,7 @@ mod tests {
 
         let loaded = Land::saved(1, saved.clone()).unwrap();
         for pos in [ChunkPos::new(0, 0), ChunkPos::new(1, 0), ChunkPos::new(5, -3)] {
-            assert!(loaded.has(pos) && loaded.chunk(pos).blocks() == land.chunk(pos).blocks());
+            assert!(loaded.has(pos) && loaded.chunk(pos).runs() == land.chunk(pos).runs());
             assert_eq!(loaded.chunk(pos).levels(), land.chunk(pos).levels());
         }
         assert!(loaded.take_unsaved(false).is_empty());
@@ -821,7 +825,7 @@ mod tests {
             file.extend(packed);
         }
         let old = Land::load_old(&file).unwrap();
-        assert!(old.chunk(ChunkPos::new(5, -3)).blocks() == land.chunk(ChunkPos::new(5, -3)).blocks());
+        assert!(old.chunk(ChunkPos::new(5, -3)).runs() == land.chunk(ChunkPos::new(5, -3)).runs());
         let short = Land::load_old(&file[..file.len() - 9]).unwrap();
         assert!(short.has(ChunkPos::new(1, 0)) && !short.has(ChunkPos::new(5, -3)));
 
@@ -851,7 +855,7 @@ mod tests {
 
         chunk.set(3, 400, 5, Block::Water);
         let loaded = unpack(&pack(&chunk, &[])).unwrap();
-        assert!(loaded.blocks() == chunk.blocks() && loaded.levels() == chunk.levels());
+        assert!(loaded.runs() == chunk.runs() && loaded.levels() == chunk.levels());
         assert_eq!(loaded.level(3, 5), 400);
     }
 

@@ -174,7 +174,7 @@ impl World {
         let mut plants = Vec::new();
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
             // Under any tree.
-            let column = generated.column(x, z);
+            let column = generated.whole_column(x, z);
             let top = column.iter().rposition(|b| *b != Block::Air && !b.is_leaves() && !b.is_log());
             let Some(y) = top else { continue };
             let (block, mut p) = (column[y], corner + IVec3::new(x, y as i32, z));

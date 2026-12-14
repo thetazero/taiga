@@ -2,6 +2,7 @@ use crate::Block;
 use crate::generate::WATER_LEVEL;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Width of a chunk along x and z, in blocks.
 pub const SIZE: i32 = 16;
@@ -42,53 +43,155 @@ impl ChunkPos {
     }
 }
 
+/// How high to store a chunk with something at this y.
+fn stored_for(y: i32) -> i32 {
+    ((y / STEP + 1) * STEP).max(USUAL)
+}
+
+/// Whether what's stored of two columns is the same, but for the air on top.
+fn is_same(a: &[Block], b: &[Block]) -> bool {
+    let (low, high) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    let (same, rest) = high.split_at(low.len());
+    same == low && rest.iter().all(|&b| b == Block::Air)
+}
+
+/// A column without most of the air on top.
+fn without_sky(column: &[Block]) -> &[Block] {
+    // In big steps.
+    let is_air = |part: &&[Block]| part.iter().fold(true, |air, &b| air & (b == Block::Air));
+    let sky = column.rchunks(32).take_while(is_air).count() * 32;
+    &column[..column.len().saturating_sub(sky)]
+}
+
+/// How much higher what's stored of a chunk gets at a time, in blocks.
+const STEP: i32 = 32;
+/// How much is stored of one to begin with.
+const USUAL: i32 = 2 * STEP;
+
 /// A full-height column of blocks, `SIZE` by `SIZE`.
+///
+/// Most of it is sky, which would take most of the memory. So it's only stored up to some height, and there's nothing but air
+/// over that.
 #[derive(Clone)]
 pub struct Chunk {
+    /// By x, z and y, as high as `stored`.
     blocks: Box<[Block]>,
+    stored: i32,
     /// As `level`.
     levels: Box<[u16]>,
     /// The columns of big lakes, as they were generated: a bit for each z, by x.
     lakes: [u16; SIZE as usize],
+    /// See `stamp`.
+    stamp: u64,
+}
+
+/// Another stamp than any chunk has, with room to count up from it.
+fn new_stamp() -> u64 {
+    static CHUNKS: AtomicU64 = AtomicU64::new(1);
+    CHUNKS.fetch_add(1, Ordering::Relaxed) << 32
 }
 
 impl Default for Chunk {
     fn default() -> Self {
         Self {
-            blocks: vec![Block::Air; (SIZE * SIZE * HEIGHT) as usize].into(),
+            blocks: vec![Block::Air; (SIZE * SIZE * USUAL) as usize].into(),
+            stored: USUAL,
             levels: vec![WATER_LEVEL as u16; (SIZE * SIZE) as usize].into(),
             lakes: [0; SIZE as usize],
+            stamp: new_stamp(),
         }
     }
 }
 
 impl Chunk {
-    pub(crate) fn new(blocks: Box<[Block]>, levels: Box<[u16]>) -> Self {
-        Self { blocks, levels, lakes: [0; SIZE as usize] }
+    /// Of all the blocks, in the order of `index`.
+    pub(crate) fn new(blocks: &[Block], levels: Box<[u16]>) -> Self {
+        let columns = || blocks.chunks(HEIGHT as usize);
+        let top = columns().filter_map(|column| without_sky(column).iter().rposition(|&b| b != Block::Air)).max();
+        let stored = stored_for(top.map_or(0, |y| y as i32));
+        let blocks = columns().map(|column| &column[..stored as usize]).collect::<Vec<_>>().concat();
+        Self { blocks: blocks.into(), stored, levels, lakes: [0; SIZE as usize], stamp: new_stamp() }
     }
 
-    pub(crate) fn blocks(&self) -> &[Block] {
-        &self.blocks
+    /// The columns by x and z, each without some of the air on top. They're all as long.
+    pub(crate) fn columns(&self) -> impl Iterator<Item = &[Block]> {
+        self.blocks.chunks(self.stored as usize)
+    }
+
+    /// All the blocks that aren't air, and where each is in a list of all of them: see `cell`.
+    pub(crate) fn filled(&self) -> impl Iterator<Item = (usize, Block)> {
+        let all = self.columns().enumerate().flat_map(|(i, column)| {
+            let first = i * HEIGHT as usize;
+            column.iter().enumerate().map(move |(y, &block)| (first + y, block))
+        });
+        all.filter(|(_, block)| *block != Block::Air)
+    }
+
+    /// How often each block is there in a row, in a list of all of them.
+    pub(crate) fn runs(&self) -> Vec<(Block, usize)> {
+        let mut runs: Vec<(Block, usize)> = Vec::new();
+        let mut add = |block: Block, count: usize| match runs.last_mut().filter(|last| last.0 == block) {
+            Some(last) => last.1 += count,
+            None => runs.push((block, count)),
+        };
+        for column in self.columns() {
+            column.chunk_by(|a, b| a == b).for_each(|run| add(run[0], run.len()));
+            add(Block::Air, HEIGHT as usize - column.len());
+        }
+        runs
+    }
+
+    /// What's in other cells than in another chunk: where in a list of all of them, what's there in the other, and what's
+    /// here. They're in order.
+    pub(crate) fn unlike(&self, other: &Self) -> Vec<(usize, Block, Block)> {
+        let mut all = Vec::new();
+        for (i, (here, there)) in self.columns().zip(other.columns()).enumerate().filter(|(_, c)| !is_same(c.0, c.1)) {
+            let at = |column: &[Block], y: usize| column.get(y).copied().unwrap_or_default();
+            let cells = (0..here.len().max(there.len())).map(|y| (y, at(there, y), at(here, y)));
+            all.extend(cells.filter(|c| c.1 != c.2).map(|(y, was, now)| (i * HEIGHT as usize + y, was, now)));
+        }
+        all
+    }
+
+    /// Whether all in a column is as in another chunk.
+    pub(crate) fn has_same_column(&self, other: &Self, x: i32, z: i32) -> bool {
+        is_same(self.column(x, z), other.column(x, z))
     }
 
     pub(crate) fn levels(&self) -> &[u16] {
         &self.levels
     }
 
-    /// The blocks and levels, to change what a server told to.
-    pub(crate) fn parts(&mut self) -> (&mut [Block], &mut [u16]) {
-        (&mut self.blocks, &mut self.levels)
+    /// Change what a server told to, by where it is in a list of all. False if there's no such place.
+    pub(crate) fn tell_block(&mut self, i: usize, to: impl FnOnce(Block) -> Option<Block>) -> bool {
+        let (column, y) = (i as i32 / HEIGHT, i as i32 % HEIGHT);
+        if i >= (SIZE * SIZE * HEIGHT) as usize {
+            return false;
+        }
+        let Some(block) = to(self.get(column / SIZE, y, column % SIZE)) else { return false };
+        self.put(column / SIZE, y, column % SIZE, block);
+        true
     }
 
+    pub(crate) fn tell_level(&mut self, i: usize, y: u16) {
+        self.levels[i] = y;
+    }
+
+    /// Where a block is in a list of all.
     pub(crate) fn index(x: i32, y: i32, z: i32) -> usize {
         debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
         ((x * SIZE + z) * HEIGHT + y) as usize
     }
 
-    /// Where the block is that's so far into `blocks`.
+    /// Where the block is that's so far into a list of all.
     pub(crate) fn cell(pos: ChunkPos, i: usize) -> glam::IVec3 {
         let i = i as i32;
         glam::IVec3::new(pos.x * SIZE + i / HEIGHT / SIZE, i % HEIGHT, pos.z * SIZE + i / HEIGHT % SIZE)
+    }
+
+    /// As long as a chunk of the world has the same one, none of its blocks have changed.
+    pub(crate) fn stamp(&self) -> u64 {
+        self.stamp
     }
 
     pub(crate) fn lakes(&self) -> &[u16] {
@@ -100,8 +203,29 @@ impl Chunk {
     }
 
     /// Coordinates are relative to the chunk.
+    #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> Block {
-        self.blocks[Self::index(x, y, z)]
+        debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
+        if y < self.stored { self.blocks[((x * SIZE + z) * self.stored + y) as usize] } else { Block::Air }
+    }
+
+    /// Change a block and nothing else. Returns what it was.
+    fn put(&mut self, x: i32, y: i32, z: i32, block: Block) -> Block {
+        debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
+        if y >= self.stored {
+            if block == Block::Air {
+                return Block::Air;
+            }
+            self.store_up_to(stored_for(y));
+        }
+        self.stamp += 1;
+        std::mem::replace(&mut self.blocks[((x * SIZE + z) * self.stored + y) as usize], block)
+    }
+
+    fn store_up_to(&mut self, stored: i32) {
+        let sky = vec![Block::Air; (stored - self.stored) as usize];
+        self.blocks = self.columns().flat_map(|column| [column, &sky]).flatten().copied().collect();
+        self.stored = stored;
     }
 
     /// The y of the highest block of the water in a column, frozen or not. If there's none, of what there was, or of
@@ -138,24 +262,26 @@ impl Chunk {
         self.levels.iter().copied().max().map_or(WATER_LEVEL, i32::from)
     }
 
-    /// All the blocks in a column, from the bottom up.
+    /// The blocks in a column, from the bottom up. There may be more over those, which is all air.
     pub fn column(&self, x: i32, z: i32) -> &[Block] {
-        let start = Self::index(x, 0, z);
-        &self.blocks[start..start + HEIGHT as usize]
+        let start = ((x * SIZE + z) * self.stored) as usize;
+        &self.blocks[start..start + self.stored as usize]
+    }
+
+    /// The same, with all the air on top.
+    pub fn whole_column(&self, x: i32, z: i32) -> [Block; HEIGHT as usize] {
+        let (mut whole, column) = ([Block::Air; HEIGHT as usize], self.column(x, z));
+        whole[..column.len()].copy_from_slice(column);
+        whole
     }
 
     /// The same, without most of the air on top. Most of a column is that, so this is quicker to look through.
     pub fn under_sky(&self, x: i32, z: i32) -> &[Block] {
-        let column = self.column(x, z);
-        // In big steps.
-        let is_air = |part: &&[Block]| part.iter().fold(true, |air, &b| air & (b == Block::Air));
-        let sky = column.rchunks(32).take_while(is_air).count() * 32;
-        &column[..column.len() - sky]
+        without_sky(self.column(x, z))
     }
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, block: Block) {
-        let i = Self::index(x, y, z);
-        let before = std::mem::replace(&mut self.blocks[i], block);
+        let before = self.put(x, y, z, block);
         let is_wet = |b: Block| b.is_water() || b.is_ice();
         if is_wet(block) != is_wet(before) {
             let level = self.level(x, z);
@@ -173,5 +299,46 @@ impl Chunk {
     /// The y of the highest block in a column that isn't air or water.
     pub fn top(&self, x: i32, z: i32) -> i32 {
         self.under_sky(x, z).iter().rposition(|b| b.is_solid()).map_or(0, |y| y as i32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_is_needed_of_the_sky_is_stored() {
+        let mut chunk = Chunk::default();
+        chunk.set(3, 200, 4, Block::Air);
+        assert_eq!(chunk.stored, USUAL);
+        chunk.set(3, 10, 4, Block::Stone);
+        chunk.set(15, 200, 15, Block::Planks);
+        assert_eq!(chunk.stored, 224);
+        let there = |chunk: &Chunk| [(3, 10, 4), (15, 200, 15), (3, 200, 4)].map(|(x, y, z)| chunk.get(x, y, z));
+        assert_eq!(there(&chunk), [Block::Stone, Block::Planks, Block::Air]);
+        assert_eq!(chunk.get(0, HEIGHT - 1, 0), Block::Air);
+        // The highest there can be.
+        chunk.set(0, HEIGHT - 1, 0, Block::Stone);
+        assert_eq!((chunk.stored, chunk.get(0, HEIGHT - 1, 0)), (HEIGHT, Block::Stone));
+        assert_eq!(there(&chunk), [Block::Stone, Block::Planks, Block::Air]);
+    }
+
+    #[test]
+    fn how_much_is_stored_makes_no_difference() {
+        let (mut low, mut high) = (Chunk::default(), Chunk::default());
+        low.set(3, 10, 4, Block::Stone);
+        high.set(3, 10, 4, Block::Stone);
+        high.set(5, 300, 6, Block::Stone);
+        assert!(!low.has_same_column(&high, 5, 6) && !high.has_same_column(&low, 5, 6));
+        let there = Chunk::index(5, 300, 6);
+        assert_eq!(low.unlike(&high), [(there, Block::Stone, Block::Air)]);
+        high.set(5, 300, 6, Block::Air);
+        assert!(high.stored > low.stored);
+        assert!(low.has_same_column(&high, 5, 6) && low.unlike(&high).is_empty() && low.runs() == high.runs());
+        assert_eq!(low.runs().iter().map(|run| run.1).sum::<usize>(), (SIZE * SIZE * HEIGHT) as usize);
+        let whole: Vec<_> = low.runs().into_iter().flat_map(|(b, count)| std::iter::repeat_n(b, count)).collect();
+        let again = Chunk::new(&whole, high.levels.clone());
+        assert!(again.stored == low.stored && again.unlike(&low).is_empty());
+        assert_eq!(whole[Chunk::index(3, 10, 4)], Block::Stone);
     }
 }

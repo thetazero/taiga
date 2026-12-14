@@ -13,6 +13,7 @@ use crate::saplings::Growing;
 use crate::water::Flow;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -24,6 +25,8 @@ pub struct World {
     pub(crate) unsurveyed: HashSet<ChunkPos>,
     load_radius: i32,
     pub(crate) chunks: HashMap<ChunkPos, Arc<Chunk>>,
+    /// How often it changed which chunks are loaded, which of those have their grass and snow, or where the players are.
+    pub(crate) turnover: u64,
     /// Asked of the generator threads, but not back yet.
     pending: HashSet<ChunkPos>,
     requests: Sender<ChunkPos>,
@@ -129,6 +132,7 @@ const _: fn(World) = |world| {
         land_news: _,
         // Not at all.
         unsurveyed: _,
+        turnover: _,
         pending: _,
         requests: _,
         generated: _,
@@ -170,6 +174,30 @@ pub struct Change {
     pub at: IVec3,
     /// Whether that also changes the light around it.
     pub relit: bool,
+}
+
+/// Looks up blocks like `World::at`. It's quicker for many that are near each other, as it goes by the last one's chunk.
+pub(crate) struct Lookup<'a> {
+    world: &'a World,
+    last: Cell<(ChunkPos, Option<&'a Chunk>)>,
+}
+
+impl<'a> Lookup<'a> {
+    pub fn new(world: &'a World, near: IVec3) -> Self {
+        let pos = ChunkPos::of_block(near.x, near.z);
+        Self { world, last: Cell::new((pos, world.chunks.get(&pos).map(|c| &**c))) }
+    }
+
+    #[inline]
+    pub fn at(&self, p: IVec3) -> Option<Block> {
+        let pos = ChunkPos::of_block(p.x, p.z);
+        if self.last.get().0 != pos {
+            self.last.set((pos, self.world.chunks.get(&pos).map(|c| &**c)));
+        }
+        let chunk = self.last.get().1?;
+        let inside = (0..HEIGHT).contains(&p.y);
+        Some(if inside { chunk.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)) } else { Block::Air })
+    }
 }
 
 const GENERATOR_THREADS: usize = 3;
@@ -228,6 +256,7 @@ impl World {
             unsurveyed: HashSet::default(),
             load_radius,
             chunks: HashMap::default(),
+            turnover: 0,
             pending: HashSet::default(),
             requests,
             generated,
@@ -312,12 +341,13 @@ impl World {
 
     /// Whether this is part of the ground, rather than of a wall or a roof: there's more of it below and around.
     pub(crate) fn is_ground(&self, p: IVec3) -> bool {
-        let ground = |p: IVec3| self.at(p).is_none_or(Block::is_ground);
-        let deep = || (1..=2).all(|y| self.at(p - IVec3::Y * y).is_none_or(Block::is_solid));
+        let blocks = Lookup::new(self, p);
+        let ground = |p: IVec3| blocks.at(p).is_none_or(Block::is_ground);
+        let deep = || (1..=2).all(|y| blocks.at(p - IVec3::Y * y).is_none_or(Block::is_solid));
         let range = || -WIDE_REACH..=WIDE_REACH;
         let around = || range().flat_map(|x| range().map(move |z| IVec3::new(x, 0, z)));
         let wide = || around().filter(|d| ground(p + *d)).take(WIDE).count() == WIDE;
-        self.at(p).is_some_and(Block::is_ground) && deep() && wide()
+        blocks.at(p).is_some_and(Block::is_ground) && deep() && wide()
     }
 
     /// The y of the highest ground in a column, if it's loaded.
@@ -461,11 +491,13 @@ impl World {
     fn add_chunk(&mut self, pos: ChunkPos, generated: Chunk) {
         let chunk = self.made_of(pos, generated);
         self.withered.remove(&pos);
+        self.turnover += 1;
         self.chunks.insert(pos, chunk);
     }
 
     /// Let go of the other chunks.
     fn unload(&mut self, keep: impl Fn(&ChunkPos) -> bool) {
+        self.turnover += 1;
         let gone = self.chunks.extract_if(|pos, _| !keep(pos));
         self.unloaded.extend(gone.filter(|(pos, _)| self.changed.contains_key(pos)));
     }
@@ -482,18 +514,17 @@ impl World {
         }
     }
 
-    /// All the blocks in chunks that are saved.
+    /// All the blocks in chunks that are saved, but air.
     pub fn saved_blocks(&self) -> impl Iterator<Item = (IVec3, Block)> {
         let chunks = self.changed.keys().filter_map(|&pos| Some((pos, self.known_chunk(pos)?)));
-        chunks.flat_map(|(pos, c)| c.blocks().iter().enumerate().map(move |(i, b)| (Chunk::cell(pos, i), *b)))
+        chunks.flat_map(|(pos, c)| c.filled().map(move |(i, b)| (Chunk::cell(pos, i), b)))
     }
 
     /// Everything that isn't as it was generated, in chunks that are saved. It's slow: only to find houses to move.
     pub fn changes(&self) -> impl Iterator<Item = (IVec3, Block)> {
         self.changed.keys().filter_map(|&pos| Some((pos, self.known_chunk(pos)?))).flat_map(|(pos, chunk)| {
-            let land = self.land.chunk(pos);
-            let cells = chunk.blocks().iter().zip(land.blocks()).enumerate().filter(|(_, (now, was))| now != was);
-            cells.map(|(i, (now, _))| (Chunk::cell(pos, i), *now)).collect::<Vec<_>>()
+            let cells = chunk.unlike(&self.land.chunk(pos)).into_iter();
+            cells.map(move |(i, _, now)| (Chunk::cell(pos, i), now))
         })
     }
 

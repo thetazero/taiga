@@ -60,6 +60,14 @@ impl Block {
         BEARINGS[self as usize]
     }
 
+    /// Whether a run of blocks goes on past it.
+    fn goes_on(self) -> bool {
+        // It's asked all the time.
+        static GOES: LazyLock<Table<bool>> =
+            LazyLock::new(|| Block::table(|b| b.bearing().is_some() && b != Block::Stump));
+        GOES[self as usize]
+    }
+
     fn find_bearing(self) -> Option<(f32, f32)> {
         use Block::*;
         let stands = (self.is_solid() && self != Mound) || self.is_open_door() || self == OpenGate;
@@ -155,6 +163,14 @@ impl Run {
     }
 }
 
+/// How many blocks of a column there are from the bottom up until a run ends.
+fn deep(column: &[Block]) -> i32 {
+    // In big steps, as most of it is stone.
+    let is_stone = |part: &&[Block]| part.iter().fold(true, |stone, &b| stone & (b == Block::Stone));
+    let stone = column.chunks_exact(16).take_while(is_stone).count() * 16;
+    (stone + column[stone..].iter().take_while(|b| b.goes_on()).count()) as i32
+}
+
 /// The runs in a chunk and around it.
 struct Frame<'a> {
     world: &'a World,
@@ -220,14 +236,18 @@ impl<'a> Frame<'a> {
             // Whatever is there, it holds.
             return add(0, HEIGHT - 1, true);
         };
-        let mut column = Cow::Borrowed(chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE)));
+        let mut column = Cow::Borrowed(chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE)));
         for (p, block) in self.added.iter().filter(|(p, _)| (p.x, p.z) == (x, z)) {
-            column.to_mut()[p.y as usize] = *block;
+            let column = column.to_mut();
+            column.resize(column.len().max(p.y as usize + 1), Block::Air);
+            column[p.y as usize] = *block;
         }
-        let mut start = None;
         // Most of what's above is air.
         let top = column.iter().rposition(|&b| b != Block::Air).map_or(0, |y| y as i32 + 1);
-        for y in 0..=top {
+        // And most of what's below is one run of ground.
+        let deep = deep(&column[..top as usize]);
+        let mut start = (deep > 0).then_some(0);
+        for y in deep..=top {
             let block = column.get(y as usize).copied().unwrap_or(Block::Air);
             // Plants deep in snow have more of it on top.
             let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
@@ -837,5 +857,22 @@ impl Sim {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ground_is_one_run_up_to_what_holds_nothing() {
+        let column = |stone, dirt| [vec![Block::Stone; stone], vec![Block::Dirt; dirt], vec![Block::Air; 40]].concat();
+        for (stone, dirt) in [(0, 0), (5, 0), (16, 0), (37, 3), (64, 20)] {
+            assert_eq!(deep(&column(stone, dirt)), (stone + dirt) as i32);
+        }
+        let mut cave = column(64, 3);
+        cave[20] = Block::Air;
+        assert_eq!(deep(&cave), 20);
+        assert_eq!(deep(&[]), 0);
     }
 }

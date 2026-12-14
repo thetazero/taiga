@@ -326,7 +326,7 @@ mod tests {
             for (dx, dz) in [(1, 0), (0, -1), (2, 3)] {
                 let around = ChunkPos::new(pos.x + dx * AROUND / SIZE, pos.z + dz * AROUND / SIZE);
                 let (a, b) = (generate::generate(1, pos), generate::generate(1, around));
-                assert!(a.blocks() == b.blocks() && a.levels() == b.levels());
+                assert!(a.runs() == b.runs() && a.levels() == b.levels());
             }
         }
     }

@@ -121,19 +121,28 @@ fn is_by_water(land: &Land, p: IVec3) -> bool {
 /// From where on they don't really like a tree.
 const DISLIKED: f32 = 10.0;
 
+/// The trees in some tree cells, and whether they're close enough to water, once that's known.
+type Known = HashMap<(i32, i32), (Option<Tree>, Option<bool>)>;
+
 /// The trees around a lodge that beavers would fell, best first, or only those they like.
 fn trees_around(land: &Land, middle: IVec3, only_liked: bool) -> Vec<IVec3> {
+    trees_around_by(land, middle, only_liked, &mut HashMap::default())
+}
+
+/// The same, with what's known already of whether trees are by the water.
+fn trees_around_by(land: &Land, middle: IVec3, only_liked: bool, known: &mut Known) -> Vec<IVec3> {
     let cells = |v: i32| (v - FELLS).div_euclid(TREE_CELL)..=(v + FELLS).div_euclid(TREE_CELL);
     let mut trees = Vec::new();
     for (x, z) in cells(middle.x).flat_map(|x| cells(middle.z).map(move |z| (x, z))) {
-        let Some(tree) = land.tree(x, z) else { continue };
+        let (tree, by_water) = known.entry((x, z)).or_insert_with(|| (land.tree(x, z), None));
+        let Some(tree) = *tree else { continue };
         let p = IVec3::new(tree.x, tree.y + 1, tree.z);
         let far = (p - middle).with_y(0).as_vec3().length();
         let (dislikes, up) = (dislikes(tree.species), p.y - middle.y);
         if far > FELLS as f32 || far + dislikes > BOTHERS || up > 8 || (only_liked && dislikes >= DISLIKED) {
             continue;
         }
-        if is_by_water(land, p) {
+        if *by_water.get_or_insert_with(|| is_by_water(land, p)) {
             trees.push((far + dislikes, p));
         }
     }
@@ -219,8 +228,8 @@ impl Lodge {
     }
 
     /// One there, if it's a good place.
-    fn at(land: &Land, (middle, out): (IVec3, IVec3)) -> Option<Self> {
-        let enough = trees_around(land, middle, true).len() >= ENOUGH_TREES;
+    fn at(land: &Land, (middle, out): (IVec3, IVec3), known: &mut Known) -> Option<Self> {
+        let enough = trees_around_by(land, middle, true, known).len() >= ENOUGH_TREES;
         let mut lodge = enough.then(|| Self::new(middle, out))?;
         lodge.look_around(land);
         (lodge.stack.len() >= 5).then_some(lodge)
@@ -356,11 +365,13 @@ pub(crate) struct Search {
     pub old: bool,
     /// How many of `PLACES` it looked at.
     looked_at: usize,
+    /// The trees there, as it takes long to look at those again and again.
+    known: Known,
 }
 
 impl Search {
     pub fn new(pos: Vec2, old: bool) -> Self {
-        Self { pos, old, looked_at: 0 }
+        Self { pos, old, looked_at: 0, known: Known::default() }
     }
 }
 
@@ -415,7 +426,7 @@ impl Lodges {
             let p = from + d;
             let far = self.all.iter().all(|l| l.dry || l.xz().distance(p.as_vec2()) > APART);
             let Some(fits) = far.then(|| Lodge::fits(land, p.x, p.y)).flatten() else { continue };
-            if let Some(lodge) = Lodge::at(land, fits) {
+            if let Some(lodge) = Lodge::at(land, fits, &mut search.known) {
                 if !self.known || players.distance(lodge.xz()) >= UNSEEN {
                     self.build(land, time, lodge, search.old);
                 }

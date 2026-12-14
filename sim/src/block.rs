@@ -655,7 +655,11 @@ impl Block {
 
     /// The same log standing up. Anything else is as it is.
     pub fn upright(self) -> Self {
-        LOGS.iter().find(|log| log[1..].contains(&self)).map_or(self, |log| log[0])
+        // It's asked all the time.
+        static UPRIGHT: LazyLock<Table<Block>> = LazyLock::new(|| {
+            Block::table(|block| LOGS.iter().find(|log| log[1..].contains(&block)).map_or(block, |log| log[0]))
+        });
+        UPRIGHT[self as usize]
     }
 
     /// The same log along the axis that a direction is on. Anything else is as it is.
@@ -666,11 +670,14 @@ impl Block {
 
     /// The axis it's upright along: y, but for logs on their side.
     pub fn axis(self) -> IVec3 {
-        match LOGS.iter().find_map(|log| log.iter().position(|&l| l == self)) {
-            Some(1) => IVec3::X,
-            Some(2) => IVec3::Z,
-            _ => IVec3::Y,
-        }
+        static AXES: LazyLock<Table<IVec3>> = LazyLock::new(|| {
+            Block::table(|block| match LOGS.iter().find_map(|log| log.iter().position(|&l| l == block)) {
+                Some(1) => IVec3::X,
+                Some(2) => IVec3::Z,
+                _ => IVec3::Y,
+            })
+        });
+        AXES[self as usize]
     }
 
     /// What it becomes when it's opened or closed.
@@ -809,7 +816,14 @@ impl Block {
     }
 
     /// Whether snow lies around it, in the same cell. It also falls past it, unless it `has_step`. Sticks it buries for good.
+    #[inline]
     pub fn stands_in_snow(self) -> bool {
+        // It's asked all the time.
+        static STANDS: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(Block::find_stands_in_snow));
+        STANDS[self as usize]
+    }
+
+    fn find_stands_in_snow(self) -> bool {
         let grass = self.is_tall_grass() || self.snowy_grass().is_some();
         self.in_fence()
             || self.has_step()

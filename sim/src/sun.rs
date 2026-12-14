@@ -9,6 +9,7 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::winteriness;
 use crate::hands::march;
 use crate::heat::{AIR_RESISTANCE, Hit, hit_by};
+use crate::world::Lookup;
 use crate::{Block, DAY, Weather, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
@@ -91,9 +92,10 @@ pub(crate) fn shade_reach(sun: Vec3) -> f32 {
 pub(crate) fn shines_on(world: &World, from: Vec3, direction: Vec3, reach: f32) -> (Option<Hit>, f32) {
     let mut left = 1.0;
     let mut in_glass = false;
+    let blocks = Lookup::new(world, from.floor().as_ivec3());
     for step in march(from, direction, reach) {
         // Most of it is air.
-        let block = world.at(step.pos).unwrap_or(Block::Air);
+        let block = blocks.at(step.pos).unwrap_or(Block::Air);
         if block != Block::Air
             && let Some(hit) = hit_by(world, &step, block, from, direction)
             && (hit.snow || block != Block::Glass)

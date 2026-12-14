@@ -197,8 +197,8 @@ impl Padded {
                 let index = (x.div_euclid(SIZE) + 1) * 3 + z.div_euclid(SIZE) + 1;
                 let chunk = &around.chunks[index as usize];
                 let (x, z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-                let column = chunk.column(x, z);
-                blocks.extend_from_slice(column);
+                let column = chunk.whole_column(x, z);
+                blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
                 trunks.push(wind::trunk(&column[..=top as usize]));
                 // Torches can be high up on a wall that's in another column.

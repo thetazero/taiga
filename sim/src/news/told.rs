@@ -162,13 +162,9 @@ impl ChunkNews {
         match before {
             None => out.bytes(&packed),
             Some(before) => {
-                let columns = before.blocks().chunks(COLUMN).zip(blocks.blocks().chunks(COLUMN)).enumerate();
-                let changed = columns.filter(|(_, (was, now))| was != now).flat_map(|(column, (was, now))| {
-                    let cells = was.iter().zip(now).enumerate().filter(|(_, (was, now))| was != now);
-                    // By how far apart they are in the list, as one layer of snow is from the next.
-                    cells.map(move |(y, (was, now))| (column * COLUMN + y, (*now as u8).wrapping_sub(*was as u8)))
-                });
-                out.cells(&changed.collect::<Vec<_>>(), COLUMN);
+                // By how far apart they are in the list, as one layer of snow is from the next.
+                let off = |(i, was, now): (usize, Block, Block)| (i, (now as u8).wrapping_sub(was as u8));
+                out.cells(&blocks.unlike(&before).into_iter().map(off).collect::<Vec<_>>(), COLUMN);
                 let levels =
                     before.levels().iter().zip(blocks.levels()).enumerate().filter(|(_, (was, now))| was != now);
                 let levels: Vec<_> = levels.map(|(i, (_, now))| (i, *now)).collect();
@@ -200,12 +196,12 @@ impl ChunkNews {
             let levels = (0..from.count()?).map(|_| Some((usize::from(from.byte()?), from.uint()?)));
             let levels = levels.collect::<Option<Vec<_>>>()?;
             if !changed.is_empty() || !levels.is_empty() {
-                let (blocks, all) = Arc::make_mut(&mut chunk).parts();
+                let chunk = Arc::make_mut(&mut chunk);
                 for (i, off) in changed {
-                    let block = blocks.get_mut(i)?;
-                    *block = *Block::ALL.get(usize::from((*block as u8).wrapping_add(off)))?;
+                    let now = |was: Block| Block::ALL.get(usize::from((was as u8).wrapping_add(off))).copied();
+                    chunk.tell_block(i, now).then_some(())?;
                 }
-                levels.into_iter().for_each(|(i, level)| all[i] = level as u16);
+                levels.into_iter().for_each(|(i, level)| chunk.tell_level(i, level as u16));
             }
             chunk
         };
