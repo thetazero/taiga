@@ -6,7 +6,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::songs::Song;
 
 /// How it changes: values at times, with straight lines between them.
-fn along(points: &[(f32, f32)], t: f32) -> f32 {
+pub(super) fn along(points: &[(f32, f32)], t: f32) -> f32 {
     let i = points.partition_point(|p| p.0 <= t);
     if i == 0 || i == points.len() {
         return points[i.saturating_sub(1)].1;
@@ -15,15 +15,15 @@ fn along(points: &[(f32, f32)], t: f32) -> f32 {
     a + (b - a) * (t - t0) / (t1 - t0)
 }
 
-fn decibels(x: f32) -> f32 {
+pub(super) fn decibels(x: f32) -> f32 {
     10.0f32.powf(x / 20.0)
 }
 
 /// How loud each overtone is at a time, in decibels. The first is the tone itself.
-type Overtones<'a> = [(f32, &'a [f32])];
+pub(super) type Overtones<'a> = [(f32, &'a [f32])];
 
 /// A clear voice, with a frequency for each time. Its times go from 0 to 1, over its whole length.
-fn sing(random: &mut Random, length: f32, pitch: impl Fn(f32) -> f32, overtones: &Overtones) -> Vec<f32> {
+pub(super) fn sing(random: &mut Random, length: f32, pitch: impl Fn(f32) -> f32, overtones: &Overtones) -> Vec<f32> {
     const STEP: usize = 32;
     let count = overtones.iter().map(|o| o.1.len()).max().unwrap_or(0);
     // No voice holds quite still.
@@ -55,11 +55,11 @@ fn sing(random: &mut Random, length: f32, pitch: impl Fn(f32) -> f32, overtones:
 }
 
 /// How a throat rings: frequency, how quickly that fades (its width, in Hz), and how loud it is, in decibels.
-type Ring = (f32, f32, f32);
+pub(super) type Ring = (f32, f32, f32);
 
 /// A voice so low that you hear its separate pulses, each ringing in the throat. Times go from 0 to 1. `uneven` is how
 /// much the pulses differ, 0 to 1.
-fn rattle<const N: usize>(
+pub(super) fn rattle<const N: usize>(
     random: &mut Random,
     length: f32,
     uneven: f32,
@@ -85,7 +85,7 @@ fn rattle<const N: usize>(
 }
 
 /// Fade a sound in and out, in seconds.
-fn fade(mut sound: Vec<f32>, attack: f32, release: f32) -> Vec<f32> {
+pub(super) fn fade(mut sound: Vec<f32>, attack: f32, release: f32) -> Vec<f32> {
     let length = sound.len() as f32 / RATE;
     sound.iter_mut().enumerate().for_each(|(i, x)| *x *= envelope(i as f32 / RATE, length, attack, release));
     sound
@@ -93,7 +93,7 @@ fn fade(mut sound: Vec<f32>, attack: f32, release: f32) -> Vec<f32> {
 
 /// It's heard in the woods: quietly, it lingers for some seconds. Trees scatter it so much that there are no separate
 /// echoes, which would sound like static.
-fn in_woods(dry: &[f32], seconds: f32, top: f32, loud: f32) -> Vec<f32> {
+pub(super) fn in_woods(dry: &[f32], seconds: f32, top: f32, loud: f32) -> Vec<f32> {
     // The delays have no common divisor, so that they don't add up to a tone.
     const DELAYS: [usize; 8] = [1327, 1601, 1871, 2053, 2251, 2399, 2617, 2903];
     let mut lines = DELAYS.map(|n| vec![0.0f32; n]);
