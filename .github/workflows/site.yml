@@ -5,7 +5,7 @@ on:
   pull_request:
     paths: [site/**, .github/workflows/site.yml]
   push:
-    branches: [main, vibrant/tab-402]
+    branches: [main]
     paths: [site/**, .github/workflows/site.yml]
 
 permissions:
