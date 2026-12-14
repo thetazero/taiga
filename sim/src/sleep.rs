@@ -25,6 +25,11 @@ pub struct Sleep {
     health: f32,
 }
 
+/// Where the eyes of someone are who sleeps in the bed with this head.
+pub fn sleep_eye(head: IVec3) -> Vec3 {
+    head.as_vec3() + Vec3::new(0.5, EYES, 0.5)
+}
+
 impl Sim {
     /// Whether the sun is down.
     pub fn is_night(&self) -> bool {
@@ -34,7 +39,7 @@ impl Sim {
     /// Where the player's eyes are, `t` (0 to 1) of the way from the last tick to this one.
     pub fn eye(&self, t: f32) -> Vec3 {
         match &self.sleep {
-            Some(sleep) => sleep.head.as_vec3() + Vec3::new(0.5, EYES, 0.5),
+            Some(sleep) => sleep_eye(sleep.head),
             None => self.player.eye(t),
         }
     }
