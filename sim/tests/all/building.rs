@@ -54,6 +54,7 @@ fn what_grows_on_a_block_is_not_lost_with_it() {
         (Block::RipeBlueberryBush, BERRIES, 3),
         (Block::Pebbles, Item::Rock, 2),
         (Block::CopperNugget, Item::Nugget(Metal::Copper), 1),
+        (Block::IronNugget, Item::Nugget(Metal::Iron), 1),
         (Block::Mushroom, Item::Mushroom, 1),
     ] {
         let (sim, p) = dig_out_under(plant);

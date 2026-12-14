@@ -35,7 +35,7 @@ const TREE_LINE: f32 = 78.0;
 const MEADOWS: f32 = 125.0;
 
 /// From how much `lift` on there's tundra.
-pub(crate) const TUNDRA: f32 = 42.0;
+const TUNDRA: f32 = 42.0;
 
 /// How much higher up a place may as well be for what grows there, in blocks: it's colder in the north.
 pub(crate) fn lift(seed: u32, x: i32, z: i32) -> f32 {
@@ -607,7 +607,7 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 (low..=high).for_each(|y| chunk.set(x, y, z, Block::Air));
             }
             let copper = copper::ore(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CopperOre));
-            let iron = iron::ore(seed, ox + x, oz + z, top, lift(seed, ox + x, oz + z)).into_iter();
+            let iron = iron::ore(seed, ox + x, oz + z, top).into_iter();
             for (y, ore) in copper.chain(iron.map(|y| (y, Block::IronOre))) {
                 if chunk.get(x, y, z) == Block::Stone {
                     chunk.set(x, y, z, ore);
@@ -712,6 +712,19 @@ pub(crate) fn berries(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
 pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool) -> Option<Block> {
     let chance = place_hash01(seed ^ 0xF00D, x, z);
     let wooded = matches!(ground, Block::Needles | Block::Moss | Block::Lichen);
+    // Where nuggets lie.
+    let dry = matches!(
+        ground,
+        Block::Gravel
+            | Block::Grass
+            | Block::Needles
+            | Block::Moss
+            | Block::Lichen
+            | Block::Mud
+            | Block::Stone
+            | Block::CopperOre
+            | Block::IronOre
+    );
     let on_shore = (0..=2).contains(&(y - level(seed, x, z)));
     let sedge = || {
         let thick = noise_over(seed ^ 0x5ED6, x as f32, z as f32, 8.0);
@@ -739,19 +752,8 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
     };
     match ground {
         _ if chance < berries(seed, x, z, ground) => Berry::on(ground).map(|b| b.bush(true)),
-        Block::Gravel
-        | Block::Grass
-        | Block::Needles
-        | Block::Moss
-        | Block::Lichen
-        | Block::Mud
-        | Block::Stone
-        | Block::CopperOre
-        | Block::IronOre
-            if place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) =>
-        {
-            Some(Block::CopperNugget)
-        }
+        _ if dry && place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) => Some(Block::CopperNugget),
+        _ if dry && place_hash01(seed ^ 0xFE5, x, z) < iron::nuggets(seed, x, z) => Some(Block::IronNugget),
         _ if wooded && (0.06..0.068).contains(&chance) => Some(Block::Mushroom),
         Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
         _ if (ground.earth().is_some() || matches!(ground, Block::Mud | Block::Stone)) && chance > 0.99 => {

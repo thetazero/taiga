@@ -41,7 +41,7 @@ pub mod hash;
 pub mod heat;
 pub mod house;
 pub mod ice;
-mod iron;
+pub mod iron;
 pub mod item;
 mod lakes;
 pub mod land;

@@ -166,8 +166,9 @@ blocks! {
     LarchSapling = "larch sapling",
     /// Loose stones lying on the ground.
     Pebbles = "pebbles",
-    /// The same, of copper. The item is `Item::Nugget`.
+    /// The same, of metals. The item is `Item::Nugget`.
     CopperNugget = "loose copper nugget",
+    IronNugget = "loose iron nugget",
     /// Fallen from trees. On snow that's less than a block, they're in the cell above, but lie on it.
     Sticks = "sticks",
     /// Less than a full block of snow. In order, as are those of packed snow.
@@ -753,7 +754,10 @@ impl Block {
     pub fn is_plant(self) -> bool {
         matches!(self, Block::Shrub | Block::Sedge)
             || self.is_bush()
-            || matches!(self, Block::Mushroom | Block::Pebbles | Block::CopperNugget | Block::Sticks)
+            || matches!(
+                self,
+                Block::Mushroom | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Sticks
+            )
             || self.is_sapling()
             || self.is_nest()
             || self.is_hive()
@@ -799,7 +803,7 @@ impl Block {
 
     /// Rocks, nuggets or sticks lying on the ground.
     pub fn is_litter(self) -> bool {
-        matches!(self, Block::Pebbles | Block::CopperNugget | Block::Sticks)
+        matches!(self, Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Sticks)
     }
 
     /// Whether snow lies around it, in the same cell. It also falls past it, unless it `has_step`. Sticks it buries for good.

@@ -52,7 +52,7 @@ impl Litter {
     pub fn of(block: Block, below: Block, pos: IVec3) -> Option<Self> {
         let pieces = match block {
             Block::Pebbles => STONES,
-            Block::CopperNugget => NUGGET,
+            Block::CopperNugget | Block::IronNugget => NUGGET,
             Block::Sticks => STICKS,
             _ => return None,
         };
