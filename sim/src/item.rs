@@ -195,14 +195,8 @@ impl Item {
         Meat::ALL.into_iter().flat_map(|meat| Cure::ALL.map(|cure| Item::Meat(meat, cure)))
     }
 
-    pub fn named(name: &str) -> Option<Self> {
-        // From before there were kinds of berries.
-        let name = match name {
-            "berries" => "blueberries",
-            "dried berries" => "dried blueberries",
-            _ => name,
-        };
-        // Items first: the mushroom that's carried is the food, not the block.
+    /// All that aren't blocks.
+    fn things() -> impl Iterator<Item = Self> {
         let items = [
             Item::Stick,
             Item::Rock,
@@ -225,8 +219,8 @@ impl Item {
             Item::Seat,
             Item::SmokedMushroom,
             Item::DriedMushroom,
-            Item::DriedGrain,
             Item::Grain,
+            Item::DriedGrain,
             Item::Flour,
             Item::Dough,
             Item::Flatbread,
@@ -273,8 +267,22 @@ impl Item {
             .chain(Vessel::ALL.into_iter().map(Item::Milk))
             .chain(Item::meats())
             .chain(Item::metals())
-            .find(|i| i.name() == name)
-            .or_else(|| Block::named(name).map(Item::Block))
+    }
+
+    /// All there are, and blocks that can't be carried, but not logs on their sides.
+    pub(crate) fn all() -> impl Iterator<Item = Self> {
+        Self::things().chain(Block::ALL.iter().copied().filter(|b| b.upright() == *b).map(Item::Block))
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        // From before there were kinds of berries.
+        let name = match name {
+            "berries" => "blueberries",
+            "dried berries" => "dried blueberries",
+            _ => name,
+        };
+        // Blocks last: the mushroom that's carried is the food, not the block.
+        Self::things().find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
     }
 
     /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
@@ -1127,8 +1135,13 @@ impl Inventory {
         need.items().iter().map(|&item| self.count(item)).sum()
     }
 
+    /// Whether there's enough of all that something takes.
+    pub fn has(&self, needs: &[(Need, u32)]) -> bool {
+        needs.iter().all(|(need, count)| self.count_for(need) >= *count)
+    }
+
     pub fn can_craft(&self, recipe: &Recipe) -> bool {
-        recipe.needs.iter().all(|(need, count)| self.count_for(need) >= *count)
+        self.has(recipe.needs)
     }
 
     pub fn craft(&mut self, recipe: &Recipe) -> bool {
@@ -1190,18 +1203,20 @@ pub enum Group {
     Tools,
     Building,
     Home,
+    Food,
     Clothes,
     Boats,
 }
 
 impl Group {
-    pub const ALL: [Self; 5] = [Group::Tools, Group::Building, Group::Home, Group::Clothes, Group::Boats];
+    pub const ALL: [Self; 6] = [Group::Tools, Group::Building, Group::Home, Group::Food, Group::Clothes, Group::Boats];
 
     pub fn name(self) -> &'static str {
         match self {
             Group::Tools => "tools",
             Group::Building => "building",
             Group::Home => "home",
+            Group::Food => "food",
             Group::Clothes => "clothes",
             Group::Boats => "boats",
         }
@@ -1261,6 +1276,8 @@ static THIN_LOGS: Kinds = Kinds {
         Item::Block(Block::ThinLarchLog),
     ],
 };
+
+pub(crate) static LOGS: [&Kinds; 2] = [&THICK_LOGS, &THIN_LOGS];
 
 #[derive(Clone, Copy)]
 pub struct Recipe {

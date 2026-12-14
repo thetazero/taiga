@@ -24,7 +24,7 @@ pub struct Vertex {
     pos: [f32; 3],
     /// Texture u and v (0 to 16), texture layer, and whether there is a texture, or else `OUTLINE`.
     tex: [u8; 4],
-    color: [u8; 4],
+    pub color: [u8; 4],
 }
 
 /// The shader knows this too.
@@ -129,7 +129,7 @@ impl Painter {
     }
 
     /// Faces of something, turned, with its middle here.
-    fn solid(&mut self, faces: &[mesh::Vertex], middle: Vec2, turn: Mat3, scale: f32, [r, g, b]: [u8; 3]) {
+    pub fn solid(&mut self, faces: &[mesh::Vertex], middle: Vec2, turn: Mat3, scale: f32, [r, g, b]: [u8; 3]) {
         let mut faces: Vec<_> = faces
             .chunks_exact(4)
             .map(|face| (face, std::array::from_fn(|i| turn * Vec3::from(face[i].pos))))

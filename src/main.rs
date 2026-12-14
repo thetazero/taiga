@@ -33,6 +33,7 @@ mod mixer;
 mod models;
 mod precipitation;
 mod render;
+mod scenes;
 mod screenshot;
 mod settings;
 mod shelter;
