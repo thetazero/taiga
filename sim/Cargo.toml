@@ -5,11 +5,15 @@ edition = "2024"
 description = "The simulation: the world and the player. No graphics."
 
 [dependencies]
+getrandom = "0.4.4"
 glam = { version = "0.34", features = ["serde"] }
+# So that a password can be proven without sending it, with `sha2`.
+hmac = "0.13.0"
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 redb = "4.6.0"
 rmp-serde = "1.3.1"
 serde = { version = "1.0.230", features = ["derive", "rc"] }
+sha2 = "0.11.3"
 # So that two games on one computer can look for worlds.
 socket2 = { version = "0.6", features = ["all"] }
 thread-priority = "3"

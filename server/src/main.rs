@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 use taiga_sim::server::{Host, Start};
-use taiga_sim::{LOAD_RADIUS, PORT, worlds};
+use taiga_sim::{LOAD_RADIUS, LONGEST_PASSWORD, PORT, fits_password, worlds};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD.taiga] [--port PORT] [--seed SEED]
+usage: taiga-server [WORLD.taiga] [--port PORT] [--password PASSWORD] [--seed SEED]
        (runs a world for others to join, until it's stopped with Ctrl+C; if there's none in that file, it starts a new one)";
 
 #[derive(PartialEq, Debug)]
@@ -13,17 +13,20 @@ struct Options {
     /// Where the world is, or is to be.
     file: Option<PathBuf>,
     port: u16,
+    /// What others need to join. Without one, anyone can.
+    password: Option<String>,
     /// Of a new world.
     seed: Option<u32>,
 }
 
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
-        let mut options = Self { file: None, port: PORT, seed: None };
+        let mut options = Self { file: None, port: PORT, password: None, seed: None };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--port" => options.port = args.next()?.parse().ok()?,
+                "--password" => options.password = Some(args.next()?.clone()),
                 "--seed" => options.seed = Some(args.next()?.parse().ok()?),
                 file if !file.starts_with('-') && options.file.is_none() => options.file = Some(file.into()),
                 _ => return None,
@@ -34,6 +37,9 @@ impl Options {
 }
 
 fn run(options: Options) -> Result<(), String> {
+    if options.password.as_ref().is_some_and(|password| !fits_password(password)) {
+        return Err(format!("a password needs 1 to {LONGEST_PASSWORD} letters, digits or the like"));
+    }
     let file = options.file.unwrap_or_else(|| {
         worlds::go_to_own_folder();
         Path::new(worlds::FOLDER).join("Server").with_extension(worlds::EXTENSION)
@@ -50,10 +56,16 @@ fn run(options: Options) -> Result<(), String> {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
-    let host = Host::start(start, LOAD_RADIUS, options.port)
+    let who = if options.password.is_some() { "with its password" } else { "without a password" };
+    let host = Host::start(start, LOAD_RADIUS, options.port, options.password)
         .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
-    eprintln!("{} is on day {}. Join it at {}. Ctrl+C saves and stops it.", file.display(), host.day, host.address);
+    eprintln!(
+        "{} is on day {}. Join it at {}, {who}. Ctrl+C saves and stops it.",
+        file.display(),
+        host.day,
+        host.address
+    );
     host.wait().map_err(|error| format!("couldn't save: {error}"))?;
     eprintln!("Saved.");
     Ok(())
@@ -78,9 +90,11 @@ mod tests {
     #[test]
     fn options_are_understood() {
         let parse = |text: &str| Options::parse(&text.split_whitespace().map(String::from).collect::<Vec<_>>());
-        assert_eq!(parse(""), Some(Options { file: None, port: PORT, seed: None }));
-        let all = Options { file: Some("a.taiga".into()), port: 25000, seed: Some(7) };
-        assert_eq!(parse("--port 25000 a.taiga --seed 7"), Some(all));
-        assert!(["--port", "--port x", "a.taiga b.taiga", "--help"].iter().all(|text| parse(text).is_none()));
+        assert_eq!(parse(""), Some(Options { file: None, port: PORT, password: None, seed: None }));
+        let all = Options { file: Some("a.taiga".into()), port: 25000, password: Some("owl".into()), seed: Some(7) };
+        assert_eq!(parse("--port 25000 a.taiga --password owl --seed 7"), Some(all));
+        assert!(
+            ["--port", "--port x", "--password", "a.taiga b.taiga", "--help"].iter().all(|text| parse(text).is_none())
+        );
     }
 }

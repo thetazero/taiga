@@ -3,6 +3,7 @@
 
 use crate::hands::{Button, Use};
 use crate::hash::HashMap;
+use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
 use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
@@ -267,10 +268,11 @@ impl Client {
     }
 
     /// Play a world that's elsewhere, by its address: a friend's that's open, or one on a separate server. Waits until it's there, or it's clear that it
-    /// isn't. `player` is who to be there, so that they find their things again.
-    pub fn join(address: &str, player: PlayerId) -> Result<Self, String> {
-        let (link, seed, load_radius) = Link::join(address, player)?;
-        Self::of(link, seed, load_radius)
+    /// isn't. `player` is who to be there, so that they find their things again. Without the right password, if it has one,
+    /// it refuses.
+    pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<Self, Refusal> {
+        let (link, seed, load_radius) = Link::join(address, player, password)?;
+        Ok(Self::of(link, seed, load_radius)?)
     }
 
     pub(crate) fn of(mut link: Link, seed: u32, load_radius: i32) -> Result<Self, String> {
@@ -1817,12 +1819,12 @@ mod tests {
         let file = crate::worlds::unused(&folder);
         let mut host = Client::start(Start::New(file.clone(), 1), 2, UNNAMED).unwrap();
         // It's closed until then.
-        assert!(Client::join("127.0.0.1", PlayerId(11)).is_err());
+        assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
         host.open();
         play(&mut host, Input::default(), false, |host| host.opened().is_some());
         host.opened().unwrap().clone().unwrap();
 
-        let friend = |id: u64| Client::join("127.0.0.1", PlayerId(id)).unwrap();
+        let friend = |id: u64| Client::join("127.0.0.1", PlayerId(id), None).unwrap();
         let (mut a, mut b) = (friend(11), friend(12));
         let play = |all: &mut [&mut Client], input: Input, until: &dyn Fn(&[&mut Client]) -> bool| {
             for _ in 0..2000 {
@@ -1866,7 +1868,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
         }
         drop((host, a, b));
-        assert!(Client::join("127.0.0.1", PlayerId(11)).is_err());
+        assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
         let mut host = Client::start(Start::Load(file), 2, UNNAMED).unwrap();
         host.open();
         play(&mut [&mut host], Input::default(), &|all| all[0].opened().is_some());
@@ -1889,7 +1891,7 @@ mod tests {
 
         let serve = || {
             // Not the usual port, which another test needs.
-            let host = Host::start(Start::Load(file.clone()), 2, 0).unwrap();
+            let host = Host::start(Start::Load(file.clone()), 2, 0, None).unwrap();
             let port = host.address.rsplit_once(':').unwrap().1.to_string();
             (host, format!("127.0.0.1:{port}"))
         };
@@ -1921,9 +1923,9 @@ mod tests {
         wait(true);
         // Nobody else can open it meanwhile.
         assert!(Client::start(Start::Load(file.clone()), 2, me).is_err());
-        let mut b = Client::join(&address, friend).unwrap();
+        let mut b = Client::join(&address, friend, None).unwrap();
         assert!(b.waypoints.is_empty() && b.is_alone());
-        let mut a = Client::join(&address, me).unwrap();
+        let mut a = Client::join(&address, me, None).unwrap();
         assert_eq!(a.waypoints, [Waypoint::new(IVec2::new(3, 4))]);
         play(&mut [&mut a, &mut b], Input::default(), &|all| all.iter().all(|c| c.others().count() == 1));
         // The one who started the world goes, and the other stays.
@@ -1944,17 +1946,17 @@ mod tests {
         b.act(Action::Move(Move::Select(4)));
         let is_step = |(_, action): &(u64, Action)| matches!(action, Action::Step { .. });
         play(&mut [&mut b], Input::default(), &|all| all[0].unheard.iter().all(is_step));
-        let a = Client::join(&address, me).unwrap();
+        let a = Client::join(&address, me, None).unwrap();
         assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
 
         // Once nobody's there, no time goes by.
         drop((a, b));
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let a = Client::join(&address, me).unwrap();
+        let a = Client::join(&address, me, None).unwrap();
         let time = a.time;
         drop(a);
         std::thread::sleep(std::time::Duration::from_millis(1500));
-        let mut a = Client::join(&address, me).unwrap();
+        let mut a = Client::join(&address, me, None).unwrap();
         assert!(a.time < time + 1.0, "{} from {time}", a.time);
 
         // It's stopped, with someone in it, and started again.
@@ -1965,7 +1967,7 @@ mod tests {
         play(&mut [&mut a], Input::default(), &|all| all[0].is_lost());
         drop(a);
         let (host, address) = serve();
-        let (a, b) = (Client::join(&address, me).unwrap(), Client::join(&address, friend).unwrap());
+        let (a, b) = (Client::join(&address, me, None).unwrap(), Client::join(&address, friend, None).unwrap());
         assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1);
         assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
         host.stopper()();
