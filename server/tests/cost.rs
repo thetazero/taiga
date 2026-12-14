@@ -106,7 +106,7 @@ fn measure(what: &str, players: i32, time: f64, walks: bool) {
     let address = format!("127.0.0.1:{PORT}");
     let mut clients: Vec<_> = (0..players)
         .map(|n| {
-            let join = || Client::join(&address, PlayerId(n as u64 + 1)).ok();
+            let join = || Client::join(&address, PlayerId(n as u64 + 1), None).ok();
             let mut tries = (0..100).map(|_| join().or_else(|| (std::thread::sleep(FRAME * 12), None).1));
             tries.find_map(|client| client).expect("it lets them in")
         })
