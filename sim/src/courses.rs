@@ -89,7 +89,7 @@ impl Ground {
             let all = || (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
             let spaces = all().map(|(x, z)| {
                 let (mut spaces, mut y) = (Vec::new(), 0);
-                for part in chunk.column(x, z).chunk_by(|a, b| passes(*a) == passes(*b)) {
+                for part in chunk.whole_column(x, z).chunk_by(|a, b| passes(*a) == passes(*b)) {
                     let end = y + part.len() as i32;
                     if passes(part[0]) {
                         let wet = part.iter().rposition(|b| b.is_wet()).map_or(y, |i| y + i as i32 + 1);
@@ -995,7 +995,7 @@ impl World {
                 if chunk.is_lake(s.x.rem_euclid(SIZE), s.z.rem_euclid(SIZE)) {
                     continue;
                 }
-                let blocks = chunk.column(s.x.rem_euclid(SIZE), s.z.rem_euclid(SIZE));
+                let blocks = chunk.whole_column(s.x.rem_euclid(SIZE), s.z.rem_euclid(SIZE));
                 let at = |y: i32| blocks.get(y as usize).copied().unwrap_or(Block::Stone);
                 let mut top = todo.to.ceil() as i32;
                 let mut y = s.y;

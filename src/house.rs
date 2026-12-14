@@ -88,7 +88,6 @@ pub fn run(args: &[String]) -> Option<Result<(), String>> {
 
 fn look(options: &Options) -> Result<(), String> {
     let sim = open(&options.save, options.land.as_deref())?;
-    let p = sim.player.pos;
     println!("seed {}, day {}, {:.1} o'clock, {:?}", sim.world.seed(), sim.day(), sim.hour(), sim.season());
     match sim.fits_land() {
         Some(fits) if fits < 0.95 => {
@@ -97,9 +96,11 @@ fn look(options: &Options) -> Result<(), String> {
         Some(fits) => println!("{:.0}% of what lies on something does: the land is right, or close", fits * 100.0),
         None => println!("there's too little snow and so on to tell whether the land is right: take screenshots"),
     }
-    println!("player at {:.1},{:.1},{:.1}, with:", p.x, p.y, p.z);
-    for (item, count) in sim.inventory.slots().iter().flatten() {
-        println!("  {count} {}", item.name());
+    for (id, p, inventory) in sim.known() {
+        println!("player {:016x} at {:.1},{:.1},{:.1}, with:", id.0, p.x, p.y, p.z);
+        for (item, count) in inventory.slots().iter().flatten() {
+            println!("  {count} {}", item.name());
+        }
     }
     let (places, small): (Vec<_>, Vec<_>) =
         sim.built().into_iter().partition(|b| b.blocks.values().sum::<u32>() >= SMALL);
@@ -185,7 +186,9 @@ fn move_it(options: &Options) -> Result<(), String> {
             let spot = spot_in(&taiga_sim::World::new(seed, LOAD_RADIUS));
             let world = taiga_sim::World::new(seed, LOAD_RADIUS);
             let sim = house.move_to_new(&mut old, world, &spot);
-            println!("the player is at {}", sim.player.pos);
+            for (id, pos, _) in sim.known() {
+                println!("player {:016x} is at {pos}", id.0);
+            }
             sim
         }
     };

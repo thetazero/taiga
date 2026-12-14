@@ -85,7 +85,7 @@ macro_rules! own {
 
         impl Sim {
             /// Have it be another's turn, in exchange.
-            fn trade(&mut self, other: &mut Person) {
+            pub(crate) fn trade(&mut self, other: &mut Person) {
                 $(std::mem::swap(&mut self.$field, &mut other.$field);)*
                 std::mem::swap(&mut self.heat.here, &mut other.here);
             }
@@ -207,6 +207,12 @@ impl Sim {
         let Self { id, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
         Someone { id: *id, player, inventory, hands, line, sleep, is_up: self.is_up(), is_dead, input: doing }
+    }
+
+    /// Everyone who ever played here, where they are or were when they left, and what they have.
+    pub fn known(&self) -> impl Iterator<Item = (PlayerId, Vec3, &Inventory)> {
+        let rest = self.others.iter().chain(&self.away).map(|p| (p.id, p.player.pos, &p.inventory));
+        std::iter::once((self.id, self.player.pos, &self.inventory)).chain(rest)
     }
 
     /// All but the one whose turn it is.

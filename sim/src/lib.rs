@@ -124,7 +124,7 @@ pub use player::{Input, Player};
 pub const LOAD_RADIUS: i32 = 16;
 
 pub use nearby::{Lookout, Nearby};
-pub use net::PORT;
+pub use net::{LONGEST_PASSWORD, PORT, Refusal, fits_password};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};

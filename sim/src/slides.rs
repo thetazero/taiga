@@ -273,7 +273,7 @@ impl World {
 
     /// Whether snow gets through a cell, or lies in it.
     fn lets_snow_past(&self, p: IVec3) -> bool {
-        self.covering(p).is_some() || self.at(p).is_some_and(lets_snow_by)
+        self.at(p).is_some_and(|b| lets_snow_by(b) || self.covering(p).is_some())
     }
 
     /// What it lands on from there, and what's under the snow that's there already.

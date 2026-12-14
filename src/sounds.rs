@@ -1,6 +1,7 @@
 //! The sounds, made in code. There are no sound files.
 
 mod birds;
+mod deer;
 
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -208,15 +209,13 @@ fn voice(random: &mut Random, length: f32, breath: f32, at: impl Fn(f32) -> (f32
 }
 
 /// What an animal's voice is shaped by.
-struct Throat {
+struct Throat<const N: usize = 4> {
     /// Frequency, sharpness and gain of each resonance.
-    resonances: [(f32, f32, f32); 4],
+    resonances: [(f32, f32, f32); N],
     /// It's quieter and quieter above this frequency.
     top: f32,
     /// How hoarse it is.
     breath: f32,
-    /// How uneven its pitch and loudness are, 0 to 1.
-    rough: f32,
     /// How many times a second it shudders, and how much, 0 to 1.
     shudder: (f32, f32),
 }
@@ -227,10 +226,12 @@ struct Moment {
     gain: f32,
     /// How far the mouth is open: 1 for the throat's own resonances, and more for higher ones.
     open: f32,
+    /// How uneven its pitch and loudness are, 0 to 1.
+    rough: f32,
 }
 
 /// Vocal cords that clap shut again and again, heard through a throat.
-fn cry(random: &mut Random, length: f32, throat: &Throat, at: impl Fn(f32) -> Moment) -> Vec<f32> {
+fn cry<const N: usize>(random: &mut Random, length: f32, throat: &Throat<N>, at: impl Fn(f32) -> Moment) -> Vec<f32> {
     let mut filters = throat.resonances.map(|(f, sharpness, _)| Filter::new(RATE, f, sharpness));
     let mut dull = Filter::new(RATE, throat.top, 0.7);
     let (mut phase, mut jitter, mut loud) = (0.0, 1.0, 1.0);
@@ -238,7 +239,7 @@ fn cry(random: &mut Random, length: f32, throat: &Throat, at: impl Fn(f32) -> Mo
     let mut weak = false;
     let mut i = 0;
     each(length, |t| {
-        let Moment { pitch, gain, open } = at(t);
+        let Moment { pitch, gain, open, rough } = at(t);
         if i % 64 == 0 {
             for (filter, (f, sharpness, _)) in filters.iter_mut().zip(throat.resonances) {
                 filter.tune(RATE, f * open, sharpness);
@@ -249,9 +250,9 @@ fn cry(random: &mut Random, length: f32, throat: &Throat, at: impl Fn(f32) -> Mo
         if phase >= 1.0 {
             phase -= 1.0;
             weak = !weak;
-            jitter = 1.0 + throat.rough * 0.25 * random.next();
+            jitter = 1.0 + rough * 0.25 * random.next();
             // Every other one is weaker, which is what makes a voice rough rather than noisy.
-            loud = 1.0 - throat.rough * (random.between(0.0, 0.5) + if weak { 0.3 } else { 0.0 });
+            loud = 1.0 - rough * (random.between(0.0, 0.5) + if weak { 0.3 } else { 0.0 });
         }
         shudder += shudder_rate / RATE;
         if shudder >= 1.0 {
@@ -290,7 +291,6 @@ fn howl(random: &mut Random) -> Vec<f32> {
         resonances: [(430.0, 1.3, 1.0), (1080.0, 5.0, 0.9), (1800.0, 5.0, 0.12), (3000.0, 4.0, 0.03)],
         top: 1300.0,
         breath: 0.05,
-        rough: 0.01,
         shudder: (9.0, 0.12),
     };
     let dry = cry(random, length, &throat, |t| {
@@ -304,6 +304,7 @@ fn howl(random: &mut Random) -> Vec<f32> {
             pitch: pitch * bend * (1.0 + 0.012 * drift(t)),
             gain: envelope(t, length, 0.3, 0.9) * (0.8 + 0.25 * swell(t)),
             open: 0.85 + 0.2 * up - 0.1 * along,
+            rough: 0.01,
         }
     });
     // It echoes off the forest, duller each time.
@@ -354,7 +355,6 @@ fn growl(random: &mut Random) -> Vec<f32> {
         resonances: [(190.0, 1.5, 1.0), (480.0, 3.0, 1.0), (930.0, 6.0, 2.4), (2500.0, 3.0, 0.12)],
         top: 2200.0,
         breath: 0.9,
-        rough: 0.6,
         shudder: (random.between(23.0, 29.0), 0.85),
     };
     cry(random, length, &throat, |t| Moment {
@@ -362,6 +362,7 @@ fn growl(random: &mut Random) -> Vec<f32> {
         gain: envelope(t, length, 0.35, 0.5) * (0.8 + 0.3 * swell(t)),
         // It bares its teeth.
         open: 0.9 + 0.2 * (t / length * PI).sin(),
+        rough: 0.6,
     })
 }
 
@@ -374,7 +375,6 @@ fn bear_growl(random: &mut Random) -> Vec<f32> {
         resonances: [(170.0, 1.2, 1.0), (430.0, 2.5, 1.3), (950.0, 3.0, 1.5), (2300.0, 3.0, 0.15)],
         top: 2600.0,
         breath: 1.7,
-        rough: 0.75,
         shudder: (random.between(13.0, 18.0), 0.45),
     };
     let peak = random.between(0.3, 0.45);
@@ -385,6 +385,7 @@ fn bear_growl(random: &mut Random) -> Vec<f32> {
             pitch: pitch * (0.7 + 0.45 * roar + 0.06 * swell(t)),
             gain: envelope(t, length, 0.2, 0.7) * (0.3 + 0.7 * roar) * (0.75 + 0.45 * swell(t)),
             open: 0.75 + 0.4 * roar,
+            rough: 0.75,
         }
     });
     // As loud as its throat can be.
@@ -436,55 +437,40 @@ fn huff(random: &mut Random) -> Vec<f32> {
     out
 }
 
-/// A deer's throat.
-const DEER: [(f32, f32); 3] = [(520.0, 4.0), (1250.0, 5.0), (2500.0, 4.0)];
-
-/// Short and hoarse, with a snort.
-fn bark(random: &mut Random) -> Vec<f32> {
-    let pitch = random.between(230.0, 280.0);
-    let length = 0.24;
-    let mut out = silence(0.5);
-    let mut cry = rasp(random, length, DEER, 0.8, |t| pitch * (1.15 - 0.5 * t / length));
-    for (i, x) in cry.iter_mut().enumerate() {
-        *x *= envelope(i as f32 / RATE, length, 0.015, 0.16);
-    }
-    add(&mut out, 0.0, &cry, 1.0);
-    add(&mut out, 0.05, &puff(random, 0.35, 1100.0), 0.35);
-    out
-}
-
-fn grunt(random: &mut Random) -> Vec<f32> {
-    let (length, pitch) = (random.between(0.25, 0.4), random.between(75.0, 95.0));
-    let mut out = rasp(random, length, [(350.0, 3.0), (900.0, 4.0), (1800.0, 4.0)], 0.6, |t| pitch * (1.1 - 0.4 * t));
-    for (i, x) in out.iter_mut().enumerate() {
-        *x *= envelope(i as f32 / RATE, length, 0.05, 0.15);
-    }
-    out
-}
-
-/// A long roar that rises and falls off.
-fn bellow(random: &mut Random) -> Vec<f32> {
-    let length = random.between(1.8, 2.6);
-    let pitch = random.between(105.0, 130.0);
-    let mut dry = rasp(random, length, DEER, 0.5, |t| pitch * (0.75 + 0.5 * (t / length * PI).sin()));
-    for (i, x) in dry.iter_mut().enumerate() {
-        *x *= envelope(i as f32 / RATE, length, 0.3, 0.8);
-    }
-    let mut out = silence(length + 0.6);
-    for (delay, gain) in [(0.0, 1.0), (0.21, 0.25), (0.37, 0.15), (0.55, 0.1)] {
-        add(&mut out, delay, &dry, gain);
-    }
-    out
-}
-
-/// A flat tail on water.
+/// A flat tail cracks down on water. Then the beaver dives, and what it threw up rains down.
 fn slap(random: &mut Random) -> Vec<f32> {
-    let mut out = silence(0.9);
-    let mut filter = Filter::new(RATE, 1500.0, 0.6);
-    let smack = each(0.15, |t| filter.split(random.next())[1] * (-t * 60.0).exp());
-    add(&mut out, 0.0, &smack, 1.6);
-    add(&mut out, 0.0, &thump(110.0, 0.05), 1.0);
-    add(&mut out, 0.04, &splash(random, 0.5, 14), 0.5);
+    let mut out = silence(2.3);
+    let mut filters = [(650.0, 0.5), (2600.0, 0.5)].map(|(f, sharpness)| Filter::new(RATE, f, sharpness));
+    let crack = each(0.09, |t| {
+        let x = random.next();
+        let [low, high] = [0, 1].map(|i| filters[i].split(x)[1]);
+        (low + 0.9 * high) * (t / 0.003).min(1.0) * (-(t - 0.006).max(0.0) * 130.0).exp()
+    });
+    add(&mut out, 0.0, &crack, 2.6);
+    add(&mut out, 0.0, &thump(170.0, 0.018), 0.35);
+    let dive = random.between(0.15, 0.22);
+    // The water closes over it.
+    let depth = random.between(70.0, 95.0);
+    add(&mut out, dive + 0.05, &thump(depth, 0.03), 0.4);
+    for _ in 0..7 {
+        let (along, frequency) = (random.between(0.0, 1.0), random.between(350.0, 1100.0));
+        let gulp =
+            each(0.12, |t| (t * frequency * (1.0 + 2.5 * t) * TAU).sin() * (-t * 40.0).exp() * (t * 300.0).min(1.0));
+        add(&mut out, dive + 0.45 * along, &gulp, random.between(0.1, 0.3));
+    }
+    // Drops, rather than an even hiss: at first heavy ones, and in the end only light ones.
+    for _ in 0..620 {
+        let late = random.between(0.0, 1.0).powf(1.5);
+        let frequency = 480.0 * 8.0f32.powf(late) * 2.6f32.powf(random.next());
+        let decay = random.between(0.004, 0.012) * (1.3 - 0.8 * late);
+        let mut filter = Filter::new(RATE, frequency, 1.0);
+        let drop = each(decay * 7.0, |t| filter.split(random.next())[1] * (t * 1500.0).min(1.0) * (-t / decay).exp());
+        let loud = (-2.1 * late).exp() * (0.25 + random.between(0.0, 1.0).powi(4) * 1.6);
+        add(&mut out, dive + 1.75 * late, &drop, 1.2 * loud);
+    }
+    let end = out.len() as f32 / RATE;
+    let mut dull = Filter::new(RATE, 5500.0, 0.6);
+    out.iter_mut().enumerate().for_each(|(i, x)| *x = dull.split(*x)[0] * envelope(i as f32 / RATE, end, 0.0005, 0.3));
     out
 }
 
@@ -501,7 +487,6 @@ fn yelp(random: &mut Random) -> Vec<f32> {
             resonances: [(1050.0, 1.5, 1.0), (2300.0, 3.0, 0.9), (3900.0, 3.0, 0.35), (6000.0, 3.0, 0.12)],
             top: 3500.0,
             breath: 0.5,
-            rough: 0.12,
             shudder: (60.0, 0.25),
         };
         let note = cry(random, length, &throat, |t| {
@@ -512,6 +497,7 @@ fn yelp(random: &mut Random) -> Vec<f32> {
                 pitch: pitch * (0.6 + 0.55 * up - 0.4 * (along - 0.4).max(0.0)),
                 gain: envelope(t, length, 0.025, length * 0.5),
                 open: 0.8 + 0.25 * up - 0.2 * along,
+                rough: 0.12,
             }
         });
         add(&mut out, at, &note, if first { 1.0 } else { 0.5 });
@@ -825,9 +811,9 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Yelp => yelp(random),
         Sound::BearGrowl => bear_growl(random),
         Sound::Huff => huff(random),
-        Sound::Bark => bark(random),
-        Sound::Grunt => grunt(random),
-        Sound::Bellow => bellow(random),
+        Sound::Bark => deer::bark(random),
+        Sound::Grunt => deer::grunt(random),
+        Sound::Bellow => deer::bellow(random),
         Sound::Slap => slap(random),
         Sound::Wings => birds::wings(random),
         Sound::JayCall => birds::jay_call(variant, random),
@@ -875,9 +861,9 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Yelp => (0.5, 60.0),
         Sound::BearGrowl => (0.6, 50.0),
         Sound::Huff => (0.5, 45.0),
-        Sound::Bark => (0.6, 80.0),
-        Sound::Grunt => (0.35, 45.0),
-        Sound::Bellow => (0.7, 90.0),
+        Sound::Bark => (0.45, 80.0),
+        Sound::Grunt => (0.45, 45.0),
+        Sound::Bellow => (0.9, 90.0),
         Sound::Slap => (0.9, 80.0),
         Sound::Wings => (0.55, 30.0),
         Sound::JayCall => (0.45, 120.0),

@@ -19,7 +19,9 @@ use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::worlds;
-use taiga_sim::{Action, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Sim, UNNAMED};
+use taiga_sim::{
+    Action, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim, UNNAMED,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -73,6 +75,13 @@ struct Screen {
     renderer: Renderer,
 }
 
+/// On the way to a world elsewhere.
+struct Joining {
+    address: String,
+    /// How that went, once it's known.
+    client: Receiver<Result<Client, Refusal>>,
+}
+
 struct App {
     settings: Settings,
     /// As they are in the file.
@@ -81,7 +90,7 @@ struct App {
     /// Looks for worlds that are open on this network, while they can be picked.
     lookout: Option<Lookout>,
     /// The world elsewhere that the player is about to be in, once it's there, if they're joining one.
-    joining: Option<Receiver<Result<Client, String>>>,
+    joining: Option<Joining>,
     /// What's being played, or just the view behind the main menu.
     client: Client,
     /// Whether it's the former, which is saved.
@@ -316,6 +325,7 @@ impl App {
             | menu::Action::Name
             | menu::Action::Seed
             | menu::Action::Address
+            | menu::Action::Password
             | menu::Action::Opened => {}
             menu::Action::Reseed => {
                 if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
@@ -347,11 +357,17 @@ impl App {
                     && !menu.is_joining
                     && !menu.address.is_empty()
                 {
-                    self.identity.address = menu.address.clone();
-                    self.join(menu.address.clone());
+                    let address = menu.address.clone();
+                    if menu.page() != Page::Password {
+                        self.identity.address = address.clone();
+                        self.join(address, None);
+                    } else if !menu.password.is_empty() {
+                        let password = menu.password.clone();
+                        self.join(address, Some(password));
+                    }
                 }
             }
-            menu::Action::Visit(address) => self.join(address),
+            menu::Action::Visit(address) => self.join(address, None),
             menu::Action::Open => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
                     menu.error = None;
@@ -382,7 +398,7 @@ impl App {
     }
 
     /// Go to the world at this address. That takes a while, and goes on in the background.
-    fn join(&mut self, address: String) {
+    fn join(&mut self, address: String, password: Option<String>) {
         let hud::Screen::Menu(menu) = &mut self.mode else { return };
         if menu.is_joining {
             return;
@@ -395,16 +411,24 @@ impl App {
         }
         let (joined, joining) = channel();
         let player = self.identity.player;
-        std::thread::spawn(move || drop(joined.send(Client::join(&address, player))));
-        self.joining = Some(joining);
+        let to = address.clone();
+        std::thread::spawn(move || drop(joined.send(Client::join(&to, player, password.as_deref()))));
+        self.joining = Some(Joining { address, client: joining });
     }
 
     /// See how that's going, and whether whoever's world it is is still there.
     fn watch_friends(&mut self) {
-        match self.joining.as_ref().map(Receiver::try_recv) {
+        match self.joining.as_ref().map(|joining| joining.client.try_recv()) {
             None | Some(Err(TryRecvError::Empty)) => {}
             Some(Ok(Ok(client))) => self.enter(client),
-            Some(Ok(Err(error))) => self.show(Page::Join, Some(format!("Couldn't join: {error}"))),
+            Some(Ok(Err(Refusal::Password { is_wrong }))) => {
+                let address = self.joining.take().map(|joining| joining.address);
+                self.show(Page::Password, is_wrong.then(|| "Wrong password".into()));
+                if let (hud::Screen::Menu(menu), Some(address)) = (&mut self.mode, address) {
+                    menu.address = address;
+                }
+            }
+            Some(Ok(Err(Refusal::Other(error)))) => self.show(Page::Join, Some(format!("Couldn't join: {error}"))),
             Some(Err(TryRecvError::Disconnected)) => self.show(Page::Join, Some("Couldn't join".into())),
         }
         if self.is_playing && self.client.is_lost() {
@@ -972,9 +996,9 @@ mod tests {
         }
 
         // One elsewhere, which the player leaves, comes back to, and then loses.
-        let host = Host::start(Start::Unsaved(1), 2, 0).unwrap();
+        let host = Host::start(Start::Unsaved(1), 2, 0, None).unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
-        let join = || Client::join(&address, PlayerId(31)).unwrap();
+        let join = || Client::join(&address, PlayerId(31), None).unwrap();
         app.enter(join());
         pass(&mut app);
         app.pause();
@@ -994,6 +1018,30 @@ mod tests {
         assert!(page(&app).is_none() && app.is_playing);
         drop(app);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_password_is_asked_for() {
+        let host = Host::start(Start::Unsaved(1), 2, 0, Some("owl".into())).unwrap();
+        let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
+        let mut app = App::new(Settings::default(), Identity { player: PlayerId(32), address: String::new() });
+        // Without it, with a wrong one, and with the right one.
+        for (password, asked) in
+            [(None, Some((Page::Password, false))), (Some("cat"), Some((Page::Password, true))), (Some("owl"), None)]
+        {
+            let (told, client) = channel();
+            let _ = told.send(Client::join(&address, PlayerId(32), password));
+            app.joining = Some(Joining { address: address.clone(), client });
+            app.watch_friends();
+            assert_eq!(page(&app), asked);
+            if let hud::Screen::Menu(menu) = &app.mode {
+                assert!(menu.address == address && menu.password.is_empty() && !menu.is_joining);
+            }
+        }
+        assert!(app.is_playing);
+        drop(app);
+        host.stopper()();
+        host.wait().unwrap();
     }
 
     #[test]

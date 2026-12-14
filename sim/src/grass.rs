@@ -168,13 +168,12 @@ impl World {
 
     /// The highest block in a column that isn't leaves or glass, if it's bare earth that something could grow on.
     fn bare_earth(&self, x: i32, z: i32) -> Option<IVec3> {
-        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        let shades = |y: &i32| column[*y as usize].shades();
-        let y = (0..HEIGHT - 1).rev().find(shades)?;
-        let above = column[y as usize + 1];
+        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let y = column.iter().take(HEIGHT as usize - 1).rposition(|b| b.shades())?;
+        let above = column.get(y + 1).copied().unwrap_or_default();
         let free = above == Block::Air || above.is_leaves() || (above.is_plant() && above.snowy_grass().is_none());
-        let p = IVec3::new(x, y, z);
-        (column[y as usize].is_bare_earth() && free && self.buried(p + IVec3::Y) == 0).then_some(p)
+        let p = IVec3::new(x, y as i32, z);
+        (column[y].is_bare_earth() && free && self.buried(p + IVec3::Y) == 0).then_some(p)
     }
 
     /// Grass, moss and lichen spread onto bare earth in a chunk, as far as they should have by now.
@@ -223,7 +222,9 @@ impl World {
 
     pub(crate) fn grow(&mut self, pos: ChunkPos) {
         self.spread_grass(pos);
-        self.grown.insert(pos, self.grass_age_in(pos));
+        if self.grown.insert(pos, self.grass_age_in(pos)).is_none() {
+            self.turnover += 1;
+        }
         let room = |b: Block| b == Block::Air || b.is_tall_grass();
         let chunk = &self.chunks[&pos];
         let mut grown = Vec::new();

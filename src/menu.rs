@@ -5,8 +5,8 @@ use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
 use crate::settings::{Setting, Settings};
 use glam::Vec2;
 use std::path::{Path, PathBuf};
-use taiga_sim::Nearby;
 use taiga_sim::worlds::{self, Saved};
+use taiga_sim::{LONGEST_PASSWORD, Nearby};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -16,6 +16,8 @@ pub enum Page {
     Load,
     /// Where a world elsewhere is picked, or its address typed.
     Join,
+    /// Where the password of that world is typed, if it has one.
+    Password,
     /// Opened from the pause menu, or else from the main one.
     Settings {
         paused: bool,
@@ -46,7 +48,9 @@ pub enum Action {
     Load(PathBuf),
     /// Nothing at once: it's where the address is typed.
     Address,
-    /// Play in the world at that address.
+    /// Nothing at once: it's where the password is typed.
+    Password,
+    /// Play in the world at that address, with that password if it has one.
     Join,
     /// Play in the one at this address, which is open on this network.
     Visit(String),
@@ -82,6 +86,8 @@ pub struct Menu {
     scrolled: usize,
     /// Of the world to join.
     pub address: String,
+    /// Of that world, as far as it's typed.
+    pub password: String,
     /// Whether that's being done.
     pub is_joining: bool,
     /// Whether the world that's played is elsewhere.
@@ -145,6 +151,8 @@ const NAME: usize = 22;
 /// How long an address can be, and how much of its end is shown.
 const ADDRESS: usize = 100;
 const ADDRESS_SHOWN: usize = 22;
+/// How much of the end of a password is shown, as stars.
+const PASSWORD_SHOWN: usize = 20;
 
 impl Menu {
     pub fn new(page: Page, settings: Settings) -> Self {
@@ -157,7 +165,7 @@ impl Menu {
         // Creating a world doesn't take naming it or picking a seed.
         let selected = match page {
             Page::New => CREATE,
-            Page::Join => JOIN,
+            Page::Join | Page::Password => JOIN,
             _ => 0,
         };
         Self {
@@ -173,6 +181,7 @@ impl Menu {
             selected,
             scrolled: 0,
             address: String::new(),
+            password: String::new(),
             is_joining: false,
             is_guest: false,
             is_paused: true,
@@ -187,6 +196,7 @@ impl Menu {
 
     fn buttons(&self) -> Vec<Button> {
         let button = |label: &str, action| Button { label: label.into(), note: String::new(), action };
+        let join = if self.is_joining { "Joining..." } else { "Join" };
         match self.page {
             Page::Main => vec![
                 button("New world", Action::Show(Page::New)),
@@ -221,8 +231,6 @@ impl Menu {
                 self.worlds.iter().map(world).chain([back]).collect()
             }
             Page::Join => {
-                let letters = self.address.chars().count();
-                let address = self.address.chars().skip(letters.saturating_sub(ADDRESS_SHOWN)).collect();
                 let world = |w: &Nearby| Button {
                     // What fits next to the address.
                     label: w.name.chars().take(LETTERS.saturating_sub(w.address.len() + 1)).collect(),
@@ -230,11 +238,19 @@ impl Menu {
                     action: Action::Visit(w.address.clone()),
                 };
                 let others = [
-                    Button { label: "Address".into(), note: address, action: Action::Address },
-                    button(if self.is_joining { "Joining..." } else { "Join" }, Action::Join),
+                    Button { label: "Address".into(), note: self.shown_address(), action: Action::Address },
+                    button(join, Action::Join),
                     button("Back", Action::Show(Page::Main)),
                 ];
                 self.nearby.iter().map(world).chain(others).collect()
+            }
+            Page::Password => {
+                let stars = "*".repeat(self.password.chars().count().min(PASSWORD_SHOWN));
+                vec![
+                    Button { label: "Password".into(), note: stars, action: Action::Password },
+                    button(join, Action::Join),
+                    button("Back", Action::Show(Page::Join)),
+                ]
             }
             Page::Settings { paused } => {
                 let row = |s: Setting| Button {
@@ -268,6 +284,12 @@ impl Menu {
         }
     }
 
+    /// What fits of it.
+    fn shown_address(&self) -> String {
+        let letters = self.address.chars().count();
+        self.address.chars().skip(letters.saturating_sub(ADDRESS_SHOWN)).collect()
+    }
+
     fn before_settings(paused: bool) -> Page {
         if paused { Page::Paused } else { Page::Main }
     }
@@ -277,6 +299,7 @@ impl Menu {
         match self.page {
             Page::Main => None,
             Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
+            Page::Password => Some(Action::Show(Page::Join)),
             Page::Settings { paused } | Page::Controls { paused } => Some(Action::Show(Self::before_settings(paused))),
             Page::Paused => Some(Action::Resume),
         }
@@ -353,7 +376,7 @@ impl Menu {
         }
     }
 
-    /// Type in the name, the seed or the address, if there is one. Returns whether the key was for that.
+    /// Type in the name, the seed, the address or the password, if there is one. Returns whether the key was for that.
     pub fn type_in(&mut self, text: &str) -> bool {
         if self.page == Page::Join {
             let fits = |c: char| c.is_ascii_alphanumeric() || ".:-[]%_".contains(c);
@@ -364,6 +387,18 @@ impl Menu {
                 self.address += text;
                 // That's what Enter is for now.
                 self.selected = self.listed() + JOIN;
+            }
+            return true;
+        }
+        if self.page == Page::Password {
+            if text.is_empty() || text.contains(char::is_control) {
+                return false;
+            }
+            if !self.is_joining {
+                let room = LONGEST_PASSWORD.saturating_sub(self.password.chars().count());
+                self.password.extend(text.chars().take(room));
+                self.error = None;
+                self.selected = JOIN;
             }
             return true;
         }
@@ -389,6 +424,13 @@ impl Menu {
         if self.page == Page::Join {
             if !self.is_joining {
                 self.address.pop();
+            }
+            return true;
+        }
+        if self.page == Page::Password {
+            if !self.is_joining {
+                self.password.pop();
+                self.error = None;
             }
             return true;
         }
@@ -490,7 +532,7 @@ impl Menu {
             Page::Main => ("TAIGA", 6.0),
             Page::New => ("New world", 2.0),
             Page::Load => ("Load world", 2.0),
-            Page::Join => ("Join a world", 2.0),
+            Page::Join | Page::Password => ("Join a world", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
             Page::Paused if self.is_paused => ("Paused", 2.0),
@@ -505,6 +547,9 @@ impl Menu {
         }
         if self.page == Page::Join && self.nearby.is_empty() {
             ui.centered(top - 18.0, "No worlds open on your network yet", GRAY);
+        }
+        if self.page == Page::Password {
+            ui.centered(top - 18.0, &format!("{} has a password", self.shown_address()), GRAY);
         }
         for &(i, p) in &places {
             let color = if i == self.selected { [70, 80, 60, 255] } else { SHADE };
@@ -521,7 +566,7 @@ impl Menu {
             } else {
                 false
             };
-            let is_typed = [Action::Name, Action::Seed, Action::Address].contains(action);
+            let is_typed = [Action::Name, Action::Seed, Action::Address, Action::Password].contains(action);
             let is_typed_now = match action {
                 Action::Name => !self.types_seed,
                 Action::Seed => self.types_seed,
@@ -719,6 +764,24 @@ mod tests {
         menu.is_joining = true;
         assert!(menu.type_in("3") && menu.erase());
         assert_eq!(menu.address, "wasd.example:2454");
+    }
+
+    #[test]
+    fn a_password_is_typed() {
+        let mut menu = Menu::new(Page::Password, Settings::default());
+        menu.error = Some("Wrong password".into());
+        // Anything, also letters that move through other pages, but not Enter or Escape.
+        assert!("wasd É!x".chars().all(|c| menu.type_in(&c.to_string())));
+        assert!(!menu.type_in("\r") && !menu.type_in("\u{1b}") && menu.erase());
+        assert_eq!((menu.password.as_str(), menu.selected()), ("wasd É!", Action::Join));
+        assert_eq!((menu.error.take(), menu.back()), (None, Some(Action::Show(Page::Join))));
+        // Nobody else can read it.
+        assert_eq!(menu.buttons()[0].note, "*******");
+        menu.type_in(&"é".repeat(LONGEST_PASSWORD));
+        assert_eq!(menu.password.chars().count(), LONGEST_PASSWORD);
+        menu.is_joining = true;
+        assert!(menu.erase());
+        assert_eq!(menu.password.chars().count(), LONGEST_PASSWORD);
     }
 
     #[test]

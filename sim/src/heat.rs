@@ -21,6 +21,7 @@ use crate::hands::{Step, march};
 use crate::hash::{HashMap, HashSet};
 use crate::snow::DEEPEST;
 use crate::sun::{self, feels_like};
+use crate::world::Lookup;
 use crate::{BODY, Block, ChunkPos, Sim, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -469,14 +470,31 @@ pub(crate) const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::N
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
 /// hole in it.
 pub(crate) fn is_indoors(world: &World, p: IVec3) -> bool {
-    let is_wall = |p| world.at(p).is_some_and(|block| material(block).is_some());
-    let walled = |side: &&IVec3| (1..=WALL_REACH).any(|i| is_wall(p + **side * i));
-    SIDES.iter().filter(walled).count() >= WALLS
+    has_walls(&Lookup::new(world, p), p)
+}
+
+fn has_walls(blocks: &Lookup, p: IVec3) -> bool {
+    let is_wall = |p| blocks.at(p).is_some_and(|block| material(block).is_some());
+    let walled = |side: IVec3| (1..=WALL_REACH).any(|i| is_wall(p + side * i));
+    // It's asked all the time, so only as many are looked at as it takes. Most likely, it's open above.
+    let (mut walls, mut open) = (0, 0);
+    for side in SIDES.into_iter().rev() {
+        if walled(side) {
+            walls += 1
+        } else {
+            open += 1
+        }
+        if walls == WALLS || open > SIDES.len() - WALLS {
+            break;
+        }
+    }
+    walls >= WALLS
 }
 
 /// The room around a block of air, or else cells there that aren't in one. Its temperature isn't known yet.
 fn survey(world: &World, start: IVec3) -> Result<Room, HashSet<IVec3>> {
-    if !is_indoors(world, start) {
+    let blocks = &Lookup::new(world, start);
+    if !has_walls(blocks, start) {
         return Err(HashSet::from_iter([start]));
     }
     let mut room = Room { cells: HashSet::from_iter([start]), ..Default::default() };
@@ -484,24 +502,24 @@ fn survey(world: &World, start: IVec3) -> Result<Room, HashSet<IVec3>> {
     let mut outdoors = HashSet::default();
     let (mut walls, mut open) = (0, 0);
     while let Some(p) = queue.pop_front() {
-        let Some(here) = world.at(p) else { return Err(room.cells) };
+        let Some(here) = blocks.at(p) else { return Err(room.cells) };
         if here.has_flames() {
             room.fires.push(p);
         }
         room.heat += (1.0 - RADIATED) * FIRE_HEAT * here.fire();
         for side in SIDES {
             let next = p + side;
-            let Some(block) = world.at(next) else { return Err(room.cells) };
+            let Some(block) = blocks.at(next) else { return Err(room.cells) };
             // There's a gap above or below a slab in a wall.
             let beyond = next + side;
             let gap = block.is_slab()
                 && side.y == 0
-                && world.at(beyond).is_some_and(lets_air_by)
-                && (outdoors.contains(&beyond) || !is_indoors(world, beyond));
+                && blocks.at(beyond).is_some_and(lets_air_by)
+                && (outdoors.contains(&beyond) || !has_walls(blocks, beyond));
             if material(block).is_some() && !gap {
                 walls += 1;
             } else if room.cells.contains(&next) {
-            } else if gap || outdoors.contains(&next) || !is_indoors(world, next) {
+            } else if gap || outdoors.contains(&next) || !has_walls(blocks, next) {
                 outdoors.insert(if gap { beyond } else { next });
                 open += 1;
                 if room.holes.last().is_none_or(|&(last, _)| last != p) {
@@ -517,6 +535,55 @@ fn survey(world: &World, start: IVec3) -> Result<Room, HashSet<IVec3>> {
         }
     }
     if open as f32 <= MAX_OPEN * (open + walls) as f32 { Ok(room) } else { Err(room.cells) }
+}
+
+/// The chunks that decided what `survey` found, if they were these cells, and their stamps. None if they're many.
+fn looked_at(world: &World, cells: &HashSet<IVec3>) -> Option<Stamps> {
+    // It looks at what's beside them, or past a slab there, and at the walls around that.
+    let reach = IVec3::splat(2 + WALL_REACH);
+    let first = cells.iter().copied().reduce(IVec3::min)? - reach;
+    let last = cells.iter().copied().reduce(IVec3::max)? + reach;
+    let (first, last) = (ChunkPos::of_block(first.x, first.z), ChunkPos::of_block(last.x, last.z));
+    let all = (first.x..=last.x).flat_map(|x| (first.z..=last.z).map(move |z| ChunkPos::new(x, z)));
+    let few = (last.x - first.x + 1) * (last.z - first.z + 1) <= 16;
+    few.then(|| all.map(|pos| (pos, world.chunk(pos).map(|c| c.stamp()))).collect())
+}
+
+type Stamps = Vec<(ChunkPos, Option<u64>)>;
+
+/// Where `survey` found no room, so that it isn't asked again until something around there changes. Animals stand at the
+/// same places for long.
+#[derive(Default)]
+struct NoRooms {
+    last: HashMap<IVec3, Stamps>,
+    now: HashMap<IVec3, Stamps>,
+}
+
+impl NoRooms {
+    fn survey(&mut self, world: &World, start: IVec3) -> Option<Room> {
+        if self.now.contains_key(&start) {
+            return None;
+        }
+        let is_same = |(pos, stamp): &(ChunkPos, Option<u64>)| world.chunk(*pos).map(|c| c.stamp()) == *stamp;
+        if let Some(stamps) = self.last.remove(&start).filter(|stamps| stamps.iter().all(is_same)) {
+            self.now.insert(start, stamps);
+            return None;
+        }
+        match survey(world, start) {
+            Ok(room) => Some(room),
+            Err(cells) => {
+                // It's quick to find out again if it's only that one.
+                let stamps = if cells.len() > 1 { looked_at(world, &cells) } else { None };
+                stamps.map(|stamps| self.now.insert(start, stamps));
+                None
+            }
+        }
+    }
+
+    /// Forget those that weren't asked for since this was last called.
+    fn pass(&mut self) {
+        self.last = std::mem::take(&mut self.now);
+    }
 }
 
 /// Where smoke went, see `spread`.
@@ -659,8 +726,9 @@ pub(crate) fn hit_by(world: &World, step: &Step, block: Block, from: Vec3, direc
 
 /// What radiation of flames from a point runs into first.
 fn first_hit(world: &World, from: Vec3, direction: Vec3, reach: f32) -> Option<Hit> {
+    let blocks = Lookup::new(world, from.floor().as_ivec3());
     for step in march(from, direction, reach) {
-        let block = world.at(step.pos)?;
+        let block = blocks.at(step.pos)?;
         if let Some(hit) = hit_by(world, &step, block, from, direction) {
             return Some(hit);
         }
@@ -760,6 +828,7 @@ pub struct Heat {
     sheltered: Vec<IVec3>,
     /// Seconds since the last sweep.
     unswept: f32,
+    no_rooms: NoRooms,
 }
 
 impl Default for Heat {
@@ -777,6 +846,7 @@ impl Default for Heat {
             sunlit: HashMap::default(),
             sheltered: Vec::new(),
             unswept: 0.0,
+            no_rooms: NoRooms::default(),
         }
     }
 }
@@ -962,11 +1032,13 @@ impl Heat {
                 ((r.temperature - world.unheated(weather, p)).abs() > 1.0).then_some(p)
             })
             .collect();
-        let find = |start: IVec3, rooms: &mut Vec<Room>| {
+        let no_rooms = &mut self.no_rooms;
+        no_rooms.pass();
+        let mut find = |start: IVec3, rooms: &mut Vec<Room>| {
             if let Some(i) = rooms.iter().position(|r| r.cells.contains(&start)) {
                 return Some(i);
             }
-            rooms.push(survey(world, start).ok()?);
+            rooms.push(no_rooms.survey(world, start)?);
             Some(rooms.len() - 1)
         };
         let mut rooms = Vec::new();
@@ -1226,6 +1298,26 @@ mod tests {
             let room = survey(&world, middle).unwrap_or_else(|_| panic!("{wall:?} is a wall"));
             assert_eq!((room.cells.len(), room.holes.len()), (27, 0), "{wall:?}");
         }
+    }
+
+    #[test]
+    fn where_there_was_no_room_there_is_one_once_its_built() {
+        let mut world = made::world(1, 2);
+        let middle = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
+        let shell = cells(-2, 3).filter(|c| c.abs().max_element() == 2);
+        // With only one side open, it'd be a room.
+        let (sides, walls): (Vec<_>, Vec<_>) = shell.partition(|c| c.x.abs() == 2);
+        cells(-8, 9).for_each(|c| world.set(middle + c, Block::Air));
+        walls.into_iter().for_each(|c| world.set(middle + c, Block::Planks));
+        let mut no_rooms = NoRooms::default();
+        for _ in 0..2 {
+            no_rooms.pass();
+            assert!(no_rooms.survey(&world, middle).is_none());
+        }
+        assert!(no_rooms.now.contains_key(&middle), "it's not kept");
+        sides.into_iter().for_each(|c| world.set(middle + c, Block::Planks));
+        no_rooms.pass();
+        assert_eq!(no_rooms.survey(&world, middle).map(|room| room.cells.len()), Some(27));
     }
 
     /// A world with nothing for a while around a cell in mid-air, and a flame there.

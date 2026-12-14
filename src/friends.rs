@@ -36,13 +36,21 @@ const STRIDES: f32 = 9.0;
 const STRIDE: f32 = 0.7;
 const WALKS: f32 = 4.0;
 
-/// How far arms are raised, in radians, to hold something, and to hold up a torch, to strike, to throw, to shoot, to eat and to pull.
+/// How far arms are raised, in radians, to hold something, and to hold up a torch, to strike, to throw and to shoot.
 const HOLDS: f32 = 0.6;
 const HOLDS_UP: f32 = 1.25;
 const STRIKES: f32 = 1.4;
 const THROWS: f32 = 2.6;
 const SHOOTS: f32 = 1.5;
-const EATS: f32 = 2.1;
+
+/// Where what's eaten is, above the feet and in front of the middle, in blocks: right at the mouth. It turns with the head.
+const EATEN: Vec3 = Vec3::new(0.0, 1.43, 0.33);
+/// How far the hand is under that.
+const UNDER: f32 = 0.18;
+/// How much further up a bite goes, in radians.
+const BITES: f32 = 0.1;
+/// How far up or down someone who eats looks at most, in radians. Arms wouldn't reach further.
+const EATS_LOOKING: f32 = 0.4;
 
 /// Where someone's limbs are.
 struct Pose {
@@ -53,6 +61,8 @@ struct Pose {
     looks: f32,
     /// How far forward limbs are raised, right and left.
     arms: [f32; 2],
+    /// How far arms that are raised are turned towards the middle, in radians.
+    inwards: [f32; 2],
     legs: [f32; 2],
     /// How far down they are in a crouch, 0 to 1.
     crouched: f32,
@@ -69,7 +79,6 @@ impl Pose {
         let goes = if player.seated { 0.0 } else { (speed / WALKS).min(1.3) };
         let stride = ((sim.time + f64::from(t * TICK)) % 1000.0) as f32 * STRIDES;
         let swings = stride.sin() * STRIDE * goes;
-        let eats = hands.at_mouth(t) * (EATS + 0.15 * hands.chew(t));
         let holds = |item: Option<Item>| match item {
             Some(TORCH | LIT_TORCH) => HOLDS_UP,
             Some(_) => HOLDS,
@@ -85,8 +94,14 @@ impl Pose {
             mix(mix(rest(-1.0, who.inventory.held()), THROWS, aim), SHOOTS, draw) + strikes,
             mix(rest(1.0, who.inventory.off_hand()), SHOOTS, draw * 0.9),
         ];
-        let eating = &mut arms[usize::from(hands.eats_from_off_hand)];
-        *eating = eating.max(eats);
+        // Slowly at first and at last.
+        let at_mouth = hands.at_mouth(t);
+        let at_mouth = at_mouth * at_mouth * (3.0 - 2.0 * at_mouth);
+        let looks = mix(player.pitch, player.pitch.clamp(-EATS_LOOKING, EATS_LOOKING), at_mouth);
+        let (up, inward) = to_mouth(looks);
+        let (eats, mut inwards) = (usize::from(hands.eats_from_off_hand), [0.0; 2]);
+        arms[eats] = mix(arms[eats], up + BITES * hands.chew(t), at_mouth);
+        inwards[eats] = inward * at_mouth;
         let mut pos = player.previous_pos.lerp(player.pos, t);
         let mut legs = [swings, -swings];
         if player.seated {
@@ -96,7 +111,7 @@ impl Pose {
         }
         // It's the way that legs go, even when looking straight up.
         let turn = Mat3::from_rotation_y(PI - player.facing(t));
-        Self { pos, turn, looks: player.pitch, arms, legs, crouched: player.crouched }
+        Self { pos, turn, looks, arms, inwards, legs, crouched: player.crouched }
     }
 
     /// On their back in the bed with this head, which is that way from its foot, with their own on the pillow.
@@ -104,35 +119,41 @@ impl Pose {
         let way = way.as_vec3();
         let head = head.as_vec3() + Vec3::new(0.5, LIES, 0.5);
         let turn = Mat3::from_cols(way.cross(Vec3::Y), way, Vec3::Y);
-        Self { pos: head - way * FACE, turn, looks: 0.0, arms: [0.0; 2], legs: [0.0; 2], crouched: 0.0 }
+        let (arms, inwards, legs) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+        Self { pos: head - way * FACE, turn, looks: 0.0, arms, inwards, legs, crouched: 0.0 }
     }
 
     /// Where a point of a limb is in the world.
     fn place(&self, limb: Limb, p: Vec3) -> Vec3 {
-        let (joint, up) = match limb {
-            Limb::Body => (HIPS, -LEANS * self.crouched),
-            Limb::Head => (NECK, self.looks * 0.8),
-            Limb::RightArm => (SHOULDERS, self.arms[0]),
-            Limb::LeftArm => (SHOULDERS, self.arms[1]),
-            Limb::RightLeg => (HIPS, self.legs[0]),
-            Limb::LeftLeg => (HIPS, self.legs[1]),
+        let (joint, turned) = match limb {
+            Limb::Body => (Vec3::Y * HIPS, raised(-LEANS * self.crouched)),
+            Limb::Head => (Vec3::Y * NECK, head_turned(self.looks)),
+            Limb::RightArm => (Vec3::new(-HANDS.0, SHOULDERS, 0.0), self.arm(false)),
+            Limb::LeftArm => (Vec3::new(HANDS.0, SHOULDERS, 0.0), self.arm(true)),
+            Limb::RightLeg => (Vec3::Y * HIPS, raised(self.legs[0])),
+            Limb::LeftLeg => (Vec3::Y * HIPS, raised(self.legs[1])),
         };
         // Legs have no knees, so they get shorter instead.
         let is_leg = matches!(limb, Limb::RightLeg | Limb::LeftLeg);
         let short = if is_leg { 1.0 - SQUATS / HIPS * self.crouched } else { 1.0 };
         let hips = Vec3::new(0.0, HIPS - SQUATS * self.crouched, -BACK * self.crouched);
-        let at = hips + Mat3::from_rotation_x(LEANS * self.crouched) * Vec3::Y * (joint - HIPS);
-        let from_joint = (p - Vec3::Y * joint) * Vec3::new(1.0, short, 1.0);
-        self.pos + self.turn * (at + Mat3::from_rotation_x(-up) * from_joint)
+        let at = hips + Mat3::from_rotation_x(LEANS * self.crouched) * (joint - Vec3::Y * HIPS);
+        let from_joint = (p - joint) * Vec3::new(1.0, short, 1.0);
+        self.pos + self.turn * (at + turned * from_joint)
+    }
+
+    /// How an arm is turned.
+    fn arm(&self, is_left: bool) -> Mat3 {
+        let (i, side) = if is_left { (1, 1.0) } else { (0, -1.0) };
+        Mat3::from_rotation_y(-side * self.inwards[i]) * raised(self.arms[i])
     }
 
     /// Where a hand is, and how what's in it is turned: up is y, and forward is -z.
     fn hand(&self, is_left: bool) -> (Vec3, Mat3) {
         let (limb, side) = if is_left { (Limb::LeftArm, 1.0) } else { (Limb::RightArm, -1.0) };
-        let raised = Mat3::from_rotation_x(-self.arms[usize::from(is_left)]);
         // Straight across the arm.
         let across = Mat3::from_cols(Vec3::NEG_X, Vec3::Z, Vec3::Y);
-        (self.place(limb, Vec3::new(side * HANDS.0, HANDS.1, 0.0)), self.turn * raised * across)
+        (self.place(limb, Vec3::new(side * HANDS.0, HANDS.1, 0.0)), self.turn * self.arm(is_left) * across)
     }
 
     /// Where the tip of a torch in a hand is.
@@ -140,6 +161,26 @@ impl Pose {
         let (hand, turn) = self.hand(is_left);
         hand + turn * Vec3::Y * (TORCH_TIP - GRIP) * TORCH_SCALE
     }
+}
+
+/// How a limb is turned that's raised forward this far, in radians.
+fn raised(up: f32) -> Mat3 {
+    Mat3::from_rotation_x(-up)
+}
+
+/// How the head of someone is turned who looks up this far, in radians.
+fn head_turned(looks: f32) -> Mat3 {
+    raised(looks * 0.8)
+}
+
+/// How far an arm is raised and turned towards the middle, in radians, to hold food at the mouth of someone who looks up
+/// this far.
+fn to_mouth(looks: f32) -> (f32, f32) {
+    let neck = Vec3::Y * NECK;
+    let hand = neck + head_turned(looks) * (EATEN - neck) - Vec3::Y * UNDER;
+    // As for the left arm. The right one is its mirror image.
+    let way = (hand - Vec3::new(HANDS.0, SHOULDERS, 0.0)).normalize();
+    ((-way.y).acos(), (-way.x).atan2(way.z))
 }
 
 fn mix(from: f32, to: f32, part: f32) -> f32 {
@@ -285,6 +326,22 @@ mod tests {
                     let from_eye = Vec3::from(vertex.pos) - sleep_eye(head);
                     assert!(from_eye.y < 0.0 && from_eye.dot(way.as_vec3()) < -0.1, "{way} {set:?}: {from_eye}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn food_is_at_the_mouth_of_someone_who_eats() {
+        for looks in [-EATS_LOOKING, 0.0, EATS_LOOKING] {
+            for (crouched, is_left) in [(0.0, false), (0.0, true), (1.0, false), (1.0, true)] {
+                let (up, inward) = to_mouth(looks);
+                let (arms, inwards) = ([up; 2], [inward; 2]);
+                let (pos, turn) = (Vec3::new(3.0, 5.0, 7.0), Mat3::from_rotation_y(1.0));
+                let pose = Pose { pos, turn, looks, arms, inwards, legs: [0.0; 2], crouched };
+                let (hand, turn) = pose.hand(is_left);
+                let food = hand + turn * Vec3::Y * UNDER;
+                let off = food.distance(pose.place(Limb::Head, EATEN));
+                assert!(off < 0.1, "{off} off, looking up {looks}, crouched {crouched}");
             }
         }
     }

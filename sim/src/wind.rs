@@ -166,9 +166,14 @@ impl Moved {
         let (mut doors, mut trunks) = (Vec::new(), HashMap::default());
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
             let column = chunk.under_sky(x, z);
+            // Most have neither. Looking at all of it is quicker than stopping at the first.
+            if !column.iter().fold(false, |moves, b| moves | b.is_leaves() | b.is_door()) {
+                continue;
+            }
             let at = |y: usize| IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z);
             trunks.extend(trunk(column).map(|(y, logs)| (at(y), logs)));
-            doors.extend((0..column.len()).filter(|&y| column[y].is_door() && !column[y].is_door_top()).map(at));
+            let lower = |b: &Block| b.is_door() && !b.is_door_top();
+            doors.extend(column.iter().enumerate().filter(|(_, b)| lower(b)).map(|(y, _)| at(y)));
         }
         self.trunks.retain(|p, _| !is_here(p) || trunks.contains_key(p));
         for (p, logs) in trunks {

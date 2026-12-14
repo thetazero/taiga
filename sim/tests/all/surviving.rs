@@ -697,6 +697,35 @@ fn changing_tools_starts_digging_over() {
 }
 
 #[test]
+fn shoveling_snow_spares_the_shovel() {
+    let mut sim = at_hour(12.0);
+    let feet = build(&mut sim, IVec3::new(3, 3, 3), Block::SpruceLog, Block::Gravel);
+    sim.world.set(feet - IVec3::Y, Block::Snow);
+    sim.inventory.add(Item::Shovel, 1);
+    hold(&mut sim, Item::Shovel);
+    wait(&mut sim, 0.1);
+    sim.player.pitch = -1.5;
+    let dig = Input { dig: true, ..Default::default() };
+    let ground = feet - IVec3::Y * 2;
+    sim.world.set(ground, Block::Gravel);
+    for _ in 0..60 * 4 {
+        if sim.world.at(feet - IVec3::Y) == Some(Block::Air) {
+            break;
+        }
+        sim.tick(&dig);
+    }
+    assert_eq!(sim.world.at(feet - IVec3::Y), Some(Block::Air), "all of its layers are dug");
+    assert_eq!(sim.inventory.condition(Item::Shovel), Some(1.0));
+    for _ in 0..60 * 4 {
+        if sim.world.at(ground) != Some(Block::Gravel) {
+            break;
+        }
+        sim.tick(&dig);
+    }
+    assert!(sim.inventory.condition(Item::Shovel).unwrap() < 1.0, "gravel wears it");
+}
+
+#[test]
 fn digs_crafts_and_places() {
     let mut sim = at_hour(12.0);
     let feet = build(&mut sim, IVec3::new(3, 3, 3), Block::SpruceLog, Block::Gravel);
