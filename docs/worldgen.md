@@ -1,0 +1,37 @@
+# World gen
+
+How the land comes to be, roughly. The code is the truth: start at `sim/src/generate.rs`.
+
+Everything follows from the seed and the place. Land is made when someone first gets near it, and saved as it was made, so changes to world gen only show in land that nobody has been to.
+
+## The whole world
+
+- **A torus**, 32,000 blocks around both ways. Keep walking and you come back to where you started. See `sim/src/torus.rs`.
+- **North is cold.** Taiga thins out into tundra, and the tree line comes down until no trees grow at all.
+- **The middle is taiga**, where you start.
+- **South is a warm ocean.** The land sinks into it gradually, and the mountains that still stick out are scattered islands. On the way there, it gets milder: more meadows, birches and pines, and leaves that stay on in winter.
+- Past the coldest north or the middle of the ocean, it turns back, as the world is round.
+
+## The shape of the land
+
+- **Lakes** are scattered in clumps, and the bigger, the rarer. Each big one is the middle of a basin, and the land rises from it to the basin's edge.
+- **Rivers** run from springs in the hills down to their basin's lake, filling hollows into ponds and smaller lakes on the way.
+- **Mountains** come in ranges, with cliffs, ledges, towers of rock, and clefts with bridges over them. It's colder higher up, so trees stop, then meadows, then it's bare rock.
+- **Bogs** are in flat lowland near lakes, where water doesn't drain away.
+- **Caves** are in steep, rocky hillsides.
+
+## Soil, and what grows
+
+Three things change from region to region, each on its own: how well the soil drains (clay to sand), how deep it is, and how rich. The shape of the land changes them too: hollows are deeper and wetter, ridges and slopes thinner and drier, and rivers leave rich silt.
+
+Trees grow where the soil suits them, and as high as it lets them:
+
+- **Spruce:** deep soil, neither dry nor soaked.
+- **Pine:** dry, sandy or thin soil.
+- **Larch:** wet, poor soil, like bogs.
+- **Birch:** rich soil, and where there's light.
+
+## What's in the ground
+
+- **Copper** is in veins in the rock, with nuggets on top of the ground. Some regions have more than others.
+- **Rock salt** sticks out of the ground in small outcrops in the lowlands.
