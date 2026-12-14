@@ -6,7 +6,7 @@ What it is and what v0 contains: [`docs/design.md`](docs/design.md).
 
 ## Play
 
-Download it for Windows, Mac or Linux from [Releases](https://github.com/thetazero/taiga/releases), or build it:
+Download it for Windows, Mac or Linux from [taiga.losha.dev](https://taiga.losha.dev) or [Releases](https://github.com/thetazero/taiga/releases), or build it:
 
 ```
 cargo run --release

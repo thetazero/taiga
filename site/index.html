@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>taiga</title>
+<meta name="description" content="A block game. Survive the winter.">
+<meta property="og:title" content="taiga">
+<meta property="og:description" content="A block game. Survive the winter.">
+<meta property="og:image" content="https://taiga.losha.dev/pictures/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0e1613">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'><path fill='%232f6b47' d='M3 0h2v2h1v2h1v2H1V4h1V2h1z'/><path fill='%236b4a2f' d='M3 6h2v2H3z'/></svg>">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #0e1613; color: #fff; font: 600 1.25rem/1.3 system-ui, sans-serif; }
+  main { display: grid; gap: 6px; grid-template-columns: 1fr 1fr; }
+  figure { position: relative; overflow: hidden; aspect-ratio: 16 / 9; }
+  img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  figcaption, header { text-shadow: 0 1px 3px #000a, 0 0 16px #0008; }
+  figcaption { position: absolute; inset: auto 0 0; padding: 3rem 1.25rem 1rem; background: linear-gradient(#0000, #0009); }
+  .first { grid-column: 1 / -1; aspect-ratio: auto; height: 100vh; height: 100svh; min-height: 30rem; }
+  .first img { object-position: 60% 50%; }
+  /* The last one is alone in its row. */
+  .last { grid-column: 1 / -1; aspect-ratio: 21 / 9; }
+  header { background: linear-gradient(#1d3a5566, #0000 65%); position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 13vh 1rem 0; text-align: center; }
+  h1 { font-size: clamp(4.5rem, 15vw, 10rem); line-height: 1; letter-spacing: -.04em; }
+  header p { margin-top: 1.5rem; font-size: 1.4rem; text-wrap: balance; }
+  nav { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; margin-top: 1.75rem; }
+  a { min-width: 8rem; padding: .8rem 1.25rem; border-radius: 6px; background: #fff; color: #12251b; text-decoration: none; text-shadow: none; }
+  a:hover { background: #d5ecdd; }
+  a:focus-visible { outline: 3px solid #ffb454; outline-offset: 3px; }
+  @media (max-width: 40rem) {
+    main { grid-template-columns: 1fr; }
+    figure, .last { aspect-ratio: 4 / 3; }
+    nav { flex-direction: column; }
+    a { min-width: 13rem; }
+  }
+</style>
+<main>
+  <figure class="first">
+    <img src="pictures/mountain-view.webp" alt="Snowy mountains over a forest with a river">
+    <header>
+      <h1>taiga</h1>
+      <p>A block game. Survive the winter.</p>
+      <nav aria-label="Download">
+        <a data-system="windows" href="https://github.com/thetazero/taiga/releases/latest">↓ Windows</a>
+        <a data-system="mac" href="https://github.com/thetazero/taiga/releases/latest">↓ Mac</a>
+        <a data-system="linux" href="https://github.com/thetazero/taiga/releases/latest">↓ Linux</a>
+      </nav>
+    </header>
+    <figcaption>See far</figcaption>
+  </figure>
+  <figure><img loading="lazy" src="pictures/river.webp" alt="A river between wooded banks"><figcaption>Follow rivers</figcaption></figure>
+  <figure><img loading="lazy" src="pictures/bricks-and-glass-outside.webp" alt="A brick house with a smoking chimney"><figcaption>Build a home</figcaption></figure>
+  <figure><img loading="lazy" src="pictures/crops-crops.webp" alt="Rows of crops in a field"><figcaption>Grow food</figcaption></figure>
+  <figure><img loading="lazy" src="pictures/multiplayer-friends.webp" alt="Five players in a clearing"><figcaption>Bring friends</figcaption></figure>
+  <figure><img loading="lazy" src="pictures/geese-south.webp" alt="Geese flying in a V over mountains"><figcaption>Geese leave. Winter’s coming.</figcaption></figure>
+  <figure><img loading="lazy" src="pictures/boats-lake.webp" alt="Three boats on a lake with snowy shores"><figcaption>Cross lakes</figcaption></figure>
+  <figure><img loading="lazy" src="pictures/fire-night.webp" alt="A campfire at night"><figcaption>Keep the fire going</figcaption></figure>
+  <figure><img loading="lazy" src="pictures/bear-snow.webp" alt="A bear and a hare in the snow"><figcaption>Mind the bear</figcaption></figure>
+  <figure class="last"><img loading="lazy" src="pictures/clouds-above-sunset.webp" alt="Sunset over snowy land"><figcaption>Make it to spring</figcaption></figure>
+</main>
+<script>
+  // The files are named after the version, so ask GitHub for the latest one's. Until it answers, or if it doesn't, the links go to the release's page.
+  fetch('https://api.github.com/repos/thetazero/taiga/releases/latest')
+    .then(answer => answer.ok ? answer.json() : { assets: [] })
+    .then(({ assets }) => {
+      for (const link of document.querySelectorAll('[data-system]')) {
+        const file = assets.find(({ name }) => name.includes(`-${link.dataset.system}.`));
+        if (file) link.href = file.browser_download_url;
+      }
+    })
+    .catch(() => {});
+</script>
+</html>
