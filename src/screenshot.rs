@@ -759,6 +759,8 @@ pub fn take(options: &mut Options) {
             let ground = sim.world.prepare(x.floor() as i32, z.floor() as i32);
             sim.player = Player::at(glam::Vec3::new(*x, ground.y, *z));
             sim.player.look(yaw.to_radians(), pitch.to_radians());
+            // So that they can eat.
+            sim.vitals.food = 50.0;
             for &item in has {
                 let slot = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
                 sim.inventory.add(item, 1);
