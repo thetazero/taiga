@@ -788,7 +788,7 @@ impl World {
             return 0.0;
         }
         let (x, z) = (column.x.rem_euclid(SIZE), column.y.rem_euclid(SIZE));
-        let blocks = chunk.column(x, z);
+        let blocks = chunk.whole_column(x, z);
         // So that it's known not to have any.
         flow.columns.entry(column).or_default();
         let mut lost: f32 = old.iter().flat_map(|o| o.iter()).map(|(from, to)| to - from).sum();

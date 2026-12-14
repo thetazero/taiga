@@ -1,6 +1,7 @@
 //! Snow: where it falls, and where it ends up. In the chunks that are loaded, it falls by the weather there, and melts
 //! by how warm it is where it lies. Those that weren't loaded catch up once they are, because weather follows from the time.
 
+use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
 use crate::hash::{HashMap, HashSet};
@@ -10,6 +11,7 @@ use crate::players::chunks_from;
 use crate::slides::Slopes;
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World, sun};
 use glam::{IVec3, Vec3, Vec3Swizzles};
+use std::sync::LazyLock;
 
 /// Layers per second, when it snows as hard as it can.
 const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
@@ -168,10 +170,45 @@ impl Heights {
 }
 
 /// Whether snow falls through or past it, to the ground, where it may bury it.
+#[inline]
 pub(crate) fn lets_snow_by(block: Block) -> bool {
+    // It's asked all the time.
+    static LETS: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(find_lets_snow_by));
+    LETS[block as usize]
+}
+
+fn find_lets_snow_by(block: Block) -> bool {
     // Birches and larches are bare by the time there's much of it.
     (matches!(block, Block::Air | Block::Sticks) || block.is_shed() || block.is_tall_grass() || block.stands_in_snow())
         && !block.has_step()
+}
+
+/// Something that depends on how high it is in a chunk. It's only worked out every few blocks of height.
+struct ByHeight {
+    low: i32,
+    values: Vec<f32>,
+}
+
+impl ByHeight {
+    const EVERY: i32 = 8;
+
+    fn at(&self, y: i32) -> f32 {
+        let Self { low, values } = self;
+        let up = ((y - low) as f32 / Self::EVERY as f32).clamp(0.0, (values.len() - 1) as f32);
+        let i = (up as usize).min(values.len() - 2);
+        values[i] + (values[i + 1] - values[i]) * (up - i as f32)
+    }
+
+    fn is_any(&self) -> bool {
+        self.values.iter().any(|&v| v != 0.0)
+    }
+}
+
+/// `heights` are those of `World::heights`.
+fn by_height(pos: ChunkPos, (low, high): (i32, i32), of: impl Fn(Vec3) -> f32) -> ByHeight {
+    let (x, z) = (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2);
+    let at = |i: i32| of(IVec3::new(x, low + i * ByHeight::EVERY, z).as_vec3());
+    ByHeight { low, values: (0..=(high - low) / ByHeight::EVERY + 1).map(at).collect() }
 }
 
 /// What's under a roof or a tree, near enough to the open for snow to blow in.
@@ -449,17 +486,22 @@ impl World {
             );
             self.change_ice(pos, &weather.at(over_water), heat, seconds);
             self.change_ground(pos);
-            let falls = self.by_height(pos, |p| weather.at(under_clouds(p)).snowfall * SNOW_RATE * seconds);
-            let outdoors = self.by_height(pos, |p| weather.outdoors(p));
-            let sunny = self.by_height(pos, |p| sun::feels_like(weather.at(p).sun * sun::SNOW_TAKES));
+            let heights = self.heights(pos);
+            let falls = by_height(pos, heights, |p| weather.at(under_clouds(p)).snowfall * SNOW_RATE * seconds);
+            if !falls.is_any() && !self.has_snow(pos) {
+                continue;
+            }
+            let outdoors = by_height(pos, heights, |p| weather.outdoors(p));
+            let sunny = by_height(pos, heights, |p| sun::feels_like(weather.at(p).sun * sun::SNOW_TAKES));
             let melts = |world: &Self, p: IVec3| {
-                let sun = sunny(p.y);
+                let sun = sunny.at(p.y);
                 let sun = if sun > 0.0 { sun * world.open_to_sun(p) } else { 0.0 };
-                let warmth = heat.temperature_by(world, || outdoors(p.y), p) + heat.radiation_on_snow(world, p) + sun;
+                let warmth =
+                    heat.temperature_by(world, || outdoors.at(p.y), p) + heat.radiation_on_snow(world, p) + sun;
                 warmth.max(0.0) * MELT_RATE * seconds
             };
             self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
-            self.snow_on_chunk(pos, |p| falls(p.y), Some(&melts), 1.0 - SETTLE_RATE * seconds, tick / TURN, true);
+            self.snow_on_chunk(pos, |p| falls.at(p.y), Some(&melts), 1.0 - SETTLE_RATE * seconds, tick / TURN, true);
         }
     }
 
@@ -469,19 +511,18 @@ impl World {
         IVec3::new(x, self.highest(x, z), z).as_vec3()
     }
 
-    /// Something that depends on how high it is in a chunk. It's only worked out every few blocks of height.
-    fn by_height(&self, pos: ChunkPos, of: impl Fn(Vec3) -> f32) -> Box<dyn Fn(i32) -> f32> {
-        const EVERY: i32 = 8;
-        let (x, z) = (pos.x * SIZE, pos.z * SIZE);
-        let heights = (0..SIZE * SIZE).map(|i| self.highest(x + i % SIZE, z + i / SIZE));
-        let (low, high) = heights.fold((i32::MAX, 0), |(low, high), y| (low.min(y), high.max(y)));
-        let at = |i: i32| of(IVec3::new(x + SIZE / 2, low + i * EVERY, z + SIZE / 2).as_vec3());
-        let values: Vec<f32> = (0..=(high - low) / EVERY + 1).map(at).collect();
-        Box::new(move |y| {
-            let up = ((y - low) as f32 / EVERY as f32).clamp(0.0, (values.len() - 1) as f32);
-            let i = (up as usize).min(values.len() - 2);
-            values[i] + (values[i + 1] - values[i]) * (up - i as f32)
-        })
+    /// The lowest and the highest that columns of a chunk reach.
+    fn heights(&self, pos: ChunkPos) -> (i32, i32) {
+        let heights = (0..SIZE * SIZE).map(|i| self.highest(pos.x * SIZE + i % SIZE, pos.z * SIZE + i / SIZE));
+        heights.fold((i32::MAX, 0), |(low, high), y| (low.min(y), high.max(y)))
+    }
+
+    /// Whether there's any snow in a chunk.
+    fn has_snow(&self, pos: ChunkPos) -> bool {
+        static IS_SNOW: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(|b| b.lying_snow().is_some()));
+        let is_snow = &*IS_SNOW;
+        self.buried.get(&pos).is_some_and(|buried| !buried.is_empty())
+            || self.chunks.get(&pos).is_some_and(|c| c.columns().flatten().any(|&b| is_snow[b as usize]))
     }
 
     /// Whether a chunk has the snow it should have, and what slides there from those beside it, or won't get it.
@@ -505,6 +546,7 @@ impl World {
     /// From now on, a chunk doesn't get the snow it should.
     pub(crate) fn fall_behind(&mut self, pos: ChunkPos) {
         if self.caught_up.remove(&pos) {
+            self.turnover += 1;
             self.snowed.insert(pos, self.time);
         }
     }
@@ -527,6 +569,7 @@ impl World {
         if chunks.is_empty() {
             return;
         }
+        self.turnover += 1;
         let past = Past::new(self.seed(), self.time);
         for &pos in chunks {
             self.caught_up.insert(pos);
@@ -543,10 +586,10 @@ impl World {
             self.catch_up_ground(pos, &past);
             match from {
                 None => {
-                    let cover = self.by_height(pos, |p| past.cover(under_clouds(p)));
-                    let most = (0..HEIGHT).map(&cover).fold(0.0, f32::max);
+                    let cover = by_height(pos, self.heights(pos), |p| past.cover(under_clouds(p)));
+                    let most = (0..HEIGHT).map(|y| cover.at(y)).fold(0.0, f32::max);
                     let on_ice = self.snow_on_ice(pos, &past);
-                    let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover(p.y));
+                    let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover.at(p.y));
                     for i in 0..(most / step).ceil() as u32 {
                         self.snow_on_chunk(pos, |p| part(all(p), i), None, 1.0, i, false);
                     }
@@ -698,7 +741,7 @@ impl World {
         let origin = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let Some(chunk) = self.chunks.get(&pos) else { return };
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
-        let mut changed: HashSet<_> = columns.filter(|&(x, z)| chunk.column(x, z) != blocks.column(x, z)).collect();
+        let mut changed: HashSet<_> = columns.filter(|&(x, z)| !chunk.has_same_column(blocks, x, z)).collect();
         let buried_now = self.buried_in(pos);
         for p in buried.keys().chain(buried_now.keys()) {
             if buried.get(p) != buried_now.get(p) {
@@ -733,6 +776,12 @@ impl World {
             let inside = (0..width).contains(&p.x) && (0..width).contains(&p.z);
             inside.then(|| grounds[(p.x * width + p.z) as usize])
         };
+        // Nowhere beside a floor is there anything under a roof if the ground there is no more than a step up, which is so
+        // nearly everywhere. Doors that snow lies on are the exception, as wind gets to them but not past.
+        let may_be_roofed = |floor: IVec3, side: IVec3| {
+            let is_door = |p: IVec3| self.at(p).is_some_and(Block::is_door);
+            ground(floor + side).is_some_and(|g| g.y > floor.y + 1 || is_door(g) || self.covering(g).is_some())
+        };
 
         struct Step {
             floor: IVec3,
@@ -748,7 +797,7 @@ impl World {
         for (i, share) in UNDER_ROOFS.into_iter().enumerate() {
             let mut next = Vec::new();
             for step in edge {
-                for side in AROUND {
+                for side in AROUND.into_iter().filter(|&side| may_be_roofed(step.floor, side)) {
                     let Some((floor, door)) = self.floor_beside(step.floor, side) else { continue };
                     let roofed = ground(floor).is_some_and(|ground| floor.y < ground.y);
                     // Hardly any stays where it's steep, as on the tips of branches, so none blows in from there.
@@ -941,5 +990,27 @@ impl World {
             floor.y -= 1;
         }
         floor
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    #[test]
+    fn a_chunk_has_snow_as_long_as_any_lies_in_it() {
+        let mut world = made::world(1, 2);
+        let p = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
+        let pos = ChunkPos::of_block(p.x, p.z);
+        assert!(!world.has_snow(pos));
+        for snow in [Block::Snow1, Block::PackedSnow, Block::SnowyGrass3] {
+            world.set(p, snow);
+            assert!(world.has_snow(pos), "{snow:?}");
+            world.set(p, Block::Air);
+            assert!(!world.has_snow(pos), "{snow:?}");
+        }
+        world.bury(p, 2);
+        assert!(world.has_snow(pos));
     }
 }

@@ -26,8 +26,8 @@ const VERSION: &str = env!("TAIGA_VERSION");
 const GREETING: Duration = Duration::from_secs(6);
 const SILENCE: Duration = Duration::from_secs(20);
 const STILL_HERE: Duration = Duration::from_secs(4);
-/// How often to look whether anyone wants to come in.
-const LOOKS: Duration = Duration::from_millis(30);
+/// How often to look whether anyone wants to come in. It goes on as long as the world is open, also when nobody is in it.
+const LOOKS: Duration = Duration::from_millis(100);
 /// The most bytes in a message.
 const MOST_ASKED: u32 = 1 << 20;
 const MOST_TOLD: u32 = 1 << 28;

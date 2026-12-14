@@ -353,6 +353,9 @@ pub struct Teller {
     here: Told<Here>,
     /// The chunks that the client has, and whether those had their snow.
     chunks: HashMap<ChunkPos, bool>,
+    /// The `World::turnover` when it was last looked whether there are others to tell of, and where the client was. None if
+    /// some were left.
+    looked: Option<(u64, Vec<ChunkPos>)>,
     /// How much of the world's log of changes it was told.
     log: usize,
     land: LandTold,
@@ -409,8 +412,10 @@ impl Teller {
         is_near: impl Fn(ChunkPos) -> bool,
         most: usize,
     ) -> (Vec<ChunkNews>, Vec<ChunkPos>, Vec<Change>) {
-        let unloaded: Vec<_> =
-            self.chunks.keys().copied().filter(|pos| !world.chunks.contains_key(pos) || !is_near(*pos)).collect();
+        let looked = Some((world.turnover, centers.to_vec()));
+        let is_same = self.looked == looked;
+        let gone = self.chunks.keys().copied().filter(|pos| !world.chunks.contains_key(pos) || !is_near(*pos));
+        let unloaded: Vec<_> = if is_same { Vec::new() } else { gone.collect() };
         for pos in &unloaded {
             self.chunks.remove(pos);
         }
@@ -418,6 +423,11 @@ impl Teller {
         let changes: Vec<_> = world.log()[self.log..].iter().filter(known).copied().collect();
         self.log = world.log().len();
         let changed: HashSet<_> = changes.iter().map(|c| ChunkPos::of_block(c.at.x, c.at.z)).collect();
+        if is_same {
+            let chunks = changed.into_iter().filter_map(|pos| world.tell_chunk(pos)).collect();
+            return (chunks, unloaded, changes);
+        }
+        self.looked = looked;
         let (mut chunks, mut new) = (Vec::new(), Vec::new());
         for &pos in world.chunks.keys().filter(|pos| is_near(**pos)) {
             let is_news = match self.chunks.get(&pos) {
@@ -434,6 +444,7 @@ impl Teller {
         if new.len() > most {
             new.sort_unstable_by_key(|pos| (chunks_from(centers, *pos), pos.x, pos.z));
             new.truncate(most);
+            self.looked = None;
         }
         chunks.extend(new);
         self.chunks.extend(chunks.iter().map(|pos| (*pos, world.is_snowed(*pos))));

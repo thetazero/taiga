@@ -505,7 +505,7 @@ mod tests {
                 let chunks = || sim.world.chunks.keys().filter(|pos| seen.world.chunk(**pos).is_some());
                 assert!(chunks().count() > 9 && chunks().count() == seen.world.chunks.len());
                 for &pos in chunks() {
-                    assert!(seen.world.chunk(pos).unwrap().blocks() == sim.world.chunk(pos).unwrap().blocks());
+                    assert!(seen.world.chunk(pos).unwrap().runs() == sim.world.chunk(pos).unwrap().runs());
                     assert!(seen.world.chunk(pos).unwrap().levels() == sim.world.chunk(pos).unwrap().levels());
                     assert!(seen.world.buried.shared(&pos) == sim.world.buried.shared(&pos));
                     let middle = (pos.x * 16 + 8, pos.z * 16 + 8);

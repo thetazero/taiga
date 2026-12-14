@@ -353,8 +353,8 @@ impl World {
 
     /// Have the saplings in a saved chunk grow. Some may have been moved along with a house.
     pub(crate) fn root_saplings(&mut self, pos: ChunkPos, chunk: &Chunk) {
-        let cells = chunk.blocks().iter().enumerate().filter(|(_, b)| b.is_sapling());
-        let planted: Vec<_> = cells.map(|(i, &b)| (Chunk::cell(pos, i), b)).collect();
+        let cells = chunk.filled().filter(|(_, b)| b.is_sapling());
+        let planted: Vec<_> = cells.map(|(i, b)| (Chunk::cell(pos, i), b)).collect();
         for (p, block) in planted {
             if self.growing_in(p.x, p.z).is_none() {
                 let ground = p - IVec3::Y;
@@ -484,9 +484,10 @@ impl World {
     fn daylight(&self, p: IVec3) -> f32 {
         let is_open = |x: i32, z: i32, roof: bool| {
             let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return true };
-            let above = &chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE))[p.y.clamp(0, HEIGHT) as usize..];
-            !above
+            let column = chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+            !column
                 .iter()
+                .skip(p.y.max(0) as usize)
                 .any(|b| *b != Block::Air && (b.shades() || b.is_leaves()) && !(roof && (b.is_leaves() || b.is_snow())))
         };
         // Not in a house.

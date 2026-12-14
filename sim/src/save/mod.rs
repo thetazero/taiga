@@ -110,9 +110,10 @@ impl Parts {
             })
         };
         if let Some(blocks) = &self.blocks {
-            for run in blocks.blocks().chunk_by(|a, b| a == b) {
-                let number = number(run[0], &mut chunk.names);
-                chunk.runs.extend(run.chunks(usize::from(u16::MAX)).map(|part| (number, part.len() as u16)));
+            for (block, count) in blocks.runs() {
+                let number = number(block, &mut chunk.names);
+                let most = usize::from(u16::MAX);
+                chunk.runs.extend((1..=count).rev().step_by(most).map(|left| (number, left.min(most) as u16)));
             }
             chunk.levels = blocks.levels().to_vec();
             chunk.lakes = blocks.lakes().to_vec();
@@ -684,7 +685,7 @@ fn whole(chunk: &Chunk, block: impl Fn(u16) -> Option<Block>) -> Option<crate::c
     let runs = chunk.runs.iter().map(|&(number, count)| (block(number).unwrap_or_default(), count));
     let blocks: Vec<_> = runs.flat_map(|(block, count)| std::iter::repeat_n(block, count.into())).collect();
     let fits = blocks.len() == (SIZE * SIZE * HEIGHT) as usize && chunk.levels.len() == (SIZE * SIZE) as usize;
-    let mut whole = fits.then(|| crate::chunk::Chunk::new(blocks.into(), chunk.levels.clone().into()))?;
+    let mut whole = fits.then(|| crate::chunk::Chunk::new(&blocks, chunk.levels.clone().into()))?;
     whole.set_lakes(chunk.lakes.clone().try_into().unwrap_or_default());
     Some(whole)
 }
