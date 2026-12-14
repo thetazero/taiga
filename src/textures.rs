@@ -223,6 +223,8 @@ enum Layer {
     Sand,
     SandyLichenTop,
     SandyLichenSide,
+    /// Fired clay, of pots.
+    Earthenware,
 }
 
 use Layer::*;
@@ -252,7 +254,7 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 214] = [
+const LAYERS: [Layer; 215] = [
     Water,
     Stone,
     Gravel,
@@ -467,6 +469,7 @@ const LAYERS: [Layer; 214] = [
     Sand,
     SandyLichenTop,
     SandyLichenSide,
+    Earthenware,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -542,6 +545,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Crate | Block::Rack | Block::Chest => Planks,
         _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
+        Block::Pot => Earthenware,
         _ if block.is_door() => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
@@ -976,16 +980,14 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::Cabbage, ["  YYYY  ", " YCCCCY ", "YCCYCCCY", "YCYCCYCY", "YCCCYCCY", "YYCCCCYY", " YYYYYY ", ""]),
     (Item::Sauerkraut, ["", "", "", "   cC   ", "  cCcWc ", " CccCcCc", "cCWccCcc", " cCccCc "]),
     (Item::UnfiredPot, ["", "  9999  ", "   88   ", "  8888  ", " 888889 ", " 888889 ", "  8899  ", ""]),
-    (Item::Empty(Vessel::Pot), ["", "  HkkH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
+    (Item::Block(Block::Pot), ["", "  HkkH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
-    (
-        Item::Empty(Vessel::Bucket),
-        ["  6666  ", " 6    6 ", "5kkkkkk6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
-    ),
+    (Item::Bucket, ["  6666  ", " 6    6 ", "5kkkkkk6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""]),
     (
         Item::Milk(Vessel::Bucket),
         ["  6666  ", " 6    6 ", "5WWWWWW6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
     ),
+    (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
     (Item::Cheese, ["", "", "    cc  ", "  ccccc ", " ccccccc", "tttttttt", "tcttttct", "tttttttt"]),
     (Item::Flax, [" H t H t", " tHt tH ", "  tTtt  ", "  BBBB  ", "  tTtt  ", "  tTtt  ", " tT tTt ", " t  t t "]),
     (Item::Linen, ["", "", " TTTTTT ", "TccccccT", "TTTTTTTT", "TccccccT", "TTTTTTTT", ""]),
@@ -1177,6 +1179,9 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'V' => [112, 44, 62],
         b'W' => [240, 236, 232],
         b'p' => [224, 184, 168],
+        // Charcoal.
+        b'x' => [34, 32, 33],
+        b'X' => [66, 62, 62],
         b'k' => [54, 46, 34],
         b'K' => [78, 70, 44],
         b'o' => [112, 128, 84],
@@ -1856,6 +1861,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                 }
             }
         }
+        Earthenware => rough([158, 94, 52], 0.1),
         Copper => rough(metal_colors(Metal::Copper)[1], 0.08),
         Iron => rough(metal_colors(Metal::Iron)[1], 0.08),
         Steel => rough(metal_colors(Metal::Steel)[1], 0.08),

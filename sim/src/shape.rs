@@ -114,6 +114,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Stump => stump(),
         Block::Mill => mill(),
         Block::Cast => cast(),
+        Block::Pot => pot(),
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
         _ if let Some(combs) = block.combs() => {
             let (body, combs) = if block.is_beehive() { beehive(combs) } else { hive(combs, next) };
@@ -494,6 +495,22 @@ fn cast() -> Vec<Part> {
         part(inside, (bottom, top), middle),
         part(middle, (bottom, top), first),
         part(middle, (bottom, top), last),
+    ]
+}
+
+/// From the bottom up: its foot, its belly, which is widest in the middle, its neck, and a lid with a knob.
+fn pot() -> Vec<Part> {
+    let ring = |half: f32, bottom: f32, top: f32| {
+        Part::new(Vec3::new(0.5 - half, bottom, 0.5 - half), Vec3::new(0.5 + half, top, 0.5 + half))
+    };
+    vec![
+        ring(0.26, 0.0, 0.1),
+        ring(0.36, 0.1, 0.22),
+        ring(0.42, 0.22, 0.56),
+        ring(0.35, 0.56, 0.7),
+        ring(0.26, 0.7, 0.8),
+        ring(0.32, 0.8, 0.88),
+        ring(0.08, 0.88, 0.97),
     ]
 }
 

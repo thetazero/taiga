@@ -449,8 +449,8 @@ fn deer_are_milked_in_harness() {
     take_rope(&mut sim);
     harness(&mut sim);
     sim.animals.all[0].life.milk = 1.0;
-    sim.inventory.add(Item::Empty(Vessel::Pot), 1);
-    hold(&mut sim, Some(Item::Empty(Vessel::Pot)));
+    sim.inventory.add(Item::Block(Block::Pot), 1);
+    hold(&mut sim, Some(Item::Block(Block::Pot)));
     press_deer(&mut sim);
     assert!(sim.inventory.slots().iter().flatten().any(|s| s.0 == Item::Milk(Vessel::Pot)));
     assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));

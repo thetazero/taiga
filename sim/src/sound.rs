@@ -129,6 +129,7 @@ impl Material {
             Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Mill | Block::Cast => {
                 Material::Stone
             }
+            Block::Pot => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,

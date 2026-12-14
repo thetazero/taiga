@@ -190,6 +190,7 @@ fn stored(s: &food::Stored) -> Stored {
         smoked: s.smoked,
         dried: s.dried,
         hung_under_roof: s.hung.map(|h| h == Hung::UnderRoof),
+        charcoal: s.charcoal,
     }
 }
 
@@ -715,7 +716,13 @@ fn unloaded(l: &Loaded, unclear: &mut Vec<String>) -> crate::sleds::Loaded {
 
 fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
     let item = known(Item::named(&s.item), &s.item, unclear)?;
-    let mut stored = food::Stored { room: s.room, smoked: s.smoked, dried: s.dried, ..food::Stored::new(item) };
+    let mut stored = food::Stored {
+        room: s.room,
+        smoked: s.smoked,
+        dried: s.dried,
+        charcoal: s.charcoal,
+        ..food::Stored::new(item)
+    };
     s.batches.iter().for_each(|b| stored.pile.add(food::Batch { rot: b.rot, count: b.count }));
     stored.hung = s.hung_under_roof.map(|roof| if roof { Hung::UnderRoof } else { Hung::InTheOpen });
     if let Some(durability) = item.durability() {

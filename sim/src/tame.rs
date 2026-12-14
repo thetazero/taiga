@@ -72,7 +72,7 @@ impl Sim {
         let id = self.animals.all[i].life.id;
         let pulls = self.sleds.iter().position(|s| s.pulled == Some(Puller::Animal(id)));
         let held = self.sleds.iter().position(|s| s.pulled == rope);
-        let tends = self.inventory.held().is_some_and(|item| Kind::Deer.likes(item) || matches!(item, Item::Empty(_)));
+        let tends = self.inventory.held().is_some_and(|item| Kind::Deer.likes(item) || item.vessel().is_some());
         match (pulls, held) {
             (None, Some(sled)) => Some((i, sled, true)),
             (Some(sled), _) if !tends => Some((i, sled, false)),

@@ -31,6 +31,8 @@ pub enum Item {
     /// Found, unless it's steel, and to be melted into an ingot.
     Nugget(Metal),
     Ingot(Metal),
+    /// Of wood, for melting iron: see `charcoal`.
+    Charcoal,
     Bow,
     Arrow,
     /// Cast, it has a `Line`.
@@ -96,7 +98,8 @@ pub enum Item {
     Honey,
     /// Of clay, to be fired into a pot.
     UnfiredPot,
-    Empty(Vessel),
+    /// Of copper. The other `Vessel` is a block.
+    Bucket,
     /// Of tame deer.
     Milk(Vessel),
     Cheese,
@@ -126,6 +129,7 @@ impl Item {
             Item::Tool(tool, metal) => metal.tool_name(tool),
             Item::Nugget(metal) => metal.nugget_name(),
             Item::Ingot(metal) => metal.ingot_name(),
+            Item::Charcoal => "charcoal",
             Item::Bow => "bow",
             Item::Arrow => "arrow",
             Item::FishingRod => "fishing rod",
@@ -177,8 +181,7 @@ impl Item {
             Item::RoastEgg => "roast egg",
             Item::Honey => "honey",
             Item::UnfiredPot => "unfired pot",
-            Item::Empty(Vessel::Pot) => "clay pot",
-            Item::Empty(Vessel::Bucket) => "copper bucket",
+            Item::Bucket => "copper bucket",
             Item::Milk(Vessel::Pot) => "pot of milk",
             Item::Milk(Vessel::Bucket) => "bucket of milk",
             Item::Cheese => "cheese",
@@ -258,6 +261,8 @@ impl Item {
             Item::RoastEgg,
             Item::Honey,
             Item::UnfiredPot,
+            Item::Bucket,
+            Item::Charcoal,
             Item::Cheese,
             Item::Feather,
             Item::Rotten,
@@ -265,7 +270,7 @@ impl Item {
         items
             .into_iter()
             .chain(Berry::ALL.into_iter().flat_map(|berry| [Item::Berries(berry), Item::DriedBerries(berry)]))
-            .chain(Vessel::ALL.into_iter().flat_map(|vessel| [Item::Empty(vessel), Item::Milk(vessel)]))
+            .chain(Vessel::ALL.into_iter().map(Item::Milk))
             .chain(Item::meats())
             .chain(Item::metals())
             .find(|i| i.name() == name)
@@ -1409,11 +1414,7 @@ const SIMPLE: &[Recipe] = &[
     },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Cast), 1), needs: &[(One(Item::Block(Block::Clay)), 1)] },
     Recipe { group: Group::Home, makes: (Item::UnfiredPot, 1), needs: &[(One(Item::Block(Block::Clay)), 2)] },
-    Recipe {
-        group: Group::Home,
-        makes: (Item::Empty(Vessel::Bucket), 1),
-        needs: &[(One(Item::Ingot(Metal::Copper)), 2)],
-    },
+    Recipe { group: Group::Home, makes: (Item::Bucket, 1), needs: &[(One(Item::Ingot(Metal::Copper)), 2)] },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Beehive), 1),

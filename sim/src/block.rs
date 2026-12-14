@@ -283,6 +283,8 @@ blocks! {
     Bellows = "bellows",
     /// What metal is melted in, to become ingots.
     Cast = "clay cast",
+    /// With its lid on, no air gets in, so what's heated in it doesn't burn. Milk goes in it too: see `Vessel`.
+    Pot = "clay pot",
     /// Made in a fire, like stone bricks and glass.
     ClayBricks = "clay bricks",
     StoneBricks = "stone bricks",
@@ -714,7 +716,7 @@ impl Block {
 
     /// Whether things can be put in or on it.
     pub fn holds_things(self) -> bool {
-        matches!(self, Block::Crate | Block::Rack | Block::Chest | Block::Cast)
+        matches!(self, Block::Crate | Block::Rack | Block::Chest | Block::Cast | Block::Pot)
     }
 
     pub fn is_campfire(self) -> bool {
@@ -817,7 +819,7 @@ impl Block {
             || self.is_dug_out()
             || self == Block::Stump
             || self.is_low_ice()
-            || matches!(self, Block::Campfire | Block::Rack | Block::Mill | Block::Cast)
+            || matches!(self, Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
             || self.torch().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }

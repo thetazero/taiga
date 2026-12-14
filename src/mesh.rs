@@ -449,7 +449,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block == Block::Mill {
         return add_mill(mesh, blocks, origin, p);
     }
-    if matches!(block, Block::Rack | Block::Cast)
+    if matches!(block, Block::Rack | Block::Cast | Block::Pot)
         || block.in_fence()
         || block.is_dug_out()
         || block == Block::Stump

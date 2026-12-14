@@ -1,7 +1,6 @@
 //! What carrying things does to the player. Everything weighs as much as it does in what's built. However much it is, it
 //! can be carried, but it's harder the more it is.
 
-use crate::milk::Vessel;
 use crate::structure::LAYER;
 use crate::{Block, Cure, Inventory, Item, Sim};
 
@@ -48,9 +47,9 @@ impl Item {
             Item::Hide | Item::Fur | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
             Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Dough | Item::Honey | Item::Cheese => 0.05,
-            Item::UnfiredPot | Item::Empty(Vessel::Pot) => 0.3,
-            Item::Empty(Vessel::Bucket) => 2.0 * INGOT,
-            Item::Milk(vessel) => Item::Empty(vessel).weight() + 0.2 * vessel.potfuls() as f32,
+            Item::UnfiredPot => 0.3,
+            Item::Bucket => 2.0 * INGOT,
+            Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,
             // As much as the leather or fur that it's made of.
             Item::FurHat | Item::FurBoots => 0.1,
             Item::FurTrousers => 0.2,
@@ -63,7 +62,7 @@ impl Item {
             Item::LinenShirt => 0.06,
             Item::Cabbage | Item::Sauerkraut => 0.1,
             Item::Turnip | Item::RoastTurnip => 0.05,
-            Item::Stick | Item::Arrow => 0.05,
+            Item::Stick | Item::Arrow | Item::Charcoal => 0.05,
             Item::Berries(_) | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
             Item::Flour => 0.02,
             Item::Egg | Item::RoastEgg => 0.02,

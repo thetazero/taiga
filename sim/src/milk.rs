@@ -5,7 +5,7 @@ use crate::animals::Kind;
 use crate::ecology::Roamer;
 use crate::hash::HashSet;
 use crate::sound::Material;
-use crate::{Item, Sim, Sound};
+use crate::{Block, Item, Sim, Sound};
 use serde::{Deserialize, Serialize};
 
 /// How much milk one that's fed makes in a day, of the most that it has, and how much food all of that takes.
@@ -30,6 +30,13 @@ pub enum Vessel {
 impl Vessel {
     pub const ALL: [Self; 2] = [Vessel::Pot, Vessel::Bucket];
 
+    pub fn empty(self) -> Item {
+        match self {
+            Vessel::Pot => Item::Block(Block::Pot),
+            Vessel::Bucket => Item::Bucket,
+        }
+    }
+
     /// How many potfuls fit in it. A deer has two at most.
     pub(crate) fn potfuls(self) -> u32 {
         match self {
@@ -50,10 +57,15 @@ impl Vessel {
 }
 
 impl Item {
+    /// Which one it is, if milk can go in it.
+    pub(crate) fn vessel(self) -> Option<Vessel> {
+        Vessel::ALL.into_iter().find(|vessel| vessel.empty() == self)
+    }
+
     /// What's left when what's in it is used up.
     pub(crate) fn emptied(self) -> Option<Self> {
         match self {
-            Item::Milk(vessel) => Some(Item::Empty(vessel)),
+            Item::Milk(vessel) => Some(vessel.empty()),
             _ => None,
         }
     }
@@ -87,14 +99,14 @@ impl Sim {
     /// Milk the animal that's looked at, if there's a pot or a bucket in hand, and it has enough to fill that. Returns
     /// whether it's one to milk at all.
     pub(crate) fn milk(&mut self, pressed: bool) -> bool {
-        let Some(Item::Empty(vessel)) = self.inventory.held() else { return false };
+        let Some(vessel) = self.inventory.held().and_then(Item::vessel) else { return false };
         let is_milked = |i: &usize| {
             let animal = &self.animals.all[*i];
             animal.kind.gives_milk() && animal.life.tame && !animal.is_young()
         };
         let Some(i) = self.animal_in_reach().filter(is_milked) else { return false };
         let has_enough = self.animals.all[i].life.milk + ROUNDING >= vessel.takes();
-        if pressed && has_enough && self.inventory.take(Item::Empty(vessel), 1) {
+        if pressed && has_enough && self.inventory.take(vessel.empty(), 1) {
             let animal = &mut self.animals.all[i];
             animal.life.milk = (animal.life.milk - vessel.takes()).max(0.0);
             let at = animal.middle();
