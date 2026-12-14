@@ -733,6 +733,12 @@ pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
     ui.text(x, slot.y - 13.0, name, WHITE);
 }
 
+/// How much of the food bar eating one of these fills, if it can be eaten.
+pub fn fills(item: Item) -> Option<String> {
+    // The bar goes to 100.
+    item.food().map(|food| format!("+{food}% food"))
+}
+
 /// A box by the cursor, hiding what's behind it, for what's said of what's pointed at. Returns its top left.
 pub fn tip(ui: &mut Painter, layout: &Layout, cursor: Vec2, size: Vec2) -> Vec2 {
     let at = cursor / layout.scale + Vec2::new(12.0, 4.0);
@@ -821,16 +827,18 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
         // What's on a fishing rod.
         let bait = seen.bait(i);
         let on_it = bait.map(|b| b.0.name()).or((item == Item::FishingRod).then_some("click it with bait"));
+        let fills = fills(item);
+        let second = on_it.map(|on_it| (on_it, GRAY)).or(fills.as_deref().map(|fills| (fills, GREEN)));
         let bait = bait.map(|b| b.1);
         let ages = if bait.is_some() { bait.as_slice() } else { holder.ages(item) };
-        let letters = item.name().len().max(on_it.map_or(0, str::len));
+        let letters = item.name().len().max(second.map_or(0, |s| s.0.len()));
         let width = (letters as f32 * LETTER).max(ages_width(ages));
-        let top = if on_it.is_some() { 32.0 } else { 19.0 };
+        let top = if second.is_some() { 32.0 } else { 19.0 };
         let size = Vec2::new(width + 12.0, top + 1.0 + ages.len() as f32 * AGE);
         let at = tip(ui, layout, open.cursor, size);
         ui.text(at.x + 6.0, at.y + 6.0, item.name(), WHITE);
-        if let Some(on_it) = on_it {
-            ui.text(at.x + 6.0, at.y + 19.0, on_it, GRAY);
+        if let Some((text, color)) = second {
+            ui.text(at.x + 6.0, at.y + 19.0, text, color);
         }
         paint_ages(ui, at + Vec2::new(6.0, top), ages);
     } else if let Some(spot) = pointed_at {
@@ -866,6 +874,12 @@ mod tests {
             let bottom = layout.slot(ALL_SLOTS - 1).y + SLOT + CLOTHES_EDGE;
             assert!(bottom <= layout.size.y - VITALS.y && layout.slot(OFF_HAND).x >= VITALS.x, "{size:?}");
         }
+    }
+
+    #[test]
+    fn only_food_says_how_much_it_fills() {
+        assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("+14% food"));
+        assert_eq!(fills(Item::Stick), None);
     }
 
     #[test]
