@@ -1,4 +1,4 @@
-//! The other players: what they look like, doing what they do.
+//! The other players: what they look like, doing what they do. And the player, as they see themselves in bed.
 
 use crate::figure::{self, Limb};
 use crate::hand::{self, GRIP, SPEAR_GRIP, TORCH_SCALE};
@@ -6,7 +6,7 @@ use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, torch_boxes};
 use crate::models::Model;
 use crate::{bow, fishing, spear, thermal};
-use glam::{Mat3, Quat, Vec3, Vec4};
+use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use taiga_sim::shape::TORCH_TIP;
 use taiga_sim::{Item, LIT_TORCH, Sim, Someone, TICK, TORCH};
@@ -72,12 +72,7 @@ impl Pose {
     /// `t` (0 to 1) of the way from the last tick to this one.
     fn of(sim: &Sim, who: &Someone, t: f32) -> Self {
         if let Some(sleep) = who.sleep {
-            // On their back, with the head on the pillow.
-            let way = sleep.way.as_vec3();
-            let head = sleep.head.as_vec3() + Vec3::new(0.5, LIES, 0.5);
-            let turn = Mat3::from_cols(way.cross(Vec3::Y), way, Vec3::Y);
-            let (arms, inwards, legs) = ([0.0; 2], [0.0; 2], [0.0; 2]);
-            return Self { pos: head - way * FACE, turn, looks: 0.0, arms, inwards, legs, crouched: 0.0 };
+            return Self::in_bed(sleep.head, sleep.way);
         }
         let (player, hands) = (who.player, who.hands);
         let speed = (player.pos - player.previous_pos).with_y(0.0).length() / TICK;
@@ -117,6 +112,15 @@ impl Pose {
         // It's the way that legs go, even when looking straight up.
         let turn = Mat3::from_rotation_y(PI - player.facing(t));
         Self { pos, turn, looks, arms, inwards, legs, crouched: player.crouched }
+    }
+
+    /// On their back in the bed with this head, which is that way from its foot, with their own on the pillow.
+    fn in_bed(head: IVec3, way: IVec3) -> Self {
+        let way = way.as_vec3();
+        let head = head.as_vec3() + Vec3::new(0.5, LIES, 0.5);
+        let turn = Mat3::from_cols(way.cross(Vec3::Y), way, Vec3::Y);
+        let (arms, inwards, legs) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+        Self { pos: head - way * FACE, turn, looks: 0.0, arms, inwards, legs, crouched: 0.0 }
     }
 
     /// Where a point of a limb is in the world.
@@ -187,22 +191,30 @@ fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
     sim.others().filter(|p| !p.is_dead && !p.player.is_spectating())
 }
 
-/// All of them, `t` (0 to 1) of the way from the last tick to this one.
+/// All of them, and the player if they're in bed, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for who in seen(sim).filter(|p| p.player.pos.distance(eye) < SEEN) {
-        paint_one(&mut out, sim, lights, &who, t);
+        paint_one(&mut out, sim, lights, &who, false, t);
+    }
+    if let Some(me) = sim.someone(sim.id).filter(|me| me.sleep.is_some() && !me.is_dead) {
+        paint_one(&mut out, sim, lights, &me, true, t);
     }
     out
 }
 
-fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, t: f32) {
+/// `is_me` is whether it's the player, who's looking out of their own head.
+fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, is_me: bool, t: f32) {
     let pose = Pose::of(sim, who, t);
     let middle = pose.pos + pose.turn * Vec3::Y * HIPS;
     let shade = if sim.world.sees_sky(middle.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(middle) };
     let start = out.len();
-    figure::paint(out, who.inventory, lit, |limb, p| pose.place(limb, p));
+    if is_me {
+        figure::paint_body(out, who.inventory, lit, |limb, p| pose.place(limb, p));
+    } else {
+        figure::paint(out, who.inventory, lit, |limb, p| pose.place(limb, p));
+    }
     // They're closed in sleep.
     if who.sleep.is_none() {
         // Just in front of the face, or they'd flicker.
@@ -293,6 +305,30 @@ pub fn lines(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::light::Level;
+    use taiga_sim::{CLOTHES, FUR_CLOTHES, Inventory, sleep_eye};
+
+    #[test]
+    fn ones_own_body_in_bed_is_below_the_eye_and_toward_the_foot() {
+        let head = IVec3::new(3, 70, -5);
+        let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
+        for way in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+            for set in [None, Some(CLOTHES), Some(FUR_CLOTHES)] {
+                let mut inventory = Inventory::default();
+                for item in set.into_iter().flatten() {
+                    inventory.add(item, 1);
+                    inventory.send_across(0);
+                }
+                let (pose, mut out) = (Pose::in_bed(head, way), Vec::new());
+                figure::paint_body(&mut out, &inventory, lit, |limb, p| pose.place(limb, p));
+                assert!(!out.is_empty());
+                for vertex in out {
+                    let from_eye = Vec3::from(vertex.pos) - sleep_eye(head);
+                    assert!(from_eye.y < 0.0 && from_eye.dot(way.as_vec3()) < -0.1, "{way} {set:?}: {from_eye}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn food_is_at_the_mouth_of_someone_who_eats() {

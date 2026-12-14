@@ -33,6 +33,22 @@ pub fn faces(inventory: &Inventory) -> Vec<Vertex> {
 
 /// The same from the feet up, with its limbs where `place` says.
 pub fn paint(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Limb, Vec3) -> Vec3) {
+    paint_body(out, inventory, lit, &place);
+    paint_head(out, inventory, lit, |p| place(Limb::Head, p));
+}
+
+/// What the piece that's worn there is made of, if there's one: hat, coat, trousers or boots.
+fn worn(inventory: &Inventory, i: usize) -> Option<u8> {
+    match () {
+        _ if inventory.wears(FUR_CLOTHES[i]) => Some(WARM_FUR),
+        _ if inventory.wears(CLOTHES[i]) => Some(TANNED),
+        _ if inventory.wears(LINEN_CLOTHES[i]) => Some(LINEN),
+        _ => None,
+    }
+}
+
+/// All but the head.
+pub fn paint_body(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Limb, Vec3) -> Vec3) {
     let (mitten, cuff, dark) = (FUR[0], FUR[3], FUR[4]);
     let mut add = |limb: Limb, min: [f32; 3], max: [f32; 3], layer: u8| {
         // So that pieces of the same leather, fur or linen can be told apart.
@@ -44,25 +60,18 @@ pub fn paint(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl
         add(limbs[0], [from, bottom, back], [to, top, front], layer);
         add(limbs[1], [-to, bottom, back], [-from, top, front], layer);
     };
-    // What the piece that's worn there is made of, if there's one: hat, coat, trousers or boots.
-    let worn = |i: usize| match () {
-        _ if inventory.wears(FUR_CLOTHES[i]) => Some(WARM_FUR),
-        _ if inventory.wears(CLOTHES[i]) => Some(TANNED),
-        _ if inventory.wears(LINEN_CLOTHES[i]) => Some(LINEN),
-        _ => None,
-    };
 
-    let boots = worn(3);
+    let boots = worn(inventory, 3);
     if let Some(boots) = boots {
         pair(LEGS, [0.005, 0.265], [0.0, 0.34], [-0.14, 0.15], boots);
         pair(LEGS, [0.01, 0.26], [0.0, 0.12], [0.15, 0.25], boots);
     } else {
         pair(LEGS, [0.02, 0.24], [0.0, 0.1], [-0.12, 0.2], dark);
     }
-    let trousers = worn(2).unwrap_or(CLOTH);
+    let trousers = worn(inventory, 2).unwrap_or(CLOTH);
     pair(LEGS, [0.015, 0.245], [if boots.is_some() { 0.34 } else { 0.1 }, 0.76], [-0.12, 0.12], trousers);
 
-    let coat = worn(1);
+    let coat = worn(inventory, 1);
     let (sleeve, wide) = coat.map_or((CLOTH, 0.0), |coat| (coat, 0.03));
     pair(ARMS, [0.3 + wide, 0.46 + wide], [0.7, 0.8], [-0.08, 0.08], mitten);
     pair(ARMS, [0.29 + wide, 0.47 + wide], [0.8, 0.85], [-0.1, 0.1], cuff);
@@ -79,19 +88,24 @@ pub fn paint(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl
     } else {
         add(Limb::Body, [-0.28, 0.76, -0.14], [0.28, 1.35, 0.14], CLOTH);
     }
+}
+
+fn paint_head(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let (cuff, dark) = (FUR[3], FUR[4]);
+    let mut add = |min: [f32; 3], max: [f32; 3], layer| add_box(out, min.into(), max.into(), layer, lit, &place);
     // Hair, down the back.
-    add(Limb::Head, [-0.2, 1.42, -0.23], [0.2, 1.65, -0.2], dark);
-    let hat = worn(0);
-    add(Limb::Head, [-0.2, 1.38, -0.2], [0.2, if hat.is_some() { 1.66 } else { 1.7 }, 0.2], FACE);
+    add([-0.2, 1.42, -0.23], [0.2, 1.65, -0.2], dark);
+    let hat = worn(inventory, 0);
+    add([-0.2, 1.38, -0.2], [0.2, if hat.is_some() { 1.66 } else { 1.7 }, 0.2], FACE);
     if let Some(hat) = hat {
-        add(Limb::Head, [-0.24, 1.66, -0.24], [0.24, 1.72, 0.24], cuff);
-        add(Limb::Head, [-0.24, 1.72, -0.24], [0.24, 1.88, 0.24], hat);
+        add([-0.24, 1.66, -0.24], [0.24, 1.72, 0.24], cuff);
+        add([-0.24, 1.72, -0.24], [0.24, 1.88, 0.24], hat);
         // Over the ears.
-        add(Limb::Head, [0.2, 1.44, -0.12], [0.24, 1.66, 0.1], hat);
-        add(Limb::Head, [-0.24, 1.44, -0.12], [-0.2, 1.66, 0.1], hat);
+        add([0.2, 1.44, -0.12], [0.24, 1.66, 0.1], hat);
+        add([-0.24, 1.44, -0.12], [-0.2, 1.66, 0.1], hat);
     } else {
-        add(Limb::Head, [-0.21, 1.65, -0.24], [0.21, 1.7, -0.2], dark);
-        add(Limb::Head, [-0.21, 1.7, -0.24], [0.21, 1.79, 0.21], dark);
+        add([-0.21, 1.65, -0.24], [0.21, 1.7, -0.2], dark);
+        add([-0.21, 1.7, -0.24], [0.21, 1.79, 0.21], dark);
     }
 }
 

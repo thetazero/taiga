@@ -129,7 +129,7 @@ pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};
 pub use sleds::Sled;
-pub use sleep::Sleep;
+pub use sleep::{Sleep, sleep_eye};
 pub use sound::{Material, Noise, Sound};
 pub use store::Store;
 pub use structure::{Creak, FallingBlock};
