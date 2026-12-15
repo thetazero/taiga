@@ -1,6 +1,7 @@
 //! The taiga: forest, bogs, lakes, rivers, and mountains with snow on top.
 //! A chunk depends only on the seed and its position.
 
+use crate::boulders;
 use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::latitude;
@@ -82,9 +83,38 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// The y of the highest ground block in a column.
+/// The y of the highest ground block in a column, or of the boulder that lies there.
 pub fn ground(seed: u32, x: i32, z: i32) -> i32 {
+    boulders::at(seed, x, z).map_or_else(|| bare_ground(seed, x, z), |[_, high]| high)
+}
+
+/// The lowest and highest y of the boulder in a column, if there's one.
+pub fn boulder_at(seed: u32, x: i32, z: i32) -> Option<[i32; 2]> {
+    boulders::at(seed, x, z)
+}
+
+/// As `ground`, without boulders.
+pub(crate) fn bare_ground(seed: u32, x: i32, z: i32) -> i32 {
     column(seed, x, z).height as i32 + salt(seed, x, z)
+}
+
+/// The y of the ground that a boulder would lie on, if there's room for one of this size: where it's dry and rather flat,
+/// and not in a bog, where it would sink.
+pub(crate) fn boulder_lies(seed: u32, x: i32, z: i32, size: f32) -> Option<i32> {
+    let middle = column(seed, x, z);
+    let base = middle.height as i32;
+    if middle.away < size + 4.0 {
+        return None;
+    }
+    let side = size.ceil() as i32;
+    let uneven = (size * 0.4) as i32;
+    let mut around = [-side, 0, side].into_iter().flat_map(|dx| [-side, 0, side].map(|dz| (x + dx, z + dz)));
+    let fits = |(x, z): (i32, i32)| {
+        let Column { height, level, open, .. } = column(seed, x, z);
+        let y = height as i32;
+        y - level >= 2 && (y - base).abs() <= uneven.max(1) && open.is_none() && salt(seed, x, z) == 0
+    };
+    (around.all(fits) && bare_surface(seed, x, z, base).top != Block::BogMoss).then_some(base)
 }
 
 /// The y of the highest block of the water in a column, or close by. Where the ground is as high, it's dry.
@@ -449,6 +479,14 @@ fn earth(seed: u32, x: i32, z: i32, lies: &Lies, forest: f32, patch: f32, blend:
 
 /// What's in the ground of a column that's this high.
 fn surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
+    if boulders::at(seed, x, z).is_some() {
+        return Ground::new(Block::Stone, Block::Stone);
+    }
+    bare_surface(seed, x, z, y)
+}
+
+/// The same without boulders.
+fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
     let (x, z) = (wrap(x), wrap(z));
     if salt(seed, x, z) > 0 {
         return Ground::new(Block::RockSalt, Block::RockSalt);
@@ -615,9 +653,13 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
     let mut tops = Vec::with_capacity((SIZE * SIZE) as usize);
     for x in 0..SIZE {
         for z in 0..SIZE {
-            let top = ground(seed, ox + x, oz + z);
-            tops.push(top);
-            let ground = surface(seed, ox + x, oz + z, top);
+            let top = bare_ground(seed, ox + x, oz + z);
+            let boulder = boulders::at(seed, ox + x, oz + z);
+            tops.push(boulder.map_or(top, |[_, high]| high));
+            let ground = bare_surface(seed, ox + x, oz + z, top);
+            // Nothing grows right under one.
+            let buried = boulder.is_some_and(|[low, _]| low == top + 1);
+            let ground = if buried { Ground { top: ground.under, ..ground } } else { ground };
             let bridge = under_bridge(seed, ox + x, oz + z);
             // Dirt wouldn't hold.
             let ground = if bridge.is_some() { Ground::new(ground.top, Block::Stone) } else { ground };
@@ -637,6 +679,9 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             chunk.set_level(x, z, level);
             for y in top + 1..=level {
                 chunk.set(x, y, z, Block::Water);
+            }
+            if let Some([low, high]) = boulder {
+                (low..=high).for_each(|y| chunk.set(x, y, z, Block::Stone));
             }
         }
     }
@@ -900,7 +945,7 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
         return None;
     }
     let y = ground(seed, x, z);
-    if (y - WATER_LEVEL) as f32 + lift(seed, x, z) > TREE_LINE - 5.0 {
+    if (y - WATER_LEVEL) as f32 + lift(seed, x, z) > TREE_LINE - 5.0 || boulders::at(seed, x, z).is_some() {
         return None;
     }
     let forest = forest(seed, x, z, y);

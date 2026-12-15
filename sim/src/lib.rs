@@ -13,6 +13,7 @@ mod birds;
 pub mod block;
 pub mod boats;
 mod body;
+mod boulders;
 mod bow;
 pub mod burrows;
 mod by_chunk;
