@@ -46,6 +46,7 @@ jobs:
           exit $code
       - name: Test with the seam of the world where everyone starts
         # Everything has to work across it: see `sim/src/torus.rs`.
+        if: ${{ !cancelled() }}
         run: TAIGA_SEAM=1 timeout 400 cargo test --workspace --locked --no-fail-fast
       - name: The server runs in its container
         run: server/container.sh target/debug/taiga-server taiga-server

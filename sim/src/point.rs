@@ -170,8 +170,8 @@ macro_rules! point {
             /// Part of the way to another.
             pub fn lerp(self, to: impl Into<Self>, share: f32) -> Self {
                 // Exactly there in the end.
-                let there = self + (to.into() - self);
-                self.raw().lerp(there.raw(), share).into()
+                let there = self.raw() + (to.into() - self);
+                self.raw().lerp(there, share).into()
             }
 
             /// The coordinates it would have if the world didn't end between it and another.
