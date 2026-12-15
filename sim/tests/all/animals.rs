@@ -818,6 +818,19 @@ fn bears_go_for_who_comes_close() {
 }
 
 #[test]
+fn bears_only_stand_and_warn_until_they_starve() {
+    for (food, stays) in [(0.6, true), (0.1, false)] {
+        let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+        add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
+        sim.animals.all[0].food = food;
+        let from = sim.animals.all[0].pos;
+        wait(&mut sim, 20);
+        let moved = sim.animals.all[0].pos.distance(from);
+        assert_eq!(moved < 0.5, stays, "{food}: {moved}");
+    }
+}
+
+#[test]
 fn walls_and_fire_keep_bears_off() {
     for fire in [false, true] {
         let (mut sim, feet) = flat(DAYTIME, Block::Stone);
