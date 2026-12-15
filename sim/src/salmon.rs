@@ -80,7 +80,7 @@ fn at_grounds(land: &Land, p: Vec2) -> bool {
     let seed = land.seed;
     rivers::with_stretches(seed, lakes::basin(seed, p.x, p.y).id, |all| {
         let from = river_at(all, p).map(|i| all[i].from);
-        from.is_some_and(|from| place_hash01(seed ^ 0x5A16, from.x as i32, from.y as i32) < GROUNDS)
+        from.is_some_and(|from| place_hash01(seed ^ 0x5A16, from.x.floor() as i32, from.y.floor() as i32) < GROUNDS)
     })
 }
 

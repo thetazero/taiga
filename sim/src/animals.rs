@@ -526,7 +526,7 @@ impl Animal {
         let Self { kind, tag, asleep, hibernating, in_nest, life, leap, home, carries, .. } = *self;
         let fine = |v: f32| (v * STEPS).round() as i32;
         let time = |v: f32| (v * TIME_STEPS).round() as i32;
-        let [p, before, v] = [self.pos, self.previous_pos, self.velocity.into()].map(|v| v.raw().to_array().map(fine));
+        let [p, before, v] = [self.pos.raw(), self.previous_pos.raw(), self.velocity].map(|v| v.to_array().map(fine));
         let home_at = home.unwrap_or_default().to_array();
         let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some()];
         let is = is.iter().enumerate().map(|(i, is)| i32::from(*is) << i).sum();

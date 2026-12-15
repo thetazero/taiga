@@ -44,8 +44,8 @@ impl From<f64> for Along {
             return Self(v);
         }
         let settled = v - ((v - start) / LAP).floor() * LAP;
-        // It may be so little before the start that it's rounded to the end.
-        Self(if settled < start + LAP { settled } else { start })
+        // It may be so little before the start that it's rounded to the end. What isn't a number stays that, for who checks.
+        Self(if settled >= start + LAP { start } else { settled })
     }
 }
 
@@ -367,13 +367,13 @@ mod tests {
 
     #[test]
     fn it_has_one_set_of_coordinates() {
-        let around = AROUND as f32;
-        let (start, end) = (start() as f32, start() as f32 + around);
-        for v in [start, start - 0.5, start - 1e-9, end, end - 0.5, 5.0, 5.0 - 2.0 * around] {
-            let at = Along::from(v).raw();
-            assert!((start..end).contains(&at) && Along::from(at + around).raw() == at, "{v} is at {at}");
+        let (start, end) = (f64::from(start()), f64::from(start()) + LAP);
+        for v in [start, start - 0.5, start - 1e-9, start - 1e-13, end, end - 0.5, 5.0, 5.0 - 2.0 * LAP] {
+            let at = Along::from(v).0;
+            assert!((start..end).contains(&at) && (Along::from(at + LAP).0 - at).abs() < 1e-9, "{v} is at {at}");
         }
-        assert_eq!((Along::from(end - 0.5) + 1.0).raw(), start + 0.5);
+        assert_eq!((Along::from(end - 0.5) + 1.0).0, start + 0.5);
+        assert!([f64::NAN, f64::INFINITY].iter().all(|&v| !Along::from(v).raw().is_finite()));
     }
 
     #[test]
