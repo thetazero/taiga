@@ -3,9 +3,9 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::{Block, DAY, Input, Item, Player, Point, Sim};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
-/// The walls of a small house, and a lot more than that.
-const WALLS: u32 = 45;
-const LOTS: u32 = 200;
+/// A third of the walls of a small house, and a lot more than that.
+const WALLS: u32 = 14;
+const LOTS: u32 = 60;
 
 /// On flat, open ground, with this many logs.
 fn flat(logs: u32, snow: Option<Block>) -> Sim {
@@ -46,14 +46,14 @@ fn everything_weighs_something() {
         assert!(item.weight() > 0.0, "{item:?}");
     }
     let of = |block| Item::Block(block).weight();
-    assert!(of(Block::Stone) > of(Block::SpruceLog) && of(Block::SpruceLog) > of(Block::Planks));
+    assert!(of(Block::Stone) > of(Block::Planks) && of(Block::SpruceLog) > of(Block::Planks));
     assert!((of(Block::PackedSnow) - 8.0 * of(Block::Snow1)).abs() < 0.001);
 }
 
 #[test]
 fn the_more_the_slower_but_never_stuck() {
     let [none, few, walls, lots, crazy] =
-        [0, 8, WALLS, LOTS, 2000].map(|logs| walk(&mut flat(logs, None), Vec2::Y, 3.0));
+        [0, 2, WALLS, LOTS, 600].map(|logs| walk(&mut flat(logs, None), Vec2::Y, 3.0));
     assert!((none - few).abs() < 0.01, "a few make no difference");
     assert!(walls > 0.5 * none && walls < 0.8 * none, "{walls} of {none}");
     assert!(lots < 0.3 * none, "{lots} of {none}");
@@ -110,7 +110,7 @@ fn falls_through_ice_that_carries_them_without_it() {
     let thin = (0..200).map(|i| 6.0 + f64::from(i) * 0.03);
     let thin = thin.into_iter().find(|&day| on_day(day).world.at(p) == Some(Block::Ice)).expect("ice");
     assert!(!falls_in(thin, 0));
-    assert!(!falls_in(thin, 8));
+    assert!(!falls_in(thin, 2));
     assert!(falls_in(thin, LOTS));
     assert!(!falls_in(15.0, LOTS), "it's thick");
 }

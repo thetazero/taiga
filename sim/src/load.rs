@@ -2,7 +2,7 @@
 //! can be carried, but it's harder the more it is.
 
 use crate::structure::LAYER;
-use crate::{Block, Cure, Inventory, Item, Sim};
+use crate::{Block, Cure, Inventory, Item, RECIPES, Sim};
 
 /// What's carried without noticing. The weight of planks is 1.
 const LIGHT: f32 = 12.0;
@@ -16,53 +16,37 @@ const HUNGER: f32 = 40.0;
 const SINKS: f32 = 20.0;
 const DEEPEST: u8 = 4;
 const INGOT: f32 = 0.2;
+/// What wood and stone are cut up into, rather than put together from. They have weights of their own, which everything
+/// that's made of them adds up from.
+const MATERIALS: [Item; 3] = [Item::Block(Block::Planks), Item::Stick, Item::Rock];
 
 impl Item {
-    /// The weight of one.
+    /// The weight of one: that of its parts, if it has any.
     pub fn weight(self) -> f32 {
+        if let Some(weight) = self.parts_weigh() {
+            return weight;
+        }
         match self {
-            // Both halves.
-            Item::Block(block @ (Block::Door | Block::Bed)) => 2.0 * block.weight(),
-            Item::Block(Block::Campfire) => 4.0 * Item::Rock.weight() + 3.0 * Item::Stick.weight(),
-            Item::Block(block) if block.torch().is_some() => 0.1,
-            Item::Block(block) => match (block.weight(), block.snow()) {
+            // However it's put.
+            Item::Block(block) if block.as_carried() != block => Item::Block(block.as_carried()).weight(),
+            // Firing it changes nothing.
+            Item::Block(Block::Pot) => Item::UnfiredPot.weight(),
+            Item::Block(block) => match (block.own_weight(), block.snow()) {
                 (_, Some((layers, _))) => f32::from(layers) * LAYER,
                 // Small plants and the like.
                 (0.0, None) => 0.05,
                 (weight, None) => weight,
             },
             Item::Rock => 0.3,
-            Item::Hatchet | Item::Shovel | Item::Hoe => 0.7,
-            Item::Pick => 1.3,
-            Item::Spear => 0.5,
-            // As a nugget makes an ingot. Metal tools are no heavier than those of stone.
+            // As a nugget makes an ingot.
             Item::Nugget(_) | Item::Ingot(_) => INGOT,
-            Item::Tool(tool, _) => tool.ingots() as f32 * INGOT + tool.sticks() as f32 * Item::Stick.weight(),
-            Item::FishingRod | Item::Bow => 0.15,
-            Item::Sled => 5.0,
-            Item::Keel | Item::Seat => 0.5,
-            Item::Ribs => 0.2,
-            Item::HidePanel => 0.05,
-            Item::WoodPanel => 1.0,
             Item::Hide | Item::Fur | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
             Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Dough | Item::Honey | Item::Cheese => 0.05,
-            Item::UnfiredPot => 0.3,
-            Item::Bucket => 2.0 * INGOT,
             Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,
-            // As much as the leather or fur that it's made of.
-            Item::FurHat | Item::FurBoots => 0.1,
-            Item::FurTrousers => 0.2,
-            Item::FurCoat => 0.3,
-            Item::LeatherHat | Item::LeatherBoots => 0.05,
-            Item::LeatherTrousers => 0.1,
-            Item::LeatherCoat => 0.15,
-            Item::LinenHat | Item::LinenShoes | Item::Linen => 0.02,
-            Item::LinenTrousers => 0.04,
-            Item::LinenShirt => 0.06,
             Item::Cabbage | Item::Sauerkraut => 0.1,
             Item::Turnip | Item::RoastTurnip => 0.05,
-            Item::Stick | Item::Arrow | Item::Charcoal => 0.05,
+            Item::Stick | Item::Charcoal => 0.05,
             Item::Berries(_) | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
             Item::Flour => 0.02,
             Item::Egg | Item::RoastEgg => 0.02,
@@ -76,7 +60,16 @@ impl Item {
             | Item::DriedGrain
             | Item::Fiber
             | Item::BirchBark => 0.01,
+            // `parts_weigh` knows the rest.
+            _ => unreachable!("{self:?} isn't made of anything, and has no weight"),
         }
+    }
+
+    /// The weight of what it's made of, if it's put together from other things.
+    fn parts_weigh(self) -> Option<f32> {
+        let recipe = RECIPES.iter().find(|r| r.makes.0 == self && !MATERIALS.contains(&self))?;
+        let parts: f32 = recipe.needs.iter().map(|(need, n)| need.items()[0].weight() * *n as f32).sum();
+        Some(parts / recipe.makes.1 as f32)
     }
 }
 
@@ -133,4 +126,49 @@ pub(crate) fn effort(load: f32) -> f32 {
 /// How many more layers of snow a load makes the player sink into.
 pub(crate) fn sinks(load: f32) -> u8 {
     ((load / SINKS) as u8).min(DEEPEST)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_made_weighs_what_its_parts_do() {
+        for recipe in RECIPES.iter().filter(|r| !MATERIALS.contains(&r.makes.0)) {
+            let (item, count) = recipe.makes;
+            for i in 0..recipe.needs.iter().map(|(need, _)| need.items().len()).max().unwrap() {
+                let part = |need: &crate::Need| need.items()[i.min(need.items().len() - 1)].weight();
+                let parts: f32 = recipe.needs.iter().map(|(need, n)| part(need) * *n as f32).sum();
+                assert!((item.weight() * count as f32 - parts).abs() < 0.001, "{item:?}");
+            }
+        }
+        // 4 planks, 6 sticks and 6 fiber.
+        assert!((Item::Sled.weight() - 4.36).abs() < 0.001);
+    }
+
+    #[test]
+    fn logs_weigh_what_their_planks_do() {
+        let planks = Item::Block(Block::Planks);
+        for recipe in RECIPES.iter().filter(|r| r.makes.0 == planks) {
+            for log in recipe.needs[0].0.items() {
+                assert_eq!(log.weight(), planks.weight() * recipe.makes.1 as f32, "{log:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn everything_has_a_weight() {
+        for item in Item::all().filter(|&i| i != Item::Block(Block::Air)) {
+            assert!(item.weight() > 0.0, "{item:?}");
+        }
+    }
+
+    #[test]
+    fn it_weighs_the_same_put_down() {
+        let parts = |block: Block| if block.is_door() || block.bed().is_some() { 2.0 } else { 1.0 };
+        for &block in Block::ALL.iter().filter(|b| b.bearing().is_some() && b.snow().is_none()) {
+            let item = Item::Block(block.as_carried());
+            assert!((block.weight() * parts(block) - item.weight()).abs() < 0.001, "{block:?}");
+        }
+    }
 }

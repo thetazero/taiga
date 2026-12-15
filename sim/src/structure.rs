@@ -70,10 +70,41 @@ impl Block {
     }
 
     fn find_bearing(self) -> Option<(f32, f32)> {
+        self.stands().then(|| {
+            let Some(strength) = self.made_strength() else { return self.own_bearing() };
+            // Each half of those.
+            let blocks = if self.is_door() || self.bed().is_some() { 2.0 } else { 1.0 };
+            (Item::Block(self).weight() / blocks, strength)
+        })
+    }
+
+    fn stands(self) -> bool {
+        (self.is_solid() && self != Block::Mound) || self.is_open_door() || self == Block::OpenGate
+    }
+
+    /// The strength of what's made of other things, and weighs what those do.
+    fn made_strength(self) -> Option<f32> {
         use Block::*;
-        let stands = (self.is_solid() && self != Mound) || self.is_open_door() || self == OpenGate;
-        // Stairs weigh and hold as much as the whole block.
-        stands.then(|| match if self.is_stairs() { self.whole() } else { self } {
+        Some(match self {
+            // As the whole block.
+            _ if self.is_stairs() => self.whole().own_bearing().1,
+            Slab | TopSlab => 15.0,
+            StoneSlab | StoneTopSlab => 68.0,
+            ClaySlab | ClayTopSlab => 27.0,
+            StoneWall => 45.0,
+            ClayWall => 18.0,
+            PackedSnow => 8.0,
+            Cast | Pot | Mill => 15.0,
+            Window | Crate | Chest | Bellows | Rack | OpenGate => 10.0,
+            _ if self.is_fence() || self.is_door() || self.bed().is_some() || self.is_beehive() => 10.0,
+            _ => return None,
+        })
+    }
+
+    /// The weight and strength of anything else.
+    fn own_bearing(self) -> (f32, f32) {
+        use Block::*;
+        match self {
             Stone | SmallSpring | Spring | LargeSpring => (2.6, 100.0),
             _ if self.is_ore() => (2.6, 100.0),
             StoneBricks => (2.6, 100.0),
@@ -81,30 +112,25 @@ impl Block {
             RockSalt => (2.2, 60.0),
             Gravel => (1.8, 5.0),
             Sand | SandyLichen => (1.6, 5.0),
-            Mud | Clay | Cast => (1.6, 15.0),
-            Pot => (0.3, 15.0),
+            Mud | Clay => (1.6, 15.0),
             Planks => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
-            PackedSnow => (8.0 * LAYER, 8.0),
-            Slab | TopSlab => (0.5, 15.0),
-            StoneSlab | StoneTopSlab => (1.3, 68.0),
-            ClaySlab | ClayTopSlab => (0.9, 27.0),
-            StoneWall => (0.9, 45.0),
-            ClayWall => (0.6, 18.0),
             _ if self.is_any_ice() => (0.9 * f32::from(self.ice_layers().unwrap_or(8)) / 8.0, 8.0),
             Lodge | Branches => (0.6, 22.0),
             Stump => (0.4, 15.0),
-            // What its stones are chipped out of weighs twice as much.
-            Mill => (2.6, 15.0),
-            _ if self.is_thin_log() => (0.4, 15.0),
-            _ if self.is_log() => (1.2, 40.0),
+            // As much as the planks that they're cut up into.
+            _ if self.is_thin_log() => (2.0, 75.0),
+            _ if self.is_log() => (4.0, 133.0),
             _ if self.is_leaves() => (0.05, 2.7),
-            _ if self.is_fence() || self == OpenGate || self == Rack => (0.3, 10.0),
-            Window | Glass | Crate | Chest | Bellows => (0.5, 10.0),
-            _ if self.is_door() || self.bed().is_some() || self.is_beehive() => (0.5, 10.0),
+            Glass => (0.5, 10.0),
             // Dirt, and what grows on it.
             _ => (1.6, 7.0),
-        })
+        }
+    }
+
+    /// The weight of a block that isn't made of other things. It's 0 for what doesn't have to be held.
+    pub(crate) fn own_weight(self) -> f32 {
+        if self.stands() { self.own_bearing().0 } else { 0.0 }
     }
 
     pub(crate) fn weight(self) -> f32 {

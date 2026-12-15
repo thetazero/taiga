@@ -440,11 +440,11 @@ fn they_lean_to_where_the_player_stands_but_dont_tip() {
     // The boat drifts a little as they land in it.
     let [left, middle, right] = [-0.4, 0.0, 0.4].map(|x| stand(&canoe, x, 0, false));
     assert!(left < -0.08 && middle.abs() < 0.04 && right > 0.08, "{left}, {middle} and {right}");
-    assert!(stand(&canoe, 0.4, 20, false) > right, "more with more weight");
+    assert!(stand(&canoe, 0.4, 6, false) > right, "more with more weight");
     // Heavily loaded, at the edge of the smallest ones, and on the same side as a crate.
-    stand(&[1; 3], 0.45, 20, false);
-    stand(&[1, 2, 1], 0.95, 20, false);
-    stand(&[1, 2, 2, 1], 0.95, 20, true);
+    stand(&[1; 3], 0.45, 6, false);
+    stand(&[1, 2, 1], 0.95, 6, false);
+    stand(&[1, 2, 2, 1], 0.95, 6, true);
 }
 
 #[test]
