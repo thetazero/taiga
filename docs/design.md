@@ -24,7 +24,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Heat:** really simulated, block by block. Shelter, fires, clothes and forges all follow from it.
 - **Water:** really flows, from springs to rivers to lakes, and freezes by temperature.
 - **Snow:** piles up, drifts, insulates, and weighs on what you build.
-- **Structure:** everything has weight and strength, and what's overloaded falls. Same rule for buildings, mines and land. Whoever and whatever stands on something weighs on it, ice too, and jumping adds nothing.
+- **Structure:** everything has weight and strength, and what's overloaded falls. Same rule for buildings, mines and land.
 - **Hauling:** everything has weight, so moving a lot takes sleds, boats and, later, rails.
 - **Boats:** you design and build your own, and their shape and weight decide how they handle.
 - **Animals:** real populations that eat, breed, hunt and starve, whether you're there or not.
