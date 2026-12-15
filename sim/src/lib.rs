@@ -360,8 +360,24 @@ impl Sim {
         self.pass();
     }
 
+    /// With `TAIGA_LAPS` set, the player goes a whole lap around the world every few ticks. Nothing may come of that, so tests
+    /// run this way too, to find what only works from one way around. See `torus`.
+    #[cfg(debug_assertions)]
+    fn go_around(&mut self) {
+        use std::sync::LazyLock;
+        static GOES: LazyLock<bool> = LazyLock::new(|| std::env::var_os("TAIGA_LAPS").is_some());
+        if *GOES && self.ticks % 7 == 3 {
+            let lap = torus::AROUND as f32;
+            let by = glam::Vec3::new(lap, 0.0, lap) * if self.player.pos.x > lap / 2.0 { -1.0 } else { 1.0 };
+            self.player.pos += by;
+            self.player.previous_pos += by;
+        }
+    }
+
     /// Advance by one `TICK`, in which everyone does what's in their `steps`.
     pub(crate) fn pass(&mut self) {
+        #[cfg(debug_assertions)]
+        self.go_around();
         self.noises.clear();
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
