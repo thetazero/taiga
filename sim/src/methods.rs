@@ -149,6 +149,12 @@ mod tests {
     }
 
     #[test]
+    fn steel_takes_only_iron_ingots() {
+        let [steel] = of(Item::Ingot(Metal::Steel))[..] else { panic!("one way") };
+        assert_eq!((steel.way, &steel.needs[..]), (Way::Cast, &[(Need::One(Item::Ingot(Metal::Iron)), 1)][..]));
+    }
+
+    #[test]
     fn any_log_makes_charcoal() {
         let makes: Vec<_> = of(Item::Charcoal).iter().map(|m| (m.needs[0].0.name(), m.makes().1)).collect();
         assert_eq!(makes, [("any thick log", 2), ("any thin log", 1)]);
