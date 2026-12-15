@@ -1,5 +1,6 @@
 //! The block textures, painted in code.
 
+use std::ops::Range;
 use std::sync::OnceLock;
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool, Vessel};
@@ -251,8 +252,8 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
     ([u & 31, v], u16::from_le_bytes([low, u >> 5]))
 }
 
-/// The boards of planks, the cracks in clay, and the veins in copper and iron ore run on from block to block, so those
-/// have a picture for each of this many blocks across and down, after which they repeat.
+/// The boards of planks and the cracks in clay run on from block to block, so those have a picture for each of this many
+/// blocks across and down, after which they repeat. So do copper and iron ore, for their lumps not to be the same in each.
 const RUN: i32 = 4;
 
 /// In order.
@@ -521,6 +522,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::StoneBricks => StoneBricks,
         Block::Glass => Glass,
         Block::Bellows => pick(Planks, Bellows, Planks),
+        _ if block.in_engine() => Steel,
         Block::Lodge => Lodge,
         Block::Branches => Branches,
         Block::Stump => Gnawed,
@@ -618,7 +620,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
     layer as u8
 }
 
-/// The texture of a block that is so many blocks across and down a wall or floor, if it runs on from block to block.
+/// The texture of a block that is so many blocks across and down a wall or floor, if it's not the same everywhere.
 pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
     let (first, rest) = match block {
         Block::Planks => (Planks, LAYERS.len() as i32),
@@ -689,6 +691,9 @@ pub const TURNING: u8 = BirchLeaves as u8;
 pub const FALLING: u8 = LarchLeaves as u8;
 /// The first of the two saplings that do so too.
 pub const SHEDDING: u8 = BirchSapling as u8;
+
+/// What engines are made of.
+pub const STEEL: u8 = Steel as u8;
 
 /// Of the eggs in a nest.
 pub const EGGSHELL: u8 = Eggshell as u8;
@@ -1021,6 +1026,15 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Block(Block::Windmill),
         ["  bccc  ", "  bWWW  ", "cccbWbbb", "cWcBBWWc", "cWWBBcWc", "bbbWbccc", "  WWWb  ", "  cccb  "],
     ),
+    (Item::Block(Block::SmallEngine), ["", "", "    -   ", "    +   ", " -++++- ", " +++-+-B", " 8f8-+- ", " ------ "]),
+    (
+        Item::Block(Block::MediumEngine),
+        ["  -     ", "  +     ", "-++++++-", "-++++--+", "-+++-++-", "-888-+BB", "-8F8--+-", "--------"],
+    ),
+    (
+        Item::Block(Block::LargeEngine),
+        [" --     ", " ++     ", "-+-++-+-", "++-++-++", "-+-++-+-", "8888-++-", "8FF8-+BB", "--------"],
+    ),
     (
         Item::Block(Block::Ladder),
         [" b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb "],
@@ -1175,19 +1189,6 @@ fn metal_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
     })
 }
 
-/// Where ore is in stone, and how far it is from the edge of its blotch, in pixels.
-fn in_ore(seed: u32, x: i32, y: i32) -> Option<f32> {
-    let depth = |i: i32| {
-        // One in each part of the picture, so that they're spread out.
-        let random = |salt: u32| hash01(seed + salt, i, 0);
-        let (cx, cy) = ((i % 3) as f32 * 5.0 + 1.5 + 3.0 * random(3), (i / 3) as f32 * 5.0 + 1.5 + 3.0 * random(4));
-        let radius = if random(5) < 0.25 { 0.0 } else { 1.0 + 1.2 * random(6) };
-        radius - (x as f32 - cx).hypot(y as f32 - cy)
-    };
-    let deepest = (0..9).map(depth).fold(f32::MIN, f32::max);
-    (deepest > 0.0).then_some(deepest)
-}
-
 /// Smooth noise, -1 to 1, with blotches this many pixels across, which repeats after `RUN` blocks.
 fn blotches(seed: u32, x: i32, y: i32, across: i32) -> f32 {
     let around = RUN * SIZE as i32 / across;
@@ -1196,6 +1197,67 @@ fn blotches(seed: u32, x: i32, y: i32, across: i32) -> f32 {
     let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let row = |dy| mix(corner(0, dy), corner(1, dy), along(x));
     2.0 * mix(row(0), row(1), along(y)) - 1.0
+}
+
+/// Lumps of ore, lit from above and the left: `h` is bright, `m` is in between, `d` is dark.
+const LUMPS: [&[&str]; 9] = [
+    &["  hhm ", "hhmmmm", "hmmmmd", "mmmmdd", " ddd  "],
+    &["   hhm", "  hmmm", "hhmmmd", "hmmmd ", "mmmd  ", " d    "],
+    &["hhhmm   ", "mmmmmmm ", " mmmmmmd", "   mddd "],
+    &["  hh ", "hhmmm", "mmmmd", " mmd ", "  d  "],
+    &["hhm  ", "mmmmm", " mmdd"],
+    &[" hm", "hmm", "mmd", "d  "],
+    &["hmm ", " mmd"],
+    &["hm", "md"],
+    &["mm ", " md"],
+];
+/// From which of those each picture takes one at a time: first a big one, then smaller ones where there's room.
+const LUMPS_SHOWN: [Range<usize>; 4] = [0..3, 3..6, 5..9, 7..9];
+
+/// The lumps in a block of ore, and where their upper left corners are. They're whole: none gets to the edge of the block,
+/// nor touches another.
+fn lumps(seed: u32) -> Vec<(usize, i32, i32)> {
+    let size = |lump: usize| (LUMPS[lump][0].len() as i32, LUMPS[lump].len() as i32);
+    let mut placed: Vec<(usize, i32, i32)> = Vec::new();
+    for (i, kinds) in (0..).zip(LUMPS_SHOWN) {
+        let random = |salt: i32, n: i32| (hash01(seed, i, salt) * n as f32) as i32;
+        let lump = kinds.start + random(0, kinds.len() as i32) as usize;
+        let (wide, high) = size(lump);
+        let is_free = |&(x, y): &(i32, i32)| {
+            placed.iter().all(|&(other, left, top)| {
+                let (w, h) = size(other);
+                x > left + w || left > x + wide || y > top + h || top > y + high
+            })
+        };
+        let last = SIZE as i32 - 1;
+        let spots = (0..20).map(|t| (1 + random(2 * t + 1, last - wide), 1 + random(2 * t + 2, last - high)));
+        placed.extend(spots.into_iter().find(is_free).map(|(x, y)| (lump, x, y)));
+    }
+    placed
+}
+
+/// Which of the lumps of a block of ore is at a pixel, and how it's lit there, as in `LUMPS`.
+fn lump_at(seed: u32, x: i32, y: i32) -> Option<(usize, u8)> {
+    lumps(seed).into_iter().enumerate().find_map(|(i, (lump, left, top))| {
+        let row = LUMPS[lump].get(usize::try_from(y - top).ok()?)?;
+        let letter = *row.as_bytes().get(usize::try_from(x - left).ok()?)?;
+        (letter != b' ').then_some((i, letter))
+    })
+}
+
+/// What lumps of an ore look like where they're bright, in between and dark. Some are of the second kind. They're dull, as
+/// ore is a part of the rock.
+fn ore_colors(ore: Layer) -> [[[u8; 3]; 3]; 2] {
+    match ore {
+        // Some of it has turned green.
+        CopperOre => {
+            [[[164, 130, 108], [144, 108, 86], [108, 86, 72]], [[124, 138, 122], [106, 124, 110], [84, 96, 86]]]
+        }
+        // Rusty, and dark where it hasn't rusted.
+        IronOre => [[[134, 94, 76], [112, 74, 60], [82, 60, 54]], [[100, 90, 88], [82, 72, 71], [66, 59, 60]]],
+        TitaniumOre => [[[240, 240, 246], [196, 196, 206], [92, 92, 104]]; 2],
+        _ => [[[200, 150, 250], [146, 86, 220], [72, 34, 124]]; 2],
+    }
 }
 
 fn sprite_color(letter: u8) -> Option<[u8; 3]> {
@@ -1258,6 +1320,9 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         // Wet clay.
         b'8' => [142, 98, 80],
         b'9' => [110, 74, 60],
+        // Steel.
+        b'+' => [122, 146, 178],
+        b'-' => [74, 92, 118],
         // Turnips, the leaves of cabbage, and linen.
         b'a' => [158, 74, 138],
         b'Y' => [122, 162, 92],
@@ -1889,43 +1954,16 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             };
             rough(if hash01(seed + 5, x, y) > 0.985 { [92, 92, 102] } else { color }, 0.1)
         }
-        CopperOre => {
-            let [r, g, b, _] = pixel(Stone, x % SIZE as i32, y % SIZE as i32);
-            // Thin, broken veins that slant, hardly brighter than the stone, and have turned green in places.
-            let slant = std::f32::consts::TAU * (2 * x + 3 * y) as f32 / (RUN * SIZE as i32) as f32;
-            let from_vein = (slant + 1.8 * blotches(seed + 3, x, y, 8)).sin().abs();
-            let thick = 0.3 + 0.4 * blotches(seed + 4, x, y, 4);
-            let color = if blotches(seed + 5, x, y, 8) > 0.25 { [104, 128, 112] } else { [150, 112, 90] };
-            let part = match thick - from_vein {
-                inside if inside > 0.12 => 0.85,
-                inside if inside > 0.0 => 0.45,
-                _ => 0.0,
-            };
-            let ore = rough(color, 0.1);
-            std::array::from_fn(|c| ([r, g, b][c] as f32 * (1.0 - part) + ore[c] as f32 * part) as u8)
-        }
-        IronOre => {
-            let [r, g, b, _] = pixel(Stone, x % SIZE as i32, y % SIZE as i32);
-            // Broken, wavy bands that lie nearly flat: dark ones, that have rusted in places.
-            let lying = std::f32::consts::TAU * (x + 5 * y) as f32 / (RUN * SIZE as i32) as f32;
-            let from_band = (lying + 1.6 * blotches(seed + 3, x, y, 8)).sin().abs();
-            let thick = 0.42 + 0.4 * blotches(seed + 4, x, y, 4);
-            let color = if blotches(seed + 5, x, y, 8) > -0.1 { [122, 70, 52] } else { [78, 64, 62] };
-            let part = match thick - from_band {
-                inside if inside > 0.12 => 0.85,
-                inside if inside > 0.0 => 0.45,
-                _ => 0.0,
-            };
-            let ore = rough(color, 0.1);
-            std::array::from_fn(|c| ([r, g, b][c] as f32 * (1.0 - part) + ore[c] as f32 * part) as u8)
-        }
-        TitaniumOre | MysteryOre => {
-            let [edge, inside] = match layer {
-                TitaniumOre => [[84, 84, 92], [226, 226, 232]],
-                _ => [[72, 34, 124], [170, 108, 240]],
-            };
-            match in_ore(seed, x, y) {
-                Some(deep) => rough(if deep < 0.6 { edge } else { inside }, 0.1),
+        CopperOre | IronOre | TitaniumOre | MysteryOre => {
+            let size = SIZE as i32;
+            let (block, x, y) = (y / size * RUN + x / size, x % size, y % size);
+            let lumps = seed + 101 * block as u32;
+            match lump_at(lumps, x, y) {
+                Some((lump, letter)) => {
+                    let kind = usize::from(hash01(lumps + 1, lump as i32, 0) < 0.3);
+                    let lit = b"hmd".iter().position(|&l| l == letter).unwrap();
+                    rough(ore_colors(layer)[kind][lit], 0.06)
+                }
                 None => {
                     let [r, g, b, _] = pixel(Stone, x, y);
                     [r, g, b]
@@ -2036,13 +2074,15 @@ mod tests {
     }
 
     #[test]
-    fn each_picture_of_ore_in_veins_shows_some() {
+    fn lumps_of_ore_are_whole_in_each_block() {
         let size = SIZE as i32;
         for (ore, i) in [CopperOre, IronOre].into_iter().flat_map(|ore| (0..RUN * RUN).map(move |i| (ore, i))) {
             let (left, top) = (i % RUN * size, i / RUN * size);
             let is_ore = |&(x, y): &(i32, i32)| pixel(ore, left + x, top + y) != pixel(Stone, x, y);
-            let shown = (0..size * size).map(|i| (i % size, i / size)).filter(is_ore).count();
-            assert!((20..200).contains(&shown), "{shown} pixels at {left}, {top}");
+            let shown: Vec<_> = (0..size * size).map(|i| (i % size, i / size)).filter(is_ore).collect();
+            assert!((25..100).contains(&shown.len()), "{} pixels at {left}, {top}", shown.len());
+            let is_inside = |n: i32| (1..size - 1).contains(&n);
+            assert!(shown.iter().all(|&(x, y)| is_inside(x) && is_inside(y)), "cut off at {left}, {top}");
         }
     }
 }

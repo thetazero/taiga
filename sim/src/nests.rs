@@ -78,7 +78,7 @@ impl Nest {
 impl Block {
     /// How many eggs are in it, if it's a nest.
     pub fn eggs(self) -> Option<u8> {
-        (self as u8).checked_sub(Block::Nest as u8).filter(|&eggs| eggs <= CLUTCH)
+        self.nth(Block::Nest, Block::Nest4)
     }
 
     pub fn is_nest(self) -> bool {
@@ -86,7 +86,7 @@ impl Block {
     }
 
     fn of_nest(eggs: u8) -> Self {
-        Self::ALL[usize::from(Block::Nest as u8 + eggs.min(CLUTCH))]
+        Block::Nest.plus(eggs.min(CLUTCH))
     }
 }
 

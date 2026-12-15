@@ -3,14 +3,17 @@ use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
-/// As many as a `u8` has values, so that looking one up is quick.
-pub(crate) type Table<T> = [T; 256];
+/// Something about each block, by its number. There's room for more of them.
+pub(crate) type Table<T> = [T; 512];
+
+// More blocks than that need a bigger one.
+const _: () = assert!(Block::ALL.len() <= size_of::<Table<u8>>());
 
 /// Defines `Block`, with a name for each: what the player and save files call it.
 macro_rules! blocks {
     ($($(#[$doc:meta])* $block:ident = $name:literal,)*) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
-        #[repr(u8)]
+        #[repr(u16)]
         pub enum Block {
             #[default]
             Air,
@@ -343,7 +346,13 @@ blocks! {
     LadderWest = "ladder on a wall to the west",
     /// In the ground, where `coal` says. What's dug out of it is the item.
     CoalSeam = "coal seam",
-    /// The same as the wooden ones.
+    /// The block of one that its axle is in, and is the item: see `engines`.
+    SmallEngine = "small steam engine",
+    MediumEngine = "medium steam engine",
+    LargeEngine = "large steam engine",
+    /// Any other block of one.
+    EnginePart = "part of a steam engine",
+    /// Laid as the wooden ones are.
     CopperRails = "copper rails",
     CopperRailsX = "copper rails along x",
     IronRails = "iron rails",
@@ -445,6 +454,29 @@ pub enum Turner {
     Axle,
     WaterWheel,
     Windmill,
+    /// It isn't a `Block::turner`, as the block doesn't know its axis.
+    Engine(EngineSize),
+}
+
+/// Of a steam engine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EngineSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl EngineSize {
+    pub const ALL: [Self; 3] = [EngineSize::Small, EngineSize::Medium, EngineSize::Large];
+
+    /// The one with the axle.
+    pub fn block(self) -> Block {
+        match self {
+            EngineSize::Small => Block::SmallEngine,
+            EngineSize::Medium => Block::MediumEngine,
+            EngineSize::Large => Block::LargeEngine,
+        }
+    }
 }
 
 /// A torch that's been put somewhere.
@@ -596,6 +628,16 @@ impl Block {
         std::array::from_fn(|i| about(Self::ALL.get(i).copied().unwrap_or_default()))
     }
 
+    /// How many after `first` it is, if it's from there to `last`, in the order they're defined in.
+    pub(crate) fn nth(self, first: Block, last: Block) -> Option<u8> {
+        (first as u16..=last as u16).contains(&(self as u16)).then(|| (self as u16 - first as u16) as u8)
+    }
+
+    /// The one that's so many after it, in the order they're defined in.
+    pub(crate) fn plus(self, n: u8) -> Self {
+        Self::ALL[self as usize + usize::from(n)]
+    }
+
     fn find_solid(self) -> bool {
         !(matches!(self, Block::Air | Block::Water | Block::ThinIce | Block::OpenGate | Block::LooseDirt)
             || self.is_open_door()
@@ -613,16 +655,11 @@ impl Block {
 
     /// How many layers of snow it is, 1 to 8, and whether they're packed.
     pub fn snow(self) -> Option<(u8, bool)> {
-        match self {
-            Block::Snow => Some((8, false)),
-            _ if (Block::Snow1 as u8..=Block::Snow7 as u8).contains(&(self as u8)) => {
-                Some((self as u8 - Block::Snow1 as u8 + 1, false))
-            }
-            _ if (Block::Packed1 as u8..=Block::PackedSnow as u8).contains(&(self as u8)) => {
-                Some((self as u8 - Block::Packed1 as u8 + 1, true))
-            }
-            _ => None,
+        if self == Block::Snow {
+            return Some((8, false));
         }
+        let loose = self.nth(Block::Snow1, Block::Snow7).map(|n| (n + 1, false));
+        loose.or_else(|| Some((self.nth(Block::Packed1, Block::PackedSnow)? + 1, true)))
     }
 
     /// The block that's this many layers of snow: none is air.
@@ -631,7 +668,7 @@ impl Block {
         match layers {
             0 => Block::Air,
             8 if !packed => Block::Snow,
-            n => Self::ALL[(first as u8 + n - 1) as usize],
+            n => first.plus(n - 1),
         }
     }
 
@@ -646,7 +683,7 @@ impl Block {
 
     /// Less than a full block of it.
     pub fn is_thin_snow(self) -> bool {
-        (Block::Snow1 as u8..=Block::Packed7 as u8).contains(&(self as u8))
+        self.nth(Block::Snow1, Block::Packed7).is_some()
     }
 
     /// How much of its cell a bed or snow fills, from the bottom, to the eye. For anything else, see `shape`.
@@ -732,6 +769,16 @@ impl Block {
         static KINDS: LazyLock<Table<Option<Turner>>> =
             LazyLock::new(|| Block::table(|block| TURNERS.iter().find(|t| t.1.contains(&block)).map(|t| t.0)));
         KINDS[self as usize]
+    }
+
+    /// How big a steam engine it has the axle of, if it does.
+    pub fn engine(self) -> Option<EngineSize> {
+        EngineSize::ALL.into_iter().find(|size| size.block() == self)
+    }
+
+    /// Whether it's any block of a steam engine.
+    pub fn in_engine(self) -> bool {
+        self == Block::EnginePart || self.engine().is_some()
     }
 
     /// The same log, or what turns, along the axis that a direction is on. Anything else is as it is.
@@ -927,7 +974,7 @@ impl Block {
     }
 
     /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds and mills too low, what
-    /// holds things isn't a whole block, mounds in the open, and ice and glass are clear. How much gets through a window is up to
+    /// holds things and engines aren't whole blocks, mounds in the open, and ice and glass are clear. How much gets through a window is up to
     /// `light.rs`.
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
@@ -937,6 +984,7 @@ impl Block {
             && self.bed().is_none()
             && !self.holds_things()
             && !self.is_beehive()
+            && !self.in_engine()
             && !self.is_any_ice()
             && self != Block::Glass
     }
@@ -979,4 +1027,20 @@ impl Block {
 /// How many layers are left of loose ones that were walked on by someone who sinks this many deeper than usual.
 pub fn trodden(layers: u8, sinks: u8) -> u8 {
     (layers - (layers / 2).min(3)).saturating_sub(sinks).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_are_found_in_their_order_only() {
+        assert_eq!(Block::Snow3.nth(Block::Snow1, Block::Snow7), Some(2));
+        assert_eq!(Block::Snow1.plus(2), Block::Snow3);
+        // Nothing far down the list is taken for what's 256 before it.
+        for &block in &Block::ALL[256..] {
+            let before = Block::ALL[block as usize - 256];
+            assert_eq!(block.nth(before, before), None);
+        }
+    }
 }

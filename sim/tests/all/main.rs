@@ -20,6 +20,7 @@ mod crates;
 mod crops;
 mod drops;
 mod early_game;
+mod engines;
 mod falling;
 mod far_water;
 mod fish;

@@ -378,6 +378,7 @@ impl Item {
             Item::Coal => Some(480.0),
             // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire, as are bellows.
             Item::Block(Block::Campfire | Block::Mill | Block::Bellows) => None,
+            Item::Block(block) if block.in_engine() => None,
             _ if self.durability().is_some() => None,
             // As long as the wood that it's made of.
             _ => {
@@ -1078,6 +1079,13 @@ impl Inventory {
         (1.0 - self.heat_lost()) / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
     }
 
+    /// How much of what hits the player the armor that's worn keeps off, compared to the best armor, 0 to 1.
+    pub fn protection(&self) -> f32 {
+        let keeps_off = |armor: Item| 1.0 - armor.lets_through();
+        let best = Metal::ALL.into_iter().map(|m| keeps_off(Item::Armor(m))).fold(0.0, f32::max);
+        self.slots[ARMOR].map_or(0.0, |(armor, _)| keeps_off(armor) / best)
+    }
+
     /// Wear clothes for a second. Returns whether any wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
         (CLOTHES_FROM..ARMOR).fold(false, |tore, i| self.wear_in(i) || tore)
@@ -1328,6 +1336,8 @@ impl Recipe {
 
 const PLANKS: Item = Item::Block(Block::Planks);
 const CLAY_BRICKS: Item = Item::Block(Block::ClayBricks);
+const AXLE: Item = Item::Block(Block::Axle);
+const STEEL: Item = Item::Ingot(Metal::Steel);
 const STONE_BRICKS: Item = Item::Block(Block::StoneBricks);
 
 /// The tools of a metal.
@@ -1474,6 +1484,21 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::Windmill), 1),
         needs: &[(One(PLANKS), 6), (One(Item::Stick), 8), (One(Item::Linen), 4), (One(Item::Ingot(Metal::Iron)), 1)],
     },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::SmallEngine), 1),
+        needs: &[(One(STEEL), 4), (One(AXLE), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::MediumEngine), 1),
+        needs: &[(One(STEEL), 10), (One(AXLE), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::LargeEngine), 1),
+        needs: &[(One(STEEL), 24), (One(AXLE), 1)],
+    },
     // Of sticks, so that it's there before there's an axe.
     Recipe {
         group: Group::Building,
@@ -1572,6 +1597,15 @@ mod tests {
         for (metal, damage) in Metal::ALL.into_iter().zip([25.0, 20.8, 17.4, 14.5, 12.1]) {
             let (hurts, broke) = armored(metal).take_hit(30.0);
             assert!((hurts - damage).abs() < 0.1 && !broke, "{metal:?}: {hurts}");
+        }
+    }
+
+    #[test]
+    fn protection_is_full_in_the_best_armor() {
+        assert_eq!(Inventory::default().protection(), 0.0);
+        for (metal, protection) in Metal::ALL.into_iter().zip([0.28, 0.51, 0.70, 0.87, 1.0]) {
+            let protects = armored(metal).protection();
+            assert!((protects - protection).abs() < 0.01, "{metal:?}: {protects}");
         }
     }
 

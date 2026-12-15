@@ -32,6 +32,7 @@ pub mod crops;
 pub mod driving;
 mod drops;
 pub mod ecology;
+pub mod engines;
 mod fish;
 pub mod fishing;
 pub mod flowers;
@@ -41,7 +42,6 @@ mod geese;
 pub mod generate;
 pub mod geothermal;
 pub mod grass;
-mod ground;
 pub mod hands;
 pub mod hash;
 pub mod heat;
@@ -97,6 +97,7 @@ pub mod torches;
 pub mod torus;
 mod trees;
 pub mod turning;
+mod turns;
 mod veins;
 pub mod vitals;
 pub mod walker;
@@ -274,6 +275,8 @@ pub struct Sim {
     moved: wind::Moved,
     /// Axles and the wheels on them.
     pub shafts: Vec<turning::Shaft>,
+    /// Steam engines, by the block that their axle is in.
+    pub engines: Places<IVec3, engines::Engine>,
     ticks: u32,
 }
 
@@ -351,6 +354,7 @@ impl Sim {
             left_at: None,
             moved: wind::Moved::default(),
             shafts: Vec::new(),
+            engines: Places::default(),
             ticks: 0,
         }
     }
@@ -391,7 +395,7 @@ impl Sim {
         self.world.time = self.time;
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
-        self.world.change_snow(&weather, &self.heat);
+        self.world.pass_weather(&weather, &self.heat);
         self.world.settle_snow();
         self.world.age_grass(&weather);
         if season == Season::Winter {
@@ -435,6 +439,7 @@ impl Sim {
         self.tick_drops();
         self.tick_wind();
         self.tick_shafts();
+        self.tick_engines();
         self.tick_driven();
         self.burn();
         self.tick_torches();
@@ -458,16 +463,7 @@ impl Sim {
     }
 
     fn tick_heat(&mut self, dt: f32) {
-        let heads: Vec<_> = self.everyone().map(|p| p.player.head()).collect();
-        let weather = self.weather();
-        let warm: Vec<_> = self.warm().collect();
-        let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
-        let grows = self.crops.keys().copied();
-        self.heat.tick(&self.world, &heads, grows, fires.into_iter(), &warm, &weather, dt);
-        self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
-        self.warm_water();
-        self.melt_ice();
-        self.know_far_ground();
+        self.pass_heat(dt);
         self.tick_crops(dt);
         self.spoil_food(dt);
     }
@@ -547,7 +543,12 @@ impl Sim {
 
     /// How fast the player warms up, per second. Less than 0 is getting colder.
     pub fn warming(&self) -> f32 {
-        vitals::warming(self.heat.felt(), self.inventory.heat_lost())
+        let felt = self.heat.felt();
+        if self.heat.here.in_water {
+            vitals::warming_in_water(felt)
+        } else {
+            vitals::warming(felt, self.inventory.heat_lost())
+        }
     }
 
     /// How hard it's storming where the player is, 0 to 1.
@@ -661,7 +662,11 @@ impl Sim {
             Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, in_burrow }
         });
         let walkers = self.walkers.iter().map(Walker::cold);
-        players.chain(torches).chain(animals).chain(walkers).filter(|w| w.heat != 0.0)
+        let engines = self.engine_heat().map(|(pos, heat)| {
+            let flame = Some(Point::from(pos.as_vec3() + 0.5));
+            Warm { pos, heat, flame, in_burrow: false }
+        });
+        players.chain(torches).chain(animals).chain(walkers).chain(engines).filter(|w| w.heat != 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.
@@ -680,8 +685,7 @@ impl Sim {
         self.since_hurt = f32::MAX;
         self.hands = Hands::default();
         self.let_go();
-        let id = self.id;
-        self.boats.iter_mut().for_each(|boat| boat.rowers.retain(|r| r.0 != id));
+        self.give_up_seat();
         self.death = None;
         self.sleep = None;
         self.treading = None;

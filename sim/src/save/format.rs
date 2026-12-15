@@ -106,6 +106,7 @@ saved! {
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
         fires: Vec<Fire>,
+        engines: Vec<Engine>,
         torches: Vec<Torch>,
         crops: Vec<Crop>,
         crates: Vec<Crate>,
@@ -160,6 +161,7 @@ saved! {
     OldFood { item: Name, rot: f32, count: u32, }
     Waypoint { at: IVec2, sign: Name, name: String, }
     Fire { at: IVec3, fuel: f32, }
+    Engine { at: IVec3, way: IVec3, fuel: f32, }
     Torch { at: IVec3, left: f32, lit: bool, }
     /// `sown` is empty if it's barley from before there was more.
     Crop { at: IVec3, sown: Name, growth: f32, chill: f32, indoors: bool, dark: bool, }
@@ -185,7 +187,17 @@ saved! {
     /// A crate that's on something.
     Loaded { stored: Option<Stored>, }
     /// Or a cart, if it has wheels. `pulled` is by the owner, and `puller` the `id` of the animal that does, if it isn't 0.
-    Sled { pos: DVec3, yaw: f32, wheels: bool, rolling: Vec3, pulled: bool, puller: u32, crates: Vec<Option<Loaded>>, }
+    /// `ridden` is by the owner too.
+    Sled {
+        pos: DVec3,
+        yaw: f32,
+        wheels: bool,
+        rolling: Vec3,
+        pulled: bool,
+        puller: u32,
+        ridden: bool,
+        crates: Vec<Option<Loaded>>,
+    }
     Boat {
         pos: DVec3,
         yaw: f32,
@@ -277,7 +289,7 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires torches crops crates chests sleds boats drops heat animals walkers roamers burrows areas
+            waypoints deaths fires engines torches crops crates chests sleds boats drops heat animals walkers roamers burrows areas
             lodges nests hives bitten melting altered
         }
         lines.push(format!("state {rest:?}"));

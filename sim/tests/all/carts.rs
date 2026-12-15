@@ -242,3 +242,66 @@ fn rails_break_under_what_is_too_heavy() {
     let dropped: u32 = sim.drops.iter().filter(|d| d.item == RAILS).map(|d| d.batch.count).sum();
     assert_eq!(dropped + sim.inventory.count(RAILS), 1);
 }
+
+/// Getting in, along a bend, to the side at a junction, under what's too low, and out again.
+#[test]
+fn players_ride_in_carts() {
+    let (mut sim, first) = flat();
+    lay(&mut sim, first, 12, Block::Rails);
+    let bend = first - IVec3::Z * 12;
+    for x in 0..10 {
+        sim.world.set(bend + IVec3::X * x, Block::RailsX);
+    }
+    // Another line goes off to the right, before the bend.
+    let junction = first - IVec3::Z * 6;
+    for x in 1..8 {
+        sim.world.set(junction + IVec3::X * x, Block::RailsX);
+    }
+    put_cart(&mut sim, first - IVec3::Z, false);
+    let start = sim.sleds[0].pos;
+    let frame = (start + Vec3::Y * 0.3).raw();
+    let rider = |sim: &Sim| sim.sleds[0].rider;
+
+    // Who crouches takes its rope, and lets go of it.
+    look_at(&mut sim, frame);
+    for holds in [true, false] {
+        sim.tick(&Input { use_held: true, crouch: true, ..Default::default() });
+        sim.tick(&Input { crouch: true, ..Default::default() });
+        assert_eq!((sim.sleds[0].pulled.is_some(), rider(&sim)), (holds, None));
+    }
+    walk(&mut sim, Vec2::ZERO, 0.3);
+    use_at(&mut sim, frame);
+    assert!(sim.player.seated && rider(&sim).is_some() && sim.sleds[0].pulled.is_none());
+    assert!((sim.player.pos - sim.sleds[0].pos).length() < 0.5);
+    let saved = common::load(&sim.save(), 4).unwrap();
+    assert!(saved.player.seated && saved.sleds[0].rider == Some(saved.id));
+    // Nobody takes it apart under them.
+    look_at(&mut sim, frame);
+    (0..60).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
+    assert_eq!(sim.sleds.len(), 1);
+
+    // Straight on, and around the bend, which turns them too.
+    (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
+    walk(&mut sim, Vec2::Y, 4.0);
+    let at = sim.sleds[0].pos - Point::from(bend.as_vec3());
+    assert!(at.x > 1.5 && (at.z - 0.5).abs() < 0.01, "{at}");
+    assert!((sim.player.yaw - std::f32::consts::FRAC_PI_2).abs() < 0.1, "{}", sim.player.yaw);
+
+    // The other way at the junction, looking there. There's a low roof after it.
+    sim.world.set(junction + IVec3::new(5, 1, 0), Block::Stone);
+    (sim.sleds[0].pos, sim.sleds[0].yaw) = (start, 0.0);
+    walk(&mut sim, Vec2::ZERO, 3.0);
+    (sim.sleds[0].pos, sim.sleds[0].yaw) = (start, 0.0);
+    walk(&mut sim, Vec2::ZERO, 0.1);
+    sim.player.yaw = 0.9;
+    walk(&mut sim, Vec2::Y, 4.0);
+    let at = sim.sleds[0].pos - Point::from(junction.as_vec3());
+    assert!((at.z - 0.5).abs() < 0.01 && (4.4..4.8).contains(&at.x), "{at}");
+
+    sim.tick(&Input { jump: true, ..Default::default() });
+    walk(&mut sim, Vec2::ZERO, 0.5);
+    assert!(!sim.player.seated && rider(&sim).is_none() && !sim.player.is_stuck(&sim.world));
+    // Next to it, and not on the rails.
+    let to = sim.player.pos - sim.sleds[0].pos;
+    assert!((0.8..2.0).contains(&to.with_y(0.0).length()) && to.z.abs() > 0.8, "{to}");
+}

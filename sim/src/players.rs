@@ -392,7 +392,7 @@ impl Sim {
         if self.player.is_spectating() {
             self.player.spectate();
         }
-        self.leave_boat();
+        self.leave_seat();
         self.let_go();
         self.clear_cursor();
         self.take_in_line();

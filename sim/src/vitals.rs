@@ -13,6 +13,10 @@ const HEAT_LOSS: f32 = 0.04;
 /// How much warmth a body makes, per second: what it loses when it's just comfortable.
 const BODY_HEAT: f32 = HEAT_LOSS * (BODY - COMFORTABLE);
 
+/// How many times as fast as air water takes a body's heat, or gives it some. Far less than the 25 times as well that it
+/// conducts it, as flesh is in the way of either.
+const WATER_TAKES: f32 = 5.0;
+
 pub(crate) const FROZE: &str = "You froze to death.";
 pub(crate) const BURNED: &str = "You burned to death.";
 pub(crate) const CHOKED: &str = "You choked on smoke.";
@@ -61,6 +65,11 @@ impl Default for Vitals {
 /// `lost` is how much of that clothes let through, 0 to 1.
 pub fn warming(felt: f32, lost: f32) -> f32 {
     BODY_HEAT - HEAT_LOSS * lost * (BODY - felt)
+}
+
+/// The same in water that's this warm. Clothes don't help: it soaks them, and it's the air in them that insulates.
+pub fn warming_in_water(water: f32) -> f32 {
+    BODY_HEAT - HEAT_LOSS * WATER_TAKES * (BODY - water)
 }
 
 impl Vitals {
@@ -113,5 +122,21 @@ mod tests {
             let takes = 100.0 / warming(felt, 1.0);
             assert!((takes / seconds - 1.0).abs() < 0.02, "{felt}: {takes}");
         }
+    }
+
+    #[test]
+    fn cold_water_takes_warmth_far_faster_than_the_coldest_air() {
+        let takes = -100.0 / warming_in_water(0.0);
+        assert!((10.0..20.0).contains(&takes), "{takes}");
+        assert!(warming_in_water(0.0) < 4.0 * warming(-30.0, 1.0));
+        // Ten seconds of swimming in summer is only a chill.
+        assert!(warming_in_water(20.0) * 10.0 > -25.0);
+    }
+
+    #[test]
+    fn water_warmer_than_a_body_warms_it_as_fast_as_colder_water_chills_it() {
+        let [colder, same, warmer] = [-5.0, 0.0, 5.0].map(|by| warming_in_water(BODY + by));
+        assert!((same - BODY_HEAT).abs() < 1e-4 && (warmer - same - (same - colder)).abs() < 1e-4);
+        assert!(warmer - same > 4.0 * (warming(BODY + 5.0, 1.0) - BODY_HEAT));
     }
 }
