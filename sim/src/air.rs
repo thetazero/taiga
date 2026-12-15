@@ -45,11 +45,12 @@ const RUBS: f32 = 0.6 * DAY as f32;
 const WARMS: f32 = 0.3 * DAY as f32;
 const DRIES: f32 = 0.25 * DAY as f32;
 
-/// How wet air is that doesn't rise or sink, at the middle latitude; how much wetter over the sea in the far south, and drier in
-/// the far north; and how much wetter it gets where it spins by 1 per second, and where wind brings
-/// air that's 1 degree warmer per second.
+/// How wet air is that doesn't rise or sink, at the middle latitude, and how much wetter in the far south, over the sea, and in
+/// the far north, where it has to snow all year for the ground to stay white; and how much wetter it gets where it spins by 1
+/// per second, and where wind brings air that's 1 degree warmer per second.
 const USUAL_WET: f32 = -0.05;
 const SEA_WET: f32 = 0.06;
+const NORTH_WET: f32 = 0.2;
 const RISES: f32 = 110.0;
 const SLIDES: f32 = 30.0;
 
@@ -182,7 +183,9 @@ pub(crate) fn aloft(z: f32) -> Vec2 {
 }
 
 fn usual_wet(z: f32) -> f32 {
-    USUAL_WET + SEA_WET * latitude(z)
+    let latitude = latitude(z);
+    // Not much until it's far north.
+    USUAL_WET + if latitude > 0.0 { SEA_WET * latitude } else { NORTH_WET * latitude * latitude }
 }
 
 impl State {

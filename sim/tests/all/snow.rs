@@ -1112,3 +1112,15 @@ fn roofs_across_chunks_shed_what_fell_while_the_player_was_away() {
         assert!(roof.iter().any(|p| on(p) > 0));
     }
 }
+
+/// It's always cold enough there, so it has to snow all year.
+#[test]
+fn the_far_north_is_always_white() {
+    for (seed, day) in (0..3).flat_map(|seed| [0.5, 4.0, 8.0, 16.0].map(|day| (seed, day))) {
+        let past = Past::new(seed, YEAR + day * DAY);
+        for x in 0..8 {
+            let cover = past.cover(Vec3::new(x as f32 * 4000.0, 70.0, -8000.0));
+            assert!(cover > 1.0, "{seed} {day} {x}: {cover}");
+        }
+    }
+}
