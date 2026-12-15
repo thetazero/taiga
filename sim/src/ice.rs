@@ -3,6 +3,7 @@
 //! it cools in autumn, all of it mixes, so deep water freezes last. Once it's colder than that, what's cold stays on
 //! top and freezes, and it's still 4 degrees below. In summer, it's what's warm that stays on top. The thicker ice is,
 //! and the more snow lies on it, the slower it gets thicker.
+//! Heat also passes sideways between columns, and to and from the ground beside them (`ground/sideways.rs`).
 //!
 //! Ice isn't saved as blocks: to the rest of the world it's still water, and it's put back by how thick it is.
 
@@ -91,6 +92,11 @@ impl Block {
     }
 }
 
+/// Heat it takes to warm all but the top of water this many blocks deep by a degree, with the ground under it.
+pub(crate) fn mass_below(depth: i32) -> f32 {
+    WATER_MASS * ((depth.min(DEEPEST) - 1) as f32 + BED)
+}
+
 /// A column of water.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Water {
@@ -142,7 +148,7 @@ impl Water {
     }
 
     /// Take in heat from above, or lose it if that's less than 0.
-    fn soak(&mut self, heat: f32) {
+    pub(crate) fn soak(&mut self, heat: f32) {
         if self.ice > 0.0 {
             self.ice = (self.ice - heat / MELTING).clamp(0.0, self.ice.max(1.0));
         } else {
@@ -151,7 +157,7 @@ impl Water {
     }
 
     fn mix(&mut self, depth: i32, seconds: f32) {
-        let below = WATER_MASS * ((depth.min(DEEPEST) - 1) as f32 + BED);
+        let below = mass_below(depth);
         let all = WATER_MASS + below;
         let mixed = (self.top * WATER_MASS + self.bottom * below) / all;
         let sinks = (self.top - HEAVIEST).abs() < (self.bottom - HEAVIEST).abs();
@@ -211,7 +217,7 @@ impl World {
     }
 
     /// How deep the water in a column is, frozen or not, if it's open to the air. Snow doesn't matter.
-    fn open_water(&self, p: IVec3) -> Option<i32> {
+    pub(crate) fn open_water(&self, p: IVec3) -> Option<i32> {
         self.at(p).filter(|b| b.is_water() || b.is_ice())?;
         // Beavers keep the water in their lodge open.
         if (2..=3).any(|y| self.at(p + IVec3::Y * y) == Some(Block::Lodge)) {

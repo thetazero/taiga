@@ -790,7 +790,7 @@ impl World {
     }
 
     /// How much warmer the water in a column is than other water, if it isn't moved here, or only will be.
-    fn warm_beyond(&self, column: IVec2) -> f32 {
+    pub(crate) fn warm_beyond(&self, column: IVec2) -> f32 {
         let pos = chunk_of(column);
         if self.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
             return self.water_in(IVec3::new(column.x, 0, column.y)).warm;
