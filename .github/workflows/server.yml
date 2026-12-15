@@ -1,0 +1,48 @@
+name: Server
+
+# The server of a release as a container, which thetazero/box runs at taigaserver.losha.dev. Each release does this. By hand,
+# for one that's out already: `gh workflow run server.yml -f version=0.3.0`.
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version of a release, like 0.3.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+      IMAGE: ghcr.io/${{ github.repository }}-server
+    steps:
+      - uses: actions/checkout@v5
+      # The same program as in the download: only the same version of the game can join it.
+      - name: Get the release
+        run: |
+          gh release download "v$VERSION" --pattern '*-linux.tar.gz'
+          tar -xzf "taiga-$VERSION-linux.tar.gz"
+      - name: It runs in its container
+        run: server/container.sh "taiga-$VERSION-linux/taiga-server" "$IMAGE:$VERSION"
+      - name: Publish
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          if [ "$(gh release view --json tagName --jq .tagName)" = "v$VERSION" ]; then
+            docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          fi

@@ -134,3 +134,12 @@ jobs:
           ls -l downloads
           test "$(ls downloads | wc -l)" = 3
           gh release create "$TAG" downloads/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "taiga $VERSION" --notes "$NOTES"
+
+  server:
+    needs: publish
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/server.yml
+    with:
+      version: ${{ inputs.version }}

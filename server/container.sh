@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# container.sh PROGRAM IMAGE: put a taiga-server that's been built in a container image, and try that like a box runs it.
+set -euo pipefail
+program=$1 image=$2
+context=$(mktemp -d)
+name=taiga-server-trial-$$
+clean() {
+  docker rm -f "$name" > /dev/null 2>&1 || true
+  docker volume rm "$name" > /dev/null 2>&1 || true
+  rm -r "$context"
+}
+trap clean EXIT
+
+cp "$program" "$context/taiga-server"
+docker build -t "$image" -f "$(dirname "$0")/Dockerfile" --label "org.opencontainers.image.source=https://github.com/thetazero/taiga" "$context"
+
+if docker run --rm "$image"; then
+  echo "It started without a password."
+  exit 1
+fi
+
+# How many lines of its log have this.
+said() { docker logs "$name" 2>&1 | grep -c "$1" || true; }
+# Wait until it has said this so many times.
+wait_for() {
+  for _ in $(seq 60); do
+    if [ "$(said "$1")" = "$2" ]; then return; fi
+    sleep 1
+  done
+  docker logs "$name"
+  echo "It didn't say \"$1\" $2 times."
+  exit 1
+}
+
+# Not the real password, of course.
+docker run -d --name "$name" -e TAIGA_PASSWORD=trial -v "$name:/data" \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges "$image"
+wait_for "with its password" 1
+docker stop "$name"
+wait_for "^Saved" 1
+docker start "$name"
+wait_for "with its password" 2
+if [ "$(said "Starting a new world")" != 1 ]; then
+  docker logs "$name"
+  echo "Its world was gone after a restart."
+  exit 1
+fi
+echo "It runs, and keeps its world."
