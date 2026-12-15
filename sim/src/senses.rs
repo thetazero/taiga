@@ -50,7 +50,7 @@ impl Creature {
         let Someone { id, player, .. } = someone;
         let offers = someone.inventory.held().filter(|_| noise <= HUNTER_NOISE);
         let (who, seen_at, sneaks) = (Who::Player(id), player.eye(1.0), player.crouched > 0.5);
-        Self { who, kind: None, index: None, pos: player.pos, seen_at: seen_at, noise, sneaks, offers }
+        Self { who, kind: None, index: None, pos: player.pos, seen_at, noise, sneaks, offers }
     }
 
     /// Which player it is, if it's one.

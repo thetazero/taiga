@@ -5,7 +5,7 @@ use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::block::Table;
 use crate::body::STEP;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
-use crate::places::{PlaceSet, Places};
+use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::torus::{near, off};
 use crate::{Block, Point, Sim, World};
@@ -567,7 +567,7 @@ impl Ground<'_> {
         let works = self.gait.through != Through::Nothing;
         let reaches_in = self.gait.reaches_in;
         // Those it brings down, or digs up, whoever is over or under it.
-        let in_column = |p: IVec3| chews && goals.iter().any(|g| (p.x, p.z) == (g.x, g.z));
+        let in_column = |p: IVec3| chews && goals.iter().any(|g| same((p.x, p.z), (g.x, g.z)));
         let here = self.column(from);
         let stands = here.floor(from.y).is_some() || self.filled(from - IVec3::Y) > 0.0;
         let mut level = [false; 4];

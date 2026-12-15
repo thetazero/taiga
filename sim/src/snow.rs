@@ -746,7 +746,7 @@ impl World {
         let buried_now = self.buried_in(pos);
         for p in buried.keys().chain(buried_now.keys()) {
             if buried.get(p) != buried_now.get(p) {
-                changed.insert((p.x - origin.x, p.z - origin.z));
+                changed.insert((p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE)));
             }
         }
         let part = |v: i32| if v == 0 || v == SIZE - 1 { v } else { SIZE / 2 };

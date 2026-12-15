@@ -22,7 +22,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::places::{PlaceSet, Places, same};
 use crate::snow::DEEPEST;
 use crate::sun::{self, feels_like};
-use crate::torus::wrap_cell;
+use crate::torus::{off, wrap_cell};
 use crate::world::Lookup;
 use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
@@ -297,7 +297,7 @@ impl Blocks {
         }
         let mut grid = self.grid(world, weather, s);
         for room in rooms {
-            for c in room.cells.iter().map(|&p| p - origin) {
+            for c in room.cells.iter().map(|&p| off(p, origin)) {
                 if c.cmpge(IVec3::NEG_ONE).all() && c.cmple(IVec3::splat(SIZE)).all() {
                     grid.set(c, f32::INFINITY, AIR_RESISTANCE, room.temperature);
                 }

@@ -260,7 +260,7 @@ fn square(reach: i32) -> impl Iterator<Item = (i32, i32)> {
 
 impl World {
     fn growing_in(&self, x: i32, z: i32) -> Option<&Growing> {
-        self.growing.get(&ChunkPos::of_block(x, z))?.iter().find(|g| g.column() == (x, z))
+        self.growing.get(&ChunkPos::of_block(x, z))?.iter().find(|g| same(g.column(), (x, z)))
     }
 
     /// The tree in a column, if it isn't as it was generated and more than a sapling.
@@ -313,7 +313,7 @@ impl World {
     pub(crate) fn without_grown(&self, tree: &Tree) -> Vec<(IVec3, Block)> {
         let seed = self.seed();
         let others = generated_near(&self.land, tree.x, tree.z, 2);
-        let others = others.filter(|t| (t.x, t.z) != (tree.x, tree.z) && !self.beavers_felled(t));
+        let others = others.filter(|t| !same((t.x, t.z), (tree.x, tree.z)) && !self.beavers_felled(t));
         let others: PlaceSet<_> = others.flat_map(|t| blocks_of(seed, &t).into_keys()).collect();
         blocks_of(seed, tree).into_keys().filter(|p| !others.contains(p)).map(|p| (p, Block::Air)).collect()
     }
@@ -342,7 +342,7 @@ impl World {
             self.unsurveyed.insert(pos);
         }
         if let Some(all) = self.growing.get_mut(&pos) {
-            all.retain(|g| g.column() != (x, z));
+            all.retain(|g| !same(g.column(), (x, z)));
             if all.is_empty() {
                 self.growing.remove(&pos);
             }
@@ -450,7 +450,7 @@ impl World {
         let corner = IVec3::new(pos.x, 0, pos.z) * SIZE;
         let is_near = |x: i32, z: i32| {
             let near = |v: i32| (-TREE_REACH..SIZE + TREE_REACH).contains(&v);
-            near(x - corner.x) && near(z - corner.z)
+            near(wrap(x - corner.x)) && near(wrap(z - corner.z))
         };
         let grown = around(pos).filter_map(|pos| self.growing.get(&pos)).flatten();
         let grown = grown.filter(|g| g.tree(&self.land).is_some_and(|t| is_near(t.x, t.z) && self.stands(&t)));
@@ -620,7 +620,7 @@ impl World {
         if grows {
             self.become_tree(&growing, grown);
         } else if let Some(all) = self.growing.get_mut(&ChunkPos::of_block(x, z)) {
-            all.iter_mut().filter(|g| g.column() == (x, z)).for_each(|g| g.age = growing.age);
+            all.iter_mut().filter(|g| same(g.column(), (x, z))).for_each(|g| g.age = growing.age);
         }
     }
 
