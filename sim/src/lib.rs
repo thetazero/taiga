@@ -671,8 +671,7 @@ impl Sim {
         self.since_hurt = f32::MAX;
         self.hands = Hands::default();
         self.let_go();
-        let id = self.id;
-        self.boats.iter_mut().for_each(|boat| boat.rowers.retain(|r| r.0 != id));
+        self.give_up_seat();
         self.death = None;
         self.sleep = None;
         self.treading = None;

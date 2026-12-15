@@ -67,7 +67,7 @@ pub struct Player {
     pub yaw: f32,
     /// Radians; more looks up.
     pub pitch: f32,
-    /// How far the boat that they're in turned them in the last tick, for drawing in between.
+    /// How far the boat or cart that they're in turned them in the last tick, for drawing in between.
     pub(crate) turned: f32,
     pub on_ground: bool,
     /// How much more they carry than they don't notice.
@@ -82,7 +82,7 @@ pub struct Player {
     pub crouched: f32,
     /// The ladder that they hold on to, or just let go of.
     pub hold: Option<Hold>,
-    /// Whether they sit in a boat, which moves them.
+    /// Whether they sit in a boat or a cart, which moves them.
     pub seated: bool,
     /// Whether they stand in a boat, or jumped up from it.
     pub(crate) aboard: bool,
@@ -219,6 +219,13 @@ impl Player {
         (0..=top.y).rev().map_while(loose).map(|(layers, _)| u32::from(layers)).sum()
     }
 
+    /// Which way walking like that goes, by where they look. At most 1 long.
+    pub(crate) fn heads(&self, walk: Vec2) -> Vec3 {
+        let (sin, cos) = self.yaw.sin_cos();
+        let walk = walk.clamp_length_max(1.0);
+        Vec3::new(walk.x * cos + walk.y * sin, 0.0, walk.x * sin - walk.y * cos)
+    }
+
     pub fn tick(&mut self, world: &World, input: &Input) {
         self.previous_pos = self.pos;
         if self.body.is_some() {
@@ -243,9 +250,7 @@ impl Player {
         let ladder = self.ladder(world).filter(|_| !swimming);
         let hangs = self.hangs(world);
 
-        let (sin, cos) = self.yaw.sin_cos();
-        let walk = input.walk.clamp_length_max(1.0);
-        let direction = Vec3::new(walk.x * cos + walk.y * sin, 0.0, walk.x * sin - walk.y * cos);
+        let direction = self.heads(input.walk);
         let speed = match () {
             _ if swimming => SWIM_SPEED,
             _ if crouches || ducks || hangs => CROUCH_SPEED,
