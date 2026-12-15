@@ -27,6 +27,7 @@ use crate::ice::Melting;
 use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
+use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::vitals::death_named;
 use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
@@ -286,7 +287,11 @@ impl Sim {
             deaths: self.deaths.clone(),
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
             engines: self.engines.iter().map(|(&at, e)| Engine { at, way: e.way, fuel: e.fuel }).collect(),
-            torches: self.torches.iter().map(|(&at, t)| Torch { at, left: t.left, lit: t.lit }).collect(),
+            torches: self
+                .torches
+                .iter()
+                .map(|(&at, t)| Torch { at, kind: t.kind.name().into(), left: t.left, lit: t.lit })
+                .collect(),
             crops: self
                 .crops
                 .iter()
@@ -507,7 +512,11 @@ impl Sim {
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.engines.extend(state.engines.iter().map(|e| (e.at, crate::engines::Engine::new(e.way, e.fuel))));
-        self.torches.extend(state.torches.iter().map(|t| (t.at, crate::torches::Placed { left: t.left, lit: t.lit })));
+        for t in &state.torches {
+            let kind = if t.kind.is_empty() { Some(TorchKind::Torch) } else { TorchKind::named(&t.kind) };
+            let Some(kind) = known(kind, &t.kind, unclear) else { continue };
+            self.torches.insert(t.at, Placed { kind, left: t.left, lit: t.lit });
+        }
         for c in &state.crops {
             let sown = if c.sown.is_empty() { Some(Sown::Barley) } else { Sown::named(&c.sown) };
             let Some(sown) = known(sown, &c.sown, unclear) else { continue };
@@ -946,7 +955,7 @@ mod tests {
             deaths: vec![at.truncate()],
             fires: vec![Fire { at, fuel: 100.0 }],
             engines: vec![],
-            torches: vec![Torch { at, left: 50.0, lit: true }],
+            torches: vec![Torch { at, left: 50.0, lit: true, ..Torch::default() }],
             crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false, ..Crop::default() }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
@@ -1014,14 +1023,15 @@ mod tests {
         assert!(state == everything().0 && chunk == everything().1);
         let mut save = Save { state, chunks: [((0, 0), chunk)].into() };
         let (sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
-        // Berries have kinds since then, and there's more than barley.
-        let State { inventory, crates, chests, crops, .. } = &mut save.state;
+        // Berries have kinds since then, and there's more than barley, and than torches.
+        let State { inventory, crates, chests, crops, torches, .. } = &mut save.state;
         let items = [inventory].into_iter().chain(chests.iter_mut().map(|c| &mut c.items));
         let names =
             items.flat_map(|i| i.slots.iter_mut().map(|s| &mut s.item).chain(i.old.iter_mut().map(|o| &mut o.item)));
         let names = names.chain(crates.iter_mut().map(|c| &mut c.stored.item));
         names.filter(|n| *n == "berries").for_each(|n| *n = "blueberries".into());
         crops.iter_mut().for_each(|c| c.sown = "barley".into());
+        torches.iter_mut().for_each(|t| t.kind = "torch".into());
         assert_eq!(unclear, Vec::<String>::new());
         let (before, now) = (&save.state, sim.save().state);
         assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, before.bed));

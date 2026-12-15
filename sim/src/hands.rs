@@ -6,7 +6,7 @@ use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
-use crate::item::{ICE, Item, LIT_TORCH, TORCH};
+use crate::item::{ICE, Item};
 use crate::litter::Litter;
 use crate::metal::{Metal, Tool};
 use crate::noise::place_hash;
@@ -186,8 +186,7 @@ impl Block {
     fn is_tended_with(self, item: Item) -> bool {
         let burns = self.fire() > 0.0;
         match item {
-            TORCH if burns || self.torch().is_some_and(|t| t.lit) => true,
-            LIT_TORCH if self.torch().is_some_and(|t| !t.lit) => true,
+            _ if let Some((_, lit)) = item.torch() => (burns && !lit) || self.torch().is_some_and(|t| t.lit != lit),
             _ if burns && (item.roasted().is_some() || item == Item::Flour) => true,
             _ if self == Block::Mill => item.is_grain(),
             _ if self.in_engine() => item.engine_fuel().is_some(),
@@ -463,7 +462,7 @@ impl Sim {
         }
         let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
         let same = match block.torch() {
-            Some(torch) => [if torch.lit { LIT_TORCH } else { TORCH }, TORCH],
+            Some(torch) => [torch.lit, false].map(|lit| torch.kind.item(lit)),
             None => [Item::Block(block.upright()); 2],
         };
         // Of what it may give, too: that's not the same everywhere.
@@ -1078,7 +1077,7 @@ impl Sim {
                 self.inventory.take(item, 1);
                 self.block_noise(Sound::Place, Block::Soil, target.pos);
             }
-        } else if let (TORCH | LIT_TORCH, Some(target)) = (item, target) {
+        } else if let (Some(_), Some(target)) = (item.torch(), target) {
             // Not a row of them.
             if pressed && !self.told_uses {
                 self.place(item, target);
@@ -1162,7 +1161,7 @@ impl Sim {
     /// All of that which a client does too, before it's told. Returns what was placed, and where.
     fn put(&mut self, block: Block, target: Target) -> Option<(IVec3, Block)> {
         match Item::Block(block) {
-            item @ (TORCH | LIT_TORCH) => return self.put_torch(item, target),
+            item if item.torch().is_some() => return self.put_torch(item, target),
             ICE => return self.put_ice(target),
             _ if block == Block::Snow1 => return self.put_layer(self.place_at(target)),
             _ => {}
@@ -1375,14 +1374,14 @@ impl Sim {
             None => self.inventory.off_hand().filter(|_| !peels())?,
         };
         let Item::Block(block) = item else { return None };
-        let goes_on = !(block.is_put_singly() || self.hands.picking || matches!(item, TORCH | LIT_TORCH));
+        let goes_on = !(block.is_put_singly() || self.hands.picking || item.torch().is_some());
         (pressed || goes_on).then_some((block, target))
     }
 
     /// What the player is about to place: the blocks that would hold, or have to be held.
     pub fn placing(&self) -> Vec<(IVec3, Block)> {
         let Some((block, target)) = self.to_place(true) else { return Vec::new() };
-        if matches!(Item::Block(block), TORCH | LIT_TORCH) || block == Block::Snow1 {
+        if block.torch().is_some() || block == Block::Snow1 {
             return Vec::new();
         }
         let in_water = |p: IVec3| self.world.at(p).is_some_and(Block::is_water);

@@ -228,6 +228,7 @@ enum Layer {
     SandyLichenSide,
     /// Fired clay, of pots.
     Earthenware,
+    Wax,
 }
 
 use Layer::*;
@@ -257,7 +258,7 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 217] = [
+const LAYERS: [Layer; 218] = [
     Water,
     Stone,
     Gravel,
@@ -475,6 +476,7 @@ const LAYERS: [Layer; 217] = [
     SandyLichenTop,
     SandyLichenSide,
     Earthenware,
+    Wax,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -562,6 +564,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
+        Block::Candle | Block::LitCandle => Wax,
         _ if block.torch().is_some() => BirchBark,
         Block::BlueberryBush => BlueberryBush,
         Block::RipeBlueberryBush => RipeBlueberryBush,
@@ -1048,6 +1051,14 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
     (Item::Coal, ["", "  xXX   ", " xXxxXx ", "xXxxxxXx", "xxxxXxxx", " xxXXxxx", "  xxxx  ", ""]),
     (Item::Wax, ["", "", "   ccc  ", "  cFFFt ", " cFFFFt ", " FFFFtt ", " tttttt ", ""]),
+    (
+        Item::Block(Block::Candle),
+        ["", "   x    ", "  cFt   ", "  FFt   ", "  FFt   ", "  cFt   ", "  FFt   ", "  FFt   "],
+    ),
+    (
+        Item::Block(Block::LitCandle),
+        ["   F    ", "   f    ", "  cFt   ", "  FFt   ", "  FFt   ", "  cFt   ", "  FFt   ", "  FFt   "],
+    ),
     (Item::Cheese, ["", "", "    cc  ", "  ccccc ", " ccccccc", "tttttttt", "tcttttct", "tttttttt"]),
     (Item::Flax, [" H t H t", " tHt tH ", "  tTtt  ", "  BBBB  ", "  tTtt  ", "  tTtt  ", " tT tTt ", " t  t t "]),
     (Item::Linen, ["", "", " TTTTTT ", "TccccccT", "TTTTTTTT", "TccccccT", "TTTTTTTT", ""]),
@@ -1761,6 +1772,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             _ => [246, 122, 28],
         },
         Linen => rough([214, 204, 178], 0.05),
+        Wax => rough([226, 190, 112], 0.06),
         Blanket => {
             // Woven, with stripes both ways.
             let weave = if (x + y) % 2 == 0 { 1.0 } else { 0.9 };

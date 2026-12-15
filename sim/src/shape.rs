@@ -4,6 +4,7 @@ use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
+use crate::torches::TorchKind;
 use crate::{Block, World};
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::TAU;
@@ -366,12 +367,29 @@ pub fn slab(block: Block) -> Part {
 }
 
 /// The parts of a torch: its stick, and the bark around its end. They're from the middle of its bottom, upright.
-pub const TORCH: [(Vec3, Vec3); 2] = [
+const TORCH: [(Vec3, Vec3); 2] = [
     (Vec3::new(-0.045, 0.0, -0.045), Vec3::new(0.045, 0.4, 0.045)),
     (Vec3::new(-0.075, 0.36, -0.075), Vec3::new(0.075, 0.6, 0.075)),
 ];
-/// How high its tip is.
-pub const TORCH_TIP: f32 = 0.6;
+/// Of a candle: its wax, and the wick.
+const CANDLE: [(Vec3, Vec3); 2] = [
+    (Vec3::new(-0.05, 0.0, -0.05), Vec3::new(0.05, 0.3, 0.05)),
+    (Vec3::new(-0.01, 0.3, -0.01), Vec3::new(0.01, 0.34, 0.01)),
+];
+
+impl TorchKind {
+    pub fn parts(self) -> [(Vec3, Vec3); 2] {
+        match self {
+            TorchKind::Torch => TORCH,
+            TorchKind::Candle => CANDLE,
+        }
+    }
+
+    /// How high its tip is.
+    pub fn tip(self) -> f32 {
+        self.parts()[1].1.y
+    }
+}
 
 /// Where the bottom of a torch is in its cell, and how it's turned: it leans away from a wall.
 pub fn torch_pose(torch: Torch) -> (Vec3, Mat3) {
@@ -385,7 +403,7 @@ pub fn torch_pose(torch: Torch) -> (Vec3, Mat3) {
 /// All around it.
 fn torch(torch: Torch) -> Part {
     let (foot, turn) = torch_pose(torch);
-    let corners = TORCH.into_iter().flat_map(|(min, max)| {
+    let corners = torch.kind.parts().into_iter().flat_map(|(min, max)| {
         (0..8).map(move |i| Vec3::select(glam::BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), min, max))
     });
     let part = |p: Vec3| Part::new(p, p);

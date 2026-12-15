@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 use taiga_sim::heat::lets_air_by;
 use taiga_sim::noise::hash01;
 use taiga_sim::shape;
+use taiga_sim::torches::TorchKind;
 use taiga_sim::{Block, Point, Sim, TICK};
 
 /// How far off flames are drawn, in blocks, and sparks.
@@ -23,9 +24,17 @@ fn fires(sim: &Sim, eye: Point, seen: f32) -> impl Iterator<Item = IVec3> {
     sim.fires.keys().copied().filter(burns)
 }
 
-/// How big the flames of torches are, next to a campfire's.
+/// How big the flames of torches are, next to a campfire's, and those of candles next to that.
 const TORCH_SIZE: f32 = 0.36;
 const HELD_SIZE: f32 = 0.24;
+const CANDLE_SIZE: f32 = 0.35;
+
+fn size(kind: TorchKind) -> f32 {
+    match kind {
+        TorchKind::Torch => 1.0,
+        TorchKind::Candle => CANDLE_SIZE,
+    }
+}
 
 /// Flames, in a box.
 struct Flame {
@@ -58,17 +67,19 @@ pub fn paint(sim: &Sim, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
     for (p, placed) in sim.torches.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < SEEN) {
         if let Some(torch) = sim.world.at(*p).and_then(Block::torch).filter(|t| t.lit) {
             let (foot, turn) = shape::torch_pose(torch);
-            let tip = p.as_vec3() + foot + turn * Vec3::Y * shape::TORCH_TIP;
-            flames.push(Flame::of_torch(tip, placed.flame(), TORCH_SIZE, false));
+            let tip = p.as_vec3() + foot + turn * Vec3::Y * torch.kind.tip();
+            flames.push(Flame::of_torch(tip, placed.flame(), TORCH_SIZE * size(torch.kind), false));
         }
     }
-    for (tip, high) in friends::torch_tips(sim, t).filter(|(tip, _)| tip.distance(eye) < SEEN) {
-        flames.push(Flame::of_torch(tip.raw(), high, TORCH_SIZE * hand::TORCH_SCALE, false));
+    for (tip, kind, high) in friends::torch_tips(sim, t).filter(|(tip, ..)| tip.distance(eye) < SEEN) {
+        flames.push(Flame::of_torch(tip.raw(), high, TORCH_SIZE * hand::TORCH_SCALE * size(kind), false));
     }
     // Farthest first, so that nearer ones go on top.
     flames.sort_by_key(|f| Reverse((eye.distance_squared(f.corner) * 16.0) as i32));
-    let held =
-        |tip| Flame::of_torch(hand::in_world(sim, eye, tip, wider, t), sim.held_flame(), HELD_SIZE * wider, true);
+    let held = |(tip, kind): (Vec3, TorchKind)| {
+        let tip = hand::in_world(sim, eye, tip, wider, t);
+        Flame::of_torch(tip, sim.inventory.flame(kind), HELD_SIZE * size(kind) * wider, true)
+    };
     flames.extend(hand::torch_tips(sim, t).into_iter().map(held));
     let mut out = Vec::new();
     for flame in flames {

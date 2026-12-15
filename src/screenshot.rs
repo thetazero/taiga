@@ -500,8 +500,8 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
                         (hive.bees, hive.honey) = (true, f32::from(combs) + 0.5);
                         sim.hives.push(hive);
                     }
-                    if block.torch().is_some_and(|t| t.lit) {
-                        sim.torches.insert(p, Placed { left: 200.0, lit: true });
+                    if let Some(torch) = block.torch().filter(|t| t.lit) {
+                        sim.torches.insert(p, Placed { kind: torch.kind, left: 200.0, lit: true });
                     }
                 }
             }
