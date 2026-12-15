@@ -6,7 +6,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
 use crate::hash::HashSet;
 use crate::heat::Heat;
-use crate::noise::{hash, hash01, noise_over};
+use crate::noise::{hash, noise_over, place_hash01};
 use crate::places::{PlaceSet, Places};
 use crate::players::chunks_from;
 use crate::slides::Slopes;
@@ -864,7 +864,7 @@ impl World {
 
     /// Which columns get part of a layer first, where snow isn't in the open, 0 to 1.
     fn patch_inside(&self, p: IVec3, turn: u32) -> f32 {
-        (hash01(self.seed() ^ 0x1CF, p.x, p.z) + turn as f32 * 0.618_034).rem_euclid(1.0)
+        (place_hash01(self.seed() ^ 0x1CF, p.x, p.z) + turn as f32 * 0.618_034).rem_euclid(1.0)
     }
 
     /// Melt the snow in a chunk that's under something, from the top of each pile of it. Returns whether there was any.
