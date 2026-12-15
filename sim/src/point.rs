@@ -1,6 +1,7 @@
 //! Where what moves about is. It wraps around the world by itself, and how far it is from anything else is always the short
 //! way: see `torus`.
 
+use crate::noise::hash01;
 use crate::torus::{AROUND, start};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -248,6 +249,15 @@ macro_rules! point {
 
 point!(Point, Vec3, off, Self { x: Along(0.0), y: 0.0, z: Along(0.0) });
 point!(Flat, Vec2, flat_off, Self { x: Along(0.0), z: Along(0.0) });
+
+impl Flat {
+    /// A number from 0 up to 1 that's random, but always the same for something that's exactly here.
+    pub(crate) fn luck(self, seed: u32) -> f32 {
+        let fine = |v: f32| (v * 16.0) as i32;
+        let by = self - Self::ZERO;
+        hash01(seed, fine(by.x), fine(by.y))
+    }
+}
 
 impl Point {
     /// The angle along x and z that it's at from another, as for `Vec2::from_angle`.

@@ -17,7 +17,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
 use crate::lodges::Den;
 use crate::metal::Tool;
-use crate::noise::hash01;
+use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, AIMS, Aim, FEARS_FIRE, Route, Through, chew_time};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
@@ -619,17 +619,17 @@ impl Animal {
             until_home: 0.0,
             shuns_caves: false,
             keeps_in: false,
-            habit: hash01(0x51EE, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
+            habit: pos.xz().luck(0x51EE),
             digging: None,
             flight: None,
             airborne: 0.0,
-            until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
+            until_flight: UNTIL_FLIGHT * pos.xz().luck(0xB12D),
             nest: None,
-            until_nest: UNTIL_FLIGHT * hash01(0x2E57, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
+            until_nest: UNTIL_FLIGHT * pos.xz().luck(0x2E57),
             in_nest: false,
             leads_chicks: false,
             leap: None,
-            until_leap: fish::LEAPS.1 * hash01(0x1EA9, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
+            until_leap: fish::LEAPS.1 * pos.xz().luck(0x1EA9),
             leap_speed: None,
             travels: false,
             until_scream: [0.0; 3],
@@ -657,11 +657,7 @@ impl Animal {
             until_fell: 0.0,
             carries: None,
             // Birds don't all call at once.
-            until_voice: if kind.flies() {
-                UNTIL_CALL * hash01(0xCA11, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32)
-            } else {
-                0.0
-            },
+            until_voice: if kind.flies() { UNTIL_CALL * pos.xz().luck(0xCA11) } else { 0.0 },
             singer: Singer::default(),
             alarmed: false,
         }
@@ -1567,7 +1563,7 @@ impl Sim {
             let (gait, seed) = (animal.gait(), self.ticks);
             animal.pick(&self.world, &gait, Aim::Around, u32::MAX, |p, _| {
                 let apart = (paths::center(p) - around).with_y(0.0).length();
-                6.0 * hash01(seed, p.x, p.z) - (apart - PROWLS).abs()
+                6.0 * place_hash01(seed, p.x, p.z) - (apart - PROWLS).abs()
             });
         }
         animal.walk(&self.world, 2.5)

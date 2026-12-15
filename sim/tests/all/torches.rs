@@ -3,6 +3,7 @@ use glam::{IVec3, Vec3};
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::{Species, TREE_CELL};
+use taiga_sim::places::same;
 use taiga_sim::{
     Animal, Block, DAY, Input, Item, LIT_TORCH, OFF_HAND, Player, Point, RECIPES, Sim, TICK_RATE, TORCH, Weather,
 };
@@ -228,7 +229,7 @@ fn made_of_bark_peeled_off_birches() {
     let stand = |sim: &mut Sim| {
         sim.player = Player::at(bottom.as_vec3() + Vec3::new(0.5, 0.0, 2.5));
         sim.world.set(bottom + IVec3::new(0, -1, 2), Block::Dirt);
-        assert_eq!(sim.target().map(|t| t.pos), Some(bottom + IVec3::Y));
+        assert!(sim.target().is_some_and(|t| same(t.pos, bottom + IVec3::Y)));
     };
     stand(&mut sim);
     // With something else in the other hand.

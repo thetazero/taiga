@@ -1027,7 +1027,7 @@ mod tests {
             self.client.frame(input, paused, seconds.min(0.1) as f32, |_| ());
             self.to_server.extend(self.sent.try_iter().map(|request| (end + self.delay, request)));
             let Player { pos, previous_pos, .. } = self.client.player;
-            self.drawn.push((end, -previous_pos.lerp(pos, self.client.between()).z.raw()));
+            self.drawn.push((end, -(previous_pos.lerp(pos, self.client.between()).z - 0)));
         }
 
         fn frames(&mut self, rate: f64, seconds: f64, input: Input) {
