@@ -112,7 +112,7 @@ impl Item {
 }
 
 /// Whether steam is let out while it turns from one angle to another.
-fn beats(from: f32, to: f32) -> bool {
+pub(crate) fn beats(from: f32, to: f32) -> bool {
     let beat = |angle: f32| (angle / TAU * BEATS).floor();
     beat(from) != beat(to)
 }
@@ -190,12 +190,13 @@ impl Sim {
         }
     }
 
-    /// Those that burn, and the heat that each gives off, per second.
+    /// Those that burn, with those in trains, and the heat that each gives off, per second.
     pub(crate) fn engine_heat(&self) -> impl Iterator<Item = (IVec3, f32)> {
-        self.engines.iter().filter(|(_, engine)| engine.burns()).filter_map(|(&p, engine)| {
+        let standing = self.engines.iter().filter(|(_, engine)| engine.burns()).filter_map(|(&p, engine)| {
             let size = self.world.at(p)?.engine()?;
             Some((p, size.heat(engine.speed)))
-        })
+        });
+        standing.chain(self.motor_heat())
     }
 }
 

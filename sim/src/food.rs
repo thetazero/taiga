@@ -528,11 +528,18 @@ impl Sim {
             stored.leave(around, dt);
             block.is_none_or(Block::holds_things)
         });
+        // There may be no slot for what has gone bad.
+        let mut spilled = Vec::new();
         for sled in &mut self.sleds {
             let p = sled.cell();
             for stored in sled.crates.iter_mut().flatten().filter_map(|l| l.stored.as_mut()) {
                 let temperature = stored.temperature(p, world, heat, fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
+            }
+            for chest in sled.crates.iter_mut().flatten().filter_map(|l| l.chest.as_mut()) {
+                let outdoors = temperature(&mut chest.room, p, world, heat, fires, &weather);
+                chest.items.spoil(outdoors, dt);
+                spilled.extend(chest.items.take_spilled().into_iter().map(|(item, batch)| (item, batch, sled.pos)));
             }
         }
         for boat in &mut self.boats {
@@ -544,6 +551,9 @@ impl Sim {
         }
         for drop in &mut self.drops {
             drop.spoil(heat.temperature(world, &weather, drop.pos.floor().as_ivec3()), dt);
+        }
+        for (item, batch, at) in spilled {
+            self.drop_item(item, batch, at + Vec3::Y);
         }
     }
 
@@ -700,6 +710,11 @@ impl Sim {
 
     /// Remove a piece of what's in a crate or on a rack, the oldest.
     pub(crate) fn lose_stored(&mut self, holder: Holder) {
+        if let Holder::Sled(i, n) = holder
+            && let Some(chest) = self.sleds[i].crates[n].as_mut().and_then(|l| l.chest.as_mut())
+        {
+            return chest.lose_food();
+        }
         if let Some(mut stored) = self.take_all(holder) {
             stored.pile.take(1);
             self.put_stored(holder, stored);

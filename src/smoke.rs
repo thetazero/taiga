@@ -4,6 +4,7 @@
 use crate::engines;
 use crate::light::Lights;
 use crate::mesh::Vertex;
+use crate::sleds;
 use glam::{IVec3, Vec3};
 use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
@@ -95,6 +96,24 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, t: f32) -
         if eye.distance(at.as_vec3()) < SEEN {
             let from = engines::smokes_from(&sim.world, at, size, engine.way);
             rise(&path(sim, from), from, time, (engine.fuel / FADES).min(1.0), &mut puffs);
+        }
+    }
+    for sled in &sim.sleds {
+        let Some(motor) = sled.motor.filter(|motor| motor.burns()) else { continue };
+        let from = sleds::chimney(sled, t);
+        let cell = from.floor().as_ivec3();
+        if eye.distance(from) < SEEN {
+            // It's left behind as the train goes on.
+            let velocity = (sled.pos - sled.previous_pos) / TICK;
+            let from = from.near(eye.raw());
+            let mut path = path(sim, cell);
+            let off = from - path[0];
+            path.iter_mut().for_each(|p| *p += off);
+            let first = puffs.len();
+            rise(&path, IVec3::ZERO, time, (motor.fuel / FADES).min(1.0), &mut puffs);
+            for puff in &mut puffs[first..] {
+                puff.pos -= velocity * (puff.pos.y - from.y).max(0.0) / SPEED;
+            }
         }
     }
     let weather = sim.weather();

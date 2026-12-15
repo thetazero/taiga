@@ -184,14 +184,18 @@ saved! {
     }
     Batch { rot: f32, count: u32, }
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
-    /// A crate that's on something.
-    Loaded { stored: Option<Stored>, }
-    /// Or a cart, if it has wheels. `pulled` is by the owner, and `puller` the `id` of the animal that does, if it isn't 0.
+    /// A crate that's on something, or a chest.
+    Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, }
+    /// Or what it's carried as, if that's `kind`. Older saves only have `wheels`, which a cart has. `coupled` is whether its
+    /// front and its back are, and `fuel` what's in its engine, if it has one. `pulled` is by the owner, and `puller` the `id` of the animal that does, if it isn't 0.
     /// `ridden` is by the owner too.
     Sled {
         pos: DVec3,
         yaw: f32,
+        kind: Option<Name>,
         wheels: bool,
+        coupled: (bool, bool),
+        fuel: Option<f32>,
         rolling: Vec3,
         pulled: bool,
         puller: u32,

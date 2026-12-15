@@ -116,7 +116,7 @@ fn full_crate() -> Option<Fitting> {
     hold(&mut sim, Some(LOG));
     look_at(&mut sim, p.as_vec3() + 0.5);
     press(&mut sim);
-    Some(Fitting::Crate(Loaded { stored: sim.crates.remove(&p) }))
+    Some(Fitting::Crate(Loaded { stored: sim.crates.remove(&p), chest: None }))
 }
 
 #[test]
@@ -693,7 +693,7 @@ fn crate_of_grain() -> Option<Fitting> {
     hold(&mut sim, Some(Item::Grain));
     look_at(&mut sim, p.as_vec3() + 0.5);
     press(&mut sim);
-    Some(Fitting::Crate(Loaded { stored: sim.crates.remove(&p) }))
+    Some(Fitting::Crate(Loaded { stored: sim.crates.remove(&p), chest: None }))
 }
 
 #[test]

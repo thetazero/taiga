@@ -1452,7 +1452,7 @@ impl Sim {
     pub(crate) fn load_boat(&mut self, (i, s, n): (usize, usize, usize), p: IVec3) {
         let stored = self.crates.remove(&p);
         self.gather(p, Block::Crate);
-        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(Loaded { stored }));
+        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(Loaded { stored, chest: None }));
         self.block_noise(Sound::Place, Block::Crate, p);
     }
 }

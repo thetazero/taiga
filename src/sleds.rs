@@ -1,14 +1,16 @@
-//! Sleds and carts, with the crates on them, and the ropes of those that are pulled.
+//! Sleds, carts and trains, with what's on them, and the ropes of those that are pulled.
 
 use crate::animals;
 use crate::crates;
+use crate::engines;
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_box, crate_boxes};
+use crate::mesh::{Lit, Vertex, add_box, chest_boxes, crate_boxes};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
 use std::f32::consts::FRAC_PI_4;
-use taiga_sim::sleds::{AXLE, CART_FRAME, FRAME, Puller};
-use taiga_sim::{Block, Metal, Point, Sim};
+use taiga_sim::sleds::{AXLE, CAR_AXLE, CAR_FRAME, CART_FRAME, FRAME, MOTOR, Puller, SIDES, SledKind};
+use taiga_sim::trains::{ENGINE, Link};
+use taiga_sim::{Block, Metal, Point, Sim, Sled};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 96.0;
@@ -16,6 +18,7 @@ const SEEN: f32 = 96.0;
 /// their feet.
 const TIED: Vec3 = Vec3::new(0.0, 0.34, -0.95);
 const CART_TIED: Vec3 = Vec3::new(0.0, 0.3, -0.54);
+const CAR_TIED: Vec3 = Vec3::new(0.0, 0.25, -1.0);
 const APART: f32 = 0.45;
 const HELD: f32 = 0.9;
 
@@ -32,17 +35,26 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
         let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.5) };
         let turn = sled.turned(t);
         let place = |p: Vec3| pos + turn * p;
-        let tied = if sled.wheels { CART_TIED } else { TIED };
-        if sled.wheels {
-            cart(&mut out, lit, place);
-        } else {
-            frame(&mut out, lit, place);
+        let tied = match sled.kind {
+            SledKind::Sled => TIED,
+            SledKind::Cart => CART_TIED,
+            SledKind::EngineCar | SledKind::TrainCar => CAR_TIED,
+        };
+        empty(&mut out, sled, lit, place);
+        if let Some(motor) = sled.motor {
+            // It turns towards the front.
+            let state = engines::State { angle: -motor.turned(t), fuel: motor.fuel / ENGINE.holds(), chimney: true };
+            engines::build(&mut out, ENGINE, state, lit, |p| place(in_car(p)));
         }
         for (i, loaded) in sled.crates.iter().enumerate() {
             let Some(loaded) = loaded else { continue };
             // From the corner of a whole one.
             let on = |p: Vec3| place(sled.crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * sled.crate_size());
-            crate_boxes(&mut out, lit, on);
+            if loaded.block() == Block::Chest {
+                chest_boxes(&mut out, lit, on);
+            } else {
+                crate_boxes(&mut out, lit, on);
+            }
             if let Some(stored) = &loaded.stored {
                 crates::fill(&mut out, stored, IVec3::new(n as i32, 0, i as i32), lit, on);
             }
@@ -65,6 +77,93 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
         }
     }
     out
+}
+
+/// Where a point of an engine is in its car: as in `engines::build`, around the middle of its axle's cell. It's along the
+/// car, with its chimney to the front.
+fn in_car(p: Vec3) -> Vec3 {
+    let size = MOTOR.1.x - MOTOR.0.x;
+    Vec3::new(p.z * size, MOTOR.0.y + (p.y + 0.5) * size, MOTOR.1.z - (p.x + 0.5) * size)
+}
+
+/// Where the smoke of an engine in a car comes out.
+pub fn chimney(sled: &Sled, t: f32) -> Point {
+    sled.drawn(t).0 + sled.turned(t) * in_car(Vec3::new(1.0, 1.35, 0.0))
+}
+
+/// One without what's on it.
+fn empty(out: &mut Vec<Vertex>, sled: &Sled, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    match sled.kind {
+        SledKind::Sled => frame(out, lit, place),
+        SledKind::Cart => cart(out, lit, place),
+        SledKind::EngineCar | SledKind::TrainCar => car(out, sled, lit, place),
+    }
+}
+
+/// An engine car or a train car.
+fn car(out: &mut Vec<Vertex>, sled: &Sled, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let [boards, wood] = [Block::Planks, Block::SpruceLog].map(|block| textures::layer(block, 0));
+    let steel = textures::metal(Metal::Steel);
+    let (min, max) = CAR_FRAME;
+    let deck = max.y - 0.06;
+    wheels(out, CAR_AXLE, steel, steel, lit, &place);
+    let mut add = |from: [f32; 3], to: [f32; 3], layer: u8, shade: f32| {
+        add_box(out, Vec3::from(from), Vec3::from(to), layer, lit.times(shade), &place);
+    };
+    for x in [-0.24, 0.16] {
+        add([x, 0.2, min.z + 0.08], [x + 0.08, deck, max.z - 0.08], wood, 1.0);
+    }
+    for (end, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+        // A beam across, and what it couples with: next to that of the other, or else folded in.
+        let z = side * (max.z - 0.04);
+        add([min.x + 0.01, 0.17, z - 0.04], [max.x - 0.01, max.y + 0.01, z + 0.04], wood, 1.0);
+        let long = if sled.links[end] == Link::Coupled { 1.17 } else { 1.04 };
+        let (from, to) = (side * (max.z - 0.01), side * long);
+        let (left, right) = if side > 0.0 { (-0.07, 0.0) } else { (0.0, 0.07) };
+        add([left, 0.2, from.min(to)], [right, 0.27, from.max(to)], steel, 0.7);
+    }
+    for i in 0..8 {
+        let z = -0.9 + i as f32 * 0.2255;
+        add([min.x + 0.03, deck, z], [max.x - 0.03, max.y, z + 0.21], boards, 1.0);
+    }
+    // Sides: all around a train car, and around where the driver of an engine car stands.
+    let from = if sled.kind.is_engine() { MOTOR.1.z + 0.06 } else { min.z };
+    let posts = if sled.kind.is_engine() { vec![from + 0.03, max.z - 0.03] } else { vec![-0.95, 0.0, 0.95] };
+    for side in [-1.0f32, 1.0] {
+        let x = side * (max.x - 0.02);
+        for (n, y) in [max.y - 0.03, (max.y + SIDES) / 2.0].into_iter().enumerate() {
+            let high = (SIDES - max.y) / 2.0 + if n == 0 { 0.02 } else { -0.01 };
+            add([x - 0.02, y, from], [x + 0.02, y + high, max.z], boards, 0.95);
+        }
+        for &z in &posts {
+            add([x - 0.03, 0.22, z - 0.035], [x + 0.03, SIDES + 0.02, z + 0.035], steel, 0.7);
+        }
+    }
+    for side in if sled.kind.is_engine() { vec![1.0f32] } else { vec![-1.0, 1.0] } {
+        let z = side * (max.z - 0.025);
+        add([min.x + 0.04, max.y - 0.02, z - 0.02], [max.x - 0.04, SIDES - 0.005, z + 0.02], boards, 0.9);
+    }
+    if sled.kind.is_engine() {
+        // What the engine stands on, which shows where it goes.
+        for x in [-0.28, 0.2] {
+            add([x, max.y - 0.01, MOTOR.0.z + 0.03], [x + 0.08, max.y + 0.012, MOTOR.1.z - 0.03], steel, 0.8);
+        }
+    }
+}
+
+/// On two axles that are so far from the middle.
+fn wheels(out: &mut Vec<Vertex>, axle: f32, metal: u8, rim: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    for z in [-axle, axle] {
+        add_box(out, Vec3::new(-0.38, 0.11, z - 0.025), Vec3::new(0.38, 0.16, z + 0.025), metal, lit, &place);
+    }
+    // Wheels: two squares, one of them turned, make eight sides.
+    for (z, x) in [-axle, axle].into_iter().flat_map(|z| [-0.31, 0.31].map(|x| (z, x))) {
+        for (turn, wide) in [(0.0, 0.035), (FRAC_PI_4, 0.03)] {
+            let turn = Quat::from_rotation_x(turn);
+            let half = Vec3::new(wide, 0.125, 0.125);
+            add_box(out, -half, half, rim, lit, |p| place(Vec3::new(x, 0.135, z) + turn * p));
+        }
+    }
 }
 
 fn frame(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
@@ -118,17 +217,7 @@ fn cart(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
         let z = -0.43 + i as f32 * 0.217;
         add([min.x, deck, z], [max.x, max.y, z + 0.2], boards);
     }
-    for z in [-AXLE, AXLE] {
-        add([-0.38, 0.11, z - 0.025], [0.38, 0.16, z + 0.025], metal);
-    }
-    // Wheels: two squares, one of them turned, make eight sides.
-    for (z, x) in [-AXLE, AXLE].into_iter().flat_map(|z| [-0.31, 0.31].map(|x| (z, x))) {
-        for (turn, wide) in [(0.0, 0.035), (FRAC_PI_4, 0.03)] {
-            let turn = Quat::from_rotation_x(turn);
-            let half = Vec3::new(wide, 0.125, 0.125);
-            add_box(out, -half, half, wood, lit, |p| place(Vec3::new(x, 0.135, z) + turn * p));
-        }
-    }
+    wheels(out, AXLE, metal, wood, lit, &place);
 }
 
 /// It sags a bit.
@@ -150,30 +239,22 @@ fn rope(out: &mut Vec<Vertex>, lit: Lit, from: Vec3, to: Vec3) {
 mod tests {
     use super::*;
     use crate::flicker;
-    use taiga_sim::Sled;
 
     #[test]
     fn does_not_flicker() {
         let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
-        for sled in [Sled::at(Vec3::ZERO, 0.0), Sled::cart_at(Vec3::ZERO, 0.0)] {
+        for kind in SledKind::ALL {
+            let mut sled = Sled::at(Vec3::ZERO, 0.0);
+            (sled.kind, sled.links) = (kind, [Link::Coupled, Link::Open]);
             let mut out = Vec::new();
-            if sled.wheels {
-                cart(&mut out, lit, |p| p);
-            } else {
-                frame(&mut out, lit, |p| p);
-            }
-            for i in 0..sled.crates.len() {
+            empty(&mut out, &sled, lit, |p| p);
+            for i in 0..kind.holds() {
                 crate_boxes(&mut out, lit, |p| sled.crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * sled.crate_size());
             }
             // The deck hides what stands on it from below.
             let (min, max) = sled.frame();
             let deck = flicker::Solid::new(min.with_y(max.y - 0.07), max + Vec3::Y * 0.002);
-            assert_eq!(
-                flicker::find(&out, if sled.wheels { vec![deck] } else { vec![] }),
-                [],
-                "wheels: {}",
-                sled.wheels
-            );
+            assert_eq!(flicker::find(&out, if kind.has_wheels() { vec![deck] } else { vec![] }), [], "{kind:?}");
         }
     }
 }

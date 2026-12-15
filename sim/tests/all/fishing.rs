@@ -3,7 +3,7 @@ use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, add_kind, lake, wait};
 use glam::IVec3;
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
-use taiga_sim::{Block, CHEST_FROM, Cure, Input, Item, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Sim};
+use taiga_sim::{Block, CHEST_FROM, Cure, Input, Item, Meat, Need, OFF_HAND, ON_CURSOR, OpenChest, RECIPES, Sim};
 
 /// Have bait on the rod, as by clicking it in the inventory.
 fn put_bait(sim: &mut Sim, bait: Item, count: u32) {
@@ -283,7 +283,7 @@ fn bait_goes_bad_on_the_rod() {
 fn rods_keep_their_bait_in_chests() {
     let (mut sim, feet) = lake(DAYTIME);
     sim.world.set(feet + IVec3::Z, Block::Chest);
-    sim.open_chest = Some(feet + IVec3::Z);
+    sim.open_chest = Some(OpenChest::At(feet + IVec3::Z));
     sim.inventory.add(Item::FishingRod, 1);
     put_bait(&mut sim, BERRIES, 5);
     let weight = sim.inventory.weight();

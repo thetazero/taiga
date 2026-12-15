@@ -23,8 +23,8 @@ use crate::wind::Door;
 use crate::wire::{In, Out};
 use crate::world::Change;
 use crate::{
-    Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, Player, Point, Sim, Sled,
-    Sleep, Vitals, Walker, Waypoint, World, food, torches, water,
+    Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, OpenChest, Player, Point,
+    Sim, Sled, Sleep, Vitals, Walker, Waypoint, World, food, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -121,7 +121,7 @@ same! {
     blown: Places<IVec3, f32>,
     torches: Places<IVec3, torches::Placed>,
     crates: Places<IVec3, food::Stored>,
-    open_chest: Option<IVec3>,
+    open_chest: Option<OpenChest>,
     sleds: Vec<Sled>,
     walkers: Vec<Walker>,
     hives: Vec<Hive>,
@@ -374,7 +374,11 @@ impl Teller {
     /// Tell the client of the player whose turn it is. `noises` is what's been heard since the last time, and `most` is how
     /// many chunks it can be told of that it doesn't have yet.
     pub fn tell(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize) -> News {
-        let chest = sim.open_chest.and_then(|p| Some((p, sim.chests.get(&p)?.clone())));
+        // Those on sleds are told of with them.
+        let chest = sim.open_chest.and_then(|open| match open {
+            OpenChest::At(p) => Some((p, sim.chests.get(&p)?.clone())),
+            OpenChest::On(..) => None,
+        });
         // None are loaded before the world has run.
         let is_first = sim.world.centers.is_empty();
         let centers = if is_first { Vec::new() } else { vec![ChunkPos::containing(sim.player.pos)] };

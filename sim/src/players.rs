@@ -12,7 +12,7 @@ use crate::heat::Here;
 use crate::ladders::Hold;
 use crate::player::Input;
 use crate::sleds::Puller;
-use crate::{ChunkPos, Flat, Hands, Inventory, Line, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals};
+use crate::{ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -104,7 +104,7 @@ own! {
     hurt_by: &'static str = vitals::FROZE,
     inventory: Inventory = Inventory::default(),
     hands: Hands = Hands::default(),
-    open_chest: Option<IVec3> = None,
+    open_chest: Option<OpenChest> = None,
     line: Option<Line> = None,
     winters: u32 = 0,
     won: bool = false,

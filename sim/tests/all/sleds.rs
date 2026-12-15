@@ -4,8 +4,11 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::CRATE_HOLDS;
-use taiga_sim::sleds::{CRATES, Loaded, Puller};
+use taiga_sim::sleds::{Loaded, Puller};
 use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim, Sled, Vessel};
+
+/// How many fit on one.
+const CRATES: usize = 4;
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -354,8 +357,8 @@ fn loaded_ones_sink_and_come_up_when_emptied() {
         sled.crates = crates;
         sled
     };
-    let just_crates = std::array::from_fn(|_| Some(Loaded::default()));
-    let one_full = [full[0].clone(), None, None, None];
+    let just_crates = std::array::from_fn(|i| (i < 4).then(Loaded::default));
+    let one_full = std::array::from_fn(|i| full[0].clone().filter(|_| i == 0));
     sim.sleds = vec![sled(-6.5, Default::default()), sled(-2.5, just_crates), sled(2.5, one_full), sled(6.5, full)];
     walk(&mut sim, Vec2::ZERO, 6.0);
     let depth = |sim: &Sim, i: usize| middle.y as f32 - sim.sleds[i].pos.y;

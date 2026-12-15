@@ -26,8 +26,9 @@ use crate::heat;
 use crate::ice::Melting;
 use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
-use crate::sleds::Puller;
+use crate::sleds::{Puller, SledKind};
 use crate::torus::{settle, settle_chunk};
+use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
 use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
 use glam::{DVec2, DVec3, IVec3, Vec3};
@@ -307,7 +308,10 @@ impl Sim {
                 .map(|s| Sled {
                     pos: s.pos.into(),
                     yaw: s.yaw,
-                    wheels: s.wheels,
+                    kind: Some(s.item().name().into()),
+                    wheels: s.kind.has_wheels(),
+                    coupled: s.links.map(|link| link == Link::Coupled).into(),
+                    fuel: s.motor.map(|motor| motor.fuel),
                     rolling: s.rolling,
                     // Others come back later, with nothing in their hands.
                     pulled: s.pulled == Some(Puller::Player(self.id)),
@@ -525,12 +529,20 @@ impl Sim {
         for s in &state.sleds {
             let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
             let pulled = animal.or(s.pulled.then_some(Puller::Player(self.id)));
-            let mut sled =
-                crate::Sled { pulled, wheels: s.wheels, rolling: s.rolling, ..crate::Sled::at(s.pos, s.yaw) };
+            let kind = sled_kind(s, unclear);
+            let links = [s.coupled.0, s.coupled.1].map(|is| if is { Link::Coupled } else { Link::Open });
+            let mut sled = crate::Sled {
+                pulled,
+                kind,
+                links,
+                motor: s.fuel.map(Motor::new),
+                rolling: s.rolling,
+                ..crate::Sled::at(s.pos, s.yaw)
+            };
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
-            sled.rider = (s.ridden && s.wheels).then_some(self.id);
+            sled.rider = (s.ridden && kind.has_wheels()).then_some(self.id);
             self.player.seated |= sled.rider.is_some();
             self.sleds.push(sled);
         }
@@ -731,12 +743,23 @@ fn roamer(kind: Kind, pos: DVec2, food: f32, health: f32, of: young::Life) -> Sa
     SavedRoamer { kind: kind.name().into(), pos, food, health, hibernating: false, life: life(of), carries: None }
 }
 
+fn sled_kind(s: &Sled, unclear: &mut Vec<String>) -> SledKind {
+    let named = s.kind.as_ref().and_then(|name| known(Item::named(name), name, unclear)).and_then(SledKind::of);
+    named.unwrap_or(if s.wheels { SledKind::Cart } else { SledKind::Sled })
+}
+
 fn loaded(l: &crate::sleds::Loaded) -> Loaded {
-    Loaded { stored: l.stored.as_ref().map(stored) }
+    let (chest, room) = (l.chest.as_ref().map(|chest| slots(&chest.items)), l.chest.as_ref().and_then(|c| c.room));
+    Loaded { stored: l.stored.as_ref().map(stored), chest, room }
 }
 
 fn unloaded(l: &Loaded, unclear: &mut Vec<String>) -> crate::sleds::Loaded {
-    crate::sleds::Loaded { stored: l.stored.as_ref().and_then(|s| unstored(s, unclear)) }
+    let chest = l.chest.as_ref().map(|items| {
+        let mut chest = crate::Chest { room: l.room, ..Default::default() };
+        fill(&mut chest.items, items, CHEST_SLOTS, unclear);
+        Box::new(chest)
+    });
+    crate::sleds::Loaded { stored: l.stored.as_ref().and_then(|s| unstored(s, unclear)), chest }
 }
 
 fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
@@ -905,6 +928,15 @@ mod tests {
     }
     use crate::made;
 
+    #[test]
+    fn carts_from_before_there_were_trains_are_still_carts() {
+        let kind = |kind: Option<Name>, wheels| sled_kind(&Sled { kind, wheels, ..Sled::default() }, &mut Vec::new());
+        assert_eq!([false, true].map(|wheels| kind(None, wheels)), [SledKind::Sled, SledKind::Cart]);
+        for is in SledKind::ALL {
+            assert_eq!(kind(Some(is.item().name().into()), is.has_wheels()), is);
+        }
+    }
+
     /// Something of everything.
     fn everything() -> (State, Chunk) {
         let at = IVec3::new(3, 80, 5);
@@ -917,7 +949,7 @@ mod tests {
             ],
             old: vec![OldFood { item: n("berries"), rot: 0.5, count: 3 }],
         };
-        let loaded = Loaded { stored: Some(stored.clone()) };
+        let loaded = Loaded { stored: Some(stored.clone()), ..Loaded::default() };
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
