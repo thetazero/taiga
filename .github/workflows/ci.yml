@@ -44,3 +44,6 @@ jobs:
           timeout 400 cargo test --workspace --locked || code=$?
           if [ $code = 124 ]; then echo "::error::The tests took more than 400 s. Make them faster."; fi
           exit $code
+      - name: The server runs in its container
+        run: server/container.sh target/debug/taiga-server taiga-server
+        timeout-minutes: 3
