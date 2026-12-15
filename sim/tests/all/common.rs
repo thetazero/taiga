@@ -58,3 +58,11 @@ pub fn fetch(sim: &mut Sim) {
         sim.inventory.add(drop.item, drop.batch.count);
     }
 }
+
+/// The worst storm of a winter, at its worst.
+pub fn worst_storm(sim: &taiga_sim::Sim) -> f64 {
+    let at = |time: f64| taiga_sim::Weather::new(sim.world.seed(), time).at(sim.player.pos).temperature;
+    let times = (0..((taiga_sim::climate::SPRING - taiga_sim::climate::WINTER) / 10.0) as u32)
+        .map(|i| taiga_sim::climate::WINTER + f64::from(i) * 10.0);
+    times.min_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap()
+}

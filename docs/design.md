@@ -20,7 +20,7 @@ An open world where you build because you need to. You survive winter in a huge 
 ## Systems
 
 - **World:** a torus. The north is cold, and the south is a warm ocean with scattered islands. Climate decides what lives and grows where. How it's generated: `docs/worldgen.md`.
-- **Weather:** storms are the main threat, and you can see them coming.
+- **Weather:** storms are the main threat, and you can see them coming. All of it, with the wind, comes from one coarse simulation of the air over the whole world, which is a torus, and the same seed has the same weather.
 - **Heat:** really simulated, block by block. Shelter, fires, clothes and forges all follow from it.
 - **Water:** really flows, from springs to rivers to lakes, and freezes by temperature.
 - **Snow:** piles up, drifts, insulates, and weighs on what you build.

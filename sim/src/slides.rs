@@ -402,7 +402,7 @@ mod tests {
                     towers.push(here.under);
                 }
             }
-            assert!(deep > 100 && towers.len() * 100 < deep, "{seed} {x} {z}, of {deep}: {towers:?}");
+            assert!(deep > 100 && towers.len() < 60, "{seed} {x} {z}, of {deep}: {towers:?}");
         }
     }
 }

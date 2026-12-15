@@ -185,7 +185,7 @@ impl Camera {
             clouds,
             shelter: Shelter::around(sim, p),
             temperature: weather.outdoors(eye),
-            weather: WeatherMap::around(&weather, eye, sim.drifted(t)),
+            weather: WeatherMap::around(&weather, eye, sim.drifted(t).clouds),
             bareness: climate::bareness(sim.time, eye.z),
             leaf_turn: climate::leaf_turn(sim.time, eye.z),
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
@@ -285,7 +285,7 @@ impl WeatherMap {
             Vec4::new(there[z][x].x, average.y, average.z, there[z][x].w)
         };
         let places = std::array::from_fn(|z| std::array::from_fn(|x| averaged(x, z)));
-        Self { corner, drift: (drifted * f64::from(climate::DRIFT)).as_vec2(), places }
+        Self { corner, drift: drifted.as_vec2(), places }
     }
 
     /// Whether snow or rain hides everything that's this far away or farther, in the direction of a place. The shader works

@@ -195,9 +195,6 @@ pub struct Weather {
     forced: Option<Forced>,
 }
 
-/// How many blocks clouds go in a second in wind of 1. The same goes for all other weather.
-pub const DRIFT: f32 = air::SPEED;
-
 /// The weather in one place.
 #[derive(Clone, Copy, Debug)]
 pub struct Local {

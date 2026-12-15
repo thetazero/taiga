@@ -63,7 +63,7 @@ pub struct Precipitation {
 
 impl Precipitation {
     pub fn around(sim: &Sim, lights: &Lights, eye: Vec3, t: f32, underwater: bool) -> Self {
-        let (time, drifted) = (sim.time + f64::from(t * TICK), sim.drifted(t));
+        let (time, drifted) = (sim.time + f64::from(t * TICK), sim.drifted(t).air);
         // Over the clouds, what falls under them is still seen.
         let here = sim.weather().at(under_clouds(sim.player.pos.raw()));
         let strengths = [here.snowfall, here.storm, here.severity, here.rain, here.rain];

@@ -1,7 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::ice::Water;
+use taiga_sim::heat::Water;
 use taiga_sim::places::same;
 use taiga_sim::snow::Past;
 use taiga_sim::{Block, DAY, Input, Item, Point, Sim, made};
@@ -102,6 +102,9 @@ fn snow_never_floats_on_water() {
 fn ice_carries_the_player_unless_it_is_thin() {
     let p = common::shallows();
     let mut sim = on_day(WINTER, p);
+    // Or snow falls or slides on it meanwhile.
+    sim.forced_weather = taiga_sim::Forced::named("clear");
+    sim.world.add_snow(-200.0);
     while sim.world.at(p + IVec3::Y).is_some_and(Block::is_snow) {
         sim.world.set(p + IVec3::Y, Block::Air);
     }
@@ -120,6 +123,9 @@ fn ice_carries_the_player_unless_it_is_thin() {
 fn a_hole_is_still_there_after_loading_and_freezes_over() {
     let p = common::shallows();
     let mut sim = on_day(WINTER, p);
+    // Or snow falls or slides on it meanwhile.
+    sim.forced_weather = taiga_sim::Forced::named("clear");
+    sim.world.add_snow(-200.0);
     let hole = p + IVec3::X * 2;
     for p in [p + IVec3::X, hole] {
         (1..4).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));

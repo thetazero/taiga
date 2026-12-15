@@ -208,6 +208,15 @@ impl Moved {
     }
 }
 
+/// How far what's in the air where the player is has gone since the world was opened, along x and z.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Drifted {
+    /// Near the ground, if wind of 1 goes by a block a second.
+    pub air: DVec2,
+    /// Where clouds are, in blocks.
+    pub clouds: DVec2,
+}
+
 impl Sim {
     pub(crate) fn tick_wind(&mut self) {
         let mut moved = std::mem::take(&mut self.moved);
@@ -269,15 +278,22 @@ impl Sim {
     /// another world, and then nothing shows how far it went.
     pub(crate) fn drift_on(&mut self, seconds: f64) {
         if (0.0..1.0).contains(&seconds) {
-            let here = self.weather().at(self.player.pos);
-            self.drifted += here.goes().as_dvec2() * seconds;
+            self.drifted = self.drifted_after(seconds);
         }
     }
 
-    /// How far the air where the player is has gone since the world was opened, if wind of 1 goes by a block a second, `t` (0 to 1) of the way from the last tick to this one. Snow, rain and clouds are drawn by it.
-    pub fn drifted(&self, t: f32) -> DVec2 {
-        let here = self.weather().at(self.player.pos);
-        self.drifted + (here.goes() * t * TICK).as_dvec2()
+    /// How far what's in the air has gone, `t` (0 to 1) of the way from the last tick to this one. It's drawn by that.
+    pub fn drifted(&self, t: f32) -> Drifted {
+        self.drifted_after(f64::from(t * TICK))
+    }
+
+    fn drifted_after(&self, seconds: f64) -> Drifted {
+        let at = self.player.pos.raw();
+        let goes = self.weather().at(at).goes();
+        Drifted {
+            air: self.drifted.air + goes.as_dvec2() * seconds,
+            clouds: self.drifted.clouds + (goes * crate::air::SPEED + crate::air::aloft(at.z)).as_dvec2() * seconds,
+        }
     }
 
     /// Doors that have swung, `t` (0 to 1) of the way from the last tick to this one.

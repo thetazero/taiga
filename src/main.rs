@@ -65,6 +65,7 @@ usage: taiga
        taiga world FILE.png [SEED] [HOUR]
        (draws a map of the whole world)
        taiga weather FILE.png [SEED] [HOUR]
+       (draws the weather of the whole world: clouds, rain in blue, snow in white, storms in red, and arrows that go with the wind)
        taiga heights FILE.png [SEED]
        (draws how high the ground is in the whole world, without water)
        taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false]

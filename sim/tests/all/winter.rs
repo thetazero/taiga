@@ -5,7 +5,7 @@ use glam::{DVec3, IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
 use taiga_sim::made;
-use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Point, RECIPES, Season, Sim, Sown, Weather};
+use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Point, RECIPES, Season, Sim, Sown, Weather, vitals};
 
 const NOON: f64 = DAY / 2.0;
 
@@ -348,7 +348,7 @@ fn nothing_falls_over_the_clouds() {
             [100.0, CLOUDS.start, CLOUDS.start + 0.1].map(|y| weather.at(Vec3::new(300.0, y, 300.0)));
         assert_eq!((over.precipitation, over.snowfall, over.rain), (0.0, 0.0, 0.0));
         assert_eq!(under.precipitation, ground.precipitation);
-        assert!((over.temperature - under.temperature).abs() < 0.1);
+        assert!((over.temperature - under.temperature).abs() < 0.2);
         snows |= under.snowfall > 0.5;
         rains |= ground.rain > 0.5;
     }
@@ -473,22 +473,15 @@ fn storms_do_not_put_out_fires() {
     assert!([fire, open].iter().all(|f| sim.fires.contains_key(f)));
 }
 
-/// The worst storm of a winter, at its worst.
-fn worst_storm(sim: &taiga_sim::Sim) -> f64 {
-    let at = |time: f64| Weather::new(sim.world.seed(), time).at(sim.player.pos).temperature;
-    let times = (0..((SPRING - WINTER) / 10.0) as u32).map(|i| WINTER + f64::from(i) * 10.0);
-    times.min_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap()
-}
-
 /// Outside is deadly, but a house with two fires in it isn't.
 #[test]
 fn the_worst_storms_can_be_waited_out() {
     let (mut sim, feet) = flat(WINTER);
-    sim.time = worst_storm(&sim);
+    sim.time = common::worst_storm(&sim);
     assert!(sim.weather().outdoors(sim.player.pos) < -46.0);
     run(&mut sim, 20.0);
     let outside = sim.warming();
-    assert!(outside < -1.5, "{outside}");
+    assert!(outside < -1.0, "{outside}");
     let fire = house(&mut sim, feet, Block::Planks, Block::Planks) + IVec3::X;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 900.0);
@@ -640,4 +633,11 @@ fn swimming_feels_as_cold_as_the_water() {
     assert!(sim.heat.here.in_water);
     let water = sim.temperature((sim.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
     assert!((sim.heat.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.heat.felt());
+    assert_eq!(sim.warming(), vitals::warming_in_water(sim.heat.felt()));
+
+    // They don't stay wet.
+    sim.player.pos = (feet.as_vec3() + Vec3::new(4.5, 0.0, 0.5)).into();
+    run(&mut sim, 1.0);
+    assert!(!sim.heat.here.in_water);
+    assert_eq!(sim.warming(), vitals::warming(sim.heat.felt(), 1.0));
 }

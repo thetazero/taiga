@@ -9,8 +9,6 @@ use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim};
 
 const NOON: f64 = 1.5 * DAY;
 const MIDWINTER: f64 = 14.5 * DAY;
-/// The worst of a storm in the world of these tests.
-const STORM: f64 = 15.87 * DAY;
 
 /// On a wide floor of stone, with nothing else around, and an animal this far in front of the player, who looks at it.
 fn with(kind: Kind, time: f64, away: f32) -> (Sim, IVec3) {
@@ -186,7 +184,8 @@ fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
 
 /// A storm doesn't pass, and deer, one of them tame, are out in it for some days, or in a heated shed.
 fn storm(sheltered: bool, days: f64) -> Sim {
-    let (mut sim, feet) = with(Kind::Deer, STORM, 0.0);
+    let storm = common::worst_storm(&common::new(3));
+    let (mut sim, feet) = with(Kind::Deer, storm, 0.0);
     assert!(sim.weather().outdoors(feet.as_vec3()) < -45.0);
     shelter(&mut sim, feet, Item::Fiber);
     let fire = feet + IVec3::new(-1, 0, -1);
@@ -195,7 +194,7 @@ fn storm(sheltered: bool, days: f64) -> Sim {
         for _ in 0..(seconds / 4.0) as u32 {
             sim.fires.insert(fire, 300.0);
             wait(sim, 4.0);
-            sim.time = STORM;
+            sim.time = storm;
         }
     };
     sim.animals.all.clear();

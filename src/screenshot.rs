@@ -141,6 +141,8 @@ pub struct Options {
     sled: Option<[f32; 4]>,
     /// The same for carts, which go on rails that are there.
     carts: Vec<[f32; 4]>,
+    /// Whether the player sits in the first of those without crates. The first friends sit in the others, or in all of them.
+    carts_ridden: Option<bool>,
     /// How many days old those are that are called young, like `young deer`.
     animals_age: Option<f32>,
     young: Vec<bool>,
@@ -303,6 +305,13 @@ impl Options {
                         let numbers: Vec<f32> = cart.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
                         options.carts.push(numbers.try_into().ok()?);
                     }
+                }
+                "--carts-ridden" => {
+                    options.carts_ridden = Some(match value.as_str() {
+                        "player" => true,
+                        "friends" => false,
+                        _ => return None,
+                    });
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
@@ -878,6 +887,13 @@ pub fn take(options: &mut Options) {
     }
     let mut rowers = (1..=options.friends.len() as u64).map(PlayerId);
     options.boats.iter().for_each(|boat| boat.launch(&mut sim, &mut rowers));
+    if let Some(by_player) = options.carts_ridden {
+        let mut riders = by_player.then_some(sim.id).into_iter().chain(&mut rowers);
+        for cart in sim.sleds.iter_mut().filter(|s| s.wheels && s.crates.iter().all(Option::is_none)) {
+            cart.rider = riders.next();
+        }
+        pass(&mut sim, 0.5);
+    }
     for (n, (_, _, input, _)) in options.friends.iter().enumerate() {
         let ticks = (options.friends_do.unwrap_or(FRIENDS_DO) / TICK).round() as u32;
         sim.as_player(PlayerId(n as u64 + 1), |sim| (0..ticks).for_each(|_| sim.tick(input)));

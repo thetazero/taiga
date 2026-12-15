@@ -646,7 +646,7 @@ fn snow_is_steady_over_the_years() {
         let pasts = |years: std::ops::Range<u32>, day: f64| -> Vec<_> {
             years.map(|year| Past::new(seed, f64::from(year) * YEAR + day * DAY)).collect()
         };
-        let [first, late] = [0..8, 100..108].map(|years| [0.5, 13.0].map(|day| pasts(years.clone(), day)));
+        let [first, late] = [0..30, 100..130].map(|years| [0.5, 13.0].map(|day| pasts(years.clone(), day)));
         for y in [60.0, 140.0, 220.0] {
             let p = Vec3::new(0.0, y, 0.0);
             let average = |pasts: &[Past]| pasts.iter().map(|past| past.cover(p)).sum::<f32>() / pasts.len() as f32;

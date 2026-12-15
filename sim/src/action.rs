@@ -158,10 +158,10 @@ impl Sim {
         }
     }
 
-    /// Whether only the player's own steps move them. A boat also does.
+    /// Whether only the player's own steps move them. A boat or a cart also does.
     pub(crate) fn walks(&self) -> bool {
-        let is_in_boat = self.player.seated || self.player.aboard;
-        !is_in_boat && self.sleep.is_none() && self.death.is_none() && !self.won
+        let is_moved = self.player.seated || self.player.aboard;
+        !is_moved && self.sleep.is_none() && self.death.is_none() && !self.won
     }
 
     /// Do as much of it as only changes what's the player's own, and is the same wherever it's done. The rest waits for
