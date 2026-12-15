@@ -407,8 +407,12 @@ impl Options {
                             menu.error = Some("There's already a world called Long winter".into());
                             Screen::Menu(menu)
                         }
-                        "join" => {
+                        "join" | "version" => {
                             let mut menu = Menu::new(Page::Join, Settings::default());
+                            if value == "version" {
+                                let why = "it needs version dev-1a2b3c4d, and you have dev-5e6f7a8b";
+                                menu.error = Some(format!("Couldn't join: {why}"));
+                            }
                             menu.address = "example.org:25000".into();
                             let nearby = |(name, address): (&str, &str)| taiga_sim::Nearby {
                                 name: name.into(),

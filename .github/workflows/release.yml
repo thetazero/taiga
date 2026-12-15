@@ -70,6 +70,8 @@ jobs:
         env:
           # Otherwise it only starts where Visual C++'s libraries have been installed.
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+          # What those who join with another version are told that they need.
+          TAIGA_RELEASE: ${{ inputs.version }}
         run: for target in $TARGETS; do cargo build --release --locked --workspace --target "$target"; done
       - name: Pack
         run: |
