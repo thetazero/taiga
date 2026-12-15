@@ -3,6 +3,7 @@
 //!
 //! None of it is generated for this: `generate::glimpse` is enough.
 
+use crate::cover;
 use crate::map::{self, WorldSnow};
 use glam::{IVec2, Mat4, Vec2, Vec3};
 use std::sync::Arc;
@@ -235,7 +236,10 @@ fn draw(seed: u32, snow: &WorldSnow, step: usize, cancelled: &AtomicBool) -> Pix
             if row >= map::HEIGHT / step || cancelled.load(Ordering::Relaxed) {
                 return rows;
             }
-            let pixel = |column: usize| pixel(seed, snow, column * step + step / 2, row * step + step / 2);
+            let pixel = |column: usize| {
+                let p = place(column * step + step / 2, row * step + step / 2);
+                pixel(seed, snow.at(p), p)
+            };
             rows.push((row, (0..columns).map(pixel).collect::<Pixels>()));
         }
     };
@@ -251,9 +255,13 @@ fn draw(seed: u32, snow: &WorldSnow, step: usize, cancelled: &AtomicBool) -> Pix
     pixels
 }
 
-fn pixel(seed: u32, snow: &WorldSnow, x: usize, z: usize) -> [u8; 4] {
+/// The block that a pixel of the picture shows.
+fn place(x: usize, z: usize) -> IVec2 {
     let at = |v: usize, size: usize| ((v as f32 + 0.5) / size as f32 * AROUND as f32) as i32 - AROUND / 2;
-    let p = IVec2::new(at(x, map::WIDTH), at(z, map::HEIGHT));
+    IVec2::new(at(x, map::WIDTH), at(z, map::HEIGHT))
+}
+
+fn pixel(seed: u32, snow: &cover::Map, p: IVec2) -> [u8; 4] {
     let glimpse = generate::glimpse(seed, p.x, p.y);
     let height = (glimpse.height - WATER_LEVEL as f32).max(0.0);
     map::glimpse_color(&glimpse, p, snow).extend(height).to_array().map(|c| c as u8)
@@ -265,19 +273,21 @@ mod tests {
 
     #[test]
     fn the_north_is_frozen_and_the_south_is_ocean() {
-        let snow = WorldSnow::new(1, MORNING);
-        let pixels = draw(1, &snow, 64, &AtomicBool::new(false));
-        let coarse = |seed| draw(seed, &WorldSnow::new(seed, MORNING), 128, &AtomicBool::new(false));
-        assert_ne!(coarse(1), coarse(2));
-        let row = |z: i32| {
-            let first = ((z + AROUND / 2) as usize * map::HEIGHT / AROUND as usize) * map::WIDTH;
-            &pixels[first..first + map::WIDTH]
+        // Some of a row, with the snow that's in the middle of it.
+        let row = |seed: u32, z: usize| {
+            let snow = cover::Map::all_like(seed, MORNING, place(map::WIDTH / 2, z).as_vec2());
+            (32..map::WIDTH).step_by(64).map(|x| pixel(seed, &snow, place(x, z))).collect::<Pixels>()
         };
-        let share = |z, is: fn(&[u8; 4]) -> bool| row(z).iter().filter(|p| is(p)).count() as f32 / map::WIDTH as f32;
+        let share = |z: usize, is: fn(&[u8; 4]) -> bool| {
+            let row = row(1, z);
+            row.iter().filter(|p| is(p)).count() as f32 / row.len() as f32
+        };
         // White, and as low as the sea.
-        assert!(share(-8000, |p| p[0] > 140) > 0.9);
-        assert!(share(0, |p| p[0] > 140) < 0.3);
-        assert!(share(9500, |p| p[3] == 0 && p[2] > p[0]) > 0.9);
+        let (north, middle, south) = (map::HEIGHT / 4, map::HEIGHT / 2, map::HEIGHT * 4 / 5);
+        assert!(share(north, |p| p[0] > 140) > 0.9);
+        assert!(share(middle, |p| p[0] > 140) < 0.3);
+        assert!(share(south, |p| p[3] == 0 && p[2] > p[0]) > 0.9);
+        assert_ne!(row(1, middle), row(2, middle));
     }
 
     #[test]
