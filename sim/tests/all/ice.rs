@@ -1,10 +1,9 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::Water;
 use taiga_sim::snow::Past;
-use taiga_sim::{Block, DAY, Input, Item, Sim, made};
+use taiga_sim::{Block, DAY, Input, Item, Point, Sim, made};
 
 const LATE_SUMMER: f64 = 1.5;
 const WINTER: f64 = 11.0;

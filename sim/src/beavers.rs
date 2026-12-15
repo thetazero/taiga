@@ -1,11 +1,9 @@
 //! Beavers: they live at lakes and rivers, go in and out of the water, and flee into it.
 
-use crate::Flat;
-use crate::Point;
 use crate::animals::{Animal, Kind, Random};
 use crate::fish;
 use crate::paths::{self, Aim};
-use crate::{Block, Land, Sim, TICK, World};
+use crate::{Block, Flat, Land, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 

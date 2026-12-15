@@ -1,7 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Point;
-use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
+use taiga_sim::{Block, DAY, Input, Item, Player, Point, Sim};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 /// The walls of a small house, and a lot more than that.

@@ -1,13 +1,11 @@
 use crate::common::{self, load};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Flat;
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::ecology::Ecology;
 use taiga_sim::nests::{CLUTCH, FLEDGES, HATCHES, Nest};
 use taiga_sim::species::Site;
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, Crowd, DAY, Input, Item, Sim};
+use taiga_sim::{Animal, Block, Crowd, DAY, Flat, Input, Item, Point, Sim};
 
 /// Noon, once the snow is gone.
 const THAWED: f64 = 21.5 * DAY;

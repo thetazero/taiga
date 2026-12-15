@@ -21,6 +21,7 @@ use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller};
 use taiga_sim::torches::Placed;
+use taiga_sim::torus::off;
 use taiga_sim::{
     Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Walker, Waypoint,
 };
@@ -532,7 +533,7 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
     let nests = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind);
     let nests = nests.filter_map(|n| Some((n.place.filter(is_nest)?, n.eggs.len())));
     // Farther off, not everything is drawn.
-    let near = nests.filter(|n| n.0.as_vec3().distance(sim.player.pos) < 100.0);
+    let near = nests.filter(|n| sim.player.pos.distance(n.0.as_vec3()) < 100.0);
     let views = near.filter_map(|(p, eggs)| {
         let at = p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5);
         let sees = |eye: &glam::Vec3| {
@@ -655,7 +656,7 @@ pub fn take(options: &mut Options) {
     }
     if let Some((kind, (x, z))) = options.burrow {
         let near = glam::Vec3::new(x, sim.player.pos.y, z);
-        let (start, bed) = sim.settle(kind, near).expect("there's no place for a burrow");
+        let (start, bed) = sim.settle(kind, near.into()).expect("there's no place for a burrow");
         println!("a burrow from {start} to {bed}");
         let mut animal = Animal::at(kind, bed);
         (animal.asleep, animal.hibernating) = (true, true);
@@ -709,9 +710,9 @@ pub fn take(options: &mut Options) {
         println!("of {} bees' nests, one is at {}, with {} flowers near it", count, hive.place, hive.flowers);
         hive.angry = robbed;
         let away = -hive.side.as_vec3() + hive.side.as_vec3().cross(glam::Vec3::Y) * 0.5;
-        let eye = hive.middle() + away.normalize() * far - glam::Vec3::Y * 1.2;
+        let eye = hive.middle() + away.normalize() * far + glam::Vec3::Y * -1.2;
         let look = (hive.middle() - eye).normalize();
-        options.eye = Some(eye);
+        options.eye = Some(eye.raw());
         (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
         pass(&mut sim, TICK);
     }
@@ -758,7 +759,7 @@ pub fn take(options: &mut Options) {
         (sim.since_hurt, sim.vitals.health) = (ago, health);
     }
     if let Some(at) = options.flock {
-        sim.add_flock(at, 11, true, None);
+        sim.add_flock(at.into(), 11, true, None);
     }
     // Now, so that they're where they were put.
     for (&(kind, [x, z, yaw, health, since_hit], height), young) in options.animals.iter().zip(&options.young) {
@@ -773,8 +774,10 @@ pub fn take(options: &mut Options) {
         let ground = if kind.swims() { Some(sim.world.land.ground(cell_x, cell_z)) } else { ground };
         let y = ground.map_or(sim.player.pos.y, |y| y as f32 + sim.world.standing_height(cell_x, y, cell_z));
         let y = if options.animals_on_top { sim.world.prepare(cell_x, cell_z).y } else { y };
-        let floats =
-            sim.world.place_to_float(glam::Vec2::new(x, z)).filter(|_| matches!(kind, Kind::Beaver | Kind::Goose));
+        let floats = sim
+            .world
+            .place_to_float(glam::Vec2::new(x, z).into())
+            .filter(|_| matches!(kind, Kind::Beaver | Kind::Goose));
         let y = height.unwrap_or(floats.map_or(y, |p| p.y));
         let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
         animal.carries = options.animals_carry;
@@ -895,7 +898,7 @@ pub fn take(options: &mut Options) {
         sim.player.previous_pos = sim.player.pos;
     }
     if let Some(eye) = options.eye {
-        sim.player.pos = eye - glam::Vec3::Y * EYE_HEIGHT;
+        sim.player.pos = (eye - glam::Vec3::Y * EYE_HEIGHT).into();
         sim.player.previous_pos = sim.player.pos;
     }
     // They're somewhere else now than where what draws this had them.
@@ -914,7 +917,7 @@ pub fn take(options: &mut Options) {
         viewer.update(&sim);
     }
     let lodges = sim.animals.ecology.lodges.all.iter().map(|l| (l.middle, l.out));
-    let nearest = lodges.min_by_key(|l| l.0.distance_squared(sim.player.pos.as_ivec3()));
+    let nearest = lodges.min_by_key(|l| off(l.0, sim.player.pos.as_ivec3()).length_squared());
     if let Some((middle, out)) = nearest {
         println!("the nearest lodge is at {middle}, with its entrance {out} of that");
     }
@@ -934,7 +937,7 @@ pub fn take(options: &mut Options) {
         open.book.update(&sim.inventory, &hud::Layout::new((width, height)), open.cursor);
     }
     if let Some(Screen::Map(map)) = &mut options.hud {
-        *map = Map::new(sim.player.pos, options.cursor.into());
+        *map = Map::new(sim.player.pos.raw(), options.cursor.into());
         for _ in 0..options.zoom_out {
             map.zoom_out();
         }

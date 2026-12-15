@@ -1,15 +1,13 @@
 //! Birds: they fly up into trees, to sleep and from whatever scares them, and come down to eat. On cold nights,
 //! grouse sleep under the snow. Jays warn of danger.
 
-use crate::Flat;
-use crate::Point;
 use crate::animals::{Animal, Kind, Random};
 use crate::body::GAP;
 use crate::chunk::SIZE;
 use crate::hands::march;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
-use crate::{Block, ChunkPos, Material, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Flat, Material, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -93,7 +91,7 @@ impl Flight {
     fn next(&mut self, middle: Point) -> Point {
         while self.path.len() > 1 {
             let to = self.path[0];
-            let past = (middle - to.into()).dot(to - self.from) >= 0.0;
+            let past = (middle - to).dot(to - self.from) >= 0.0;
             if !past && middle.distance(to) > FLIES_BY {
                 break;
             }
@@ -267,7 +265,7 @@ impl Animal {
         }
         // What it already runs from is worse.
         if self.fear <= 0.0 {
-            self.warned_of = Some(alarm.danger.into());
+            self.warned_of = Some(alarm.danger);
         }
         self.fear = self.fear.max(ALARMED);
     }
@@ -289,7 +287,7 @@ impl Animal {
         let (from, end) = (self.middle(), self.middle_at(to));
         let highest = if self.kind == Kind::Eagle { 10.0 } else { 4.0 };
         let next = |at: &Point| {
-            let left = end - Point::from(*at);
+            let left = end - (*at);
             let far = left.with_y(0.0).length();
             let way = (left + Vec3::Y * (far * 0.35).min(highest)).normalize_or_zero();
             (far > 1.0).then(|| *at + way)
@@ -312,8 +310,8 @@ impl Animal {
         if flight.time >= CHECKS {
             flight.time = 0.0;
             // Something may be in its way by now.
-            if !world.is_open(middle, flight.next(middle).into(), self.size()) {
-                let Some(other) = self.plan_flight(world, flight.to.into()) else {
+            if !world.is_open(middle, flight.next(middle), self.size()) {
+                let Some(other) = self.plan_flight(world, flight.to) else {
                     // It comes down here.
                     return self.step(world, Vec3::ZERO, false);
                 };
@@ -321,7 +319,7 @@ impl Animal {
             }
         }
         let aim = flight.aim(middle);
-        let left = self.middle_at(flight.to.into()) - middle;
+        let left = self.middle_at(flight.to) - middle;
         let speed = self.speed().min(1.5 + left.length() * 1.5);
         self.glide(world, (aim - middle).normalize_or_zero() * speed);
         if left.length() < 0.4 {
@@ -348,7 +346,7 @@ impl Animal {
             let mut cells = (lo.x..=hi.x)
                 .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
             if !cells.any(|p| world.stops_birds(p) && !is_in(p)) {
-                self.pos = body.pos.into();
+                self.pos = body.pos;
                 continue;
             }
             self.velocity[axis] = 0.0;

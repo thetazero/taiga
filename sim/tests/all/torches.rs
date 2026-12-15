@@ -1,11 +1,10 @@
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
 use std::f32::consts::PI;
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::{Species, TREE_CELL};
 use taiga_sim::{
-    Animal, Block, DAY, Input, Item, LIT_TORCH, OFF_HAND, Player, RECIPES, Sim, TICK_RATE, TORCH, Weather,
+    Animal, Block, DAY, Input, Item, LIT_TORCH, OFF_HAND, Player, Point, RECIPES, Sim, TICK_RATE, TORCH, Weather,
 };
 
 /// In a closed room of stone, 5 by 3 by 5 blocks, looking north at a wall 2 blocks away.

@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use taiga_sim::animals::Kind;
 use taiga_sim::news::{Answer, Question};
-use taiga_sim::{Block, DAY, Input, Sim, Sound, TICK, climate};
+use taiga_sim::torus::near;
+use taiga_sim::{Block, DAY, Flat, Input, Point, Sim, Sound, TICK, climate};
 
 /// How many messages may wait. If nothing plays them anymore, more are dropped.
 const MESSAGES: usize = 256;
@@ -124,7 +125,7 @@ fn noises(sim: &Sim, random: &mut Random) -> Vec<Heard> {
             all.push(Heard {
                 sound: noise.sound,
                 variant: random.between(0.0, 10_000.0) as usize,
-                at: noise.at,
+                at: noise.at.near(ears).raw(),
                 gain: gain * noise.loud * random.between(0.85, 1.0),
                 reach,
                 // Birds have a voice of their own.
@@ -135,13 +136,14 @@ fn noises(sim: &Sim, random: &mut Random) -> Vec<Heard> {
     all
 }
 
-fn distance(p: IVec3, ears: Vec3) -> f32 {
-    (p.as_vec3() + 0.5).distance(ears)
+fn distance(p: IVec3, ears: Point) -> f32 {
+    ears.distance(p.as_vec3() + 0.5)
 }
 
-fn nearest<const N: usize>(mut all: Vec<(IVec3, f32)>, ears: Vec3) -> [Option<(IVec3, f32)>; N] {
+fn nearest<const N: usize>(mut all: Vec<(IVec3, f32)>, ears: Point) -> [Option<(IVec3, f32)>; N] {
     all.sort_by(|a, b| distance(a.0, ears).total_cmp(&distance(b.0, ears)));
-    std::array::from_fn(|i| all.get(i).copied())
+    let here = ears.floor().as_ivec3();
+    std::array::from_fn(|i| all.get(i).map(|&(p, loud)| (near(p, here), loud)))
 }
 
 fn scene(sim: &Sim, volume: f32) -> Scene {
@@ -156,12 +158,24 @@ fn scene(sim: &Sim, volume: f32) -> Scene {
     let right = Vec3::new(cos, 0.0, sin) * GUST_APART;
     let gust = [-right, right].map(|side| sim.weather().gust_part(ears + side));
     let gaps = gaps(sim, ears);
-    Scene { ears, yaw: sim.player.yaw, wind, gust, gaps, indoors, rain, under_roof, fires, volume, ..Scene::default() }
+    Scene {
+        ears: ears.raw(),
+        yaw: sim.player.yaw,
+        wind,
+        gust,
+        gaps,
+        indoors,
+        rain,
+        under_roof,
+        fires,
+        volume,
+        ..Scene::default()
+    }
 }
 
 /// The gaps in the walls of rooms that the wind whistles in. What's next to each other is one gap: the bigger it is, the
 /// lower it sounds, and the less.
-fn gaps(sim: &Sim, ears: Vec3) -> [Option<(IVec3, f32, f32)>; GAPS] {
+fn gaps(sim: &Sim, ears: Point) -> [Option<(IVec3, f32, f32)>; GAPS] {
     let weather = sim.weather();
     let mut found = Vec::new();
     for room in sim.heat.rooms() {
@@ -332,7 +346,7 @@ fn storm(library: &Library, wind: Range<f32>, indoors: bool) -> Vec<[f32; 2]> {
         let fire = floor + IVec3::new(2, 1, 2);
         sim.world.set(fire, Block::LitCampfire);
         sim.fires.insert(fire, 300.0);
-        sim.player.pos = (floor + IVec3::Y).as_vec3() + Vec3::new(0.5, 0.01, 0.5);
+        sim.player.pos = Point::from((floor + IVec3::Y).as_vec3() + Vec3::new(0.5, 0.01, 0.5));
     } else {
         sim.player.pos = sim.world.prepare(door.x - 7, door.z + 3);
     }
@@ -381,7 +395,7 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
     settle(&mut sim);
     let all = &sim.animals.ecology.roamers;
     let birds: Vec<_> = all.iter().filter(|r| r.kind == kind).map(|r| r.pos).collect();
-    let near = |p: &Vec2| birds.iter().filter(|b| b.distance(*p) < 60.0).count();
+    let near = |p: &Flat| birds.iter().filter(|b| b.distance(*p) < 60.0).count();
     if let Some(there) = birds.iter().copied().max_by_key(near) {
         sim.player.pos = sim.world.prepare(there.x as i32, there.y as i32);
     }

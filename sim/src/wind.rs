@@ -1,14 +1,13 @@
 //! Wind, which comes in gusts that cross the land, and what it moves: doors swing and knock, and trees bend until they
 //! creak. How hard it blows on average is up to the weather (`climate.rs`).
 
-use crate::Point;
 use crate::chunk::SIZE;
 use crate::heat::is_indoors;
 use crate::noise::{noise, place_hash01, smoothstep};
 use crate::places::Places;
 use crate::shape::Hung;
 use crate::torus::AROUND;
-use crate::{Block, Chunk, ChunkPos, Sim, Sound, TICK, Weather, World};
+use crate::{Block, Chunk, ChunkPos, Point, Sim, Sound, TICK, Weather, World};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;

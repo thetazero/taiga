@@ -2,16 +2,14 @@
 //! trees themselves are saved. Their blocks are put on the land as it was generated, and what was changed comes after.
 //! Leaves that standing trees lost grow back.
 
-use crate::Point;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{AUTUMN, SPRING, YEAR};
 use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
 use crate::noise::{place_hash, place_hash01};
-use crate::places::same;
-use crate::places::{PlaceSet, Places};
+use crate::places::{PlaceSet, Places, same};
 use crate::soil::BARELY;
 use crate::torus::wrap;
-use crate::{Block, DAY, Land, Sim, World};
+use crate::{Block, DAY, Land, Point, Sim, World};
 use glam::{IVec3, Vec3};
 use std::ops::RangeInclusive;
 

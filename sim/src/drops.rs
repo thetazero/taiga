@@ -1,12 +1,11 @@
 //! Items that lie in the world. They fall, float unless they're spears, ride up on snow, and are picked up by walking to them.
 
-use crate::Point;
 use crate::body::GAP;
 use crate::food::Batch;
 use crate::item::Item;
 use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
-use crate::{Block, LIT_TORCH, ON_CURSOR, Player, Sim, TICK, TORCH, World};
+use crate::{Block, LIT_TORCH, ON_CURSOR, Player, Point, Sim, TICK, TORCH, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -241,7 +240,7 @@ impl Sim {
             return;
         }
         let first = self.drops.len();
-        self.drop_slot(slot, if all { u32::MAX } else { 1 }, Point::from(self.player.eye(1.0) + Vec3::NEG_Y * 0.3));
+        self.drop_slot(slot, if all { u32::MAX } else { 1 }, self.player.eye(1.0) + Vec3::NEG_Y * 0.3);
         let velocity = self.player.look_direction() * 6.0 + Vec3::Y * 2.0;
         for drop in &mut self.drops[first..] {
             drop.velocity += velocity;

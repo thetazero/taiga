@@ -2,9 +2,8 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::food::CRATE_HOLDS;
-use taiga_sim::{Block, Input, Item, LIT_TORCH, Sim, TORCH};
+use taiga_sim::{Block, Input, Item, LIT_TORCH, Point, Sim, TORCH};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: IVec3 = IVec3::new(0, 0, -2);

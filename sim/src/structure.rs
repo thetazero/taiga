@@ -5,22 +5,20 @@
 //! others hang on to the runs beside them. They share what they carry between all of those, like a net that sags: the
 //! stress is how far it does, so it's the most in the middle of a roof and at the tip of a beam.
 
-use crate::Point;
 use crate::animals::Animal;
 use crate::block::Table;
 use crate::body::Body;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::food::Batch;
 use crate::item::Item;
-use crate::places::Places;
-use crate::places::same;
+use crate::places::{Places, same};
 use crate::player::{self, GRAVITY};
 use crate::players::chunks_from;
 use crate::slides::STICKS;
 use crate::snow::STEEPEST;
 use crate::torus::{off, wrap};
 use crate::vitals::CRUSHED;
-use crate::{Block, Sim, Sound, TICK, World};
+use crate::{Block, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;

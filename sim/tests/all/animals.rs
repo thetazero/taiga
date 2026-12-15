@@ -1,11 +1,10 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
-use taiga_sim::Point;
 use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::snow::Past;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, RECIPES, Sim, Sound};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, RECIPES, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
@@ -674,7 +673,7 @@ fn birds_come_down_to_eat() {
     sim.animals.all.iter_mut().for_each(|a| a.food = 0.3);
     assert!(wait(&mut sim, 90));
     let fed = sim.animals.all.iter().filter(|a| a.food > 0.4).count();
-    assert!(fed >= 5, "{:?}", sim.animals.all.iter().map(|a| (a.food, a.pos - start.into())).collect::<Vec<_>>());
+    assert!(fed >= 5, "{:?}", sim.animals.all.iter().map(|a| (a.food, a.pos - start)).collect::<Vec<_>>());
 }
 
 #[test]

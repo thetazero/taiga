@@ -1,16 +1,14 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees.
 
-use crate::Point;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::ecology::{AreaPos, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
-use crate::places::same;
-use crate::places::{PlaceSet, Places};
+use crate::places::{PlaceSet, Places, same};
 use crate::torus::near;
-use crate::{Block, DAY, Land, World, grass};
+use crate::{Block, DAY, Land, Point, World, grass};
 use glam::{IVec3, Vec3};
 
 impl Block {

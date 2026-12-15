@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use taiga_sim::Sim;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::news::{Answer, Question};
-use taiga_sim::places::Places;
 
 /// How many sections around the player it sees, along each axis. Past them, things are as cold as outdoors.
 /// The shader knows this too.
@@ -31,7 +30,7 @@ pub struct Thermal {
     /// The section that the player is in.
     pub center: IVec3,
     /// What's in each place of the texture. Those that are a texture's width apart share one.
-    held: Places<IVec3, IVec3>,
+    held: HashMap<IVec3, IVec3>,
     /// Which is next to be looked at again.
     next: usize,
     /// How warm the block that was looked at is.

@@ -1,10 +1,9 @@
 //! Sleeping in a bed. The game only goes by faster meanwhile: everything in it still happens.
 
-use crate::Point;
 use crate::chunk::SIZE;
 use crate::places::same;
 use crate::torus::off;
-use crate::{Block, ChunkPos, Input, Player, Sim, TICK, climate};
+use crate::{Block, ChunkPos, Input, Player, Point, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 

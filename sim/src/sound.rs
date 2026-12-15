@@ -1,11 +1,10 @@
 //! What can be heard. The sim only says what made a sound and where; the game plays it.
 
-use crate::Point;
 use crate::animals::Kind;
 use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::songs::Song;
-use crate::{Block, Item, Sim, TICK, World};
+use crate::{Block, Item, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 

@@ -5,13 +5,12 @@
 //! What's simulated block by block gets it by rays, see `heat.rs`. The rest, like the snow, ice, water and ground all over the
 //! land, is taken to be in the sun unless there's a roof over it: shadows aren't known for when nobody was there.
 
-use crate::Point;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::winteriness;
 use crate::hands::march;
 use crate::heat::{AIR_RESISTANCE, Hit, hit_by};
 use crate::world::Lookup;
-use crate::{Block, DAY, Weather, World};
+use crate::{Block, DAY, Point, Weather, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 

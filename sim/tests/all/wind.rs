@@ -1,7 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
-use taiga_sim::{Block, Input, PlayerId, Sim, Sound, Vitals, Weather, climate};
+use taiga_sim::{Block, Input, PlayerId, Point, Sim, Sound, Vitals, Weather, climate};
 
 /// On a wide floor in wind about as hard as this, with nothing else around.
 fn windy(wind: std::ops::Range<f32>) -> (Sim, IVec3) {

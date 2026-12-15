@@ -8,7 +8,7 @@ use crate::spear;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::noise::hash01;
-use taiga_sim::{Drop, Item, Sim};
+use taiga_sim::{Drop, Item, Point, Sim};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 64.0;
@@ -21,7 +21,7 @@ const STUCK: f32 = 0.15;
 const JUST_THROWN: f32 = 0.5;
 
 /// Where they are, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     // One that was just thrown or shot would be all that's seen.
     let seen = |d: &&Drop| {
@@ -36,7 +36,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
 }
 
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: f32) {
-    let pos = drop.previous_pos.lerp(drop.pos, t);
+    let pos = drop.previous_pos.lerp(drop.pos, t).raw();
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
     if drop.item.is_spear() {

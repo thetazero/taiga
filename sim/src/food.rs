@@ -2,14 +2,13 @@
 //! somewhere cold, and racks for hanging it up to dry, or in smoke, which preserve it.
 //! Hides hang there too.
 
-use crate::Point;
 use crate::boats::BoatPart;
 use crate::charcoal::{CHARS_AT, POT_HOLDS};
 use crate::milk::Vessel;
 use crate::places::Places;
 use crate::sleds::SledPart;
 use crate::torus::off;
-use crate::{Berry, Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Sim, TORCH, Weather, World};
+use crate::{Berry, Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Point, Sim, TORCH, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 

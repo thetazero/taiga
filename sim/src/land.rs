@@ -735,12 +735,11 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Point;
     use crate::animals::Random;
     use crate::fish;
     use crate::generate::{self, WATER_LEVEL};
     use crate::paths::chew_time;
-    use crate::{Sim, made};
+    use crate::{Point, Sim, made};
 
     impl Land {
         fn saved_and_loaded(&self) -> Arc<Land> {

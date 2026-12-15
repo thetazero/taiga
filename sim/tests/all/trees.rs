@@ -2,9 +2,8 @@
 
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Point;
 use taiga_sim::generate::{Species, TREE_CELL, Tree};
-use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, RECIPES, Sim};
+use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, Point, RECIPES, Sim};
 
 const DIG: Input =
     Input { walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: true, use_held: false, flies: 0.0 };

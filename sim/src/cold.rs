@@ -2,10 +2,9 @@
 //! there. Near players it's as cold as the place where they are, so a burrow, deep snow, a shed or a fire help. Far from
 //! them it's as cold as the weather, but for those that have somewhere to shelter.
 
-use crate::Point;
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::ecology::Roamer;
-use crate::{DAY, Sim, TICK, TICK_RATE};
+use crate::{DAY, Point, Sim, TICK, TICK_RATE};
 
 /// By how many degrees it has to be too cold to kill a healthy animal in a day.
 const FREEZES: f32 = 15.0;

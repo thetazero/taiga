@@ -20,8 +20,7 @@ use crate::snow::{Past, settled};
 use crate::species::Food;
 use crate::torus::wrap_cell;
 use crate::young::Life;
-use crate::{Block, DAY, Land, Weather};
-use crate::{Flat, Point};
+use crate::{Block, DAY, Flat, Land, Point, Weather};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -758,7 +757,7 @@ impl Ecology {
         if salmon::run_at(time) {
             let is_new: HashSet<_> = new.iter().copied().collect();
             let middles = new.iter().map(|pos| pos.at(Vec2::splat(0.5)));
-            let there = |p: Flat| is_new.contains(&area_of(p.into()));
+            let there = |p: Flat| is_new.contains(&area_of(p));
             let found = salmon::already_in(&self.land, middles, there, &mut self.random);
             self.add_to_rivers(found, time);
         }
@@ -929,7 +928,7 @@ impl Ecology {
         self.roamers.retain(|r| r.near.is_some() || !(r.kind.swims() || r.kind.floats()) || !dry(r.pos));
         self.count_residents();
         let random = &mut self.random;
-        self.lodges.stock(&self.land, time, |p| players.distance(p.into()) > UNSEEN, || random.next());
+        self.lodges.stock(&self.land, time, |p| players.distance(p) > UNSEEN, || random.next());
         self.lodges.rot(time);
         if self.open {
             self.immigrate(time);
@@ -1263,7 +1262,7 @@ impl Ecology {
                     to = Some(player);
                 } else if let Some(pack) = pack {
                     pack.1 += 1;
-                    to = Some(pack.0.into());
+                    to = Some(pack.0);
                 } else {
                     leads = true;
                 }
@@ -1306,7 +1305,7 @@ impl Ecology {
             let stays =
                 |p: Flat| home.is_none_or(|i| self.lodges.all[i].is_home(p) || p.distance(pos) > 2.0 * kind.roams());
             // Owls stay where there are old trees, if they're there.
-            let roosts = |p: Flat| kind != Kind::Owl || self.areas.get(&area_of(p.into())).is_none_or(|a| a.old > 0.0);
+            let roosts = |p: Flat| kind != Kind::Owl || self.areas.get(&area_of(p)).is_none_or(|a| a.old > 0.0);
             let fits = |p: &Flat| lives_at(&self.land, kind, *p) && stays(*p) && (roosts(*p) || !roosts(pos));
             let next = places.into_iter().map(|p| p.1).find(fits);
             if let Some(next) = next {
@@ -1331,7 +1330,7 @@ impl Ecology {
         }
         let Self { land, areas, random, .. } = self;
         let middles = areas.values().map(|a| Vec2::new(a.middle.x, a.middle.z));
-        let found = salmon::coming_up(land, middles, |p| areas.contains_key(&area_of(p.into())), random);
+        let found = salmon::coming_up(land, middles, |p| areas.contains_key(&area_of(p)), random);
         self.add_to_rivers(found, time);
     }
 

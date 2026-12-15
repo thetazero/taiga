@@ -1,7 +1,6 @@
 //! Moving a house from one world to another: for when world generation has changed, and with it the land under the
 //! house. See `docs/moving-houses.md`.
 
-use crate::Point;
 use crate::bees::Hive;
 use crate::block::Torch;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
@@ -10,7 +9,7 @@ use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::places::{PlaceSet, Places};
 use crate::young::Life;
-use crate::{Animal, Block, Boat, Drop, Person, Player, Sim, Sled, World};
+use crate::{Animal, Block, Boat, Drop, Person, Player, Point, Sim, Sled, World};
 use glam::{IVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 

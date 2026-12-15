@@ -5,7 +5,6 @@
 //! Nests go on while nobody's there. The blocks of wild ones aren't saved: they're put there again. Bees that fly around are only
 //! drawn.
 
-use crate::Point;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::flowers::{bloom, flower};
 use crate::food::Batch;
@@ -14,7 +13,7 @@ use crate::noise::{hash01, place_hash01};
 use crate::places::same;
 use crate::players::chunks_from;
 use crate::torus::off;
-use crate::{Block, DAY, Item, Sim, Sound, TICK, TICK_RATE, Weather, World};
+use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 

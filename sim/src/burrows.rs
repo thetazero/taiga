@@ -1,14 +1,12 @@
 //! Burrows: holes that animals dig to sleep in. They cave in now and then, and whoever lives there digs them out
 //! again.
 
-use crate::Point;
 use crate::animals::{Animal, Kind, Random};
 use crate::ecology::KNOWS_CAVE;
 use crate::paths::{self, Aim, Through};
-use crate::places::PlaceSet;
-use crate::places::same;
+use crate::places::{PlaceSet, same};
 use crate::torus::near;
-use crate::{Block, DAY, Sim, Sound, TICK, World};
+use crate::{Block, DAY, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// How far off animals look for a burrow of their kind, in blocks, and how many share one.

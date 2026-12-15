@@ -8,12 +8,11 @@
 //!   whoever it is from where they're safe.
 //! - Those that live near each other sing alike. Over the land and the years, how they do changes bit by bit.
 
-use crate::Point;
 use crate::animals::{Animal, Kind};
 use crate::climate::{YEAR, season, winteriness};
 use crate::noise::{hash01, noise_over, place_hash, smoothstep};
 use crate::senses::Creature;
-use crate::{DAY, Material, Season, Sim, Sound, TICK};
+use crate::{DAY, Material, Point, Season, Sim, Sound, TICK};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -382,7 +381,7 @@ impl Animal {
 
     /// Whom it has to leave its place to, if it has just lost it.
     pub(crate) fn yields(&mut self) -> Option<Point> {
-        self.singer.yields_to.take().map(Point::from)
+        self.singer.yields_to.take()
     }
 }
 

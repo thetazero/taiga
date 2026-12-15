@@ -2,10 +2,9 @@
 
 use crate::common::{self, load};
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, DAY, Input, Item, Sim, Vessel};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Point, Sim, Vessel};
 
 const POT: Item = Item::Block(Block::Pot);
 const MILK: Item = Item::Milk(Vessel::Pot);

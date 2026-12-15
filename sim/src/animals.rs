@@ -2,7 +2,6 @@
 //! the player, owls and eagles, pike that hunt perch, and bears that hunt deer and don't like company. `ecology` has those
 //! farther away.
 
-use crate::Point;
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, STEP};
 use crate::burrows::Burrow;
@@ -20,8 +19,7 @@ use crate::lodges::Den;
 use crate::metal::Tool;
 use crate::noise::hash01;
 use crate::paths::{self, AIMS, Aim, FEARS_FIRE, Route, Through, chew_time};
-use crate::places::same;
-use crate::places::{PlaceSet, Places};
+use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
 use crate::salmon;
@@ -31,7 +29,7 @@ use crate::species::Food;
 use crate::torus::near;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
-use crate::{Block, Boat, DAY, Drop, Land, Material, Sim, Sled, Sound, TICK, World, load};
+use crate::{Block, Boat, DAY, Drop, Land, Material, Point, Sim, Sled, Sound, TICK, World, load};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -1177,7 +1175,7 @@ impl Sim {
                 continue;
             }
             prey.health -= if hunter == Kind::Bear { BEAR_PREY_BITE } else { PREY_BITE };
-            prey.blame(Some(who), at.into());
+            prey.blame(Some(who), at);
             // It only eats what it hunts, and leaves who just fought it.
             prey.eaten = prey.is_dead() && hunter.preys_on(prey.kind, &prey.life).is_some();
             let (caught, pos, eaten) = ((prey.kind, prey.life), prey.middle(), prey.eaten);
@@ -1458,7 +1456,7 @@ impl Sim {
         {
             return Some(Vec3::ZERO);
         }
-        Some(rat.walk(&self.world, RAIDS).into())
+        Some(rat.walk(&self.world, RAIDS))
     }
 
     /// Whether an animal that's eating is done with a piece of food, which then feeds it.
@@ -1835,7 +1833,7 @@ impl Sim {
     pub fn animal_in_reach(&self) -> Option<usize> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
         let alive = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
-        let hits = alive.filter_map(|(i, a)| Some((i, a.body().hit(eye.into(), direction)?)));
+        let hits = alive.filter_map(|(i, a)| Some((i, a.body().hit(eye, direction)?)));
         let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
         let (_, reach) = hit_with(self.inventory.weapon());
         (distance <= reach && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
@@ -1882,7 +1880,7 @@ impl Sim {
     fn tick_populations(&mut self) {
         let crowd = self.whereabouts();
         // Not who's deep underground.
-        let smelled = |p: &Someone| self.hunted_at(p.player.pos) && self.world.scent(p.player.eye(1.0).into()) > 0.0;
+        let smelled = |p: &Someone| self.hunted_at(p.player.pos) && self.world.scent(p.player.eye(1.0)) > 0.0;
         let hunted = Crowd(self.those_up().filter(smelled).map(|p| p.player.pos.xz()).collect());
         let Animals { all, ecology, .. } = &mut self.animals;
         if ecology.is_due(self.time) {

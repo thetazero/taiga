@@ -1,7 +1,6 @@
 //! Snow: where it falls, and where it ends up. In the chunks that are loaded, it falls by the weather there, and melts
 //! by how warm it is where it lies. Those that weren't loaded catch up once they are, because weather follows from the time.
 
-use crate::Point;
 use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
@@ -11,7 +10,7 @@ use crate::noise::{hash, hash01, noise_over};
 use crate::places::{PlaceSet, Places};
 use crate::players::chunks_from;
 use crate::slides::Slopes;
-use crate::{Block, DAY, TICK, TICK_RATE, Weather, World, sun};
+use crate::{Block, DAY, Point, TICK, TICK_RATE, Weather, World, sun};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use std::sync::LazyLock;
 

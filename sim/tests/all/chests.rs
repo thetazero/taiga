@@ -2,8 +2,7 @@
 
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
-use taiga_sim::{Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, OFF_HAND, Sim, TORCH};
+use taiga_sim::{Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, OFF_HAND, Point, Sim, TORCH};
 
 const PLANKS: Item = Item::Block(Block::Planks);
 

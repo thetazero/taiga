@@ -1,8 +1,7 @@
 use crate::common::{self, BERRIES, fetch};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Sim, Sound};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Point, Sim, Sound};
 
 /// On a wide floor, with nothing else around.
 fn flat(ground: Block) -> (Sim, IVec3) {

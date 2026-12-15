@@ -4,8 +4,6 @@
 //! None of that is saved block by block. It's known from where the lodge is and what was felled, and put into chunks
 //! as they're loaded.
 
-use crate::Flat;
-use crate::Point;
 use crate::animals::{Animal, Kind};
 use crate::body::GAP;
 use crate::chunk::{Chunk, SIZE};
@@ -16,11 +14,10 @@ use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
-use crate::places::PlaceSet;
-use crate::places::same;
+use crate::places::{PlaceSet, same};
 use crate::players::Crowd;
 use crate::senses::Creature;
-use crate::{Block, ChunkPos, DAY, Item, Land, Sim, Sound, TICK, World, fish};
+use crate::{Block, ChunkPos, DAY, Flat, Item, Land, Point, Sim, Sound, TICK, World, fish};
 use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;

@@ -1,7 +1,6 @@
 //! How animals find their way: around things, over them, or through them. All kinds do it the same way, each with its own
 //! `Gait`. They look for where they want to go from where they are, so they also find out if they can't get there.
 
-use crate::Point;
 use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::block::Table;
 use crate::body::STEP;
@@ -9,7 +8,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::places::{PlaceSet, Places};
 use crate::player::GRAVITY;
 use crate::torus::{near, off};
-use crate::{Block, Sim, World};
+use crate::{Block, Point, Sim, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -345,7 +344,7 @@ impl<'a> Ground<'a> {
         if from.y != to.y || self.gait.swims || self.gait.flies {
             return false;
         }
-        let way = center(to) - start.into();
+        let way = center(to) - start;
         let count = (way.length() * 4.0).ceil() as i32;
         let wet = self.is_water(from);
         let mut last = [None; 4];
@@ -444,7 +443,7 @@ impl Reach {
         most: usize,
     ) -> Option<Self> {
         let ground = Ground::new(world, gait);
-        let start = ground.start(pos.into(), width)?;
+        let start = ground.start(pos, width)?;
         // Whichever way around they're known from.
         let mut near = goals.iter().map(|g| near(*g, start));
         let any = near.next().unwrap_or(start);
@@ -762,7 +761,7 @@ pub(crate) fn to_warmth(
     to: Point,
 ) -> Result<Option<Route>, ()> {
     let gait = Gait { tall, leaps: climbs, leaps_out: climbs, wet: Some(30), ..Gait::default() };
-    let goals = PlaceSet::from_iter([world.cell_under(to.into())]);
+    let goals = PlaceSet::from_iter([world.cell_under(to)]);
     let reach = Reach::look(world, &gait, at, &goals, MOST).ok_or(())?;
     let end = reach.found.or_else(|| reach.closest(&goals));
     Ok(end.map(|end| reach.route(world, &gait, Aim::Warmth, end, u32::MAX)))

@@ -1,12 +1,11 @@
 //! Torches: they light up the dark for a while, held or on a wall, until they've burned down or get wet.
 
-use crate::Point;
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::climate::Local;
 use crate::food::Batch;
 use crate::item::{LIT_TORCH, OFF_HAND, TORCH, TORCH_LASTS};
-use crate::{Block, Inventory, Item, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::{Block, Inventory, Item, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 

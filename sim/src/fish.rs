@@ -1,8 +1,6 @@
 //! Fish, which live in water that's deep enough not to freeze to the bottom: perch, which swim in schools, and in lakes,
 //! pike, which hunt them, and in the big ones, salmon, which leap out of the water.
 
-use crate::Flat;
-use crate::Point;
 use crate::animals::{Animal, Kind, PREY_REACH, RESTLESS, Random, SEES_PREY, is_clear};
 use crate::ecology::would_hunt;
 use crate::generate::WATER_LEVEL;
@@ -10,7 +8,7 @@ use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::senses::Creature;
-use crate::{Block, Land, Sim, Sound, TICK, World};
+use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
 /// The least blocks of water over the ground where they live.
@@ -284,7 +282,7 @@ impl Sim {
         let nearest = hunters.min_by(|a, b| far(a).total_cmp(&far(b)));
         if let Some(hunter) = nearest.filter(|p| far(p) < FEARS_PIKE * hears) {
             fish.fear = fish.fear.max(1.5);
-            fish.flees_from = hunter.into();
+            fish.flees_from = hunter;
         }
         if let Some(noise) = self.noises.iter().find(|n| n.at.distance(middle) < n.sound.scares_fish() * hears) {
             // What it already flees from is worse.
@@ -343,7 +341,7 @@ impl Sim {
             let near = |p: &Point| p.distance(middle) < SEES_PREY && world.is_wet(*p);
             let prey: Vec<_> = prey.iter().copied().filter(|p| near(&p.1)).collect();
             if let Some((i, at)) = self.prey_in_reach(fish, &prey, SEES_PREY) {
-                let around = fish.next_to(Aim::Prey).filter(|_| !is_clear(world, middle, at.into()));
+                let around = fish.next_to(Aim::Prey).filter(|_| !is_clear(world, middle, at));
                 let to = around.map_or(at, |p| Point::from(p.as_vec3() + 0.5)) - middle;
                 fish.heading = to.x.atan2(-to.z);
                 fish.swim(world, to.normalize_or_zero() * fish.speed());

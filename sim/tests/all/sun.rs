@@ -2,8 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
-use taiga_sim::{Block, Crop, DAY, Input, Sim, Sown, Weather};
+use taiga_sim::{Block, Crop, DAY, Input, Point, Sim, Sown, Weather};
 
 /// When the sunniest day begins of a few after some day.
 fn sunny(sim: &Sim, after: u32) -> f64 {

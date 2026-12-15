@@ -1,8 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, DAY, Input, Sim, Sound};
+use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, Sound};
 
 const DAYTIME: f64 = 12.0 / 24.0 * DAY;
 const NIGHT: f64 = 23.0 / 24.0 * DAY;

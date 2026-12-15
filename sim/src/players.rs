@@ -5,15 +5,13 @@
 //! one of them does is written as if there were no others, and done for each with `Sim::each`. What's about all of them
 //! goes by `Sim::everyone`, or by who's the `nearest`.
 
-use crate::Flat;
-use crate::Point;
 use crate::body::GAP;
 use crate::chunk::HEIGHT;
 use crate::hands::Use;
 use crate::heat::Here;
 use crate::player::Input;
 use crate::sleds::Puller;
-use crate::{ChunkPos, Hands, Inventory, Line, Player, Sim, Sleep, Vitals, Waypoint, vitals};
+use crate::{ChunkPos, Flat, Hands, Inventory, Line, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -349,6 +347,8 @@ impl Sim {
     /// The player is here from now on.
     fn arrive(&mut self, is_new: bool) {
         self.moves += 1;
+        // However many times they've been around the world.
+        self.player.pos = self.player.pos.near(Point::ZERO);
         let p = self.player.pos.floor().as_ivec3();
         // So that they don't fall through what isn't there yet.
         self.world.prepare(p.x, p.z);

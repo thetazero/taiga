@@ -1,9 +1,8 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, Sim};
 
 pub const DAYTIME: f64 = 12.0 / 24.0 * DAY;
 pub const NIGHT: f64 = 23.0 / 24.0 * DAY;

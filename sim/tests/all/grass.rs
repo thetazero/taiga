@@ -1,8 +1,7 @@
 use crate::common;
 use glam::IVec3;
-use taiga_sim::Point;
 use taiga_sim::grass::{STAGE, STAGES};
-use taiga_sim::{Block, ChunkPos, Input, Item, Sim};
+use taiga_sim::{Block, ChunkPos, Input, Item, Point, Sim};
 
 const RADIUS: i32 = 4;
 

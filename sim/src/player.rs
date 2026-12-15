@@ -1,7 +1,6 @@
-use crate::Point;
 use crate::body::{Body, GAP, STEP};
 use crate::chunk;
-use crate::{Block, TICK, World, load};
+use crate::{Block, Point, TICK, World, load};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 

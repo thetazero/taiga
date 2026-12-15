@@ -1,9 +1,8 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
-use taiga_sim::{Animal, Block, DAY, Input, Item, RECIPES, Sim, Weather};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Point, RECIPES, Sim, Weather};
 
 /// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
 fn clear_year(sim: &Sim) -> f64 {

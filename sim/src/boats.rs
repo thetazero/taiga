@@ -1,6 +1,5 @@
 //! Boats, built piece by piece: a keel, ribs on it, and a hull over those. They carry seats and crates.
 
-use crate::Point;
 use crate::body::{Body, GAP, STEP};
 use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
@@ -9,7 +8,7 @@ use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::shape::Part;
 use crate::sleds::{Loaded, angle};
-use crate::{Block, Input, Material, Player, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -825,7 +824,7 @@ impl Boat {
     fn meets(&self, other: &Boat, at_bow: bool) -> bool {
         let next = self.next(at_bow);
         let is_next = |s: usize| {
-            let d = other.middle_of(s) - next.into();
+            let d = other.middle_of(s) - next;
             d.with_y(0.0).length() < 0.25 && d.y.abs() < HEIGHT
         };
         let in_line = other.is_bare() || self.forward().dot(other.forward()).abs() > 0.99;
@@ -1026,7 +1025,7 @@ impl Sim {
                 }
             }
             for (id, stood) in standing {
-                self.as_player(id, |sim| sim.be_taken_along(i, stood.into()));
+                self.as_player(id, |sim| sim.be_taken_along(i, stood));
             }
             for (id, _) in self.boats[i].rowers.clone() {
                 self.as_player(id, |sim| sim.player.turn_along(turned));
@@ -1077,7 +1076,7 @@ impl Sim {
         let seat = self.boats.iter().find_map(|b| b.seat_of(self.id).map(|(s, n)| b.place(b.room_at(s, n))));
         self.player.seated = seat.is_some();
         if let Some(seat) = seat {
-            self.player.pos = seat.into();
+            self.player.pos = seat;
             self.player.velocity = Vec3::ZERO;
             self.player.rise += (SITS - self.player.rise) * (1.0 - (-14.0 * TICK).exp());
             (self.player.on_ground, self.player.fell) = (false, 0.0);
@@ -1145,7 +1144,7 @@ impl Sim {
         let stands = boat.deck(seat).map(|y| seat.with_y(y)).filter(is_free).filter(|_| dry.is_none());
         self.player.aboard = stands.is_some();
         if let Some(to) = dry.or(stands).or(wet).or(above) {
-            self.player.pos = Point::from(to + Vec3::Y * GAP);
+            self.player.pos = to + Vec3::Y * GAP;
         }
         self.player.velocity = Vec3::ZERO;
     }
@@ -1164,7 +1163,7 @@ impl Sim {
     /// Which boat is in front of what's behind it, if it's in reach.
     fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let hits = self.boats.iter().enumerate().filter_map(|(i, b)| Some((i, b.hit(eye.into(), direction)?)));
+        let hits = self.boats.iter().enumerate().filter_map(|(i, b)| Some((i, b.hit(eye, direction)?)));
         let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
         let block = target.and_then(|t| {
             let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
@@ -1177,7 +1176,7 @@ impl Sim {
     /// laid in any order. Returns whether there's room.
     fn lengthen_boat(&mut self, i: usize, at_bow: bool) -> bool {
         let next = self.boats[i].next(at_bow);
-        let is_taken = self.boats.iter().enumerate().any(|(j, b)| j != i && b.has_section_at(next.into()));
+        let is_taken = self.boats.iter().enumerate().any(|(j, b)| j != i && b.has_section_at(next));
         let was_whole = self.boats[i].is_whole();
         if is_taken || !self.boats[i].lengthen(&self.world, at_bow) {
             return false;

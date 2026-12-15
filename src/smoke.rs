@@ -5,7 +5,7 @@ use crate::mesh::Vertex;
 use glam::{IVec3, Vec3};
 use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
-use taiga_sim::{Block, Sim, TICK};
+use taiga_sim::{Block, Point, Sim, TICK};
 
 /// Seconds between puffs from a fire, and how fast they go, in blocks per second.
 const EVERY: f64 = 0.12;
@@ -32,15 +32,15 @@ struct Puff {
 }
 
 /// Where the smoke is, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
     let mut puffs = Vec::new();
     for &fire in sim.fires.keys() {
-        if fire.as_vec3().distance(eye) < SEEN && sim.world.at(fire).is_some_and(Block::has_flames) {
+        if eye.distance(fire.as_vec3()) < SEEN && sim.world.at(fire).is_some_and(Block::has_flames) {
             rise(&path(sim, fire), fire, time, sim.flames(fire), &mut puffs);
         }
     }
-    let seen = |r: &&Room| r.cells.iter().any(|p| p.as_vec3().distance(eye) < SEEN);
+    let seen = |r: &&Room| r.cells.iter().any(|p| eye.distance(p.as_vec3()) < SEEN);
     for room in sim.heat.rooms().iter().filter(seen) {
         for (p, thick) in room.smoke() {
             for i in 0..IN_CELL {
@@ -58,7 +58,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
     // Those up close would be all that's seen.
     puffs.retain(|p| (p.pos - eye).dot(look) > 0.3 + p.size);
     // Farthest first, so that nearer ones go on top.
-    puffs.sort_by(|a, b| b.pos.distance_squared(eye).total_cmp(&a.pos.distance_squared(eye)));
+    puffs.sort_by(|a, b| eye.distance_squared(b.pos).total_cmp(&eye.distance_squared(a.pos)));
     let vertex = |puff: Puff| {
         let mut level = lights.at(puff.pos).bytes();
         level[2] = (puff.alpha * 255.0) as u8;

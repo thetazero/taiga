@@ -1,7 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
-use taiga_sim::{Block, Input, Sim};
+use taiga_sim::{Block, Input, Point, Sim};
 
 /// A player on flat, open ground of dirt, and the cell they stand in.
 fn flat() -> (Sim, IVec3) {

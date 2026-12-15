@@ -1,13 +1,11 @@
 //! How animals grow up and get old.
 
-use crate::Flat;
-use crate::Point;
 use crate::animals::Kind;
 use crate::climate::YEAR;
 use crate::noise::hash01;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
-use crate::{Animal, DAY, Sim};
+use crate::{Animal, DAY, Flat, Point, Sim};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 

@@ -8,8 +8,7 @@
 
 use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::{HashMap, HashSet};
-use crate::places::Places;
-use crate::places::same;
+use crate::places::{Places, same};
 use crate::snow::{AROUND, DEEPEST, STEEPEST, lets_snow_by};
 use crate::{Block, World};
 use glam::IVec3;

@@ -4,13 +4,12 @@
 //! Berry bushes that the player planted grow berries by the same rules, again and again. When it freezes, they only
 //! lose those. Wild ones are up to `forage`.
 
-use crate::Point;
 use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Season, Weather, withers};
 use crate::forage::GROWS_BACK;
 use crate::hash::HashSet;
 use crate::torus::near;
-use crate::{Block, ChunkPos, DAY, Heat, Item, Sim, World};
+use crate::{Block, ChunkPos, DAY, Heat, Item, Point, Sim, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 

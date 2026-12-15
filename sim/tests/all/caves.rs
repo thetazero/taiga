@@ -1,12 +1,11 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::HashSet;
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::caves::{self, Cave};
 use taiga_sim::climate::{SPRING, WINTER, YEAR};
 use taiga_sim::ecology::{Ecology, Roamer};
-use taiga_sim::{Animal, Block, Crowd, DAY, Input, Sim, made};
+use taiga_sim::{Animal, Block, Crowd, DAY, Input, Point, Sim, made};
 
 fn at(sim: &Sim, p: IVec3) -> Block {
     sim.world.at(p).expect("it's loaded")

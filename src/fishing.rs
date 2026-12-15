@@ -7,7 +7,7 @@ use crate::mesh::{Lit, Vertex, add_box};
 use crate::models::Model;
 use crate::textures;
 use glam::{Quat, Vec3};
-use taiga_sim::{Block, Line, Sim};
+use taiga_sim::{Block, Line, Point, Sim};
 
 /// How far its tip is from where it's held, in blocks.
 pub const TIP: f32 = 1.35;
@@ -50,7 +50,7 @@ fn paint_string(out: &mut Vec<Vertex>, lit: Lit, a: Vec3, b: Vec3) {
 }
 
 /// The player's line, if it's out, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
     let from = || hand::in_world(sim, eye, hand::rod_tip(sim, t), wider, t);
     let line = sim.line.as_ref().filter(|_| sim.death.is_none());
     line.map(|line| paint_line(sim, lights, line, from(), t)).unwrap_or_default()
@@ -60,7 +60,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, wider: f32, t: f32) -> Vec<V
 pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -> Vec<Vertex> {
     const PIECES: u32 = 10;
     let mut out = Vec::new();
-    let mut pos = line.previous_pos.lerp(line.pos, t);
+    let mut pos = line.previous_pos.lerp(line.pos, t).raw();
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.3) };
     // Nothing weighs it down once the bait is gone, so it lies flat.

@@ -15,18 +15,16 @@
 
 pub mod report;
 
-use crate::Point;
 use crate::block::Table;
 use crate::chunk::{HEIGHT, SIZE};
 use crate::hands::{Step, march};
 use crate::hash::{HashMap, HashSet};
-use crate::places::same;
-use crate::places::{PlaceSet, Places};
+use crate::places::{PlaceSet, Places, same};
 use crate::snow::DEEPEST;
 use crate::sun::{self, feels_like};
 use crate::torus::wrap_cell;
 use crate::world::Lookup;
-use crate::{BODY, Block, ChunkPos, Sim, Weather, World};
+use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};

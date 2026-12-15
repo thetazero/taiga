@@ -1,7 +1,6 @@
 //! Sleds, for moving crates with what's in them. They glide on snow and ice, and hardly move on bare ground. A player
 //! pulls one by its rope, or ties that to a tame deer: see `tame`.
 
-use crate::Point;
 use crate::body::{Body, GAP};
 use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
@@ -9,7 +8,7 @@ use crate::load::too_heavy;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::shape::Part;
-use crate::{Block, Player, Sim, Sound, TICK, Target, World};
+use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -310,7 +309,7 @@ impl Sled {
         let is_far = |p: &Point| (*p - self.pos).with_y(0.0).length() > 0.5 * by.length();
         let to = turns.iter().map(|&turn| slid(turn)).find(is_far).unwrap_or_else(|| slid(0.0));
         self.rise += (to.y - self.pos.y).max(0.0);
-        self.pos = to.into();
+        self.pos = to;
     }
 
     /// Where it gets to.
@@ -366,7 +365,7 @@ impl Sim {
     /// Which sled is in front of what's behind it, if it's in reach.
     pub(crate) fn sled_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, SledPart)> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let hits = self.sleds.iter().enumerate().filter_map(|(i, s)| Some((i, s.hit(eye.into(), direction)?)));
+        let hits = self.sleds.iter().enumerate().filter_map(|(i, s)| Some((i, s.hit(eye, direction)?)));
         let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
         let block = target.and_then(|t| {
             let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));

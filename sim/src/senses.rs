@@ -1,10 +1,9 @@
 //! What animals notice of each other, and of players, who are just other animals to them.
 
-use crate::Point;
 use crate::animals::{Animal, Kind, SEES_PREY, is_clear};
 use crate::chunk::SIZE;
 use crate::players::PlayerId;
-use crate::{Block, ChunkPos, Item, Sim, Someone, TICK, World};
+use crate::{Block, ChunkPos, Item, Point, Sim, Someone, TICK, World};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -51,7 +50,7 @@ impl Creature {
         let Someone { id, player, .. } = someone;
         let offers = someone.inventory.held().filter(|_| noise <= HUNTER_NOISE);
         let (who, seen_at, sneaks) = (Who::Player(id), player.eye(1.0), player.crouched > 0.5);
-        Self { who, kind: None, index: None, pos: player.pos, seen_at: seen_at.into(), noise, sneaks, offers }
+        Self { who, kind: None, index: None, pos: player.pos, seen_at: seen_at, noise, sneaks, offers }
     }
 
     /// Which player it is, if it's one.

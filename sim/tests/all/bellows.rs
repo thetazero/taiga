@@ -1,10 +1,9 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::bellows::BLOWN;
 use taiga_sim::charcoal::POT_HOLDS;
 use taiga_sim::food::CAST_HOLDS;
-use taiga_sim::{Block, DAY, Input, Item, Metal, RECIPES, Sim, Tool};
+use taiga_sim::{Block, DAY, Input, Item, Metal, Point, RECIPES, Sim, Tool};
 
 const COPPER_MELTS: f32 = 1085.0;
 const FUEL: f32 = 900.0;

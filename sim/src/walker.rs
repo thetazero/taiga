@@ -4,14 +4,13 @@
 //! All that they do to what's around them is to take heat, as much as a few campfires give off, and in the same ways: see
 //! `heat.rs`.
 
-use crate::Point;
 use crate::body::{Body, GAP};
 use crate::chunk::SIZE;
 use crate::heat::{FIRE_HEAT, Warm};
 use crate::noise::hash01;
 use crate::paths::{self, Route};
 use crate::player::GRAVITY;
-use crate::{Block, ChunkPos, Material, Sim, Sound, TICK, TICK_RATE, World};
+use crate::{Block, ChunkPos, Material, Point, Sim, Sound, TICK, TICK_RATE, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -234,9 +233,9 @@ impl Sim {
         let goal = sources.iter().max_by(|a, b| draws(a).total_cmp(&draws(b))).map(|s| s.0);
         let mut wanted = Vec3::ZERO;
         if let Some(goal) = goal.filter(|_| walker.formed >= 1.0 || warmth > MELTS) {
-            let way = walker.way_to(&self.world, goal.into());
+            let way = walker.way_to(&self.world, goal);
             if warmth > MELTS - UNEASY {
-                wanted = (walker.pos - goal.into()).with_y(0.0).normalize_or_zero() * SPEED;
+                wanted = (walker.pos - goal).with_y(0.0).normalize_or_zero() * SPEED;
             } else if (goal - walker.pos).with_y(0.0).length() > BESIDE
                 && self.warmth_for_walker(walker.middle() + way) < MELTS - WARY
             {

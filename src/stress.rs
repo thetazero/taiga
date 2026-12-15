@@ -46,7 +46,7 @@ impl Stress {
         if !self.on {
             // It's all out of date when it's next turned on.
             for (place, _) in self.held.drain() {
-                write(queue, texture, place, &HashMap::default());
+                write(queue, texture, place, &Places::default());
             }
             self.stale.clear();
             self.ghost.clear();
@@ -70,7 +70,7 @@ impl Stress {
         self.held.retain(|&place, pos| {
             let keep = near.contains(pos);
             if !keep {
-                write(queue, texture, place, &HashMap::default());
+                write(queue, texture, place, &Places::default());
             }
             keep
         });

@@ -1,8 +1,8 @@
 //! The world is a torus: past any side of it is the opposite one.
 //!
 //! Places have as many coordinates as there are ways around the world to them, and all of those are the same place. Someone
-//! who walks all the way around is at an x of 32,000, not back at 0, so coordinates never jump. Nothing is ever moved to
-//! be near anyone either:
+//! who walks all the way around is at an x of 32,000, not back at 0, so coordinates don't jump. Only someone who's loaded, or
+//! comes back, starts again in the middle. Nothing else is ever moved, to be near anyone or for any other reason:
 //!
 //! - Land is the same wherever it's asked for: what makes it, and what keeps it once it's made, `wrap` first.
 //! - A `ChunkPos` equals any other of the same chunk, and `Places` and `PlaceSet` find what's in a place by any of its

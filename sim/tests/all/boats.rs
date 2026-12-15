@@ -2,11 +2,10 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED};
+use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Point, Sim, Sound, UNNAMED};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);

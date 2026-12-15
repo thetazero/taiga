@@ -483,7 +483,7 @@ impl App {
 
     fn open_map(&mut self) {
         let cursor = self.let_go();
-        self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos, cursor)));
+        self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos.raw(), cursor)));
     }
 
     fn layout(&self) -> Option<hud::Layout> {

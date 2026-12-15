@@ -1,8 +1,6 @@
 //! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring. Most songbirds leave and
 //! come back as they do, but at night, and not in a V that's heard from afar.
 
-use crate::Flat;
-use crate::Point;
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::climate::{YEAR, latitude};
 use crate::ecology::Roamer;
@@ -10,7 +8,7 @@ use crate::noise::place_hash01;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::senses::Creature;
-use crate::{DAY, Sim, Sound, TICK, World};
+use crate::{DAY, Flat, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -174,7 +172,7 @@ impl Flock {
     fn tick(&mut self) {
         let mut to = self.cruise;
         if let Some(goal) = self.goal {
-            let way = goal.xz() - self.lead.xz().into();
+            let way = goal.xz() - self.lead.xz();
             self.heading = way.normalize_or(self.heading);
             to = to.min(goal.y + way.length() * 0.35);
         }
@@ -305,7 +303,7 @@ impl Sim {
         let mut flocks = std::mem::take(&mut self.animals.flocks);
         for flock in &mut flocks {
             if self.ticks.is_multiple_of(60) {
-                flock.cruise = self.flock_height(flock.lead.xz().into());
+                flock.cruise = self.flock_height(flock.lead.xz());
             }
             flock.tick();
             flock.until_call -= TICK;
@@ -319,7 +317,7 @@ impl Sim {
             }
         }
         for flock in std::mem::take(&mut flocks) {
-            let off = players.distance(flock.lead.xz().into()) > SEEN * 1.2;
+            let off = players.distance(flock.lead.xz()) > SEEN * 1.2;
             match flock.goal {
                 Some(goal) if off || goal.xz().distance(flock.lead.xz()) < LANDS => self.land_flock(flock.geese, goal),
                 None if off => {}
@@ -439,7 +437,7 @@ impl Sim {
         let aside = random.between(-ASIDE, ASIDE);
         let seen_by = players.0[(random.next() * players.0.len() as f32) as usize % players.0.len()];
         let from = seen_by + Vec2::new(aside, if south { -SEEN } else { SEEN });
-        self.add_flock(Vec3::new(from.x, self.flock_height(from.into()), from.y).into(), count, south, None);
+        self.add_flock(Vec3::new(from.x, self.flock_height(from), from.y).into(), count, south, None);
     }
 }
 

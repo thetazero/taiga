@@ -1,6 +1,5 @@
 //! Fishing with a rod. Nothing is left to chance: a real fish has to see the bait, swim to it and bite.
 
-use crate::Point;
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::chests::CHEST_HOLDS;
@@ -8,7 +7,7 @@ use crate::food::Batch;
 use crate::item::{CHEST_FROM, Inventory, Item, ON_CURSOR};
 use crate::players::PlayerId;
 use crate::species::Food;
-use crate::{Block, Sim, Sound, TICK, World};
+use crate::{Block, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -302,8 +301,8 @@ impl Sim {
         let on = self.inventory.take_one_bait(self.inventory.selected());
         let (eye, look) = (self.player.eye(1.0), self.player.look_direction());
         self.line = Some(Line {
-            pos: eye.into(),
-            previous_pos: eye.into(),
+            pos: eye,
+            previous_pos: eye,
             velocity: look * SPEED + Vec3::Y * LOB * look.with_y(0.0).length(),
             on,
             caught: false,
@@ -363,10 +362,10 @@ impl Sim {
                 return self.take_in_line();
             }
             let hand = eye + Vec3::NEG_Y * 0.5;
-            line.pos = Point::from(from.lerp(hand, along) + Vec3::Y * 4.0 * along * (1.0 - along));
+            line.pos = from.lerp(hand, along) + Vec3::Y * 4.0 * along * (1.0 - along);
             return;
         }
-        let fell_in = line.step(&self.world, eye.into());
+        let fell_in = line.step(&self.world, eye);
         let at = line.pos;
         // It may have let go, or been speared.
         let biter = self.animals.all.iter_mut().find(|a| a.bites == Some(self.id) && !a.is_dead());

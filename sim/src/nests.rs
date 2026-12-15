@@ -3,8 +3,6 @@
 //!
 //! Where a nest is exactly is only found once that's loaded. Its block isn't saved: it's put there again.
 
-use crate::Flat;
-use crate::Point;
 use crate::animals::{Animal, Kind};
 use crate::ecology::Roamer;
 use crate::places::same;
@@ -12,7 +10,7 @@ use crate::raptors;
 use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Sim, TICK, World};
+use crate::{Block, ChunkPos, DAY, Flat, Point, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 
 /// The most eggs in a nest.

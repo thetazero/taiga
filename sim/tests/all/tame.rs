@@ -2,11 +2,10 @@
 
 use crate::common::{self, load};
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::torches::Placed;
-use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Sim};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim};
 
 const NOON: f64 = 1.5 * DAY;
 const MIDWINTER: f64 = 14.5 * DAY;

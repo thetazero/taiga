@@ -1,9 +1,8 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, Sim};
 
 const GAME: Item = Item::Meat(Meat::Game, Cure::Raw);
 const YOUNG: Life = Life { age: 1.0, id: 0, mother: 7, tame: false, milk: 0.0 };
@@ -50,7 +49,7 @@ fn the_young_follow_their_mother() {
         add(&mut sim, kind, Point::from(middle - Vec3::new(8.0, 0.0, 8.0).into()), YOUNG);
         // A wolf's mother would leave.
         for _ in 0..40 {
-            sim.animals.all[0].pos = Point::from(middle + Vec3::X * 12.0);
+            sim.animals.all[0].pos = middle + Vec3::X * 12.0;
             wait(&mut sim, 0.5);
         }
         let far = sim.animals.all[1].pos.distance(middle + Vec3::X * 12.0);

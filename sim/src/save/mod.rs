@@ -13,7 +13,6 @@ mod old;
 pub use format::*;
 pub use old::old_day;
 
-use crate::Point;
 use crate::animals::{Animal, Kind};
 use crate::boats::{Dragged, Hull, WIDEST};
 use crate::chests::CHEST_SLOTS;
@@ -29,7 +28,7 @@ use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Point, Sim, Sown, World, young};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;

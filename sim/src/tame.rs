@@ -11,8 +11,6 @@
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
-use crate::Flat;
-use crate::Point;
 use crate::animals::{Animal, Animals, FOOD_FEEDS, Kind, SEES_PREY, is_clear};
 use crate::ecology::{HUNGRY, Roamer};
 use crate::food::Holder;
@@ -21,7 +19,7 @@ use crate::paths::{self, Aim, Through};
 use crate::places::PlaceSet;
 use crate::senses::Creature;
 use crate::sleds::Puller;
-use crate::{Block, DAY, Item, Sim, Sound, TICK};
+use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks.

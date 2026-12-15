@@ -6,7 +6,6 @@
 //!
 //! Ice isn't saved as blocks: to the rest of the world it's still water, and it's put back by how thick it is.
 
-use crate::Point;
 use crate::body::Body;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::Local;
@@ -19,7 +18,7 @@ use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
 use crate::torus::off;
 use crate::water::FLOODS;
-use crate::{Block, Player, Sim, Sled, Sound, World, sun};
+use crate::{Block, Player, Point, Sim, Sled, Sound, World, sun};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 

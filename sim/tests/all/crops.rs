@@ -2,10 +2,9 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::crops::FREEZES;
-use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Sim, Sown};
+use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Point, Sim, Sown};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
 fn field(ground: Block) -> (Sim, IVec3) {

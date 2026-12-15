@@ -7,7 +7,7 @@ use glam::{Mat3, Vec3};
 use std::f32::consts::{PI, TAU};
 use taiga_sim::bees::Hive;
 use taiga_sim::noise::{hash01, smoothstep};
-use taiga_sim::{Sim, TICK};
+use taiga_sim::{Point, Sim, TICK};
 
 /// How far off they're drawn, in blocks.
 const SEEN: f32 = 48.0;
@@ -18,7 +18,7 @@ const ANGRY_BEES: i32 = 12;
 const LENGTH: f32 = 0.13;
 
 /// Where they are, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     let time = sim.time + f64::from(t * TICK);
     for hive in sim.hives.iter().filter(|h| h.middle().distance(eye) < SEEN) {
@@ -47,13 +47,13 @@ fn foraging(hive: &Hive, i: i32, time: f64) -> Option<Vec3> {
     if !hive.out {
         return None;
     }
-    let home = hive.middle() - hive.side.as_vec3() * 0.4;
+    let home = hive.middle() + hive.side.as_vec3() * -0.4;
     // A few only fly around it.
     if i % 4 == 0 || hive.blossoms.is_empty() {
         let angle = (time * 1.3).rem_euclid(f64::from(TAU)) as f32 + i as f32;
         // Not through the boards of one that was built.
         let far = if hive.is_built() { 0.85 } else { 0.35 };
-        return Some(home + Vec3::new(angle.cos(), 0.0, angle.sin()) * far + wobble(i, time));
+        return Some(home.raw() + Vec3::new(angle.cos(), 0.0, angle.sin()) * far + wobble(i, time));
     }
     let takes = 16.0 + 8.0 * f64::from(hash01(0xB, i, hive.place.x));
     let trips = time / takes + f64::from(hash01(0xC, i, hive.place.z));
@@ -64,17 +64,17 @@ fn foraging(hive: &Hive, i: i32, time: f64) -> Option<Vec3> {
     if along > 0.95 {
         return None;
     }
-    Some(home.lerp(flower, away) + Vec3::Y * (away * PI).sin() * 1.2 + wobble(i, time) * (along * 10.0).min(1.0))
+    Some(home.lerp(flower, away).raw() + Vec3::Y * (away * PI).sin() * 1.2 + wobble(i, time) * (along * 10.0).min(1.0))
 }
 
 /// Around someone's head.
-fn chasing(hive: &Hive, eye: Vec3, i: i32, time: f64) -> Option<Vec3> {
+fn chasing(hive: &Hive, eye: Point, i: i32, time: f64) -> Option<Vec3> {
     let random = |salt: u32| hash01(salt, i, 0xA);
     let speed = 2.0 + 2.5 * f64::from(random(1));
     let angle = (time * speed).rem_euclid(f64::from(TAU)) as f32 + TAU * random(2);
     let far = 0.8 + 0.9 * random(3);
     let around = eye + Vec3::new(angle.cos() * far, random(4) * 0.9 - 0.6, angle.sin() * far) + wobble(i, time * 2.0);
-    (hive.middle().distance(eye) < 16.0).then_some(around)
+    (hive.middle().distance(eye) < 16.0).then_some(around.raw())
 }
 
 fn paint_one(out: &mut Vec<Vertex>, pos: Vec3, yaw: f32, time: f64, lit: Lit) {

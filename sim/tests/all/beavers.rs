@@ -1,9 +1,8 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound, Stage};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, Sim, Sound, Stage};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Point) {

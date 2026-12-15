@@ -10,8 +10,7 @@
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
-use crate::places::Place;
-use crate::places::{PlaceSet, Places};
+use crate::places::{Place, PlaceSet, Places};
 use crate::rivers::Stretch;
 use crate::torus::{AROUND, off};
 use crate::water::{Flow, Kind, PART};

@@ -1,9 +1,8 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::songs::Song;
-use taiga_sim::{Animal, Block, DAY, Input, Sim, Sound, TICK_RATE};
+use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, Sound, TICK_RATE};
 
 /// On a late spring day, at this hour.
 fn spring(hour: f64) -> f64 {
@@ -125,7 +124,7 @@ fn they_fall_silent_and_scold_whoever_runs_under_them() {
     let near = |at: Point| at.distance(feet) < 14.0;
     assert!(heard.iter().any(|h| matches!(h.2, Sound::Scold(..))), "{heard:?}");
     let late = songs(&heard[heard.len() / 3..]);
-    assert!(late.iter().filter(|s| near(s.1.into())).count() <= 1, "{late:?}");
+    assert!(late.iter().filter(|s| near(s.1)).count() <= 1, "{late:?}");
 }
 
 #[test]

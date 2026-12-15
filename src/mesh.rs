@@ -6,7 +6,7 @@ use glam::{IVec3, Mat3, Vec3};
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
-use taiga_sim::hash::{HashMap, HashSet};
+
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::shape::{self, CROSS, Hung, Part, Steps};
@@ -145,9 +145,9 @@ pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
     let mut faces = Neighborhood {
         pos: ChunkPos::new(0, 0),
         chunks,
-        buried: HashMap::default(),
-        fills: HashMap::default(),
-        stripped: HashSet::default(),
+        buried: Places::default(),
+        fills: Places::default(),
+        stripped: PlaceSet::default(),
     }
     .mesh()
     .solid;
@@ -225,7 +225,7 @@ impl Padded {
             shade: vec![0; area],
             light: Light::default(),
             trunks: vec![None; area],
-            fills: HashMap::default(),
+            fills: Places::default(),
         }
     }
 
@@ -1168,6 +1168,7 @@ mod tests {
     use crate::flicker;
     use std::sync::LazyLock;
     use taiga_sim::block::Stairs;
+    use taiga_sim::hash::HashMap;
     use taiga_sim::shape::in_snow;
 
     const P: IVec3 = IVec3::splat(8);
@@ -1189,9 +1190,9 @@ mod tests {
         let blocks = Padded::new(&Neighborhood {
             pos,
             chunks,
-            buried: HashMap::default(),
-            fills: HashMap::default(),
-            stripped: HashSet::default(),
+            buried: Places::default(),
+            fills: Places::default(),
+            stripped: PlaceSet::default(),
         });
         let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
         add_block(&mut mesh, &blocks, pos, P, block, buried);
@@ -1294,9 +1295,9 @@ mod tests {
         let mesh = Neighborhood {
             pos: ChunkPos::new(0, 0),
             chunks,
-            buried: HashMap::default(),
-            fills: HashMap::default(),
-            stripped: HashSet::default(),
+            buried: Places::default(),
+            fills: Places::default(),
+            stripped: PlaceSet::default(),
         }
         .mesh();
         let faces = mesh.solid.chunks_exact(4).filter(|face| {
@@ -1371,7 +1372,7 @@ mod tests {
             (random >> 16) % n
         };
         // A river bed with steps in it, and water that's as deep as it happens to be.
-        let (mut chunk, mut fills) = (Chunk::default(), HashMap::default());
+        let (mut chunk, mut fills) = (Chunk::default(), Places::default());
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
             let (bed, top) = (3 + below(5) as i32, 7 + below(2) as i32);
             (0..=bed).for_each(|y| chunk.set(x, y, z, Block::Stone));
@@ -1388,9 +1389,9 @@ mod tests {
         let blocks = Padded::new(&Neighborhood {
             pos: ChunkPos::new(0, 0),
             chunks,
-            buried: HashMap::default(),
+            buried: Places::default(),
             fills,
-            stripped: HashSet::default(),
+            stripped: PlaceSet::default(),
         });
         let (mut level, mut sloping) = (0, 0);
         let cells =
@@ -1484,8 +1485,8 @@ mod tests {
                                 pos: ChunkPos::new(0, 0),
                                 chunks,
                                 buried: buried.into_iter().map(|p| (p, layers)).collect(),
-                                fills: HashMap::default(),
-                                stripped: HashSet::default(),
+                                fills: Places::default(),
+                                stripped: PlaceSet::default(),
                             };
                             for (at, way, textures) in flicker::find(&around.mesh().solid, solids) {
                                 // What's on the ground isn't seen from below.

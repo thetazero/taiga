@@ -1,11 +1,10 @@
 use crate::common::{self, BERRIES, fetch};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
 use taiga_sim::torches::Placed;
-use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, RECIPES, Sim, Weather};
+use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
 
 const EVENING: f32 = 18.0;
 

@@ -1,8 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Sim};
+use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Point, Sim};
 
 fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {

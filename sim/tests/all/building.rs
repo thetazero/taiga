@@ -2,8 +2,7 @@
 
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
-use taiga_sim::{Block, Input, Item, Metal, SLOTS, Sim, TORCH};
+use taiga_sim::{Block, Input, Item, Metal, Point, SLOTS, Sim, TORCH};
 
 /// On flat ground. Returns where the player's feet are.
 fn on_ground() -> (Sim, IVec3) {

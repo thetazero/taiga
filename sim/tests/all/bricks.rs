@@ -2,9 +2,8 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Point;
 use taiga_sim::climate::WINTER;
-use taiga_sim::{Block, Input, Item, Need, RECIPES, Sim};
+use taiga_sim::{Block, Input, Item, Need, Point, RECIPES, Sim};
 
 /// The player in the corner of a room, 5 by 3 by 5 blocks of air inside, on a winter's day.
 fn room(wall: Block) -> (Sim, IVec3) {

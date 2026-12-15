@@ -1,7 +1,6 @@
 //! The client's side: what it knows of a world, and what it tells the server that runs it. What's drawn and heard goes by
 //! this.
 
-use crate::Point;
 use crate::hands::{Button, Use};
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
@@ -10,7 +9,7 @@ use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
-use crate::{Action, Chest, Forced, Input, Inventory, Player, PlayerId, Sim, TICK, Waypoint};
+use crate::{Action, Chest, Forced, Input, Inventory, Player, PlayerId, Point, Sim, TICK, Waypoint};
 use glam::{IVec2, IVec3};
 use std::collections::VecDeque;
 use std::ops::Deref;
@@ -1611,7 +1610,7 @@ mod tests {
         party.play(4.0);
         for (id, by) in places {
             let friend = &party.all[id as usize].client;
-            let apart = (friend.player.pos - home.into() - by).with_y(0.0).length();
+            let apart = (friend.player.pos - home - by).with_y(0.0).length();
             assert!(apart < 20.0, "{id} is {apart} blocks from there");
             assert!(
                 friend.world.chunks.len() > 12 && friend.world.chunk(ChunkPos::containing(friend.player.pos)).is_some()

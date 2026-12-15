@@ -2,10 +2,9 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Point;
 use taiga_sim::climate::{AUTUMN, YEAR};
 use taiga_sim::generate;
-use taiga_sim::{Block, DAY, Input, Item, Sim, Stage};
+use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
 

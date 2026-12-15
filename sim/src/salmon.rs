@@ -1,8 +1,6 @@
 //! The salmon run: every autumn, just before winter, salmon swim from the big lakes up the rivers, and leap up falls on
 //! the way. As winter comes, they swim back down.
 
-use crate::Flat;
-use crate::Point;
 use crate::animals::{Animal, Kind, Random};
 use crate::climate::YEAR;
 use crate::generate::WATER_LEVEL;
@@ -10,7 +8,7 @@ use crate::hash::HashSet;
 use crate::noise::{hash01, place_hash01};
 use crate::player::GRAVITY;
 use crate::rivers::{self, Stretch};
-use crate::{Block, DAY, Land, Sim, World, lakes};
+use crate::{Block, DAY, Flat, Land, Point, Sim, World, lakes};
 use glam::{IVec3, Vec2, Vec3};
 
 /// From which day of the year to which they run. Rivers begin to freeze at the end of that.
