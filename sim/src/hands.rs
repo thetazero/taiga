@@ -411,7 +411,7 @@ impl Sim {
         let target = self.look(reach, !in_water)?;
         let pos = target.pos;
         let distance = eye.distance(pos.as_vec3() + 0.5);
-        let is_behind_animal = self.animals.all.iter().any(|a| a.body().hit(eye, dir).is_some_and(|at| at < distance));
+        let is_behind_animal = self.animals.living().any(|a| a.body().hit(eye, dir).is_some_and(|at| at < distance));
         let is_behind_sled = self.sled_before(Some(target), distance).is_some();
         let is_behind_boat = self.boat_to_dig(Some(target), distance).is_some();
         (!is_behind_animal && !is_behind_sled && !is_behind_boat).then_some(pos)
@@ -554,10 +554,21 @@ impl Sim {
             self.strike(i);
         }
         self.hands.needs = None;
+        let carcass = self.carcass_in_reach().filter(|_| dig && !aims);
         let sled = self.sled_in_reach().filter(|_| dig && !aims);
         let boat = self.boat_to_dig(self.target_block(), REACH).filter(|_| dig && !aims);
         match target {
             _ if animal.is_some() || self.hands.lifted => (self.hands.digging, self.hands.progress) = (None, 0.0),
+            _ if carcass.is_some() => {
+                (self.hands.digging, self.hands.progress) = (None, 0.0);
+                if let Some(i) = carcass {
+                    let slices = self.hands.until_dig_sound <= 0.0;
+                    if slices {
+                        self.hands.until_dig_sound = DIG_SOUND;
+                    }
+                    self.cut_up(i, slices);
+                }
+            }
             _ if sled.is_some() => {
                 if let Some((i, part)) = sled {
                     self.dig_sled(i, part);

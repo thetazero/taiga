@@ -18,6 +18,7 @@ mod boulders;
 mod bow;
 pub mod burrows;
 mod by_chunk;
+mod carcasses;
 pub mod caves;
 pub mod charcoal;
 pub mod chests;

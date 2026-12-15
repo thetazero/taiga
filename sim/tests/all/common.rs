@@ -1,7 +1,7 @@
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, OnceLock};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Berry, Block, DAY, Item, Land, Save, Sim, made};
+use taiga_sim::{Berry, Block, DAY, Input, Item, Land, Save, Sim, made};
 
 pub const BERRIES: Item = Item::Berries(Berry::Blueberry);
 pub const DRIED_BERRIES: Item = Item::DriedBerries(Berry::Blueberry);
@@ -57,6 +57,24 @@ pub fn fetch(sim: &mut Sim) {
     for drop in std::mem::take(&mut sim.drops) {
         sim.inventory.add(drop.item, drop.batch.count);
     }
+}
+
+/// Have the player finish cutting up every carcass, and take what's there then.
+pub fn butcher(sim: &mut Sim) {
+    let (before, slot) = ((sim.player.yaw, sim.player.pitch), sim.inventory.selected());
+    let empty = sim.inventory.slots().iter().position(Option::is_none).expect("a hand is free");
+    while let Some(carcass) = sim.animals.all.iter_mut().find(|a| a.is_dead()) {
+        carcass.pos = sim.player.pos + Vec3::NEG_Z * 1.5;
+        carcass.cut = 1.0;
+        (sim.player.yaw, sim.player.pitch) = (0.0, -0.8);
+        sim.inventory.select(empty);
+        let left = sim.animals.all.len();
+        sim.tick(&Input { dig: true, ..Default::default() });
+        assert!(sim.animals.all.len() < left, "it's out of reach");
+    }
+    (sim.player.yaw, sim.player.pitch) = before;
+    sim.inventory.select(slot);
+    fetch(sim);
 }
 
 /// The worst storm of a winter, at its worst.

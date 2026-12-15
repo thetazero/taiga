@@ -776,9 +776,10 @@ pub fn take(options: &mut Options) {
         viewer.settle(&sim);
     }
     if let Some(progress) = options.dig {
-        while sim.hands.progress < progress {
+        let done = |sim: &Sim| sim.carcass_in_reach().map_or(sim.hands.progress, |i| sim.animals.all[i].cut);
+        while done(&sim) < progress {
             sim.tick(&Input { dig: true, ..Default::default() });
-            assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
+            assert!(done(&sim) > 0.0, "there's nothing to dig, or it broke");
         }
     }
     if let Some(seconds) = options.asleep {
