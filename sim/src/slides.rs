@@ -16,7 +16,7 @@ use glam::IVec3;
 /// How many layers stay where it's steep.
 pub(crate) const STICKS: i32 = 2;
 /// A slope is steep if it goes down by this many layers within 2 blocks. So a step of one block isn't.
-const STEEP: i32 = 12;
+pub(crate) const STEEP: i32 = 12;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -244,7 +244,7 @@ impl Slopes {
 
 impl World {
     /// How high the top of a block is, in layers.
-    fn ground_layers(&self, under: IVec3) -> i32 {
+    pub(crate) fn ground_layers(&self, under: IVec3) -> i32 {
         8 * under.y + if self.at(under).is_some_and(Block::is_low_slab) { 4 } else { 8 }
     }
 

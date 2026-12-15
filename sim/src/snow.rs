@@ -9,7 +9,7 @@ use crate::heat::Heat;
 use crate::noise::{hash, noise_over, place_hash01};
 use crate::places::{PlaceSet, Places};
 use crate::players::chunks_from;
-use crate::slides::Slopes;
+use crate::slides::{STEEP, Slopes};
 use crate::torus::wrap_cell;
 use crate::{Block, DAY, Point, TICK, TICK_RATE, Weather, World, sun};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -169,6 +169,54 @@ impl Heights {
         let p = p - self.origin;
         self.heights[(p.x * Self::WIDTH + p.z) as usize]
     }
+}
+
+/// How deep the snow is, and how high the ground under it, both in layers, in a chunk and a block around it.
+struct Depths {
+    origin: IVec3,
+    /// Nothing where it can't be told yet.
+    columns: Vec<Option<(i32, i32)>>,
+}
+
+impl Depths {
+    const WIDTH: i32 = SIZE + 2;
+
+    /// What's around the chunk only counts if it gets its snow along with it.
+    fn new(world: &World, pos: ChunkPos, heights: &Heights, around: bool) -> Self {
+        let origin = IVec3::new(pos.x * SIZE - 1, 0, pos.z * SIZE - 1);
+        let column = |i: i32| {
+            let p = origin + IVec3::new(i / Self::WIDTH, 0, i % Self::WIDTH);
+            let counts = around || ChunkPos::of_block(p.x, p.z) == pos;
+            counts.then(|| {
+                let under = world.under_snow(p.with_y(heights.at(p)));
+                (world.snow_on(under), world.ground_layers(under))
+            })
+        };
+        Self { origin, columns: (0..Self::WIDTH * Self::WIDTH).map(column).collect() }
+    }
+
+    fn at(&self, p: IVec3) -> Option<(i32, i32)> {
+        let p = p - self.origin;
+        self.columns[(p.x * Self::WIDTH + p.z) as usize]
+    }
+
+    /// How much the snow in a column sticks out of what's beside it: from -1, if it's deeper on all sides, to 1, if it's
+    /// less deep on all of them. On an even slope, like that of a drift, it's 0. Only ground that's about as high counts.
+    fn sticks_out(&self, p: IVec3) -> f32 {
+        let Some((snow, ground)) = self.at(p) else { return 0.0 };
+        let over = |side: IVec3| {
+            let (other, level) = self.at(p + side)?;
+            ((ground - level).abs() < STEEP).then(|| (snow - other).signum())
+        };
+        let across = |side: IVec3| Some(over(side)? + over(-side)?);
+        [IVec3::X, IVec3::Z].into_iter().filter_map(across).sum::<i32>() as f32 / 4.0
+    }
+}
+
+/// How many more layers there are once some fell and some settled. Wind takes from what sticks out and fills hollows, so
+/// that snow gets even again. As much is taken as is filled, so there's as much of it overall.
+fn evened(falls: f32, settles: f32, sticks_out: f32) -> f32 {
+    falls * (1.0 - sticks_out) - settles * (1.0 + sticks_out)
 }
 
 /// Whether snow falls through or past it, to the ground, where it may bury it.
@@ -670,6 +718,7 @@ impl World {
         let falls = |ground: IVec3| if gets_snow(ground) { falls(ground) } else { 0.0 };
         let heights = Heights::new(self, pos);
         let (insides, windswept) = self.openings(pos, &heights);
+        let depths = Depths::new(self, pos, &heights, now);
         let mut melts = false;
         let mut fell = Vec::new();
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
@@ -680,21 +729,25 @@ impl World {
                 let share = (patch + turn as f32 * 0.618_034).rem_euclid(1.0);
                 let under = self.under_snow(top);
                 let Some(block) = self.at(under) else { continue };
+                let sticks_out = depths.sticks_out(top);
                 // How many more layers there are: fewer, if it's negative.
-                let more = |amount: f32| (amount - (1.0 - keep) * self.snow_on(under) as f32 + share).floor() as i32;
+                let more = |falls: f32, melts: f32| {
+                    let settles = (1.0 - keep) * self.snow_on(under) as f32;
+                    (evened(falls, settles, sticks_out) - melts + share).floor() as i32
+                };
                 let amount = falls(under);
                 let lies = if self.snow_at(top).is_some() { top } else { top + IVec3::Y };
-                let left = amount - melt.map_or(0.0, |melt| melt(self, lies));
-                if left < 0.0 {
+                let melted = melt.map_or(0.0, |melt| melt(self, lies));
+                if amount < melted {
                     melts = true;
-                    let layers = more(left).min(0);
+                    let layers = more(amount, melted).min(0);
                     self.pile(top, layers);
                     continue;
                 }
                 // Not deeper than it gets.
                 let layers = |factor: f32, most: f32| {
                     let room = (most.ceil() as i32 - self.snow_on(under)).max(0);
-                    more(amount * factor).min(room)
+                    more(amount * factor, 0.0).min(room)
                 };
                 if block.is_spring() {
                     // It melts.
@@ -1000,6 +1053,41 @@ impl World {
 mod tests {
     use super::*;
     use crate::made;
+
+    /// Depths around the middle, all on level ground but for what's given.
+    fn sticks_out(deep: i32, sides: [(i32, i32); 4]) -> f32 {
+        let mut columns = vec![Some((0, 0)); (Depths::WIDTH * Depths::WIDTH) as usize];
+        let at = |p: IVec3| (p.x * Depths::WIDTH + p.z) as usize;
+        let p = IVec3::new(5, 0, 5);
+        columns[at(p)] = Some((deep, 0));
+        AROUND.iter().zip(sides).for_each(|(&side, column)| columns[at(p + side)] = Some(column));
+        Depths { origin: IVec3::ZERO, columns }.sticks_out(p)
+    }
+
+    #[test]
+    fn pits_fill_and_bumps_go_but_drifts_stay() {
+        assert_eq!(sticks_out(5, [(5, 0); 4]), 0.0);
+        assert_eq!(sticks_out(3, [(5, 0); 4]), -1.0);
+        assert_eq!(sticks_out(7, [(5, 0); 4]), 1.0);
+        // The slope of a drift, and beside a wall or a cliff.
+        assert_eq!(sticks_out(5, [(9, 0), (2, 0), (5, 0), (5, 0)]), 0.0);
+        assert_eq!(sticks_out(5, [(0, 2 * 8), (2, 0), (5, 0), (5, 0)]), 0.0);
+        assert_eq!(sticks_out(5, [(0, -2 * 8), (2, 0), (5, 0), (5, 0)]), 0.0);
+        // A step of one block.
+        assert_eq!(sticks_out(5, [(6, 8), (6, -8), (5, 0), (5, 0)]), -0.5);
+    }
+
+    #[test]
+    fn evening_out_takes_as_much_as_it_fills() {
+        for (falls, settles) in [(0.3, 0.0), (0.0, 0.1), (0.3, 0.1)] {
+            let [pit, level, bump] = [-1.0, 0.0, 1.0].map(|out| evened(falls, settles, out));
+            assert!(pit > level && level > bump);
+            assert!((pit + bump - 2.0 * level).abs() < 1e-6);
+            assert_eq!(level, falls - settles);
+        }
+        // Without any new snow, a pit isn't filled, but doesn't get deeper.
+        assert_eq!(evened(0.0, 0.1, -1.0), 0.0);
+    }
 
     #[test]
     fn a_chunk_has_snow_as_long_as_any_lies_in_it() {

@@ -142,7 +142,7 @@ fn check_snow_on(block: Block) {
     // Something holds it up.
     (0..=3).for_each(|y| sim.world.set((in_air + IVec3::X).with_y(middle.y + y), Block::Planks));
     let mut most = 0;
-    for layers in [3.0, 1.0, 4.0, -2.0, -3.0, -40.0] {
+    for layers in [3.0, 1.0, 5.0, -2.0, -3.0, -40.0] {
         // Without any time for it to settle.
         snow(&mut sim, 0.0);
         sim.world.add_snow(layers);
@@ -754,7 +754,7 @@ fn snow_blows_into_what_is_dug() {
         "{depths:?}"
     );
     // It drifts against the hill, but not in front of the tunnel.
-    assert!(at(&sim, 0, 5) > 16 && at(&sim, 0, 0) <= 16, "{} {}", at(&sim, 0, 5), at(&sim, 0, 0));
+    assert!(at(&sim, 0, 5) > at(&sim, 0, 0) + 3 && at(&sim, 0, 0) <= 16, "{} {}", at(&sim, 0, 5), at(&sim, 0, 0));
     snow(&mut sim, -40.0);
     assert_eq!([0, 1, 2, 3].map(|x| at(&sim, x, 0)), [0; 4]);
 }
@@ -888,9 +888,9 @@ fn storm(sim: &mut Sim) {
     sim.time = times.into_iter().find(|&time| snows(time)).expect("there's a storm at some time");
 }
 
-/// Loading doesn't have snow fall on the same columns again and again.
+/// It has no pits. Nor does loading have it fall on the same columns again and again.
 #[test]
-fn snow_is_as_even_in_a_world_that_is_loaded_often() {
+fn open_snow_is_even_also_in_a_world_that_is_loaded_often() {
     let rough = |reload: bool| {
         let (mut sim, middle) = flat();
         storm(&mut sim);
@@ -908,10 +908,10 @@ fn snow_is_as_even_in_a_world_that_is_loaded_often() {
             }
         }
         let columns = || (-10..10).flat_map(|x| (-10..10).map(move |z| middle + IVec3::new(x, 0, z)));
-        columns().filter(|&p| depth(&sim, p).abs_diff(depth(&sim, p + IVec3::X)) >= 3).count()
+        columns().filter(|&p| depth(&sim, p).abs_diff(depth(&sim, p + IVec3::X)) >= 2).count()
     };
     let (kept, reloaded) = (rough(false), rough(true));
-    assert!(reloaded <= kept + 8, "{reloaded}, not {kept}");
+    assert!(kept.max(reloaded) < 20, "{kept} {reloaded}");
 }
 
 /// They look like any other snow, so building there doesn't pick them.
