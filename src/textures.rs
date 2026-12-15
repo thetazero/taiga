@@ -544,6 +544,8 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Planks | Block::Gate | Block::OpenGate => Planks,
         Block::Crate | Block::Rack | Block::Chest => Planks,
         _ if block.rails().is_some() => Planks,
+        // Darker than what it's likely to be on.
+        _ if block.is_ladder() => SpruceBark,
         _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
         Block::Pot => Earthenware,
@@ -990,6 +992,10 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::Rails),
         [" b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB"],
+    ),
+    (
+        Item::Block(Block::Ladder),
+        [" b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb "],
     ),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::Bucket, ["  6666  ", " 6    6 ", "5kkkkkk6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""]),

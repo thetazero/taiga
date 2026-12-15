@@ -44,6 +44,7 @@ pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
+mod ladders;
 mod lakes;
 pub mod land;
 pub mod litter;
@@ -429,6 +430,8 @@ impl Sim {
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             self.tick_heat(HEAT_TICKS as f32 * TICK);
         }
+        // After all that changes blocks.
+        self.tick_ladders();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
         let spring = season == Season::Winter && self.season() == Season::Spring;

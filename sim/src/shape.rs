@@ -75,7 +75,7 @@ impl World {
         let shape = self.shape(p);
         match self.at(p) {
             // Or else they'd be hard to use. But snow around them is wider.
-            Some(Block::Gate | Block::Rack) if self.buried(p) == 0 => {
+            Some(block) if (matches!(block, Block::Gate | Block::Rack) || block.is_ladder()) && self.buried(p) == 0 => {
                 shape.into_iter().reduce(Part::around).into_iter().collect()
             }
             _ => shape,
@@ -127,6 +127,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
+        _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y) == block),
         _ if block.is_door() => door(block, next),
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
         _ if block.is_plant() => {
@@ -470,6 +471,21 @@ fn gate(open: bool, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
 pub fn is_rack_along_x(next: impl Fn(IVec3) -> Block) -> bool {
     let racks = |side: IVec3| [side, -side].into_iter().filter(|&side| next(side) == Block::Rack).count();
     racks(IVec3::X) >= racks(IVec3::Z)
+}
+
+/// Two poles and the rungs between them, against a wall. `goes_on` is whether there's more of it above.
+fn ladder(on: IVec3, goes_on: bool) -> Vec<Part> {
+    let (way, side) = (on.as_vec3(), on.as_vec3().cross(Vec3::Y));
+    // From and to where: out from the wall, up, and to the side.
+    let part = |out: (f32, f32), up: (f32, f32), across: (f32, f32)| {
+        let at = |out: f32, up: f32, across: f32| Vec3::new(0.5, up, 0.5) + way * (0.5 - out) + side * across;
+        Part::between(at(out.0, up.0, across.0), at(out.1, up.1, across.1))
+    };
+    // Its end isn't level with snow around it, which would flicker.
+    let top = if goes_on { 1.0 } else { 0.98 };
+    let poles = [(-0.38, -0.28), (0.28, 0.38)].map(|across| part((0.02, 0.12), (0.0, top), across));
+    let rungs = [0.15, 0.4, 0.65, 0.9].map(|y| part((0.04, 0.1), (y - 0.03, y + 0.03), (-0.28, 0.28)));
+    poles.into_iter().chain(rungs).collect()
 }
 
 /// Two posts and a bar.

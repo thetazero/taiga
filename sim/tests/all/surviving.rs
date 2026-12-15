@@ -848,6 +848,7 @@ fn anything_made_of_wood_burns() {
         (Block::Rack, 4.0 * stick),
         (Block::Window, 4.0 * stick),
         (Block::Rails, 0.5 * plank + stick),
+        (Block::Ladder, 2.0 * stick),
     ];
     let things = blocks.map(|(block, fuel)| (Item::Block(block), fuel)).into_iter();
     for (item, fuel) in things.chain([(Item::Sled, 4.0 * plank + 6.0 * stick)]) {

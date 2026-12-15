@@ -91,6 +91,8 @@ pub struct World {
     pub(crate) courses: Courses,
     /// Where something may not be held up anymore.
     pub(crate) disturbed: HashSet<ChunkPos>,
+    /// Ladders whose wall may be gone, or that water may have taken.
+    pub(crate) unhung: PlaceSet<IVec3>,
     /// The weight of what's in crates and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: Places<IVec3, f32>,
     /// What isn't as it was generated because of beavers, loaded or not. Chunks in `changed` have it already.
@@ -161,6 +163,7 @@ const _: fn(World) = |world| {
         flow: _,
         courses: _,
         disturbed: _,
+        unhung: _,
         stored: _,
         beavers_work: _,
         growing: _,
@@ -278,6 +281,7 @@ impl World {
             snowed: ByChunk::default(),
             caught_up: HashSet::default(),
             unsettled: PlaceSet::default(),
+            unhung: PlaceSet::default(),
             before_snow: HashMap::default(),
             unslid: HashSet::default(),
             windswept: HashMap::default(),
@@ -460,6 +464,9 @@ impl World {
 
     /// Change a block and nothing else.
     pub(crate) fn put(&mut self, p: IVec3, block: Block) {
+        if let Some(before) = self.at(p) {
+            self.unhang(p, before, block);
+        }
         if let Some(chunk) = self.chunk_mut(ChunkPos::of_block(p.x, p.z)) {
             chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
         }
