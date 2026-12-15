@@ -136,6 +136,8 @@ pub struct Options {
     /// Where a sled is, which way its front is, in degrees, and how many crates of logs are on it. The first of `animals`
     /// pulls it, if there are any.
     sled: Option<[f32; 4]>,
+    /// The same for carts, which go on rails that are there.
+    carts: Vec<[f32; 4]>,
     /// How many days old those are that are called young, like `young deer`.
     animals_age: Option<f32>,
     young: Vec<bool>,
@@ -291,6 +293,13 @@ impl Options {
                 "--sled" => {
                     let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
                     options.sled = Some(numbers.try_into().ok()?);
+                }
+                // Like `3.5,-2.5,90,4;5.5,-2.5,90,0`.
+                "--carts" => {
+                    for cart in value.split(';') {
+                        let numbers: Vec<f32> = cart.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                        options.carts.push(numbers.try_into().ok()?);
+                    }
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
@@ -474,6 +483,15 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
                 }
             }
         }
+    }
+}
+
+/// Put crates full of logs on a sled.
+fn load(sled: &mut Sled, crates: usize) {
+    for place in sled.crates.iter_mut().take(crates) {
+        let mut stored = Stored::new(Item::Block(Block::SpruceLog));
+        stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / stored.item.weight()) as u32 });
+        *place = Some(Loaded { stored: Some(stored) });
     }
 }
 
@@ -803,17 +821,27 @@ pub fn take(options: &mut Options) {
     if let Some([x, z, yaw, crates]) = options.sled {
         let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
         let mut sled = Sled::at(glam::Vec3::new(x, y, z), yaw.to_radians());
-        for place in sled.crates.iter_mut().take(crates as usize) {
-            let mut stored = Stored::new(Item::Block(Block::SpruceLog));
-            stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / stored.item.weight()) as u32 });
-            *place = Some(Loaded { stored: Some(stored) });
-        }
+        load(&mut sled, crates as usize);
         if let Some(animal) = sim.animals.all.first_mut() {
             // Nobody else is called that.
             (animal.life.tame, animal.life.id) = (true, u32::MAX);
             sled.pulled = Some(Puller::Animal(u32::MAX));
         }
         sim.sleds.push(sled);
+    }
+    for &[x, z, yaw, crates] in &options.carts {
+        let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
+        let top = sim.world.prepare(cell_x, cell_z).y;
+        // Also under a roof.
+        let is_rails = |y: &i32| sim.world.block(cell_x, *y, cell_z).is_some_and(|b| b.rails().is_some());
+        let y = (0..=top as i32).rev().find(is_rails).map_or(top, |y| y as f32);
+        let mut cart = Sled::cart_at(glam::Vec3::new(x, y, z), yaw.to_radians());
+        load(&mut cart, crates as usize);
+        sim.sleds.push(cart);
+    }
+    if !options.carts.is_empty() {
+        // Until they've turned along with the rails.
+        pass(&mut sim, 0.1);
     }
     for walker in &sim.walkers {
         println!("a frost walker is at {}", walker.pos);

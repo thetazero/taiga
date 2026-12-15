@@ -90,7 +90,7 @@ fn load(sim: &mut Sim) -> u32 {
     assert_eq!(sim.inventory.count(CRATE), 0);
     hold(sim, Some(LOG));
     for i in 0..CRATES {
-        let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * taiga_sim::Sled::crate_at(i);
+        let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
         look_at(sim, at + Vec3::Y * 0.6);
         press(sim);
     }
@@ -165,7 +165,7 @@ fn full_crates_are_loaded_and_unloaded() {
     dig(&mut sim, 120);
     assert_eq!(sim.sleds.len(), 1);
     let i = sim.sleds[0].crates.iter().position(Option::is_some).expect("there's one");
-    let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * taiga_sim::Sled::crate_at(i);
+    let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
     look_at(&mut sim, at + Vec3::Y * 0.5);
     dig(&mut sim, 300);
     let (&p, stored) = sim.crates.iter().next().expect("it's on the ground");

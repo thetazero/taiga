@@ -62,6 +62,7 @@ pub mod noise;
 mod paths;
 pub mod player;
 pub mod players;
+pub mod rails;
 mod raptors;
 pub mod rivers;
 mod salmon;

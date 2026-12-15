@@ -11,6 +11,7 @@ mod building;
 mod burning;
 mod burrows;
 mod carrying;
+mod carts;
 mod caves;
 mod chests;
 mod clothes;
