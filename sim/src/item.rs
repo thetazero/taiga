@@ -1402,6 +1402,17 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::Rails), 4),
         needs: &[(One(PLANKS), 2), (One(Item::Stick), 4)],
     },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Axle), 4), needs: &[(Any(&THICK_LOGS), 1)] },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::WaterWheel), 1),
+        needs: &[(One(PLANKS), 8), (One(Item::Stick), 8), (One(Item::Ingot(Metal::Iron)), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::Windmill), 1),
+        needs: &[(One(PLANKS), 6), (One(Item::Stick), 8), (One(Item::Linen), 4), (One(Item::Ingot(Metal::Iron)), 1)],
+    },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::Fence), 2),

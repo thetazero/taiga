@@ -48,6 +48,7 @@ mod staging;
 mod stress;
 mod textures;
 mod thermal;
+mod turning;
 mod walker;
 mod workers;
 

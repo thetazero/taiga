@@ -12,6 +12,7 @@ use crate::land::{Land, LandNews};
 use crate::places::{PlaceSet, Places};
 use crate::players::chunks_from;
 use crate::saplings::Growing;
+use crate::turning::Turners;
 use crate::water::Flow;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -105,6 +106,8 @@ pub struct World {
     pub(crate) tended: ByChunk<i64>,
     /// Where players, animals, frost walkers and sleds are: trees don't grow into them.
     pub(crate) bodies: Vec<Point>,
+    /// Where there are axles and wheels in loaded chunks.
+    pub(crate) turners: Turners,
     /// What animals ate.
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
@@ -167,6 +170,7 @@ const _: fn(World) = |world| {
         grown_blocks: _,
         tended: _,
         bodies: _,
+        turners: _,
     } = world;
 };
 
@@ -298,6 +302,7 @@ impl World {
             grown_blocks: HashMap::default(),
             tended: ByChunk::default(),
             bodies: Vec::new(),
+            turners: Turners::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             land_news: LandNews::default(),
@@ -460,6 +465,9 @@ impl World {
 
     /// Change a block and nothing else.
     pub(crate) fn put(&mut self, p: IVec3, block: Block) {
+        if let Some(before) = self.at(p) {
+            self.turners.change(p, before, block);
+        }
         if let Some(chunk) = self.chunk_mut(ChunkPos::of_block(p.x, p.z)) {
             chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
         }
@@ -494,12 +502,17 @@ impl World {
         let chunk = self.made_of(pos, generated);
         self.withered.remove(&pos);
         self.turnover += 1;
+        // They're never generated.
+        if self.changed.contains_key(&pos) {
+            self.turners.find_in(pos, &chunk);
+        }
         self.chunks.insert(pos, chunk);
     }
 
     /// Let go of the other chunks.
     fn unload(&mut self, keep: impl Fn(&ChunkPos) -> bool) {
         self.turnover += 1;
+        self.turners.forget(|pos| !keep(&pos));
         let gone = self.chunks.extract_if(|pos, _| !keep(pos));
         self.unloaded.extend(gone.filter(|(pos, _)| self.changed.contains_key(pos)));
     }

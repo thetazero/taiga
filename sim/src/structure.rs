@@ -95,6 +95,7 @@ impl Block {
             ClayWall => 18.0,
             PackedSnow => 8.0,
             Cast | Pot | Mill => 15.0,
+            _ if self.turner().is_some() => 40.0,
             Window | Crate | Chest | Bellows | Rack | OpenGate => 10.0,
             _ if self.is_fence() || self.is_door() || self.bed().is_some() || self.is_beehive() => 10.0,
             _ => return None,

@@ -16,6 +16,7 @@ use crate::places::{PlaceSet, Places};
 use crate::players::{Look, PlayerId, chunks_from};
 use crate::structure::{Creak, FallingBlock};
 use crate::torus::wrap;
+use crate::turning::Shaft;
 use crate::water::{Flowing, Surface};
 use crate::wind::Door;
 use crate::wire::{In, Out};
@@ -128,6 +129,7 @@ same! {
     drops: Vec<Drop>,
     falling_blocks: Vec<FallingBlock>,
     creaks: Vec<Creak>,
+    shafts: Vec<Shaft>,
     winters: u32,
     won: bool,
     sleep: Option<Sleep>,
@@ -169,6 +171,7 @@ const _: fn(Sim) = |sim| {
         drops: _,
         falling_blocks: _,
         creaks: _,
+        shafts: _,
         winters: _,
         won: _,
         sleep: _,

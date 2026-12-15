@@ -1,7 +1,7 @@
 //! Turns a chunk's blocks into the faces to draw.
 
 use crate::light::{self, ChunkLight, Level, Light, eighth};
-use crate::{crates, textures};
+use crate::{crates, textures, turning};
 use glam::{IVec3, Mat3, Vec3};
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
@@ -130,7 +130,7 @@ impl Neighborhood {
     }
 }
 
-/// What blocks look like by themselves, around where `at` zero is.
+/// What blocks look like by themselves, around where `at` zero is. What turns stands still.
 pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
     // Away from the edges, and the ground.
     let middle = IVec3::splat(8);
@@ -157,6 +157,12 @@ pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
             vertex.level[2] = 0;
         }
         vertex.tex[1] &= SWAYS - 1;
+    }
+    for &(at, block) in blocks {
+        if let Some(turner) = block.turner() {
+            let place = turning::placed(at.as_vec3() + 0.5, block.axis(), 0.0);
+            turning::build(&mut faces, turner, Lit { shade: 1.0, level: Level::OUTDOORS }, place);
+        }
     }
     faces
 }
@@ -460,6 +466,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if let Some(axis) = block.rails() {
         return add_rails(mesh, blocks, origin, p, &Track::new(axis, |to| blocks.get(p + to)));
+    }
+    if block.turner().is_some() {
+        // They're drawn by `turning.rs`.
+        return;
     }
     if block.is_thin_log() {
         return add_thin_log(mesh, blocks, origin, p, block);
@@ -1270,7 +1280,8 @@ mod tests {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         for &block in Block::ALL {
-            if block == Block::Air || block.is_water() || block.is_litter() {
+            // What turns is never the same for long.
+            if block == Block::Air || block.is_water() || block.is_litter() || block.turner().is_some() {
                 continue;
             }
             check(block, &[], 0);

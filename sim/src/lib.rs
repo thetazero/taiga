@@ -90,6 +90,7 @@ mod terrain;
 pub mod torches;
 pub mod torus;
 mod trees;
+pub mod turning;
 mod veins;
 pub mod vitals;
 pub mod walker;
@@ -265,6 +266,8 @@ pub struct Sim {
     left_at: Option<(Point, glam::Vec3)>,
     /// What the wind moves.
     moved: wind::Moved,
+    /// Axles and the wheels on them.
+    pub shafts: Vec<turning::Shaft>,
     ticks: u32,
 }
 
@@ -341,6 +344,7 @@ impl Sim {
             moves: 0,
             left_at: None,
             moved: wind::Moved::default(),
+            shafts: Vec::new(),
             ticks: 0,
         }
     }
@@ -424,6 +428,7 @@ impl Sim {
         self.tick_structures();
         self.tick_drops();
         self.tick_wind();
+        self.tick_shafts();
         self.burn();
         self.tick_torches();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
@@ -555,6 +560,7 @@ impl Sim {
         self.drops.iter_mut().for_each(Drop::hold_still);
         self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
         self.moved.hold_still();
+        self.shafts.iter_mut().for_each(turning::Shaft::hold_still);
     }
 
     /// How hard it's snowing where the player is, 0 to 1.

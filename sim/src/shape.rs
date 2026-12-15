@@ -1,6 +1,6 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
-use crate::block::{Bed, Stairs, Torch};
+use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Track};
 use crate::{Block, World};
@@ -127,6 +127,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
+        _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
         _ if block.is_door() => door(block, next),
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
         _ if block.is_plant() => {
@@ -197,6 +198,17 @@ pub fn beams(track: &Track) -> Vec<Beam> {
         }
     }
     beams
+}
+
+/// What's pointed at of what turns, however far around it is: of a wheel, what's in the cell in its middle.
+fn turner(turner: Turner, along_x: bool) -> Part {
+    let (across, thick) = match turner {
+        Turner::Axle => (AXLE / 2.0 * std::f32::consts::SQRT_2, 0.5),
+        Turner::WaterWheel => (0.5, 0.37),
+        Turner::Windmill => (0.5, 0.25),
+    };
+    let half = turned(Vec3::new(across, across, thick), along_x);
+    Part::new(0.5 - half, 0.5 + half)
 }
 
 /// All of them, or a part of it at a time up a slope.

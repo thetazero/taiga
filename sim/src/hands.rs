@@ -245,6 +245,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.turner().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.is_beehive() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         // A layer at a time.
@@ -1219,10 +1220,18 @@ impl Sim {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
             _ if block.rails().is_some() => Block::of_rails(self.player.way()),
+            // Axles go on from the side of what they're placed against, or else away from the player.
+            _ if block.turner().is_some() => {
+                let out = target.front - target.pos;
+                block.turned(if replaces || out.y != 0 { self.player.way() } else { out })
+            }
             _ if top => block.other_slab(),
             _ if replaces => block,
             _ => block.turned(target.front - target.pos),
         };
+        if !self.world.lets_turn(pos, block) {
+            return Vec::new();
+        }
         vec![(pos, block)]
     }
 
