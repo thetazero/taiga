@@ -614,6 +614,12 @@ mod tests {
     }
 
     #[test]
+    fn old_worlds_have_wooden_ones() {
+        assert_eq!(["rails", "rails along x"].map(Block::named), [Some(Block::Rails), Some(Block::RailsX)]);
+        assert_eq!(Item::named("rails"), Some(Item::Block(Block::Rails)));
+    }
+
+    #[test]
     fn rails_of_all_kinds_join_and_turn() {
         for (metal, [along_z, along_x]) in KINDS {
             assert_eq!([along_z, along_x].map(Block::rails), [Some(Z), Some(X)]);
