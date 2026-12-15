@@ -148,8 +148,17 @@ pub struct Camera {
 
 impl Camera {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` is whether they're
-    /// in the world, rather than its being only the view behind a menu. `from` is as of `Renderer::here`.
-    pub fn of_player(sim: &Sim, lights: &Lights, from: Vec3, field_of_view: f32, t: f32, playing: bool) -> Self {
+    /// in the world, rather than its being only the view behind a menu. `flow` is what's known of the water around, and
+    /// `from` is as of `Renderer::here`.
+    pub fn of_player(
+        sim: &Sim,
+        lights: &Lights,
+        flow: &Flow,
+        from: Vec3,
+        field_of_view: f32,
+        t: f32,
+        playing: bool,
+    ) -> Self {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let seen_from = sim.eye(t);
         let eye = going_on(from, seen_from);
@@ -186,7 +195,7 @@ impl Camera {
             doors: sim.swung_doors(t),
             precipitation: Precipitation::around(sim, lights, eye, sim.time + f64::from(t * TICK), underwater),
             flames: flames::paint(sim, seen_from, wider, t),
-            smoke: smoke::paint(sim, lights, seen_from, t),
+            smoke: smoke::paint(sim, lights, &flow.warm, seen_from, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
             torches: friends::torches(sim, seen_from, playing, t),

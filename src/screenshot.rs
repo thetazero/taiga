@@ -1001,6 +1001,7 @@ pub fn take(options: &mut Options) {
         let mut camera = Camera::of_player(
             &seen,
             renderer.lights(),
+            &renderer.flow,
             renderer.here(),
             renderer.settings.field_of_view(),
             1.0,
@@ -1102,6 +1103,19 @@ const WORLD: u32 = 1000;
 /// Draw how high the ground is in the whole world.
 pub fn take_heights(file: &str, seed: u32) {
     let pixels = crate::map::draw_heights(&taiga_sim::Land::new(seed), WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw how much heat there is in the ground of the whole world, and the hot springs. Tells where those are, too.
+pub fn take_geothermal(file: &str, seed: u32) {
+    let springs = taiga_sim::rivers::all_springs(seed);
+    let hot: Vec<_> = springs.iter().filter(|s| s.tier == taiga_sim::rivers::Tier::Hot).collect();
+    println!("{} of {} springs are hot", hot.len(), springs.len());
+    for s in &hot {
+        println!("{},{},{}", s.x, s.y, s.z);
+    }
+    let hot: Vec<_> = hot.into_iter().map(|s| glam::IVec2::new(s.x, s.z)).collect();
+    let pixels = crate::map::draw_geothermal(&taiga_sim::Land::new(seed), &hot, WORLD as usize);
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 

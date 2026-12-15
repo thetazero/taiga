@@ -39,6 +39,7 @@ pub mod food;
 pub mod forage;
 mod geese;
 pub mod generate;
+pub mod geothermal;
 pub mod grass;
 mod ground;
 pub mod hands;
