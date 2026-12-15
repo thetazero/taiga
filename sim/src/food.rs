@@ -256,6 +256,8 @@ pub struct Stored {
     pub(crate) hung: Option<Hung>,
     /// How warm it is itself, if it's in a cast or a pot.
     pub(crate) temperature: f32,
+    /// Whether it's molten from ore and hasn't cooled since. It has to before it can be melted again, into something else.
+    pub(crate) from_ore: bool,
     /// How much charcoal is in a cast with it.
     pub charcoal: u32,
     /// How often those that have been used were, the most used first, if they're tools. Of torches, only one has been.
@@ -303,6 +305,7 @@ impl Stored {
             ground: 0.0,
             hung: None,
             temperature: COLD,
+            from_ore: false,
             charcoal: 0,
             worn: Vec::new(),
         }
@@ -428,6 +431,7 @@ impl Stored {
     /// Leave it in a cast or a pot for a while, where the air is this warm.
     fn heat(&mut self, block: Block, air: f32, dt: f32) {
         self.temperature += (air - self.temperature) * (dt / WARMS).min(1.0);
+        self.from_ore &= self.molten().is_some();
         let Some((becomes, _)) = self.heating(block).filter(|(_, along)| *along >= 1.0) else { return };
         if let Some(each) = self.item.chars_into() {
             let mut charcoal = Pile::default();
@@ -436,6 +440,7 @@ impl Stored {
         } else if self.needs_charcoal() {
             self.charcoal -= self.pile.count();
         }
+        self.from_ore = !matches!(self.item, Item::Ingot(_));
         self.item = becomes;
     }
 
@@ -446,10 +451,10 @@ impl Stored {
     }
 
     /// What it's becoming in a cast or a pot, and how close to hot enough it is, 0 to 1. It's nothing while there isn't
-    /// enough charcoal with it.
+    /// enough charcoal with it, or until it has cooled from being ore.
     pub fn heating(&self, block: Block) -> Option<(Item, f32)> {
         let (becomes, at) = match block {
-            Block::Cast if self.has_charcoal().is_none_or(|has| has >= 1.0) => {
+            Block::Cast if !self.from_ore && self.has_charcoal().is_none_or(|has| has >= 1.0) => {
                 let metal = self.item.melts_into()?;
                 (Item::Ingot(metal), metal.melts_at()?)
             }
@@ -867,6 +872,23 @@ mod tests {
         assert_eq!(made(iron, 3, 1200.0), (iron, 3));
         assert_eq!(made(iron, 4, 1100.0), (iron, 4));
         assert_eq!(made(Item::Block(Block::CopperOre), 0, 1100.0), (Item::Ingot(Metal::Copper), 0));
+    }
+
+    #[test]
+    fn iron_ingots_become_steel_once_they_cooled_and_melt_again() {
+        let iron = Item::Ingot(Metal::Iron);
+        let steel = Item::Ingot(Metal::Steel);
+        assert_eq!(heated(iron, 0, Block::Cast, 1550.0).item, steel);
+        let melted = heated(iron, 0, Block::Cast, 1450.0);
+        assert_eq!((melted.item, melted.molten()), (iron, Some(Metal::Iron)));
+
+        let mut stored = heated(Item::Block(Block::IronOre), 4, Block::Cast, 1550.0);
+        let mut leave = |temperature| {
+            let around = Around { block: Some(Block::Cast), temperature, ..HUNG };
+            (0..200).for_each(|_| stored.leave(around, 1.0));
+            stored.item
+        };
+        assert_eq!([leave(1550.0), leave(1000.0), leave(1550.0)], [iron, iron, steel]);
     }
 
     #[test]

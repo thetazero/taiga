@@ -899,6 +899,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::made;
 
     #[test]
     fn ground_is_one_run_up_to_what_holds_nothing() {
@@ -910,5 +911,44 @@ mod tests {
         cave[20] = Block::Air;
         assert_eq!(deep(&cave), 20);
         assert_eq!(deep(&[]), 0);
+    }
+
+    /// Whether anything is about to come down over a room this wide and long, 3 high, under 6 blocks of ground. With props,
+    /// there's one every 3 blocks.
+    fn caves_in(ground: Block, wide: i32, long: i32, props: bool) -> bool {
+        // As far as whatever could matter.
+        let mut world = made::world(1, 3);
+        let middle = world.prepare(8, 8).floor().as_ivec3();
+        for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
+            for y in -12..30 {
+                let in_room = (0..wide).contains(&(x + wide / 2)) && (0..long).contains(&(z + long / 2));
+                let is_prop = props && x.rem_euclid(3) == 0 && z.rem_euclid(3) == 0;
+                let block = match y {
+                    0.. => Block::Air,
+                    -9..-6 if in_room => {
+                        if is_prop {
+                            Block::SpruceLog
+                        } else {
+                            Block::Air
+                        }
+                    }
+                    _ => ground,
+                };
+                world.put(middle + IVec3::new(x, y, z), block);
+            }
+        }
+        let around = ChunkPos::of_block(middle.x, middle.z).within(1);
+        around.into_iter().any(|pos| world.failing(pos).next.is_some())
+    }
+
+    #[test]
+    fn wide_mines_need_props() {
+        for ground in [Block::Dirt, Block::Stone] {
+            assert!(!caves_in(ground, 3, 20, false), "narrow tunnels are safe");
+        }
+        assert!(caves_in(Block::Dirt, 9, 9, false));
+        assert!(!caves_in(Block::Dirt, 9, 9, true));
+        assert!(!caves_in(Block::Stone, 9, 9, false));
+        assert!(caves_in(Block::Stone, 23, 23, false));
     }
 }

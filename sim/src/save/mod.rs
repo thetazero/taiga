@@ -194,6 +194,8 @@ fn stored(s: &food::Stored) -> Stored {
         ground: s.ground,
         hung_under_roof: s.hung.map(|h| h == Hung::UnderRoof),
         charcoal: s.charcoal,
+        temperature: s.temperature,
+        from_ore: s.from_ore,
     }
 }
 
@@ -739,6 +741,8 @@ fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
         dried: s.dried,
         ground: s.ground,
         charcoal: s.charcoal,
+        temperature: s.temperature,
+        from_ore: s.from_ore,
         ..food::Stored::new(item)
     };
     s.batches.iter().for_each(|b| stored.pile.add(food::Batch { rot: b.rot, count: b.count }));
