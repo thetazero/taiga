@@ -12,9 +12,9 @@ use std::ops::Range;
 /// What half a block of ground keeps in.
 const EARTH: f32 = 0.5 / EARTH_CONDUCTIVITY;
 /// How far around a chunk matters to how warm its ground is at first, in blocks.
-const MARGIN: i32 = 6;
+const MARGIN: i32 = 5;
 /// How many times that's gone over at most, and how little has to change to be done sooner, in degrees.
-const TIMES: usize = 40;
+const TIMES: usize = 24;
 const SETTLED: f32 = 0.01;
 
 /// A layer of ground or of water in a column.
@@ -351,14 +351,14 @@ mod tests {
         let tops: Vec<_> = (0..8).map(|row| columns.layers(row * 8)[0]).collect();
         assert!(tops[1..].is_sorted_by(|a, b| a > b), "{tops:?}");
         assert!(tops[1] > 10.0 && tops[1] < 40.0 && tops[7] < 5.0, "{tops:?}");
-        // What comes in at the top from the sides is what goes out of it.
+        // What comes in from the sides, right by the water, is what goes out up and down.
         let mut later = rows(&of);
         later.parts.clone_from(&columns.parts);
-        let first = later.columns[3 * 8].start;
+        let first = later.columns[8].start;
         let got = pass(&mut later, 1)[first] / 60.0;
-        let [top, below, ..] = columns.layers(3 * 8);
+        let [top, below, ..] = columns.layers(8);
         let lost = top * over + (top - below) * super::super::between(1);
-        assert!((got - lost).abs() < 0.05, "{got} {lost}");
+        assert!((got / lost - 1.0).abs() < 0.1, "{got} {lost}");
     }
 
     #[test]

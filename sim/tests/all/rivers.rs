@@ -64,6 +64,21 @@ fn springs_stay_open_in_winter() {
     }
 }
 
+/// The ground beside water that's open in winter is warmer than away from it.
+#[test]
+fn banks_are_warmer_than_the_ground_farther_off() {
+    let (sim, p) = by_spring(Tier::ALL[0], 12.0);
+    // Below the frost's reach from the top, on the way out from the pool.
+    let is_dry = |x: i32| !sim.world.land.is_wet(p.x + x, p.z);
+    let bank = (1..).find(|&x| is_dry(x)).unwrap();
+    let at = |x: i32| {
+        let ground = sim.world.land.ground(p.x + x, p.z);
+        sim.temperature(IVec3::new(p.x + x, ground - 2, p.z))
+    };
+    let (beside, off) = (at(bank), at(bank + 8));
+    assert!(is_dry(bank + 8) && beside > off + 1.0, "{beside} {off}");
+}
+
 /// A hole dug beside a pond fills, up to its level. Open air on the way down doesn't.
 #[test]
 fn ponds_fill_holes() {

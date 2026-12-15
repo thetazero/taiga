@@ -211,7 +211,7 @@ impl World {
         let glimpses = Field::new(size, |p| {
             let p = p.as_ivec2();
             let glimpse = generate::glimpse(seed, p.x, p.y);
-            let color = map::glimpse_color(&glimpse, p, &snow);
+            let color = map::glimpse_color(&glimpse, p, snow.at(p));
             // Ice is brighter than any water.
             let open = glimpse.is_wet() && color.x < 100.0;
             let color = color.extend(if open { 255.0 } else { 0.0 }).to_array().map(|c| c as u8);
@@ -538,9 +538,20 @@ mod tests {
 
     #[test]
     fn a_small_one_has_a_hole_and_stars_around_it() {
-        let options = ["x.png", "--size", "60,40", "--look", "0,80", "--detail", "320", "--samples", "1"];
+        let options = ["x.png", "--size", "60,40", "--look", "0,80", "--samples", "1"];
         let options = Options::parse(&options.map(String::from)).unwrap();
-        let pixels = draw(&options, &mut World::new(&options), 0.0);
+        // Flat and clear, and the same everywhere.
+        let size = IVec2::new(8, 5);
+        let mut world = World {
+            height: Field::new(size, |_| 0.0),
+            land: Field::new(size, |_| [120, 140, 110, 0]),
+            clouds: Field::new(size, |_| 0.0),
+            block: BLOCK,
+            cloudiness: options.clouds,
+            sun: Vec3::Y,
+            seen: Mat3::IDENTITY,
+        };
+        let pixels = draw(&options, &mut world, 0.0);
         let light = |x: usize, y: usize| pixels[y * 60 + x][..3].iter().map(|c| u32::from(*c)).sum::<u32>();
         let most = |row: std::ops::Range<usize>| row.map(|x| light(x, 20)).max().unwrap();
         assert!(most(15..45) > 300, "it's lit");
