@@ -1,8 +1,8 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
-use crate::block::{Bed, Stairs, Torch};
+use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
 use crate::noise::place_hash01;
-use crate::rails::{RAIL, Track};
+use crate::rails::{RAIL, Route, Track};
 use crate::{Block, World};
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::TAU;
@@ -75,7 +75,7 @@ impl World {
         let shape = self.shape(p);
         match self.at(p) {
             // Or else they'd be hard to use. But snow around them is wider.
-            Some(Block::Gate | Block::Rack) if self.buried(p) == 0 => {
+            Some(block) if (matches!(block, Block::Gate | Block::Rack) || block.is_ladder()) && self.buried(p) == 0 => {
                 shape.into_iter().reduce(Part::around).into_iter().collect()
             }
             _ => shape,
@@ -127,6 +127,8 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
+        _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
+        _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y) == block),
         _ if block.is_door() => door(block, next),
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
         _ if block.is_plant() => {
@@ -155,48 +157,117 @@ pub struct Beam {
     pub is_rail: bool,
 }
 
+/// How far from the middle of the track the inside of wheels is, and the outside: other rails have a gap for that.
+const WHEELS: [f32; 2] = [0.2, 0.28];
+/// How close rails are to each other that are the same one.
+const SAME: f32 = 0.03;
+/// Pieces of rail that would be shorter than this are left out.
+const SHORTEST: f32 = 0.06;
+/// How many pieces a rail is made of at junctions, where some are left out.
+const PIECES: usize = 48;
+
+/// How far a place is from the middle of a route, if it's beside that.
+fn beside(route: &Route, p: Vec3) -> Option<f32> {
+    let from = (p - 0.5).with_y(0.0);
+    if !route.is_bend() {
+        // One that only gets to the middle of others isn't beyond that.
+        let is_there = route.legs[1].to.is_some() || from.dot(route.legs[0].way.as_vec3()) > 0.0;
+        return is_there.then(|| from.cross(route.legs[0].way.as_vec3()).length());
+    }
+    let [a, b] = route.legs.map(|leg| leg.way.as_vec3());
+    let from = from - (a + b) / 2.0;
+    (from.dot(a) <= 0.0 && from.dot(b) <= 0.0).then(|| (from.length() - 0.5).abs())
+}
+
+/// Whether a rail of one of the routes is there at a place on it.
+fn has_rail(p: Vec3, n: usize, routes: &[Route]) -> bool {
+    let corner = (routes[n].legs[0].way + routes[n].legs[1].way).as_vec3() / 2.0;
+    let is_outer = (p - 0.5 - corner).with_y(0.0).length() > 0.5;
+    // It's only up to the line that it meets.
+    let is_to_side = routes.len() > 1 && routes[n].legs[1].to.is_none();
+    routes.iter().enumerate().filter(|&(other, _)| other != n).all(|(other, route)| {
+        let Some(far) = beside(route, p) else { return true };
+        if is_to_side {
+            return far >= WHEELS[1];
+        }
+        // Two curves only cross each other at the far side, where gaps for both would leave nothing.
+        let is_gap = (WHEELS[0]..WHEELS[1]).contains(&far) && !(route.is_bend() && routes[n].is_bend());
+        // They start out as the same rail. Of two curves, the inner one's is there all the way.
+        let yields = if route.is_bend() && routes[n].is_bend() { is_outer } else { other < n };
+        let is_same = yields && (far - GAUGE / 2.0).abs() < SAME;
+        !is_gap && !is_same
+    })
+}
+
 /// Rails, and the ties under them.
 pub fn beams(track: &Track) -> Vec<Beam> {
     let mut beams = Vec::new();
-    for leg in 0..track.legs.len() {
-        // In pieces, which are short enough to look like they're bent.
-        let pieces = if track.is_bend() { 3 } else { 1 };
-        // One that ends at others only gets to the nearer rail of those.
-        let goes_through = track.legs.iter().any(|other| other.way == -track.legs[leg].way);
-        let start = if track.is_bend() || goes_through { 0.0 } else { GAUGE / 2.0 };
-        // Not quite at the edge, where the sides of snow are.
-        let end = if track.legs[leg].to.is_some() { 0.5 } else { 0.48 };
-        for i in 0..pieces {
-            let [from, to] = [i, i + 1].map(|i| start + (end - start) * i as f32 / pieces as f32);
-            let (a, b) = (track.place(leg, from), track.place(leg, to));
-            let along = (b - a).normalize();
-            let right = along.cross(Vec3::Y).normalize();
-            let turn = Mat3::from_cols(right, right.cross(along), -along);
-            for side in [-1.0, 1.0] {
-                // Those on the outside of a bend are longer.
-                let way = |out: f32| track.way(leg, out).cross(Vec3::Y) * side * GAUGE / 2.0;
-                let long = (b + way(to)).distance(a + way(from));
-                let middle = (a + b + way(from) + way(to)) / 2.0;
-                // Those that cross at a junction don't flicker.
-                let low = if track.legs.len() > 2 && track.legs[leg].way.x != 0 { 0.004 } else { 0.0 };
-                let half = Vec3::new(RAIL_WIDE / 2.0, (RAIL - TIE) / 2.0 - low / 2.0, long / 2.0);
-                let up = turn.y_axis * ((RAIL + TIE) / 2.0 - low / 2.0);
-                beams.push(Beam { middle: middle + up, half, turn, is_rail: true });
+    let routes = track.routes();
+    for (n, route) in routes.iter().enumerate() {
+        for leg in 0..2 {
+            if routes.len() > 1 && route.legs[leg].to.is_none() {
+                continue;
             }
-        }
-        // Not in the middle, where others would cross them.
-        let outs: &[f32] = if track.legs.len() > 2 { &[0.4] } else { &[0.125, 0.375] };
-        for &out in outs {
-            let way = track.way(leg, out);
-            let along = (way + Vec3::Y * track.slope(leg)).normalize();
-            let right = way.cross(Vec3::Y);
-            let turn = Mat3::from_cols(right, right.cross(along), -along);
-            let half = Vec3::new(0.46, TIE / 2.0, 0.06);
-            let middle = track.place(leg, out) + turn.y_axis * TIE / 2.0;
-            beams.push(Beam { middle, half, turn, is_rail: false });
+            // Not quite at the edge, where the sides of snow are.
+            let end = if route.legs[leg].to.is_some() { 0.5 } else { 0.48 };
+            for side in [-1.0, 1.0] {
+                let out = |i: usize| i as f32 * end / PIECES as f32;
+                let at = |out: f32| route.place(leg, out) + route.way(leg, out).cross(Vec3::Y) * side * GAUGE / 2.0;
+                let is_there = |&i: &usize| has_rail(at((out(i) + out(i + 1)) / 2.0), n, &routes);
+                let there: Vec<_> = (0..PIECES).filter(is_there).collect();
+                for run in there.chunk_by(|a, b| a + 1 == *b) {
+                    let (from, to) = (run[0], run[run.len() - 1] + 1);
+                    if at(out(from)).distance(at(out(to))) < SHORTEST {
+                        continue;
+                    }
+                    // In pieces, which are short enough to look like they're bent.
+                    let longest = if route.is_bend() { PIECES / 3 } else { PIECES };
+                    for a in (from..to).step_by(longest) {
+                        beams.push(rail(at(out(a)), at(out(to.min(a + longest))), n));
+                    }
+                }
+            }
+            // Others at a junction lie on those of the line that goes through, until they go up from it.
+            let outs: &[f32] = match n {
+                0 => &[0.125, 0.375],
+                _ if route.legs[leg].goes_up() && !route.is_bend() => &[0.375],
+                _ => &[],
+            };
+            for &out in outs {
+                let way = route.way(leg, out);
+                let along = (way + Vec3::Y * route.slope(leg)).normalize();
+                let right = way.cross(Vec3::Y);
+                let turn = Mat3::from_cols(right, right.cross(along), -along);
+                let half = Vec3::new(0.46, TIE / 2.0, 0.06);
+                let middle = route.place(leg, out) + turn.y_axis * TIE / 2.0;
+                beams.push(Beam { middle, half, turn, is_rail: false });
+            }
         }
     }
     beams
+}
+
+/// What's pointed at of what turns, however far around it is: of a wheel, what's in the cell in its middle.
+fn turner(turner: Turner, along_x: bool) -> Part {
+    let (across, thick) = match turner {
+        Turner::Axle => (AXLE / 2.0 * std::f32::consts::SQRT_2, 0.5),
+        Turner::WaterWheel => (0.5, 0.37),
+        Turner::Windmill => (0.5, 0.25),
+    };
+    let half = turned(Vec3::new(across, across, thick), along_x);
+    Part::new(0.5 - half, 0.5 + half)
+}
+
+/// A piece of rail of one of the routes, between places on the ground.
+fn rail(a: Vec3, b: Vec3, route: usize) -> Beam {
+    let along = (b - a).normalize();
+    let right = along.cross(Vec3::Y).normalize();
+    let turn = Mat3::from_cols(right, right.cross(along), -along);
+    // Those of others are a bit lower, so that they don't flicker where they cross.
+    let low = route as f32 * 0.004;
+    let half = Vec3::new(RAIL_WIDE / 2.0, (RAIL - TIE - low) / 2.0, a.distance(b) / 2.0);
+    let up = turn.y_axis * ((RAIL + TIE - low) / 2.0);
+    Beam { middle: (a + b) / 2.0 + up, half, turn, is_rail: true }
 }
 
 /// All of them, or a part of it at a time up a slope.
@@ -470,6 +541,21 @@ fn gate(open: bool, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
 pub fn is_rack_along_x(next: impl Fn(IVec3) -> Block) -> bool {
     let racks = |side: IVec3| [side, -side].into_iter().filter(|&side| next(side) == Block::Rack).count();
     racks(IVec3::X) >= racks(IVec3::Z)
+}
+
+/// Two poles and the rungs between them, against a wall. `goes_on` is whether there's more of it above.
+fn ladder(on: IVec3, goes_on: bool) -> Vec<Part> {
+    let (way, side) = (on.as_vec3(), on.as_vec3().cross(Vec3::Y));
+    // From and to where: out from the wall, up, and to the side.
+    let part = |out: (f32, f32), up: (f32, f32), across: (f32, f32)| {
+        let at = |out: f32, up: f32, across: f32| Vec3::new(0.5, up, 0.5) + way * (0.5 - out) + side * across;
+        Part::between(at(out.0, up.0, across.0), at(out.1, up.1, across.1))
+    };
+    // Its end isn't level with snow around it, which would flicker.
+    let top = if goes_on { 1.0 } else { 0.98 };
+    let poles = [(-0.38, -0.28), (0.28, 0.38)].map(|across| part((0.02, 0.12), (0.0, top), across));
+    let rungs = [0.15, 0.4, 0.65, 0.9].map(|y| part((0.04, 0.1), (y - 0.03, y + 0.03), (-0.28, 0.28)));
+    poles.into_iter().chain(rungs).collect()
 }
 
 /// Two posts and a bar.

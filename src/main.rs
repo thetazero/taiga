@@ -7,6 +7,7 @@ mod boats;
 mod book;
 mod bow;
 mod clicks;
+mod climbing;
 mod cold;
 mod cover;
 mod crates;
@@ -48,6 +49,7 @@ mod staging;
 mod stress;
 mod textures;
 mod thermal;
+mod turning;
 mod walker;
 mod workers;
 
@@ -55,7 +57,7 @@ const SEED: u32 = 1;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--low-graphics true] [--time FRAMES] [--hud play|inventory|map|pause|menu|new|named|taken|load|join|version|password|wrong|open|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--size WIDTH,HEIGHT] [--animals KIND,X[@Y],Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--friends X[@Y],Z,YAW,PITCH,stand|walk|crouch|creep|dig|use[,ITEM...];...] [--friends-cast SECONDS] [--boats X,Z,YAW,wood|hide,LAYOUT;...] [--last-put BLOCK,X,Y,Z,X,Y,Z;...|@FILE] [--last-wait SECONDS] [--walker-last true] [--moment HOUR] [--weather clear|cloudy|overcast|drizzle|rain|light snow|snow|storm|blizzard] [--ground X,Z,X,Z] [--write FILE] [--globe-far DISTANCE]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--walk SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--low-graphics true] [--time FRAMES] [--hud play|inventory|map|pause|menu|new|named|taken|load|join|version|password|wrong|open|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--size WIDTH,HEIGHT] [--animals KIND,X[@Y],Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--friends X[@Y],Z,YAW,PITCH,stand|walk|crouch|creep|dig|use[,ITEM...];...] [--friends-cast SECONDS] [--boats X,Z,YAW,wood|hide,LAYOUT;...] [--last-put BLOCK,X,Y,Z,X,Y,Z;...|@FILE] [--last-wait SECONDS] [--walker-last true] [--moment HOUR] [--weather clear|cloudy|overcast|drizzle|rain|light snow|snow|storm|blizzard] [--ground X,Z,X,Z] [--write FILE] [--globe-far DISTANCE]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
        (writes every sound to a file)
@@ -99,6 +101,13 @@ fn main() {
     {
         let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
         screenshot::take_heights(file, seed);
+        return;
+    }
+    if let [command, file, rest @ ..] = &args[..]
+        && command == "geothermal"
+    {
+        let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
+        screenshot::take_geothermal(file, seed);
         return;
     }
     if let [command, file] = &args[..]

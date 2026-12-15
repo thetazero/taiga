@@ -65,6 +65,8 @@ pub struct Options {
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
+    /// Seconds that the player walks ahead at the end, as up a ladder.
+    walk: Option<f32>,
     /// Seconds that the player has been eating what's in hand.
     eat: Option<f32>,
     /// Seconds that the button has been held, to throw a spear or draw a bow.
@@ -77,8 +79,8 @@ pub struct Options {
     turn: Option<(f32, f32)>,
     /// Where all trees within so many blocks are felled, before it's `hour`.
     clear: Option<[i32; 3]>,
-    /// Trees to grow before then: from which saplings, where, and to which stage.
-    grow: Vec<(Block, i32, i32, Stage)>,
+    /// Trees to grow before then: from which saplings, where, to which stage, and how high, or 0 for as high as it is then.
+    grow: Vec<(Block, i32, i32, Stage, i32)>,
     /// How warm the player is, 0 to 100.
     warmth: Option<f32>,
     /// How long the player has slept in the bed they look at, in seconds.
@@ -318,6 +320,7 @@ impl Options {
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
+                "--walk" => options.walk = Some(value.parse().ok()?),
                 "--eat" => options.eat = Some(value.parse().ok()?),
                 "--aim" => options.aim = Some(value.parse().ok()?),
                 "--turn" => options.turn = Some(pair(value)?),
@@ -329,10 +332,12 @@ impl Options {
                 }
                 "--grow" => {
                     for tree in value.split(';') {
-                        let [sapling, x, z, stage] = tree.split(',').collect::<Vec<_>>()[..] else { return None };
+                        let parts = tree.split(',').collect::<Vec<_>>();
+                        let (&[sapling, x, z, stage], height) = parts.split_first_chunk()?;
+                        let height = height.first().map_or(Some(0), |h| h.parse().ok())?;
                         let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(stage.parse::<usize>().ok()?)?;
                         let sapling = Block::named(sapling).filter(|b| b.is_sapling())?;
-                        options.grow.push((sapling, x.parse().ok()?, z.parse().ok()?, *stage));
+                        options.grow.push((sapling, x.parse().ok()?, z.parse().ok()?, *stage, height));
                     }
                 }
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
@@ -613,10 +618,10 @@ pub fn take(options: &mut Options) {
     if let Some([x, z, reach]) = options.clear {
         sim.clear_trees(x, z, reach);
     }
-    for &(sapling, x, z, stage) in &options.grow {
+    for &(sapling, x, z, stage, height) in &options.grow {
         sim.world.prepare(x, z);
         let ground = glam::IVec3::new(x, sim.world.land.ground(x, z), z);
-        assert!(sim.grow_at(ground, sapling, stage), "there's no room for a tree");
+        assert!(sim.grow_to(ground, sapling, stage, height), "there's no room for a tree");
     }
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
@@ -921,6 +926,13 @@ pub fn take(options: &mut Options) {
         let line = sim.line.as_ref().expect("there's no rod, or it was pulled out");
         println!("the float is at {}, {}", line.pos, if line.bitten.is_some() { "bitten" } else { "not bitten" });
     }
+    if let Some(seconds) = options.walk {
+        for _ in 0..(seconds / TICK) as u32 {
+            sim.tick(&Input { walk: glam::Vec2::Y, ..Default::default() });
+        }
+        // Or what draws this wouldn't be told: it would be thought to know.
+        sim.player.velocity = glam::Vec3::ZERO;
+    }
     if let Some((yaw, pitch)) = options.turn {
         sim.player.look(yaw.to_radians(), pitch.to_radians());
     }
@@ -990,6 +1002,7 @@ pub fn take(options: &mut Options) {
             &seen,
             renderer.lights(),
             &renderer.flow,
+            renderer.here(),
             renderer.settings.field_of_view(),
             1.0,
             options.hud.as_ref().is_some_and(Screen::is_in_world),
@@ -1090,6 +1103,19 @@ const WORLD: u32 = 1000;
 /// Draw how high the ground is in the whole world.
 pub fn take_heights(file: &str, seed: u32) {
     let pixels = crate::map::draw_heights(&taiga_sim::Land::new(seed), WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw how much heat there is in the ground of the whole world, and the hot springs. Tells where those are, too.
+pub fn take_geothermal(file: &str, seed: u32) {
+    let springs = taiga_sim::rivers::all_springs(seed);
+    let hot: Vec<_> = springs.iter().filter(|s| s.tier == taiga_sim::rivers::Tier::Hot).collect();
+    println!("{} of {} springs are hot", hot.len(), springs.len());
+    for s in &hot {
+        println!("{},{},{}", s.x, s.y, s.z);
+    }
+    let hot: Vec<_> = hot.into_iter().map(|s| glam::IVec2::new(s.x, s.z)).collect();
+    let pixels = crate::map::draw_geothermal(&taiga_sim::Land::new(seed), &hot, WORLD as usize);
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 

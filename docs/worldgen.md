@@ -16,10 +16,12 @@ Everything follows from the seed and the place. Land is made when someone first 
 
 - **Lakes** are scattered in clumps, and the bigger, the rarer. Each big one is the middle of a basin, and the land rises from it to the basin's edge.
 - **Rivers** run from springs in the hills down to their basin's lake, filling hollows into ponds and smaller lakes on the way.
-- **Hot springs** are a few of those springs. Their water comes out hot, and cools on the way down, so it steams and stays open in winter.
+- **Hot springs** are about 1 in 100 of those springs. Most are in clusters, where heat from deep in the ground peaks: see `sim/src/geothermal.rs`, and `taiga geothermal FILE SEED` draws where. Their water comes out hot, and cools on the way down, so it steams and stays open in winter.
 - **Mountains** come in ranges, with cliffs, ledges, towers of rock, and clefts with bridges over them. It's colder higher up, so trees stop, then meadows, then it's bare rock.
 - **Bogs** are in flat lowland near lakes, where water doesn't drain away.
 - **Caves** are in steep, rocky hillsides.
+- **Boulders** lie alone on dry, rather flat ground, where ice left them. Most are small, and a few are as big as a house. Some regions have more than others.
+- **Craters**, where meteorites hit: 5 to 10 in the whole world, of any size and shape, with a lot of iron ore in the middle. Nothing decides which are flooded: water is in those that are lower than the lakes, or that a river runs into.
 
 ## Soil, and what grows
 
@@ -35,4 +37,5 @@ Trees grow where the soil suits them, and as high as it lets them:
 ## What's in the ground
 
 - **Copper** is in veins in the rock, with nuggets on top of the ground. Some regions have more than others.
+- **Coal** is in flat seams in the rock, everywhere, but more toward the south. Most of it is under bogs, above all warm ones, where lumps of it come up through the peat.
 - **Rock salt** sticks out of the ground in small outcrops in the lowlands.

@@ -127,7 +127,7 @@ fn dry_holes_in_a_save_flood() {
     dig(&mut sim, p);
     let mut save = sim.save();
     let pos = ChunkPos::of_block(p.x, p.z);
-    let chunk = save.chunks.get_mut(&(pos.x, pos.z)).unwrap();
+    let (_, chunk) = save.chunks.iter_mut().find(|((x, z), _)| ChunkPos::new(*x, *z) == pos).unwrap();
     assert_eq!(chunk.block(p), Some("water"));
     chunk.set_block(p, "air");
     let mut sim = common::load(&save, 3).unwrap();

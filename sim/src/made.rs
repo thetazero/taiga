@@ -13,6 +13,7 @@ use crate::land::Land;
 use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Stretch, Tier};
 use crate::terrain::Terrain;
+use crate::torus::{laps, wrap, wrap_chunk};
 use crate::{Berry, Block, Save, Sim, World};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::rc::Rc;
@@ -60,7 +61,7 @@ const SALT: u32 = 0x3A5E;
 
 /// The seed is for all but the land itself: the weather, and what animals do.
 pub fn land(seed: u32) -> Arc<Land> {
-    Arc::new(Land::on(seed, Box::new(Made)))
+    Arc::new(Land::on(seed, Box::new(Around)))
 }
 
 pub fn world(seed: u32, load_radius: i32) -> World {
@@ -425,5 +426,86 @@ impl Terrain for Made {
         }
         let warm = columns().map(|c| if is_warm(c) { Tier::Hot.warm() } else { 0.0 }).collect();
         (warm, springs().into_iter().filter(|s| s.tier == Tier::Hot).collect())
+    }
+}
+
+/// The same from all the way around the world, as what's generated is.
+struct Around;
+
+impl Terrain for Around {
+    fn chunk(&self, pos: ChunkPos) -> Chunk {
+        Made.chunk(wrap_chunk(pos))
+    }
+
+    fn top(&self, x: i32, z: i32) -> (i32, Block) {
+        Made.top(wrap(x), wrap(z))
+    }
+
+    fn ground(&self, x: i32, z: i32) -> i32 {
+        Made.ground(wrap(x), wrap(z))
+    }
+
+    fn level(&self, x: i32, z: i32) -> i32 {
+        Made.level(wrap(x), wrap(z))
+    }
+
+    fn is_wet(&self, x: i32, z: i32) -> bool {
+        Made.is_wet(wrap(x), wrap(z))
+    }
+
+    fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {
+        let by = laps(cell_x * TREE_CELL, cell_z * TREE_CELL);
+        let tree = Made.tree(cell_x - by.x / TREE_CELL, cell_z - by.y / TREE_CELL)?;
+        Some(Tree { x: tree.x + by.x, z: tree.z + by.y, ..tree })
+    }
+
+    fn plant(&self, x: i32, z: i32, top: (Block, i32), slopes: bool) -> Option<Block> {
+        Made.plant(wrap(x), wrap(z), top, slopes)
+    }
+
+    fn berries(&self, x: i32, z: i32, ground: Block) -> f32 {
+        Made.berries(wrap(x), wrap(z), ground)
+    }
+
+    fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
+        let by = laps(x, z);
+        let moved = |cave: Rc<Cave>| {
+            let hollows = cave.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
+            Rc::new(Cave { mouth: cave.mouth + IVec3::new(by.x, 0, by.y), hollows })
+        };
+        Made.caves(x - by.x, z - by.y, width).into_iter().map(moved).collect()
+    }
+
+    fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
+        let by = laps(x, z);
+        let springs = Made.springs(x - by.x, z - by.y).into_iter();
+        springs.map(|s| Spring { x: s.x + by.x, z: s.z + by.y, ..s }).collect()
+    }
+
+    fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
+        let by = laps(x, z).as_vec2();
+        let runs = Made.runs_near(x, z, far).into_iter();
+        runs.map(|r| Run { from: r.from + by, to: r.to + by, ..r }).collect()
+    }
+
+    /// There's one, which is known by how far around the world it's seen from.
+    fn basin(&self, x: i32, z: i32) -> (i32, i32) {
+        laps(x, z).into()
+    }
+
+    fn stretches(&self, basin: (i32, i32)) -> Vec<Stretch> {
+        let by = IVec2::from(basin).as_vec2();
+        let all = Made.stretches(basin).into_iter();
+        all.map(|s| Stretch { from: s.from + by, to: s.to + by, ..s }).collect()
+    }
+
+    fn in_pond(&self, basin: (i32, i32), x: i32, z: i32) -> bool {
+        Made.in_pond(basin, wrap(x), wrap(z))
+    }
+
+    fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
+        let by = laps(x, z);
+        let (warm, springs) = Made.warm_in((x - by.x, z - by.y), width);
+        (warm, springs.into_iter().map(|s| Spring { x: s.x + by.x, z: s.z + by.y, ..s }).collect())
     }
 }

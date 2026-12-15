@@ -33,10 +33,10 @@ pub enum Entry {
 }
 
 impl Entry {
-    /// Metal tools come last, as there are many, and it takes long to get there.
+    /// Metal tools and armor come last, as there are many, and it takes long to get there.
     fn all() -> impl Iterator<Item = Self> {
         let recipes = |metal: bool| {
-            let is_listed = move |i: &usize| matches!(RECIPES[*i].makes.0, Item::Tool(..)) == metal;
+            let is_listed = move |i: &usize| matches!(RECIPES[*i].makes.0, Item::Tool(..) | Item::Armor(_)) == metal;
             (0..RECIPES.len()).filter(is_listed).map(Entry::Recipe)
         };
         recipes(false).chain((0..METHODS.len()).map(Entry::Method)).chain(recipes(true))

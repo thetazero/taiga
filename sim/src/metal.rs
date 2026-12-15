@@ -1,4 +1,4 @@
-//! The metals, each better than the one before, and the tools made of them.
+//! The metals, each better than the one before, and the tools and armor made of them.
 
 use crate::{Block, Item};
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,12 @@ macro_rules! metals {
                 }
             }
 
+            pub(crate) fn armor_name(self) -> &'static str {
+                match self {
+                    $(Metal::$metal => concat!($name, " armor"),)*
+                }
+            }
+
             pub(crate) fn tool_name(self, tool: Tool) -> &'static str {
                 match (self, tool) {
                     $(
@@ -115,6 +121,8 @@ impl Metal {
             Metal::Copper => Some(1085.0),
             // With the carbon that it takes up from charcoal. By itself, it'd be 1538.
             Metal::Iron => Some(1150.0),
+            // With less of that. A small forge takes minutes of pumping to get there.
+            Metal::Steel => Some(1500.0),
             _ => None,
         }
     }
@@ -143,7 +151,7 @@ impl Block {
 
     /// Hard, and in the ground.
     pub(crate) fn is_rock(self) -> bool {
-        matches!(self, Block::Stone | Block::RockSalt) || self.is_ore()
+        matches!(self, Block::Stone | Block::RockSalt | Block::CoalSeam) || self.is_ore()
     }
 }
 
@@ -153,7 +161,7 @@ impl Item {
         Metal::ALL.into_iter().flat_map(|metal| {
             let nugget = metal.ore().map(|_| Item::Nugget(metal));
             let tools = Tool::ALL.into_iter().map(move |tool| Item::Tool(tool, metal));
-            nugget.into_iter().chain([Item::Ingot(metal)]).chain(tools)
+            nugget.into_iter().chain([Item::Ingot(metal)]).chain(tools).chain([Item::Armor(metal)])
         })
     }
 
@@ -171,7 +179,7 @@ impl Item {
 
     /// How many steps better than stone it is.
     fn tier(self) -> u32 {
-        if let Item::Tool(_, metal) = self { metal as u32 + 1 } else { 0 }
+        if let Item::Tool(_, metal) | Item::Armor(metal) = self { metal as u32 + 1 } else { 0 }
     }
 
     /// How fast a tool is, compared to one of stone.
@@ -184,6 +192,17 @@ impl Item {
         1.2_f32.powi(self.tier() as i32)
     }
 
+    /// How much of what hits the player armor lets through, 0 to 1. Each metal makes up for how much sharper its weapons
+    /// are.
+    pub(crate) fn lets_through(self) -> f32 {
+        1.0 / self.sharpness()
+    }
+
+    /// How many hits armor takes.
+    pub(crate) fn armor_lasts(self) -> u32 {
+        30 << self.tier()
+    }
+
     /// How often it can be used before it's worn out, if it's a tool.
     pub(crate) fn tool_lasts(self) -> Option<u32> {
         Some(self.tool()?.lasts() << self.tier())
@@ -193,6 +212,7 @@ impl Item {
     pub fn melts_into(self) -> Option<Metal> {
         let metal = match self {
             Item::Nugget(metal) => Some(metal),
+            Item::Ingot(Metal::Iron) => Some(Metal::Steel),
             Item::Block(block) => Metal::ALL.into_iter().find(|m| m.ore() == Some(block)),
             _ => None,
         };
@@ -203,6 +223,7 @@ impl Item {
     pub(crate) fn remains(self) -> Option<Self> {
         match self {
             Item::Tool(tool, metal) if tool.ingots() >= 2 => Some(Item::Ingot(metal)),
+            Item::Armor(metal) => Some(Item::Ingot(metal)),
             _ => None,
         }
     }

@@ -257,7 +257,7 @@ fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
         sim.world.set(store, Block::Crate);
         let mut save = sim.save();
         save.state.crates.push(stored(store, Item::Grain));
-        save.state.drops.push(Dropped { item: item.name().into(), count: 3, pos: lies, ..Dropped::default() });
+        save.state.drops.push(Dropped { item: item.name().into(), count: 3, pos: lies.into(), ..Dropped::default() });
         let mut sim = common::load(&save, 3).unwrap();
         sim.animals.spawning = false;
         let mut rat = Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(6.5, 0.0, 0.5));

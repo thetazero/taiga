@@ -4,7 +4,7 @@ use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::courses::Courses;
 use crate::forage::Forage;
-use crate::generate::{TREE_CELL, WATER_LEVEL};
+use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::ground::{Far, Ground};
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{Melting, Water};
@@ -12,6 +12,7 @@ use crate::land::{Land, LandNews};
 use crate::places::{PlaceSet, Places};
 use crate::players::chunks_from;
 use crate::saplings::Growing;
+use crate::turning::Turners;
 use crate::water::Flow;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,8 @@ pub struct World {
     pub(crate) courses: Courses,
     /// Where something may not be held up anymore.
     pub(crate) disturbed: HashSet<ChunkPos>,
+    /// Ladders whose wall may be gone, or that water may have taken.
+    pub(crate) unhung: PlaceSet<IVec3>,
     /// The weight of what's in crates and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: Places<IVec3, f32>,
     /// What isn't as it was generated because of beavers, loaded or not. Chunks in `changed` have it already.
@@ -105,6 +108,8 @@ pub struct World {
     pub(crate) tended: ByChunk<i64>,
     /// Where players, animals, frost walkers and sleds are: trees don't grow into them.
     pub(crate) bodies: Vec<Point>,
+    /// Where there are axles and wheels in loaded chunks.
+    pub(crate) turners: Turners,
     /// What animals ate.
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
@@ -161,12 +166,14 @@ const _: fn(World) = |world| {
         flow: _,
         courses: _,
         disturbed: _,
+        unhung: _,
         stored: _,
         beavers_work: _,
         growing: _,
         grown_blocks: _,
         tended: _,
         bodies: _,
+        turners: _,
     } = world;
 };
 
@@ -211,6 +218,9 @@ const WIDE_REACH: i32 = 3;
 /// Few enough that the nearest chunks still come first when the player moves.
 const MAX_PENDING: usize = 24;
 
+/// How high the trees are that a clearing is without, in blocks.
+const SMALLEST: i32 = 3;
+
 /// Whether it's flat around a column, without trees, and most of it is grass.
 fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
     let is_grass = |dx: i32, dz: i32| land.top(x + dx, z + dz).1.is_grassy();
@@ -218,7 +228,10 @@ fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
     let y = land.ground(x, z);
     let flat = (-4..=4).all(|dx| (-4..=4).all(|dz| (land.ground(x + dx, z + dz) - y).abs() <= 1));
     let cell = |v: i32| v.div_euclid(TREE_CELL);
-    let open = || (-3..=3).all(|dx| (-3..=3).all(|dz| land.tree(cell(x) + dx, cell(z) + dz).is_none()));
+    // What only just grew from a sapling doesn't count, as that didn't.
+    let is_small = |t: &Tree| t.species != Species::Dead && t.height < SMALLEST;
+    let free = |x: i32, z: i32| land.tree(x, z).is_none_or(|t| is_small(&t));
+    let open = || (-3..=3).all(|dx| (-3..=3).all(|dz| free(cell(x) + dx, cell(z) + dz)));
     flat && is_grass(0, 0) && open() && around.filter(|&(dx, dz)| is_grass(dx, dz)).count() > 14
 }
 
@@ -278,6 +291,7 @@ impl World {
             snowed: ByChunk::default(),
             caught_up: HashSet::default(),
             unsettled: PlaceSet::default(),
+            unhung: PlaceSet::default(),
             before_snow: HashMap::default(),
             unslid: HashSet::default(),
             windswept: HashMap::default(),
@@ -298,6 +312,7 @@ impl World {
             grown_blocks: HashMap::default(),
             tended: ByChunk::default(),
             bodies: Vec::new(),
+            turners: Turners::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             land_news: LandNews::default(),
@@ -460,6 +475,10 @@ impl World {
 
     /// Change a block and nothing else.
     pub(crate) fn put(&mut self, p: IVec3, block: Block) {
+        if let Some(before) = self.at(p) {
+            self.turners.change(p, before, block);
+            self.unhang(p, before, block);
+        }
         if let Some(chunk) = self.chunk_mut(ChunkPos::of_block(p.x, p.z)) {
             chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
         }
@@ -494,12 +513,17 @@ impl World {
         let chunk = self.made_of(pos, generated);
         self.withered.remove(&pos);
         self.turnover += 1;
+        // They're never generated.
+        if self.changed.contains_key(&pos) {
+            self.turners.find_in(pos, &chunk);
+        }
         self.chunks.insert(pos, chunk);
     }
 
     /// Let go of the other chunks.
     fn unload(&mut self, keep: impl Fn(&ChunkPos) -> bool) {
         self.turnover += 1;
+        self.turners.forget(|pos| !keep(&pos));
         let gone = self.chunks.extract_if(|pos, _| !keep(pos));
         self.unloaded.extend(gone.filter(|(pos, _)| self.changed.contains_key(pos)));
     }
@@ -643,13 +667,15 @@ impl World {
         }
     }
 
-    /// Whether everything within the load radius is loaded, and has its snow.
+    /// Whether everything within the load radius is loaded, and has its grass and snow.
     pub fn is_settled(&self) -> bool {
         // Until it's first streamed, nothing is wanted yet.
         let asked = !self.centers.is_empty() && self.wanted.is_empty();
         asked
             && self.pending.is_empty()
             && self.unsurveyed.is_empty()
+            // Those without grass don't get snow yet.
+            && self.chunks.keys().all(|pos| self.is_grown(*pos))
             && self.behind().next().is_none()
             && self.courses.is_settled(&self.flow)
     }

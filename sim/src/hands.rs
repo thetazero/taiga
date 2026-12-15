@@ -234,6 +234,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
     match block {
         // Meant to be hopeless by hand.
         _ if block == Block::Stone || block.is_ore() => (30.0, Some((Tool::Pick, 5.0))),
+        // Softer than stone.
+        Block::CoalSeam => (15.0, Some((Tool::Pick, 2.5))),
         Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
@@ -245,6 +247,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.turner().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.is_beehive() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         // A layer at a time.
@@ -257,7 +260,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Stump => (1.5, Some((Tool::Axe, 0.4))),
         _ if block.is_dug_out() => (0.4, Some((Tool::Shovel, 0.15))),
         _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
-        _ if block.rails().is_some() => (0.4, None),
+        _ if block.rails().is_some() || block.is_ladder() => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -305,6 +308,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         _ if let Some(earth) = block.earth() => vec![(Item::Block(earth), 1)],
         Block::RockSalt => vec![(Item::Salt, 2)],
+        Block::CoalSeam => vec![(Item::Coal, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
@@ -1193,6 +1197,9 @@ impl Sim {
             let whole = block.whole();
             return if self.is_occupied(p, whole) { Vec::new() } else { vec![(p, whole)] };
         }
+        if block.is_ladder() {
+            return self.placed_ladder(target, pos).into_iter().collect();
+        }
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return Vec::new();
         }
@@ -1219,10 +1226,18 @@ impl Sim {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
             _ if block.rails().is_some() => Block::of_rails(self.player.way()),
+            // Axles go on from the side of what they're placed against, or else away from the player.
+            _ if block.turner().is_some() => {
+                let out = target.front - target.pos;
+                block.turned(if replaces || out.y != 0 { self.player.way() } else { out })
+            }
             _ if top => block.other_slab(),
             _ if replaces => block,
             _ => block.turned(target.front - target.pos),
         };
+        if !self.world.lets_turn(pos, block) {
+            return Vec::new();
+        }
         vec![(pos, block)]
     }
 

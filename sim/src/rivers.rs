@@ -8,7 +8,9 @@
 //! Banks are never raised: water is lower than the land beside it, and ponds are all of a hollow that's lower than them.
 
 use crate::Block;
+use crate::craters;
 use crate::generate::{self, WATER_LEVEL};
+use crate::geothermal;
 use crate::hash::{HashMap, HashSet};
 use crate::ice::HEAVIEST;
 use crate::lakes::{self, Basin, basin};
@@ -105,14 +107,19 @@ impl Tier {
         self.heated_to().map_or(0.0, |t| t - HEAVIEST)
     }
 
-    /// What the springs of a basin are that don't fill lakes, by which of them it is, and how many springs it has.
+    /// What the springs of a basin are that don't fill lakes, by which of them it is, and how many springs it has. Small
+    /// ones can still be hot.
     fn of(i: usize, count: usize) -> Self {
         match i {
             i if i * 8 < count => Tier::Large,
             i if i * 5 < count * 2 => Tier::Medium,
-            i if i * 2 < count => Tier::Hot,
             _ => Tier::Small,
         }
+    }
+
+    /// The same spring, if so much of the heat in the ground gets to it, given how likely that is and a random number.
+    fn heated(self, chance: f32, random: f32) -> Self {
+        if self == Tier::Small && random < chance { Tier::Hot } else { self }
     }
 
     /// How far its pool reaches, in blocks.
@@ -438,6 +445,8 @@ impl Rivers {
                 others += 1;
                 Tier::of(others - 1, count)
             };
+            let at = corner(place).as_ivec2();
+            let tier = tier.heated(geothermal::chance(seed, at.x, at.y), hash01(seed ^ 0x407, place.0, place.1));
             springs.push((place, tier));
             let (mut cell, mut gives) = (place, tier.gives());
             loop {
@@ -599,9 +608,17 @@ impl Rivers {
             hollow_of.extend(cells.iter().map(|&c| (c, hollows.len())));
             let bottom = cells.iter().map(|c| grounds[c].height).fold(f32::INFINITY, f32::min);
             let is_lake = cells.iter().any(|c| meant.contains(c));
+            // A crater that's as low as the big lakes is full of water already.
+            let is_flooded = bottom <= lake
+                && cells
+                    .iter()
+                    .map(|&c| corner(c))
+                    .any(|p| craters::is_flooded(seed, p.x, p.y, generate::lie(seed, p.x, p.y)));
             let mut hollow = Hollow { cells, bottom, is_lake, pond: None };
             let deepest = if is_lake { DEEPEST_LAKE } else { DEEPEST_POND };
-            hollow.fill(seed, grounds, &banks, (fills - BELOW).min(bottom + deepest));
+            if !is_flooded {
+                hollow.fill(seed, grounds, &banks, (fills - BELOW).min(bottom + deepest));
+            }
             hollows.push(hollow);
         }
         loop {
@@ -1079,6 +1096,27 @@ pub struct Places {
     pub lakes: Vec<(i32, i32)>,
 }
 
+/// All the springs in the world, for pictures. It takes minutes.
+pub fn all_springs(seed: u32) -> Vec<Spring> {
+    // Big lakes are closer to each other than this.
+    const STEP: usize = 1000;
+    let corners = || (-torus::AROUND / 2..torus::AROUND / 2).step_by(STEP);
+    let ids: HashSet<_> = corners()
+        .flat_map(|x| corners().map(move |z| (x, z)))
+        .flat_map(|(x, z)| lakes::basins(seed, x, z))
+        .map(|id| (id, torus::laps(id.0, id.1)))
+        .map(|(id, laps)| (id.0 - laps.x, id.1 - laps.y))
+        .collect();
+    let ids: Vec<_> = ids.into_iter().collect();
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    std::thread::scope(|scope| {
+        let find = |ids: &[Cell]| ids.iter().flat_map(|&id| Rivers::new(seed, id).springs.into_values()).collect();
+        let each: Vec<_> =
+            ids.chunks(ids.len().div_ceil(threads).max(1)).map(|ids| scope.spawn(move || find(ids))).collect();
+        each.into_iter().flat_map(|t: std::thread::ScopedJoinHandle<Vec<_>>| t.join().expect("it's found")).collect()
+    })
+}
+
 pub fn places(seed: u32, x: i32, z: i32) -> Places {
     let mut places = Places::default();
     for id in lakes::basins(seed, x, z) {
@@ -1105,10 +1143,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_few_springs_are_hot() {
-        let hot = |count| (0..count).filter(|&i| Tier::of(i, count) == Tier::Hot).count();
-        assert_eq!([5, 10, 20, 30].map(hot), [1, 1, 2, 3]);
-        assert_eq!(Tier::of(0, 1), Tier::Large);
+    fn only_small_springs_are_heated() {
+        assert_eq!(Tier::Small.heated(0.5, 0.4), Tier::Hot);
+        assert_eq!(Tier::Small.heated(0.5, 0.6), Tier::Small);
+        assert_eq!(Tier::Large.heated(0.5, 0.4), Tier::Large);
     }
 
     #[test]

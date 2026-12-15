@@ -28,11 +28,15 @@ pub enum Item {
     Spear,
     /// One of metal.
     Tool(Tool, Metal),
+    /// Worn over clothes.
+    Armor(Metal),
     /// Found, unless it's steel, and to be melted into an ingot.
     Nugget(Metal),
     Ingot(Metal),
     /// Of wood, for melting iron: see `charcoal`.
     Charcoal,
+    /// Out of the ground, to burn: see `coal`.
+    Coal,
     Bow,
     Arrow,
     /// Cast, it has a `Line`.
@@ -129,9 +133,11 @@ impl Item {
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
             Item::Tool(tool, metal) => metal.tool_name(tool),
+            Item::Armor(metal) => metal.armor_name(),
             Item::Nugget(metal) => metal.nugget_name(),
             Item::Ingot(metal) => metal.ingot_name(),
             Item::Charcoal => "charcoal",
+            Item::Coal => "coal",
             Item::Bow => "bow",
             Item::Arrow => "arrow",
             Item::FishingRod => "fishing rod",
@@ -261,6 +267,7 @@ impl Item {
             Item::UnfiredPot,
             Item::Bucket,
             Item::Charcoal,
+            Item::Coal,
             Item::Cheese,
             Item::Feather,
             Item::Rotten,
@@ -294,8 +301,11 @@ impl Item {
         self.tool().is_some() || matches!(self, Item::Bow | Item::FishingRod) || self.worn_in().is_some()
     }
 
-    /// The slot that it's worn in, if it's clothes.
+    /// The slot that it's worn in, if it's clothes or armor.
     pub fn worn_in(self) -> Option<usize> {
+        if let Item::Armor(_) = self {
+            return Some(ARMOR);
+        }
         let place = |set: [Item; 4]| set.iter().position(|&c| c == self);
         place(CLOTHES).or_else(|| place(FUR_CLOTHES)).or_else(|| place(LINEN_CLOTHES)).map(|i| CLOTHES_FROM + i)
     }
@@ -320,13 +330,15 @@ impl Item {
         }
     }
 
-    /// How often it can be used before it's worn out, if it's a tool, a torch or clothes.
+    /// How often it can be used before it's worn out, if it's a tool, a torch, armor or clothes.
     pub fn durability(self) -> Option<u32> {
         match self {
             // In arrows.
             Item::Bow => Some(60),
             // In fish.
             Item::FishingRod => Some(30),
+            // In hits.
+            Item::Armor(_) => Some(self.armor_lasts()),
             // In seconds in the cold: 2.5 days.
             _ if self.worn_in().is_some() => Some(2400),
             // In seconds.
@@ -362,6 +374,8 @@ impl Item {
             Item::Block(block) if block.is_thin_log() => Some(80.0),
             Item::Block(Block::Planks) => Some(40.0),
             Item::Stick => Some(20.0),
+            // Most of a night: as long as three logs.
+            Item::Coal => Some(480.0),
             // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire, as are bellows.
             Item::Block(Block::Campfire | Block::Mill | Block::Bellows) => None,
             _ if self.durability().is_some() => None,
@@ -449,7 +463,9 @@ pub const CLOTHES: [Item; 4] = [Item::LeatherHat, Item::LeatherCoat, Item::Leath
 pub const FUR_CLOTHES: [Item; 4] = [Item::FurHat, Item::FurCoat, Item::FurTrousers, Item::FurBoots];
 pub const LINEN_CLOTHES: [Item; 4] = [Item::LinenHat, Item::LinenShirt, Item::LinenTrousers, Item::LinenShoes];
 pub const CLOTHES_FROM: usize = OFF_HAND + 1;
-pub const ALL_SLOTS: usize = CLOTHES_FROM + CLOTHES.len();
+/// Then that of armor, which is worn over them.
+pub const ARMOR: usize = CLOTHES_FROM + CLOTHES.len();
+pub const ALL_SLOTS: usize = ARMOR + 1;
 /// And last, what the cursor holds while the inventory is open. Nothing gets there by itself either.
 pub const ON_CURSOR: usize = ALL_SLOTS;
 /// While a chest is open, its slots come after that.
@@ -464,7 +480,7 @@ pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
 pub const TORCH_LASTS: u32 = 240;
 
 /// Slots that stay as they are until the player moves things. A slot takes any number of an item,
-/// except for tools and clothes, which have one each. None are ever zero.
+/// except for tools, clothes and armor, which have one each. None are ever zero.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inventory {
     #[serde(with = "crate::wire::array")]
@@ -958,7 +974,7 @@ impl Inventory {
         }
     }
 
-    /// Only what others see of it: what's in the hands, and clothes.
+    /// Only what others see of it: what's in the hands, and what's worn.
     pub(crate) fn shown(&self) -> Self {
         let mut shown = Self { selected: self.selected, ..Self::default() };
         for i in [self.selected, OFF_HAND].into_iter().chain(CLOTHES_FROM..ALL_SLOTS) {
@@ -1045,7 +1061,7 @@ impl Inventory {
         clothes.worn_in().is_some_and(|i| self.slots[i].is_some_and(|s| s.0 == clothes))
     }
 
-    /// Put on clothes that are in hand, in exchange for what's worn there.
+    /// Put on clothes or armor in hand, in exchange for what's worn there.
     pub(crate) fn put_on(&mut self, clothes: Item) {
         if let (Some(from), Some(to)) = (self.in_use(clothes), clothes.worn_in()) {
             self.swap(from, to);
@@ -1054,7 +1070,7 @@ impl Inventory {
 
     /// How much of the heat that a body would lose it does, with what's worn, 0 to 1.
     pub fn heat_lost(&self) -> f32 {
-        1.0 - self.slots[CLOTHES_FROM..ALL_SLOTS].iter().flatten().map(|s| s.0.insulates()).sum::<f32>()
+        1.0 - self.slots[CLOTHES_FROM..ARMOR].iter().flatten().map(|s| s.0.insulates()).sum::<f32>()
     }
 
     /// How much what's worn insulates, compared to the best clothes, 0 to 1.
@@ -1062,22 +1078,35 @@ impl Inventory {
         (1.0 - self.heat_lost()) / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
     }
 
-    /// Wear what's worn for a second. What that wears out is gone, and another that's carried is put on. Returns whether
-    /// anything wore out.
+    /// Wear clothes for a second. Returns whether any wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
-        let mut tore = false;
-        for i in CLOTHES_FROM..ALL_SLOTS {
-            let Some((item, durability)) = self.slots[i].and_then(|s| Some((s.0, s.0.durability()?))) else { continue };
-            self.worn[i] += 1;
-            if self.worn[i] >= durability {
-                (self.slots[i], self.worn[i]) = (None, 0);
-                if let Some(spare) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) {
-                    self.swap(i, spare);
-                }
-                tore = true;
-            }
+        (CLOTHES_FROM..ARMOR).fold(false, |tore, i| self.wear_in(i) || tore)
+    }
+
+    /// What armor lets through of something that hits the player, which wears it. Also returns whether that was its last.
+    pub(crate) fn take_hit(&mut self, damage: f32) -> (f32, bool) {
+        let Some((armor, _)) = self.slots[ARMOR] else { return (damage, false) };
+        (damage * armor.lets_through(), self.wear_in(ARMOR))
+    }
+
+    /// Wear what's worn in a slot once. If that wears it out, it's gone, but for what remains of it, and another that's
+    /// carried is put on. Returns whether it did.
+    fn wear_in(&mut self, slot: usize) -> bool {
+        let Some((item, durability)) = self.slots[slot].and_then(|s| Some((s.0, s.0.durability()?))) else {
+            return false;
+        };
+        self.worn[slot] += 1;
+        if self.worn[slot] < durability {
+            return false;
         }
-        tore
+        (self.slots[slot], self.worn[slot]) = (None, 0);
+        if let Some(spare) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) {
+            self.swap(slot, spare);
+        }
+        if let Some(remains) = item.remains() {
+            self.add(remains, 1);
+        }
+        true
     }
 
     /// Forget how often the tool that's being used has been, because it's going elsewhere. Returns it.
@@ -1318,13 +1347,30 @@ macro_rules! metal_tools {
 const METAL_TOOLS: [[Recipe; Tool::ALL.len()]; Metal::ALL.len()] =
     [metal_tools!(Copper), metal_tools!(Iron), metal_tools!(Steel), metal_tools!(Titanium), metal_tools!(Mystery)];
 
+/// The armor of each metal.
+macro_rules! armor {
+    ($($metal:ident)*) => {
+        [$(Recipe {
+            group: Group::Clothes,
+            makes: (Item::Armor(Metal::$metal), 1),
+            needs: &[(One(Item::Ingot(Metal::$metal)), 5), (One(Item::Leather), 1)],
+        }),*]
+    };
+}
+
+const METAL_ARMOR: [Recipe; Metal::ALL.len()] = armor!(Copper Iron Steel Titanium Mystery);
+
 pub const RECIPES: &[Recipe] = &{
-    let metal = METAL_TOOLS.as_flattened();
-    let mut all = [SIMPLE[0]; SIMPLE.len() + METAL_TOOLS.as_flattened().len()];
-    let mut i = 0;
-    while i < all.len() {
-        all[i] = if i < SIMPLE.len() { SIMPLE[i] } else { metal[i - SIMPLE.len()] };
-        i += 1;
+    let parts = [SIMPLE, METAL_TOOLS.as_flattened(), &METAL_ARMOR];
+    let mut all = [SIMPLE[0]; SIMPLE.len() + METAL_TOOLS.as_flattened().len() + METAL_ARMOR.len()];
+    let (mut i, mut part) = (0, 0);
+    while part < parts.len() {
+        let mut j = 0;
+        while j < parts[part].len() {
+            all[i] = parts[part][j];
+            (i, j) = (i + 1, j + 1);
+        }
+        part += 1;
     }
     all
 };
@@ -1402,6 +1448,23 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::Rails), 4),
         needs: &[(One(PLANKS), 2), (One(Item::Stick), 4)],
     },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Axle), 4), needs: &[(Any(&THICK_LOGS), 1)] },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::WaterWheel), 1),
+        needs: &[(One(PLANKS), 8), (One(Item::Stick), 8), (One(Item::Ingot(Metal::Iron)), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::Windmill), 1),
+        needs: &[(One(PLANKS), 6), (One(Item::Stick), 8), (One(Item::Linen), 4), (One(Item::Ingot(Metal::Iron)), 1)],
+    },
+    // Of sticks, so that it's there before there's an axe.
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::Ladder), 3),
+        needs: &[(One(Item::Stick), 6), (One(Item::Fiber), 3)],
+    },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::Fence), 2),
@@ -1475,3 +1538,52 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Boats, makes: (Item::WoodPanel, 1), needs: &[(One(PLANKS), 1), (One(Item::Fiber), 1)] },
     Recipe { group: Group::Boats, makes: (Item::Seat, 1), needs: &[(One(PLANKS), 1), (One(Item::Stick), 2)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn armored(metal: Metal) -> Inventory {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::Armor(metal), 1);
+        inventory.send_across(0);
+        assert!(inventory.wears(Item::Armor(metal)));
+        inventory
+    }
+
+    #[test]
+    fn armor_of_each_metal_lets_less_through() {
+        assert_eq!(Inventory::default().take_hit(30.0), (30.0, false));
+        for (metal, damage) in Metal::ALL.into_iter().zip([25.0, 20.8, 17.4, 14.5, 12.1]) {
+            let (hurts, broke) = armored(metal).take_hit(30.0);
+            assert!((hurts - damage).abs() < 0.1 && !broke, "{metal:?}: {hurts}");
+        }
+    }
+
+    #[test]
+    fn armor_that_wears_out_leaves_an_ingot_and_makes_way_for_a_spare() {
+        let armor = Item::Armor(Metal::Copper);
+        let mut inventory = armored(Metal::Copper);
+        // In hand, and not what's hit.
+        inventory.add(armor, 1);
+        let hits = armor.durability().unwrap();
+        assert_eq!((1..=hits).find(|_| inventory.take_hit(1.0).1), Some(hits));
+        assert!(inventory.wears(armor) && inventory.condition_in(ARMOR) == Some(1.0));
+        assert_eq!((inventory.count(armor), inventory.count(Item::Ingot(Metal::Copper))), (1, 1));
+    }
+
+    #[test]
+    fn armor_is_worn_with_all_clothes_and_is_not_warm() {
+        let mut inventory = armored(Metal::Iron);
+        let bare = inventory.heat_lost();
+        for item in FUR_CLOTHES {
+            inventory.add(item, 1);
+            inventory.send_across(0);
+        }
+        assert!(FUR_CLOTHES.into_iter().all(|c| inventory.wears(c)) && inventory.wears(Item::Armor(Metal::Iron)));
+        assert_eq!(bare, 1.0);
+        // The cold wears only clothes.
+        inventory.wear_clothes();
+        assert!(inventory.condition_in(ARMOR) == Some(1.0) && inventory.condition_in(CLOTHES_FROM) < Some(1.0));
+    }
+}

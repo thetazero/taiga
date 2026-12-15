@@ -137,7 +137,7 @@ fn noises(sim: &Sim, random: &mut Random) -> Vec<Heard> {
             all.push(Heard {
                 sound: noise.sound,
                 variant: random.between(0.0, 10_000.0) as usize,
-                at: noise.at.near(ears).raw(),
+                at: noise.at.near(ears),
                 gain: gain * noise.loud * random.between(0.85, 1.0),
                 reach,
                 // Birds have a voice of their own.

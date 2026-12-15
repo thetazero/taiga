@@ -3,6 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::generate::{Species, TREE_CELL, Tree};
+use taiga_sim::places::same;
 use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, Point, RECIPES, Sim};
 
 const DIG: Input =
@@ -207,7 +208,7 @@ fn a_tree_is_whole_again_when_it_is_left() {
     let log = at_a_birch(&mut sim);
     run(&mut sim, 20, &DIG);
     let (digging, progress) = sim.hands.digging().unwrap();
-    assert!(digging == log && progress > 0.2, "{progress}");
+    assert!(same(digging, log) && progress > 0.2, "{progress}");
     run(&mut sim, 1, &Input::default());
     run(&mut sim, 1, &DIG);
     assert!(sim.hands.progress < 0.1, "{}", sim.hands.progress);

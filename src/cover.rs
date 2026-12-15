@@ -71,8 +71,8 @@ impl Map {
     }
 
     /// In blocks, along x and z.
-    pub fn corner(&self) -> [f32; 2] {
-        (self.corner.as_vec2() * SPACING).to_array()
+    pub fn corner(&self) -> Vec2 {
+        self.corner.as_vec2() * SPACING
     }
 }
 

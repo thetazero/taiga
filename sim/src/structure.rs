@@ -95,6 +95,7 @@ impl Block {
             ClayWall => 18.0,
             PackedSnow => 8.0,
             Cast | Pot | Mill => 15.0,
+            _ if self.turner().is_some() => 40.0,
             Window | Crate | Chest | Bellows | Rack | OpenGate => 10.0,
             _ if self.is_fence() || self.is_door() || self.bed().is_some() || self.is_beehive() => 10.0,
             _ => return None,
@@ -110,6 +111,7 @@ impl Block {
             StoneBricks => (2.6, 100.0),
             ClayBricks => (1.8, 40.0),
             RockSalt => (2.2, 60.0),
+            CoalSeam => (1.3, 60.0),
             Gravel => (1.8, 5.0),
             Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay => (1.6, 15.0),
@@ -155,7 +157,7 @@ impl Block {
         use Block::*;
         match self {
             _ if self.earth().is_some() => self.earth(),
-            Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
+            Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt | CoalSeam => Some(self),
             _ if self.is_spring() || self.is_ore() => Some(self),
             _ => None,
         }
@@ -712,10 +714,7 @@ impl FallingBlock {
 
     /// Whether it only now hits an animal, so that it hurts each once.
     fn hits(&self, animal: &Animal) -> bool {
-        let overlap = |pos: Point, body: Body| {
-            let pos = pos.near(body.pos).raw();
-            body.min().cmplt(pos + 1.0).all() && body.max().cmpgt(pos).all()
-        };
+        let overlap = |pos: Point, body: Body| body.touches(pos, Vec3::ONE);
         let before = Body { pos: animal.previous_pos, ..animal.body() };
         !animal.is_dead() && overlap(self.pos, animal.body()) && !overlap(self.previous_pos, before)
     }
@@ -862,7 +861,7 @@ impl Sim {
             }
         }
         for (id, hurts) in hit_players {
-            self.as_player(id, |sim| sim.hurt_player(hurts, CRUSHED));
+            self.as_player(id, |sim| sim.hit_player(hurts, CRUSHED));
         }
         for falling in landed {
             self.land_block(falling);

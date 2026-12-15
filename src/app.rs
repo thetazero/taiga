@@ -183,6 +183,7 @@ impl Screen {
             sim,
             self.renderer.lights(),
             &self.renderer.flow,
+            self.renderer.here(),
             self.renderer.settings.field_of_view(),
             client.between(),
             mode.is_in_world(),

@@ -66,8 +66,8 @@ fn trees_take_a_year_to_be_young_and_two_to_be_full() {
     use Stage::*;
     let (sim, all) = planted();
     for (years, expected) in [
-        (0.5, [Sapling; 4]),
-        (0.95, [Sapling, Young, Sapling, Sapling]),
+        (0.1, [Sapling; 4]),
+        (0.95, [Young; 4]),
         (1.45, [Young; 4]),
         (1.9, [Young, Full, Young, Young]),
         (2.9, [Full; 4]),
@@ -212,7 +212,8 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
     assert!(of > 200 && bare == of, "{bare} of {of} in winter");
     let autumn = later(&winter, 0.6);
     let (bare, of) = gone(&autumn, false);
-    assert!(bare * 50 <= of, "{bare} of {of} in autumn");
+    // Some small trees nearby got higher, and have them elsewhere now.
+    assert!(bare * 20 <= of, "{bare} of {of} in autumn");
     let (bare, of) = gone(&autumn, true);
     assert!(of > 20 && bare == of, "{bare} of {of} where a tree was felled");
     // It's the same for someone who stays.

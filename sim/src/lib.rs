@@ -13,6 +13,7 @@ mod birds;
 pub mod block;
 pub mod boats;
 mod body;
+mod boulders;
 mod bow;
 pub mod burrows;
 mod by_chunk;
@@ -22,9 +23,11 @@ pub mod chests;
 pub mod chunk;
 pub mod client;
 pub mod climate;
+mod coal;
 mod cold;
 pub mod copper;
 mod courses;
+pub mod craters;
 pub mod crops;
 mod drops;
 pub mod ecology;
@@ -35,6 +38,7 @@ pub mod food;
 pub mod forage;
 mod geese;
 pub mod generate;
+pub mod geothermal;
 pub mod grass;
 mod ground;
 pub mod hands;
@@ -44,6 +48,7 @@ pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
+pub mod ladders;
 mod lakes;
 pub mod land;
 pub mod litter;
@@ -90,6 +95,7 @@ mod terrain;
 pub mod torches;
 pub mod torus;
 mod trees;
+pub mod turning;
 mod veins;
 pub mod vitals;
 pub mod walker;
@@ -116,8 +122,8 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
-    ALL_SLOTS, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LINEN_CLOTHES,
-    LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    ALL_SLOTS, ARMOR, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
+    LINEN_CLOTHES, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
@@ -265,6 +271,8 @@ pub struct Sim {
     left_at: Option<(Point, glam::Vec3)>,
     /// What the wind moves.
     moved: wind::Moved,
+    /// Axles and the wheels on them.
+    pub shafts: Vec<turning::Shaft>,
     ticks: u32,
 }
 
@@ -341,6 +349,7 @@ impl Sim {
             moves: 0,
             left_at: None,
             moved: wind::Moved::default(),
+            shafts: Vec::new(),
             ticks: 0,
         }
     }
@@ -424,11 +433,14 @@ impl Sim {
         self.tick_structures();
         self.tick_drops();
         self.tick_wind();
+        self.tick_shafts();
         self.burn();
         self.tick_torches();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             self.tick_heat(HEAT_TICKS as f32 * TICK);
         }
+        // After all that changes blocks.
+        self.tick_ladders();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
         let spring = season == Season::Winter && self.season() == Season::Spring;
@@ -503,6 +515,15 @@ impl Sim {
         (self.hurt_by, self.since_hurt) = (by, 0.0);
     }
 
+    /// The same for what hits them from outside, which armor helps against.
+    pub(crate) fn hit_player(&mut self, damage: f32, by: &'static str) {
+        let (hurts, broke) = self.inventory.take_hit(damage);
+        if broke {
+            self.make_noise(Sound::Snap, self.player.pos + glam::Vec3::Y);
+        }
+        self.hurt_player(hurts, by);
+    }
+
     /// All of a tick that a client does too, before it's told: move the player, unless they sit in a boat.
     pub(crate) fn walk(&mut self, input: &Input) {
         self.player.load = self.inventory.load();
@@ -555,6 +576,7 @@ impl Sim {
         self.drops.iter_mut().for_each(Drop::hold_still);
         self.falling_blocks.iter_mut().for_each(FallingBlock::hold_still);
         self.moved.hold_still();
+        self.shafts.iter_mut().for_each(turning::Shaft::hold_still);
     }
 
     /// How hard it's snowing where the player is, 0 to 1.

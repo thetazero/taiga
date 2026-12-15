@@ -255,7 +255,7 @@ impl Sled {
         };
         // At the edge of a step, its middle hangs in the air.
         let around = || {
-            let (lo, hi) = (self.body().min().floor().as_ivec3(), self.body().max().floor().as_ivec3());
+            let (lo, hi) = self.body().cells();
             let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
             columns.filter_map(|(x, z)| on(x, z)).max_by(f32::total_cmp)
         };
@@ -327,7 +327,7 @@ impl Sled {
 
     /// Roll along rails by itself. Returns whether it's on any.
     fn roll(&mut self, world: &World) -> bool {
-        let Some(spot) = world.on_rails(self.pos) else { return false };
+        let Some(spot) = world.on_rails_towards(self.pos, self.rolling) else { return false };
         (self.falling, self.on_ground) = (0.0, true);
         let (way, slope) = spot.along(self.rolling);
         self.pos = spot.pos();
@@ -357,7 +357,7 @@ impl Sled {
 
     /// Be moved along the rails that it's on by someone who goes that fast. Returns whether it's on any.
     fn be_rolled(&mut self, world: &World, by: Vec3, velocity: Vec3) -> bool {
-        let Some(spot) = world.on_rails(self.pos).filter(|_| self.wheels) else { return false };
+        let Some(spot) = world.on_rails_towards(self.pos, by).filter(|_| self.wheels) else { return false };
         let is_along = spot.track.legs.len() > 2 || spot.along(by).0.dot(by) > ALONG * by.length();
         if let Some(rolled) = world.roll(self.body(), by, by.length()).filter(|_| is_along && by != Vec3::ZERO) {
             self.pos = rolled.pos;
@@ -370,7 +370,8 @@ impl Sled {
 
     /// How much is felt of a weight that's moved with it that way: more up a slope.
     fn felt(&self, world: &World, weight: f32, way: Vec3) -> f32 {
-        let slope = world.on_rails(self.pos).filter(|_| self.wheels).map_or(0.0, |spot| spot.along(way).1);
+        let spot = world.on_rails_towards(self.pos, way).filter(|_| self.wheels);
+        let slope = spot.map_or(0.0, |spot| spot.along(way).1);
         weight * (self.friction(world) + pulls_down(slope).max(0.0))
     }
 
@@ -449,7 +450,8 @@ impl Sled {
         if a.1 > b.1 {
             let speed = if made_way < over - GAP { 0.0 } else { together(a, b) };
             for cart in [cart, other] {
-                cart.rolling = world.on_rails(cart.pos).map_or(Vec3::ZERO, |spot| spot.along(way).0 * speed);
+                let spot = world.on_rails_towards(cart.pos, way);
+                cart.rolling = spot.map_or(Vec3::ZERO, |spot| spot.along(way).0 * speed);
             }
         }
         true

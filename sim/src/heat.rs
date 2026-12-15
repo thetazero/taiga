@@ -22,7 +22,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::places::{PlaceSet, Places, same};
 use crate::snow::DEEPEST;
 use crate::sun::{self, feels_like};
-use crate::torus::{off, wrap_cell};
+use crate::torus::{off, settle_chunk};
 use crate::world::Lookup;
 use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
@@ -114,6 +114,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
+        _ if block.turner().is_some() => return None,
         Block::Stump | Block::Branches | Block::Mill => return None,
         _ if block.is_beehive() => return None,
         _ if block.is_log() => (0.22, 100.0),
@@ -181,13 +182,13 @@ struct Section {
 
 const CELLS: usize = (SIZE * SIZE * SIZE) as usize;
 
-/// It's the one in the middle of the world, from wherever that's seen.
 fn section_of(p: IVec3) -> IVec3 {
-    in_the_middle(p.div_euclid(IVec3::splat(SIZE)))
+    settled(p.div_euclid(IVec3::splat(SIZE)))
 }
 
-fn in_the_middle(section: IVec3) -> IVec3 {
-    IVec3::new(wrap_cell(section.x, SIZE), section.y, wrap_cell(section.z, SIZE))
+fn settled(section: IVec3) -> IVec3 {
+    let pos = settle_chunk(ChunkPos::new(section.x, section.z));
+    IVec3::new(pos.x, section.y, pos.z)
 }
 
 fn index(p: IVec3) -> usize {
@@ -1202,7 +1203,7 @@ impl Heat {
     /// How warm what's in each cell of a cube of `SIZE` is, along x, then y, then z. `None` is air that isn't in a room.
     pub fn seen(&self, world: &World, weather: &Weather, s: IVec3) -> Option<Vec<Option<f32>>> {
         let chunk = world.chunk(ChunkPos::new(s.x, s.z)).filter(|_| (0..HEIGHT / SIZE).contains(&s.y))?;
-        let s = in_the_middle(s);
+        let s = settled(s);
         let origin = s * SIZE;
         let in_here = |p: &IVec3| section_of(*p) == s;
         let mut indoors = Places::default();
@@ -1254,7 +1255,7 @@ impl Heat {
     pub(crate) fn restore(&mut self, s: IVec3, temperatures: Vec<u32>) -> bool {
         let fits = temperatures.len() == CELLS && (0..HEIGHT / SIZE).contains(&s.y);
         if fits {
-            self.blocks.sections.insert(in_the_middle(s), Section { temperatures, unused: 0 });
+            self.blocks.sections.insert(settled(s), Section { temperatures, unused: 0 });
         }
         fits
     }

@@ -249,7 +249,7 @@ impl Sim {
     fn next_song(&mut self, bird: &mut Animal) -> Song {
         let (kind, seed, singer) = (bird.kind, self.world.seed(), &mut bird.singer);
         if singer.who == 0 {
-            let place = (bird.pos.near(Point::ZERO).raw() / PLACE).floor() * PLACE;
+            let place = (bird.pos.raw() / PLACE).floor() * PLACE;
             singer.who = place_hash(seed ^ 0x0516E ^ (kind as u32) << 20, place.x as i32, place.z as i32).max(1);
         }
         if singer.again == 0 {

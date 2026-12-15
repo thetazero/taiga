@@ -210,7 +210,7 @@ impl Lodge {
             return None;
         }
         // Not in the pools of bogs.
-        if land.top(x, z).1 == Block::Peat {
+        if land.top(x, z).1.darkens_water() {
             return None;
         }
         let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
