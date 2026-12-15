@@ -2,9 +2,9 @@
 //! this.
 
 use crate::hands::{Button, Use};
-use crate::hash::HashMap;
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
+use crate::places::Places;
 use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
@@ -52,10 +52,10 @@ struct Own {
     player: Player,
     inventory: Inventory,
     open_chest: Option<IVec3>,
-    chests: HashMap<IVec3, Chest>,
+    chests: Places<IVec3, Chest>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
-    torches: HashMap<IVec3, Placed>,
+    torches: Places<IVec3, Placed>,
     /// The chunks that something was placed in.
     chunks: Vec<ChunkNews>,
 }

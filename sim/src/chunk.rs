@@ -1,7 +1,9 @@
 use crate::Block;
 use crate::generate::WATER_LEVEL;
+use crate::torus::{AROUND, wrap_cell};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Width of a chunk along x and z, in blocks.
@@ -9,10 +11,28 @@ pub const SIZE: i32 = 16;
 /// Height of the world, in blocks.
 pub const HEIGHT: i32 = 512;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+/// Where a chunk is. It's the same one however often someone went around the world to get there: see `torus`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct ChunkPos {
     pub x: i32,
     pub z: i32,
+}
+
+impl PartialEq for ChunkPos {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        let (x, z) = (self.x - other.x, self.z - other.z);
+        (x | z) == 0 || (x % CHUNKS_AROUND == 0 && z % CHUNKS_AROUND == 0)
+    }
+}
+
+impl Eq for ChunkPos {}
+
+impl Hash for ChunkPos {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.x.rem_euclid(CHUNKS_AROUND), self.z.rem_euclid(CHUNKS_AROUND)).hash(state);
+    }
 }
 
 impl ChunkPos {
@@ -29,7 +49,8 @@ impl ChunkPos {
     }
 
     pub fn distance_squared(self, other: Self) -> i32 {
-        (self.x - other.x).pow(2) + (self.z - other.z).pow(2)
+        let off = |a: i32, b: i32| wrap_cell(a - b, SIZE).pow(2);
+        off(self.x, other.x) + off(self.z, other.z)
     }
 
     /// Every position within `radius`, nearest first.
@@ -42,6 +63,9 @@ impl ChunkPos {
         all
     }
 }
+
+/// How many chunks there are around the world.
+const CHUNKS_AROUND: i32 = AROUND / SIZE;
 
 /// How high to store a chunk with something at this y.
 fn stored_for(y: i32) -> i32 {

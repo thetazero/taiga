@@ -11,9 +11,11 @@ use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::drops::Drop;
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
+use crate::places::PlaceSet;
+use crate::places::same;
 use crate::players::Crowd;
 use crate::senses::Creature;
 use crate::{Block, ChunkPos, DAY, Item, Land, Sim, Sound, TICK, World, fish};
@@ -384,22 +386,10 @@ pub struct Lodges {
     /// Whether the world has had them before, so that new ones don't turn up in sight.
     pub(crate) known: bool,
     /// What's yet to be put into the world: the lodges that are new or changed.
-    pub(crate) dirty: HashSet<IVec3>,
+    pub(crate) dirty: PlaceSet<IVec3>,
 }
 
 impl Lodges {
-    /// Move everything to where it's the closest to the player: see `torus`.
-    pub(crate) fn turn(&mut self, point: impl Fn(Vec2) -> Vec2, cell: impl Fn(IVec3) -> IVec3) {
-        self.searches.iter_mut().for_each(|s| s.pos = point(s.pos));
-        for lodge in &mut self.all {
-            let by = cell(lodge.middle) - lodge.middle;
-            lodge.middle += by;
-            lodge.felled.iter_mut().for_each(|p| *p += IVec2::new(by.x, by.z));
-            lodge.trees.iter_mut().chain(&mut lodge.stack).for_each(|p| *p += by);
-        }
-        self.dirty = std::mem::take(&mut self.dirty).into_iter().map(cell).collect();
-    }
-
     /// The lodge where a beaver here lives.
     pub(crate) fn home(&self, pos: Vec2) -> Option<usize> {
         let near = (0..self.all.len()).filter(|&i| !self.all[i].dry && self.all[i].is_home(pos));
@@ -546,8 +536,8 @@ fn gives_way(here: Block, work: Block) -> bool {
 }
 
 /// What's different about the land where beavers felled a tree.
-fn without_tree(land: &Land, tree: &Tree, felled: &HashSet<(i32, i32)>) -> Vec<(IVec3, Block)> {
-    let leaves = land.leaves(tree, |other| !felled.contains(&(other.x, other.z)));
+fn without_tree(land: &Land, tree: &Tree, felled: &PlaceSet<IVec2>) -> Vec<(IVec3, Block)> {
+    let leaves = land.leaves(tree, |other| !felled.contains(&IVec2::new(other.x, other.z)));
     let trunk = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
     let mut cells: HashMap<_, _> = leaves.into_iter().chain(trunk).map(|p| (p, Block::Air)).collect();
     cells.insert(IVec3::new(tree.x, tree.y + 1, tree.z), Block::Stump);
@@ -643,7 +633,7 @@ impl World {
     }
 
     /// Put a lodge, its pile and its stumps into the world, or change them.
-    fn show_lodge(&mut self, lodge: &Lodge, felled: &HashSet<(i32, i32)>, is_new: bool, now: bool) {
+    fn show_lodge(&mut self, lodge: &Lodge, felled: &PlaceSet<IVec2>, is_new: bool, now: bool) {
         let land = self.land.clone();
         if is_new {
             for (p, block) in lodge.blocks(&land) {
@@ -659,7 +649,7 @@ impl World {
         }
         for tree in &lodge.felled {
             let base = land.grown_tree(tree.x.div_euclid(TREE_CELL), tree.y.div_euclid(TREE_CELL));
-            let base = base.filter(|t| (t.x, t.z) == (tree.x, tree.y));
+            let base = base.filter(|t| same(IVec2::new(t.x, t.z), *tree));
             // It may have grown since, or only then.
             let grown = self.grown_tree_in(tree.x, tree.y).filter(|_| now);
             let Some(tree) = grown.or(base) else { continue };
@@ -689,7 +679,7 @@ impl Sim {
         if dirty.is_empty() {
             return;
         }
-        let felled: HashSet<_> = lodges.all.iter().flat_map(|l| l.felled.iter().map(|t| (t.x, t.y))).collect();
+        let felled: PlaceSet<_> = lodges.all.iter().flat_map(|l| l.felled.iter().copied()).collect();
         for lodge in lodges.all.iter_mut().filter(|l| dirty.contains(&l.middle)) {
             // The top of it.
             let top = lodge.middle + IVec3::Y * 2;

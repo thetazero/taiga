@@ -2,9 +2,9 @@
 //! creak. How hard it blows on average is up to the weather (`climate.rs`).
 
 use crate::chunk::SIZE;
-use crate::hash::HashMap;
 use crate::heat::is_indoors;
 use crate::noise::{noise, place_hash01, smoothstep};
+use crate::places::Places;
 use crate::shape::Hung;
 use crate::torus::AROUND;
 use crate::{Block, Chunk, ChunkPos, Sim, Sound, TICK, Weather, World};
@@ -113,8 +113,8 @@ struct Trunk {
 /// What the wind moves near players. By its lowest block.
 #[derive(Default)]
 pub(crate) struct Moved {
-    doors: HashMap<IVec3, Door>,
-    trunks: HashMap<IVec3, Trunk>,
+    doors: Places<IVec3, Door>,
+    trunks: Places<IVec3, Trunk>,
     /// Which of the chunks around is looked through next.
     next: i32,
 }
@@ -163,7 +163,7 @@ impl Moved {
     /// Find what there is to move in a chunk.
     fn look_through(&mut self, world: &World, pos: ChunkPos, chunk: &Chunk) {
         let is_here = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == pos;
-        let (mut doors, mut trunks) = (Vec::new(), HashMap::default());
+        let (mut doors, mut trunks) = (Vec::new(), Places::default());
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
             let column = chunk.under_sky(x, z);
             // Most have neither. Looking at all of it is quicker than stopping at the first.

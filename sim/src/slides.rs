@@ -8,6 +8,7 @@
 
 use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::{HashMap, HashSet};
+use crate::places::Places;
 use crate::snow::{AROUND, DEEPEST, STEEPEST, lets_snow_by};
 use crate::{Block, World};
 use glam::IVec3;
@@ -52,9 +53,9 @@ struct Column {
 pub(crate) struct Slopes {
     tops: HashMap<ChunkPos, Vec<Option<Column>>>,
     /// Those under others, by the block that's under the snow.
-    covered: HashMap<IVec3, Column>,
+    covered: Places<IVec3, Column>,
     /// On which blocks layers were added, and how many.
-    added: HashMap<IVec3, i32>,
+    added: Places<IVec3, i32>,
     /// The chunks that some got out of or into.
     crossed: HashSet<ChunkPos>,
     /// The chunks that some would go on from, once the next has its snow.

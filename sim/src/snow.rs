@@ -4,9 +4,10 @@
 use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashSet;
 use crate::heat::Heat;
 use crate::noise::{hash, hash01, noise_over};
+use crate::places::{PlaceSet, Places};
 use crate::players::chunks_from;
 use crate::slides::Slopes;
 use crate::{Block, DAY, TICK, TICK_RATE, Weather, World, sun};
@@ -231,7 +232,7 @@ impl World {
     }
 
     /// All of those in a chunk.
-    pub fn buried_in(&self, pos: ChunkPos) -> HashMap<IVec3, u8> {
+    pub fn buried_in(&self, pos: ChunkPos) -> Places<IVec3, u8> {
         self.buried.get(&pos).cloned().unwrap_or_default()
     }
 
@@ -737,7 +738,7 @@ impl World {
 
     /// Log what's different in a chunk: once, and once for each of its edges and corners where something is,
     /// which the chunks there show too.
-    pub(crate) fn log_changes_since(&mut self, pos: ChunkPos, blocks: &Chunk, buried: &HashMap<IVec3, u8>) {
+    pub(crate) fn log_changes_since(&mut self, pos: ChunkPos, blocks: &Chunk, buried: &Places<IVec3, u8>) {
         let origin = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let Some(chunk) = self.chunks.get(&pos) else { return };
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
@@ -757,7 +758,7 @@ impl World {
 
     /// Where snow blows in under roofs in and around a chunk, and the ground in front of openings where it
     /// doesn't drift. It's all the same whether they're caves, houses or holes that were dug.
-    fn openings(&self, pos: ChunkPos, heights: &Heights) -> (Vec<Inside>, HashSet<IVec3>) {
+    fn openings(&self, pos: ChunkPos, heights: &Heights) -> (Vec<Inside>, PlaceSet<IVec3>) {
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let is_near = |p: IVec3, margin: i32| {
             let p = p - corner;
@@ -792,8 +793,8 @@ impl World {
         let mut edge: Vec<_> = starts.map(|&floor| Step { floor, from: floor, shut: false }).collect();
         // In order, so that it's the same every time.
         edge.sort_unstable_by_key(|s| (s.floor.x, s.floor.z));
-        let mut seen = HashSet::default();
-        let (mut insides, mut windswept) = (Vec::new(), HashSet::default());
+        let mut seen = PlaceSet::default();
+        let (mut insides, mut windswept) = (Vec::new(), PlaceSet::default());
         for (i, share) in UNDER_ROOFS.into_iter().enumerate() {
             let mut next = Vec::new();
             for step in edge {

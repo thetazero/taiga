@@ -8,6 +8,7 @@ use crate::ground::{Far, Ground};
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{Melting, Water};
 use crate::land::{Land, LandNews};
+use crate::places::{PlaceSet, Places};
 use crate::players::chunks_from;
 use crate::saplings::Growing;
 use crate::water::Flow;
@@ -46,7 +47,7 @@ pub struct World {
     /// Everywhere a block was changed, oldest first.
     log: Vec<Change>,
     /// Layers of loose snow around things that stand in it. Kept for loaded chunks, and those in `changed`.
-    pub(crate) buried: ByChunk<HashMap<IVec3, u8>>,
+    pub(crate) buried: ByChunk<Places<IVec3, u8>>,
     /// For how long plants have been growing everywhere, in seconds. See `grass_age_at`.
     pub grass_age: f64,
     /// For how much longer they have where it's warm enough, by `grass::climate`.
@@ -55,7 +56,7 @@ pub struct World {
     pub(crate) grown: HashMap<ChunkPos, f64>,
     /// What that was when grass was last cut somewhere, or dirt there was bared or overgrown, or a stage before snow last
     /// killed it. Kept like `buried`.
-    pub(crate) cut_grass: ByChunk<HashMap<IVec3, f64>>,
+    pub(crate) cut_grass: ByChunk<Places<IVec3, f64>>,
     /// The `Sim`'s time, for snow.
     pub(crate) time: f64,
     /// When chunks that don't have the snow they should last had it. Kept like `buried`.
@@ -64,25 +65,25 @@ pub struct World {
     pub(crate) caught_up: HashSet<ChunkPos>,
     /// Chunks as they were before snow that isn't in the log yet: their blocks, and what was buried.
     /// Snow that may have nothing under it any more.
-    pub(crate) unsettled: HashSet<IVec3>,
-    pub(crate) before_snow: HashMap<ChunkPos, (Arc<Chunk>, HashMap<IVec3, u8>)>,
+    pub(crate) unsettled: PlaceSet<IVec3>,
+    pub(crate) before_snow: HashMap<ChunkPos, (Arc<Chunk>, Places<IVec3, u8>)>,
     /// Loaded chunks where snow is yet to slide off steep ground.
     pub(crate) unslid: HashSet<ChunkPos>,
     /// The ground in front of openings in and around loaded chunks, as of when it last snowed. See `World::openings`.
-    pub(crate) windswept: HashMap<ChunkPos, HashSet<IVec3>>,
+    pub(crate) windswept: HashMap<ChunkPos, PlaceSet<IVec3>>,
     /// Loaded chunks whose berries and mushrooms are gone for the winter.
     pub(crate) withered: HashSet<ChunkPos>,
     /// The columns of water in chunks, if there are any. Kept like `buried`.
     pub(crate) waters: ByChunk<Vec<Water>>,
     /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
     pub(crate) grounds: HashMap<ChunkPos, Ground>,
-    pub(crate) far_grounds: HashMap<(i32, i32), Far>,
+    pub(crate) far_grounds: Places<IVec2, Far>,
     /// All ice that isn't on water.
-    pub(crate) melting: HashMap<IVec3, Melting>,
+    pub(crate) melting: Places<IVec3, Melting>,
     /// How warm the air is in rooms, in the cells where there may be water below.
-    pub(crate) air_over_water: HashMap<IVec3, f32>,
+    pub(crate) air_over_water: Places<IVec3, f32>,
     /// How full the topmost blocks of water are, in sixteenths, unless it's as usual. Kept like `buried`.
-    pub(crate) fills: ByChunk<HashMap<IVec3, u8>>,
+    pub(crate) fills: ByChunk<Places<IVec3, u8>>,
     /// The water near the player.
     pub(crate) flow: Flow,
     /// And what rivers do farther off, where land was changed.
@@ -90,15 +91,15 @@ pub struct World {
     /// Where something may not be held up anymore.
     pub(crate) disturbed: HashSet<ChunkPos>,
     /// The weight of what's in crates and on racks, as of `Sim::weigh_stored`.
-    pub(crate) stored: HashMap<IVec3, f32>,
+    pub(crate) stored: Places<IVec3, f32>,
     /// What isn't as it was generated because of beavers, loaded or not. Chunks in `changed` have it already.
-    pub(crate) beavers_work: HashMap<ChunkPos, HashMap<IVec3, Block>>,
+    pub(crate) beavers_work: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// But for these, which are from an old save.
     pub(crate) unworked: HashSet<ChunkPos>,
     /// Trees that aren't as they were generated, by the chunk they stand in, loaded or not.
     pub(crate) growing: ByChunk<Vec<Growing>>,
     /// Their blocks, by the chunk those are in.
-    pub(crate) grown_blocks: HashMap<ChunkPos, HashMap<IVec3, Block>>,
+    pub(crate) grown_blocks: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// How far along trees were when they were last brought up to date. Kept like `buried`, and with `growing`.
     pub(crate) tended: ByChunk<i64>,
     /// Where players, animals, frost walkers and sleds are: trees don't grow into them.
@@ -275,21 +276,21 @@ impl World {
             time: 0.0,
             snowed: ByChunk::default(),
             caught_up: HashSet::default(),
-            unsettled: HashSet::default(),
+            unsettled: PlaceSet::default(),
             before_snow: HashMap::default(),
             unslid: HashSet::default(),
             windswept: HashMap::default(),
             withered: HashSet::default(),
             waters: ByChunk::default(),
             grounds: HashMap::default(),
-            far_grounds: HashMap::default(),
-            melting: HashMap::default(),
-            air_over_water: HashMap::default(),
+            far_grounds: Places::default(),
+            melting: Places::default(),
+            air_over_water: Places::default(),
             fills: ByChunk::default(),
             flow: Flow::default(),
             courses: Courses::default(),
             disturbed: HashSet::default(),
-            stored: HashMap::default(),
+            stored: Places::default(),
             beavers_work: HashMap::default(),
             unworked: HashSet::default(),
             growing: ByChunk::default(),

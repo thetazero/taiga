@@ -13,6 +13,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::HashMap;
 use crate::heat::{AIR_RESISTANCE, Heat, ICE_CONDUCTIVITY, SIDES, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
 use crate::noise::noise_over;
+use crate::places::Places;
 use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
 use crate::water::FLOODS;
@@ -268,10 +269,10 @@ impl World {
     }
 
     /// How many layers of snow fell on each block of ice in a chunk since it was there.
-    pub(crate) fn snow_on_ice(&self, pos: ChunkPos, past: &Past) -> HashMap<IVec3, f32> {
+    pub(crate) fn snow_on_ice(&self, pos: ChunkPos, past: &Past) -> Places<IVec3, f32> {
         let ice: Vec<_> = self.surface(pos).filter(|&p| self.at(p).is_some_and(Block::is_ice)).collect();
         if ice.is_empty() {
-            return HashMap::default();
+            return Places::default();
         }
         let air = past.over_water(self.over_water(pos));
         let by_depth: Vec<_> = (1..=DEEPEST).map(|depth| air.over(Water::default(), depth, 0.0, 1.0).1).collect();

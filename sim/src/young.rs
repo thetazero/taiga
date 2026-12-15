@@ -2,9 +2,9 @@
 
 use crate::animals::Kind;
 use crate::climate::YEAR;
-use crate::hash::HashSet;
 use crate::noise::hash01;
 use crate::paths::{Aim, Through};
+use crate::places::PlaceSet;
 use crate::{Animal, DAY, Sim};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
@@ -123,7 +123,7 @@ impl Sim {
         let mother = animal.strayed_from();
         animal.following = mother.is_some();
         let mother = mother?;
-        let goal = || HashSet::from_iter([self.world.cell_under(mother)]);
+        let goal = || PlaceSet::from_iter([self.world.cell_under(mother)]);
         if self.finds_way(animal, Aim::Mother, (Through::Nothing, true), goal) != Some(true) {
             return None;
         }

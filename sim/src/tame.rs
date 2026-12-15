@@ -14,9 +14,9 @@
 use crate::animals::{Animal, Animals, FOOD_FEEDS, Kind, SEES_PREY, is_clear};
 use crate::ecology::{HUNGRY, Roamer};
 use crate::food::Holder;
-use crate::hash::HashSet;
 use crate::nests::{CLUTCH, Nest};
 use crate::paths::{self, Aim, Through};
+use crate::places::PlaceSet;
 use crate::senses::Creature;
 use crate::sleds::Puller;
 use crate::{Block, DAY, Item, Sim, Sound, TICK};
@@ -132,7 +132,7 @@ impl Sim {
             animal.turn_to(to);
             return Some(Vec3::ZERO);
         }
-        let goal = || HashSet::from_iter([self.world.cell_under(feeder)]);
+        let goal = || PlaceSet::from_iter([self.world.cell_under(feeder)]);
         if self.finds_way(animal, Aim::Player, (Through::Nothing, true), goal) != Some(true) {
             return None;
         }

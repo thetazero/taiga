@@ -3,8 +3,8 @@
 
 use crate::animals::{Animal, Kind, Random};
 use crate::ecology::KNOWS_CAVE;
-use crate::hash::HashSet;
 use crate::paths::{self, Aim, Through};
+use crate::places::PlaceSet;
 use crate::{Block, DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -130,7 +130,7 @@ fn cell(pos: Vec3) -> IVec3 {
 }
 
 /// Where an animal has to get to, which may be under snow.
-fn entrance(start: IVec3) -> HashSet<IVec3> {
+fn entrance(start: IVec3) -> PlaceSet<IVec3> {
     paths::columns([start], 0, UP)
 }
 

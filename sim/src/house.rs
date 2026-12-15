@@ -7,6 +7,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::Weather;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
+use crate::places::{PlaceSet, Places};
 use crate::young::Life;
 use crate::{Animal, Block, Boat, Drop, Person, Player, Sim, Sled, World};
 use glam::{IVec3, Vec3};
@@ -123,7 +124,7 @@ impl<'a> View<'a> {
 }
 
 /// Where animals dug.
-fn burrowed(sim: &Sim) -> HashSet<IVec3> {
+fn burrowed(sim: &Sim) -> PlaceSet<IVec3> {
     sim.animals.burrows.iter().flat_map(|b| b.dug.iter().map(|(p, _)| *p)).collect()
 }
 
@@ -439,14 +440,14 @@ impl House {
     }
 
     /// What to change about land before the house is put on it: make the ground fit, and remove trees in the way.
-    fn prepare_land(&self, world: &World, spot: &Spot) -> HashMap<IVec3, Block> {
+    fn prepare_land(&self, world: &World, spot: &Spot) -> Places<IVec3, Block> {
         let mut view = View::new(world);
         let house: HashMap<Xz, i32> =
             self.columns.iter().map(|(&c, column)| (self.to(spot, c), column.ground + spot.up)).collect();
         let wet_before: HashSet<Xz> = self.wet.iter().map(|&c| self.to(spot, c)).collect();
         // The lowest and the highest that the ground may be: level next to the house, then a block up or down for each
         // block away from it.
-        let mut bounds: HashMap<Xz, (i32, i32)> = HashMap::default();
+        let mut bounds: Places<Xz, (i32, i32)> = Places::default();
         for (&(x, z), &y) in &house {
             for c in square((x, z), (x, z), SLOPE) {
                 let slack = ((c.0 - x).abs().max((c.1 - z).abs()) - 1).max(0);
@@ -454,8 +455,8 @@ impl House {
                 *bound = (bound.0.max(y - slack), bound.1.min(y + slack));
             }
         }
-        let mut edits = HashMap::default();
-        let mut regraded = HashSet::default();
+        let mut edits = Places::default();
+        let mut regraded = PlaceSet::default();
         for (&(x, z), &(low, high)) in &bounds {
             let is = view.ground((x, z));
             let wet = view.is_wet((x, z), is);

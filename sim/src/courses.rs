@@ -10,6 +10,7 @@
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
+use crate::places::{PlaceSet, Places};
 use crate::rivers::Stretch;
 use crate::water::{Flow, Kind, PART};
 use crate::{Block, Land, World};
@@ -220,9 +221,9 @@ struct Model {
     /// Runs by where they start and end.
     named: HashMap<[u32; 4], usize>,
     /// The columns of ponds that are big enough to matter, and how high those get.
-    in_ponds: HashMap<IVec2, i32>,
+    in_ponds: Places<IVec2, i32>,
     /// Everything that water's on the way through.
-    spaces: HashSet<Space>,
+    spaces: PlaceSet<Space>,
     /// What's to be drained, and down to where.
     drains: Vec<(Space, i32)>,
 }
@@ -234,10 +235,10 @@ fn name(from: Vec2, to: Vec2) -> [u32; 4] {
 struct Builder {
     ground: Ground,
     model: Model,
-    basins: HashSet<(i32, i32)>,
+    basins: PlaceSet<(i32, i32)>,
     /// The run that a column is of.
-    run_of: HashMap<IVec2, usize>,
-    pond_of: HashMap<Space, usize>,
+    run_of: Places<IVec2, usize>,
+    pond_of: Places<Space, usize>,
     above: HashMap<usize, Vec<usize>>,
     /// Where water leaves ponds, yet to be followed, with the run it came from.
     next: Vec<(usize, usize)>,
@@ -246,13 +247,13 @@ struct Builder {
 }
 
 impl Builder {
-    fn build(ground: Ground, altered: &HashSet<IVec2>, old: HashSet<Space>) -> Model {
+    fn build(ground: Ground, altered: &PlaceSet<IVec2>, old: PlaceSet<Space>) -> Model {
         let mut b = Self {
             ground,
             model: Model::default(),
-            basins: HashSet::default(),
-            run_of: HashMap::default(),
-            pond_of: HashMap::default(),
+            basins: PlaceSet::default(),
+            run_of: Places::default(),
+            pond_of: Places::default(),
             above: HashMap::default(),
             next: Vec::new(),
             splits: 0,
@@ -277,7 +278,7 @@ impl Builder {
             return;
         }
         let first = self.model.runs.len();
-        let mut nearest: HashMap<IVec2, f32> = HashMap::default();
+        let mut nearest: Places<IVec2, f32> = Places::default();
         for (i, stretch) in self.ground.land.terrain.stretches(id).into_iter().enumerate() {
             let Stretch { from, to, half, .. } = stretch;
             let wide = half + (half * 0.35).min(1.6) + 0.5;
@@ -315,7 +316,7 @@ impl Builder {
         }
         // It may be by a pond that one runs through.
         let mut next: Vec<IVec2> = (-3..=3).flat_map(|x| (-3..=3).map(move |z| c + IVec2::new(x, z))).collect();
-        let mut seen: HashSet<IVec2> = HashSet::default();
+        let mut seen: PlaceSet<IVec2> = PlaceSet::default();
         let mut i = 0;
         while let Some(&c) = next.get(i).filter(|_| seen.len() < 4000) {
             i += 1;
@@ -376,7 +377,7 @@ impl Builder {
     }
 
     /// Whether a river comes back to where these columns are.
-    fn comes_back(&self, mut run: usize, origin: usize, filled: &HashSet<IVec2>) -> bool {
+    fn comes_back(&self, mut run: usize, origin: usize, filled: &PlaceSet<IVec2>) -> bool {
         loop {
             if self.model.runs[run].down == Some(origin) {
                 return true;
@@ -416,11 +417,11 @@ impl Builder {
             }
         }
         let id = self.model.ponds.len();
-        let mut came: HashMap<Space, Space> = HashMap::default();
+        let mut came: Places<Space, Space> = Places::default();
         came.insert(start, start);
         let mut next = BinaryHeap::from([Reverse((start.y, 0, 0, start.to_array()))]);
         let (mut level, mut count, mut past) = (start.y, 0, 0);
-        let (mut spaces, mut columns) = (Vec::new(), HashSet::default());
+        let (mut spaces, mut columns) = (Vec::new(), PlaceSet::default());
         let mut outlets: Vec<Space> = Vec::new();
         let mut merges = Vec::new();
         while let Some(Reverse((height, hops, _, s))) = next.pop() {
@@ -520,7 +521,7 @@ impl Builder {
     }
 
     /// Where water was on its way, but isn't now, it runs off.
-    fn drain(&mut self, old: HashSet<Space>) {
+    fn drain(&mut self, old: PlaceSet<Space>) {
         let mut left = old;
         left.retain(|s| !self.pond_of.contains_key(s));
         // But not what's always been there.
@@ -530,7 +531,7 @@ impl Builder {
             let chunk = chunks.entry(pos).or_insert_with(|| self.ground.land.chunk(pos));
             !chunk.column(s.x.rem_euclid(SIZE), s.z.rem_euclid(SIZE)).iter().any(|b| b.is_water())
         });
-        let mut down: HashMap<Space, i32> = HashMap::default();
+        let mut down: Places<Space, i32> = Places::default();
         let mut next = BinaryHeap::new();
         for &s in &left {
             for to in self.ground.beside(s).into_iter().filter(|to| !left.contains(to)) {
@@ -567,7 +568,7 @@ impl Builder {
             }
             pond.outs.iter_mut().for_each(|o| fix(&mut o.0));
             pond.outs.retain(|o| o.0 != To::Pond(i));
-            model.spaces.extend(&pond.spaces);
+            model.spaces.extend(pond.spaces.iter().copied());
             if pond.room >= POND {
                 model
                     .in_ponds
@@ -726,16 +727,16 @@ struct Todo {
 #[derive(Default)]
 pub(crate) struct Courses {
     /// Columns where land was changed by water.
-    pub altered: HashSet<IVec2>,
+    pub altered: PlaceSet<IVec2>,
     /// When that last was, if it hasn't been looked at since.
     since: Option<f64>,
     job: Option<Receiver<Model>>,
     model: Model,
     /// The time that rivers have caught up with.
     time: Option<f64>,
-    todo: HashMap<ChunkPos, HashMap<Space, Todo>>,
+    todo: HashMap<ChunkPos, Places<Space, Todo>>,
     /// Where water was still moving when the player left.
-    left: HashSet<Space>,
+    left: PlaceSet<Space>,
 }
 
 impl Courses {
@@ -829,7 +830,7 @@ impl Courses {
             if std::mem::replace(&mut pond.ran, runs) == runs {
                 continue;
             }
-            let spaces: HashSet<Space> = pond.spaces.iter().copied().collect();
+            let spaces: PlaceSet<Space> = pond.spaces.iter().copied().collect();
             for (_, share, path) in &pond.outs {
                 let half = 0.4 + 0.7 * (pond.goes() * share).sqrt();
                 let wide = half as i32;
@@ -892,7 +893,7 @@ impl World {
                     let same = old.named.get(&name(run.stretch.from, run.stretch.to));
                     run.was_dry = same.and_then(|&i| old.runs[i].was_dry);
                 }
-                let filled: HashMap<Space, &Pond> =
+                let filled: Places<Space, &Pond> =
                     old.ponds.iter().filter(|p| p.room >= POND).filter_map(|p| Some((*p.spaces.first()?, p))).collect();
                 for pond in &mut model.ponds {
                     let same = pond.spaces.first().and_then(|s| filled.get(s));

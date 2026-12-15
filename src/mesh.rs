@@ -8,6 +8,7 @@ use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::hash::{HashMap, HashSet};
 use taiga_sim::litter::{GRID, Litter};
+use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::shape::{self, CROSS, Hung, Part, Steps};
 use taiga_sim::water::FULL;
 use taiga_sim::{Block, Chunk, ChunkPos, World, wind};
@@ -65,11 +66,11 @@ pub struct Neighborhood {
     pos: ChunkPos,
     chunks: [Arc<Chunk>; 9],
     /// Layers of snow around what stands in it.
-    buried: HashMap<IVec3, u8>,
+    buried: Places<IVec3, u8>,
     /// How full the topmost blocks of water are, in sixteenths, unless it's as usual. Also right around it.
-    fills: HashMap<IVec3, u8>,
+    fills: Places<IVec3, u8>,
     /// Logs whose bark animals ate.
-    stripped: HashSet<IVec3>,
+    stripped: PlaceSet<IVec3>,
 }
 
 impl Neighborhood {
@@ -181,7 +182,7 @@ struct Padded {
     /// Where the trunk of a tree is in each column, as in `wind::trunk`.
     trunks: Vec<Option<(usize, usize)>>,
     /// These are as in `Neighborhood`, but relative to the chunk.
-    fills: HashMap<IVec3, u8>,
+    fills: Places<IVec3, u8>,
 }
 
 impl Padded {

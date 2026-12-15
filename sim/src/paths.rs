@@ -5,7 +5,7 @@ use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::block::Table;
 use crate::body::STEP;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
-use crate::hash::{HashMap, HashSet};
+use crate::places::{PlaceSet, Places};
 use crate::player::GRAVITY;
 use crate::{Block, Sim, World};
 use glam::{IVec3, Vec3};
@@ -203,12 +203,12 @@ pub(crate) fn center(p: IVec3) -> Vec3 {
 }
 
 /// Those cells, and some above and below.
-pub(crate) fn columns(cells: impl IntoIterator<Item = IVec3>, down: i32, up: i32) -> HashSet<IVec3> {
+pub(crate) fn columns(cells: impl IntoIterator<Item = IVec3>, down: i32, up: i32) -> PlaceSet<IVec3> {
     cells.into_iter().flat_map(|p| (-down..=up).map(move |y| p + IVec3::Y * y)).collect()
 }
 
 /// What's next to a cell, and a bit above and below.
-pub(crate) fn beside(p: IVec3) -> HashSet<IVec3> {
+pub(crate) fn beside(p: IVec3) -> PlaceSet<IVec3> {
     columns(AROUND.map(|side| p + side), 1, 1)
 }
 
@@ -219,7 +219,7 @@ struct Ground<'a> {
     /// The chunk that was looked at last, as the next cell is mostly in it too.
     last: Cell<Option<(ChunkPos, &'a Chunk)>>,
     /// What's known of `work`.
-    worked: RefCell<HashMap<IVec3, Option<u32>>>,
+    worked: RefCell<Places<IVec3, Option<u32>>>,
 }
 
 impl<'a> Ground<'a> {
@@ -425,7 +425,7 @@ pub(crate) struct Reach {
     /// Where it is.
     pos: Vec3,
     start: IVec3,
-    nodes: HashMap<IVec3, Node>,
+    nodes: Places<IVec3, Node>,
     /// Those that were looked at, the nearest first.
     seen: Vec<IVec3>,
     /// The goal that it gets to.
@@ -438,7 +438,7 @@ impl Reach {
         world: &World,
         gait: &Gait,
         (pos, width): (Vec3, f32),
-        goals: &HashSet<IVec3>,
+        goals: &PlaceSet<IVec3>,
         most: usize,
     ) -> Option<Self> {
         let ground = Ground::new(world, gait);
@@ -460,7 +460,7 @@ impl Reach {
             (10 * d.x.max(d.z) + 4 * d.x.min(d.z)) as u32
         };
         let height = ground.floor(start).unwrap_or(start.y as f32);
-        let mut reach = Self { pos, start, nodes: HashMap::default(), seen: Vec::new(), found: None };
+        let mut reach = Self { pos, start, nodes: Places::default(), seen: Vec::new(), found: None };
         reach.nodes.insert(start, Node { cost: 0, height, from: start, done: false });
         let mut queue = BinaryHeap::from([(Reverse(left(start)), start.to_array())]);
         while let Some((_, cell)) = queue.pop() {
@@ -497,7 +497,7 @@ impl Reach {
     }
 
     /// The cell that's closest to any of the goals, if that's closer than this.
-    fn closest(&self, goals: &HashSet<IVec3>) -> Option<IVec3> {
+    fn closest(&self, goals: &PlaceSet<IVec3>) -> Option<IVec3> {
         let far = |p: IVec3| goals.iter().map(|g| (*g - p).as_vec3().length()).fold(f32::INFINITY, f32::min);
         self.best(|p, way| -far(p) - 0.01 * way).filter(|p| far(*p) < far(self.start) - 1.0)
     }
@@ -536,7 +536,7 @@ impl Reach {
 
 impl Ground<'_> {
     /// Every cell that it gets to from another in a step, how high it is there, and what that costs.
-    fn steps(&self, from: IVec3, height: f32, goals: &HashSet<IVec3>, mut go: impl FnMut(IVec3, f32, u32)) {
+    fn steps(&self, from: IVec3, height: f32, goals: &PlaceSet<IVec3>, mut go: impl FnMut(IVec3, f32, u32)) {
         if self.gait.flies {
             let sides = || -1..=1;
             for d in sides().flat_map(|x| sides().flat_map(move |y| sides().map(move |z| IVec3::new(x, y, z)))) {
@@ -702,7 +702,7 @@ impl Animal {
         if self.is_in_the_air() {
             return;
         }
-        let reach = Reach::look(world, gait, (self.pos, self.size().0), &HashSet::default(), AROUND_IT);
+        let reach = Reach::look(world, gait, (self.pos, self.size().0), &PlaceSet::default(), AROUND_IT);
         self.route = reach.and_then(|r| Some(r.route(world, gait, aim, r.best(score)?, until)));
     }
 
@@ -714,7 +714,7 @@ impl Animal {
         }
         let gait = Gait { flies: true, ..Gait::default() };
         let goal = to.floor().as_ivec3();
-        let reach = Reach::look(world, &gait, (from, size.0), &HashSet::from_iter([goal]), MOST)?;
+        let reach = Reach::look(world, &gait, (from, size.0), &PlaceSet::from_iter([goal]), MOST)?;
         let mut ways: Vec<_> = reach.cells(reach.found?).into_iter().map(|p| p.as_vec3() + 0.5).collect();
         if !world.is_open(*ways.last()?, to, size) {
             return None;
@@ -733,7 +733,7 @@ impl Animal {
     }
 
     /// Whether it gets to one of these cells, as far as it can tell from here.
-    pub(crate) fn could_reach(&self, world: &World, goals: &HashSet<IVec3>) -> bool {
+    pub(crate) fn could_reach(&self, world: &World, goals: &PlaceSet<IVec3>) -> bool {
         let reach = Reach::look(world, &self.gait(), (self.pos, self.size().0), goals, MOST);
         reach.is_some_and(|r| r.found.is_some() || r.seen.len() >= MOST)
     }
@@ -758,7 +758,7 @@ pub(crate) fn to_warmth(
     to: Vec3,
 ) -> Result<Option<Route>, ()> {
     let gait = Gait { tall, leaps: climbs, leaps_out: climbs, wet: Some(30), ..Gait::default() };
-    let goals = HashSet::from_iter([world.cell_under(to)]);
+    let goals = PlaceSet::from_iter([world.cell_under(to)]);
     let reach = Reach::look(world, &gait, at, &goals, MOST).ok_or(())?;
     let end = reach.found.or_else(|| reach.closest(&goals));
     Ok(end.map(|end| reach.route(world, &gait, Aim::Warmth, end, u32::MAX)))
@@ -783,7 +783,7 @@ impl Sim {
         animal: &mut Animal,
         aim: Aim,
         (through, closer): (Through, bool),
-        goals: impl FnOnce() -> HashSet<IVec3>,
+        goals: impl FnOnce() -> PlaceSet<IVec3>,
     ) -> Option<bool> {
         let quick = matches!(aim, Aim::Prey | Aim::Player | Aim::Foe);
         // Not all at once.

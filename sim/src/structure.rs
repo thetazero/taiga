@@ -10,8 +10,8 @@ use crate::block::Table;
 use crate::body::Body;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::food::Batch;
-use crate::hash::HashMap;
 use crate::item::Item;
+use crate::places::Places;
 use crate::player::{self, GRAVITY};
 use crate::players::chunks_from;
 use crate::slides::STICKS;
@@ -517,9 +517,9 @@ impl<'a> Frame<'a> {
 
     /// The stress of each block in the chunk that's under any. What hangs is at least as bad off as what it rests on,
     /// because it's what falls if that gives way.
-    fn stresses(&self) -> HashMap<IVec3, f32> {
+    fn stresses(&self) -> Places<IVec3, f32> {
         let here = |p: IVec3| ChunkPos::of_block(p.x, p.z) == self.pos;
-        let mut out: HashMap<IVec3, f32> = self.upright.iter().copied().filter(|(p, _)| here(*p)).collect();
+        let mut out: Places<IVec3, f32> = self.upright.iter().copied().filter(|(p, _)| here(*p)).collect();
         let rests_on = self.rests_on();
         for (run, &most) in self.runs.iter().zip(&rests_on).filter(|(run, _)| !run.grounded && here(run.cell(0))) {
             // With the snow on it.
@@ -581,7 +581,7 @@ impl World {
 
     /// How close blocks in a chunk are to falling: how much of what they, or those they rest on, could carry they do.
     /// From 1 on, they're about to.
-    pub fn stresses(&self, pos: ChunkPos) -> HashMap<IVec3, f32> {
+    pub fn stresses(&self, pos: ChunkPos) -> Places<IVec3, f32> {
         Frame::new(self, pos).stresses()
     }
 
@@ -745,7 +745,7 @@ impl Sim {
     fn weigh_stored(&mut self) {
         let stored = self.crates.iter().map(|(&p, s)| (p, s.weight()));
         let chests = self.chests.iter().map(|(&p, c)| (p, c.items.weight()));
-        let stored: HashMap<_, _> = stored.chain(chests).collect();
+        let stored: Places<_, _> = stored.chain(chests).collect();
         let before = std::mem::replace(&mut self.world.stored, stored);
         let stored = &self.world.stored;
         let changed = before.keys().chain(stored.keys()).filter(|p| before.get(p) != stored.get(p));

@@ -19,6 +19,7 @@ use crate::lodges::Den;
 use crate::metal::Tool;
 use crate::noise::hash01;
 use crate::paths::{self, AIMS, Aim, FEARS_FIRE, Route, Through, chew_time};
+use crate::places::{PlaceSet, Places};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
 use crate::salmon;
@@ -931,7 +932,7 @@ pub struct Animals {
     /// How many cells were looked at for ways in this tick.
     pub(crate) looks: Cell<usize>,
     /// How far through blocks bears are, 0 to 1.
-    chewed: HashMap<IVec3, f32>,
+    chewed: Places<IVec3, f32>,
 }
 
 impl Animals {
@@ -950,7 +951,7 @@ impl Animals {
             warnings: Vec::new(),
             until_comes: 0,
             looks: Cell::default(),
-            chewed: HashMap::default(),
+            chewed: Places::default(),
         }
     }
 
@@ -1373,7 +1374,7 @@ impl Sim {
     }
 
     /// The food around a rat.
-    fn stores_near(&self, rat: Vec3) -> HashSet<IVec3> {
+    fn stores_near(&self, rat: Vec3) -> PlaceSet<IVec3> {
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
         let chests = self.chests.iter().filter(|(_, c)| c.food().is_some()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
@@ -1538,7 +1539,7 @@ impl Sim {
         if foe.is_none() && (at - animal.pos).with_y(0.0).length() < LOOKED {
             animal.foe = None;
         }
-        let goal = || HashSet::from_iter([self.world.cell_under(at)]);
+        let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
         let gets_there = self.finds_way(animal, Aim::Foe, (Through::Nothing, true), goal);
         if let Some(foe) = foe {
             self.speak(animal, foe.seen_at.distance(animal.pos));
@@ -1700,7 +1701,7 @@ impl Sim {
         let direction = to.normalize_or_zero();
         let around = Vec3::new(-direction.z, 0.0, direction.x);
         let around = if wolf.heading.sin() > 0.0 { around } else { -around };
-        let goal = || HashSet::from_iter([self.world.cell_under(player)]);
+        let goal = || PlaceSet::from_iter([self.world.cell_under(player)]);
         let through = if wolf.kind.species().breaks_in { Through::Chewing } else { Through::Nothing };
         let gets_there = self.finds_way(wolf, Aim::Player, (through, true), goal);
         let mut wanted = match wolf.next_to(Aim::Player) {

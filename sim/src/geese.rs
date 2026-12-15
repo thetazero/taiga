@@ -4,9 +4,9 @@
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::climate::{YEAR, latitude};
 use crate::ecology::Roamer;
-use crate::hash::HashSet;
 use crate::noise::place_hash01;
 use crate::paths::{Aim, Through};
+use crate::places::PlaceSet;
 use crate::senses::Creature;
 use crate::{DAY, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -207,7 +207,7 @@ impl World {
 impl Sim {
     /// Whether a goose gets to another.
     fn joins(&self, goose: &mut Animal, other: Vec3) -> bool {
-        let goal = || HashSet::from_iter([self.world.cell_under(other)]);
+        let goal = || PlaceSet::from_iter([self.world.cell_under(other)]);
         self.finds_way(goose, Aim::Flock, (Through::Nothing, true), goal) == Some(true)
     }
 

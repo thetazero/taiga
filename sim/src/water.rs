@@ -13,7 +13,8 @@
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::generate::WATER_LEVEL;
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashSet;
+use crate::places::Places;
 use crate::rivers::{Run, Tier};
 use crate::{Block, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
@@ -172,7 +173,7 @@ pub(crate) struct Flow {
     links: Vec<Link>,
     unused_pools: Vec<u32>,
     unused_links: Vec<u32>,
-    columns: HashMap<IVec2, Vec<u32>>,
+    columns: Places<IVec2, Vec<u32>>,
     pub(crate) near: HashSet<ChunkPos>,
     /// The chunks that the players are in.
     centers: Vec<ChunkPos>,
@@ -502,7 +503,7 @@ impl World {
     }
 
     /// How full the topmost cells of water are in a chunk and right around it, in sixteenths, unless that's as usual.
-    pub fn fills_around(&self, pos: ChunkPos) -> HashMap<IVec3, u8> {
+    pub fn fills_around(&self, pos: ChunkPos) -> Places<IVec3, u8> {
         let near = |v: i32, chunk: i32| (chunk * SIZE - 1..=(chunk + 1) * SIZE).contains(&v);
         let chunks = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
         let fills = chunks.filter_map(|pos| self.fills.get(&pos)).flatten();

@@ -2,10 +2,11 @@
 
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
-use crate::ecology::{AREA, TREE_REGROWS};
+use crate::ecology::{AreaPos, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::noise::place_hash01;
+use crate::places::{PlaceSet, Places};
 use crate::{Block, DAY, Land, World, grass};
 use glam::{IVec3, Vec3};
 
@@ -97,16 +98,16 @@ struct Growth {
 #[derive(Default)]
 pub(crate) struct Forage {
     /// How much of each of `Plant::ALL`, and of the trees, has been eaten, 0 to 1, by area.
-    pub shares: HashMap<(i32, i32), ([f32; 3], f32)>,
+    pub shares: HashMap<AreaPos, ([f32; 3], f32)>,
     /// What grows in the chunks that are loaded.
     plants: HashMap<ChunkPos, Vec<Growth>>,
     trees: HashMap<ChunkPos, Vec<Growth>>,
     /// Plants that are missing because they were eaten. Kept like `World::buried`.
-    pub taken: ByChunk<HashSet<IVec3>>,
+    pub taken: ByChunk<PlaceSet<IVec3>>,
     /// Trees without bark.
-    pub(crate) stripped: HashMap<ChunkPos, HashSet<IVec3>>,
+    pub(crate) stripped: HashMap<ChunkPos, PlaceSet<IVec3>>,
     /// What was seen being eaten: whether it's a tree, and `World::grass_age_at` there then.
-    pub bitten: HashMap<IVec3, (bool, f64)>,
+    pub bitten: Places<IVec3, (bool, f64)>,
     /// What of that isn't loaded anymore, which is a tree if it isn't a plant. It's to be counted among the rest.
     pub left_behind: Vec<(IVec3, Option<Plant>)>,
     /// Chunks that are yet to be brought up to date.
@@ -115,8 +116,7 @@ pub(crate) struct Forage {
 
 impl Forage {
     fn share(&self, p: IVec3) -> ([f32; 3], f32) {
-        let area = (p.x.div_euclid(AREA as i32), p.z.div_euclid(AREA as i32));
-        self.shares.get(&area).copied().unwrap_or_default()
+        self.shares.get(&AreaPos::of_block(p.x, p.z)).copied().unwrap_or_default()
     }
 
     /// Whether something should be eaten.
@@ -190,7 +190,7 @@ impl World {
         }
         // To be looked up while the rest is changed.
         let before = self.forage.taken.remove(&pos).unwrap_or_default();
-        let mut taken = HashSet::default();
+        let mut taken = PlaceSet::default();
         for growth in &plants {
             let Growth { p, block, .. } = *growth;
             // As in worlds from when what was picked didn't grow back.
@@ -271,7 +271,7 @@ impl World {
     }
 
     /// Blocks in a chunk whose bark was eaten.
-    pub fn stripped_in(&self, pos: ChunkPos) -> HashSet<IVec3> {
+    pub fn stripped_in(&self, pos: ChunkPos) -> PlaceSet<IVec3> {
         self.forage.stripped.get(&pos).into_iter().flatten().flat_map(|&p| [p, p + IVec3::Y]).collect()
     }
 
@@ -457,7 +457,7 @@ mod tests {
     }
 
     fn eat_everywhere(world: &mut World, plants: f32, trees: f32) {
-        let areas = (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z)));
+        let areas = (-9..=9).flat_map(|x| (-9..=9).map(move |z| AreaPos::new(x, z)));
         world.forage.shares = areas.map(|area| (area, ([plants; 3], trees))).collect();
     }
 

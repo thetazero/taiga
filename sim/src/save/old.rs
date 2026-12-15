@@ -7,7 +7,7 @@ use crate::burrows::Burrow;
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::SIZE;
 use crate::drops::Drop;
-use crate::ecology::{Eaten, Roamer};
+use crate::ecology::{AreaPos, Eaten, Roamer};
 use crate::food::{Batch, Hung, Stored};
 use crate::generate::Species;
 use crate::ice::{Melting, Water};
@@ -148,11 +148,11 @@ impl Sim {
             "area" => {
                 let [x, z, greens, trees, snow, water, _, berries, tidbits] = numbers(rest)?[..] else { return None };
                 let eaten = Eaten { greens, berries, trees, water, tidbits };
-                self.animals.ecology.add_area((x as i32, z as i32), snow, eaten);
+                self.animals.ecology.add_area(AreaPos::new(x as i32, z as i32), snow, eaten);
             }
             "moss" => {
                 let [x, z, eaten] = numbers(rest)?[..] else { return None };
-                self.animals.ecology.add_moss((x as i32, z as i32), eaten);
+                self.animals.ecology.add_moss(AreaPos::new(x as i32, z as i32), eaten);
             }
             "lodge" => {
                 let [x, y, z, out_x, out_z, pile] = numbers(rest)?[..] else { return None };

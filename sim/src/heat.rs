@@ -19,8 +19,10 @@ use crate::block::Table;
 use crate::chunk::{HEIGHT, SIZE};
 use crate::hands::{Step, march};
 use crate::hash::{HashMap, HashSet};
+use crate::places::{PlaceSet, Places};
 use crate::snow::DEEPEST;
 use crate::sun::{self, feels_like};
+use crate::torus::wrap_cell;
 use crate::world::Lookup;
 use crate::{BODY, Block, ChunkPos, Sim, Weather, World};
 use glam::{IVec3, Vec3};
@@ -179,8 +181,13 @@ struct Section {
 
 const CELLS: usize = (SIZE * SIZE * SIZE) as usize;
 
+/// It's the one in the middle of the world, from wherever that's seen.
 fn section_of(p: IVec3) -> IVec3 {
-    p.div_euclid(IVec3::splat(SIZE))
+    in_the_middle(p.div_euclid(IVec3::splat(SIZE)))
+}
+
+fn in_the_middle(section: IVec3) -> IVec3 {
+    IVec3::new(wrap_cell(section.x, SIZE), section.y, wrap_cell(section.z, SIZE))
 }
 
 fn index(p: IVec3) -> usize {
@@ -197,6 +204,7 @@ fn cells(from: i32, to: i32) -> impl Iterator<Item = IVec3> {
 /// The heat of blocks, wherever it's simulated.
 #[derive(Default)]
 struct Blocks {
+    /// By where they are in the middle of the world, counted in sections.
     sections: HashMap<IVec3, Section>,
 }
 
@@ -254,7 +262,7 @@ impl Blocks {
 
     /// Pass heat between rooms and the blocks around them, and from block to block. `caught` is what blocks get from flames and
     /// from the sun, per second.
-    fn sweep(&mut self, world: &World, rooms: &mut [Room], caught: &[&HashMap<IVec3, f32>], weather: &Weather) {
+    fn sweep(&mut self, world: &World, rooms: &mut [Room], caught: &[&Places<IVec3, f32>], weather: &Weather) {
         for room in rooms.iter_mut() {
             room.sweep(world, self, weather);
         }
@@ -278,7 +286,7 @@ impl Blocks {
         &self,
         world: &World,
         rooms: &[Room],
-        caught: &[&HashMap<IVec3, f32>],
+        caught: &[&Places<IVec3, f32>],
         weather: &Weather,
         s: IVec3,
     ) -> Vec<u32> {
@@ -375,7 +383,7 @@ impl Blocks {
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Room {
-    pub cells: HashSet<IVec3>,
+    pub cells: PlaceSet<IVec3>,
     /// Where it's open to the outdoors: cells of it, and a side of each that is.
     pub holes: Vec<(IVec3, IVec3)>,
     /// Those with flames.
@@ -385,13 +393,13 @@ pub struct Room {
     pub temperature: f32,
     /// How much smoke is in it, in blocks of air, and the cells where that is, or will be.
     smoke: f32,
-    smoky: HashSet<IVec3>,
+    smoky: PlaceSet<IVec3>,
 }
 
 impl Room {
     /// How smoke from a fire in it spreads, until it gets out.
     fn spread(&self, fire: IVec3) -> Spread {
-        let outside: HashSet<_> = self.holes.iter().map(|&(p, side)| p + side).collect();
+        let outside: PlaceSet<_> = self.holes.iter().map(|&(p, side)| p + side).collect();
         spread(fire, |p| self.cells.contains(&p) || outside.contains(&p), |p| outside.contains(&p), usize::MAX)
     }
 
@@ -492,14 +500,14 @@ fn has_walls(blocks: &Lookup, p: IVec3) -> bool {
 }
 
 /// The room around a block of air, or else cells there that aren't in one. Its temperature isn't known yet.
-fn survey(world: &World, start: IVec3) -> Result<Room, HashSet<IVec3>> {
+fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3>> {
     let blocks = &Lookup::new(world, start);
     if !has_walls(blocks, start) {
-        return Err(HashSet::from_iter([start]));
+        return Err(PlaceSet::from_iter([start]));
     }
-    let mut room = Room { cells: HashSet::from_iter([start]), ..Default::default() };
+    let mut room = Room { cells: PlaceSet::from_iter([start]), ..Default::default() };
     let mut queue = VecDeque::from([start]);
-    let mut outdoors = HashSet::default();
+    let mut outdoors = PlaceSet::default();
     let (mut walls, mut open) = (0, 0);
     while let Some(p) = queue.pop_front() {
         let Some(here) = blocks.at(p) else { return Err(room.cells) };
@@ -538,7 +546,7 @@ fn survey(world: &World, start: IVec3) -> Result<Room, HashSet<IVec3>> {
 }
 
 /// The chunks that decided what `survey` found, if they were these cells, and their stamps. None if they're many.
-fn looked_at(world: &World, cells: &HashSet<IVec3>) -> Option<Stamps> {
+fn looked_at(world: &World, cells: &PlaceSet<IVec3>) -> Option<Stamps> {
     // It looks at what's beside them, or past a slab there, and at the walls around that.
     let reach = IVec3::splat(2 + WALL_REACH);
     let first = cells.iter().copied().reduce(IVec3::min)? - reach;
@@ -555,8 +563,8 @@ type Stamps = Vec<(ChunkPos, Option<u64>)>;
 /// same places for long.
 #[derive(Default)]
 struct NoRooms {
-    last: HashMap<IVec3, Stamps>,
-    now: HashMap<IVec3, Stamps>,
+    last: Places<IVec3, Stamps>,
+    now: Places<IVec3, Stamps>,
 }
 
 impl NoRooms {
@@ -591,7 +599,7 @@ pub struct Spread {
     /// In that order.
     cells: Vec<IVec3>,
     /// Where it came from, to each.
-    from: HashMap<IVec3, IVec3>,
+    from: Places<IVec3, IVec3>,
     /// Where it got out, if it did. That's the last one.
     pub out: Option<IVec3>,
 }
@@ -599,7 +607,7 @@ pub struct Spread {
 /// Smoke spreads like water, upside down: up if it can, or else along what's over it to the nearest place where it
 /// can go up, and down only once there's nowhere else left.
 pub fn spread(start: IVec3, is_free: impl Fn(IVec3) -> bool, is_out: impl Fn(IVec3) -> bool, most: usize) -> Spread {
-    let mut spread = Spread { cells: Vec::new(), from: HashMap::default(), out: None };
+    let mut spread = Spread { cells: Vec::new(), from: Places::default(), out: None };
     spread.from.insert(start, start);
     // By height, and then those found first.
     let mut queue = BTreeMap::from([((-start.y, 0), start)]);
@@ -650,9 +658,9 @@ impl Spread {
 }
 
 /// Air behind the walls of rooms: the gap in a double wall, the room next door, or just outdoors.
-fn behind_walls(world: &World, rooms: &[Room]) -> HashSet<IVec3> {
+fn behind_walls(world: &World, rooms: &[Room]) -> PlaceSet<IVec3> {
     let is_air = |p| world.at(p).is_some_and(lets_air_by);
-    let mut found = HashSet::default();
+    let mut found = PlaceSet::default();
     for room in rooms {
         for &p in &room.cells {
             for side in SIDES.into_iter().filter(|&side| !is_air(p + side)) {
@@ -820,7 +828,7 @@ pub struct Heat {
     hits: Hits,
     sweeps: u32,
     /// The heat that blocks, ice and snow got from that, per second.
-    caught: HashMap<IVec3, f32>,
+    caught: Places<IVec3, f32>,
     /// What the sun's rays hit in the last few sweeps, on average, where blocks are simulated. What that does to water, ice
     /// and snow isn't up to this.
     sunlit: Hits,
@@ -842,7 +850,7 @@ impl Default for Heat {
             flames: Vec::new(),
             hits: HashMap::default(),
             sweeps: 0,
-            caught: HashMap::default(),
+            caught: Places::default(),
             sunlit: HashMap::default(),
             sheltered: Vec::new(),
             unswept: 0.0,
@@ -954,7 +962,7 @@ impl Heat {
 
     /// Let flames radiate. Returns what's left of that for the air, by cell: blocks that keep heat in better get hotter on
     /// their face, and so pass more of it on to the air in front.
-    fn shine(&mut self, world: &World) -> HashMap<IVec3, f32> {
+    fn shine(&mut self, world: &World) -> Places<IVec3, f32> {
         fade(&mut self.hits);
         // At first there's nothing to average, as after loading, so make up for the sweeps before: rooms would cool down.
         let sweeps = if self.sweeps == 0 { AVERAGED as u32 } else { 1 };
@@ -965,7 +973,7 @@ impl Heat {
             }
         }
         self.caught.clear();
-        let mut airs = HashMap::default();
+        let mut airs = Places::default();
         for (&(p, front, snow), &heat) in &self.hits {
             let into = goes_into(world, p, snow);
             *self.caught.entry(p).or_default() += heat * into;
@@ -976,7 +984,7 @@ impl Heat {
 
     /// Let the sun shine on what's simulated. Returns the heat that each block gets, per second, and that the air gets, by
     /// cell, as in `shine`.
-    fn shine_sun(&mut self, world: &World, weather: &Weather) -> [HashMap<IVec3, f32>; 2] {
+    fn shine_sun(&mut self, world: &World, weather: &Weather) -> [Places<IVec3, f32>; 2] {
         fade(&mut self.sunlit);
         let sun = weather.sun();
         let beam = sun::beam(sun);
@@ -995,7 +1003,7 @@ impl Heat {
                 *self.sunlit.entry((hit.pos, hit.front, false)).or_default() += heat * left * sunshine * takes;
             }
         }
-        let [mut blocks, mut airs] = [HashMap::default(), HashMap::default()];
+        let [mut blocks, mut airs] = [Places::default(), Places::default()];
         for (&(p, front, snow), &heat) in &self.sunlit {
             let into = goes_into(world, p, snow);
             *blocks.entry(p).or_default() += heat * into;
@@ -1081,7 +1089,7 @@ impl Heat {
         if self.unswept >= SWEEP {
             self.sheltered = grows.filter(|&p| world.at(p).is_some() && is_indoors(world, p)).collect();
         }
-        let mut open = HashSet::default();
+        let mut open = PlaceSet::default();
         self.sheltered.retain(|&p| {
             if rooms.iter().any(|r| r.cells.contains(&p)) {
                 return true;
@@ -1101,7 +1109,7 @@ impl Heat {
         self.main_rooms = rooms.len();
         if self.unswept >= SWEEP {
             self.behind.clear();
-            let mut not_rooms = HashSet::default();
+            let mut not_rooms = PlaceSet::default();
             for start in behind_walls(world, &rooms) {
                 if not_rooms.contains(&start) || rooms.iter().any(|r| r.cells.contains(&start)) {
                     continue;
@@ -1189,9 +1197,10 @@ impl Heat {
     /// How warm what's in each cell of a cube of `SIZE` is, along x, then y, then z. `None` is air that isn't in a room.
     pub fn seen(&self, world: &World, weather: &Weather, s: IVec3) -> Option<Vec<Option<f32>>> {
         let chunk = world.chunk(ChunkPos::new(s.x, s.z)).filter(|_| (0..HEIGHT / SIZE).contains(&s.y))?;
+        let s = in_the_middle(s);
         let origin = s * SIZE;
         let in_here = |p: &IVec3| section_of(*p) == s;
-        let mut indoors = HashMap::default();
+        let mut indoors = Places::default();
         for room in self.rooms.iter() {
             indoors.extend(room.cells.iter().copied().filter(in_here).map(|p| (p, room.temperature)));
         }
@@ -1204,17 +1213,6 @@ impl Heat {
         };
         // `cells` goes along y, then z, then x.
         Some(cells(0, SIZE).map(|c| see(IVec3::new(c.y, c.z, c.x))).collect())
-    }
-
-    /// Move what's known of sections elsewhere.
-    pub(crate) fn turn(&mut self, to: impl Fn(IVec3) -> IVec3) {
-        let sections = std::mem::take(&mut self.blocks.sections);
-        self.blocks.sections = sections.into_iter().map(|(s, section)| (to(s), section)).collect();
-        // The next sweep makes up for these.
-        self.hits.clear();
-        self.sunlit.clear();
-        self.sheltered.clear();
-        self.sweeps = 0;
     }
 
     /// Every simulated section, and the temperatures in it, for saving.
@@ -1251,7 +1249,7 @@ impl Heat {
     pub(crate) fn restore(&mut self, s: IVec3, temperatures: Vec<u32>) -> bool {
         let fits = temperatures.len() == CELLS && (0..HEIGHT / SIZE).contains(&s.y);
         if fits {
-            self.blocks.sections.insert(s, Section { temperatures, unused: 0 });
+            self.blocks.sections.insert(in_the_middle(s), Section { temperatures, unused: 0 });
         }
         fits
     }
@@ -1405,7 +1403,7 @@ mod tests {
         }
         let mut heat = Heat::default();
         heat.blocks.cover(&world, &[], &[p + IVec3::Y * 10], weather);
-        let mut all = [HashMap::default(), HashMap::default()];
+        let mut all = [Places::default(), Places::default()];
         for _ in 0..200 {
             heat.sweeps += 1;
             all = heat.shine_sun(&world, weather);

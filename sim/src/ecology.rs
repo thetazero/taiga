@@ -18,6 +18,7 @@ use crate::raptors;
 use crate::salmon;
 use crate::snow::{Past, settled};
 use crate::species::Food;
+use crate::torus::wrap_cell;
 use crate::young::Life;
 use crate::{Block, DAY, Land, Weather};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -251,14 +252,44 @@ impl Roamer {
     }
 }
 
-type AreaPos = (i32, i32);
-
-fn area_of(p: Vec2) -> AreaPos {
-    ((p.x / AREA).floor() as i32, (p.y / AREA).floor() as i32)
+/// Where an area is, counted in those from the start. However it's come by, it's the one in the middle of the world: see
+/// `torus`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(crate) struct AreaPos {
+    x: i32,
+    z: i32,
 }
 
-fn around((x, z): AreaPos, by: i32) -> impl Iterator<Item = AreaPos> {
-    (-by..=by).flat_map(move |dx| (-by..=by).map(move |dz| (x + dx, z + dz)))
+impl AreaPos {
+    pub fn new(x: i32, z: i32) -> Self {
+        let wrap = |v| wrap_cell(v, AREA as i32);
+        Self { x: wrap(x), z: wrap(z) }
+    }
+
+    pub fn of_block(x: i32, z: i32) -> Self {
+        Self::new(x.div_euclid(AREA as i32), z.div_euclid(AREA as i32))
+    }
+
+    pub fn saved(self) -> (i32, i32) {
+        (self.x, self.z)
+    }
+
+    fn beside(self, x: i32, z: i32) -> Self {
+        Self::new(self.x + x, self.z + z)
+    }
+
+    /// Somewhere in it, from 0 to 1 along x and z.
+    fn at(self, share: Vec2) -> Vec2 {
+        (Vec2::new(self.x as f32, self.z as f32) + share) * AREA
+    }
+}
+
+fn area_of(p: Vec2) -> AreaPos {
+    AreaPos::new((p.x / AREA).floor() as i32, (p.y / AREA).floor() as i32)
+}
+
+fn around(pos: AreaPos, by: i32) -> impl Iterator<Item = AreaPos> {
+    (-by..=by).flat_map(move |dx| (-by..=by).map(move |dz| pos.beside(dx, dz)))
 }
 
 /// How many of something grow in an area, and how many of those have been eaten.
@@ -313,8 +344,8 @@ pub(crate) struct Area {
 }
 
 impl Area {
-    fn new(land: &Land, (x, z): AreaPos) -> Self {
-        let (x, z) = (x * AREA as i32, z * AREA as i32);
+    fn new(land: &Land, pos: AreaPos) -> Self {
+        let (x, z) = (pos.x * AREA as i32, pos.z * AREA as i32);
         // Looking at some is enough to tell how many there are.
         let some = |every: i32| {
             let along = move || (0..AREA as i32 / every).map(move |i| i * every + every / 2);
@@ -612,29 +643,6 @@ impl Ecology {
         self.areas.insert(pos, area);
     }
 
-    /// Move everything to where it's the closest to the player: see `torus`.
-    pub(crate) fn turn(
-        &mut self,
-        point: impl Fn(Vec2) -> Vec2,
-        cell: impl Fn(IVec3) -> IVec3,
-        area: impl Fn(AreaPos) -> AreaPos,
-    ) {
-        self.roamers.iter_mut().for_each(|r| r.pos = point(r.pos));
-        self.arriving.iter_mut().for_each(|p| *p = point(*p));
-        for nest in &mut self.nests {
-            nest.pos = point(nest.pos);
-            nest.place = nest.place.map(&cell);
-        }
-        self.old_nests.iter_mut().for_each(|p| *p = cell(*p));
-        self.new = std::mem::take(&mut self.new).into_iter().map(&area).collect();
-        self.forget_scouted();
-        for (pos, mut a) in std::mem::take(&mut self.areas) {
-            let to = area(pos);
-            a.middle += Vec3::new((to.0 - pos.0) as f32, 0.0, (to.1 - pos.1) as f32) * AREA;
-            self.areas.insert(to, a);
-        }
-    }
-
     /// For loading: how much moss in an area was eaten.
     pub(crate) fn add_moss(&mut self, pos: AreaPos, eaten: f32) {
         if let Some(area) = self.areas.get_mut(&pos) {
@@ -696,9 +704,10 @@ impl Ecology {
     }
 
     /// Areas around one that have no animals yet.
-    fn unknown(&self, (x, z): AreaPos) -> impl Iterator<Item = AreaPos> {
+    fn unknown(&self, pos: AreaPos) -> impl Iterator<Item = AreaPos> {
         let within = (-KNOWN..=KNOWN).flat_map(|dx| (-KNOWN..=KNOWN).map(move |dz| (dx, dz)));
-        let within = within.filter(|(dx, dz)| dx * dx + dz * dz <= KNOWN * KNOWN).map(move |(dx, dz)| (x + dx, z + dz));
+        let within =
+            within.filter(|(dx, dz)| dx * dx + dz * dz <= KNOWN * KNOWN).map(move |(dx, dz)| pos.beside(dx, dz));
         within.filter(|pos| !self.areas.contains_key(pos))
     }
 
@@ -725,12 +734,6 @@ impl Ecology {
         }
     }
 
-    fn forget_scouted(&mut self) {
-        self.scouted.clear();
-        self.scouted_from.clear();
-        self.scout = None;
-    }
-
     /// Give land around the players its animals, if it's new.
     fn discover(&mut self, players: &Crowd, time: f64) {
         let mut scouted = std::mem::take(&mut self.scouted);
@@ -752,7 +755,7 @@ impl Ecology {
         self.new.extend(&new);
         if salmon::run_at(time) {
             let is_new: HashSet<_> = new.iter().copied().collect();
-            let middles = new.iter().map(|&(x, z)| (Vec2::new(x as f32, z as f32) + 0.5) * AREA);
+            let middles = new.iter().map(|pos| pos.at(Vec2::splat(0.5)));
             let there = |p: Vec2| is_new.contains(&area_of(p));
             let found = salmon::already_in(&self.land, middles, there, &mut self.random);
             self.add_to_rivers(found, time);
@@ -864,8 +867,8 @@ impl Ecology {
     }
 
     /// Somewhere in an area. For those that need water, it's there if that's found.
-    fn somewhere(&mut self, kind: Kind, (x, z): AreaPos) -> Vec2 {
-        let mut place = || (Vec2::new(x as f32, z as f32) + Vec2::new(self.random.next(), self.random.next())) * AREA;
+    fn somewhere(&mut self, kind: Kind, area: AreaPos) -> Vec2 {
+        let mut place = || area.at(Vec2::new(self.random.next(), self.random.next()));
         let first = place();
         if !kind.needs_water() {
             return first;
@@ -1348,9 +1351,9 @@ impl Ecology {
     fn immigrate(&mut self, time: f64) {
         let (counts, _, food) = usual(time);
         let mut coming = Vec::new();
-        for (&(x, z), area) in &self.areas {
+        for (pos, area) in &self.areas {
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                if self.areas.contains_key(&(x + dx, z + dz)) {
+                if self.areas.contains_key(&pos.beside(dx, dz)) {
                     continue;
                 }
                 for (kind, count) in Kind::ALL.into_iter().zip(counts) {

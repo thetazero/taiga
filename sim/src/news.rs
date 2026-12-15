@@ -12,6 +12,7 @@ use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Here, Rooms};
 use crate::land::{LandNews, LandTold};
+use crate::places::{PlaceSet, Places};
 use crate::players::{Look, PlayerId, chunks_from};
 use crate::structure::{Creak, FallingBlock};
 use crate::water::{Flowing, Surface};
@@ -113,10 +114,10 @@ same! {
     since_hurt: f32,
     inventory: Inventory,
     hands: Hands,
-    fires: HashMap<IVec3, f32>,
-    blown: HashMap<IVec3, f32>,
-    torches: HashMap<IVec3, torches::Placed>,
-    crates: HashMap<IVec3, food::Stored>,
+    fires: Places<IVec3, f32>,
+    blown: Places<IVec3, f32>,
+    torches: Places<IVec3, torches::Placed>,
+    crates: Places<IVec3, food::Stored>,
     open_chest: Option<IVec3>,
     sleds: Vec<Sled>,
     walkers: Vec<Walker>,
@@ -193,7 +194,6 @@ const _: fn(Sim) = |sim| {
         stride: _,
         bed: _,
         treading: _,
-        window: _,
         ticks: _,
     } = sim;
 };
@@ -205,9 +205,9 @@ pub(crate) struct ChunkNews {
     blocks: Arc<Chunk>,
     /// Whether it has the snow it should have.
     snowed: bool,
-    buried: Option<Arc<HashMap<IVec3, u8>>>,
-    fills: Option<Arc<HashMap<IVec3, u8>>>,
-    stripped: HashSet<IVec3>,
+    buried: Option<Arc<Places<IVec3, u8>>>,
+    fills: Option<Arc<Places<IVec3, u8>>>,
+    stripped: PlaceSet<IVec3>,
 }
 
 impl World {
@@ -276,7 +276,7 @@ pub enum Question {
 pub enum Answer {
     Warmth(IVec3, Option<Vec<Option<f32>>>),
     Temperature(f32),
-    Stress(ChunkPos, HashMap<IVec3, f32>),
+    Stress(ChunkPos, Places<IVec3, f32>),
     StressOfPlacing(Vec<(IVec3, Block)>, f32),
     Surfaces(Vec<Surface>),
     Flowing(Option<Flowing>),

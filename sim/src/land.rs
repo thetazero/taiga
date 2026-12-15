@@ -8,6 +8,7 @@ use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
+use crate::places::PlaceSet;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
@@ -672,13 +673,13 @@ impl Land {
     }
 
     /// Where a tree had leaves when it was generated, but for those that are more likely another tree's that stands.
-    pub(crate) fn leaves(&self, tree: &Tree, stands: impl Fn(&Tree) -> bool) -> HashSet<IVec3> {
+    pub(crate) fn leaves(&self, tree: &Tree, stands: impl Fn(&Tree) -> bool) -> PlaceSet<IVec3> {
         let cell = (tree.x.div_euclid(TREE_CELL), tree.z.div_euclid(TREE_CELL));
         let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))).filter(|&d| d != (0, 0));
         let others = around.filter_map(|(dx, dz)| self.grown_tree(cell.0 + dx, cell.1 + dz));
         let others: Vec<_> = others.filter(stands).collect();
-        let Some(block) = tree.species.leaves() else { return HashSet::default() };
-        let mut leaves = HashSet::default();
+        let Some(block) = tree.species.leaves() else { return PlaceSet::default() };
+        let mut leaves = PlaceSet::default();
         if !self.has(ChunkPos::of_block(tree.x, tree.z)) {
             tree.put(self.seed, &mut |x, y, z, b| {
                 if b.is_leaves() {

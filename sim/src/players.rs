@@ -318,7 +318,7 @@ impl Sim {
                 Some(i) => self.away.swap_remove(i),
                 None => {
                     is_new = true;
-                    Person::new(id, self.world.prepare_spawn(self.window.start()))
+                    Person::new(id, self.world.prepare_spawn(IVec2::ZERO))
                 }
             };
             if self.is_empty {
@@ -346,7 +346,6 @@ impl Sim {
     /// The player is here from now on.
     fn arrive(&mut self, is_new: bool) {
         self.moves += 1;
-        self.come_along(self.window);
         let p = self.player.pos.floor().as_ivec3();
         // So that they don't fall through what isn't there yet.
         self.world.prepare(p.x, p.z);

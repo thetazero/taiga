@@ -18,11 +18,12 @@ use crate::boats::{Dragged, Hull, WIDEST};
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::YEAR;
-use crate::ecology::Roamer;
+use crate::ecology::{AreaPos, Roamer};
 use crate::food::{self, Hung};
 use crate::generate::Species;
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{self, Melting};
+use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
 use crate::torus::{wrap, wrap_chunk};
@@ -70,10 +71,10 @@ struct Parts {
     blocks: Option<Arc<crate::chunk::Chunk>>,
     snowed: Option<f64>,
     waters: Option<Arc<Vec<ice::Water>>>,
-    buried: Option<Arc<HashMap<IVec3, u8>>>,
-    fills: Option<Arc<HashMap<IVec3, u8>>>,
-    cut: Option<Arc<HashMap<IVec3, f64>>>,
-    taken: Option<Arc<HashSet<IVec3>>>,
+    buried: Option<Arc<Places<IVec3, u8>>>,
+    fills: Option<Arc<Places<IVec3, u8>>>,
+    cut: Option<Arc<Places<IVec3, f64>>>,
+    taken: Option<Arc<PlaceSet<IVec3>>>,
     growing: Option<Arc<Vec<saplings::Growing>>>,
     tended: Option<i64>,
 }
@@ -96,7 +97,7 @@ fn wrapped(p: IVec3) -> IVec3 {
 
 impl Parts {
     fn chunk(&self) -> Chunk {
-        fn sorted<V: Copy>(map: &Option<Arc<HashMap<IVec3, V>>>) -> Vec<(u32, V)> {
+        fn sorted<V: Copy>(map: &Option<Arc<Places<IVec3, V>>>) -> Vec<(u32, V)> {
             let mut all: Vec<_> = map.iter().flat_map(|m| m.iter()).map(|(p, v)| (within(*p), *v)).collect();
             all.sort_unstable_by_key(|v| v.0);
             all
@@ -341,8 +342,8 @@ impl Sim {
             areas: ecology
                 .areas
                 .iter()
-                .map(|(&at, a)| Area {
-                    at,
+                .map(|(at, a)| Area {
+                    at: at.saved(),
                     greens: a.plants[0].eaten,
                     berries: a.plants[1].eaten,
                     moss: a.plants[2].eaten,
@@ -448,7 +449,6 @@ impl Sim {
     /// Once everything has been loaded.
     fn loaded(&mut self) {
         self.world.time = self.time;
-        self.turn_to_player();
         self.clear_cursor();
         self.keep_loaded();
         // First what's been generated. The rest takes longer.
@@ -582,8 +582,9 @@ impl Sim {
         let ecology = &mut self.animals.ecology;
         for a in &state.areas {
             let Area { greens, berries, trees, water, tidbits, .. } = *a;
-            ecology.add_area(a.at, a.snow, crate::ecology::Eaten { greens, berries, trees, water, tidbits });
-            ecology.add_moss(a.at, a.moss);
+            let at = AreaPos::new(a.at.0, a.at.1);
+            ecology.add_area(at, a.snow, crate::ecology::Eaten { greens, berries, trees, water, tidbits });
+            ecology.add_moss(at, a.moss);
         }
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);

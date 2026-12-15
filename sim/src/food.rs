@@ -4,8 +4,8 @@
 
 use crate::boats::BoatPart;
 use crate::charcoal::{CHARS_AT, POT_HOLDS};
-use crate::hash::HashMap;
 use crate::milk::Vessel;
+use crate::places::Places;
 use crate::sleds::SledPart;
 use crate::{Berry, Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Sim, TORCH, Weather, World};
 use glam::{IVec3, Vec3};
@@ -456,7 +456,7 @@ impl Stored {
         p: IVec3,
         world: &World,
         heat: &Heat,
-        fires: &HashMap<IVec3, f32>,
+        fires: &Places<IVec3, f32>,
         weather: &Weather,
     ) -> f32 {
         temperature(&mut self.room, p, world, heat, fires, weather)
@@ -469,7 +469,7 @@ pub(crate) fn temperature(
     p: IVec3,
     world: &World,
     heat: &Heat,
-    fires: &HashMap<IVec3, f32>,
+    fires: &Places<IVec3, f32>,
     weather: &Weather,
 ) -> f32 {
     if world.at(p).is_some() {

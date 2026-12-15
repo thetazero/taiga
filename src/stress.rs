@@ -5,6 +5,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::chunk::{ChunkPos, HEIGHT, SIZE};
 use taiga_sim::hash::{HashMap, HashSet};
 use taiga_sim::news::{Answer, Question};
+use taiga_sim::places::Places;
 use taiga_sim::structure::REACH;
 use taiga_sim::{Block, Sim};
 
@@ -139,7 +140,7 @@ fn byte(stress: f32) -> u8 {
     (stress.min(1.0) * 255.0).round() as u8
 }
 
-fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, (x, z): (i32, i32), stresses: &HashMap<IVec3, f32>) {
+fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, (x, z): (i32, i32), stresses: &Places<IVec3, f32>) {
     let mut cells = vec![0; (SIZE * SIZE * HEIGHT) as usize];
     for (p, &stress) in stresses.iter().filter(|(p, _)| (0..HEIGHT).contains(&p.y)) {
         let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));

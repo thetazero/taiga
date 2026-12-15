@@ -6,14 +6,15 @@
 
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::altitude_chill;
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::heat::{
     AIR_RESISTANCE, EARTH_CONDUCTIVITY, EARTH_MASS, ICE_CONDUCTIVITY, SNOW_RESISTANCE, is_indoors, lets_air_by,
 };
 use crate::ice::{TOUCHING, Water};
+use crate::places::PlaceSet;
 use crate::snow::{MAX_COVER, Past, rate, settled};
 use crate::{Block, Sim, Weather, World, sun};
-use glam::{IVec3, Vec3};
+use glam::{IVec2, IVec3, Vec3};
 
 /// How thick layers are, from the top, in blocks. Below the last, it's as warm as that.
 const THICK: [f32; LAYERS] = [1.0, 1.0, 2.0, 4.0, 8.0, 16.0];
@@ -163,7 +164,7 @@ impl World {
     pub(crate) fn column(&self, x: i32, z: i32) -> Option<&Column> {
         match self.grounds.get(&ChunkPos::of_block(x, z)) {
             Some(ground) => ground.columns.get(index(x, z)),
-            None => self.far_grounds.get(&(x, z)).map(|far| &far.column),
+            None => self.far_grounds.get(&IVec2::new(x, z)).map(|far| &far.column),
         }
     }
 
@@ -285,20 +286,21 @@ impl World {
     }
 
     /// Keep track of how warm the ground is in some columns, where it isn't loaded.
-    fn know_far_ground(&mut self, columns: &HashSet<(i32, i32)>) {
-        let far = |&(x, z): &(i32, i32)| !self.grounds.contains_key(&ChunkPos::of_block(x, z));
+    fn know_far_ground(&mut self, columns: &PlaceSet<IVec2>) {
+        let far = |&IVec2 { x, y: z }: &IVec2| !self.grounds.contains_key(&ChunkPos::of_block(x, z));
         let columns: Vec<_> = columns.iter().copied().filter(far).collect();
         let mut before = std::mem::take(&mut self.far_grounds);
         let mut all_past = None;
         let mut pasts: HashMap<u64, Past> = HashMap::default();
-        for (x, z) in columns {
-            if let Some(far) = before.get(&(x, z)).filter(|f| (self.time - f.until).abs() < FAR_TURN) {
-                self.far_grounds.insert((x, z), *far);
+        for at in columns {
+            let (x, z) = (at.x, at.y);
+            if let Some(far) = before.get(&at).filter(|f| (self.time - f.until).abs() < FAR_TURN) {
+                self.far_grounds.insert(at, *far);
                 continue;
             }
             let (top, wet) = (self.land.ground(x, z), self.land.is_wet(x, z));
             let p = IVec3::new(x, top, z).as_vec3();
-            let far = if let Some(mut far) = before.remove(&(x, z)) {
+            let far = if let Some(mut far) = before.remove(&at) {
                 let since = || Past::since(self.seed(), far.until, self.time);
                 let past = pasts.entry(far.until.to_bits()).or_insert_with(since);
                 far.column.move_top(top);
@@ -313,7 +315,7 @@ impl World {
                 let column = Column { top, layers: if wet { under_water } else { dry } };
                 Far { column, snow, until: self.time }
             };
-            self.far_grounds.insert((x, z), far);
+            self.far_grounds.insert(at, far);
         }
     }
 }
@@ -327,7 +329,7 @@ impl Sim {
     /// Food keeps and barley grows by how warm the ground is, also where they aren't loaded.
     pub(crate) fn know_far_ground(&mut self) {
         let places = self.crates.keys().chain(self.chests.keys()).chain(self.crops.keys());
-        let columns = places.map(|p| (p.x, p.z)).collect();
+        let columns = places.map(|p| IVec2::new(p.x, p.z)).collect();
         self.world.know_far_ground(&columns);
     }
 }

@@ -5,8 +5,8 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{AUTUMN, SPRING, YEAR};
 use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
-use crate::hash::{HashMap, HashSet};
 use crate::noise::{place_hash, place_hash01};
+use crate::places::{PlaceSet, Places};
 use crate::soil::BARELY;
 use crate::{Block, DAY, Land, Sim, World};
 use glam::{IVec3, Vec3};
@@ -197,7 +197,7 @@ impl Growing {
     }
 
     /// All of its blocks.
-    fn blocks(&self, land: &Land) -> HashMap<IVec3, Block> {
+    fn blocks(&self, land: &Land) -> Places<IVec3, Block> {
         if let Some(tree) = self.generated(land) {
             return generated_blocks(land, &tree, |_| true);
         }
@@ -214,8 +214,8 @@ impl Growing {
     }
 }
 
-fn blocks_of(seed: u32, tree: &Tree) -> HashMap<IVec3, Block> {
-    let mut blocks = HashMap::default();
+fn blocks_of(seed: u32, tree: &Tree) -> Places<IVec3, Block> {
+    let mut blocks = Places::default();
     tree.put(seed, &mut |x, y, z, block| {
         let old = blocks.entry(IVec3::new(x, y, z)).or_insert(block);
         if old.is_leaves() {
@@ -227,9 +227,9 @@ fn blocks_of(seed: u32, tree: &Tree) -> HashMap<IVec3, Block> {
 
 /// The blocks of a tree that was generated, perhaps by an older version. Not those that are more likely another's that
 /// stands.
-fn generated_blocks(land: &Land, tree: &Tree, stands: impl Fn(&Tree) -> bool) -> HashMap<IVec3, Block> {
+fn generated_blocks(land: &Land, tree: &Tree, stands: impl Fn(&Tree) -> bool) -> Places<IVec3, Block> {
     let trunk = (1..=tree.height).map(|y| (IVec3::new(tree.x, tree.y + y, tree.z), tree.species.log()));
-    let mut blocks: HashMap<_, _> = trunk.collect();
+    let mut blocks: Places<_, _> = trunk.collect();
     if let Some(block) = tree.species.leaves() {
         blocks.extend(land.leaves(tree, stands).into_iter().map(|p| (p, block)));
     }
@@ -296,13 +296,13 @@ impl World {
     }
 
     /// Where a tree has leaves, but for those of the trees around it.
-    pub(crate) fn leaves_of(&self, tree: &Tree) -> HashSet<IVec3> {
+    pub(crate) fn leaves_of(&self, tree: &Tree) -> PlaceSet<IVec3> {
         let blocks = match self.growing_in(tree.x, tree.z) {
             Some(growing) => growing.blocks(&self.land),
             None => generated_blocks(&self.land, tree, |other| self.stands(other)),
         };
         let others = self.trees_around(tree.x, tree.z, 2 * TREE_CELL);
-        let others: HashSet<_> = others.iter().flat_map(|t| blocks_of(self.seed(), t).into_keys()).collect();
+        let others: PlaceSet<_> = others.iter().flat_map(|t| blocks_of(self.seed(), t).into_keys()).collect();
         blocks.into_iter().filter(|(p, b)| b.is_leaves() && !others.contains(p)).map(|(p, _)| p).collect()
     }
 
@@ -311,7 +311,7 @@ impl World {
         let seed = self.seed();
         let others = generated_near(&self.land, tree.x, tree.z, 2);
         let others = others.filter(|t| (t.x, t.z) != (tree.x, tree.z) && !self.beavers_felled(t));
-        let others: HashSet<_> = others.flat_map(|t| blocks_of(seed, &t).into_keys()).collect();
+        let others: PlaceSet<_> = others.flat_map(|t| blocks_of(seed, &t).into_keys()).collect();
         blocks_of(seed, tree).into_keys().filter(|p| !others.contains(p)).map(|p| (p, Block::Air)).collect()
     }
 
@@ -647,7 +647,7 @@ impl World {
         let (x, z) = to.column();
         let (old, new) = (from.blocks(&self.land), to.blocks(&self.land));
         // Not the leaves of those around it.
-        let others: HashSet<_> =
+        let others: PlaceSet<_> =
             self.trees_around(x, z, 2 * TREE_CELL).iter().flat_map(|t| blocks_of(seed, t).into_keys()).collect();
         let is_own = |world: &World, p: &IVec3, block: &Block| world.at(*p) == Some(*block) && !others.contains(p);
         let own: Vec<_> = old.iter().filter(|(p, b)| is_own(self, p, b)).map(|(p, _)| *p).collect();
