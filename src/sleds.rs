@@ -8,7 +8,7 @@ use crate::mesh::{Lit, Vertex, add_box, chest_boxes, crate_boxes};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
 use std::f32::consts::FRAC_PI_4;
-use taiga_sim::sleds::{AXLE, CAR_AXLE, CAR_FRAME, CART_FRAME, FRAME, MOTOR, Puller, SIDES, SledKind};
+use taiga_sim::sleds::{AXLE, BENCH, CAR_AXLE, CAR_FRAME, CART_FRAME, FRAME, MOTOR, Puller, SIDES, SledKind};
 use taiga_sim::trains::{ENGINE, Link};
 use taiga_sim::{Block, Metal, Point, Sim, Sled};
 
@@ -18,7 +18,9 @@ const SEEN: f32 = 96.0;
 /// their feet.
 const TIED: Vec3 = Vec3::new(0.0, 0.34, -0.95);
 const CART_TIED: Vec3 = Vec3::new(0.0, 0.3, -0.54);
-const CAR_TIED: Vec3 = Vec3::new(0.0, 0.25, -1.0);
+const CAR_TIED: Vec3 = Vec3::new(0.0, 0.42, -1.82);
+/// How big the wheels of a car are, from their middle.
+const CAR_WHEEL: f32 = 0.27;
 const APART: f32 = 0.45;
 const HELD: f32 = 0.9;
 
@@ -105,48 +107,75 @@ fn car(out: &mut Vec<Vertex>, sled: &Sled, lit: Lit, place: impl Fn(Vec3) -> Vec
     let [boards, wood] = [Block::Planks, Block::SpruceLog].map(|block| textures::layer(block, 0));
     let steel = textures::metal(Metal::Steel);
     let (min, max) = CAR_FRAME;
-    let deck = max.y - 0.06;
-    wheels(out, CAR_AXLE, steel, steel, lit, &place);
+    let deck = max.y - 0.07;
+    car_wheels(out, steel, lit, &place);
     let mut add = |from: [f32; 3], to: [f32; 3], layer: u8, shade: f32| {
         add_box(out, Vec3::from(from), Vec3::from(to), layer, lit.times(shade), &place);
     };
-    for x in [-0.24, 0.16] {
-        add([x, 0.2, min.z + 0.08], [x + 0.08, deck, max.z - 0.08], wood, 1.0);
+    for x in [-0.9, -0.24, 0.14, 0.8] {
+        add([x, 0.46, min.z + 0.08], [x + 0.1, deck, max.z - 0.08], wood, 1.0);
     }
     for (end, side) in [-1.0f32, 1.0].into_iter().enumerate() {
-        // A beam across, and what it couples with: next to that of the other, or else folded in.
-        let z = side * (max.z - 0.04);
-        add([min.x + 0.01, 0.17, z - 0.04], [max.x - 0.01, max.y + 0.01, z + 0.04], wood, 1.0);
-        let long = if sled.links[end] == Link::Coupled { 1.17 } else { 1.04 };
-        let (from, to) = (side * (max.z - 0.01), side * long);
-        let (left, right) = if side > 0.0 { (-0.07, 0.0) } else { (0.0, 0.07) };
-        add([left, 0.2, from.min(to)], [right, 0.27, from.max(to)], steel, 0.7);
+        let mut out_to = |x: [f32; 2], y: [f32; 2], from: f32, to: f32, layer: u8, shade: f32| {
+            let (from, to) = (side * (max.z + from), side * (max.z + to));
+            add([x[0], y[0], from.min(to)], [x[1], y[1], from.max(to)], layer, shade);
+        };
+        // A beam across, with two buffers, and what it couples with: next to that of the other, or else folded in.
+        out_to([min.x + 0.01, max.x - 0.01], [0.35, max.y + 0.01], -0.09, 0.0, wood, 1.0);
+        for x in [-0.6, 0.6] {
+            out_to([x - 0.05, x + 0.05], [0.43, 0.53], -0.01, 0.15, steel, 0.6);
+            out_to([x - 0.12, x + 0.12], [0.36, 0.6], 0.14, 0.19, steel, 0.8);
+        }
+        let long = if sled.links[end] == Link::Coupled { 0.33 } else { 0.1 };
+        let x = if side > 0.0 { [-0.1, 0.0] } else { [0.0, 0.1] };
+        out_to(x, [0.4, 0.51], -0.01, long, steel, 0.7);
     }
-    for i in 0..8 {
-        let z = -0.9 + i as f32 * 0.2255;
+    for i in 0..15 {
+        let z = min.z + 0.07 + i as f32 * 0.224;
         add([min.x + 0.03, deck, z], [max.x - 0.03, max.y, z + 0.21], boards, 1.0);
     }
     // Sides: all around a train car, and around where the driver of an engine car stands.
     let from = if sled.kind.is_engine() { MOTOR.1.z + 0.06 } else { min.z };
-    let posts = if sled.kind.is_engine() { vec![from + 0.03, max.z - 0.03] } else { vec![-0.95, 0.0, 0.95] };
+    let posts = if sled.kind.is_engine() { vec![from + 0.04, max.z - 0.04] } else { vec![-1.71, -0.57, 0.57, 1.71] };
     for side in [-1.0f32, 1.0] {
-        let x = side * (max.x - 0.02);
-        for (n, y) in [max.y - 0.03, (max.y + SIDES) / 2.0].into_iter().enumerate() {
-            let high = (SIDES - max.y) / 2.0 + if n == 0 { 0.02 } else { -0.01 };
-            add([x - 0.02, y, from], [x + 0.02, y + high, max.z], boards, 0.95);
+        let x = side * (max.x - 0.025);
+        let high = (SIDES - max.y + 0.03) / 3.0;
+        for i in 0..3 {
+            let y = max.y - 0.03 + i as f32 * high;
+            add([x - 0.025, y, from], [x + 0.025, y + high - 0.015, max.z], boards, 0.95);
         }
         for &z in &posts {
-            add([x - 0.03, 0.22, z - 0.035], [x + 0.03, SIDES + 0.02, z + 0.035], steel, 0.7);
+            add([x - 0.04, 0.48, z - 0.045], [x + 0.04, SIDES + 0.02, z + 0.045], steel, 0.7);
         }
     }
     for side in if sled.kind.is_engine() { vec![1.0f32] } else { vec![-1.0, 1.0] } {
-        let z = side * (max.z - 0.025);
-        add([min.x + 0.04, max.y - 0.02, z - 0.02], [max.x - 0.04, SIDES - 0.005, z + 0.02], boards, 0.9);
+        let z = side * (max.z - 0.03);
+        add([min.x + 0.05, max.y - 0.02, z - 0.025], [max.x - 0.05, SIDES - 0.02, z + 0.025], boards, 0.9);
     }
     if sled.kind.is_engine() {
         // What the engine stands on, which shows where it goes.
-        for x in [-0.28, 0.2] {
-            add([x, max.y - 0.01, MOTOR.0.z + 0.03], [x + 0.08, max.y + 0.012, MOTOR.1.z - 0.03], steel, 0.8);
+        for x in [-0.52, 0.4] {
+            add([x, max.y - 0.01, MOTOR.0.z + 0.03], [x + 0.12, max.y + 0.015, MOTOR.1.z - 0.03], steel, 0.8);
+        }
+        // The driver's bench.
+        let top = max.y + BENCH;
+        add([-0.45, top - 0.07, 1.14], [0.45, top, 1.62], boards, 1.0);
+        for x in [-0.4, 0.3] {
+            add([x, max.y - 0.005, 1.18], [x + 0.1, top - 0.06, 1.58], wood, 1.0);
+        }
+    }
+}
+
+/// Those of a car, which are round, and its axles.
+fn car_wheels(out: &mut Vec<Vertex>, metal: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let high = CAR_WHEEL + 0.01;
+    for z in [-CAR_AXLE, CAR_AXLE] {
+        let (from, to) = (Vec3::new(-0.39, high - 0.04, z - 0.04), Vec3::new(0.39, high + 0.04, z + 0.04));
+        add_box(out, from, to, metal, lit.times(0.7), &place);
+        for (x, i) in [-0.31, 0.31].into_iter().flat_map(|x| (0..4).map(move |i| (x, i))) {
+            let turn = Quat::from_rotation_x(i as f32 * FRAC_PI_4);
+            let half = Vec3::new(0.045 - i as f32 * 0.003, CAR_WHEEL, CAR_WHEEL * (FRAC_PI_4 / 2.0).tan());
+            add_box(out, -half, half, metal, lit, |p| place(Vec3::new(x, high, z) + turn * p));
         }
     }
 }

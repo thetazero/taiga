@@ -29,22 +29,22 @@ pub const CRATES: usize = 8;
 pub const CRATE_SIZE: f32 = 0.62;
 /// The same on a cart, which fits between walls that are a block apart.
 pub const CART_CRATE_SIZE: f32 = 0.44;
-/// And in a train car, between its sides.
-pub const CAR_CRATE_SIZE: f32 = 0.42;
+/// And in a train car, which is wider than its rails.
+pub const CAR_CRATE_SIZE: f32 = 0.82;
 /// The frame, around where it stands. Its front is along -z.
 pub const FRAME: (Vec3, Vec3) = (Vec3::new(-0.66, 0.0, -1.0), Vec3::new(0.66, 0.3, 0.72));
 pub const CART_FRAME: (Vec3, Vec3) = (Vec3::new(-0.48, 0.0, -0.52), Vec3::new(0.48, 0.36, 0.52));
 /// Up to the floor of a train car, and the same of an engine car.
-pub const CAR_FRAME: (Vec3, Vec3) = (Vec3::new(-0.48, 0.0, -0.98), Vec3::new(0.48, 0.32, 0.98));
+pub const CAR_FRAME: (Vec3, Vec3) = (Vec3::new(-0.95, 0.0, -1.75), Vec3::new(0.95, 0.62, 1.75));
 /// How high the sides of a train car are.
-pub const SIDES: f32 = 0.62;
-/// Where the engine in an engine car is, which is smaller than one that's built into the world.
-pub const MOTOR: (Vec3, Vec3) = (Vec3::new(-0.33, 0.32, -0.94), Vec3::new(0.33, 0.98, 0.38));
+pub const SIDES: f32 = 1.18;
+/// Where the engine in an engine car is, which is a bit bigger than one that's built into the world.
+pub const MOTOR: (Vec3, Vec3) = (Vec3::new(-0.575, 0.62, -1.7), Vec3::new(0.575, 1.77, 0.6));
 /// Where the link at an end of a car is clicked, from its middle: how far out that starts and ends, and how high.
-const LINK: (f32, f32, f32) = (0.94, 1.26, 0.5);
+const LINK: (f32, f32, f32) = (1.7, 2.3, 0.9);
 /// How far it is from the middle of one on rails to where it touches the next: of a cart, and of a car with its couplings.
 const HALF_CART: f32 = 0.53;
-const HALF_CAR: f32 = 1.1;
+const HALF_CAR: f32 = 2.0;
 /// How fast a cart gets by itself, in blocks per second.
 const FASTEST_ROLL: f32 = 12.0;
 /// How straight along the rails a cart has to be pushed to move: the cosine of the angle between them.
@@ -54,17 +54,22 @@ const TURNS: f32 = 25.0;
 /// How far the wheels of a cart are from its middle, along it.
 pub const AXLE: f32 = 0.28;
 /// The same of a car's: close enough that those of the next are never on the same rails.
-pub const CAR_AXLE: f32 = 0.54;
+pub const CAR_AXLE: f32 = 1.0;
 /// How wide and high it is to what it bumps into: it gets through doors.
 const WIDTH: f32 = 0.9;
 const HEIGHT: f32 = 0.9;
+/// The width of a car that isn't on rails.
+const CAR_WIDTH: f32 = 1.9;
 /// The same with someone in it, and how wide and high their head is, which has to fit under what's over rails.
 const RIDDEN_HEIGHT: f32 = 1.4;
 const HEAD: f32 = 0.5;
 /// Where someone in a cart is, as if they stood there.
 const SEAT: Vec3 = Vec3::new(0.0, 0.05, 0.34);
-/// The same behind an engine.
-const DRIVER_SEAT: Vec3 = Vec3::new(0.0, 0.3, 0.72);
+/// The same behind an engine, on a bench that's high enough to look over it, and how high that is over the floor.
+const DRIVER_SEAT: Vec3 = Vec3::new(0.0, 0.31 + BENCH, 1.3);
+pub const BENCH: f32 = 0.7;
+/// And in an empty train car.
+const CAR_SEAT: Vec3 = Vec3::new(0.0, 0.31, 0.34);
 /// How fast they get a light cart by themselves, in blocks per second, and how much faster in a second.
 const RIDES: f32 = 6.0;
 pub(crate) const STARTS: f32 = 3.0;
@@ -75,6 +80,7 @@ const ROPE: f32 = 2.3;
 const LOST: f32 = 5.0;
 /// How close the player gets to it before it's pushed.
 const PUSHED: f32 = 0.8;
+const CAR_PUSHED: f32 = 1.25;
 /// The most it moves in a tick, in blocks.
 const FASTEST: f32 = 0.25;
 /// What it's pulled up: what the player can jump onto.
@@ -308,9 +314,21 @@ impl Sled {
         if self.kind.couples() { HALF_CAR } else { HALF_CART }
     }
 
-    /// How much longer than wide it is to either side, as it bumps into things.
+    /// How much longer than wide it is to either side.
     fn longer(&self) -> f32 {
-        if self.kind.couples() { self.frame().1.z - WIDTH / 2.0 } else { 0.0 }
+        if self.kind.couples() { self.frame().1.z - CAR_WIDTH / 2.0 } else { 0.0 }
+    }
+
+    /// How far it is across the ground to a point from the middle of it, or from the closest place along that.
+    fn to(&self, point: Point) -> Vec3 {
+        let to = point - self.pos;
+        (to - self.facing() * to.dot(self.facing()).clamp(-self.longer(), self.longer())).with_y(0.0)
+    }
+
+    /// Whether it's in a cell, also where it's longer than its `body`.
+    pub(crate) fn overlaps(&self, cell: IVec3) -> bool {
+        let along = self.facing() * self.longer();
+        [-1.0, 0.0, 1.0].into_iter().any(|by| Body { pos: self.pos + along * by, ..self.body() }.overlaps(cell))
     }
 
     /// Which way its front is.
@@ -329,6 +347,11 @@ impl Sled {
         let (x, z) = ([-0.5, 0.5][i % 2], (i / 2) as f32 - (rows as f32 - 1.0) / 2.0);
         let (apart, back) = (self.crate_size() + 0.02, if self.kind.has_wheels() { 0.0 } else { 0.05 });
         Vec3::new(x * apart, self.frame().1.y, back + z * apart)
+    }
+
+    /// Where that is in the world.
+    pub(crate) fn crate_place(&self, i: usize) -> Point {
+        self.middle() + self.turned(1.0) * self.crate_at(i)
     }
 
     /// How it's turned as it's drawn, `t` (0 to 1) of the way from the last tick to this one.
@@ -371,20 +394,31 @@ impl Sled {
 
     pub(crate) fn body(&self) -> Body {
         let height = if self.is_high() { RIDDEN_HEIGHT } else { HEIGHT };
-        Body { pos: self.pos, width: WIDTH, height, sinks: 0 }
+        let width = if self.kind.couples() { CAR_WIDTH } else { WIDTH };
+        Body { pos: self.pos, width, height, sinks: 0 }
+    }
+
+    /// The same for what's on rails, as it rolls off their end. What's beside those is up to `trains`.
+    pub(crate) fn on_wheels(&self) -> Body {
+        Body { width: WIDTH, ..self.body() }
     }
 
     /// Whether someone or an engine is in it, which is higher than crates.
-    fn is_high(&self) -> bool {
+    pub(crate) fn is_high(&self) -> bool {
         self.rider.is_some() || self.motor.is_some()
     }
 
     /// Where the player in it is.
     fn seat(&self) -> Point {
-        self.middle() + self.turned(1.0) * if self.kind.is_engine() { DRIVER_SEAT } else { SEAT }
+        let seat = match self.kind {
+            SledKind::EngineCar => DRIVER_SEAT,
+            SledKind::TrainCar => CAR_SEAT,
+            SledKind::Sled | SledKind::Cart => SEAT,
+        };
+        self.middle() + self.turned(1.0) * seat
     }
 
-    /// Whether there's room for the head of someone in it, or the chimney of an engine, if it's there.
+    /// Whether there's room for the head of someone in it, if it's there.
     fn has_headroom(&self, world: &World, pos: Point) -> bool {
         let head = Body { pos: pos + Vec3::Y * (RIDDEN_HEIGHT - HEAD), width: HEAD, height: HEAD, sinks: 0 };
         head.touched(world).is_empty()
@@ -519,14 +553,15 @@ impl Sled {
         }
     }
 
-    /// The same as `World::roll`, but it stops before the head of who's in it hits anything, and before either of its ends
-    /// does.
+    /// The same as `World::roll`, but it stops before the head of who's in it hits anything, and a car before any of it does.
     pub(crate) fn rolled(&self, world: &World, way: Vec3, far: f32) -> Option<Rolled> {
-        let rolled = world.roll(self.body(), way, far)?;
-        let hits = self.is_high() && !self.has_headroom(world, rolled.pos) && self.has_headroom(world, self.pos);
-        let end = |way: Vec3| world.roll(Body { pos: rolled.pos, ..self.body() }, way, self.longer());
-        let is_stopped = self.longer() > 0.0 && far > 0.0 && end(rolled.way).is_some_and(|end| end.is_stopped);
-        Some(if hits || is_stopped { Rolled { pos: self.pos, goes_on: false, ..rolled } } else { rolled })
+        let rolled = world.roll(self.on_wheels(), way, far)?;
+        let hits = if self.kind.couples() {
+            far > 0.0 && (self.is_stopped(world, rolled.pos, rolled.way) || self.runs_into(world, rolled.pos))
+        } else {
+            self.is_high() && !self.has_headroom(world, rolled.pos) && self.has_headroom(world, self.pos)
+        };
+        Some(if hits { Rolled { pos: self.pos, goes_on: false, ..rolled } } else { rolled })
     }
 
     /// How fast who's in it gets it to go that way by themselves, if it weighs this much with all that moves with it.
@@ -536,14 +571,16 @@ impl Sled {
 
     /// Where its front and its back wheels are on the rails.
     fn wheels(&self, world: &World) -> [Point; 2] {
-        [1.0, -1.0].map(|side| {
-            let Some(spot) = world.on_rails(self.pos) else { return self.pos };
-            // Where rails part, they're on those that it came over.
-            let facing = self.facing() * side;
-            let way = spot.along(facing).0;
-            let way = way + (facing - way * facing.dot(way)) * STEERS;
-            world.roll(self.body(), way, self.axle()).map_or(self.pos, |rolled| rolled.pos)
-        })
+        [1.0, -1.0].map(|side| self.along(world, self.pos, side * self.axle()).map_or(self.pos, |rolled| rolled.pos))
+    }
+
+    /// A place on the rails that's so far towards its front, if it's somewhere.
+    pub(crate) fn along(&self, world: &World, pos: Point, by: f32) -> Option<Rolled> {
+        // Where rails part, it's on those that it came over.
+        let facing = self.facing() * by.signum();
+        let way = world.on_rails(pos)?.along(facing).0;
+        let way = way + (facing - way * facing.dot(way)) * STEERS;
+        world.roll(Body { pos, ..self.on_wheels() }, way, by.abs())
     }
 
     /// Stand with both pairs of wheels on the rails.
@@ -594,13 +631,14 @@ impl Sled {
         if player.seated {
             return 0.0;
         }
-        // From the closest part of it.
-        let to = player.pos - self.pos;
-        let to = to - self.facing() * to.dot(self.facing()).clamp(-self.longer(), self.longer());
-        let across = to.with_y(0.0);
+        let (across, pushed) = (self.to(player.pos), if self.kind.couples() { CAR_PUSHED } else { PUSHED });
         let (far, way) = (across.length(), across.normalize_or_zero());
-        if far < PUSHED && to.y.abs() < HEIGHT {
-            let by = -way * (PUSHED - far).min(FASTEST);
+        if far < pushed && (player.pos.y - self.pos.y).abs() < HEIGHT {
+            let by = -way * (pushed - far).min(FASTEST);
+            // There's hardly room to walk beside a train without touching it.
+            if self.kind.couples() && world.on_rails(self.pos).is_some_and(|spot| spot.along(way).0.dot(way) < ALONG) {
+                return 0.0;
+            }
             if !self.be_rolled(world, by, (player.pos - player.previous_pos) / TICK) {
                 self.go(world, by, false);
             }
@@ -704,6 +742,9 @@ impl Sim {
         for i in self.rolling_carts() {
             let sled = &self.sleds[i];
             let [was, is] = [sled.previous_pos, sled.pos].map(|p| self.world.on_rails(p).map(|spot| spot.cell));
+            if sled.kind.couples() {
+                self.world.plow(&self.sleds[i]);
+            }
             if let Some(cell) = is.filter(|&cell| was != is && self.world.buried(cell) > 0)
                 && !self.world.at(cell + IVec3::Y).is_some_and(Block::is_snow)
             {
@@ -814,7 +855,12 @@ impl Sim {
     /// Sit down in a cart, facing the end of it that the player looks to.
     fn get_in_cart(&mut self, i: usize) {
         let sled = &self.sleds[i];
-        if !sled.has_headroom(&self.world, sled.pos) || self.is_wet(sled) {
+        let has_room = if sled.kind.couples() {
+            sled.has_room_for_rider(&self.world)
+        } else {
+            sled.has_headroom(&self.world, sled.pos)
+        };
+        if !has_room || self.is_wet(sled) {
             return;
         }
         self.let_go();
@@ -852,11 +898,15 @@ impl Sim {
         let sled = &self.sleds[i];
         let along = Sled::turn(sled.yaw) * Vec3::NEG_Z;
         let far = |p: &Point| p.distance(sled.pos) + (*p - sled.pos).dot(along).abs();
-        let is_clear = |p: &Point| !self.sleds.iter().any(|s| s.body().overlaps(p.floor().as_ivec3()));
-        let near = self.dry_ground(sled.pos).filter(is_clear);
+        let is_clear = |p: &Point| !self.sleds.iter().any(|s| s.overlaps(p.floor().as_ivec3()));
+        let nearest = |a: &Point, b: &Point| far(a).total_cmp(&far(b));
+        let near = self.dry_ground(sled.pos).filter(is_clear).min_by(nearest);
+        // In a tunnel there's only room right beside a train.
+        let is_beside = |p: &Point| sled.kind.couples() && sled.to(*p).length() > 0.7;
+        let beside = || self.dry_ground(sled.pos).filter(is_beside).min_by(nearest);
         let above = (0..3).map(|y| sled.seat() + Vec3::Y * y as f32);
         let above = above.filter(|p| !Player::at(*p).is_stuck(&self.world));
-        let to = near.min_by(|a, b| far(a).total_cmp(&far(b))).or_else(|| above.into_iter().next());
+        let to = near.or_else(beside).or_else(|| above.into_iter().next());
         if let Some(to) = to {
             self.player.pos = to + Vec3::Y * GAP;
         }
@@ -867,7 +917,7 @@ impl Sim {
     /// Which sled is in front of what's behind it, if it's in reach.
     pub(crate) fn sled_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, SledPart)> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let near = self.sleds.iter().enumerate().filter(|(_, s)| s.pos.distance(eye) < reach + 2.0);
+        let near = self.sleds.iter().enumerate().filter(|(_, s)| s.pos.distance(eye) < reach + 3.0);
         let hits = near.filter_map(|(i, s)| Some((i, s.hit(eye, direction, [0, 1].map(|end| self.can_link(i, end)))?)));
         let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
         let block = target.and_then(|t| {
@@ -887,10 +937,11 @@ impl Sim {
             let along = rails.along(sled.facing()).0;
             sled.yaw = along.x.atan2(-along.z);
             sled.hold_still();
-            let is_stopped =
-                |way: Vec3| self.world.roll(sled.body(), way, sled.longer()).is_some_and(|end| end.is_stopped);
-            !(sled.kind.couples() && (is_stopped(along) || is_stopped(-along)))
-                && self.sleds.iter().all(|other| self.leaves_room(&sled, other))
+            let fits = || {
+                let is_stopped = |way: Vec3| sled.is_stopped(&self.world, sled.pos, way);
+                !is_stopped(along) && !is_stopped(-along) && sled.hits(&self.world, sled.pos, sled.is_high()).is_empty()
+            };
+            (!sled.kind.couples() || fits()) && self.sleds.iter().all(|other| self.leaves_room(&sled, other))
         } else {
             sled.rise_out(&self.world);
             sled.body().touched(&self.world).is_empty() && !self.someone_overlaps(target.front)
@@ -1016,10 +1067,11 @@ impl Sim {
     fn spot_by(&self, i: usize) -> Option<IVec3> {
         let sled = &self.sleds[i];
         let middle = sled.cell();
-        let around = (-2..=2).flat_map(|x| (-1..=1).flat_map(move |y| (-2..=2).map(move |z| IVec3::new(x, y, z))));
+        let (n, beside) = if sled.kind.couples() { (3, CAR_WIDTH / 2.0 + 0.6) } else { (2, 1.2) };
+        let around = (-n..=n).flat_map(|x| (-1..=1).flat_map(move |y| (-n..=n).map(move |z| IVec3::new(x, y, z))));
         let far = |p: &IVec3, from: Point| from.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        let beside = 1.2 + sled.longer() / 2.0;
-        let is_free = |p: &IVec3| self.takes_crate(*p) && far(p, sled.pos.with_y(p.y as f32)) > beside;
+        let off = |p: &IVec3| sled.to((p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).into()).length();
+        let is_free = |p: &IVec3| self.takes_crate(*p) && off(p) > beside;
         let spots = around.map(|d| middle + d).filter(is_free);
         spots.min_by(|a, b| far(a, self.player.pos).total_cmp(&far(b, self.player.pos)))
     }
@@ -1036,7 +1088,8 @@ impl Sim {
     /// The nearest sled that a crate could be loaded onto.
     pub(crate) fn sled_for(&self, crate_at: IVec3) -> Option<usize> {
         let far = |s: &Sled| s.pos.distance(crate_at.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        let near = self.sleds.iter().enumerate().filter(|(_, s)| s.room().is_some() && far(s) < LOADS_FROM);
+        let near =
+            self.sleds.iter().enumerate().filter(|(_, s)| s.room().is_some() && far(s) < LOADS_FROM + s.longer());
         near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|(i, _)| i)
     }
 

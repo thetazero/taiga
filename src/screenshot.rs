@@ -536,7 +536,7 @@ fn put_train(sim: &mut Sim, [x, z, yaw]: [f32; 3], cars: &[String]) {
     let back = Sled::turn(yaw.to_radians()) * glam::Vec3::Z;
     let has_engine = cars.first().is_none_or(|first| !first.starts_with('x'));
     for i in 0..=cars.len() {
-        let at = glam::Vec3::new(x, 0.0, z) + back * 2.2 * i as f32;
+        let at = glam::Vec3::new(x, 0.0, z) + back * 4.0 * i as f32;
         let (cell_x, cell_z) = (at.x.floor() as i32, at.z.floor() as i32);
         let top = sim.world.prepare(cell_x, cell_z).y;
         let is_rails = |y: &i32| sim.world.block(cell_x, *y, cell_z).is_some_and(|b| b.rails().is_some());

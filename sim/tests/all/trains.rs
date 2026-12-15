@@ -11,7 +11,7 @@ use taiga_sim::{Block, Input, Item, Player, Sim, Sled};
 const LOG: Item = Item::Block(Block::SpruceLog);
 const ENGINE: Item = Item::Block(Block::MediumEngine);
 /// How far apart coupled cars are.
-const APART: f32 = 2.2;
+const APART: f32 = 4.0;
 
 /// Flat, open ground, and the cell in the middle of it, over the ground.
 fn flat() -> (Sim, IVec3) {
@@ -93,11 +93,11 @@ fn is_coupled(sim: &Sim) -> bool {
 #[test]
 fn trains_are_put_together_driven_and_taken_apart() {
     let (mut sim, middle) = flat();
-    lay(&mut sim, middle + IVec3::Z * 12, 34);
+    lay(&mut sim, middle + IVec3::Z * 14, 36);
     let on = |z: f32| middle.as_vec3() + Vec3::new(0.5, 0.1, z);
     sim.player.pos = (middle.as_vec3() + Vec3::new(2.5, 0.0, 9.0)).into();
-    click(&mut sim, Some(Item::EngineCar), on(7.5));
-    click(&mut sim, Some(Item::TrainCar), on(10.5));
+    click(&mut sim, Some(Item::EngineCar), on(6.5));
+    click(&mut sim, Some(Item::TrainCar), on(11.5));
     assert_eq!(sim.sleds.iter().map(|s| s.kind).collect::<Vec<_>>(), [SledKind::EngineCar, SledKind::TrainCar]);
     let empty = sim.sleds[0].weight();
     let floor = |sim: &Sim, i: usize| (sim.sleds[i].pos + Vec3::Y * 0.31).raw();
@@ -175,8 +175,8 @@ fn trains_are_put_together_driven_and_taken_apart() {
 #[test]
 fn trains_stay_together_wherever_rails_go() {
     let (mut sim, middle) = flat();
-    let first = middle + IVec3::Z * 18;
-    lay(&mut sim, first, 19);
+    let first = middle + IVec3::Z * 23;
+    lay(&mut sim, first, 24);
     // Over a block, and around to the right after that.
     for z in 6..9 {
         sim.world.set(middle + IVec3::Z * z, Block::Dirt);
@@ -192,7 +192,7 @@ fn trains_stay_together_wherever_rails_go() {
     sim.world.set(middle + IVec3::X * 16, Block::Stone);
     put_train(&mut sim, middle + IVec3::Z * 13, 2, 8);
     board(&mut sim);
-    let ended = |sim: &Sim| sim.sleds[0].pos.x - middle.x > 14.5;
+    let ended = |sim: &Sim| sim.sleds[0].pos.x - middle.x > 14.1;
     for _ in 0..1200 {
         sim.vitals.warmth = 100.0;
         sim.player.pitch = 0.0;
@@ -200,7 +200,7 @@ fn trains_stay_together_wherever_rails_go() {
         for pair in sim.sleds.windows(2) {
             // It's shorter straight across the bend.
             let apart = pair[0].pos.distance(pair[1].pos);
-            assert!((1.4..2.7).contains(&apart), "{} and {}", pair[0].pos, pair[1].pos);
+            assert!((2.5..4.6).contains(&apart), "{} and {}", pair[0].pos, pair[1].pos);
         }
         if ended(&sim) {
             break;
@@ -209,7 +209,7 @@ fn trains_stay_together_wherever_rails_go() {
     assert!(ended(&sim), "{}", sim.sleds[0].pos);
     pass(&mut sim, Vec2::Y, 0.5);
     let at: Vec<_> = sim.sleds.iter().map(|car| car.pos - taiga_sim::Point::from(middle.as_vec3())).collect();
-    assert!((14.8..15.1).contains(&at[0].x), "its front is at the stone: {at:?}");
+    assert!((14.1..14.4).contains(&at[0].x), "its front is at the stone: {at:?}");
     for (i, pos) in at.iter().enumerate() {
         assert!((at[0].x - pos.x - APART * i as f32).abs() < 0.05 && (pos.z - 0.5).abs() < 0.01, "{at:?}");
     }
@@ -221,7 +221,7 @@ fn loaded_trains_start_more_slowly() {
     let went = |crates: usize| {
         let (mut sim, middle) = flat();
         lay(&mut sim, middle + IVec3::Z * 20, 44);
-        put_train(&mut sim, middle + IVec3::Z * 10, 4, crates);
+        put_train(&mut sim, middle + IVec3::Z * 3, 4, crates);
         board(&mut sim);
         let start = sim.sleds[0].pos;
         pass(&mut sim, Vec2::Y, 3.0);
@@ -229,4 +229,36 @@ fn loaded_trains_start_more_slowly() {
     };
     let [empty, full] = [0, 8].map(went);
     assert!(empty > 1.05 * full && full > 4.0, "{empty} and {full}");
+}
+
+/// Through a tunnel that's as wide and as high as it has to be, with a bend, where snow has blown in.
+#[test]
+fn trains_need_a_gap_three_blocks_wide() {
+    let (mut sim, middle) = flat();
+    lay(&mut sim, middle + IVec3::Z * 20, 21);
+    (0..24).for_each(|x| sim.world.set(middle + IVec3::X * x, Block::SteelRailsX));
+    let by_rails = |x: i32, z: i32| (x.abs() <= 1 && z >= -1) || (z.abs() <= 1 && x >= -1);
+    for (x, z) in (-3..24).flat_map(|x| (-3..6).map(move |z| (x, z))) {
+        for y in if by_rails(x, z) { 3..4 } else { 0..4 } {
+            sim.world.set(middle + IVec3::new(x, y, z), Block::Stone);
+        }
+    }
+    let snow = middle + IVec3::new(5, 0, 1);
+    sim.world.set(snow, Block::Snow);
+    sim.world.set(snow + IVec3::Y, Block::Snow4);
+    let rock = middle + IVec3::new(14, 1, -1);
+    sim.world.set(rock, Block::Stone);
+    put_train(&mut sim, middle + IVec3::Z * 9, 1, 8);
+    board(&mut sim);
+    let drive = |sim: &mut Sim, seconds: f32| {
+        pass(sim, Vec2::Y, seconds);
+        sim.sleds[0].pos - taiga_sim::Point::from(middle.as_vec3())
+    };
+    let at = drive(&mut sim, 12.0);
+    assert!((11.9..12.3).contains(&at.x), "it stops at the block beside the rails: {at}");
+    assert!(is_coupled(&sim));
+    assert_eq!([snow, snow + IVec3::Y].map(|p| sim.world.at(p)), [Some(Block::Snow3), Some(Block::Air)]);
+    sim.world.set(rock, Block::Air);
+    let at = drive(&mut sim, 3.0);
+    assert!(at.x > 15.0, "{at}");
 }

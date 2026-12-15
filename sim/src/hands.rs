@@ -1420,7 +1420,7 @@ impl Sim {
         let height = block.standing_height();
         let top = pos.y as f32 + if height > 0.0 { height } else { 1.0 };
         cells.into_iter().flatten().any(|p| {
-            let sled = self.sleds.iter().any(|s| s.body().overlaps(p));
+            let sled = self.sleds.iter().any(|s| s.overlaps(p));
             let boat = self.boats.iter().any(|b| b.overlaps(p));
             let someone = self.everyone().any(|who| who.player.overlaps(p) && who.player.pos.y < top);
             someone || self.animals.overlap(p) || sled || boat

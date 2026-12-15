@@ -113,7 +113,9 @@ impl Sim {
         let at = match self.open_chest {
             None => return,
             Some(OpenChest::At(p)) => (self.world.at(p) == Some(Block::Chest)).then(|| Point::from(p.as_vec3() + 0.5)),
-            Some(open @ OpenChest::On(i, _)) => self.look_in(open).map(|_| self.sleds[i].pos + Vec3::Y * 0.5),
+            Some(open @ OpenChest::On(i, n)) => {
+                self.look_in(open).map(|_| self.sleds[i].crate_place(n) + Vec3::Y * 0.5)
+            }
         };
         let is_near = at.is_some_and(|at| self.player.eye(1.0).distance(at) < CLOSES);
         if !is_near || self.death.is_some() || self.won {

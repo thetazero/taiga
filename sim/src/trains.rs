@@ -4,8 +4,12 @@
 //! An engine car has room for a medium steam engine, and goes nowhere by itself without one. That's the same as one that's
 //! built into the world: it burns as fast, does as much work and gives off the rest as heat. What it has to do for that is
 //! pull the weight of all that's in the train, over rails that resist it, and up slopes.
+//!
+//! Cars are wider than their rails. They need a gap that's three blocks wide, and as high for an engine or who's in one, and
+//! stop where there's none. Snow isn't in their way: they plow what's too deep for them.
 
 use crate::block::EngineSize;
+use crate::body::Body;
 use crate::engines::beats;
 use crate::player::GRAVITY;
 use crate::rails::Rolled;
@@ -25,11 +29,22 @@ const LIFTS: f32 = 60.0;
 const BRAKES: f32 = 0.55;
 /// How far apart two ends can be for a click to couple them, in blocks, and how far two that are coupled get on bends.
 const REACHES: f32 = 0.6;
-const BENDS: f32 = 1.0;
+const BENDS: f32 = 2.0;
 /// How much coupled cars catch up on each other in a tick, in blocks, until they're as far apart as they should be.
 const CATCHES_UP: f32 = 0.03;
 /// Both ends of a car: where they are along it, and what they're called in `Sled::links`.
 const ENDS: [f32; 2] = [1.0, -1.0];
+/// Where along a car it's looked at what it hits, in blocks from its middle: no further apart than blocks are.
+const ALONG_IT: [f32; 5] = [-1.6, -0.8, 0.0, 0.8, 1.6];
+/// How far that is to its sides, how wide what's looked at is around there, and how low: what's lower goes under its floor.
+const BESIDE: f32 = 0.8;
+const AROUND: f32 = 0.3;
+const UNDER: f32 = 0.8;
+/// How high it is to what it hits, and with an engine or someone in it: less than three blocks from the ground.
+const HIGH: f32 = 1.5;
+const HIGHEST: f32 = 2.8;
+/// How many layers of snow there's room for under its floor.
+const UNDER_FLOOR: u8 = 3;
 const FRONT: usize = 0;
 const BACK: usize = 1;
 
@@ -135,7 +150,7 @@ fn along_rails(world: &World, from: &Sled, way: Vec3, to: Point, within: f32) ->
     let way = towards(way, apart.normalize_or_zero());
     let mut far = apart.length();
     for _ in 0..8 {
-        let rolled = world.roll(from.body(), way, far)?;
+        let rolled = world.roll(from.on_wheels(), way, far)?;
         let off = to - rolled.pos;
         let further = off.dot(rolled.way);
         if further.abs() < 0.005 {
@@ -326,6 +341,40 @@ impl Train {
 }
 
 impl Sled {
+    /// What's in the way of a car if it's somewhere on rails, at its sides, over it or where it is.
+    pub(crate) fn hits(&self, world: &World, pos: Point, is_high: bool) -> Vec<IVec3> {
+        let height = if is_high { HIGHEST } else { HIGH } - UNDER;
+        let along = ALONG_IT.into_iter().filter_map(|by| self.along(world, pos, by));
+        let places =
+            along.flat_map(|Rolled { pos, way, .. }| [-1.0, 0.0, 1.0].map(|side| pos + right(way) * side * BESIDE));
+        let touched = places.flat_map(|p| {
+            let body = Body { pos: p + Vec3::Y * UNDER, width: AROUND, height, sinks: 0 };
+            body.touched(world)
+        });
+        touched.filter(|&p| world.at(p).is_some_and(|block| block.is_solid() && !block.is_snow())).collect()
+    }
+
+    /// Whether a car would hit something there. What was put where it already is doesn't hold it.
+    pub(crate) fn runs_into(&self, world: &World, pos: Point) -> bool {
+        let hits = self.hits(world, pos, self.is_high());
+        if hits.is_empty() {
+            return false;
+        }
+        let already = self.hits(world, self.pos, self.is_high());
+        hits.iter().any(|p| !already.contains(p))
+    }
+
+    pub(crate) fn has_room_for_rider(&self, world: &World) -> bool {
+        self.hits(world, self.pos, true).is_empty()
+    }
+
+    /// Whether something is behind the end of the rails, where a car's end would be if it's there.
+    pub(crate) fn is_stopped(&self, world: &World, pos: Point, way: Vec3) -> bool {
+        let body = self.on_wheels();
+        let end = world.roll(Body { pos, ..body }, way, self.frame().1.z - body.width / 2.0);
+        end.is_some_and(|end| end.is_stopped)
+    }
+
     /// Where one of its ends is.
     fn end(&self, end: usize) -> Point {
         self.middle() + self.turned(1.0) * (Vec3::NEG_Z * ENDS[end] * self.half())
@@ -341,11 +390,32 @@ impl Sled {
 fn next_to(sleds: &[Sled], (car, end): (usize, usize), within: f32, coupled: bool) -> Option<(usize, usize)> {
     let at = sleds[car].end(end);
     let others = sleds.iter().enumerate().filter(|&(i, sled)| i != car && sled.kind.couples());
-    let near = others.filter(|(_, sled)| sled.pos.distance(at) < 3.0);
+    let near = others.filter(|(_, sled)| sled.pos.distance(at) < 4.0);
     let ends = near.flat_map(|(i, sled)| [FRONT, BACK].map(|end| (i, end, sled)));
     let ends = ends.filter(|&(_, end, sled)| !coupled || sled.links[end] == Link::Coupled);
     let far = ends.map(|(i, end, sled)| (i, end, sled.end(end).distance(at))).filter(|found| found.2 < within);
     far.min_by(|a, b| a.2.total_cmp(&b.2)).map(|(i, end, _)| (i, end))
+}
+
+impl World {
+    /// Make room in the snow for a car, so that it isn't higher than its floor.
+    pub(crate) fn plow(&mut self, car: &Sled) {
+        for by in ALONG_IT {
+            let Some(Rolled { pos, way, .. }) = car.along(self, car.pos, by) else { continue };
+            for side in [-1.0, 0.0, 1.0] {
+                let base = (pos + right(way) * side * BESIDE).floor().as_ivec3();
+                for (y, stays) in [(2, 0), (1, 0), (0, UNDER_FLOOR)] {
+                    let cell = base + IVec3::Y * y;
+                    while let Some((layers, false)) = self.layers_at(cell).filter(|snow| snow.0 > stays) {
+                        self.press_snow(cell);
+                        if self.layers_at(cell).is_some_and(|snow| snow.0 >= layers) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Sim {
