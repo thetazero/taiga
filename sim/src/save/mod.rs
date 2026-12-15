@@ -285,6 +285,7 @@ impl Sim {
             waypoints: waypoints(&self.waypoints),
             deaths: self.deaths.clone(),
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
+            engines: self.engines.iter().map(|(&at, e)| Engine { at, way: e.way, fuel: e.fuel }).collect(),
             torches: self.torches.iter().map(|(&at, t)| Torch { at, left: t.left, lit: t.lit }).collect(),
             crops: self
                 .crops
@@ -505,6 +506,7 @@ impl Sim {
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
+        self.engines.extend(state.engines.iter().map(|e| (e.at, crate::engines::Engine::new(e.way, e.fuel))));
         self.torches.extend(state.torches.iter().map(|t| (t.at, crate::torches::Placed { left: t.left, lit: t.lit })));
         for c in &state.crops {
             let sown = if c.sown.is_empty() { Some(Sown::Barley) } else { Sown::named(&c.sown) };
@@ -943,6 +945,7 @@ mod tests {
             waypoints: vec![Waypoint { at: at.truncate(), sign: n("house"), name: "home sweet home".into() }],
             deaths: vec![at.truncate()],
             fires: vec![Fire { at, fuel: 100.0 }],
+            engines: vec![],
             torches: vec![Torch { at, left: 50.0, lit: true }],
             crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false, ..Crop::default() }],
             crates: vec![Crate { at, stored }],

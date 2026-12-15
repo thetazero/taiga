@@ -5,6 +5,7 @@ use crate::bees::Hive;
 use crate::block::Torch;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::Weather;
+use crate::engines::Engine;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::places::{PlaceSet, Places};
@@ -613,6 +614,9 @@ impl House {
         let here = |p: &IVec3| self.contains(*p);
         let to = |p: &IVec3| self.to_cell(spot, *p);
         sim.fires.extend(old.fires.iter().filter(|(p, _)| here(p)).map(|(p, fuel)| (to(p), *fuel)));
+        for (p, engine) in old.engines.iter().filter(|(p, _)| here(p)) {
+            sim.engines.insert(to(p), Engine::new(spin(engine.way, spot.turns), engine.fuel));
+        }
         sim.torches.extend(old.torches.iter().filter(|(p, _)| here(p)).map(|(p, torch)| (to(p), *torch)));
         for (p, crop) in old.crops.iter().filter(|(p, _)| here(p)) {
             sim.crops.insert(to(p), *crop);
@@ -739,6 +743,7 @@ impl Default for Spot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::EngineSize;
     use crate::food::{Batch, Hung, Stored};
     use crate::places::same;
     use crate::torches::Placed;
@@ -776,6 +781,7 @@ mod tests {
         put(4, 1, 1, Block::Barley2);
         sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
+        sim.put_engine(floor + IVec3::new(1, 5, 1), EngineSize::Large, Engine::new(IVec3::Z, 70.0));
         sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, lit: true, ..Crop::default() });
         for (x, item) in [(1, Item::Mushroom), (2, Item::Berries(crate::Berry::Blueberry))] {
             let mut stored = Stored::new(item);
@@ -825,6 +831,9 @@ mod tests {
             for x in 1..3 {
                 assert_eq!(new.crates[&to(x, 1, 3)], old.crates[&(floor + IVec3::new(x, 1, 3))]);
             }
+            let way = spin(IVec3::Z, turns);
+            assert_eq!(new.engines[&to(1, 5, 1)], Engine::new(way, 70.0));
+            assert!(same(new.engine_at(to(2, 6, 1)).unwrap().0, to(1, 5, 1)));
             assert_eq!((at(3, 1, 3), new.fires[&to(3, 1, 3)]), (Block::LitCampfire, 500.0));
             let on = to(3, 2, 0) - to(3, 2, 1);
             assert_eq!(at(3, 2, 1).torch(), Some(Torch { lit: true, on }));
