@@ -99,6 +99,42 @@ pub enum Season {
     Spring,
 }
 
+/// Weather that's the same everywhere and doesn't change, like for a screenshot.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Forced {
+    wet: f32,
+    /// How strong storms are, 0 to 1.
+    strength: f32,
+    /// The least and the most it can be, before a storm makes it colder.
+    temperature: [f32; 2],
+}
+
+impl Forced {
+    /// What they're called, from the driest to the worst.
+    pub const NAMES: [&str; 9] =
+        ["clear", "cloudy", "overcast", "drizzle", "rain", "light snow", "snow", "storm", "blizzard"];
+
+    pub fn named(name: &str) -> Option<Self> {
+        const ANY: [f32; 2] = [-100.0, 100.0];
+        const THAWS: [f32; 2] = [3.0, 100.0];
+        const FREEZES: [f32; 2] = [-100.0, -3.0];
+        const STORMS: [f32; 2] = [-100.0, STORM_COLD[1]];
+        let (wet, strength, temperature) = match name {
+            "clear" => (CLEAR, 0.0, ANY),
+            "cloudy" => ((CLEAR + OVERCAST) / 2.0, 0.0, ANY),
+            "overcast" => (OVERCAST, 0.0, ANY),
+            "drizzle" => (0.27, 0.0, THAWS),
+            "rain" => (POURING, 0.0, THAWS),
+            "light snow" => (0.27, 0.0, FREEZES),
+            "snow" => (STORMY[0], 0.0, FREEZES),
+            "storm" => (STORMY[1], 0.0, STORMS),
+            "blizzard" => (STORMY[1], 1.0, STORMS),
+            _ => return None,
+        };
+        Some(Self { wet, strength, temperature })
+    }
+}
+
 /// What's usual on a day of the year: the day, the average temperature, and how much warmer than that a clear
 /// day gets, or colder a clear night.
 const NORMALS: [(f32, f32, f32); 10] = [
@@ -175,6 +211,7 @@ pub struct Weather {
     /// Which way the sun is, and the heat that level ground gets from it under a clear sky, per second.
     sun: Vec3,
     sun_heat: f32,
+    forced: Option<Forced>,
 }
 
 /// The weather in one place.
@@ -214,7 +251,23 @@ impl Weather {
         let wet = WET + FRONT_WET * front + CHANGE_WET * over(0x5408, CHANGES) + STRONG_WET * strength;
         let sun = crate::sun::sun(time);
         let sun_heat = crate::sun::beam(sun) * sun.y.max(0.0);
-        Self { seed, time, mean, swing, wet, warmth: SPELL_WARMTH * over(0x5409, SPELL), strength, sun, sun_heat }
+        Self {
+            seed,
+            time,
+            mean,
+            swing,
+            wet,
+            warmth: SPELL_WARMTH * over(0x5409, SPELL),
+            strength,
+            sun,
+            sun_heat,
+            forced: None,
+        }
+    }
+
+    /// The same time, but with other weather, if there is any.
+    pub fn forced(self, forced: Option<Forced>) -> Self {
+        Self { forced, strength: forced.map_or(self.strength, |f| f.strength), ..self }
     }
 
     pub fn at(&self, p: Vec3) -> Local {
@@ -249,12 +302,17 @@ impl Weather {
 
     /// Storms are the same at any latitude: they need it to be cold for there.
     fn with(&self, wetter: f32, warmer: f32, latitude: f32) -> Local {
-        let (wet, warmer) = (self.wet + wetter, self.warmth + warmer);
+        let wet = self.forced.map_or(self.wet + wetter, |f| f.wet);
+        let warmer = self.warmth + warmer;
         // From -1 at 3:00 to 1 at 15:00.
         let sun = ((self.time.rem_euclid(DAY) / DAY - 15.0 / 24.0) as f32 * std::f32::consts::TAU).cos();
         // Clouds keep out the sun, and keep in the warmth.
         let clouds = smoothstep(CLEAR, OVERCAST, wet);
         let still = self.mean + self.swing * sun * (1.0 - (1.0 - OVERCAST_SWING) * clouds) + warmer;
+        let (still, latitude) = match self.forced {
+            Some(Forced { temperature: [least, most], .. }) => ((still + latitude).clamp(least, most), 0.0),
+            None => (still, latitude),
+        };
         let cold = smoothstep(STORM_COLD[0], STORM_COLD[1], still);
         let still = still + latitude;
         let precipitation = smoothstep(OVERCAST, POURING, wet);
@@ -300,4 +358,24 @@ fn front_strength(seed: u32, front: i32) -> f32 {
 /// How much colder it is this high up.
 pub(crate) fn altitude_chill(y: f32) -> f32 {
     0.06 * (y - WATER_LEVEL as f32 - 20.0).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weather_can_be_forced_at_any_time_and_place() {
+        assert!(Forced::NAMES.iter().all(|name| Forced::named(name).is_some()));
+        // In late summer, in winter far away, and up a mountain.
+        for (day, p) in [(1.6, Vec3::Y * 60.0), (12.0, Vec3::new(5000.0, 60.0, 9000.0)), (14.5, Vec3::Y * 120.0)] {
+            let of = |name: &str| Weather::new(1, day * DAY).forced(Forced::named(name)).at(p);
+            assert_eq!((of("clear").clouds, of("overcast").clouds, of("overcast").precipitation), (0.0, 1.0, 0.0));
+            assert!(of("rain").rain == 1.0 && (0.1..0.6).contains(&of("drizzle").rain));
+            assert!((0.1..0.6).contains(&of("light snow").snowfall) && of("light snow").rain == 0.0);
+            assert!(of("snow").snowfall > 0.6 && of("snow").storm == 0.0);
+            assert!(of("storm").storm == 1.0 && of("storm").severity == 0.0);
+            assert_eq!(of("blizzard").severity, 1.0);
+        }
+    }
 }

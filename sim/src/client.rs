@@ -9,7 +9,7 @@ use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
-use crate::{Action, Chest, Input, Inventory, Player, PlayerId, Sim, TICK, Waypoint};
+use crate::{Action, Chest, Forced, Input, Inventory, Player, PlayerId, Sim, TICK, Waypoint};
 use glam::{IVec2, IVec3, Vec3};
 use std::collections::VecDeque;
 use std::ops::Deref;
@@ -102,6 +102,11 @@ impl Deref for Seen {
 }
 
 impl Seen {
+    /// Show other weather than there is, if there's any to show. The server isn't asked.
+    pub fn force_weather(&mut self, forced: Option<Forced>) {
+        self.sim.forced_weather = forced;
+    }
+
     pub fn new(seed: u32, load_radius: i32) -> Self {
         Self {
             sim: Sim::unknown(seed, load_radius),
