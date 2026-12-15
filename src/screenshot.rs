@@ -991,6 +991,7 @@ pub fn take(options: &mut Options) {
         let mut camera = Camera::of_player(
             &seen,
             renderer.lights(),
+            renderer.here(),
             renderer.settings.field_of_view(),
             1.0,
             options.hud.as_ref().is_some_and(Screen::is_in_world),

@@ -81,7 +81,7 @@ pub(crate) fn return_at(time: f64) -> bool {
 }
 
 fn square(p: Flat) -> (i32, i32) {
-    let p = (p.near(Flat::ZERO).raw() / TOGETHER).floor().as_ivec2();
+    let p = (p.raw() / TOGETHER).floor().as_ivec2();
     (p.x, p.y)
 }
 

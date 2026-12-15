@@ -1,7 +1,7 @@
 //! Farming, the seasons, and getting through a winter.
 
 use crate::common::{self, BERRIES};
-use glam::{IVec3, Vec3};
+use glam::{DVec3, IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
 use taiga_sim::crops::FREEZES;
@@ -612,7 +612,7 @@ fn dying_changes_only_the_player() {
     let saved = |sim: &Sim| {
         let mut save = sim.save();
         let state = &mut save.state;
-        (state.pos, state.yaw, state.pitch, state.falling) = (Vec3::ZERO, 0.0, 0.0, 0.0);
+        (state.pos, state.yaw, state.pitch, state.falling) = (DVec3::ZERO, 0.0, 0.0, 0.0);
         (state.health, state.warmth, state.food, state.death) = (0.0, 0.0, 0.0, None);
         save.lines()
     };

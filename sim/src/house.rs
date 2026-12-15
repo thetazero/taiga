@@ -740,6 +740,7 @@ impl Default for Spot {
 mod tests {
     use super::*;
     use crate::food::{Batch, Hung, Stored};
+    use crate::places::same;
     use crate::torches::Placed;
     use crate::{Crop, DAY, Item, Land, PlayerId, Season, made};
     use std::sync::Arc;
@@ -814,12 +815,12 @@ mod tests {
 
             assert_eq!((new.time, new.vitals.health), (old.time, 61.0));
             assert_eq!(new.inventory.count(Item::Hatchet), 1);
-            assert_eq!(new.player.pos.floor().as_ivec3(), to(3, 1, 2));
+            assert!(same(new.player.pos.floor().as_ivec3(), to(3, 1, 2)));
             let log = if turns % 2 == 0 { Block::SpruceLogX } else { Block::SpruceLogZ };
             assert_eq!((at(0, 1, 0), at(3, 4, 2), at(3, 0, 2)), (log, Block::Planks, Block::Planks));
             assert_eq!((at(5, 1, 2), at(5, 2, 2)), (Block::Door, Block::DoorTop));
             assert_eq!(new.world.bed_at(to(1, 1, 1)), Some(to(2, 1, 1)));
-            assert_eq!(new.bed, Some(to(2, 1, 1)));
+            assert!(new.bed.is_some_and(|bed| same(bed, to(2, 1, 1))));
             assert_eq!((at(1, 1, 3), at(2, 1, 3)), (Block::Rack, Block::Crate));
             for x in 1..3 {
                 assert_eq!(new.crates[&to(x, 1, 3)], old.crates[&(floor + IVec3::new(x, 1, 3))]);
@@ -829,7 +830,7 @@ mod tests {
             assert_eq!(at(3, 2, 1).torch(), Some(Torch { lit: true, on }));
             assert_eq!(new.torches[&to(3, 2, 1)].left, 99.0);
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, 700.0));
-            assert_eq!(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2));
+            assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
         }
     }
 

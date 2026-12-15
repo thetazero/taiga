@@ -197,8 +197,7 @@ impl Player {
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
     pub(crate) fn in_fire(&self, world: &World) -> bool {
         let (body, edge) = (self.body(), Vec3::new(FIRE_EDGE, 0.0, FIRE_EDGE));
-        let lo = (body.min() + edge - Vec3::Y * 0.1).floor().as_ivec3();
-        let hi = (body.max() - edge).floor().as_ivec3();
+        let (lo, hi) = body.cells_within(edge - Vec3::Y * 0.1, -edge);
         let mut columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
         columns.any(|(x, z)| (lo.y..=hi.y).any(|y| world.block(x, y, z).is_some_and(|b| b.fire() > 0.0)))
     }

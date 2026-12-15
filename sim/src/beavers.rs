@@ -105,10 +105,11 @@ impl Animal {
             if body.free_distance(world, axis, reach) == reach {
                 continue;
             }
-            let (mut lo, mut hi) = (body.min(), body.max());
-            let edge = if reach > 0.0 { hi[axis] } else { lo[axis] } + reach;
-            (lo[axis], hi[axis]) = (edge, edge);
-            let (lo, hi) = (lo.floor().as_ivec3(), hi.floor().as_ivec3());
+            // Only what's just ahead.
+            let (mut low, mut high) = (Vec3::ZERO, Vec3::ZERO);
+            (low[axis], high[axis]) =
+                if reach > 0.0 { (body.width + reach, reach) } else { (reach, reach - body.width) };
+            let (lo, hi) = body.cells_within(low, high);
             let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
             deep.extend(columns.filter_map(|(x, z)| {
                 let height = |y: i32| world.standing_height(x, y, z);

@@ -144,7 +144,7 @@ impl World {
 impl Animal {
     fn is_all_wet(&self, world: &World, pos: Point) -> bool {
         let body = crate::body::Body { pos, ..self.body() };
-        let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
+        let (lo, hi) = body.cells();
         let mut cells = (lo.x..=hi.x)
             .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
         cells.all(|p| world.at(p).is_some_and(Block::is_water))

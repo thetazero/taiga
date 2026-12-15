@@ -2,6 +2,7 @@ use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::Water;
+use taiga_sim::places::same;
 use taiga_sim::snow::Past;
 use taiga_sim::{Block, DAY, Input, Item, Point, Sim, made};
 
@@ -455,7 +456,8 @@ fn half_melted_ice_is_saved() {
     later.collapses = false;
     assert_eq!(at(&later, p), at(&sim, p));
     let saved = |sim: &Sim| sim.save().state.melting.first().cloned();
-    assert!(saved(&sim).is_some() && saved(&sim) == saved(&later));
+    let (was, is) = (saved(&sim).expect("it melts"), saved(&later).expect("it still does"));
+    assert!(same(was.at, is.at) && (was.heat, was.until) == (is.heat, is.until));
 }
 
 #[test]
