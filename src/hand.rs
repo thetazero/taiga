@@ -59,7 +59,7 @@ const SWAYS: f32 = 0.3;
 pub fn grip_of(kind: TorchKind) -> f32 {
     match kind {
         TorchKind::Torch => 0.14,
-        TorchKind::Candle => 0.04,
+        TorchKind::Candle | TorchKind::Tallow => 0.04,
     }
 }
 

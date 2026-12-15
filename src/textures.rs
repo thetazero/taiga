@@ -229,6 +229,7 @@ enum Layer {
     /// Fired clay, of pots.
     Earthenware,
     Wax,
+    Tallow,
 }
 
 use Layer::*;
@@ -258,7 +259,7 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 218] = [
+const LAYERS: [Layer; 219] = [
     Water,
     Stone,
     Gravel,
@@ -477,6 +478,7 @@ const LAYERS: [Layer; 218] = [
     SandyLichenSide,
     Earthenware,
     Wax,
+    Tallow,
 ];
 
 /// The side of a log whose bark animals ate.
@@ -565,6 +567,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
         Block::Candle | Block::LitCandle => Wax,
+        Block::TallowCandle | Block::LitTallowCandle => Tallow,
         _ if block.torch().is_some() => BirchBark,
         Block::BlueberryBush => BlueberryBush,
         Block::RipeBlueberryBush => RipeBlueberryBush,
@@ -1061,6 +1064,14 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::LitCandle),
         ["   F    ", "   f    ", "  cFt   ", "  FFt   ", "  FFt   ", "  cFt   ", "  FFt   ", "  FFt   "],
+    ),
+    (
+        Item::Block(Block::TallowCandle),
+        ["", "   x    ", "  WWc   ", "  WWc   ", "  cWc   ", "  WWc   ", "  WWc   ", "  WWc   "],
+    ),
+    (
+        Item::Block(Block::LitTallowCandle),
+        ["   F    ", "   f    ", "  WWc   ", "  WWc   ", "  cWc   ", "  WWc   ", "  WWc   ", "  WWc   "],
     ),
     (Item::Cheese, ["", "", "    cc  ", "  ccccc ", " ccccccc", "tttttttt", "tcttttct", "tttttttt"]),
     (Item::Flax, [" H t H t", " tHt tH ", "  tTtt  ", "  BBBB  ", "  tTtt  ", "  tTtt  ", " tT tTt ", " t  t t "]),
@@ -1780,6 +1791,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         },
         Linen => rough([214, 204, 178], 0.05),
         Wax => rough([226, 190, 112], 0.06),
+        Tallow => rough([222, 216, 198], 0.05),
         Blanket => {
             // Woven, with stripes both ways.
             let weave = if (x + y) % 2 == 0 { 1.0 } else { 0.9 };

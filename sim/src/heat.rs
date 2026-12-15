@@ -66,6 +66,8 @@ pub(crate) struct Warm {
     pub heat: f32,
     /// Where it radiates from, if it does, like flames.
     pub flame: Option<Point>,
+    /// How much smoke it makes, next to a campfire.
+    pub smoke: f32,
     /// Burrows aren't simulated just because something lives there: there are too many.
     pub in_burrow: bool,
 }
@@ -265,9 +267,8 @@ impl Heat {
         for w in elsewhere.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
             if let Some(i) = find(w.pos, &mut rooms) {
                 rooms[i].heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
-                if world.at(w.pos).is_some_and(|b| b.engine().is_some()) {
-                    // They smoke like any other fire.
-                    rooms[i].fires.push(w.pos);
+                if w.smoke > 0.0 {
+                    rooms[i].add_smoke(w.pos, w.smoke);
                 }
             } else if w.flame.is_some() && w.heat.abs() > TORCH_HEAT {
                 // Torches hardly matter to what's around them.

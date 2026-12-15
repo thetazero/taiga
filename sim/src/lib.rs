@@ -129,7 +129,8 @@ pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
     ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
+    TALLOW_CANDLE, TORCH,
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
@@ -663,25 +664,27 @@ impl Sim {
     fn warm(&self) -> impl Iterator<Item = Warm> {
         let players = self.those_up().flat_map(|p| {
             let head = p.player.head();
-            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, in_burrow: false };
+            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, smoke: 0.0, in_burrow: false };
             // Held up next to the head.
             let at = p.player.pos + glam::Vec3::Y * 1.5;
-            let held = Warm { heat: p.inventory.torch_heat(), flame: Some(at), ..body };
+            let (heat, smoke) = (p.inventory.torch_heat(), p.inventory.torch_smoke());
+            let held = Warm { heat, flame: Some(at), smoke, ..body };
             [body, held]
         });
         let torches = self.torches.iter().map(|(&p, t)| {
             let flame = Some(p.as_vec3() + 0.5);
-            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), in_burrow: false }
+            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), smoke: t.smoke(), in_burrow: false }
         });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
-            Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, in_burrow }
+            Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, smoke: 0.0, in_burrow }
         });
         let walkers = self.walkers.iter().map(Walker::cold);
         let engines = self.engine_heat().map(|(pos, heat)| {
             let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            Warm { pos, heat, flame, in_burrow: false }
+            // They smoke like any other fire.
+            Warm { pos, heat, flame, smoke: 1.0, in_burrow: false }
         });
         players.chain(torches).chain(animals).chain(walkers).chain(engines).filter(|w| w.heat != 0.0)
     }

@@ -861,6 +861,7 @@ pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit
     let layers = match kind {
         TorchKind::Torch => [textures::layer(Block::SpruceLog, 0), textures::layer(Block::BirchLog, 0)],
         TorchKind::Candle => [textures::layer(Block::Candle, 0), textures::CHAR],
+        TorchKind::Tallow => [textures::layer(Block::TallowCandle, 0), textures::CHAR],
     };
     for ((min, max), layer) in kind.parts().into_iter().zip(layers) {
         add_box(out, min, max, layer, light, &place);
