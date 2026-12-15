@@ -46,13 +46,13 @@ jobs:
           save-if: ${{ matrix.name == 'test' }}
         timeout-minutes: 3
       - name: Build
-        run: cargo test -p taiga-sim --lib --locked --no-run
+        run: cargo test --workspace --locked --no-run
         timeout-minutes: 15
       - name: Test
         # In seconds, as GitHub's own limits are in whole minutes. If it's too little, make the tests faster.
         run: |
           code=0
-          ${{ matrix.set }} timeout 400 cargo test -p taiga-sim --lib --locked diag_falls || code=$?
+          ${{ matrix.set }} timeout 400 cargo test --workspace --locked --no-fail-fast || code=$?
           if [ $code = 124 ]; then echo "::error::The tests took more than 400 s. Make them faster."; fi
           exit $code
       - name: The server runs in its container
