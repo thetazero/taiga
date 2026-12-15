@@ -81,6 +81,12 @@ fn steam(water: &Surface, fill: f32, thick: f32, wind: Vec3, time: f64, puffs: &
     }
 }
 
+/// How the wind takes smoke along in a place, for each block that it rises.
+fn wind_at(sim: &Sim, at: Point) -> Vec3 {
+    let here = sim.weather().at(at);
+    Vec3::new(here.way.x, 0.0, here.way.y) * (0.25 + here.wind)
+}
+
 /// Where the smoke is, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
@@ -107,8 +113,8 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, t: f32) -
         let indoors = sim.heat.room_temperature(at + IVec3::Y);
         let thick = steaming(water.temperature, indoors.unwrap_or_else(|| weather.outdoors(at.as_vec3())));
         if thick > 0.0 {
-            let wind = if indoors.is_some() { 0.0 } else { weather.at(at.as_vec3()).wind };
-            steam(water, sim.world.fill(at), thick, Vec3::new(0.12, 0.0, 0.03) * (1.0 + 4.0 * wind), time, &mut puffs);
+            let wind = if indoors.is_some() { Vec3::ZERO } else { wind_at(sim, at.as_vec3().into()) };
+            steam(water, sim.world.fill(at), thick, wind * 0.5, time, &mut puffs);
         }
     }
     let seen = |r: &&Room| r.cells.iter().any(|p| eye.distance(p.as_vec3()) < SEEN);
@@ -161,7 +167,7 @@ fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     let in_flue = |p: &IVec3| [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].iter().any(|&side| !is_free(p + side));
     let above = way.iter().rposition(in_flue).map_or(0, |i| i + 1);
     let calm = (way.len() - 1 - rises.saturating_sub(2)).max(above);
-    let wind = Vec3::new(0.25, 0.0, 0.06) * (1.0 + 4.0 * sim.weather().at(sim.player.pos).wind);
+    let wind = wind_at(sim, sim.player.pos);
     way.iter().enumerate().map(|(i, &p)| middle(p) + wind * i.saturating_sub(calm) as f32).collect()
 }
 

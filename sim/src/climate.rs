@@ -1,11 +1,12 @@
-//! The seasons, and the weather they bring. A year starts in late summer, when the player does.
+//! The seasons, and what the weather is like in a place: that follows from the air there, see `air.rs`. A year starts in late
+//! summer, when the player does.
 
-use crate::DAY;
-use crate::Point;
+use crate::air::{self, Air};
 use crate::generate::WATER_LEVEL;
-use crate::noise::{hash01, noise, noise_around, smoothstep};
+use crate::noise::smoothstep;
 use crate::torus::AROUND;
-use glam::Vec3;
+use crate::{DAY, Point};
+use glam::{Vec2, Vec3};
 
 pub const YEAR: f64 = 24.0 * DAY;
 pub const AUTUMN: f64 = 5.0 * DAY;
@@ -30,7 +31,7 @@ pub fn latitude(z: f32) -> f32 {
 }
 
 /// How much warmer it is there, in degrees.
-fn latitude_warmth(z: f32) -> f32 {
+pub(crate) fn latitude_warmth(z: f32) -> f32 {
     let latitude = latitude(z);
     latitude * if latitude > 0.0 { SOUTH_WARMER } else { NORTH_COLDER }
 }
@@ -45,52 +46,31 @@ pub(crate) fn withers(z: f32) -> bool {
     wintry(z) > 0.5
 }
 
-/// How wet it is on average.
-const WET: f32 = 0.1;
-/// How often a front passes over the world, in days, and how much wetter it is then. A year isn't a whole number
-/// of these, or they'd be on the same dates every year.
-const FRONTS: f64 = 1.65;
-const FRONT_WET: f32 = 0.35;
-/// How long the world's weather takes to change besides, in days, and by how much; and its warm
-/// and cold spells.
-const CHANGES: f64 = 0.35;
-const CHANGE_WET: f32 = 0.4;
-const SPELL: f64 = 1.7;
-/// How many degrees spells make.
-const SPELL_WARMTH: f32 = 1.5;
-
-/// How far it is to different weather, in blocks, and how many of them the wind carries it in a second.
-const LOCAL: f64 = 1000.0;
-pub const DRIFT: f64 = 1.5;
-/// How much that changes how wet it is, and the temperature.
-const LOCAL_WET: f32 = 0.65;
-const LOCAL_WARMTH: f32 = 2.0;
-
-/// How wet it is when there are no clouds yet; when it's overcast, and rain or snow starts; when that
-/// falls as hard as it can; and when a storm starts and is at its worst.
+/// How wet it is usually, with some clouds.
+const WET: f32 = 0.05;
+/// How wet it is when there are no clouds yet; when it's overcast, and rain or snow starts; when that falls as hard as it
+/// can; and when there's a storm if it also blows, and the worst one.
 const CLEAR: f32 = 0.0;
 const OVERCAST: f32 = 0.15;
-const POURING: f32 = 0.45;
-const STORMY: [f32; 2] = [0.35, 0.45];
+const POURING: f32 = 0.52;
+const STORMY: [f32; 2] = [0.3, 0.42];
+/// How hard the wind has to blow for a storm to start, and to be at its worst.
+const STORM_WIND: [f32; 2] = [0.17, 0.44];
 /// How cold a storm needs it to be where the player starts for it to start, and to be at its worst.
 const STORM_COLD: [f32; 2] = [-7.0, -10.0];
 /// How much of the difference between day and night is left when it's overcast.
 const OVERCAST_SWING: f32 = 0.15;
 /// Degrees below freezing at which nothing falls as rain anymore.
 const ALL_SNOW: f32 = 1.0;
-/// How hard the wind blows, of 1, just before a storm.
-const RISING_WIND: f32 = 0.35;
 /// How much colder a storm makes it, everywhere: one of the mildest, and one of the strongest.
-const STORM_CHILL: [f32; 2] = [10.0, 35.0];
-/// How hard the wind blows in the strongest storms. In the mildest, it's 1.
+const STORM_CHILL: [f32; 2] = [12.0, 34.0];
+/// The hardest that the wind blows. In the mildest storms, it's up to about 1.
 pub const STRONGEST_WIND: f32 = 2.0;
-/// How much wetter a front is with the strongest storms, so that they last longer.
-const STRONG_WET: f32 = 0.45;
-/// How cold the season has to be for storms to be stronger than the mildest, and for the strongest.
-const STRONG_COLD: [f32; 2] = [-9.0, -12.0];
-/// Each front gets a random number, 0 to 1. Up to the first of these, its storms are the mildest, and from the second on,
-/// the strongest.
-const STRENGTH: [f32; 2] = [0.5, 0.9];
+/// How hard it blows for storms to be stronger than the mildest, and for the strongest.
+const STRONG_WIND: [f32; 2] = [0.85, 2.0];
+/// How much of the winter's strongest wind there is in summer; and how warm the season is for that, and how cold for winter's.
+const SUMMER_WIND: f32 = 0.6;
+const WINDIER: [f32; 2] = [4.0, -12.0];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Season {
@@ -104,8 +84,8 @@ pub enum Season {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Forced {
     wet: f32,
-    /// How strong storms are, 0 to 1.
-    strength: f32,
+    /// How hard it blows, toward the east.
+    wind: f32,
     /// The least and the most it can be, before a storm makes it colder.
     temperature: [f32; 2],
 }
@@ -120,19 +100,19 @@ impl Forced {
         const THAWS: [f32; 2] = [3.0, 100.0];
         const FREEZES: [f32; 2] = [-100.0, -3.0];
         const STORMS: [f32; 2] = [-100.0, STORM_COLD[1]];
-        let (wet, strength, temperature) = match name {
+        let (wet, wind, temperature) = match name {
             "clear" => (CLEAR, 0.0, ANY),
-            "cloudy" => ((CLEAR + OVERCAST) / 2.0, 0.0, ANY),
-            "overcast" => (OVERCAST, 0.0, ANY),
-            "drizzle" => (0.27, 0.0, THAWS),
-            "rain" => (POURING, 0.0, THAWS),
-            "light snow" => (0.27, 0.0, FREEZES),
-            "snow" => (STORMY[0], 0.0, FREEZES),
-            "storm" => (STORMY[1], 0.0, STORMS),
-            "blizzard" => (STORMY[1], 1.0, STORMS),
+            "cloudy" => ((CLEAR + OVERCAST) / 2.0, 0.1, ANY),
+            "overcast" => (OVERCAST, 0.2, ANY),
+            "drizzle" => (0.27, 0.25, THAWS),
+            "rain" => (POURING, 0.35, THAWS),
+            "light snow" => (0.27, 0.25, FREEZES),
+            "snow" => (0.42, 0.15, FREEZES),
+            "storm" => (POURING, 0.85, STORMS),
+            "blizzard" => (POURING, STRONGEST_WIND, STORMS),
             _ => return None,
         };
-        Some(Self { wet, strength, temperature })
+        Some(Self { wet, wind, temperature })
     }
 }
 
@@ -195,20 +175,20 @@ pub fn bareness(time: f64, z: f32) -> f32 {
     (smoothstep(7.5, 9.0, day) - smoothstep(19.8, 21.0, day)) * wintry(z)
 }
 
+/// How hard it blows around the world at that time of the year, next to the middle of winter.
+pub(crate) fn storminess(time: f64) -> f32 {
+    let (mean, _) = normal(day_of_year(time));
+    SUMMER_WIND + (1.0 - SUMMER_WIND) * smoothstep(WINDIER[0], WINDIER[1], mean)
+}
+
 /// The weather of the whole world at a time. `at` is what it's like in one place.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Weather {
-    seed: u32,
     pub(crate) time: f64,
     /// The average temperature, and how far it is from that at noon or at night.
     mean: f32,
     swing: f32,
-    /// Clouds come as this rises above `CLEAR`, then rain or snow.
-    wet: f32,
-    /// How much warmer than normal it is.
-    warmth: f32,
-    /// How strong storms are, 0 to 1.
-    strength: f32,
+    air: air::Now,
     /// Which way the sun is, and the heat that level ground gets from it under a clear sky, per second.
     sun: Vec3,
     sun_heat: f32,
@@ -225,8 +205,10 @@ pub struct Local {
     /// How much of the sun's heat gets through them, 0 to 1, and how much of it level ground gets, per second.
     pub sunshine: f32,
     pub sun: f32,
-    /// How hard the wind blows, on average over gusts (see `wind.rs`): 1 in the mildest storms, up to `STRONGEST_WIND`. It rises before a storm.
+    /// How hard the wind blows, on average over gusts (see `wind.rs`): about 1 in the mildest storms, up to `STRONGEST_WIND`.
     pub wind: f32,
+    /// Which way it blows, along x and z.
+    pub way: Vec2,
     /// How hard it's raining or snowing, 0 to 1.
     pub precipitation: f32,
     /// How hard it's snowing, 0 to 1.
@@ -239,47 +221,30 @@ pub struct Local {
     pub severity: f32,
 }
 
+impl Local {
+    /// Which way air goes along x and z, and how fast, next to wind of 1.
+    pub fn goes(&self) -> Vec2 {
+        self.way * self.wind.sqrt()
+    }
+}
+
 impl Weather {
     pub fn new(seed: u32, time: f64) -> Self {
         let (mean, swing) = normal(day_of_year(time));
-        let over = |salt: u32, days: f64| noise(seed ^ salt, (time / (days * DAY)) as f32, 0.5);
-        let turns = time / (FRONTS * DAY) + f64::from(hash01(seed ^ 0x540A, 0, 0));
-        let front = (turns.fract() * std::f64::consts::TAU).sin() as f32;
-        // It's the driest between fronts, so that's where one's strength gives way to the next one's.
-        let between = smoothstep(-1.0, -0.2, front);
-        let season = smoothstep(STRONG_COLD[0], STRONG_COLD[1], mean);
-        let strength = front_strength(seed, (turns + 0.25).floor() as i32) * between * season;
-        let wet = WET + FRONT_WET * front + CHANGE_WET * over(0x5408, CHANGES) + STRONG_WET * strength;
         let sun = crate::sun::sun(time);
         let sun_heat = crate::sun::beam(sun) * sun.y.max(0.0);
-        Self {
-            seed,
-            time,
-            mean,
-            swing,
-            wet,
-            warmth: SPELL_WARMTH * over(0x5409, SPELL),
-            strength,
-            sun,
-            sun_heat,
-            forced: None,
-        }
+        Self { time, mean, swing, air: air::Now::new(seed, time), sun, sun_heat, forced: None }
     }
 
     /// The same time, but with other weather, if there is any.
     pub fn forced(self, forced: Option<Forced>) -> Self {
-        Self { forced, strength: forced.map_or(self.strength, |f| f.strength), ..self }
+        Self { forced, ..self }
     }
 
     pub fn at(&self, p: impl Into<Vec3>) -> Local {
         let p = p.into();
-        // It comes with the wind, along x.
-        let around = f64::from(AROUND);
-        let x = ((f64::from(p.x) - self.time * DRIFT).rem_euclid(around) / LOCAL) as f32;
-        let z = (f64::from(p.z).rem_euclid(around) / LOCAL) as f32;
-        let noise = |salt: u32| noise_around(self.seed ^ salt, x, z, AROUND / LOCAL as i32);
-        let (wet, warmth) = (LOCAL_WET * noise(0x570A), LOCAL_WARMTH * noise(0x570B));
-        let here = self.with(wet, warmth - altitude_chill(p.y), latitude_warmth(p.z));
+        let (air, latitude) = (self.air.at(p.x, p.z), latitude_warmth(p.z));
+        let here = self.with(Air { warmth: air.warmth - latitude - altitude_chill(p.y), ..air }, latitude);
         if p.y > CLOUDS.start {
             Local { precipitation: 0.0, snowfall: 0.0, rain: 0.0, sunshine: 1.0, sun: self.sun_heat, ..here }
         } else {
@@ -292,25 +257,27 @@ impl Weather {
         self.sun
     }
 
-    /// What it's like in most places at a z, in the lowlands.
+    /// What it's usually like at a z, in the lowlands, at that time of the year and the day.
     pub fn typical(&self, z: f32) -> Local {
-        self.with(0.0, 0.0, latitude_warmth(z))
+        self.typical_of(latitude_warmth(z))
     }
 
     /// The same for places by their `warmth`.
     pub(crate) fn typical_of(&self, warmth: f32) -> Local {
-        self.with(0.0, 0.0, warmth)
+        self.with(Air { wind: Vec2::ZERO, warmth: 0.0, wet: WET }, warmth)
     }
 
-    /// Storms are the same at any latitude: they need it to be cold for there.
-    fn with(&self, wetter: f32, warmer: f32, latitude: f32) -> Local {
-        let wet = self.forced.map_or(self.wet + wetter, |f| f.wet);
-        let warmer = self.warmth + warmer;
+    /// In such air, whose warmth is how much warmer it is than usual there. Storms are the same at any latitude: they need it
+    /// to be cold for there.
+    fn with(&self, air: Air, latitude: f32) -> Local {
+        let wet = self.forced.map_or(air.wet, |f| f.wet);
+        let way = air.wind.try_normalize().filter(|_| self.forced.is_none()).unwrap_or(Vec2::X);
+        let wind = self.forced.map_or_else(|| push(air.wind.length()), |f| f.wind);
         // From -1 at 3:00 to 1 at 15:00.
         let sun = ((self.time.rem_euclid(DAY) / DAY - 15.0 / 24.0) as f32 * std::f32::consts::TAU).cos();
         // Clouds keep out the sun, and keep in the warmth.
         let clouds = smoothstep(CLEAR, OVERCAST, wet);
-        let still = self.mean + self.swing * sun * (1.0 - (1.0 - OVERCAST_SWING) * clouds) + warmer;
+        let still = self.mean + self.swing * sun * (1.0 - (1.0 - OVERCAST_SWING) * clouds) + air.warmth;
         let (still, latitude) = match self.forced {
             Some(Forced { temperature: [least, most], .. }) => ((still + latitude).clamp(least, most), 0.0),
             None => (still, latitude),
@@ -318,8 +285,9 @@ impl Weather {
         let cold = smoothstep(STORM_COLD[0], STORM_COLD[1], still);
         let still = still + latitude;
         let precipitation = smoothstep(OVERCAST, POURING, wet);
-        let storm = smoothstep(STORMY[0], STORMY[1], wet) * cold;
-        let severity = storm * self.strength;
+        let blows = smoothstep(STORM_WIND[0], STORM_WIND[1], wind);
+        let storm = smoothstep(STORMY[0], STORMY[1], wet) * blows * cold;
+        let severity = storm * smoothstep(STRONG_WIND[0], STRONG_WIND[1], wind);
         let temperature = still - STORM_CHILL[0] * storm - (STORM_CHILL[1] - STORM_CHILL[0]) * severity;
         let snowfall = precipitation * smoothstep(0.0, -ALL_SNOW, temperature);
         Local {
@@ -327,7 +295,8 @@ impl Weather {
             clouds,
             sunshine: 1.0 - clouds,
             sun: self.sun_heat * (1.0 - clouds),
-            wind: (storm + (STRONGEST_WIND - 1.0) * severity).max(RISING_WIND * smoothstep(CLEAR, STORMY[0], wet)),
+            wind,
+            way,
             precipitation,
             snowfall,
             rain: precipitation - snowfall,
@@ -348,14 +317,14 @@ pub fn under_clouds(p: Vec3) -> Vec3 {
     p.with_y(p.y.min(CLOUDS.start))
 }
 
+/// How hard wind blows that goes this many blocks per second: what it does to things goes by the square of that.
+fn push(speed: f32) -> f32 {
+    (speed / air::SPEED).powi(2).min(STRONGEST_WIND)
+}
+
 /// How much warmer a place usually is than the lowlands where the player starts, in degrees.
 pub(crate) fn warmth(p: Point) -> f32 {
     latitude_warmth(p.z.raw()) - altitude_chill(p.y)
-}
-
-/// How strong the storms of a front are, 0 to 1, by its number.
-fn front_strength(seed: u32, front: i32) -> f32 {
-    smoothstep(STRENGTH[0], STRENGTH[1], hash01(seed ^ 0x540B, front, 0))
 }
 
 /// How much colder it is this high up.

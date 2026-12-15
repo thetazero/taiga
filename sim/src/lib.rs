@@ -2,6 +2,7 @@
 //! graphics; the renderer reads it.
 
 pub mod action;
+mod air;
 pub mod animals;
 pub mod background;
 #[cfg(test)]
@@ -273,6 +274,8 @@ pub struct Sim {
     left_at: Option<(Point, glam::Vec3)>,
     /// What the wind moves.
     moved: wind::Moved,
+    /// See `drifted`.
+    drifted: wind::Drifted,
     /// Axles and the wheels on them.
     pub shafts: Vec<turning::Shaft>,
     /// Steam engines, by the block that their axle is in.
@@ -353,6 +356,7 @@ impl Sim {
             moves: 0,
             left_at: None,
             moved: wind::Moved::default(),
+            drifted: wind::Drifted::default(),
             shafts: Vec::new(),
             engines: Places::default(),
             ticks: 0,
@@ -393,6 +397,7 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
+        self.drift_on(f64::from(TICK));
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
         self.world.pass_weather(&weather, &self.heat);

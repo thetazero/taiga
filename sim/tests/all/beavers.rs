@@ -317,7 +317,7 @@ fn beavers_gnaw_at_houses() {
 
 /// A lodge in autumn without a pile, with spruce logs lying on land some way from it, and nothing to fell.
 fn lodge_with_logs(count: u32) -> (Sim, usize) {
-    let (mut sim, i) = lodge(7.5, 45.0);
+    let (mut sim, i) = lodge(6.5, 45.0);
     let l = &mut sim.animals.ecology.lodges.all[i];
     l.pile = 0.0;
     let (middle, out) = (l.middle, l.out);
@@ -341,7 +341,7 @@ fn lying(sim: &Sim) -> u32 {
 /// Let time pass in autumn until something is so. Returns whether it is.
 fn until(sim: &mut Sim, seconds: u32, is: impl Fn(&Sim) -> bool) -> bool {
     (0..seconds * 60).any(|_| {
-        sim.time = 7.5 * DAY;
+        sim.time = 6.5 * DAY;
         sim.animals.all.iter_mut().for_each(|a| a.food = 0.9);
         tick(sim);
         is(sim)
