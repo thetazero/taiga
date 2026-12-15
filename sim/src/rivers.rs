@@ -936,7 +936,7 @@ pub(crate) fn springs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Spring> {
 }
 
 /// Part of a river.
-pub(crate) struct Run {
+pub struct Run {
     pub from: Vec2,
     pub to: Vec2,
     /// In parts.
@@ -944,7 +944,7 @@ pub(crate) struct Run {
 }
 
 /// The rivers within so many blocks of a column, and some that are farther.
-pub(crate) fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
+pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
     let mut runs = Vec::new();
     let squares = |v: i32| (v - far).div_euclid(SQUARE)..=(v + far).div_euclid(SQUARE);
     let squares: Vec<Cell> = squares(x).flat_map(|sx| squares(z).map(move |sz| (sx, sz))).collect();

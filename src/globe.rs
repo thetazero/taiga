@@ -44,6 +44,8 @@ pub struct Globe {
     pitch: f32,
     distance: f32,
     spins: bool,
+    /// Whether there's nothing else on the screen.
+    alone: bool,
     /// Where the mouse last was, if it's dragging it.
     grabbed: Option<Vec2>,
     survey: Survey,
@@ -60,6 +62,7 @@ impl Globe {
             pitch: 0.25,
             distance: 4.6,
             spins: true,
+            alone: false,
             grabbed: None,
             survey: Survey::start(seed),
             drawn: false,
@@ -127,6 +130,15 @@ impl Globe {
         self.look(yaw.to_radians(), pitch.to_radians());
     }
 
+    /// Show it in the middle of the screen from this far away, without a menu.
+    pub fn look_alone(&mut self, distance: f32) {
+        (self.alone, self.distance) = (true, distance);
+    }
+
+    pub fn is_alone(&self) -> bool {
+        self.alone
+    }
+
     pub fn zoom(&mut self, out: i32) {
         self.distance = (self.distance * 1.1_f32.powi(out)).clamp(DISTANCES.0, DISTANCES.1);
     }
@@ -166,7 +178,7 @@ impl Globe {
         // In a narrow window, there's more to see above and below.
         let fov = 2.0 * ((FIELD_OF_VIEW / 2.0).to_radians().tan() * (NARROWEST / aspect).max(1.0)).atan();
         let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.05);
-        let raise = Mat4::from_translation(Vec3::Y * RAISED);
+        let raise = Mat4::from_translation(Vec3::Y * if self.alone { 0.0 } else { RAISED });
         (raise * projection * glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y), eye, sun)
     }
 }

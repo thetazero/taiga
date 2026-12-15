@@ -933,7 +933,9 @@ impl Renderer {
     pub fn draw_globe(&mut self, target: &wgpu::TextureView, menu: &mut Menu) {
         self.update_quality();
         let mut hud = hud::Painter::new(self.size);
-        menu.paint(&mut hud);
+        if !menu.globe.as_ref().is_some_and(globe::Globe::is_alone) {
+            menu.paint(&mut hud);
+        }
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud.out);
         let Some(globe) = &mut menu.globe else { return };
         if let Some(pixels) = globe.drawn_anew() {

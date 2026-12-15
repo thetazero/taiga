@@ -7,7 +7,9 @@ use crate::hud::{self, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
+use crate::scout;
 use crate::settings::{Setting, Settings};
+use crate::staging::{self, Moored};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
 use std::time::{Duration, Instant};
@@ -123,12 +125,13 @@ pub struct Options {
     waypoints: Vec<Waypoint>,
     edit_waypoint: Option<usize>,
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
-    /// ago they were hit.
-    animals: Vec<(Kind, [f32; 5])>,
+    /// ago they were hit. Then how high, if it isn't on the ground.
+    animals: Vec<(Kind, [f32; 5], Option<f32>)>,
     /// Where a frost walker is, along x and z, which way it looks, in degrees, and how much of it there is, 0 to 1.
     walker: Option<[f32; 4]>,
-    /// Other players: where, which way they look, in degrees, what they're doing, and what they have on and hold.
-    friends: Vec<([f32; 4], Input, Vec<Item>)>,
+    /// Other players: where, which way they look, in degrees, how high they stand if it isn't on top, what they're doing,
+    /// and what they have on and hold.
+    friends: Vec<([f32; 4], Option<f32>, Input, Vec<Item>)>,
     friends_do: Option<f32>,
     /// Where a sled is, which way its front is, in degrees, and how many crates of logs are on it. The first of `animals`
     /// pulls it, if there are any.
@@ -156,6 +159,23 @@ pub struct Options {
     nest: Option<Kind>,
     /// Look at the nearest bees' nest from so many blocks away, after waiting, and for how many seconds its bees are angry.
     hive: Option<(f32, f32)>,
+    /// Boats on the water. The first friends sit in them.
+    boats: Vec<Moored>,
+    /// Friends with a rod cast it, and this many seconds pass.
+    friends_cast: Option<f32>,
+    /// Blocks to put somewhere once everything and everyone is in place, as in `put`, and how many seconds to wait then.
+    last_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
+    last_wait: Option<f32>,
+    /// Whether the frost walker only comes then, so that it's there however warm it was before.
+    walker_last: bool,
+    /// The hour to draw it at, with the snow and all that there was at `hour`.
+    moment: Option<f64>,
+    /// Instead of drawing anything, print how high the ground is between two corners.
+    ground: Option<[i32; 4]>,
+    /// Or save the world to a new file, with what was put there, after waiting.
+    write: Option<String>,
+    /// Draw a world from afar without the menu, from how far away.
+    globe_far: Option<f32>,
     /// Dig a burrow for this kind near here, with one of them in it.
     burrow: Option<(Kind, (f32, f32))>,
 }
@@ -166,9 +186,13 @@ impl Options {
             let (a, b) = s.split_once(',')?;
             Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?))
         };
-        // Like `stone,1,2,3,4,5,6;air,7,8,9,7,8,9`.
+        // Like `stone,1,2,3,4,5,6;air,7,8,9,7,8,9`, or `@` and the name of a file with that in it.
         let boxes = |s: &str| {
-            s.split(';')
+            let file = s.strip_prefix('@').map(std::fs::read_to_string).transpose().ok()?;
+            file.as_deref()
+                .unwrap_or(s)
+                .trim()
+                .split(';')
                 .map(|part| {
                     let (block, rest) = part.split_once(',')?;
                     let numbers: Vec<i32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
@@ -208,7 +232,10 @@ impl Options {
                 "--animals" => {
                     for animal in value.split(';') {
                         let (kind, rest) = animal.split_once(',')?;
-                        let numbers: Vec<f32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                        let (x, rest) = rest.split_once(',')?;
+                        let (x, height) = staging::with_height(x)?;
+                        let rest = rest.split(',').map(|n| n.parse().ok());
+                        let numbers: Vec<f32> = std::iter::once(Some(x)).chain(rest).collect::<Option<_>>()?;
                         let numbers = match numbers[..] {
                             [x, z, yaw] => [x, z, yaw, 1.0, 100.0],
                             [x, z, yaw, health, since_hit] => [x, z, yaw, health, since_hit],
@@ -217,7 +244,7 @@ impl Options {
                         let young = kind.strip_prefix("young ");
                         let kind = young.unwrap_or(kind);
                         options.young.push(young.is_some());
-                        options.animals.push((Kind::named(kind)?, numbers));
+                        options.animals.push((Kind::named(kind)?, numbers, height));
                     }
                 }
                 "--walker" => {
@@ -228,8 +255,10 @@ impl Options {
                 "--friends" => {
                     for friend in value.split(';') {
                         let parts: Vec<_> = friend.split(',').collect();
-                        let [at @ .., _] = parts.first_chunk::<5>()?;
-                        let numbers: Vec<f32> = at.iter().map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                        let [x, rest @ .., _] = parts.first_chunk::<5>()?;
+                        let (x, height) = staging::with_height(x)?;
+                        let rest = rest.iter().map(|n| n.parse().ok());
+                        let numbers: Vec<f32> = std::iter::once(Some(x)).chain(rest).collect::<Option<_>>()?;
                         let input = match parts[4] {
                             "stand" => Input::default(),
                             "walk" => Input { walk: glam::Vec2::Y, ..Default::default() },
@@ -240,10 +269,22 @@ impl Options {
                             _ => return None,
                         };
                         let has = parts[5..].iter().copied().map(Item::named).collect::<Option<_>>()?;
-                        options.friends.push((numbers.try_into().ok()?, input, has));
+                        options.friends.push((numbers.try_into().ok()?, height, input, has));
                     }
                 }
                 "--friends-do" => options.friends_do = Some(value.parse().ok()?),
+                "--friends-cast" => options.friends_cast = Some(value.parse().ok()?),
+                "--boats" => options.boats = value.split(';').map(Moored::parse).collect::<Option<_>>()?,
+                "--last-put" => options.last_put = boxes(value)?,
+                "--last-wait" => options.last_wait = Some(value.parse().ok()?),
+                "--walker-last" => options.walker_last = value.parse().ok()?,
+                "--moment" => options.moment = Some(value.parse().ok()?),
+                "--write" => options.write = Some(value.clone()),
+                "--globe-far" => options.globe_far = Some(value.parse().ok()?),
+                "--ground" => {
+                    let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                    options.ground = Some(numbers.try_into().ok()?);
+                }
                 "--sled" => {
                     let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
                     options.sled = Some(numbers.try_into().ok()?);
@@ -433,6 +474,15 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
     }
 }
 
+/// Put a frost walker there: where it is along x and z, which way it looks, in degrees, and how much of it there is.
+fn summon(sim: &mut Sim, [x, z, yaw, formed]: [f32; 4]) {
+    let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
+    let mut walker = Walker::at(glam::Vec3::new(x, y, z));
+    (walker.yaw, walker.formed) = (yaw.to_radians(), formed);
+    (walker.walked, walker.pace) = (0.4, 3.0);
+    sim.walkers = vec![walker];
+}
+
 /// Let time pass, which doesn't harm the player.
 fn pass(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds / TICK) as u32 {
@@ -527,7 +577,8 @@ pub fn take(options: &mut Options) {
     if let Some(Screen::Menu(menu)) = &mut options.hud
         && menu.globe.is_some()
     {
-        return take_globe(&options.file, menu, (width, height), options.seed.unwrap_or(SEED), options.look);
+        let seed = options.seed.unwrap_or(SEED);
+        return take_globe(&options.file, menu, (width, height), seed, options.look, options.globe_far);
     }
     let mut sim = match &options.save {
         Some(file) => crate::house::open(file, options.land.as_deref()).expect("couldn't load the save"),
@@ -550,6 +601,9 @@ pub fn take(options: &mut Options) {
         if options.save.is_none() {
             sim.player.pos = sim.world.prepare(p.x as i32, p.z as i32);
         }
+    }
+    if let Some(corners) = options.ground {
+        return scout::print_ground(&mut sim, corners);
     }
     if let Some(hours) = options.grass {
         sim.world.grass_age = hours / 24.0 * DAY;
@@ -627,18 +681,17 @@ pub fn take(options: &mut Options) {
         stored.pile.add(Batch { rot: 0.0, count });
         sim.crates.insert(at, stored);
     }
-    if let Some([x, z, yaw, formed]) = options.walker {
-        let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
-        let mut walker = Walker::at(glam::Vec3::new(x, y, z));
-        (walker.yaw, walker.formed) = (yaw.to_radians(), formed);
-        (walker.walked, walker.pace) = (0.4, 3.0);
-        sim.walkers = vec![walker];
+    if !options.walker_last {
+        options.walker.into_iter().for_each(|walker| summon(&mut sim, walker));
     }
     if let Some(seconds) = options.wait {
         sim.collapses = true;
         pass(&mut sim, seconds);
         options.away.into_iter().for_each(|days| go_away(&mut viewer, &mut sim, days));
         viewer.settle(&sim);
+    }
+    if let Some(file) = &options.write {
+        return crate::house::write(&mut sim, file);
     }
     if let Some(kind) = options.nest {
         let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");
@@ -705,7 +758,7 @@ pub fn take(options: &mut Options) {
         sim.add_flock(at, 11, true, None);
     }
     // Now, so that they're where they were put.
-    for (&(kind, [x, z, yaw, health, since_hit]), young) in options.animals.iter().zip(&options.young) {
+    for (&(kind, [x, z, yaw, health, since_hit], height), young) in options.animals.iter().zip(&options.young) {
         let (cell_x, cell_z) = (x.floor() as i32, z.floor() as i32);
         let near = sim.player.pos.y as i32;
         // The ground near the player's height, rather than the top of a tree.
@@ -719,7 +772,7 @@ pub fn take(options: &mut Options) {
         let y = if options.animals_on_top { sim.world.prepare(cell_x, cell_z).y } else { y };
         let floats =
             sim.world.place_to_float(glam::Vec2::new(x, z)).filter(|_| matches!(kind, Kind::Beaver | Kind::Goose));
-        let y = floats.map_or(y, |p| p.y);
+        let y = height.unwrap_or(floats.map_or(y, |p| p.y));
         let mut animal = Animal::at(kind, glam::Vec3::new(x, y, z));
         animal.carries = options.animals_carry;
         animal.asleep = options.animals_asleep;
@@ -762,12 +815,12 @@ pub fn take(options: &mut Options) {
     for walker in &sim.walkers {
         println!("a frost walker is at {}", walker.pos);
     }
-    for (n, ([x, z, yaw, pitch], _, has)) in options.friends.iter().enumerate() {
+    for (n, ([x, z, yaw, pitch], height, _, has)) in options.friends.iter().enumerate() {
         let id = PlayerId(n as u64 + 1);
         sim.join(id);
         sim.as_player(id, |sim| {
             let ground = sim.world.prepare(x.floor() as i32, z.floor() as i32);
-            sim.player = Player::at(glam::Vec3::new(*x, ground.y, *z));
+            sim.player = Player::at(glam::Vec3::new(*x, height.unwrap_or(ground.y), *z));
             sim.player.look(yaw.to_radians(), pitch.to_radians());
             // So that they can eat.
             sim.vitals.food = 50.0;
@@ -780,13 +833,28 @@ pub fn take(options: &mut Options) {
             }
         });
     }
-    for (n, (_, input, _)) in options.friends.iter().enumerate() {
+    let mut rowers = (1..=options.friends.len() as u64).map(PlayerId);
+    options.boats.iter().for_each(|boat| boat.launch(&mut sim, &mut rowers));
+    for (n, (_, _, input, _)) in options.friends.iter().enumerate() {
         let ticks = (options.friends_do.unwrap_or(FRIENDS_DO) / TICK).round() as u32;
         sim.as_player(PlayerId(n as u64 + 1), |sim| (0..ticks).for_each(|_| sim.tick(input)));
     }
-    if !options.friends.is_empty() {
-        viewer.settle(&sim);
+    put(&mut sim, &options.last_put);
+    if let Some(seconds) = options.friends_cast {
+        let fishes = |has: &[Item]| has.contains(&Item::FishingRod);
+        let who = options.friends.iter().enumerate().filter(|(_, f)| fishes(&f.3));
+        who.for_each(|(n, _)| staging::cast(&mut sim, PlayerId(n as u64 + 1), seconds));
     }
+    if let Some(seconds) = options.last_wait {
+        pass(&mut sim, seconds);
+    }
+    if options.walker_last {
+        options.walker.into_iter().for_each(|walker| summon(&mut sim, walker));
+    }
+    if let Some(hour) = options.moment {
+        sim.time = hour / 24.0 * DAY;
+    }
+    viewer.settle(&sim);
     if let Some(seconds) = options.eat {
         sim.vitals.food = 50.0;
         // One more, to press it.
@@ -915,8 +983,9 @@ pub fn take(options: &mut Options) {
     develop(&options.file, &device, &queue, &texture);
 }
 
-/// Draw the page where a world is created, looked at from this far around it, and over it, in degrees.
-fn take_globe(file: &str, menu: &mut Menu, size: (u32, u32), seed: u32, look: (f32, f32)) {
+/// Draw the page where a world is created, looked at from this far around it, and over it, in degrees. Or only the world,
+/// if it's said from how far away.
+fn take_globe(file: &str, menu: &mut Menu, size: (u32, u32), seed: u32, look: (f32, f32), far: Option<f32>) {
     let (_, device, queue) = open_gpu(&wgpu::Instance::default(), None);
     let land = std::sync::Arc::new(taiga_sim::Land::new(seed));
     let mut renderer = Renderer::new(device.clone(), queue.clone(), &land, FORMAT, size.0, size.1);
@@ -924,6 +993,9 @@ fn take_globe(file: &str, menu: &mut Menu, size: (u32, u32), seed: u32, look: (f
     globe.reseed(seed);
     if look != (0.0, 0.0) {
         globe.look_from(look.0, look.1);
+    }
+    if let Some(far) = far {
+        globe.look_alone(far);
     }
     globe.wait();
     let texture = picture(&device, size);

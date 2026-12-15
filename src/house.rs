@@ -74,6 +74,13 @@ pub fn open(save: &str, land: Option<&str>) -> Result<Sim, String> {
     worlds::read(Path::new(save), land, LOAD_RADIUS)
 }
 
+/// Save a world to a new file.
+pub fn write(sim: &mut Sim, file: &str) {
+    let path = Path::new(file);
+    assert!(!path.exists(), "{file} already exists");
+    worlds::Saver::new(path.into(), None).finish(sim).expect("couldn't save the world");
+}
+
 /// Returns `None` if the arguments don't make sense.
 pub fn run(args: &[String]) -> Option<Result<(), String>> {
     let (command, rest) = args.split_first()?;
