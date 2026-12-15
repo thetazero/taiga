@@ -227,7 +227,7 @@ impl World {
         let is_eaten = has_bark(tree);
         let growth = Growth { p, block: tree.species.log(), rank: place_hash01(self.seed() ^ 0xEA7, p.x, p.z) };
         let trees = self.forage.trees.entry(pos).or_default();
-        trees.retain(|g| (g.p.x, g.p.z) != (p.x, p.z));
+        trees.retain(|g| !same((g.p.x, g.p.z), (p.x, p.z)));
         if is_eaten {
             trees.push(growth);
         }
