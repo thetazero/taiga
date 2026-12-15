@@ -1,7 +1,7 @@
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, OnceLock};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Berry, Block, DAY, Input, Item, Land, Save, Sim, made};
+use taiga_sim::{Berry, Block, DAY, Input, Item, Land, Save, Sim, Weather, climate::YEAR, made};
 
 pub const BERRIES: Item = Item::Berries(Berry::Blueberry);
 pub const DRIED_BERRIES: Item = Item::DriedBerries(Berry::Blueberry);
@@ -50,6 +50,49 @@ pub fn shallows() -> IVec3 {
 pub fn canal() -> [(IVec3, IVec3); 3] {
     let dig = |x: i32, from: i32, to: i32| (IVec3::new(184, 52, from), IVec3::new(x, 64, to));
     [dig(made::river_x(-43), -44, -42), dig(186, -72, -42), dig(made::river_x(-71), -72, -70)]
+}
+
+/// Let time pass until everything near the player is loaded.
+pub fn settle(sim: &mut Sim) {
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+    }
+}
+
+/// Make level ground around a cell, this far to all sides, with nothing over it for so many blocks.
+pub fn level(sim: &mut Sim, feet: IVec3, reach: i32, high: i32, ground: Block) {
+    for (x, z) in (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |z| (x, z))) {
+        (0..high).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Air));
+        sim.world.set(feet + IVec3::new(x, -1, z), ground);
+    }
+}
+
+/// Press and let go of the right mouse button.
+pub fn click(sim: &mut Sim) {
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.tick(&Input::default());
+}
+
+/// Have the player take something they carry in their hand.
+pub fn hold(sim: &mut Sim, item: Item) {
+    assert!(sim.inventory.take_in_hand(item), "there's no {item:?}");
+}
+
+/// Have them hold what's in the first slot with an item, or nothing.
+pub fn hold_slot(sim: &mut Sim, item: Option<Item>) {
+    let slot = sim.inventory.slots().iter().position(|s| s.map(|s| s.0) == item).expect("there's such a slot");
+    sim.inventory.select(slot);
+}
+
+/// When a year starts whose first night is clear, with the evening before it and the morning after.
+pub fn clear_year(sim: &Sim) -> f64 {
+    let clear = |start: f64| {
+        (18..34).all(|h| {
+            let weather = Weather::new(sim.world.seed(), start + f64::from(h) / 24.0 * DAY);
+            weather.at(sim.player.pos).clouds == 0.0
+        })
+    };
+    (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
 }
 
 /// Fetch everything that lies around.

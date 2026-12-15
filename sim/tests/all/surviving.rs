@@ -1,7 +1,6 @@
-use crate::common::{self, BERRIES, fetch};
+use crate::common::{self, BERRIES, clear_year, fetch, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
@@ -15,17 +14,6 @@ fn at_hour(hour: f32) -> Sim {
     sim.collapses = false;
     sim.time = clear_year(&sim) + f64::from(hour) / 24.0 * DAY;
     sim
-}
-
-/// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
-fn clear_year(sim: &Sim) -> f64 {
-    let clear = |start: f64| {
-        (18..34).all(|h| {
-            let weather = Weather::new(sim.world.seed(), start + f64::from(h) / 24.0 * DAY);
-            weather.at(sim.player.pos).clouds == 0.0
-        })
-    };
-    (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
 }
 
 /// Around the player, 3 by 3 by 2 blocks of air inside.
@@ -401,8 +389,7 @@ fn a_campfire_that_is_out_shows_what_lights_it() {
     let mut sim = at_hour(12.0);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
     sim.world.set(feet + IVec3::X, Block::Campfire);
-    let to = (feet + IVec3::X).as_vec3() + Vec3::new(0.5, 0.1, 0.5) - sim.player.eye(1.0);
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    sim.player.look_at((feet + IVec3::X).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     let click = Input { use_held: true, ..Default::default() };
     sim.tick(&click);
     assert_eq!(sim.hands.needs, Some(Item::Stick));
@@ -608,9 +595,7 @@ fn coals_warm_less_than_flames_and_catch_fire_again() {
 
     // What's put on them burns for as long as ever.
     sim.inventory.add(Item::Block(Block::SpruceLog), 1);
-    let to = p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5) - sim.player.eye(1.0);
-    sim.player.yaw = to.x.atan2(-to.z);
-    sim.player.pitch = to.normalize().y.asin();
+    sim.player.look_at(p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5));
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!(sim.world.at(p), Some(Block::LitCampfire));
     assert!(sim.fires[&p] > 159.0);
@@ -670,13 +655,6 @@ fn holding_the_button_eats_until_full_without_waste() {
     sim.inventory.add(BERRIES, 10);
     eat(&mut sim, 200);
     assert_eq!(sim.inventory.count(BERRIES), 10);
-}
-
-/// From nothing to a campfire and tools, with what's really gathered.
-fn hold(sim: &mut Sim, item: Item) {
-    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item));
-    sim.inventory.select(slot.expect("it's carried"));
-    assert_eq!(sim.inventory.held(), Some(item));
 }
 
 /// Or else the last moment of digging could be done with something that doesn't wear.
@@ -947,8 +925,7 @@ fn points_at_rocks_only_where_they_are() {
     wait(&mut sim, 0.1);
     let mut look_at = |x: f32, y: f32, z: f32| {
         let to = rocks.as_vec3() + glam::Vec3::new(x, y, z) - sim.player.eye(1.0);
-        sim.player.pitch = to.normalize().y.asin();
-        sim.player.yaw = to.x.atan2(-to.z);
+        sim.player.look_along(to);
         assert!(sim.player.look_direction().dot(to.normalize()) > 0.999);
         sim.target().unwrap().pos
     };
@@ -1017,8 +994,7 @@ fn logs_point_away_from_what_they_are_placed_against() {
         // Grass makes way for a log, which stands on the ground, though it's the side of the grass that's seen.
         let p = feet + IVec3::new(3, 0, 3);
         sim.world.set(p, TallGrass3);
-        let to = (p.as_vec3() + glam::Vec3::new(0.05, 0.5, 0.3) - sim.player.eye(1.0)).normalize();
-        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+        sim.player.look_at(p.as_vec3() + glam::Vec3::new(0.05, 0.5, 0.3));
         assert_eq!(sim.target().unwrap().pos, p);
         sim.tick(&Input { use_held: true, ..Default::default() });
         sim.tick(&Input::default());

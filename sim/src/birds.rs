@@ -8,7 +8,7 @@ use crate::hands::march;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
 use crate::torus::off;
-use crate::{Block, ChunkPos, Flat, Material, Point, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Flat, Material, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -336,7 +336,7 @@ impl Animal {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
         self.airborne += TICK;
-        self.velocity += (wanted - self.velocity) * (1.0 - (-5.0 * TICK).exp());
+        self.velocity += (wanted - self.velocity) * eases(5.0);
         for axis in [1, 0, 2] {
             let mut body = self.body();
             // It may sit in a block that isn't as wide as its cell, and gets out of that.

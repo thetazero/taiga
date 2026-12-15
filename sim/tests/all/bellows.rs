@@ -25,8 +25,7 @@ fn by_bellows() -> (Sim, IVec3) {
     let fire = bellows + IVec3::X;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, FUEL);
-    let to = bellows.as_vec3() + 0.5 - sim.player.eye(1.0);
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    sim.player.look_at(bellows.as_vec3() + 0.5);
     (sim, fire)
 }
 
@@ -89,8 +88,7 @@ fn an_open_fire_is_felt_more_but_melts_nothing() {
     // Next to them, looking at their side.
     let beside = fire + IVec3::new(0, 0, 2);
     sim.player.pos = Point::from(beside.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    let to = (fire - IVec3::X).as_vec3() + 0.5 - sim.player.eye(1.0);
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    sim.player.look_at((fire - IVec3::X).as_vec3() + 0.5);
     pass(&mut sim, 1.0, false);
     let before = sim.heat.here.radiation;
     pass(&mut sim, 5.0, true);
@@ -130,8 +128,7 @@ fn at_forge(with: Block) -> (Sim, IVec3, IVec3) {
 fn use_at(sim: &mut Sim, at: IVec3) {
     let before = (sim.player.pos, sim.player.yaw, sim.player.pitch);
     sim.player.pos = Point::from(at.as_vec3() + Vec3::new(0.5, 0.0, 3.6));
-    let to = at.as_vec3() + Vec3::new(0.5, 0.3, 0.5) - sim.player.eye(1.0);
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    sim.player.look_at(at.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
     sim.tick(&Input::default());
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());

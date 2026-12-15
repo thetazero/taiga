@@ -166,6 +166,11 @@ use std::sync::Arc;
 pub const TICK_RATE: f32 = 60.0;
 pub const TICK: f32 = 1.0 / TICK_RATE;
 
+/// How much of the way something gets in a tick to where it's going, if it's this quick to get there.
+pub(crate) fn eases(quickness: f32) -> f32 {
+    1.0 - (-quickness * TICK).exp()
+}
+
 /// Length of a day, in seconds.
 pub const DAY: f64 = 16.0 * 60.0;
 /// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.
@@ -380,7 +385,7 @@ impl Sim {
 
     /// The time of day, from 0 up to 24.
     pub fn hour(&self) -> f32 {
-        (self.time.rem_euclid(DAY) / DAY * 24.0) as f32
+        climate::hour(self.time)
     }
 
     /// Starting from 1.

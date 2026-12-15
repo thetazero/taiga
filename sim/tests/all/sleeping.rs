@@ -1,19 +1,7 @@
-use crate::common::{self, fetch};
+use crate::common::{self, clear_year, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::climate::YEAR;
-use taiga_sim::{Animal, Block, DAY, Input, Item, Point, RECIPES, Sim, Weather};
-
-/// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
-fn clear_year(sim: &Sim) -> f64 {
-    let clear = |start: f64| {
-        (18..34).all(|h| {
-            let weather = Weather::new(sim.world.seed(), start + f64::from(h) / 24.0 * DAY);
-            weather.at(sim.player.pos).clouds == 0.0
-        })
-    };
-    (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
-}
+use taiga_sim::{Animal, Block, DAY, Input, Item, Point, RECIPES, Sim};
 
 const BED: Item = Item::Block(Block::Bed);
 const USE: Input =

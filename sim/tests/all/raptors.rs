@@ -13,9 +13,7 @@ fn clearing(time: f64) -> (Sim, IVec3) {
     sim.collapses = false;
     sim.flows = false;
     sim.time = time;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     sim.time = time;
     let feet = sim.player.pos.floor().as_ivec3();
     for (x, z) in (-16..=16).flat_map(|x| (-16..=16).map(move |z| (x, z))) {
@@ -142,9 +140,7 @@ fn owls_sit_in_old_trees() {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.time = NIGHT;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let start = sim.player.pos.floor().as_ivec3();
     let up = sim.world.land.ground(start.x + 12, start.z + 12) + 1 - start.y;
     add(&mut sim, Kind::Owl, start, [12, up, 12], 0.95);

@@ -1,4 +1,4 @@
-use crate::common;
+use crate::common::{self, settle};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Point, Sim};
@@ -7,12 +7,6 @@ fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
         sim.vitals.warmth = 100.0;
         sim.vitals.food = 100.0;
-        sim.tick(&Input::default());
-    }
-}
-
-fn settle(sim: &mut Sim) {
-    while !sim.world.is_settled() {
         sim.tick(&Input::default());
     }
 }

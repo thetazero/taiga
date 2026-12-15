@@ -2,7 +2,6 @@
 
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, LazyLock};
-use taiga_sim::FLAT_SIDES;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::hash::HashMap;
 use taiga_sim::places::Places;
@@ -353,6 +352,7 @@ impl Lights {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_sim::FLAT_SIDES;
 
     const GROUND: i32 = 40;
 

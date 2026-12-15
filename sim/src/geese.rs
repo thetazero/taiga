@@ -1,15 +1,13 @@
 //! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring. Most songbirds leave and
 //! come back as they do, but at night, and not in a V that's heard from afar.
 
-use crate::animals::{Animal, Kind, RESTLESS};
-use crate::climate::{YEAR, latitude};
+use crate::animals::{Animal, Kind};
+use crate::climate::{YEAR, day_of_year, latitude};
 use crate::ecology::Roamer;
-use crate::heading;
 use crate::noise::place_hash01;
-use crate::paths::{Aim, Through};
-use crate::places::PlaceSet;
+use crate::paths::Aim;
 use crate::senses::Creature;
-use crate::{DAY, Flat, Point, Sim, Sound, TICK, World};
+use crate::{Flat, Point, Sim, Sound, TICK, World, heading};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -64,10 +62,6 @@ const CLOSE: f32 = 6.0;
 const COMES_CLOSE: f32 = 3.5;
 const SWIMS: f32 = 1.0;
 const SWIMS_OFF: f32 = 3.5;
-
-fn day_of_year(time: f64) -> f64 {
-    time.rem_euclid(YEAR) / DAY
-}
 
 /// How many of those that live here in summer are here, 0 to 1.
 pub(crate) fn share(time: f64) -> f32 {
@@ -214,12 +208,6 @@ impl World {
 }
 
 impl Sim {
-    /// Whether a goose gets to another.
-    fn joins(&self, goose: &mut Animal, other: Point) -> bool {
-        let goal = || PlaceSet::from_iter([self.world.cell_under(other)]);
-        self.finds_way(goose, Aim::Flock, (Through::Nothing, true), goal) == Some(true)
-    }
-
     /// `others` is where geese are.
     pub(crate) fn tick_goose(&mut self, goose: &mut Animal, threats: &[Creature], others: &[Point]) {
         if goose.flight.is_some() {
@@ -238,7 +226,7 @@ impl Sim {
             goose.warned_of = None;
         }
         goose.until_flight -= TICK;
-        let tired = goose.food > RESTLESS && goose.kind.sleeps(self.hour(), goose.habit);
+        let tired = goose.is_tired(self.hour());
         let random = &mut self.animals.random;
         if goose.fear > 0.0 {
             goose.asleep = false;
@@ -282,7 +270,7 @@ impl Sim {
         goose.following |= flock.is_some() && !goose.is_young();
         let wanted = match flock {
             _ if let Some(wanted) = follows => wanted,
-            Some(to) if self.joins(goose, to) => goose.walk(&self.world, SWIMS),
+            Some(to) if self.gets_to(goose, Aim::Flock, to) => goose.walk(&self.world, SWIMS),
             _ => goose.wander_by_water(&self.world, self.ticks, SWIMS, &mut self.animals.random),
         };
         goose.step(&self.world, wanted, goose.hops);
@@ -440,6 +428,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DAY;
     use crate::climate::{AUTUMN, SPRING, WINTER};
 
     #[test]

@@ -2,7 +2,6 @@
 //! at a time, and full ones. Only the trees themselves are saved. Their blocks are put on the land as it was generated,
 //! and what was changed comes after. Leaves that standing trees lost grow back.
 
-use crate::FLAT_SIDES;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{AUTUMN, SPRING, YEAR};
 use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
@@ -10,7 +9,7 @@ use crate::noise::{place_hash, place_hash01};
 use crate::places::{PlaceSet, Places, same};
 use crate::soil::BARELY;
 use crate::torus::wrap;
-use crate::{Block, DAY, Land, Point, Sim, World};
+use crate::{Block, DAY, FLAT_SIDES, Land, Point, Sim, World};
 use glam::{IVec3, Vec3};
 use std::ops::RangeInclusive;
 
@@ -353,8 +352,7 @@ impl World {
             Some(growing) => growing.blocks(&self.land),
             None => generated_blocks(&self.land, tree, |other| self.stands(other)),
         };
-        let others = self.trees_around(tree.x, tree.z, 2 * TREE_CELL);
-        let others: PlaceSet<_> = others.iter().flat_map(|t| blocks_of(self.seed(), t).into_keys()).collect();
+        let others = self.trees_blocks_around(tree.x, tree.z);
         blocks.into_iter().filter(|(p, b)| b.is_leaves() && !others.contains(p)).map(|(p, _)| p).collect()
     }
 
@@ -482,7 +480,7 @@ impl World {
             if gone.is_empty() {
                 break;
             }
-            let seed = self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1);
+            let seed = self.step_seed(step);
             let mends = |(p, _): &mut (IVec3, Block)| {
                 place_hash01(seed ^ 0x9122 ^ (p.y as u32) << 16, p.x, p.z) < MENDS && self.can_hold_leaves(*p)
             };
@@ -551,9 +549,20 @@ impl World {
         open as f32 / columns().count() as f32
     }
 
+    /// What's random in a step of growing.
+    fn step_seed(&self, step: i64) -> u32 {
+        self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1)
+    }
+
+    /// Where the blocks of all trees are that may reach one in this column.
+    fn trees_blocks_around(&self, x: i32, z: i32) -> PlaceSet<IVec3> {
+        let trees = self.trees_around(x, z, 2 * TREE_CELL);
+        trees.iter().flat_map(|t| blocks_of(self.seed(), t).into_keys()).collect()
+    }
+
     /// Seeds fall from full-grown trees.
     fn sprout(&mut self, pos: ChunkPos, step: i64) {
-        let seed = self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1);
+        let seed = self.step_seed(step);
         for i in 0..SEEDS {
             let random = |salt: u32| place_hash(seed ^ salt, pos.x * SIZE + i, pos.z * SIZE) as i32 & 0xFFFF;
             let (x, z) = (pos.x * SIZE + random(0x5EED) % SIZE, pos.z * SIZE + random(0x5EEE) % SIZE);
@@ -687,12 +696,11 @@ impl World {
     }
 
     fn become_tree(&mut self, from: &Growing, to: Growing) {
-        let seed = self.seed();
+        let _seed = self.seed();
         let (x, z) = to.column();
         let (old, new) = (from.blocks(&self.land), to.blocks(&self.land));
         // Not the leaves of those around it.
-        let others: PlaceSet<_> =
-            self.trees_around(x, z, 2 * TREE_CELL).iter().flat_map(|t| blocks_of(seed, t).into_keys()).collect();
+        let others = self.trees_blocks_around(x, z);
         let is_own = |world: &World, p: &IVec3, block: &Block| world.at(*p) == Some(*block) && !others.contains(p);
         let own: Vec<_> = old.iter().filter(|(p, b)| is_own(self, p, b)).map(|(p, _)| *p).collect();
         self.add_growing(to);

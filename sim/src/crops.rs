@@ -8,9 +8,10 @@ use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Season, Weather, withers};
 use crate::forage::GROWS_BACK;
 use crate::hash::HashSet;
+use crate::paths::center;
 use crate::torus::near;
 use crate::{Block, ChunkPos, DAY, Heat, Item, Point, Sim, World};
-use glam::{IVec3, Vec3};
+use glam::IVec3;
 use serde::{Deserialize, Serialize};
 
 /// How long it takes to freeze, in seconds.
@@ -358,7 +359,7 @@ impl Sim {
 
     /// The crops and planted berries around here that an animal would eat.
     pub(crate) fn crops_near(&self, pos: Point, within: f32) -> impl Iterator<Item = IVec3> {
-        let distance = move |p: &IVec3| pos.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        let distance = move |p: &IVec3| pos.distance(center(*p));
         let edible =
             |p: &IVec3| self.world.at(*p).is_some_and(|b| (b.is_crop() && !b.is_frozen_crop()) || b.is_ripe_bush());
         let here = pos.floor().as_ivec3();

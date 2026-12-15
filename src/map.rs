@@ -991,8 +991,7 @@ fn stamp(pixels: &mut [[u8; 4]], width: usize, middle: Vec2, radius: f32, color:
 fn tree_color(tree: &generate::Tree, leaves: [u8; 4], layers: f32, time: f64) -> Vec3 {
     let mut color = rgb(leaves) * 0.9;
     let mut snowy = (layers * 0.35).min(1.0) * ON_TREES;
-    use generate::Species::{Birch, Larch, YoungBirch, YoungLarch};
-    if matches!(tree.species, Birch | YoungBirch | Larch | YoungLarch) {
+    if tree.species.loses_leaves() {
         let (turn, bare) = (climate::leaf_turn(time, tree.z as f32), climate::bareness(time, tree.z as f32));
         let yellow = color.dot(Vec3::new(0.3, 0.6, 0.1)) * Vec3::new(1.5, 1.18, 0.53);
         color = color.lerp(yellow, turn).lerp(Vec3::new(90.0, 79.0, 68.0), bare);

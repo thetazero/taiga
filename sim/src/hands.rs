@@ -725,24 +725,27 @@ impl Sim {
         }
     }
 
-    fn dig_sled(&mut self, i: usize, part: SledPart) {
+    /// Keep taking something off that takes so many seconds. Returns whether that's long enough.
+    fn gets_off(&mut self, seconds: f32) -> bool {
         if self.hands.digging.take().is_some() {
             self.hands.progress = 0.0;
         }
-        self.hands.progress += TICK / self.unloading_time(i, part);
-        if self.hands.progress >= 1.0 {
+        self.hands.progress += TICK / seconds;
+        let is_done = self.hands.progress >= 1.0;
+        if is_done {
             self.hands.progress = 0.0;
+        }
+        is_done
+    }
+
+    fn dig_sled(&mut self, i: usize, part: SledPart) {
+        if self.gets_off(self.unloading_time(i, part)) {
             self.hands.lifted = self.unload(i, part);
         }
     }
 
     fn dig_boat(&mut self, i: usize, part: BoatPart) {
-        if self.hands.digging.take().is_some() {
-            self.hands.progress = 0.0;
-        }
-        self.hands.progress += TICK / self.dismantling_time(i, part);
-        if self.hands.progress >= 1.0 {
-            self.hands.progress = 0.0;
+        if self.gets_off(self.dismantling_time(i, part)) {
             self.hands.lifted = self.dismantle(i, part);
         }
     }

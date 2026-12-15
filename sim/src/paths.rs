@@ -1,7 +1,6 @@
 //! How animals find their way: around things, over them, or through them. All kinds do it the same way, each with its own
 //! `Gait`. They look for where they want to go from where they are, so they also find out if they can't get there.
 
-use crate::FLAT_SIDES;
 use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::block::Table;
 use crate::body::{STEP, cells_between, columns_between};
@@ -9,7 +8,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::torus::{near, off};
-use crate::{Block, Point, Sim, World};
+use crate::{Block, FLAT_SIDES, Point, Sim, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -779,6 +778,12 @@ impl Sim {
         let height = to.floor(next.y).unwrap_or(next.y as f32);
         let in_the_way = ground.in_the_way((here, animal.pos.y, &from), (next, height, &to));
         in_the_way.into_iter().find(|p| ground.work(*p).is_some())
+    }
+
+    /// Set an animal on its way to a point, or at least closer. Returns whether it can.
+    pub(crate) fn gets_to(&self, animal: &mut Animal, aim: Aim, at: Point) -> bool {
+        let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
+        self.finds_way(animal, aim, (Through::Nothing, true), goal) == Some(true)
     }
 
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it

@@ -1,4 +1,4 @@
-use crate::common::{self, BERRIES, load};
+use crate::common::{self, BERRIES, click, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::bees::Hive;
 use taiga_sim::{Block, DAY, Input, Item, Sim};
@@ -29,16 +29,9 @@ fn at_hive(time: f64, honey: f32) -> (Sim, IVec3) {
     let p = trunk + IVec3::new(0, 2, 1);
     sim.world.set(p, Block::Air);
     sim.hives = vec![Hive::new(p, IVec3::NEG_Z, honey)];
-    let to = p.as_vec3() + Vec3::new(0.5, 0.6, 0.3) - sim.player.eye(1.0);
-    sim.player.yaw = to.x.atan2(-to.z);
-    sim.player.pitch = to.normalize().y.asin();
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.6, 0.3));
     wait(&mut sim, 1.1);
     (sim, p)
-}
-
-fn click(sim: &mut Sim) {
-    sim.tick(&Input { use_held: true, ..Input::default() });
-    sim.tick(&Input::default());
 }
 
 #[test]

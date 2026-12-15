@@ -19,9 +19,7 @@ fn start(block: Block) -> (Sim, IVec3) {
 
 /// What's pointed at, a bit this way from the bottom of the middle of a cell.
 fn aim(sim: &mut Sim, p: IVec3, by: Vec3) -> Option<IVec3> {
-    let to = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) + by - sim.player.eye(1.0);
-    let to = to.normalize();
-    (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) + by);
     sim.target().map(|t| t.pos)
 }
 

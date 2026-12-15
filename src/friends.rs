@@ -8,7 +8,6 @@ use crate::models::Model;
 use crate::{bow, climbing, fishing, spear, thermal};
 use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
-use taiga_sim::FLAT_SIDES;
 use taiga_sim::heading::angle;
 use taiga_sim::ladders::Hold;
 use taiga_sim::torches::TorchKind;
@@ -103,7 +102,7 @@ impl Pose {
             Some(_) => HOLDS,
             None => 0.0,
         };
-        let strikes = (hands.swing(t).sqrt() * PI).sin() * STRIKES;
+        let strikes = hand::struck(hands.swing(t)) * STRIKES;
         let (aim, draw) = match who.inventory.held() {
             Some(Item::Bow) => (0.0, (hands.draw(t) * 4.0).min(1.0)),
             _ => (hands.aim(t), 0.0),
@@ -290,8 +289,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, is_me: bool, t: f32) {
     let pose = Pose::of(sim, who, t);
     let middle = pose.pos + pose.turn * Vec3::Y * HIPS;
-    let shade = if sim.world.sees_sky(middle.floor().as_ivec3()) { 1.0 } else { 0.8 };
-    let lit = Lit { shade, level: lights.at(middle) };
+    let lit = Lit::at(sim, lights, middle.floor().as_ivec3(), middle);
     let start = out.len();
     if is_me {
         figure::paint_body(out, who.inventory, lit, |limb, p| pose.place(limb, p));
@@ -324,7 +322,7 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
     } else if item.is_spear() {
         // It goes straight ahead as it's thrown, or stabs.
         let (aim, swing) = if is_left { (0.0, 0.0) } else { (who.hands.aim(t), who.hands.swing(t)) };
-        let ahead = aim.max((swing.sqrt() * PI).sin());
+        let ahead = aim.max(hand::struck(swing));
         let way = (turn * Vec3::Y).lerp(pose.turn * Vec3::Z, ahead);
         let points = Quat::from_rotation_arc(Vec3::Y, way.normalize_or(Vec3::Y));
         spear::paint(out, lit, item, |p| hand + points * (p + Vec3::Y * SPEAR_GRIP));
@@ -393,6 +391,7 @@ pub fn lines(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
 mod tests {
     use super::*;
     use crate::light::Level;
+    use taiga_sim::FLAT_SIDES;
     use taiga_sim::{CLOTHES, FUR_CLOTHES, Inventory, Item, Metal, sleep_eye};
 
     #[test]

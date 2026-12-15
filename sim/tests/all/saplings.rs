@@ -256,8 +256,7 @@ fn saplings_are_pulled_up_and_planted() {
     sim.inventory.add(Item::Block(Block::PineSapling), 1);
     tick(&mut sim, 30, &Input::default());
     let look = |sim: &mut Sim, at: Vec3, input: Input| {
-        let to = (at - sim.player.eye(1.0)).normalize();
-        (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+        sim.player.look_at(at);
         tick(sim, 10, &input);
         tick(sim, 2, &Input::default());
     };

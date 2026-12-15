@@ -1,7 +1,7 @@
 //! Fish, which live in water that's deep enough not to freeze to the bottom: perch, which swim in schools, and in lakes,
 //! pike, which hunt them, and in the big ones, salmon, which leap out of the water.
 
-use crate::animals::{Animal, Kind, PREY_REACH, RESTLESS, Random, SEES_PREY, is_clear};
+use crate::animals::{Animal, Kind, PREY_REACH, Random, SEES_PREY, is_clear};
 use crate::body::cells_between;
 use crate::ecology::would_hunt;
 use crate::generate::WATER_LEVEL;
@@ -10,7 +10,7 @@ use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::senses::Creature;
-use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World};
+use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 
 /// The least blocks of water over the ground where they live.
@@ -154,7 +154,7 @@ impl Animal {
         let current = world.current(self.middle());
         let strength = wanted.length().max(self.kind.cruises() * HOLDS);
         let through = (wanted - current).clamp_length_max(strength);
-        self.velocity += (current + through - self.velocity) * (1.0 - (-4.0 * TICK).exp());
+        self.velocity += (current + through - self.velocity) * eases(4.0);
         self.walked += (self.velocity - current).length() * TICK;
         let mut blocked = false;
         // If it's partly in something, like ice that just formed, it gets out of that.
@@ -186,7 +186,7 @@ impl Animal {
         if was_wet {
             let speed = self.leap_speed.unwrap_or(Vec2::from(LEAP));
             let wanted = ahead(self.heading) * speed.x + Vec3::Y * speed.y;
-            self.velocity += (wanted - self.velocity) * (1.0 - (-12.0 * TICK).exp());
+            self.velocity += (wanted - self.velocity) * eases(12.0);
         } else {
             self.airborne += TICK;
             self.velocity.y -= GRAVITY * TICK;
@@ -290,7 +290,7 @@ impl Sim {
         fish.fear -= TICK;
         let scared = fish.fear > 0.0;
         let hunts = !fish.is_young() && would_hunt(fish.kind, fish.food, self.time);
-        fish.asleep = !scared && !hunts && fish.food > RESTLESS && fish.kind.sleeps(self.hour(), fish.habit);
+        fish.asleep = !scared && !hunts && fish.is_tired(self.hour());
 
         // Until the bait is gone, or it's scared.
         let holds = |id: &PlayerId| self.someone(*id).and_then(|p| p.line).is_some_and(|line| line.bitten.is_some());

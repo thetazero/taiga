@@ -4,22 +4,21 @@
 //! None of that is saved block by block. It's known from where the lodge is and what was felled, and put into chunks
 //! as they're loaded.
 
-use crate::FLAT_SIDES;
 use crate::animals::{Animal, Kind};
 use crate::body::GAP;
+use crate::burrows::toward;
 use crate::chunk::{Chunk, SIZE};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::drops::Drop;
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
-use crate::heading;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::players::Crowd;
 use crate::senses::Creature;
-use crate::{Block, ChunkPos, DAY, Flat, Item, Land, Point, Sim, Sound, TICK, World, fish};
+use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Item, Land, Point, Sim, Sound, TICK, World, fish, heading};
 use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -866,7 +865,7 @@ impl Sim {
     fn go_home(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
         let lodge = &self.animals.ecology.lodges.all[i];
         let surface = lodge.surface();
-        let to = (surface.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
+        let to = toward(animal, surface);
         let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
         let flees = animal.fear > 0.0 && swims && to.length() < FLEES_HOME;
         let tired = animal.kind.sleeps(self.hour(), animal.habit) && animal.fear <= 0.0;
@@ -928,7 +927,7 @@ impl Sim {
             animal.felling = logs.iter().copied().find(|p| paths::beside(*p).contains(&end));
         }
         let tree = animal.felling?;
-        let to = (tree.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
+        let to = toward(animal, tree);
         if to.length() > GNAWS_FROM {
             animal.gnawed = 0.0;
             if self.finds_way(animal, Aim::Tree, (Through::Nothing, true), || paths::beside(tree)) != Some(true) {

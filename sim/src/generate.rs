@@ -1012,6 +1012,11 @@ impl Species {
         if fit < 1.0 && self != Species::BogSpruce { ((height as f32 * fit) as i32).max(4).min(height) } else { height }
     }
 
+    /// Whether its leaves turn yellow, and fall before winter.
+    pub fn loses_leaves(self) -> bool {
+        matches!(self, Species::Birch | Species::YoungBirch | Species::Larch | Species::YoungLarch)
+    }
+
     /// How much of the top of one is only leaves.
     pub(crate) fn tip(self) -> i32 {
         match self {

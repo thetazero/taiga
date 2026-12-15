@@ -54,6 +54,51 @@ impl World {
     }
 }
 
+/// Try to get further along an axis than `moved` by stepping up. `free` is how much of a distance along an axis it can go
+/// from somewhere. Returns how far it gets then.
+pub(crate) fn step_up(
+    pos: &mut Point,
+    (axis, wanted): (usize, f32),
+    moved: f32,
+    free: impl Fn(Point, usize, f32) -> f32,
+) -> f32 {
+    let start = *pos;
+    pos.y += free(*pos, 1, STEP);
+    let further = free(*pos, axis, wanted);
+    if further.abs() <= moved.abs() {
+        *pos = start;
+        return moved;
+    }
+    pos.go(axis, further);
+    pos.y += free(*pos, 1, start.y - pos.y);
+    pos.go(axis, (start - *pos)[axis]);
+    further
+}
+
+/// So many eighths of a block higher than somewhere, as snow lies in those.
+pub(crate) fn eighths_up(y: f32, i: i32) -> f32 {
+    ((y * 8.0).floor() + i as f32) / 8.0 + GAP
+}
+
+/// How high something in fallen snow, or anything else, has to get to be out of it. `touched` is what it touches at a
+/// height. Nothing if it can't.
+pub(crate) fn risen(world: &World, y: f32, touched: impl Fn(f32) -> Vec<IVec3>) -> Option<f32> {
+    let mut snowed_in = false;
+    for i in 1.. {
+        // Snow gets deep while nobody's there.
+        if i > 16 && !snowed_in {
+            break;
+        }
+        let up = eighths_up(y, i);
+        let touched = touched(up);
+        if touched.is_empty() {
+            return Some(up);
+        }
+        snowed_in = touched.iter().any(|&p| world.snow_at(p).is_some());
+    }
+    None
+}
+
 /// All the cells from the lowest to the highest.
 pub(crate) fn cells_between(lo: IVec3, hi: IVec3) -> impl Iterator<Item = IVec3> {
     (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))))

@@ -220,7 +220,7 @@ fn open(library: &Library) -> Result<(cpal::Stream, SyncSender<Message>), String
     let (sender, receiver) = sync_channel(MESSAGES);
     let format = config.sample_format();
     let config: StreamConfig = config.into();
-    let mixer = Mixer::new(config.sample_rate as f32, library.fire.clone(), library.water.clone(), library.gap.clone());
+    let mixer = Mixer::of(config.sample_rate as f32, library);
     let stream = match format {
         SampleFormat::F32 => start::<f32>(&device, config, mixer, receiver),
         SampleFormat::F64 => start::<f64>(&device, config, mixer, receiver),
@@ -267,7 +267,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     let library = Library::new();
     let save = |name: &str, scene: Scene, seconds: f32, plays: Vec<Play>| {
-        let mut mixer = Mixer::new(RATE, library.fire.clone(), library.water.clone(), library.gap.clone());
+        let mut mixer = Mixer::of(RATE, &library);
         mixer.tell(Message::Scene(scene));
         // Let the wind settle.
         (0..RATE as usize * 4).for_each(|_| _ = mixer.frame());
@@ -374,7 +374,7 @@ fn record(
     seconds: f32,
     mut go_on: impl FnMut(&mut Sim, i32),
 ) -> Vec<[f32; 2]> {
-    let mut mixer = Mixer::new(RATE, library.fire.clone(), library.water.clone(), library.gap.clone());
+    let mut mixer = Mixer::of(RATE, library);
     let mut random = Random::new(1);
     let mut frames = Vec::new();
     for tick in -(before / TICK) as i32..(seconds / TICK) as i32 {

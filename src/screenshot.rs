@@ -9,17 +9,17 @@ use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::scout;
 use crate::settings::{Setting, Settings};
-use crate::staging::{self, Moored};
+use crate::staging::{self, Moored, full_crate};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
 use std::time::{Duration, Instant};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
 use taiga_sim::client::Seen;
-use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
+use taiga_sim::food::{Batch, Stored};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
-use taiga_sim::sleds::{Loaded, Puller};
+use taiga_sim::sleds::Puller;
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
 use taiga_sim::{
@@ -500,9 +500,7 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
 /// Put crates full of logs on a sled.
 fn load(sled: &mut Sled, crates: usize) {
     for place in sled.crates.iter_mut().take(crates) {
-        let mut stored = Stored::new(Item::Block(Block::SpruceLog));
-        stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / stored.item.weight()) as u32 });
-        *place = Some(Loaded { stored: Some(stored) });
+        *place = Some(full_crate(Item::Block(Block::SpruceLog)));
     }
 }
 

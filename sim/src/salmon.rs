@@ -2,14 +2,13 @@
 //! the way. As winter comes, they swim back down.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::climate::YEAR;
+use crate::climate::day_of_year;
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
-use crate::heading;
 use crate::noise::{hash01, place_hash01};
 use crate::player::GRAVITY;
 use crate::rivers::{self, Stretch};
-use crate::{Block, DAY, Flat, Land, Point, Sim, World, lakes};
+use crate::{Block, Flat, Land, Point, Sim, World, heading, lakes};
 use glam::{IVec3, Vec2, Vec3};
 
 /// From which day of the year to which they run. Rivers begin to freeze at the end of that.
@@ -44,12 +43,12 @@ const OVER: f32 = 0.8;
 
 /// Whether they run.
 pub(crate) fn run_at(time: f64) -> bool {
-    (RUN.0..RUN.1).contains(&(time.rem_euclid(YEAR) / DAY))
+    (RUN.0..RUN.1).contains(&(day_of_year(time)))
 }
 
 /// Whether more set off.
 pub(crate) fn set_off_at(time: f64) -> bool {
-    (RUN.0..SET_OFF).contains(&(time.rem_euclid(YEAR) / DAY))
+    (RUN.0..SET_OFF).contains(&(day_of_year(time)))
 }
 
 /// Whether one is up a river, if it's in water: higher than the big lakes.
@@ -245,6 +244,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DAY;
     use crate::climate::{AUTUMN, WINTER};
     use crate::ecology::Ecology;
     use crate::players::Crowd;

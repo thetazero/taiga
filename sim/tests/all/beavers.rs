@@ -17,9 +17,7 @@ fn shore() -> (Sim, Point) {
     sim.animals.spawning = false;
     sim.time = 12.0 / 24.0 * DAY;
     sim.player.pos = sim.world.prepare(x - 25, z);
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let feet = sim.world.prepare(x, z);
     sim.animals.all.clear();
     sim.animals.all.push(Animal::at(Kind::Beaver, feet));

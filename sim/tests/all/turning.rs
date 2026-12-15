@@ -74,8 +74,7 @@ fn a_windmill_is_made_and_put_up_and_turns_in_a_storm() {
             assert!(sim.inventory.craft(taiga_sim::RECIPES.iter().find(|r| r.makes.0 == item).unwrap()));
         }
         assert!(sim.inventory.take_in_hand(item));
-        let to = (against.as_vec3() + Vec3::new(0.0, 0.5, 0.5) - sim.player.eye(1.0)).normalize();
-        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+        sim.player.look_at(against.as_vec3() + Vec3::new(0.0, 0.5, 0.5));
         sim.tick(&Input { use_held: true, ..Default::default() });
         sim.tick(&Input::default());
     };
@@ -124,8 +123,7 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     let stand = mill + IVec3::X * 2;
     sim.world.set(stand - IVec3::Y, Block::Planks);
     sim.player = Player::at(stand.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    let to = (mill.as_vec3() + Vec3::new(0.5, 0.3, 0.5) - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.player.look_at(mill.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
     let click = |sim: &mut Sim| {
         sim.tick(&Input { use_held: true, ..Default::default() });
         sim.tick(&Input::default());

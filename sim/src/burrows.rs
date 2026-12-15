@@ -1,14 +1,12 @@
 //! Burrows: holes that animals dig to sleep in. They cave in now and then, and whoever lives there digs them out
 //! again.
 
-use crate::FLAT_SIDES;
 use crate::animals::{Animal, Kind, Random};
 use crate::ecology::KNOWS_CAVE;
-use crate::heading;
-use crate::paths::{self, Aim, Through};
+use crate::paths::{self, Aim, Through, center};
 use crate::places::{PlaceSet, same};
 use crate::torus::near;
-use crate::{Block, DAY, Point, Sim, Sound, TICK, World};
+use crate::{Block, DAY, FLAT_SIDES, Point, Sim, Sound, TICK, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// How far off animals look for a burrow of their kind, in blocks, and how many share one.
@@ -90,7 +88,7 @@ impl Burrow {
     fn index(&self, world: &World, pos: Point) -> Option<usize> {
         if self.cave {
             // It's wider than the way.
-            let to = |w: &IVec3| w.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - pos;
+            let to = |w: &IVec3| center(*w) - pos;
             let far = |w: &IVec3| to(w).xz().length();
             let near = self.way.iter().enumerate().filter(|(_, w)| far(w) < BESIDE && to(w).y.abs() < BESIDE);
             return near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|n| n.0);
@@ -150,8 +148,9 @@ fn entrance(start: IVec3) -> PlaceSet<IVec3> {
     paths::columns([start], 0, UP)
 }
 
-fn toward(animal: &Animal, p: IVec3) -> Vec3 {
-    (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0)
+/// The way an animal has to go to a cell, on level ground.
+pub(crate) fn toward(animal: &Animal, p: IVec3) -> Vec3 {
+    (center(p) - animal.pos).with_y(0.0)
 }
 
 enum Dug {
@@ -427,7 +426,7 @@ impl Sim {
     pub(crate) fn place_in(&self, home: IVec3) -> Option<(IVec3, Point)> {
         let way = &self.animals.burrows[self.burrow_at(home)?].way;
         let bed = way[..cub_sleeps(way.len())].last()?;
-        Some((home, Point::from(bed.as_vec3() + Vec3::new(0.5, 0.0, 0.5))))
+        Some((home, center(*bed)))
     }
 
     /// What an animal does that wants to sleep: how it moves.

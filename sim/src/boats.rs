@@ -1,15 +1,16 @@
 //! Boats, built piece by piece: a keel, ribs on it, and a hull over those. They carry seats and crates.
 
-use crate::body::{Body, GAP, STEP, columns_between};
+use crate::body::{Body, GAP, STEP, columns_between, risen};
 use crate::food::{Batch, Holder, Stored};
 use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::metal::Tool;
+use crate::paths::center;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::shape::Part;
-use crate::sleds::Loaded;
-use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::sleds::{CRATE_SIZE, Loaded};
+use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, TICK_RATE, Target, World, eases};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -20,8 +21,6 @@ pub const WIDEST: usize = 4;
 /// How deep the hull is, in blocks, and how high its floor is.
 pub const DEPTH: f32 = 0.6;
 pub const FLOOR: f32 = 0.1;
-/// How big a crate is in it.
-pub const CRATE_SIZE: f32 = 0.62;
 /// How far apart things in it are, inside of its sides, which slant.
 const APART: f32 = 0.72;
 /// How wide and high each block of it is to what it bumps into.
@@ -439,21 +438,12 @@ impl Boat {
         if !self.is_stuck(world) {
             return;
         }
-        let start = self.pos.y;
-        let mut snowed_in = false;
-        for i in 1.. {
-            // Snow gets deep while nobody's there.
-            if i > 16 && !snowed_in {
-                break;
-            }
-            self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
-            if !self.is_stuck(world) {
-                return;
-            }
-            let mut touched = self.bodies().into_iter().flat_map(|(_, b)| b.touched(world));
-            snowed_in = touched.any(|p| world.snow_at(p).is_some());
-        }
-        self.pos.y = start;
+        let bodies = self.bodies();
+        let touched = |y| {
+            let raised = bodies.iter().map(|(_, b)| Body { pos: b.pos.with_y(y), ..*b });
+            raised.flat_map(|b| b.touched(world)).collect()
+        };
+        self.pos.y = risen(world, self.pos.y, touched).unwrap_or(self.pos.y);
     }
 
     /// How much of its weight is felt here.
@@ -544,7 +534,7 @@ impl Boat {
             // With either end first. This is most at 45 degrees, and nothing both along and across.
             spin += STRAIGHTENS * current.dot(right) * current.normalize_or_zero().dot(self.forward());
         }
-        let ease = 1.0 - (-CARRIED * TICK).exp();
+        let ease = eases(CARRIED);
         self.drift += (current - self.drift) * ease;
         self.drift_spin += (spin.clamp(-1.0, 1.0) - self.drift_spin) * ease;
         if current == Vec3::ZERO && self.drift.length() < 0.01 {
@@ -565,7 +555,7 @@ impl Boat {
         if self.is_empty() || !self.bodies().iter().all(is_loaded) {
             return (false, false);
         }
-        let ease = 1.0 - (-6.0 * TICK).exp();
+        let ease = eases(6.0);
         self.lift += (self.covered(world).min(2.0) - self.lift) * ease;
         // It's stuck.
         if !self.in_ice(world).is_empty() {
@@ -603,8 +593,8 @@ impl Boat {
         let harder = if input.run { 1.25 } else { 1.0 };
         let ahead = if input.walk.y < 0.0 { 0.5 * input.walk.y } else { input.walk.y };
         let turn = (7.0 / self.len() as f32).clamp(0.7, 1.3) * input.walk.x;
-        self.speed += (self.top_speed() * ahead * harder - self.speed) * (1.0 - (-0.9 * TICK).exp());
-        self.spin += (turn - self.spin) * (1.0 - (-2.5 * TICK).exp());
+        self.speed += (self.top_speed() * ahead * harder - self.speed) * eases(0.9);
+        self.spin += (turn - self.spin) * eases(2.5);
         if input.walk != Vec2::ZERO {
             self.stroke = Some(0.0);
         }
@@ -683,7 +673,7 @@ impl Boat {
                 self.go(world, way * (far - rope).min(FASTEST));
                 let wanted = heading::yaw(way) + if dragged == Dragged::ByStern { PI } else { 0.0 };
                 let yaw = self.yaw;
-                let turn = angle(wanted - yaw) * (1.0 - (-3.0 * TICK).exp());
+                let turn = angle(wanted - yaw) * eases(3.0);
                 self.yaw = (yaw + turn).rem_euclid(TAU);
                 if self.is_stuck(world) || !self.in_ice(world).is_empty() {
                     self.yaw = yaw;
@@ -901,8 +891,7 @@ impl Boat {
 
     /// Where food is in it.
     pub(crate) fn food(&self) -> Option<(usize, usize)> {
-        let is_food = |l: &Loaded| l.stored.as_ref().is_some_and(|s| s.item.keeps().is_some());
-        let is_crate = |f: &Option<Fitting>| matches!(f, Some(Fitting::Crate(l)) if is_food(l));
+        let is_crate = |f: &Option<Fitting>| matches!(f, Some(Fitting::Crate(l)) if l.has_food());
         let found = |(i, s): (usize, &Section)| Some((i, s.room.iter().position(is_crate)?));
         self.sections.iter().enumerate().find_map(found)
     }
@@ -1079,7 +1068,7 @@ impl Sim {
         if let Some(seat) = seat.or(in_cart) {
             self.player.pos = seat;
             self.player.velocity = Vec3::ZERO;
-            self.player.rise += (SITS - self.player.rise) * (1.0 - (-14.0 * TICK).exp());
+            self.player.rise += (SITS - self.player.rise) * eases(14.0);
             self.player.on_ground = false;
             if in_cart.is_none() {
                 self.player.fell = 0.0;
@@ -1396,9 +1385,7 @@ impl Sim {
                     // A full crate goes on the ground.
                     let Some(p) = self.spot_by_player(i) else { return false };
                     self.boats[i].sections[s].room[n] = None;
-                    self.world.set(p, Block::Crate);
-                    self.crates.insert(p, stored);
-                    self.block_noise(Sound::Place, Block::Crate, p);
+                    self.set_down_crate(p, stored);
                     return true;
                 }
                 match self.boats[i].sections[s].room[n].take() {
@@ -1429,14 +1416,14 @@ impl Sim {
     fn spot_by_player(&self, i: usize) -> Option<IVec3> {
         let middle = self.player.pos.floor().as_ivec3();
         let around = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
-        let far = |p: &IVec3| self.player.pos.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        let far = |p: &IVec3| self.player.pos.distance(center(*p));
         let spots = around.map(|d| middle + d).filter(|p| self.takes_crate(*p) && !self.boats[i].overlaps(*p));
         spots.filter(|p| far(p) < LOADS_FROM).min_by(|a, b| far(a).total_cmp(&far(b)))
     }
 
     /// The nearest room in a boat for a crate that's in the world.
     pub(crate) fn boat_for(&self, crate_at: IVec3) -> Option<(usize, usize, usize)> {
-        let at = crate_at.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        let at = center(crate_at);
         let boats = self.boats.iter().enumerate().filter(|(_, b)| b.is_whole() && b.water < 1.0);
         let room = boats
             .flat_map(|(i, b)| b.free_room().map(move |(s, n)| (b.place(b.room_at(s, n)).distance(at), (i, s, n))));
@@ -1445,9 +1432,6 @@ impl Sim {
 
     /// Put a crate that's in the world there, with what's in it.
     pub(crate) fn load_boat(&mut self, (i, s, n): (usize, usize, usize), p: IVec3) {
-        let stored = self.crates.remove(&p);
-        self.gather(p, Block::Crate);
-        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(Loaded { stored }));
-        self.block_noise(Sound::Place, Block::Crate, p);
+        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(self.take_up_crate(p)));
     }
 }
