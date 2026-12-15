@@ -28,7 +28,7 @@ pub(crate) struct NewsKnown {
     animals: Rows<ANIMAL>,
     geese: Rows<ANIMAL>,
     flocks: Vec<u8>,
-    surfaces: Rows<6>,
+    surfaces: Rows<7>,
     land: LandKnown,
     chunks: HashMap<ChunkPos, Known>,
     /// How many bytes there were after each part of the last message, to find out what takes the most.
@@ -50,7 +50,7 @@ impl Default for NewsKnown {
             animals: Animal::rows(),
             geese: Animal::rows(),
             flocks: Vec::new(),
-            surfaces: Rows::new(2, [Expect::Same; 6]),
+            surfaces: Rows::new(2, [Expect::Same; 7]),
             land: LandKnown::default(),
             chunks: HashMap::default(),
             parts: Vec::new(),

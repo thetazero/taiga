@@ -24,7 +24,7 @@ struct Globals {
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
     // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255; in z,
-    // the first of the three springs; in w, the first of the two saplings that shed their leaves.
+    // the first of the four springs; in w, the first of the two saplings that shed their leaves.
     breaking_layers: vec4u,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
     cold: vec4f,
@@ -848,6 +848,7 @@ struct Sampled {
 }
 
 const SMOKE = vec3f(0.42, 0.42, 0.42);
+const STEAM = vec3f(0.86, 0.88, 0.9);
 // Grayer than on what's solid, to tell them apart.
 const SMOKE_FIRELIGHT = vec3f(0.6, 0.48, 0.38);
 
@@ -1077,7 +1078,7 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
         rgb = turned(rgb);
     }
     let spring = in.layer - globals.breaking_layers.z;
-    if spring < 3u && rgb.b > rgb.r * 1.6 {
+    if spring < 4u && rgb.b > rgb.r * 1.6 {
         rgb = bubbling(rgb, floor(in.uv * 16.0), f32(spring));
     }
     if hash(floor(in.uv * 16.0) + 3.5) < in.alpha {
@@ -1330,7 +1331,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     return vec4f(add_smoke(color / alpha * 1.1, length(in.from_eye)), alpha * (1.0 - in.veil));
 }
 
-// A puff: thinner towards its edges, in big pixels like the textures.
+// A puff of smoke, or of steam if its layer is 1: thinner towards its edges, in big pixels like the textures.
 @fragment
 fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let pixel = floor(in.uv * 8.0);
@@ -1339,7 +1340,8 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let fire = fire_level(in.level.y, in.from_eye);
     let level = vec2f(in.level.x * in.level.x, fire * fire);
     let light = mix(darkness(length(in.from_eye)), SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
-    return vec4f(add_fog(SMOKE * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
+    let color = select(SMOKE, STEAM, in.layer == 1u);
+    return vec4f(add_fog(color * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
 }
 
 // The snow and rain in the air, see `Precipitation`.

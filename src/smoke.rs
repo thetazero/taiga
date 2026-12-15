@@ -1,4 +1,5 @@
-//! Smoke: what rises from fires and engines, and what fills rooms that it can't get out of.
+//! Smoke: what rises from fires and engines, and what fills rooms that it can't get out of. And steam, over water that's
+//! much warmer than the air.
 
 use crate::engines;
 use crate::light::Lights;
@@ -6,6 +7,7 @@ use crate::mesh::Vertex;
 use glam::{IVec3, Vec3};
 use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
+use taiga_sim::water::Surface;
 use taiga_sim::{Block, FADES, Point, Sim, TICK};
 
 /// Seconds between puffs from a fire, and how fast they go, in blocks per second.
@@ -24,16 +26,63 @@ const SEEN: f32 = 160.0;
 /// Puffs in each block of air that's full of it.
 const IN_CELL: i32 = 2;
 
+/// How much warmer than the air water has to be to steam, and to steam as much as it can, in degrees.
+const STEAMS: (f32, f32) = (12.0, 50.0);
+/// The coldest that air gets, about.
+const COLDEST: f32 = -35.0;
+/// Seconds between puffs of steam from a block of water, how long each lasts, and how fast it rises, in blocks per second.
+const STEAM_EVERY: f64 = 1.1;
+const STEAM_LASTS: f32 = 4.0;
+const STEAM_RISES: f32 = 0.55;
+/// How far off it's drawn, in blocks.
+const STEAM_SEEN: f32 = 96.0;
+
 struct Puff {
     pos: Vec3,
     /// From its middle to its edges.
     size: f32,
     /// 0 to 1.
     alpha: f32,
+    /// Rather than smoke.
+    steam: bool,
+}
+
+/// How much water steams in air this warm, 0 to 1.
+fn steaming(water: f32, air: f32) -> f32 {
+    ((water - air - STEAMS.0) / (STEAMS.1 - STEAMS.0)).clamp(0.0, 1.0)
+}
+
+/// Whether water this warm steams if the air is cold enough.
+pub fn may_steam(water: f32) -> bool {
+    // It's ice otherwise, or nearly.
+    water > 2.0 && steaming(water, COLDEST) > 0.0
+}
+
+/// The steam over a block of water, which the wind takes along.
+fn steam(water: &Surface, fill: f32, thick: f32, wind: Vec3, time: f64, puffs: &mut Vec<Puff>) {
+    let random = |n: u32, i: i32| hash01(n, water.x * 31 + i, water.z * 17 + water.y);
+    // Not all at once.
+    let time = time / STEAM_EVERY + f64::from(random(0, 0));
+    let newest = time.floor();
+    for i in 0..(STEAM_LASTS / STEAM_EVERY as f32).ceil() as i32 {
+        let born = newest - f64::from(i);
+        let age = (time - born) as f32 * STEAM_EVERY as f32 / STEAM_LASTS;
+        let number = born.rem_euclid(1e6) as i32;
+        // The less it steams, the fewer there are.
+        if age >= 1.0 || random(1, number) > thick {
+            continue;
+        }
+        let went = age * STEAM_LASTS;
+        let from =
+            Vec3::new(water.x as f32 + random(2, number), water.y as f32 + fill, water.z as f32 + random(3, number));
+        let pos = from + Vec3::Y * (0.1 + STEAM_RISES * went) + wind * went;
+        let alpha = 0.5 * (0.4 + 0.6 * thick) * (age * 6.0).min(1.0) * (1.0 - age);
+        puffs.push(Puff { pos, size: 0.25 + 0.6 * age, alpha, steam: true });
+    }
 }
 
 /// Where the smoke is, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
     let mut puffs = Vec::new();
     for &fire in sim.fires.keys() {
@@ -48,6 +97,20 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
             rise(&path(sim, from), from, time, (engine.fuel / FADES).min(1.0), &mut puffs);
         }
     }
+    let weather = sim.weather();
+    for water in warm {
+        let at = IVec3::new(water.x, water.y, water.z);
+        // It may have frozen or run off since.
+        if eye.distance(at.as_vec3()) > STEAM_SEEN || !sim.world.at(at).is_some_and(Block::is_water) {
+            continue;
+        }
+        let indoors = sim.heat.room_temperature(at + IVec3::Y);
+        let thick = steaming(water.temperature, indoors.unwrap_or_else(|| weather.outdoors(at.as_vec3())));
+        if thick > 0.0 {
+            let wind = if indoors.is_some() { 0.0 } else { weather.at(at.as_vec3()).wind };
+            steam(water, sim.world.fill(at), thick, Vec3::new(0.12, 0.0, 0.03) * (1.0 + 4.0 * wind), time, &mut puffs);
+        }
+    }
     let seen = |r: &&Room| r.cells.iter().any(|p| eye.distance(p.as_vec3()) < SEEN);
     for room in sim.heat.rooms().iter().filter(seen) {
         for (p, thick) in room.smoke() {
@@ -56,7 +119,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
                 let sway = |n: i32| 0.25 * (time as f32 % 1000.0 * (0.3 + 0.3 * random(n)) + 7.0 * random(n + 3)).sin();
                 let at = Vec3::new(random(0), random(1), random(2)) * 0.6 + 0.2;
                 let pos = p.as_vec3() + at + Vec3::new(sway(3), 0.4 * sway(4), sway(5));
-                puffs.push(Puff { pos, size: 0.5, alpha: 0.55 * thick });
+                puffs.push(Puff { pos, size: 0.5, alpha: 0.55 * thick, steam: false });
             }
         }
     }
@@ -73,7 +136,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
         [(0, 16), (16, 16), (16, 0), (0, 0)].map(|(u, v)| {
             let corner = right * (f32::from(u) / 8.0 - 1.0) + up * (1.0 - f32::from(v) / 8.0);
             let pos = (puff.pos + corner * puff.size).to_array();
-            Vertex { pos, tex: [u, v, 0, 255], level }
+            Vertex { pos, tex: [u, v, puff.steam.into(), 255], level }
         })
     };
     puffs.into_iter().flat_map(vertex).collect()
@@ -127,7 +190,7 @@ fn rise(path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs: &mut Vec<Puff>
         pos += Vec3::new(random(0), random(1), random(2)) * spread;
         let fade = ((length - went) / FADE.min(length / 2.0)).min(1.0);
         let alpha = 0.9 * thick * ((went - UNSEEN) * 2.0).clamp(0.0, 1.0) * fade;
-        puffs.push(Puff { pos, size, alpha });
+        puffs.push(Puff { pos, size, alpha, steam: false });
     }
 }
 
@@ -135,6 +198,15 @@ fn rise(path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs: &mut Vec<Puff>
 mod tests {
     use super::*;
     use taiga_sim::made;
+
+    #[test]
+    fn only_water_much_warmer_than_the_air_steams() {
+        assert_eq!(steaming(42.0, 35.0), 0.0);
+        assert_eq!(steaming(4.0, -5.0), 0.0);
+        assert!(steaming(42.0, -20.0) > steaming(42.0, 10.0));
+        assert!(steaming(42.0, 10.0) > 0.0);
+        assert!(may_steam(42.0) && !may_steam(0.0));
+    }
 
     #[test]
     fn it_stays_in_a_flue_until_the_top_of_it() {

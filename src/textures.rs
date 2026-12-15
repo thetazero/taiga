@@ -170,6 +170,7 @@ enum Layer {
     SmallSpring,
     Spring,
     LargeSpring,
+    HotSpring,
     WetStone,
     FishingRod,
     SpruceSapling,
@@ -255,7 +256,7 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 216] = [
+const LAYERS: [Layer; 217] = [
     Water,
     Stone,
     Gravel,
@@ -417,6 +418,7 @@ const LAYERS: [Layer; 216] = [
     SmallSpring,
     Spring,
     LargeSpring,
+    HotSpring,
     WetStone,
     FishingRod,
     SpruceSapling,
@@ -534,6 +536,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::SmallSpring => pick(SmallSpring, WetStone, Stone),
         Block::Spring => pick(Spring, WetStone, Stone),
         Block::LargeSpring => pick(LargeSpring, WetStone, Stone),
+        Block::HotSpring => pick(HotSpring, WetStone, Stone),
         Block::Snow => Snow,
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
         Block::SpruceLeaves => SpruceLeaves,
@@ -638,7 +641,7 @@ pub const SHRUB_TOP: u8 = ShrubTop as u8;
 /// Water over peat.
 pub const DARK_WATER: u8 = DarkWater as u8;
 
-/// The first of the three springs.
+/// The first of the four springs.
 pub const SPRING: u8 = SmallSpring as u8;
 
 /// Ice that's too thin to carry anything, which doesn't ripple like water.
@@ -1849,11 +1852,17 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let runs = hash01(seed + 3, x, (y + x * 5) / 6) < 0.3;
             if runs { rough([96, 132, 150], 0.08) } else { shade([r, g, b], 0.55) }
         }
-        SmallSpring | Spring | LargeSpring => {
+        SmallSpring | Spring | LargeSpring | HotSpring => {
             // A pool in wet stone, as big as how much comes out, whose water the shader makes bubble.
             let from_middle = (x as f32 - 7.5).hypot(y as f32 - 7.5) + 1.4 * (coarse - 0.5);
-            let radius = [3.4, 5.6, 8.2][layer as usize - SmallSpring as usize];
+            let radius = [3.4, 5.6, 8.2, 5.6][layer as usize - SmallSpring as usize];
+            let hot = layer == HotSpring;
             match from_middle - radius {
+                // What was dissolved in hot water is left around it, in rings.
+                d if hot && d > 3.0 => rough([168, 146, 112], 0.1),
+                d if hot && d > 1.6 => rough([176, 108, 48], 0.12),
+                d if hot && d > 0.0 => rough([206, 170, 84], 0.1),
+                _ if hot => [58, 138, 150],
                 d if d > 1.0 => {
                     let [r, g, b, _] = pixel(Stone, x, y);
                     shade([r, g, b], 0.6)
