@@ -51,6 +51,7 @@ fn every_block_is_near_the_start() {
         BirchLeaves,
         BogMoss,
         Peat,
+        CoalSeam,
     ];
     let start = ChunkPos::containing(Sim::new(1, 4).player.pos);
     for pos in start.within(28) {
@@ -189,7 +190,7 @@ fn bogs_keep_to_themselves() {
             pools += 1;
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let (beside, block) = generate::top(seed, x + dx, z + dz);
-                assert!(block == Block::Peat || beside >= generate::WATER_LEVEL, "seed {seed} {x} {z}");
+                assert!(block.darkens_water() || beside >= generate::WATER_LEVEL, "seed {seed} {x} {z}");
             }
             assert!(y < generate::WATER_LEVEL);
         }

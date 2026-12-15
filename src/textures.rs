@@ -200,6 +200,7 @@ enum Layer {
     IronOre,
     TitaniumOre,
     MysteryOre,
+    CoalSeam,
     Copper,
     Iron,
     Steel,
@@ -231,7 +232,7 @@ use Layer::*;
 
 /// After `LAYERS` come the rest of the pictures of planks, of clay, of copper ore and of iron ore, then all `Item::meats`,
 /// then all `Item::metals`, then `ICONS`.
-const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 4;
+const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 5;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools, armor and, but for steel, a nugget.
 const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) - 1) as u32;
@@ -254,7 +255,7 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 215] = [
+const LAYERS: [Layer; 216] = [
     Water,
     Stone,
     Gravel,
@@ -446,6 +447,7 @@ const LAYERS: [Layer; 215] = [
     IronOre,
     TitaniumOre,
     MysteryOre,
+    CoalSeam,
     Copper,
     Iron,
     Steel,
@@ -527,6 +529,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::IronOre => IronOre,
         Block::TitaniumOre => TitaniumOre,
         Block::MysteryOre => MysteryOre,
+        Block::CoalSeam => CoalSeam,
         Block::SmallSpring => pick(SmallSpring, WetStone, Stone),
         Block::Spring => pick(Spring, WetStone, Stone),
         Block::LargeSpring => pick(LargeSpring, WetStone, Stone),
@@ -618,6 +621,7 @@ pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
         Block::Clay => (Clay, LAYERS.len() as i32 + RUN * RUN - 1),
         Block::CopperOre => (CopperOre, LAYERS.len() as i32 + (RUN * RUN - 1) * 2),
         Block::IronOre => (IronOre, LAYERS.len() as i32 + (RUN * RUN - 1) * 3),
+        Block::CoalSeam => (CoalSeam, LAYERS.len() as i32 + (RUN * RUN - 1) * 4),
         _ => return None,
     };
     Some(match down.rem_euclid(RUN) * RUN + across.rem_euclid(RUN) {
@@ -1004,6 +1008,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         ["  6666  ", " 6    6 ", "5WWWWWW6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
     ),
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
+    (Item::Coal, ["", "  xXX   ", " xXxxXx ", "xXxxxxXx", "xxxxXxxx", " xxXXxxx", "  xxxx  ", ""]),
     (Item::Cheese, ["", "", "    cc  ", "  ccccc ", " ccccccc", "tttttttt", "tcttttct", "tttttttt"]),
     (Item::Flax, [" H t H t", " tHt tH ", "  tTtt  ", "  BBBB  ", "  tTtt  ", "  tTtt  ", " tT tTt ", " t  t t "]),
     (Item::Linen, ["", "", " TTTTTT ", "TccccccT", "TTTTTTTT", "TccccccT", "TTTTTTTT", ""]),
@@ -1259,7 +1264,7 @@ type Image = Vec<[u8; 4]>;
 /// Every layer, each with its mip levels from largest to smallest.
 pub fn paint() -> Vec<Vec<Image>> {
     let size = SIZE as i32;
-    let running = [Planks, Clay, CopperOre, IronOre]
+    let running = [Planks, Clay, CopperOre, IronOre, CoalSeam]
         .into_iter()
         .flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
     let image = |pixel: &dyn Fn(i32, i32) -> [u8; 4]| (0..size * size).map(|i| pixel(i % size, i / size)).collect();
@@ -1838,6 +1843,16 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let layers = hash01(seed + 3, 0, (y + (hash01(seed + 4, x / 4, 0) * 2.0) as i32) % 16 / 2);
             let color = if layers < 0.4 { [204, 160, 144] } else { [216, 192, 182] };
             if fine > 0.93 { [242, 234, 230] } else { rough(color, 0.07) }
+        }
+        CoalSeam => {
+            // In flat pieces, some of which shine, with a few glints.
+            let shines = blotches(seed + 3, x, 2 * y, 8) + 0.6 * blotches(seed + 4, x, 2 * y, 4);
+            let color = match shines {
+                s if s > 0.35 => [60, 59, 65],
+                s if s > -0.3 => [42, 41, 45],
+                _ => [28, 27, 30],
+            };
+            rough(if hash01(seed + 5, x, y) > 0.985 { [92, 92, 102] } else { color }, 0.1)
         }
         CopperOre => {
             let [r, g, b, _] = pixel(Stone, x % SIZE as i32, y % SIZE as i32);
