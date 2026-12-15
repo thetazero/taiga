@@ -250,7 +250,7 @@ pub fn color(block: Block) -> [u8; 4] {
 /// The color of water this deep over a bottom, and which of `DEPTHS` it's like.
 pub fn water(deep: i32, block: Block) -> [u8; 4] {
     let [r, g, b, _] = match (block, textures::dark_water()) {
-        (Block::Peat, [r, g, b]) => [r, g, b, 0],
+        (block, [r, g, b]) if block.darkens_water() => [r, g, b, 0],
         _ => color(Block::Water),
     };
     let depth = match deep {

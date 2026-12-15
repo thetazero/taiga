@@ -749,8 +749,12 @@ fn draw_part(land: &Land, request: &Request, snow: &cover::Map, part: Part) -> V
         for (x, pixel) in row.iter_mut().enumerate() {
             let p = block(x as i32, z as i32);
             let (y, top) = land.top(p.x, p.y);
-            // Salt is for finding.
-            let top = if top == Block::RockSalt { Block::Moss } else { top };
+            // Salt and coal are for finding.
+            let top = match top {
+                Block::RockSalt => Block::Moss,
+                Block::CoalSeam => Block::BogMoss,
+                _ => top,
+            };
             let north = std::mem::replace(&mut heights[x], y);
             let level = land.level(p.x, p.y);
             let color = if y < level {

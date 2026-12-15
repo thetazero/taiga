@@ -38,6 +38,8 @@ impl Item {
                 (weight, None) => weight,
             },
             Item::Rock => 0.3,
+            // Half of a block.
+            Item::Coal => 0.65,
             // As a nugget makes an ingot.
             Item::Nugget(_) | Item::Ingot(_) => INGOT,
             Item::Hide | Item::Fur | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,

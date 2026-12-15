@@ -110,6 +110,7 @@ impl Block {
             StoneBricks => (2.6, 100.0),
             ClayBricks => (1.8, 40.0),
             RockSalt => (2.2, 60.0),
+            CoalSeam => (1.3, 60.0),
             Gravel => (1.8, 5.0),
             Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay => (1.6, 15.0),
@@ -155,7 +156,7 @@ impl Block {
         use Block::*;
         match self {
             _ if self.earth().is_some() => self.earth(),
-            Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
+            Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt | CoalSeam => Some(self),
             _ if self.is_spring() || self.is_ore() => Some(self),
             _ => None,
         }

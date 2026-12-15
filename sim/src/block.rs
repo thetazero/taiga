@@ -331,6 +331,8 @@ blocks! {
     LadderEast = "ladder on a wall to the east",
     LadderSouth = "ladder on a wall to the south",
     LadderWest = "ladder on a wall to the west",
+    /// In the ground, where `coal` says. What's dug out of it is the item.
+    CoalSeam = "coal seam",
 }
 
 /// What's built in several shapes of the same thing.
@@ -737,6 +739,11 @@ impl Block {
     /// Whether it's part of a fence, even if it's open.
     pub fn in_fence(self) -> bool {
         self.is_fence() || self == Block::OpenGate
+    }
+
+    /// Whether it's the bottom of a bog's pool, so that the water over it is dark: peat, or where coal comes up through it.
+    pub fn darkens_water(self) -> bool {
+        matches!(self, Block::Peat | Block::CoalSeam)
     }
 
     /// Whether things can be put in or on it.
