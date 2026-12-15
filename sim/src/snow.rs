@@ -181,14 +181,14 @@ struct Depths {
 impl Depths {
     const WIDTH: i32 = SIZE + 2;
 
-    /// What's around the chunk only counts if it gets its snow along with it.
-    fn new(world: &World, pos: ChunkPos, heights: &Heights, around: bool) -> Self {
+    /// `top` is how high a column reaches. What's `around` the chunk only counts if it gets its snow along with it.
+    fn new(world: &World, pos: ChunkPos, top: impl Fn(IVec3) -> i32, around: bool) -> Self {
         let origin = IVec3::new(pos.x * SIZE - 1, 0, pos.z * SIZE - 1);
         let column = |i: i32| {
             let p = origin + IVec3::new(i / Self::WIDTH, 0, i % Self::WIDTH);
             let counts = around || ChunkPos::of_block(p.x, p.z) == pos;
             counts.then(|| {
-                let under = world.under_snow(p.with_y(heights.at(p)));
+                let under = world.under_snow(p.with_y(top(p)));
                 (world.snow_on(under), world.ground_layers(under))
             })
         };
@@ -211,6 +211,15 @@ impl Depths {
         let across = |side: IVec3| Some(over(side)? + over(-side)?);
         [IVec3::X, IVec3::Z].into_iter().filter_map(across).sum::<i32>() as f32 / 4.0
     }
+}
+
+/// When snow falls or melts on a chunk.
+enum When {
+    Now,
+    /// While it wasn't loaded. None slides yet.
+    Before,
+    /// Now, along with all the others, with how deep it was before it fell on any of them.
+    Everywhere(Depths),
 }
 
 /// How many more layers there are once some fell and some settled. Wind takes from what sticks out and fills hollows, so
@@ -552,7 +561,14 @@ impl World {
                 warmth.max(0.0) * MELT_RATE * seconds
             };
             self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
-            self.snow_on_chunk(pos, |p| falls.at(p.y), Some(&melts), 1.0 - SETTLE_RATE * seconds, tick / TURN, true);
+            self.snow_on_chunk(
+                pos,
+                |p| falls.at(p.y),
+                Some(&melts),
+                1.0 - SETTLE_RATE * seconds,
+                tick / TURN,
+                When::Now,
+            );
         }
     }
 
@@ -642,7 +658,7 @@ impl World {
                     let on_ice = self.snow_on_ice(pos, &past);
                     let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover.at(p.y));
                     for i in 0..(most / step).ceil() as u32 {
-                        self.snow_on_chunk(pos, |p| part(all(p), i), None, 1.0, i, false);
+                        self.snow_on_chunk(pos, |p| part(all(p), i), None, 1.0, i, When::Before);
                     }
                 }
                 // It isn't its turn yet.
@@ -663,7 +679,7 @@ impl World {
                         for i in 0..(change / step).ceil().max(1.0) as u32 {
                             let falls = part(change, i);
                             let (melts, keep) = if i == 0 { (Some(&melts as Melt), keep) } else { (None, 1.0) };
-                            self.snow_on_chunk(pos, |_| falls, melts, keep, turn, false);
+                            self.snow_on_chunk(pos, |_| falls, melts, keep, turn, When::Before);
                             turn += 1;
                         }
                         began = ended;
@@ -683,9 +699,15 @@ impl World {
         chunks.sort_unstable_by_key(|pos| (pos.x, pos.z));
         let before: Vec<_> = chunks.iter().map(|&pos| (self.chunks[&pos].clone(), self.buried_in(pos))).collect();
         // Everywhere at once, or else it would slide to where it's yet to fall.
-        for (i, &pos) in (0..steps).flat_map(|i| chunks.iter().map(move |pos| (i, pos))) {
-            let layers = layers / steps as f32;
-            self.snow_on_chunk(pos, |_| layers.max(0.0), Some(&|_, _| (-layers).max(0.0)), 1.0, i, true);
+        let layers = layers / steps as f32;
+        for i in 0..steps {
+            // Or else a chunk's edge would be evened out with one that has more only as it got its layer first.
+            let depths: Vec<_> =
+                chunks.iter().map(|&pos| Depths::new(self, pos, |p| self.highest(p.x, p.z), true)).collect();
+            for (&pos, depths) in chunks.iter().zip(depths) {
+                let melt = |_: &Self, _| (-layers).max(0.0);
+                self.snow_on_chunk(pos, |_| layers.max(0.0), Some(&melt), 1.0, i, When::Everywhere(depths));
+            }
         }
         for (pos, (blocks, buried)) in chunks.into_iter().zip(before) {
             self.log_changes_since(pos, &blocks, &buried);
@@ -693,7 +715,7 @@ impl World {
     }
 
     /// Keep some of a chunk's snow, add layers that depend on the ground they're on, and melt some. If it's only part of
-    /// one, then only some columns get it, and others on the next turn. It only slides if it falls `now`.
+    /// one, then only some columns get it, and others on the next turn.
     fn snow_on_chunk(
         &mut self,
         pos: ChunkPos,
@@ -701,7 +723,7 @@ impl World {
         melt: Option<Melt>,
         keep: f32,
         turn: u32,
-        now: bool,
+        when: When,
     ) {
         // It falls on the grass that's there.
         if !self.is_grown(pos) || !self.is_surrounded(pos) {
@@ -718,7 +740,11 @@ impl World {
         let falls = |ground: IVec3| if gets_snow(ground) { falls(ground) } else { 0.0 };
         let heights = Heights::new(self, pos);
         let (insides, windswept) = self.openings(pos, &heights);
-        let depths = Depths::new(self, pos, &heights, now);
+        let now = !matches!(when, When::Before);
+        let depths = match when {
+            When::Everywhere(depths) => depths,
+            When::Now | When::Before => Depths::new(self, pos, |p| heights.at(p), now),
+        };
         let mut melts = false;
         let mut fell = Vec::new();
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
