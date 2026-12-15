@@ -23,6 +23,7 @@ use crate::smoke;
 use crate::stress::{self, Stress};
 use crate::textures;
 use crate::thermal::{self, Thermal};
+use crate::turning;
 use crate::walker;
 use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
@@ -199,6 +200,7 @@ impl Camera {
                 if playing { fishing::paint(sim, lights, seen_from, wider, t) } else { Vec::new() },
                 friends::lines(sim, lights, t),
                 boats::paint(sim, lights, seen_from, t),
+                turning::paint(sim, lights, seen_from, t),
                 flames::sparks(sim, seen_from, t),
                 falling::paint(sim, lights, seen_from, t),
                 bees::paint(sim, lights, seen_from, t),
