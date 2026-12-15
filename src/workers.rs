@@ -18,20 +18,17 @@ impl<Q: Send + 'static, T: Send + Sync + 'static> Workers<Q, T> {
         let (done, made) = channel();
         let requests = Arc::new(Mutex::new(requests));
         for _ in 0..threads {
-            let (requests, done, mut make) = (requests.clone(), done.clone(), make.clone());
-            background::spawn(name, move || {
-                let mut in_use: Vec<Arc<T>> = Vec::new();
-                loop {
-                    let Ok(request) = requests.lock().unwrap().recv() else { break };
-                    in_use.retain(|thing| Arc::strong_count(thing) > 1);
-                    let thing = Arc::new(make(&request));
-                    in_use.push(thing.clone());
-                    if done.send((request, thing)).is_err() {
-                        break;
-                    }
-                }
-            });
+            let (requests, done, make) = (requests.clone(), done.clone(), make.clone());
+            background::spawn(name, move || work(&requests, &done, make));
         }
+        Self { asked, made }
+    }
+
+    /// Only one, which has others do the work, with `background::spawn_in`.
+    pub fn leading(name: &str, make: impl FnMut(&Q) -> T + Send + 'static) -> Self {
+        let (asked, requests) = channel::<Q>();
+        let (done, made) = channel();
+        background::lead(name, move || work(&Mutex::new(requests), &done, make));
         Self { asked, made }
     }
 
@@ -42,6 +39,20 @@ impl<Q: Send + 'static, T: Send + Sync + 'static> Workers<Q, T> {
     /// Something that's done, if anything is. What was asked comes back too, to be freed where it was made.
     pub fn made(&self) -> Option<(Q, Arc<T>)> {
         self.made.try_recv().ok()
+    }
+}
+
+/// Make what's asked for until nobody's there for it.
+fn work<Q, T>(requests: &Mutex<Receiver<Q>>, done: &Sender<(Q, Arc<T>)>, mut make: impl FnMut(&Q) -> T) {
+    let mut in_use: Vec<Arc<T>> = Vec::new();
+    loop {
+        let Ok(request) = requests.lock().unwrap().recv() else { break };
+        in_use.retain(|thing| Arc::strong_count(thing) > 1);
+        let thing = Arc::new(make(&request));
+        in_use.push(thing.clone());
+        if done.send((request, thing)).is_err() {
+            break;
+        }
     }
 }
 

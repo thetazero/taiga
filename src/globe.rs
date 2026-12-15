@@ -197,7 +197,7 @@ impl Survey {
         let cancelled = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
         let (is_cancelled, is_done) = (cancelled.clone(), done.clone());
-        background::spawn("globe", move || {
+        background::lead("globe", move || {
             survey(seed, &is_cancelled, &made_tx);
             is_done.store(true, Ordering::Release);
         });
@@ -241,7 +241,7 @@ fn draw(seed: u32, snow: &WorldSnow, step: usize, cancelled: &AtomicBool) -> Pix
     };
     let mut pixels = vec![[0; 4]; map::WIDTH * map::HEIGHT];
     std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        let workers: Vec<_> = (0..threads).map(|_| background::spawn_in(scope, work)).collect();
         for (row, colors) in workers.into_iter().flat_map(|w| w.join().expect("it can be drawn")) {
             for line in pixels[row * step * map::WIDTH..].chunks_mut(map::WIDTH).take(step) {
                 line.iter_mut().enumerate().for_each(|(x, pixel)| *pixel = colors[x / step]);

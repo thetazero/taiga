@@ -8,6 +8,7 @@ use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use taiga_sim::background;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
 use taiga_sim::{Action, Block, Chunk, ChunkPos, Item, Land, Sign, Sim, Waypoint, chunk, climate};
@@ -626,13 +627,13 @@ impl Cartographer {
         let mut snow: Option<(f64, IVec2, Arc<cover::Map>)> = None;
         let mut pixels = vec![[0; 4]; WIDTH * HEIGHT];
         let drawn_land = land.clone();
-        let pictures = Workers::new("map", 1, move |request: &Request| {
+        let pictures = Workers::leading("map", move |request: &Request| {
             let time = request.time;
             let corner = request.area.corner.div_euclid(IVec2::splat(cover::SPACING as i32));
             let known = snow.take().filter(|(t, c, _)| *c == corner && (t - time).abs() < INTERVAL);
-            let (.., snow) = snow.insert(
-                known.unwrap_or_else(|| (time, corner, Arc::new(cover::Map::new(drawn_land.seed, time, corner)))),
-            );
+            let make = || cover::Map::new(drawn_land.seed, time, corner);
+            let made = || std::thread::scope(|scope| background::spawn_in(scope, make).join().expect("it can be made"));
+            let (.., snow) = snow.insert(known.unwrap_or_else(|| (time, corner, Arc::new(made()))));
             draw(&drawn_land, request, snow, &mut pixels);
             pixels.clone()
         });
@@ -725,7 +726,8 @@ fn draw(land: &Land, request: &Request, snow: &cover::Map, pixels: &mut [[u8; 4]
             let some = parts.iter().skip(i).step_by(THREADS);
             some.map(|&part| (part, draw_part(land, request, snow, part))).collect::<Vec<_>>()
         };
-        let threads: Vec<_> = (0..THREADS.min(parts.len())).map(|i| scope.spawn(move || draw_some(i))).collect();
+        let threads: Vec<_> =
+            (0..THREADS.min(parts.len())).map(|i| background::spawn_in(scope, move || draw_some(i))).collect();
         for (part, drawn) in threads.into_iter().flat_map(|thread| thread.join().expect("it can be drawn")) {
             for (z, row) in drawn.chunks_exact(part.width()).enumerate() {
                 let start = (part.from.y as usize + z) * WIDTH + part.from.x as usize;
@@ -853,7 +855,7 @@ impl WorldSnow {
         std::thread::scope(|scope| {
             let make = |i: i32| {
                 let corner = IVec2::new(corner(i % SNOWS), corner(i / SNOWS));
-                scope.spawn(move || cover::Map::new(seed, time, corner))
+                background::spawn_in(scope, move || cover::Map::new(seed, time, corner))
             };
             let parts: Vec<_> = (0..SNOWS * SNOWS).map(make).collect();
             Self(parts.into_iter().map(|part| part.join().expect("it can be drawn")).collect())
