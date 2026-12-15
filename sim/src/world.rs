@@ -96,6 +96,8 @@ pub struct World {
     pub(crate) unhung: PlaceSet<IVec3>,
     /// The weight of what's in crates and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: Places<IVec3, f32>,
+    /// And of who and what rests on blocks, as of `Sim::weigh_resting`.
+    pub(crate) resting: Places<IVec3, f32>,
     /// What isn't as it was generated because of beavers, loaded or not. Chunks in `changed` have it already.
     pub(crate) beavers_work: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// But for these, which are from an old save.
@@ -168,6 +170,7 @@ const _: fn(World) = |world| {
         disturbed: _,
         unhung: _,
         stored: _,
+        resting: _,
         beavers_work: _,
         growing: _,
         grown_blocks: _,
@@ -306,6 +309,7 @@ impl World {
             courses: Courses::default(),
             disturbed: HashSet::default(),
             stored: Places::default(),
+            resting: Places::default(),
             beavers_work: HashMap::default(),
             unworked: HashSet::default(),
             growing: ByChunk::default(),

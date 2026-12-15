@@ -7,7 +7,6 @@
 use crate::body::{Body, GAP};
 use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
-use crate::load::too_heavy;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::rails::{pulls_down, resists};
@@ -192,11 +191,6 @@ impl Sled {
         let crates = self.crates.iter().flatten().count() as f32;
         let wood = self.item().weight() + crates * Item::Block(Block::Crate).weight();
         self.weight() > BUOYANCY * wood
-    }
-
-    /// How much of its weight strains ice: as much as if the player carried it.
-    pub(crate) fn load(&self) -> f32 {
-        too_heavy(self.weight())
     }
 
     pub(crate) fn cell(&self) -> IVec3 {

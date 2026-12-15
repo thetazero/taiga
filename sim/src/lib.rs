@@ -88,6 +88,7 @@ pub mod songs;
 pub mod sound;
 mod spear;
 pub mod species;
+mod standing;
 mod store;
 pub mod structure;
 pub mod sun;
