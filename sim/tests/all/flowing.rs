@@ -276,16 +276,19 @@ fn floods_carry_fish() {
     let mut sim = by_river(1.5);
     add_perch(&mut sim);
     put(&mut sim, IVec3::new(175, 50, DAM), IVec3::new(225, TOP, DAM), Block::Stone);
+    // Some may be stranded, and die.
+    let swim = |sim: &Sim| {
+        let alive: Vec<_> = sim.animals.all.iter().filter(|a| !a.is_dead()).collect();
+        assert!(alive.len() >= 5 && alive.iter().all(|a| is_covered(sim, a)), "{}", alive.len());
+    };
     // It rises.
     run(&mut sim, 180.0);
-    assert!(sim.animals.all.len() >= 5);
-    assert!(sim.animals.all.iter().all(|a| is_covered(&sim, a)));
+    swim(&sim);
     let x = river_x(DAM);
     put(&mut sim, IVec3::new(x - 3, 51, DAM), IVec3::new(x + 3, TOP, DAM), Block::Air);
     // And falls.
     run(&mut sim, 120.0);
-    assert!(sim.animals.all.len() >= 5, "{}", sim.animals.all.len());
-    assert!(sim.animals.all.iter().all(|a| is_covered(&sim, a)));
+    swim(&sim);
 }
 
 #[test]

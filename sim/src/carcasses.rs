@@ -1,0 +1,137 @@
+//! What dead animals leave: they lie where they died until they're cut up, best with a knife, or are gone.
+
+use crate::animals::{Animal, is_clear};
+use crate::body::Body;
+use crate::food::Batch;
+use crate::item::Item;
+use crate::metal::Tool;
+use crate::{DAY, Point, Sim, Sound, TICK, World};
+use glam::Vec3;
+
+/// Seconds from an animal's death until it's gone: 12 hours, or if a predator ate it, only until it has fallen over.
+const LASTS: f32 = DAY as f32 / 2.0;
+const EATEN: f32 = 2.0;
+/// From how far off they're cut up, in blocks.
+const REACH: f32 = 3.0;
+/// Seconds that it takes with a stone knife: some for any animal, and more for each health that it has when it's well,
+/// as bigger ones have more.
+const ANY: f32 = 0.5;
+const PER_HEALTH: f32 = 0.1;
+/// How many times longer it takes without a knife.
+const BARE: f32 = 3.0;
+
+/// How long it takes to cut up an animal that has this much health when it's well, in seconds, with what's in hand.
+fn cut_time(health: f32, held: Option<Item>) -> f32 {
+    let with_stone = ANY + PER_HEALTH * health;
+    match held.filter(|item| item.tool() == Some(Tool::Knife)) {
+        Some(knife) => with_stone / knife.speed(),
+        None => with_stone * BARE,
+    }
+}
+
+impl World {
+    /// The top of the snow at a point, or the point if it's higher: the dead lie on snow that the living sink into.
+    pub fn on_snow(&self, pos: Point) -> f32 {
+        let mut cell = pos.floor().as_ivec3();
+        let mut top = pos.y;
+        while let Some((layers, _)) = self.snow_at(cell) {
+            top = top.max(cell.y as f32 + f32::from(layers) / 8.0);
+            if layers < 8 {
+                break;
+            }
+            cell.y += 1;
+        }
+        top
+    }
+}
+
+impl Animal {
+    /// How many seconds are left until it's gone, if it's dead.
+    pub fn gone_in(&self) -> f32 {
+        (if self.eaten { EATEN } else { LASTS }) - self.dead_for
+    }
+
+    /// Where it lies, once it's dead.
+    fn lying(&self, world: &World) -> Body {
+        let (width, height) = self.size();
+        Body { pos: self.pos.with_y(world.on_snow(self.pos)), width: width.max(height), height: width, sinks: 0 }
+    }
+}
+
+impl Sim {
+    /// The carcass that the player looks at, if they can reach it: where it is in `animals.all`.
+    pub fn carcass_in_reach(&self) -> Option<usize> {
+        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let dead = self.animals.all.iter().enumerate().filter(|(_, a)| a.is_dead() && !a.eaten);
+        let hits = dead.filter_map(|(i, a)| Some((i, a.lying(&self.world).hit(eye, direction)?)));
+        let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        (distance <= REACH && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
+    }
+
+    /// Go on cutting up a carcass for a tick. `slices` is whether a stroke begins, which is heard, and wears a knife.
+    pub(crate) fn cut_up(&mut self, i: usize, slices: bool) {
+        let held = self.inventory.held();
+        let animal = &mut self.animals.all[i];
+        animal.cut += TICK / cut_time(animal.life.health(animal.kind), held);
+        let (is_done, at) = (animal.cut >= 1.0, animal.pos.with_y(animal.lying(&self.world).pos.y));
+        if slices {
+            self.make_noise(Sound::Cut, at);
+            if let Some(knife) = held.filter(|item| item.tool() == Some(Tool::Knife)) {
+                self.wear_tool(knife, 1);
+            }
+        }
+        if !is_done {
+            return;
+        }
+        let animal = self.animals.all.remove(i);
+        let temperature = self.heat.temperature(&self.world, &self.weather(), at.floor().as_ivec3());
+        for (item, count) in animal.gives() {
+            // It has been going bad since it died.
+            let mut batch = Batch { rot: 0.0, count };
+            batch.spoil(item, temperature, animal.dead_for);
+            self.drop_item(item, batch, at + Vec3::Y * 0.2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animals::Kind;
+    use crate::metal::Metal;
+
+    #[test]
+    fn bigger_animals_take_longer_and_better_knives_are_faster() {
+        let stone = Some(Item::Knife);
+        let sizes = [Kind::Robin, Kind::Perch, Kind::Hare, Kind::Goose, Kind::Deer, Kind::Bear];
+        assert!(sizes.map(|kind| cut_time(kind.health(), stone)).is_sorted_by(|a, b| a < b));
+        let knives = [Item::Knife].into_iter().chain(Metal::ALL.map(|metal| Item::Tool(Tool::Knife, metal)));
+        assert!(knives.map(|knife| cut_time(45.0, Some(knife))).is_sorted_by(|a, b| a > b));
+    }
+
+    #[test]
+    fn without_a_knife_it_takes_three_times_as_long() {
+        for held in [None, Some(Item::Hatchet), Some(Item::Stick)] {
+            assert_eq!(cut_time(45.0, held), 3.0 * cut_time(45.0, Some(Item::Knife)));
+        }
+    }
+
+    #[test]
+    fn carcasses_last_twelve_hours_but_not_what_was_eaten() {
+        let mut animal = Animal::at(Kind::Hare, Vec3::ZERO);
+        assert_eq!(f64::from(animal.gone_in()), DAY / 24.0 * 12.0);
+        animal.eaten = true;
+        assert_eq!(animal.gone_in(), EATEN);
+    }
+
+    #[test]
+    fn every_animal_leaves_something() {
+        for kind in Kind::ALL {
+            for age in [0.0, 1000.0] {
+                let mut animal = Animal::at(kind, Vec3::ZERO);
+                animal.life.age = age;
+                assert!(animal.gives().iter().any(|g| g.0 == Item::Bone && g.1 > 0), "{kind:?}");
+            }
+        }
+    }
+}

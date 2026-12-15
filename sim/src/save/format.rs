@@ -221,6 +221,9 @@ saved! {
         asleep: bool,
         life: Life,
         carries: Option<Name>,
+        /// If it's a carcass.
+        dead_for: f32,
+        cut: f32,
     }
     /// A frost walker.
     SavedWalker { pos: DVec3, yaw: f32, formed: f32, }

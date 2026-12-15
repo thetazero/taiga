@@ -59,7 +59,7 @@ fn there_is_everything_but_steel_ore_and_nuggets() {
         assert_eq!(metal.ore().is_some_and(Block::is_ore), found);
         assert_eq!(Item::metals().any(|i| i == Item::Nugget(metal)), found);
     }
-    assert_eq!(Item::metals().count(), 4 + 5 + 30 + 5);
+    assert_eq!(Item::metals().count(), 4 + 5 + 35 + 5);
     for item in Item::metals() {
         assert_eq!(Item::named(item.name()), Some(item));
         assert!(item.weight() > 0.0 && item.fuel().is_none());
@@ -71,7 +71,7 @@ fn there_is_everything_but_steel_ore_and_nuggets() {
 
 #[test]
 fn tools_take_sticks_and_ingots() {
-    let ingots = [3, 3, 1, 2, 1, 2];
+    let ingots = [3, 3, 1, 2, 1, 1, 2];
     for metal in Metal::ALL {
         for (tool, ingots) in Tool::ALL.into_iter().zip(ingots) {
             let made = Item::Tool(tool, metal);
@@ -88,7 +88,7 @@ fn tools_take_sticks_and_ingots() {
 
 #[test]
 fn each_lasts_twice_as_long_and_may_leave_an_ingot() {
-    let first = [180, 80, 400, 120, 60, 120];
+    let first = [180, 80, 400, 120, 60, 400, 120];
     for (tool, first) in Tool::ALL.into_iter().zip(first) {
         for (i, metal) in Metal::ALL.into_iter().enumerate() {
             let item = Item::Tool(tool, metal);
@@ -98,7 +98,7 @@ fn each_lasts_twice_as_long_and_may_leave_an_ingot() {
             inventory.wear(item, (first << i) - 1);
             assert_eq!((inventory.count(item), inventory.count(Item::Ingot(metal))), (1, 0));
             inventory.wear(item, 1);
-            let left = u32::from(!matches!(tool, Tool::Shovel | Tool::Spear));
+            let left = u32::from(!matches!(tool, Tool::Shovel | Tool::Spear | Tool::Knife));
             assert_eq!((inventory.count(item), inventory.count(Item::Ingot(metal))), (0, left), "{item:?}");
         }
     }

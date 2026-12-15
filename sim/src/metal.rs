@@ -10,12 +10,14 @@ pub enum Tool {
     Shovel,
     Hoe,
     Spear,
+    /// To cut up carcasses with.
+    Knife,
     /// There's none of stone.
     Sword,
 }
 
 impl Tool {
-    pub const ALL: [Self; 6] = [Tool::Axe, Tool::Pick, Tool::Shovel, Tool::Hoe, Tool::Spear, Tool::Sword];
+    pub const ALL: [Self; 7] = [Tool::Axe, Tool::Pick, Tool::Shovel, Tool::Hoe, Tool::Spear, Tool::Knife, Tool::Sword];
 
     /// The one of stone.
     pub(crate) fn of_stone(self) -> Option<Item> {
@@ -25,6 +27,7 @@ impl Tool {
             Tool::Shovel => Item::Shovel,
             Tool::Hoe => Item::Hoe,
             Tool::Spear => Item::Spear,
+            Tool::Knife => Item::Knife,
             Tool::Sword => return None,
         })
     }
@@ -34,7 +37,7 @@ impl Tool {
         match self {
             Tool::Axe | Tool::Pick => 3,
             Tool::Hoe | Tool::Sword => 2,
-            Tool::Shovel | Tool::Spear => 1,
+            Tool::Shovel | Tool::Spear | Tool::Knife => 1,
         }
     }
 
@@ -42,7 +45,7 @@ impl Tool {
         match self {
             Tool::Axe | Tool::Pick | Tool::Shovel | Tool::Hoe => 2,
             Tool::Spear => 3,
-            Tool::Sword => 1,
+            Tool::Knife | Tool::Sword => 1,
         }
     }
 
@@ -55,6 +58,8 @@ impl Tool {
             Tool::Shovel => 200,
             Tool::Hoe => 60,
             Tool::Spear => 30,
+            // Strokes: about ten deer.
+            Tool::Knife => 200,
             Tool::Sword => 60,
         }
     }
@@ -97,6 +102,7 @@ macro_rules! metals {
                         (Metal::$metal, Tool::Shovel) => concat!($name, " shovel"),
                         (Metal::$metal, Tool::Hoe) => concat!($name, " hoe"),
                         (Metal::$metal, Tool::Spear) => concat!($name, " spear"),
+                        (Metal::$metal, Tool::Knife) => concat!($name, " knife"),
                         (Metal::$metal, Tool::Sword) => concat!($name, " sword"),
                     )*
                 }

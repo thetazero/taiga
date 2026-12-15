@@ -1,4 +1,4 @@
-use crate::common::{self, fetch};
+use crate::common::{self, butcher};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
@@ -78,8 +78,7 @@ fn fish_can_be_speared_and_eaten() {
         sim.player.look(0.0, (to.y / to.length()).asin());
         sim.tick(&Input { dig: true, ..Default::default() });
         wait(&mut sim, 4);
-        assert!(sim.animals.all.is_empty(), "{kind:?}");
-        fetch(&mut sim);
+        butcher(&mut sim);
         assert_eq!(sim.inventory.count(RAW_FISH), meat, "{kind:?}");
     }
 }
@@ -193,7 +192,7 @@ fn fish_die_out_of_water() {
     wait(&mut sim, 5);
     assert!(!sim.animals.all[0].is_dead());
     wait(&mut sim, 15);
-    assert!(sim.animals.all.is_empty());
+    assert!(sim.animals.all[0].is_dead());
 }
 
 #[test]

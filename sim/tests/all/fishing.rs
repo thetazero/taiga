@@ -1,4 +1,4 @@
-use crate::common::{self, BERRIES, DRIED_BERRIES};
+use crate::common::{self, BERRIES, DRIED_BERRIES, butcher};
 use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, add_kind, lake, wait};
 use glam::IVec3;
 use std::f32::consts::PI;
@@ -73,6 +73,11 @@ fn a_click_in_time_catches_a_fish() {
         click(&mut sim);
         wait(&mut sim, 1);
         assert!(sim.line.is_none());
+        // It lies at the player's feet.
+        assert_eq!(sim.animals.all.len(), 4);
+        let fish = sim.animals.all.iter().find(|a| a.is_dead()).unwrap();
+        assert!(fish.pos.distance(sim.player.pos) < 1.0, "{}", fish.pos);
+        butcher(&mut sim);
         assert_eq!((sim.inventory.count(RAW_FISH), bait_in(&sim, 0)), (1, Some((bait, 1))));
         assert_eq!(sim.animals.all.len(), 3);
         assert!(sim.inventory.condition(Item::FishingRod).unwrap() < 1.0);
@@ -99,6 +104,7 @@ fn pike_and_salmon_can_be_caught() {
         assert!(bites(&mut sim, 20, quietly), "{kind:?}, {bait:?}");
         click(&mut sim);
         wait(&mut sim, 1);
+        butcher(&mut sim);
         assert_eq!((sim.inventory.count(RAW_FISH), sim.animals.all.len()), (meat, 0), "{kind:?}, {bait:?}");
     }
 }

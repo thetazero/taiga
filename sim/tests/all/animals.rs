@@ -1,4 +1,4 @@
-use crate::common::{self, fetch};
+use crate::common::{self, butcher, fetch};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
@@ -308,22 +308,33 @@ fn hunting_gives_meat_to_roast() {
             sim.tick(&Input::default());
         }
     }
-    // It lies there for a moment, and can't be hit any more.
+    // It lies there, and can't be hit any more.
+    wait(&mut sim, 5);
+    sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
+    sim.player.pitch = -0.7;
     assert!(sim.animals.all[0].is_dead() && sim.drops.is_empty());
-    assert!(sim.animal_in_reach().is_none());
+    assert!(sim.animal_in_reach().is_none() && sim.carcass_in_reach().is_some());
+    // It's cut up with a knife, and stays cut as far as it is.
+    sim.inventory.add(Item::Knife, 1);
+    let knife = sim.inventory.slots().iter().position(|s| *s == Some((Item::Knife, 1))).unwrap();
+    sim.inventory.select(knife);
+    hold(&mut sim, 2.0);
     let loaded = common::load(&sim.save(), 3).unwrap();
-    assert!(loaded.animals.all[0].is_dead());
-    wait(&mut sim, 2);
-    assert!(sim.animals.all.is_empty());
+    let (seen, saved) = (&sim.animals.all[0], &loaded.animals.all[0]);
+    assert!(saved.is_dead() && saved.cut > 0.2 && saved.dead_for > 5.0);
+    assert_eq!((saved.cut, saved.dead_for), (seen.cut, seen.dead_for));
+    hold(&mut sim, 4.0);
+    assert!(sim.animals.all.is_empty() && sim.inventory.condition(Item::Knife) < Some(1.0));
     fetch(&mut sim);
-    assert_eq!(sim.inventory.count(RAW_MEAT), 4);
-    assert_eq!(sim.inventory.count(Item::Hide), 2);
+    let parts = [RAW_MEAT, Item::Fat, Item::Bone, Item::Hide];
+    assert_eq!(parts.map(|item| sim.inventory.count(item)), [4, 1, 4, 2]);
 
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 100.0);
     sim.player.pitch = -0.7;
-    sim.inventory.scroll(1);
+    let meat = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == RAW_MEAT)).unwrap();
+    sim.inventory.select(meat);
     assert_eq!(sim.inventory.held(), Some(RAW_MEAT));
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(ROAST_MEAT)), (3, 1));
@@ -355,8 +366,7 @@ fn rats_run_from_the_player_and_die_at_a_blow() {
     sim.player.pitch = -0.8;
     sim.tick(&Input { dig: true, ..Default::default() });
     wait(&mut sim, 3);
-    assert!(sim.animals.all.is_empty());
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!(sim.inventory.count(RAT_MEAT), 1);
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
@@ -380,7 +390,7 @@ fn a_chipmunk_is_less_food_than_a_hare() {
     sim.player.pitch = -0.8;
     sim.tick(&Input { dig: true, ..Default::default() });
     wait(&mut sim, 3);
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!((sim.inventory.count(CHIPMUNK_MEAT), sim.inventory.count(RAW_MEAT)), (1, 0));
     for cure in Cure::ALL {
         let food = |meat| Item::Meat(meat, cure).food().unwrap();
@@ -714,9 +724,8 @@ fn a_grouse_can_be_speared() {
     sim.player.look(0.0, -0.45);
     sim.tick(&Input { dig: true, ..Default::default() });
     assert!(wait(&mut sim, 4));
-    assert!(sim.animals.all.is_empty());
-    let dropped = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
-    assert_eq!((dropped(RAW_MEAT), dropped(Item::Feather)), (1, 3));
+    butcher(&mut sim);
+    assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(Item::Feather)), (1, 3));
 }
 
 /// How often a sound is heard in some time.
@@ -914,7 +923,7 @@ fn bears_give_a_lot_of_fur() {
     sim.player.look(0.0, -0.4);
     hold(&mut sim, 0.1);
     wait(&mut sim, 3);
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!((sim.inventory.count(Item::Fur), sim.inventory.count(Item::Hide)), (5, 0));
 }
 
@@ -1011,7 +1020,7 @@ fn deer_are_hunted_with_a_bow() {
     assert!(sim.inventory.condition(Item::Bow) < Some(1.0));
     // The arrows can be fetched.
     wait(&mut sim, 3);
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!(sim.inventory.count(Item::Arrow), 4);
     assert!(sim.inventory.count(RAW_MEAT) > 0);
 }
@@ -1100,7 +1109,7 @@ fn fat_bears_give_more_meat() {
         add(&mut sim, Kind::Bear, feet, 0.0, -2.0);
         (sim.animals.all[0].food, sim.animals.all[0].health) = (food, 0.0);
         wait(&mut sim, 3);
-        fetch(&mut sim);
+        butcher(&mut sim);
         sim.inventory.count(RAW_MEAT)
     };
     assert!(meat(1.0) >= 2 * meat(0.2), "{} {}", meat(1.0), meat(0.2));

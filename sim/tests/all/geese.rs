@@ -1,4 +1,4 @@
-use crate::common;
+use crate::common::{self, butcher};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::nests::Nest;
@@ -116,9 +116,8 @@ fn geese_give_meat() {
     add(&mut sim, middle.xz());
     sim.animals.all[0].health = 0.0;
     tick(&mut sim, 3 * 60);
-    let meat = Item::Meat(Meat::Game, Cure::Raw);
-    assert!(sim.animals.all.is_empty());
-    assert!(sim.drops.iter().any(|d| d.item == meat && d.batch.count == 2));
+    butcher(&mut sim);
+    assert_eq!(sim.inventory.count(Item::Meat(Meat::Game, Cure::Raw)), 2);
 }
 
 #[test]
