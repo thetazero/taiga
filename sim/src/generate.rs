@@ -4,6 +4,7 @@
 use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::latitude;
+use crate::coal;
 use crate::copper;
 use crate::iron;
 use crate::lakes::{self, Basin};
@@ -356,6 +357,8 @@ struct Ground {
     deep: i32,
     /// Whether there's clay under that.
     on_clay: bool,
+    /// From how many blocks down to how many there's coal instead, as in `coal::under_bog`.
+    coal: [i32; 2],
 }
 
 /// How thick that is.
@@ -363,12 +366,13 @@ const CLAY: i32 = 2;
 
 impl Ground {
     fn new(top: Block, under: Block) -> Self {
-        Self { top, under, deep: 3, on_clay: false }
+        Self { top, under, deep: 3, on_clay: false, coal: [0; 2] }
     }
 
     /// The block this far down.
     fn at(self, down: i32) -> Block {
         match down {
+            _ if (self.coal[0]..self.coal[1]).contains(&down) => Block::CoalSeam,
             0 => self.top,
             _ if down <= self.deep => self.under,
             _ if self.on_clay && down <= self.deep + CLAY => Block::Clay,
@@ -416,10 +420,11 @@ fn earth(seed: u32, x: i32, z: i32, lies: &Lies, forest: f32, patch: f32, blend:
     let on_clay = drainage < 0.3 && deep > 2;
     if wet < 0.25 && rich < 0.75 && deep > 1 {
         let bare = patch + blend * 0.2 > 0.35;
-        return Ground { top: if bare { Block::Sand } else { Block::SandyLichen }, under: Block::Sand, deep, on_clay };
+        let top = if bare { Block::Sand } else { Block::SandyLichen };
+        return Ground { deep, on_clay, ..Ground::new(top, Block::Sand) };
     }
     if rich > 0.75 && deep > 1 && !tundra {
-        return Ground { top: Block::LushGrass, under: Block::DarkEarth, deep, on_clay };
+        return Ground { deep, on_clay, ..Ground::new(Block::LushGrass, Block::DarkEarth) };
     }
     let top = match () {
         _ if tundra && wet < 0.5 => Block::Lichen,
@@ -431,7 +436,7 @@ fn earth(seed: u32, x: i32, z: i32, lies: &Lies, forest: f32, patch: f32, blend:
         _ if patch + blend * 0.12 < -0.22 => Block::Needles,
         _ => Block::Moss,
     };
-    Ground { top, under: Block::Dirt, deep, on_clay }
+    Ground { deep, on_clay, ..Ground::new(top, Block::Dirt) }
 }
 
 /// What's in the ground of a column that's this high.
@@ -452,7 +457,8 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
     let boggy = bog > if above_water < 0 { POOLS } else { BOG };
     if boggy && column.away >= 3.0 {
         let top = if above_water < 0 { Block::Peat } else { Block::BogMoss };
-        return Ground { on_clay: true, ..Ground::new(top, Block::Peat) };
+        let ground = Ground { on_clay: true, coal: coal::under_bog(seed, x, z), ..Ground::new(top, Block::Peat) };
+        return Ground { top: ground.at(0), ..ground };
     }
     // Streams wash mud away.
     let patch = if column.level > WATER_LEVEL && above_water <= 1 { patch - 0.1 } else { patch };
@@ -608,7 +614,8 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             }
             let copper = copper::ore(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CopperOre));
             let iron = iron::ore(seed, ox + x, oz + z, top).into_iter();
-            for (y, ore) in copper.chain(iron.map(|y| (y, Block::IronOre))) {
+            let coal = coal::seams(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CoalSeam));
+            for (y, ore) in copper.chain(iron.map(|y| (y, Block::IronOre))).chain(coal) {
                 if chunk.get(x, y, z) == Block::Stone {
                     chunk.set(x, y, z, ore);
                 }
@@ -638,7 +645,7 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             }
             let (floor, lying) = caves::floor(seed, x, z);
             // Where that's rock, so it was before.
-            if floor != Block::Stone || !chunk.get(cx, hollow.floor - 1, cz).is_ore() {
+            if floor != Block::Stone || !chunk.get(cx, hollow.floor - 1, cz).is_rock() {
                 chunk.set(cx, hollow.floor - 1, cz, floor);
             }
             if let Some(lying) = lying {
@@ -724,6 +731,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
             | Block::Stone
             | Block::CopperOre
             | Block::IronOre
+            | Block::CoalSeam
     );
     let on_shore = (0..=2).contains(&(y - level(seed, x, z)));
     let sedge = || {

@@ -234,6 +234,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
     match block {
         // Meant to be hopeless by hand.
         _ if block == Block::Stone || block.is_ore() => (30.0, Some((Tool::Pick, 5.0))),
+        // Softer than stone.
+        Block::CoalSeam => (15.0, Some((Tool::Pick, 2.5))),
         Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
@@ -305,6 +307,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
         _ if let Some(earth) = block.earth() => vec![(Item::Block(earth), 1)],
         Block::RockSalt => vec![(Item::Salt, 2)],
+        Block::CoalSeam => vec![(Item::Coal, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],

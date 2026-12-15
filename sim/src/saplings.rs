@@ -90,7 +90,7 @@ impl Block {
 
     /// Whether there may be roots in it, under soil.
     fn has_roots(self) -> bool {
-        self.is_soil() || self.is_ore() || matches!(self, Block::Stone | Block::Gravel | Block::Mud | Block::Clay)
+        self.is_soil() || self.is_rock() || matches!(self, Block::Gravel | Block::Mud | Block::Clay)
     }
 
     /// Whether it makes way for a sapling that sprouts.

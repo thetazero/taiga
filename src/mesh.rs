@@ -465,7 +465,11 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_thin_log(mesh, blocks, origin, p, block);
     }
     let dark = block == Block::Water
-        && (0..p.y).rev().map(|y| blocks.get(p.with_y(y))).find(|&b| b != Block::Water) == Some(Block::Peat);
+        && (0..p.y)
+            .rev()
+            .map(|y| blocks.get(p.with_y(y)))
+            .find(|&b| b != Block::Water)
+            .is_some_and(Block::darkens_water);
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
         // Where it's a step down to other water, that's a bit lower than its block.

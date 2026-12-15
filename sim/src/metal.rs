@@ -143,7 +143,7 @@ impl Block {
 
     /// Hard, and in the ground.
     pub(crate) fn is_rock(self) -> bool {
-        matches!(self, Block::Stone | Block::RockSalt) || self.is_ore()
+        matches!(self, Block::Stone | Block::RockSalt | Block::CoalSeam) || self.is_ore()
     }
 }
 

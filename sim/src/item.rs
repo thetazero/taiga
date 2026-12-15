@@ -33,6 +33,8 @@ pub enum Item {
     Ingot(Metal),
     /// Of wood, for melting iron: see `charcoal`.
     Charcoal,
+    /// Out of the ground, to burn: see `coal`.
+    Coal,
     Bow,
     Arrow,
     /// Cast, it has a `Line`.
@@ -132,6 +134,7 @@ impl Item {
             Item::Nugget(metal) => metal.nugget_name(),
             Item::Ingot(metal) => metal.ingot_name(),
             Item::Charcoal => "charcoal",
+            Item::Coal => "coal",
             Item::Bow => "bow",
             Item::Arrow => "arrow",
             Item::FishingRod => "fishing rod",
@@ -261,6 +264,7 @@ impl Item {
             Item::UnfiredPot,
             Item::Bucket,
             Item::Charcoal,
+            Item::Coal,
             Item::Cheese,
             Item::Feather,
             Item::Rotten,
@@ -362,6 +366,8 @@ impl Item {
             Item::Block(block) if block.is_thin_log() => Some(80.0),
             Item::Block(Block::Planks) => Some(40.0),
             Item::Stick => Some(20.0),
+            // Most of a night: as long as three logs.
+            Item::Coal => Some(480.0),
             // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire, as are bellows.
             Item::Block(Block::Campfire | Block::Mill | Block::Bellows) => None,
             _ if self.durability().is_some() => None,
