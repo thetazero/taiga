@@ -4,7 +4,7 @@
 use crate::net::{self, Door, Joined, Refusal};
 use crate::news::{News, Question, Teller};
 use crate::worlds::{self, Saver};
-use crate::{Action, Noise, PlayerId, Sim, TICK};
+use crate::{Action, Mode, Noise, PlayerId, Sim, TICK};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -79,7 +79,7 @@ pub enum Start {
     /// One that isn't saved.
     Unsaved(u32),
     /// A new one, from this seed.
-    New(PathBuf, u32),
+    New(PathBuf, u32, Mode),
     Load(PathBuf),
 }
 
@@ -271,7 +271,11 @@ fn spawn<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Result<
 fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> {
     Ok(match start {
         Start::Unsaved(seed) => (Sim::new(seed, load_radius), None),
-        Start::New(file, seed) => (Sim::new(seed, load_radius), Some(Saver::new(file, None))),
+        Start::New(file, seed, mode) => {
+            let mut sim = Sim::new(seed, load_radius);
+            sim.mode = mode;
+            (sim, Some(Saver::new(file, None)))
+        }
         Start::Load(file) => worlds::open(&file, load_radius).map(|(sim, saver)| (sim, Some(saver)))?,
     })
 }
@@ -687,7 +691,10 @@ impl Server {
 
     fn tell_one(&mut self, i: usize, noises: &[Noise]) {
         let connection = &mut self.connections[i];
-        let is_there = self.sim.as_player(connection.player, |sim| connection.tell(sim, noises));
+        let is_there = self.sim.as_player(connection.player, |sim| {
+            sim.count_down();
+            connection.tell(sim, noises)
+        });
         if is_there != Some(true) {
             self.part(self.connections[i].client);
         }

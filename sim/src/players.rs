@@ -109,6 +109,8 @@ own! {
     winters: u32 = 0,
     won: bool = false,
     death: Option<&'static str> = None,
+    died_at: Option<f64> = None,
+    out_for: u32 = 0,
     stride: f32 = 0.0,
     sleep: Option<Sleep> = None,
     bed: Option<IVec3> = None,

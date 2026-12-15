@@ -45,6 +45,7 @@ pub mod generate;
 pub mod geothermal;
 pub mod grass;
 pub mod hands;
+pub mod hardcore;
 pub mod hash;
 pub mod heat;
 pub mod house;
@@ -123,6 +124,7 @@ pub use crops::{Berry, Crop, Sown};
 pub use drops::Drop;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
+pub use hardcore::Mode;
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
@@ -183,6 +185,7 @@ pub struct Sim {
     is_empty: bool,
     /// Whether time goes by even if the only one here is dead, as on a separate server.
     pub(crate) goes_on: bool,
+    pub mode: Mode,
     /// Everyone else who's here.
     pub(crate) others: Vec<Person>,
     /// Those who were here before, and may come back.
@@ -244,6 +247,10 @@ pub struct Sim {
     pub won: bool,
     /// What the player died of, if they're dead.
     pub death: Option<&'static str>,
+    /// When that was, in real seconds since 1970.
+    pub(crate) died_at: Option<f64>,
+    /// How many more real seconds they can't start again for, as of when that was last looked at.
+    pub out_for: u32,
     /// What made a sound in the last tick.
     pub noises: Vec<Noise>,
     /// How far the player has walked since their last step.
@@ -307,6 +314,7 @@ impl Sim {
             id: UNNAMED,
             is_empty: false,
             goes_on: false,
+            mode: Mode::default(),
             others: Vec::new(),
             away: Vec::new(),
             player,
@@ -341,6 +349,8 @@ impl Sim {
             winters: 0,
             won: false,
             death: None,
+            died_at: None,
+            out_for: 0,
             noises: Vec::new(),
             stride: 0.0,
             sleep: None,
@@ -510,6 +520,7 @@ impl Sim {
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
+            self.died_at = Some(hardcore::now());
         }
     }
 
@@ -692,7 +703,7 @@ impl Sim {
         self.hands = Hands::default();
         self.let_go();
         self.give_up_seat();
-        self.death = None;
+        (self.death, self.died_at, self.out_for) = (None, None, 0);
         self.sleep = None;
         self.treading = None;
     }

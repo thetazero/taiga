@@ -85,6 +85,7 @@ saved! {
     State {
         version: u32,
         seed: u32,
+        hardcore: bool,
         time: f64,
         pos: DVec3,
         yaw: f32,
@@ -94,6 +95,8 @@ saved! {
         warmth: f32,
         food: f32,
         death: Option<Name>,
+        /// When that was, in real seconds since 1970.
+        died_at: Option<f64>,
         winters: u32,
         won: bool,
         bed: Option<IVec3>,
@@ -146,6 +149,8 @@ saved! {
         warmth: f32,
         food: f32,
         death: Option<Name>,
+        /// When that was, in real seconds since 1970.
+        died_at: Option<f64>,
         winters: u32,
         won: bool,
         bed: Option<IVec3>,
