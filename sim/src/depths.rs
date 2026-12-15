@@ -216,7 +216,7 @@ struct Digger<'a> {
     taken: HashMap<(i32, i32), Vec<Span>>,
     hollows: HashMap<(i32, i32), Vec<Span>>,
     halls: HashMap<(i32, i32), i32>,
-    /// The columns that are in rooms.
+    /// The columns that are in rooms, and in other caves.
     rooms: HashSet<(i32, i32)>,
     /// How high the ground is, or the rock under a bridge, where that was looked at.
     tops: &'a mut HashMap<(i32, i32), i32>,
@@ -303,7 +303,8 @@ impl<'a> Digger<'a> {
             taken,
             hollows: HashMap::default(),
             halls: HashMap::default(),
-            rooms: HashSet::default(),
+            // What's under them would leave their roofs with less to rest on.
+            rooms: caves.iter().map(|c| c.0).collect(),
             tops,
         }
     }
