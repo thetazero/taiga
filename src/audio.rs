@@ -69,10 +69,22 @@ fn compose(to: SyncSender<Message>) -> SyncSender<Heard> {
 
 impl Audio {
     pub fn new() -> Self {
-        let library = Library::new();
-        let output = open(&library).inspect_err(|error| eprintln!("No sound: {error}")).ok();
+        let silent = Self::silent();
+        let output = open(&silent.library).inspect_err(|error| eprintln!("No sound: {error}")).ok();
         let composer = output.as_ref().map(|(_, messages)| compose(messages.clone()));
-        Self { composer, library, random: Random::new(1), waters: [None; WATERS], until_water: 0, output }
+        Self { output, composer, ..silent }
+    }
+
+    /// Plays nothing, as when there's nothing to play it on, which is also what tests want.
+    pub fn silent() -> Self {
+        Self {
+            library: Library::new(),
+            random: Random::new(1),
+            waters: [None; WATERS],
+            until_water: 0,
+            output: None,
+            composer: None,
+        }
     }
 
     fn tell(&self, message: Message) {
@@ -445,14 +457,7 @@ mod tests {
     #[test]
     fn it_works_without_a_device() {
         let sim = taiga_sim::made::sim(1, 2);
-        let mut audio = Audio {
-            library: Library::new(),
-            random: Random::new(1),
-            waters: [None; WATERS],
-            until_water: 0,
-            output: None,
-            composer: None,
-        };
+        let mut audio = Audio::silent();
         audio.play(&sim);
         audio.update(&sim, 1.0);
 

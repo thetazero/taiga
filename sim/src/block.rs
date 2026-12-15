@@ -496,11 +496,18 @@ impl Block {
         SHAPES.iter().find(is_of).map_or(self, |shapes| shapes.whole)
     }
 
-    /// What's carried of stairs and slabs, whichever way they are. Anything else is as it is.
+    /// What's carried of what was made, whichever way it is, and whether it's open or burns. Anything else is as it is.
     pub(crate) fn as_carried(self) -> Self {
         match SHAPES.iter().find(|s| s.stairs(self).is_some() || s.slabs.contains(&self)) {
             Some(shapes) if self.is_stairs() => shapes.stairs[0],
             Some(shapes) => shapes.slabs[0],
+            None if self.bed().is_some() => Block::Bed,
+            None if self.is_door() => Block::Door,
+            None if self == Block::OpenGate => Block::Gate,
+            None if self.rails().is_some() => Block::Rails,
+            None if self.is_campfire() => Block::Campfire,
+            None if self.torch().is_some() => Block::Torch,
+            None if self.is_beehive() => Block::Beehive,
             None => self,
         }
     }

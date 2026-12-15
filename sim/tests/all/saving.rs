@@ -55,6 +55,22 @@ fn saving_what_changed_saves_everything() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// The hosted server's world is backed up by copying its file while it's being played.
+#[test]
+fn a_copy_of_a_world_that_is_open_can_be_loaded() {
+    let (path, copy) = (file("open"), file("open-copy"));
+    let mut sim = common::new(3);
+    let store = create(&path, &mut sim);
+    let at = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
+    sim.world.set(at, Block::Planks);
+    store.write(&sim.snapshot(false)).unwrap();
+    std::fs::copy(&path, &copy).unwrap();
+    let (saved, _) = Store::load(&copy).unwrap();
+    assert!(saved.lines() == sim.save().lines());
+    drop(store);
+    [path, copy].iter().for_each(|file| std::fs::remove_file(file).unwrap());
+}
+
 #[test]
 fn nothing_is_saved_of_chunks_that_did_not_change() {
     let mut sim = common::new(3);

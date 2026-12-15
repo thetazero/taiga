@@ -103,7 +103,7 @@ fn carts_are_made_loaded_pushed_and_saved() {
     let deck = |sim: &Sim| sim.sleds[0].pos + Vec3::Y * 0.34;
     let at = deck(&sim);
     use_at(&mut sim, at.raw());
-    sim.inventory.add(LOG, 20);
+    sim.inventory.add(LOG, 6);
     hold(&mut sim, LOG);
     let at = sim.sleds[0].pos + sim.sleds[0].turned(1.0) * sim.sleds[0].crate_at(0) + Vec3::Y * 0.4;
     use_at(&mut sim, at.raw());

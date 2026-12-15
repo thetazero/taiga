@@ -50,7 +50,7 @@ fn a_chest_holds_many_kinds_up_to_a_weight() {
     (0..5).for_each(|slot| send(&mut sim, slot));
     assert_eq!(in_chest(&sim, p, 0), Some((Item::Stick, 20)));
     assert_eq!([2, 3].map(|i| in_chest(&sim, p, i)), [Some((Item::Hatchet, 1)); 2]);
-    // Sticks, rocks and hatchets weigh 3.9.
+    // Sticks, rocks and hatchets weigh 3.96.
     assert_eq!((in_chest(&sim, p, 4), sim.inventory.count(PLANKS)), (Some((PLANKS, 6)), 44));
     assert!(sim.chests[&p].items.weight() <= CHEST_HOLDS);
     // Nor by swapping, but that's fine for something lighter.

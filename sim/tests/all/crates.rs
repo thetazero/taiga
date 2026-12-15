@@ -119,14 +119,14 @@ fn torches_go_out_in_crates() {
 
 #[test]
 fn what_is_in_crates_weighs_on_what_holds_them() {
-    for (logs, holds) in [(2, true), (33, false)] {
+    for (logs, holds) in [(1, true), (10, false)] {
         let (mut sim, p) = by_crate();
         // Out on the end of some planks.
         for y in 0..4 {
-            sim.world.set(p + IVec3::new(-3, y, 0), Block::SpruceLog);
+            sim.world.set(p + IVec3::new(-2, y, 0), Block::SpruceLog);
         }
         sim.world.set(p, Block::Air);
-        for x in -2..=0 {
+        for x in -1..=0 {
             sim.world.set(p + IVec3::new(x, 1, 0), Block::Planks);
         }
         let up = p + IVec3::Y * 2;

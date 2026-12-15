@@ -46,7 +46,7 @@ pub fn run() {
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE));
-    let mut app = App::new(settings, Identity::load(Path::new(settings::IDENTITY_FILE)));
+    let mut app = App::new(settings, Identity::load(Path::new(settings::IDENTITY_FILE)), Audio::new());
     event_loop.run_app(&mut app).expect("the window failed");
 }
 
@@ -206,7 +206,7 @@ impl Screen {
 
 impl App {
     /// At the main menu.
-    fn new(settings: Settings, identity: Identity) -> Self {
+    fn new(settings: Settings, identity: Identity, audio: Audio) -> Self {
         Self {
             settings,
             saved_settings: settings,
@@ -215,7 +215,7 @@ impl App {
             joining: None,
             client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS, UNNAMED).expect("couldn't start a world"),
             is_playing: false,
-            audio: Audio::new(),
+            audio,
             screen: None,
             keys: HashSet::new(),
             buttons: HashSet::new(),
@@ -983,7 +983,8 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("taiga-leaving-{}", std::process::id()));
         let file = worlds::unused(&folder);
         let start = |start| Client::start(start, 2, UNNAMED).unwrap();
-        let mut app = App::new(Settings::default(), Identity { player: PlayerId(31), address: String::new() });
+        let mut app =
+            App::new(Settings::default(), Identity { player: PlayerId(31), address: String::new() }, Audio::silent());
 
         // One here, which can be loaded again right away.
         for world in [Start::New(file.clone(), 1), Start::Load(file.clone())] {
@@ -1025,7 +1026,8 @@ mod tests {
     fn a_password_is_asked_for() {
         let host = Host::start(Start::Unsaved(1), 2, 0, Some("owl".into())).unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
-        let mut app = App::new(Settings::default(), Identity { player: PlayerId(32), address: String::new() });
+        let mut app =
+            App::new(Settings::default(), Identity { player: PlayerId(32), address: String::new() }, Audio::silent());
         // Without it, with a wrong one, and with the right one.
         for (password, asked) in
             [(None, Some((Page::Password, false))), (Some("cat"), Some((Page::Password, true))), (Some("owl"), None)]
