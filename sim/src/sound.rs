@@ -265,7 +265,7 @@ impl Sim {
             self.make_noise(Sound::Break(Material::Water), at);
         }
         // Its rungs are heard like steps.
-        let climbing = !self.player.on_ground && !in_water && self.player.ladder(&self.world).is_some();
+        let climbing = self.player.hangs(&self.world);
         if !self.player.on_ground && !in_water && !climbing {
             return;
         }

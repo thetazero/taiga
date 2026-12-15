@@ -9,6 +9,7 @@ use crate::body::GAP;
 use crate::chunk::HEIGHT;
 use crate::hands::Use;
 use crate::heat::Here;
+use crate::ladders::Hold;
 use crate::player::Input;
 use crate::sleds::Puller;
 use crate::{ChunkPos, Flat, Hands, Inventory, Line, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals};
@@ -34,18 +35,19 @@ pub struct Motion {
     fell: f32,
     rise: f32,
     crouched: f32,
+    hold: Option<Hold>,
 }
 
 impl Motion {
     pub(crate) fn of(player: &Player) -> Self {
-        let Player { pos, velocity, on_ground, fell, rise, crouched, .. } = *player;
-        Self { pos, velocity, on_ground, fell, rise, crouched }
+        let Player { pos, velocity, on_ground, fell, rise, crouched, hold, .. } = *player;
+        Self { pos, velocity, on_ground, fell, rise, crouched, hold }
     }
 
     pub(crate) fn give(self, player: &mut Player) {
-        let Self { pos, velocity, on_ground, fell, rise, crouched } = self;
+        let Self { pos, velocity, on_ground, fell, rise, crouched, hold } = self;
         (player.pos, player.velocity, player.on_ground) = (pos, velocity, on_ground);
-        (player.fell, player.rise, player.crouched) = (fell, rise, crouched);
+        (player.fell, player.rise, player.crouched, player.hold) = (fell, rise, crouched, hold);
     }
 }
 
