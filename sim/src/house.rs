@@ -65,6 +65,9 @@ impl Block {
         if let Some(axis) = self.rails() {
             return Block::of_rails(spin(axis, turns));
         }
+        if let Some(on) = self.ladder() {
+            return Block::of_ladder(spin(on, turns));
+        }
         let torch = self.torch().and_then(|t| Torch { on: spin(t.on, turns), ..t }.block());
         torch.unwrap_or_else(|| self.turned(spin(self.axis(), turns)))
     }

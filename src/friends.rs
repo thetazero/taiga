@@ -306,7 +306,7 @@ pub fn lines(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
 mod tests {
     use super::*;
     use crate::light::Level;
-    use taiga_sim::{CLOTHES, FUR_CLOTHES, Inventory, sleep_eye};
+    use taiga_sim::{CLOTHES, FUR_CLOTHES, Inventory, Item, Metal, sleep_eye};
 
     #[test]
     fn ones_own_body_in_bed_is_below_the_eye_and_toward_the_foot() {
@@ -315,7 +315,7 @@ mod tests {
         for way in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
             for set in [None, Some(CLOTHES), Some(FUR_CLOTHES)] {
                 let mut inventory = Inventory::default();
-                for item in set.into_iter().flatten() {
+                for item in set.into_iter().flatten().chain([Item::Armor(Metal::Copper)]) {
                     inventory.add(item, 1);
                     inventory.send_across(0);
                 }

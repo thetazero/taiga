@@ -750,7 +750,10 @@ fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
 fn fill(inventory: &mut Inventory, saved: &Slots, size: usize, unclear: &mut Vec<String>) {
     for s in saved.slots.iter().filter(|s| (s.slot as usize) < size) {
         let Some(item) = known(Item::named(&s.item), &s.item, unclear) else { continue };
-        if inventory.put(s.slot as usize, item, s.count) && s.worn > 0 {
+        if !inventory.put(s.slot as usize, item, s.count) {
+            // Such as what the cursor held, from before there was armor, which has that slot now.
+            inventory.pick_up(item, food::Batch { rot: 0.0, count: s.count }, s.worn);
+        } else if s.worn > 0 {
             inventory.set_worn_in(s.slot as usize, s.worn);
         }
         if let Some(b) = s.bait.as_ref().filter(|b| b.count > 0)

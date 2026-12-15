@@ -77,8 +77,8 @@ pub struct Options {
     turn: Option<(f32, f32)>,
     /// Where all trees within so many blocks are felled, before it's `hour`.
     clear: Option<[i32; 3]>,
-    /// Trees to grow before then: from which saplings, where, and to which stage.
-    grow: Vec<(Block, i32, i32, Stage)>,
+    /// Trees to grow before then: from which saplings, where, to which stage, and how high, or 0 for as high as it is then.
+    grow: Vec<(Block, i32, i32, Stage, i32)>,
     /// How warm the player is, 0 to 100.
     warmth: Option<f32>,
     /// How long the player has slept in the bed they look at, in seconds.
@@ -329,10 +329,12 @@ impl Options {
                 }
                 "--grow" => {
                     for tree in value.split(';') {
-                        let [sapling, x, z, stage] = tree.split(',').collect::<Vec<_>>()[..] else { return None };
+                        let parts = tree.split(',').collect::<Vec<_>>();
+                        let (&[sapling, x, z, stage], height) = parts.split_first_chunk()?;
+                        let height = height.first().map_or(Some(0), |h| h.parse().ok())?;
                         let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(stage.parse::<usize>().ok()?)?;
                         let sapling = Block::named(sapling).filter(|b| b.is_sapling())?;
-                        options.grow.push((sapling, x.parse().ok()?, z.parse().ok()?, *stage));
+                        options.grow.push((sapling, x.parse().ok()?, z.parse().ok()?, *stage, height));
                     }
                 }
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
@@ -613,10 +615,10 @@ pub fn take(options: &mut Options) {
     if let Some([x, z, reach]) = options.clear {
         sim.clear_trees(x, z, reach);
     }
-    for &(sapling, x, z, stage) in &options.grow {
+    for &(sapling, x, z, stage, height) in &options.grow {
         sim.world.prepare(x, z);
         let ground = glam::IVec3::new(x, sim.world.land.ground(x, z), z);
-        assert!(sim.grow_at(ground, sapling, stage), "there's no room for a tree");
+        assert!(sim.grow_to(ground, sapling, stage, height), "there's no room for a tree");
     }
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;

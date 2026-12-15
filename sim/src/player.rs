@@ -1,6 +1,6 @@
 use crate::body::{Body, GAP, STEP};
 use crate::chunk;
-use crate::{Block, Point, TICK, World, load};
+use crate::{Block, Point, TICK, World, ladders, load};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,8 @@ const SWIMS: f32 = 0.4;
 pub(crate) const GRAVITY: f32 = 28.0;
 /// Clears one block, not two.
 const JUMP_SPEED: f32 = 8.6;
+/// How fast feet on the ground, or hands on a ladder, get someone to the speed they want, per second.
+const GRIP: f32 = 14.0;
 const MAX_FALL_SPEED: f32 = 50.0;
 const SWIM_UP_SPEED: f32 = 5.0;
 const SINK_SPEED: f32 = 1.5;
@@ -232,13 +234,16 @@ impl Player {
         self.rise *= (-14.0 * TICK).exp();
         self.climb_out(world);
         let swimming = self.in_water(world);
+        let ladder = self.ladder(world).filter(|_| !swimming);
+        // Not those who only stand or walk at the foot of one.
+        let hangs = ladder.is_some() && !self.on_ground;
 
         let (sin, cos) = self.yaw.sin_cos();
         let walk = input.walk.clamp_length_max(1.0);
         let direction = Vec3::new(walk.x * cos + walk.y * sin, 0.0, walk.x * sin - walk.y * cos);
         let speed = match () {
             _ if swimming => SWIM_SPEED,
-            _ if crouches || ducks => CROUCH_SPEED,
+            _ if crouches || ducks || hangs => CROUCH_SPEED,
             _ if self.runs(input) => RUN_SPEED,
             _ => WALK_SPEED,
         };
@@ -246,8 +251,8 @@ impl Player {
         let deep = if self.on_ground { self.snow_underfoot(world).map_or(0, |s| s.1) } else { 0 };
         let speed = speed * (1.0 - 0.07 * f32::from(deep)) * load::speed(self.load + self.pull);
         // Feet grip better than air.
-        let grip = if self.on_ground {
-            14.0
+        let grip = if self.on_ground || hangs {
+            GRIP
         } else if swimming {
             6.0
         } else {
@@ -260,7 +265,12 @@ impl Player {
         self.velocity.x += (target.x - self.velocity.x) * blend;
         self.velocity.z += (target.z - self.velocity.z) * blend;
 
-        if swimming {
+        let climbs = ladder.map(|on| ladders::climbs(direction.dot(on.as_vec3()), input));
+        if let Some(climbs) = climbs.filter(|&climbs| hangs || climbs > 0.0) {
+            // What they carry slows them on the way up. Whoever falls past one takes a while to stop.
+            let target = if climbs > 0.0 { climbs * load::speed(self.load + self.pull) } else { climbs };
+            self.velocity.y += (target - self.velocity.y) * (1.0 - (-GRIP * TICK).exp());
+        } else if swimming {
             let target = if input.jump { SWIM_UP_SPEED } else { -SINK_SPEED };
             self.velocity.y += (target - self.velocity.y) * (1.0 - (-WATER_DRAG * TICK).exp());
         } else {
@@ -282,12 +292,14 @@ impl Player {
         let wanted = self.velocity * TICK;
         // The boat that they stand in isn't in the world, but they can step up from it.
         let on_deck = self.aboard && self.on_ground && wanted.y <= 0.0;
+        // From a ladder too, onto the snow on top of a wall.
+        let climbs_up = hangs && climbs.is_some_and(|climbs| climbs > 0.0);
         self.on_ground = false;
         self.fell = 0.0;
         // Vertical first, so that landing on an edge counts as landing.
         for axis in [1, 0, 2] {
             let mut moved = self.free_distance(world, axis, wanted[axis]);
-            if axis != 1 && moved != wanted[axis] && (self.on_ground || on_deck) {
+            if axis != 1 && moved != wanted[axis] && (self.on_ground || on_deck || climbs_up) {
                 moved = self.step_up(world, axis, wanted[axis], moved);
             }
             if axis != 1 && crouches && self.velocity.y <= 0.0 {

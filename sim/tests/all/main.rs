@@ -31,6 +31,7 @@ mod generating;
 mod grass;
 mod ice;
 mod inventory;
+mod ladders;
 mod map;
 mod metals;
 mod milk;
