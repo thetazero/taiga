@@ -11,7 +11,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - Placing blocks must not make mobs trivial, and living in a hole must not be the best strategy. What's against holes is that stone is slow to mine; they aren't made cold on purpose.
 - Exploring is risky and hard while encumbered, with resources in different places, so infrastructure pays off.
 - Mechanics reward building: crops, furnaces that need space, storage that is a place.
-- No grindy chores, like beacons to refuel. Tools do wear out.
+- Tools do wear out.
 - Show, don't tell: no explanatory text on screen. Cold is shown on the view itself, besides the warmth bar.
 - Simulate things for real. Behavior follows from a few uniform rules, not from scripts.
 - The player is just another animal.
