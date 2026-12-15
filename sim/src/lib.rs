@@ -538,7 +538,12 @@ impl Sim {
 
     /// How fast the player warms up, per second. Less than 0 is getting colder.
     pub fn warming(&self) -> f32 {
-        vitals::warming(self.heat.felt(), self.inventory.heat_lost())
+        let felt = self.heat.felt();
+        if self.heat.here.in_water {
+            vitals::warming_in_water(felt)
+        } else {
+            vitals::warming(felt, self.inventory.heat_lost())
+        }
     }
 
     /// How hard it's storming where the player is, 0 to 1.
