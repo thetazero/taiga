@@ -1260,7 +1260,7 @@ impl Sim {
         let block = match block {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
-            _ if block.rails().is_some() => Block::of_rails(self.player.way()),
+            _ if block.rails().is_some() => block.rails_along(self.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.
             _ if block.turner().is_some() => {
                 let out = target.front - target.pos;

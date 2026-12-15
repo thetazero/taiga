@@ -38,13 +38,12 @@ impl Block {
 
     /// How many layers of ice it is, 1 to 8, if that isn't on water.
     pub fn ice_layers(self) -> Option<u8> {
-        let (first, last) = (Block::IceLayer1 as u8, Block::IceBlock as u8);
-        (first..=last).contains(&(self as u8)).then(|| self as u8 - first + 1)
+        Some(self.nth(Block::IceLayer1, Block::IceBlock)? + 1)
     }
 
     /// The block that's this many layers of ice: none is air.
     pub fn of_ice(layers: u8) -> Self {
-        if layers == 0 { Block::Air } else { Self::ALL[(Block::IceLayer1 as u8 + layers.min(8) - 1) as usize] }
+        if layers == 0 { Block::Air } else { Block::IceLayer1.plus(layers.min(8) - 1) }
     }
 
     /// Less than a full block of it.

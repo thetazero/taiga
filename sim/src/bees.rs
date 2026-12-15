@@ -153,24 +153,23 @@ impl Hive {
 impl Block {
     /// How many combs of honey are in it, if it's a nest of bees or a hive for them.
     pub fn combs(self) -> Option<u8> {
-        let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
-        (self as u8).checked_sub(first as u8).filter(|&combs| combs <= COMBS)
+        self.nth(Block::Hive, Block::Hive3).or_else(|| self.nth(Block::Beehive, Block::Beehive3))
     }
 
     /// Whether it's a nest of wild bees.
     pub fn is_hive(self) -> bool {
-        (Block::Hive as u8..=Block::Hive3 as u8).contains(&(self as u8))
+        self.nth(Block::Hive, Block::Hive3).is_some()
     }
 
     /// Whether it's a hive that someone built.
     pub fn is_beehive(self) -> bool {
-        (Block::Beehive as u8..=Block::Beehive3 as u8).contains(&(self as u8))
+        self.nth(Block::Beehive, Block::Beehive3).is_some()
     }
 
     /// The same nest or hive with this many combs.
     fn with_combs(self, combs: u8) -> Self {
         let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
-        Self::ALL[usize::from(first as u8 + combs.min(COMBS))]
+        first.plus(combs.min(COMBS))
     }
 }
 

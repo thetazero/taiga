@@ -167,7 +167,8 @@ impl Survey {
     fn to_bytes(&self) -> [Vec<u8>; 2] {
         let column = |c: &Column| {
             let ([a, b], [c_, d], [e, f]) = (c.y.to_le_bytes(), c.lowest.to_le_bytes(), c.level.to_le_bytes());
-            [a, b, c_, d, e, f, c.top as u8]
+            let [g, h] = (c.top as u16).to_le_bytes();
+            [a, b, c_, d, e, f, g, h]
         };
         let rest = wire::to_bytes(&(&self.trees, &self.grown, &self.springs));
         [self.columns.iter().flat_map(column).collect(), rest]
@@ -175,8 +176,8 @@ impl Survey {
 
     fn of_bytes(columns: &[u8], rest: &[u8]) -> Option<Self> {
         let (columns, more) = columns.as_chunks();
-        let column = |&[a, b, c, d, e, f, top]: &[u8; 7]| {
-            let [y, lowest, level] = [[a, b], [c, d], [e, f]].map(u16::from_le_bytes);
+        let column = |&[a, b, c, d, e, f, g, h]: &[u8; 8]| {
+            let [y, lowest, level, top] = [[a, b], [c, d], [e, f], [g, h]].map(u16::from_le_bytes);
             Some(Column { y, top: *Block::ALL.get(usize::from(top))?, lowest, level })
         };
         let columns = columns.iter().map(column).collect::<Option<Vec<_>>>()?;

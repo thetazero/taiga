@@ -107,23 +107,24 @@ const COLUMN: usize = HEIGHT as usize;
 const COLUMNS: usize = (SIZE * SIZE) as usize;
 
 /// Which cells of a chunk have another number of layers, and how many more, where none is 0.
-fn layers_changed(was: &Layers, now: &Layers) -> Vec<(usize, u8)> {
+fn layers_changed(was: &Layers, now: &Layers) -> Vec<(usize, i16)> {
     if let (Some(was), Some(now)) = (was, now)
         && Arc::ptr_eq(was, now)
     {
         return Vec::new();
     }
     let layers = |all: &Layers, p: &IVec3| all.as_ref().and_then(|all| all.get(p)).map_or(0, |n| n.wrapping_add(1));
+    let more = |p: &IVec3| i16::from(layers(now, p)) - i16::from(layers(was, p));
     let all = [was, now].into_iter().flatten().flat_map(|all| all.keys());
     let index = |p: &IVec3| Chunk::index(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
-    let mut changed: Vec<_> = all.map(|p| (index(p), layers(now, p).wrapping_sub(layers(was, p)))).collect();
+    let mut changed: Vec<_> = all.map(|p| (index(p), more(p))).collect();
     changed.retain(|c| c.1 != 0);
     changed.sort_unstable();
     changed.dedup();
     changed
 }
 
-fn change_layers(was: Layers, pos: ChunkPos, changed: Vec<(usize, u8)>, is_some: bool) -> Option<Layers> {
+fn change_layers(was: Layers, pos: ChunkPos, changed: Vec<(usize, i16)>, is_some: bool) -> Option<Layers> {
     if !is_some {
         return Some(None);
     }
@@ -132,7 +133,8 @@ fn change_layers(was: Layers, pos: ChunkPos, changed: Vec<(usize, u8)>, is_some:
         let layers = Arc::make_mut(&mut all);
         for (i, more) in changed {
             let p = (i < COLUMNS * COLUMN).then(|| Chunk::cell(pos, i))?;
-            match layers.get(&p).map_or(0, |n| n.wrapping_add(1)).wrapping_add(more) {
+            let was = i16::from(layers.get(&p).map_or(0, |n| n.wrapping_add(1)));
+            match u8::try_from(was.checked_add(more)?).ok()? {
                 0 => drop(layers.remove(&p)),
                 n => drop(layers.insert(p, n - 1)),
             }
@@ -164,7 +166,7 @@ impl ChunkNews {
             None => out.bytes(&packed),
             Some(before) => {
                 // By how far apart they are in the list, as one layer of snow is from the next.
-                let off = |(i, was, now): (usize, Block, Block)| (i, (now as u8).wrapping_sub(was as u8));
+                let off = |(i, was, now): (usize, Block, Block)| (i, now as i16 - was as i16);
                 out.cells(&blocks.unlike(&before).into_iter().map(off).collect::<Vec<_>>(), COLUMN);
                 let levels =
                     before.levels().iter().zip(blocks.levels()).enumerate().filter(|(_, (was, now))| was != now);
@@ -199,7 +201,7 @@ impl ChunkNews {
             if !changed.is_empty() || !levels.is_empty() {
                 let chunk = Arc::make_mut(&mut chunk);
                 for (i, off) in changed {
-                    let now = |was: Block| Block::ALL.get(usize::from((was as u8).wrapping_add(off))).copied();
+                    let now = |was: Block| Block::ALL.get((was as usize).checked_add_signed(off.into())?).copied();
                     chunk.tell_block(i, now).then_some(())?;
                 }
                 levels.into_iter().for_each(|(i, level)| chunk.tell_level(i, level as u16));
@@ -416,6 +418,28 @@ mod tests {
             most = most.max(real.iter().filter(|s| s.velocity.length() > 0.1).count());
         }
         assert!(most > 3, "{most} columns flow");
+    }
+
+    #[test]
+    fn every_block_is_told() {
+        let (pos, p) = (ChunkPos::new(0, 0), |i: usize| IVec3::new(i as i32 % SIZE, 40, i as i32 / SIZE % SIZE));
+        let (mut to, mut from) = <(NewsKnown, NewsKnown)>::default();
+        let last = Block::ALL.len() - 1;
+        // Whole at first, then what changed: from the first in the list to the last, and back.
+        for number in [|i, _| i, |i, last| last - i, |i, _| i] {
+            let mut chunk = Chunk::default();
+            for i in 0..200 {
+                let p = p(i);
+                chunk.set(p.x, p.y, p.z, Block::ALL[number(i, last)]);
+            }
+            let blocks = Arc::new(chunk);
+            let news =
+                ChunkNews { pos, blocks, snowed: false, buried: None, fills: None, stripped: Default::default() };
+            let mut out = Out::default();
+            news.write(&mut out, &mut to);
+            let read = ChunkNews::read(&mut In(&out.0), &mut from).unwrap();
+            assert!(news.blocks.unlike(&read.blocks).is_empty());
+        }
     }
 
     #[test]

@@ -467,7 +467,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
     if let Some(axis) = block.rails() {
-        return add_rails(mesh, blocks, origin, p, &Track::new(axis, |to| blocks.get(p + to)));
+        return add_rails(mesh, blocks, origin, p, block, &Track::new(axis, |to| blocks.get(p + to)));
     }
     if block.turner().is_some() || block.in_engine() {
         // They're drawn by `turning.rs`.
@@ -771,12 +771,12 @@ fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     }
 }
 
-fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, track: &Track) {
+fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, track: &Track) {
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
-    let [boards, wood] = [Block::Planks, Block::SpruceLog].map(|block| textures::layer(block, 0));
+    let [rails, wood] = [block, Block::SpruceLog].map(|block| textures::layer(block, 0));
     for Beam { middle, half, turn, is_rail } in shape::beams(track) {
-        let layer = if is_rail { boards } else { wood };
+        let layer = if is_rail { rails } else { wood };
         add_box(&mut mesh.solid, -half, half, layer, light, |p| base + middle + turn * p);
     }
 }

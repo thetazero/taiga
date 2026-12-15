@@ -848,6 +848,7 @@ fn coal_and_anything_made_of_wood_burn() {
         (Block::Rack, 4.0 * stick),
         (Block::Window, 4.0 * stick),
         (Block::Rails, 0.5 * plank + stick),
+        (Block::IronRails, stick),
         (Block::Ladder, 2.0 * stick),
     ];
     let things = blocks.map(|(block, fuel)| (Item::Block(block), fuel)).into_iter();

@@ -551,7 +551,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Gate | Block::OpenGate => Planks,
         Block::Crate | Block::Rack | Block::Chest => Planks,
-        _ if block.rails().is_some() => Planks,
+        _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         _ if block.turner().is_some() => SpruceBark,
         // Darker than what it's likely to be on.
         _ if block.is_ladder() => SpruceBark,
@@ -1007,6 +1007,18 @@ const ICONS: &[(Item, [&str; 8])] = &[
         [" b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB"],
     ),
     (
+        Item::Block(Block::CopperRails),
+        [" 6    6 ", "B5BBBB5B", " 6    6 ", "B5BBBB5B", " 6    6 ", "B5BBBB5B", " 6    6 ", "B5BBBB5B"],
+    ),
+    (
+        Item::Block(Block::IronRails),
+        [" 0    0 ", "BABBBBAB", " 0    0 ", "BABBBBAB", " 0    0 ", "BABBBBAB", " 0    0 ", "BABBBBAB"],
+    ),
+    (
+        Item::Block(Block::SteelRails),
+        [" !    ! ", "B@BBBB@B", " !    ! ", "B@BBBB@B", " !    ! ", "B@BBBB@B", " !    ! ", "B@BBBB@B"],
+    ),
+    (
         Item::Block(Block::WaterWheel),
         ["b MMMM b", " MbBBbM ", "MbBBBBbM", "MBB55BBM", "MBB55BBM", "MbBBBBbM", " MbBBbM ", "b MMMM b"],
     ),
@@ -1300,6 +1312,11 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'5' => [200, 112, 68],
         b'6' => [146, 74, 44],
         b'7' => [238, 162, 114],
+        // Iron and steel.
+        b'0' => [112, 98, 90],
+        b'A' => [170, 156, 146],
+        b'!' => [74, 92, 118],
+        b'@' => [122, 146, 178],
         // Wet clay.
         b'8' => [142, 98, 80],
         b'9' => [110, 74, 60],

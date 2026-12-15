@@ -92,8 +92,9 @@ impl Out {
         *told = now;
     }
 
-    /// Cells of a chunk by their index, in order, and a byte for each. Those next to each other are cheap.
-    pub fn cells(&mut self, cells: &[(usize, u8)], height: usize) {
+    /// Cells of a chunk by their index, in order, and a number for each: one byte if it's small. Those next to each
+    /// other are cheap.
+    pub fn cells(&mut self, cells: &[(usize, i16)], height: usize) {
         self.uint(cells.len() as u64);
         let (mut column, mut y) = (0, 0);
         // All of the same sort together, as they're often the same.
@@ -104,7 +105,7 @@ impl Out {
             (column, y) = (i / height, (i % height) as i64);
         }
         self.0.extend(ys.0);
-        self.0.extend(cells.iter().map(|c| c.1));
+        cells.iter().for_each(|c| self.int(c.1.into()));
     }
 }
 
@@ -174,16 +175,17 @@ impl<'a> In<'a> {
         In(told).get()
     }
 
-    pub fn cells(&mut self, height: usize) -> Option<Vec<(usize, u8)>> {
+    pub fn cells(&mut self, height: usize) -> Option<Vec<(usize, i16)>> {
         let count = self.count()?;
         let columns = (0..count).map(|_| self.uint()).collect::<Option<Vec<_>>>()?;
         let ys = (0..count).map(|_| self.int()).collect::<Option<Vec<_>>>()?;
+        let numbers = (0..count).map(|_| self.int()?.try_into().ok()).collect::<Option<Vec<i16>>>()?;
         let (mut column, mut y) = (0_usize, 0_i64);
-        let places = columns.into_iter().zip(ys).zip(self.take(count)?);
-        let cells = places.map(|((across, up), byte)| {
+        let places = columns.into_iter().zip(ys).zip(numbers);
+        let cells = places.map(|((across, up), number)| {
             (column, y) = (column.checked_add(across as usize)?, y.checked_add(up)?);
             let y = usize::try_from(y).ok().filter(|y| *y < height)?;
-            Some((column.checked_mul(height)? + y, *byte))
+            Some((column.checked_mul(height)? + y, number))
         });
         cells.collect()
     }
