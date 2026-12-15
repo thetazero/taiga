@@ -60,7 +60,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, wider: f32, t: f32) -> Vec<
 pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -> Vec<Vertex> {
     const PIECES: u32 = 10;
     let mut out = Vec::new();
-    let mut pos = line.previous_pos.lerp(line.pos, t).raw();
+    let mut pos = line.previous_pos.lerp(line.pos, t).near(from);
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.3) };
     // Nothing weighs it down once the bait is gone, so it lies flat.

@@ -471,7 +471,7 @@ pub(crate) struct Melting {
 
 /// Where the surface of water would be under a body.
 fn surface_under(world: &World, body: &Body) -> Vec<IVec3> {
-    let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
+    let (lo, hi) = body.cells();
     let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
     columns.map(|(x, z)| IVec3::new(x, world.water_top(x, z), z)).collect()
 }
@@ -484,7 +484,7 @@ impl Sim {
         let players = self.those_up().map(|p| p.player).filter(|p| !p.seated && !p.aboard);
         let bodies: Vec<_> = sleds.chain(players.map(Player::body)).collect();
         for body in bodies {
-            let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
+            let (lo, hi) = body.cells();
             for p in surface_under(&self.world, &body) {
                 if (lo.y..=hi.y).contains(&p.y)
                     && let Some(ice) = self.world.at(p).filter(|&b| b == Block::ThinIce || b.is_ice())

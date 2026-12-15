@@ -3,7 +3,7 @@
 use super::{Save, within};
 use crate::Block;
 use crate::chunk::SIZE;
-use glam::{IVec2, IVec3, Vec2, Vec3};
+use glam::{DVec2, DVec3, IVec2, IVec3, Vec3};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -86,7 +86,7 @@ saved! {
         version: u32,
         seed: u32,
         time: f64,
-        pos: Vec3,
+        pos: DVec3,
         yaw: f32,
         pitch: f32,
         falling: f32,
@@ -137,7 +137,7 @@ saved! {
     /// Another player.
     Guest {
         id: u64,
-        pos: Vec3,
+        pos: DVec3,
         yaw: f32,
         pitch: f32,
         falling: f32,
@@ -184,9 +184,9 @@ saved! {
     /// A crate that's on something.
     Loaded { stored: Option<Stored>, }
     /// Or a cart, if it has wheels. `pulled` is by the owner, and `puller` the `id` of the animal that does, if it isn't 0.
-    Sled { pos: Vec3, yaw: f32, wheels: bool, rolling: Vec3, pulled: bool, puller: u32, crates: Vec<Option<Loaded>>, }
+    Sled { pos: DVec3, yaw: f32, wheels: bool, rolling: Vec3, pulled: bool, puller: u32, crates: Vec<Option<Loaded>>, }
     Boat {
-        pos: Vec3,
+        pos: DVec3,
         yaw: f32,
         dragged_by_bow: Option<bool>,
         water: f32,
@@ -196,11 +196,11 @@ saved! {
     Section { width: u32, hull: Option<Name>, room: Vec<Option<Fitting>>, }
     /// A seat or a crate.
     Fitting { seat: bool, loaded: Option<Loaded>, }
-    Dropped { item: Name, rot: f32, count: u32, pos: Vec3, age: f32, worn: u32, points: Option<Vec3>, }
+    Dropped { item: Name, rot: f32, count: u32, pos: DVec3, age: f32, worn: u32, points: Option<Vec3>, }
     Heat { section: IVec3, temperatures: Vec<u32>, }
     SavedAnimal {
         kind: Name,
-        pos: Vec3,
+        pos: DVec3,
         yaw: f32,
         health: f32,
         food: f32,
@@ -210,8 +210,8 @@ saved! {
         carries: Option<Name>,
     }
     /// A frost walker.
-    SavedWalker { pos: Vec3, yaw: f32, formed: f32, }
-    SavedRoamer { kind: Name, pos: Vec2, food: f32, health: f32, hibernating: bool, life: Life, carries: Option<Name>, }
+    SavedWalker { pos: DVec3, yaw: f32, formed: f32, }
+    SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, hibernating: bool, life: Life, carries: Option<Name>, }
     Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, }
     Burrow { kind: Name, way: Vec<IVec3>, dug: Vec<Dug>, }
     Dug { at: IVec3, was: Name, }
@@ -226,7 +226,7 @@ saved! {
         snow: f32,
     }
     Lodge { middle: IVec3, out: IVec3, pile: f32, felled: Vec<IVec2>, }
-    Nest { kind: Name, mother: u32, pos: Vec2, y: Option<i32>, built: bool, eggs: Vec<f64>, }
+    Nest { kind: Name, mother: u32, pos: DVec2, y: Option<i32>, built: bool, eggs: Vec<f64>, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
     Bitten { at: IVec3, is_tree: bool, age: f64, }
     /// That isn't on water.

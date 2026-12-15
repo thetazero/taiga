@@ -17,7 +17,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
 use crate::lodges::Den;
 use crate::metal::Tool;
-use crate::noise::hash01;
+use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through, chew_time};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
@@ -528,7 +528,7 @@ impl Animal {
         let Self { kind, tag, asleep, hibernating, in_nest, life, leap, home, carries, .. } = *self;
         let fine = |v: f32| (v * STEPS).round() as i32;
         let time = |v: f32| (v * TIME_STEPS).round() as i32;
-        let [p, before, v] = [self.pos, self.previous_pos, self.velocity.into()].map(|v| v.raw().to_array().map(fine));
+        let [p, before, v] = [self.pos.raw(), self.previous_pos.raw(), self.velocity].map(|v| v.to_array().map(fine));
         let home_at = home.unwrap_or_default().to_array();
         let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some()];
         let is = is.iter().enumerate().map(|(i, is)| i32::from(*is) << i).sum();
@@ -621,17 +621,17 @@ impl Animal {
             until_home: 0.0,
             shuns_caves: false,
             keeps_in: false,
-            habit: hash01(0x51EE, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
+            habit: pos.xz().luck(0x51EE),
             digging: None,
             flight: None,
             airborne: 0.0,
-            until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
+            until_flight: UNTIL_FLIGHT * pos.xz().luck(0xB12D),
             nest: None,
-            until_nest: UNTIL_FLIGHT * hash01(0x2E57, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
+            until_nest: UNTIL_FLIGHT * pos.xz().luck(0x2E57),
             in_nest: false,
             leads_chicks: false,
             leap: None,
-            until_leap: fish::LEAPS.1 * hash01(0x1EA9, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
+            until_leap: fish::LEAPS.1 * pos.xz().luck(0x1EA9),
             leap_speed: None,
             travels: false,
             until_scream: [0.0; 3],
@@ -659,11 +659,7 @@ impl Animal {
             until_fell: 0.0,
             carries: None,
             // Birds don't all call at once.
-            until_voice: if kind.flies() {
-                UNTIL_CALL * hash01(0xCA11, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32)
-            } else {
-                0.0
-            },
+            until_voice: if kind.flies() { UNTIL_CALL * pos.xz().luck(0xCA11) } else { 0.0 },
             singer: Singer::default(),
             alarmed: false,
         }
@@ -1583,7 +1579,7 @@ impl Sim {
             let (gait, seed) = (animal.gait(), self.ticks);
             animal.pick(&self.world, &gait, Aim::Around, u32::MAX, |p, _| {
                 let apart = (paths::center(p) - around).with_y(0.0).length();
-                6.0 * hash01(seed, p.x, p.z) - (apart - PROWLS).abs()
+                6.0 * place_hash01(seed, p.x, p.z) - (apart - PROWLS).abs()
             });
         }
         animal.walk(&self.world, 2.5)

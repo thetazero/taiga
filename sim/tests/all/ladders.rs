@@ -45,6 +45,7 @@ fn built_climbed_and_brought_down() {
     ticks(&mut sim, 60, UP);
     let up = |sim: &Sim| sim.player.pos.y - feet.y as f32;
     assert!((1.5..3.0).contains(&up(&sim)), "{}", up(&sim));
+    assert!(sim.player.hold.is_some_and(|hold| hold.firm == 1.0 && hold.on == IVec3::NEG_Z));
     // Holding on.
     ticks(&mut sim, 30, Input { crouch: true, ..IDLE });
     let held = up(&sim);
@@ -54,6 +55,7 @@ fn built_climbed_and_brought_down() {
     assert!(up(&sim) < held - 0.5);
     ticks(&mut sim, 150, UP);
     assert!(sim.player.on_ground && (up(&sim) - 5.0).abs() < 0.1, "{}", up(&sim));
+    assert_eq!(sim.player.hold, None);
 
     // Only what hung on that block.
     sim.world.set(feet + IVec3::new(0, 2, -1), Block::Air);

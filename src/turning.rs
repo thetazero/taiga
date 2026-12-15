@@ -28,7 +28,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
             // It may just have been broken.
             let turner = sim.world.at(p).filter(|b| b.axis() == shaft.axis()).and_then(Block::turner);
             let Some(turner) = turner.filter(|&t| t != Turner::Axle || middle.distance(eye) < SEEN) else { continue };
-            let middle = middle.near(eye).raw();
+            let middle = middle.near(eye);
             let shade = if sim.world.sees_sky(p) { 1.0 } else { 0.8 };
             let lit = Lit { shade, level: lights.at(middle) };
             build(&mut out, turner, lit, placed(middle, shaft.axis(), shaft.turned(t)));

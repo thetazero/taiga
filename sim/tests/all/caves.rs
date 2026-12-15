@@ -5,6 +5,8 @@ use taiga_sim::animals::Kind;
 use taiga_sim::caves::{self, Cave};
 use taiga_sim::climate::{SPRING, WINTER, YEAR};
 use taiga_sim::ecology::{Ecology, Roamer};
+use taiga_sim::places::same;
+use taiga_sim::torus::near;
 use taiga_sim::{Animal, Block, Crowd, DAY, Input, Point, Sim, made};
 
 fn at(sim: &Sim, p: IVec3) -> Block {
@@ -75,7 +77,7 @@ fn bears_hibernate_in_caves() {
             None
         } else {
             let (start, bed) = sim.settle(Kind::Bear, Point::from(mouth + Vec3::X * 20.0)).expect("there's a cave");
-            assert_eq!(start, cave.mouth);
+            assert!(same(start, cave.mouth));
             Some(bed)
         };
         for _ in 0..60 * 90 {
@@ -88,7 +90,7 @@ fn bears_hibernate_in_caves() {
             }
         }
         let at = bed.unwrap_or_else(|| sim.animals.all[0].pos);
-        let p = (at + Vec3::Y * 0.1).floor().as_ivec3();
+        let p = near((at + Vec3::Y * 0.1).floor().as_ivec3(), cave.mouth);
         let hollow = cave.hollows.get(&(p.x, p.z)).expect("it's in the cave");
         assert!(!hollow.open && p.y == hollow.floor, "{p} {hollow:?}");
         assert!(!walks || sim.animals.all[0].asleep);
@@ -102,7 +104,7 @@ fn bears_hibernate_in_caves() {
                 sim.vitals.warmth = 100.0;
                 sim.tick(&Input::default());
             }
-            let p = sim.animals.all[0].pos.floor().as_ivec3();
+            let p = near(sim.animals.all[0].pos.floor().as_ivec3(), cave.mouth);
             assert!(cave.hollows.get(&(p.x, p.z)).is_none_or(|h| h.open) || p.distance_squared(cave.mouth) < 100);
         }
     }
@@ -120,8 +122,8 @@ fn bears_far_away_hibernate_in_caves_one_in_each() {
     }
     e.advance(&Vec2::ZERO.into(), WINTER + 100.0, &Crowd::default());
     let in_cave = |r: &&Roamer| {
-        let p = (r.pos.x.floor() as i32, r.pos.z.floor() as i32);
-        r.hibernating && cave.hollows.get(&p).is_some_and(|h| !h.open) && r.pos.raw().fract().x.abs() == 0.5
+        let p = near(r.pos.with_y(0.0).floor().as_ivec3(), cave.mouth);
+        r.hibernating && cave.hollows.get(&(p.x, p.z)).is_some_and(|h| !h.open) && r.pos.raw().fract().x.abs() == 0.5
     };
     let beds: Vec<_> = e.roamers.iter().filter(in_cave).map(|r| r.pos.floor().as_ivec2()).collect();
     assert!(!beds.is_empty());

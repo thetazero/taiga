@@ -157,9 +157,8 @@ impl Material {
 
     /// What a body stands on: what's under its middle, or else a corner of it, at the edge of a block.
     fn under(world: &World, body: &Body) -> Option<Self> {
-        let (min, max, pos) = (body.min(), body.max(), body.pos);
-        let corners =
-            [min.x, max.x].into_iter().flat_map(|x| [min.z, max.z].map(|z| Point::from(Vec3::new(x, pos.y, z))));
+        let (pos, half) = (body.pos, body.width / 2.0);
+        let corners = [-half, half].into_iter().flat_map(|x| [-half, half].map(|z| pos + Vec3::new(x, 0.0, z)));
         let is_held = |&pos: &Point| Body { pos, width: 0.0, ..*body }.free_distance(world, 1, -0.1) > -0.1;
         // Nothing does in water.
         Self::underfoot(world, std::iter::once(pos).chain(corners).find(is_held).unwrap_or(pos))
@@ -266,7 +265,7 @@ impl Sim {
             self.make_noise(Sound::Break(Material::Water), at);
         }
         // Its rungs are heard like steps.
-        let climbing = !self.player.on_ground && !in_water && self.player.ladder(&self.world).is_some();
+        let climbing = self.player.hangs(&self.world);
         if !self.player.on_ground && !in_water && !climbing {
             return;
         }

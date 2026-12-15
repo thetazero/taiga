@@ -255,7 +255,7 @@ impl Sled {
         };
         // At the edge of a step, its middle hangs in the air.
         let around = || {
-            let (lo, hi) = (self.body().min().floor().as_ivec3(), self.body().max().floor().as_ivec3());
+            let (lo, hi) = self.body().cells();
             let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
             columns.filter_map(|(x, z)| on(x, z)).max_by(f32::total_cmp)
         };

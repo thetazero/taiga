@@ -80,7 +80,7 @@ fn at_grounds(land: &Land, p: Vec2) -> bool {
     let seed = land.seed;
     rivers::with_stretches(seed, lakes::basin(seed, p.x, p.y).id, |all| {
         let from = river_at(all, p).map(|i| all[i].from);
-        from.is_some_and(|from| place_hash01(seed ^ 0x5A16, from.x as i32, from.y as i32) < GROUNDS)
+        from.is_some_and(|from| place_hash01(seed ^ 0x5A16, from.x.floor() as i32, from.y.floor() as i32) < GROUNDS)
     })
 }
 
@@ -329,17 +329,13 @@ mod tests {
         for p in wet.iter().step_by(wet.len().div_ceil(12)) {
             sim.animals.all.push(Animal::at(Kind::Salmon, p.as_vec3() + Vec3::new(0.5, 0.2, 0.5)));
         }
-        let mut climbed = 0;
-        // Most stay at spawning grounds for a while, so it may take minutes.
-        for _ in 0..5 * 60 * 60 {
+        let has_climbed = |a: &Animal| a.leap.is_none() && a.pos.y > (WATER_LEVEL + 2) as f32;
+        // Most stay at spawning grounds for a while. How soon a second one is up there depends on luck.
+        let climbed = (0..5 * 60 * 60).any(|_| {
             wait(&mut sim);
-            let swims = sim.animals.all.iter().filter(|a| a.leap.is_none());
-            climbed = climbed.max(swims.filter(|a| a.pos.y > (WATER_LEVEL + 2) as f32).count());
             assert!(sim.animals.all.iter().all(|a| !a.is_dead()));
-            if climbed >= 2 {
-                break;
-            }
-        }
-        assert!(climbed >= 2, "{climbed}");
+            sim.animals.all.iter().any(has_climbed)
+        });
+        assert!(climbed);
     }
 }

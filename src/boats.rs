@@ -115,7 +115,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
         let dragged = boat.dragged.and_then(|(id, dragged)| Some((sim.someone(id)?, dragged)));
         if let Some((who, dragged)) = dragged.filter(|(who, _)| !who.is_dead) {
             let end = boat.len() as f32 / 2.0 * if dragged == Dragged::ByBow { -1.0 } else { 1.0 };
-            let hand = who.player.previous_pos.lerp(who.player.pos, t).near(pos).raw() + Vec3::Y * HELD;
+            let hand = who.player.previous_pos.lerp(who.player.pos, t).near(pos) + Vec3::Y * HELD;
             let tied = place(Vec3::new(0.0, DEPTH, end * 0.96));
             add_beam(&mut out, tied, hand, 0.015, textures::STRAW, lit, |p| p);
         }

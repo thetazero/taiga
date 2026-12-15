@@ -387,7 +387,7 @@ impl Boat {
     fn in_ice(&self, world: &World) -> Vec<usize> {
         let y = self.pos.y.floor() as i32;
         let is_icy = |b: &Body| {
-            let (lo, hi) = (b.min().floor().as_ivec3(), b.max().floor().as_ivec3());
+            let (lo, hi) = b.cells();
             let mut columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
             columns.any(|p| world.at(p).is_some_and(|b| b == Block::ThinIce || b.is_ice()))
         };
@@ -1057,7 +1057,7 @@ impl Sim {
     /// Or it would be seen in boats that lie on it.
     fn flatten_grass(&mut self) {
         for body in self.boats.iter().flat_map(Boat::bodies).map(|b| b.1).collect::<Vec<_>>() {
-            let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
+            let (lo, hi) = body.cells();
             let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| IVec3::new(x, lo.y, z)));
             for p in columns {
                 // Both halves of it.

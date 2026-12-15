@@ -8,6 +8,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
 use taiga_sim::boats::{Dragged, Fitting, Hull, Section};
 use taiga_sim::made::river_x;
+use taiga_sim::places::same;
 use taiga_sim::{Animal, Block, Boat, DAY, Input, Item, Sim, UNNAMED};
 
 /// By the river, on a day.
@@ -50,13 +51,13 @@ fn put(sim: &mut Sim, from: IVec3, to: IVec3, block: Block) {
 
 /// How high water stands in a column, from the bottom of the world.
 fn level(sim: &Sim, x: i32, z: i32) -> f32 {
-    let top = sim.world.surfaces().find(|s| (s.x, s.z) == (x, z)).expect("it's wet");
+    let top = sim.world.surfaces().find(|s| same((s.x, s.z), (x, z))).expect("it's wet");
     top.y as f32 + sim.world.fill(IVec3::new(x, top.y, z))
 }
 
 /// How much water goes north across a row of columns, in blocks a second.
 fn passes(sim: &Sim, z: i32) -> f32 {
-    let row = sim.world.surfaces().filter(|s| s.z == z && (180..220).contains(&s.x));
+    let row = sim.world.surfaces().filter(|s| same((s.x, s.z), (s.x, z)) && (180..220).contains(&s.x));
     row.map(|s| {
         let wet = |y: &i32| at(sim, IVec3::new(s.x, *y, z)).is_water();
         let deep = (0..s.y).rev().take_while(wet).count() as f32;
@@ -114,7 +115,7 @@ fn at_after_loading(mut sim: Sim, p: IVec3) -> (Block, f32) {
 fn rivers_take_canals() {
     let mut sim = by_river(1.5);
     let falls = |sim: &Sim| {
-        let row = sim.world.surfaces().filter(|s| s.z == -60 && (s.x - river_x(-60)).abs() < 6);
+        let row = sim.world.surfaces().filter(|s| same((s.x, s.z), (s.x, -60)) && (s.x - river_x(-60)).abs() < 6);
         row.map(|s| sim.world.flowing(IVec3::new(s.x, s.y, s.z)).map_or(0.0, |f| f.amount)).sum::<f32>()
     };
     let before = falls(&sim);
@@ -199,7 +200,7 @@ fn rivers_carry_boats() {
         launch(&mut sim, river_x(-61), -61, yaw, false);
         run(&mut sim, 40.0);
         let boat = &sim.boats[0];
-        assert!(boat.pos.z.raw() < -72.0 && boat.pos.y < 53.0, "turned by {yaw}, it's at {}", boat.pos);
+        assert!(boat.pos.z - -72 < 0.0 && boat.pos.y < 53.0, "turned by {yaw}, it's at {}", boat.pos);
     }
 }
 
@@ -214,7 +215,7 @@ fn boats_are_held_by_whoever_drags_them() {
         sim.tick(&Input::default());
     }
     let boat = &sim.boats[0];
-    assert!(boat.dragged.is_some() && boat.pos.z.raw() > -63.0, "it's at {}", boat.pos);
+    assert!(boat.dragged.is_some() && boat.pos.z - -63 > 0.0, "it's at {}", boat.pos);
 }
 
 #[test]
