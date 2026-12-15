@@ -2,9 +2,9 @@
 
 use crate::light::Level;
 use crate::mesh::{Lit, Vertex, add_box};
-use crate::textures::{CLOTH, FACE, FUR, LINEN, TANNED, WARM_FUR};
+use crate::textures::{self, CLOTH, FACE, FUR, LINEN, TANNED, WARM_FUR};
 use glam::Vec3;
-use taiga_sim::{CLOTHES, FUR_CLOTHES, Inventory, LINEN_CLOTHES};
+use taiga_sim::{ARMOR, CLOTHES, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES};
 
 /// How high the middle is, in blocks.
 const MIDDLE: f32 = 0.92;
@@ -88,6 +88,18 @@ pub fn paint_body(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place:
     } else {
         add(Limb::Body, [-0.28, 0.76, -0.14], [0.28, 1.35, 0.14], CLOTH);
     }
+
+    if let Some((Item::Armor(metal), _)) = inventory.slots()[ARMOR] {
+        // Plates over the coat, in front and at the back, which stand out more at the chest, and on the shoulders.
+        let (metal, out) = (textures::metal(metal), if coat.is_some() { 0.18 } else { 0.14 });
+        for ([bottom, top], half, thick) in [([0.9, 1.1], 0.24, 0.03), ([1.1, 1.33], 0.27, 0.05)] {
+            add(Limb::Body, [-half, bottom, out], [half, top, out + thick], metal);
+            add(Limb::Body, [-half, bottom, -out - thick], [half, top, -out], metal);
+        }
+        let shoulder = [0.29 + wide, 0.49 + wide * 2.0];
+        add(Limb::LeftArm, [shoulder[0], 1.35, -0.12 - wide], [shoulder[1], 1.41, 0.12 + wide], metal);
+        add(Limb::RightArm, [-shoulder[1], 1.35, -0.12 - wide], [-shoulder[0], 1.41, 0.12 + wide], metal);
+    }
 }
 
 fn paint_head(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
@@ -132,9 +144,11 @@ mod tests {
     #[test]
     fn the_player_does_not_flicker() {
         let sets = [CLOTHES, FUR_CLOTHES, LINEN_CLOTHES];
-        for (worn, set) in (0..16).flat_map(|worn| sets.map(|set| (worn, set))) {
+        for (worn, set) in (0..32).flat_map(|worn| sets.map(|set| (worn, set))) {
             let mut inventory = Inventory::default();
-            for item in (0..4).filter(|i| worn >> i & 1 > 0).map(|i| set[i]) {
+            let [hat, coat, trousers, boots] = set;
+            let pieces = [hat, coat, trousers, boots, Item::Armor(taiga_sim::Metal::Iron)];
+            for item in (0..5).filter(|i| worn >> i & 1 > 0).map(|i| pieces[i]) {
                 inventory.add(item, 1);
                 inventory.send_across(0);
                 assert!(inventory.wears(item));

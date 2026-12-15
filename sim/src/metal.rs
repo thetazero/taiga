@@ -1,4 +1,4 @@
-//! The metals, each better than the one before, and the tools made of them.
+//! The metals, each better than the one before, and the tools and armor made of them.
 
 use crate::{Block, Item};
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,12 @@ macro_rules! metals {
                 }
             }
 
+            pub(crate) fn armor_name(self) -> &'static str {
+                match self {
+                    $(Metal::$metal => concat!($name, " armor"),)*
+                }
+            }
+
             pub(crate) fn tool_name(self, tool: Tool) -> &'static str {
                 match (self, tool) {
                     $(
@@ -153,7 +159,7 @@ impl Item {
         Metal::ALL.into_iter().flat_map(|metal| {
             let nugget = metal.ore().map(|_| Item::Nugget(metal));
             let tools = Tool::ALL.into_iter().map(move |tool| Item::Tool(tool, metal));
-            nugget.into_iter().chain([Item::Ingot(metal)]).chain(tools)
+            nugget.into_iter().chain([Item::Ingot(metal)]).chain(tools).chain([Item::Armor(metal)])
         })
     }
 
@@ -171,7 +177,7 @@ impl Item {
 
     /// How many steps better than stone it is.
     fn tier(self) -> u32 {
-        if let Item::Tool(_, metal) = self { metal as u32 + 1 } else { 0 }
+        if let Item::Tool(_, metal) | Item::Armor(metal) = self { metal as u32 + 1 } else { 0 }
     }
 
     /// How fast a tool is, compared to one of stone.
@@ -182,6 +188,17 @@ impl Item {
     /// How much more a weapon hurts than one of stone.
     pub(crate) fn sharpness(self) -> f32 {
         1.2_f32.powi(self.tier() as i32)
+    }
+
+    /// How much of what hits the player armor lets through, 0 to 1. Each metal makes up for how much sharper its weapons
+    /// are.
+    pub(crate) fn lets_through(self) -> f32 {
+        1.0 / self.sharpness()
+    }
+
+    /// How many hits armor takes.
+    pub(crate) fn armor_lasts(self) -> u32 {
+        30 << self.tier()
     }
 
     /// How often it can be used before it's worn out, if it's a tool.
@@ -203,6 +220,7 @@ impl Item {
     pub(crate) fn remains(self) -> Option<Self> {
         match self {
             Item::Tool(tool, metal) if tool.ingots() >= 2 => Some(Item::Ingot(metal)),
+            Item::Armor(metal) => Some(Item::Ingot(metal)),
             _ => None,
         }
     }

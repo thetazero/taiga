@@ -1802,7 +1802,7 @@ impl Sim {
         if from.distance(nearest) > reach || !is_clear(&self.world, from, nearest) {
             return false;
         }
-        self.hurt_player(hurts, if wolf.kind == Kind::Bear { KILLED_BY_BEAR } else { KILLED_BY_WOLVES });
+        self.hit_player(hurts, if wolf.kind == Kind::Bear { KILLED_BY_BEAR } else { KILLED_BY_WOLVES });
         self.make_noise(Sound::Bite, from);
         self.player.velocity += (self.player.pos - wolf.pos).with_y(0.0).normalize_or_zero() * 4.0;
         true
