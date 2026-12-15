@@ -260,6 +260,7 @@ fn walls_do_not_look_cold_as_soon_as_a_door_opens() {
 fn windows_let_heat_out() {
     let warmth = |block: Block| {
         let mut sim = at_hour(23.0);
+        sim.forced_weather = taiga_sim::Forced::named("clear");
         let feet = build(&mut sim, CABIN, Block::SpruceLog, Block::Dirt);
         sim.world.set(feet + IVec3::new(-1, 1, 1), block);
         let fire = feet + IVec3::new(2, 0, 2);
@@ -914,9 +915,10 @@ fn saves_and_loads() {
     let (before, after) = (save.lines(), loaded.save().lines());
     let differs = before.iter().zip(&after).find(|(a, b)| a != b);
     assert!(differs.is_none() && before.len() == after.len(), "{differs:?}");
-    let warm = sim.heat.felt();
+    // Gusts blow the same in both.
+    wait(&mut sim, 0.1);
     wait(&mut loaded, 0.1);
-    assert!((loaded.heat.felt() - warm).abs() < 1.0);
+    assert!((loaded.heat.felt() - sim.heat.felt()).abs() < 1.0);
     assert_eq!(loaded.player.pos, sim.player.pos);
     assert_eq!(loaded.heat.room().unwrap().fires.len(), 1);
 }
