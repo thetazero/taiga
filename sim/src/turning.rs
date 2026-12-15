@@ -118,6 +118,11 @@ struct Power {
     is_stuck: bool,
 }
 
+/// How fast something still is that rubs by this much. So nothing moves until it's pushed harder than it rubs.
+pub(crate) fn rubbed(speed: f32, by: f32) -> f32 {
+    speed.signum() * (speed.abs() - by).max(0.0)
+}
+
 impl Power {
     /// How fast what turns this fast does a tick later, in radians per second.
     fn turn(&self, speed: f32) -> f32 {
@@ -126,8 +131,7 @@ impl Power {
         }
         let part = TICK / self.inertia;
         let speed = (speed + self.push * part) / (1.0 + self.drag * part);
-        // Nothing moves until it's pushed harder than it rubs.
-        speed.signum() * (speed.abs() - self.rubs * part).max(0.0)
+        rubbed(speed, self.rubs * part)
     }
 
     /// Add what water does that flows like this, in a cell that's so full of it, to a paddle that's that far from the axis.

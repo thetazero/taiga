@@ -1,4 +1,5 @@
 use crate::torus::{AROUND, wrap};
+use glam::Vec2;
 use std::cell::RefCell;
 
 /// A well-mixed hash of a column.
@@ -98,6 +99,16 @@ fn octaves(count: u32, noise: impl Fn(u32, i32) -> f32) -> f32 {
 /// Several octaves of `noise`.
 pub fn fractal(seed: u32, x: f32, z: f32, count: u32) -> f32 {
     octaves(count, |salt, f| noise(seed.wrapping_add(salt), x * f as f32, z * f as f32))
+}
+
+/// The share of the way from one point to another, 0 to 1, where that's the closest to a third.
+pub(crate) fn along([a, b]: [Vec2; 2], p: Vec2) -> f32 {
+    ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0)
+}
+
+/// `t` (0 to 1) of the way between two numbers.
+pub fn mix([a, b]: [f32; 2], t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 /// How many features about this many blocks across there are around the world.

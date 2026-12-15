@@ -3,7 +3,7 @@
 use crate::Block;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
 use crate::hash::{HashMap, HashSet};
-use crate::noise::{noise_over, place_hash, place_hash01};
+use crate::noise::{along, noise_over, place_hash, place_hash01};
 use crate::torus;
 use glam::{IVec2, IVec3, Vec2};
 use std::cell::RefCell;
@@ -83,6 +83,14 @@ impl Cave {
     }
 }
 
+impl Cave {
+    /// The same one, as seen from elsewhere around the world.
+    pub(crate) fn moved(&self, by: IVec2) -> Self {
+        let hollows = self.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
+        Self { mouth: self.mouth + IVec3::new(by.x, 0, by.y), hollows }
+    }
+}
+
 /// Part of a cave: between two points, which are the same for a room.
 struct Part {
     ends: [Vec2; 2],
@@ -96,7 +104,7 @@ impl Part {
     fn hollow(&self, seed: u32, x: i32, z: i32) -> Option<(i32, i32)> {
         let p = Vec2::new(x as f32, z as f32);
         let [a, b] = self.ends;
-        let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
+        let along = along([a, b], p);
         let is_room = a == b;
         let ragged = noise_over(seed ^ 0xCA5, p.x, p.y, 3.0) * if is_room { 1.0 } else { 0.3 };
         let out = p.distance(a.lerp(b, along)) / (self.radius + ragged);
@@ -133,11 +141,7 @@ pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
 fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
     let laps = torus::laps(cell_x * CELL, cell_z * CELL);
     if laps != IVec2::ZERO {
-        let cave = find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?;
-        return Some(Cave {
-            mouth: cave.mouth + IVec3::new(laps.x, 0, laps.y),
-            hollows: cave.hollows.into_iter().map(|((x, z), hollow)| ((x + laps.x, z + laps.y), hollow)).collect(),
-        });
+        return Some(find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?.moved(laps));
     }
     (0..TRIES).find_map(|i| {
         let h = place_hash(seed ^ 0xCA7E ^ (i << 16), cell_x * CELL, cell_z * CELL);

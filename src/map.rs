@@ -700,7 +700,7 @@ impl Cartographer {
         // The land doesn't tell what's frozen. That's also news where a chunk has just been loaded, which is logged at its
         // bottom.
         let log = sim.world.log();
-        let is_wet = |p: IVec3| sim.world.at(p).is_some_and(|b| b.is_water() || b.is_ice());
+        let is_wet = |p: IVec3| sim.world.at(p).is_some_and(Block::is_wet);
         let news = log[self.log_seen..].iter().filter(|change| change.at.y == 0 || is_wet(change.at));
         self.changed.extend(news.map(|change| ChunkPos::of_block(change.at.x, change.at.z)));
         self.log_seen = log.len();

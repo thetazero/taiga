@@ -153,10 +153,7 @@ impl Body {
     /// How far along a ray it's hit, if it is.
     pub fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
         let (from, (min, max)) = (from - self.pos, self.reaches());
-        let a = (min - from) / direction;
-        let b = (max - from) / direction;
-        let (enters, leaves) = (a.min(b).max_element(), a.max(b).min_element());
-        (leaves >= enters.max(0.0)).then_some(enters.max(0.0))
+        Some(Part { min, max, capped: false }.hit(from, direction)?.0)
     }
 }
 

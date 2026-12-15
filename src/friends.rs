@@ -8,6 +8,7 @@ use crate::models::Model;
 use crate::{bow, climbing, fishing, spear, thermal};
 use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use taiga_sim::FLAT_SIDES;
 use taiga_sim::heading::angle;
 use taiga_sim::ladders::Hold;
 use taiga_sim::torches::TorchKind;
@@ -398,7 +399,7 @@ mod tests {
     fn ones_own_body_in_bed_is_below_the_eye_and_toward_the_foot() {
         let head = IVec3::new(3, 70, -5);
         let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
-        for way in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        for way in FLAT_SIDES {
             for set in [None, Some(CLOTHES), Some(FUR_CLOTHES)] {
                 let mut inventory = Inventory::default();
                 for item in set.into_iter().flatten().chain([Item::Armor(Metal::Copper)]) {
@@ -418,7 +419,7 @@ mod tests {
 
     #[test]
     fn hands_and_feet_are_on_the_ladder() {
-        for on in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        for on in FLAT_SIDES {
             let wall = Vec3::new(3.5, 9.0, 7.5) + on.as_vec3() * 0.5;
             let hold = Hold { top: wall.into(), on, firm: 1.0 };
             for feet in (0..160).map(|i| 5.0 + i as f32 / 40.0) {

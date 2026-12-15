@@ -456,7 +456,7 @@ impl Terrain for Around {
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {
         let by = laps(cell_x * TREE_CELL, cell_z * TREE_CELL);
         let tree = Made.tree(cell_x - by.x / TREE_CELL, cell_z - by.y / TREE_CELL)?;
-        Some(Tree { x: tree.x + by.x, z: tree.z + by.y, ..tree })
+        Some(tree.moved(by))
     }
 
     fn plant(&self, x: i32, z: i32, top: (Block, i32), slopes: bool) -> Option<Block> {
@@ -469,17 +469,13 @@ impl Terrain for Around {
 
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
         let by = laps(x, z);
-        let moved = |cave: Rc<Cave>| {
-            let hollows = cave.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
-            Rc::new(Cave { mouth: cave.mouth + IVec3::new(by.x, 0, by.y), hollows })
-        };
-        Made.caves(x - by.x, z - by.y, width).into_iter().map(moved).collect()
+        Made.caves(x - by.x, z - by.y, width).iter().map(|cave| Rc::new(cave.moved(by))).collect()
     }
 
     fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
         let by = laps(x, z);
         let springs = Made.springs(x - by.x, z - by.y).into_iter();
-        springs.map(|s| Spring { x: s.x + by.x, z: s.z + by.y, ..s }).collect()
+        springs.map(|s| s.moved(by)).collect()
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
@@ -506,6 +502,6 @@ impl Terrain for Around {
     fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
         let by = laps(x, z);
         let (warm, springs) = Made.warm_in((x - by.x, z - by.y), width);
-        (warm, springs.into_iter().map(|s| Spring { x: s.x + by.x, z: s.z + by.y, ..s }).collect())
+        (warm, springs.into_iter().map(|s| s.moved(by)).collect())
     }
 }

@@ -280,7 +280,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air => vec![],
         // How thick ice on water is, `gather` knows.
-        _ if block.is_water() || block.is_ice() => vec![],
+        _ if block.is_wet() => vec![],
         _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],
         // It's dropped by `drop_torch`, which knows how much of it is left.
         _ if block.torch().is_some() => vec![],

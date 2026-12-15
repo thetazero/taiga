@@ -1,6 +1,7 @@
 //! Burrows: holes that animals dig to sleep in. They cave in now and then, and whoever lives there digs them out
 //! again.
 
+use crate::FLAT_SIDES;
 use crate::animals::{Animal, Kind, Random};
 use crate::ecology::KNOWS_CAVE;
 use crate::heading;
@@ -38,8 +39,6 @@ const ABANDONED: f32 = 0.5;
 const RAIN: f32 = 12.0;
 /// But not with the player this close, in blocks.
 const SPARES: f32 = 3.0;
-
-const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 impl Kind {
     pub(crate) fn burrows(self) -> bool {
@@ -205,7 +204,7 @@ impl World {
     fn place_for_burrow(&self, kind: Kind, near: Point, random: &mut Random) -> Option<Vec<IVec3>> {
         let ways = (0..PLACES).filter_map(|_| {
             let offset = Vec3::new(random.between(-NEARBY, NEARBY), 0.0, random.between(-NEARBY, NEARBY));
-            let direction = AROUND[(random.next() * 4.0) as usize % 4];
+            let direction = FLAT_SIDES[(random.next() * 4.0) as usize % 4];
             self.plan_burrow(kind, (near + offset).floor().as_ivec3(), direction)
         });
         ways.min_by_key(Vec::len)
@@ -277,7 +276,8 @@ impl World {
     fn snow_over(&mut self, p: IVec3, all: &[(IVec3, Block)]) {
         let Some(ground) = self.ground(p.x, p.z) else { return };
         let top = p.with_y(ground);
-        let around = AROUND.map(|side| p + side).into_iter().filter(|q| all.iter().all(|d| !same(d.0.xz(), q.xz())));
+        let around =
+            FLAT_SIDES.map(|side| p + side).into_iter().filter(|q| all.iter().all(|d| !same(d.0.xz(), q.xz())));
         let around = around.filter_map(|q| Some(self.snow_on(q.with_y(self.ground(q.x, q.z)?))));
         let missing = around.max().unwrap_or(0) - self.snow_on(top);
         if missing > 0 && self.at(top).is_some_and(Block::is_solid) {

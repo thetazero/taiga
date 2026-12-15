@@ -4,6 +4,7 @@
 //! None of that is saved block by block. It's known from where the lodge is and what was felled, and put into chunks
 //! as they're loaded.
 
+use crate::FLAT_SIDES;
 use crate::animals::{Animal, Kind};
 use crate::body::GAP;
 use crate::chunk::{Chunk, SIZE};
@@ -138,7 +139,7 @@ fn trees_around_by(land: &Land, middle: IVec3, only_liked: bool, known: &mut Kno
     for (x, z) in cells(middle.x).flat_map(|x| cells(middle.z).map(move |z| (x, z))) {
         let (tree, by_water) = known.entry((x, z)).or_insert_with(|| (land.tree(x, z), None));
         let Some(tree) = *tree else { continue };
-        let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+        let p = tree.foot();
         let far = (p - middle).with_y(0).as_vec3().length();
         let (dislikes, up) = (dislikes(tree.species), p.y - middle.y);
         if far > FELLS as f32 || far + dislikes > BOTHERS || up > 8 || (only_liked && dislikes >= DISLIKED) {
@@ -155,7 +156,7 @@ fn trees_around_by(land: &Land, middle: IVec3, only_liked: bool, known: &mut Kno
 /// Whether there's still a tree in a column.
 fn stands(land: &Land, p: IVec3) -> bool {
     let tree = land.tree(p.x.div_euclid(TREE_CELL), p.z.div_euclid(TREE_CELL));
-    tree.is_some_and(|t| (t.x, t.z) == (p.x, p.z))
+    tree.is_some_and(|t| t.is_at(p.x, p.z))
 }
 
 impl Lodge {
@@ -218,7 +219,7 @@ impl Lodge {
         if !around.into_iter().all(|d| depth(middle + d) >= 0) {
             return None;
         }
-        let ways = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let ways = FLAT_SIDES;
         let out = ways.into_iter().find(|&out| {
             let side = IVec3::new(-out.z, 0, out.x);
             let open = (1..=8).all(|i| depth(middle + out * i) >= if i < 5 { 2 } else { 3 });
@@ -538,9 +539,9 @@ fn gives_way(here: Block, work: Block) -> bool {
 /// What's different about the land where beavers felled a tree.
 fn without_tree(land: &Land, tree: &Tree, felled: &PlaceSet<IVec2>) -> Vec<(IVec3, Block)> {
     let leaves = land.leaves(tree, |other| !felled.contains(&IVec2::new(other.x, other.z)));
-    let trunk = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
+    let trunk = tree.column();
     let mut cells: HashMap<_, _> = leaves.into_iter().chain(trunk).map(|p| (p, Block::Air)).collect();
-    cells.insert(IVec3::new(tree.x, tree.y + 1, tree.z), Block::Stump);
+    cells.insert(tree.foot(), Block::Stump);
     cells.into_iter().collect()
 }
 
@@ -557,7 +558,7 @@ impl World {
 
     /// Whether beavers felled a tree that was generated.
     pub(crate) fn beavers_felled(&self, tree: &Tree) -> bool {
-        let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+        let p = tree.foot();
         self.beavers_work.get(&ChunkPos::of_block(p.x, p.z)).and_then(|w| w.get(&p)) == Some(&Block::Stump)
     }
 
@@ -622,7 +623,7 @@ impl World {
                 if cost <= BOTHERS
                     && stands
                     && !taken.contains(&p)
-                    && [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].iter().any(reached)
+                    && FLAT_SIDES.iter().any(reached)
                     && is_by_water(&self.land, p)
                 {
                     logs.push(p);
@@ -653,7 +654,7 @@ impl World {
             // It may have grown since, or only then.
             let grown = self.grown_tree_in(tree.x, tree.y).filter(|_| now);
             let Some(tree) = grown.or(base) else { continue };
-            let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+            let p = tree.foot();
             let pos = ChunkPos::of_block(p.x, p.z);
             if self.beavers_work.get(&pos).is_some_and(|w| w.contains_key(&p)) {
                 continue;
@@ -672,6 +673,14 @@ impl World {
 }
 
 impl Sim {
+    /// Break the ice over a beaver's way in.
+    fn keep_open(&mut self, surface: IVec3) {
+        if self.world.at(surface).is_some_and(Block::is_ice) {
+            self.block_noise(Sound::Break, Block::Ice, surface);
+            self.world.break_ice(surface);
+        }
+    }
+
     /// Put what beavers did into the world. `now` is whether they just did it, rather than before trees grew back.
     pub(crate) fn show_lodges(&mut self, now: bool) {
         let lodges = &mut self.animals.ecology.lodges;
@@ -793,10 +802,7 @@ impl Sim {
             animal.heading = heading::yaw(lodge.out.as_vec3());
             animal.den = None;
             // It keeps a hole open.
-            if self.world.at(surface).is_some_and(Block::is_ice) {
-                self.block_noise(Sound::Break, Block::Ice, surface);
-                self.world.break_ice(surface);
-            }
+            self.keep_open(surface);
         }
         if den.to_pile && den.far >= end - 0.05 {
             self.store_log(animal, home);
@@ -878,10 +884,7 @@ impl Sim {
             }
             let far = length(&lodge.way(animal.habit, false));
             animal.den = Some(Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
-            if self.world.at(surface).is_some_and(Block::is_ice) {
-                self.block_noise(Sound::Break, Block::Ice, surface);
-                self.world.break_ice(surface);
-            }
+            self.keep_open(surface);
             return Some(Vec3::ZERO);
         }
         let speed = match () {

@@ -2,6 +2,7 @@
 //!
 //! Ice isn't saved as blocks: to the rest of the world it's still water, and it's put back by how thick it is.
 
+use crate::FLAT_SIDES;
 use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::HashMap;
@@ -97,7 +98,7 @@ impl World {
         if self.at(p) != Some(Block::Water) || self.at(below) != Some(Block::Water) {
             return p;
         }
-        let beside = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let beside = FLAT_SIDES;
         let is_beside = |p: IVec3| beside.iter().any(|&side| self.at(p + side).is_some_and(Block::is_frozen));
         let fill = self.fill(p);
         let sinks = match (is_beside(p), is_beside(below)) {

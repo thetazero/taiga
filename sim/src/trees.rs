@@ -80,7 +80,7 @@ impl World {
 
     /// Have a whole tree be gone.
     pub(crate) fn take_away(&mut self, tree: &Tree) {
-        let logs = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
+        let logs = tree.column();
         let cells: Vec<_> = logs.chain(self.leaves_of(tree)).collect();
         for p in cells {
             if self.at(p).is_some_and(|b| b.is_log() || b.is_leaves()) {

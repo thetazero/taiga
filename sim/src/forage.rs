@@ -222,7 +222,7 @@ impl World {
 
     /// A tree grew here, which animals may eat the bark of.
     pub(crate) fn forage_on(&mut self, tree: &Tree) {
-        let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+        let p = tree.foot();
         let pos = ChunkPos::of_block(p.x, p.z);
         let is_eaten = has_bark(tree);
         let growth = Growth { p, block: tree.species.log(), rank: place_hash01(self.seed() ^ 0xEA7, p.x, p.z) };
@@ -393,7 +393,7 @@ impl World {
     /// The bottom of the birch whose bark can be peeled off here, if there's any.
     pub(crate) fn bark_at(&self, p: IVec3) -> Option<IVec3> {
         let tree = self.tree_at(p).filter(|t| matches!(t.species, Species::Birch | Species::YoungBirch))?;
-        let bottom = IVec3::new(tree.x, tree.y + 1, tree.z);
+        let bottom = tree.foot();
         (p.y <= bottom.y + 1 && self.buried(p) < 8 && !self.forage.is_stripped(bottom)).then_some(bottom)
     }
 

@@ -5,6 +5,7 @@
 //! Nests go on while nobody's there. The blocks of wild ones aren't saved: they're put there again. Bees that fly around are only
 //! drawn.
 
+use crate::FLAT_SIDES;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::flowers::{bloom, flower};
 use crate::food::Batch;
@@ -64,8 +65,6 @@ const HEARD: f32 = 20.0;
 const BUZZ_INTERVAL: u32 = 3;
 
 pub(crate) const STUNG: &str = "Bees stung you to death.";
-
-const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Hive {
@@ -200,7 +199,7 @@ impl World {
         }
         let trunk = IVec3::new(tree.x, tree.y, tree.z);
         let first = (place_hash01(0xBEE, tree.x, tree.z) * 4.0) as usize;
-        let sides = || (0..4).map(move |i| SIDES[(first + i) % 4]);
+        let sides = || (0..4).map(move |i| FLAT_SIDES[(first + i) % 4]);
         let air = |p: IVec3| self.at(p) == Some(Block::Air);
         (HIGH.0 + 1..=HIGH.1).rev().flat_map(|y| sides().map(move |side| (y, side))).find_map(|(y, side)| {
             let log = trunk + IVec3::Y * y;

@@ -68,7 +68,7 @@ impl World {
     fn is_lake(&self, p: Point) -> bool {
         let p = p.floor().as_ivec3();
         let top = p.with_y(self.water_top(p.x, p.z));
-        self.at(top).is_some_and(|b| b.is_water() || b.is_ice())
+        self.at(top).is_some_and(Block::is_wet)
     }
 
     /// Whether beavers get as far as this from water.

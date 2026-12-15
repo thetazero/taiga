@@ -2,6 +2,7 @@
 //! at a time, and full ones. Only the trees themselves are saved. Their blocks are put on the land as it was generated,
 //! and what was changed comes after. Leaves that standing trees lost grow back.
 
+use crate::FLAT_SIDES;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{AUTUMN, SPRING, YEAR};
 use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
@@ -277,7 +278,7 @@ fn blocks_of(seed: u32, tree: &Tree) -> Places<IVec3, Block> {
 /// The blocks of a tree that was generated, perhaps by an older version. Not those that are more likely another's that
 /// stands.
 fn generated_blocks(land: &Land, tree: &Tree, stands: impl Fn(&Tree) -> bool) -> Places<IVec3, Block> {
-    let trunk = (1..=tree.height).map(|y| (IVec3::new(tree.x, tree.y + y, tree.z), tree.species.log()));
+    let trunk = tree.column().map(|p| (p, tree.species.log()));
     let mut blocks: Places<_, _> = trunk.collect();
     if let Some(block) = tree.species.leaves() {
         blocks.extend(land.leaves(tree, stands).into_iter().map(|p| (p, block)));
@@ -288,7 +289,7 @@ fn generated_blocks(land: &Land, tree: &Tree, stands: impl Fn(&Tree) -> bool) ->
 /// The tree that was generated in a column.
 fn generated_in(land: &Land, x: i32, z: i32) -> Option<Tree> {
     let tree = land.grown_tree(x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))?;
-    ((tree.x, tree.z) == (x, z)).then_some(tree)
+    tree.is_at(x, z).then_some(tree)
 }
 
 /// The trees that were generated in tree cells up to so far from that of a column.
@@ -513,7 +514,7 @@ impl World {
     /// Whether leaves could grow from what's beside a cell, with nobody in the way.
     fn can_hold_leaves(&self, p: IVec3) -> bool {
         let holds = |d: IVec3| self.at(p + d).is_some_and(|b| b.is_log() || b.is_leaves());
-        let sides = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let sides = FLAT_SIDES;
         // By an edge too, as in `structure`.
         let beside = || sides.into_iter().any(|side| (-1..=1).any(|y| holds(side + IVec3::Y * y)));
         let middle = p.as_vec3() + 0.5;

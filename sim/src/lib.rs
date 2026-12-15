@@ -175,6 +175,8 @@ pub const COALS: f32 = 60.0;
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
 const HEAT_TICKS: u32 = 15;
+/// The four cells beside one.
+pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 /// The middle of the player's body, from their feet.
 const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 

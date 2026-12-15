@@ -62,17 +62,10 @@ pub(crate) fn in_reach(land: &Land, kind: Kind, p: Vec2, time: f64) -> bool {
     kind != Kind::Salmon || run_at(time) && is_up(land, p)
 }
 
-/// How far a point is from a river.
-fn away(stretch: &Stretch, p: Vec2) -> f32 {
-    let (a, b) = (stretch.from, stretch.to);
-    let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
-    p.distance(a.lerp(b, along))
-}
-
 /// Which river one is in, of all those that are wide enough.
 fn river_at(all: &[Stretch], p: Vec2) -> Option<usize> {
     let wide = all.iter().enumerate().filter(|(_, s)| s.half >= WIDE);
-    let nearest = wide.map(|(i, s)| (away(s, p) - s.half, i)).min_by(|a, b| a.0.total_cmp(&b.0));
+    let nearest = wide.map(|(i, s)| (s.away(p) - s.half, i)).min_by(|a, b| a.0.total_cmp(&b.0));
     nearest.filter(|n| n.0 < BESIDE).map(|n| n.1)
 }
 

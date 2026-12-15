@@ -6,7 +6,7 @@
 
 use crate::generate::{self, WATER_LEVEL};
 use crate::hash::HashMap;
-use crate::noise::{fractal, fractal_over, hash, hash01, smoothstep};
+use crate::noise::{along, fractal, fractal_over, hash, hash01, mix, smoothstep};
 use crate::torus::{laps, wrap_cell};
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
@@ -117,8 +117,8 @@ impl Lake {
     fn smooth(&self, p: Vec2) -> f32 {
         let away = |part: &Part| {
             let [a, b] = part.ends;
-            let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
-            p.distance(a.lerp(b, along)) - (part.radii[0] + (part.radii[1] - part.radii[0]) * along)
+            let along = along([a, b], p);
+            p.distance(a.lerp(b, along)) - mix(part.radii, along)
         };
         self.parts.iter().map(away).fold(f32::INFINITY, f32::min)
     }

@@ -729,7 +729,7 @@ impl Renderer {
         near && self.far.is_settled() && self.cover.is_settled()
     }
 
-    fn upload(&mut self, vertices: &[Vertex]) -> Option<Faces> {
+    fn upload<V: bytemuck::NoUninit>(&mut self, vertices: &[V]) -> Option<Faces> {
         upload(&self.device, &mut self.indices, &mut self.index_faces, vertices)
     }
 

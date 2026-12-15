@@ -2,6 +2,7 @@
 
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, LazyLock};
+use taiga_sim::FLAT_SIDES;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::hash::HashMap;
 use taiga_sim::places::Places;
@@ -465,7 +466,7 @@ mod tests {
             });
             assert_eq!(roof.get(above_ground(7, 2, 7)).sky, 0.0, "under {block:?}");
             // In a doorway that's a block high, with the sky right outside.
-            for out in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+            for out in FLAT_SIDES {
                 let door = IVec3::new(7, 1, 7) + out * 3;
                 let light = light(|c| {
                     room(c, Block::Planks);
