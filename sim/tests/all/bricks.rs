@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::Point;
 use taiga_sim::climate::WINTER;
 use taiga_sim::{Block, Input, Item, Need, RECIPES, Sim};
 
@@ -12,7 +13,7 @@ fn room(wall: Block) -> (Sim, IVec3) {
     sim.collapses = false;
     sim.time = WINTER;
     let feet = sim.player.pos.floor().as_ivec3();
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     for (x, y, z) in (-4..=8).flat_map(|x| (-1..=14).flat_map(move |y| (-4..=8).map(move |z| (x, y, z)))) {
         let is_inside = |p: i32| (0..5).contains(&p);
         let is_room = (-1..=5).contains(&x) && (-1..=5).contains(&z) && y <= 3;

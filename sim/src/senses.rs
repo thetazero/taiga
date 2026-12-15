@@ -5,7 +5,7 @@ use crate::animals::{Animal, Kind, SEES_PREY, is_clear};
 use crate::chunk::SIZE;
 use crate::players::PlayerId;
 use crate::{Block, ChunkPos, Item, Sim, Someone, TICK, World};
-use glam::{Vec2, Vec3};
+use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 /// How far off predators smell prey that's in the open, in blocks, and how much less far for each block over it.

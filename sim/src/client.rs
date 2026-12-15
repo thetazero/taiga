@@ -11,7 +11,7 @@ use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
 use crate::{Action, Chest, Forced, Input, Inventory, Player, PlayerId, Sim, TICK, Waypoint};
-use glam::{IVec2, IVec3, Vec3};
+use glam::{IVec2, IVec3};
 use std::collections::VecDeque;
 use std::ops::Deref;
 
@@ -451,6 +451,7 @@ mod tests {
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
     use crate::{Block, ChunkPos, Item, Move, UNNAMED, climate, made};
+    use glam::Vec3;
     use std::sync::mpsc::{Receiver, Sender, channel};
 
     /// A server and a client with nothing between them, and one that's told everything in bytes.
@@ -1159,8 +1160,8 @@ mod tests {
         input: Input,
         paused: bool,
         /// Where they were in each frame, where the others were, and how many seconds a frame takes.
-        drawn: Vec<Vec3>,
-        others: Vec<Vec<Vec3>>,
+        drawn: Vec<Point>,
+        others: Vec<Vec<Point>>,
     }
 
     /// News as it gets to a client elsewhere, by what both sides know.
@@ -1175,7 +1176,7 @@ mod tests {
             (now + self.delay + self.uneven * f64::from(luck)).max(after)
         }
 
-        fn at(&self) -> Vec3 {
+        fn at(&self) -> Point {
             self.client.player.previous_pos.lerp(self.client.player.pos, self.client.between())
         }
     }
@@ -1276,11 +1277,12 @@ mod tests {
         }
 
         /// Where the server has someone.
-        fn pos(&self, id: u64) -> Vec3 {
+        fn pos(&self, id: u64) -> Point {
             self.server.sim.someone(PlayerId(id)).unwrap().player.pos
         }
 
-        fn put(&mut self, id: u64, pos: Vec3) {
+        fn put(&mut self, id: u64, pos: impl Into<Point>) {
+            let pos = pos.into();
             let sim = &mut self.server.sim;
             sim.as_player(PlayerId(id), |sim| {
                 sim.player.pos = sim.world.prepare(pos.x.floor() as i32, pos.z.floor() as i32) + Vec3::Y * 0.01;
@@ -1290,7 +1292,7 @@ mod tests {
     }
 
     /// The most that something moved from one frame to the next, along the ground.
-    fn fastest(places: &[Vec3]) -> f32 {
+    fn fastest(places: &[Point]) -> f32 {
         places.windows(2).map(|w| (w[1] - w[0]).with_y(0.0).length()).fold(0.0, f32::max)
     }
 
@@ -1555,7 +1557,7 @@ mod tests {
                 }
                 let top = (feet.y + cells[cells.len() - 1] + 1) as f32;
                 party.play(1.0 + 4.0 * delay.unwrap_or(0.0));
-                let sides = |pos: Vec3| (pos - from).with_y(0.0).length();
+                let sides = |pos: Point| (pos - from).with_y(0.0).length();
                 for at in [party.pos(id), party.all[who].client.player.pos] {
                     assert!((at.y - top).abs() < 0.01 && sides(at) < 0.01, "{delay:?} {cells:?}: {from} to {at}");
                 }
@@ -1609,7 +1611,7 @@ mod tests {
         party.play(4.0);
         for (id, by) in places {
             let friend = &party.all[id as usize].client;
-            let apart = (friend.player.pos - home - by).with_y(0.0).length();
+            let apart = (friend.player.pos - home.into() - by).with_y(0.0).length();
             assert!(apart < 20.0, "{id} is {apart} blocks from there");
             assert!(
                 friend.world.chunks.len() > 12 && friend.world.chunk(ChunkPos::containing(friend.player.pos)).is_some()

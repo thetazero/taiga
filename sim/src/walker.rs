@@ -12,7 +12,7 @@ use crate::noise::hash01;
 use crate::paths::{self, Route};
 use crate::player::GRAVITY;
 use crate::{Block, ChunkPos, Material, Sim, Sound, TICK, TICK_RATE, World};
-use glam::{IVec3, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.

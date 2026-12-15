@@ -735,6 +735,7 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Point;
     use crate::animals::Random;
     use crate::fish;
     use crate::generate::{self, WATER_LEVEL};
@@ -897,13 +898,13 @@ mod tests {
         let at = Vec2::new(ground.x as f32 + 0.5, ground.z as f32 + 0.5);
         assert!(fish::is_deep(&sim.world.land, ground.x, ground.z));
         assert_eq!(sim.world.level(ground.x, ground.z), ground.y);
-        assert!(sim.world.place_to_swim(at, &mut Random(1)).is_some());
+        assert!(sim.world.place_to_swim(at.into(), &mut Random(1)).is_some());
         for p in square(ground, 3) {
             (0..3).for_each(|y| sim.world.set(p - IVec3::Y * y, Block::Dirt));
         }
         sim.world.survey(usize::MAX);
         assert!(!sim.world.land.is_wet(ground.x, ground.z));
-        assert!(sim.world.place_to_swim(at, &mut Random(1)).is_none());
+        assert!(sim.world.place_to_swim(at.into(), &mut Random(1)).is_none());
     }
 
     #[test]
@@ -913,7 +914,7 @@ mod tests {
         for p in square(ground, 4) {
             (-12..=8).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
         }
-        let y = |sim: &Sim| sim.world.place_to_stand(ground.as_vec3() + 0.5).map(|p| p.y as i32);
+        let y = |sim: &Sim| sim.world.place_to_stand(Point::from(ground.as_vec3() + 0.5)).map(|p| p.y as i32);
         assert_eq!(y(&sim), Some(ground.y - 12));
         // A hill.
         for p in square(ground, 4) {

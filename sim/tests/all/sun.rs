@@ -2,7 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::Flat;
+use taiga_sim::Point;
 use taiga_sim::{Block, Crop, DAY, Input, Sim, Sown, Weather};
 
 /// When the sunniest day begins of a few after some day.
@@ -37,7 +37,7 @@ fn room(roof: Block) -> (Sim, IVec3, f64) {
         };
         sim.world.set(feet + IVec3::new(x, y, z), block);
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     (sim, feet, day)
 }
 
@@ -84,7 +84,7 @@ fn it_feels_warmer_in_the_sun_than_in_the_shade_or_at_night() {
     let (mut sim, feet, day) = room(Block::Glass);
     let mut feels = |hour: f64, at: IVec3| {
         sim.time = day + hour / 24.0 * DAY;
-        sim.player.pos = (feet + at).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        sim.player.pos = Point::from((feet + at).as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         (0..60).for_each(|_| sim.tick(&Input::default()));
         sim.heat.here.radiation
     };

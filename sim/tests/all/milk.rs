@@ -2,6 +2,7 @@
 
 use crate::common::{self, load};
 use glam::{IVec3, Vec3};
+use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Sim, Vessel};
@@ -23,11 +24,11 @@ fn with_deer() -> (Sim, IVec3) {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
         }
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim.player.yaw, sim.player.pitch) = (0.0, -0.35);
-    let mut mother = Animal::at(Kind::Deer, sim.player.pos - Vec3::Z * 2.0);
+    let mut mother = Animal::at(Kind::Deer, sim.player.pos - Point::from(Vec3::Z * 2.0));
     (mother.food, mother.life) = (0.9, Life { id: 900_000, tame: true, ..Life::default() });
-    let mut fawn = Animal::at(Kind::Deer, sim.player.pos - Vec3::Z * 5.0);
+    let mut fawn = Animal::at(Kind::Deer, sim.player.pos - Point::from(Vec3::Z * 5.0));
     (fawn.food, fawn.life) = (0.9, Life { age: 1.0, mother: 900_000, tame: true, ..Life::default() });
     sim.animals.all = vec![mother, fawn];
     (sim, feet)

@@ -11,7 +11,7 @@ use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::senses::Creature;
 use crate::{DAY, Sim, Sound, TICK, World};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};

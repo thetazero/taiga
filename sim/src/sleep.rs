@@ -148,7 +148,7 @@ impl Sim {
                 n => 2 * n,
             }
         });
-        Some(around.into_iter().find_map(|p| self.standing_room(p)).unwrap_or(top.into()))
+        Some(around.into_iter().find_map(|p| self.standing_room(p)).map_or(top, Point::from))
     }
 
     /// Where the player's feet would be if they stood in a cell, if they can.

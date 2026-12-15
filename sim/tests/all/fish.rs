@@ -1,5 +1,6 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
+use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
@@ -18,7 +19,7 @@ pub fn lake(time: f64) -> (Sim, IVec3) {
     sim.world.prepare(x, z);
     let feet = IVec3::new(x, WATER_LEVEL + 1, z);
     sim.world.set(feet - IVec3::Y, Block::Stone);
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     while !sim.world.is_settled() {
         sim.tick(&Input::default());
     }
@@ -145,7 +146,7 @@ fn leaping(frozen: bool) -> (f32, Sim) {
     if !frozen {
         sim.world.set(feet - IVec3::Y, Block::Water);
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(-15.5, 3.001, -15.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(-15.5, 3.001, -15.5));
     for i in 0..6 {
         add_kind(&mut sim, Kind::Salmon, feet, [i as f32 - 3.0, -3.0, 8.0]);
     }
@@ -244,7 +245,7 @@ fn spears_sink_and_stand_in_the_bottom() {
         let at = spear.pos;
         assert!(!spear.flying && sim.world.is_in_water(at), "{pitch} {depth:?}");
         assert!(
-            sim.world.at((at - Vec3::Y * 0.1).floor().as_ivec3()).is_some_and(Block::is_solid),
+            sim.world.at((at - Point::from(Vec3::Y * 0.1)).floor().as_ivec3()).is_some_and(Block::is_solid),
             "{pitch} {depth:?}"
         );
         assert!(spear.points.is_some_and(|way| way.y < -0.7), "{pitch} {depth:?} {:?}", spear.points);

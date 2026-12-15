@@ -14,7 +14,6 @@
 //! than `==`. What's to be random but always the same in a place uses `place_hash` and `noise_over`.
 
 use crate::ChunkPos;
-use crate::Point;
 use glam::{IVec2, IVec3};
 
 /// How far it is around the world, along x and z, in blocks.
@@ -71,7 +70,8 @@ mod tests {
     use super::*;
     use crate::chunk::SIZE;
     use crate::generate::{self, TREE_CELL};
-    use crate::{Block, Input, Land, Waypoint, Weather, caves, made, rivers};
+    use crate::{Block, Chest, Input, Item, Land, Point, Sim, Weather, caves, made, rivers};
+    use glam::Vec3;
     use std::sync::Arc;
 
     const HALF: i32 = AROUND / 2;
@@ -166,98 +166,97 @@ mod tests {
         }
     }
 
-    /// With all kinds of things in it.
-    fn lived_in() -> Sim {
+    /// With a house, and a chest with something in it.
+    fn lived_in() -> (Sim, IVec3) {
         let mut sim = made::sim(1, 2);
-        (0..200).for_each(|_| sim.tick(&Input::default()));
-        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(4, 0, 2);
-        sim.world.set(p, Block::Planks);
-        sim.world.set(p + IVec3::X, Block::Campfire);
-        sim.fires.insert(p + IVec3::X, 300.0);
-        sim.bed = Some(p);
-        sim.waypoints.push(Waypoint::new(IVec2::new(p.x, p.z)));
-        sim.deaths.push(IVec2::new(p.x, p.z));
-        sim.sleds.push(crate::Sled::at(p.as_vec3(), 0.0));
-        sim.walkers.push(crate::Walker { formed: 1.0, ..crate::Walker::at(p.as_vec3()) });
-        sim.world.courses.alter(IVec2::new(p.x, p.z), sim.time);
-        sim
+        let home = sim.player.pos.floor().as_ivec3() + IVec3::new(4, 0, 2);
+        sim.world.set(home, Block::Planks);
+        sim.world.set(home + IVec3::X, Block::of_fire(3000.0));
+        sim.fires.insert(home + IVec3::X, 3000.0);
+        sim.world.set(home + IVec3::Z, Block::Chest);
+        sim.chests.insert(home + IVec3::Z, filled());
+        sim.sleds.push(crate::Sled::at(home.as_vec3() + Vec3::new(0.5, 0.0, 3.5), 0.0));
+        (sim, home)
     }
 
-    /// A save, in no order.
-    fn lines(sim: &Sim) -> Vec<String> {
-        let mut save = sim.save();
-        // What isn't anywhere.
-        (save.state.pos, save.state.bed) = (Vec3::ZERO, None);
-        save.lines()
+    fn filled() -> Chest {
+        let mut chest = Chest::default();
+        chest.items.add(Item::Block(Block::Planks), 7);
+        chest
+    }
+
+    /// Wherever someone is who comes to a house, also after loading it.
+    fn assert_is_home(sim: &Sim, home: IVec3) {
+        let by = (sim.player.pos - Point::from(home.as_vec3())).length();
+        assert!(by < 20.0, "{by} away");
+        // As it's seen from where they are.
+        let home = near(home, sim.player.pos.floor().as_ivec3());
+        assert_eq!(
+            [0, 1].map(|x| sim.world.at(home + IVec3::X * x)),
+            [Some(Block::Planks), Some(Block::of_fire(3000.0))]
+        );
+        assert!(sim.fires.contains_key(&(home + IVec3::X)), "{:?}", sim.fires);
+        assert_eq!(sim.world.at(home + IVec3::Z), Some(Block::Chest));
+        assert_eq!(sim.chests.get(&(home + IVec3::Z)).map(|c| &c.items), Some(&filled().items));
+        assert!(sim.sleds[0].pos.distance(sim.player.pos) < 20.0);
+        assert_eq!((sim.chests.len(), sim.fires.len(), sim.sleds.len()), (1, 1, 1));
     }
 
     #[test]
-    fn everything_comes_along_around_the_world() {
-        let mut sim = lived_in();
-        // Only what stays when the player is gone.
-        sim.world.unload_far(&[ChunkPos::containing(Vec3::splat(1e5))]);
-        let kinds = |sim: &Sim| {
-            let mut kinds: Vec<_> = lines(sim).iter().map(|l| l.split(' ').next().unwrap_or("").to_string()).collect();
-            kinds.dedup();
-            kinds
-        };
-        for kind in ["areas", "roamers", "chunk", "fires", "waypoints", "deaths", "sleds", "walkers", "altered"] {
-            assert!(kinds(&sim).contains(&kind.to_string()), "{kind}");
-        }
-        let before = lines(&sim);
+    fn everything_is_where_it_was_all_the_way_around_the_world() {
+        let (mut sim, home) = lived_in();
         let start = sim.player.pos;
-        for by in [Vec3::X * AROUND as f32, Vec3::NEG_Z * AROUND as f32] {
-            let moved = |sim: &mut Sim, by: Vec3| {
-                sim.player.pos += by;
-                sim.turn_to(Window::around(sim.player.pos));
-            };
-            moved(&mut sim, by);
-            let p = sim.player.pos;
-            for pos in sim.world.changed.keys() {
-                assert!(pos.distance_squared(ChunkPos::containing(p)) < 100);
-            }
-            assert!(sim.world.changes().all(|(q, _)| q.as_vec3().distance(p) < 1500.0));
-            assert!(sim.animals.ecology.roamers.iter().all(|r| r.pos.distance(Vec2::new(p.x, p.z)) < 2000.0));
-            assert!(sim.bed.is_some_and(|b| b.as_vec3().distance(p) < 50.0));
-            assert!(sim.sleds[0].pos.distance(p) < 50.0 && sim.fires.keys().all(|f| f.as_vec3().distance(p) < 50.0));
-            let far: Vec<_> = lines(&sim).into_iter().filter(|l| before.contains(l)).collect();
-            for kind in ["areas", "waypoints", "deaths", "sleds", "walkers", "fires", "altered", "burrows"] {
-                assert!(!far.iter().any(|l| l.split(' ').next() == Some(kind)), "{kind} stayed: {far:?}");
-            }
-            moved(&mut sim, -by);
+        for by in [IVec3::X, IVec3::NEG_Z, IVec3::new(-2, 0, 1)].map(|by| (by * AROUND).as_vec3()) {
+            // Land isn't loaded anew either: it's still there.
+            let loaded = sim.world.chunks.len();
+            (sim.player.pos, sim.player.previous_pos) = (start + by, start + by);
+            assert_is_home(&sim, home);
+            (0..20).for_each(|_| sim.tick(&Input::default()));
+            assert_is_home(&sim, home);
+            assert_eq!(sim.world.chunks.len(), loaded);
+            assert!(sim.player.pos.distance(start) < 1.0 && sim.player.pos.x == start.x + by.x);
+            // After loading it, they're in the middle of the world, as is anyone else who's there.
+            let loaded = made::load(&sim.save(), 2).expect("it can be loaded");
+            assert!(loaded.player.pos.abs().max_element() <= HALF as f32);
+            assert_is_home(&loaded, home);
         }
-        assert_eq!(sim.player.pos, start);
-        // And nothing is lost on the way. Where animals are is rounded.
-        assert_eq!(before.len(), lines(&sim).len());
-        let same = |l: &&String| !["roamers", "animals", "nests"].iter().any(|kind| l.starts_with(kind));
-        assert!(before.iter().filter(same).eq(lines(&sim).iter().filter(same)));
     }
 
     #[test]
-    fn a_house_is_still_there_after_walking_around_the_world() {
+    fn a_house_is_still_there_after_going_around_the_world() {
         let mut sim = Sim::on_land(Arc::new(Land::new(1)), 1);
         (sim.animals.spawning, sim.flows, sim.collapses) = (false, false, false);
-        let home = IVec3::new(8 - HALF, 200, 8);
-        sim.world.set(home, Block::Planks);
-        // Westward: in steps, as if they ran.
-        let mut seen = false;
-        for x in (-HALF - 400..=HALF + 400).rev().step_by(1000) {
-            sim.player.pos = Vec3::new(x as f32, 220.0, 8.0);
-            sim.turn();
+        // Right by where coordinates wrap.
+        let home = IVec3::new(-HALF, 200, 8);
+        for x in [-1, 0] {
+            sim.world.set(home + IVec3::X * x, Block::Chest);
+            sim.chests.insert(home + IVec3::X * x, filled());
         }
-        for by in [0, -AROUND, AROUND] {
-            let at = home + IVec3::X * by;
-            if sim.player.pos.distance(at.as_vec3()) < 2000.0 {
-                sim.world.prepare(at.x, at.z);
-                seen = sim.world.at(at) == Some(Block::Planks);
-            }
+        let there = |sim: &mut Sim, x: i32| {
+            sim.player.pos = Vec3::new(x as f32, 220.0, 8.0).into();
+            sim.tick(&Input::default());
+        };
+        let is_there = |sim: &mut Sim| {
+            let here = near(home, sim.player.pos.floor().as_ivec3());
+            sim.world.prepare(here.x, here.z);
+            sim.world.prepare(here.x - 1, here.z);
+            let is_there = |p: IVec3| {
+                sim.world.at(p) == Some(Block::Chest) && sim.chests.get(&p).is_some_and(|c| c.items == filled().items)
+            };
+            is_there(here) && is_there(here - IVec3::X) && sim.chests.len() == 2
+        };
+        // Westward, as if they ran, and on past it.
+        for x in (-HALF - AROUND - 40..=-HALF + 40).rev().step_by(1000) {
+            there(&mut sim, x);
         }
-        assert!(seen);
-        // It's the same after loading, in the middle of the world.
-        let loaded = Sim::load(&sim.save(), 1).expect("it can be loaded");
-        assert!(loaded.player.pos.x.abs() <= HALF as f32);
-        let near = |(p, b): (IVec3, Block)| b == Block::Planks && p.as_vec3().distance(loaded.player.pos) < 2000.0;
-        assert!(loaded.world.changes().any(near));
+        there(&mut sim, home.x - AROUND + 5);
+        assert!(is_there(&mut sim));
+        // Saving and loading far from it makes no difference.
+        there(&mut sim, -2 * AROUND);
+        let mut sim = Sim::load(&sim.save(), 1).expect("it can be loaded");
+        assert!(sim.player.pos.x.abs() < 100.0);
+        there(&mut sim, HALF - 5);
+        assert!(is_there(&mut sim));
     }
 
     #[test]

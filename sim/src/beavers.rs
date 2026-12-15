@@ -6,7 +6,7 @@ use crate::animals::{Animal, Kind, Random};
 use crate::fish;
 use crate::paths::{self, Aim};
 use crate::{Block, Land, Sim, TICK, World};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 
 /// How far their feet are above the bottom of the topmost block of water while they swim: their back is out of it.
@@ -223,7 +223,7 @@ mod tests {
             sim.ticks += 1;
             beaver.step(&sim.world, way * 1.5, true);
             sim.push_through_snow(&mut beaver);
-            (beaver.pos - surface.as_vec3() - 0.5).dot(way) > 4.0
+            (beaver.pos - surface.as_vec3().into() - 0.5).dot(way) > 4.0
         })?;
         let is_packed = |p: IVec3| sim.world.snow_at(p).is_some_and(|s| s.1);
         let trail = columns().filter(|c| (1..=6).any(|y| is_packed(surface + *c + IVec3::Y * y))).count();

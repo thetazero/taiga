@@ -495,7 +495,7 @@ mod tests {
         sim.world.forage.shares.clear();
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(standing(&sim.world), all);
-        assert!(sim.world.forage.stripped.values().all(HashSet::is_empty));
+        assert!(sim.world.forage.stripped.values().all(PlaceSet::is_empty));
         assert!(sim.world.changes().next().is_none(), "there's nothing to save");
     }
 

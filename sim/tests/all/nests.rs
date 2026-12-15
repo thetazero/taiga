@@ -1,5 +1,7 @@
 use crate::common::{self, load};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::Flat;
+use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::ecology::Ecology;
 use taiga_sim::nests::{CLUTCH, FLEDGES, HATCHES, Nest};
@@ -18,8 +20,8 @@ fn wait(sim: &mut Sim, seconds: u32) {
     }
 }
 
-fn nest(kind: Kind, pos: Vec2, eggs: usize, time: f64) -> Nest {
-    let mut nest = Nest::new(kind, MOTHER.id, pos);
+fn nest(kind: Kind, pos: impl Into<Flat>, eggs: usize, time: f64) -> Nest {
+    let mut nest = Nest::new(kind, MOTHER.id, pos.into());
     nest.eggs = vec![time; eggs];
     nest
 }
@@ -49,7 +51,7 @@ fn at_nest(kind: Kind, eggs: usize) -> (Sim, IVec3) {
 /// The player stands by a nest on the ground and looks at it.
 fn look_at(sim: &mut Sim, p: IVec3) {
     let at = p.as_vec3() + Vec3::new(0.5, 0.1, 0.5);
-    sim.player.pos = at + Vec3::new(0.0, 0.4, 1.0);
+    sim.player.pos = Point::from(at + Vec3::new(0.0, 0.4, 1.0));
     sim.player.previous_pos = sim.player.pos;
     let to = (at - sim.player.eye(1.0)).normalize();
     (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
@@ -138,7 +140,7 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
             break;
         }
     }
-    let in_nest = |p2: &Vec3| p2.distance(p.as_vec3() + Vec3::new(0.5, 0.1, 0.5)) < 0.5;
+    let in_nest = |p2: &Point| p2.distance(p.as_vec3() + Vec3::new(0.5, 0.1, 0.5)) < 0.5;
     assert_eq!(hers(&sim).iter().filter(|p| in_nest(p)).count(), 2, "{:?}", hers(&sim));
     // She may have laid another since.
     let time = sim.time;

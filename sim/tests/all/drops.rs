@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::Point;
 use taiga_sim::{Block, Cure, DAY, Input, Item, Meat, SLOTS, Sim};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
@@ -19,7 +20,7 @@ fn flat() -> (Sim, IVec3) {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
         }
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
     run(&mut sim, 10, Input::default());
     (sim, feet)
 }
@@ -50,7 +51,7 @@ fn what_is_broken_falls_and_is_picked_up() {
     assert_eq!((sim.drops.len(), sim.inventory.count(PLANKS)), (1, 0));
     let drop = &sim.drops[0];
     assert!((drop.pos.y - feet.y as f32).abs() < 0.01, "on the ground: {}", drop.pos);
-    assert!((drop.pos - p.as_vec3() - 0.5).with_y(0.0).length() < 1.0);
+    assert!((drop.pos - p.as_vec3().into() - 0.5).with_y(0.0).length() < 1.0);
     run(&mut sim, 30, Input { walk: Vec2::Y, ..Default::default() });
     assert_eq!((sim.drops.len(), sim.inventory.count(PLANKS)), (0, 1));
 }

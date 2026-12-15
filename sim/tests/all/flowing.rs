@@ -135,10 +135,10 @@ fn rivers_carry_things() {
     // Where it's deep, in the middle.
     let from = Vec3::new(river_x(-56) as f32 + 0.5, 52.2, -55.5);
     assert!(at(&sim, from.floor().as_ivec3()).is_water());
-    (sim.player.pos, sim.player.velocity) = (from, Vec3::ZERO);
+    (sim.player.pos, sim.player.velocity) = (from.into(), Vec3::ZERO);
     sim.inventory.add(Item::Stick, 1);
     sim.throw(true);
-    sim.drops[0].pos = from;
+    sim.drops[0].pos = from.into();
     run(&mut sim, 5.0);
     assert!(sim.player.pos.z < from.z - 0.7, "{}", sim.player.pos);
     let drop = sim.drops.first().map_or(sim.player.pos, |d| d.pos);
@@ -151,7 +151,7 @@ fn rivers_carry_fishing_floats_on_their_surface() {
     let from = Vec3::new(river_x(-56) as f32 + 0.5, 52.2, -55.5);
     sim.inventory.add(Item::FishingRod, 1);
     sim.tick(&Input { use_held: true, ..Default::default() });
-    sim.line.as_mut().expect("it's cast").pos = from;
+    sim.line.as_mut().expect("it's cast").pos = from.into();
     run(&mut sim, 5.0);
     let float = sim.line.as_ref().expect("it's still out").pos;
     assert!(float.z < from.z - 0.7, "{float}");
@@ -164,7 +164,7 @@ fn floats_stay_at_the_end_of_the_line() {
     let mut sim = by_river(1.5);
     sim.inventory.add(Item::FishingRod, 1);
     sim.tick(&Input { use_held: true, ..Default::default() });
-    sim.line.as_mut().expect("it's cast").pos = Vec3::new(river_x(-70) as f32 + 0.5, 53.0, -69.5);
+    sim.line.as_mut().expect("it's cast").pos = Vec3::new(river_x(-70) as f32 + 0.5, 53.0, -69.5).into();
     run(&mut sim, 40.0);
     let line = sim.line.as_ref().expect("it's still out");
     let far = line.pos.distance(sim.player.pos);
@@ -210,7 +210,7 @@ fn boats_are_held_by_whoever_drags_them() {
     sim.boats[0].dragged = Some((UNNAMED, Dragged::ByStern));
     for _ in 0..60 * 20 {
         sim.vitals.warmth = 100.0;
-        (sim.player.pos, sim.player.velocity) = (Vec3::new(river_x(-61) as f32 + 0.5, 55.0, -58.5), Vec3::ZERO);
+        (sim.player.pos, sim.player.velocity) = (Vec3::new(river_x(-61) as f32 + 0.5, 55.0, -58.5).into(), Vec3::ZERO);
         sim.tick(&Input::default());
     }
     let boat = &sim.boats[0];

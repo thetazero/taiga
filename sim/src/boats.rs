@@ -1415,7 +1415,7 @@ impl Sim {
     fn spot_by_player(&self, i: usize) -> Option<IVec3> {
         let middle = self.player.pos.floor().as_ivec3();
         let around = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
-        let far = |p: &IVec3| self.player.pos.distance((p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+        let far = |p: &IVec3| self.player.pos.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         let spots = around.map(|d| middle + d).filter(|p| self.takes_crate(*p) && !self.boats[i].overlaps(*p));
         spots.filter(|p| far(p) < LOADS_FROM).min_by(|a, b| far(a).total_cmp(&far(b)))
     }

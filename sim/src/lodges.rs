@@ -21,7 +21,7 @@ use crate::places::same;
 use crate::players::Crowd;
 use crate::senses::Creature;
 use crate::{Block, ChunkPos, DAY, Item, Land, Sim, Sound, TICK, World, fish};
-use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::LazyLock;
@@ -1004,6 +1004,7 @@ impl Kind {
 mod tests {
     use super::*;
     use crate::made;
+    use glam::Vec2;
 
     #[test]
     fn beavers_live_where_there_is_water_now() {
@@ -1011,7 +1012,7 @@ mod tests {
         let land = sim.world.land.clone();
         let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
         let mut lodges = Lodges::default();
-        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake, false)], &Vec2::ZERO.into());
+        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake.into(), false)], &Vec2::ZERO.into());
         let pos = lodges.all[0].xz();
         assert!(lodges.home(pos).is_some());
 

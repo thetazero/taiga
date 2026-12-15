@@ -11,7 +11,7 @@ use crate::noise::{hash01, place_hash01};
 use crate::player::GRAVITY;
 use crate::rivers::{self, Stretch};
 use crate::{Block, DAY, Land, Sim, World, lakes};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3};
 
 /// From which day of the year to which they run. Rivers begin to freeze at the end of that.
 const RUN: (f64, f64) = (6.3, 8.7);
@@ -273,9 +273,9 @@ mod tests {
                 e.advance(&Vec2::new(x as f32, z as f32).into(), time, &Crowd::default());
                 let is_up = |p: Vec2| generate::level(seed, p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL;
                 let salmon = e.roamers.iter().filter(|r| r.kind == Kind::Salmon);
-                let up: Vec<_> = salmon.map(|r| r.pos).filter(|&p| is_up(p)).collect();
+                let up: Vec<_> = salmon.map(|r| r.pos).filter(|&p| is_up(p.raw())).collect();
                 // Those where there are the most.
-                let near = |p: &Vec2| up.iter().filter(|o| o.distance(*p) < 60.0).count();
+                let near = |p: &Flat| up.iter().filter(|o| o.distance(*p) < 60.0).count();
                 (up.len(), up.iter().map(near).max().unwrap_or(0))
             };
             assert_eq!(in_rivers(0.0).0, 0);

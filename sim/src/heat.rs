@@ -1331,7 +1331,7 @@ mod tests {
         let mut world = made::world(1, 2);
         let fire = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
         cells(-5, 6).for_each(|c| world.set(fire + c, Block::Air));
-        let flames = vec![Flame { at: fire.as_vec3() + 0.5, radiates: 100.0 }];
+        let flames = vec![Flame { at: Point::from(fire.as_vec3() + 0.5), radiates: 100.0 }];
         (world, fire, Heat { flames, ..Heat::default() })
     }
 

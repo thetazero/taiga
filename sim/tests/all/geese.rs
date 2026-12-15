@@ -1,5 +1,7 @@
 use crate::common;
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::Flat;
+use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::nests::Nest;
 use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Player, Sim, Sound};
@@ -9,7 +11,7 @@ const NOON: f64 = 0.5 * DAY;
 const SHORE: f32 = 34.0;
 
 /// A big pond, with the player on its shore. Returns its middle, on the water.
-fn pond() -> (Sim, Vec3) {
+fn pond() -> (Sim, Point) {
     let mut sim = common::new(5);
     sim.animals.spawning = false;
     sim.collapses = false;
@@ -29,11 +31,11 @@ fn pond() -> (Sim, Vec3) {
     sim.player = Player::at(middle - Vec3::X * SHORE);
     sim.time = NOON;
     tick(&mut sim, 30);
-    (sim, middle)
+    (sim, middle.into())
 }
 
-fn add(sim: &mut Sim, at: Vec2) {
-    let pos = sim.world.place_to_float(at).expect("there's open water");
+fn add(sim: &mut Sim, at: Flat) {
+    let pos = sim.world.place_to_float(at.into()).expect("there's open water");
     sim.animals.all.push(Animal::at(Kind::Goose, pos));
 }
 
@@ -78,7 +80,7 @@ fn geese_fly_from_the_player_to_other_water() {
     let start = sim.animals.all[0].pos;
     sim.player.pos = start + Vec3::X * 2.0;
     tick(&mut sim, 1);
-    sim.player = Player::at(middle - Vec3::X * SHORE);
+    sim.player = Player::at(middle - Point::from(Vec3::X * SHORE));
     let landed = (0..12 * 60).any(|_| {
         tick(&mut sim, 1);
         let goose = &sim.animals.all[0];
@@ -103,7 +105,7 @@ fn geese_flee_from_what_jays_warn_of() {
 #[test]
 fn geese_nest_ashore() {
     let (mut sim, middle) = pond();
-    sim.animals.ecology.nests = vec![Nest::new(Kind::Goose, 900_000, middle.xz() + Vec2::X * 20.0)];
+    sim.animals.ecology.nests = vec![Nest::new(Kind::Goose, 900_000, Flat::from(middle.xz() + Vec2::X * 20.0))];
     tick(&mut sim, 600);
     let place = sim.animals.ecology.nests[0].place.expect("there's a place for it");
     assert!(sim.world.at(place).is_some_and(Block::is_nest));
@@ -148,7 +150,7 @@ fn geese_fly_south_in_autumn() {
 #[test]
 fn geese_come_back_to_land_on_water() {
     let (mut sim, goal) = pond();
-    sim.add_flock(goal + Vec3::new(20.0, 45.0, 180.0), 6, false, Some(goal));
+    sim.add_flock(Point::from(goal + Vec3::new(20.0, 45.0, 180.0)), 6, false, Some(goal.into()));
     // They're not lost if it's saved meanwhile.
     let save = sim.save();
     assert_eq!(save.state.roamers.iter().filter(|r| r.kind == "goose").count(), 6);

@@ -1,5 +1,6 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::{Animal, Block, DAY, Input, Item, RECIPES, Sim, Weather};
@@ -29,7 +30,7 @@ fn cabin(hour: f32) -> (Sim, IVec3) {
         let inside = (0..4).contains(&x) && (0..2).contains(&y) && (0..4).contains(&z);
         sim.world.set(feet + IVec3::new(x, y, z), if inside { Block::Air } else { Block::Planks });
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     sim.tick(&Input::default());
     (sim, feet)
 }
@@ -289,7 +290,7 @@ fn the_last_bed_used_is_yours() {
     let other = corner + IVec3::new(3, 0, 1);
     sim.world.set(other, Block::BedSouth);
     sim.world.set(other + IVec3::Z, Block::BedHeadSouth);
-    sim.player.pos = corner.as_vec3() + Vec3::new(3.5, 0.001, 0.5);
+    sim.player.pos = Point::from(corner.as_vec3() + Vec3::new(3.5, 0.001, 0.5));
     lie_down(&mut sim);
     die(&mut sim);
     let x = sim.player.pos.x - corner.x as f32;

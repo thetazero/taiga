@@ -6,7 +6,6 @@ use crate::Point;
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::ecology::Roamer;
 use crate::{DAY, Sim, TICK, TICK_RATE};
-use glam::Vec3;
 
 /// By how many degrees it has to be too cold to kill a healthy animal in a day.
 const FREEZES: f32 = 15.0;
@@ -74,12 +73,13 @@ mod tests {
     use super::*;
     use crate::young::Life;
     use glam::Vec2;
+    use glam::Vec3;
 
     /// How healthy one is after a day far from players.
     fn after_a_day(kind: Kind, outdoors: f32, snow: f32, in_lodge: bool, hibernating: bool) -> f32 {
         let health = kind.health();
         let (pos, life) = (Vec2::ZERO, Life::default());
-        let mut r = Roamer { kind, pos, food: 0.8, health, hibernating, life, near: None, carries: None };
+        let mut r = Roamer { kind, pos: pos.into(), food: 0.8, health, hibernating, life, near: None, carries: None };
         r.chill(outdoors, snow, in_lodge, 1.0);
         r.health / kind.health()
     }

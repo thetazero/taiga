@@ -1,6 +1,5 @@
 //! What the player does with their hands: dig, till, pick, place, eat, grind grain, pump bellows and tend fires.
 
-use crate::Point;
 use crate::block::Stairs;
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;

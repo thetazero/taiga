@@ -8,7 +8,7 @@ use crate::noise::hash01;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
 use crate::{Animal, DAY, Sim};
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How many days a year has.

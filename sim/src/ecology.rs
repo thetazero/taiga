@@ -22,7 +22,7 @@ use crate::torus::wrap_cell;
 use crate::young::Life;
 use crate::{Block, DAY, Land, Weather};
 use crate::{Flat, Point};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -1417,7 +1417,7 @@ mod tests {
                 let health = kind.health();
                 e.roamers = vec![Roamer {
                     kind,
-                    pos: Vec2::ZERO,
+                    pos: Vec2::ZERO.into(),
                     food,
                     health,
                     hibernating: false,
@@ -1458,7 +1458,7 @@ mod tests {
                     carries: None,
                 };
                 let mut e = Ecology::on(made::land(1));
-                e.roamers = (0..20).map(|i| goose(Vec2::splat(1000.0 + i as f32 * 100.0))).collect();
+                e.roamers = (0..20).map(|i| goose(Vec2::splat(1000.0 + i as f32 * 100.0).into())).collect();
                 e.migrate(&Vec2::ZERO.into(), f64::from(year) * YEAR + day * DAY);
                 e.roamers.len()
             };
@@ -1486,7 +1486,7 @@ mod tests {
 
     #[test]
     fn songbirds_live_among_their_own_trees() {
-        let mut area = Area::new(&made::land(1), (0, 0));
+        let mut area = Area::new(&made::land(1), AreaPos::new(0, 0));
         let mut lives = |crown: Block| {
             area.leaves = CROWNS.map(|b| if b == crown { FULL } else { 0.0 });
             Kind::SONGBIRDS.map(|kind| area.would_suit(kind) > 0.5)
@@ -1503,8 +1503,16 @@ mod tests {
             let life = Life { age: 0.0, ..Life::default() };
             let (pos, health) = (Vec2::ZERO, life.health(kind));
             let mut e = Ecology::on(made::land(1));
-            e.roamers =
-                vec![Roamer { kind, pos, food: 1.0, health, hibernating: false, life, near: None, carries: None }];
+            e.roamers = vec![Roamer {
+                kind,
+                pos: pos.into(),
+                food: 1.0,
+                health,
+                hibernating: false,
+                life,
+                near: None,
+                carries: None,
+            }];
             let mut age = |days: f32| {
                 (0..(days / DAYS) as u32).for_each(|_| e.grow());
                 e.roamers[0].clone()
@@ -1567,7 +1575,7 @@ mod tests {
         e.advance(&Vec2::ZERO.into(), 0.0, &Crowd::default());
         let wolf = Roamer {
             kind: Kind::Wolf,
-            pos: Vec2::ZERO,
+            pos: Vec2::ZERO.into(),
             food: 0.4,
             health: 50.0,
             hibernating: false,
@@ -1577,9 +1585,9 @@ mod tests {
         };
         e.roamers = (0..8)
             .map(|i| Vec2::from_angle(i as f32) * 250.0)
-            .filter(|&p| lives_at(&e.land, Kind::Wolf, p))
+            .filter(|&p| lives_at(&e.land, Kind::Wolf, p.into()))
             .take(1)
-            .map(|pos| Roamer { pos, ..wolf.clone() })
+            .map(|pos| Roamer { pos: pos.into(), ..wolf.clone() })
             .collect();
         let from = e.roamers[0].pos;
         e.open = false;
@@ -1590,10 +1598,10 @@ mod tests {
     /// A bear, far from the player.
     fn bear(e: &mut Ecology, food: f32) {
         let places = (0..8).map(|i| Vec2::from_angle(i as f32) * 250.0);
-        let pos = places.into_iter().find(|&p| lives_at(&e.land, Kind::Bear, p)).unwrap();
+        let pos = places.into_iter().find(|&p| lives_at(&e.land, Kind::Bear, p.into())).unwrap();
         e.roamers = vec![Roamer {
             kind: Kind::Bear,
-            pos,
+            pos: pos.into(),
             food,
             health: 120.0,
             hibernating: false,
@@ -1659,7 +1667,7 @@ mod tests {
                 let pos = Vec2::splat(made::LAKES as f32 / 2.0);
                 let pike = Roamer {
                     kind: Kind::Pike,
-                    pos,
+                    pos: pos.into(),
                     food: 0.3,
                     health: Kind::Pike.health(),
                     hibernating: false,
@@ -1695,7 +1703,7 @@ mod tests {
     fn fish_numbers(seed: u32) -> Vec<String> {
         let land = Ecology::new(seed).land;
         let mut places = (0..100).flat_map(|r| (0..16).map(move |i| Vec2::from_angle(i as f32) * r as f32 * 100.0));
-        let Some(lake) = places.find(|&p| lives_at(&land, Kind::Salmon, p)) else { return Vec::new() };
+        let Some(lake) = places.find(|&p| lives_at(&land, Kind::Salmon, p.into())) else { return Vec::new() };
         let mut e = Ecology::new(seed);
         // Nothing comes from elsewhere.
         e.open = false;
@@ -1719,8 +1727,8 @@ mod tests {
             let start = day * DAY;
             e.advance(&river.into(), start, &Crowd::default());
             bear(&mut e, food);
-            e.roamers[0].pos = river + Vec2::X * 130.0;
-            let salmon = Roamer { kind: Kind::Salmon, pos: river, food: 0.9, ..e.roamers[0].clone() };
+            e.roamers[0].pos = Flat::from(river + Vec2::X * 130.0);
+            let salmon = Roamer { kind: Kind::Salmon, pos: river.into(), food: 0.9, ..e.roamers[0].clone() };
             e.roamers.extend(vec![salmon; 60]);
             let mut closest = f32::MAX;
             for step in 1..=64 {

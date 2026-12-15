@@ -1,6 +1,5 @@
 //! Bellows: while they're pumped, the fires next to them burn faster, and give off that much more heat.
 
-use crate::Point;
 use crate::heat::SIDES;
 use crate::places::Places;
 use crate::{Block, Sim, Sound, TICK};

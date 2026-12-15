@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::Point;
 use taiga_sim::food::CRATE_HOLDS;
 use taiga_sim::{Block, Input, Item, LIT_TORCH, Sim, TORCH};
 
@@ -18,7 +19,7 @@ fn by_crate() -> (Sim, IVec3) {
         sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
     }
     sim.world.set(feet + CRATE, Block::Crate);
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     let to: Vec3 = ((feet + CRATE).as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
     (sim, feet + CRATE)

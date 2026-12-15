@@ -4,7 +4,8 @@
 use crate::torus::AROUND;
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
-use std::ops::{Add, AddAssign, Deref, DerefMut, Sub};
+use std::fmt;
+use std::ops::{Add, AddAssign, Deref, DerefMut, Sub, SubAssign};
 
 fn short(v: f32) -> f32 {
     const HALF: f32 = AROUND as f32 / 2.0;
@@ -100,6 +101,12 @@ macro_rules! point {
             }
         }
 
+        impl fmt::Display for $point {
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
         impl PartialEq for $point {
             fn eq(&self, other: &Self) -> bool {
                 *self - *other == $vec::ZERO
@@ -136,6 +143,12 @@ macro_rules! point {
         impl AddAssign<$vec> for $point {
             fn add_assign(&mut self, by: $vec) {
                 self.0 += by;
+            }
+        }
+
+        impl SubAssign<$vec> for $point {
+            fn sub_assign(&mut self, by: $vec) {
+                self.0 -= by;
             }
         }
     };

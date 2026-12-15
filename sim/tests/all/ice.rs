@@ -1,5 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::Point;
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::Water;
 use taiga_sim::snow::Past;
@@ -25,7 +26,7 @@ fn on_day(day: f64, p: IVec3) -> Sim {
 }
 
 fn go(sim: &mut Sim, p: IVec3) {
-    sim.player.pos = p.as_vec3() + Vec3::new(0.5, 1.01, 0.5);
+    sim.player.pos = Point::from(p.as_vec3() + Vec3::new(0.5, 1.01, 0.5));
     sim.player.velocity = Vec3::ZERO;
 }
 

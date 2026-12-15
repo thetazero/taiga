@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::crops::FREEZES;
 use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Sim, Sown};
@@ -36,8 +37,8 @@ fn click(sim: &mut Sim) {
     sim.tick(&Input::default());
 }
 
-fn look_at(sim: &mut Sim, at: Vec3) {
-    let to = (at - sim.player.eye(1.0)).normalize();
+fn look_at(sim: &mut Sim, at: impl Into<Point>) {
+    let to = (at.into() - sim.player.eye(1.0)).normalize();
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
 }
 

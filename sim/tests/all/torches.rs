@@ -1,6 +1,7 @@
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
 use std::f32::consts::PI;
+use taiga_sim::Point;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::{Species, TREE_CELL};
 use taiga_sim::{
@@ -132,7 +133,7 @@ fn torches_fall_with_their_wall_and_keep_what_is_left() {
     sim.world.set(stone, Block::Air);
     wait(&mut sim, 0.1);
     assert_eq!(sim.world.at(front), Some(Block::Air));
-    sim.player.pos = front.as_vec3() + Vec3::new(0.5, -1.0, 0.5);
+    sim.player.pos = Point::from(front.as_vec3() + Vec3::new(0.5, -1.0, 0.5));
     wait(&mut sim, 2.0);
     assert_eq!(sim.inventory.count(TORCH), 1);
     let left = sim.inventory.condition(TORCH).unwrap();

@@ -397,7 +397,7 @@ impl Song {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{Vec2, Vec3Swizzles};
+    use glam::Vec2;
 
     #[test]
     fn rivals_that_are_close_get_heated_until_one_leaves() {
@@ -442,7 +442,7 @@ mod tests {
             let each = (0..200).map(|i| {
                 let at = Vec3::new(i as f32 * 777.0, 0.0, i as f32 * 333.0);
                 let of = |at, time| way(7, Kind::Chaffinch, (i % 6) as u8, at, time);
-                apart(of(at, YEAR), of(at + by, YEAR * (1.0 + years)))
+                apart(of(at.into(), YEAR), of(Point::from(at + by), YEAR * (1.0 + years)))
             });
             each.sum::<f32>() / 200.0
         };

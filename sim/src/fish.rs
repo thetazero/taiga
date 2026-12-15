@@ -11,7 +11,7 @@ use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::senses::Creature;
 use crate::{Block, Land, Sim, Sound, TICK, World};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3};
 
 /// The least blocks of water over the ground where they live.
 const DEPTH: i32 = 2;

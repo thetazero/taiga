@@ -13,7 +13,7 @@ use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Sim, TICK, World};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3};
 
 /// The most eggs in a nest.
 pub const CLUTCH: u8 = 4;

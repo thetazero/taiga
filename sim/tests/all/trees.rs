@@ -2,7 +2,7 @@
 
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::Flat;
+use taiga_sim::Point;
 use taiga_sim::generate::{Species, TREE_CELL, Tree};
 use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, RECIPES, Sim};
 
@@ -34,8 +34,8 @@ fn flat(sim: &mut Sim) -> IVec3 {
     middle
 }
 
-fn look_at(sim: &mut Sim, p: Vec3) {
-    let to = (p - sim.player.eye(1.0)).normalize();
+fn look_at(sim: &mut Sim, p: impl Into<Point>) {
+    let to = (p.into() - sim.player.eye(1.0)).normalize();
     (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
 }
 
@@ -66,7 +66,7 @@ fn thin_logs_stop_the_player_only_where_they_are() {
         for y in 0..3 {
             sim.world.set(middle + IVec3::new(0, y, -3), Block::ThinBirchLog);
         }
-        sim.player.pos = middle.as_vec3() + Vec3::new(0.5 + offset, 0.0, 0.5);
+        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5 + offset, 0.0, 0.5));
         sim.player.yaw = 0.0;
         run(&mut sim, 120, &Input { walk: Vec2::Y, ..Default::default() });
         let z = sim.player.pos.z - middle.z as f32;
@@ -86,7 +86,7 @@ fn points_past_thin_logs() {
     let log = middle + IVec3::new(0, 1, -2);
     sim.world.set(log, Block::ThinBirchLog);
     sim.world.set(log - IVec3::Z, Block::Planks);
-    sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     look_at(&mut sim, log.as_vec3() + 0.5);
     let target = sim.target().unwrap();
     assert_eq!((target.pos, target.front), (log, log + IVec3::Z));
@@ -124,7 +124,7 @@ fn a_birch_in_snow_is_still_a_tree() {
         }
         sim.world.set(base + IVec3::new(x, -1, 0), Block::Dirt);
     }
-    sim.player.pos = base.as_vec3() + Vec3::new(2.5, 0.0, 0.5);
+    sim.player.pos = Point::from(base.as_vec3() + Vec3::new(2.5, 0.0, 0.5));
     run(&mut sim, 2, &Input::default());
     let buried = sim.world.buried(base);
     assert!(buried > 0, "there's snow around it");
@@ -194,7 +194,7 @@ fn at_a_birch(sim: &mut Sim) -> IVec3 {
         }
         sim.world.set(base + IVec3::new(x, -1, 0), Block::Dirt);
     }
-    sim.player.pos = base.as_vec3() + Vec3::new(2.5, 0.0, 0.5);
+    sim.player.pos = Point::from(base.as_vec3() + Vec3::new(2.5, 0.0, 0.5));
     sim.inventory.add(Item::Hatchet, 1);
     run(sim, 2, &Input::default());
     look_at(sim, (base + IVec3::Y).as_vec3() + 0.5);

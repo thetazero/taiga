@@ -213,7 +213,7 @@ impl Sim {
         let (time, ecology) = (self.time, &mut self.animals.ecology);
         ecology.name(&mut goose.life);
         let old = ecology.nests.iter().position(|n| n.mother == goose.life.id);
-        let is_near = |n: &Nest| n.place.is_some_and(|p| goose.pos.distance((p.as_vec3() + 0.5)) < NEST_LEFT);
+        let is_near = |n: &Nest| n.place.is_some_and(|p| goose.pos.distance(p.as_vec3() + 0.5) < NEST_LEFT);
         if let Some(i) = old.filter(|&i| is_near(&ecology.nests[i])) {
             let eggs = &mut ecology.nests[i].eggs;
             if eggs.len() < CLUTCH.into() {
