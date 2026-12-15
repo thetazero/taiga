@@ -1,5 +1,7 @@
 //! Beavers: they live at lakes and rivers, go in and out of the water, and flee into it.
 
+use crate::Flat;
+use crate::Point;
 use crate::animals::{Animal, Kind, Random};
 use crate::fish;
 use crate::paths::{self, Aim};
@@ -67,7 +69,7 @@ pub(crate) fn shore(land: &Land, x: i32, z: i32, width: i32) -> f32 {
 
 impl World {
     /// Whether there's a lake or river in a column, also if it's frozen.
-    fn is_lake(&self, p: Vec3) -> bool {
+    fn is_lake(&self, p: Point) -> bool {
         let p = p.floor().as_ivec3();
         let top = p.with_y(self.water_top(p.x, p.z));
         self.at(top).is_some_and(|b| b.is_water() || b.is_ice())
@@ -76,15 +78,15 @@ impl World {
     /// Whether beavers get as far as this from water.
     pub(crate) fn is_by_water(&self, p: IVec3) -> bool {
         let p = p.as_vec3() + 0.5;
-        ways().any(|way| [0.25, 0.5, 1.0].iter().any(|far| self.is_lake(p + ahead(way) * EATS * far)))
+        ways().any(|way| [0.25, 0.5, 1.0].iter().any(|far| self.is_lake(Point::from(p + ahead(way) * EATS * far))))
     }
 
     /// Somewhere for a beaver or a goose to swim, in a column.
-    pub fn place_to_float(&self, at: Vec2) -> Option<Vec3> {
+    pub fn place_to_float(&self, at: Flat) -> Option<Point> {
         let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
         let p = IVec3::new(x, self.water_top(x, z), z);
         let wet = self.at(p).is_some_and(Block::is_water);
-        wet.then(|| p.as_vec3() + Vec3::new(0.5, FLOATS, 0.5))
+        wet.then(|| p.as_vec3() + Vec3::new(0.5, FLOATS, 0.5)).map(Point::from)
     }
 }
 
@@ -160,7 +162,7 @@ impl Animal {
             };
             self.heading = Self::best_way(score, random).unwrap_or(self.heading);
             let (pos, way) = (self.pos, ahead(self.heading));
-            let gait = self.gait().fleeing(pos - away, pos);
+            let gait = self.gait().fleeing(Point::from(pos - away.into()), pos);
             self.pick(world, &gait, Aim::Away, u32::MAX, |p, far| (paths::center(p) - pos).dot(way) - 0.3 * far);
             self.until_turn = FLEEING_TURNS;
         }

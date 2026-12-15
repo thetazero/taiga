@@ -4,6 +4,8 @@
 //! None of that is saved block by block. It's known from where the lodge is and what was felled, and put into chunks
 //! as they're loaded.
 
+use crate::Flat;
+use crate::Point;
 use crate::animals::{Animal, Kind};
 use crate::body::GAP;
 use crate::chunk::{Chunk, SIZE};
@@ -237,12 +239,12 @@ impl Lodge {
         (lodge.stack.len() >= 5).then_some(lodge)
     }
 
-    pub(crate) fn xz(&self) -> Vec2 {
-        self.middle.as_vec3().xz() + 0.5
+    pub(crate) fn xz(&self) -> Flat {
+        Flat::from(self.middle.as_vec3().xz() + 0.5)
     }
 
     /// Whether beavers here could live in it.
-    pub(crate) fn is_home(&self, pos: Vec2) -> bool {
+    pub(crate) fn is_home(&self, pos: Flat) -> bool {
         self.xz().distance(pos) < HOME
     }
 
@@ -299,7 +301,7 @@ impl Lodge {
     }
 
     /// The way from where a beaver sleeps to the pile, or else up to the surface.
-    fn way(&self, habit: f32, to_pile: bool) -> [Vec3; 5] {
+    fn way(&self, habit: f32, to_pile: bool) -> [Point; 5] {
         let (out, side) = (self.out.as_vec3(), Vec3::new(-self.out.z as f32, 0.0, self.out.x as f32));
         let middle = self.middle.as_vec3() + Vec3::new(0.5, GAP, 0.5);
         let outside = middle + out * OUTSIDE as f32;
@@ -309,11 +311,11 @@ impl Lodge {
             outside + Vec3::Y * -0.46
         };
         [
-            middle - out * 0.65 + side * (habit - 0.5) * 2.0,
-            middle + out,
-            middle + out - Vec3::Y * 1.9,
-            outside - Vec3::Y * 1.9,
-            end,
+            Point::from(middle - out * 0.65 + side * (habit - 0.5) * 2.0),
+            Point::from(middle + out),
+            Point::from(middle + out - Vec3::Y * 1.9),
+            Point::from(outside - Vec3::Y * 1.9),
+            end.into(),
         ]
     }
 
@@ -323,11 +325,11 @@ impl Lodge {
     }
 }
 
-fn length(way: &[Vec3]) -> f32 {
+fn length(way: &[Point]) -> f32 {
     way.windows(2).map(|w| w[0].distance(w[1])).sum()
 }
 
-fn along(way: &[Vec3], mut far: f32) -> Vec3 {
+fn along(way: &[Point], mut far: f32) -> Point {
     for w in way.windows(2) {
         let long = w[0].distance(w[1]);
         if far <= long {
@@ -362,7 +364,7 @@ static PLACES: LazyLock<Vec<IVec2>> = LazyLock::new(|| {
 
 /// A beaver without a lodge that looks for a place for one.
 pub(crate) struct Search {
-    pub pos: Vec2,
+    pub pos: Flat,
     /// Whether it'll be as if it had long lived there.
     pub old: bool,
     /// How many of `PLACES` it looked at.
@@ -372,7 +374,7 @@ pub(crate) struct Search {
 }
 
 impl Search {
-    pub fn new(pos: Vec2, old: bool) -> Self {
+    pub fn new(pos: Flat, old: bool) -> Self {
         Self { pos, old, looked_at: 0, known: Known::default() }
     }
 }
@@ -391,7 +393,7 @@ pub struct Lodges {
 
 impl Lodges {
     /// The lodge where a beaver here lives.
-    pub(crate) fn home(&self, pos: Vec2) -> Option<usize> {
+    pub(crate) fn home(&self, pos: Flat) -> Option<usize> {
         let near = (0..self.all.len()).filter(|&i| !self.all[i].dry && self.all[i].is_home(pos));
         near.min_by(|&a, &b| self.all[a].xz().distance(pos).total_cmp(&self.all[b].xz().distance(pos)))
     }
@@ -466,7 +468,7 @@ impl Lodges {
         &mut self,
         land: &Land,
         time: f64,
-        unseen: impl Fn(Vec2) -> bool,
+        unseen: impl Fn(Flat) -> bool,
         mut random: impl FnMut() -> f32,
     ) {
         for i in 0..self.all.len() {
@@ -719,7 +721,7 @@ impl Sim {
     }
 
     /// Where a beaver that's come near a player is, if it's in its lodge: which it is if it's asleep, and in winter.
-    pub(crate) fn in_lodge(&self, animal: &Animal) -> Option<(Den, Vec3)> {
+    pub(crate) fn in_lodge(&self, animal: &Animal) -> Option<(Den, Point)> {
         let lodges = &self.animals.ecology.lodges;
         let lodge = &lodges.all[lodges.home(animal.pos.xz())?];
         let in_bed = self.season() == Season::Winter || animal.kind.sleeps(self.hour(), animal.habit);
@@ -732,13 +734,13 @@ impl Sim {
         let lodges = &self.animals.ecology.lodges.all;
         // It may have been loaded there.
         if animal.den.is_none()
-            && let Some(lodge) = lodges.iter().find(|l| !l.dry && l.middle.as_vec3().distance(animal.pos) < 8.0)
+            && let Some(lodge) = lodges.iter().find(|l| !l.dry && animal.pos.distance(l.middle.as_vec3()) < 8.0)
         {
             let way = lodge.way(animal.habit, false);
             let inside = length(&way[..4]) as i32 * 4;
             let distance = |far: f32| along(&way, far).distance(animal.pos);
             let nearest = (0..=inside).map(|i| i as f32 / 4.0).min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
-            let from = animal.pos - lodge.middle.as_vec3() - Vec3::new(0.5, 0.0, 0.5);
+            let from = animal.pos - lodge.middle.as_vec3().into() - Vec3::new(0.5, 0.0, 0.5);
             let in_room = from.with_y(0.0).abs().max_element() < 1.6 && (-0.8..2.0).contains(&from.y);
             let far = nearest.filter(|&far| in_room || (far > 2.0 && distance(far) < 0.7));
             animal.den = far.map(|far| Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });

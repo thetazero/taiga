@@ -1,5 +1,7 @@
 //! How animals grow up and get old.
 
+use crate::Flat;
+use crate::Point;
 use crate::animals::Kind;
 use crate::climate::YEAR;
 use crate::noise::hash01;
@@ -48,7 +50,7 @@ impl Default for Life {
 
 impl Life {
     /// Of a grown animal that turned up here. They aren't all the same age.
-    pub(crate) fn grown(kind: Kind, at: Vec2) -> Self {
+    pub(crate) fn grown(kind: Kind, at: Flat) -> Self {
         let share = hash01(0xA6E, (at.x * 16.0) as i32, (at.y * 16.0) as i32);
         let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * share;
         Self { age, ..Self::default() }
@@ -111,7 +113,7 @@ impl Animal {
     }
 
     /// Where its mother is, if it's young and too far from her.
-    pub(crate) fn strayed_from(&self) -> Option<Vec3> {
+    pub(crate) fn strayed_from(&self) -> Option<Point> {
         let close = if self.following { COMES_CLOSE } else { STAYS_CLOSE };
         self.mother_at.filter(|m| self.is_young() && m.xz().distance(self.pos.xz()) > close)
     }

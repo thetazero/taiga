@@ -1,6 +1,7 @@
 //! Moving a house from one world to another: for when world generation has changed, and with it the land under the
 //! house. See `docs/moving-houses.md`.
 
+use crate::Point;
 use crate::bees::Hive;
 use crate::block::Torch;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
@@ -309,10 +310,10 @@ impl House {
         spin(p - middle, spot.turns) + IVec3::new(spot.at.0, spot.up, spot.at.1)
     }
 
-    fn to_place(&self, spot: &Spot, p: Vec3) -> Vec3 {
+    fn to_place(&self, spot: &Spot, p: Point) -> Vec3 {
         let cell = p.floor();
         let half = Vec3::new(0.5, 0.0, 0.5);
-        let within = (0..spot.turns % 4).fold(p - cell - half, |d, _| Vec3::new(-d.z, d.y, d.x));
+        let within = (0..spot.turns % 4).fold(p - cell.into() - half, |d, _| Vec3::new(-d.z, d.y, d.x));
         self.to_cell(spot, cell.as_ivec3()).as_vec3() + within + half
     }
 
@@ -668,10 +669,10 @@ impl House {
         let (was, yaw, pitch) = (sim.player.pos, sim.player.yaw, sim.player.pitch);
         let cell = was.floor().as_ivec3();
         let to = self.to_place(spot, was);
-        sim.player.pos = to;
+        sim.player.pos = to.into();
         let indoors = self.columns.get(&(cell.x, cell.z)).is_some_and(|c| !c.cells.is_empty());
         let pos = if indoors {
-            to
+            to.into()
         } else {
             let beside =
                 self.to(spot, if self.contains(cell) { (cell.x, cell.z) } else { (self.min.0 - 2, self.max.1) });

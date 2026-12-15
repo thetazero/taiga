@@ -1,6 +1,7 @@
 //! Wind, which comes in gusts that cross the land, and what it moves: doors swing and knock, and trees bend until they
 //! creak. How hard it blows on average is up to the weather (`climate.rs`).
 
+use crate::Point;
 use crate::chunk::SIZE;
 use crate::heat::is_indoors;
 use crate::noise::{noise, place_hash01, smoothstep};
@@ -72,17 +73,20 @@ fn gust(waves: &[[f32; 4]], x: f32, z: f32) -> f32 {
 
 impl Weather {
     /// How hard it blows at a place right now, next to the average there.
-    pub fn gust(&self, p: Vec3) -> f32 {
+    pub fn gust(&self, p: impl Into<Vec3>) -> f32 {
+        let p = p.into();
         gust(&waves(self.time), p.x, p.z)
     }
 
     /// The same, from 0 between gusts to 1 in the strongest.
-    pub fn gust_part(&self, p: Vec3) -> f32 {
+    pub fn gust_part(&self, p: impl Into<Vec3>) -> f32 {
+        let p = p.into();
         (self.gust(p) - LULL) / (GUST - LULL)
     }
 
     /// How hard the wind blows at a place right now, in gusts.
-    pub fn blowing(&self, p: Vec3) -> f32 {
+    pub fn blowing(&self, p: impl Into<Vec3>) -> f32 {
+        let p = p.into();
         self.at(p).wind * self.gust(p)
     }
 }
@@ -204,7 +208,7 @@ impl Sim {
         }
         let is_near = |p: &IVec3| {
             let pos = ChunkPos::of_block(p.x, p.z);
-            let reaches = |here: &ChunkPos| (pos.x - here.x).abs().max((pos.z - here.z).abs()) <= REACH;
+            let reaches = |here: &ChunkPos| here.is_within(pos, REACH);
             centers.iter().any(reaches) && self.world.chunk(pos).is_some()
         };
         moved.trunks.retain(|p, _| is_near(p));
@@ -215,7 +219,7 @@ impl Sim {
         let waves = waves(self.time);
         let blowing = |p: IVec3| {
             // That of whoever is the closest.
-            let far = |at: Vec3| at.distance_squared(p.as_vec3());
+            let far = |at: Point| at.distance_squared(p.as_vec3());
             let wind = winds.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0))).map_or(0.0, |w| w.1);
             wind * gust(&waves, p.x as f32, p.z as f32)
         };

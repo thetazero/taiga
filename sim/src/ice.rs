@@ -6,6 +6,7 @@
 //!
 //! Ice isn't saved as blocks: to the rest of the world it's still water, and it's put back by how thick it is.
 
+use crate::Point;
 use crate::body::Body;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::Local;
@@ -16,6 +17,7 @@ use crate::noise::noise_over;
 use crate::places::Places;
 use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
+use crate::torus::off;
 use crate::water::FLOODS;
 use crate::{Block, Player, Sim, Sled, Sound, World, sun};
 use glam::{IVec3, Vec3};
@@ -300,7 +302,7 @@ impl World {
             *water = becomes(self, p, depth, *water, self.snow_on(p) as f32);
             // What has just come out of the ground doesn't freeze.
             let from_spring = |(s, block): &(IVec3, Block)| {
-                let away = ((s.x - p.x) as f32).hypot((s.z - p.z) as f32);
+                let away = off(*s, p).with_y(0).as_vec3().length();
                 let tier = Tier::ALL.into_iter().find(|t| t.block() == *block);
                 tier.is_some_and(|t| away < t.pool() + 2.0) && self.at(*s) == Some(*block)
             };
@@ -506,7 +508,7 @@ impl Sim {
         }
     }
 
-    fn strain_under(&mut self, body: &Body, previous_pos: Vec3, load: f32) {
+    fn strain_under(&mut self, body: &Body, previous_pos: Point, load: f32) {
         let pos = body.pos;
         if load <= 0.0 {
             return;

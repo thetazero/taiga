@@ -1,5 +1,6 @@
 //! Torches: they light up the dark for a while, held or on a wall, until they've burned down or get wet.
 
+use crate::Point;
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::climate::Local;
@@ -169,8 +170,9 @@ impl Sim {
     }
 
     /// Where torches scare wolves.
-    pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Vec3> {
-        let placed = self.torches.iter().filter(|t| t.1.lit).map(|(p, _)| p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Point> {
+        let placed =
+            self.torches.iter().filter(|t| t.1.lit).map(|(p, _)| Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
         placed.chain(self.those_up().filter(|p| p.inventory.holds(LIT_TORCH)).map(|p| p.player.pos))
     }
 

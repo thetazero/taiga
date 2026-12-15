@@ -1,6 +1,8 @@
 //! The salmon run: every autumn, just before winter, salmon swim from the big lakes up the rivers, and leap up falls on
 //! the way. As winter comes, they swim back down.
 
+use crate::Flat;
+use crate::Point;
 use crate::animals::{Animal, Kind, Random};
 use crate::climate::YEAR;
 use crate::generate::WATER_LEVEL;
@@ -159,13 +161,13 @@ fn parts(land: &Land, places: impl Iterator<Item = Vec2>) -> Vec<(Vec2, Vec2)> {
 pub(crate) fn already_in(
     land: &Land,
     places: impl Iterator<Item = Vec2>,
-    is_new: impl Fn(Vec2) -> bool,
+    is_new: impl Fn(Flat) -> bool,
     random: &mut Random,
-) -> Vec<Vec2> {
+) -> Vec<Flat> {
     let mut found = Vec::new();
     for (from, to) in parts(land, places) {
         for _ in 0..(from.distance(to) / APART + random.next()) as usize {
-            let at = from.lerp(to, random.next());
+            let at = Flat::from(from.lerp(to, random.next()));
             found.extend(Some(at).filter(|&at| is_new(at)));
         }
     }
@@ -176,11 +178,15 @@ pub(crate) fn already_in(
 pub(crate) fn coming_up(
     land: &Land,
     places: impl Iterator<Item = Vec2>,
-    is_known: impl Fn(Vec2) -> bool,
+    is_known: impl Fn(Flat) -> bool,
     random: &mut Random,
-) -> Vec<Vec2> {
+) -> Vec<Flat> {
     let mut found = Vec::new();
-    for (from, _) in parts(land, places).into_iter().filter(|&(from, to)| is_known(from) && !is_known(to)) {
+    for (from, _) in parts(land, places)
+        .into_iter()
+        .map(|(from, to)| (Flat::from(from), Flat::from(to)))
+        .filter(|&(from, to)| is_known(from) && !is_known(to))
+    {
         // As many as swim on by there.
         let count = FAR * GOES_ON / APART + random.next();
         found.extend((0..count as usize).map(|_| from));
@@ -190,7 +196,7 @@ pub(crate) fn coming_up(
 
 impl World {
     /// How fast one has to leap forward and up, to get up a fall ahead, or down it.
-    fn leap_at_fall(&self, from: Vec3, to: Vec2) -> Option<Vec2> {
+    fn leap_at_fall(&self, from: Point, to: Flat) -> Option<Vec2> {
         let cell = from.floor().as_ivec3();
         let top = self.water_top(cell.x, cell.z);
         let way = (to - from.xz()).normalize_or_zero();
@@ -224,17 +230,17 @@ impl Sim {
         }
         let (land, p) = (&self.world.land, fish.pos.xz());
         if !run_at(self.time) {
-            return in_river(land, p).then(|| way(land, p, false, 0.0)).flatten();
+            return in_river(land, p.raw()).then(|| way(land, p.raw(), false, 0.0)).flatten();
         }
         // Each rests now and then.
         let spell = (self.time / SPELL) as i32;
         let swims = hash01(0x5A15, spell, (fish.habit * 65536.0) as i32);
-        let swims = swims < SWIMS && (swims < GOES_ON_FROM_GROUNDS || !at_grounds(land, p));
-        swims.then(|| way(land, p, true, fish.habit)).flatten()
+        let swims = swims < SWIMS && (swims < GOES_ON_FROM_GROUNDS || !at_grounds(land, p.raw()));
+        swims.then(|| way(land, p.raw(), true, fish.habit)).flatten()
     }
 
     /// Let one that's on its way leap, if there's a fall ahead. Returns whether it does.
-    pub(crate) fn leap_fall(&self, fish: &mut Animal, to: Vec2) -> bool {
+    pub(crate) fn leap_fall(&self, fish: &mut Animal, to: Flat) -> bool {
         let Some(speed) = self.world.leap_at_fall(fish.pos, to) else { return false };
         let way = to - fish.pos.xz();
         fish.heading = way.x.atan2(-way.y);

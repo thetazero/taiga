@@ -1,3 +1,4 @@
+use crate::Point;
 use crate::body::{Body, GAP, STEP};
 use crate::chunk;
 use crate::{Block, TICK, World, load};
@@ -56,9 +57,9 @@ pub struct Input {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     /// The middle of the bottom of the player.
-    pub pos: Vec3,
+    pub pos: Point,
     /// Where they were a tick ago, for drawing in between.
-    pub previous_pos: Vec3,
+    pub previous_pos: Point,
     pub velocity: Vec3,
     /// Radians; 0 looks along -z, and more turns right.
     pub yaw: f32,
@@ -82,11 +83,12 @@ pub struct Player {
     /// Whether they stand in a boat, or jumped up from it.
     pub(crate) aboard: bool,
     /// Where their body waits while they only look around the world, flying through anything.
-    pub body: Option<Vec3>,
+    pub body: Option<Point>,
 }
 
 impl Player {
-    pub fn at(pos: Vec3) -> Self {
+    pub fn at(pos: impl Into<Point>) -> Self {
+        let pos = pos.into();
         // Not exactly on the ground, which could round to inside it.
         let pos = pos + Vec3::Y * GAP;
         Self {
@@ -168,7 +170,7 @@ impl Player {
         self.velocity = Vec3::ZERO;
     }
 
-    pub fn eye(&self, t: f32) -> Vec3 {
+    pub fn eye(&self, t: f32) -> Point {
         self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched - self.rise)
     }
 
@@ -296,7 +298,7 @@ impl Player {
             self.pos[axis] += moved;
             // Too shallow to swim, or they only just fell in.
             if axis == 1 && !swimming && self.velocity.y < -SINK_SPEED {
-                let wet = world.water_between(self.pos, moved.abs());
+                let wet = world.water_between(self.pos.raw(), moved.abs());
                 self.velocity.y = (self.velocity.y + WATER_DRAG * wet).min(-SINK_SPEED);
             }
             if moved != wanted[axis] {

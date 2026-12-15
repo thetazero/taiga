@@ -40,12 +40,19 @@ impl ChunkPos {
         Self { x, z }
     }
 
-    pub fn containing(p: Vec3) -> Self {
+    pub fn containing(p: impl Into<Vec3>) -> Self {
+        let p = p.into();
         Self::of_block(p.x.floor() as i32, p.z.floor() as i32)
     }
 
     pub fn of_block(x: i32, z: i32) -> Self {
         Self::new(x.div_euclid(SIZE), z.div_euclid(SIZE))
+    }
+
+    /// Whether it's no more than so many chunks from another along either axis.
+    pub(crate) fn is_within(self, other: Self, reach: i32) -> bool {
+        let off = |by| wrap_cell(by, SIZE).abs() <= reach;
+        off(self.x - other.x) && off(self.z - other.z)
     }
 
     pub fn distance_squared(self, other: Self) -> i32 {

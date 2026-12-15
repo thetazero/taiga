@@ -1,6 +1,9 @@
 //! Sleeping in a bed. The game only goes by faster meanwhile: everything in it still happens.
 
+use crate::Point;
 use crate::chunk::SIZE;
+use crate::places::same;
+use crate::torus::off;
 use crate::{Block, ChunkPos, Input, Player, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -37,9 +40,9 @@ impl Sim {
     }
 
     /// Where the player's eyes are, `t` (0 to 1) of the way from the last tick to this one.
-    pub fn eye(&self, t: f32) -> Vec3 {
+    pub fn eye(&self, t: f32) -> Point {
         match &self.sleep {
-            Some(sleep) => sleep_eye(sleep.head),
+            Some(sleep) => sleep_eye(sleep.head).into(),
             None => self.player.eye(t),
         }
     }
@@ -65,7 +68,7 @@ impl Sim {
         let Some(bed) = self.world.at(pos).and_then(Block::bed) else { return };
         let head = if bed.is_head { pos } else { pos + bed.to_other };
         self.bed = Some(head);
-        let is_taken = self.others().any(|p| p.sleep.is_some_and(|sleep| sleep.head == head));
+        let is_taken = self.others().any(|p| p.sleep.is_some_and(|sleep| same(sleep.head, head)));
         if self.can_sleep(head) && !is_taken {
             self.sleep = Some(Sleep { head, way: bed.way, time: 0.0, restless: true, health: self.vitals.health });
         }
@@ -122,14 +125,14 @@ impl Sim {
             let block = chunk.map(|c| c.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)));
             block.and_then(Block::bed).is_some_and(|b| b.is_head)
         };
-        let here = self.player.pos.floor().as_ivec3().as_i64vec3();
+        let here = self.player.pos.floor().as_ivec3();
         let others = self.world.saved_blocks().filter(|(_, b)| b.bed().is_some()).map(|(p, _)| p).filter(is_head);
-        let nearest = || others.min_by_key(|p| p.as_i64vec3().distance_squared(here));
+        let nearest = || others.min_by_key(|p| off(*p, here).length_squared());
         self.bed.filter(is_head).or_else(nearest)
     }
 
     /// Where to stand by the player's bed, which is loaded if need be.
-    pub(crate) fn by_bed(&mut self) -> Option<Vec3> {
+    pub(crate) fn by_bed(&mut self) -> Option<Point> {
         let head = self.bed()?;
         let top = self.world.prepare(head.x, head.z);
         let foot = self.world.bed_at(head).unwrap_or(head);
@@ -145,7 +148,7 @@ impl Sim {
                 n => 2 * n,
             }
         });
-        Some(around.into_iter().find_map(|p| self.standing_room(p)).unwrap_or(top))
+        Some(around.into_iter().find_map(|p| self.standing_room(p)).unwrap_or(top.into()))
     }
 
     /// Where the player's feet would be if they stood in a cell, if they can.

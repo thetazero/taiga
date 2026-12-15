@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::Flat;
 use taiga_sim::{Block, Crop, DAY, Input, Sim, Sown, Weather};
 
 /// When the sunniest day begins of a few after some day.

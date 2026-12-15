@@ -1,6 +1,7 @@
 //! Snow: where it falls, and where it ends up. In the chunks that are loaded, it falls by the weather there, and melts
 //! by how warm it is where it lies. Those that weren't loaded catch up once they are, because weather follows from the time.
 
+use crate::Point;
 use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
@@ -345,8 +346,8 @@ impl World {
     }
 
     /// The loose snow under someone's feet, and how many layers it is.
-    pub(crate) fn snow_underfoot(&self, feet: Vec3) -> Option<(IVec3, u8)> {
-        [feet, feet - Vec3::Y * 0.1].into_iter().find_map(|p| {
+    pub(crate) fn snow_underfoot(&self, feet: Point) -> Option<(IVec3, u8)> {
+        [feet, feet + Vec3::NEG_Y * 0.1].into_iter().find_map(|p| {
             let p = p.floor().as_ivec3();
             let (layers, packed) = self.layers_at(p)?;
             (!packed).then_some((p, layers))
@@ -507,9 +508,9 @@ impl World {
     }
 
     /// The top of the middle of a chunk.
-    fn middle(&self, pos: ChunkPos) -> Vec3 {
+    fn middle(&self, pos: ChunkPos) -> Point {
         let (x, z) = (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2);
-        IVec3::new(x, self.highest(x, z), z).as_vec3()
+        IVec3::new(x, self.highest(x, z), z).as_vec3().into()
     }
 
     /// The lowest and the highest that columns of a chunk reach.
@@ -598,7 +599,7 @@ impl World {
                 // It isn't its turn yet.
                 Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
                 Some(from) => {
-                    let middle = under_clouds(self.middle(pos));
+                    let middle = under_clouds(self.middle(pos).raw());
                     let spells = Past::since(self.seed(), from, self.time).spells(middle);
                     // Turns that differ, so that it isn't always the same columns that get more.
                     let mut turn = self.snow_tick() / TURN;

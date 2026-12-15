@@ -6,6 +6,7 @@ mod told;
 #[cfg(test)]
 pub(crate) use told::NewsKnown;
 
+use crate::Point;
 use crate::bees::Hive;
 use crate::chunk::{Chunk, SIZE};
 use crate::geese::Flock;
@@ -15,6 +16,7 @@ use crate::land::{LandNews, LandTold};
 use crate::places::{PlaceSet, Places};
 use crate::players::{Look, PlayerId, chunks_from};
 use crate::structure::{Creak, FallingBlock};
+use crate::torus::wrap;
 use crate::water::{Flowing, Surface};
 use crate::wind::Door;
 use crate::wire::{In, Out};
@@ -297,7 +299,8 @@ impl Sim {
             }
             Question::Surfaces => {
                 let here = self.player.pos.floor().as_ivec3();
-                let is_seen = |s: &Surface| (s.x - here.x).abs().max((s.z - here.z).abs()) <= water::SHOWN as i32 / 2;
+                let is_seen =
+                    |s: &Surface| wrap(s.x - here.x).abs().max(wrap(s.z - here.z).abs()) <= water::SHOWN as i32 / 2;
                 Answer::Surfaces(self.world.surfaces().filter(is_seen).collect())
             }
             Question::Flowing(p) => {
@@ -372,7 +375,7 @@ impl Teller {
         let centers = if is_first { Vec::new() } else { vec![ChunkPos::containing(sim.player.pos)] };
         let near = (sim.world.load_radius() + 2).pow(2);
         let is_near = |pos: ChunkPos| is_first || chunks_from(&centers, pos) <= near;
-        let is_seen = |p: Vec3| is_near(ChunkPos::containing(p));
+        let is_seen = |p: Point| is_near(ChunkPos::containing(p));
         let (chunks, unloaded, changes) = self.tell_chunks(&sim.world, &centers, is_near, most);
         // That comes with how it was made, as it's mostly still the same.
         let land = sim.world.land.news(&mut self.land, chunks.iter().map(|chunk| chunk.pos), most);

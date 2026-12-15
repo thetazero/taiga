@@ -2,12 +2,15 @@
 //! trees themselves are saved. Their blocks are put on the land as it was generated, and what was changed comes after.
 //! Leaves that standing trees lost grow back.
 
+use crate::Point;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{AUTUMN, SPRING, YEAR};
 use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
 use crate::noise::{place_hash, place_hash01};
+use crate::places::same;
 use crate::places::{PlaceSet, Places};
 use crate::soil::BARELY;
+use crate::torus::wrap;
 use crate::{Block, DAY, Land, Sim, World};
 use glam::{IVec3, Vec3};
 use std::ops::RangeInclusive;
@@ -277,11 +280,13 @@ impl World {
 
     /// The trees around a column that still stand, but for the one in it.
     pub(crate) fn trees_around(&self, x: i32, z: i32, reach: i32) -> Vec<Tree> {
-        let near = |t: &Tree| (t.x - x).abs().max((t.z - z).abs()) <= reach && (t.x, t.z) != (x, z);
+        let near = |t: &Tree| wrap(t.x - x).abs().max(wrap(t.z - z).abs()) <= reach && !same((t.x, t.z), (x, z));
         let grown = around(ChunkPos::of_block(x, z)).filter_map(|pos| self.growing.get(&pos)).flatten();
         let generated = generated_near(&self.land, x, z, reach / TREE_CELL + 1);
         let generated = generated.filter(|t| self.growing_in(t.x, t.z).is_none());
-        grown.filter_map(|g| g.tree(&self.land)).chain(generated).filter(|t| near(t) && self.stands(t)).collect()
+        let all = grown.filter_map(|g| g.tree(&self.land)).chain(generated).filter(|t| near(t) && self.stands(t));
+        // As they are from here.
+        all.map(|t| Tree { x: x + wrap(t.x - x), z: z + wrap(t.z - z), ..t }).collect()
     }
 
     /// Whether a block is part of a tree that grew since the land was generated, for moving houses.
@@ -624,8 +629,8 @@ impl World {
     fn has_room(&self, from: &Growing, to: &Growing) -> bool {
         let Some(tree) = to.tree(&self.land) else { return false };
         let middle = to.foot().as_vec3() + Vec3::new(0.5, 0.0, 0.5);
-        let in_the_way = |p: &Vec3| {
-            let d = *p - middle;
+        let in_the_way = |p: &Point| {
+            let d = *p - middle.into();
             d.with_y(0.0).length() < IN_THE_WAY && (-3.0..tree.height as f32 + 3.0).contains(&d.y)
         };
         if self.bodies.iter().any(in_the_way) {

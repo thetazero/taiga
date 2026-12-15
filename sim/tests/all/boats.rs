@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::Flat;
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;

@@ -1,6 +1,7 @@
 //! Sleds, for moving crates with what's in them. They glide on snow and ice, and hardly move on bare ground. A player
 //! pulls one by its rope, or ties that to a tame deer: see `tame`.
 
+use crate::Point;
 use crate::body::{Body, GAP};
 use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
@@ -69,9 +70,9 @@ impl Loaded {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Sled {
     /// The middle of its bottom.
-    pub pos: Vec3,
+    pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Vec3,
+    pub previous_pos: Point,
     /// Which way its front is, like the player's.
     pub yaw: f32,
     pub previous_yaw: f32,
@@ -94,7 +95,8 @@ pub enum SledPart {
 }
 
 impl Sled {
-    pub fn at(pos: Vec3, yaw: f32) -> Self {
+    pub fn at(pos: impl Into<Point>, yaw: f32) -> Self {
+        let pos = pos.into();
         Self {
             pos,
             previous_pos: pos,
@@ -121,7 +123,7 @@ impl Sled {
     }
 
     /// Where it's drawn, and its yaw, `t` (0 to 1) of the way from the last tick to this one.
-    pub fn drawn(&self, t: f32) -> (Vec3, f32) {
+    pub fn drawn(&self, t: f32) -> (Point, f32) {
         let turned = angle(self.yaw - self.previous_yaw);
         (self.previous_pos.lerp(self.pos, t) + Vec3::Y * (self.lift - self.rise), self.previous_yaw + turned * t)
     }
@@ -169,7 +171,7 @@ impl Sled {
     }
 
     /// How far along a ray it's hit, and where.
-    fn hit(&self, from: Vec3, direction: Vec3) -> Option<(f32, SledPart)> {
+    fn hit(&self, from: Point, direction: Vec3) -> Option<(f32, SledPart)> {
         let back = Self::turn(self.yaw).inverse();
         let (from, direction) = (back * (from - self.pos - Vec3::Y * self.lift), back * direction);
         let half = Vec3::new(CRATE_SIZE / 2.0, 0.0, CRATE_SIZE / 2.0);
@@ -185,7 +187,7 @@ impl Sled {
 
     /// How much of its weight is felt here.
     fn friction(&self, world: &World) -> f32 {
-        let (cell, below) = (self.cell(), (self.pos - Vec3::Y * 0.1).floor().as_ivec3());
+        let (cell, below) = (self.cell(), (self.pos + Vec3::NEG_Y * 0.1).floor().as_ivec3());
         let on = |x: i32, z: i32| {
             let at = |p: IVec3| IVec3::new(x, p.y, z);
             match [at(cell), at(below)].into_iter().find_map(|p| world.layers_at(p)) {
@@ -206,7 +208,7 @@ impl Sled {
 
     /// How far it would sink into loose snow.
     fn snow_over(&self, world: &World) -> f32 {
-        let below = (self.pos - Vec3::Y * 0.1).floor().as_ivec3();
+        let below = (self.pos + Vec3::NEG_Y * 0.1).floor().as_ivec3();
         let top = |p: IVec3| Some(p.y as f32 + f32::from(world.layers_at(p).filter(|s| !s.1)?.0) / 8.0);
         [self.cell(), below].into_iter().find_map(top).map_or(0.0, |top| (top - self.pos.y).clamp(0.0, 0.5))
     }
@@ -282,7 +284,7 @@ impl Sled {
     }
 
     /// Go after who's at a point, if they have its rope, unless they've got too far. Returns how much weight they feel.
-    fn be_pulled(&mut self, world: &World, who: Puller, at: Vec3, moves: bool) -> Option<f32> {
+    fn be_pulled(&mut self, world: &World, who: Puller, at: Point, moves: bool) -> Option<f32> {
         if self.pulled != Some(who) {
             return None;
         }
@@ -305,14 +307,14 @@ impl Sled {
     fn go(&mut self, world: &World, by: Vec3, around: bool) {
         let turns: &[f32] = if around { &[0.0, 0.8, -0.8, 1.4, -1.4] } else { &[0.0] };
         let slid = |turn: f32| self.slid(world, Quat::from_rotation_y(turn) * by);
-        let is_far = |p: &Vec3| (*p - self.pos).with_y(0.0).length() > 0.5 * by.length();
+        let is_far = |p: &Point| (*p - self.pos).with_y(0.0).length() > 0.5 * by.length();
         let to = turns.iter().map(|&turn| slid(turn)).find(is_far).unwrap_or_else(|| slid(0.0));
         self.rise += (to.y - self.pos.y).max(0.0);
-        self.pos = to;
+        self.pos = to.into();
     }
 
     /// Where it gets to.
-    fn slid(&self, world: &World, by: Vec3) -> Vec3 {
+    fn slid(&self, world: &World, by: Vec3) -> Point {
         let mut body = self.body();
         for axis in [0, 2] {
             let moved = body.free_distance(world, axis, by[axis]);
@@ -364,7 +366,7 @@ impl Sim {
     /// Which sled is in front of what's behind it, if it's in reach.
     pub(crate) fn sled_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, SledPart)> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let hits = self.sleds.iter().enumerate().filter_map(|(i, s)| Some((i, s.hit(eye, direction)?)));
+        let hits = self.sleds.iter().enumerate().filter_map(|(i, s)| Some((i, s.hit(eye.into(), direction)?)));
         let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
         let block = target.and_then(|t| {
             let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
@@ -449,7 +451,7 @@ impl Sim {
         let sled = &self.sleds[i];
         let middle = sled.cell();
         let around = (-2..=2).flat_map(|x| (-1..=1).flat_map(move |y| (-2..=2).map(move |z| IVec3::new(x, y, z))));
-        let far = |p: &IVec3, from: Vec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(from);
+        let far = |p: &IVec3, from: Point| from.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         let is_free = |p: &IVec3| self.takes_crate(*p) && far(p, sled.pos.with_y(p.y as f32)) > 1.2;
         let spots = around.map(|d| middle + d).filter(is_free);
         spots.min_by(|a, b| far(a, self.player.pos).total_cmp(&far(b, self.player.pos)))

@@ -6,6 +6,7 @@ use crate::models::Model;
 use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
+use taiga_sim::Flat;
 use taiga_sim::food::{CRATE_HOLDS, RACK_HOLDS, Stored};
 use taiga_sim::noise::hash01;
 use taiga_sim::shape::{BAR, HOLLOW, HOLLOW_HALF, HOLLOWS, is_rack_along_x};

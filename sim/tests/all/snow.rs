@@ -1,5 +1,6 @@
 use crate::common::{self, fetch};
 use glam::{IVec2, IVec3, Vec2, Vec3};
+use taiga_sim::Flat;
 use taiga_sim::chunk::SIZE;
 use taiga_sim::climate::{AUTUMN, CLOUDS, WINTER, YEAR};
 use taiga_sim::snow::Past;

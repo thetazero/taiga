@@ -1,6 +1,7 @@
 //! The client's side: what it knows of a world, and what it tells the server that runs it. What's drawn and heard goes by
 //! this.
 
+use crate::Point;
 use crate::hands::{Button, Use};
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
@@ -44,7 +45,7 @@ pub struct Seen {
     ahead: Vec<Change>,
     /// Where the player really is, and was a tick ago, while they're somewhere else to be drawn: see `show`. Adding to that
     /// and taking it off again would round, which could put them over an edge that they're right at.
-    real: Option<(Vec3, Vec3)>,
+    real: Option<(Point, Point)>,
 }
 
 /// What `Sim::foresee` can change.

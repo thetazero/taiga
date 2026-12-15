@@ -5,6 +5,8 @@
 //! one of them does is written as if there were no others, and done for each with `Sim::each`. What's about all of them
 //! goes by `Sim::everyone`, or by who's the `nearest`.
 
+use crate::Flat;
+use crate::Point;
 use crate::body::GAP;
 use crate::chunk::HEIGHT;
 use crate::hands::Use;
@@ -28,7 +30,7 @@ const AHEAD: f32 = 8.0;
 /// Where a player got to, and how they move.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Motion {
-    pos: Vec3,
+    pos: Point,
     velocity: Vec3,
     on_ground: bool,
     fell: f32,
@@ -51,7 +53,7 @@ impl Motion {
 
 impl Motion {
     /// Whether that's somewhere a client may have its player, who was last known to be here.
-    pub(crate) fn is_near(&self, pos: Vec3) -> bool {
+    pub(crate) fn is_near(&self, pos: Point) -> bool {
         self.pos.distance(pos) < AHEAD
     }
 }
@@ -76,7 +78,8 @@ macro_rules! own {
         }
 
         impl Person {
-            pub(crate) fn new(id: PlayerId, pos: Vec3) -> Self {
+            pub(crate) fn new(id: PlayerId, pos: impl Into<Point>) -> Self {
+                let pos = pos.into();
                 let mut person = Self { $($field: $default,)* here: Here::default() };
                 (person.id, person.player) = (id, Player::at(pos));
                 person
@@ -121,7 +124,7 @@ own! {
     doing: Input = Input::default(),
     falling: f32 = 0.0,
     moves: u64 = 0,
-    left_at: Option<(Vec3, Vec3)> = None,
+    left_at: Option<(Point, Vec3)> = None,
 }
 
 /// What of a player matters to others.
@@ -210,7 +213,7 @@ impl Sim {
     }
 
     /// Everyone who ever played here, where they are or were when they left, and what they have.
-    pub fn known(&self) -> impl Iterator<Item = (PlayerId, Vec3, &Inventory)> {
+    pub fn known(&self) -> impl Iterator<Item = (PlayerId, Point, &Inventory)> {
         let rest = self.others.iter().chain(&self.away).map(|p| (p.id, p.player.pos, &p.inventory));
         std::iter::once((self.id, self.player.pos, &self.inventory)).chain(rest)
     }
@@ -235,24 +238,24 @@ impl Sim {
     }
 
     /// Who's the closest to a point.
-    pub(crate) fn nearest(&self, to: Vec3) -> Someone<'_> {
+    pub(crate) fn nearest(&self, to: Point) -> Someone<'_> {
         let far = |p: &Someone| p.player.pos.distance_squared(to);
         self.everyone().min_by(|a, b| far(a).total_cmp(&far(b))).expect("there's always the one whose turn it is")
     }
 
     /// How far a point is from whoever is the closest to it.
-    pub(crate) fn far_from_players(&self, p: Vec3) -> f32 {
+    pub(crate) fn far_from_players(&self, p: Point) -> f32 {
         self.nearest(p).player.pos.distance(p)
     }
 
     /// Where everyone is.
-    pub(crate) fn positions(&self) -> Vec<Vec3> {
+    pub(crate) fn positions(&self) -> Vec<Point> {
         self.everyone().map(|p| p.player.pos).collect()
     }
 
     /// The same, along x and z.
     pub(crate) fn whereabouts(&self) -> Crowd {
-        Crowd(self.everyone().map(|p| Vec2::new(p.player.pos.x, p.player.pos.z)).collect())
+        Crowd(self.everyone().map(|p| p.player.pos.xz()).collect())
     }
 
     /// The chunks that they're in.
@@ -481,23 +484,23 @@ impl Sim {
 
 /// Where players are, along x and z.
 #[derive(Clone, Default)]
-pub struct Crowd(pub Vec<Vec2>);
+pub struct Crowd(pub Vec<Flat>);
 
 impl From<Vec2> for Crowd {
     fn from(player: Vec2) -> Self {
-        Self(vec![player])
+        Self(vec![player.into()])
     }
 }
 
 impl Crowd {
     /// Who's the closest to a point.
-    pub(crate) fn nearest(&self, to: Vec2) -> Option<Vec2> {
-        let far = |p: &Vec2| p.distance_squared(to);
+    pub(crate) fn nearest(&self, to: Flat) -> Option<Flat> {
+        let far = |p: &Flat| p.distance_squared(to);
         self.0.iter().copied().min_by(|a, b| far(a).total_cmp(&far(b)))
     }
 
     /// How far that is.
-    pub(crate) fn distance(&self, to: Vec2) -> f32 {
+    pub(crate) fn distance(&self, to: Flat) -> f32 {
         self.nearest(to).map_or(f32::INFINITY, |p| p.distance(to))
     }
 }

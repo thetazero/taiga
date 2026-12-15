@@ -1,5 +1,6 @@
 //! What the player does with their hands: dig, till, pick, place, eat, grind grain, pump bellows and tend fires.
 
+use crate::Point;
 use crate::block::Stairs;
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
@@ -8,6 +9,7 @@ use crate::item::{ICE, Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
 use crate::metal::{Metal, Tool};
 use crate::noise::hash;
+use crate::places::same;
 use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::SledPart;
@@ -353,7 +355,8 @@ pub(crate) struct Step {
 }
 
 /// The cells that a ray enters.
-pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<Item = Step> {
+pub(crate) fn march(from: impl Into<Vec3>, direction: Vec3, reach: f32) -> impl Iterator<Item = Step> {
+    let from = from.into();
     let mut pos = from.floor().as_ivec3();
     let step = direction.signum().as_ivec3();
     let per_cell = direction.abs().max(Vec3::splat(1e-6)).recip();
@@ -401,7 +404,8 @@ impl Sim {
         let target = self.look(reach, !in_water)?;
         let pos = target.pos;
         let distance = eye.distance(pos.as_vec3() + 0.5);
-        let is_behind_animal = self.animals.all.iter().any(|a| a.body().hit(eye, dir).is_some_and(|at| at < distance));
+        let is_behind_animal =
+            self.animals.all.iter().any(|a| a.body().hit(eye.into(), dir).is_some_and(|at| at < distance));
         let is_behind_sled = self.sled_before(Some(target), distance).is_some();
         let is_behind_boat = self.boat_to_dig(Some(target), distance).is_some();
         (!is_behind_animal && !is_behind_sled && !is_behind_boat).then_some(pos)
@@ -603,7 +607,7 @@ impl Sim {
 
     /// What's in hand was used from there, as the player's client says.
     fn use_as_told(&mut self, used: Use, from: Motion) {
-        if !from.is_near(self.player.pos) || used.target.pos.as_vec3().distance(self.player.pos) > TOLD_REACH {
+        if !from.is_near(self.player.pos) || self.player.pos.distance(used.target.pos.as_vec3()) > TOLD_REACH {
             return;
         }
         self.standing(from, &used, |sim| {
@@ -713,7 +717,7 @@ impl Sim {
         });
         // Changing tools starts over, or else the last blow with another would save the wear.
         let tool_in_hand = with.map(|t| t.0);
-        if self.hands.digging != Some(pos) || self.hands.with != tool_in_hand {
+        if !self.hands.digging.is_some_and(|p| same(p, pos)) || self.hands.with != tool_in_hand {
             (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
             self.hands.with = tool_in_hand;
         }

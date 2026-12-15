@@ -1,12 +1,15 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees.
 
+use crate::Point;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::ecology::{AreaPos, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
+use crate::places::same;
 use crate::places::{PlaceSet, Places};
+use crate::torus::near;
 use crate::{Block, DAY, Land, World, grass};
 use glam::{IVec3, Vec3};
 
@@ -144,7 +147,7 @@ impl Forage {
             let pos = ChunkPos::of_block(p.x, p.z);
             let stays = loaded(&pos);
             if !stays {
-                let growth = plants.get(&pos).and_then(|all| all.iter().find(|g| g.p == *p));
+                let growth = plants.get(&pos).and_then(|all| all.iter().find(|g| same(g.p, *p)));
                 let plant = growth.map_or(Plant::Greens, |g| Plant::of(g.block));
                 left_behind.push((*p, (!*is_tree).then_some(plant)));
             }
@@ -332,31 +335,34 @@ impl World {
     fn growth_near(
         &self,
         all: &HashMap<ChunkPos, Vec<Growth>>,
-        at: Vec3,
+        at: Point,
         (far, up): (f32, f32),
         is_there: impl Fn(&Growth) -> bool,
     ) -> Vec<IVec3> {
         let range = |v: f32| ((v - far).floor() as i32).div_euclid(SIZE)..=((v + far) as i32).div_euclid(SIZE);
         let chunks = range(at.x).flat_map(|x| range(at.z).map(move |z| ChunkPos::new(x, z)));
         let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
+        let here = at.floor().as_ivec3();
         let all = chunks.filter_map(|pos| all.get(&pos)).flatten();
-        all.filter(|g| distance(g) < far && (g.p.y as f32 - at.y).abs() < up && is_there(g)).map(|g| g.p).collect()
+        all.filter(|g| distance(g) < far && (g.p.y as f32 - at.y).abs() < up && is_there(g))
+            .map(|g| near(g.p, here))
+            .collect()
     }
 
     /// The berries around here, which some animals go far for.
-    pub(crate) fn berries_near(&self, at: Vec3, deepest: u8) -> Vec<IVec3> {
+    pub(crate) fn berries_near(&self, at: Point, deepest: u8) -> Vec<IVec3> {
         let berries = |g: &Growth| Plant::of(g.block) == Plant::Berries && self.is_edible(g, deepest);
         self.growth_near(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries)
     }
 
     /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
-    pub(crate) fn plants_near(&self, at: Vec3, deepest: u8, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
+    pub(crate) fn plants_near(&self, at: Point, deepest: u8, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
         let edible = |g: &Growth| eats(Plant::of(g.block)) && self.is_edible(g, deepest);
         self.growth_near(&self.forage.plants, at, (FINDS, FINDS_UP), edible)
     }
 
     /// The trees around here with bark, or just those that beavers like.
-    pub(crate) fn bark_near(&self, at: Vec3, best: bool) -> Vec<IVec3> {
+    pub(crate) fn bark_near(&self, at: Point, best: bool) -> Vec<IVec3> {
         let liked = |g: &Growth| !best || matches!(g.block, Block::ThinBirchLog | Block::LarchLog);
         let is_bark = |g: &Growth| liked(g) && !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
         self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), is_bark)
@@ -404,7 +410,7 @@ impl World {
     /// A plant is about to be picked. It grows back like one that was eaten.
     pub(crate) fn pick(&mut self, p: IVec3) {
         let pos = ChunkPos::of_block(p.x, p.z);
-        let is_here = |g: &Growth| g.p == p && g.block.is_browsed() && self.at(p) == Some(g.block);
+        let is_here = |g: &Growth| same(g.p, p) && g.block.is_browsed() && self.at(p) == Some(g.block);
         if self.forage.plants.get(&pos).is_some_and(|all| all.iter().any(is_here)) {
             self.forage.bitten.insert(p, (false, self.grass_age_at(p)));
             self.forage.taken.or_default(pos).insert(p);
@@ -429,7 +435,7 @@ impl World {
             return self.set_stripped(p, true);
         }
         let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
-        if let Some(growth) = plants.and_then(|all| all.iter().find(|g| g.p == p)).copied() {
+        if let Some(growth) = plants.and_then(|all| all.iter().find(|g| same(g.p, p))).copied() {
             self.take(&growth);
         }
     }

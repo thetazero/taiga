@@ -1,5 +1,6 @@
 //! Fishing with a rod. Nothing is left to chance: a real fish has to see the bait, swim to it and bite.
 
+use crate::Point;
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::chests::CHEST_HOLDS;
@@ -45,9 +46,9 @@ const PULL: f32 = 0.45;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     /// Where the float is.
-    pub pos: Vec3,
+    pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Vec3,
+    pub previous_pos: Point,
     velocity: Vec3,
     /// The bait, or the fish that was caught.
     pub on: Option<(Item, Batch)>,
@@ -57,7 +58,7 @@ pub struct Line {
     /// Seconds since a fish bit, if one has.
     pub bitten: Option<f32>,
     /// Where it's being pulled out from, if it is, and for how many seconds.
-    pulled: Option<(Vec3, f32)>,
+    pulled: Option<(Point, f32)>,
 }
 
 impl Item {
@@ -92,13 +93,8 @@ impl Line {
         self.previous_pos = self.pos;
     }
 
-    pub(crate) fn shift(&mut self, by: Vec3) {
-        (self.pos, self.previous_pos) = (self.pos + by, self.previous_pos + by);
-        self.pulled.iter_mut().for_each(|p| p.0 += by);
-    }
-
     /// Where the bait is, if it's in water.
-    fn bait(&self, world: &World) -> Option<(Item, Vec3)> {
+    fn bait(&self, world: &World) -> Option<(Item, Point)> {
         let (item, _) = self.on.filter(|_| self.floats && self.pulled.is_none())?;
         let cell = self.pos.floor().as_ivec3();
         let wet = |y: &i32| world.at(cell.with_y(*y)).is_some_and(Block::is_water);
@@ -108,7 +104,7 @@ impl Line {
     }
 
     /// Have a fish that isn't scared go for this bait, or bite. Returns which way it swims then.
-    fn tempt(&mut self, world: &World, who: PlayerId, fish: &mut Animal, middle: Vec3) -> Option<Vec3> {
+    fn tempt(&mut self, world: &World, who: PlayerId, fish: &mut Animal, middle: Point) -> Option<Vec3> {
         // Those too small to have any meat leave it alone.
         let big = fish.gives()[0].1 > 0;
         let (_, at) = self.bait(world).filter(|(item, _)| big && fish.kind.takes(*item))?;
@@ -131,7 +127,7 @@ impl Line {
     }
 
     /// Fly, float or lie there for a tick. Returns whether it just fell into water.
-    fn step(&mut self, world: &World, eye: Vec3) -> bool {
+    fn step(&mut self, world: &World, eye: Point) -> bool {
         let cell = self.pos.floor().as_ivec3();
         let Some(block) = world.at(cell) else { return false };
         // Ice formed, or something was put there.
@@ -144,7 +140,7 @@ impl Line {
             let deep = world.at(cell + IVec3::Y).is_some_and(Block::is_water);
             let up = if deep { 1.0 } else { cell.y as f32 + world.fill(cell) - self.pos.y };
             self.pos.y += up * (8.0 * TICK);
-            self.velocity = world.current(self.pos - Vec3::Y * DRAFT);
+            self.velocity = world.current(self.pos + Vec3::NEG_Y * DRAFT);
             for axis in [0, 2] {
                 let mut to = self.pos;
                 to[axis] += self.velocity[axis] * TICK;
@@ -306,8 +302,8 @@ impl Sim {
         let on = self.inventory.take_one_bait(self.inventory.selected());
         let (eye, look) = (self.player.eye(1.0), self.player.look_direction());
         self.line = Some(Line {
-            pos: eye,
-            previous_pos: eye,
+            pos: eye.into(),
+            previous_pos: eye.into(),
             velocity: look * SPEED + Vec3::Y * LOB * look.with_y(0.0).length(),
             on,
             caught: false,
@@ -320,7 +316,7 @@ impl Sim {
     }
 
     /// Have a fish that isn't scared go for the player's bait, or bite. Returns which way it swims then.
-    pub(crate) fn tempt(&mut self, fish: &mut Animal, middle: Vec3) -> Option<Vec3> {
+    pub(crate) fn tempt(&mut self, fish: &mut Animal, middle: Point) -> Option<Vec3> {
         self.line.as_mut()?.tempt(&self.world, self.id, fish, middle)
     }
 
@@ -366,11 +362,11 @@ impl Sim {
             if along >= 1.0 {
                 return self.take_in_line();
             }
-            let hand = eye - Vec3::Y * 0.5;
-            line.pos = from.lerp(hand, along) + Vec3::Y * 4.0 * along * (1.0 - along);
+            let hand = eye + Vec3::NEG_Y * 0.5;
+            line.pos = Point::from(from.lerp(hand, along) + Vec3::Y * 4.0 * along * (1.0 - along));
             return;
         }
-        let fell_in = line.step(&self.world, eye);
+        let fell_in = line.step(&self.world, eye.into());
         let at = line.pos;
         // It may have let go, or been speared.
         let biter = self.animals.all.iter_mut().find(|a| a.bites == Some(self.id) && !a.is_dead());

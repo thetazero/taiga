@@ -5,6 +5,7 @@
 //! others hang on to the runs beside them. They share what they carry between all of those, like a net that sags: the
 //! stress is how far it does, so it's the most in the middle of a roof and at the tip of a beam.
 
+use crate::Point;
 use crate::animals::Animal;
 use crate::block::Table;
 use crate::body::Body;
@@ -12,10 +13,12 @@ use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::food::Batch;
 use crate::item::Item;
 use crate::places::Places;
+use crate::places::same;
 use crate::player::{self, GRAVITY};
 use crate::players::chunks_from;
 use crate::slides::STICKS;
 use crate::snow::STEEPEST;
+use crate::torus::{off, wrap};
 use crate::vitals::CRUSHED;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
@@ -274,13 +277,13 @@ impl<'a> Frame<'a> {
 
     fn column(&self, x: i32, z: i32) -> std::ops::Range<usize> {
         let corner = self.corner();
-        let (x, z) = (x - corner.x, z - corner.z);
+        let (x, z) = (wrap(x - corner.x), wrap(z - corner.z));
         let inside = (0..Self::WIDTH).contains(&x) && (0..Self::WIDTH).contains(&z);
         if inside { self.columns[(x * Self::WIDTH + z) as usize].clone() } else { 0..0 }
     }
 
     fn at(&self, p: IVec3) -> Block {
-        let added = self.added.iter().find(|a| a.0 == p).map(|a| a.1);
+        let added = self.added.iter().find(|a| same(a.0, p)).map(|a| a.1);
         added.or_else(|| self.world.at(p)).unwrap_or(Block::Stone)
     }
 
@@ -665,9 +668,9 @@ pub struct Creak {
 pub struct FallingBlock {
     pub block: Block,
     /// Its lowest corner.
-    pub pos: Vec3,
+    pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Vec3,
+    pub previous_pos: Point,
     speed: f32,
     /// What it gives if it doesn't stay a block.
     pub(crate) gives: Vec<(Item, Batch)>,
@@ -679,13 +682,16 @@ impl FallingBlock {
         self.previous_pos = self.pos;
     }
 
-    pub(crate) fn middle(&self) -> Vec3 {
-        self.pos + 0.5
+    pub(crate) fn middle(&self) -> Point {
+        self.pos + Vec3::splat(0.5)
     }
 
     /// Whether it only now hits an animal, so that it hurts each once.
     fn hits(&self, animal: &Animal) -> bool {
-        let overlap = |pos: Vec3, body: Body| body.min().cmplt(pos + 1.0).all() && body.max().cmpgt(pos).all();
+        let overlap = |pos: Point, body: Body| {
+            let pos = pos.near(body.pos).raw();
+            body.min().cmplt(pos + 1.0).all() && body.max().cmpgt(pos).all()
+        };
         let before = Body { pos: animal.previous_pos, ..animal.body() };
         !animal.is_dead() && overlap(self.pos, animal.body()) && !overlap(self.previous_pos, before)
     }
@@ -759,7 +765,7 @@ impl Sim {
             self.let_fall(p);
         }
         let Some(next) = failing.next else { return };
-        let near = |p: IVec3| p.as_vec3().distance(next.as_vec3()) < TOGETHER;
+        let near = |p: IVec3| off(p, next).as_vec3().length() < TOGETHER;
         if !self.creaks.iter().any(|c| near(c.at)) {
             let going_on = self.last_fall.is_some_and(|(p, time)| near(p) && self.time - time < f64::from(2.0 * NEXT));
             let left = if going_on { NEXT } else { WARNING };
@@ -788,7 +794,14 @@ impl Sim {
         let gives = self.gather(p, block);
         self.world.drop_snow(snow);
         let pos = p.as_vec3();
-        self.falling_blocks.push(FallingBlock { block, pos, previous_pos: pos, speed: 0.0, gives, has_hurt: false });
+        self.falling_blocks.push(FallingBlock {
+            block,
+            pos: pos.into(),
+            previous_pos: pos.into(),
+            speed: 0.0,
+            gives,
+            has_hurt: false,
+        });
     }
 
     fn tick_falling_blocks(&mut self) {

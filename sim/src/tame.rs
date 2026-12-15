@@ -11,6 +11,8 @@
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
+use crate::Flat;
+use crate::Point;
 use crate::animals::{Animal, Animals, FOOD_FEEDS, Kind, SEES_PREY, is_clear};
 use crate::ecology::{HUNGRY, Roamer};
 use crate::food::Holder;
@@ -145,8 +147,8 @@ impl Sim {
             return None;
         }
         let (kind, pos) = (animal.kind, animal.pos);
-        let far = |at: Vec3| (at - pos).with_y(0.0).length();
-        let in_reach = |at: Vec3| far(at) < EATS_FROM && (at.y - pos.y).abs() < 2.0;
+        let far = |at: Point| (at - pos).with_y(0.0).length();
+        let in_reach = |at: Point| far(at) < EATS_FROM && (at.y - pos.y).abs() < 2.0;
         let lying = self.drops.iter().position(|d| d.is_at_rest() && kind.likes(d.item) && in_reach(d.pos));
         if let Some(i) = lying {
             animal.turn_to((self.drops[i].pos - pos).with_y(0.0));
@@ -162,8 +164,8 @@ impl Sim {
         let middle = |p: IVec3| p.as_vec3() + 0.5;
         let holds = |p: &IVec3| self.crates.get(p).is_some_and(|s| kind.likes(s.item));
         let stores = || self.crates.keys().copied().filter(holds);
-        let nearest = stores().filter(|p| in_reach(middle(*p)));
-        let nearest = nearest.min_by(|a, b| far(middle(*a)).total_cmp(&far(middle(*b))));
+        let nearest = stores().filter(|p| in_reach(middle(*p).into()));
+        let nearest = nearest.min_by(|a, b| far(middle(*a).into()).total_cmp(&far(middle(*b).into())));
         if let Some(p) = nearest {
             animal.turn_to((middle(p) - pos).with_y(0.0));
             if self.finishes_piece(animal) {
@@ -173,9 +175,9 @@ impl Sim {
             return Some(Vec3::ZERO);
         }
         let goals = || {
-            let near = |at: Vec3| at.distance(pos) < FINDS_FODDER;
+            let near = |at: Point| at.distance(pos) < FINDS_FODDER;
             let drops = self.drops.iter().filter(|d| d.is_at_rest() && kind.likes(d.item) && near(d.pos));
-            let crates = stores().filter(|p| near(middle(*p))).flat_map(paths::beside);
+            let crates = stores().filter(|p| near(middle(*p).into())).flat_map(paths::beside);
             drops.map(|d| d.cell()).chain(crates).collect()
         };
         if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
@@ -211,7 +213,7 @@ impl Sim {
         let (time, ecology) = (self.time, &mut self.animals.ecology);
         ecology.name(&mut goose.life);
         let old = ecology.nests.iter().position(|n| n.mother == goose.life.id);
-        let is_near = |n: &Nest| n.place.is_some_and(|p| (p.as_vec3() + 0.5).distance(goose.pos) < NEST_LEFT);
+        let is_near = |n: &Nest| n.place.is_some_and(|p| goose.pos.distance((p.as_vec3() + 0.5)) < NEST_LEFT);
         if let Some(i) = old.filter(|&i| is_near(&ecology.nests[i])) {
             let eggs = &mut ecology.nests[i].eggs;
             if eggs.len() < CLUTCH.into() {
@@ -221,7 +223,7 @@ impl Sim {
             if let Some(i) = old {
                 ecology.old_nests.extend(ecology.nests.remove(i).place);
             }
-            let nest = Nest::new(goose.kind, goose.life.id, goose.pos.floor().xz() + 0.5);
+            let nest = Nest::new(goose.kind, goose.life.id, Flat::from(goose.pos.floor().xz() + 0.5));
             ecology.nests.push(Nest { place: Some(p), built: true, eggs: vec![time], ..nest });
         }
     }
@@ -230,7 +232,7 @@ impl Sim {
     pub(crate) fn bear_tame(&mut self, r: &Roamer) -> bool {
         let is_mother = |a: &&Animal| a.life.id > 0 && a.life.id == r.life.mother && !a.is_dead();
         let mother = self.animals.all.iter().find(is_mother).map(|a| a.pos);
-        let place = mother.or_else(|| self.world.place_to_stand(Vec3::new(r.pos.x, 0.0, r.pos.y)));
+        let place = mother.or_else(|| self.world.place_to_stand(Vec3::new(r.pos.x, 0.0, r.pos.y).into()));
         let Some(pos) = place else { return false };
         let mut young = Animal::at(r.kind, pos);
         (young.food, young.health, young.life) = (r.food, r.health, r.life);

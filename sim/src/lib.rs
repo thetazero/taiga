@@ -63,6 +63,7 @@ mod paths;
 pub mod places;
 pub mod player;
 pub mod players;
+pub mod point;
 mod raptors;
 pub mod rivers;
 mod salmon;
@@ -127,6 +128,7 @@ pub const LOAD_RADIUS: i32 = 16;
 pub use nearby::{Lookout, Nearby};
 pub use net::{LONGEST_PASSWORD, PORT, Refusal, fits_password};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
+pub use point::{Flat, Point};
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};
 pub use sleds::Sled;
@@ -259,7 +261,7 @@ pub struct Sim {
     /// How often they were moved by anything but their own steps.
     moves: u64,
     /// Where those took them, and how fast they were then.
-    left_at: Option<(glam::Vec3, glam::Vec3)>,
+    left_at: Option<(Point, glam::Vec3)>,
     /// What the wind moves.
     moved: wind::Moved,
     ticks: u32,
@@ -626,7 +628,7 @@ impl Sim {
         });
         let torches = self.torches.iter().map(|(&p, t)| {
             let flame = Some(p.as_vec3() + 0.5);
-            Warm { pos: p, heat: heat::TORCH_HEAT * t.flame(), flame, in_burrow: false }
+            Warm { pos: p, heat: heat::TORCH_HEAT * t.flame(), flame: flame.map(Point::from), in_burrow: false }
         });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();

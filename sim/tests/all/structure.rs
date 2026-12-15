@@ -1,5 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::Flat;
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Sim};
 

@@ -1,4 +1,5 @@
 use crate::Block;
+use crate::Point;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::courses::Courses;
@@ -103,7 +104,7 @@ pub struct World {
     /// How far along trees were when they were last brought up to date. Kept like `buried`, and with `growing`.
     pub(crate) tended: ByChunk<i64>,
     /// Where players, animals, frost walkers and sleds are: trees don't grow into them.
-    pub(crate) bodies: Vec<Vec3>,
+    pub(crate) bodies: Vec<Point>,
     /// What animals ate.
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
@@ -642,24 +643,6 @@ impl World {
         }
     }
 
-    /// Let go of chunks far from the players, who are in these, that are only loaded because they're `kept`. They come
-    /// back.
-    pub(crate) fn unload_far(&mut self, centers: &[ChunkPos]) {
-        let near = (self.load_radius + 2).pow(2);
-        self.unload(|pos| chunks_from(centers, *pos) <= near);
-        self.kept.clear();
-        self.grounds.retain(|pos, _| self.chunks.contains_key(pos));
-        for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
-            self.fall_behind(pos);
-        }
-        self.before_snow.retain(|pos, _| self.chunks.contains_key(pos));
-        self.withered.retain(|pos| self.chunks.contains_key(pos));
-        self.windswept.retain(|pos, _| self.chunks.contains_key(pos));
-        self.unslid.retain(|pos| self.chunks.contains_key(pos));
-        // So that they're asked for anew.
-        self.centers.clear();
-    }
-
     /// Whether everything within the load radius is loaded, and has its snow.
     pub fn is_settled(&self) -> bool {
         // Until it's first streamed, nothing is wanted yet.
@@ -672,7 +655,7 @@ impl World {
     }
 
     /// Load the chunks around a column right now, and return where to stand in it.
-    pub fn prepare(&mut self, x: i32, z: i32) -> Vec3 {
+    pub fn prepare(&mut self, x: i32, z: i32) -> Point {
         let center = ChunkPos::of_block(x, z);
         let mut loaded = center.within(2);
         loaded.retain(|pos| !self.chunks.contains_key(pos));
@@ -689,11 +672,11 @@ impl World {
         let behind: Vec<_> = self.behind().collect();
         self.catch_up(&behind);
         let top = self.chunks[&center].top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-        Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5)
+        Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5).into()
     }
 
     /// Find somewhere to start: dry, open ground near a column.
-    pub(crate) fn prepare_spawn(&mut self, near: IVec2) -> Vec3 {
+    pub(crate) fn prepare_spawn(&mut self, near: IVec2) -> Point {
         for i in 0..10000 {
             // A spiral outwards.
             let (angle, r) = (i as f32 * 2.4, (i as f32).sqrt() * 8.0);

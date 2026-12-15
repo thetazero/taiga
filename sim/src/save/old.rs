@@ -86,7 +86,7 @@ impl Sim {
             "player" => {
                 let [x, y, z, yaw, pitch] = numbers(rest)?[..] else { return None };
                 let pos = Vec3::new(x, y, z);
-                self.player = Player { pos, previous_pos: pos, yaw, pitch, ..Player::at(pos) };
+                self.player = Player { pos: pos.into(), previous_pos: pos.into(), yaw, pitch, ..Player::at(pos) };
             }
             "falling" => self.player.velocity.y = rest.parse().ok().filter(|v: &f32| v.is_finite())?,
             "vitals" => {
@@ -122,7 +122,7 @@ impl Sim {
                 let mut animal = Animal::at(Kind::named(name)?, pos);
                 (animal.food, animal.hibernating, animal.asleep) = (food, hibernating > 0.0, asleep > 0.0);
                 animal.life = self.load_life(&saved(age, id, mother));
-                (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (pos, pos, yaw, health);
+                (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (pos.into(), pos.into(), yaw, health);
                 self.animals.all.push(animal);
             }
             "roamer" => {
@@ -130,7 +130,8 @@ impl Sim {
                 let [x, z, food, health, hibernating, age, id, mother] = numbers(rest)?[..] else { return None };
                 let (kind, pos, hibernating) = (Kind::named(name)?, Vec2::new(x, z), hibernating > 0.0);
                 let life = self.load_life(&saved(age, id, mother));
-                let roamer = Roamer { kind, pos, food, health, hibernating, life, near: None, carries: None };
+                let roamer =
+                    Roamer { kind, pos: pos.into(), food, health, hibernating, life, near: None, carries: None };
                 self.animals.ecology.roamers.push(roamer);
             }
             "burrow" => {
@@ -180,7 +181,7 @@ impl Sim {
                 };
                 let pos = Vec2::new(numbers(x)?[0], numbers(z)?[0]);
                 let mother = mother.parse().ok()?;
-                let mut nest = Nest::new(Kind::named(kind).filter(|k| k.nests().is_some())?, mother, pos);
+                let mut nest = Nest::new(Kind::named(kind).filter(|k| k.nests().is_some())?, mother, pos.into());
                 if y != "-" {
                     nest.place = Some(IVec3::new(pos.x.floor() as i32, y.parse().ok()?, pos.y.floor() as i32));
                 }

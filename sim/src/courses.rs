@@ -10,8 +10,10 @@
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
+use crate::places::Place;
 use crate::places::{PlaceSet, Places};
 use crate::rivers::Stretch;
+use crate::torus::{AROUND, off};
 use crate::water::{Flow, Kind, PART};
 use crate::{Block, Land, World};
 use glam::{IVec2, IVec3, Vec2};
@@ -219,7 +221,7 @@ struct Model {
     /// From the springs down.
     order: Vec<To>,
     /// Runs by where they start and end.
-    named: HashMap<[u32; 4], usize>,
+    named: Named,
     /// The columns of ponds that are big enough to matter, and how high those get.
     in_ponds: Places<IVec2, i32>,
     /// Everything that water's on the way through.
@@ -228,8 +230,23 @@ struct Model {
     drains: Vec<(Space, i32)>,
 }
 
-fn name(from: Vec2, to: Vec2) -> [u32; 4] {
-    [from.x, from.y, to.x, to.y].map(f32::to_bits)
+/// By where they begin and end, in quarters of a block.
+#[derive(Default)]
+struct Named(HashMap<[i32; 4], usize>);
+
+impl Named {
+    fn name(from: Vec2, to: Vec2, aside: f32) -> [i32; 4] {
+        [from.x, from.y, to.x, to.y].map(|v| ((v + aside) * 4.0).floor().rem_euclid((4 * AROUND) as f32) as i32)
+    }
+
+    fn insert(&mut self, (from, to): (Vec2, Vec2), run: usize) {
+        self.0.insert(Self::name(from, to, 0.0), run);
+    }
+
+    /// It's rounded differently from another way around.
+    fn get(&self, from: Vec2, to: Vec2) -> Option<usize> {
+        [0.0, 0.01, -0.01].into_iter().find_map(|aside| self.0.get(&Self::name(from, to, aside)).copied())
+    }
 }
 
 struct Builder {
@@ -290,7 +307,7 @@ impl Builder {
                     self.run_of.insert(c, first + i);
                 }
             }
-            self.model.named.insert(name(from, to), first + i);
+            self.model.named.insert((from, to), first + i);
             let down = stretch.down.map(|d| first + d);
             let bed = Vec::new();
             self.model.runs.push(Run { stretch, down, altered: false, to: None, bed, flow: 0.0, was_dry: None });
@@ -477,7 +494,7 @@ impl Builder {
         // Those side by side are one way out.
         let mut ways: Vec<Vec<Space>> = Vec::new();
         for s in outlets {
-            let close = |w: &Vec<Space>| w.iter().any(|o| (o.x - s.x).abs().max((o.z - s.z).abs()) <= 2);
+            let close = |w: &Vec<Space>| w.iter().any(|o| off(*o, s).with_y(0).abs().max_element() <= 2);
             match ways.iter_mut().find(|w| close(w)) {
                 Some(way) => way.push(s),
                 None => ways.push(vec![s]),
@@ -751,7 +768,7 @@ impl Courses {
     }
 
     pub fn alter(&mut self, c: IVec2, time: f64) {
-        self.altered.insert(c);
+        self.altered.insert(c.wrapped());
         self.since = Some(time);
     }
 
@@ -761,7 +778,7 @@ impl Courses {
 
     /// How much water goes from one end of a river to the other, in parts, if that may have changed.
     pub fn flow(&self, from: Vec2, to: Vec2) -> Option<f32> {
-        let run = &self.model.runs[*self.model.named.get(&name(from, to))?];
+        let run = &self.model.runs[self.model.named.get(from, to)?];
         // Its water is followed from here on.
         Some(if run.to.is_some() { 0.0 } else { run.flow })
     }
@@ -780,7 +797,7 @@ impl Courses {
                 for step in path.windows(2).filter(|w| is_near(w[0]) != is_near(w[1])) {
                     // Not where it only just goes out and back in.
                     let close = |c: &(Space, Space, f32)| {
-                        (c.0 - step[1]).with_y(0).length_squared() < 100 && is_near(c.0) && is_near(step[1])
+                        off(c.0, step[1]).with_y(0).length_squared() < 100 && is_near(c.0) && is_near(step[1])
                     };
                     match all.iter().position(close) {
                         Some(i) => drop(all.remove(i)),
@@ -890,8 +907,8 @@ impl World {
                 let old = std::mem::replace(&mut self.courses.model, model);
                 let model = &mut self.courses.model;
                 for run in &mut model.runs {
-                    let same = old.named.get(&name(run.stretch.from, run.stretch.to));
-                    run.was_dry = same.and_then(|&i| old.runs[i].was_dry);
+                    let same = old.named.get(run.stretch.from, run.stretch.to);
+                    run.was_dry = same.and_then(|i| old.runs[i].was_dry);
                 }
                 let filled: Places<Space, &Pond> =
                     old.ponds.iter().filter(|p| p.room >= POND).filter_map(|p| Some((*p.spaces.first()?, p))).collect();

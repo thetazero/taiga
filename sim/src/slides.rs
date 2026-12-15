@@ -9,6 +9,7 @@
 use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::{HashMap, HashSet};
 use crate::places::Places;
+use crate::places::same;
 use crate::snow::{AROUND, DEEPEST, STEEPEST, lets_snow_by};
 use crate::{Block, World};
 use glam::IVec3;
@@ -78,7 +79,11 @@ impl Slopes {
     /// What's known of the snow on a block.
     fn at(&mut self, world: &World, under: IVec3) -> Column {
         let top = self.top(world, under);
-        if top.under == under { top } else { *self.covered.entry(under).or_insert_with(|| world.snow_column(under)) }
+        if same(top.under, under) {
+            top
+        } else {
+            *self.covered.entry(under).or_insert_with(|| world.snow_column(under))
+        }
     }
 
     /// Where snow gets to from a cell, if it fits in there.
@@ -102,7 +107,7 @@ impl Slopes {
     fn put(&mut self, p: IVec3, column: Column) {
         let columns = self.tops.get_mut(&ChunkPos::of_block(p.x, p.z)).expect("it was looked at");
         match &mut columns[index(p)] {
-            Some(top) if top.under == p => *top = column,
+            Some(top) if same(top.under, p) => *top = column,
             _ => _ = self.covered.insert(p, column),
         }
     }

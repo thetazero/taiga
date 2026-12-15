@@ -78,9 +78,9 @@ impl Litter {
     }
 
     /// Whether a ray hits a piece within `reach` blocks.
-    pub fn is_hit(self, from: Vec3, direction: Vec3, reach: f32) -> bool {
+    pub fn is_hit(self, from: impl Into<Vec3>, direction: Vec3, reach: f32) -> bool {
         let scale = GRID as f32;
-        let from = (from - self.corner()) * scale;
+        let from = (from.into() - self.corner()) * scale;
         march(from, direction, reach * scale).any(|step| self.piece_in(step.pos).is_some())
     }
 }

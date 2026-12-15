@@ -14,6 +14,7 @@
 //! than `==`. What's to be random but always the same in a place uses `place_hash` and `noise_over`.
 
 use crate::ChunkPos;
+use crate::Point;
 use glam::{IVec2, IVec3};
 
 /// How far it is around the world, along x and z, in blocks.

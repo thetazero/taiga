@@ -1,5 +1,6 @@
 //! Chests hold many kinds of things, in slots like the inventory's, but little in all.
 
+use crate::Point;
 use crate::food::temperature;
 use crate::hands::REACH;
 use crate::{Block, Inventory, Item, Sim};

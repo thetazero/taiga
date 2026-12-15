@@ -2,6 +2,7 @@
 
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::Flat;
 use taiga_sim::generate::{Species, TREE_CELL, Tree};
 use taiga_sim::{Block, ChunkPos, Input, Inventory, Item, RECIPES, Sim};
 

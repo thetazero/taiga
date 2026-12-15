@@ -4,10 +4,12 @@
 //! Berry bushes that the player planted grow berries by the same rules, again and again. When it freezes, they only
 //! lose those. Wild ones are up to `forage`.
 
+use crate::Point;
 use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Season, Weather, withers};
 use crate::forage::GROWS_BACK;
 use crate::hash::HashSet;
+use crate::torus::near;
 use crate::{Block, ChunkPos, DAY, Heat, Item, Sim, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -356,11 +358,12 @@ impl Sim {
     }
 
     /// The crops and planted berries around here that an animal would eat.
-    pub(crate) fn crops_near(&self, pos: Vec3, within: f32) -> impl Iterator<Item = IVec3> {
-        let distance = move |p: &IVec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(pos);
+    pub(crate) fn crops_near(&self, pos: Point, within: f32) -> impl Iterator<Item = IVec3> {
+        let distance = move |p: &IVec3| pos.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         let edible =
             |p: &IVec3| self.world.at(*p).is_some_and(|b| (b.is_crop() && !b.is_frozen_crop()) || b.is_ripe_bush());
-        self.crops.keys().copied().filter(move |p| distance(p) < within && edible(p))
+        let here = pos.floor().as_ivec3();
+        self.crops.keys().copied().filter(move |p| distance(p) < within && edible(p)).map(move |p| near(p, here))
     }
 }
 

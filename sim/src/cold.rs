@@ -2,6 +2,7 @@
 //! there. Near players it's as cold as the place where they are, so a burrow, deep snow, a shed or a fire help. Far from
 //! them it's as cold as the weather, but for those that have somewhere to shelter.
 
+use crate::Point;
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::ecology::Roamer;
 use crate::{DAY, Sim, TICK, TICK_RATE};
@@ -63,7 +64,7 @@ impl Sim {
     }
 
     /// Whether an animal stays in its shelter because of the weather.
-    pub(crate) fn is_too_cold_out(&self, kind: Kind, pos: Vec3) -> bool {
+    pub(crate) fn is_too_cold_out(&self, kind: Kind, pos: Point) -> bool {
         kind.shelters() && self.weather().outdoors(pos) < kind.species().stands
     }
 }

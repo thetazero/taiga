@@ -11,6 +11,7 @@
 //! The rest of the world sees blocks of water, and how full the topmost is. Ice counts as water, so that this flows on
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
+use crate::Point;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
@@ -511,7 +512,8 @@ impl World {
     }
 
     /// Whether a point is in water.
-    pub fn is_in_water(&self, at: Vec3) -> bool {
+    pub fn is_in_water(&self, at: impl Into<Point>) -> bool {
+        let at = at.into();
         let p = at.floor().as_ivec3();
         self.at(p).is_some_and(Block::is_water) && at.y - at.y.floor() < self.fill(p)
     }
@@ -539,7 +541,8 @@ impl World {
     }
 
     /// How fast the water at a point carries what's in it. None where there isn't any.
-    pub(crate) fn current(&self, at: Vec3) -> Vec3 {
+    pub(crate) fn current(&self, at: impl Into<Point>) -> Vec3 {
+        let at = at.into();
         if !self.is_in_water(at) {
             return Vec3::ZERO;
         }

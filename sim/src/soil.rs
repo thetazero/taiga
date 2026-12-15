@@ -2,6 +2,7 @@
 //! from the same blocks that are there afterwards, so both go by the same rule: see `fit`.
 
 use crate::generate::{Species, Tree};
+use crate::torus::wrap;
 use crate::{Block, World};
 use glam::IVec3;
 
@@ -95,7 +96,7 @@ impl World {
         for column in around().map(|by| ground + by) {
             let reaches = |t: &&Tree| {
                 let reach = t.species.needs().reach;
-                t.species != Species::Dead && (t.x - column.x).abs().max((t.z - column.z).abs()) <= reach
+                t.species != Species::Dead && wrap(t.x - column.x).abs().max(wrap(t.z - column.z).abs()) <= reach
             };
             let rest: i32 = others.iter().filter(reaches).map(|t| t.height).sum();
             let share = height as f32 / (height + rest) as f32;

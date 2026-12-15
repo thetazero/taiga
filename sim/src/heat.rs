@@ -15,10 +15,12 @@
 
 pub mod report;
 
+use crate::Point;
 use crate::block::Table;
 use crate::chunk::{HEIGHT, SIZE};
 use crate::hands::{Step, march};
 use crate::hash::{HashMap, HashSet};
+use crate::places::same;
 use crate::places::{PlaceSet, Places};
 use crate::snow::DEEPEST;
 use crate::sun::{self, feels_like};
@@ -679,7 +681,7 @@ pub(crate) struct Warm {
     /// How much, per second. It's less than 0 for what takes heat.
     pub heat: f32,
     /// Where it radiates from, if it does, like flames.
-    pub flame: Option<Vec3>,
+    pub flame: Option<Point>,
     /// Burrows aren't simulated just because something lives there: there are too many.
     pub in_burrow: bool,
 }
@@ -705,7 +707,7 @@ impl PartialEq for Rooms {
 /// Something that radiates.
 #[derive(Clone, Copy)]
 struct Flame {
-    at: Vec3,
+    at: Point,
     /// How much heat, per second. Less than 0 is cold.
     radiates: f32,
 }
@@ -723,7 +725,8 @@ pub(crate) struct Hit {
 }
 
 /// What a ray runs into in a cell that it goes through, if there's anything: what keeps air in, or the snow on the ground.
-pub(crate) fn hit_by(world: &World, step: &Step, block: Block, from: Vec3, direction: Vec3) -> Option<Hit> {
+pub(crate) fn hit_by(world: &World, step: &Step, block: Block, from: impl Into<Vec3>, direction: Vec3) -> Option<Hit> {
+    let from = from.into();
     let snow = world.snow_at(step.pos).filter(|&(layers, packed)| !packed || layers < 8);
     let hits_snow = snow.is_some_and(|(layers, _)| {
         let lowest = from.y + direction.y * if direction.y < 0.0 { step.leaves } else { step.enters };
@@ -733,7 +736,8 @@ pub(crate) fn hit_by(world: &World, step: &Step, block: Block, from: Vec3, direc
 }
 
 /// What radiation of flames from a point runs into first.
-fn first_hit(world: &World, from: Vec3, direction: Vec3, reach: f32) -> Option<Hit> {
+fn first_hit(world: &World, from: impl Into<Vec3>, direction: Vec3, reach: f32) -> Option<Hit> {
+    let from = from.into();
     let blocks = Lookup::new(world, from.floor().as_ivec3());
     for step in march(from, direction, reach) {
         let block = blocks.at(step.pos)?;
@@ -914,26 +918,29 @@ impl Heat {
     }
 
     /// How much warmer a body feels there for what radiates heat to it, in degrees.
-    pub(crate) fn feels_warmer(&self, world: &World, weather: &Weather, body: Vec3) -> f32 {
+    pub(crate) fn feels_warmer(&self, world: &World, weather: &Weather, body: impl Into<Point>) -> f32 {
+        let body = body.into();
         self.radiation_at(world, body) + world.sun_on_body(weather, body)
     }
 
     /// How much warmer a body feels there because of flames it's in sight of, in degrees: the air would have to be that
     /// much warmer to pass it as much heat.
-    pub fn radiation_at(&self, world: &World, body: Vec3) -> f32 {
+    pub fn radiation_at(&self, world: &World, body: impl Into<Point>) -> f32 {
+        let body = body.into();
         self.radiation_of(world, body, |_| true)
     }
 
     /// The same for something that radiates cold. It would mostly feel its own, so it only feels what's warm.
-    pub(crate) fn warm_radiation_at(&self, world: &World, body: Vec3) -> f32 {
+    pub(crate) fn warm_radiation_at(&self, world: &World, body: impl Into<Point>) -> f32 {
+        let body = body.into();
         self.radiation_of(world, body, |flame| flame.radiates > 0.0)
     }
 
-    fn radiation_of(&self, world: &World, body: Vec3, counts: impl Fn(&&Flame) -> bool) -> f32 {
+    fn radiation_of(&self, world: &World, body: Point, counts: impl Fn(&&Flame) -> bool) -> f32 {
         let felt = |flame: &Flame| {
             let (to, distance) = (flame.at - body, flame.at.distance(body));
             let fire = flame.at.floor().as_ivec3();
-            let blocked = || first_hit(world, body, to / distance, distance).is_some_and(|hit| hit.pos != fire);
+            let blocked = || first_hit(world, body, to / distance, distance).is_some_and(|hit| !same(hit.pos, fire));
             if distance > RADIATES || (distance > CLOSEST && blocked()) {
                 return 0.0;
             }
@@ -1058,7 +1065,7 @@ impl Heat {
         for (fire, burns) in fires {
             let Some(block) = world.at(fire).filter(|b| b.fire() > 0.0) else { continue };
             let heat = FIRE_HEAT * block.fire();
-            self.flames.push(Flame { at: fire.as_vec3() + 0.5, radiates: RADIATED * heat * burns });
+            self.flames.push(Flame { at: Point::from(fire.as_vec3() + 0.5), radiates: RADIATED * heat * burns });
             if let Some(i) = find(fire, &mut rooms) {
                 // What it gives off otherwise is already counted.
                 rooms[i].heat += (1.0 - RADIATED) * heat * (burns - 1.0);
@@ -1155,7 +1162,7 @@ impl Heat {
     }
 
     /// How warm it is where a player is, who stands here and whose head is in this cell.
-    pub(crate) fn feel(&mut self, world: &World, feet: Vec3, head: IVec3, weather: &Weather) {
+    pub(crate) fn feel(&mut self, world: &World, feet: Point, head: IVec3, weather: &Weather) {
         let place = self.rooms.iter().position(|r| r.cells.contains(&head));
         let (outdoors, unheated) = (weather.outdoors(head.as_vec3()), world.unheated(weather, head));
         let radiation = self.feels_warmer(world, weather, feet + BODY);
@@ -1262,7 +1269,8 @@ impl Sim {
     }
 
     /// How warm it feels in a place, to any animal, if it's dry there.
-    pub fn feels(&self, body: Vec3) -> f32 {
+    pub fn feels(&self, body: impl Into<Point>) -> f32 {
+        let body = body.into();
         self.temperature(body.floor().as_ivec3()) + self.heat.feels_warmer(&self.world, &self.weather(), body)
     }
 

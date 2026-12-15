@@ -713,7 +713,8 @@ impl Land {
     }
 
     /// The ways into the caves where a bear could sleep, if that's within so far of a point, the nearest first.
-    pub(crate) fn dens_near(&self, at: Vec2, distance: f32) -> Vec<Vec<IVec3>> {
+    pub(crate) fn dens_near(&self, at: impl Into<Vec2>, distance: f32) -> Vec<Vec<IVec3>> {
+        let at = at.into();
         let corner = (at - distance).floor().as_ivec2();
         let caves = self.terrain.caves(corner.x, corner.y, (distance * 2.0).ceil() as i32);
         let far = |way: &Vec<IVec3>| way.last().map_or(f32::MAX, |p| p.as_vec3().xz().distance(at));

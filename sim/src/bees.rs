@@ -5,12 +5,15 @@
 //! Nests go on while nobody's there. The blocks of wild ones aren't saved: they're put there again. Bees that fly around are only
 //! drawn.
 
+use crate::Point;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::flowers::{bloom, flower};
 use crate::food::Batch;
 use crate::generate::{Species, Tree};
 use crate::noise::{hash01, place_hash01};
+use crate::places::same;
 use crate::players::chunks_from;
+use crate::torus::off;
 use crate::{Block, DAY, Item, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -113,8 +116,8 @@ impl Hive {
         self.side == IVec3::ZERO
     }
 
-    pub fn middle(&self) -> Vec3 {
-        self.place.as_vec3() + 0.5 + self.side.as_vec3() * 0.2
+    pub fn middle(&self) -> Point {
+        Point::from(self.place.as_vec3() + 0.5 + self.side.as_vec3() * 0.2)
     }
 
     /// Whole combs.
@@ -294,7 +297,7 @@ impl Sim {
                 }
                 let Some((p, side)) = self.world.hive_site(&tree) else { continue };
                 // Also of those that are gone, so that there isn't another by the same tree.
-                let near = self.hives.iter().any(|h| !h.is_built() && h.place.as_vec3().distance(p.as_vec3()) < APART);
+                let near = self.hives.iter().any(|h| !h.is_built() && off(h.place, p).as_vec3().length() < APART);
                 if !near && self.world.is_flowery(p) {
                     self.hives.push(Hive::new(p, side, 1.2 + 1.5 * random(0xBEE6)));
                 }
@@ -358,7 +361,7 @@ impl Sim {
 
     /// Someone put a hive here.
     pub(crate) fn put_beehive(&mut self, p: IVec3) {
-        self.hives.retain(|h| !(h.is_built() && h.place == p));
+        self.hives.retain(|h| !(h.is_built() && same(h.place, p)));
         self.hives.push(Hive::built(p));
     }
 
@@ -373,8 +376,8 @@ impl Sim {
             if !from.out || from.honey < SWARM_FROM || random > seconds / SWARM {
                 continue;
             }
-            let place = from.place.as_vec3();
-            let distance = |h: &Hive| h.place.as_vec3().distance(place);
+            let place = from.place;
+            let distance = |h: &Hive| off(h.place, place).as_vec3().length();
             // If the tree is gone, that's known once they've begun.
             let empty = (0..hives.len()).filter(|&j| !hives[j].bees || hives[j].gone);
             let trunk = |h: &Hive| match h.is_built() {
@@ -393,7 +396,7 @@ impl Sim {
     fn anger_bees(&mut self, p: IVec3) {
         let smoked = self.is_smoked(p);
         let warm = self.weather().at(p.as_vec3()).temperature > COLD;
-        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p && h.bees && !h.gone)
+        if let Some(hive) = self.hives.iter_mut().find(|h| same(h.place, p) && h.bees && !h.gone)
             && warm
             && !smoked
         {
@@ -409,7 +412,7 @@ impl Sim {
             return 0;
         }
         self.anger_bees(p);
-        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p && !h.gone) {
+        if let Some(hive) = self.hives.iter_mut().find(|h| same(h.place, p) && !h.gone) {
             hive.honey = (hive.honey - 1.0).max(0.0);
         }
         self.world.show_hive(p, block.with_combs(combs - 1));
@@ -419,7 +422,7 @@ impl Sim {
     /// A nest is destroyed.
     pub(crate) fn break_hive(&mut self, p: IVec3) {
         self.anger_bees(p);
-        if let Some(hive) = self.hives.iter_mut().find(|h| h.place == p && !h.gone) {
+        if let Some(hive) = self.hives.iter_mut().find(|h| same(h.place, p) && !h.gone) {
             (hive.gone, hive.out, hive.bees, hive.honey) = (true, false, false, 0.0);
         }
     }
