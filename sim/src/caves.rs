@@ -1,4 +1,4 @@
-//! Caves: a few rooms in a rocky hillside, with a mouth to walk in by.
+//! Caves: a few rooms in a rocky hillside, with a mouth to walk in by. Few of them go on into the `depths`.
 
 use crate::Block;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// Caves are kept apart by having at most one per square cell this wide.
-const CELL: i32 = 128;
+pub(crate) const CELL: i32 = 128;
 /// How far one reaches from its mouth, at most.
 const REACH: i32 = 44;
 /// How many places in a cell are looked at for one.
@@ -41,6 +41,8 @@ pub struct Hollow {
 pub struct Cave {
     /// Where to stand in front of it.
     pub mouth: IVec3,
+    /// The middle of the room that's the farthest in.
+    pub back: IVec3,
     /// By x and z.
     pub hollows: HashMap<(i32, i32), Hollow>,
 }
@@ -130,12 +132,13 @@ pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
 }
 
 /// The cave in a cell, if there is one.
-fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
+pub(crate) fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
     let laps = torus::laps(cell_x * CELL, cell_z * CELL);
     if laps != IVec2::ZERO {
         let cave = find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?;
         return Some(Cave {
             mouth: cave.mouth + IVec3::new(laps.x, 0, laps.y),
+            back: cave.back + IVec3::new(laps.x, 0, laps.y),
             hollows: cave.hollows.into_iter().map(|((x, z), hollow)| ((x + laps.x, z + laps.y), hollow)).collect(),
         });
     }
@@ -180,7 +183,9 @@ fn cave_at(seed: u32, x: i32, z: i32) -> Option<Cave> {
     if trees_near(seed, mouth, inward) || !has_way_out(seed, mouth_at, &hollows) {
         return None;
     }
-    Some(Cave { mouth: mouth_at, hollows })
+    let last = parts.last()?;
+    let back = last.ends[1].round().as_ivec2();
+    Some(Cave { mouth: mouth_at, back: IVec3::new(back.x, last.floors[1], back.y), hollows })
 }
 
 fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {

@@ -12,6 +12,7 @@ mod cogs;
 mod cold;
 mod cover;
 mod crates;
+mod depths;
 mod donut;
 mod drops;
 mod ecology;
@@ -153,13 +154,14 @@ fn main() {
         donut::run(&options);
         return;
     }
-    if scout::run(&args) {
+    if scout::run(&args) || depths::run(&args) {
         return;
     }
     match screenshot::Options::parse(&args) {
         Some(mut options) => screenshot::take(&mut options),
         None => {
-            eprintln!("{USAGE}\n       {}\n       {}\n       {}", donut::USAGE, scout::USAGE, house::USAGE);
+            let more = [donut::USAGE, scout::USAGE, house::USAGE, depths::USAGE].join("\n       ");
+            eprintln!("{USAGE}\n       {more}");
             std::process::exit(2);
         }
     }

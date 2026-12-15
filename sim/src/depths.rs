@@ -1,0 +1,741 @@
+//! Deep cave systems: a few caves in hillsides go on from the room at the back. A passage winds down from there, almost to
+//! the bottom of the world, to a tangle of galleries, halls and shafts. Walking through one shows far more rock than digging
+//! does in the same time.
+//!
+//! All of it is under so much rock that nothing gets in from above, and everything but a few shafts can be walked.
+
+use crate::Block;
+use crate::animals::Random;
+use crate::caves::{self, Cave};
+use crate::chunk::{Chunk, ChunkPos, SIZE};
+use crate::generate::{ground, under_bridge};
+use crate::hash::{HashMap, HashSet};
+use crate::noise::{noise_over, place_hash, place_hash01};
+use crate::torus;
+use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
+use std::f32::consts::{PI, TAU};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// How many of the cells that caves are in would have one that goes on, if there were a cave in each.
+const RARE: f32 = 0.04;
+/// How far one reaches from the mouth, at most.
+const REACH: i32 = 200;
+/// The lowest floor there is, and the highest of the galleries. What's over that is the way down.
+const LOWEST: i32 = 7;
+const GALLERIES: i32 = 38;
+/// How many places in the galleries passages lead to, and how many there are at least, or it isn't worth the way.
+const PLACES: usize = 90;
+const FEWEST: usize = 45;
+/// How often to try to add one.
+const TRIES: usize = 1500;
+/// How many passages there are besides, at most, so that some go around in circles.
+const LOOPS: usize = 30;
+/// And how many shafts.
+const SHAFTS: usize = 6;
+/// How steep passages are at most: how far down for each block along.
+const STEEP: f32 = 0.45;
+/// How much rock there is over it, at least: next to the cave that it starts in, and everywhere else.
+const ROOF: [i32; 2] = [3, 12];
+/// How far from that cave it may still be as thin, in blocks.
+const BY_CAVE: f32 = 24.0;
+/// How much there is between passages that don't meet, in blocks.
+const APART: i32 = 4;
+/// The same for those over each other. Nothing is over rooms, or under them.
+const OVER: i32 = 14;
+/// How much of what roofs could carry they do at most, as in `structure`. Where it would be more, pillars are left standing.
+const LOADED: f32 = 0.45;
+/// How many times to look for where those are needed, at most.
+const ROUNDS: usize = 30;
+/// How much of it must be in reach of whoever walks in, and how often to try to make one like that.
+const WALKED: f32 = 0.8;
+const ATTEMPTS: u32 = 4;
+/// How much higher or lower the floor of one may be than that of another, where they meet.
+const STEPS: i32 = 2;
+/// Halls are at least this wide from the middle.
+const HALL: f32 = 7.0;
+
+/// The lowest and highest y of what's hollow, in a column.
+type Span = [i32; 2];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Dug {
+    Passage,
+    Room,
+    Shaft,
+}
+
+/// Where passages meet, or end: the middle of it, how far it is to the walls, and how high it is. In a narrow place there's
+/// only the passage.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    at: Vec2,
+    floor: i32,
+    radius: f32,
+    height: f32,
+}
+
+/// A deep cave system.
+pub struct System {
+    /// Where to stand in front of it.
+    pub mouth: IVec3,
+    /// What's hollow by x and z, from the bottom up, without the cave that it starts in.
+    pub hollows: HashMap<(i32, i32), Vec<Span>>,
+    /// The floors of the columns that are in halls, but for where passages lead through.
+    halls: HashMap<(i32, i32), i32>,
+    /// The middles of the halls, on their floors.
+    pub hall_middles: Vec<IVec3>,
+}
+
+impl System {
+    /// How it's seen from some other way around the world.
+    fn moved(&self, by: IVec2) -> Self {
+        let by3 = IVec3::new(by.x, 0, by.y);
+        Self {
+            mouth: self.mouth + by3,
+            hollows: self.hollows.iter().map(|(&(x, z), spans)| ((x + by.x, z + by.y), spans.clone())).collect(),
+            halls: self.halls.iter().map(|(&(x, z), &floor)| ((x + by.x, z + by.y), floor)).collect(),
+            hall_middles: self.hall_middles.iter().map(|&p| p + by3).collect(),
+        }
+    }
+
+    /// Hollow it out of a chunk.
+    pub(crate) fn carve(&self, seed: u32, chunk: &mut Chunk, pos: ChunkPos) {
+        for (cx, cz) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            let (x, z) = (pos.x * SIZE + cx, pos.z * SIZE + cz);
+            let Some(spans) = self.hollows.get(&(x, z)) else { continue };
+            for &[floor, ceiling] in spans {
+                (floor..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Air));
+                // Not the same on every level.
+                let (ground, lying) = caves::floor(seed ^ (floor as u32 / 8) << 8, x, z);
+                if ground != Block::Stone && chunk.get(cx, floor - 1, cz) == Block::Stone {
+                    chunk.set(cx, floor - 1, cz, ground);
+                }
+                let [up, down] = self.dripstone(seed, (x, z), [floor, ceiling]);
+                (floor..floor + up).for_each(|y| chunk.set(cx, y, cz, Block::Stone));
+                (ceiling + 1 - down..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Stone));
+                if up > 0 {
+                    chunk.set(cx, floor - 1, cz, Block::Stone);
+                } else if let Some(lying) = lying {
+                    chunk.set(cx, floor, cz, lying);
+                }
+            }
+        }
+    }
+
+    /// How high the rock is that stands on the floor of a column, and how far down it hangs from the ceiling. Both are only
+    /// in halls, and not in the middle, where one walks.
+    fn dripstone(&self, seed: u32, (x, z): (i32, i32), [floor, ceiling]: Span) -> [i32; 2] {
+        if self.halls.get(&(x, z)) != Some(&floor) {
+            return [0; 2];
+        }
+        let room = ceiling + 1 - floor;
+        let random = |salt: u32| place_hash01(seed ^ 0xD21 ^ (salt << 12) ^ (floor as u32) << 20, x, z);
+        let long = |chance: f32, most: f32, salt: u32| {
+            if random(salt) < chance { 1 + (random(salt + 1) * most * room as f32) as i32 } else { 0 }
+        };
+        // What drips from the ceiling is what grows on the floor.
+        let down = long(0.09, 0.6, 1);
+        let up = if down > 0 { long(0.6, 0.6, 3) } else { long(0.02, 0.3, 5) };
+        // They don't meet: so thin a pillar would be crushed.
+        let up = up.min(room - 1);
+        [up, down.min(room - 1 - up)]
+    }
+}
+
+/// The systems that may reach into a square, given its lowest corner and its width.
+pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Arc<System>> {
+    let cells = |v: i32| (v - REACH).div_euclid(caves::CELL)..=(v + width + REACH).div_euclid(caves::CELL);
+    let mut systems = Vec::new();
+    for (cx, cz) in cells(x).flat_map(|cx| cells(z).map(move |cz| (cx, cz))) {
+        if luck(seed, cx, cz) < RARE
+            && let Some(system) = in_cell(seed, cx, cz)
+        {
+            systems.push(system);
+        }
+    }
+    systems
+}
+
+/// Less than `RARE` in the cells that may have one.
+fn luck(seed: u32, cell_x: i32, cell_z: i32) -> f32 {
+    place_hash01(seed ^ 0xDEE9, cell_x * caves::CELL, cell_z * caves::CELL)
+}
+
+/// Whether another, that comes first, could reach as far as the one in a cell does.
+fn is_crowded(seed: u32, cell_x: i32, cell_z: i32) -> bool {
+    let far = 2 * REACH / caves::CELL + 1;
+    let around = (-far..=far).flat_map(|dx| (-far..=far).map(move |dz| (cell_x + dx, cell_z + dz)));
+    let here = luck(seed, cell_x, cell_z);
+    around.filter(|&(x, z)| luck(seed, x, z) < here).any(|(x, z)| caves::find(seed, x, z).is_some())
+}
+
+/// The one that starts in a cell, if there is one. Finding out takes a while, so all threads share it.
+fn in_cell(seed: u32, cell_x: i32, cell_z: i32) -> Option<Arc<System>> {
+    const MOST_KEPT: usize = 256;
+    type Found = HashMap<(u32, i32, i32), Arc<OnceLock<Option<Arc<System>>>>>;
+    static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+    let slot = {
+        let mut found = FOUND.lock().unwrap();
+        let found = found.get_or_insert_default();
+        if found.len() > MOST_KEPT {
+            found.clear();
+        }
+        found.entry((seed, cell_x, cell_z)).or_default().clone()
+    };
+    let find = || {
+        let laps = torus::laps(cell_x * caves::CELL, cell_z * caves::CELL);
+        if laps != IVec2::ZERO {
+            let there = in_cell(seed, cell_x - laps.x / caves::CELL, cell_z - laps.y / caves::CELL)?;
+            return Some(Arc::new(there.moved(laps)));
+        }
+        let cave = caves::find(seed, cell_x, cell_z)?;
+        if is_crowded(seed, cell_x, cell_z) {
+            return None;
+        }
+        // None of the other caves around may be in the way.
+        let corner = |v: i32| v * caves::CELL - REACH;
+        let others = caves::near(seed, corner(cell_x), corner(cell_z), caves::CELL + 2 * REACH);
+        let others = others.iter().flat_map(|c| c.hollows.iter().map(|(&at, h)| (at, [h.floor, h.ceiling])));
+        let others: Vec<_> = others.collect();
+        let mut tops = HashMap::default();
+        (0..ATTEMPTS).find_map(|i| Digger::new(seed, i, &cave, &others, &mut tops).dig(&cave)).map(Arc::new)
+    };
+    slot.get_or_init(find).clone()
+}
+
+/// Works out where one goes.
+struct Digger<'a> {
+    seed: u32,
+    random: Random,
+    mouth: IVec3,
+    back: Vec2,
+    places: Vec<Place>,
+    /// Which of those have a passage between them.
+    linked: Vec<[usize; 2]>,
+    /// Everything that's hollow, with the cave that it starts in, and others.
+    taken: HashMap<(i32, i32), Vec<Span>>,
+    hollows: HashMap<(i32, i32), Vec<Span>>,
+    halls: HashMap<(i32, i32), i32>,
+    /// The columns that are in rooms.
+    rooms: HashSet<(i32, i32)>,
+    /// How high the ground is, or the rock under a bridge, where that was looked at.
+    tops: &'a mut HashMap<(i32, i32), i32>,
+}
+
+/// What each block of rock weighs, and how much it carries, as in `structure`.
+const WEIGHT: f32 = 2.6;
+const STRENGTH: f32 = 100.0;
+/// How much more what stands carries on top of it.
+const UPRIGHT: f32 = 60.0;
+const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+/// All the rock over something hollow in a column, up to what's hollow over that, or the ground.
+struct Roof {
+    at: (i32, i32),
+    weight: f32,
+    beside: Vec<Beside>,
+    /// How far it sags. At 1, it comes down.
+    sags: f32,
+}
+
+/// What's beside a roof: how stiffly that holds it, if it sags less, and how stiffly the roof holds that if it doesn't.
+struct Beside {
+    at: (i32, i32),
+    /// `None` is rock that stands.
+    roof: Option<usize>,
+    holds: f32,
+    held: f32,
+}
+
+/// How much longer the lever is between rock and what holds it, by the lowest and highest y of both. What's higher than what
+/// holds it tips over, and what arches over that leans on it.
+fn lever(rock: Span, by: Span, stands: bool) -> f32 {
+    let lower = rock[0] - by[usize::from(stands)];
+    (1 + (rock[1] - by[1] - 1).max(0)) as f32 / (1 + lower.max(0)) as f32
+}
+
+/// Find how far roofs sag, with each passing what it carries on to those beside it that sag less.
+fn settle(roofs: &mut [Roof]) {
+    for _ in 0..1500 {
+        let mut most = 0.0f32;
+        for i in 0..roofs.len() {
+            let roof = &roofs[i];
+            let mut next = roof.sags;
+            for _ in 0..3 {
+                let (mut pull, mut stiff) = (roof.weight, 0.0);
+                for b in &roof.beside {
+                    let sags = b.roof.map_or(0.0, |by| roofs[by].sags);
+                    let k = if sags < next { b.holds } else { b.held };
+                    (pull, stiff) = (pull + k * sags, stiff + k);
+                }
+                next = pull / f32::max(stiff, 0.001);
+            }
+            let next = roof.sags + 1.3 * (next - roof.sags);
+            most = most.max((next - roof.sags).abs());
+            roofs[i].sags = next;
+        }
+        if most < 0.001 {
+            return;
+        }
+    }
+}
+
+type Columns = Vec<((i32, i32), Span)>;
+
+impl<'a> Digger<'a> {
+    fn new(
+        seed: u32,
+        attempt: u32,
+        cave: &Cave,
+        caves: &[((i32, i32), Span)],
+        tops: &'a mut HashMap<(i32, i32), i32>,
+    ) -> Self {
+        let random = Random(place_hash(seed ^ 0xDEE7 ^ attempt << 16, cave.mouth.x, cave.mouth.z));
+        let mut taken = HashMap::default();
+        caves.iter().for_each(|&(at, span)| add(taken.entry(at).or_default(), span));
+        Self {
+            seed,
+            random,
+            mouth: cave.mouth,
+            back: cave.back.as_vec3().xz(),
+            places: Vec::new(),
+            linked: Vec::new(),
+            taken,
+            hollows: HashMap::default(),
+            halls: HashMap::default(),
+            rooms: HashSet::default(),
+            tops,
+        }
+    }
+
+    fn dig(mut self, cave: &Cave) -> Option<System> {
+        let first = Place { at: self.back, floor: cave.back.y, radius: 5.0, height: 3.0 };
+        self.places.push(first);
+        self.go_down((self.back - cave.mouth.as_vec3().xz()).to_angle())?;
+        // Not from higher up.
+        let way_down = self.places.len() - 1;
+        self.spread_out(way_down);
+        if self.places.len() - way_down < FEWEST {
+            return None;
+        }
+        self.go_around(way_down);
+        self.sink_shafts(way_down);
+        if !self.leave_pillars() || self.walked((cave.back.x, cave.back.z), cave.back.y) < WALKED {
+            return None;
+        }
+        let halls = self.places.iter().filter(|p| p.radius >= HALL);
+        let hall_middles = halls.map(|p| IVec3::new(p.at.x as i32, p.floor, p.at.y as i32)).collect();
+        Some(System { mouth: self.mouth, hollows: self.hollows, halls: self.halls, hall_middles })
+    }
+
+    /// Wind down from the cave to where the galleries are.
+    fn go_down(&mut self, mut angle: f32) -> Option<()> {
+        // So that the floor of the cave stays as it is.
+        let mut level = true;
+        loop {
+            let from = *self.places.last()?;
+            if from.floor <= GALLERIES - 6 {
+                return Some(());
+            }
+            let found = (0..40).find_map(|i| {
+                // The way it's going, or else any.
+                let turn = self.random.between(-1.0, 1.0) * (0.7 + i as f32 * 0.08).min(PI);
+                let far = self.random.between(10.0, 18.0);
+                let falls = if level { 0.0 } else { (far - 3.0) * STEEP * self.random.between(0.7, 1.0) };
+                let radius = if self.random.next() < 0.25 { self.random.between(3.0, 5.0) } else { 0.0 };
+                let to = Place {
+                    at: from.at + Vec2::from_angle(angle + turn) * far,
+                    floor: from.floor - falls as i32,
+                    radius: if level { 0.0 } else { radius },
+                    height: self.random.between(4.0, 6.0),
+                };
+                self.lead(self.places.len() - 1, to).then_some(angle + turn)
+            });
+            angle = found?;
+            level = false;
+        }
+    }
+
+    /// Make the galleries, from the place at the end of the way down.
+    fn spread_out(&mut self, from: usize) {
+        for _ in 0..TRIES {
+            let count = self.places.len() - from;
+            if count >= PLACES {
+                return;
+            }
+            let i = from + (self.random.next() * count as f32) as usize;
+            let here = self.places[i];
+            let (radius, height) = match self.random.next() {
+                // The first is one, so that it's plain what this is.
+                r if r < 0.14 || count == 1 => (self.random.between(HALL, 14.0), self.random.between(8.0, 15.0)),
+                r if r < 0.4 => (self.random.between(3.0, 5.5), self.random.between(4.0, 7.0)),
+                _ => (0.0, 4.0),
+            };
+            let far = here.radius + radius + self.random.between(9.0, 18.0);
+            let most = (far - here.radius - radius) * STEEP;
+            // More of them are far down.
+            let rises = self.random.between(-most, 0.4 * most) as i32;
+            let to = Place {
+                at: here.at + Vec2::from_angle(self.random.between(0.0, TAU)) * far,
+                floor: (here.floor + rises).clamp(LOWEST, GALLERIES),
+                radius,
+                height,
+            };
+            self.lead(i, to);
+        }
+    }
+
+    /// Connect places that are close, so that there's more than one way.
+    fn go_around(&mut self, from: usize) {
+        let mut made = 0;
+        for (i, j) in (from..self.places.len()).flat_map(|i| (from..i).map(move |j| (i, j))) {
+            let (a, b) = (self.places[i], self.places[j]);
+            let sloping = a.at.distance(b.at) - a.radius - b.radius;
+            let steep = (a.floor - b.floor).abs() as f32 > sloping * STEEP;
+            if !(6.0..28.0).contains(&sloping) || steep || self.linked.contains(&[j, i]) {
+                continue;
+            }
+            let passage = self.passage(&a, &b);
+            if self.fits(&passage, &[a, b], Dug::Passage) {
+                self.put(passage, false);
+                self.linked.push([j, i]);
+                made += 1;
+                if made == LOOPS {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Sink shafts from some places to others that are far below them.
+    fn sink_shafts(&mut self, from: usize) {
+        let mut made = 0;
+        let all = from..self.places.len();
+        for (i, j) in all.clone().flat_map(|i| all.clone().map(move |j| (i, j))) {
+            let (above, below) = (self.places[i], self.places[j]);
+            let far = above.at.distance(below.at) - above.radius;
+            if above.floor - below.floor < OVER + 7 || below.radius > 0.0 || !(2.0..16.0).contains(&far) {
+                continue;
+            }
+            let top = Place { at: below.at, floor: above.floor, radius: 0.0, height: 4.0 };
+            let shaft = Place { radius: 2.5, height: (above.floor + 3 - below.floor) as f32, ..below };
+            let (way, shaft) = (self.passage(&above, &top), self.shaft(&shaft));
+            if self.fits(&way, &[above, top], Dug::Passage) && self.fits(&shaft, &[above, below], Dug::Shaft) {
+                self.put(way, false);
+                self.put(shaft, false);
+                made += 1;
+                if made == SHAFTS {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Leave rock standing where roofs would carry too much, and more of it where what holds them would. Returns whether it
+    /// all holds then.
+    fn leave_pillars(&mut self) -> bool {
+        for _ in 0..ROUNDS {
+            let mut roofs = self.roofs();
+            settle(&mut roofs);
+            let crushed = self.crushed(&roofs);
+            let mut loaded: Vec<_> = roofs.iter().filter(|r| r.sags > LOADED).map(|r| (r.sags, r.at)).collect();
+            if loaded.is_empty() && crushed.is_empty() {
+                return true;
+            }
+            for (x, z) in crushed {
+                (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx, z + dz))).for_each(|at| self.fill(at));
+            }
+            // The worst first. Those around it may be fine then.
+            loaded.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            let mut pillars: Vec<(i32, i32)> = Vec::new();
+            for (_, (x, z)) in loaded {
+                let far = |p: &(i32, i32)| ((p.0 - x) as f32).hypot((p.1 - z) as f32);
+                if pillars.iter().all(|p| far(p) > 10.0) {
+                    pillars.push((x, z));
+                    self.fill((x, z));
+                }
+            }
+        }
+        false
+    }
+
+    fn fill(&mut self, at: (i32, i32)) {
+        if self.hollows.remove(&at).is_some() {
+            self.taken.remove(&at);
+        }
+    }
+
+    /// The columns that stand, and that roofs rest on too heavily.
+    fn crushed(&mut self, roofs: &[Roof]) -> Vec<(i32, i32)> {
+        let mut loads: HashMap<(i32, i32), f32> = HashMap::default();
+        for roof in roofs {
+            for b in roof.beside.iter().filter(|b| b.roof.is_none() && !self.taken.contains_key(&b.at)) {
+                *loads.entry(b.at).or_default() += roof.sags * b.holds;
+            }
+        }
+        let most = LOADED * UPRIGHT * STRENGTH;
+        let mut crushed = Vec::new();
+        for (at, load) in loads {
+            if load + WEIGHT * self.top(at.0, at.1) as f32 > most {
+                crushed.push(at);
+            }
+        }
+        crushed.sort_unstable();
+        crushed
+    }
+
+    /// The rock over everything that's hollow, and what holds it.
+    fn roofs(&mut self) -> Vec<Roof> {
+        // In the same order on every computer.
+        let mut all: Vec<_> = self.hollows.keys().copied().collect();
+        all.sort_unstable();
+        let mut known = HashMap::default();
+        let mut runs = Vec::new();
+        for at in all {
+            let top = self.top(at.0, at.1);
+            for (i, &[_, ceiling]) in self.hollows[&at].iter().enumerate() {
+                known.insert((at, i), runs.len());
+                let over = self.hollows[&at].get(i + 1).map_or(top, |next| next[0] - 1);
+                runs.push((at, [ceiling + 1, over]));
+            }
+        }
+        let mut roofs = Vec::with_capacity(runs.len());
+        for &(at, [low, high]) in &runs {
+            let mut beside = Vec::new();
+            for next in AROUND.map(|(dx, dz)| (at.0 + dx, at.1 + dz)) {
+                let top = self.top(next.0, next.1);
+                let spans = self.taken.get(&next).map_or(&[][..], |s| s);
+                // All the rock in the next column, from the bottom up.
+                let mut bottom = 0;
+                for i in 0..=spans.len() {
+                    let end = spans.get(i).map_or(top, |s| s[0] - 1);
+                    let shared = end.min(high) - bottom.max(low) + 1;
+                    if shared > 0 {
+                        // What's over other caves is held up already.
+                        let roof = if i == 0 { None } else { known.get(&(next, i - 1)).copied() };
+                        let (rock, by) = ([low, high], [bottom, end]);
+                        let strength = STRENGTH * shared as f32;
+                        let holds = strength / lever(rock, by, i == 0);
+                        beside.push(Beside { at: next, roof, holds, held: strength / lever(by, rock, false) });
+                    }
+                    bottom = spans.get(i).map_or(top, |s| s[1]) + 1;
+                }
+            }
+            roofs.push(Roof { at, weight: WEIGHT * (high - low + 1) as f32, beside, sags: 0.0 });
+        }
+        roofs
+    }
+
+    /// How much of it can be walked to from a place, up and down steps of a block.
+    fn walked(&self, (x, z): (i32, i32), floor: i32) -> f32 {
+        let mut seen = HashSet::from_iter([((x, z), floor)]);
+        let mut next = vec![((x, z), floor)];
+        while let Some(((x, z), from)) = next.pop() {
+            for at in AROUND.map(|(dx, dz)| (x + dx, z + dz)) {
+                for &[floor, ceiling] in self.taken.get(&at).into_iter().flatten() {
+                    if (floor - from).abs() <= 1 && ceiling > floor.max(from) && seen.insert((at, floor)) {
+                        next.push((at, floor));
+                    }
+                }
+            }
+        }
+        let all = self.hollows.iter().flat_map(|(&at, spans)| spans.iter().map(move |s| (at, s[0])));
+        let (count, walked) = all.fold((0, 0), |(count, walked), p| (count + 1, walked + i32::from(seen.contains(&p))));
+        walked as f32 / count.max(1) as f32
+    }
+
+    /// Add a place, with a passage to it from another, if there's room for both.
+    fn lead(&mut self, from: usize, to: Place) -> bool {
+        let here = self.places[from];
+        if to.at.distance(Vec2::new(self.mouth.x as f32, self.mouth.z as f32)) > REACH as f32 - 16.0 {
+            return false;
+        }
+        let (passage, room) = (self.passage(&here, &to), self.room(&to));
+        if !self.fits(&passage, &[here, to], Dug::Passage) || !self.fits(&room, &[here], Dug::Room) {
+            return false;
+        }
+        self.rooms.extend(room.iter().map(|r| r.0));
+        self.put(room, to.radius >= HALL);
+        self.put(passage, false);
+        self.linked.push([from, self.places.len()]);
+        self.places.push(to);
+        true
+    }
+
+    /// Hollow out these columns.
+    fn put(&mut self, columns: Columns, hall: bool) {
+        for (at, span) in columns {
+            for hollows in [&mut self.hollows, &mut self.taken] {
+                add(hollows.entry(at).or_default(), span);
+            }
+            if hall {
+                self.halls.insert(at, span[0]);
+            } else {
+                // What leads through a hall is clear.
+                self.halls.remove(&at);
+            }
+        }
+    }
+
+    /// Whether there's enough rock around these columns, but for other hollows at the places that they lead to.
+    fn fits(&mut self, columns: &Columns, leads_to: &[Place], kind: Dug) -> bool {
+        let (in_room, is_shaft) = (kind == Dug::Room, kind == Dug::Shaft);
+        let meets = |x: i32, z: i32, [floor, _]: Span| {
+            leads_to.iter().any(|p| {
+                let near = p.at.distance(Vec2::new(x as f32, z as f32)) < p.radius * 1.2 + 5.5;
+                near && (floor - p.floor).abs() <= 7
+            })
+        };
+        let apart = |&((x, z), [floor, ceiling]): &((i32, i32), Span)| {
+            [(0, 0), (APART, 0), (-APART, 0), (0, APART), (0, -APART)].iter().all(|(dx, dz)| {
+                let others = self.taken.get(&(x + dx, z + dz)).into_iter().flatten();
+                let alone = in_room || self.rooms.contains(&(x + dx, z + dz));
+                let touches = |o: &&Span| alone || (o[0] - OVER <= ceiling && floor <= o[1] + OVER);
+                // Where they meet, it's all one: a sheet of rock between them wouldn't hold what's over it.
+                let joins = |o: Span| o[0] <= ceiling + 3 && floor <= o[1] + 3;
+                // Nor could one walk from one to the other.
+                let level = |o: Span| (dx, dz) != (&0, &0) || (o[0] - floor).abs() <= STEPS || is_shaft;
+                others
+                    .filter(touches)
+                    .all(|&o| joins(o) && level(o) && (meets(x, z, [floor, ceiling]) || meets(x, z, o)))
+            })
+        };
+        columns.iter().all(apart) && columns.iter().all(|&((x, z), [_, ceiling])| self.is_roofed(x, z, ceiling))
+    }
+
+    /// Whether there's enough rock over a ceiling. It's not beside a cliff either.
+    fn is_roofed(&mut self, x: i32, z: i32, ceiling: i32) -> bool {
+        let by_cave = self.back.distance(Vec2::new(x as f32, z as f32)) < BY_CAVE;
+        self.top(x, z) >= ceiling + ROOF[usize::from(!by_cave)]
+            && [(2, 0), (-2, 0), (0, 2), (0, -2)].iter().all(|(dx, dz)| self.top(x + dx, z + dz) >= ceiling + 2)
+    }
+
+    /// The highest y up to which a column is solid, if nothing was hollowed out.
+    fn top(&mut self, x: i32, z: i32) -> i32 {
+        let seed = self.seed;
+        *self.tops.entry((x, z)).or_insert_with(|| {
+            let top = ground(seed, x, z);
+            under_bridge(seed, x, z).map_or(top, |[low, _]| top.min(low - 1))
+        })
+    }
+
+    /// A passage between two places. It's level inside of them.
+    fn passage(&self, a: &Place, b: &Place) -> Columns {
+        let way = b.at - a.at;
+        let length = way.length().max(0.01);
+        let sloping = (length - a.radius - b.radius).max(1.0);
+        let salt = self.seed ^ 0xD3B ^ (a.floor as u32) << 8;
+        columns(a.at.min(b.at), a.at.max(b.at), 4.0, |p| {
+            let along = ((p - a.at).dot(way) / length).clamp(0.0, length);
+            let wide = 2.1 + 0.9 * noise_over(salt, p.x, p.y, 9.0);
+            let out = p.distance(a.at + way / length * along) / wide;
+            let down = ((along - a.radius) / sloping).clamp(0.0, 1.0);
+            let floor = (a.floor as f32 + (b.floor - a.floor) as f32 * down).round() as i32;
+            let high = 4.2 + 1.8 * noise_over(salt ^ 1, p.x, p.y, 11.0);
+            let height = (high * (1.0 - 0.5 * out * out)).round().max(2.0) as i32;
+            (out < 1.0).then_some([floor, floor + height - 1])
+        })
+    }
+
+    fn room(&self, place: &Place) -> Columns {
+        if place.radius == 0.0 {
+            return Vec::new();
+        }
+        let salt = self.seed ^ 0xD4A ^ (place.floor as u32) << 8;
+        let reach = place.radius * 1.3;
+        columns(place.at, place.at, reach, |p| {
+            let ragged = 1.0 + 0.3 * noise_over(salt, p.x, p.y, 7.0);
+            let out = p.distance(place.at) / (place.radius * ragged);
+            if out >= 1.0 {
+                return None;
+            }
+            // Rubble lies by the walls of big ones.
+            let mound = 0.2 * place.radius * out * noise_over(salt ^ 1, p.x, p.y, 8.0).max(0.0);
+            let floor = place.floor + mound.round() as i32;
+            let dome = place.height * (1.0 - out * out).sqrt() * (1.0 + 0.3 * noise_over(salt ^ 2, p.x, p.y, 5.0));
+            Some([floor, (place.floor + dome.round() as i32 - 1).max(floor + 1)])
+        })
+    }
+
+    fn shaft(&self, place: &Place) -> Columns {
+        columns(place.at, place.at, place.radius, |p| {
+            let span = [place.floor, place.floor + place.height as i32 - 1];
+            (p.distance(place.at) < place.radius).then_some(span)
+        })
+    }
+}
+
+/// What's hollow in the columns of a box that's so much bigger on every side.
+fn columns(low: Vec2, high: Vec2, by: f32, hollow: impl Fn(Vec2) -> Option<Span>) -> Columns {
+    let (low, high) = ((low - by).floor().as_ivec2(), (high + by).ceil().as_ivec2());
+    let all = (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z)));
+    all.filter_map(|(x, z)| Some(((x, z), hollow(Vec2::new(x as f32, z as f32))?))).collect()
+}
+
+/// Add what's hollow to what else is in a column. They stay in order, and what would leave only a thin sheet of rock
+/// between is all one.
+fn add(spans: &mut Vec<Span>, span: Span) {
+    spans.push(span);
+    spans.sort_unstable();
+    let mut joined: Vec<Span> = Vec::with_capacity(spans.len());
+    for &[floor, ceiling] in spans.iter() {
+        match joined.last_mut() {
+            Some(last) if floor <= last[1] + 3 => last[1] = last[1].max(ceiling),
+            _ => joined.push([floor, ceiling]),
+        }
+    }
+    *spans = joined;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_hollow_in_a_column_stays_in_order() {
+        let mut spans = Vec::new();
+        for span in [[20, 23], [8, 11], [22, 26], [13, 15]] {
+            add(&mut spans, span);
+        }
+        assert_eq!(spans, [[8, 15], [20, 26]]);
+    }
+
+    #[test]
+    fn dripstone_never_makes_a_thin_pillar() {
+        let halls = (0..3000).map(|x| ((x, 0), 20)).collect();
+        let (hollows, hall_middles) = (HashMap::default(), Vec::new());
+        let system = System { mouth: IVec3::ZERO, hollows, halls, hall_middles };
+        let of = |x| system.dripstone(1, (x, 0), [20, 20 + x % 12]);
+        assert!((0..3000).all(|x| of(x)[0] + of(x)[1] <= x % 12));
+        assert!((0..3000).any(|x| of(x)[0] > 1) && (0..3000).any(|x| of(x)[1] > 1));
+        assert_eq!(system.dripstone(1, (5000, 0), [20, 30]), [0; 2], "it's not in a hall");
+    }
+
+    /// How far the roof over a hollow sags that's so wide, and goes on forever the other way.
+    fn sags(wide: usize) -> f32 {
+        let beside = |i: usize| {
+            let next = [i.checked_sub(1), Some(i + 1).filter(|&n| n < wide)];
+            let beside = next.map(|roof| Beside { at: (0, 0), roof, holds: 100.0, held: 100.0 });
+            Roof { at: (i as i32, 0), weight: WEIGHT, beside: beside.into(), sags: 0.0 }
+        };
+        let mut roofs: Vec<_> = (0..wide).map(beside).collect();
+        settle(&mut roofs);
+        roofs.iter().map(|r| r.sags).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn wide_roofs_sag_more() {
+        // As a cable does: by its weight, and the square of how wide it is.
+        for wide in [5, 15] {
+            let expected = WEIGHT / STRENGTH * (wide as f32 + 1.0).powi(2) / 8.0;
+            assert!((sags(wide) / expected - 1.0).abs() < 0.05, "{wide}: {} {expected}", sags(wide));
+        }
+    }
+
+    #[test]
+    fn what_is_higher_tips_over_and_arches_lean() {
+        assert_eq!(lever([10, 50], [0, 50], true), 1.0);
+        assert_eq!(lever([10, 53], [0, 50], true), 3.0);
+        assert_eq!(lever([10, 50], [7, 50], false), 0.25);
+    }
+}
