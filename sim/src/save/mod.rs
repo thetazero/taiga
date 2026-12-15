@@ -310,6 +310,7 @@ impl Sim {
                     // Others come back later, with nothing in their hands.
                     pulled: s.pulled == Some(Puller::Player(self.id)),
                     puller: if let Some(Puller::Animal(id)) = s.pulled { id } else { 0 },
+                    ridden: s.rider == Some(self.id),
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
                 .collect(),
@@ -526,6 +527,8 @@ impl Sim {
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
+            sled.rider = (s.ridden && s.wheels).then_some(self.id);
+            self.player.seated |= sled.rider.is_some();
             self.sleds.push(sled);
         }
         for b in &state.boats {
