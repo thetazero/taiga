@@ -1,6 +1,7 @@
 //! A report on how heat behaves, to see what a change to it does: `taiga heat`.
 
-use super::{AIR_RESISTANCE, Heat, Warm, material, passes};
+use super::passing::{AIR_RESISTANCE, material, passes};
+use super::{Heat, Warm};
 use crate::bellows::BLOWN;
 use crate::climate::YEAR;
 use crate::{Block, DAY, Weather, World};

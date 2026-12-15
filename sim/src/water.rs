@@ -16,8 +16,7 @@
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
-use crate::heat::{AIR_RESISTANCE, WATER_MASS};
-use crate::ice::STIRRED;
+use crate::heat::{WATER_MASS, loses};
 use crate::places::Places;
 use crate::rivers::{Run, Tier};
 use crate::torus::near;
@@ -180,13 +179,12 @@ fn mixed((a, warm_a): (f32, f32), (b, warm_b): (f32, f32)) -> f32 {
 
 /// How much of its extra heat water still has after some seconds under the air, or under ice, if it's this deep.
 fn cooled(depth: f32, iced: bool, seconds: f32) -> f32 {
-    let loses = if iced { STIRRED } else { 1.0 / AIR_RESISTANCE };
-    (-loses * seconds / (WATER_MASS * depth.max(SEEN))).exp()
+    (-loses(iced) * seconds / (WATER_MASS * depth.max(SEEN))).exp()
 }
 
 /// The same once it has gone under the air of so many columns, if it's this many blocks of water per second.
 pub(crate) fn kept(columns: f32, flow: f32) -> f32 {
-    (-columns / (flow * AIR_RESISTANCE * WATER_MASS)).exp()
+    (-columns * loses(false) / (flow * WATER_MASS)).exp()
 }
 
 /// Where water comes from, and how much of it.
@@ -790,7 +788,7 @@ impl World {
     }
 
     /// How much warmer the water in a column is than other water, if it isn't moved here, or only will be.
-    fn warm_beyond(&self, column: IVec2) -> f32 {
+    pub(crate) fn warm_beyond(&self, column: IVec2) -> f32 {
         let pos = chunk_of(column);
         if self.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
             return self.water_in(IVec3::new(column.x, 0, column.y)).warm;

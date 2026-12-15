@@ -2,14 +2,15 @@
 //! pulls one by its rope, or ties that to a tame deer: see `tame`.
 //!
 //! Carts are the same, but on wheels. They roll on `rails`, the most easily of all, and go on by themselves once they're
-//! pushed. Anywhere else, they hardly move.
+//! pushed. Anywhere else, they hardly move. A player can sit in one that has no crates on it, and push off from there.
 
 use crate::body::{Body, GAP};
 use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
+use crate::load;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
-use crate::rails::{pulls_down, resists};
+use crate::rails::{Rolled, pulls_down, resists};
 use crate::shape::Part;
 use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Quat, Vec3};
@@ -37,6 +38,16 @@ pub const AXLE: f32 = 0.28;
 /// How wide and high it is to what it bumps into: it gets through doors.
 const WIDTH: f32 = 0.9;
 const HEIGHT: f32 = 0.9;
+/// The same with someone in it, and how wide and high their head is, which has to fit under what's over rails.
+const RIDDEN_HEIGHT: f32 = 1.4;
+const HEAD: f32 = 0.5;
+/// Where someone in a cart is, as if they stood there.
+const SEAT: Vec3 = Vec3::new(0.0, 0.05, 0.34);
+/// How fast they get a light cart by themselves, in blocks per second, and how much faster in a second.
+const RIDES: f32 = 6.0;
+const STARTS: f32 = 3.0;
+/// How much what they look aside counts at a junction, next to which way they go.
+const STEERS: f32 = 2.0;
 /// How far behind the player it is when it's pulled, from middle to middle, and how far it's lost.
 const ROPE: f32 = 2.3;
 const LOST: f32 = 5.0;
@@ -100,6 +111,9 @@ pub struct Sled {
     pub(crate) rolling: Vec3,
     /// Who has its rope.
     pub pulled: Option<Puller>,
+    /// Who sits in it, if it's a cart, and how much they weigh with what they carry.
+    pub rider: Option<PlayerId>,
+    pub(crate) bears: f32,
     pub crates: [Option<Loaded>; CRATES],
     pub(crate) falling: f32,
     pub(crate) on_ground: bool,
@@ -129,6 +143,8 @@ impl Sled {
             wheels: false,
             rolling: Vec3::ZERO,
             pulled: None,
+            rider: None,
+            bears: 0.0,
             crates: Default::default(),
             falling: 0.0,
             on_ground: false,
@@ -183,7 +199,7 @@ impl Sled {
     }
 
     pub fn weight(&self) -> f32 {
-        self.item().weight() + self.crates.iter().flatten().map(Loaded::weight).sum::<f32>()
+        self.item().weight() + self.bears + self.crates.iter().flatten().map(Loaded::weight).sum::<f32>()
     }
 
     /// Whether it's too heavy to float. It has no sides to keep water out, so only its wood and the crates' bears it.
@@ -198,7 +214,19 @@ impl Sled {
     }
 
     pub(crate) fn body(&self) -> Body {
-        Body { pos: self.pos, width: WIDTH, height: HEIGHT, sinks: 0 }
+        let height = if self.rider.is_some() { RIDDEN_HEIGHT } else { HEIGHT };
+        Body { pos: self.pos, width: WIDTH, height, sinks: 0 }
+    }
+
+    /// Where the player in it is.
+    fn seat(&self) -> Point {
+        self.pos + Vec3::Y * self.lift + self.turned(1.0) * SEAT
+    }
+
+    /// Whether there's room for the head of someone in it, if it's there.
+    fn has_headroom(&self, world: &World, pos: Point) -> bool {
+        let head = Body { pos: pos + Vec3::Y * (RIDDEN_HEIGHT - HEAD), width: HEAD, height: HEAD, sinks: 0 };
+        head.touched(world).is_empty()
     }
 
     /// The first crate with food in it.
@@ -208,11 +236,11 @@ impl Sled {
     }
 
     fn has_room(&self) -> bool {
-        self.crates.iter().any(Option::is_none)
+        self.rider.is_none() && self.crates.iter().any(Option::is_none)
     }
 
     fn is_empty(&self) -> bool {
-        self.crates.iter().all(Option::is_none)
+        self.rider.is_none() && self.crates.iter().all(Option::is_none)
     }
 
     /// How far along a ray it's hit, and where.
@@ -284,14 +312,14 @@ impl Sled {
         self.pos.y = start;
     }
 
-    /// What it does by itself.
-    fn tick(&mut self, world: &World) {
+    /// What it does by itself, or with someone in it who wants to go some way. `weight` is that of all that moves with it.
+    fn tick(&mut self, world: &World, wanted: Vec3, weight: f32) {
         self.hold_still();
         if world.at(self.cell()).is_none() {
             return;
         }
         self.rise *= (-14.0 * TICK).exp();
-        if self.wheels && self.roll(world) {
+        if self.wheels && self.roll(world, wanted, weight) {
             return;
         }
         self.rolling = Vec3::ZERO;
@@ -319,17 +347,34 @@ impl Sled {
         }
     }
 
-    /// Roll along rails by itself. Returns whether it's on any.
-    fn roll(&mut self, world: &World) -> bool {
-        let Some(spot) = world.on_rails_towards(self.pos, self.rolling) else { return false };
+    /// The same as `World::roll`, but it stops before the head of who's in it hits anything.
+    fn rolled(&self, world: &World, way: Vec3, far: f32) -> Option<Rolled> {
+        let rolled = world.roll(self.body(), way, far)?;
+        let hits = self.rider.is_some() && !self.has_headroom(world, rolled.pos) && self.has_headroom(world, self.pos);
+        Some(if hits { Rolled { pos: self.pos, goes_on: false, ..rolled } } else { rolled })
+    }
+
+    /// Roll along rails by itself, or as who's in it wants. Returns whether it's on any.
+    fn roll(&mut self, world: &World, wanted: Vec3, weight: f32) -> bool {
+        let towards = if self.rolling == Vec3::ZERO { wanted } else { self.rolling };
+        let Some(spot) = world.on_rails_towards(self.pos, towards) else { return false };
         (self.falling, self.on_ground) = (0.0, true);
-        let (way, slope) = spot.along(self.rolling);
+        let (way, slope) = spot.along(towards);
         self.pos = spot.pos();
-        let speed = rolls_on(self.rolling.dot(way), slope, resists(world.buried(spot.cell)));
+        let resists = resists(world.buried(spot.cell));
+        let mut speed = self.rolling.dot(way);
+        if wanted.dot(way).abs() > ALONG {
+            let side = wanted.dot(way).signum();
+            let up = slope * side;
+            let most = RIDES * load::speed(weight * (resists + pulls_down(up).max(0.0)));
+            speed = side * pushed_off(speed * side, most, up, resists);
+        }
+        let speed = rolls_on(speed, slope, resists);
         self.rolling = way * speed;
         if speed != 0.0 {
             let way = way * speed.signum();
-            let Some(rolled) = world.roll(self.body(), way, speed.abs() * TICK) else { return true };
+            let aside = wanted - way * wanted.dot(way);
+            let Some(rolled) = self.rolled(world, way + aside * STEERS, speed.abs() * TICK) else { return true };
             self.pos = rolled.pos;
             self.rolling = if rolled.goes_on { rolled.way * speed.abs() } else { Vec3::ZERO };
         }
@@ -353,7 +398,7 @@ impl Sled {
     fn be_rolled(&mut self, world: &World, by: Vec3, velocity: Vec3) -> bool {
         let Some(spot) = world.on_rails_towards(self.pos, by).filter(|_| self.wheels) else { return false };
         let is_along = spot.track.legs.len() > 2 || spot.along(by).0.dot(by) > ALONG * by.length();
-        if let Some(rolled) = world.roll(self.body(), by, by.length()).filter(|_| is_along && by != Vec3::ZERO) {
+        if let Some(rolled) = self.rolled(world, by, by.length()).filter(|_| is_along && by != Vec3::ZERO) {
             self.pos = rolled.pos;
             // It doesn't bounce off them, and goes on as fast as they do.
             let speed = self.rolling.dot(rolled.way).max(velocity.dot(rolled.way)).max(0.0);
@@ -378,6 +423,10 @@ impl Sled {
         let who = Puller::Player(who);
         if let Some(felt) = self.be_pulled(world, who, player.pos, player.pos - player.previous_pos, weight) {
             return felt;
+        }
+        // Who sits in something only passes by.
+        if player.seated {
+            return 0.0;
         }
         let to = player.pos - self.pos;
         let across = to.with_y(0.0);
@@ -419,7 +468,7 @@ impl Sled {
     fn shift(&mut self, world: &World, way: Vec3, far: f32) -> f32 {
         let start = self.pos;
         if far > 0.0
-            && let Some(rolled) = world.roll(self.body(), way, far)
+            && let Some(rolled) = self.rolled(world, way, far)
         {
             self.pos = rolled.pos;
         }
@@ -491,10 +540,22 @@ pub(crate) fn angle(a: f32) -> f32 {
 
 /// How fast something goes after another tick on rails that go up this far in a block, and resist that much of its weight.
 fn rolls_on(speed: f32, slope: f32, resists: f32) -> f32 {
-    // What pulls it down a slope is level for as much as it goes sideways.
-    let speed = speed - GRAVITY * TICK * slope / (1.0 + slope * slope);
+    let speed = speed - slows(slope);
     let slowed = (speed.abs() - GRAVITY * TICK * resists).clamp(0.0, FASTEST_ROLL);
     slowed * speed.signum()
+}
+
+/// How much slower a slope that goes up this far in a block makes what rolls up it, in a tick.
+fn slows(slope: f32) -> f32 {
+    // What pulls it down is level for as much as it goes sideways.
+    GRAVITY * TICK * slope / (1.0 + slope * slope)
+}
+
+/// How fast a cart has to go before `rolls_on`, if who's in it pushes it, and gets it to go `most` that way.
+fn pushed_off(speed: f32, most: f32, slope: f32, resists: f32) -> f32 {
+    // They hold it on a slope.
+    let held = slows(slope).max(0.0) + GRAVITY * TICK * resists;
+    speed.max((speed + STARTS * TICK).min(most) + held)
 }
 
 /// How fast two things go together after one ran into the other.
@@ -560,8 +621,19 @@ impl Sim {
     }
 
     pub(crate) fn tick_sleds(&mut self) {
-        self.sleds.iter_mut().for_each(|sled| sled.tick(&self.world));
+        self.each(|sim| sim.player.turned = 0.0);
+        let wanted = self.seat_riders();
         let weights = self.weights();
+        let mut landed = Vec::new();
+        for (i, sled) in self.sleds.iter_mut().enumerate() {
+            let falling = sled.falling;
+            sled.tick(&self.world, wanted[i], weights[i]);
+            let fell = if sled.falling == 0.0 { falling.max(0.0).powi(2) / (2.0 * GRAVITY) } else { 0.0 };
+            landed.extend(sled.rider.map(|id| (id, fell)));
+        }
+        for (id, fell) in landed {
+            self.as_player(id, |sim| sim.player.fell = fell);
+        }
         self.each_up(|sim| {
             let (world, player) = (&sim.world, &sim.player);
             let sleds = sim.sleds.iter_mut().zip(&weights);
@@ -585,6 +657,82 @@ impl Sim {
             self.sleds[i].settle(&self.world);
         }
         self.clear_rails();
+        let turned = |s: &Sled| Some((s.rider?, angle(s.yaw - s.previous_yaw)));
+        for (id, turned) in self.sleds.iter().filter_map(turned).collect::<Vec<_>>() {
+            self.as_player(id, |sim| sim.player.turn_along(turned));
+        }
+    }
+
+    /// See who's still in carts, and how heavy they are. Returns which way the one in each sled wants to go.
+    fn seat_riders(&mut self) -> Vec<Vec3> {
+        let riders: Vec<_> = self
+            .sleds
+            .iter()
+            .map(|sled| {
+                let who = self.someone(sled.rider?)?;
+                let wanted = if who.is_up { who.player.heads(who.input.walk) } else { Vec3::ZERO };
+                Some((who.id, who.inventory.weight_with_body(), wanted))
+            })
+            .collect();
+        let seat = |(sled, rider): (&mut Sled, Option<(PlayerId, f32, Vec3)>)| {
+            sled.rider = rider.map(|r| r.0);
+            sled.bears = rider.map_or(0.0, |r| r.1);
+            rider.map_or(Vec3::ZERO, |r| r.2)
+        };
+        self.sleds.iter_mut().zip(riders).map(seat).collect()
+    }
+
+    /// Sit down in a cart, facing the end of it that the player looks to.
+    fn get_in_cart(&mut self, i: usize) {
+        let sled = &self.sleds[i];
+        if !sled.has_headroom(&self.world, sled.pos) || self.is_wet(sled) {
+            return;
+        }
+        self.let_go();
+        self.give_up_seat();
+        let sled = &mut self.sleds[i];
+        if angle(self.player.yaw - sled.yaw).abs() > std::f32::consts::FRAC_PI_2 {
+            // Both of its ends look the same.
+            sled.yaw = (sled.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
+            sled.pitch = -sled.pitch;
+            sled.hold_still();
+        }
+        sled.rider = Some(self.id);
+        self.player.seated = true;
+        (self.player.yaw, self.player.pitch) = (sled.yaw, 0.0);
+    }
+
+    /// Where the player sits, if it's in a cart.
+    pub(crate) fn cart_seat(&self) -> Option<Point> {
+        self.sleds.iter().find(|s| s.rider == Some(self.id)).map(Sled::seat)
+    }
+
+    fn is_wet(&self, sled: &Sled) -> bool {
+        self.world.is_in_water(sled.pos + Vec3::Y * CART_FRAME.1.y)
+    }
+
+    /// Whether the player sits in a cart that went into water.
+    pub(crate) fn rides_into_water(&self) -> bool {
+        self.sleds.iter().any(|s| s.rider == Some(self.id) && self.is_wet(s))
+    }
+
+    /// Get out of a cart, next to it if there's room, rather than in its way. Returns whether they were in one.
+    pub(crate) fn leave_cart(&mut self) -> bool {
+        let Some(i) = self.sleds.iter().position(|s| s.rider == Some(self.id)) else { return false };
+        self.give_up_seat();
+        let sled = &self.sleds[i];
+        let along = Sled::turn(sled.yaw) * Vec3::NEG_Z;
+        let far = |p: &Point| p.distance(sled.pos) + (*p - sled.pos).dot(along).abs();
+        let is_clear = |p: &Point| !self.sleds.iter().any(|s| s.body().overlaps(p.floor().as_ivec3()));
+        let near = self.dry_ground(sled.pos).filter(is_clear);
+        let above = (0..3).map(|y| sled.seat() + Vec3::Y * y as f32);
+        let above = above.filter(|p| !Player::at(*p).is_stuck(&self.world));
+        let to = near.min_by(|a, b| far(a).total_cmp(&far(b))).or_else(|| above.into_iter().next());
+        if let Some(to) = to {
+            self.player.pos = to + Vec3::Y * GAP;
+        }
+        self.player.velocity = Vec3::ZERO;
+        true
     }
 
     /// Which sled is in front of what's behind it, if it's in reach.
@@ -618,11 +766,12 @@ impl Sim {
         }
     }
 
-    /// Put a crate on a sled or use one that's there, or else take its rope or let go of it.
+    /// Put a crate on a sled or use one that's there, or else get in a cart, or take its rope or let go of it.
     pub(crate) fn use_sled(&mut self, i: usize, part: SledPart, pressed: bool) {
         let is_crate = self.inventory.held() == Some(Item::Block(Block::Crate));
         if pressed
             && is_crate
+            && self.sleds[i].rider.is_none()
             && let Some(free) = self.sleds[i].crates.iter().position(Option::is_none)
         {
             if self.inventory.take(Item::Block(Block::Crate), 1) {
@@ -634,7 +783,16 @@ impl Sim {
         match part {
             SledPart::Crate(n) => self.use_stored(Holder::Sled(i, n), Block::Crate, self.sleds[i].cell(), pressed),
             SledPart::Frame if pressed => {
-                let drops = self.sleds[i].pulled == Some(Puller::Player(self.id));
+                let sled = &self.sleds[i];
+                let drops = sled.pulled == Some(Puller::Player(self.id));
+                // Who crouches takes the rope of an empty cart.
+                if sled.wheels && sled.is_empty() && !drops && !self.doing.crouch {
+                    return self.get_in_cart(i);
+                }
+                // Not from where they sit in one.
+                if self.cart_seat().is_some() {
+                    return;
+                }
                 self.let_go();
                 if !drops {
                     self.sleds[i].pulled = Some(Puller::Player(self.id));
@@ -732,6 +890,24 @@ mod tests {
         // It comes back down, but never faster than it may.
         assert!(after(4.5, 1.0, clear, 1.0) < -4.0);
         assert_eq!(after(0.0, -1.0, clear, 60.0), FASTEST_ROLL);
+    }
+
+    #[test]
+    fn those_in_carts_push_them_as_fast_as_they_can() {
+        let after = |mut speed: f32, slope: f32, seconds: f32| {
+            let resists = resists(0);
+            for _ in 0..(seconds / TICK) as u32 {
+                speed = rolls_on(pushed_off(speed, 5.0, slope, resists), slope, resists);
+            }
+            speed
+        };
+        assert!(after(0.0, 0.0, 0.5) < 2.0);
+        for slope in [0.0, 1.0, 2.0] {
+            assert!((after(0.0, slope, 5.0) - 5.0).abs() < 0.01, "{slope}");
+        }
+        // It still rolls down faster, and is slowed by pushing back.
+        assert!(after(0.0, -1.0, 5.0) > 10.0);
+        assert!(after(-5.0, 0.0, 1.0) > -2.5);
     }
 
     #[test]

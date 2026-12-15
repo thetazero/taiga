@@ -1,0 +1,95 @@
+//! What things are made of, as far as heat goes, and how it passes between what touches: by how much warmer one is, and
+//! by what both keep in. Everything that passes heat does so by `passes`.
+
+use crate::Block;
+use crate::block::Table;
+use glam::IVec3;
+use std::sync::LazyLock;
+
+pub(crate) const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y];
+
+/// How much the air at a face of a block keeps in, and each layer of snow lying there.
+pub(crate) const AIR_RESISTANCE: f32 = 2.5;
+pub(crate) const SNOW_RESISTANCE: f32 = 0.6;
+/// Heat it takes to warm a block of water by a degree, and what passes through one of ice, as in `Material`.
+pub(crate) const WATER_MASS: f32 = 400.0;
+pub(crate) const ICE_CONDUCTIVITY: f32 = 2.2;
+/// What passes through a block of earth, and the heat it takes to warm one, as in `Material`. Most things are like that.
+pub(crate) const EARTH_CONDUCTIVITY: f32 = 0.4;
+pub(crate) const EARTH_MASS: f32 = 150.0;
+/// What half a block of most things, or of water, keeps in.
+pub(super) const TOUCHING: f32 = 1.0;
+/// What half a block of earth keeps in.
+pub(super) const EARTH: f32 = 0.5 / EARTH_CONDUCTIVITY;
+
+#[derive(Clone, Copy)]
+pub(super) struct Material {
+    /// Heat that passes through a block of it, from one face to the opposite, per degree of difference.
+    pub(super) conductivity: f32,
+    /// Heat it takes to warm a block of it by a degree.
+    pub(super) mass: f32,
+}
+
+/// `None` is air, or lets it by.
+#[inline]
+pub(super) fn material(block: Block) -> Option<Material> {
+    // It's asked all the time.
+    static MATERIALS: LazyLock<Table<Option<Material>>> = LazyLock::new(|| Block::table(find_material));
+    MATERIALS[block as usize]
+}
+
+fn find_material(block: Block) -> Option<Material> {
+    let (conductivity, mass) = match block {
+        _ if block.is_water() => (0.6, WATER_MASS),
+        _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
+        _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
+        _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
+        _ if block.turner().is_some() => return None,
+        Block::Stump | Block::Branches | Block::Mill => return None,
+        _ if block.is_beehive() => return None,
+        _ if block.is_log() => (0.22, 100.0),
+        _ if block.is_stairs() => return find_material(block.whole()),
+        // Half as thick as a whole block.
+        _ if block.is_slab() => {
+            let Material { conductivity, mass } = find_material(block.whole())?;
+            (conductivity * 2.0, mass / 2.0)
+        }
+        Block::Planks | Block::Door | Block::DoorTop | Block::Bellows => (0.22, 100.0),
+        // Nearly twice what planks let through, with the air at its faces.
+        Block::Window | Block::Glass => (2.0, 20.0),
+        // The best there is.
+        Block::Clay => (0.15, 150.0),
+        // They hold as much heat as stone, but keep it in better.
+        Block::ClayBricks => (0.4, 250.0),
+        Block::StoneBricks => (0.8, 250.0),
+        Block::Mud => (0.67, 120.0),
+        Block::Snow | Block::PackedSnow => (0.2, 30.0),
+        _ if block.is_leaves() => (1.1, 20.0),
+        _ if block.is_spring() => (0.8, 250.0),
+        _ if block.is_rock() => (0.8, 250.0),
+        _ => (EARTH_CONDUCTIVITY, EARTH_MASS),
+    };
+    Some(Material { conductivity, mass })
+}
+
+/// Whether air and smoke get through a block.
+pub fn lets_air_by(block: Block) -> bool {
+    material(block).is_none()
+}
+
+/// The heat that passes between two things per degree of difference, from what each keeps in.
+pub(super) fn passes(a: f32, b: f32) -> f32 {
+    1.0 / (a + b)
+}
+
+impl Material {
+    /// What half a block of it keeps in.
+    pub(super) fn resistance(self) -> f32 {
+        0.5 / self.conductivity
+    }
+}
+
+/// What air keeps in over layers of snow, or over nothing but a face.
+pub(super) fn under_snow(snow: f32) -> f32 {
+    AIR_RESISTANCE + SNOW_RESISTANCE * snow
+}
