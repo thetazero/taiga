@@ -8,64 +8,128 @@
 <meta property="og:description" content="A block game. Survive the winter.">
 <meta property="og:image" content="https://taiga.losha.dev/pictures/card.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#0e1613">
+<meta name="theme-color" content="#050609">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'><path fill='%232f6b47' d='M3 0h2v2h1v2h1v2H1V4h1V2h1z'/><path fill='%236b4a2f' d='M3 6h2v2H3z'/></svg>">
+<link rel="preload" href="font.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+  /* The game's own letters, 8 pixels high, so sizes are so many times that. The colors are those of its menus. */
+  @font-face { font-family: taiga; src: url(font.woff2) format("woff2"); font-display: block; }
+  :root { --space: #050609; --white: #f0f0eb; --shade: #0a0e12a5; --button: #22262be6; --pointed-at: #46503c; --yellow: #ffd66e; --gap: 8px; }
   * { box-sizing: border-box; margin: 0; }
-  body { background: #0e1613; color: #fff; font: 600 1.25rem/1.3 system-ui, sans-serif; }
-  main { display: grid; gap: 6px; grid-template-columns: 1fr 1fr; }
-  figure { position: relative; overflow: hidden; aspect-ratio: 16 / 9; }
-  img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  figcaption, header { text-shadow: 0 1px 3px #000a, 0 0 16px #0008; }
-  figcaption { position: absolute; inset: auto 0 0; padding: 3rem 1.25rem 1rem; background: linear-gradient(#0000, #0009); }
-  .first { grid-column: 1 / -1; aspect-ratio: auto; height: 100vh; height: 100svh; min-height: 30rem; }
-  .first img { object-position: 60% 50%; }
-  /* The last one is alone in its row. */
-  .last { grid-column: 1 / -1; aspect-ratio: 21 / 9; }
-  header { background: linear-gradient(#1d3a5566, #0000 65%); position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 13vh 1rem 0; text-align: center; }
-  h1 { font-size: clamp(4.5rem, 15vw, 10rem); line-height: 1; letter-spacing: -.04em; }
-  header p { margin-top: 1.5rem; font-size: 1.4rem; text-wrap: balance; }
-  nav { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; margin-top: 1.75rem; }
-  a { min-width: 8rem; padding: .8rem 1.25rem; border-radius: 6px; background: #fff; color: #12251b; text-decoration: none; text-shadow: none; }
-  a:hover { background: #d5ecdd; }
-  a:focus-visible { outline: 3px solid #ffb454; outline-offset: 3px; }
-  @media (max-width: 40rem) {
-    main { grid-template-columns: 1fr; }
-    figure, .last { aspect-ratio: 4 / 3; }
-    nav { flex-direction: column; }
-    a { min-width: 13rem; }
+  body { background: var(--space); color: var(--white); font: 16px/1 taiga, monospace; }
+  main { display: grid; gap: var(--gap); }
+  img, video { display: block; width: 100%; height: 100%; object-fit: cover; }
+  figure { position: relative; overflow: hidden; }
+  .whole { aspect-ratio: 16 / 9; width: 100%; max-height: 100vh; max-height: 100svh; }
+  .pair { display: grid; gap: var(--gap); grid-template-columns: 7fr 5fr; height: min(50vw, 90vh); }
+  .pair + .pair { grid-template-columns: 5fr 7fr; }
+  .pair figure { height: 100%; min-height: 0; }
+  figcaption { position: absolute; left: 24px; bottom: 24px; padding: 8px 10px; background: var(--shade); line-height: 24px; pointer-events: none; }
+
+  .space { position: relative; overflow: hidden; height: 100vh; height: 100svh; min-height: 560px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 6vh 16px 5vh; text-align: center; }
+  .space video { position: absolute; z-index: -1; top: 53%; left: 50%; translate: -50% -50%; height: auto; aspect-ratio: 16 / 9; width: max(100%, min(177.8vh, 175vw)); max-width: none; }
+  h1 { font-size: 96px; font-weight: 400; text-indent: 12px; text-shadow: 6px 6px #000c; }
+  h1 + p { margin-top: 20px; line-height: 24px; text-wrap: balance; }
+  nav { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap); }
+  nav a { width: 208px; padding: 14px 0; background: var(--button); color: inherit; text-decoration: none; }
+  nav a:hover, nav a.yours { background: var(--pointed-at); }
+  nav:hover a.yours:not(:hover) { background: var(--button); }
+  a:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+
+  /* Heat is on the left of the bar. */
+  .heat { --at: 50%; }
+  .heat img + img { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--at)) 0 0); }
+  .heat i { position: absolute; inset: 0 auto 0 var(--at); width: 4px; margin-left: -2px; background: var(--white); pointer-events: none; }
+  .heat i::after { content: "<>"; position: absolute; top: 50%; left: 50%; translate: -50% -50%; padding: 10px 8px; background: var(--white); color: #0a0e12; font-style: normal; }
+  .heat input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+  .heat:has(input:focus-visible) { outline: 2px solid var(--yellow); outline-offset: -2px; }
+
+  /* Alone in the dark. */
+  .walker { margin: 12vh 0; }
+  /* Back in space. */
+  footer { padding: 14vh 16px; text-align: center; }
+  footer p { margin-bottom: 32px; line-height: 24px; }
+
+  @media (min-width: 1100px) {
+    body { font-size: 24px; }
+    h1 { font-size: 128px; text-indent: 16px; text-shadow: 8px 8px #000c; }
+    figcaption { left: 32px; bottom: 32px; padding: 12px 14px; }
+    nav a { width: 264px; padding: 18px 0; }
+  }
+  /* Or the words would be on the world. */
+  @media (max-height: 800px) and (min-width: 701px) {
+    .space { padding-top: 4vh; }
+    .space video { top: 57%; }
+    h1 { font-size: 80px; text-indent: 10px; text-shadow: 5px 5px #000c; }
+    h1 + p { margin-top: 12px; font-size: 16px; }
+  }
+  @media (max-width: 700px) {
+    .pair, .pair + .pair { grid-template-columns: 1fr; height: auto; }
+    .pair figure, .whole { aspect-ratio: 4 / 3; }
+    figcaption { left: 12px; bottom: 12px; }
+    .space { padding: 10vh 16px 7vh; }
+    nav { flex-direction: column; align-items: center; }
+    h1 { font-size: 64px; text-indent: 8px; text-shadow: 4px 4px #000c; }
+    .tall { aspect-ratio: 3 / 4; }
+    .walker { margin: 6vh 0; }
   }
 </style>
 <main>
-  <figure class="first">
-    <img src="pictures/mountain-view.webp" alt="Snowy mountains over a forest with a river">
-    <header>
-      <h1>taiga</h1>
+  <header class="space">
+    <video autoplay muted loop playsinline poster="pictures/donut.webp" aria-label="The whole world from space: a snowy torus, slowly turning">
+    </video>
+    <div>
+      <h1>TAIGA</h1>
       <p>A block game. Survive the winter.</p>
-      <nav aria-label="Download">
-        <a data-system="windows" href="https://github.com/thetazero/taiga/releases/latest">↓ Windows</a>
-        <a data-system="mac" href="https://github.com/thetazero/taiga/releases/latest">↓ Mac</a>
-        <a data-system="linux" href="https://github.com/thetazero/taiga/releases/latest">↓ Linux</a>
-      </nav>
-    </header>
-    <figcaption>See far</figcaption>
+    </div>
+    <nav aria-label="Download">
+      <a data-system="windows" href="https://github.com/thetazero/taiga/releases/latest">Windows</a>
+      <a data-system="mac" href="https://github.com/thetazero/taiga/releases/latest">Mac</a>
+      <a data-system="linux" href="https://github.com/thetazero/taiga/releases/latest">Linux</a>
+    </nav>
+  </header>
+  <figure class="whole"><img src="pictures/rain.webp" srcset="pictures/rain-small.webp 1200w, pictures/rain.webp 2560w" alt="Two people row to a wooden house on a lake, in the rain"><figcaption>Build a home</figcaption></figure>
+  <div class="pair">
+    <figure><img loading="lazy" src="pictures/boats.webp" srcset="pictures/boats-small.webp 1200w, pictures/boats.webp 2560w" alt="Three boats on a lake under cliffs, at sunset"><figcaption>Cross the lake</figcaption></figure>
+    <figure><img loading="lazy" src="pictures/salmon.webp" srcset="pictures/salmon-small.webp 1200w, pictures/salmon.webp 2560w" alt="Salmon leap up a waterfall in the rain"><figcaption>Catch salmon</figcaption></figure>
+  </div>
+  <div class="pair">
+    <figure><img loading="lazy" src="pictures/greenhouse.webp" srcset="pictures/greenhouse-small.webp 1200w, pictures/greenhouse.webp 2560w" alt="Crops and a fire in a greenhouse, with a snowstorm outside"><figcaption>Grow food</figcaption></figure>
+    <figure><img loading="lazy" src="pictures/ice.webp" srcset="pictures/ice-small.webp 1200w, pictures/ice.webp 2560w" alt="Two people fish through a hole in the ice, as it snows"><figcaption>Fish through the ice</figcaption></figure>
+  </div>
+  <figure class="whole heat">
+    <img loading="lazy" src="pictures/house.webp" srcset="pictures/house-small.webp 1200w, pictures/house.webp 2560w" alt="The house in the snow, with a smoking chimney">
+    <img loading="lazy" src="pictures/house-heat.webp" srcset="pictures/house-heat-small.webp 1200w, pictures/house-heat.webp 2560w" alt="The same, by how warm everything is: the house glows, and all around it is cold">
+    <i></i>
+    <input type="range" min="0" max="100" step="any" value="50" aria-label="How much to show by how warm it is">
+    <figcaption>Keep the heat in</figcaption>
   </figure>
-  <figure><img loading="lazy" src="pictures/river.webp" alt="A river between wooded banks"><figcaption>Follow rivers</figcaption></figure>
-  <figure><img loading="lazy" src="pictures/bricks-and-glass-outside.webp" alt="A brick house with a smoking chimney"><figcaption>Build a home</figcaption></figure>
-  <figure><img loading="lazy" src="pictures/crops-crops.webp" alt="Rows of crops in a field"><figcaption>Grow food</figcaption></figure>
-  <figure><img loading="lazy" src="pictures/multiplayer-friends.webp" alt="Five players in a clearing"><figcaption>Bring friends</figcaption></figure>
-  <figure><img loading="lazy" src="pictures/geese-south.webp" alt="Geese flying in a V over mountains"><figcaption>Geese leave. Winter’s coming.</figcaption></figure>
-  <figure><img loading="lazy" src="pictures/boats-lake.webp" alt="Three boats on a lake with snowy shores"><figcaption>Cross lakes</figcaption></figure>
-  <figure><img loading="lazy" src="pictures/fire-night.webp" alt="A campfire at night"><figcaption>Keep the fire going</figcaption></figure>
-  <figure><img loading="lazy" src="pictures/bear-snow.webp" alt="A bear and a hare in the snow"><figcaption>Mind the bear</figcaption></figure>
-  <figure class="last"><img loading="lazy" src="pictures/clouds-above-sunset.webp" alt="Sunset over snowy land"><figcaption>Make it to spring</figcaption></figure>
+  <figure class="whole walker"><img loading="lazy" src="pictures/walker.webp" srcset="pictures/walker-small.webp 1200w, pictures/walker.webp 2560w" alt="Someone with a torch in a blizzard. A tall, pale figure stands where the light ends."></figure>
+  <figure class="whole"><img loading="lazy" src="pictures/buried.webp" srcset="pictures/buried-small.webp 1200w, pictures/buried.webp 2560w" alt="The house is buried in snow up to its roof, and someone digs"><figcaption>Dig yourself out</figcaption></figure>
+  <figure class="whole tall"><img loading="lazy" src="pictures/lights.webp" srcset="pictures/lights-small.webp 1200w, pictures/lights.webp 2560w" alt="Northern lights over the house, which wolves look at from the ice"></figure>
+  <footer>
+    <p>Make it to spring.</p>
+    <nav aria-label="Download">
+      <a data-system="windows" href="https://github.com/thetazero/taiga/releases/latest">Windows</a>
+      <a data-system="mac" href="https://github.com/thetazero/taiga/releases/latest">Mac</a>
+      <a data-system="linux" href="https://github.com/thetazero/taiga/releases/latest">Linux</a>
+    </nav>
+  </footer>
 </main>
 <script>
+  const heat = document.querySelector('.heat');
+  heat.querySelector('input').addEventListener('input', ({ target }) => heat.style.setProperty('--at', `${target.value}%`));
+
+  const links = [...document.querySelectorAll('[data-system]')];
+  // Phones say they're Linux or like a Mac.
+  const system = /Android|iPhone|iPad/.test(navigator.userAgent) ? null : /Windows|Mac|Linux/.exec(navigator.userAgent)?.[0].toLowerCase();
+  links.filter(link => link.dataset.system === system).forEach(link => link.classList.add('yours'));
+
   // The files are named after the version, so ask GitHub for the latest one's. Until it answers, or if it doesn't, the links go to the release's page.
   fetch('https://api.github.com/repos/thetazero/taiga/releases/latest')
     .then(answer => answer.ok ? answer.json() : { assets: [] })
     .then(({ assets }) => {
-      for (const link of document.querySelectorAll('[data-system]')) {
+      for (const link of links) {
         const file = assets.find(({ name }) => name.includes(`-${link.dataset.system}.`));
         if (file) link.href = file.browser_download_url;
       }

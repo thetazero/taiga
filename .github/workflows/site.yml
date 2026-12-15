@@ -24,13 +24,13 @@ jobs:
       - uses: actions/checkout@v5
       - name: Build
         run: docker build -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" site
-      - name: It shows the page and every picture
+      - name: It shows the page, its letters and every picture
         run: |
           docker run -d --name site -p 8080:8080 --read-only --tmpfs /tmp --cap-drop ALL "$IMAGE:$GITHUB_SHA"
           curl -fsS --retry 10 --retry-all-errors --retry-delay 1 localhost:8080 -o page.html
           pictures=$(grep -o 'pictures/[a-z-]*\.[a-z]*' page.html | sort -u)
-          test "$(grep -c webp <<< "$pictures")" = 10
-          for picture in $pictures; do curl -fsS "localhost:8080/$picture" -o /dev/null; done
+          test "$(grep -c webp <<< "$pictures")" = 21
+          for picture in font.woff2 $pictures; do curl -fsS "localhost:8080/$picture" -o /dev/null; done
       - name: Publish
         if: github.event_name == 'push'
         env:
