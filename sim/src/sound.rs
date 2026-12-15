@@ -58,7 +58,7 @@ pub enum Sound {
     Bite,
     /// The player eats.
     Eat,
-    /// A tool or weapon is worn out.
+    /// A tool, weapon or armor is worn out.
     Snap,
     Howl,
     Growl,
