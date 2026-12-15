@@ -4,7 +4,7 @@ use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::courses::Courses;
 use crate::forage::Forage;
-use crate::generate::{TREE_CELL, WATER_LEVEL};
+use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::ground::{Far, Ground};
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{Melting, Water};
@@ -211,6 +211,9 @@ const WIDE_REACH: i32 = 3;
 /// Few enough that the nearest chunks still come first when the player moves.
 const MAX_PENDING: usize = 24;
 
+/// How high the trees are that a clearing is without, in blocks.
+const SMALLEST: i32 = 3;
+
 /// Whether it's flat around a column, without trees, and most of it is grass.
 fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
     let is_grass = |dx: i32, dz: i32| land.top(x + dx, z + dz).1.is_grassy();
@@ -218,7 +221,10 @@ fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
     let y = land.ground(x, z);
     let flat = (-4..=4).all(|dx| (-4..=4).all(|dz| (land.ground(x + dx, z + dz) - y).abs() <= 1));
     let cell = |v: i32| v.div_euclid(TREE_CELL);
-    let open = || (-3..=3).all(|dx| (-3..=3).all(|dz| land.tree(cell(x) + dx, cell(z) + dz).is_none()));
+    // What only just grew from a sapling doesn't count, as that didn't.
+    let is_small = |t: &Tree| t.species != Species::Dead && t.height < SMALLEST;
+    let free = |x: i32, z: i32| land.tree(x, z).is_none_or(|t| is_small(&t));
+    let open = || (-3..=3).all(|dx| (-3..=3).all(|dz| free(cell(x) + dx, cell(z) + dz)));
     flat && is_grass(0, 0) && open() && around.filter(|&(dx, dz)| is_grass(dx, dz)).count() > 14
 }
 
@@ -643,13 +649,15 @@ impl World {
         }
     }
 
-    /// Whether everything within the load radius is loaded, and has its snow.
+    /// Whether everything within the load radius is loaded, and has its grass and snow.
     pub fn is_settled(&self) -> bool {
         // Until it's first streamed, nothing is wanted yet.
         let asked = !self.centers.is_empty() && self.wanted.is_empty();
         asked
             && self.pending.is_empty()
             && self.unsurveyed.is_empty()
+            // Those without grass don't get snow yet.
+            && self.chunks.keys().all(|pos| self.is_grown(*pos))
             && self.behind().next().is_none()
             && self.courses.is_settled(&self.flow)
     }
