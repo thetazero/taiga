@@ -25,6 +25,7 @@ pub mod climate;
 mod cold;
 pub mod copper;
 mod courses;
+pub mod craters;
 pub mod crops;
 mod drops;
 pub mod ecology;

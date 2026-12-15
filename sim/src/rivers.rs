@@ -8,6 +8,7 @@
 //! Banks are never raised: water is lower than the land beside it, and ponds are all of a hollow that's lower than them.
 
 use crate::Block;
+use crate::craters;
 use crate::generate::{self, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::lakes::{self, Basin, basin};
@@ -563,9 +564,17 @@ impl Rivers {
             hollow_of.extend(cells.iter().map(|&c| (c, hollows.len())));
             let bottom = cells.iter().map(|c| grounds[c].height).fold(f32::INFINITY, f32::min);
             let is_lake = cells.iter().any(|c| meant.contains(c));
+            // A crater that's as low as the big lakes is full of water already.
+            let is_flooded = bottom <= lake
+                && cells
+                    .iter()
+                    .map(|&c| corner(c))
+                    .any(|p| craters::is_flooded(seed, p.x, p.y, generate::lie(seed, p.x, p.y)));
             let mut hollow = Hollow { cells, bottom, is_lake, pond: None };
             let deepest = if is_lake { DEEPEST_LAKE } else { DEEPEST_POND };
-            hollow.fill(seed, grounds, &banks, (fills - BELOW).min(bottom + deepest));
+            if !is_flooded {
+                hollow.fill(seed, grounds, &banks, (fills - BELOW).min(bottom + deepest));
+            }
             hollows.push(hollow);
         }
         loop {
