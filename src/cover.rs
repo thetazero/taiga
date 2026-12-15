@@ -29,23 +29,18 @@ pub struct Map {
 impl Map {
     pub fn new(seed: u32, time: f64, corner: IVec2) -> Self {
         let past = Past::new(seed, time);
-        let at = |x: usize, z: usize| {
-            std::array::from_fn(|i| {
-                let (x, z) = (corner.x + x as i32, corner.y + z as i32);
-                let p = Vec3::new(x as f32 * SPACING, LOWEST + i as f32 * HEIGHTS, z as f32 * SPACING);
-                (past.cover(p) / MAX_COVER * 255.0).round() as u8
-            })
-        };
-        let ice = |x: usize, z: usize| {
-            let (x, z) = (corner.x + x as i32, corner.y + z as i32);
-            let air = past.over_water(Vec3::new(x as f32 * SPACING, WATER_LEVEL as f32, z as f32 * SPACING));
-            let [a, b, c] = far::DEPTHS.map(|depth| air.over(Water::default(), depth, 0.0, 1.0));
-            let [i, j, k] = [a, b, c].map(|water| (water.0.ice * 255.0).round() as u8);
-            [i, j, k, (b.1 / MAX_COVER * 255.0).round() as u8]
-        };
-        let all = || (0..SIZE).flat_map(|z| (0..SIZE).map(move |x| (x, z)));
-        let places = all().map(|(x, z)| at(x, z)).chain(all().map(|(x, z)| ice(x, z))).collect();
+        let all = || (0..SIZE).flat_map(|z| (0..SIZE).map(move |x| IVec2::new(x as i32, z as i32)));
+        let at = |p: IVec2| (corner + p).as_vec2() * SPACING;
+        let places = all().map(|p| snow_at(&past, at(p))).chain(all().map(|p| ice_at(&past, at(p)))).collect();
         Self { time, corner, places }
+    }
+
+    /// One that's everywhere as it is in one place, which is much quicker to make.
+    #[cfg(test)]
+    pub fn all_like(seed: u32, time: f64, p: Vec2) -> Self {
+        let past = Past::new(seed, time);
+        let places = [snow_at(&past, p), ice_at(&past, p)].map(|place| vec![place; SIZE * SIZE]).concat();
+        Self { time, corner: IVec2::ZERO, places }
     }
 
     /// Between the four places around one, as the shader does it. `from` is 0 for snow, or `SIZE` for ice.
@@ -71,9 +66,25 @@ impl Map {
     }
 
     /// In blocks, along x and z.
-    pub fn corner(&self) -> [f32; 2] {
-        (self.corner.as_vec2() * SPACING).to_array()
+    pub fn corner(&self) -> Vec2 {
+        self.corner.as_vec2() * SPACING
     }
+}
+
+/// What `Map::places` has for the snow in a place.
+fn snow_at(past: &Past, p: Vec2) -> [u8; 4] {
+    std::array::from_fn(|i| {
+        let p = Vec3::new(p.x, LOWEST + i as f32 * HEIGHTS, p.y);
+        (past.cover(p) / MAX_COVER * 255.0).round() as u8
+    })
+}
+
+/// And for the ice.
+fn ice_at(past: &Past, p: Vec2) -> [u8; 4] {
+    let air = past.over_water(Vec3::new(p.x, WATER_LEVEL as f32, p.y));
+    let [a, b, c] = far::DEPTHS.map(|depth| air.over(Water::default(), depth, 0.0, 1.0));
+    let [i, j, k] = [a, b, c].map(|water| (water.0.ice * 255.0).round() as u8);
+    [i, j, k, (b.1 / MAX_COVER * 255.0).round() as u8]
 }
 
 pub struct Cover {

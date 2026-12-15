@@ -1027,7 +1027,7 @@ mod tests {
             self.client.frame(input, paused, seconds.min(0.1) as f32, |_| ());
             self.to_server.extend(self.sent.try_iter().map(|request| (end + self.delay, request)));
             let Player { pos, previous_pos, .. } = self.client.player;
-            self.drawn.push((end, -previous_pos.lerp(pos, self.client.between()).z.raw()));
+            self.drawn.push((end, -(previous_pos.lerp(pos, self.client.between()).z - 0)));
         }
 
         fn frames(&mut self, rate: f64, seconds: f64, input: Input) {
@@ -1478,7 +1478,7 @@ mod tests {
         use crate::item::{ICE, LIT_TORCH, TORCH};
 
         let blocks = [Block::Chest, Block::Door, Block::Bed, Block::Snow1, Block::Campfire, Block::SpruceSapling];
-        for item in blocks.map(Item::Block).into_iter().chain([ICE, TORCH, LIT_TORCH]) {
+        for item in blocks.map(Item::Block).into_iter().chain([Item::Block(Block::Ladder), ICE, TORCH, LIT_TORCH]) {
             let mut sim = made::sim(1, 2);
             sim.animals.spawning = false;
             let middle = sim.player.pos.floor().as_ivec3();
@@ -1489,6 +1489,10 @@ mod tests {
             }
             sim.inventory.add(item, 3);
             (sim.player.yaw, sim.player.pitch) = (0.0, -0.6);
+            if item == Item::Block(Block::Ladder) {
+                // It needs a wall.
+                (0..3).for_each(|y| sim.world.set(middle + IVec3::new(0, y, -2), Block::Planks));
+            }
             let mut test = Test::new(sim);
             (0..20).for_each(|_| test.tick(Input::default()));
             let look = |sim: &Sim| cells().map(|p| (sim.world.at(p), sim.world.buried(p))).collect::<Vec<_>>();

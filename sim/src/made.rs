@@ -13,8 +13,9 @@ use crate::land::Land;
 use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Stretch, Tier};
 use crate::terrain::Terrain;
+use crate::torus::{laps, wrap, wrap_chunk};
 use crate::{Berry, Block, Save, Sim, World};
-use glam::{IVec2, IVec3, Vec2};
+use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -47,6 +48,11 @@ pub const SADDLE_UP: i32 = 6;
 pub const NEXT_VALLEY: i32 = -57;
 /// The springs in it, by z.
 const SPRINGS: [(i32, Tier); 3] = [(59, Tier::Large), (20, Tier::Medium), (-20, Tier::Small)];
+/// A hot spring, and how far its short stream reaches along -z from there, into the lake that's nearest to it.
+pub const HOT_SPRING: IVec3 = IVec3::new(200, WATER_LEVEL + 1, 284);
+const HOT_STREAM: i32 = 14;
+/// Within this of the lake's shore, the stream is level with that.
+const HOT_STEP: f32 = 6.0;
 /// How long the stretches are that it's made of.
 const STRETCH: usize = 8;
 
@@ -55,7 +61,7 @@ const SALT: u32 = 0x3A5E;
 
 /// The seed is for all but the land itself: the weather, and what animals do.
 pub fn land(seed: u32) -> Arc<Land> {
-    Arc::new(Land::on(seed, Box::new(Made)))
+    Arc::new(Land::on(seed, Box::new(Around)))
 }
 
 pub fn world(seed: u32, load_radius: i32) -> World {
@@ -87,9 +93,23 @@ pub fn river_level(z: i32) -> i32 {
     WATER_LEVEL + 1 + (z.clamp(RIVER_END, RIVER_START) - RIVER_END).div_euclid(RIVER_STEP)
 }
 
-/// The springs, the biggest first.
+/// The springs of the river, the biggest first, and then the hot one.
 pub fn springs() -> Vec<Spring> {
-    SPRINGS.map(|(z, tier)| Spring { x: river_x(z), y: river_level(z), z, tier }).to_vec()
+    let IVec3 { x, y, z } = HOT_SPRING;
+    let river = SPRINGS.map(|(z, tier)| Spring { x: river_x(z), y: river_level(z), z, tier });
+    river.into_iter().chain([Spring { x, y, z, tier: Tier::Hot }]).collect()
+}
+
+/// The level of the hot spring's pool and stream, and the ground under that, if they're here.
+fn hot_stream(x: i32, z: i32) -> Option<(i32, i32)> {
+    let from_spring = away(x, z, HOT_SPRING.xz());
+    let level = if from_lake(x, z) < HOT_STEP { WATER_LEVEL } else { HOT_SPRING.y };
+    let in_stream = (x - HOT_SPRING.x).abs() <= 1 && (HOT_SPRING.z - HOT_STREAM..HOT_SPRING.z).contains(&z);
+    match from_spring {
+        0.0 => Some((level, level)),
+        _ if from_spring < Tier::Hot.pool() => Some((level, level - 2)),
+        _ => in_stream.then_some((level, level - 1)),
+    }
 }
 
 pub fn cave() -> Cave {
@@ -154,6 +174,9 @@ fn height_at(x: i32, z: i32) -> i32 {
         let deep = (-shore / 2.0).min(2.0) + ((-shore - 14.0) / 2.0).clamp(0.0, 9.0);
         return WATER_LEVEL - 1 - deep as i32;
     }
+    if let Some((_, y)) = hot_stream(x, z) {
+        return y;
+    }
     if let Some(y) = valleys(x, z) {
         return y;
     }
@@ -181,6 +204,9 @@ impl Made {
     fn surface(&self, x: i32, z: i32, y: i32) -> Block {
         if let Some((_, tier)) = SPRINGS.into_iter().find(|s| (river_x(s.0), s.0) == (x, z)) {
             return tier.block();
+        }
+        if (x, z) == (HOT_SPRING.x, HOT_SPRING.z) {
+            return Block::HotSpring;
         }
         let patch = hash01(SALT ^ 0xA7, x.div_euclid(12), z.div_euclid(12));
         let bank = match patch {
@@ -280,7 +306,7 @@ impl Terrain for Made {
         } else if away(x, z, POND) < POND_REACH + 3.0 {
             GROUND - 1
         } else {
-            WATER_LEVEL
+            hot_stream(x, z).map_or(WATER_LEVEL, |s| s.0)
         }
     }
 
@@ -297,6 +323,7 @@ impl Terrain for Made {
             || from_lake(x, z) < 8.0
             || away(x, z, POND) < POND_REACH + 8.0
             || away(x, z, HILL) < HILL_REACH + 20.0
+            || away(x, z, HOT_SPRING.xz()) < 20.0
             || valleys(x, z).is_some();
         if !soil || open || hash01(SALT ^ 0xB1, cell_x, cell_z) > 0.5 {
             return None;
@@ -389,5 +416,96 @@ impl Terrain for Made {
     fn in_pond(&self, _: (i32, i32), x: i32, z: i32) -> bool {
         let pool = |s: &(i32, Tier)| away(x, z, IVec2::new(river_x(s.0), s.0)) < s.1.pool() + 1.0;
         away(x, z, POND) < POND_REACH + 1.0 || SPRINGS.iter().any(pool)
+    }
+
+    fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
+        let columns = || (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
+        let is_warm = |(x, z)| from_lake(x, z) >= 0.0 && hot_stream(x, z).is_some();
+        if !columns().any(is_warm) {
+            return Default::default();
+        }
+        let warm = columns().map(|c| if is_warm(c) { Tier::Hot.warm() } else { 0.0 }).collect();
+        (warm, springs().into_iter().filter(|s| s.tier == Tier::Hot).collect())
+    }
+}
+
+/// The same from all the way around the world, as what's generated is.
+struct Around;
+
+impl Terrain for Around {
+    fn chunk(&self, pos: ChunkPos) -> Chunk {
+        Made.chunk(wrap_chunk(pos))
+    }
+
+    fn top(&self, x: i32, z: i32) -> (i32, Block) {
+        Made.top(wrap(x), wrap(z))
+    }
+
+    fn ground(&self, x: i32, z: i32) -> i32 {
+        Made.ground(wrap(x), wrap(z))
+    }
+
+    fn level(&self, x: i32, z: i32) -> i32 {
+        Made.level(wrap(x), wrap(z))
+    }
+
+    fn is_wet(&self, x: i32, z: i32) -> bool {
+        Made.is_wet(wrap(x), wrap(z))
+    }
+
+    fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {
+        let by = laps(cell_x * TREE_CELL, cell_z * TREE_CELL);
+        let tree = Made.tree(cell_x - by.x / TREE_CELL, cell_z - by.y / TREE_CELL)?;
+        Some(Tree { x: tree.x + by.x, z: tree.z + by.y, ..tree })
+    }
+
+    fn plant(&self, x: i32, z: i32, top: (Block, i32), slopes: bool) -> Option<Block> {
+        Made.plant(wrap(x), wrap(z), top, slopes)
+    }
+
+    fn berries(&self, x: i32, z: i32, ground: Block) -> f32 {
+        Made.berries(wrap(x), wrap(z), ground)
+    }
+
+    fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
+        let by = laps(x, z);
+        let moved = |cave: Rc<Cave>| {
+            let hollows = cave.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
+            Rc::new(Cave { mouth: cave.mouth + IVec3::new(by.x, 0, by.y), hollows })
+        };
+        Made.caves(x - by.x, z - by.y, width).into_iter().map(moved).collect()
+    }
+
+    fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
+        let by = laps(x, z);
+        let springs = Made.springs(x - by.x, z - by.y).into_iter();
+        springs.map(|s| Spring { x: s.x + by.x, z: s.z + by.y, ..s }).collect()
+    }
+
+    fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
+        let by = laps(x, z).as_vec2();
+        let runs = Made.runs_near(x, z, far).into_iter();
+        runs.map(|r| Run { from: r.from + by, to: r.to + by, ..r }).collect()
+    }
+
+    /// There's one, which is known by how far around the world it's seen from.
+    fn basin(&self, x: i32, z: i32) -> (i32, i32) {
+        laps(x, z).into()
+    }
+
+    fn stretches(&self, basin: (i32, i32)) -> Vec<Stretch> {
+        let by = IVec2::from(basin).as_vec2();
+        let all = Made.stretches(basin).into_iter();
+        all.map(|s| Stretch { from: s.from + by, to: s.to + by, ..s }).collect()
+    }
+
+    fn in_pond(&self, basin: (i32, i32), x: i32, z: i32) -> bool {
+        Made.in_pond(basin, wrap(x), wrap(z))
+    }
+
+    fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
+        let by = laps(x, z);
+        let (warm, springs) = Made.warm_in((x - by.x, z - by.y), width);
+        (warm, springs.into_iter().map(|s| Spring { x: s.x + by.x, z: s.z + by.y, ..s }).collect())
     }
 }

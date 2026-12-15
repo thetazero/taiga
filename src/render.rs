@@ -23,6 +23,7 @@ use crate::smoke;
 use crate::stress::{self, Stress};
 use crate::textures;
 use crate::thermal::{self, Thermal};
+use crate::turning;
 use crate::walker;
 use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
@@ -33,9 +34,9 @@ use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
-use taiga_sim::torus::near;
+use taiga_sim::torus::{closest, near};
 use taiga_sim::wind::{self, Leaf};
-use taiga_sim::{Block, ChunkPos, Flat, Land, Sim, TICK, climate};
+use taiga_sim::{Block, ChunkPos, Flat, Land, Point, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
 /// How the player's hands are seen, in degrees, whatever the field of view is.
@@ -98,7 +99,9 @@ pub fn open_gpu(
 }
 
 pub struct Camera {
+    /// It goes on past the seam of the world, or patterns that go by where they are, like clouds, would change there.
     pub eye: Vec3,
+    raw_eye: Vec3,
     pub direction: Vec3,
     pub underwater: bool,
     pub sky: Sky,
@@ -145,11 +148,20 @@ pub struct Camera {
 
 impl Camera {
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` is whether they're
-    /// in the world, rather than its being only the view behind a menu.
-    pub fn of_player(sim: &Sim, lights: &Lights, field_of_view: f32, t: f32, playing: bool) -> Self {
+    /// in the world, rather than its being only the view behind a menu. `flow` is what's known of the water around, and
+    /// `from` is as of `Renderer::here`.
+    pub fn of_player(
+        sim: &Sim,
+        lights: &Lights,
+        flow: &Flow,
+        from: Vec3,
+        field_of_view: f32,
+        t: f32,
+        playing: bool,
+    ) -> Self {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let seen_from = sim.eye(t);
-        let eye = seen_from.raw();
+        let eye = going_on(from, seen_from);
         let underwater = sim.world.is_in_water(eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
@@ -160,6 +172,7 @@ impl Camera {
         let sky = Sky::at(sim.world.seed(), sim.time + f64::from(t * TICK), clouds);
         Self {
             eye,
+            raw_eye: seen_from.raw(),
             direction: sim.look_direction(t),
             underwater,
             daylight: sky.light
@@ -180,9 +193,9 @@ impl Camera {
             wind: here.wind,
             gusts: wind::waves(sim.time + f64::from(t * TICK)),
             doors: sim.swung_doors(t),
-            precipitation: Precipitation::around(sim, lights, seen_from, sim.time + f64::from(t * TICK), underwater),
+            precipitation: Precipitation::around(sim, lights, eye, sim.time + f64::from(t * TICK), underwater),
             flames: flames::paint(sim, seen_from, wider, t),
-            smoke: smoke::paint(sim, lights, seen_from, t),
+            smoke: smoke::paint(sim, lights, &flow.warm, seen_from, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
             torches: friends::torches(sim, seen_from, playing, t),
@@ -199,13 +212,14 @@ impl Camera {
                 if playing { fishing::paint(sim, lights, seen_from, wider, t) } else { Vec::new() },
                 friends::lines(sim, lights, t),
                 boats::paint(sim, lights, seen_from, t),
+                turning::paint(sim, lights, seen_from, t),
                 flames::sparks(sim, seen_from, t),
                 falling::paint(sim, lights, seen_from, t),
                 bees::paint(sim, lights, seen_from, t),
             ]
             .concat(),
             lids: boats::lids(sim, seen_from, t),
-            hand: if playing { hand::paint(sim, lights, t) } else { Vec::new() },
+            hand: if playing { hand::paint(sim, lights, wider, t) } else { Vec::new() },
         }
     }
 
@@ -407,7 +421,9 @@ pub struct Renderer {
     weather: wgpu::Texture,
     ground: wgpu::Texture,
     cover_texture: wgpu::Texture,
-    cover_corner: [f32; 2],
+    cover_corner: Vec2,
+    /// Where the player is, counted on from where they were, also past the seam of the world.
+    here: Vec3,
     thermal_texture: wgpu::Texture,
     pub thermal: Thermal,
     stress_texture: wgpu::Texture,
@@ -480,7 +496,8 @@ impl Renderer {
             weather,
             ground,
             cover_texture,
-            cover_corner: [0.0; 2],
+            cover_corner: Vec2::ZERO,
+            here: Vec3::ZERO,
             thermal_texture,
             thermal: Thermal::default(),
             stress_texture,
@@ -547,6 +564,10 @@ impl Renderer {
         &self.device
     }
 
+    pub fn here(&self) -> Vec3 {
+        self.here
+    }
+
     pub fn lights(&self) -> &Lights {
         &self.lights
     }
@@ -573,7 +594,8 @@ impl Renderer {
     /// Catch up with the world: which chunks there are to draw. Doesn't block.
     pub fn update(&mut self, sim: &Sim) {
         let (world, player) = (&sim.world, &sim.player);
-        let here = ChunkPos::containing(player.pos);
+        self.here = going_on(self.here, player.pos);
+        let here = ChunkPos::containing(self.here);
         // Others are loaded for what's in them, not to be seen.
         let low = self.settings.low_graphics();
         let radius = if low { LOW_RADIUS.min(world.load_radius()) } else { world.load_radius() };
@@ -589,7 +611,7 @@ impl Renderer {
                 self.lights.0.insert(pos, mesh.light.clone());
             }
         }
-        if let Some(map) = self.cover.update(sim.time, player.pos.raw()) {
+        if let Some(map) = self.cover.update(sim.time, self.here) {
             write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&map.places));
             self.cover_corner = map.corner();
         }
@@ -603,7 +625,7 @@ impl Renderer {
         // them to load in while walking.
         let most = ((radius - 3) * SIZE) as f32;
         let missing = nearby.iter().filter(|pos| !self.chunks.contains_key(pos));
-        let reach = missing.map(|&pos| distance_to(pos, player.pos.raw())).fold(most, f32::min);
+        let reach = missing.map(|&pos| distance_to(pos, self.here)).fold(most, f32::min);
         self.near_distance = reach.min(self.near_distance + NEAR_GROWTH);
         self.near_settled = self.near_distance == most;
 
@@ -730,6 +752,8 @@ impl Renderer {
         let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
         let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w.y > 0.0)));
         let eye_block = camera.eye.floor().as_ivec3();
+        // They may have crossed the seam of the world since it was asked for.
+        let section = |center: IVec3| near(center * SIZE, eye_block) / SIZE;
         let globals = Globals {
             view_proj: from_eye,
             unproject,
@@ -757,13 +781,13 @@ impl Renderer {
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
             season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), 0.0, camera.clouds),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
-            cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], textures::THIN_ICE.into(), 0.0),
+            cover_corner: self.cover_corner.extend(textures::THIN_ICE.into()).extend(0.0),
             thermal: if self.flow.on {
                 [0, 0, 0, 3]
             } else if self.stress.on {
-                self.stress.center.extend(2).to_array()
+                section(self.stress.center).extend(2).to_array()
             } else {
-                self.thermal.center.extend(self.thermal.on.into()).to_array()
+                section(self.thermal.center).extend(self.thermal.on.into()).to_array()
             },
             outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
             torches: camera.torches,
@@ -777,10 +801,10 @@ impl Renderer {
             gusts: camera.gusts,
             doors: std::array::from_fn(|i| {
                 let Some(door) = camera.doors.get(i) else { return [Vec4::ZERO; 2] };
-                let hinge = Flat::from(door.hinge).near(camera.eye.xz());
+                let hinge = going_on(camera.eye, Flat::from(door.hinge).with_y(0.0));
                 [
                     near(door.at, eye_block).as_vec3().extend(door.high as f32),
-                    Vec4::new(hinge.x.raw(), hinge.z.raw(), door.turn, 0.0),
+                    Vec4::new(hinge.x, hinge.z, door.turn, 0.0),
                 ]
             }),
             aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, climate::CLOUDS.start, climate::CLOUDS.end),
@@ -798,7 +822,8 @@ impl Renderer {
         if !camera.precipitation.ground.is_empty() {
             write_map(&self.queue, &self.ground, bytemuck::cast_slice(&camera.precipitation.ground));
         }
-        let hud = hud(self.size, &view_proj);
+        // What's around the player is told from where they are, not from where the camera has gone on to.
+        let hud = hud(self.size, &(from_eye * Mat4::from_translation(-camera.raw_eye)));
         let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
 
         let flames = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flames);
@@ -1019,6 +1044,12 @@ fn upload<V: bytemuck::NoUninit>(
 }
 
 /// How far a chunk is, horizontally, at its nearest.
+/// The coordinates of a point that are the closest to some others, which may have gone on past the seam of the world.
+fn going_on(from: Vec3, at: Point) -> Vec3 {
+    let at = at.raw();
+    Vec3::new(closest(at.x, from.x), at.y, closest(at.z, from.z))
+}
+
 fn distance_to(chunk: ChunkPos, from: Vec3) -> f32 {
     let (min, max) = bounds(chunk, from);
     let nearest = from.clamp(min, max);
@@ -1484,5 +1515,22 @@ impl<'a> PipelineMaker<'a> {
             multiview_mask: None,
             cache: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_camera_goes_on_past_the_seam() {
+        let end = taiga_sim::torus::AROUND as f32 / 2.0;
+        let mut here = Vec3::new(end - 1.0, 60.0, 5.0);
+        for _ in 0..8 {
+            let there = going_on(here, Point::from(here) + Vec3::X * 0.5);
+            assert_eq!(there - here, Vec3::X * 0.5);
+            here = there;
+        }
+        assert_eq!((here.x, Point::from(here) - Point::from(Vec3::new(-end, 60.0, 5.0))), (end + 3.0, Vec3::X * 3.0));
     }
 }

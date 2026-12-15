@@ -51,6 +51,7 @@ fn every_block_is_near_the_start() {
         BirchLeaves,
         BogMoss,
         Peat,
+        CoalSeam,
     ];
     let start = ChunkPos::containing(Sim::new(1, 4).player.pos);
     for pos in start.within(28) {
@@ -189,7 +190,7 @@ fn bogs_keep_to_themselves() {
             pools += 1;
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let (beside, block) = generate::top(seed, x + dx, z + dz);
-                assert!(block == Block::Peat || beside >= generate::WATER_LEVEL, "seed {seed} {x} {z}");
+                assert!(block.darkens_water() || beside >= generate::WATER_LEVEL, "seed {seed} {x} {z}");
             }
             assert!(y < generate::WATER_LEVEL);
         }
@@ -254,6 +255,25 @@ fn salt_sticks_out_of_the_ground_not_far_away() {
     }
 }
 
+/// What's known of one from afar is what's there, and it holds with snow on it.
+#[test]
+fn a_big_boulder_lies_not_far_away() {
+    let seed = 1;
+    let rise = |(x, z): (i32, i32)| ground(seed, x, z) - ground(seed, x + 9, z);
+    let (x, z) = (-300..300)
+        .flat_map(|x| (-300..300).map(move |z| (x, z)))
+        .filter(|&p| generate::boulder_at(seed, p.0, p.1).is_some())
+        .find(|&p| rise(p) >= 5)
+        .unwrap();
+    let mut sim = Sim::new(seed, 3);
+    sim.world.prepare(x, z);
+    let y = ground(seed, x, z);
+    assert_eq!((sim.world.block(x, y, z), generate::top(seed, x, z)), (Some(Block::Stone), (y, Block::Stone)));
+    sim.world.add_snow(16.0);
+    let failing = sim.world.failing(ChunkPos::of_block(x, z));
+    assert!(failing.next.is_none() && failing.floating.is_empty(), "{x} {z}: {failing:?}");
+}
+
 /// There are some within a few minutes' walk, in any world, but not everywhere.
 #[test]
 fn some_hillsides_have_caves() {
@@ -312,7 +332,8 @@ fn follow(spring: &Spring, water: &mut impl FnMut(i32, i32) -> (bool, i32)) -> (
 fn springs_run_down_to_a_lake_and_stay_in_their_banks() {
     for seed in 1..4 {
         let places = places(seed, 0, 0);
-        for tier in Tier::ALL {
+        // Hot ones are too rare for there to be any around here.
+        for tier in Tier::ALL.into_iter().filter(|&t| t != Tier::Hot) {
             let count = places.springs.iter().filter(|s| s.tier == tier).count();
             assert!(count >= 9, "seed {seed}: {count} {tier:?} springs");
         }

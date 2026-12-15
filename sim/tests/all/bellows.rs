@@ -224,3 +224,30 @@ fn logs_make_charcoal_in_a_pot_and_that_makes_iron_of_ore() {
     let pick = Item::Tool(Tool::Pick, Metal::Iron);
     assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one")));
 }
+
+#[test]
+fn iron_ingots_make_steel_in_the_same_forge_after_minutes_of_pumping() {
+    let (iron, steel) = (Item::Ingot(Metal::Iron), Item::Ingot(Metal::Steel));
+    let (mut sim, cast, front) = at_forge(Block::Cast);
+    sim.inventory.add(iron, 3);
+    use_at(&mut sim, cast);
+    forge(&mut sim, front);
+    assert_eq!(sim.crates[&cast].item, iron, "that's enough for iron, but not for steel");
+    sim.world.set(front, Block::Clay);
+    let minutes = (1..=8).find(|_| {
+        // It burns for longer than it's fed for here.
+        sim.fires.values_mut().for_each(|left| *left = FUEL);
+        pass(&mut sim, 60.0, true);
+        sim.crates[&cast].molten() == Some(Metal::Steel)
+    });
+    assert!(minutes.is_some_and(|m| m > 1), "{minutes:?}");
+    let loaded = common::load(&sim.save(), 2).expect("it loads");
+    assert_eq!(loaded.crates[&cast], sim.crates[&cast], "it's still as hot");
+    sim.world.set(front, Block::Air);
+    pass(&mut sim, 30.0, false);
+    use_at(&mut sim, cast);
+    assert_eq!(sim.inventory.count(steel), 3);
+    sim.inventory.add(Item::Stick, 2);
+    let pick = Item::Tool(Tool::Pick, Metal::Steel);
+    assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one")));
+}

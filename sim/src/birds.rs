@@ -7,6 +7,7 @@ use crate::chunk::SIZE;
 use crate::hands::march;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
+use crate::torus::off;
 use crate::{Block, ChunkPos, Flat, Material, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -339,10 +340,10 @@ impl Animal {
         for axis in [1, 0, 2] {
             let mut body = self.body();
             // It may sit in a block that isn't as wide as its cell, and gets out of that.
-            let (low, high) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
-            let is_in = |p: IVec3| p.cmpge(low).all() && p.cmple(high).all();
+            let (low, high) = body.cells();
+            let is_in = |p: IVec3| off(p, low).cmpge(IVec3::ZERO).all() && off(p, high).cmple(IVec3::ZERO).all();
             body.pos.go(axis, self.velocity[axis] * TICK);
-            let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
+            let (lo, hi) = body.cells();
             let mut cells = (lo.x..=hi.x)
                 .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
             if !cells.any(|p| world.stops_birds(p) && !is_in(p)) {

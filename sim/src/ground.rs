@@ -12,6 +12,7 @@ use crate::heat::{
 };
 use crate::ice::{TOUCHING, Water};
 use crate::places::PlaceSet;
+use crate::rivers::HOT;
 use crate::snow::{MAX_COVER, Past, rate, settled};
 use crate::{Block, Sim, Weather, World, sun};
 use glam::{IVec2, IVec3, Vec3};
@@ -208,6 +209,11 @@ impl World {
         waters.and_then(|w| w.get(index(p.x, p.z))).copied().unwrap_or_default()
     }
 
+    /// How much warmer water is than other water there, because it came from a hot spring.
+    pub(crate) fn warm_at(&self, p: IVec3) -> f32 {
+        self.flow.warm(p).unwrap_or_else(|| self.water_in(p).warm)
+    }
+
     /// How warm it is in a place that nothing heats. `Heat::temperature` is the same for any place.
     pub(crate) fn unheated(&self, weather: &Weather, p: IVec3) -> f32 {
         self.unheated_by(|| weather.outdoors(p.as_vec3()), p)
@@ -219,13 +225,15 @@ impl World {
             Some(block) if block.is_water() => {
                 let water = self.water_in(p);
                 let is_top = !self.at(p + IVec3::Y).is_some_and(Block::is_wet);
-                if is_top { water.top } else { water.bottom }
+                self.warm_at(p) + if is_top { water.top } else { water.bottom }
             }
             Some(block) if block.is_ice() => {
                 // In the middle of it, with water of 0 degrees below.
                 let ice = self.water_in(p).ice / ICE_CONDUCTIVITY;
                 outdoors().min(0.0) * 0.5 * ice / (ice + AIR_RESISTANCE + SNOW_RESISTANCE * self.snow_on(p) as f32)
             }
+            // It's as warm as what comes out of it.
+            Some(Block::HotSpring) => HOT,
             Some(block) if !lets_air_by(block) => self.ground_at(p).unwrap_or_else(outdoors),
             _ => self.air_underground(p).unwrap_or_else(outdoors),
         }
@@ -245,10 +253,11 @@ impl World {
             })
             .collect();
         let found = past.ground(height, tops.iter().any(|t| t.1));
-        let columns = tops.into_iter().map(|(top, wet)| {
+        let warm = |i: i32| self.water_in(corner + IVec3::new(i / SIZE, 0, i % SIZE)).warm;
+        let columns = (0..).zip(tops).map(|(i, (top, wet))| {
             let colder = altitude_chill(top as f32) - altitude_chill(height.y);
             // What's over water is what counts there.
-            let layers = if wet { found.wet } else { found.dry.map(|t| t - colder) };
+            let layers = if wet { found.wet.map(|t| t + warm(i)) } else { found.dry.map(|t| t - colder) };
             Column { top, layers }
         });
         let columns = columns.collect();
@@ -271,7 +280,10 @@ impl World {
             let (x, z) = (pos.x * SIZE + i as i32 / SIZE, pos.z * SIZE + i as i32 % SIZE);
             let top = IVec3::new(x, self.ground(x, z).unwrap_or(0), z);
             column.move_top(top.y);
-            let wet = self.at(top + IVec3::Y).is_some_and(Block::is_wet).then(|| self.water_in(top).bottom);
+            let wet = self
+                .at(top + IVec3::Y)
+                .is_some_and(Block::is_wet)
+                .then(|| self.water_in(top).bottom + self.warm_at(top + IVec3::Y));
             let snow = self.snow_on(top) as f32;
             let colder = altitude_chill(top.y as f32) - altitude_chill(height.y);
             for &(air, sun) in &air {
@@ -331,5 +343,25 @@ impl Sim {
         let places = self.crates.keys().chain(self.chests.keys()).chain(self.crops.keys());
         let columns = places.map(|p| IVec2::new(p.x, p.z)).collect();
         self.world.know_far_ground(&columns);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::climate::YEAR;
+
+    #[test]
+    fn it_follows_the_seasons_less_and_later_the_deeper_it_is() {
+        let year = Past::new(1, 2.0 * YEAR).ground(Vec3::new(0.0, 60.0, 0.0), false).history;
+        // How much it changes, and when it's the coldest.
+        let [top, middle, deep] = [0.5, 5.5, 20.5].map(|depth| {
+            let all: Vec<_> = year.iter().map(|&layers| Column { top: 0, layers }.at_depth(depth)).collect();
+            let coldest = (0..all.len()).min_by(|&a, &b| all[a].total_cmp(&all[b])).unwrap();
+            let warmest = all.iter().copied().max_by(f32::total_cmp).unwrap();
+            (warmest - all[coldest], coldest)
+        });
+        assert!(top.0 > 2.0 * middle.0 && middle.0 > 2.0 * deep.0 && top.0 > 15.0, "{top:?} {middle:?} {deep:?}");
+        assert!(top.1 < middle.1, "{top:?} {middle:?}");
     }
 }

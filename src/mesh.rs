@@ -1,11 +1,12 @@
 //! Turns a chunk's blocks into the faces to draw.
 
 use crate::light::{self, ChunkLight, Level, Light, eighth};
-use crate::{crates, textures};
+use crate::{crates, textures, turning};
 use glam::{IVec3, Mat3, Vec3};
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
+use taiga_sim::driving::driven_from;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
@@ -130,7 +131,7 @@ impl Neighborhood {
     }
 }
 
-/// What blocks look like by themselves, around where `at` zero is.
+/// What blocks look like by themselves, around where `at` zero is. What turns stands still.
 pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
     // Away from the edges, and the ground.
     let middle = IVec3::splat(8);
@@ -157,6 +158,12 @@ pub fn alone(blocks: &[(IVec3, Block)]) -> Vec<Vertex> {
             vertex.level[2] = 0;
         }
         vertex.tex[1] &= SWAYS - 1;
+    }
+    for &(at, block) in blocks {
+        if let Some(turner) = block.turner() {
+            let place = turning::placed(at.as_vec3() + 0.5, block.axis(), 0.0);
+            turning::build(&mut faces, turner, Lit { shade: 1.0, level: Level::OUTDOORS }, place);
+        }
     }
     faces
 }
@@ -202,10 +209,10 @@ impl Padded {
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
                 trunks.push(wind::trunk(&column[..=top as usize]));
-                // Torches can be high up on a wall that's in another column.
-                let torch =
-                    (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| column[y as usize].torch().is_some());
-                tops.push(torch.unwrap_or(top));
+                // Torches and ladders can be high up on a wall that's in another column.
+                let hangs = |b: Block| b.torch().is_some() || b.is_ladder();
+                let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
+                tops.push(hung.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
             }
         }
@@ -455,17 +462,26 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block.is_dug_out()
         || block == Block::Stump
         || block.is_low_ice()
+        || block.is_ladder()
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
     if let Some(axis) = block.rails() {
         return add_rails(mesh, blocks, origin, p, &Track::new(axis, |to| blocks.get(p + to)));
     }
+    if block.turner().is_some() {
+        // They're drawn by `turning.rs`.
+        return;
+    }
     if block.is_thin_log() {
         return add_thin_log(mesh, blocks, origin, p, block);
     }
     let dark = block == Block::Water
-        && (0..p.y).rev().map(|y| blocks.get(p.with_y(y))).find(|&b| b != Block::Water) == Some(Block::Peat);
+        && (0..p.y)
+            .rev()
+            .map(|y| blocks.get(p.with_y(y)))
+            .find(|&b| b != Block::Water)
+            .is_some_and(Block::darkens_water);
     for (out, right, up, face_light) in FACES {
         let front = blocks.get(p + out);
         // Where it's a step down to other water, that's a bit lower than its block.
@@ -732,7 +748,7 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// Fences, gates, racks and mounds, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
+/// Fences, gates, racks, ladders and mounds, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
@@ -765,13 +781,16 @@ fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, track: &
     }
 }
 
-/// Two stones, the lower one darker, with a hole and a handle.
+/// Two stones, the lower one darker, with a hole and a handle. If an axle drives it, all but the lower one is drawn by
+/// `cogs.rs`.
 fn add_mill(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
     let [stone, wood] = [Block::Mill, Block::SpruceLog].map(|block| textures::layer(block, 0));
     let looks = [(stone, 0.75), (stone, 0.75), (stone, 1.0), (stone, 1.0), (textures::CHAR, 1.0), (wood, 1.0)];
-    for (part, (layer, shade)) in shape::mill().into_iter().zip(looks) {
+    let is_driven = driven_from(Block::Mill, |to| blocks.get(p + to)).is_some();
+    let still = if is_driven { 2 } else { looks.len() };
+    for (part, (layer, shade)) in shape::mill(is_driven).into_iter().zip(looks).take(still) {
         add_box(&mut mesh.solid, part.min, part.max, layer, light.times(shade), |p| base + p);
     }
 }
@@ -1270,7 +1289,8 @@ mod tests {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         for &block in Block::ALL {
-            if block == Block::Air || block.is_water() || block.is_litter() {
+            // What turns is never the same for long.
+            if block == Block::Air || block.is_water() || block.is_litter() || block.turner().is_some() {
                 continue;
             }
             check(block, &[], 0);

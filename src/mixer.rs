@@ -3,6 +3,7 @@
 use crate::sounds::{Filter, RATE, Random};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
+use taiga_sim::Point;
 
 /// The most sounds at once. Any more aren't heard.
 const VOICES: usize = 48;
@@ -81,7 +82,8 @@ impl Scene {
 
 /// How loud each ear hears something at a point.
 fn hear(scene: &Scene, at: Vec3, (gain, reach): (f32, f32)) -> [f32; 2] {
-    let to = at - scene.ears;
+    // Those who hear it may have crossed the seam of the world since it began.
+    let to = Point::from(at) - Point::from(scene.ears);
     let distance = to.length();
     let near = (1.0 - distance / reach).max(0.0);
     let (sin, cos) = scene.yaw.sin_cos();
@@ -359,6 +361,7 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_sim::torus::AROUND;
 
     const SCENE: Scene = Scene {
         ears: Vec3::ZERO,
@@ -403,6 +406,8 @@ mod tests {
         assert!((left - right).abs() < 0.01);
         assert!(gains(0.0, Vec3::X * 20.0)[1] < right);
         assert_eq!(gains(0.0, Vec3::X * 60.0), [0.0; 2]);
+        // Also from right across the seam of the world.
+        assert_eq!(gains(0.0, Vec3::X * (10.0 - AROUND as f32)), gains(0.0, Vec3::X * 10.0));
     }
 
     #[test]

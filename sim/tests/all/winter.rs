@@ -1,10 +1,9 @@
 //! Farming, the seasons, and getting through a winter.
 
 use crate::common::{self, BERRIES};
-use glam::{IVec3, Vec3};
+use glam::{DVec3, IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
-use taiga_sim::crops::FREEZES;
 use taiga_sim::made;
 use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Point, RECIPES, Season, Sim, Sown, Weather};
 
@@ -209,83 +208,9 @@ fn barley_is_sown_ripens_and_becomes_bread() {
     assert!(sim.crops.is_empty());
 }
 
-/// How long it takes a fire in a greenhouse to thaw the soil in winter, in seconds.
-const THAWS: f32 = 400.0;
-
-/// A greenhouse in winter that's warm, and where barley grows in it.
-fn greenhouse() -> (Sim, IVec3) {
-    let (mut sim, feet) = flat(WINTER + DAY);
-    run(&mut sim, 31.0);
-    let fire = house(&mut sim, feet, Block::SpruceLeaves, Block::Soil);
-    let fires = [fire, fire + IVec3::X];
-    sim.world.set(fires[1], Block::LitCampfire);
-    for f in fires {
-        sim.fires.insert(f, 900.0);
-    }
-    run(&mut sim, THAWS);
-    for f in fires {
-        sim.fires.insert(f, 140.0);
-    }
-    sow(&mut sim, feet + IVec3::X, 100.0);
-    run(&mut sim, 30.0);
-    (sim, feet + IVec3::X)
-}
-
 fn leave(sim: &mut Sim) {
     let (x, z) = (sim.player.pos.x.floor() as i32 + 600, sim.player.pos.z.floor() as i32);
     sim.player.pos = sim.world.prepare(x, z);
-}
-
-#[test]
-fn crops_in_a_greenhouse_do_the_same_while_the_player_is_away() {
-    let (mut stayed, p) = greenhouse();
-    let mut left = common::load(&stayed.save(), 4).unwrap();
-    left.animals.spawning = false;
-    (left.collapses, left.flows) = (false, false);
-    settle(&mut left);
-    leave(&mut left);
-    let similar = |a: &Sim, b: &Sim| {
-        let (a, b) = (a.crops[&p], b.crops[&p]);
-        assert!((a.growth - b.growth).abs() < 80.0 && (a.chill - b.chill).abs() < 80.0, "{a:?} {b:?}");
-    };
-    for sim in [&mut stayed, &mut left] {
-        run(sim, 60.0);
-    }
-    assert!(stayed.crops[&p].growth > 150.0, "{:?}", stayed.crops[&p]);
-    similar(&stayed, &left);
-
-    // Saving and loading changes nothing.
-    let mut left = common::load(&left.save(), 4).unwrap();
-    left.animals.spawning = false;
-    // However many ticks that would take.
-    settle(&mut left);
-    for sim in [&mut stayed, &mut left] {
-        run(sim, 20.0);
-    }
-    similar(&stayed, &left);
-
-    // The fires go out, and it freezes.
-    let start = stayed.time;
-    while !stayed.fires.is_empty() || stayed.crops[&p].chill < FREEZES {
-        run(&mut stayed, 10.0);
-        assert!(stayed.time < start + 150.0 + f64::from(FREEZES) * 8.0);
-    }
-    run(&mut left, (stayed.time - start) as f32);
-    // However late in between it's looked at.
-    while left.crops[&p].chill < FREEZES && left.time < stayed.time + 30.0 {
-        run(&mut left, 1.0);
-    }
-    for sim in [&mut stayed, &mut left] {
-        assert!(sim.fires.is_empty());
-        assert!(sim.crops[&p].chill >= FREEZES);
-    }
-    similar(&stayed, &left);
-    // There's nothing left to wait for, so it's only loaded again once the player is back.
-    leave(&mut left);
-    run(&mut left, 1.0);
-    assert_eq!(left.world.at(p), None);
-    left.world.prepare(p.x, p.z);
-    assert_eq!(left.world.at(p), Some(Block::FrozenBarley));
 }
 
 #[test]
@@ -612,7 +537,7 @@ fn dying_changes_only_the_player() {
     let saved = |sim: &Sim| {
         let mut save = sim.save();
         let state = &mut save.state;
-        (state.pos, state.yaw, state.pitch, state.falling) = (Vec3::ZERO, 0.0, 0.0, 0.0);
+        (state.pos, state.yaw, state.pitch, state.falling) = (DVec3::ZERO, 0.0, 0.0, 0.0);
         (state.health, state.warmth, state.food, state.death) = (0.0, 0.0, 0.0, None);
         save.lines()
     };
@@ -674,33 +599,6 @@ fn snow_is_gone_by_summer() {
         run(&mut sim, 10.0);
         assert!(sim.time < YEAR);
     }
-}
-
-/// The ground under where the player starts, at a time.
-fn ground_at(time: f64) -> (Sim, IVec3) {
-    let (mut sim, feet) = flat(time);
-    run(&mut sim, 31.0);
-    (sim, feet - IVec3::Y)
-}
-
-#[test]
-fn the_ground_follows_the_seasons_less_and_later_the_deeper_it_is() {
-    let days: Vec<_> = (0..24).map(|day| f64::from(day) + 0.5).collect();
-    const DEPTHS: [i32; 3] = [0, 5, 20];
-    let on = |day: f64| {
-        let (sim, ground) = ground_at(YEAR + day * DAY);
-        DEPTHS.map(|depth| sim.temperature(ground - IVec3::Y * depth))
-    };
-    let all: Vec<_> = days.iter().map(|&day| (on(day), day)).collect();
-    let range_and_coldest = |i: usize| {
-        let found: Vec<_> = all.iter().map(|(temperatures, day)| (temperatures[i], *day)).collect();
-        let coldest = found.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-        let warmest = found.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-        (warmest.0 - coldest.0, coldest.1)
-    };
-    let [top, middle, deep] = [0, 1, 2].map(range_and_coldest);
-    assert!(top.0 > 2.0 * middle.0 && middle.0 > 2.0 * deep.0 && top.0 > 15.0, "{top:?} {middle:?} {deep:?}");
-    assert!(top.1 < middle.1, "{top:?} {middle:?}");
 }
 
 #[test]

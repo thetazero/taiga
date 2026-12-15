@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use taiga_sim::Sim;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::news::{Answer, Question};
+use taiga_sim::torus::near;
 
 /// How many sections around the player it sees, along each axis. Past them, things are as cold as outdoors.
 /// The shader knows this too.
@@ -51,7 +52,9 @@ impl Thermal {
             self.looked_at = None;
             return Vec::new();
         }
-        self.center = sim.player.pos.floor().as_ivec3().div_euclid(IVec3::splat(SIZE));
+        // Counted on from where it was, so that what's held is still next to it across the seam of the world.
+        let here = near(sim.player.pos.floor().as_ivec3(), self.center * SIZE);
+        self.center = here.div_euclid(IVec3::splat(SIZE));
         let is_loaded = |s: &IVec3| {
             (0..HEIGHT / SIZE).contains(&s.y) && sim.world.chunk(taiga_sim::ChunkPos::new(s.x, s.z)).is_some()
         };

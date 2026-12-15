@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 use std::sync::OnceLock;
-use taiga_sim::noise::hash01;
+use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool, Vessel};
 
 pub const SIZE: usize = 16;
@@ -171,6 +171,7 @@ enum Layer {
     SmallSpring,
     Spring,
     LargeSpring,
+    HotSpring,
     WetStone,
     FishingRod,
     SpruceSapling,
@@ -201,6 +202,7 @@ enum Layer {
     IronOre,
     TitaniumOre,
     MysteryOre,
+    CoalSeam,
     Copper,
     Iron,
     Steel,
@@ -232,10 +234,10 @@ use Layer::*;
 
 /// After `LAYERS` come the rest of the pictures of planks, of clay, of copper ore and of iron ore, then all `Item::meats`,
 /// then all `Item::metals`, then `ICONS`.
-const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 4;
+const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 5;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
-/// Of each metal, an ingot, its tools and, but for steel, a nugget.
-const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 2) - 1) as u32;
+/// Of each metal, an ingot, its tools, armor and, but for steel, a nugget.
+const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) - 1) as u32;
 pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
 
 /// A corner of a picture as vertices have it. As u and v are at most 16, the layer goes on in the upper bits of u: those
@@ -255,7 +257,7 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 215] = [
+const LAYERS: [Layer; 217] = [
     Water,
     Stone,
     Gravel,
@@ -417,6 +419,7 @@ const LAYERS: [Layer; 215] = [
     SmallSpring,
     Spring,
     LargeSpring,
+    HotSpring,
     WetStone,
     FishingRod,
     SpruceSapling,
@@ -447,6 +450,7 @@ const LAYERS: [Layer; 215] = [
     IronOre,
     TitaniumOre,
     MysteryOre,
+    CoalSeam,
     Copper,
     Iron,
     Steel,
@@ -528,9 +532,11 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::IronOre => IronOre,
         Block::TitaniumOre => TitaniumOre,
         Block::MysteryOre => MysteryOre,
+        Block::CoalSeam => CoalSeam,
         Block::SmallSpring => pick(SmallSpring, WetStone, Stone),
         Block::Spring => pick(Spring, WetStone, Stone),
         Block::LargeSpring => pick(LargeSpring, WetStone, Stone),
+        Block::HotSpring => pick(HotSpring, WetStone, Stone),
         Block::Snow => Snow,
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
         Block::SpruceLeaves => SpruceLeaves,
@@ -545,6 +551,9 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Planks | Block::Gate | Block::OpenGate => Planks,
         Block::Crate | Block::Rack | Block::Chest => Planks,
         _ if block.rails().is_some() => Planks,
+        _ if block.turner().is_some() => SpruceBark,
+        // Darker than what it's likely to be on.
+        _ if block.is_ladder() => SpruceBark,
         _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
         Block::Pot => Earthenware,
@@ -617,6 +626,7 @@ pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
         Block::Clay => (Clay, LAYERS.len() as i32 + RUN * RUN - 1),
         Block::CopperOre => (CopperOre, LAYERS.len() as i32 + (RUN * RUN - 1) * 2),
         Block::IronOre => (IronOre, LAYERS.len() as i32 + (RUN * RUN - 1) * 3),
+        Block::CoalSeam => (CoalSeam, LAYERS.len() as i32 + (RUN * RUN - 1) * 4),
         _ => return None,
     };
     Some(match down.rem_euclid(RUN) * RUN + across.rem_euclid(RUN) {
@@ -631,7 +641,7 @@ pub const SHRUB_TOP: u8 = ShrubTop as u8;
 /// Water over peat.
 pub const DARK_WATER: u8 = DarkWater as u8;
 
-/// The first of the three springs.
+/// The first of the four springs.
 pub const SPRING: u8 = SmallSpring as u8;
 
 /// Ice that's too thin to carry anything, which doesn't ripple like water.
@@ -792,7 +802,7 @@ pub fn icon(item: Item) -> u16 {
             let i = Item::meats().position(|m| m == item).expect("it's one of them");
             return (MEATS_FROM as usize + i) as u16;
         }
-        Item::Tool(..) | Item::Nugget(_) | Item::Ingot(_) => {
+        Item::Tool(..) | Item::Armor(_) | Item::Nugget(_) | Item::Ingot(_) => {
             let i = Item::metals().position(|m| m == item).expect("it's one of them");
             return (METALS_FROM as usize + i) as u16;
         }
@@ -992,6 +1002,18 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Block(Block::Rails),
         [" b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB"],
     ),
+    (
+        Item::Block(Block::WaterWheel),
+        ["b MMMM b", " MbBBbM ", "MbBBBBbM", "MBB55BBM", "MBB55BBM", "MbBBBBbM", " MbBBbM ", "b MMMM b"],
+    ),
+    (
+        Item::Block(Block::Windmill),
+        ["  bccc  ", "  bWWW  ", "cccbWbbb", "cWcBBWWc", "cWWBBcWc", "bbbWbccc", "  WWWb  ", "  cccb  "],
+    ),
+    (
+        Item::Block(Block::Ladder),
+        [" b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb "],
+    ),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::Bucket, ["  6666  ", " 6    6 ", "5kkkkkk6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""]),
     (
@@ -999,6 +1021,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         ["  6666  ", " 6    6 ", "5WWWWWW6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
     ),
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
+    (Item::Coal, ["", "  xXX   ", " xXxxXx ", "xXxxxxXx", "xxxxXxxx", " xxXXxxx", "  xxxx  ", ""]),
     (Item::Cheese, ["", "", "    cc  ", "  ccccc ", " ccccccc", "tttttttt", "tcttttct", "tttttttt"]),
     (Item::Flax, [" H t H t", " tHt tH ", "  tTtt  ", "  BBBB  ", "  tTtt  ", "  tTtt  ", " tT tTt ", " t  t t "]),
     (Item::Linen, ["", "", " TTTTTT ", "TccccccT", "TTTTTTTT", "TccccccT", "TTTTTTTT", ""]),
@@ -1101,6 +1124,9 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Tool(Tool::Sword, _) => {
             ["      AS", "     ASs", "    ASs ", " b ASs  ", " bBSs   ", "  bB    ", " bBbb   ", " b      "]
         }
+        Item::Armor(_) => {
+            ["SS    SS", "ASS  SSs", "AASSSSSs", " ASASSs ", " ASASSs ", " ssssss ", " ASSSSs ", "  ssss  "]
+        }
         Item::Ingot(_) => ["", "", "   AAAA ", "  AAAAAs", " AAAAAss", " SSSSSss", " SSSSSs ", ""],
         _ => ["", "", "   AS   ", "  ASSS  ", " SSSASs ", " SsSSSs ", "  sSss  ", ""],
     }
@@ -1119,7 +1145,9 @@ fn metal_colors(metal: Metal) -> [[u8; 3]; 3] {
 }
 
 fn metal_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
-    let (Item::Tool(_, metal) | Item::Nugget(metal) | Item::Ingot(metal)) = item else { return [0; 4] };
+    let (Item::Tool(_, metal) | Item::Armor(metal) | Item::Nugget(metal) | Item::Ingot(metal)) = item else {
+        return [0; 4];
+    };
     let letter = metal_sprite(item)[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
     let [dark, normal, bright] = metal_colors(metal);
     let color = match letter {
@@ -1134,6 +1162,16 @@ fn metal_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
         let [r, g, b] = color.map(|c| (f32::from(c) * (0.94 + 0.12 * speckle)).min(255.0) as u8);
         [r, g, b, 255]
     })
+}
+
+/// Smooth noise, -1 to 1, with blotches this many pixels across, which repeats after `RUN` blocks.
+fn blotches(seed: u32, x: i32, y: i32, across: i32) -> f32 {
+    let around = RUN * SIZE as i32 / across;
+    let corner = |dx, dy| hash01(seed, (x / across + dx) % around, (y / across + dy) % around);
+    let along = |n: i32| smoothstep(0.0, 1.0, (n % across) as f32 / across as f32);
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let row = |dy| mix(corner(0, dy), corner(1, dy), along(x));
+    2.0 * mix(row(0), row(1), along(y)) - 1.0
 }
 
 /// Lumps of ore, lit from above and the left: `h` is bright, `m` is in between, `d` is dark.
@@ -1287,7 +1325,7 @@ type Image = Vec<[u8; 4]>;
 /// Every layer, each with its mip levels from largest to smallest.
 pub fn paint() -> Vec<Vec<Image>> {
     let size = SIZE as i32;
-    let running = [Planks, Clay, CopperOre, IronOre]
+    let running = [Planks, Clay, CopperOre, IronOre, CoalSeam]
         .into_iter()
         .flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
     let image = |pixel: &dyn Fn(i32, i32) -> [u8; 4]| (0..size * size).map(|i| pixel(i % size, i / size)).collect();
@@ -1847,11 +1885,17 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let runs = hash01(seed + 3, x, (y + x * 5) / 6) < 0.3;
             if runs { rough([96, 132, 150], 0.08) } else { shade([r, g, b], 0.55) }
         }
-        SmallSpring | Spring | LargeSpring => {
+        SmallSpring | Spring | LargeSpring | HotSpring => {
             // A pool in wet stone, as big as how much comes out, whose water the shader makes bubble.
             let from_middle = (x as f32 - 7.5).hypot(y as f32 - 7.5) + 1.4 * (coarse - 0.5);
-            let radius = [3.4, 5.6, 8.2][layer as usize - SmallSpring as usize];
+            let radius = [3.4, 5.6, 8.2, 5.6][layer as usize - SmallSpring as usize];
+            let hot = layer == HotSpring;
             match from_middle - radius {
+                // What was dissolved in hot water is left around it, in rings.
+                d if hot && d > 3.0 => rough([168, 146, 112], 0.1),
+                d if hot && d > 1.6 => rough([176, 108, 48], 0.12),
+                d if hot && d > 0.0 => rough([206, 170, 84], 0.1),
+                _ if hot => [58, 138, 150],
                 d if d > 1.0 => {
                     let [r, g, b, _] = pixel(Stone, x, y);
                     shade([r, g, b], 0.6)
@@ -1866,6 +1910,16 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let layers = hash01(seed + 3, 0, (y + (hash01(seed + 4, x / 4, 0) * 2.0) as i32) % 16 / 2);
             let color = if layers < 0.4 { [204, 160, 144] } else { [216, 192, 182] };
             if fine > 0.93 { [242, 234, 230] } else { rough(color, 0.07) }
+        }
+        CoalSeam => {
+            // In flat pieces, some of which shine, with a few glints.
+            let shines = blotches(seed + 3, x, 2 * y, 8) + 0.6 * blotches(seed + 4, x, 2 * y, 4);
+            let color = match shines {
+                s if s > 0.35 => [60, 59, 65],
+                s if s > -0.3 => [42, 41, 45],
+                _ => [28, 27, 30],
+            };
+            rough(if hash01(seed + 5, x, y) > 0.985 { [92, 92, 102] } else { color }, 0.1)
         }
         CopperOre | IronOre | TitaniumOre | MysteryOre => {
             let size = SIZE as i32;

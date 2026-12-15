@@ -206,15 +206,10 @@ fn dig(ground: Block, wide: i32, long: i32, prop: bool) -> usize {
     count(&sim, floor, Block::Air, 3..9) - room
 }
 
+/// Which ones do is tested in `sim/src/structure.rs`.
 #[test]
-fn wide_mines_need_props() {
-    for ground in [Block::Dirt, Block::Stone] {
-        assert_eq!(dig(ground, 3, 20, false), 0, "narrow tunnels are safe");
-    }
+fn a_mine_that_is_too_wide_caves_in() {
     assert!(dig(Block::Dirt, 9, 9, false) > 0);
-    assert_eq!(dig(Block::Dirt, 9, 9, true), 0);
-    assert_eq!(dig(Block::Stone, 9, 9, false), 0);
-    assert!(dig(Block::Stone, 23, 23, false) > 0);
 }
 
 #[test]

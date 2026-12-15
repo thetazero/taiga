@@ -58,7 +58,7 @@ pub enum Sound {
     Bite,
     /// The player eats.
     Eat,
-    /// A tool or weapon is worn out.
+    /// A tool, weapon or armor is worn out.
     Snap,
     Howl,
     Growl,
@@ -144,7 +144,10 @@ impl Material {
             {
                 Material::Wood
             }
-            _ if block.torch().is_some() || block.rails().is_some() || block.is_cut() => Material::Wood,
+            _ if block.torch().is_some() || block.rails().is_some() || block.is_ladder() || block.is_cut() => {
+                Material::Wood
+            }
+            _ if block.turner().is_some() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
             Block::LushGrass | Block::SandyLichen => Material::Grass,
@@ -154,9 +157,8 @@ impl Material {
 
     /// What a body stands on: what's under its middle, or else a corner of it, at the edge of a block.
     fn under(world: &World, body: &Body) -> Option<Self> {
-        let (min, max, pos) = (body.min(), body.max(), body.pos);
-        let corners =
-            [min.x, max.x].into_iter().flat_map(|x| [min.z, max.z].map(|z| Point::from(Vec3::new(x, pos.y, z))));
+        let (pos, half) = (body.pos, body.width / 2.0);
+        let corners = [-half, half].into_iter().flat_map(|x| [-half, half].map(|z| pos + Vec3::new(x, 0.0, z)));
         let is_held = |&pos: &Point| Body { pos, width: 0.0, ..*body }.free_distance(world, 1, -0.1) > -0.1;
         // Nothing does in water.
         Self::underfoot(world, std::iter::once(pos).chain(corners).find(is_held).unwrap_or(pos))
@@ -262,12 +264,14 @@ impl Sim {
         if in_water && !was_in_water && falling > HEARD_FALL {
             self.make_noise(Sound::Break(Material::Water), at);
         }
-        if !self.player.on_ground && !in_water {
+        // Its rungs are heard like steps.
+        let climbing = self.player.hangs(&self.world);
+        if !self.player.on_ground && !in_water && !climbing {
             return;
         }
-        let aboard = self.player.aboard.then_some(Material::Wood);
+        let aboard = (self.player.aboard || climbing).then_some(Material::Wood);
         let Some(material) = aboard.or_else(|| Material::under(&self.world, &self.player.body())) else { return };
-        if falling > HEARD_FALL && !in_water {
+        if falling > HEARD_FALL && !in_water && !climbing {
             self.stride = 0.0;
             return self.make_noise(Sound::Land(material), at);
         }
@@ -276,7 +280,7 @@ impl Sim {
             true => self.player.velocity * TICK,
             false => at - self.player.previous_pos,
         };
-        let moved = moved.with_y(0.0).length();
+        let moved = if climbing { moved.y.abs() } else { moved.with_y(0.0).length() };
         // Standing still, the next step starts anew, half of the way along.
         if moved < 0.3 * TICK {
             self.stride = 0.5 * STRIDE;

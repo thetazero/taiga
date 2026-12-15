@@ -95,6 +95,7 @@ impl Block {
             ClayWall => 18.0,
             PackedSnow => 8.0,
             Cast | Pot | Mill => 15.0,
+            _ if self.turner().is_some() => 40.0,
             Window | Crate | Chest | Bellows | Rack | OpenGate => 10.0,
             _ if self.is_fence() || self.is_door() || self.bed().is_some() || self.is_beehive() => 10.0,
             _ => return None,
@@ -105,11 +106,12 @@ impl Block {
     fn own_bearing(self) -> (f32, f32) {
         use Block::*;
         match self {
-            Stone | SmallSpring | Spring | LargeSpring => (2.6, 100.0),
+            Stone | SmallSpring | Spring | LargeSpring | HotSpring => (2.6, 100.0),
             _ if self.is_ore() => (2.6, 100.0),
             StoneBricks => (2.6, 100.0),
             ClayBricks => (1.8, 40.0),
             RockSalt => (2.2, 60.0),
+            CoalSeam => (1.3, 60.0),
             Gravel => (1.8, 5.0),
             Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay => (1.6, 15.0),
@@ -155,7 +157,7 @@ impl Block {
         use Block::*;
         match self {
             _ if self.earth().is_some() => self.earth(),
-            Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt => Some(self),
+            Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt | CoalSeam => Some(self),
             _ if self.is_spring() || self.is_ore() => Some(self),
             _ => None,
         }
@@ -712,10 +714,7 @@ impl FallingBlock {
 
     /// Whether it only now hits an animal, so that it hurts each once.
     fn hits(&self, animal: &Animal) -> bool {
-        let overlap = |pos: Point, body: Body| {
-            let pos = pos.near(body.pos).raw();
-            body.min().cmplt(pos + 1.0).all() && body.max().cmpgt(pos).all()
-        };
+        let overlap = |pos: Point, body: Body| body.touches(pos, Vec3::ONE);
         let before = Body { pos: animal.previous_pos, ..animal.body() };
         !animal.is_dead() && overlap(self.pos, animal.body()) && !overlap(self.previous_pos, before)
     }
@@ -862,7 +861,7 @@ impl Sim {
             }
         }
         for (id, hurts) in hit_players {
-            self.as_player(id, |sim| sim.hurt_player(hurts, CRUSHED));
+            self.as_player(id, |sim| sim.hit_player(hurts, CRUSHED));
         }
         for falling in landed {
             self.land_block(falling);
@@ -900,6 +899,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::made;
 
     #[test]
     fn ground_is_one_run_up_to_what_holds_nothing() {
@@ -911,5 +911,44 @@ mod tests {
         cave[20] = Block::Air;
         assert_eq!(deep(&cave), 20);
         assert_eq!(deep(&[]), 0);
+    }
+
+    /// Whether anything is about to come down over a room this wide and long, 3 high, under 6 blocks of ground. With props,
+    /// there's one every 3 blocks.
+    fn caves_in(ground: Block, wide: i32, long: i32, props: bool) -> bool {
+        // As far as whatever could matter.
+        let mut world = made::world(1, 3);
+        let middle = world.prepare(8, 8).floor().as_ivec3();
+        for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
+            for y in -12..30 {
+                let in_room = (0..wide).contains(&(x + wide / 2)) && (0..long).contains(&(z + long / 2));
+                let is_prop = props && x.rem_euclid(3) == 0 && z.rem_euclid(3) == 0;
+                let block = match y {
+                    0.. => Block::Air,
+                    -9..-6 if in_room => {
+                        if is_prop {
+                            Block::SpruceLog
+                        } else {
+                            Block::Air
+                        }
+                    }
+                    _ => ground,
+                };
+                world.put(middle + IVec3::new(x, y, z), block);
+            }
+        }
+        let around = ChunkPos::of_block(middle.x, middle.z).within(1);
+        around.into_iter().any(|pos| world.failing(pos).next.is_some())
+    }
+
+    #[test]
+    fn wide_mines_need_props() {
+        for ground in [Block::Dirt, Block::Stone] {
+            assert!(!caves_in(ground, 3, 20, false), "narrow tunnels are safe");
+        }
+        assert!(caves_in(Block::Dirt, 9, 9, false));
+        assert!(!caves_in(Block::Dirt, 9, 9, true));
+        assert!(!caves_in(Block::Stone, 9, 9, false));
+        assert!(caves_in(Block::Stone, 23, 23, false));
     }
 }

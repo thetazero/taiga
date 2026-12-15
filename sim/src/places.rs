@@ -1,7 +1,7 @@
 //! Maps and sets of places. A place is the same one however often someone went around the world to get there: see `torus`.
 
 use crate::hash;
-use crate::torus::wrap;
+use crate::torus::settle;
 use glam::{IVec2, IVec3};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{hash_map, hash_set};
@@ -16,7 +16,7 @@ pub trait Place: Copy + Eq {
 
 impl Place for IVec3 {
     fn wrapped(self) -> Self {
-        Self::new(wrap(self.x), self.y, wrap(self.z))
+        Self::new(settle(self.x), self.y, settle(self.z))
     }
 
     fn hash_to(self, state: &mut impl Hasher) {
@@ -27,7 +27,7 @@ impl Place for IVec3 {
 /// Along x and z.
 impl Place for IVec2 {
     fn wrapped(self) -> Self {
-        Self::new(wrap(self.x), wrap(self.y))
+        Self::new(settle(self.x), settle(self.y))
     }
 
     fn hash_to(self, state: &mut impl Hasher) {
@@ -38,7 +38,7 @@ impl Place for IVec2 {
 /// A column, along x and z.
 impl Place for (i32, i32) {
     fn wrapped(self) -> Self {
-        (wrap(self.0), wrap(self.1))
+        (settle(self.0), settle(self.1))
     }
 
     fn hash_to(self, state: &mut impl Hasher) {

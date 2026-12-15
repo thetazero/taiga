@@ -827,9 +827,9 @@ fn tends_fires_and_opens_doors() {
     assert!(sim.fires.contains_key(&fire) && sim.inventory.count(Item::Stick) == 0);
 }
 
-/// Whatever's made of wood burns as long as that wood would.
+/// Whatever's made of wood burns as long as that wood would, and coal a lot longer.
 #[test]
-fn anything_made_of_wood_burns() {
+fn coal_and_anything_made_of_wood_burn() {
     let mut sim = at_hour(12.0);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
     wait(&mut sim, 0.1);
@@ -848,9 +848,10 @@ fn anything_made_of_wood_burns() {
         (Block::Rack, 4.0 * stick),
         (Block::Window, 4.0 * stick),
         (Block::Rails, 0.5 * plank + stick),
+        (Block::Ladder, 2.0 * stick),
     ];
     let things = blocks.map(|(block, fuel)| (Item::Block(block), fuel)).into_iter();
-    for (item, fuel) in things.chain([(Item::Sled, 4.0 * plank + 6.0 * stick)]) {
+    for (item, fuel) in things.chain([(Item::Sled, 4.0 * plank + 6.0 * stick), (Item::Coal, 12.0 * plank)]) {
         sim.world.set(fire, Block::Campfire);
         sim.fires.clear();
         sim.inventory.add(item, 1);

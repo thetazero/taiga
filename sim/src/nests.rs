@@ -249,7 +249,8 @@ impl Sim {
             nest.shown = false;
             return true;
         };
-        let is_free = block.is_nest() || !block.is_solid() && !block.is_water() && block.torch().is_none();
+        let is_free =
+            block.is_nest() || !block.is_solid() && !block.is_water() && block.torch().is_none() && !block.is_ladder();
         if !under.is_solid() || !is_free || (nest.shown && !block.is_nest()) {
             if block.is_nest() {
                 self.world.show_nest(p, None);
