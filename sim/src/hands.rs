@@ -315,12 +315,6 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
             let stick = u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
         }
-        _ if block.bed().is_some() => vec![(Item::Block(Block::Bed), 1)],
-        _ if block.is_door() => vec![(Item::Block(Block::Door), 1)],
-        _ if block.is_cut() => vec![(Item::Block(block.as_carried()), 1)],
-        Block::OpenGate => vec![(Item::Block(Block::Gate), 1)],
-        _ if block.rails().is_some() => vec![(Item::Block(Block::Rails), 1)],
-        _ if block.is_campfire() => vec![(Item::Block(Block::Campfire), 1)],
         _ if block.is_nest() => {
             vec![(Item::Stick, 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
         }
@@ -333,7 +327,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::IronNugget => vec![(Item::Nugget(Metal::Iron), 1)],
         Block::Sticks => vec![(Item::Stick, 2)],
-        _ => vec![(Item::Block(block.upright()), 1)],
+        _ => vec![(Item::Block(block.as_carried().upright()), 1)],
     }
 }
 
