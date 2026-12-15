@@ -5,7 +5,7 @@ use glam::{DVec3, IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
 use taiga_sim::made;
-use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Point, RECIPES, Season, Sim, Sown, Weather};
+use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Point, RECIPES, Season, Sim, Sown, Weather, vitals};
 
 const NOON: f64 = DAY / 2.0;
 
@@ -631,4 +631,11 @@ fn swimming_feels_as_cold_as_the_water() {
     assert!(sim.heat.here.in_water);
     let water = sim.temperature((sim.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
     assert!((sim.heat.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.heat.felt());
+    assert_eq!(sim.warming(), vitals::warming_in_water(sim.heat.felt()));
+
+    // They don't stay wet.
+    sim.player.pos = (feet.as_vec3() + Vec3::new(4.5, 0.0, 0.5)).into();
+    run(&mut sim, 1.0);
+    assert!(!sim.heat.here.in_water);
+    assert_eq!(sim.warming(), vitals::warming(sim.heat.felt(), 1.0));
 }

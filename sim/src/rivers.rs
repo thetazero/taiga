@@ -12,7 +12,7 @@ use crate::craters;
 use crate::generate::{self, WATER_LEVEL};
 use crate::geothermal;
 use crate::hash::{HashMap, HashSet};
-use crate::ice::HEAVIEST;
+use crate::heat::HEAVIEST;
 use crate::lakes::{self, Basin, basin};
 use crate::noise::{hash, hash01, noise_over};
 use crate::torus;

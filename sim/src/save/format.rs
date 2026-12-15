@@ -187,7 +187,17 @@ saved! {
     /// A crate that's on something.
     Loaded { stored: Option<Stored>, }
     /// Or a cart, if it has wheels. `pulled` is by the owner, and `puller` the `id` of the animal that does, if it isn't 0.
-    Sled { pos: DVec3, yaw: f32, wheels: bool, rolling: Vec3, pulled: bool, puller: u32, crates: Vec<Option<Loaded>>, }
+    /// `ridden` is by the owner too.
+    Sled {
+        pos: DVec3,
+        yaw: f32,
+        wheels: bool,
+        rolling: Vec3,
+        pulled: bool,
+        puller: u32,
+        ridden: bool,
+        crates: Vec<Option<Loaded>>,
+    }
     Boat {
         pos: DVec3,
         yaw: f32,

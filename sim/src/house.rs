@@ -648,7 +648,7 @@ impl House {
             around.0.contains(&p.x) && around.1.contains(&p.z)
         };
         let weather = Weather::new(sim.world.seed(), sim.time);
-        sim.heat.bring(&old.heat, is_near, |p| to(&p), |p| sim.world.unheated(&weather, p));
+        sim.heat.bring(&old.heat, is_near, |p| to(&p), &sim.world, &weather);
         for hive in old.hives.iter().filter(|h| h.is_built() && !h.gone && here(&h.place)) {
             sim.hives.push(Hive { bees: hive.bees, honey: hive.honey, ..Hive::built(to(&hive.place)) });
         }

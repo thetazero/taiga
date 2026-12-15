@@ -22,7 +22,8 @@ use crate::ecology::{AreaPos, Roamer};
 use crate::food::{self, Hung};
 use crate::generate::Species;
 use crate::hash::{HashMap, HashSet};
-use crate::ice::{self, Melting};
+use crate::heat;
+use crate::ice::Melting;
 use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
@@ -70,7 +71,7 @@ impl Snapshot {
 struct Parts {
     blocks: Option<Arc<crate::chunk::Chunk>>,
     snowed: Option<f64>,
-    waters: Option<Arc<Vec<ice::Water>>>,
+    waters: Option<Arc<Vec<heat::Water>>>,
     buried: Option<Arc<Places<IVec3, u8>>>,
     fills: Option<Arc<Places<IVec3, u8>>>,
     cut: Option<Arc<Places<IVec3, f64>>>,
@@ -120,7 +121,7 @@ impl Parts {
             chunk.lakes = blocks.lakes().to_vec();
         }
         for run in self.waters.iter().flat_map(|w| w.chunk_by(|a, b| a == b)) {
-            let ice::Water { top, bottom, ice, warm } = run[0];
+            let heat::Water { top, bottom, ice, warm } = run[0];
             chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice, warm });
         }
         chunk.buried = sorted(&self.buried);
@@ -311,6 +312,7 @@ impl Sim {
                     // Others come back later, with nothing in their hands.
                     pulled: s.pulled == Some(Puller::Player(self.id)),
                     puller: if let Some(Puller::Animal(id)) = s.pulled { id } else { 0 },
+                    ridden: s.rider == Some(self.id),
                     crates: s.crates.iter().map(|c| c.as_ref().map(loaded)).collect(),
                 })
                 .collect(),
@@ -528,6 +530,8 @@ impl Sim {
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
+            sled.rider = (s.ridden && s.wheels).then_some(self.id);
+            self.player.seated |= sled.rider.is_some();
             self.sleds.push(sled);
         }
         for b in &state.boats {
@@ -674,7 +678,7 @@ impl Sim {
             let is_caught_up = caught_up.contains(&(pos.x, pos.z));
             let snowed = if is_caught_up { save.state.caught_up_at } else { chunk.snowed.unwrap_or(self.time - YEAR) };
             world.snowed.insert(pos, snowed);
-            let water = |w: &Water| ice::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
+            let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
             let runs = chunk.waters.iter().map(|w| (w.columns, water(w)));
             let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
             if waters.len() == (SIZE * SIZE) as usize {

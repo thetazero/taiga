@@ -32,7 +32,7 @@ const END_BEARS: f32 = 20.0;
 /// How deep it's in the water with nothing in it, at least.
 const SHALLOWEST: f32 = 0.08;
 /// The weight of the player, without what they carry.
-const BODY: f32 = 8.0;
+pub(crate) const BODY: f32 = 8.0;
 /// How uneven a load tips it over: about all of it on one side.
 const TIPS: f32 = 0.25;
 /// The most that any one thing in it adds to that, also the player: no two of them tip it.
@@ -62,7 +62,7 @@ const ON_GROUND: f32 = 1.5;
 const ON_SNOW: f32 = 0.5;
 const IN_WATER: f32 = 0.05;
 /// How much lower the eyes are sitting down.
-const SITS: f32 = 0.65;
+pub(crate) const SITS: f32 = 0.65;
 /// How quickly it comes to go as fast as the water, per second.
 const CARRIED: f32 = 1.5;
 /// Up to how fast water doesn't move it, as it's only sloshing about, and from how fast on it fully does, in blocks per
@@ -976,10 +976,10 @@ impl Sim {
     }
 
     pub(crate) fn tick_boats(&mut self) {
-        self.each(|sim| sim.player.turned = 0.0);
         self.each_up(|sim| {
-            if (sim.doing.jump || sim.sleep.is_some()) && sim.player.seated {
-                sim.leave_boat();
+            let leaves = sim.doing.jump || sim.sleep.is_some() || sim.rides_into_water();
+            if leaves && sim.player.seated {
+                sim.leave_seat();
             }
         });
         for i in 0..self.boats.len() {
@@ -1071,15 +1071,19 @@ impl Sim {
         }
     }
 
-    /// Be where the seat is, if they're in one.
+    /// Be where the seat is, if they're in one, or in a cart.
     fn sit(&mut self) {
         let seat = self.boats.iter().find_map(|b| b.seat_of(self.id).map(|(s, n)| b.place(b.room_at(s, n))));
-        self.player.seated = seat.is_some();
-        if let Some(seat) = seat {
+        let in_cart = self.cart_seat();
+        self.player.seated = seat.or(in_cart).is_some();
+        if let Some(seat) = seat.or(in_cart) {
             self.player.pos = seat;
             self.player.velocity = Vec3::ZERO;
             self.player.rise += (SITS - self.player.rise) * (1.0 - (-14.0 * TICK).exp());
-            (self.player.on_ground, self.player.fell) = (false, 0.0);
+            self.player.on_ground = false;
+            if in_cart.is_none() {
+                self.player.fell = 0.0;
+            }
         }
     }
 
@@ -1087,7 +1091,7 @@ impl Sim {
     fn spill_boat(&mut self, i: usize) {
         for (id, _) in self.boats[i].rowers.clone() {
             self.make_noise(Sound::Break(Material::Water), self.boats[i].pos);
-            self.as_player(id, Self::leave_boat);
+            self.as_player(id, Self::leave_seat);
         }
         for s in 0..self.boats[i].len() {
             for n in 0..WIDEST {
@@ -1106,34 +1110,51 @@ impl Sim {
         }
     }
 
-    /// Get out: onto what's solid, if there's any near. Or else stand up, unless it sinks.
-    pub(crate) fn leave_boat(&mut self) {
-        self.player.seated = false;
+    /// Sit in nothing anymore, wherever that leaves the player.
+    pub(crate) fn give_up_seat(&mut self) {
         let id = self.id;
-        let Some((boat, (s, n))) = self.boats.iter_mut().find_map(|b| b.seat_of(id).map(|seat| (b, seat))) else {
-            return;
+        self.boats.iter_mut().for_each(|boat| boat.rowers.retain(|r| r.0 != id));
+        for sled in self.sleds.iter_mut().filter(|sled| sled.rider == Some(id)) {
+            (sled.rider, sled.bears) = (None, 0.0);
+        }
+        self.player.seated = false;
+    }
+
+    /// Where the player could stand around a point, on what's solid, and not in water.
+    pub(crate) fn dry_ground(&self, around: Point) -> impl Iterator<Item = Point> {
+        let is_free = |p: &Point| !Player::at(*p).is_stuck(&self.world);
+        let is_dry = |p: &Point| {
+            let cell = p.floor().as_ivec3();
+            let below = cell - IVec3::Y;
+            self.world.standing_height(below.x, below.y, below.z) == 1.0
+                && !self.world.at(cell).is_some_and(Block::is_water)
         };
-        boat.rowers.retain(|r| r.0 != id);
-        let boat = &*boat;
+        let middle = Point::from(around.floor()) + Vec3::new(0.5, 0.0, 0.5);
+        let cells = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
+        let near = cells.map(move |d| middle + d.as_vec3()).map(|p| {
+            // On top of snow.
+            let cell = p.floor().as_ivec3();
+            p.with_y(cell.y as f32 + self.world.standing_height(cell.x, cell.y, cell.z).min(0.99))
+        });
+        near.filter(move |p| p.distance(around) < 3.5 && is_dry(p) && is_free(p))
+    }
+
+    /// Get out: onto what's solid, if there's any near. Or else stand up, unless the boat sinks.
+    pub(crate) fn leave_seat(&mut self) {
+        if self.leave_cart() {
+            return;
+        }
+        let id = self.id;
+        let found = self.boats.iter().enumerate().find_map(|(i, b)| Some((i, b.seat_of(id)?)));
+        self.give_up_seat();
+        let Some((i, (s, n))) = found else { return };
+        let boat = &self.boats[i];
         let seat = boat.place(boat.room_at(s, n));
         let is_free = |p: &Point| {
             let player = Player::at(*p);
             !player.is_stuck(&self.world)
         };
-        let is_dry = |p: &Point| {
-            let cell = p.floor().as_ivec3();
-            let stands = |p: IVec3| self.world.standing_height(p.x, p.y, p.z);
-            let is_wet = |p: IVec3| self.world.at(p).is_some_and(Block::is_water);
-            stands(cell - IVec3::Y) == 1.0 && !is_wet(cell) && !boat.overlaps(cell)
-        };
-        let middle = Point::from(seat.floor()) + Vec3::new(0.5, 0.0, 0.5);
-        let around = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
-        let near = around.map(|d| middle + d.as_vec3()).map(|p| {
-            // On top of snow.
-            let cell = p.floor().as_ivec3();
-            p.with_y(cell.y as f32 + self.world.standing_height(cell.x, cell.y, cell.z).min(0.99))
-        });
-        let dry = near.filter(|p| p.distance(seat) < 3.5 && is_dry(p) && is_free(p));
+        let dry = self.dry_ground(seat).filter(|p| !boat.overlaps(p.floor().as_ivec3()));
         let dry = dry.min_by(|a, b| a.distance(seat).total_cmp(&b.distance(seat)));
         let aside = boat.sections[s].width as f32 / 2.0 + 0.5;
         let end = boat.len() as f32 / 2.0 + 0.5;
@@ -1253,9 +1274,8 @@ impl Sim {
             }
             if self.boats[i].water < 1.0 {
                 self.let_go();
-                let id = self.id;
-                self.boats.iter_mut().for_each(|boat| boat.rowers.retain(|r| r.0 != id));
-                self.boats[i].rowers.push((id, (s, n)));
+                self.give_up_seat();
+                self.boats[i].rowers.push((self.id, (s, n)));
                 self.boats[i].dragged = None;
                 self.player.seated = true;
                 // They looked down at the seat.

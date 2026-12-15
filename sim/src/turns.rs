@@ -1,0 +1,80 @@
+//! What the weather does to loaded chunks, each in its turn: heat passes in their ground and water, and snow falls and melts.
+//! And how chunks catch up with that once they're loaded.
+
+use crate::chunk::ChunkPos;
+use crate::noise::hash;
+use crate::players::chunks_from;
+use crate::snow::Past;
+use crate::torus::wrap_cell;
+use crate::{Heat, TICK, TICK_RATE, Weather, World};
+
+/// Ticks between a chunk's turns to get snow, or for it to melt there. They're not all at once.
+pub(crate) const TURN: u32 = 30 * TICK_RATE as u32;
+/// Chunks in a square this wide have their turns within `GROUP_TURN` ticks, and what changed is logged after
+/// that. So most of them are drawn anew once, rather than each time that one next to them changes.
+const GROUP: i32 = 4;
+const GROUP_TURN: u32 = 20;
+const _: () = assert!(TURN.is_multiple_of(GROUP_TURN) && (GROUP * GROUP) as u32 <= GROUP_TURN);
+/// How many chunks catch up at a time.
+const CATCH_UP: usize = 2;
+
+impl World {
+    /// Some chunks have their turn.
+    pub(crate) fn pass_weather(&mut self, weather: &Weather, heat: &Heat) {
+        let tick = self.snow_tick();
+        if tick.is_multiple_of(GROUP_TURN) {
+            self.log_snow();
+        }
+        let seed = self.seed();
+        let turn = |p: &ChunkPos| {
+            let group = hash(seed, wrap_cell(p.x.div_euclid(GROUP), GROUP), wrap_cell(p.z.div_euclid(GROUP), GROUP))
+                % (TURN / GROUP_TURN);
+            group * GROUP_TURN + (p.x.rem_euclid(GROUP) * GROUP + p.z.rem_euclid(GROUP)) as u32
+        };
+        let now: Vec<_> = self
+            .chunks
+            .keys()
+            .copied()
+            .filter(|p| turn(p) == tick % TURN)
+            .filter(|p| self.caught_up.contains(p))
+            .collect();
+        for pos in now {
+            if !self.is_surrounded(pos) {
+                self.fall_behind(pos);
+                continue;
+            }
+            let seconds = TURN as f32 * TICK;
+            self.pass_heat(pos, weather, heat, seconds);
+            self.pass_snow(pos, weather, heat, seconds, tick / TURN);
+        }
+    }
+
+    /// Let chunks catch up with the snow that fell and melted while they weren't loaded, the nearest first.
+    pub(crate) fn catch_up_near(&mut self, centers: &[ChunkPos]) {
+        let mut behind: Vec<_> = self.behind().collect();
+        behind.sort_unstable_by_key(|pos| chunks_from(centers, *pos));
+        behind.truncate(CATCH_UP);
+        self.catch_up(&behind);
+    }
+
+    pub(crate) fn catch_up(&mut self, chunks: &[ChunkPos]) {
+        if chunks.is_empty() {
+            return;
+        }
+        self.turnover += 1;
+        let past = Past::new(self.seed(), self.time);
+        for &pos in chunks {
+            self.caught_up.insert(pos);
+            // Before it snows on them.
+            self.tend(pos);
+            let before = (self.chunks[&pos].clone(), self.buried_in(pos));
+            let from = self.snowed.remove(&pos);
+            // First, so that snow falls on it.
+            self.catch_up_heat(pos, &past, from);
+            self.catch_up_snow(pos, &past, from);
+            self.log_changes_since(pos, &before.0, &before.1);
+        }
+        self.unslid.extend(chunks);
+        self.shed_snow();
+    }
+}

@@ -5,7 +5,7 @@ use crate::workers::Workers;
 use glam::{IVec2, Vec2, Vec3, Vec4};
 use std::sync::Arc;
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::ice::Water;
+use taiga_sim::heat::Water;
 use taiga_sim::snow::{MAX_COVER, Past};
 
 /// The shader gets it at this many blocks apart along x and z, for as far as you can ever see, and at four heights.

@@ -10,7 +10,7 @@ use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use taiga_sim::ladders::Hold;
 use taiga_sim::shape::TORCH_TIP;
-use taiga_sim::{Item, LIT_TORCH, Point, Sim, Someone, TICK, TORCH};
+use taiga_sim::{Item, LIT_TORCH, Point, Sim, Sled, Someone, TICK, TORCH};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 200.0;
@@ -120,14 +120,18 @@ impl Pose {
         arms[eats] = mix(arms[eats], up + BITES * hands.chew(t), at_mouth);
         inwards[eats] = inward * at_mouth;
         let mut pos = player.previous_pos.lerp(player.pos, t).raw();
-        let mut legs = [swings, -swings];
+        let (mut legs, mut tilt) = ([swings, -swings], Mat3::IDENTITY);
         if player.seated {
             // On the seat, with the legs along the bottom.
-            pos.y -= HIPS - 0.42;
             legs = [1.45; 2];
+            // Carts tilt.
+            if let Some(cart) = sim.sleds.iter().find(|sled| sled.rider == Some(who.id)) {
+                tilt = Mat3::from_quat(cart.turned(t) * Sled::turn(cart.drawn(t).1).inverse());
+            }
+            pos -= tilt * Vec3::Y * (HIPS - 0.42);
         }
         // It's the way that legs go, even when looking straight up.
-        let turn = Mat3::from_rotation_y(PI - player.facing(t));
+        let turn = tilt * Mat3::from_rotation_y(PI - player.facing(t));
         let mut pose = Self { pos, turn, looks, arms, inwards, legs, crouched: player.crouched, ..Self::STANDS };
         if let Some(hold) = &player.hold {
             let mut busy = [aim.max(draw).max(strikes / STRIKES), draw];
