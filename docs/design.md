@@ -25,7 +25,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Water:** really flows, from springs to rivers to lakes, and freezes by temperature.
 - **Snow:** piles up, drifts, insulates, and weighs on what you build.
 - **Structure:** everything has weight and strength, and what's overloaded falls. Same rule for buildings, mines and land.
-- **Hauling:** everything has weight, so moving a lot takes sleds, boats and carts on rails.
+- **Hauling:** everything has weight, so moving a lot takes sleds, boats and, later, rails.
 - **Boats:** you design and build your own, and their shape and weight decide how they handle.
 - **Animals:** real populations that eat, breed, hunt and starve, whether you're there or not.
 - **Food:** scarce, and it spoils. Getting through winter means storing it.
