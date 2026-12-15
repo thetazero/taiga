@@ -1341,6 +1341,7 @@ macro_rules! metal_tools {
 const METAL_TOOLS: [[Recipe; Tool::ALL.len()]; Metal::ALL.len()] =
     [metal_tools!(Copper), metal_tools!(Iron), metal_tools!(Steel), metal_tools!(Titanium), metal_tools!(Mystery)];
 
+/// The armor of each metal.
 macro_rules! armor {
     ($($metal:ident)*) => {
         [$(Recipe {
