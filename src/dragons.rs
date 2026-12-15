@@ -421,7 +421,8 @@ mod tests {
         let (low, _) = reaches(aims);
         let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
         dragon.life = Life::aged(0.0);
-        assert!((dragon.mouth().raw().z - low.z).abs() < 0.4, "{low}, {}", dragon.mouth());
+        let mouth = dragon.mouth() - dragon.pos;
+        assert!((mouth.z - low.z).abs() < 0.4, "{low}, {mouth}");
     }
 
     #[test]

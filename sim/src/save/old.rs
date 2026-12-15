@@ -17,7 +17,7 @@ use crate::lodges::Lodge;
 use crate::nests::Nest;
 use crate::saplings::{Growing, Stage};
 use crate::sleds::{Loaded, Puller};
-use crate::torches::Placed;
+use crate::torches::{Placed, TorchKind};
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 use crate::waypoints::Waypoint;
 use crate::{Block, ChunkPos, Crop, Land, Player, Sim, Sled, UNNAMED, World};
@@ -407,7 +407,7 @@ impl Sim {
             "torch" => {
                 let (p, state) = place(rest)?;
                 let [left, lit] = numbers(&state)?[..] else { return None };
-                self.torches.insert(p, Placed { left, lit: lit > 0.0 });
+                self.torches.insert(p, Placed { kind: TorchKind::Torch, left, lit: lit > 0.0 });
             }
             "heat" => {
                 let (s, temperatures) = place(rest)?;

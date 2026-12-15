@@ -3,7 +3,7 @@
 
 use crate::hands::FLOUR_PER_DOUGH;
 use crate::item::{Kinds, LOGS};
-use crate::{Block, Cure, Group, Item, LIT_TORCH, Metal, Need, TORCH};
+use crate::{Block, Cure, Group, Item, Metal, Need};
 use std::sync::LazyLock;
 
 /// Where or how something is made.
@@ -35,7 +35,7 @@ impl Way {
         match self {
             Way::Mill => item.is_grain().then(|| one(Item::Flour)),
             Way::Water => (item == Item::Flour).then(|| Made { count: FLOUR_PER_DOUGH, ..one(Item::Dough) }),
-            Way::Fire if item == TORCH => Some(one(LIT_TORCH)),
+            Way::Fire if let Some((kind, false)) = item.torch() => Some(one(kind.item(true))),
             Way::Fire if item == Item::Flour => {
                 let snow = Some((Item::Block(Block::Snow1), 1));
                 Some(Made { count: FLOUR_PER_DOUGH, with: snow, ..one(Item::Dough) })
@@ -122,7 +122,7 @@ fn any(items: Vec<Item>) -> Need {
 /// Where to look for something.
 fn group(item: Item) -> Group {
     match item {
-        LIT_TORCH => Group::Tools,
+        _ if item.torch().is_some() => Group::Tools,
         Item::Block(Block::Pot) => Group::Home,
         Item::Block(_) => Group::Building,
         Item::Rawhide | Item::Leather => Group::Clothes,
