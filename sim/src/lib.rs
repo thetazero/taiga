@@ -126,8 +126,8 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
-    ALL_SLOTS, ARMOR, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
@@ -655,12 +655,12 @@ impl Sim {
             let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, in_burrow: false };
             // Held up next to the head.
             let at = p.player.pos + glam::Vec3::Y * 1.5;
-            let held = Warm { heat: heat::TORCH_HEAT * p.inventory.flame(), flame: Some(at), ..body };
+            let held = Warm { heat: p.inventory.torch_heat(), flame: Some(at), ..body };
             [body, held]
         });
         let torches = self.torches.iter().map(|(&p, t)| {
             let flame = Some(p.as_vec3() + 0.5);
-            Warm { pos: p, heat: heat::TORCH_HEAT * t.flame(), flame: flame.map(Point::from), in_burrow: false }
+            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), in_burrow: false }
         });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();

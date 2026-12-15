@@ -162,7 +162,8 @@ saved! {
     Waypoint { at: IVec2, sign: Name, name: String, }
     Fire { at: IVec3, fuel: f32, }
     Engine { at: IVec3, way: IVec3, fuel: f32, }
-    Torch { at: IVec3, left: f32, lit: bool, }
+    /// `kind` is empty if it's a torch from before there were candles.
+    Torch { at: IVec3, kind: Name, left: f32, lit: bool, }
     /// `sown` is empty if it's barley from before there was more.
     Crop { at: IVec3, sown: Name, growth: f32, chill: f32, indoors: bool, dark: bool, }
     Crate { at: IVec3, stored: Stored, }
