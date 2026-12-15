@@ -137,7 +137,8 @@ impl Material {
             // It rings, if not quite like that.
             _ if block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
-            Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
+            _ if block.is_planks() => Material::Wood,
+            Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => {
                 Material::Wood

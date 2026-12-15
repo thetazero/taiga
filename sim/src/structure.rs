@@ -115,7 +115,7 @@ impl Block {
             Gravel => (1.8, 5.0),
             Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay => (1.6, 15.0),
-            Planks => (1.0, 22.0),
+            _ if self.is_planks() => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
             _ if self.is_any_ice() => (0.9 * f32::from(self.ice_layers().unwrap_or(8)) / 8.0, 8.0),
             Lodge | Branches => (0.6, 22.0),

@@ -116,7 +116,12 @@ blocks! {
     LarchLogZ = "larch log along z",
     DeadLogX = "dead log along x",
     DeadLogZ = "dead log along z",
-    Planks = "planks",
+    /// Of spruce. What's made of any planks looks like these. Those of other wood differ in looks only.
+    Planks = "spruce planks",
+    PinePlanks = "pine planks",
+    LarchPlanks = "larch planks",
+    BirchPlanks = "birch planks",
+    DeadPlanks = "weathered planks",
     /// The bottom of a door. It's also the item.
     Door = "door",
     DoorTop = "top of a door",
@@ -623,6 +628,8 @@ impl Block {
             // And of rails.
             "rails" => Block::Rails.name(),
             "rails along x" => Block::RailsX.name(),
+            // And of planks.
+            "planks" => Block::Planks.name(),
             _ => name,
         };
         Self::ALL.iter().copied().find(|b| b.name() == name)
@@ -740,6 +747,12 @@ impl Block {
     /// Leaves that are gone in winter, but for the twigs.
     pub fn is_shed(self) -> bool {
         matches!(self, Block::BirchLeaves | Block::LarchLeaves)
+    }
+
+    /// Whether it's planks, of any wood.
+    pub fn is_planks(self) -> bool {
+        use Block::*;
+        matches!(self, Planks | PinePlanks | LarchPlanks | BirchPlanks | DeadPlanks)
     }
 
     pub fn is_log(self) -> bool {
@@ -1045,6 +1058,25 @@ pub fn trodden(layers: u8, sinks: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Item;
+    use crate::sound::Material;
+
+    #[test]
+    fn planks_differ_in_looks_only() {
+        let about = |block: Block| {
+            let item = Item::Block(block);
+            let burns = (item.fuel(), item.engine_fuel());
+            (block.bearing(), item.weight(), burns, Material::of(block), block.is_solid(), block.is_opaque())
+        };
+        let all: Vec<_> = Block::ALL.iter().filter(|b| b.is_planks()).collect();
+        assert_eq!(all.len(), 5);
+        assert!(all.into_iter().all(|&planks| about(planks) == about(Block::Planks)));
+    }
+
+    #[test]
+    fn planks_from_before_there_were_kinds_are_of_spruce() {
+        assert_eq!(Block::named("planks"), Some(Block::Planks));
+    }
 
     #[test]
     fn blocks_are_found_in_their_order_only() {
