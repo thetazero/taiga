@@ -10,8 +10,9 @@ use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torus::AROUND;
 use taiga_sim::{DAY, Weather};
 
-pub const USAGE: &str = "taiga donut FILE.png [--seed SEED] [--size WIDTH,HEIGHT] [--look YAW,PITCH] [--sun YAW,PITCH] [--far DISTANCE] [--hour HOUR] [--clouds 0-1] [--relief TIMES] [--detail BLOCKS] [--samples ROOT]
-       (draws a whole world from afar, carefully, which can take minutes; the sun is where it is next to the one who looks)";
+pub const USAGE: &str = "taiga donut FILE.png [--seed SEED] [--size WIDTH,HEIGHT] [--look YAW,PITCH] [--sun YAW,PITCH] [--far DISTANCE] [--hour HOUR] [--clouds 0-1] [--relief TIMES] [--detail BLOCKS] [--samples ROOT] [--turn PICTURES]
+       (draws a whole world from afar, carefully, which can take minutes; the sun is where it is next to the one who looks;
+        turning once takes that many pictures, which are numbered, like FILE-0001.png)";
 
 /// How far the middle of the tube is from that of the world, and how thick it is.
 const RING: f32 = 1.0;
@@ -53,6 +54,8 @@ pub struct Options {
     detail: i32,
     /// Each pixel is this many rays wide and high.
     samples: usize,
+    /// Draw this many, from all the way around.
+    turn: Option<usize>,
 }
 
 impl Options {
@@ -71,6 +74,7 @@ impl Options {
             relief: 1.0,
             detail: 4,
             samples: 3,
+            turn: None,
         };
         let pair = |s: &str| {
             let (a, b) = s.split_once(',')?;
@@ -89,6 +93,7 @@ impl Options {
                 "--relief" => options.relief = value.parse().ok()?,
                 "--detail" => options.detail = value.parse().ok().filter(|d| *d > 0 && AROUND % d == 0)?,
                 "--samples" => options.samples = value.parse().ok().filter(|s| *s > 0)?,
+                "--turn" => options.turn = Some(value.parse().ok().filter(|t| *t > 0)?),
                 _ => return None,
             }
         }
@@ -193,10 +198,12 @@ struct World {
     block: f32,
     cloudiness: f32,
     sun: Vec3,
+    /// From the world to what's seen, for the stars: they stay where they are when it turns.
+    seen: Mat3,
 }
 
 impl World {
-    fn new(options: &Options, sun: Vec3) -> Self {
+    fn new(options: &Options) -> Self {
         let (seed, time) = (options.seed, options.hour / 24.0 * DAY);
         let snow = WorldSnow::new(seed, time);
         // The tube is less than half as long around as the ring is, on the outside.
@@ -221,7 +228,8 @@ impl World {
             clouds: Field::new(IVec2::new(8000, 5000), clouds),
             block: BLOCK * options.relief,
             cloudiness: options.clouds,
-            sun,
+            sun: Vec3::Y,
+            seen: Mat3::IDENTITY,
         }
     }
 
@@ -255,7 +263,8 @@ impl World {
     /// Where a ray goes through the clouds, at most twice before `until`: how far that is.
     fn clouds_on(&self, from: Vec3, way: Vec3, until: f32) -> Vec<f32> {
         let up = CLOUDS_AT * self.block;
-        let Some((near, far)) = shell(from, way, up) else { return Vec::new() };
+        // From a little over them, or where they're closest to that, they'd be missed.
+        let Some((near, far)) = shell(from, way, up + 0.01) else { return Vec::new() };
         let (mut t, mut found) = (near, Vec::new());
         let mut was = altitude(from + way * t) - up;
         while t < far.min(until) && found.len() < 4 {
@@ -354,7 +363,7 @@ impl World {
         let hit = self.hit(from, way);
         let mut light = match hit {
             Some(t) => self.ground(from + way * t, way, random),
-            None => stars(way),
+            None => stars(self.seen * way),
         };
         for t in self.clouds_on(from, way, hit.unwrap_or(f32::INFINITY)).into_iter().rev() {
             let p = from + way * t;
@@ -451,14 +460,16 @@ fn develop(light: Vec3) -> Vec3 {
     film.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2)
 }
 
-/// Draw it, as rows of pixels.
-fn draw(options: &Options) -> Vec<[u8; 4]> {
+/// Draw it, as rows of pixels, after it turned by so many degrees.
+fn draw(options: &Options, world: &mut World, turned: f32) -> Vec<[u8; 4]> {
     let (width, height) = options.size;
-    let look = options.look * PI / 180.0;
+    // It spins to the east, as if the one who looks went west.
+    let look = (options.look - Vec2::X * turned) * PI / 180.0;
     let turn = Mat3::from_rotation_y(look.x) * Mat3::from_rotation_x(-look.y);
     let sun = options.sun * PI / 180.0;
-    let sun = turn * (Mat3::from_rotation_y(sun.x) * Mat3::from_rotation_x(-sun.y) * Vec3::Z);
-    let world = World::new(options, sun);
+    world.sun = turn * (Mat3::from_rotation_y(sun.x) * Mat3::from_rotation_x(-sun.y) * Vec3::Z);
+    world.seen = turn.transpose();
+    let world = &*world;
     let eye = turn * Vec3::Z * options.far;
     let wide = (FIELD_OF_VIEW / 2.0).to_radians().tan() * 2.0 / height as f32;
     let samples = options.samples;
@@ -482,8 +493,20 @@ fn draw(options: &Options) -> Vec<[u8; 4]> {
 }
 
 pub fn run(options: &Options) {
-    let (width, height) = (options.size.0 as u32, options.size.1 as u32);
-    crate::screenshot::write(&options.file, (width, height), bytemuck::cast_slice(&draw(options)));
+    let mut world = World::new(options);
+    let size = (options.size.0 as u32, options.size.1 as u32);
+    let mut take = |file: &str, turned: f32| {
+        crate::screenshot::write(file, size, bytemuck::cast_slice(&draw(options, &mut world, turned)));
+    };
+    match options.turn {
+        Some(count) => (0..count).for_each(|i| take(&numbered(&options.file, i), i as f32 / count as f32 * 360.0)),
+        None => take(&options.file, 0.0),
+    }
+}
+
+/// The name of one of many files.
+fn numbered(file: &str, i: usize) -> String {
+    format!("{}-{i:04}.png", file.trim_end_matches(".png"))
 }
 
 #[cfg(test)]
@@ -517,11 +540,34 @@ mod tests {
     fn a_small_one_has_a_hole_and_stars_around_it() {
         let options = ["x.png", "--size", "60,40", "--look", "0,80", "--detail", "320", "--samples", "1"];
         let options = Options::parse(&options.map(String::from)).unwrap();
-        let pixels = draw(&options);
+        let pixels = draw(&options, &mut World::new(&options), 0.0);
         let light = |x: usize, y: usize| pixels[y * 60 + x][..3].iter().map(|c| u32::from(*c)).sum::<u32>();
         let most = |row: std::ops::Range<usize>| row.map(|x| light(x, 20)).max().unwrap();
         assert!(most(15..45) > 300, "it's lit");
         assert!(light(30, 20) < most(15..45) / 2 && light(0, 0) < most(15..45) / 2);
+    }
+
+    #[test]
+    fn clouds_are_met_wherever_one_looks() {
+        let world = World {
+            height: Field { size: IVec2::ONE, all: vec![0.0] },
+            land: Field { size: IVec2::ONE, all: vec![[0; 4]] },
+            clouds: Field { size: IVec2::ONE, all: vec![1.0] },
+            block: BLOCK,
+            cloudiness: 1.0,
+            sun: Vec3::Y,
+            seen: Mat3::IDENTITY,
+        };
+        // All over the outside of the ring, also right where it's the closest.
+        for i in -100..=100 {
+            let at = Vec3::new(0.0, i as f32 * 0.003, 5.0);
+            assert_eq!(world.clouds_on(at, -Vec3::Z, 4.0).len(), 1, "{at}");
+        }
+    }
+
+    #[test]
+    fn many_are_numbered() {
+        assert_eq!(numbered("a/b.png", 7), "a/b-0007.png");
     }
 
     #[test]
