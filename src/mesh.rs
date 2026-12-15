@@ -6,10 +6,10 @@ use glam::{IVec3, Mat3, Vec3};
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
-
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
-use taiga_sim::shape::{self, CROSS, Hung, Part, Steps};
+use taiga_sim::rails::Track;
+use taiga_sim::shape::{self, Beam, CROSS, Hung, Part, Steps};
 use taiga_sim::water::FULL;
 use taiga_sim::{Block, Chunk, ChunkPos, World, wind};
 
@@ -458,6 +458,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
+    if let Some(axis) = block.rails() {
+        return add_rails(mesh, blocks, origin, p, &Track::new(axis, |to| blocks.get(p + to)));
+    }
     if block.is_thin_log() {
         return add_thin_log(mesh, blocks, origin, p, block);
     }
@@ -749,6 +752,16 @@ fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
             let (min, max) = ((min - wider).max(low), (max + wider).min(high));
             add_box(&mut mesh.solid, min, max, snow, light, |p| base + p);
         }
+    }
+}
+
+fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, track: &Track) {
+    let light = plain_light(blocks, p);
+    let base = (origin + p).as_vec3();
+    let [boards, wood] = [Block::Planks, Block::SpruceLog].map(|block| textures::layer(block, 0));
+    for Beam { middle, half, turn, is_rail } in shape::beams(track) {
+        let layer = if is_rail { boards } else { wood };
+        add_box(&mut mesh.solid, -half, half, layer, light, |p| base + middle + turn * p);
     }
 }
 

@@ -1325,6 +1325,34 @@ mod tests {
     }
 
     #[test]
+    fn everyone_sees_a_cart_that_a_friend_pushes() {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        let middle = sim.player.pos.floor().as_ivec3();
+        for (x, z) in (-3..=3).flat_map(|x| (-14..=6).map(move |z| (x, z))) {
+            for y in -2..4 {
+                let rails = if x == 2 && y == 0 { Block::Rails } else { Block::Air };
+                sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { rails });
+            }
+        }
+        let start = middle.as_vec3() + Vec3::new(2.5, 0.1, 0.5);
+        sim.sleds.push(crate::Sled::cart_at(start, 0.0));
+        let mut party = Party::new(sim);
+        party.join(1, 0.05, 0.0);
+        party.put(1, start + Vec3::Z * 1.5);
+        party.play(1.0);
+        party.all[1].input = WALK;
+        party.play(2.0);
+        party.all[1].input = Input::default();
+        party.play(10.0);
+        let at = party.server.sim.sleds[0].pos;
+        assert!((at - Point::from(start)).z < -4.0, "{start} to {at}");
+        for friend in &party.all {
+            assert_eq!(friend.client.sleds[0], party.server.sim.sleds[0]);
+        }
+    }
+
+    #[test]
     fn everyone_sees_a_boat_turn_smoothly() {
         use crate::boats::{Boat, Fitting, Hull, Section};
         use crate::sleds::angle;

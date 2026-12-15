@@ -543,6 +543,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Gate | Block::OpenGate => Planks,
         Block::Crate | Block::Rack | Block::Chest => Planks,
+        _ if block.rails().is_some() => Planks,
         _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
         Block::Pot => Earthenware,
@@ -734,6 +735,10 @@ fn metal_layer(metal: Metal) -> Layer {
         Metal::Titanium => Titanium,
         Metal::Mystery => Mystery,
     }
+}
+
+pub fn metal(metal: Metal) -> u8 {
+    metal_layer(metal) as u8
 }
 
 /// What the head of a spear is of.
@@ -982,6 +987,11 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::UnfiredPot, ["", "  9999  ", "   88   ", "  8888  ", " 888889 ", " 888889 ", "  8899  ", ""]),
     (Item::Block(Block::Pot), ["", "  HkkH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
+    (
+        Item::Block(Block::Rails),
+        [" b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB", " b    b ", "BMBBBBMB"],
+    ),
+    (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::Bucket, ["  6666  ", " 6    6 ", "5kkkkkk6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""]),
     (
         Item::Milk(Vessel::Bucket),

@@ -257,6 +257,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Stump => (1.5, Some((Tool::Axe, 0.4))),
         _ if block.is_dug_out() => (0.4, Some((Tool::Shovel, 0.15))),
         _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
+        _ if block.rails().is_some() => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -318,6 +319,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_door() => vec![(Item::Block(Block::Door), 1)],
         _ if block.is_cut() => vec![(Item::Block(block.as_carried()), 1)],
         Block::OpenGate => vec![(Item::Block(Block::Gate), 1)],
+        _ if block.rails().is_some() => vec![(Item::Block(Block::Rails), 1)],
         _ if block.is_campfire() => vec![(Item::Block(Block::Campfire), 1)],
         _ if block.is_nest() => {
             vec![(Item::Stick, 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
@@ -818,7 +820,8 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves, and nests of bees hang on trunks.
-        let breaks = |b: Block| (b.is_plant() && b != Block::Sticks && !b.is_hive()) || b.is_campfire();
+        let breaks =
+            |b: Block| (b.is_plant() && b != Block::Sticks && !b.is_hive()) || b.is_campfire() || b.rails().is_some();
         if !left.is_solid() {
             if let Some(on_it) = self.world.at(above)
                 && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
@@ -1053,9 +1056,9 @@ impl Sim {
             if pressed && !self.told_uses {
                 self.place(item, target);
             }
-        } else if let (Item::Sled, Some(target)) = (item, target) {
+        } else if let (Item::Sled | Item::Cart, Some(target)) = (item, target) {
             if pressed {
-                self.place_sled(target);
+                self.place_sled(target, item == Item::Cart);
             }
         } else if let (Item::Keel, Some(target)) = (item, target) {
             if pressed {
@@ -1208,7 +1211,7 @@ impl Sim {
         if block.is_solid() && self.is_occupied(pos, if top { block.other_slab() } else { block }) {
             return Vec::new();
         }
-        if block.is_campfire() {
+        if block.is_campfire() || block.rails().is_some() {
             let below = self.world.at(pos - IVec3::Y);
             if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(Block::is_level) {
                 return Vec::new();
@@ -1221,6 +1224,7 @@ impl Sim {
         let block = match block {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
+            _ if block.rails().is_some() => Block::of_rails(self.player.way()),
             _ if top => block.other_slab(),
             _ if replaces => block,
             _ => block.turned(target.front - target.pos),
@@ -1299,7 +1303,7 @@ impl Sim {
             eaten
                 || item.tool() == Some(Tool::Hoe)
                 || item.worn_in().is_some()
-                || matches!(item, Item::Sled | Item::Keel | Item::FishingRod)
+                || matches!(item, Item::Sled | Item::Cart | Item::Keel | Item::FishingRod)
                 || item.sows().is_some()
                 || matches!(item, Item::Block(_))
         };
