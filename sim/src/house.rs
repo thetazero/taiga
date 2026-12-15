@@ -746,7 +746,7 @@ mod tests {
     use crate::block::EngineSize;
     use crate::food::{Batch, Hung, Stored};
     use crate::places::same;
-    use crate::torches::Placed;
+    use crate::torches::{Placed, TorchKind};
     use crate::{Crop, DAY, Item, Land, PlayerId, Season, made};
     use std::sync::Arc;
 
@@ -779,7 +779,7 @@ mod tests {
         put(3, 2, 1, Block::LitTorchNorth);
         put(4, 0, 1, Block::Soil);
         put(4, 1, 1, Block::Barley2);
-        sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { left: 99.0, lit: true });
+        sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { kind: TorchKind::Torch, left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
         sim.put_engine(floor + IVec3::new(1, 5, 1), EngineSize::Large, Engine::new(IVec3::Z, 70.0));
         sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, lit: true, ..Crop::default() });
@@ -836,7 +836,7 @@ mod tests {
             assert!(same(new.engine_at(to(2, 6, 1)).unwrap().0, to(1, 5, 1)));
             assert_eq!((at(3, 1, 3), new.fires[&to(3, 1, 3)]), (Block::LitCampfire, 500.0));
             let on = to(3, 2, 0) - to(3, 2, 1);
-            assert_eq!(at(3, 2, 1).torch(), Some(Torch { lit: true, on }));
+            assert_eq!(at(3, 2, 1).torch(), Some(Torch { kind: TorchKind::Torch, lit: true, on }));
             assert_eq!(new.torches[&to(3, 2, 1)].left, 99.0);
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, 700.0));
             assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));

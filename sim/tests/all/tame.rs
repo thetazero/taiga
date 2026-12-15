@@ -4,7 +4,7 @@ use crate::common::{self, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
-use taiga_sim::torches::Placed;
+use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim};
 
 const NOON: f64 = 1.5 * DAY;
@@ -156,7 +156,7 @@ fn winters(
         if fire {
             let torch = feet + IVec3::new(-1, 0, -1);
             sim.world.set(torch, Block::LitTorch);
-            sim.torches.insert(torch, Placed { left: 100.0, lit: true });
+            sim.torches.insert(torch, Placed { kind: TorchKind::Torch, left: 100.0, lit: true });
         }
         wait(&mut sim, 4.0);
     }

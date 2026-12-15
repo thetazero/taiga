@@ -5,7 +5,8 @@ use taiga_sim::animals::Kind;
 use taiga_sim::generate::{Species, TREE_CELL};
 use taiga_sim::places::same;
 use taiga_sim::{
-    Animal, Block, DAY, Input, Item, LIT_TORCH, OFF_HAND, Player, Point, RECIPES, Sim, TICK_RATE, TORCH, Weather,
+    Animal, Block, CANDLE, DAY, Input, Item, LIT_TORCH, OFF_HAND, Player, Point, RECIPES, Sim, TICK_RATE, TORCH,
+    Weather,
 };
 
 /// In a closed room of stone, 5 by 3 by 5 blocks, looking north at a wall 2 blocks away.
@@ -341,4 +342,36 @@ fn eats_from_the_off_hand() {
     }
     assert_eq!(sim.inventory.count(BERRIES), 0);
     assert!(sim.vitals.food > 55.0);
+}
+
+#[test]
+fn candles_burn_for_long_where_they_stand() {
+    let (mut sim, feet) = in_room();
+    sim.inventory.add(Item::Wax, 1);
+    sim.inventory.add(Item::Linen, 1);
+    assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == CANDLE).unwrap()));
+    let made = sim.inventory.count(CANDLE);
+    assert!(made > 1, "a bunch");
+    sim.inventory.take_in_hand(CANDLE);
+    // Not on the wall, but on the ground by it.
+    sim.player.look(0.0, -0.63);
+    let front = feet - IVec3::Z * 2;
+    click(&mut sim);
+    assert_eq!((sim.world.at(front), sim.inventory.count(CANDLE)), (Some(Block::Candle), made - 1));
+
+    // It's lit with a torch.
+    sim.inventory.add(LIT_TORCH, 1);
+    sim.inventory.take_in_hand(LIT_TORCH);
+    assert_eq!(sim.target().map(|t| t.pos), Some(front));
+    click(&mut sim);
+    assert_eq!(sim.world.at(front), Some(Block::LitCandle));
+    wait(&mut sim, 250.0);
+    assert_eq!(sim.inventory.count(LIT_TORCH), 0, "it has burned down");
+    assert_eq!(sim.world.at(front), Some(Block::LitCandle));
+
+    let loaded = common::load(&sim.save(), 3).unwrap();
+    assert_eq!(loaded.torches, sim.torches);
+    sim.torches.get_mut(&front).unwrap().left = 1.0;
+    wait(&mut sim, 2.0);
+    assert_eq!(sim.world.at(front), Some(Block::Air));
 }

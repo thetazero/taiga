@@ -5,7 +5,7 @@ use crate::food::Batch;
 use crate::item::Item;
 use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
-use crate::{Block, LIT_TORCH, ON_CURSOR, Player, Point, Sim, TICK, TORCH, World};
+use crate::{Block, ON_CURSOR, Player, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -253,7 +253,7 @@ impl Sim {
         let from = from.into();
         let Some((item, batches, worn)) = self.inventory.take_from(slot, most) else { return };
         // It goes out.
-        let item = if item == LIT_TORCH { TORCH } else { item };
+        let item = item.put_out();
         for batch in batches {
             self.drop_worn(item, batch, worn, from);
         }
