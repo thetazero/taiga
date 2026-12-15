@@ -114,6 +114,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
+        _ if block.turner().is_some() => return None,
         Block::Stump | Block::Branches | Block::Mill => return None,
         _ if block.is_beehive() => return None,
         _ if block.is_log() => (0.22, 100.0),

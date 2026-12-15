@@ -326,6 +326,14 @@ blocks! {
     /// Laid along z, which is also the item, or x. What shape they have depends on what's around them: see `rails`.
     Rails = "rails",
     RailsX = "rails along x",
+    /// What turns, along z, which is also the item, or x: see `turning`.
+    Axle = "wooden axle",
+    AxleX = "wooden axle along x",
+    /// Both are drawn bigger than their cell, which is what they turn around.
+    WaterWheel = "water wheel",
+    WaterWheelX = "water wheel along x",
+    Windmill = "windmill",
+    WindmillX = "windmill along x",
     /// By where the wall is that it's on: in the order of `WAYS`. The first is also the item.
     Ladder = "ladder",
     LadderEast = "ladder on a wall to the east",
@@ -388,6 +396,15 @@ const LOGS: [[Block; 3]; 9] = [
     [Block::ThinLarchLog, Block::ThinLarchLogX, Block::ThinLarchLogZ],
 ];
 
+/// What turns: along z and along x.
+const TURNERS: [(Turner, [Block; 2]); 3] = [
+    (Turner::Axle, [Block::Axle, Block::AxleX]),
+    (Turner::WaterWheel, [Block::WaterWheel, Block::WaterWheelX]),
+    (Turner::Windmill, [Block::Windmill, Block::WindmillX]),
+];
+
+/// How wide an axle is.
+pub const AXLE: f32 = 0.25;
 /// How wide a thin log is.
 pub const THIN_LOG: f32 = 6.0 / 16.0;
 
@@ -411,6 +428,14 @@ pub struct Bed {
     pub way: IVec3,
     /// From this half to the other.
     pub to_other: IVec3,
+}
+
+/// What turns around an axis, and has others on it turn along.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Turner {
+    Axle,
+    WaterWheel,
+    Windmill,
 }
 
 /// A torch that's been put somewhere.
@@ -512,6 +537,7 @@ impl Block {
             None if self.is_door() => Block::Door,
             None if self == Block::OpenGate => Block::Gate,
             None if self.rails().is_some() => Block::Rails,
+            None if self.turner().is_some() => self.turned(IVec3::Z),
             None if self.is_ladder() => Block::Ladder,
             None if self.is_campfire() => Block::Campfire,
             None if self.torch().is_some() => Block::Torch,
@@ -640,6 +666,7 @@ impl Block {
             None if self.bed().is_some() => 0.53,
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
+            None if self.turner().is_some() => 0.5 + AXLE / 2.0,
             None => f32::from(u8::from(self.is_solid())),
         }
     }
@@ -669,7 +696,11 @@ impl Block {
 
     /// How far its sides are from those of its cell.
     pub fn inset(self) -> Vec3 {
-        let inset = if self.is_thin_log() || self == Block::Stump { (1.0 - THIN_LOG) / 2.0 } else { 0.0 };
+        let inset = match self {
+            _ if self.is_thin_log() || self == Block::Stump => (1.0 - THIN_LOG) / 2.0,
+            _ if self.turner().is_some() => (1.0 - AXLE) / 2.0,
+            _ => 0.0,
+        };
         (IVec3::ONE - self.axis()).as_vec3() * inset
     }
 
@@ -682,19 +713,36 @@ impl Block {
         UPRIGHT[self as usize]
     }
 
-    /// The same log along the axis that a direction is on. Anything else is as it is.
+    /// What turns here, if anything does, around its `axis`.
+    #[inline]
+    pub fn turner(self) -> Option<Turner> {
+        // It's asked all the time.
+        static KINDS: LazyLock<Table<Option<Turner>>> =
+            LazyLock::new(|| Block::table(|block| TURNERS.iter().find(|t| t.1.contains(&block)).map(|t| t.0)));
+        KINDS[self as usize]
+    }
+
+    /// The same log, or what turns, along the axis that a direction is on. Anything else is as it is.
     pub(crate) fn turned(self, direction: IVec3) -> Self {
+        if let Some((_, [along_z, along_x])) = TURNERS.iter().find(|t| t.1.contains(&self)) {
+            return if direction.x != 0 { *along_x } else { *along_z };
+        }
         let axis = [IVec3::Y, IVec3::X, IVec3::Z].iter().position(|&a| a == direction.abs()).unwrap_or(0);
         LOGS.iter().find(|log| log.contains(&self)).map_or(self, |log| log[axis])
     }
 
-    /// The axis it's upright along: y, but for logs on their side.
+    /// The axis it's upright along, or turns around: y, but for logs on their side, axles and wheels.
     pub fn axis(self) -> IVec3 {
         static AXES: LazyLock<Table<IVec3>> = LazyLock::new(|| {
             Block::table(|block| match LOGS.iter().find_map(|log| log.iter().position(|&l| l == block)) {
                 Some(1) => IVec3::X,
                 Some(2) => IVec3::Z,
-                _ => IVec3::Y,
+                Some(_) => IVec3::Y,
+                None => match TURNERS.iter().find_map(|t| t.1.iter().position(|&b| b == block)) {
+                    Some(0) => IVec3::Z,
+                    Some(_) => IVec3::X,
+                    None => IVec3::Y,
+                },
             })
         });
         AXES[self as usize]
@@ -861,6 +909,7 @@ impl Block {
             || matches!(self, Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
             || self.torch().is_some()
             || self.rails().is_some()
+            || self.turner().is_some()
             || self.is_ladder()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
@@ -870,7 +919,7 @@ impl Block {
     /// `light.rs`.
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
-        let thin = low || self.is_fence() || self.is_thin_log() || self.is_shed();
+        let thin = low || self.is_fence() || self.is_thin_log() || self.turner().is_some() || self.is_shed();
         self.is_solid()
             && !thin
             && self.bed().is_none()
