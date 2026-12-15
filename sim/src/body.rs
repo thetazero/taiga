@@ -67,11 +67,13 @@ impl Body {
     /// Checks everything on the way, so no speed gets through a wall.
     pub fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {
         let (min, max) = (self.min(), self.max());
+        // So much that it's still there once it's rounded, which is more the farther it is from the middle of the world.
+        let gap = GAP.max(min[axis].abs() * 2.0 * f32::EPSILON);
         let (mut swept_min, mut swept_max) = (min, max);
         if distance < 0.0 {
-            swept_min[axis] += distance - GAP;
+            swept_min[axis] += distance - gap;
         } else {
-            swept_max[axis] += distance + GAP;
+            swept_max[axis] += distance + gap;
         }
         let (lo, hi) = (swept_min.floor().as_ivec3(), swept_max.floor().as_ivec3());
         let mut free = distance;
@@ -83,9 +85,9 @@ impl Body {
                     for part in parts.filter(|p| overlap(swept_min, swept_max, p)) {
                         // Never push backwards out of a block.
                         if distance < 0.0 {
-                            free = free.max((part.max[axis] + GAP - min[axis]).min(0.0));
+                            free = free.max((part.max[axis] + gap - min[axis]).min(0.0));
                         } else {
-                            free = free.min((part.min[axis] - GAP - max[axis]).max(0.0));
+                            free = free.min((part.min[axis] - gap - max[axis]).max(0.0));
                         }
                     }
                 }
@@ -105,18 +107,18 @@ impl Body {
 
     /// Whether any part of it is inside a cell.
     pub fn overlaps(&self, cell: IVec3) -> bool {
-        let cell = Point::from(cell.as_vec3()).near(self.pos).raw();
+        let cell = Point::from(cell.as_vec3()).near(self.pos);
         self.min().cmplt(cell + 1.0).all() && self.max().cmpgt(cell).all()
     }
 
     /// The point of it that's the closest to another.
     pub fn nearest(&self, to: Point) -> Point {
-        to.near(self.pos).raw().clamp(self.min(), self.max()).into()
+        to.near(self.pos).clamp(self.min(), self.max()).into()
     }
 
     /// How far along a ray it's hit, if it is.
     pub fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
-        let from = from.near(self.pos).raw();
+        let from = from.near(self.pos);
         let a = (self.min() - from) / direction;
         let b = (self.max() - from) / direction;
         let (enters, leaves) = (a.min(b).max_element(), a.max(b).min_element());

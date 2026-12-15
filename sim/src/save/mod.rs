@@ -26,9 +26,9 @@ use crate::ice::{self, Melting};
 use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
-use crate::torus::{wrap, wrap_chunk};
+use crate::torus::{settle, settle_chunk};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Point, Sim, Sown, World, young};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -90,9 +90,9 @@ fn out_of(pos: ChunkPos, at: u32) -> IVec3 {
     IVec3::new(pos.x * SIZE + (at >> 12 & 15), (at >> 16 << 8) | (at & 255), pos.z * SIZE + (at >> 8 & 15))
 }
 
-/// In the middle of the world, where chunks are when they're loaded.
+/// Where chunks are when they're loaded.
 fn wrapped(p: IVec3) -> IVec3 {
-    IVec3::new(wrap(p.x), p.y, wrap(p.z))
+    IVec3::new(settle(p.x), p.y, settle(p.z))
 }
 
 impl Parts {
@@ -256,7 +256,7 @@ impl Sim {
         let world = &self.world;
         // The rest have when that was in `Chunk::snowed`.
         let caught_up = world.caught_up.iter().filter(|pos| world.changed.contains_key(pos));
-        let caught_up = caught_up.map(|pos| wrap_chunk(*pos)).map(|pos| (pos.x, pos.z)).collect();
+        let caught_up = caught_up.map(|pos| settle_chunk(*pos)).map(|pos| (pos.x, pos.z)).collect();
         State {
             version: VERSION,
             seed: world.seed(),
@@ -401,7 +401,7 @@ impl Sim {
     pub fn save(&self) -> Save {
         let chunks = self.world.all_changed().into_iter().filter_map(|pos| {
             let parts = self.world.parts(pos)?;
-            let pos = wrap_chunk(pos);
+            let pos = settle_chunk(pos);
             Some(((pos.x, pos.z), parts.chunk()))
         });
         Save { state: self.state(), chunks: chunks.collect() }
@@ -415,7 +415,7 @@ impl Sim {
         }
         let world = &self.world;
         // Most of those that are `None` never were in the file, but that's quick to find out.
-        let chunks = dirty.into_iter().map(|pos| (wrap_chunk(pos), world.parts(pos))).collect();
+        let chunks = dirty.into_iter().map(|pos| (settle_chunk(pos), world.parts(pos))).collect();
         Snapshot { everything, chunks, land: world.land.take_unsaved(everything), state: self.state() }
     }
 
@@ -479,7 +479,7 @@ impl Sim {
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
         self.time = state.time;
         // That's a bit over the ground.
-        (self.player.pos, self.player.previous_pos) = (in_the_middle(state.pos), in_the_middle(state.pos));
+        (self.player.pos, self.player.previous_pos) = (state.pos.into(), state.pos.into());
         (self.player.yaw, self.player.pitch, self.player.velocity.y) = (state.yaw, state.pitch, state.falling);
         (self.vitals.health, self.vitals.warmth, self.vitals.food) = (state.health, state.warmth, state.food);
         if let Some(death) = &state.death {
@@ -806,13 +806,8 @@ fn guest(p: &Person) -> (Guest, Inventory) {
     (guest, inventory)
 }
 
-/// Those who have been around the world many times have the same coordinates as anyone else there once they're back.
-fn in_the_middle(pos: Vec3) -> Point {
-    Point::from(pos).near(Point::ZERO)
-}
-
 fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
-    let mut p = Person::new(PlayerId(g.id), in_the_middle(g.pos));
+    let mut p = Person::new(PlayerId(g.id), g.pos);
     p.player.previous_pos = p.player.pos;
     (p.player.yaw, p.player.pitch, p.player.velocity.y) = (g.yaw, g.pitch, g.falling);
     (p.vitals.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);

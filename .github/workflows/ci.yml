@@ -44,6 +44,9 @@ jobs:
           timeout 400 cargo test --workspace --locked || code=$?
           if [ $code = 124 ]; then echo "::error::The tests took more than 400 s. Make them faster."; fi
           exit $code
+      - name: Test with the seam of the world where everyone starts
+        # Everything has to work across it: see `sim/src/torus.rs`.
+        run: TAIGA_SEAM=1 timeout 400 cargo test --workspace --locked --no-fail-fast
       - name: The server runs in its container
         run: server/container.sh target/debug/taiga-server taiga-server
         timeout-minutes: 3

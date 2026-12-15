@@ -780,7 +780,7 @@ impl Renderer {
                 let hinge = Flat::from(door.hinge).near(camera.eye.xz());
                 [
                     near(door.at, eye_block).as_vec3().extend(door.high as f32),
-                    Vec4::new(hinge.x.raw(), hinge.z.raw(), door.turn, 0.0),
+                    Vec4::new(hinge.x, hinge.y, door.turn, 0.0),
                 ]
             }),
             aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, climate::CLOUDS.start, climate::CLOUDS.end),

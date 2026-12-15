@@ -1,7 +1,7 @@
-//! Where what moves about is. It has as many coordinates as there are ways around the world to it, and how far it is from
-//! anything else is always the short way: see `torus`.
+//! Where what moves about is. It wraps around the world by itself, and how far it is from anything else is always the short
+//! way: see `torus`.
 
-use crate::torus::AROUND;
+use crate::torus::{AROUND, start};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -27,6 +27,16 @@ fn flat_off(v: Vec2) -> Vec2 {
 pub struct Along(f32);
 
 impl Along {
+    fn new(v: f32) -> Self {
+        let (around, start) = (AROUND as f32, start() as f32);
+        if (start..start + around).contains(&v) {
+            return Self(v);
+        }
+        let settled = v - ((v - start) / around).floor() * around;
+        // It may be so little before the start that it's rounded to the end.
+        Self(if settled < start + around { settled } else { start })
+    }
+
     /// One of its coordinates, for what's only about this one.
     pub fn raw(self) -> f32 {
         self.0
@@ -59,25 +69,25 @@ impl Add<f32> for Along {
     type Output = Self;
 
     fn add(self, by: f32) -> Self {
-        Self(self.0 + by)
+        Self::new(self.0 + by)
     }
 }
 
 impl AddAssign<f32> for Along {
     fn add_assign(&mut self, by: f32) {
-        self.0 += by;
+        *self = *self + by;
     }
 }
 
 impl SubAssign<f32> for Along {
     fn sub_assign(&mut self, by: f32) {
-        self.0 -= by;
+        *self = *self + -by;
     }
 }
 
 impl From<f32> for Along {
     fn from(v: f32) -> Self {
-        Self(v)
+        Self::new(v)
     }
 }
 
@@ -112,13 +122,13 @@ pub struct Flat {
 
 impl From<Vec3> for Point {
     fn from(v: Vec3) -> Self {
-        Self { x: Along(v.x), y: v.y, z: Along(v.z) }
+        Self { x: v.x.into(), y: v.y, z: v.z.into() }
     }
 }
 
 impl From<Vec2> for Flat {
     fn from(v: Vec2) -> Self {
-        Self { x: Along(v.x), z: Along(v.y) }
+        Self { x: v.x.into(), z: v.y.into() }
     }
 }
 
@@ -139,7 +149,7 @@ macro_rules! point {
         impl $point {
             pub const ZERO: Self = $zero;
 
-            /// Its coordinates, for what's only about this one, like which blocks are there.
+            /// Its coordinates, for what's only about this one, like which blocks are there. Never compare or subtract them.
             pub fn raw(self) -> $vec {
                 self.into()
             }
@@ -164,12 +174,12 @@ macro_rules! point {
                 self.raw().lerp(there.raw(), share).into()
             }
 
-            /// With the coordinates that are the closest to another.
-            pub fn near(self, to: impl Into<Self>) -> Self {
+            /// The coordinates it would have if the world didn't end between it and another.
+            pub fn near(self, to: impl Into<Self>) -> $vec {
                 let to = to.into();
                 let by = self.raw() - to.raw();
                 // So that nothing is rounded.
-                (self.raw() + ($off(by) - by).round()).into()
+                self.raw() + ($off(by) - by).round()
             }
         }
 
@@ -279,13 +289,24 @@ mod tests {
         let a = Point::from(Vec3::new(AROUND as f32 / 2.0 - 1.0, 60.0, 5.0));
         let b = Point::from(Vec3::new(-AROUND as f32 / 2.0 + 2.0, 62.0, 5.0 + 3.0 * AROUND as f32));
         assert_eq!((b - a, b.raw() - a), (Vec3::new(3.0, 2.0, 0.0), Vec3::new(3.0, 2.0, 0.0)));
-        assert_eq!((b.near(a), a.lerp(b, 1.0)), (a + (b - a), b));
-        assert_eq!(b.near(a).raw(), a.raw() + Vec3::new(3.0, 2.0, 0.0));
+        assert_eq!(a.lerp(b, 1.0), b);
+        assert_eq!(b.near(a), a.raw() + Vec3::new(3.0, 2.0, 0.0));
         assert!((a.lerp(b, 0.5).distance(a) - b.distance(a) / 2.0).abs() < 1e-2);
         assert!(b.with_y(60.0).angle_from(a).abs() < 1e-3 && a.angle_from(b).abs() > 3.0);
         assert_eq!((b.x - a.x, a.x - b.x, a.x - 16_001), (3.0, -3.0, -2.0));
         assert!(a.x + 3.0 == b.x && a.x != b.x && a.z == b.z);
         assert_eq!(Point::middle_of([a, b]), Some(a + (b - a) / 2.0));
         assert!(a.xz().distance(b.xz()) == 3.0 && a == a + Vec3::X * AROUND as f32 && a != b);
+    }
+
+    #[test]
+    fn it_has_one_set_of_coordinates() {
+        let around = AROUND as f32;
+        let (start, end) = (start() as f32, start() as f32 + around);
+        for v in [start, start - 0.5, start - 1e-9, end, end - 0.5, 5.0, 5.0 - 2.0 * around] {
+            let at = Along::from(v).raw();
+            assert!((start..end).contains(&at) && Along::from(at + around).raw() == at, "{v} is at {at}");
+        }
+        assert_eq!((Along::from(end - 0.5) + 1.0).raw(), start + 0.5);
     }
 }

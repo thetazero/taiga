@@ -43,14 +43,14 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
         match sled.pulled {
             Some(Puller::Player(id)) => {
                 if let Some(who) = sim.someone(id).filter(|p| !p.is_dead) {
-                    let hand = who.player.previous_pos.lerp(who.player.pos, t).near(pos).raw() + Vec3::Y * HELD;
+                    let hand = who.player.previous_pos.lerp(who.player.pos, t).near(pos) + Vec3::Y * HELD;
                     rope(&mut out, lit, place(TIED), hand);
                 }
             }
             Some(Puller::Animal(id)) => {
                 if let Some(deer) = sim.animals.all.iter().find(|a| a.life.id == id && !a.is_dead()) {
                     for (side, to) in [-APART, APART].into_iter().zip(animals::strap(sim, deer, t)) {
-                        rope(&mut out, lit, place(TIED + Vec3::X * side), Point::from(to).near(pos).raw());
+                        rope(&mut out, lit, place(TIED + Vec3::X * side), Point::from(to).near(pos));
                     }
                 }
             }

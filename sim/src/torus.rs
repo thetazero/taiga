@@ -1,21 +1,24 @@
 //! The world is a torus: past any side of it is the opposite one.
 //!
-//! Places have as many coordinates as there are ways around the world to them, and all of those are the same place. Someone
-//! who walks all the way around is at an x of 32,000, not back at 0, so coordinates don't jump. Only someone who's loaded, or
-//! comes back, starts again in the middle. Nothing else is ever moved, to be near anyone or for any other reason:
+//! Every place has one set of coordinates, from -16,000 up to 16,000. Someone who walks across the seam between those is at
+//! the other end of them from one step to the next, and nothing else is moved for that:
 //!
+//! - What moves about is at a `Point`, which wraps by itself. How far one is from another is always the short way around, and
+//!   so is how far that is along x or z.
+//! - A `ChunkPos` equals any other of the same chunk, and `Places` and `PlaceSet` find what's in a place by any coordinates
+//!   that it could have. `settle` gives the ones that it does have.
 //! - Land is the same wherever it's asked for: what makes it, and what keeps it once it's made, `wrap` first.
-//! - A `ChunkPos` equals any other of the same chunk, and `Places` and `PlaceSet` find what's in a place by any of its
-//!   coordinates. So what's kept by those is there however the player comes.
-//! - What moves about is at a `Point`. How far one is from another is always the short way around, and so is how far that is
-//!   along x or z. A `Vec3` is for what's local: how far something is from somewhere, or which way. `raw` is for what does
-//!   depend on where in the world it is, like climate, and for drawing. Never subtract or compare what it gives.
 //!
-//! So what's new only has to keep to these types. What they can't do is tell how far two blocks are from each other: if
-//! those may be known from different ways around, use `off`, or `near` to have one next to the other, and `same` rather
-//! than `==`. What's to be random but always the same in a place uses `place_hash` and `noise_over`.
+//! A `Vec3` or `IVec3` is for what's local: how far something is from somewhere, or which way. What's counted from a place,
+//! like the blocks around it, may be past the seam, and that's fine. What `IVec3`s can't do is tell how far two blocks are
+//! from each other: use `off`, or `near` to have one next to the other, and `same` rather than `==`. `raw` is for what does
+//! depend on where in the world it is, like climate, and for drawing. Never subtract or compare what it gives. What's to be
+//! random but always the same in a place uses `place_hash` and `noise_over`.
+//!
+//! CI runs the tests again with the seam right where everyone starts, so what doesn't work across it fails.
 
 use crate::ChunkPos;
+use crate::chunk::SIZE;
 use glam::{IVec2, IVec3};
 
 /// How far it is around the world, along x and z, in blocks.
@@ -25,6 +28,33 @@ const _: () = assert!(AROUND % crate::chunk::SIZE == 0);
 /// The one of the coordinates of a place that's in the middle of the world: from -16,000 up to 16,000.
 pub fn wrap(v: i32) -> i32 {
     (v + AROUND / 2).rem_euclid(AROUND) - AROUND / 2
+}
+
+/// Where the coordinates of places start. Tests also run with `TAIGA_SEAM` set, which has the seam go right through where
+/// everyone starts, rather than through the other side of the world: then what doesn't work across it fails there.
+#[cfg(debug_assertions)]
+pub fn start() -> i32 {
+    static START: std::sync::LazyLock<i32> =
+        std::sync::LazyLock::new(|| if std::env::var_os("TAIGA_SEAM").is_some() { 0 } else { -AROUND / 2 });
+    *START
+}
+
+#[cfg(not(debug_assertions))]
+#[inline]
+pub fn start() -> i32 {
+    -AROUND / 2
+}
+
+/// The coordinate that what's kept at a place has, of all those that it could have. `wrap` is for what's the same wherever
+/// the seam is: how far it is to something, and how land is made.
+pub fn settle(v: i32) -> i32 {
+    let start = start();
+    (v - start).rem_euclid(AROUND) + start
+}
+
+pub(crate) fn settle_chunk(pos: ChunkPos) -> ChunkPos {
+    let settle = |v: i32| settle(v * SIZE).div_euclid(SIZE);
+    ChunkPos::new(settle(pos.x), settle(pos.z))
 }
 
 /// How far `wrap` moves a column back, in blocks: add it to what was found there.
@@ -70,7 +100,6 @@ pub fn off_flat(to: IVec2, from: IVec2) -> IVec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chunk::SIZE;
     use crate::generate::{self, TREE_CELL};
     use crate::{Block, Chest, Input, Item, Land, Point, Sim, Weather, caves, made, rivers};
     use glam::Vec3;
@@ -217,9 +246,7 @@ mod tests {
             assert_is_home(&sim, home);
             assert_eq!(sim.world.chunks.len(), loaded);
             assert!(sim.player.pos.distance(start) < 1.0 && sim.player.pos.x == start.x + by.x);
-            // After loading it, they're in the middle of the world, as is anyone else who's there.
             let loaded = made::load(&sim.save(), 2).expect("it can be loaded");
-            assert!(loaded.player.pos.raw().abs().max_element() <= HALF as f32);
             assert_is_home(&loaded, home);
         }
     }
@@ -256,7 +283,7 @@ mod tests {
         // Saving and loading far from it makes no difference.
         there(&mut sim, -2 * AROUND);
         let mut sim = Sim::load(&sim.save(), 1).expect("it can be loaded");
-        assert!(sim.player.pos.x.raw().abs() < 100.0);
+        assert!((sim.player.pos.x - 0).abs() < 100.0);
         there(&mut sim, HALF - 5);
         assert!(is_there(&mut sim));
     }

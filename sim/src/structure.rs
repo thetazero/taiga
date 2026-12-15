@@ -687,7 +687,7 @@ impl FallingBlock {
     /// Whether it only now hits an animal, so that it hurts each once.
     fn hits(&self, animal: &Animal) -> bool {
         let overlap = |pos: Point, body: Body| {
-            let pos = pos.near(body.pos).raw();
+            let pos = pos.near(body.pos);
             body.min().cmplt(pos + 1.0).all() && body.max().cmpgt(pos).all()
         };
         let before = Body { pos: animal.previous_pos, ..animal.body() };

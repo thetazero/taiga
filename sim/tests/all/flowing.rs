@@ -199,7 +199,7 @@ fn rivers_carry_boats() {
         launch(&mut sim, river_x(-61), -61, yaw, false);
         run(&mut sim, 40.0);
         let boat = &sim.boats[0];
-        assert!(boat.pos.z.raw() < -72.0 && boat.pos.y < 53.0, "turned by {yaw}, it's at {}", boat.pos);
+        assert!(boat.pos.z - -72 < 0.0 && boat.pos.y < 53.0, "turned by {yaw}, it's at {}", boat.pos);
     }
 }
 
@@ -214,7 +214,7 @@ fn boats_are_held_by_whoever_drags_them() {
         sim.tick(&Input::default());
     }
     let boat = &sim.boats[0];
-    assert!(boat.dragged.is_some() && boat.pos.z.raw() > -63.0, "it's at {}", boat.pos);
+    assert!(boat.dragged.is_some() && boat.pos.z - -63 > 0.0, "it's at {}", boat.pos);
 }
 
 #[test]
