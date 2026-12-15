@@ -259,7 +259,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Stump => (1.5, Some((Tool::Axe, 0.4))),
         _ if block.is_dug_out() => (0.4, Some((Tool::Shovel, 0.15))),
         _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
-        _ if block.rails().is_some() => (0.4, None),
+        _ if block.rails().is_some() || block.is_ladder() => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -1195,6 +1195,9 @@ impl Sim {
         {
             let whole = block.whole();
             return if self.is_occupied(p, whole) { Vec::new() } else { vec![(p, whole)] };
+        }
+        if block.is_ladder() {
+            return self.placed_ladder(target, pos).into_iter().collect();
         }
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return Vec::new();

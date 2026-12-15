@@ -1090,6 +1090,8 @@ fn roofs_across_chunks_shed_what_fell_while_the_player_was_away() {
         let border = (middle.x + SIZE / 2).div_euclid(SIZE) * SIZE;
         let within = middle.z.div_euclid(SIZE) * SIZE + SIZE / 2;
         let ridge = IVec3::new(border + off - SIZE / 2, middle.y + 9 + HALF, within);
+        // Saplings would grow up against the house.
+        sim.clear_trees(ridge.x, ridge.z, 16);
         flatten(&mut sim, ridge.with_y(middle.y));
         let mut roof = Vec::new();
         for (down, z) in (-HALF..=HALF).flat_map(|x| (-4i32..=4).map(move |z| (x, z))) {

@@ -366,8 +366,9 @@ fn mesh(land: &Land, tile: TilePos) -> Vec<Vertex> {
                     tier(0.5, height * 0.6, height + 1.0, leaves);
                 }
                 Species::YoungBirch | Species::YoungPine | Species::YoungLarch => {
-                    tier(THIN_LOG / 2.0, 0.0, height - 2.0, bark);
-                    tier(1.0, height - 2.0, height, leaves);
+                    let crown = (height - 2.0).max(0.0);
+                    tier(THIN_LOG / 2.0, 0.0, crown, bark);
+                    tier(1.0, crown, height, leaves);
                     tier(0.5, height, height + 1.0, leaves);
                 }
                 Species::Larch => {

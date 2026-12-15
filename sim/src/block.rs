@@ -326,6 +326,11 @@ blocks! {
     /// Laid along z, which is also the item, or x. What shape they have depends on what's around them: see `rails`.
     Rails = "rails",
     RailsX = "rails along x",
+    /// By where the wall is that it's on: in the order of `WAYS`. The first is also the item.
+    Ladder = "ladder",
+    LadderEast = "ladder on a wall to the east",
+    LadderSouth = "ladder on a wall to the south",
+    LadderWest = "ladder on a wall to the west",
     /// In the ground, where `coal` says. What's dug out of it is the item.
     CoalSeam = "coal seam",
 }
@@ -507,6 +512,7 @@ impl Block {
             None if self.is_door() => Block::Door,
             None if self == Block::OpenGate => Block::Gate,
             None if self.rails().is_some() => Block::Rails,
+            None if self.is_ladder() => Block::Ladder,
             None if self.is_campfire() => Block::Campfire,
             None if self.torch().is_some() => Block::Torch,
             None if self.is_beehive() => Block::Beehive,
@@ -558,6 +564,7 @@ impl Block {
             || self.is_campfire()
             || self.torch().is_some()
             || self.rails().is_some()
+            || self.is_ladder()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -854,6 +861,7 @@ impl Block {
             || matches!(self, Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
             || self.torch().is_some()
             || self.rails().is_some()
+            || self.is_ladder()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 

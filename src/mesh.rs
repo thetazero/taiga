@@ -202,10 +202,10 @@ impl Padded {
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
                 trunks.push(wind::trunk(&column[..=top as usize]));
-                // Torches can be high up on a wall that's in another column.
-                let torch =
-                    (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| column[y as usize].torch().is_some());
-                tops.push(torch.unwrap_or(top));
+                // Torches and ladders can be high up on a wall that's in another column.
+                let hangs = |b: Block| b.torch().is_some() || b.is_ladder();
+                let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
+                tops.push(hung.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
             }
         }
@@ -455,6 +455,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block.is_dug_out()
         || block == Block::Stump
         || block.is_low_ice()
+        || block.is_ladder()
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
@@ -736,7 +737,7 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// Fences, gates, racks and mounds, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
+/// Fences, gates, racks, ladders and mounds, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);

@@ -863,7 +863,7 @@ impl Sim {
             }
         }
         for (id, hurts) in hit_players {
-            self.as_player(id, |sim| sim.hurt_player(hurts, CRUSHED));
+            self.as_player(id, |sim| sim.hit_player(hurts, CRUSHED));
         }
         for falling in landed {
             self.land_block(falling);
