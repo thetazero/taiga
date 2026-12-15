@@ -317,6 +317,8 @@ fn crouching_is_slow_and_low() {
 #[test]
 fn crouches_up_and_down_stairs() {
     let (mut sim, end) = on_pillar(Block::Planks, 0.0);
+    // They hang from the pillar, too far for a player.
+    sim.collapses = false;
     // Down to the south.
     for i in 1..=3 {
         sim.world.set(end + IVec3::new(0, 1 - i, i), Block::Stairs.up_to(IVec3::NEG_Z));
