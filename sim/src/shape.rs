@@ -2,6 +2,7 @@
 
 use crate::block::{Bed, Stairs, Torch};
 use crate::noise::place_hash01;
+use crate::rails::{RAIL, Track};
 use crate::{Block, World};
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::TAU;
@@ -125,6 +126,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Crate | Block::Chest => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
+        _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
         _ if block.is_door() => door(block, next),
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
         _ if block.is_plant() => {
@@ -136,6 +138,79 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             None => vec![Part::new(Vec3::ZERO, Vec3::new(1.0, block.height(), 1.0))],
         },
     }
+}
+
+/// How far apart rails are, from middle to middle, and how wide one is. Then how high what they lie on is.
+const GAUGE: f32 = 0.62;
+const RAIL_WIDE: f32 = 0.08;
+const TIE: f32 = 0.06;
+
+/// A box that's turned, from the corner of its cell.
+#[derive(Clone, Copy, Debug)]
+pub struct Beam {
+    pub middle: Vec3,
+    /// Along its sides. The last is along the rails.
+    pub half: Vec3,
+    pub turn: Mat3,
+    pub is_rail: bool,
+}
+
+/// Rails, and the ties under them.
+pub fn beams(track: &Track) -> Vec<Beam> {
+    let mut beams = Vec::new();
+    for leg in 0..track.legs.len() {
+        // In pieces, which are short enough to look like they're bent.
+        let pieces = if track.is_bend() { 3 } else { 1 };
+        // One that ends at others only gets to the nearer rail of those.
+        let goes_through = track.legs.iter().any(|other| other.way == -track.legs[leg].way);
+        let start = if track.is_bend() || goes_through { 0.0 } else { GAUGE / 2.0 };
+        // Not quite at the edge, where the sides of snow are.
+        let end = if track.legs[leg].to.is_some() { 0.5 } else { 0.48 };
+        for i in 0..pieces {
+            let [from, to] = [i, i + 1].map(|i| start + (end - start) * i as f32 / pieces as f32);
+            let (a, b) = (track.place(leg, from), track.place(leg, to));
+            let along = (b - a).normalize();
+            let right = along.cross(Vec3::Y).normalize();
+            let turn = Mat3::from_cols(right, right.cross(along), -along);
+            for side in [-1.0, 1.0] {
+                // Those on the outside of a bend are longer.
+                let way = |out: f32| track.way(leg, out).cross(Vec3::Y) * side * GAUGE / 2.0;
+                let long = (b + way(to)).distance(a + way(from));
+                let middle = (a + b + way(from) + way(to)) / 2.0;
+                // Those that cross at a junction don't flicker.
+                let low = if track.legs.len() > 2 && track.legs[leg].way.x != 0 { 0.004 } else { 0.0 };
+                let half = Vec3::new(RAIL_WIDE / 2.0, (RAIL - TIE) / 2.0 - low / 2.0, long / 2.0);
+                let up = turn.y_axis * ((RAIL + TIE) / 2.0 - low / 2.0);
+                beams.push(Beam { middle: middle + up, half, turn, is_rail: true });
+            }
+        }
+        // Not in the middle, where others would cross them.
+        let outs: &[f32] = if track.legs.len() > 2 { &[0.4] } else { &[0.125, 0.375] };
+        for &out in outs {
+            let way = track.way(leg, out);
+            let along = (way + Vec3::Y * track.slope(leg)).normalize();
+            let right = way.cross(Vec3::Y);
+            let turn = Mat3::from_cols(right, right.cross(along), -along);
+            let half = Vec3::new(0.46, TIE / 2.0, 0.06);
+            let middle = track.place(leg, out) + turn.y_axis * TIE / 2.0;
+            beams.push(Beam { middle, half, turn, is_rail: false });
+        }
+    }
+    beams
+}
+
+/// All of them, or a part of it at a time up a slope.
+fn rails(track: &Track) -> Vec<Part> {
+    let part = |beam: &Beam| {
+        let [a, b, c] = [beam.turn.x_axis, beam.turn.y_axis, beam.turn.z_axis].map(Vec3::abs);
+        let reach = a * beam.half.x + b * beam.half.y + c * beam.half.z;
+        Part::new(beam.middle - reach, beam.middle + reach)
+    };
+    let beams = beams(track);
+    if track.is_level() {
+        return beams.iter().map(part).reduce(Part::around).into_iter().collect();
+    }
+    beams.iter().map(part).collect()
 }
 
 /// The shape of stairs: half of them is whole, and the other half only where they're as high as a block. They turn a

@@ -64,6 +64,7 @@ pub mod places;
 pub mod player;
 pub mod players;
 pub mod point;
+pub mod rails;
 mod raptors;
 pub mod rivers;
 mod salmon;

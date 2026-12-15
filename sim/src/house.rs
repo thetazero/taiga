@@ -62,6 +62,9 @@ impl Block {
         if let Some(stairs) = self.stairs() {
             return self.up_to(spin(stairs.way, turns));
         }
+        if let Some(axis) = self.rails() {
+            return Block::of_rails(spin(axis, turns));
+        }
         let torch = self.torch().and_then(|t| Torch { on: spin(t.on, turns), ..t }.block());
         torch.unwrap_or_else(|| self.turned(spin(self.axis(), turns)))
     }
@@ -624,7 +627,8 @@ impl House {
         }
         for sled in old.sleds.iter().filter(|s| here(&s.cell())) {
             let yaw = sled.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
-            sim.sleds.push(Sled { crates: sled.crates.clone(), ..Sled::at(self.to_place(spot, sled.pos), yaw) });
+            let new = Sled::at(self.to_place(spot, sled.pos), yaw);
+            sim.sleds.push(Sled { crates: sled.crates.clone(), wheels: sled.wheels, ..new });
         }
         for boat in old.boats.iter().filter(|b| here(&b.pos.floor().as_ivec3())) {
             let yaw = boat.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;

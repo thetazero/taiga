@@ -39,6 +39,8 @@ pub enum Item {
     FishingRod,
     /// Put down, it's a `Sled`.
     Sled,
+    /// The same, on wheels.
+    Cart,
     /// What a `Boat` is built of. Ribs each make it a block wider.
     Keel,
     Ribs,
@@ -134,6 +136,7 @@ impl Item {
             Item::Arrow => "arrow",
             Item::FishingRod => "fishing rod",
             Item::Sled => "sled",
+            Item::Cart => "cart",
             Item::Keel => "keel",
             Item::Ribs => "ribs",
             Item::HidePanel => "hide panel",
@@ -212,6 +215,7 @@ impl Item {
             Item::Arrow,
             Item::FishingRod,
             Item::Sled,
+            Item::Cart,
             Item::Keel,
             Item::Ribs,
             Item::HidePanel,
@@ -1387,6 +1391,16 @@ const SIMPLE: &[Recipe] = &[
         group: Group::Tools,
         makes: (Item::Sled, 1),
         needs: &[(One(PLANKS), 4), (One(Item::Stick), 6), (One(Item::Fiber), 6)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Cart, 1),
+        needs: &[(One(PLANKS), 6), (One(Item::Ingot(Metal::Copper)), 2)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::Rails), 4),
+        needs: &[(One(PLANKS), 2), (One(Item::Stick), 4)],
     },
     Recipe {
         group: Group::Building,

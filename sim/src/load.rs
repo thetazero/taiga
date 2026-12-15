@@ -25,6 +25,7 @@ impl Item {
             Item::Block(block @ (Block::Door | Block::Bed)) => 2.0 * block.weight(),
             Item::Block(Block::Campfire) => 4.0 * Item::Rock.weight() + 3.0 * Item::Stick.weight(),
             Item::Block(block) if block.torch().is_some() => 0.1,
+            Item::Block(Block::Rails) => 0.6,
             Item::Block(block) => match (block.weight(), block.snow()) {
                 (_, Some((layers, _))) => f32::from(layers) * LAYER,
                 // Small plants and the like.
@@ -40,6 +41,7 @@ impl Item {
             Item::Tool(tool, _) => tool.ingots() as f32 * INGOT + tool.sticks() as f32 * Item::Stick.weight(),
             Item::FishingRod | Item::Bow => 0.15,
             Item::Sled => 5.0,
+            Item::Cart => 7.0,
             Item::Keel | Item::Seat => 0.5,
             Item::Ribs => 0.2,
             Item::HidePanel => 0.05,

@@ -302,6 +302,8 @@ impl Sim {
                 .map(|s| Sled {
                     pos: s.pos.raw(),
                     yaw: s.yaw,
+                    wheels: s.wheels,
+                    rolling: s.rolling,
                     // Others come back later, with nothing in their hands.
                     pulled: s.pulled == Some(Puller::Player(self.id)),
                     puller: if let Some(Puller::Animal(id)) = s.pulled { id } else { 0 },
@@ -516,7 +518,8 @@ impl Sim {
         for s in &state.sleds {
             let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
             let pulled = animal.or(s.pulled.then_some(Puller::Player(self.id)));
-            let mut sled = crate::Sled { pulled, ..crate::Sled::at(s.pos, s.yaw) };
+            let mut sled =
+                crate::Sled { pulled, wheels: s.wheels, rolling: s.rolling, ..crate::Sled::at(s.pos, s.yaw) };
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
