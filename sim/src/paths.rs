@@ -3,7 +3,7 @@
 
 use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::block::Table;
-use crate::body::STEP;
+use crate::body::{STEP, cells_between, columns_between};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
@@ -379,7 +379,7 @@ impl<'a> Ground<'a> {
         let half = width / 2.0;
         let (lo, hi) = ((pos.raw() - half).floor().as_ivec3(), (pos.raw() + half).floor().as_ivec3());
         let y = pos.y.floor() as i32;
-        let cells = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+        let cells = columns_between(lo, hi);
         let cells = cells.flat_map(|(x, z)| (y - DOWN..=y + 2).map(move |y| IVec3::new(x, y, z)));
         let far = |p: IVec3, h: f32| 2.0 * (h - pos.y).abs() + (center(p) - pos).with_y(0.0).length();
         let cells = cells.filter_map(|p| Some((p, far(p, self.floor(p)?))));
@@ -548,8 +548,7 @@ impl Ground<'_> {
             for d in sides().flat_map(|x| sides().flat_map(move |y| sides().map(move |z| IVec3::new(x, y, z)))) {
                 // Not across corners.
                 let (lo, hi) = (d.min(IVec3::ZERO), d.max(IVec3::ZERO));
-                let mut cells = (lo.x..=hi.x)
-                    .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
+                let mut cells = cells_between(lo, hi);
                 if d != IVec3::ZERO && cells.all(|c| self.is_free(from + c)) {
                     let cost = [10, 14, 17][d.abs().element_sum() as usize - 1];
                     go(from + d, (from + d).y as f32, cost);

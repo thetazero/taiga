@@ -118,7 +118,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
 fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
     let holds = if is_left { sim.inventory.off_hand() } else { sim.inventory.held() };
     let hold = sim.player.hold.as_ref().filter(|_| holds.is_none())?;
-    let faces = climbing::turns(sim.player.facing(t), climbing::yaw(hold)).cos();
+    let faces = (climbing::yaw(hold) - sim.player.facing(t)).cos();
     let firm = climbing::smooth(hold.firm) * climbing::smooth(((faces - 0.2) / 0.4).clamp(0.0, 1.0));
     let feet = sim.player.previous_pos.lerp(sim.player.pos, t).y;
     // How far off the ladder it is can't be seen, and this close by it would swing far aside.

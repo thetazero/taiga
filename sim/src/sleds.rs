@@ -6,8 +6,9 @@
 //! Rails break under those that are too heavy for them, with who's in them.
 
 use crate::boats::BODY;
-use crate::body::{Body, GAP};
+use crate::body::{Body, GAP, columns_between};
 use crate::food::{Batch, Holder, Stored};
+use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::load::{self, too_heavy};
 use crate::places::Places;
@@ -286,7 +287,7 @@ impl Sled {
         // At the edge of a step, its middle hangs in the air.
         let around = || {
             let (lo, hi) = self.body().cells();
-            let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+            let columns = columns_between(lo, hi);
             columns.filter_map(|(x, z)| on(x, z)).max_by(f32::total_cmp)
         };
         on(cell.x, cell.z).or_else(around).unwrap_or(ON_GROUND)
@@ -397,7 +398,7 @@ impl Sled {
         let (front, back) = (wheels(facing), wheels(-facing));
         let along = front - back;
         let turn = 1.0 - (-TURNS * TICK).exp();
-        self.yaw = (self.yaw + angle(along.x.atan2(-along.z) - self.yaw) * turn).rem_euclid(std::f32::consts::TAU);
+        self.yaw = (self.yaw + angle(heading::yaw(along) - self.yaw) * turn).rem_euclid(std::f32::consts::TAU);
         self.pitch += (along.y.atan2(along.with_y(0.0).length()) - self.pitch) * turn;
         self.lift = (front.y + back.y) / 2.0 - self.pos.y;
     }
@@ -465,7 +466,7 @@ impl Sled {
             let by = way * (far - ROPE).min(FASTEST);
             if !self.be_rolled(world, by, moved / TICK) {
                 self.go(world, by, moved != Vec3::ZERO);
-                let turn = angle(way.x.atan2(-way.z) - self.yaw);
+                let turn = angle(heading::yaw(way) - self.yaw);
                 self.yaw = (self.yaw + turn * (1.0 - (-6.0 * TICK).exp())).rem_euclid(std::f32::consts::TAU);
             }
         }
@@ -538,12 +539,6 @@ impl Sled {
         }
         body.pos
     }
-}
-
-/// The same angle, from -PI to PI.
-pub(crate) fn angle(a: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    (a + PI).rem_euclid(TAU) - PI
 }
 
 /// How fast something goes after another tick on rails that go up this far in a block, and resist that much of its weight.
@@ -762,12 +757,7 @@ impl Sim {
     pub(crate) fn sled_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, SledPart)> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
         let hits = self.sleds.iter().enumerate().filter_map(|(i, s)| Some((i, s.hit(eye, direction)?)));
-        let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
-        let block = target.and_then(|t| {
-            let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
-            hits.min_by(f32::total_cmp)
-        });
-        (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
+        self.nearest_before(hits, target, reach)
     }
 
     /// Put a sled where the player looks, or a cart, if there's room.

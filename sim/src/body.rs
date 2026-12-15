@@ -54,6 +54,16 @@ impl World {
     }
 }
 
+/// All the cells from the lowest to the highest.
+pub(crate) fn cells_between(lo: IVec3, hi: IVec3) -> impl Iterator<Item = IVec3> {
+    (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))))
+}
+
+/// The columns that those are in.
+pub(crate) fn columns_between(lo: IVec3, hi: IVec3) -> impl Iterator<Item = (i32, i32)> {
+    (lo.x..=hi.x).flat_map(move |x| (lo.z..=hi.z).map(move |z| (x, z)))
+}
+
 impl Body {
     /// How far it reaches from its position, to both sides.
     fn reaches(&self) -> (Vec3, Vec3) {

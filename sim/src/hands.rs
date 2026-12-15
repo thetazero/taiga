@@ -403,6 +403,22 @@ impl Sim {
         self.look(REACH, false)
     }
 
+    /// The nearest of what the player looks at, by how far each is, if it's in reach and in front of what they'd otherwise look at.
+    pub(crate) fn nearest_before<T>(
+        &self,
+        hits: impl Iterator<Item = (usize, (f32, T))>,
+        target: Option<Target>,
+        reach: f32,
+    ) -> Option<(usize, T)> {
+        let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let block = target.and_then(|t| {
+            let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
+            hits.min_by(f32::total_cmp)
+        });
+        (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
+    }
+
     /// The cell of the block the player is looking at, however far up to this, unless an animal or a sled is in front of
     /// it.
     pub fn looked_at(&self, reach: f32) -> Option<IVec3> {

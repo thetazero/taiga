@@ -1,5 +1,6 @@
-use crate::body::{Body, GAP, STEP};
+use crate::body::{Body, GAP, STEP, columns_between};
 use crate::chunk;
+use crate::heading;
 use crate::ladders::Hold;
 use crate::{Block, Point, TICK, World, ladders, load};
 use glam::{IVec3, Vec2, Vec3};
@@ -121,6 +122,16 @@ impl Player {
         self.pitch = (self.pitch + up).clamp(-1.55, 1.55);
     }
 
+    /// Look straight at something.
+    pub fn look_at(&mut self, p: impl Into<Point>) {
+        self.look_along((p.into() - self.eye(1.0)).normalize());
+    }
+
+    /// Look a way that's one long.
+    pub fn look_along(&mut self, way: Vec3) {
+        (self.yaw, self.pitch) = (heading::yaw(way), way.y.asin());
+    }
+
     /// Be turned by the boat that they're in.
     pub(crate) fn turn_along(&mut self, by: f32) {
         self.yaw = (self.yaw + by).rem_euclid(std::f32::consts::TAU);
@@ -203,7 +214,7 @@ impl Player {
     pub(crate) fn in_fire(&self, world: &World) -> bool {
         let (body, edge) = (self.body(), Vec3::new(FIRE_EDGE, 0.0, FIRE_EDGE));
         let (lo, hi) = body.cells_within(edge - Vec3::Y * 0.1, -edge);
-        let mut columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+        let mut columns = columns_between(lo, hi);
         columns.any(|(x, z)| (lo.y..=hi.y).any(|y| world.block(x, y, z).is_some_and(|b| b.fire() > 0.0)))
     }
 

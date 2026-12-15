@@ -8,6 +8,7 @@ use crate::models::Model;
 use crate::{bow, climbing, fishing, spear, thermal};
 use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use taiga_sim::heading::angle;
 use taiga_sim::ladders::Hold;
 use taiga_sim::torches::TorchKind;
 use taiga_sim::{Item, Point, Sim, Sled, Someone, TICK};
@@ -146,7 +147,7 @@ impl Pose {
         let (firm, feet) = (climbing::smooth(hold.firm), self.pos.y);
         let middle = hold.top.near(self.pos) - hold.on.as_vec3() * CLIMBS_OUT;
         self.pos = self.pos.lerp(middle.with_y(feet), firm);
-        let turns = climbing::turns(yaw, climbing::yaw(hold)) * firm;
+        let turns = angle(climbing::yaw(hold) - yaw) * firm;
         self.turn = Mat3::from_rotation_y(PI - yaw - turns);
         // What's eaten is right in front.
         self.glances = (-turns).clamp(-GLANCES, GLANCES) * (1.0 - busy[0].max(busy[1]));

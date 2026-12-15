@@ -12,6 +12,7 @@ use crate::drops::Drop;
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
+use crate::heading;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
@@ -789,7 +790,7 @@ impl Sim {
         animal.den = Some(den);
         if !den.to_pile && leaves && den.far >= end - 0.01 {
             let surface = lodge.surface();
-            animal.heading = (lodge.out.x as f32).atan2(-lodge.out.z as f32);
+            animal.heading = heading::yaw(lodge.out.as_vec3());
             animal.den = None;
             // It keeps a hole open.
             if self.world.at(surface).is_some_and(Block::is_ice) {

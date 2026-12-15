@@ -191,12 +191,14 @@ pub struct Options {
     burrow: Option<(Kind, (f32, f32))>,
 }
 
+/// So many numbers, with commas in between.
+fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Option<[T; N]> {
+    s.split(',').map(|n| n.parse().ok()).collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
 impl Options {
     pub fn parse(args: &[String]) -> Option<Self> {
-        let pair = |s: &str| {
-            let (a, b) = s.split_once(',')?;
-            Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?))
-        };
+        let pair = |s: &str| numbers::<f32, 2>(s).map(<(f32, f32)>::from);
         // Like `stone,1,2,3,4,5,6;air,7,8,9,7,8,9`, or `@` and the name of a file with that in it.
         let boxes = |s: &str| {
             let file = s.strip_prefix('@').map(std::fs::read_to_string).transpose().ok()?;
@@ -206,8 +208,7 @@ impl Options {
                 .split(';')
                 .map(|part| {
                     let (block, rest) = part.split_once(',')?;
-                    let numbers: Vec<i32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    let [a, b, c, d, e, f] = numbers[..] else { return None };
+                    let [a, b, c, d, e, f] = numbers(rest)?;
                     let (from, to) = (glam::IVec3::new(a, b, c), glam::IVec3::new(d, e, f));
                     Some((taiga_sim::Block::named(block)?, from.min(to), from.max(to)))
                 })
@@ -224,14 +225,8 @@ impl Options {
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
                 "--land" => options.land = Some(value.clone()),
-                "--eye" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.eye = Some(<[f32; 3]>::try_from(numbers).ok()?.into());
-                }
-                "--flock" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.flock = Some(<[f32; 3]>::try_from(numbers).ok()?.into());
-                }
+                "--eye" => options.eye = Some(numbers::<f32, 3>(value)?.into()),
+                "--flock" => options.flock = Some(numbers::<f32, 3>(value)?.into()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--wait" => options.wait = Some(value.parse().ok()?),
                 "--still" => options.still = value.parse().ok()?,
@@ -258,10 +253,7 @@ impl Options {
                         options.animals.push((Kind::named(kind)?, numbers, height));
                     }
                 }
-                "--walker" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.walker = Some(numbers.try_into().ok()?);
-                }
+                "--walker" => options.walker = Some(numbers(value)?),
                 // Like `3,5,180,0,walk,fur coat,stone axe;4,5,0,-10,use,bow`.
                 "--friends" => {
                     for friend in value.split(';') {
@@ -293,20 +285,11 @@ impl Options {
                 "--weather" => options.weather = Some(taiga_sim::Forced::named(value)?),
                 "--write" => options.write = Some(value.clone()),
                 "--globe-far" => options.globe_far = Some(value.parse().ok()?),
-                "--ground" => {
-                    let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.ground = Some(numbers.try_into().ok()?);
-                }
-                "--sled" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.sled = Some(numbers.try_into().ok()?);
-                }
+                "--ground" => options.ground = Some(numbers(value)?),
+                "--sled" => options.sled = Some(numbers(value)?),
                 // Like `3.5,-2.5,90,4;5.5,-2.5,90,0`.
                 "--carts" => {
-                    for cart in value.split(';') {
-                        let numbers: Vec<f32> = cart.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                        options.carts.push(numbers.try_into().ok()?);
-                    }
+                    options.carts.extend(value.split(';').map(numbers).collect::<Option<Vec<_>>>()?);
                 }
                 "--carts-ridden" => {
                     options.carts_ridden = Some(match value.as_str() {
@@ -337,10 +320,7 @@ impl Options {
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
                 "--cast" => options.cast = Some(value.parse().ok()?),
-                "--clear" => {
-                    let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.clear = Some(numbers.try_into().ok()?);
-                }
+                "--clear" => options.clear = Some(numbers(value)?),
                 "--grow" => {
                     for tree in value.split(';') {
                         let parts = tree.split(',').collect::<Vec<_>>();
@@ -748,7 +728,7 @@ pub fn take(options: &mut Options) {
     if let Some(kind) = options.nest {
         let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");
         options.eye = Some(eye);
-        (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
+        sim.player.look_along(look);
     }
     if let Some((far, robbed)) = options.hive {
         let count = sim.hives.len();
@@ -761,7 +741,7 @@ pub fn take(options: &mut Options) {
         let eye = hive.middle() + away.normalize() * far + glam::Vec3::Y * -1.2;
         let look = (hive.middle() - eye).normalize();
         options.eye = Some(eye.raw());
-        (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
+        sim.player.look_along(look);
         pass(&mut sim, TICK);
     }
     if !options.then_put.is_empty() {
@@ -844,7 +824,7 @@ pub fn take(options: &mut Options) {
         animal.yaw = yaw.to_radians();
         if let Some(rises) = options.animals_leap {
             animal.leap = Some(0.5);
-            animal.velocity = glam::Vec3::new(animal.yaw.sin() * 3.0, rises, -animal.yaw.cos() * 3.0);
+            animal.velocity = (taiga_sim::heading::ahead(animal.yaw) * 3.0).with_y(rises);
         }
         if let Some(milk) = options.animals_milk.filter(|_| !young) {
             (animal.life.tame, animal.life.milk) = (true, milk);

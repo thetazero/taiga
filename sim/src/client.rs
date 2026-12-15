@@ -640,8 +640,7 @@ mod tests {
             sim.world.set(chest + IVec3::new(x, y, z), Block::Air);
         }
         sim.world.set(chest, Block::Chest);
-        let to = (chest.as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
-        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+        sim.player.look_at(chest.as_vec3() + 0.5);
         let mut test = Test::new(sim);
         test.tick(Input::default());
         let open = |test: &Test| [&test.server.sim, &test.seen.sim, &test.far.sim].map(|sim| sim.open_chest);
@@ -673,8 +672,7 @@ mod tests {
         sim.player.pos = boat.place(Vec3::new(2.0, 0.0, 0.0));
         sim.player.previous_pos = sim.player.pos;
         sim.boats.push(boat);
-        let to = (seat - sim.player.eye(1.0)).normalize();
-        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+        sim.player.look_at(seat);
         let mut test = Test::new(sim);
         test.tick(Input::default());
         test.tick(Input { use_held: true, ..Input::default() });
@@ -793,6 +791,18 @@ mod tests {
         for _ in 0..4000 {
             client.frame(input, paused, TICK, |_| ());
             if until(client) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
+        }
+        panic!("it never happened");
+    }
+
+    /// The same for several at once.
+    fn play_all(all: &mut [&mut Client], input: Input, until: impl Fn(&[&mut Client]) -> bool) {
+        for _ in 0..2000 {
+            all.iter_mut().for_each(|client| client.frame(input, false, TICK, |_| ()));
+            if until(all) {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
@@ -1364,7 +1374,7 @@ mod tests {
     #[test]
     fn everyone_sees_a_boat_turn_smoothly() {
         use crate::boats::{Boat, Fitting, Hull, Section};
-        use crate::sleds::angle;
+        use crate::heading::angle;
 
         let mut sim = made::sim(1, 2);
         sim.animals.spawning = false;
@@ -1874,28 +1884,18 @@ mod tests {
 
         let friend = |id: u64| Client::join("127.0.0.1", PlayerId(id), None).unwrap();
         let (mut a, mut b) = (friend(11), friend(12));
-        let play = |all: &mut [&mut Client], input: Input, until: &dyn Fn(&[&mut Client]) -> bool| {
-            for _ in 0..2000 {
-                all.iter_mut().for_each(|client| client.frame(input, false, TICK, |_| ()));
-                if until(all) {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
-            }
-            panic!("it never happened");
-        };
-        play(&mut [&mut host, &mut a, &mut b], Input::default(), &|all| {
+        play_all(&mut [&mut host, &mut a, &mut b], Input::default(), |all| {
             all.iter().all(|c| c.others().count() == 2 && c.world.chunk(ChunkPos::containing(c.player.pos)).is_some())
         });
         a.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
         a.act(Action::Move(Move::Select(4)));
         let from = a.player.pos;
-        play(&mut [&mut host, &mut a, &mut b], WALK, &|all| all[1].player.pos.distance(from) > 3.0);
+        play_all(&mut [&mut host, &mut a, &mut b], WALK, |all| all[1].player.pos.distance(from) > 3.0);
         let (at, food) = (a.player.pos, a.vitals.food);
         assert!(food < 100.0);
         // Whoever leaves is gone for the others.
         drop(a);
-        play(&mut [&mut host, &mut b], Input::default(), &|all| all.iter().all(|c| c.others().count() == 1));
+        play_all(&mut [&mut host, &mut b], Input::default(), |all| all.iter().all(|c| c.others().count() == 1));
         let mut a = friend(11);
         assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
         assert!(a.waypoints == [Waypoint::new(IVec2::new(3, 4))] && a.inventory.selected() == 4);
@@ -1905,7 +1905,7 @@ mod tests {
 
         // The host goes, so they can't stay.
         host.leave().unwrap();
-        play(&mut [&mut host, &mut a, &mut b], Input::default(), &|all| all[1..].iter().all(|c| c.is_lost()));
+        play_all(&mut [&mut host, &mut a, &mut b], Input::default(), |all| all[1..].iter().all(|c| c.is_lost()));
         let at = a.player.pos;
         // The menu still shows the one that was left.
         a.leave().unwrap();
@@ -1919,7 +1919,7 @@ mod tests {
         assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
         let mut host = Client::start(Start::Load(file), 2, UNNAMED).unwrap();
         host.open();
-        play(&mut [&mut host], Input::default(), &|all| all[0].opened().is_some());
+        play_all(&mut [&mut host], Input::default(), |all| all[0].opened().is_some());
         let a = friend(11);
         assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1, "{} from {at}", a.player.pos);
         drop((host, a));
@@ -1943,16 +1943,6 @@ mod tests {
             let port = host.address.rsplit_once(':').unwrap().1.to_string();
             (host, format!("127.0.0.1:{port}"))
         };
-        let play = |all: &mut [&mut Client], input: Input, until: &dyn Fn(&[&mut Client]) -> bool| {
-            for _ in 0..2000 {
-                all.iter_mut().for_each(|client| client.frame(input, false, TICK, |_| ()));
-                if until(all) {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
-            }
-            panic!("it never happened");
-        };
         let (host, address) = serve();
         // It shows up by itself, even for two who look on the same computer.
         let mut lookouts = [crate::Lookout::new().unwrap(), crate::Lookout::new().unwrap()];
@@ -1975,14 +1965,14 @@ mod tests {
         assert!(b.waypoints.is_empty() && b.is_alone());
         let mut a = Client::join(&address, me, None).unwrap();
         assert_eq!(a.waypoints, [Waypoint::new(IVec2::new(3, 4))]);
-        play(&mut [&mut a, &mut b], Input::default(), &|all| all.iter().all(|c| c.others().count() == 1));
+        play_all(&mut [&mut a, &mut b], Input::default(), |all| all.iter().all(|c| c.others().count() == 1));
         // The one who started the world goes, and the other stays.
         let from = a.player.pos;
-        play(&mut [&mut a, &mut b], WALK, &|all| all[0].player.pos.distance(from) > 3.0);
+        play_all(&mut [&mut a, &mut b], WALK, |all| all[0].player.pos.distance(from) > 3.0);
         let at = a.player.pos;
         a.leave().unwrap();
         drop(a);
-        play(&mut [&mut b], Input::default(), &|all| all[0].is_alone());
+        play_all(&mut [&mut b], Input::default(), |all| all[0].is_alone());
         // Even if they pause.
         let time = b.time;
         assert!(!b.can_pause());
@@ -1993,7 +1983,7 @@ mod tests {
         assert!(b.time > time + 0.5);
         b.act(Action::Move(Move::Select(4)));
         let is_step = |(_, action): &(u64, Action)| matches!(action, Action::Step { .. });
-        play(&mut [&mut b], Input::default(), &|all| all[0].unheard.iter().all(is_step));
+        play_all(&mut [&mut b], Input::default(), |all| all[0].unheard.iter().all(is_step));
         let a = Client::join(&address, me, None).unwrap();
         assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
 
@@ -2012,7 +2002,7 @@ mod tests {
         stop();
         host.wait().unwrap();
         wait(false);
-        play(&mut [&mut a], Input::default(), &|all| all[0].is_lost());
+        play_all(&mut [&mut a], Input::default(), |all| all[0].is_lost());
         drop(a);
         let (host, address) = serve();
         let (a, b) = (Client::join(&address, me, None).unwrap(), Client::join(&address, friend, None).unwrap());

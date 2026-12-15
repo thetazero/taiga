@@ -3,6 +3,7 @@
 
 use crate::animals::{Animal, Kind, Random};
 use crate::ecology::KNOWS_CAVE;
+use crate::heading;
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::torus::near;
@@ -502,7 +503,7 @@ impl Sim {
         let (from, to) = (way[at], way[at - 1]);
         // And then on that way, instead of back in.
         let out = (to - from).as_vec3();
-        (animal.heading, animal.until_turn) = (out.x.atan2(-out.z), 2.0);
+        (animal.heading, animal.until_turn) = (heading::yaw(out), 2.0);
         Some(self.go_through(animal, i, from, to, speed))
     }
 

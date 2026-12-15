@@ -47,6 +47,7 @@ pub mod grass;
 pub mod hands;
 pub mod hardcore;
 pub mod hash;
+pub mod heading;
 pub mod heat;
 pub mod house;
 pub mod ice;

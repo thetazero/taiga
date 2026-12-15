@@ -1,13 +1,14 @@
 //! Boats, built piece by piece: a keel, ribs on it, and a hull over those. They carry seats and crates.
 
-use crate::body::{Body, GAP, STEP};
+use crate::body::{Body, GAP, STEP, columns_between};
 use crate::food::{Batch, Holder, Stored};
+use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::metal::Tool;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::shape::Part;
-use crate::sleds::{Loaded, angle};
+use crate::sleds::Loaded;
 use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -388,8 +389,8 @@ impl Boat {
         let y = self.pos.y.floor() as i32;
         let is_icy = |b: &Body| {
             let (lo, hi) = b.cells();
-            let mut columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
-            columns.any(|p| world.at(p).is_some_and(|b| b == Block::ThinIce || b.is_ice()))
+            columns_between(lo, hi)
+                .any(|(x, z)| world.block(x, y, z).is_some_and(|b| b == Block::ThinIce || b.is_ice()))
         };
         self.bodies().iter().filter(|(_, b)| is_icy(b)).map(|(i, _)| *i).collect()
     }
@@ -680,7 +681,7 @@ impl Boat {
         if let Some(dragged) = dragged.filter(|_| !is_lost) {
             if far > rope {
                 self.go(world, way * (far - rope).min(FASTEST));
-                let wanted = way.x.atan2(-way.z) + if dragged == Dragged::ByStern { PI } else { 0.0 };
+                let wanted = heading::yaw(way) + if dragged == Dragged::ByStern { PI } else { 0.0 };
                 let yaw = self.yaw;
                 let turn = angle(wanted - yaw) * (1.0 - (-3.0 * TICK).exp());
                 self.yaw = (yaw + turn).rem_euclid(TAU);
@@ -1058,8 +1059,7 @@ impl Sim {
     fn flatten_grass(&mut self) {
         for body in self.boats.iter().flat_map(Boat::bodies).map(|b| b.1).collect::<Vec<_>>() {
             let (lo, hi) = body.cells();
-            let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| IVec3::new(x, lo.y, z)));
-            for p in columns {
+            for p in columns_between(lo, hi).map(|(x, z)| IVec3::new(x, lo.y, z)) {
                 // Both halves of it.
                 if self.world.at(p).is_some_and(Block::is_tall_grass) {
                     self.world.set(p, Block::Air);
@@ -1185,12 +1185,7 @@ impl Sim {
     fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
         let hits = self.boats.iter().enumerate().filter_map(|(i, b)| Some((i, b.hit(eye, direction)?)));
-        let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
-        let block = target.and_then(|t| {
-            let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
-            hits.min_by(f32::total_cmp)
-        });
-        (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
+        self.nearest_before(hits, target, reach)
     }
 
     /// Add a piece of keel to a boat, and what's on the other side of that, if it's a frame in line with it: they may be
@@ -1244,7 +1239,7 @@ impl Sim {
             return;
         }
         let way = self.player.way();
-        let mut boat = Boat::at(at, (way.x as f32).atan2(-way.z as f32).rem_euclid(TAU));
+        let mut boat = Boat::at(at, heading::yaw(way.as_vec3()).rem_euclid(TAU));
         boat.sections.push(Section::default());
         boat.rise_out(&self.world);
         if !boat.is_stuck(&self.world) && self.inventory.take(Item::Keel, 1) {

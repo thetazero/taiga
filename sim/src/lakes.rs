@@ -123,6 +123,14 @@ impl Lake {
         self.parts.iter().map(away).fold(f32::INFINITY, f32::min)
     }
 
+    /// Whether another one makes way for it, because they're closer than this. They're ragged besides.
+    fn crowds_out(&self, other: &Self, close: f32) -> bool {
+        let apart = || self.parts.iter().flat_map(|p| p.ends).map(|e| other.smooth(e)).fold(f32::INFINITY, f32::min);
+        self.salt > other.salt
+            && self.middle.distance(other.middle) < self.extent + other.extent + close
+            && apart() < close
+    }
+
     /// The same once it is, with bays and headlands.
     fn away(&self, p: Vec2, smooth: f32) -> f32 {
         let near = smoothstep(2.5, 0.5, smooth / self.half);
@@ -250,15 +258,8 @@ fn big_here(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Lake>>> {
     known(&BIG, (seed, x, z), || {
         // Not the biggest come first, so as not to leave out mostly small ones.
         let others: Vec<_> = around(x, z, 3).flat_map(|(x, z)| candidates(x, z).to_vec()).collect();
-        let has_room = |lake: &&Arc<Lake>| {
-            !others.iter().any(|o| {
-                // They're ragged besides.
-                let apart =
-                    || o.parts.iter().flat_map(|p| p.ends).map(|e| lake.smooth(e)).fold(f32::INFINITY, f32::min);
-                let close = BIG_APART + o.half * 1.2 + lake.half * 0.5;
-                o.salt > lake.salt && o.middle.distance(lake.middle) < o.extent + lake.extent + close && apart() < close
-            })
-        };
+        let has_room =
+            |lake: &&Arc<Lake>| !others.iter().any(|o| o.crowds_out(lake, BIG_APART + o.half * 1.2 + lake.half * 0.5));
         candidates(x, z).iter().filter(has_room).cloned().collect()
     })
 }
@@ -282,13 +283,7 @@ fn hollows_here(seed: u32, x: i32, z: i32) -> Arc<Vec<Arc<Hollow>>> {
         let others: Vec<_> = around(x, z, 1).flat_map(|(x, z)| candidates(x, z).to_vec()).collect();
         let has_room = |hollow: &&Arc<Hollow>| {
             let lake = &hollow.lake;
-            !others.iter().any(|o| {
-                let o = &o.lake;
-                let apart =
-                    || o.parts.iter().flat_map(|p| p.ends).map(|e| lake.smooth(e)).fold(f32::INFINITY, f32::min);
-                let close = APART + o.half * 1.4 + lake.half * 0.4;
-                o.salt > lake.salt && o.middle.distance(lake.middle) < o.extent + lake.extent + close && apart() < close
-            })
+            !others.iter().any(|o| o.lake.crowds_out(lake, APART + o.lake.half * 1.4 + lake.half * 0.4))
         };
         candidates(x, z).iter().filter(has_room).cloned().collect()
     })

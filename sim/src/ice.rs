@@ -2,7 +2,7 @@
 //!
 //! Ice isn't saved as blocks: to the rest of the world it's still water, and it's put back by how thick it is.
 
-use crate::body::Body;
+use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::HashMap;
 use crate::heat::{DEEPEST, MELTING, SIDES, UNFROZEN, Water, index};
@@ -242,7 +242,7 @@ pub(crate) struct Melting {
 /// Where the surface of water would be under a body.
 fn surface_under(world: &World, body: &Body) -> Vec<IVec3> {
     let (lo, hi) = body.cells();
-    let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+    let columns = columns_between(lo, hi);
     columns.map(|(x, z)| IVec3::new(x, world.water_top(x, z), z)).collect()
 }
 

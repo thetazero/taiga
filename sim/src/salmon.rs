@@ -5,6 +5,7 @@ use crate::animals::{Animal, Kind, Random};
 use crate::climate::YEAR;
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
+use crate::heading;
 use crate::noise::{hash01, place_hash01};
 use crate::player::GRAVITY;
 use crate::rivers::{self, Stretch};
@@ -241,7 +242,7 @@ impl Sim {
     pub(crate) fn leap_fall(&self, fish: &mut Animal, to: Flat) -> bool {
         let Some(speed) = self.world.leap_at_fall(fish.pos, to) else { return false };
         let way = to - fish.pos.xz();
-        fish.heading = way.x.atan2(-way.y);
+        fish.heading = heading::yaw(Vec3::new(way.x, 0.0, way.y));
         (fish.leap, fish.airborne, fish.leap_speed) = (Some(0.0), 0.0, Some(speed));
         fish.velocity = Vec3::new(0.0, speed.y, 0.0);
         true

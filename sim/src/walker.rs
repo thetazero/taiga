@@ -6,6 +6,7 @@
 
 use crate::body::{Body, GAP};
 use crate::chunk::SIZE;
+use crate::heading;
 use crate::heat::{FIRE_HEAT, Warm};
 use crate::noise::hash01;
 use crate::paths::{self, Route};
@@ -175,9 +176,7 @@ impl Walker {
     }
 
     fn turn_to(&mut self, direction: Vec3) {
-        let pi = std::f32::consts::PI;
-        let turn = (direction.x.atan2(-direction.z) - self.yaw + pi).rem_euclid(2.0 * pi) - pi;
-        self.yaw += turn * (1.0 - (-4.0 * TICK).exp());
+        self.yaw += heading::angle(heading::yaw(direction) - self.yaw) * (1.0 - (-4.0 * TICK).exp());
     }
 }
 

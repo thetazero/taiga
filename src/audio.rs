@@ -362,14 +362,25 @@ fn storm(library: &Library, wind: Range<f32>, indoors: bool) -> Vec<[f32; 2]> {
     } else {
         sim.player.pos = sim.world.prepare(door.x - 7, door.z + 3);
     }
+    record(library, &mut sim, 5.0, STORM, |sim, _| calmly(sim))
+}
+
+/// What's heard for so many seconds, after so many for everything to get going. `go_on` has a tick go by: those that are
+/// heard are counted from 0.
+fn record(
+    library: &Library,
+    sim: &mut Sim,
+    before: f32,
+    seconds: f32,
+    mut go_on: impl FnMut(&mut Sim, i32),
+) -> Vec<[f32; 2]> {
     let mut mixer = Mixer::new(RATE, library.fire.clone(), library.water.clone(), library.gap.clone());
     let mut random = Random::new(1);
     let mut frames = Vec::new();
-    // Everything gets going first.
-    for tick in -(5.0 / TICK) as i32..(STORM / TICK) as i32 {
-        calmly(&mut sim);
-        mixer.tell(Message::Scene(scene(&sim, 1.0)));
-        hear(&mut mixer, &sim, library, &mut random);
+    for tick in -(before / TICK) as i32..(seconds / TICK) as i32 {
+        go_on(sim, tick);
+        mixer.tell(Message::Scene(scene(sim, 1.0)));
+        hear(&mut mixer, sim, library, &mut random);
         let heard = (0..(RATE * TICK) as usize).map(|_| mixer.frame());
         if tick < 0 { heard.for_each(drop) } else { frames.extend(heard) }
     }
@@ -415,19 +426,11 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
     settle(&mut sim);
     let count = |kind| sim.animals.all.iter().filter(|a| a.kind == kind).count();
     println!("{kind:?}: {:?}", Kind::SONGBIRDS.map(|k| (k.name(), count(k))));
-    let mut mixer = Mixer::new(RATE, library.fire.clone(), library.water.clone(), library.gap.clone());
-    let mut random = Random::new(1);
-    let mut frames = Vec::new();
-    for tick in -(20.0 / TICK) as i32..(WOODS / TICK) as i32 {
+    record(library, &mut sim, 20.0, WOODS, |sim, tick| {
         let on = walks && (0..(WOODS / 3.0 / TICK) as i32).contains(&(tick - (10.0 / TICK) as i32));
         let walk = if on { Vec2::Y } else { Vec2::ZERO };
-        calmly(&mut sim, &Input { walk, run: on, jump: on, ..Default::default() });
-        mixer.tell(Message::Scene(scene(&sim, 1.0)));
-        hear(&mut mixer, &sim, library, &mut random);
-        let heard = (0..(RATE * TICK) as usize).map(|_| mixer.frame());
-        if tick < 0 { heard.for_each(drop) } else { frames.extend(heard) }
-    }
-    frames
+        calmly(sim, &Input { walk, run: on, jump: on, ..Default::default() });
+    })
 }
 
 fn wav(frames: &[[f32; 2]]) -> Vec<u8> {

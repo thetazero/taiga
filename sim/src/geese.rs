@@ -4,6 +4,7 @@
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::climate::{YEAR, latitude};
 use crate::ecology::Roamer;
+use crate::heading;
 use crate::noise::place_hash01;
 use crate::paths::{Aim, Through};
 use crate::places::PlaceSet;
@@ -360,7 +361,7 @@ impl Sim {
         let geese = (0..count).map(|i| {
             let mut goose = Animal::at(Kind::Goose, flock.place(i));
             goose.food = 0.9;
-            goose.yaw = flock.heading.x.atan2(-flock.heading.y);
+            goose.yaw = heading::yaw(Vec3::new(flock.heading.x, 0.0, flock.heading.y));
             goose
         });
         let geese = geese.collect();

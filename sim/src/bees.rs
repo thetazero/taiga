@@ -178,6 +178,12 @@ impl Block {
     }
 }
 
+/// The columns around a place where flowers count for a nest.
+fn columns_near(p: IVec3) -> impl Iterator<Item = (i32, i32)> {
+    let near = || -REACH..=REACH;
+    near().flat_map(move |x| near().map(move |z| (p.x + x, p.z + z)))
+}
+
 impl World {
     fn show_hive(&mut self, p: IVec3, block: Block) {
         if block.is_beehive() {
@@ -209,22 +215,18 @@ impl World {
     /// Whether enough flowers can grow near a place.
     fn is_flowery(&self, p: IVec3) -> bool {
         let seed = self.seed();
-        let near = || -REACH..=REACH;
-        let columns = near().flat_map(|x| near().map(move |z| (p.x + x, p.z + z)));
         let blooms = |&(x, z): &(i32, i32)| {
             crate::grass::grows(seed, x, z)
                 && flower(seed, x, z).is_some()
                 && self.ground(x, z).is_some_and(|y| self.block(x, y, z).is_some_and(Block::is_grassy))
         };
-        columns.filter(blooms).take(FEW).count() == FEW
+        columns_near(p).filter(blooms).take(FEW).count() == FEW
     }
 
     /// The flowers near a place.
     fn flowers_near(&self, p: IVec3) -> Vec<IVec3> {
         let seed = self.seed();
-        let near = || -REACH..=REACH;
-        let columns = near().flat_map(|x| near().map(move |z| (p.x + x, p.z + z)));
-        let columns = columns.filter(|&(x, z)| flower(seed, x, z).is_some());
+        let columns = columns_near(p).filter(|&(x, z)| flower(seed, x, z).is_some());
         let found = columns.filter_map(|(x, z)| {
             let heights = (p.y - REACH..=p.y + REACH).map(|y| IVec3::new(x, y, z));
             heights.into_iter().find(|&p| self.at(p).is_some_and(Block::is_flower))

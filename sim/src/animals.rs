@@ -14,6 +14,7 @@ use crate::forage::Plant;
 use crate::geese::Flock;
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
+use crate::heading;
 use crate::item::{Cure, Item, Meat};
 use crate::lodges::Den;
 use crate::metal::Tool;
@@ -831,10 +832,7 @@ impl Animal {
     }
 
     pub(crate) fn turn_to(&mut self, direction: Vec3) {
-        let to = direction.x.atan2(-direction.z);
-        let pi = std::f32::consts::PI;
-        let turn = (to - self.yaw + pi).rem_euclid(2.0 * pi) - pi;
-        self.yaw += turn * (1.0 - (-10.0 * TICK).exp());
+        self.yaw += heading::angle(heading::yaw(direction) - self.yaw) * (1.0 - (-10.0 * TICK).exp());
     }
 
     /// Go about, now this way, now that, and rest in between.
@@ -873,7 +871,7 @@ impl Animal {
     /// Set off about the way it's heading.
     pub(crate) fn stroll(&mut self, world: &World, ticks: u32, random: &mut Random) {
         let far = random.between(STROLLS.0, STROLLS.1);
-        let (from, ahead) = (self.pos, Vec3::new(self.heading.sin(), 0.0, -self.heading.cos()));
+        let (from, ahead) = (self.pos, heading::ahead(self.heading));
         let gait = self.gait();
         // Of water, those that don't mind it have seen to that.
         let dreads = !matches!(self.kind, Kind::Beaver | Kind::Goose);
@@ -884,7 +882,7 @@ impl Animal {
         });
         if let Some(end) = self.route.as_ref().and_then(Route::end) {
             let to = paths::center(end) - self.pos;
-            self.heading = to.x.atan2(-to.z);
+            self.heading = heading::yaw(to);
         }
         self.until_turn = if random.next() < 0.5 { 0.0 } else { random.between(RESTS.0, RESTS.1) };
     }
@@ -1010,11 +1008,15 @@ impl Animals {
 
     /// The first that's between two points: where it is in `all`.
     pub(crate) fn hit_between(&self, from: Point, to: Point) -> Option<usize> {
-        let direction = (to - from).normalize_or_zero();
+        let (i, distance) = self.first_hit(from, (to - from).normalize_or_zero())?;
+        (distance <= from.distance(to)).then_some(i)
+    }
+
+    /// The first that's alive this way from a point, and how far it is.
+    fn first_hit(&self, from: Point, direction: Vec3) -> Option<(usize, f32)> {
         let alive = self.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
         let hits = alive.filter_map(|(i, a)| Some((i, a.body().hit(from, direction)?)));
-        let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
-        (distance <= from.distance(to)).then_some(i)
+        hits.min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// Take a goose that's between two points out of its flock, to be hit like any other.
@@ -1872,9 +1874,7 @@ impl Sim {
     /// The animal the player is looking at, if they can reach it: where it is in `animals.all`.
     pub fn animal_in_reach(&self) -> Option<usize> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let alive = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
-        let hits = alive.filter_map(|(i, a)| Some((i, a.body().hit(eye, direction)?)));
-        let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let (i, distance) = self.animals.first_hit(eye, direction)?;
         let (_, reach) = hit_with(self.inventory.weapon());
         (distance <= reach && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
     }

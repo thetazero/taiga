@@ -2,8 +2,10 @@
 //! pike, which hunt them, and in the big ones, salmon, which leap out of the water.
 
 use crate::animals::{Animal, Kind, PREY_REACH, RESTLESS, Random, SEES_PREY, is_clear};
+use crate::body::cells_between;
 use crate::ecology::would_hunt;
 use crate::generate::WATER_LEVEL;
+use crate::heading::{self, ahead};
 use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
@@ -85,11 +87,6 @@ pub(crate) fn is_in_big_lake(land: &Land, x: i32, z: i32) -> bool {
     land.level(x, z) == WATER_LEVEL && is_in_lake(land, x, z)
 }
 
-/// The way that something is heading.
-fn ahead(heading: f32) -> Vec3 {
-    Vec3::new(heading.sin(), 0.0, -heading.cos())
-}
-
 impl World {
     /// Whether a salmon can leap out of the water this way, and back into it.
     fn can_leap(&self, from: Point, heading: f32) -> bool {
@@ -145,8 +142,7 @@ impl Animal {
     fn is_all_wet(&self, world: &World, pos: Point) -> bool {
         let body = crate::body::Body { pos, ..self.body() };
         let (lo, hi) = body.cells();
-        let mut cells = (lo.x..=hi.x)
-            .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
+        let mut cells = cells_between(lo, hi);
         cells.all(|p| world.at(p).is_some_and(Block::is_water))
     }
 
@@ -325,7 +321,7 @@ impl Sim {
             && self.salmon_way(fish).is_none()
             && let Some(way) = world.way_deeper(cell)
         {
-            fish.heading = way.x.atan2(-way.z);
+            fish.heading = heading::yaw(way);
             fish.until_turn = 0.5;
             let wanted = way * fish.kind.cruises() + Vec3::Y * (highest - fish.pos.y).clamp(-0.5, 0.5);
             fish.swim(world, wanted);
@@ -343,7 +339,7 @@ impl Sim {
             if let Some((i, at)) = self.prey_in_reach(fish, &prey, SEES_PREY) {
                 let around = fish.next_to(Aim::Prey).filter(|_| !is_clear(world, middle, at));
                 let to = around.map_or(at, |p| Point::from(p.as_vec3() + 0.5)) - middle;
-                fish.heading = to.x.atan2(-to.z);
+                fish.heading = heading::yaw(to);
                 fish.swim(world, to.normalize_or_zero() * fish.speed());
                 return (at.distance(middle) < PREY_REACH && around.is_none()).then_some(i);
             }
@@ -373,17 +369,17 @@ impl Sim {
         }
         if scared && fish.until_turn <= 0.0 {
             let away = middle - fish.flees_from;
-            fish.heading = away.x.atan2(-away.z) + random.between(-0.4, 0.4);
+            fish.heading = heading::yaw(away) + random.between(-0.4, 0.4);
             fish.until_turn = 0.3;
         } else if fish.until_turn <= 0.0
             && let Some(to) = fish.strayed_from()
         {
             let to = to - fish.pos;
-            fish.heading = to.x.atan2(-to.z) + random.between(-0.4, 0.4);
+            fish.heading = heading::yaw(to) + random.between(-0.4, 0.4);
             fish.until_turn = random.between(0.5, 1.5);
         } else if let Some(to) = way {
             let to = to - fish.pos.xz();
-            fish.heading = to.x.atan2(-to.y) + random.between(-0.15, 0.15);
+            fish.heading = heading::yaw(Vec3::new(to.x, 0.0, to.y)) + random.between(-0.15, 0.15);
             fish.until_turn = 0.4;
         } else if fish.until_turn <= 0.0 {
             let distance = |p: &Point| p.distance(fish.pos);
@@ -394,7 +390,7 @@ impl Sim {
             fish.heading = match nearest {
                 Some(to) if random.next() < 0.6 => {
                     let to = to - fish.pos;
-                    to.x.atan2(-to.z) + random.between(-0.4, 0.4)
+                    heading::yaw(to) + random.between(-0.4, 0.4)
                 }
                 _ => fish.heading + random.between(-1.2, 1.2),
             };
