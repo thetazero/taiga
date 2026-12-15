@@ -1,0 +1,301 @@
+//! Craters, where meteorites hit: a handful in the whole world, each with a lot of iron ore in its middle.
+//!
+//! They're part of the land that rivers find their way over, so whether there's water in one comes of where it is. It's
+//! flooded if its floor is lower than the big lakes, or if a river happens to run into it.
+
+use crate::generate::{self, WATER_LEVEL};
+use crate::noise::{fractal, hash, hash01, place_hash01, smoothstep};
+use crate::torus::{AROUND, closest};
+use glam::{Vec2, Vec3};
+use std::cell::RefCell;
+use std::f32::consts::TAU;
+use std::ops::RangeInclusive;
+use std::sync::{Arc, Mutex};
+
+/// How many there are in the world.
+const COUNT: RangeInclusive<u32> = 5..=10;
+/// How many places are tried for each, until it fits one.
+const TRIES: u32 = 60;
+/// How far it is from the middle to the rim, in blocks, of the smallest and the biggest.
+const RADII: [f32; 2] = [26.0, 120.0];
+/// How many times longer than wide one is at most: some came in at a slant.
+const LONGEST: f32 = 1.7;
+/// From how far across on one has a peak in the middle, where the ground sprang back.
+const PEAKS: f32 = 62.0;
+/// How far from the middle land is shaped by one, where the rim is at 1.
+const OUT: f32 = 1.9;
+/// How far the edge goes in and out at most, in the same way.
+const RAGGED: f32 = 0.3;
+/// How far apart the middles of two are at least, in blocks.
+const APART: f32 = 1500.0;
+/// How much of the rock is ore in the middle of what's left of a meteorite.
+const DENSE: f32 = 0.75;
+
+#[derive(Clone, Debug)]
+pub struct Crater {
+    /// Its middle, along x and z. It's a whole number of blocks, so that it's exactly as far from things as seen from
+    /// around the world.
+    pub middle: Vec2,
+    /// How far it is from the middle to the rim, if it were round.
+    pub radius: f32,
+    /// How many times longer than wide it is, and which way that is.
+    long: f32,
+    way: Vec2,
+    /// How much its edge goes in and out, 0 to 1.
+    ragged: f32,
+    /// How far the floor is below the land that was there, and how far the rim is above it, in blocks.
+    deep: f32,
+    rim: f32,
+    /// How much of it is flat, 0 to 1.
+    flat: f32,
+    /// How high the peak in its middle is, over the floor.
+    peak: f32,
+    /// The y of the floor.
+    pub floor: f32,
+    salt: u32,
+}
+
+/// All that there are in the world.
+pub fn all(seed: u32) -> Arc<Vec<Crater>> {
+    type Known = Vec<(u32, Arc<Vec<Crater>>)>;
+    static KNOWN: Mutex<Known> = Mutex::new(Vec::new());
+    thread_local! {
+        static LAST: RefCell<Option<(u32, Arc<Vec<Crater>>)>> = const { RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if let Some((_, craters)) = last.as_ref().filter(|l| l.0 == seed) {
+            return craters.clone();
+        }
+        let mut known = KNOWN.lock().unwrap();
+        let found = known.iter().find(|k| k.0 == seed).map(|k| k.1.clone());
+        let craters = found.unwrap_or_else(|| {
+            let craters = Arc::new(scatter(seed));
+            known.push((seed, craters.clone()));
+            craters
+        });
+        *last = Some((seed, craters.clone()));
+        craters
+    })
+}
+
+fn scatter(seed: u32) -> Vec<Crater> {
+    let count = COUNT.start() + hash(seed ^ 0xC7A7, 0, 0) % (COUNT.end() - COUNT.start() + 1);
+    let mut craters: Vec<Crater> = Vec::new();
+    for i in 0..count as i32 {
+        let place = |t: i32| {
+            let random = |salt: i32| ((hash01(seed ^ 0xC7A8, i, 2 * t + salt) - 0.5) * AROUND as f32).floor();
+            Vec2::new(random(0), random(1))
+        };
+        let crater = Crater::new(hash(seed ^ 0xC7A9, i, 0));
+        let is_apart = |p: &Vec2| craters.iter().all(|c| c.off(*p).length() > APART);
+        let fitted = (0..TRIES as i32).map(place).filter(is_apart).find_map(|p| crater.clone().fit(seed, p));
+        craters.extend(fitted);
+    }
+    craters
+}
+
+impl Crater {
+    /// What one is like, before it's anywhere.
+    fn new(salt: u32) -> Self {
+        let random = |i: i32| hash01(salt, i, 0xC7A);
+        // The bigger, the rarer.
+        let radius = RADII[0] * (RADII[1] / RADII[0]).powf(random(0).powf(1.3));
+        let deep = 1.7 * radius.powf(0.57) * (0.8 + 0.45 * random(1));
+        let big = smoothstep(RADII[0], RADII[1], radius);
+        Self {
+            middle: Vec2::ZERO,
+            radius,
+            long: 1.0 + (LONGEST - 1.0) * random(2).powi(2),
+            way: Vec2::from_angle(random(3) * TAU),
+            ragged: 0.25 + 0.75 * random(4),
+            deep,
+            rim: deep * (0.12 + 0.2 * random(5)),
+            flat: 0.12 + 0.3 * big + 0.1 * random(6),
+            peak: if radius > PEAKS { deep * (0.3 + 0.25 * random(7)) } else { 0.0 },
+            floor: 0.0,
+            salt,
+        }
+    }
+
+    /// Put it somewhere, if it fits: on land, and not where that's too steep for it to hold together.
+    fn fit(mut self, seed: u32, middle: Vec2) -> Option<Self> {
+        let mut rim = Vec::new();
+        for (far, is_rim) in [(0.0, false), (0.5, false), (1.0, true), (1.45, false)] {
+            for i in 0..16 {
+                let p = middle + Vec2::from_angle(i as f32 / 16.0 * TAU) * far * self.radius * self.long.sqrt();
+                let height = generate::dry_land(seed, p.x, p.y)?;
+                rim.extend(is_rim.then_some(height));
+            }
+        }
+        let (low, high) = rim.iter().fold((f32::INFINITY, 0.0_f32), |(a, b), &h| (a.min(h), b.max(h)));
+        if high - low > self.deep * 1.2 {
+            return None;
+        }
+        self.middle = middle;
+        self.floor = rim.iter().sum::<f32>() / rim.len() as f32 - self.deep;
+        Some(self)
+    }
+
+    /// How far a place is from the middle along x and z, the short way around the world.
+    fn off(&self, p: Vec2) -> Vec2 {
+        p - Vec2::new(closest(self.middle.x, p.x), closest(self.middle.y, p.y))
+    }
+
+    /// How far out a place is: 0 in the middle, 1 at the rim, which is ragged. There's nothing of it from `OUT` on.
+    fn out(&self, off: Vec2) -> f32 {
+        // As if it were round.
+        let round = Vec2::new(off.dot(self.way) / self.long.sqrt(), off.dot(self.way.perp()) * self.long.sqrt());
+        let out = round.length() / self.radius;
+        if out > OUT + RAGGED {
+            return out;
+        }
+        let across = self.radius * 0.9;
+        let ragged = fractal(self.salt, off.x / across, off.y / across, 3);
+        out + (RAGGED * self.ragged * ragged * smoothstep(0.0, 0.8, out)).clamp(-RAGGED, RAGGED)
+    }
+
+    /// How high it makes the land somewhere, given how high that'd be.
+    fn shape(&self, off: Vec2, out: f32, height: f32) -> f32 {
+        let uneven = |salt: u32, across: f32| fractal(self.salt ^ salt, off.x / across, off.y / across, 2);
+        // What was thrown out is higher in some places than in others.
+        let rim = self.rim * (1.0 + 0.9 * uneven(1, self.radius * 0.6)).max(0.1);
+        if out >= 1.0 {
+            return height + rim * ((OUT - out) / (OUT - 1.0)).clamp(0.0, 1.0).powi(3);
+        }
+        let floor = self.floor + 1.2 * uneven(2, 14.0);
+        // What was there before shows only in how high the rim is.
+        let top = self.floor + self.deep;
+        let top = top + (height - top) * smoothstep(0.4, 1.0, out) + rim;
+        let wall = ((out - self.flat) / (1.0 - self.flat)).max(0.0).powf(1.7);
+        let peak = self.peak * smoothstep(0.26, 0.0, out + 0.05 * uneven(3, 9.0));
+        floor + (top - floor) * wall + peak
+    }
+
+    /// How far what's left of the meteorite reaches from the middle, in blocks.
+    fn core(&self) -> f32 {
+        (self.radius * 0.15).clamp(6.0, 13.0)
+    }
+}
+
+/// The crater that a place is in or by, if any, with how far it is from its middle, as `Crater::off` and `out`.
+fn at(seed: u32, p: Vec2) -> Option<(Crater, Vec2, f32)> {
+    let craters = all(seed);
+    craters.iter().find_map(|c| {
+        let off = c.off(p);
+        if off.length() > c.radius * LONGEST.sqrt() * (OUT + RAGGED) {
+            return None;
+        }
+        let out = c.out(off);
+        (out < OUT).then(|| (c.clone(), off, out))
+    })
+}
+
+/// How high the land is with craters in it, given how high it is without them.
+pub(crate) fn shape(seed: u32, x: f32, z: f32, height: f32) -> f32 {
+    at(seed, Vec2::new(x, z)).map_or(height, |(crater, off, out)| crater.shape(off, out, height))
+}
+
+/// How much of the cliffs and the like of mountains is left somewhere, 0 to 1.
+pub(crate) fn spares(seed: u32, x: f32, z: f32) -> f32 {
+    at(seed, Vec2::new(x, z)).map_or(1.0, |(_, _, out)| smoothstep(1.1, OUT, out))
+}
+
+/// Whether a place is in a crater and as low as the big lakes, given how high it is there. The water is level with them.
+pub(crate) fn is_flooded(seed: u32, x: f32, z: f32, height: f32) -> bool {
+    height < WATER_LEVEL as f32 && at(seed, Vec2::new(x, z)).is_some_and(|(_, _, out)| out < 1.0)
+}
+
+/// Whether a column is where the meteorite hit: it's bare rock.
+pub(crate) fn is_core(seed: u32, x: i32, z: i32) -> bool {
+    let p = Vec2::new(x as f32, z as f32);
+    at(seed, p).is_some_and(|(c, off, _)| off.length() + 2.0 * place_hash01(seed ^ 0xC7B, x, z) < c.core())
+}
+
+/// How likely rock is ore, so far from the middle of a meteorite, where its edge is at 1.
+fn density(away: f32) -> f32 {
+    DENSE * smoothstep(1.0, 0.5, away)
+}
+
+/// The heights at which what's rock in a column is iron ore, up to the top of the ground.
+pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32) -> Vec<i32> {
+    let Some((crater, off, _)) = at(seed, Vec2::new(x as f32, z as f32)) else { return Vec::new() };
+    let core = crater.core();
+    if off.length() > core {
+        return Vec::new();
+    }
+    // It's as much in the peak as under it.
+    let middle = crater.floor + crater.peak * 0.5;
+    let high = core * 0.9 + crater.peak * 0.5;
+    let is_ore = |y: &i32| {
+        let away = Vec3::new(off.x / core, (*y as f32 - middle) / high, off.y / core).length();
+        place_hash01(seed ^ 0xC7C ^ (*y as u32) << 12, x, z) < density(away)
+    };
+    ((middle - high) as i32..=top).filter(is_ore).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Block, ChunkPos};
+
+    #[test]
+    fn there_are_a_few_in_each_world() {
+        for seed in 1..9 {
+            let craters = all(seed);
+            assert!((5..=10).contains(&craters.len()), "{} in {seed}", craters.len());
+            let radii = craters.iter().map(|c| c.radius);
+            let (least, most) = radii.fold((f32::INFINITY, 0.0_f32), |(a, b), r| (a.min(r), b.max(r)));
+            assert!(most > least * 1.4, "{least} {most} in {seed}");
+        }
+    }
+
+    #[test]
+    fn some_are_flooded_and_some_are_not() {
+        let is_wet = |seed: u32, c: &Crater| {
+            let near = (0..16).map(|i| c.middle + Vec2::from_angle(i as f32 / 16.0 * TAU) * c.radius * 0.3);
+            near.filter(|p| generate::is_wet(seed, p.x as i32, p.y as i32)).count() >= 8
+        };
+        let craters: Vec<_> = (1..4).flat_map(|s| all(s).iter().map(|c| is_wet(s, c)).collect::<Vec<_>>()).collect();
+        let wet = craters.iter().filter(|w| **w).count();
+        assert!(wet >= 2 && craters.len() - wet >= 5, "{wet} of {}", craters.len());
+    }
+
+    #[test]
+    fn one_is_a_hollow_with_a_rim() {
+        for c in (0..50).map(|i| Crater { floor: 60.0, ..Crater::new(hash(i, 0, 0)) }) {
+            let before = c.floor + c.deep;
+            let height = |off: Vec2| c.shape(off, c.out(off), before);
+            let ways = || (0..24).map(|i| Vec2::from_angle(i as f32 / 24.0 * TAU));
+            for way in ways() {
+                let line: Vec<_> = (0..500).map(|i| height(way * i as f32)).collect();
+                assert!(line.iter().copied().fold(0.0, f32::max) > before);
+                // It's nowhere a wall that can't be climbed, nor is there a step at its end.
+                assert!(line.windows(2).all(|w| (w[0] - w[1]).abs() < 2.5), "{c:?}");
+                assert_eq!(line[499], before);
+            }
+            assert!(ways().all(|way| height(way * c.radius * 0.3) < before - c.deep * 0.4), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn the_middle_is_mostly_iron_ore() {
+        let c = all(1)[0].clone();
+        let (x, z) = (c.middle.x as i32, c.middle.y as i32);
+        let chunk = generate::generate(1, ChunkPos::of_block(x, z));
+        let (cx, cz) = (x.rem_euclid(crate::chunk::SIZE), z.rem_euclid(crate::chunk::SIZE));
+        let top = generate::ground(1, x, z);
+        let ore = (top - 6..top).filter(|&y| chunk.get(cx, y, cz) == Block::IronOre).count();
+        assert!(ore >= 2, "{ore}");
+        assert_eq!((density(0.0), density(1.0)), (DENSE, 0.0));
+        assert!(ore_in(&c, 0.0) > 0.5 && ore_in(&c, 1.5) == 0.0);
+    }
+
+    /// How much of the ground is ore this far from the middle, where what's left of the meteorite ends at 1.
+    fn ore_in(c: &Crater, far: f32) -> f32 {
+        let at = c.middle.as_ivec2() + glam::IVec2::new((far * c.core()) as i32, 0);
+        let (low, high) = (c.floor as i32 - 2, c.floor as i32 + 1);
+        let columns = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (at.x + x, at.y + z)));
+        let found: usize = columns.map(|(x, z)| ore(1, x, z, high).into_iter().filter(|y| *y > low).count()).sum();
+        found as f32 / (9 * (high - low)) as f32
+    }
+}

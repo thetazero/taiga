@@ -13,8 +13,8 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
-    ALL_SLOTS, Block, CHEST_FROM, CHEST_HOLDS, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, HOTBAR, Inventory, Item, OFF_HAND,
-    ON_CURSOR, Point, SLOTS, Season, Sim,
+    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_HOLDS, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, HOTBAR, Inventory, Item,
+    Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -552,8 +552,8 @@ impl Layout {
         Self { scale, size: Vec2::new(window.0 as f32, window.1 as f32) / scale, chest: false }
     }
 
-    /// The top left of a slot: the off-hand and the hotbar at the bottom of the screen, and the rest in rows above it, with clothes beside
-    /// those, and a chest above.
+    /// The top left of a slot: the off-hand and the hotbar at the bottom of the screen, and the rest in rows above it, with clothes and
+    /// armor beside those, and a chest above.
     pub fn slot(&self, i: usize) -> Vec2 {
         // In the middle, but clear of the vitals, with the off-hand in between.
         let off_hand = SLOT + 8.0;
@@ -566,9 +566,13 @@ impl Layout {
             let (column, up) = ((i % HOTBAR) as f32, (CHEST_SLOTS / HOTBAR - i / HOTBAR) as f32);
             return self.slot(HOTBAR) + Vec2::new(column * SLOT, -PANEL_TOP - 10.0 - up * SLOT);
         }
+        if i == ARMOR {
+            // On the other side of the player, next to the coat.
+            return self.slot(CLOTHES_FROM + 1) - Vec2::new(FIGURE.x + SLOT, 0.0);
+        }
         if i >= CLOTHES_FROM {
             // Clear of the vitals too.
-            let up = (ALL_SLOTS - i) as f32 * SLOT + CLOTHES_EDGE;
+            let up = (ARMOR - i) as f32 * SLOT + CLOTHES_EDGE;
             return Vec2::new(left - off_hand - 4.0, self.size.y - VITALS.y - up);
         }
         let top = match i / HOTBAR {
@@ -586,7 +590,8 @@ impl Layout {
 
     /// The same, of the player and what they wear.
     fn clothes_panel(&self) -> (Vec2, Vec2) {
-        (self.slot(CLOTHES_FROM) - Vec2::new(FIGURE.x, 4.0), FIGURE + Vec2::new(SLOT + 2.0, 4.0 + CLOTHES_EDGE))
+        let left = self.slot(CLOTHES_FROM).x - self.slot(ARMOR).x + 4.0;
+        (self.slot(CLOTHES_FROM) - Vec2::new(left, 4.0), Vec2::new(left + SLOT + 2.0, FIGURE.y + 4.0 + CLOTHES_EDGE))
     }
 
     /// Whether a pixel is outside of all that the open inventory consists of.
@@ -765,7 +770,8 @@ fn slot(ui: &mut Painter, seen: &Inventory, layout: &Layout, i: usize, open: Opt
     ui.rect(at.x, at.y, SLOT - 2.0, SLOT - 2.0, color);
     if (CLOTHES_FROM..ALL_SLOTS).contains(&i) && seen.at(i).is_none() {
         // What goes there.
-        ui.item(at + Vec2::new(3.0, 1.0), 18.0, CLOTHES[i - CLOTHES_FROM], [75; 3]);
+        let usual = CLOTHES.get(i - CLOTHES_FROM).copied().unwrap_or(Item::Armor(Metal::Iron));
+        ui.item(at + Vec2::new(3.0, 1.0), 18.0, usual, [75; 3]);
     }
     stack(ui, seen, at, i);
 }
@@ -871,7 +877,7 @@ mod tests {
     fn the_inventory_does_not_cover_the_vitals() {
         for size in [SMALLEST, (1280, 800), (1920, 1200)] {
             let layout = Layout::new(size);
-            let bottom = layout.slot(ALL_SLOTS - 1).y + SLOT + CLOTHES_EDGE;
+            let bottom = layout.slot(ARMOR - 1).y + SLOT + CLOTHES_EDGE;
             assert!(bottom <= layout.size.y - VITALS.y && layout.slot(OFF_HAND).x >= VITALS.x, "{size:?}");
         }
     }

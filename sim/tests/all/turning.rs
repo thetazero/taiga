@@ -3,7 +3,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::made::{RIVER_HALF, river_level, river_x};
-use taiga_sim::{Block, Forced, Input, Item, Player, Sim, made};
+use taiga_sim::{Block, Forced, Input, Item, Player, Sim, made, places};
 
 fn wait(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
@@ -14,7 +14,7 @@ fn wait(sim: &mut Sim, seconds: f32) {
 
 /// How fast what's at a place turns.
 fn speed(sim: &Sim, p: IVec3) -> f32 {
-    sim.shafts.iter().find(|s| s.cells().any(|q| q == p)).map_or(0.0, |s| s.speed)
+    sim.shafts.iter().find(|s| s.cells().any(|q| places::same(q, p))).map_or(0.0, |s| s.speed)
 }
 
 #[test]

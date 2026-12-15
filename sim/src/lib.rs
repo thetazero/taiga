@@ -13,6 +13,7 @@ mod birds;
 pub mod block;
 pub mod boats;
 mod body;
+mod boulders;
 mod bow;
 pub mod burrows;
 mod by_chunk;
@@ -25,6 +26,7 @@ pub mod climate;
 mod cold;
 pub mod copper;
 mod courses;
+pub mod craters;
 pub mod crops;
 mod drops;
 pub mod ecology;
@@ -44,6 +46,7 @@ pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
+mod ladders;
 mod lakes;
 pub mod land;
 pub mod litter;
@@ -117,8 +120,8 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
-    ALL_SLOTS, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item, LINEN_CLOTHES,
-    LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    ALL_SLOTS, ARMOR, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
+    LINEN_CLOTHES, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
@@ -434,6 +437,8 @@ impl Sim {
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             self.tick_heat(HEAT_TICKS as f32 * TICK);
         }
+        // After all that changes blocks.
+        self.tick_ladders();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
         let spring = season == Season::Winter && self.season() == Season::Spring;
@@ -506,6 +511,15 @@ impl Sim {
     pub(crate) fn hurt_player(&mut self, damage: f32, by: &'static str) {
         self.vitals.health = (self.vitals.health - damage).max(0.0);
         (self.hurt_by, self.since_hurt) = (by, 0.0);
+    }
+
+    /// The same for what hits them from outside, which armor helps against.
+    pub(crate) fn hit_player(&mut self, damage: f32, by: &'static str) {
+        let (hurts, broke) = self.inventory.take_hit(damage);
+        if broke {
+            self.make_noise(Sound::Snap, self.player.pos + glam::Vec3::Y);
+        }
+        self.hurt_player(hurts, by);
     }
 
     /// All of a tick that a client does too, before it's told: move the player, unless they sit in a boat.

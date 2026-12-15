@@ -334,6 +334,11 @@ blocks! {
     WaterWheelX = "water wheel along x",
     Windmill = "windmill",
     WindmillX = "windmill along x",
+    /// By where the wall is that it's on: in the order of `WAYS`. The first is also the item.
+    Ladder = "ladder",
+    LadderEast = "ladder on a wall to the east",
+    LadderSouth = "ladder on a wall to the south",
+    LadderWest = "ladder on a wall to the west",
 }
 
 /// What's built in several shapes of the same thing.
@@ -531,6 +536,7 @@ impl Block {
             None if self == Block::OpenGate => Block::Gate,
             None if self.rails().is_some() => Block::Rails,
             None if self.turner().is_some() => self.turned(IVec3::Z),
+            None if self.is_ladder() => Block::Ladder,
             None if self.is_campfire() => Block::Campfire,
             None if self.torch().is_some() => Block::Torch,
             None if self.is_beehive() => Block::Beehive,
@@ -582,6 +588,7 @@ impl Block {
             || self.is_campfire()
             || self.torch().is_some()
             || self.rails().is_some()
+            || self.is_ladder()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -896,6 +903,7 @@ impl Block {
             || self.torch().is_some()
             || self.rails().is_some()
             || self.turner().is_some()
+            || self.is_ladder()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 

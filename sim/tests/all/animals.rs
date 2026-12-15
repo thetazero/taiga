@@ -4,7 +4,7 @@ use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::snow::Past;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, RECIPES, Sim, Sound};
+use taiga_sim::{ARMOR, Animal, Block, Cure, DAY, Input, Item, Meat, Metal, Point, RECIPES, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
@@ -1166,6 +1166,28 @@ fn wolves_and_bears_run_around_corners() {
         wall(&mut sim, feet, 4, (-1..=2).map(|x| (x, 1)));
         assert!((0..6).any(|_| !wait(&mut sim, 1) || sim.vitals.health < 100.0), "{kind:?}");
     }
+}
+
+#[test]
+fn armor_takes_some_of_a_bite() {
+    // How much the first bite takes, and what's left of the armor.
+    let bitten = |armor: Option<Item>| {
+        let (mut sim, feet) = flat(NIGHT, Block::Stone);
+        if let Some(armor) = armor {
+            sim.inventory.add(armor, 1);
+            sim.inventory.send_across(0);
+        }
+        add(&mut sim, Kind::Wolf, feet, 0.0, 2.0);
+        sim.animals.all[0].food = 0.1;
+        let bites = (0..15 * 60).any(|_| {
+            sim.tick(&Input::default());
+            sim.vitals.health < 100.0
+        });
+        assert!(bites);
+        (100.0 - sim.vitals.health, sim.inventory.condition_in(ARMOR))
+    };
+    let (bare, (armored, left)) = (bitten(None).0, bitten(Some(Item::Armor(Metal::Copper))));
+    assert!((bare / armored - 1.2).abs() < 0.01 && left.is_some_and(|l| l < 1.0), "{bare} {armored} {left:?}");
 }
 
 #[test]
