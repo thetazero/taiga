@@ -27,7 +27,7 @@ pub(crate) const OLDEST: f32 = 360.0;
 const BIGGEST: f32 = 4.5;
 const GROWS: f32 = 30.0;
 /// Smaller ones than this fit in caves.
-pub(crate) const ROOMY: f32 = 1.75;
+pub(crate) const ROOMY: f32 = 1.5;
 
 /// How far from its lair one hunts, in blocks, and how far from a place it sees prey.
 pub(crate) const RANGE: f32 = 600.0;
@@ -280,8 +280,29 @@ impl World {
         Some(chunk.top(p.x.rem_euclid(size), p.z.rem_euclid(size)) as f32 + 1.0)
     }
 
-    fn is_roofed(&self, at: Point) -> bool {
+    pub(crate) fn is_roofed(&self, at: Point) -> bool {
         self.skyline(at).is_some_and(|top| top > at.y + 1.0)
+    }
+
+    /// Whether there's something over any corner of a body.
+    fn covers(&self, body: &Body) -> bool {
+        let half = body.width / 2.0;
+        let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0), (0.0, 0.0)];
+        corners.iter().any(|(x, z)| self.is_roofed(body.pos + Vec3::new(x * half, 0.0, z * half)))
+    }
+
+    /// Snow drifts into the way to its lair. It shoulders that out of the way, down to what it can step on.
+    fn push_snow_aside(&mut self, dragon: &Animal, way: Vec3) {
+        let ((width, height), from) = (dragon.size(), dragon.pos + way * 0.5);
+        let reach = Vec3::new(width / 2.0 + 0.1, 0.0, width / 2.0 + 0.1);
+        let (low, high) = (from + -reach, from + reach + Vec3::Y * (height + 0.5));
+        let (low, high) = (low.floor().as_ivec3(), high.floor().as_ivec3());
+        let cells = (low.x..=high.x).flat_map(|x| (low.z..=high.z).map(move |z| (x, z)));
+        for p in cells.flat_map(|(x, z)| (low.y..=high.y).map(move |y| IVec3::new(x, y, z))) {
+            if self.snow_at(p).is_some_and(|s| s.0 > 2) {
+                self.set(p, Block::of_snow(0, false));
+            }
+        }
     }
 
     /// Fly towards a point for a tick, over whatever is in the way.
@@ -372,7 +393,7 @@ impl Sim {
             self.search(dragon, &lair, home);
             return Vec::new();
         }
-        if flat(home - dragon.pos).length() > 1.0 || dragon.pos.y - home.y > 2.0 {
+        if flat(home - dragon.pos).length() > 1.0 || dragon.pos.y - home.y > 4.0 {
             self.go(dragon, &lair, home);
             return Vec::new();
         }
@@ -402,27 +423,28 @@ impl Sim {
     }
 
     /// Get somewhere, out of its cave first, or back into it.
-    fn go(&self, dragon: &mut Animal, lair: &Lair, to: Point) {
-        let world = &self.world;
+    fn go(&mut self, dragon: &mut Animal, lair: &Lair, to: Point) {
         let goes_home = to.distance(lair.middle()) < 2.0;
         if let Some(mouth) = lair.mouth.map(lairs::middle_of) {
             let inward = flat(lair.middle() - mouth).normalize_or_zero();
-            let is_in = flat(dragon.pos - mouth).dot(inward) > 0.0 && world.is_roofed(dragon.pos);
-            let is_in = is_in && (dragon.pos.y - mouth.y).abs() < 4.0;
-            // It gets there over the open ground in front.
-            let front = mouth + inward * -2.0;
-            let by_mouth = flat(dragon.pos - front).length() < 2.0 && (dragon.pos.y - front.y).abs() < 2.5;
+            // It gets there over the open ground in front, where nothing sticks out over it.
+            let front = mouth + inward * -(1.5 + dragon.size().0);
+            let is_past = flat(dragon.pos - front).dot(inward) > 0.5 && (dragon.pos.y - mouth.y).abs() < 4.0;
+            let is_in = is_past && self.world.covers(&dragon.body());
+            let by_mouth = flat(dragon.pos - front).length() < 2.0 && (dragon.pos.y - front.y).abs() < 4.0;
             if is_in || (goes_home && (by_mouth || dragon.is_entering)) {
                 let aim = if goes_home { to } else { front };
                 dragon.is_entering = goes_home;
-                return dragon.step(world, flat(aim - dragon.pos).normalize_or_zero() * WALKS, true);
+                let way = flat(aim - dragon.pos).normalize_or_zero();
+                self.world.push_snow_aside(dragon, way);
+                return dragon.step(&self.world, way * WALKS, true);
             }
             if goes_home {
-                return world.soar(dragon, front, FLIES);
+                return self.world.soar(dragon, front, FLIES);
             }
         }
         dragon.is_entering = false;
-        world.soar(dragon, to, FLIES);
+        self.world.soar(dragon, to, FLIES);
     }
 
     /// Fly about to find something to eat.
@@ -489,7 +511,7 @@ impl Sim {
     }
 
     /// Move in a fight.
-    fn close_in(&self, dragon: &mut Animal, lair: &Lair, target: Target, size: f32) {
+    fn close_in(&mut self, dragon: &mut Animal, lair: &Lair, target: Target, size: f32) {
         let to = target.at - dragon.pos;
         // It looks for them that way, if they get out of sight.
         dragon.heading = to.x.atan2(-to.z);

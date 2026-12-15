@@ -229,6 +229,8 @@ pub(crate) fn ice(seed: u32, (x, z): (i32, i32), width: i32, top: impl Fn(i32, i
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::Kind;
+    use crate::{DAY, Input, Player, Sim, TICK};
 
     #[test]
     fn there_are_some_of_every_age_in_the_far_north() {
@@ -243,5 +245,34 @@ mod tests {
         let ages = |from: f32, to: f32| lairs.iter().filter(|l| (from..to).contains(&l.age)).count();
         assert!(ages(0.0, 30.0) > 2 && ages(30.0, 150.0) > 2 && ages(150.0, dragons::OLDEST) > 2);
         assert!(lairs.iter().any(|l| l.mouth.is_some()) && lairs.iter().any(|l| l.mouth.is_none()));
+    }
+
+    #[test]
+    fn one_gets_out_of_its_cave_and_back() {
+        // Snow drifts into the mouth of this one.
+        let lair = *all(1).iter().filter(|l| l.mouth.is_some()).nth(1).expect("there's one");
+        let mouth = middle_of(lair.mouth.expect("it's in a cave"));
+        let mut sim = Sim::new(1, 8);
+        sim.time = 0.5 * DAY;
+        let from = (lair.middle() + (mouth - lair.middle()).normalize() * 75.0).floor().as_ivec3();
+        sim.player = Player::at(sim.world.prepare(from.x, from.z));
+        let mut reach = |food: f32, there: fn(f32) -> bool| {
+            for _ in 0..(30.0 / TICK) as u32 {
+                (sim.vitals.health, sim.vitals.warmth) = (100.0, 100.0);
+                sim.tick(&Input::default());
+                while !sim.world.is_settled() {
+                    sim.tick(&Input::default());
+                }
+                if let Some(dragon) = sim.animals.all.iter_mut().find(|a| a.kind == Kind::IceDragon) {
+                    dragon.food = food;
+                    if there(dragon.pos.distance(lair.middle())) {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+        assert!(reach(0.5, |far| far > 30.0), "it didn't get out to hunt");
+        assert!(reach(1.0, |far| far < 1.5), "it didn't get back in");
     }
 }

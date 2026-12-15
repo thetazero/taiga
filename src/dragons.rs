@@ -192,14 +192,14 @@ impl Parts<'_> {
         let mut at = body * moved(NECK);
         for i in 0..NECK_PARTS {
             let bends = if i == 0 { pose.neck.0 } else { pose.neck.1 };
-            at = at * turned(bends, pose.neck_aside, 0.0);
+            at *= turned(bends, pose.neck_aside, 0.0);
             let half = mix(NECK_THICK.0, NECK_THICK.1, i as f32 / (NECK_PARTS - 1) as f32) / 2.0;
             // Each reaches into the next, so that there are no gaps where it bends.
             let (from, to) = (-NECK_PART - half * 0.4, half * 0.6);
             self.add(at, [-half, -half, from], [half, half, to], SCALES);
             self.add(at, [-half * 0.7, -half - 0.35, from + 0.3], [half * 0.7, 0.0, to - 0.3], BELLY);
             self.add(at, [-0.4, half - 0.3, -3.4], [0.4, half + 2.2, -1.6], HORN);
-            at = at * moved(Vec3::NEG_Z * NECK_PART);
+            at *= moved(Vec3::NEG_Z * NECK_PART);
         }
         self.head(at * turned(-pose.nods, pose.neck_aside, 0.0), pose);
     }
@@ -234,14 +234,14 @@ impl Parts<'_> {
             // It ends level with the ground.
             let up = if i > TAIL_PARTS / 2 && pose.flies == 0.0 { -pose.tail.0 * 1.2 } else { pose.tail.0 };
             let up = if i == 0 { up * 2.5 } else { up };
-            at = at * turned(-up, pose.tail.1, 0.0);
+            at *= turned(-up, pose.tail.1, 0.0);
             let half = mix(TAIL_THICK.0, TAIL_THICK.1, i as f32 / (TAIL_PARTS - 1) as f32) / 2.0;
             let (from, to) = (-half * 0.5, TAIL_PART + half * 0.3);
             self.add(at, [-half, -half, from], [half, half, to], SCALES);
             self.add(at, [-half * 0.65, -half - 0.25, from + 0.3], [half * 0.65, 0.0, to - 0.3], BELLY);
             let high = mix(2.4, 1.0, i as f32 / TAIL_PARTS as f32);
             self.add(at, [-0.35, half - 0.3, 1.4], [0.35, half + high, 3.2], HORN);
-            at = at * moved(Vec3::Z * TAIL_PART);
+            at *= moved(Vec3::Z * TAIL_PART);
         }
         // Blades at its tip.
         self.add(at, [-0.5, -0.5, -0.4], [0.5, 0.5, 5.4], HORN);
