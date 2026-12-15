@@ -1126,6 +1126,12 @@ pub fn take_world(file: &str, seed: u32, hour: f64) {
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 
+/// Draw the weather of the whole world, after so many hours.
+pub fn take_weather(file: &str, seed: u32, hour: f64) {
+    let pixels = crate::map::draw_weather(seed, hour / 24.0 * DAY, WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
 pub fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
     let file = std::fs::File::create(file).expect("couldn't create the file");
     let mut encoder = png::Encoder::new(file, width, height);

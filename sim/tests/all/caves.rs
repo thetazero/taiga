@@ -68,7 +68,8 @@ fn bears_hibernate_in_caves() {
     let cave = &made::cave();
     // One that was there when the player came, and one that walks in.
     for walks in [false, true] {
-        let mut sim = at_cave(WINTER + 2.5 * DAY, cave);
+        // Before snow drifts close it.
+        let mut sim = at_cave(7.5 * DAY, cave);
         let mouth = cave.mouth.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         let bed = if walks {
             let mut bear = Animal::at(Kind::Bear, mouth);

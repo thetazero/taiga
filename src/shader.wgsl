@@ -31,9 +31,10 @@ struct Globals {
     // How clearly the player's breath shows, in x, and how far along it is, in y;
     // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
     breath: vec4f,
-    // How much leaves have turned, 0 to 1, in x; the texture that does in y; how cloudy it is here in w.
+    // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether it rains or snows anywhere in
+    // `weather` in z; how cloudy it is here in w.
     season: vec4f,
-    // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it rains or snows anywhere in it.
+    // Where `weather` starts along x and z, and how far clouds have drifted along them, in blocks.
     weather_corner: vec4f,
     // Where `cover` starts along x and z, and the texture of thin ice in z.
     cover_corner: vec4f,
@@ -58,7 +59,7 @@ struct Globals {
     // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y; from where up
     // to where clouds are in z and w.
     aurora: vec4f,
-    // How hard the wind blows, on average, in x, and how many of `doors` there are, in y.
+    // How hard the wind blows, on average, in x, how many of `doors` there are, in y, and then how hard it blows along x and z.
     wind: vec4f,
     // The waves that gusts are made of, as in `wind::waves`.
     gusts: array<vec4f, 5>,
@@ -186,7 +187,7 @@ fn thickness_to(from_eye: vec2f) -> f32 {
 
 // How much falling snow or rain hides of what's this far, 0 to 1.
 fn snow_veil(from_eye: vec3f) -> f32 {
-    if globals.weather_corner.w == 0.0 {
+    if globals.season.z == 0.0 {
         return 0.0;
     }
     // Only under the clouds.
@@ -404,7 +405,7 @@ fn clouds(from_eye: vec3f) -> vec4f {
     let side = sunward(direction) * (1.0 - 0.5 * clamp(direction.y, 0.0, 1.0));
 
     // In big squares, like everything.
-    let drift = vec2f(globals.weather_corner.z, 0.0);
+    let drift = globals.weather_corner.zw;
     let start = (globals.eye.xz - drift) / CLOUDS_SQUARE;
     let ray = from_eye.xz / CLOUDS_SQUARE;
     let way = select(vec2f(-1.0), vec2f(1.0), ray >= vec2f(0.0));
@@ -487,7 +488,7 @@ fn blurred_sky(direction: vec3f) -> vec3f {
         let at = globals.eye.xz + direction.xz * distance;
         let there = weather_at(at);
         // The middle of a square is as the whole square is in the sky.
-        let shape = cloud_shape((at - vec2f(globals.weather_corner.z, 0.0)) / CLOUDS_SQUARE - 0.5);
+        let shape = cloud_shape((at - globals.weather_corner.zw) / CLOUDS_SQUARE - 0.5);
         let side = sunward(direction) * (1.0 - 0.5 * direction.y);
         let cover = smoothstep(-0.2, 0.2, there.x * 1.05 - shape);
         let thick = 1.0 - exp(-CLOUDS_HIDE * (globals.aurora.w - globals.aurora.z) / max(direction.y, 0.001));
@@ -764,7 +765,8 @@ fn swayed(pos: vec3f, high: f32) -> vec3f {
     // It's stiff at the bottom.
     let bends = 0.0022 * high * high;
     let along = bends * wind * (0.55 * wind + 0.3 * sway) + 0.012 * wind * shiver * min(high / 6.0, 1.0);
-    return pos + vec3f(0.984, 0.0, 0.178) * along + vec3f(-0.178, 0.0, 0.984) * 0.15 * bends * wind * sway;
+    let way = globals.wind.zw / max(globals.wind.x, 1e-4);
+    return pos + vec3f(way.x, 0.0, way.y) * along + vec3f(-way.y, 0.0, way.x) * 0.15 * bends * wind * sway;
 }
 
 // Where something on the leaf of a door is.

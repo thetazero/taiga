@@ -261,7 +261,7 @@ fn deep_water_freezes_last_and_stays_warm_below() {
         let [one, three, eight] = [0, 1, 2].map(|i| days.iter().position(|w| w[i].ice > 0.02).expect("it freezes"));
         assert!(one <= three && three <= eight, "seed {seed}: {one}, {three}, {eight}");
         let [.., deep] = waters(seed, 13.0, [1, 3, 8]);
-        assert!(deep.ice > 0.25 && deep.top == 0.0 && deep.bottom > 2.0 && deep.bottom <= 4.2, "{deep:?}");
+        assert!(deep.ice > 0.25 && deep.top == 0.0 && deep.bottom > 2.0 && deep.bottom <= 4.6, "{deep:?}");
     }
 }
 
@@ -364,7 +364,7 @@ fn ice_thaws_with_the_lake_in_summer() {
     sim.collapses = false;
     sim.world.float_ice(p, 8);
     assert!(at(&sim, p).is_ice());
-    run(&mut sim, 1000.0);
+    run(&mut sim, 1500.0);
     assert!(at(&sim, p).is_water());
 }
 

@@ -27,7 +27,7 @@ use crate::turning;
 use crate::walker;
 use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
-use glam::{IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
+use glam::{DVec2, IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
@@ -124,8 +124,8 @@ pub struct Camera {
     /// How far along the ripples on water are, in seconds.
     pub ripple_time: f32,
     pub cold: Cold,
-    /// How hard the wind blows, on average, and the waves that gusts are made of.
-    pub wind: f32,
+    /// Which way and how hard the wind blows, on average, and the waves that gusts are made of.
+    pub wind: Vec2,
     pub gusts: [[f32; 4]; 5],
     /// Doors that the wind has swung.
     pub doors: Vec<Leaf>,
@@ -185,15 +185,15 @@ impl Camera {
             clouds,
             shelter: Shelter::around(sim, p),
             temperature: weather.outdoors(eye),
-            weather: WeatherMap::around(&weather, eye, sim.time + f64::from(t * TICK)),
+            weather: WeatherMap::around(&weather, eye, sim.drifted(t)),
             bareness: climate::bareness(sim.time, eye.z),
             leaf_turn: climate::leaf_turn(sim.time, eye.z),
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
-            wind: here.wind,
-            gusts: wind::waves(sim.time + f64::from(t * TICK)),
+            wind: here.way * here.wind,
+            gusts: wind::waves(sim.time + f64::from(t * TICK), here.way),
             doors: sim.swung_doors(t),
-            precipitation: Precipitation::around(sim, lights, eye, sim.time + f64::from(t * TICK), underwater),
+            precipitation: Precipitation::around(sim, lights, eye, t, underwater),
             flames: flames::paint(sim, seen_from, wider, t),
             smoke: smoke::paint(sim, lights, &flow.warm, seen_from, t),
             in_smoke: sim.heat.smoke_at(p),
@@ -257,8 +257,8 @@ fn veil(weather: &climate::Local) -> f32 {
 /// The weather around the eye.
 pub struct WeatherMap {
     corner: Vec3,
-    /// How far clouds have drifted, in blocks.
-    drift: f32,
+    /// How far clouds have drifted, in blocks, along x and z.
+    drift: Vec2,
     /// How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1. The
     /// second and third are the average from the eye to there, so that the shader needs only one place to know how much is
     /// hidden on the way to it.
@@ -266,7 +266,7 @@ pub struct WeatherMap {
 }
 
 impl WeatherMap {
-    fn around(weather: &taiga_sim::Weather, eye: Vec3, time: f64) -> Self {
+    fn around(weather: &taiga_sim::Weather, eye: Vec3, drifted: DVec2) -> Self {
         let corner = (eye / WEATHER_SPACING).floor() * WEATHER_SPACING
             - Vec3::splat((WEATHER_SIZE / 2 - 1) as f32 * WEATHER_SPACING);
         let at = |x: usize, z: usize| {
@@ -285,7 +285,7 @@ impl WeatherMap {
             Vec4::new(there[z][x].x, average.y, average.z, there[z][x].w)
         };
         let places = std::array::from_fn(|z| std::array::from_fn(|x| averaged(x, z)));
-        Self { corner, drift: (time * climate::DRIFT) as f32, places }
+        Self { corner, drift: (drifted * f64::from(climate::DRIFT)).as_vec2(), places }
     }
 
     /// Whether snow or rain hides everything that's this far away or farther, in the direction of a place. The shader works
@@ -779,8 +779,8 @@ impl Renderer {
             ],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
-            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), 0.0, camera.clouds),
-            weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
+            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), snows, camera.clouds),
+            weather_corner: camera.weather.corner.xz().extend(camera.weather.drift.x).extend(camera.weather.drift.y),
             cover_corner: self.cover_corner.extend(textures::THIN_ICE.into()).extend(0.0),
             thermal: if self.flow.on {
                 [0, 0, 0, 3]
@@ -797,7 +797,7 @@ impl Renderer {
             horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
             glow: camera.sky.glow.extend(0.0),
-            wind: Vec4::new(camera.wind, camera.doors.len().min(DOORS) as f32, 0.0, 0.0),
+            wind: Vec4::new(camera.wind.length(), camera.doors.len().min(DOORS) as f32, camera.wind.x, camera.wind.y),
             gusts: camera.gusts,
             doors: std::array::from_fn(|i| {
                 let Some(door) = camera.doors.get(i) else { return [Vec4::ZERO; 2] };

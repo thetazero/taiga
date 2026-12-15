@@ -64,6 +64,7 @@ usage: taiga
        (writes every sound to a file)
        taiga world FILE.png [SEED] [HOUR]
        (draws a map of the whole world)
+       taiga weather FILE.png [SEED] [HOUR]
        taiga heights FILE.png [SEED]
        (draws how high the ground is in the whole world, without water)
        taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false]
@@ -95,6 +96,14 @@ fn main() {
         let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
         let hour = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(10.0);
         screenshot::take_world(file, seed, hour);
+        return;
+    }
+    if let [command, file, rest @ ..] = &args[..]
+        && command == "weather"
+    {
+        let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
+        let hour = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(10.0);
+        screenshot::take_weather(file, seed, hour);
         return;
     }
     if let [command, file, rest @ ..] = &args[..]
