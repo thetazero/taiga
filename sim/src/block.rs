@@ -324,8 +324,8 @@ blocks! {
     StoneUpsideDownStairsSouth = "upside-down stone brick stairs up to the south",
     StoneUpsideDownStairsWest = "upside-down stone brick stairs up to the west",
     /// Laid along z, which is also the item, or x. What shape they have depends on what's around them: see `rails`.
-    Rails = "rails",
-    RailsX = "rails along x",
+    Rails = "wooden rails",
+    RailsX = "wooden rails along x",
     /// What turns, along z, which is also the item, or x: see `turning`.
     Axle = "wooden axle",
     AxleX = "wooden axle along x",
@@ -341,6 +341,13 @@ blocks! {
     LadderWest = "ladder on a wall to the west",
     /// In the ground, where `coal` says. What's dug out of it is the item.
     CoalSeam = "coal seam",
+    /// The same as the wooden ones.
+    CopperRails = "copper rails",
+    CopperRailsX = "copper rails along x",
+    IronRails = "iron rails",
+    IronRailsX = "iron rails along x",
+    SteelRails = "steel rails",
+    SteelRailsX = "steel rails along x",
 }
 
 /// What's built in several shapes of the same thing.
@@ -536,7 +543,7 @@ impl Block {
             None if self.bed().is_some() => Block::Bed,
             None if self.is_door() => Block::Door,
             None if self == Block::OpenGate => Block::Gate,
-            None if self.rails().is_some() => Block::Rails,
+            None if self.rails().is_some() => self.rails_along(IVec3::Z),
             None if self.turner().is_some() => self.turned(IVec3::Z),
             None if self.is_ladder() => Block::Ladder,
             None if self.is_campfire() => Block::Campfire,
@@ -566,6 +573,9 @@ impl Block {
         let name = match name {
             "berry bush" => Block::RipeBlueberryBush.name(),
             "bare bush" => Block::BlueberryBush.name(),
+            // And of rails.
+            "rails" => Block::Rails.name(),
+            "rails along x" => Block::RailsX.name(),
             _ => name,
         };
         Self::ALL.iter().copied().find(|b| b.name() == name)

@@ -2,15 +2,16 @@
 //! pulls one by its rope, or ties that to a tame deer: see `tame`.
 //!
 //! Carts are the same, but on wheels. They roll on `rails`, the most easily of all, and go on by themselves once they're
-//! pushed. Anywhere else, they hardly move.
+//! pushed. Anywhere else, they hardly move. Rails break under those that are too heavy for them.
 
 use crate::body::{Body, GAP};
 use crate::food::{Batch, Holder, Stored};
 use crate::item::Item;
 use crate::load::too_heavy;
+use crate::places::Places;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
-use crate::rails::{pulls_down, resists};
+use crate::rails::{holds, pulls_down};
 use crate::shape::Part;
 use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Quat, Vec3};
@@ -241,7 +242,7 @@ impl Sled {
     fn friction(&self, world: &World) -> f32 {
         if self.wheels {
             // Its wheels are small, and sink in.
-            return world.on_rails(self.pos).map_or(ON_GROUND, |spot| resists(world.buried(spot.cell)));
+            return world.on_rails(self.pos).map_or(ON_GROUND, |spot| world.rails_resist(spot.cell));
         }
         let (cell, below) = (self.cell(), (self.pos + Vec3::NEG_Y * 0.1).floor().as_ivec3());
         let on = |x: i32, z: i32| {
@@ -331,7 +332,7 @@ impl Sled {
         (self.falling, self.on_ground) = (0.0, true);
         let (way, slope) = spot.along(self.rolling);
         self.pos = spot.pos();
-        let speed = rolls_on(self.rolling.dot(way), slope, resists(world.buried(spot.cell)));
+        let speed = rolls_on(self.rolling.dot(way), slope, world.rails_resist(spot.cell));
         self.rolling = way * speed;
         if speed != 0.0 {
             let way = way * speed.signum();
@@ -565,6 +566,20 @@ impl Sim {
         }
     }
 
+    /// Rails break under more than they hold.
+    fn break_rails(&mut self) {
+        let mut loads = Places::<IVec3, f32>::default();
+        for i in self.rolling_carts() {
+            let Some(spot) = self.world.on_rails(self.sleds[i].pos) else { continue };
+            *loads.entry(spot.cell).or_default() += self.sleds[i].weight();
+        }
+        for (cell, load) in loads {
+            let Some(rails) = self.world.at(cell).filter(|rails| load > holds(rails.rail_metal())) else { continue };
+            self.block_noise(Sound::Break, rails, cell);
+            self.break_block(cell, rails);
+        }
+    }
+
     pub(crate) fn tick_sleds(&mut self) {
         self.sleds.iter_mut().for_each(|sled| sled.tick(&self.world));
         let weights = self.weights();
@@ -591,6 +606,7 @@ impl Sim {
             self.sleds[i].settle(&self.world);
         }
         self.clear_rails();
+        self.break_rails();
     }
 
     /// Which sled is in front of what's behind it, if it's in reach.
@@ -724,6 +740,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Metal;
+    use crate::rails::resists;
 
     #[test]
     fn carts_roll_on_for_a_while_and_down_slopes() {
@@ -731,7 +749,7 @@ mod tests {
             (0..(seconds / TICK) as u32).for_each(|_| speed = rolls_on(speed, slope, resists));
             speed
         };
-        let [clear, buried] = [0, 8].map(resists);
+        let [clear, buried] = [0, 8].map(|buried| resists(Some(Metal::Copper), buried));
         assert!(after(4.5, 0.0, clear, 2.0) > 2.0 && after(4.5, 0.0, buried, 2.0) == 0.0);
         assert_eq!(after(4.5, 0.0, clear, 20.0), 0.0);
         assert_eq!(after(0.0, 0.0, clear, 1.0), 0.0);

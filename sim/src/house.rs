@@ -63,7 +63,7 @@ impl Block {
             return self.up_to(spin(stairs.way, turns));
         }
         if let Some(axis) = self.rails() {
-            return Block::of_rails(spin(axis, turns));
+            return self.rails_along(spin(axis, turns));
         }
         if let Some(on) = self.ladder() {
             return Block::of_ladder(spin(on, turns));
