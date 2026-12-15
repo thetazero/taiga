@@ -342,4 +342,53 @@ mod tests {
         }
         assert!(climbed >= 2, "{climbed}");
     }
+
+    fn try_out(n: usize) -> String {
+        let (x, z) = first_fall(1);
+        let mut sim = Sim::new(1, 4);
+        sim.world.waits = true;
+        (sim.animals.spawning, sim.collapses) = (false, false);
+        sim.time = (RUN.0 + 1.1) * DAY + n as f64 * 0.37;
+        // Out of their way.
+        let player = sim.world.prepare(x, z) + Vec3::Y * 40.0;
+        let wait = |sim: &mut Sim| {
+            (sim.player.pos, sim.player.velocity) = (player, Vec3::ZERO);
+            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+            sim.tick(&Input::default());
+        };
+        wait(&mut sim);
+        while !sim.world.is_settled() {
+            wait(&mut sim);
+        }
+        let around = (-12..=12).flat_map(|dx| (-12..=12).map(move |dz| IVec3::new(x + dx, WATER_LEVEL - 1, z + dz)));
+        let wet: Vec<_> = around.filter(|&p| sim.world.at(p).is_some_and(Block::is_water)).collect();
+        for p in wet.iter().step_by(wet.len().div_ceil(12)) {
+            sim.animals.all.push(Animal::at(Kind::Salmon, p.as_vec3() + Vec3::new(0.5, 0.2, 0.5)));
+        }
+        let mut climbed = 0;
+        let mut most = Vec::new();
+        // Most stay at spawning grounds for a while, so it may take minutes.
+        for _ in 0..5 * 60 * 60 {
+            wait(&mut sim);
+            let swims = sim.animals.all.iter().filter(|a| a.leap.is_none());
+            climbed = climbed.max(swims.filter(|a| a.pos.y > (WATER_LEVEL + 2) as f32).count());
+            assert!(sim.animals.all.iter().all(|a| !a.is_dead()));
+            if most.len() < climbed {
+                most.push(sim.time);
+            }
+        }
+        let (o, all) = (Vec3::new(x as f32, 0.0, z as f32), &sim.animals.all);
+        let at: Vec<_> = all.iter().map(|a| (a.pos - Point::from(o)).round().to_array()).collect();
+        let first = most.iter().map(|t| (t - (RUN.0 + 1.1) * DAY).round()).collect::<Vec<_>>();
+        format!("DIAG {n} at {x} {z}: {climbed} {first:?} {} fish {at:?}", wet.len())
+    }
+
+    #[test]
+    fn diag_falls() {
+        let all: Vec<_> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..10).map(|n| s.spawn(move || try_out(n))).collect();
+            all.into_iter().map(|t| t.join().unwrap_or_default()).collect()
+        });
+        panic!("{}", all.join("\n"));
+    }
 }
