@@ -1,14 +1,12 @@
 //! A separate server: runs a world with nobody's game open, for players to join by address.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use taiga_sim::server::{Host, Start};
 use taiga_sim::{LOAD_RADIUS, LONGEST_PASSWORD, PORT, fits_password, worlds};
 
 const USAGE: &str = "\
 usage: taiga-server [WORLD.taiga] [--port PORT] [--password PASSWORD] [--seed SEED]
-       (runs a world for others to join, until it's stopped with Ctrl+C; if there's none in that file, it starts a new one.
-        The password can also be in TAIGA_PASSWORD, where others who use this computer don't see it)";
+       (runs a world for others to join, until it's stopped with Ctrl+C; if there's none in that file, it starts a new one)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
@@ -38,18 +36,10 @@ impl Options {
     }
 }
 
-/// The password, if there is to be one: as an option, or else from the environment. One that can't be used is an error
-/// wherever it's from, so that the world isn't open to anyone by mistake.
-fn password(option: Option<String>, environment: Option<OsString>) -> Result<Option<String>, String> {
-    match option.map(OsString::from).or(environment).map(OsString::into_string) {
-        None => Ok(None),
-        Some(Ok(password)) if fits_password(&password) => Ok(Some(password)),
-        Some(_) => Err(format!("a password needs 1 to {LONGEST_PASSWORD} letters, digits or the like")),
-    }
-}
-
 fn run(options: Options) -> Result<(), String> {
-    let password = password(options.password, std::env::var_os("TAIGA_PASSWORD"))?;
+    if options.password.as_ref().is_some_and(|password| !fits_password(password)) {
+        return Err(format!("a password needs 1 to {LONGEST_PASSWORD} letters, digits or the like"));
+    }
     let file = options.file.unwrap_or_else(|| {
         worlds::go_to_own_folder();
         Path::new(worlds::FOLDER).join("Server").with_extension(worlds::EXTENSION)
@@ -66,8 +56,8 @@ fn run(options: Options) -> Result<(), String> {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
     };
-    let who = if password.is_some() { "with its password" } else { "without a password" };
-    let host = Host::start(start, LOAD_RADIUS, options.port, password)
+    let who = if options.password.is_some() { "with its password" } else { "without a password" };
+    let host = Host::start(start, LOAD_RADIUS, options.port, options.password)
         .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
     eprintln!(
@@ -106,15 +96,5 @@ mod tests {
         assert!(
             ["--port", "--port x", "--password", "a.taiga b.taiga", "--help"].iter().all(|text| parse(text).is_none())
         );
-    }
-    #[test]
-    fn a_password_is_never_left_out_by_mistake() {
-        let from = |option: Option<&str>, environment: Option<&str>| {
-            password(option.map(String::from), environment.map(OsString::from))
-        };
-        assert_eq!(from(None, None), Ok(None));
-        assert_eq!(from(None, Some("owl")), Ok(Some("owl".into())));
-        assert_eq!(from(Some("elk"), Some("owl")), Ok(Some("elk".into())));
-        assert!(from(None, Some("")).is_err() && from(Some(""), Some("owl")).is_err());
     }
 }

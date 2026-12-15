@@ -4,7 +4,6 @@ FROM ubuntu:24.04
 COPY taiga-server /usr/local/bin/
 RUN install -d -o 1000 -g 1000 /data
 USER 1000:1000
-# It has to be given one: it doesn't start with this.
-ENV TAIGA_PASSWORD=""
 EXPOSE 24543
-CMD ["taiga-server", "/data/Server.taiga"]
+# Without TAIGA_PASSWORD, it's given an empty password, and refuses to start.
+CMD ["sh", "-c", "exec taiga-server /data/Server.taiga --password \"$TAIGA_PASSWORD\""]

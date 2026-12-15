@@ -33,12 +33,12 @@ taiga-server "saves/World 1.taiga"
 That can be a world you've played alone, or one that isn't there yet, which it starts. Without a file, it's `saves/Server.taiga`. To build and run it: `cargo run --release -p taiga-server -- "saves/World 1.taiga"`.
 
 - **Join** it under “Join a world”, where it's listed on the same network. From elsewhere, type in its address. Everyone needs the same version of the game as the server.
-- **With a password**, only those who know it can join: `taiga-server --password "long winter"`. The game asks for it. It isn't saved, so give it each time you start the server. Others who use that computer may see it among the running programs, unless you put it in the environment variable `TAIGA_PASSWORD` instead.
+- **With a password**, only those who know it can join: `taiga-server --password "long winter"`. The game asks for it. It isn't saved, so give it each time you start the server. Others who use that computer may see it among the running programs.
 - **Stop** it with Ctrl+C. It saves the world then, every minute, and when the last player leaves. Don't have the same world open in the game meanwhile.
 - **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
 - **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `--port` picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, so give it a password, and a long one, as there's no limit to how often someone can guess. The password itself is never sent, but the connection isn't encrypted, so others on the way could still listen in. A VPN keeps them out.
 - **Your things** are saved under your number in `player.txt`, next to `settings.txt`, wherever the world is run. Without that file, you're someone new, so keep it.
-- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0`. It needs `TAIGA_PASSWORD`, listens on TCP port 24543, and keeps its world in `/data`, which has to belong to user 1000.
+- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, and keeps its world in `/data`, which has to belong to user 1000.
 
 | | |
 |---|---|
