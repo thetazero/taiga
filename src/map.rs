@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use taiga_sim::background;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
+use taiga_sim::geothermal;
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
 use taiga_sim::{Action, Block, Chunk, ChunkPos, Item, Land, Sign, Sim, Waypoint, chunk, climate};
 
@@ -832,6 +833,28 @@ pub fn draw_heights(land: &Land, width: usize) -> Vec<[u8; 4]> {
         let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
         Vec3::splat((land.ground(p.x, p.y) as f32 / PEAKS).clamp(0.0, 1.0) * 255.0)
     })
+}
+
+/// How much heat there is in the ground of the whole world, from dark to yellow, over where there's land, and the hot springs
+/// as white dots.
+pub fn draw_geothermal(land: &Land, hot: &[IVec2], width: usize) -> Vec<[u8; 4]> {
+    let texel = AROUND / width as i32;
+    let mut pixels = each_pixel(width, |x, z| {
+        let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
+        let ground = if land.is_wet(p.x, p.y) { Vec3::new(22.0, 34.0, 62.0) } else { Vec3::splat(58.0) };
+        let heat = geothermal::strength(land.seed, p.x, p.y).sqrt();
+        let glow = Vec3::new(225.0, 45.0, 20.0).lerp(Vec3::new(255.0, 215.0, 60.0), heat);
+        ground.lerp(glow, (heat * 2.5).min(1.0))
+    });
+    for p in hot {
+        let at = (*p + AROUND / 2) / texel;
+        for (x, z) in (-2..=2).flat_map(|x: i32| (-2..=2).map(move |z: i32| (x, z))) {
+            let (x, z) = ((at.x + x).rem_euclid(width as i32), (at.y + z).rem_euclid(width as i32));
+            let is_edge = (x - at.x).abs().max((z - at.y).abs()) == 2;
+            pixels[z as usize * width + x as usize] = if is_edge { [0, 0, 0, 255] } else { [255; 4] };
+        }
+    }
+    pixels
 }
 
 /// A square this many pixels wide, given the color of each.
