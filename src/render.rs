@@ -407,7 +407,7 @@ pub struct Renderer {
     weather: wgpu::Texture,
     ground: wgpu::Texture,
     cover_texture: wgpu::Texture,
-    cover_corner: [f32; 2],
+    cover_corner: Vec2,
     thermal_texture: wgpu::Texture,
     pub thermal: Thermal,
     stress_texture: wgpu::Texture,
@@ -480,7 +480,7 @@ impl Renderer {
             weather,
             ground,
             cover_texture,
-            cover_corner: [0.0; 2],
+            cover_corner: Vec2::ZERO,
             thermal_texture,
             thermal: Thermal::default(),
             stress_texture,
@@ -757,7 +757,9 @@ impl Renderer {
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
             season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), 0.0, camera.clouds),
             weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
-            cover_corner: Vec4::new(self.cover_corner[0], self.cover_corner[1], textures::THIN_ICE.into(), 0.0),
+            cover_corner: cover::corner_from(self.cover_corner, camera.eye)
+                .extend(textures::THIN_ICE.into())
+                .extend(0.0),
             thermal: if self.flow.on {
                 [0, 0, 0, 3]
             } else if self.stress.on {

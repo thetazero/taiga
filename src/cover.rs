@@ -7,6 +7,7 @@ use std::sync::Arc;
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::Water;
 use taiga_sim::snow::{MAX_COVER, Past};
+use taiga_sim::torus::closest;
 
 /// The shader gets it at this many blocks apart along x and z, for as far as you can ever see, and at four heights.
 /// It knows these too.
@@ -71,9 +72,16 @@ impl Map {
     }
 
     /// In blocks, along x and z.
-    pub fn corner(&self) -> [f32; 2] {
-        (self.corner.as_vec2() * SPACING).to_array()
+    pub fn corner(&self) -> Vec2 {
+        self.corner.as_vec2() * SPACING
     }
+}
+
+/// The corner of a map as it's seen from `eye`, who may have crossed the seam of the world since it was made.
+pub fn corner_from(corner: Vec2, eye: Vec3) -> Vec2 {
+    let middle = REACH as f32 * SPACING;
+    let from = |corner: f32, eye: f32| closest(corner + middle, eye) - middle;
+    Vec2::new(from(corner.x, eye.x), from(corner.y, eye.z))
 }
 
 pub struct Cover {
@@ -108,5 +116,21 @@ impl Cover {
 
     pub fn is_settled(&self) -> bool {
         self.settled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taiga_sim::torus::AROUND;
+
+    #[test]
+    fn it_is_still_around_those_who_cross_the_seam() {
+        let around = AROUND as f32;
+        let eye = Vec3::new(around / 2.0 - 1.0, 80.0, 5.0);
+        let corner = Vec2::new(eye.x, eye.z) - REACH as f32 * SPACING;
+        assert_eq!(corner_from(corner, eye), corner);
+        let across = eye + Vec3::X * (2.0 - around);
+        assert_eq!(corner_from(corner, across), corner - Vec2::X * around);
     }
 }
