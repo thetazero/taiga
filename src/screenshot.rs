@@ -1059,7 +1059,7 @@ pub fn take_world(file: &str, seed: u32, hour: f64) {
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 
-fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
+pub fn write(file: &str, (width, height): (u32, u32), pixels: &[u8]) {
     let file = std::fs::File::create(file).expect("couldn't create the file");
     let mut encoder = png::Encoder::new(file, width, height);
     encoder.set_color(png::ColorType::Rgba);

@@ -10,6 +10,7 @@ mod clicks;
 mod cold;
 mod cover;
 mod crates;
+mod donut;
 mod drops;
 mod ecology;
 mod falling;
@@ -125,13 +126,19 @@ fn main() {
         }
         return;
     }
+    if args[0] == "donut"
+        && let Some(options) = donut::Options::parse(&args[1..])
+    {
+        donut::run(&options);
+        return;
+    }
     if scout::run(&args) {
         return;
     }
     match screenshot::Options::parse(&args) {
         Some(mut options) => screenshot::take(&mut options),
         None => {
-            eprintln!("{USAGE}\n       {}\n       {}", scout::USAGE, house::USAGE);
+            eprintln!("{USAGE}\n       {}\n       {}\n       {}", donut::USAGE, scout::USAGE, house::USAGE);
             std::process::exit(2);
         }
     }
