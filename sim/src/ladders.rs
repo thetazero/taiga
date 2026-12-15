@@ -5,8 +5,9 @@ use crate::chunk::HEIGHT;
 use crate::food::Batch;
 use crate::hands::REACH;
 use crate::player::Player;
-use crate::{Block, Input, Item, Sim, Sound, Target, World};
+use crate::{Block, Input, Item, Point, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// How fast they're climbed, up or down, in blocks a second.
 const CLIMBS: f32 = 2.5;
@@ -14,6 +15,33 @@ const CLIMBS: f32 = 2.5;
 const INTO_WALL: f32 = 0.3;
 /// How far above their feet what they hold on to can be, in blocks: so they get on from the water, or a bit below its end.
 const HOLDS_AT: f32 = 0.4;
+
+/// How many seconds it takes to get hold of one, or to let go.
+const GRABS: f32 = 0.15;
+/// How far over their feet it matters where a ladder ends, in blocks: nobody reaches further.
+const REACHES: i32 = 3;
+
+/// How someone holds on to a ladder, for drawing them.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Hold {
+    /// In the middle of the ladder, right at its wall, as high as it goes. If that's out of reach, it's lower.
+    pub top: Point,
+    /// Where the wall is.
+    pub on: IVec3,
+    /// How far they got hold of it, 0 to 1.
+    pub firm: f32,
+}
+
+impl Hold {
+    /// What becomes of it in a tick, when they're `at` this ladder, which is on a wall that's that way, or at none.
+    fn next(before: Option<Self>, at: Option<(Point, IVec3)>) -> Option<Self> {
+        let (firm, step) = (before.map_or(0.0, |hold| hold.firm), TICK / GRABS);
+        match at {
+            Some((top, on)) => Some(Self { top, on, firm: (firm + step).min(1.0) }),
+            None => before.map(|hold| Self { firm: firm - step, ..hold }).filter(|hold| hold.firm > 0.0),
+        }
+    }
+}
 
 /// How fast someone on a ladder wants to go up, who walks this much of the way into the wall it's on.
 pub(crate) fn climbs(into_wall: f32, input: &Input) -> f32 {
@@ -62,9 +90,33 @@ impl World {
 
 impl Player {
     /// Where the wall is of the ladder that they're on, if they are.
-    pub fn ladder(&self, world: &World) -> Option<IVec3> {
-        let at = |up: f32| world.at((self.pos + Vec3::Y * up).floor().as_ivec3())?.ladder();
+    pub(crate) fn ladder(&self, world: &World) -> Option<IVec3> {
+        self.ladder_at(world).map(|(_, on)| on)
+    }
+
+    /// And where a part of it is that's in reach.
+    fn ladder_at(&self, world: &World) -> Option<(IVec3, IVec3)> {
+        let at = |up: f32| {
+            let p = (self.pos + Vec3::Y * up).floor().as_ivec3();
+            Some((p, world.at(p)?.ladder()?))
+        };
         at(0.0).or_else(|| at(HOLDS_AT))
+    }
+
+    /// Whether they hang on a ladder, rather than only standing or walking at the foot of one.
+    pub(crate) fn hangs(&self, world: &World) -> bool {
+        !self.on_ground && !self.in_water(world) && self.ladder(world).is_some()
+    }
+
+    /// Get hold of the ladder that they hang on, or let go.
+    pub(crate) fn hold_on(&mut self, world: &World) {
+        let at = self.ladder_at(world).filter(|_| self.hangs(world)).map(|(p, on)| {
+            let goes_on = |up: &i32| world.at(p + IVec3::Y * *up).and_then(Block::ladder) == Some(on);
+            let parts = (0..=REACHES).take_while(goes_on).count();
+            let top = p.as_vec3() + Vec3::new(0.5, parts as f32, 0.5) + on.as_vec3() * 0.5;
+            (top.into(), on)
+        });
+        self.hold = Hold::next(self.hold, at);
     }
 }
 
@@ -125,6 +177,19 @@ mod tests {
         assert_eq!([1.0, 0.0, -1.0].map(|into| climbs(into, &idle)), [CLIMBS, -CLIMBS, -CLIMBS]);
         assert_eq!([1.0, 0.0, -1.0].map(|into| climbs(into, &crouch)), [CLIMBS, 0.0, 0.0]);
         assert_eq!(climbs(0.0, &jump), CLIMBS);
+    }
+
+    #[test]
+    fn gets_hold_of_one_and_lets_go() {
+        let at = Some((Point::ZERO, IVec3::X));
+        let after = |from, at| (0..(GRABS / TICK).ceil() as u32 + 1).fold(from, |hold, _| Hold::next(hold, at));
+        let begun = Hold::next(None, at).unwrap();
+        assert!(begun.firm > 0.0 && begun.firm < 1.0);
+        let held = after(None, at);
+        assert_eq!(held.unwrap().firm, 1.0);
+        let gone = Hold::next(held, None).unwrap();
+        assert!(gone.firm < 1.0 && gone.on == IVec3::X);
+        assert_eq!((after(held, None), Hold::next(None, None)), (None, None));
     }
 
     #[test]

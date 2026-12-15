@@ -1,5 +1,6 @@
 use crate::body::{Body, GAP, STEP};
 use crate::chunk;
+use crate::ladders::Hold;
 use crate::{Block, Point, TICK, World, ladders, load};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,8 @@ pub struct Player {
     pub(crate) rise: f32,
     /// How far down they are in a crouch, 0 to 1.
     pub crouched: f32,
+    /// The ladder that they hold on to, or just let go of.
+    pub hold: Option<Hold>,
     /// Whether they sit in a boat, which moves them.
     pub seated: bool,
     /// Whether they stand in a boat, or jumped up from it.
@@ -105,6 +108,7 @@ impl Player {
             fell: 0.0,
             rise: 0.0,
             crouched: 0.0,
+            hold: None,
             seated: false,
             aboard: false,
             body: None,
@@ -158,6 +162,7 @@ impl Player {
             None => self.body = Some(self.pos),
         }
         (self.velocity, self.fell, self.rise, self.crouched) = (Vec3::ZERO, 0.0, 0.0, 0.0);
+        self.hold = None;
     }
 
     /// Wherever they look, through anything.
@@ -229,14 +234,14 @@ impl Player {
             self.crouched += (f32::from(u8::from(crouches)) - self.crouched).clamp(-step, step);
         }
         if self.seated {
+            self.hold = None;
             return;
         }
         self.rise *= (-14.0 * TICK).exp();
         self.climb_out(world);
         let swimming = self.in_water(world);
         let ladder = self.ladder(world).filter(|_| !swimming);
-        // Not those who only stand or walk at the foot of one.
-        let hangs = ladder.is_some() && !self.on_ground;
+        let hangs = self.hangs(world);
 
         let (sin, cos) = self.yaw.sin_cos();
         let walk = input.walk.clamp_length_max(1.0);
@@ -319,6 +324,7 @@ impl Player {
                 self.velocity[axis] = 0.0;
             }
         }
+        self.hold_on(world);
     }
 
     /// How far up a swimmer whose head is out of the water has to get to go in a direction, if
