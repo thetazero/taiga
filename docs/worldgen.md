@@ -19,6 +19,7 @@ Everything follows from the seed and the place. Land is made when someone first 
 - **Mountains** come in ranges, with cliffs, ledges, towers of rock, and clefts with bridges over them. It's colder higher up, so trees stop, then meadows, then it's bare rock.
 - **Bogs** are in flat lowland near lakes, where water doesn't drain away.
 - **Caves** are in steep, rocky hillsides.
+- **Boulders** lie alone on dry, rather flat ground, where ice left them. Most are small, and a few are as big as a house. Some regions have more than others.
 
 ## Soil, and what grows
 
