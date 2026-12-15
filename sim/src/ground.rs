@@ -15,6 +15,7 @@ use crate::heat::{
 };
 use crate::ice::{TOUCHING, Water};
 use crate::places::PlaceSet;
+use crate::rivers::HOT;
 use crate::snow::{MAX_COVER, Past, rate, settled};
 use crate::{Block, DAY, Sim, Weather, World, sun};
 use glam::{IVec2, IVec3, Vec3};
@@ -232,6 +233,16 @@ impl World {
         waters.and_then(|w| w.get(index(p.x, p.z))).copied().unwrap_or_default()
     }
 
+    /// How much warmer water is than other water there, because it came from a hot spring.
+    pub(crate) fn warm_at(&self, p: IVec3) -> f32 {
+        self.flow.warm(p).unwrap_or_else(|| self.water_in(p).warm)
+    }
+
+    /// The same, also where nothing is known of it yet.
+    fn usually_warm(&self, p: IVec3) -> f32 {
+        self.flow.warm(p).unwrap_or_else(|| self.warm_beyond(IVec2::new(p.x, p.z)))
+    }
+
     /// How warm it is in a place that nothing heats. `Heat::temperature` is the same for any place.
     pub(crate) fn unheated(&self, weather: &Weather, p: IVec3) -> f32 {
         self.unheated_by(|| weather.outdoors(p.as_vec3()), p)
@@ -243,13 +254,15 @@ impl World {
             Some(block) if block.is_water() => {
                 let water = self.water_in(p);
                 let is_top = !self.at(p + IVec3::Y).is_some_and(Block::is_wet);
-                if is_top { water.top } else { water.bottom }
+                self.warm_at(p) + if is_top { water.top } else { water.bottom }
             }
             Some(block) if block.is_ice() => {
                 // In the middle of it, with water of 0 degrees below.
                 let ice = self.water_in(p).ice / ICE_CONDUCTIVITY;
                 outdoors().min(0.0) * 0.5 * ice / (ice + AIR_RESISTANCE + SNOW_RESISTANCE * self.snow_on(p) as f32)
             }
+            // It's as warm as what comes out of it.
+            Some(Block::HotSpring) => HOT,
             Some(block) if !lets_air_by(block) => self.ground_at(p).unwrap_or_else(outdoors),
             _ => self.air_underground(p).unwrap_or_else(outdoors),
         }
@@ -267,7 +280,10 @@ impl World {
         let columns = self.settle_ground(pos, found.water, |p| {
             // What's over water is what counts there.
             if is_wet(p) {
-                return (Column { top: p.y, layers: found.wet }, through(TOUCHING));
+                return (
+                    Column { top: p.y, layers: found.wet.map(|t| t + self.usually_warm(p + IVec3::Y)) },
+                    through(TOUCHING),
+                );
             }
             let colder = altitude_chill(p.y as f32) - altitude_chill(height.y);
             (Column { top: p.y, layers: found.dry.map(|t| t - colder) }, through(under_snow(found.snow)))
@@ -296,7 +312,10 @@ impl World {
                 let (x, z) = (pos.x * SIZE + i / SIZE, pos.z * SIZE + i % SIZE);
                 let top = IVec3::new(x, self.ground(x, z).unwrap_or(0), z);
                 column.move_top(top.y);
-                let wet = self.at(top + IVec3::Y).is_some_and(Block::is_wet).then(|| self.water_in(top).bottom);
+                let wet = self
+                    .at(top + IVec3::Y)
+                    .is_some_and(Block::is_wet)
+                    .then(|| self.water_in(top).bottom + self.warm_at(top + IVec3::Y));
                 (wet, self.snow_on(top) as f32, altitude_chill(top.y as f32) - altitude_chill(height.y))
             })
             .collect();

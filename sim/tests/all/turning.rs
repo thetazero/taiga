@@ -96,3 +96,62 @@ fn a_windmill_is_made_and_put_up_and_turns_in_a_storm() {
     wait(&mut sim, 15.0);
     assert!(speed(&sim, hub) > 0.5, "{}", speed(&sim, hub));
 }
+
+#[test]
+fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
+    let mut sim = made::sim(1, 4);
+    sim.animals.spawning = false;
+    sim.collapses = false;
+    let z = 40;
+    let wheel = IVec3::new(river_x(z), river_level(z) + 1, z);
+    sim.world.prepare(wheel.x, z);
+    let reach = RIVER_HALF + 3;
+    let (mill, bellows) = (wheel + IVec3::X * (reach + 1), wheel - IVec3::X * (reach + 1));
+    let fire = bellows - IVec3::X;
+    for x in -reach - 4..=reach + 4 {
+        for (y, z) in (0..4).flat_map(|y| (-2..=2).map(move |z| (y, z))) {
+            sim.world.set(wheel + IVec3::new(x, y, z), Block::Air);
+        }
+    }
+    for i in -reach..=reach {
+        sim.world.set(wheel + IVec3::X * i, if i == 0 { Block::WaterWheelX } else { Block::AxleX });
+    }
+    for (p, block) in [(mill, Block::Mill), (bellows, Block::Bellows), (fire, Block::LitCampfire)] {
+        sim.world.set(p - IVec3::Y, Block::Planks);
+        sim.world.set(p, block);
+    }
+    sim.fires.insert(fire, 900.0);
+    let stand = mill + IVec3::X * 2;
+    sim.world.set(stand - IVec3::Y, Block::Planks);
+    sim.player = Player::at(stand.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    let to = (mill.as_vec3() + Vec3::new(0.5, 0.3, 0.5) - sim.player.eye(1.0)).normalize();
+    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    let click = |sim: &mut Sim| {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        sim.tick(&Input::default());
+    };
+
+    // It isn't ground by hand, but left there.
+    sim.inventory.add(Item::Grain, 6);
+    assert!(sim.inventory.take_in_hand(Item::Grain));
+    click(&mut sim);
+    assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Flour)), (0, 0));
+    assert_eq!(sim.crates[&mill].pile.count(), 6);
+    wait(&mut sim, 40.0);
+    let turns = speed(&sim, mill - IVec3::X);
+    assert_eq!((sim.crates[&mill].item, sim.blown(fire)), (Item::Flour, 1.0), "at {turns}");
+    click(&mut sim);
+    wait(&mut sim, 1.0);
+    click(&mut sim);
+    assert_eq!((sim.inventory.count(Item::Flour), sim.crates.contains_key(&mill)), (6, false));
+
+    // Then ice stops it.
+    sim.world.set(wheel - IVec3::Y, Block::Ice);
+    sim.inventory.add(Item::Grain, 3);
+    assert!(sim.inventory.take_in_hand(Item::Grain));
+    wait(&mut sim, 5.0);
+    click(&mut sim);
+    assert_eq!((sim.blown(fire), speed(&sim, wheel)), (0.0, 0.0));
+    wait(&mut sim, 2.0);
+    assert_eq!((sim.crates[&mill].item, sim.crates[&mill].ground), (Item::Grain, 0.0));
+}

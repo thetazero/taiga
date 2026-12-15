@@ -199,11 +199,12 @@ impl World {
         if y <= ground || !self.at(p).is_some_and(Block::is_wet) {
             return None;
         }
-        let Water { top, bottom, ice } = match self.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
+        let Water { top, bottom, ice, .. } = match self.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
             true => self.water_in(p),
             false => usual,
         };
-        Some(Wet { y, top, bottom, iced: ice > 0.0 })
+        let warm = self.usually_warm(p);
+        Some(Wet { y, top: top + warm, bottom: bottom + warm, iced: ice > 0.0 })
     }
 
     /// Ground in a chunk that was found from the weather alone gets as warm as what's around it makes it. `find` finds

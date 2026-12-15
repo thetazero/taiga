@@ -9,6 +9,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::places::PlaceSet;
+use crate::rivers::Spring;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
@@ -670,6 +671,17 @@ impl Land {
         let laps = laps(pos.x * SIZE, pos.z * SIZE);
         let moved = |&(p, block): &(IVec3, Block)| (p + IVec3::new(laps.x, 0, laps.y), block);
         self.survey(pos).map_or_else(Vec::new, |s| s.springs.iter().map(moved).collect())
+    }
+
+    /// How much warmer the water in each column of a square usually is than other water, as in `Terrain::warm_in`.
+    pub(crate) fn warm_in(&self, corner: (i32, i32), width: i32) -> Vec<f32> {
+        let (warm, springs) = self.terrain.warm_in(corner, width);
+        // Land from before there were hot springs has others instead.
+        let is_cold = |s: &Spring| {
+            let known = self.springs(ChunkPos::of_block(s.x, s.z));
+            known.iter().any(|(p, block)| (p.x, p.z) == (s.x, s.z) && *block != s.tier.block())
+        };
+        if springs.iter().all(is_cold) { Vec::new() } else { warm }
     }
 
     /// Where a tree had leaves when it was generated, but for those that are more likely another tree's that stands.

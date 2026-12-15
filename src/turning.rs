@@ -1,5 +1,6 @@
-//! Axles, water wheels and windmills, as far around as they've turned.
+//! Axles, water wheels and windmills, and what joins them to what they drive, as far around as they've turned.
 
+use crate::cogs;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures;
@@ -17,12 +18,23 @@ const RIM: f32 = 1.2;
 /// How far sails are turned into the wind, in radians.
 const PITCH: f32 = 0.3;
 /// What's next to each other is a bit more or less thick, so that it doesn't flicker where it overlaps.
-const UNEVEN: f32 = 0.004;
+pub const UNEVEN: f32 = 0.004;
 
 /// `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for shaft in &sim.shafts {
+        for driven in shaft.drives(&sim.world) {
+            let middle = Point::from(driven.at.as_vec3() + 0.5);
+            if middle.distance(eye) < SEEN {
+                // As light as it is over a mill, or beside bellows.
+                let at = driven.at + driven.side;
+                let shade = if sim.world.sees_sky(at) { 1.0 } else { 0.8 };
+                let middle = middle.near(eye);
+                let lit = Lit { shade, level: lights.at(middle + driven.side.as_vec3()) };
+                cogs::build(&mut out, driven, shaft.axis(), shaft.turned(t), lit, middle);
+            }
+        }
         for p in shaft.cells() {
             let middle = Point::from(p.as_vec3() + 0.5);
             // It may just have been broken.

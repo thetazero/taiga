@@ -8,12 +8,16 @@
 //! Springs give a fixed amount, and big lakes take any, without changing. So do rivers where they leave what's near the
 //! player. Where they come in, they bring what the springs farther up give.
 //!
+//! Water from hot springs takes its heat along. It mixes with what's there, and loses it to the air or to the ice on it.
+//!
 //! The rest of the world sees blocks of water, and how full the topmost is. Ice counts as water, so that this flows on
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
+use crate::heat::{AIR_RESISTANCE, WATER_MASS};
+use crate::ice::STIRRED;
 use crate::places::Places;
 use crate::rivers::{Run, Tier};
 use crate::torus::near;
@@ -66,6 +70,8 @@ pub const FULL: f32 = 0.875;
 const USUAL: f32 = 0.5;
 /// From how fast on it's white, and where it's all white, in blocks per second.
 const WHITE: (f32, f32) = (1.1, 2.6);
+/// How much warmer than other water it has to be for that to matter, in degrees.
+const LUKEWARM: f32 = 0.02;
 /// A pool that isn't one.
 const NONE: u32 = u32::MAX;
 
@@ -111,6 +117,8 @@ pub(crate) struct Pool {
     ceiling: i32,
     /// How deep it is. If that's more than there's room for, it's under pressure.
     pub(crate) water: f32,
+    /// How much warmer it is than water that's always been there, as in `Water`.
+    warm: f32,
     links: Vec<u32>,
     /// How many of its cells are seen to have water in them, and how full the topmost is.
     cells: i32,
@@ -140,6 +148,12 @@ impl Pool {
         if self.water > room { floor + room + (self.water - room) * PRESSURE } else { floor + self.water }
     }
 
+    /// Pour in some that's this much warmer than other water.
+    fn pour(&mut self, water: f32, warm: f32) {
+        self.warm = mixed((self.water, self.warm), (water, warm));
+        self.water += water;
+    }
+
     fn has(&self, y: i32) -> bool {
         (self.floor..self.ceiling).contains(&y)
     }
@@ -159,12 +173,28 @@ struct Link {
     flow: f32,
 }
 
-/// Where water comes from.
+/// How warm some water is together with some more, by how much there is of each.
+fn mixed((a, warm_a): (f32, f32), (b, warm_b): (f32, f32)) -> f32 {
+    if a + b > 0.0 { (a * warm_a + b * warm_b) / (a + b) } else { 0.0 }
+}
+
+/// How much of its extra heat water still has after some seconds under the air, or under ice, if it's this deep.
+fn cooled(depth: f32, iced: bool, seconds: f32) -> f32 {
+    let loses = if iced { STIRRED } else { 1.0 / AIR_RESISTANCE };
+    (-loses * seconds / (WATER_MASS * depth.max(SEEN))).exp()
+}
+
+/// The same once it has gone under the air of so many columns, if it's this many blocks of water per second.
+pub(crate) fn kept(columns: f32, flow: f32) -> f32 {
+    (-columns / (flow * AIR_RESISTANCE * WATER_MASS)).exp()
+}
+
+/// Where water comes from, and how much of it.
 enum Source {
-    /// Out of a spring.
-    Spring(IVec3, f32),
-    /// From rivers that come in.
-    River(IVec3, f32),
+    /// Out of a spring, of some kind.
+    Spring(IVec3, Tier),
+    /// From rivers that come in, and how much warmer that is than other water.
+    River(IVec3, f32, f32),
 }
 
 #[derive(Default)]
@@ -213,6 +243,8 @@ pub struct Surface {
     pub velocity: Vec2,
     /// How white it is, 0 to 1.
     pub white: f32,
+    /// How warm it is, in °C.
+    pub temperature: f32,
 }
 
 /// How many blocks of water around the player are seen to flow, along x and z. The shader knows this too.
@@ -224,15 +256,15 @@ pub const STEPS: f32 = 127.0;
 
 impl Surface {
     /// As in `Rows`, as exact as it's drawn.
-    pub(crate) fn row(&self) -> [i32; 6] {
+    pub(crate) fn row(&self) -> [i32; 7] {
         let speed = |v: f32| (v / FASTEST * STEPS).round().clamp(-STEPS, STEPS) as i32;
         let white = (self.white.clamp(0.0, 1.0) * STEPS).round() as i32;
-        [self.x, self.z, self.y, speed(self.velocity.x), speed(self.velocity.y), white]
+        [self.x, self.z, self.y, speed(self.velocity.x), speed(self.velocity.y), white, self.temperature.round() as i32]
     }
 
-    pub(crate) fn of_row([x, z, y, along_x, along_z, white]: [i32; 6]) -> Self {
+    pub(crate) fn of_row([x, z, y, along_x, along_z, white, temperature]: [i32; 7]) -> Self {
         let velocity = Vec2::new(along_x as f32, along_z as f32) * FASTEST / STEPS;
-        Self { x, y, z, velocity, white: white as f32 / STEPS }
+        Self { x, y, z, velocity, white: white as f32 / STEPS, temperature: temperature as f32 }
     }
 }
 
@@ -255,6 +287,12 @@ impl Flow {
 
     pub(crate) fn pool_at(&self, p: IVec3) -> Option<u32> {
         self.pools_in(IVec2::new(p.x, p.z)).iter().copied().find(|&i| self.pools[i as usize].has(p.y))
+    }
+
+    /// How much warmer the water in a cell is than other water, if it's water that moves here.
+    pub(crate) fn warm(&self, p: IVec3) -> Option<f32> {
+        let pool = &self.pools[self.pool_at(p)? as usize];
+        (pool.kind == Kind::Free).then_some(pool.warm)
     }
 
     fn add_pool(&mut self, pool: Pool) -> u32 {
@@ -326,6 +364,7 @@ impl Flow {
                 floor: i32::MAX,
                 ceiling: i32::MAX,
                 water: 0.0,
+                warm: 0.0,
                 links: Vec::new(),
                 cells: 0,
                 fill: 0,
@@ -414,10 +453,13 @@ impl Flow {
             // How far down it falls.
             let falls = pools[from as usize].level() - pools[to as usize].level().max(link.bottom - 1.0);
             let white = ((falls - 0.3) * 1.5).clamp(0.0, 1.0) * (flow * 8.0).min(1.0);
-            for (i, sign) in [(from, -1.0), (to, 1.0)] {
+            let warm = pools[from as usize].warm;
+            for i in [from, to] {
                 let pool = &mut pools[i as usize];
-                if pool.kind == Kind::Free {
-                    pool.water = (pool.water + sign * flow * STEP).max(0.0);
+                if pool.kind == Kind::Free && i == from {
+                    pool.water = (pool.water - flow * STEP).max(0.0);
+                } else if pool.kind == Kind::Free {
+                    pool.pour(flow * STEP, warm);
                 }
                 // What comes in on one side leaves on the other.
                 let axis = if link.along_x { Vec2::X } else { Vec2::Y };
@@ -430,6 +472,12 @@ impl Flow {
             (pool.leaves, pool.gathers) = (0.0, 0.0);
             if pool.kind == Kind::Free && pool.water < SEEN && pool.through < 0.004 {
                 pool.water = (pool.water - SOAKS * STEP).max(0.0);
+            }
+            if pool.warm != 0.0 {
+                pool.warm *= cooled(pool.water, pool.ice.is_some(), STEP);
+                if pool.warm.abs() < LUKEWARM {
+                    pool.warm = 0.0;
+                }
             }
         }
     }
@@ -560,12 +608,16 @@ impl World {
     /// All the water that moves.
     pub fn surfaces(&self) -> impl Iterator<Item = Surface> {
         let pools = self.flow.pools.iter().filter(|p| p.kind == Kind::Free && p.cells > 0);
-        pools.map(|p| Surface {
-            x: p.column.x,
-            y: p.floor + p.cells - 1,
-            z: p.column.y,
-            velocity: p.velocity,
-            white: Flow::white(p),
+        pools.map(|p| {
+            let at = IVec3::new(p.column.x, p.floor + p.cells - 1, p.column.y);
+            Surface {
+                x: at.x,
+                y: at.y,
+                z: at.z,
+                velocity: p.velocity,
+                white: Flow::white(p),
+                temperature: if p.ice == Some(at.y) { 0.0 } else { self.water_in(at).top + p.warm },
+            }
         })
     }
 
@@ -696,7 +748,7 @@ impl World {
         let is_near = |p: Vec2| flow.near.contains(&ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32));
         for (p, block) in flow.near.iter().flat_map(|&pos| self.land.springs(pos)) {
             if let Some(tier) = Tier::ALL.into_iter().find(|t| t.block() == block) {
-                flow.sources.push(Source::Spring(p, tier.gives() as f32 * PART));
+                flow.sources.push(Source::Spring(p, tier));
             }
         }
         let mut runs = Vec::new();
@@ -714,7 +766,8 @@ impl World {
                 (false, true) if flows > 0.0 => {
                     let to = run.to.floor().as_ivec2();
                     let at = IVec3::new(to.x, self.land.level(to.x, to.y), to.y);
-                    flow.sources.push(Source::River(at, flows * PART));
+                    let from = run.from.floor().as_ivec2();
+                    flow.sources.push(Source::River(at, flows * PART, self.warm_beyond(from)));
                     flow.crossings.push((run.from.into(), true));
                 }
                 (true, false) => flow.crossings.push((run.to.into(), false)),
@@ -724,7 +777,7 @@ impl World {
         for (from, to, flows) in self.courses.crossings(is_near) {
             let middle = |p: IVec3| Vec2::new(p.x as f32 + 0.5, p.z as f32 + 0.5);
             if is_near(middle(to)) {
-                flow.sources.push(Source::River(to, flows * PART));
+                flow.sources.push(Source::River(to, flows * PART, self.warm_beyond(IVec2::new(from.x, from.z))));
                 flow.crossings.push((middle(from).into(), true));
             } else {
                 flow.crossings.push((middle(to).into(), false));
@@ -732,29 +785,41 @@ impl World {
         }
         // In the same order each time.
         flow.sources.sort_by_key(|s| match s {
-            Source::Spring(p, _) | Source::River(p, _) => (p.x, p.z),
+            Source::Spring(p, _) | Source::River(p, ..) => (p.x, p.z),
         });
+    }
+
+    /// How much warmer the water in a column is than other water, if it isn't moved here, or only will be.
+    pub(crate) fn warm_beyond(&self, column: IVec2) -> f32 {
+        let pos = chunk_of(column);
+        if self.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
+            return self.water_in(IVec3::new(column.x, 0, column.y)).warm;
+        }
+        self.land.warm_in(column.into(), 1).first().copied().unwrap_or(0.0)
     }
 
     fn spring(&mut self, flow: &mut Flow) {
         for source in std::mem::take(&mut flow.sources) {
-            let (to, gives) = match source {
+            let (to, gives, warm) = match source {
                 // Out of its sides, or else its top.
-                Source::Spring(p, gives) if self.at(p).is_some_and(Block::is_spring) => {
+                Source::Spring(p, tier) if self.at(p).is_some_and(Block::is_spring) => {
                     let sides = SIDES.map(|s| p + IVec3::new(s.x, 0, s.y));
                     let mut to: Vec<_> = sides.iter().filter_map(|&side| self.pool_for(flow, side)).collect();
                     if to.is_empty() {
                         to.extend(self.pool_for(flow, p + IVec3::Y));
                     }
-                    (to, gives)
+                    // Other water there may be warm itself, in summer.
+                    let others = self.water_in(p + IVec3::X).top;
+                    let warm = tier.heated_to().map_or(0.0, |t| (t - others).max(0.0));
+                    (to, tier.gives() as f32 * PART, warm)
                 }
-                Source::Spring(..) => (Vec::new(), 0.0),
-                Source::River(p, gives) => (self.pool_for(flow, p).into_iter().collect(), gives),
+                Source::Spring(..) => (Vec::new(), 0.0, 0.0),
+                Source::River(p, gives, warm) => (self.pool_for(flow, p).into_iter().collect(), gives, warm),
             };
             for &i in &to {
                 let pool = &mut flow.pools[i as usize];
                 if pool.kind == Kind::Free && pool.water < pool.room() {
-                    pool.water += gives * STEP / to.len() as f32;
+                    pool.pour(gives * STEP / to.len() as f32, warm);
                 }
             }
             flow.sources.push(source);
@@ -849,6 +914,7 @@ impl World {
                 floor,
                 ceiling: y,
                 water,
+                warm: if kind == Kind::Lake { 0.0 } else { self.warm_beyond(column) },
                 links: Vec::new(),
                 cells,
                 fill: (fill * 16.0) as u8,
@@ -889,8 +955,9 @@ impl World {
                 return;
             }
         }
-        let was: Vec<_> = flow
-            .remove(column)
+        let before = flow.remove(column);
+        let warm = before.iter().map(|p| (p.water, p.warm)).reduce(|a, b| (a.0 + b.0, mixed(a, b)));
+        let was: Vec<_> = before
             .iter()
             .filter(|pool| pool.kind == Kind::Free)
             .map(|pool| (pool.floor as f32, pool.level().min(pool.ceiling as f32)))
@@ -904,6 +971,7 @@ impl World {
             if pool.kind != Kind::Free {
                 continue;
             }
+            pool.warm = warm.map_or(pool.warm, |w| w.1);
             // What was held up by what's gone comes down.
             let wet = |y: &i32| self.at(IVec3::new(p.x, *y, p.z)).is_some_and(Block::is_wet);
             let is_ice = |y: i32| self.at(IVec3::new(p.x, y, p.z)).is_some_and(Block::is_frozen);
@@ -1017,6 +1085,17 @@ mod tests {
     use super::*;
     use crate::made;
     use crate::torus::AROUND;
+
+    #[test]
+    fn warm_water_mixes_and_cools_slower_the_more_there_is() {
+        assert_eq!(mixed((3.0, 0.0), (1.0, 40.0)), 10.0);
+        assert_eq!(mixed((0.0, 5.0), (1.0, 40.0)), 40.0);
+        assert!(cooled(2.0, false, 60.0) > cooled(1.0, false, 60.0));
+        assert!(cooled(1.0, true, 60.0) < cooled(1.0, false, 60.0), "it melts the ice on it");
+        // A block deep, it's under the air for a second where a block of it goes by each second.
+        assert!((kept(100.0, 1.0) - cooled(1.0, false, 100.0)).abs() < 1e-4);
+        assert!(kept(100.0, 4.0) > kept(100.0, 1.0));
+    }
 
     #[test]
     fn fills_are_next_to_the_chunk_they_are_asked_for() {

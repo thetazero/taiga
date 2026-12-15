@@ -1,4 +1,4 @@
-//! What's in crates and casts, and on racks. In crates, it lies in a heap.
+//! What's in crates, casts and mills, and on racks. In crates, it lies in a heap.
 
 use crate::light::Lights;
 use crate::mesh::{FACES, Lit, Vertex, add_box};
@@ -6,7 +6,7 @@ use crate::models::Model;
 use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
-use taiga_sim::food::{CRATE_HOLDS, RACK_HOLDS, Stored};
+use taiga_sim::food::{CRATE_HOLDS, MILL_HOLDS, RACK_HOLDS, Stored};
 use taiga_sim::noise::hash01;
 use taiga_sim::shape::{BAR, HOLLOW, HOLLOW_HALF, HOLLOWS, is_rack_along_x};
 use taiga_sim::{Block, Cure, Item, Point, Sim};
@@ -21,6 +21,8 @@ const INSIDE: f32 = 0.78;
 const HANGING: u32 = 4;
 const HUNG_SIZE: f32 = 0.5;
 const HUNG_AT: f32 = 0.52;
+/// How many pieces lie on a full mill.
+const STREWN: u32 = 20;
 
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
     let mut out = Vec::new();
@@ -34,6 +36,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
             fill_cast(&mut out, stored, p, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
         } else if sim.world.at(p) == Some(Block::Pot) {
             // Its lid is on.
+        } else if sim.world.at(p) == Some(Block::Mill) {
+            strew(&mut out, stored, p, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.
             let lit = Lit { shade, level: lights.at(above.as_vec3() + 0.5) };
@@ -54,9 +58,9 @@ fn seen_in_crate(stored: &Stored, most: u32) -> u32 {
 }
 
 /// What each of the things that are seen is. Any that's bad shows, and how far along drying or smoking it is.
-fn kinds(stored: &Stored, seen: u32) -> Vec<Item> {
+fn kinds(stored: &Stored, seen: u32, becoming: Option<(Item, f32)>) -> Vec<Item> {
     let (count, rotten) = (stored.pile.count(), stored.pile.rotten());
-    let item = |i: u32| match stored.becoming() {
+    let item = |i: u32| match becoming {
         _ if i * count < rotten * seen => stored.item.gone_bad(),
         Some((preserved, along)) if (i as f32 + 0.5) < along * seen as f32 => preserved,
         _ => stored.item,
@@ -66,8 +70,8 @@ fn kinds(stored: &Stored, seen: u32) -> Vec<Item> {
 
 fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Lit) {
     let along = if along_x { Vec3::X } else { Vec3::Z };
-    for (i, item) in (0u32..).zip(kinds(stored, seen(stored, stored.pile.count() as f32 / RACK_HOLDS as f32, HANGING)))
-    {
+    let shown = seen(stored, stored.pile.count() as f32 / RACK_HOLDS as f32, HANGING);
+    for (i, item) in (0u32..).zip(kinds(stored, shown, stored.becoming())) {
         let random = |seed| hash01(seed + i, p.x * 31 + p.y, p.z) - 0.5;
         // From the middle out.
         let place = [1.0, 2.0, 0.0, 3.0][i as usize] - 1.5;
@@ -78,6 +82,25 @@ fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Li
         Model::of(item).paint(out, lit, |v| at_height + turn * v * HUNG_SIZE);
         let (half, top) = (Vec3::new(0.012, 0.0, 0.012), Vec3::Y * BAR);
         add_box(out, Vec3::Y * HUNG_AT - half, top + half, textures::STRAW, lit, |v| at + v);
+    }
+}
+
+/// Grain on the lower stone of a mill, around the upper one, and the flour it becomes.
+fn strew(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
+    let shown = seen(stored, stored.pile.count() as f32 / MILL_HOLDS as f32, STREWN);
+    for (i, item) in (0u32..).zip(kinds(stored, shown, stored.grinding())) {
+        let random = |seed| hash01(seed + i, p.x * 31 + p.y, p.z) - 0.5;
+        // On each side in turn.
+        let side = Mat3::from_rotation_y((i % 4) as f32 * FRAC_PI_2);
+        let at = side * Vec3::new(((i / 4) as f32 - 2.0) * 0.1 + random(0x40) * 0.03, 0.22, 0.39 + random(0x50) * 0.04);
+        let turn = side * Mat3::from_rotation_y(random(0x60) * TAU);
+        let (patch, half) = match item {
+            Item::Flour => ([1, 6, 6, 1], Vec3::new(0.05, 0.018, 0.035)),
+            _ => ([2, 2, 2, 1], Vec3::new(0.04, 0.014, 0.02)),
+        };
+        let middle = p.as_vec3() + Vec3::new(0.5, half.y, 0.5) + at;
+        // None is just as high as the next, so that they don't flicker where they overlap.
+        add_piece(out, item, patch, half, lit, |v| middle + Vec3::Y * (i / 4) as f32 * 0.002 + turn * v);
     }
 }
 
@@ -222,7 +245,7 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit, place: i
             let pitch = INSIDE / row as f32;
             // How high it's heaped at each place.
             let columns = heap(row, high, seen_in_crate(stored, row * row * high), |i| random(0x1000, i));
-            let kinds = kinds(stored, columns.len() as u32);
+            let kinds = kinds(stored, columns.len() as u32, stored.becoming());
             for (n, (&(i, layers), item)) in columns.iter().zip(kinds).enumerate() {
                 // Never just as high as one next to it, or they'd flicker where they overlap.
                 let apart = 0.0015 * (i % row % 3 + i / row % 3 * 3) as f32;
@@ -242,7 +265,7 @@ pub fn fill(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit, place: i
             // The first few are all seen.
             let shown = seen_in_crate(stored, each * high).max(stored.pile.count().min(each.max(3)));
             // Those on top of each other are alike, so that as many are bad as look it.
-            let kinds = kinds(stored, shown.min(each));
+            let kinds = kinds(stored, shown.min(each), stored.becoming());
             for i in 0..shown {
                 let item = kinds[(i % each) as usize];
                 let model = Model::of(item);

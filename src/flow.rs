@@ -1,5 +1,6 @@
 //! How water flows, for the shader, and the flow view.
 
+use crate::smoke;
 use std::time::{Duration, Instant};
 use taiga_sim::Sim;
 use taiga_sim::news::{Answer, Question};
@@ -16,6 +17,8 @@ pub struct Flow {
     /// Whether the flow view is on.
     pub on: bool,
     updated: Option<Instant>,
+    /// The water that may steam, if it's cold enough.
+    pub warm: Vec<Surface>,
     /// What the water that was looked at does.
     looked_at: Option<Flowing>,
 }
@@ -41,7 +44,10 @@ impl Flow {
     /// Returns what to draw, if that's what it's about.
     pub fn learn(&mut self, answer: &Answer) -> Option<Vec<[u8; 4]>> {
         match answer {
-            Answer::Surfaces(surfaces) => return Some(columns(surfaces)),
+            Answer::Surfaces(surfaces) => {
+                self.warm = surfaces.iter().filter(|s| smoke::may_steam(s.temperature)).copied().collect();
+                return Some(columns(surfaces));
+            }
             Answer::Flowing(flowing) => self.looked_at = *flowing,
             _ => {}
         }

@@ -182,6 +182,7 @@ impl Screen {
         let camera = Camera::of_player(
             sim,
             self.renderer.lights(),
+            &self.renderer.flow,
             self.renderer.here(),
             self.renderer.settings.field_of_view(),
             client.between(),
