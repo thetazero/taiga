@@ -1,5 +1,6 @@
-//! Iron in the ground: only in the far north, in thicker veins than copper's. As with copper, some regions there have more
-//! of it and some less, and that decides both how much ore is in the rock and how often nuggets lie on top.
+//! Iron in the ground: only in the far north, besides craters (see `craters`), in thicker veins than copper's. As with
+//! copper, some regions there have more of it and some less, and that decides both how much ore is in the rock and how
+//! often nuggets lie on top.
 
 use crate::generate::lift;
 use crate::noise::{fractal_over, smoothstep};
