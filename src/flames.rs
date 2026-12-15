@@ -32,7 +32,7 @@ const CANDLE_SIZE: f32 = 0.35;
 fn size(kind: TorchKind) -> f32 {
     match kind {
         TorchKind::Torch => 1.0,
-        TorchKind::Candle => CANDLE_SIZE,
+        TorchKind::Candle | TorchKind::Tallow => CANDLE_SIZE,
     }
 }
 

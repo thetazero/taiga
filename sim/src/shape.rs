@@ -371,7 +371,7 @@ const TORCH: [(Vec3, Vec3); 2] = [
     (Vec3::new(-0.045, 0.0, -0.045), Vec3::new(0.045, 0.4, 0.045)),
     (Vec3::new(-0.075, 0.36, -0.075), Vec3::new(0.075, 0.6, 0.075)),
 ];
-/// Of a candle: its wax, and the wick.
+/// Of a candle: its wax or tallow, and the wick.
 const CANDLE: [(Vec3, Vec3); 2] = [
     (Vec3::new(-0.05, 0.0, -0.05), Vec3::new(0.05, 0.3, 0.05)),
     (Vec3::new(-0.01, 0.3, -0.01), Vec3::new(0.01, 0.34, 0.01)),
@@ -381,7 +381,7 @@ impl TorchKind {
     pub fn parts(self) -> [(Vec3, Vec3); 2] {
         match self {
             TorchKind::Torch => TORCH,
-            TorchKind::Candle => CANDLE,
+            TorchKind::Candle | TorchKind::Tallow => CANDLE,
         }
     }
 

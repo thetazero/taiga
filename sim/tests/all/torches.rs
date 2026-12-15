@@ -4,6 +4,7 @@ use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::{Species, TREE_CELL};
 use taiga_sim::places::same;
+use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{
     Animal, Block, CANDLE, DAY, Input, Item, LIT_TORCH, OFF_HAND, Player, Point, RECIPES, Sim, TICK_RATE, TORCH,
     Weather,
@@ -374,4 +375,27 @@ fn candles_burn_for_long_where_they_stand() {
     sim.torches.get_mut(&front).unwrap().left = 1.0;
     wait(&mut sim, 2.0);
     assert_eq!(sim.world.at(front), Some(Block::Air));
+}
+
+#[test]
+fn tallow_candles_fill_a_closed_room_with_smoke() {
+    for (first, kind, smokes) in [(Item::Wax, TorchKind::Candle, false), (Item::Fat, TorchKind::Tallow, true)] {
+        for held in [false, true] {
+            let (mut sim, feet) = in_room();
+            sim.inventory.add(first, 1);
+            sim.inventory.add(Item::Linen, 1);
+            assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == kind.item(false)).unwrap()));
+            if held {
+                sim.inventory.add(kind.item(true), 1);
+                sim.inventory.take_in_hand(kind.item(true));
+            } else {
+                sim.world.set(feet + IVec3::X, if smokes { Block::LitTallowCandle } else { Block::LitCandle });
+                sim.torches.insert(feet + IVec3::X, Placed { kind, left: 100.0, lit: true });
+            }
+            wait(&mut sim, 5.0);
+            let smoke = |y: i32| sim.heat.smoke_at(feet + IVec3::Y * y);
+            assert_eq!(smoke(2) > 0.0, smokes, "{kind:?}, held: {held}");
+            assert_eq!(smoke(1), 0.0, "it gathers under the ceiling");
+        }
+    }
 }

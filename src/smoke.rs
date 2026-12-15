@@ -1,20 +1,36 @@
-//! Smoke: what rises from fires and engines, and what fills rooms that it can't get out of. And steam, over water that's
-//! much warmer than the air.
+//! Smoke: what rises from fires, engines and tallow candles, and what fills rooms that it can't get out of. And steam, over
+//! water that's much warmer than the air.
 
-use crate::engines;
 use crate::light::Lights;
 use crate::mesh::Vertex;
+use crate::{engines, friends, hand};
 use glam::{IVec3, Vec3};
 use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
+use taiga_sim::shape::torch_pose;
 use taiga_sim::water::Surface;
 use taiga_sim::{Block, FADES, Point, Sim, TICK};
 
-/// Seconds between puffs from a fire, and how fast they go, in blocks per second.
+/// Seconds between puffs.
 const EVERY: f64 = 0.12;
-const SPEED: f32 = 1.3;
-/// How far they go before they're seen, which is above the flames, in blocks.
-const UNSEEN: f32 = 0.6;
+
+/// What rises from something.
+struct Plume {
+    /// How fast it goes, in blocks per second.
+    speed: f32,
+    /// How big the puffs are and how far apart, next to a fire's.
+    size: f32,
+    /// How far they go before they're seen, which is above the flames, in blocks.
+    unseen: f32,
+}
+
+const FIRE: Plume = Plume { speed: 1.3, size: 1.0, unseen: 0.6 };
+const CANDLE: Plume = Plume { speed: 0.4, size: 0.25, unseen: 0.06 };
+/// They're drawn smaller in a hand.
+const HELD_CANDLE: Plume = Plume { speed: 0.25, size: 0.13, unseen: 0.04 };
+/// How far a candle's goes before it's gone, in blocks, and how far off it's drawn.
+const CANDLE_RISE: usize = 2;
+const CANDLE_SEEN: f32 = 48.0;
 /// How far they go outdoors before they're gone, in blocks.
 const RISE: i32 = 12;
 /// How many cells outdoors are searched for a way up.
@@ -87,20 +103,39 @@ fn wind_at(sim: &Sim, at: Point) -> Vec3 {
     Vec3::new(here.way.x, 0.0, here.way.y) * (0.25 + here.wind)
 }
 
-/// Where the smoke is, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, t: f32) -> Vec<Vertex> {
+/// Where the smoke is, `t` (0 to 1) of the way from the last tick to this one. `wider` is as in `hand::in_world`.
+pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
     let mut puffs = Vec::new();
     for &fire in sim.fires.keys() {
         if eye.distance(fire.as_vec3()) < SEEN && sim.world.at(fire).is_some_and(Block::has_flames) {
-            rise(&path(sim, fire), fire, time, sim.flames(fire), &mut puffs);
+            rise(&FIRE, &path(sim, fire), fire, time, sim.flames(fire), &mut puffs);
         }
     }
     for (&at, engine) in sim.engines.iter().filter(|(_, engine)| engine.burns()) {
         let Some(size) = sim.world.at(at).and_then(Block::engine) else { continue };
         if eye.distance(at.as_vec3()) < SEEN {
             let from = engines::smokes_from(&sim.world, at, size, engine.way);
-            rise(&path(sim, from), from, time, (engine.fuel / FADES).min(1.0), &mut puffs);
+            rise(&FIRE, &path(sim, from), from, time, (engine.fuel / FADES).min(1.0), &mut puffs);
+        }
+    }
+    for (&at, placed) in sim.torches.iter().filter(|(_, placed)| placed.lit && placed.kind.smoke() > 0.0) {
+        let Some(torch) = sim.world.at(at).and_then(Block::torch) else { continue };
+        if eye.distance(at.as_vec3()) < CANDLE_SEEN {
+            let (foot, turn) = torch_pose(torch);
+            let mut way = path(sim, at);
+            way.truncate(CANDLE_RISE + 1);
+            way[0] = at.as_vec3() + foot + turn * Vec3::Y * torch.kind.tip();
+            rise(&CANDLE, &way, at, time, placed.flame(), &mut puffs);
+        }
+    }
+    let others = friends::torch_tips(sim, t).map(|(tip, kind, high)| (tip.raw(), kind, high));
+    let own = hand::torch_tips(sim, t)
+        .into_iter()
+        .map(|(tip, kind)| (hand::in_world(sim, eye, tip, wider, t), kind, sim.inventory.flame(kind)));
+    for (tip, _, high) in others.chain(own).filter(|(_, kind, _)| kind.smoke() > 0.0) {
+        if eye.distance(tip) < CANDLE_SEEN {
+            rise(&HELD_CANDLE, &above(sim, tip), IVec3::ZERO, time, high, &mut puffs);
         }
     }
     let weather = sim.weather();
@@ -171,13 +206,22 @@ fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     way.iter().enumerate().map(|(i, &p)| middle(p) + wind * i.saturating_sub(calm) as f32).collect()
 }
 
+/// Straight up from a candle that's held, until something's in the way.
+fn above(sim: &Sim, tip: Vec3) -> Vec<Vec3> {
+    let cell = tip.floor().as_ivec3();
+    let is_free = |y: &i32| sim.world.at(cell + IVec3::Y * *y).is_some_and(lets_air_by);
+    let free = (1..=CANDLE_RISE as i32).take_while(is_free).count() as f32;
+    let top = (cell.y as f32 + free + 0.9).min(tip.y + CANDLE_RISE as f32).max(tip.y);
+    vec![tip, tip.with_y(top)]
+}
+
 /// The puffs along a path, which are as thick as `thick`, 0 to 1.
-fn rise(path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs: &mut Vec<Puff>) {
+fn rise(plume: &Plume, path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs: &mut Vec<Puff>) {
     let length: f32 = path.windows(2).map(|p| p[0].distance(p[1])).sum();
     let newest = (time / EVERY).floor();
     for i in 0.. {
         let born = newest - f64::from(i);
-        let went = (time - born * EVERY) as f32 * SPEED;
+        let went = (time - born * EVERY) as f32 * plume.speed;
         if went >= length {
             break;
         }
@@ -191,11 +235,11 @@ fn rise(path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs: &mut Vec<Puff>
             left -= step;
         }
         let random = |n: u32| hash01(n, born as i64 as i32, fire.x * 31 + fire.z) - 0.5;
-        let size = 0.17 + 0.05 * went;
-        let spread = (0.25 + 0.06 * went).min(0.8);
+        let size = (0.17 + 0.05 * went) * plume.size;
+        let spread = (0.25 + 0.06 * went).min(0.8) * plume.size;
         pos += Vec3::new(random(0), random(1), random(2)) * spread;
         let fade = ((length - went) / FADE.min(length / 2.0)).min(1.0);
-        let alpha = 0.9 * thick * ((went - UNSEEN) * 2.0).clamp(0.0, 1.0) * fade;
+        let alpha = 0.9 * thick * ((went - plume.unseen) * 2.0 / plume.size).clamp(0.0, 1.0) * fade;
         puffs.push(Puff { pos, size, alpha, steam: false });
     }
 }

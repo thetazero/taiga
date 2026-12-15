@@ -493,6 +493,8 @@ pub const TORCH: Item = Item::Block(Block::Torch);
 pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
 pub const CANDLE: Item = Item::Block(Block::Candle);
 pub const LIT_CANDLE: Item = Item::Block(Block::LitCandle);
+pub const TALLOW_CANDLE: Item = Item::Block(Block::TallowCandle);
+pub const LIT_TALLOW_CANDLE: Item = Item::Block(Block::LitTallowCandle);
 
 /// Slots that stay as they are until the player moves things. A slot takes any number of an item,
 /// except for tools, clothes and armor, which have one each. None are ever zero.
@@ -1444,6 +1446,7 @@ const SIMPLE: &[Recipe] = &[
     },
     Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(One(Item::BirchBark), 1), (One(Item::Stick), 1)] },
     Recipe { group: Group::Tools, makes: (CANDLE, 6), needs: &[(One(Item::Wax), 1), (One(Item::Linen), 1)] },
+    Recipe { group: Group::Tools, makes: (TALLOW_CANDLE, 6), needs: &[(One(Item::Fat), 1), (One(Item::Linen), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rock), 1)] },
     Recipe {
         group: Group::Tools,
