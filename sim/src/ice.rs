@@ -32,10 +32,10 @@ const MELTING: f32 = 80.0 * WATER_MASS;
 /// Besides, a year only has 24 days, so it'd still be there in autumn otherwise.
 const THAW: f32 = 10.0;
 /// The temperature at which water is the heaviest.
-const HEAVIEST: f32 = 4.0;
+pub(crate) const HEAVIEST: f32 = 4.0;
 /// The heat that passes between the top of water and what's below per degree of difference, if what's on top is lighter:
 /// wind stirs it, unless there's ice.
-const STIRRED: f32 = 1.0;
+pub(crate) const STIRRED: f32 = 1.0;
 const UNDER_ICE: f32 = 0.05;
 /// Seconds between turns of ice that isn't on water to melt, and after how many it's only known what the weather was.
 const MELT_EVERY: f64 = 1.0;
@@ -99,11 +99,14 @@ pub struct Water {
     pub bottom: f32,
     /// How thick the ice on it is, in blocks.
     pub ice: f32,
+    /// How much warmer than that all of it is, because it came from a hot spring. `water.rs` carries that along, and what
+    /// it loses to the air is up to that too.
+    pub warm: f32,
 }
 
 impl Default for Water {
     fn default() -> Self {
-        Self { top: HEAVIEST, bottom: HEAVIEST, ice: 0.0 }
+        Self { top: HEAVIEST, bottom: HEAVIEST, ice: 0.0, warm: 0.0 }
     }
 }
 
@@ -133,6 +136,8 @@ impl Water {
             self.ice -= self.top * WATER_MASS / MELTING;
             self.top = 0.0;
         }
+        // Warm water that comes by melts it from below.
+        self.ice -= self.warm * STIRRED * seconds / MELTING;
         self.ice = self.ice.clamp(0.0, most);
     }
 
@@ -221,7 +226,8 @@ impl World {
     fn ice_at(&self, p: IVec3, water: Water) -> f32 {
         let patch = noise_over(self.seed() ^ 0x1CED, p.x as f32, p.z as f32, 9.0);
         // Some freezes a bit before the rest, so that chunks' edges don't show.
-        let first = (water.ice.min(1.0) - water.top * EARLY / UNFROZEN) * (1.0 + PATCHY * patch) + EARLY * patch;
+        let first =
+            (water.ice.min(1.0) - (water.top + water.warm) * EARLY / UNFROZEN) * (1.0 + PATCHY * patch) + EARLY * patch;
         first.min(1.0) + (water.ice - 1.0).max(0.0)
     }
 
@@ -265,7 +271,10 @@ impl World {
         } else {
             let air = past.over_water(over);
             let by_depth: Vec<_> = (1..=DEEPEST).map(|depth| air.over(Water::default(), depth, 0.0, 1.0).0).collect();
-            self.change_water(pos, |_, _, depth, _, _| by_depth[depth as usize - 1]);
+            self.change_water(pos, |_, _, depth, Water { warm, .. }, _| match warm {
+                0.0 => by_depth[depth as usize - 1],
+                _ => air.over(Water { warm, ..Water::default() }, depth, 0.0, 1.0).0,
+            });
         }
     }
 
@@ -277,27 +286,37 @@ impl World {
         }
         let air = past.over_water(self.over_water(pos));
         let by_depth: Vec<_> = (1..=DEEPEST).map(|depth| air.over(Water::default(), depth, 0.0, 1.0).1).collect();
-        ice.into_iter().map(|p| (p, by_depth[self.open_water(p).unwrap_or(1) as usize - 1])).collect()
+        let snow = |p: IVec3| {
+            let (depth, warm) = (self.open_water(p).unwrap_or(1), self.water_in(p).warm);
+            let of_warm = || air.over(Water { warm, ..Water::default() }, depth, 0.0, 1.0).1;
+            if warm == 0.0 { by_depth[depth as usize - 1] } else { of_warm() }
+        };
+        ice.into_iter().map(|p| (p, snow(p))).collect()
     }
 
     fn change_water(&mut self, pos: ChunkPos, becomes: impl Fn(&World, IVec3, i32, Water, f32) -> Water) {
         let mut waters = self.waters.remove(&pos).unwrap_or_default();
+        // Where nothing is known of it, it's as warm as it usually is there.
+        let usual = if waters.is_empty() { self.land.warm_in((pos.x * SIZE, pos.z * SIZE), SIZE) } else { Vec::new() };
         let mut any = false;
         let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
         let springs: Vec<_> = around.flat_map(|pos| self.land.springs(pos)).collect();
         for p in self.surface(pos) {
+            let warm = self.flow.warm(p).or(usual.get(index(p.x, p.z)).copied());
             let Some(depth) = self.open_water(p) else {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
-                if let Some(water) = waters.get_mut(index(p.x, p.z))
-                    && !self.at(p).is_some_and(|b| b.is_water() || b.is_ice())
-                {
-                    *water = Water { ice: 0.0, ..becomes(self, p, 1, *water, 0.0) };
+                if let Some(water) = waters.get_mut(index(p.x, p.z)) {
+                    water.warm = warm.unwrap_or(water.warm);
+                    if !self.at(p).is_some_and(|b| b.is_water() || b.is_ice()) {
+                        *water = Water { ice: 0.0, warm: 0.0, ..becomes(self, p, 1, *water, 0.0) };
+                    }
                 }
                 continue;
             };
             any = true;
             waters.resize((SIZE * SIZE) as usize, Water::default());
             let water = &mut waters[index(p.x, p.z)];
+            water.warm = warm.unwrap_or(water.warm);
             *water = becomes(self, p, depth, *water, self.snow_on(p) as f32);
             // What has just come out of the ground doesn't freeze.
             let from_spring = |(s, block): &(IVec3, Block)| {

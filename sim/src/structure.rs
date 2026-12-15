@@ -105,7 +105,7 @@ impl Block {
     fn own_bearing(self) -> (f32, f32) {
         use Block::*;
         match self {
-            Stone | SmallSpring | Spring | LargeSpring => (2.6, 100.0),
+            Stone | SmallSpring | Spring | LargeSpring | HotSpring => (2.6, 100.0),
             _ if self.is_ore() => (2.6, 100.0),
             StoneBricks => (2.6, 100.0),
             ClayBricks => (1.8, 40.0),

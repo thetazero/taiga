@@ -145,7 +145,8 @@ pub fn run(options: &Options) {
 
         let at = Instant::now();
         let field_of_view = renderer.settings.field_of_view();
-        let camera = Camera::of_player(&client, renderer.lights(), field_of_view, client.between(), true);
+        let camera =
+            Camera::of_player(&client, renderer.lights(), &renderer.flow, field_of_view, client.between(), true);
         let told = renderer.told(&client);
         renderer.draw(&view, &camera, |size, view| hud::paint(&client, &Screen::Playing, size, view, told));
         submitted.push_back(renderer.queue().submit([]));

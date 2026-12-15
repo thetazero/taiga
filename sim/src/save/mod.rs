@@ -120,8 +120,8 @@ impl Parts {
             chunk.lakes = blocks.lakes().to_vec();
         }
         for run in self.waters.iter().flat_map(|w| w.chunk_by(|a, b| a == b)) {
-            let ice::Water { top, bottom, ice } = run[0];
-            chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice });
+            let ice::Water { top, bottom, ice, warm } = run[0];
+            chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice, warm });
         }
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);
@@ -669,8 +669,8 @@ impl Sim {
             let is_caught_up = caught_up.contains(&(pos.x, pos.z));
             let snowed = if is_caught_up { save.state.caught_up_at } else { chunk.snowed.unwrap_or(self.time - YEAR) };
             world.snowed.insert(pos, snowed);
-            let runs =
-                chunk.waters.iter().map(|w| (w.columns, ice::Water { top: w.top, bottom: w.bottom, ice: w.ice }));
+            let water = |w: &Water| ice::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
+            let runs = chunk.waters.iter().map(|w| (w.columns, water(w)));
             let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
             if waters.len() == (SIZE * SIZE) as usize {
                 world.waters.insert(pos, waters);
@@ -954,7 +954,7 @@ mod tests {
             places: vec![within(at), within(at + IVec3::Y)],
             blocks: vec![0, 1],
             snowed: Some(12_000.0),
-            waters: vec![Water { columns: 256, top: 4.0, bottom: 5.0, ice: 0.25 }],
+            waters: vec![Water { columns: 256, top: 4.0, bottom: 5.0, ice: 0.25, ..Water::default() }],
             buried: vec![(within(at + IVec3::X * 2), 3)],
             fills: vec![(within(at + IVec3::X * 3), 5)],
             cut: vec![(within(at + IVec3::X * 4), 800.0)],

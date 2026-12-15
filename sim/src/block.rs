@@ -76,6 +76,8 @@ blocks! {
     SmallSpring = "small spring",
     Spring = "spring",
     LargeSpring = "large spring",
+    /// Its water comes out hot.
+    HotSpring = "hot spring",
     Snow = "snow",
     SpruceLog = "spruce log",
     SpruceLeaves = "spruce leaves",
@@ -561,7 +563,7 @@ impl Block {
     }
 
     pub fn is_spring(self) -> bool {
-        matches!(self, Block::SmallSpring | Block::Spring | Block::LargeSpring)
+        matches!(self, Block::SmallSpring | Block::Spring | Block::LargeSpring | Block::HotSpring)
     }
 
     /// How many layers of snow it is, 1 to 8, and whether they're packed.
