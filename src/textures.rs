@@ -44,7 +44,6 @@ enum Layer {
     Pick,
     Shovel,
     Hoe,
-    Knife,
     PackedSnow,
     Spear,
     Salt,
@@ -194,8 +193,6 @@ enum Layer {
     Egg,
     RoastEgg,
     Feather,
-    Fat,
-    Bone,
     BowIcon,
     ArrowIcon,
     Flour,
@@ -260,7 +257,7 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 220] = [
+const LAYERS: [Layer; 217] = [
     Water,
     Stone,
     Gravel,
@@ -295,7 +292,6 @@ const LAYERS: [Layer; 220] = [
     Pick,
     Shovel,
     Hoe,
-    Knife,
     PackedSnow,
     Spear,
     Salt,
@@ -445,8 +441,6 @@ const LAYERS: [Layer; 220] = [
     Egg,
     RoastEgg,
     Feather,
-    Fat,
-    Bone,
     BowIcon,
     ArrowIcon,
     Flour,
@@ -798,7 +792,6 @@ pub fn icon(item: Item) -> u16 {
         Item::Pick => Pick,
         Item::Shovel => Shovel,
         Item::Hoe => Hoe,
-        Item::Knife => Knife,
         Item::Spear => Spear,
         Item::Bow => BowIcon,
         Item::Arrow => ArrowIcon,
@@ -842,8 +835,6 @@ pub fn icon(item: Item) -> u16 {
         Item::RoastEgg => RoastEgg,
         Item::Honey => Honey,
         Item::Feather => Feather,
-        Item::Fat => Fat,
-        Item::Bone => Bone,
         Item::Rotten => Rotten,
         _ => unreachable!("{item:?} is in `ICONS`"),
     };
@@ -917,7 +908,6 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Pick => ["  sSSs  ", "    bSs ", "   bB Ss", "   bB  s", "  bB    ", "  bB    ", " bB     ", " b      "],
         Shovel => ["     sS ", "    sSSs", "    sSS ", "    bs  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         Hoe => ["  sSSb  ", " sS bB  ", " s bB   ", "   bB   ", "  bB    ", "  bB    ", " bB     ", " b      "],
-        Knife => ["", "     ss ", "    sSS ", "   sSS  ", "   SS   ", "  bB    ", " bB     ", " b      "],
         Spear => ["      ss", "     sSs", "     bs ", "    bB  ", "   bB   ", "  bB    ", " bB     ", " b      "],
         BowIcon => ["  bBBb  ", " bB  Bb ", "bB    cb", "B    c  ", "B   c   ", "Bb c    ", " bc     ", " bb     "],
         ArrowIcon => ["     sss", "      Ss", "     B s", "    B   ", "W  B    ", "WWB     ", " cWW    ", "c WW    "],
@@ -955,8 +945,6 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Egg => ["", "   WW   ", "  WWWc  ", "  WWcW  ", " WWWWWc ", " WcWWcc ", "  WWcc  ", "   cc   "],
         RoastEgg => ["", "   tt   ", "  ttth  ", "  tttt  ", " ttHtth ", " tttthh ", "  tthh  ", "   hh   "],
         Feather => ["      sW", "    sWWS", "   sWSW ", "  sWSWS ", "  WSWS  ", " sSWS   ", " cS     ", "c       "],
-        Fat => ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""],
-        Bone => ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "],
         Honey => ["", "  FyyF  ", " yFyFyy ", "yyFyyFyf", "yFyyFyyf", " yyFyff ", "  fyff  ", "    f   "],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
         // Slices.
@@ -980,6 +968,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
 
 /// The pictures of items that aren't drawn as anything else, in the same letters.
 const ICONS: &[(Item, [&str; 8])] = &[
+    (Item::Knife, KNIFE),
+    (Item::Fat, ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""]),
+    (Item::Bone, ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "]),
     (
         Item::Berries(Berry::Blueberry),
         ["", "    G   ", "   Gg   ", "  ii ii ", " iiIiiiI", " iii ii ", "  iIii  ", "   ii   "],
@@ -1149,6 +1140,9 @@ fn meat_letter(meat: Meat, cure: Cure, x: i32, y: i32) -> u8 {
     }
 }
 
+/// A knife of stone, and of metal in its colors.
+const KNIFE: [&str; 8] = ["", "     ss ", "    sSS ", "   sSS  ", "   SS   ", "  bB    ", " bB     ", " b      "];
+
 /// The small picture of something of metal, which s, S and A are: dark, normal and bright.
 fn metal_sprite(item: Item) -> [&'static str; 8] {
     let stone = |layer| sprite(layer).expect("it's one");
@@ -1158,7 +1152,7 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Tool(Tool::Shovel, _) => stone(Shovel),
         Item::Tool(Tool::Hoe, _) => stone(Hoe),
         Item::Tool(Tool::Spear, _) => stone(Spear),
-        Item::Tool(Tool::Knife, _) => stone(Knife),
+        Item::Tool(Tool::Knife, _) => KNIFE,
         Item::Tool(Tool::Sword, _) => {
             ["      AS", "     ASs", "    ASs ", " b ASs  ", " bBSs   ", "  bB    ", " bBbb   ", " b      "]
         }
